@@ -134,7 +134,7 @@ const ADVANCE_READERS: Record<string, string> = {
     "W-1473 C3 + W-1899: finds the credit kept from a bounced or voided receipt, to freeze it",
   "invoices/invoices.service.ts": "writers, restores and voids of advances",
   "invoices/payment-list-query.ts": "OFFERS: the Payments tile, via filterAvailableAdvances",
-  "invoices/payment-receipt-group.ts": "receipt 'unapplied' line, gated on a confirmed header",
+  "invoices/payment-receipt-group.ts": "receipt kept-credit line, via loadAdvanceSpendability",
   "invoices/payment-ref-dedupe.ts": "duplicate-reference check, not a balance",
   "payment-requests/connect-charge-review.service.ts": "charge review, not an offer of credit",
   "payment-review/payment-review-reader.ts":
@@ -152,6 +152,7 @@ const MUST_FILTER: Array<[string, number]> = [
   ["payment-review/payment-review-reader.ts", 1],
   ["customers/account-statement.ts", 1],
   ["customers/customer-statement.ts", 1],
+  ["invoices/payment-receipt-group.ts", 1],
 ];
 
 /**

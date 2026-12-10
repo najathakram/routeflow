@@ -4,6 +4,7 @@
  * Mocked at the module boundary: `forTenant()` is the only door to the database, so a raw-client read throws.
  */
 import { Test } from "@nestjs/testing";
+import { loadAvailableCredit } from "../customers/available-credit";
 import { groupWindowPayments } from "../orders/counter-sale/window-payment-groups";
 import { pickupTenderGroupId } from "../orders/counter-sale/pickup-tender-group";
 import { PrismaService } from "../prisma/prisma.service";
@@ -49,14 +50,17 @@ async function reader(payments: Row[], advances: Row[] = []) {
         async ({ where }: any) => payments.find((p) => p.id === where.id) ?? null,
       ),
       // honours the where it is given, so a missing customer filter shows up as extra rows
-      findMany: jest.fn(async ({ where }: any) =>
-        payments.filter(
+      findMany: jest.fn(async ({ where }: any) => {
+        if (where.id?.in) return payments.filter((p) => where.id.in.includes(p.id));
+        if (where.paymentGroupId?.in)
+          return payments.filter((p) => where.paymentGroupId.in.includes(p.paymentGroupId));
+        return payments.filter(
           (p) =>
             p.paymentGroupId === where.paymentGroupId &&
             (where.invoice?.customerId == null ||
               p.invoice.customerId === where.invoice.customerId),
-        ),
-      ),
+        );
+      }),
     },
     advancePayment: {
       findMany: jest.fn(async ({ where, orderBy }: any) => {
@@ -228,12 +232,16 @@ describe("readReceiptGroup: red tests (cross.md, the Bug skeptic's seven)", () =
     expect((await readReceiptGroup(prisma, a.id)).unapplied).toEqual({
       amount: 500,
       advancePaymentId: "adv-1",
+      spendable: 0,
+      unavailable: null,
     });
 
     const none = await reader([a], []);
     expect((await readReceiptGroup(none.prisma, a.id)).unapplied).toEqual({
       amount: null,
       advancePaymentId: null,
+      spendable: null,
+      unavailable: null,
     });
 
     const otherCustomers = await reader([a], [{ ...linked, customerId: "cust-2" }]);
@@ -334,7 +342,12 @@ describe("readReceiptGroup: pins H1-H4, P4 and the pickup grain", () => {
     };
     const view = await readReceiptGroup((await reader([pending], [advance])).prisma, pending.id);
     expect(view.header).toMatchObject({ confirmed: false, total: 0 });
-    expect(view.unapplied).toEqual({ amount: null, advancePaymentId: null });
+    expect(view.unapplied).toEqual({
+      amount: null,
+      advancePaymentId: null,
+      spendable: null,
+      unavailable: null,
+    });
   });
 
   it("a pickup hand-over is ONE view per order: its tenders by method, a voided re-take struck and excluded", async () => {
@@ -469,7 +482,7 @@ describe("readReceiptGroup: read B of #4406 (H1, L1 to L4)", () => {
     expect(db.invoicePayment.findMany).not.toHaveBeenCalled();
   });
 
-  it("L2. the one-payment read is at most 3 queries (the anchor is read once and handed to the reader)", async () => {
+  it("L2. the one-payment read is at most 5 queries (the anchor is read once and handed to the reader; W-1896 adds the 2 spendability reads)", async () => {
     const a = office("g-l2", { amount: 3000 });
     const b = office("g-l2", { amount: 1000 });
     const { prisma, db } = await reader(
@@ -482,7 +495,7 @@ describe("readReceiptGroup: read B of #4406 (H1, L1 to L4)", () => {
       db.invoicePayment.findUnique.mock.calls.length +
       db.invoicePayment.findMany.mock.calls.length +
       db.advancePayment.findMany.mock.calls.length;
-    expect(queries).toBeLessThanOrEqual(3);
+    expect(queries).toBeLessThanOrEqual(5); // anchor, group, advances, then source row and its group (W-1896)
   });
 
   it("L3. the row clicked is always on its own view, even when the sibling read does not return it", async () => {
@@ -680,6 +693,110 @@ describe("readReceiptGroup: SA-1235 pins on the six LOWs of #4406", () => {
         ["CHECK", 1000, "PENDING"],
         ["CHECK", 3000, "PAID"],
       ]);
+    }
+  });
+});
+
+describe("W-1896: the receipt's kept credit says what can be spent, and why not", () => {
+  const advanceOf = (src: Row, over: Row = {}) => ({
+    id: "adv-1",
+    customerId: "cust-1",
+    sourcePaymentId: src.id,
+    amount: 100,
+    balance: 100,
+    reference: null,
+    ...over,
+  });
+  const shapes = (): Array<[string, Row[], Row, number, "pending" | "void" | null]> => {
+    const mk = (g: string, second: Row | null) => {
+      const first = office(g, { amount: 100 });
+      return second ? [first, office(g, { amount: 50, ...second })] : [first];
+    };
+    return [
+      [
+        "W-1896 1: PAID+PENDING group's kept credit is waiting to clear",
+        mk("w1", { status: "PENDING" }),
+        {},
+        0,
+        "pending",
+      ],
+      [
+        "W-1896 2: PAID+VOID (staff void) kept credit is not available",
+        mk("w2", { status: "VOID" }),
+        {},
+        0,
+        "void",
+      ],
+      [
+        "W-1896 3: bounced leg, advance reversed (balance 0, :REVERSED) reads void",
+        mk("w3", { status: "VOID", checkStatus: "BOUNCED" }),
+        { balance: 0, reference: "CHK:REVERSED" },
+        0,
+        "void",
+      ],
+      [
+        "W-1896 4: legacy bounce, advance never reversed (balance 100) reads void with 0 spendable",
+        mk("w4", { status: "VOID", checkStatus: "BOUNCED" }),
+        {},
+        0,
+        "void",
+      ],
+      [
+        "W-1896 5: part used (all PAID, balance 50 of 100)",
+        mk("w5", null),
+        { balance: 50 },
+        50,
+        null,
+      ],
+      [
+        "W-1896 6: all used (all PAID, balance 0, not reversed)",
+        mk("w6", null),
+        { balance: 0 },
+        0,
+        null,
+      ],
+      [
+        "W-1896 7 door: a RUN: reversal reads void, not a returned check",
+        mk("w7", { status: "VOID" }),
+        { balance: 0, reference: "RUN:r-1:REVERSED" },
+        0,
+        "void",
+      ],
+    ];
+  };
+
+  it.each(shapes().map((s) => [s[0], s] as const))(
+    "%s",
+    async (_name, [, rows, adv, spendable, unavailable]) => {
+      const { prisma } = await reader(rows, [advanceOf(rows[0], adv)]);
+      const view = await readReceiptGroup(prisma, rows[0].id);
+      expect(view.unapplied).toEqual({
+        amount: 100,
+        advancePaymentId: "adv-1",
+        spendable,
+        unavailable,
+      });
+    },
+  );
+
+  it("W-1896 7: spendable equals loadAvailableCredit's advance part for every shape", async () => {
+    for (const [name, rows, adv, ,] of shapes()) {
+      const advance = advanceOf(rows[0], adv);
+      const { prisma, db } = await reader(rows, [advance]);
+      const view = await readReceiptGroup(prisma, rows[0].id);
+      const credit = await loadAvailableCredit(
+        {
+          creditNote: { findMany: async () => [] },
+          return: { findMany: async () => [] },
+          invoicePayment: db.invoicePayment as any,
+          advancePayment: {
+            findMany: async ({ where }: any) =>
+              where.balance ? [advance].filter((a) => a.balance > 0) : [],
+          },
+        } as any,
+        "cust-1",
+      );
+      expect([name, view.unapplied.spendable]).toEqual([name, credit.advances]);
     }
   });
 });

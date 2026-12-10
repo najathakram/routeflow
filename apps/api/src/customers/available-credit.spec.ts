@@ -26,6 +26,7 @@ import {
   creditNoteRemaining,
   isAdvanceAvailable,
   loadAvailableCreditByCustomer,
+  loadAdvanceSpendability,
   loadAvailableCredit,
   sumAvailableCredit,
 } from "./available-credit";
@@ -650,5 +651,30 @@ describe("SA-1221 M1 / SA-1225: same-tenant gone source, ledger status, batch gr
     expect(db.invoicePayment.findMany.mock.calls.length).toBeLessThanOrEqual(1);
     expect(passes).toHaveLength(2);
     for (const n of passes) expect(n).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("W-1896: loadAdvanceSpendability.reasonOf", () => {
+  it("DRAFT/PENDING pending, VOID/gone void, spendable null", async () => {
+    const status: Record<string, string> = { d: "DRAFT", p: "PENDING", v: "VOID", ok: "PAID" };
+    const db = {
+      invoicePayment: {
+        findMany: async ({ where }: any) =>
+          where.id.in
+            .filter((id: string) => status[id])
+            .map((id: string) => ({ id, status: status[id] })),
+      },
+    };
+    const adv = (sourcePaymentId?: string) => ({ balance: 10, sourcePaymentId });
+    const ids = ["d", "p", "v", "gone", "ok", undefined];
+    const { reasonOf } = await loadAdvanceSpendability(db as any, ids.map(adv));
+    expect(ids.map((id) => reasonOf(adv(id)))).toEqual([
+      "pending",
+      "pending",
+      "void",
+      "void",
+      null,
+      null,
+    ]);
   });
 });
