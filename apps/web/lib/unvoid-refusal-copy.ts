@@ -3,6 +3,7 @@ import {
   ORDER_BILLING_CHANGED_REASONS,
   UNVOID_BILLING_COPY,
 } from "@routeflow/types";
+import { writtenOffLockedCopy } from "@/lib/written-off-locked";
 
 type Refusal = { response?: { status?: number; data?: { code?: unknown; reason?: unknown } } };
 
@@ -19,4 +20,32 @@ export function unvoidRefusalCopy(err: unknown): string | null {
   if (reason === ORDER_BILLING_CHANGED_REASONS.LINE_REDUCED)
     return UNVOID_BILLING_COPY.LINE_REDUCED;
   return null;
+}
+
+/**
+ * W-1909 PR-2: the sentence for ANY failed unvoid, by status and code, never the server's text (B986). Every refusal
+ * names a step the user can take; the retry line is only for a failure where trying again can work (no code, a 5xx, a
+ * dropped connection).
+ */
+export function unvoidFailureCopy(err: unknown): string {
+  const known = unvoidRefusalCopy(err) ?? writtenOffLockedCopy(err);
+  if (known) return known;
+  const res = (err as Refusal | null | undefined)?.response;
+  const code = res?.data?.code;
+  if (code === API_ERROR_CODES.ORDER_CUSTOMER_CHANGED)
+    return "This invoice's order now belongs to another customer. Change this invoice's customer to match, then unvoid.";
+  if (code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY)
+    return "This invoice changed while you were working. Reload it, check the customer, then unvoid.";
+  if (code === API_ERROR_CODES.ORDER_BILLING_CHANGED)
+    return "This invoice changed while you were working. Reload it, then unvoid it again.";
+  if (code === API_ERROR_CODES.UNVOID_ORDER_CANCELLED)
+    return "This invoice's order was cancelled, so the invoice can't be restored. Create a new invoice instead.";
+  if (code === API_ERROR_CODES.SELLING_RESTRICTED)
+    return "An item on this invoice can't be sold to this customer, so it can't be restored. Create a new invoice without that item.";
+  if (code === API_ERROR_CODES.RESTRICTION_OVERRIDE_REASON_INVALID)
+    return "The reason for selling anyway wasn't accepted. Unvoid again and give a reason of 3 to 200 characters.";
+  // The one coded-less refusal: "Only VOID invoices can be unvoided" (400), the invoice was restored while the sheet was open.
+  if (res?.status === 400)
+    return "This invoice is no longer void. Reload it to see where it stands.";
+  return "Could not unvoid. Try again.";
 }
