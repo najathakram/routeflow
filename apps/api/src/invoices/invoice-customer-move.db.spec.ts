@@ -252,6 +252,54 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       expect(voided.id).toBeTruthy();
     });
 
+    it("W-1909 PR-2 dead end (W-1913 panel User advocate): money received never sends the user to a void that voidInvoice refuses", async () => {
+      const ext =
+        "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then void the invoice and create a new one for the right customer.";
+      const pay = (s: S, method: string, status = "PAID", creditNoteId?: string) =>
+        prisma.invoicePayment.create({
+          data: {
+            invoiceId: s.inv.id,
+            amount: 10,
+            method,
+            status,
+            tenantId: s.tenantId,
+            creditNoteId,
+          } as never,
+        });
+      // A draft with cash on it: the payment sentence, no Void step.
+      const d = await draft("ext-draft");
+      await pay(d, "CASH");
+      await refuses(d, (await customerOf(d)).id, "PAYMENT_RECORDED", {
+        message: ext,
+        nextStep: null,
+        externalPayment: true,
+      });
+      // A paid invoice with a card payment: the same sentence, not "Return it to draft first" and not a void.
+      const p = await seed("ext-paid", { status: "PAID", lines: [PLAIN] });
+      await pay(p, "CHECK");
+      await refuses(p, (await customerOf(p)).id, "NOT_DRAFT", {
+        message: ext,
+        nextStep: null,
+        externalPayment: true,
+      });
+      // A paid invoice that holds a credit only keeps the void path (voidInvoice allows it) and says so without "draft".
+      const c = await seed("cred-paid", { status: "PAID", lines: [PLAIN] });
+      const note = await prisma.creditNote.create({
+        data: {
+          tenantId: c.tenantId,
+          customerId: c.customerId,
+          creditNoteNumber: `CN-${n}-${c.tenantId}-x`,
+          amount: 10,
+        },
+      });
+      await pay(c, "CREDIT_NOTE", "PAID", note.id);
+      await refuses(c, (await customerOf(c)).id, "NOT_DRAFT", {
+        message:
+          "Only a draft invoice can change customer. Void it and create a new one for the right customer.",
+        nextStep: "VOID_INVOICE",
+      });
+    });
+
     it("CREDIT_MEMO_LINKED: by invoiceId, by appliedToInvoiceId and by an apply block; a VOID memo does not", async () => {
       const s = await draft("memo");
       const b = await customerOf(s);

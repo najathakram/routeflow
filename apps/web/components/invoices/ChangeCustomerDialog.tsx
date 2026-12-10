@@ -5,6 +5,7 @@ import { Search, X } from "lucide-react";
 import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
+  INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_NOTICE,
   MAX_INVOICE_CUSTOMER_MOVE_REASON,
   invoiceCustomerMoveCopy,
@@ -48,6 +49,14 @@ interface Refusal {
 /** SENT, VIEWED and OVERDUE: issued with nothing paid, so Revert to draft is the step before a move (PARTIAL has payments). */
 const revertable = (status: string) => isOpenInvoiceStatus(status) && status !== "PARTIAL";
 
+/**
+ * Cash, check or card money recorded on the invoice: voidInvoice refuses such an invoice, so no Void step is offered. A page
+ * that did not load the payments is treated the same way (a missing Void button costs less than a refused one).
+ */
+const holdsExternalMoney = (payments: Invoice["payments"]): boolean =>
+  !payments ||
+  payments.some((p) => p.status !== "VOID" && p.method !== "CREDIT_NOTE" && p.method !== "ADVANCE");
+
 function refusalOf(e: any, status?: string, targetName?: string, from?: "order"): Refusal {
   const body = e?.response?.data ?? {};
   // The words come from the shared copy function keyed by the refusal reason and detail, never from the server's raw
@@ -60,6 +69,7 @@ function refusalOf(e: any, status?: string, targetName?: string, from?: "order")
           status,
           from,
           targetName,
+          externalPayment: body.externalPayment === true,
         })
       : undefined;
   return {
@@ -96,7 +106,7 @@ export function ChangeCustomerDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer">;
+  invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments">;
   /** "order": opened from the order page, so a refusal never links back to the page the user is on. */
   from?: "order";
   /** REVERT_TO_DRAFT and VOID_INVOICE hand back to the page, which owns those flows. */
@@ -128,6 +138,7 @@ export function ChangeCustomerDialog({
   const isVoid = invoice.status === "VOID";
   const canMove = invoice.status === "DRAFT" || isVoid;
   const oldName = invoice.customer?.businessName ?? "the old customer";
+  const externalMoney = holdsExternalMoney(invoice.payments);
 
   const debounced = useDebounce(term, 300);
   React.useEffect(() => {
@@ -334,6 +345,8 @@ export function ChangeCustomerDialog({
                 {STEP_LABEL.REVERT_TO_DRAFT}
               </Button>
             </>
+          ) : externalMoney ? (
+            <p>{INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY.message}</p>
           ) : (
             <>
               <p>{INVOICE_CUSTOMER_MOVE_PAID_NOTICE}</p>
@@ -463,7 +476,7 @@ export function ChangeCustomerAction({
   onVoid,
   onUnvoid,
 }: {
-  invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer">;
+  invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments">;
   readOnly: boolean;
   onRevert: () => void;
   onVoid: () => void;
@@ -518,7 +531,7 @@ export function ChangeCustomerCard({
   onNextStep,
   onMoved,
 }: {
-  invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer">;
+  invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments">;
   dirty: boolean;
   onNextStep: (step: "REVERT_TO_DRAFT" | "VOID_INVOICE") => void;
   onMoved?: () => void;

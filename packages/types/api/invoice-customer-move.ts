@@ -160,6 +160,23 @@ export function invoiceCustomerMoveNotice(oldCustomerName: string): string {
 export const invoiceCustomerMoveSentNotice = (oldName: string): string =>
   `This invoice was sent to ${oldName}. Return it to draft to change the customer.`;
 
+/**
+ * W-1909 PR-2 (the W-1913 panel's dead end): voidInvoice refuses an invoice with cash, check or card money on it, so a
+ * refusal of such an invoice never says "void it" or offers the Void button. The API sends `externalPayment: true` with it.
+ */
+export const INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then void the invoice and create a new one for the right customer.",
+  nextStep: null,
+};
+
+/** A closed invoice with no such money (a credit alone does not stop a void) has no draft step. */
+export const INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE =
+  "Only a draft invoice can change customer. Void it and create a new one for the right customer.";
+
 /** Shown on a PAID or PARTIAL invoice: a payment keeps it where it is, and the way out is a new invoice. */
 export const INVOICE_CUSTOMER_MOVE_PAID_NOTICE =
   "A payment is recorded on this invoice, so it can't move. Void it and create a new one for the right customer.";
@@ -268,6 +285,8 @@ export interface InvoiceCustomerMoveCopyInput {
   from?: "order";
   /** The picked customer, named by TARGET_INACTIVE. */
   targetName?: string;
+  /** The refusal body's `externalPayment`: cash, check or card money is recorded, so a void is not the next step. */
+  externalPayment?: boolean;
 }
 
 const isOrderDetail = (d: unknown): d is InvoiceCustomerMoveOrderDetail =>
@@ -313,6 +332,11 @@ export function invoiceCustomerMoveCopy(
   }
   if (reason === "TARGET_INACTIVE" && a.targetName)
     copy = { ...copy, message: invoiceCustomerMoveInactiveMessage(a.targetName) };
+  if (
+    a.externalPayment === true &&
+    (reason === "PAYMENT_RECORDED" || copy.nextStep === "VOID_INVOICE")
+  )
+    return INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY;
   // A void invoice has no "void it" step left to offer.
   return isVoid && copy.nextStep === "VOID_INVOICE" ? { ...copy, nextStep: null } : copy;
 }

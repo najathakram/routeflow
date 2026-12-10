@@ -657,7 +657,13 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       const onVoid = jest.fn();
       renderWithProviders(
         <ChangeCustomerAction
-          invoice={{ ...(invoice as object), status } as never}
+          invoice={
+            {
+              ...(invoice as object),
+              status,
+              payments: [{ method: "CREDIT_NOTE", status: "PAID" }], // a credit alone does not stop a void
+            } as never
+          }
           readOnly={false}
           onRevert={jest.fn()}
           onVoid={onVoid}
@@ -673,6 +679,53 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       expect(onVoid).toHaveBeenCalledTimes(1);
     },
   );
+
+  // The W-1913 panel's User advocate found this dead end: voidInvoice refuses cash, check and card money.
+  const EXTERNAL =
+    "A payment is recorded on this invoice. To move it, first reverse or refund the payment, then void the invoice and create a new one for the right customer.";
+  it.each(["PAID", "PARTIAL"])(
+    "%s with cash, check or card money recorded: the real next step, and no Void button",
+    (status) => {
+      renderWithProviders(
+        <ChangeCustomerAction
+          invoice={
+            {
+              ...(invoice as object),
+              status,
+              payments: [{ method: "CASH", status: "PAID" }],
+            } as never
+          }
+          readOnly={false}
+          onRevert={jest.fn()}
+          onVoid={jest.fn()}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Change" }));
+      expect(screen.getByText(EXTERNAL)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
+    },
+  );
+
+  it("a draft refused for money received (externalPayment) shows the same sentence and no Void button", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({
+        response: {
+          status: 409,
+          data: {
+            code: "INVOICE_CUSTOMER_MOVE_REFUSED",
+            reason: "PAYMENT_RECORDED",
+            message: "RAW",
+            nextStep: null,
+            externalPayment: true,
+          },
+        },
+      }),
+    );
+    open();
+    await submitMove();
+    expect(screen.getByRole("alert")).toHaveTextContent(EXTERNAL);
+    expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
+  });
 
   describe("the moved view of a void invoice", () => {
     const voided = { ...(invoice as object), status: "VOID" } as never;

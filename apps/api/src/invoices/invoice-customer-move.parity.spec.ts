@@ -5,6 +5,8 @@ import { MAX_MOVE_REASON } from "./dto/change-invoice-customer.dto";
 import {
   customerMoveRefusal,
   MOVE_REFUSAL_COPY,
+  MOVE_CLOSED_MESSAGE,
+  MOVE_EXTERNAL_PAYMENT_COPY,
   MOVE_VOID_FILED_PERIOD_COPY,
   moveInactiveMessage,
   OPEN_PAY_REQUEST_STATUSES,
@@ -22,6 +24,8 @@ const shared = require("@routeflow/types") as {
   MAX_INVOICE_CUSTOMER_MOVE_REASON: number;
   INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY: { message: string; nextStep: string | null };
   invoiceCustomerMoveInactiveMessage: (name: string) => string;
+  INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY: { message: string; nextStep: string | null };
+  INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE: string;
 };
 
 describe("invoice customer move: the API's refusal union equals the shared one", () => {
@@ -37,6 +41,11 @@ describe("invoice customer move: the API's refusal union equals the shared one",
     expect(codes.indexOf("TARGET_INACTIVE")).toBe(codes.indexOf("TARGET_INVALID") + 1);
     expect(codes).not.toContain("REGULATED_HISTORY");
     expect(codes).toHaveLength(13);
+  });
+
+  it("W-1909 PR-2: the money-received sentence and the closed-invoice sentence are the shared ones", () => {
+    expect(MOVE_EXTERNAL_PAYMENT_COPY).toEqual(shared.INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY);
+    expect(MOVE_CLOSED_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE);
   });
 
   it("W-1909: the void FILED_PERIOD sentence and the named inactive sentence are the shared ones", () => {
