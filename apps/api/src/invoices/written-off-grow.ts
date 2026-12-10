@@ -5,6 +5,17 @@ import { appendWriteOffEvent, type WriteOffAppendDeps } from "./invoice-write-of
 import { writtenOffLocked, type WriteOffGrowAck, type WrittenOffDoor } from "./written-off-rule";
 
 /** An outside payment (cash, check, ...): money that crossed the bank. Credit and advance rows are internal moves. */
+/** The one read the grow gate and the grow write share: the invoice, its money and its payments. */
+export const GROW_INVOICE_SELECT = {
+  id: true,
+  tenantId: true,
+  invoiceNumber: true,
+  status: true,
+  total: true,
+  taxAmount: true,
+  payments: { select: { id: true, amount: true, status: true } },
+} as const;
+
 export function isExternalPaymentMethod(method: unknown): boolean {
   return method !== "CREDIT_NOTE" && method !== "ADVANCE";
 }
@@ -58,15 +69,7 @@ export async function growWriteOffInTx(
 ): Promise<void> {
   const fresh: GrowInvoice | null = await tx.invoice.findUnique({
     where: { id: invoiceId },
-    select: {
-      id: true,
-      tenantId: true,
-      invoiceNumber: true,
-      status: true,
-      total: true,
-      taxAmount: true,
-      payments: { select: { id: true, amount: true, status: true } },
-    },
+    select: GROW_INVOICE_SELECT,
   });
   if (!fresh) return;
   const newBalance = confirmedBalance(fresh.total, fresh.payments);

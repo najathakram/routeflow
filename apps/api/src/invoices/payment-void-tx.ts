@@ -6,7 +6,12 @@ import { statusFromPayments } from "./invoice-status";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
 import { auditPaymentEvent, type PaymentVoidWhy } from "./payment-audit";
 import { assertNotWrittenOff, type WriteOffGrowAck, type WrittenOffDoor } from "./written-off-rule";
-import { gateWriteOffGrow, growWriteOffInTx, isExternalPaymentMethod } from "./written-off-grow";
+import {
+  gateWriteOffGrow,
+  growWriteOffInTx,
+  isExternalPaymentMethod,
+  GROW_INVOICE_SELECT,
+} from "./written-off-grow";
 
 /** The collaborators the single-payment void needs, bound by the caller (InvoicesService passes its own). */
 export interface PaymentVoidTxDeps {
@@ -56,15 +61,7 @@ export async function voidPaymentInTx(
   // row (cash, check) comes back only on an acknowledged request, and then joins the write-off (box 1 (a)).
   const locked = await tx.invoice.findUnique({
     where: { id: invoiceId },
-    select: {
-      id: true,
-      tenantId: true,
-      invoiceNumber: true,
-      status: true,
-      total: true,
-      taxAmount: true,
-      payments: { select: { id: true, amount: true, status: true } },
-    },
+    select: GROW_INVOICE_SELECT,
   });
   let grow = false;
   // scan-ok: draft-payment-not-void — a single-row (id-scoped) check of the row being voided, never a sibling sum.

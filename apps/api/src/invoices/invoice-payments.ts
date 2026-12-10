@@ -44,7 +44,7 @@ import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import type { InvoicesService } from "./invoices.service";
 import { assertNotWrittenOff, writtenOffLocked, type WriteOffGrowAck } from "./written-off-rule";
-import { gateWriteOffGrow, growWriteOffInTx } from "./written-off-grow";
+import { gateWriteOffGrow, growWriteOffInTx, GROW_INVOICE_SELECT } from "./written-off-grow";
 
 /** The service's collaborators the moved bodies read, plus the service itself for calls back through it. */
 export interface InvoicePaymentsDeps {
@@ -445,15 +445,7 @@ export async function setCheckStatus(
     // money joins the write-off in this transaction. A bank fee is refused there under every answer (box 5).
     const onInvoice = await tx.invoice.findUnique({
       where: { id: invoiceId },
-      select: {
-        id: true,
-        tenantId: true,
-        invoiceNumber: true,
-        status: true,
-        total: true,
-        taxAmount: true,
-        payments: { select: { id: true, amount: true, status: true } },
-      },
+      select: GROW_INVOICE_SELECT,
     });
     const { grow } = onInvoice
       ? await gateWriteOffGrow(tx, onInvoice, payment, "bounce", dto)
