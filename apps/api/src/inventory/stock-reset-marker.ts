@@ -18,10 +18,10 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { effectiveUnitCost } from "./effective-unit-cost";
 
 /** The audit action written with the session create; its presence is what makes a session a reset. */
-export const STOCK_RESET_STARTED_ACTION = "stock-count.reset.started";
+export const STOCK_RESET_STARTED_ACTION = "stock-count.reset.started" as const;
 
 /** The audit action written with the commit's CAS (SA-794 CH2); the preview reads the latest one. */
-export const STOCK_RESET_COMMITTED_ACTION = "stock-count.reset.committed";
+export const STOCK_RESET_COMMITTED_ACTION = "stock-count.reset.committed" as const;
 
 /** The stored `AuditLog.entityType` of both rows. */
 export const STOCK_RESET_ENTITY_TYPE = "stock-count";
@@ -133,13 +133,7 @@ export async function writeResetCommitted(
     if (q > 0) added += q;
     else removed -= q;
     const p = byId.get(m.productId);
-    const cost = p
-      ? effectiveUnitCost({
-          costingMethod: p.costingMethod,
-          standardCost: p.standardCost,
-          averageCost: m.avgCostAfter,
-        })
-      : null;
+    const cost = p ? effectiveUnitCost({ ...p, averageCost: m.avgCostAfter }) : null;
     if (cost == null) {
       missingCostCount++;
       continue;
@@ -165,6 +159,50 @@ export async function writeResetCommitted(
       skipped: args.skipped,
     },
     reason: args.marker.reason,
+    refs: [{ type: STOCK_RESET_ENTITY_TYPE, id: args.sessionId }],
+  });
+}
+
+/** The 409 for a request id that does not name this exact reset. `nothingChanged`: no stock moved under that id. */
+export function resetRequestIdTaken(nothingChanged: boolean): ConflictException {
+  return new ConflictException({
+    code: API_ERROR_CODES.RESET_REQUEST_ID_TAKEN,
+    message: "This reset request id was already used. Start the reset again.",
+    nothingChanged,
+  });
+}
+
+/**
+ * The ONE writer of the marker row (pinned in `stock-reset-marker.spec.ts`). It runs in the SAME transaction as the
+ * session create (`InventoryService.createResetSession`, the engine's one StockCountSession creator), so a reset session
+ * never exists unmarked and a marker never exists without its session.
+ */
+export async function writeResetStarted(
+  tx: AuditTx,
+  args: {
+    sessionId: string;
+    tenantId: string;
+    user: { sub: string; role?: string | null; impersonatedBy?: string | null };
+    scope: StockResetScope;
+    target: StockResetTarget;
+    includeInactive: boolean;
+    reason: string;
+    bodyHash: string;
+  },
+): Promise<void> {
+  await writeAuditEvent(tx, {
+    tenantId: args.tenantId,
+    action: STOCK_RESET_STARTED_ACTION,
+    entity: { type: STOCK_RESET_ENTITY_TYPE, id: args.sessionId },
+    actor: auditActorOf(args.user),
+    before: null,
+    after: {
+      scope: args.scope,
+      target: args.target,
+      includeInactive: args.includeInactive,
+      bodyHash: args.bodyHash,
+    },
+    reason: args.reason,
     refs: [{ type: STOCK_RESET_ENTITY_TYPE, id: args.sessionId }],
   });
 }

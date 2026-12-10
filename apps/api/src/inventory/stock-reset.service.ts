@@ -33,8 +33,10 @@ import {
   resetUnitLabels,
 } from "./stock-reset-scope";
 
-/** The audit action S2b writes when a reset commits (SA-794 CH2); the preview reads the latest one. */
-export const STOCK_RESET_COMMITTED_ACTION = "stock-count.reset.committed";
+import { STOCK_RESET_COMMITTED_ACTION } from "./stock-reset-marker";
+
+/** The audit action S2b writes when a reset commits (SA-794 CH2); the preview reads the latest one. Lives in the marker file. */
+export { STOCK_RESET_COMMITTED_ACTION };
 
 const D = (v: Prisma.Decimal | number | string | null | undefined) => new Prisma.Decimal(v ?? 0);
 const qty3 = (d: Prisma.Decimal) => d.toDecimalPlaces(3, Prisma.Decimal.ROUND_HALF_UP).toNumber();

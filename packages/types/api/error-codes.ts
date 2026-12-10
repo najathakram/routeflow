@@ -483,6 +483,14 @@ export const API_ERROR_CODES = {
   // Row 562 S2b: a marked reset count is changed through a door that is not the reset's own (amend, line edit, discard,
   // routed commit). 409, nothing was written.
   RESET_COUNT_LOCKED: "RESET_COUNT_LOCKED",
+  // Row 562 S2b: the request id names a count that is not this exact reset (another body, an ordinary count, another
+  // business, or a discarded session; `nothingChanged` says whether any stock moved). 409.
+  RESET_REQUEST_ID_TAKEN: "RESET_REQUEST_ID_TAKEN",
+  // Row 562 S2b: the products the reset would change differ from the preview (a product joined, left or changed). 409,
+  // nothing was written; preview again.
+  RESET_SCOPE_CHANGED: "RESET_SCOPE_CHANGED",
+  // Row 562 S2b: the scope holds no product to reset. 400, nothing was written.
+  RESET_NOTHING_TO_CHANGE: "RESET_NOTHING_TO_CHANGE",
   PO_ALREADY_BILLED: "PO_ALREADY_BILLED",
   BILL_EXCEEDS_PO: "BILL_EXCEEDS_PO",
   INVOICE_HAS_UNSPENT_CREDIT: "INVOICE_HAS_UNSPENT_CREDIT",

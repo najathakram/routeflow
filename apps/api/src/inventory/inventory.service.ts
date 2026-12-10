@@ -156,10 +156,17 @@ import {
   discardUnfinishedSeed,
   findOpenCountConflicts,
   planSeedLines,
+  type SeedLine,
   seedCompletionStamp,
   seedStockCountLines,
 } from "./stock-count-seed";
-import { readResetMarker, refuseIfResetSession, writeResetCommitted } from "./stock-reset-marker";
+import {
+  readResetMarker,
+  refuseIfResetSession,
+  resetRequestIdTaken,
+  writeResetCommitted,
+  writeResetStarted,
+} from "./stock-reset-marker";
 import { readStockCountProgress } from "./stock-count-progress";
 import { assertNotDurableCountId, assertStockReferenceFree } from "./reserved-reference";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
@@ -3360,7 +3367,18 @@ export class InventoryService {
     } as const;
   }
 
-  async startStockCountSession(dto: StartStockCountDto, user: { sub: string }) {
+  async startStockCountSession(
+    dto: StartStockCountDto,
+    user: { sub: string; role?: string | null; impersonatedBy?: string | null },
+    /**
+     * Row 562 S2b (C1): set ONLY by the stock reset's apply (an unrouted caller; the HTTP route never passes it). The
+     * session takes the request id as its id, its lines are the reset's pre-filled targets, and its marker row commits in
+     * the same transaction as the create. An id that already names a session is the 409 RESET_REQUEST_ID_TAKEN.
+     */
+    opts?: {
+      reset: Parameters<typeof writeResetStarted>[1] & { lines: SeedLine[] };
+    },
+  ) {
     // A pre-existing OPEN session is a WARNING, never a lock: two people
     // counting different aisles must not block each other. The client shows
     // "you already have a count open — open it instead?" and decides.
@@ -3378,6 +3396,7 @@ export class InventoryService {
       pieces: number | null;
       mode: "REPLACE" | "ADD";
     }> = [];
+    if (opts?.reset) seedLines = opts.reset.lines;
     if (dto.amendsSessionId) {
       const source = await this.prisma.forTenant().stockCountSession.findUnique({
         where: { id: dto.amendsSessionId },
@@ -3410,15 +3429,32 @@ export class InventoryService {
     // (the count AFTER the one-line-per-product dedupe); a 0-line seed has no batch to stamp it, so it is complete
     // in the create. Until the final batch stamps seedCompletedAt the commit answers 409 STOCK_COUNT_SEEDING.
     const planned = planSeedLines(seedLines);
-    const session = await this.prisma.forTenant().stockCountSession.create({
-      data: {
-        name: dto.name ?? null,
-        startedById: user.sub,
-        amendsSessionId: dto.amendsSessionId ?? null,
-        seedPlannedLines: planned.length,
-        ...(planned.length === 0 ? seedCompletionStamp() : {}),
-      },
-    });
+    const createSession = (db: Prisma.TransactionClient | ReturnType<PrismaService["forTenant"]>) =>
+      db.stockCountSession.create({
+        data: {
+          ...(opts?.reset ? { id: opts.reset.sessionId } : {}),
+          name: dto.name ?? null,
+          startedById: user.sub,
+          amendsSessionId: dto.amendsSessionId ?? null,
+          seedPlannedLines: planned.length,
+          ...(planned.length === 0 ? seedCompletionStamp() : {}),
+        },
+      });
+    let session: Awaited<ReturnType<typeof createSession>>;
+    try {
+      session = opts?.reset
+        ? await this.prisma.tenantTransaction(async (tx) => {
+            const created = await createSession(tx);
+            await writeResetStarted(tx, opts.reset);
+            return created;
+          })
+        : await createSession(this.prisma.forTenant());
+    } catch (e) {
+      if (opts?.reset && e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+        throw resetRequestIdTaken(true);
+      }
+      throw e;
+    }
     try {
       await seedStockCountLines(this.prisma, {
         sessionId: session.id,
@@ -3760,7 +3796,7 @@ export class InventoryService {
     // A product that can never be counted (gone, or a FAMILY: WS8) is refused HERE, before a lock
     // connection is spent. The same check runs again on the lines re-read under the lock. "Finish with skips" decides this
     // under the lock instead.
-    if (dto.finishWithSkips !== true) {
+    if (dto.finishWithSkips !== true && !opts?.reset) {
       this.refuseUncountableProducts(await this.readCountProducts(session.lines));
     }
 
@@ -3881,7 +3917,7 @@ export class InventoryService {
     finishWithSkips: boolean;
     user: { sub: string; role?: string | null; impersonatedBy?: string | null };
   }): Promise<StockCountCommitOutcome> {
-    const { id, reference, rawEffectiveDate, notes, finishWithSkips, user } = args;
+    const { id, reference, rawEffectiveDate, notes, user } = args;
 
     // Under the lock: no edit is in flight and none can start. Re-read the session AND its lines - a
     // committer that waited out an edit sees the finished edit; one that waited out another committer
@@ -3898,6 +3934,8 @@ export class InventoryService {
     }
     if (fresh.lines.length === 0) throw new BadRequestException("Nothing counted yet");
     const marker = await readResetMarker(this.prisma.forTenant(), this.prisma.getTenantId(), id);
+    // Row 562 S2b (R6): a marked reset always runs in skip mode (never a 400 on a first run).
+    const finishWithSkips = args.finishWithSkips || marker != null;
 
     // The batch order: productId, then line id (stable across a resume).
     const byProductThenId = (a: { productId: string; id: string }, b: typeof a) =>
@@ -3934,12 +3972,15 @@ export class InventoryService {
     // batches as the retry / 503 they always were.
     let batchLines = lines;
     const skippedProducts: StockCountSkippedProduct[] = [];
+    // Row 562 S2b (R6): a MARKED reset skips and lists a product that is gone, a FAMILY now, or inactive when the reset
+    // left inactive ones out, on the FIRST run too (no "partly saved" rule), and still commits the rest.
+    const skipInactive = marker != null && !marker.includeInactive;
     if (finishWithSkips) {
       const started = await this.prisma.forTenant().stockMovement.findMany({
         where: { reference, ...(fresh.startedAt ? { createdAt: { gte: fresh.startedAt } } : {}) },
         select: { productId: true },
       });
-      if (started.length === 0) {
+      if (started.length === 0 && !marker) {
         throw new BadRequestException(
           "Finish with skips is only for a count that was partly saved. Fix or remove the line instead.",
         );
@@ -3952,7 +3993,9 @@ export class InventoryService {
           ? "PRODUCT_DELETED"
           : product.kind === "FAMILY"
             ? "PRODUCT_IS_FAMILY"
-            : null;
+            : skipInactive && product.isActive === false
+              ? "PRODUCT_INACTIVE"
+              : null;
         if (!reason) return true;
         skippedProducts.push({
           productId: l.productId,
@@ -3977,6 +4020,8 @@ export class InventoryService {
         userId: user.sub,
         impersonatedBy: user.impersonatedBy ?? null,
         finishWithSkips,
+        reset: marker != null,
+        skipInactive,
       });
       // A product that became a FAMILY after the pre-checks, found under the batch lock (SA-767 n2).
       skippedProducts.push(...batch.skippedFamilies);
@@ -4141,6 +4186,9 @@ export class InventoryService {
       userId: string;
       impersonatedBy: string | null;
       finishWithSkips: boolean;
+      /** A marked reset (R6): a product gone since the pre-read is skipped, and one deactivated too when `skipInactive`. */
+      reset?: boolean;
+      skipInactive?: boolean;
     },
   ) {
     const { reference } = ctx;
@@ -4183,6 +4231,35 @@ export class InventoryService {
               });
             }
             pending = pending.filter((l) => !familyLines.includes(l));
+          }
+
+          // Row 562 S2b (R6): under the lock a reset also skips a product that vanished since the pre-read (listed as
+          // PRODUCT_DELETED) or was deactivated (PRODUCT_INACTIVE); the ordinary count refuses or errors as before.
+          if (ctx.reset) {
+            const gone = pending.filter((l) => !lockedMap.has(l.productId));
+            const off = ctx.skipInactive
+              ? new Set(
+                  (
+                    await tx.product.findMany({
+                      where: { id: { in: pending.map((l) => l.productId) } },
+                      select: { id: true, isActive: true },
+                    })
+                  )
+                    .filter((r) => r.isActive === false)
+                    .map((r) => r.id),
+                )
+              : new Set<string>();
+            for (const l of pending) {
+              const locked = lockedMap.get(l.productId);
+              if (locked && !off.has(l.productId)) continue;
+              skippedFamilies.push({
+                productId: l.productId,
+                ...(locked ? { name: locked.name } : {}),
+                reason: locked ? "PRODUCT_INACTIVE" : "PRODUCT_DELETED",
+              });
+            }
+            const out = new Set([...gone.map((l) => l.productId), ...off]);
+            pending = pending.filter((l) => !out.has(l.productId));
           }
 
           // 1) Cost corrections first — see the ordering note on commitStockCountSession.

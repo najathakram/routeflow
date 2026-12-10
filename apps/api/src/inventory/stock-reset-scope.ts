@@ -50,6 +50,7 @@ export const STOCK_RESET_LIMITS = {
   typedConfirmMin: 50,
   previewSample: 20,
   maxTargetPieces: 9_999_999,
+  staleMinutes: 10,
 } as const;
 
 /**

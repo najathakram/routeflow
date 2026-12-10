@@ -42,10 +42,11 @@ export const COUNT_LOCK_RETRY_MS = 200;
 /**
  * Why "Finish with skips" (SA-767 L-2.4 C) left a line out: the product can NEVER be counted by this
  * session. PRODUCT_IS_FAMILY: it is now a product family (a container, never stocked; WS8).
- * PRODUCT_DELETED: it no longer exists. An inactive product is NOT a reason - the committer has always
- * counted those - and a lock timeout or a deadlock is never one (those retry, then 503).
+ * PRODUCT_DELETED: it no longer exists. An inactive product is NOT a reason for an ordinary count - the committer
+ * has always counted those - but a stock RESET that left inactive products out skips one deactivated after its seed
+ * (PRODUCT_INACTIVE, Row 562 S2b R6). A lock timeout or a deadlock is never one (those retry, then 503).
  */
-export type StockCountSkipReason = "PRODUCT_IS_FAMILY" | "PRODUCT_DELETED";
+export type StockCountSkipReason = "PRODUCT_IS_FAMILY" | "PRODUCT_DELETED" | "PRODUCT_INACTIVE";
 
 export interface StockCountSkippedProduct {
   productId: string;
@@ -60,7 +61,9 @@ export function stockCountSkipNote(skip: StockCountSkippedProduct): string {
   const why =
     skip.reason === "PRODUCT_IS_FAMILY"
       ? "is now a product family, not counted"
-      : "no longer exists, not counted";
+      : skip.reason === "PRODUCT_INACTIVE"
+        ? "was deactivated, not counted"
+        : "no longer exists, not counted";
   return `Skipped ${label}: ${why}. Recount it in a new session.`;
 }
 

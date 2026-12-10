@@ -5,7 +5,7 @@
  *    `enterSessionEdit` is called only by the line edit, the line remove and the discard;
  *  - the started action is spelled out in the marker file only (and the audit registry), never typed elsewhere.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
 const read = (rel: string) => readFileSync(path.resolve(__dirname, rel), "utf8");
@@ -75,5 +75,51 @@ describe("Row 562 S2b - the started action has one home", () => {
     expect(LITERAL.test("a = 'stock-count.reset.started'")).toBe(true);
     expect(LITERAL.test("a = `stock-count.reset.started`")).toBe(true);
     expect(LITERAL.test("a = STOCK_RESET_STARTED_ACTION")).toBe(false);
+  });
+});
+
+/** Every non-spec source file under src/ that matches `re` (a detector with its own self-test below). */
+const RESET_START = /startStockCountSession\([\s\S]{0,400}?\n\s+reset: \{/;
+
+function filesMatching(re: RegExp): string[] {
+  const root = path.resolve(__dirname, "..");
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (e.name !== "testing" && e.name !== "node_modules") walk(full);
+      } else if (/\.ts$/.test(e.name) && !/\.(spec|test)\.ts$/.test(e.name)) {
+        if (re.test(readFileSync(full, "utf8")))
+          out.push(path.relative(root, full).split(path.sep).join("/"));
+      }
+    }
+  };
+  walk(root);
+  return out.sort();
+}
+
+describe("Row 562 S2b - the reset's unrouted doors have one caller each (G4)", () => {
+  it("commitResetSession is called only by the reset apply", () => {
+    expect(filesMatching(/\.commitResetSession\(/)).toEqual(["inventory/stock-reset-apply.ts"]);
+  });
+
+  it("a reset session is started (the `reset:` option of startStockCountSession) only by the reset apply", () => {
+    expect(filesMatching(RESET_START)).toEqual(["inventory/stock-reset-apply.ts"]);
+  });
+
+  it("the marker row is written by writeResetStarted, and only the engine's start calls it", () => {
+    expect(filesMatching(/\bwriteResetStarted\(/)).toEqual([
+      "inventory/inventory.service.ts",
+      "inventory/stock-reset-marker.ts",
+    ]);
+    expect(methodText(SERVICE, "startStockCountSession")).toMatch(/writeResetStarted\(tx,/);
+  });
+
+  it("detector self-test: a caller and a non-caller are told apart", () => {
+    expect(/\.commitResetSession\(/.test("x.commitResetSession(a)")).toBe(true);
+    expect(/\.commitResetSession\(/.test("x.commitStockCountSession(a)")).toBe(false);
+    expect(RESET_START.test("s.startStockCountSession(d, u, {\n  reset: { a } })")).toBe(true);
+    expect(RESET_START.test("s.startStockCountSession(d, u)")).toBe(false);
   });
 });
