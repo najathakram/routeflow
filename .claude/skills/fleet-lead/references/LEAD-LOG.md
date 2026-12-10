@@ -4651,9 +4651,9 @@ Format: `## <date> <anchor>` then `- what:` `- cause:` `- guard:` `- rule:` (opt
 - guard: Lead runs git show origin/master:<file> on the refusal path:line before putting any effort estimate in an owner box; the box option cites that path:line
 
 ## 2026-12-04 #5034
-- what: #5034 (docs: 296 LEAD-LOG entries) merged with CI 3/3 and turned master red: no-fable-routing-self-test flags LEAD-LOG.md:3270/:3286; it broke every verify-chain (#5035 chain red, PR-3b pre-push refused after 39 min)
+- what: #5034 (docs: 296 LEAD-LOG entries) merged with CI 3/3 and turned master red: the retired-model routing pin self-test flags LEAD-LOG.md:3270/:3286; it broke every verify-chain (#5035 chain red, PR-3b pre-push refused after 39 min)
 - cause: The docs-only CI path for .claude/ files does not run the verify-chain self-tests that scan those files; the Mac read and leak-check do not run repo guards
-- guard: Docs PRs touching .claude/** run the no-fable-routing and verify-chain self-tests in CI (path filter), and the gated-merge script refuses a .claude/** PR with no chain-lane result
+- guard: Docs PRs touching .claude/** run the retired-model routing pin and verify-chain self-tests in CI (path filter), and the gated-merge script refuses a .claude/** PR with no chain-lane result
 - rule: A docs PR that touches files a repo guard scans must run that guard before merge
 
 ## 2026-12-04 B1659
