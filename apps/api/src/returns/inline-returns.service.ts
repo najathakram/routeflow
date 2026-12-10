@@ -25,6 +25,7 @@
  * body onto a validated DTO, MED-5/6/7 are documented at their own call sites below.
  */
 import { numberYear } from "../common/number-year";
+import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import {
   INLINE_RETURN_KEY_REUSED_WITH_DIFFERENT_ITEMS,
   assertReplayItems,
@@ -1132,7 +1133,10 @@ export class InlineReturnsService {
     if (door !== "credit-memo" || !out?.creditNoteId) return out;
     return {
       ...out,
-      autoApplyResult: await this.creditNotes.autoApplyMemoAcrossInvoices(out.creditNoteId),
+      autoApplyResult: await this.creditNotes.autoApplyMemoAcrossInvoices(
+        out.creditNoteId,
+        SYSTEM_RECORDER,
+      ),
     };
   }
 
@@ -1390,7 +1394,7 @@ export class InlineReturnsService {
         data: { orderId: fresh.orderId, creditNoteId: minted.id, amount: intent },
       });
     }
-    await this.creditNotes.settleOrderCreditsInTx(tx, fresh.orderId, tenantId);
+    await this.creditNotes.settleOrderCreditsInTx(tx, fresh.orderId, SYSTEM_RECORDER, tenantId);
     return minted;
   }
 

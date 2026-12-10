@@ -15,6 +15,7 @@ import {
   Body,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
+import { recorderOf } from "../invoices/payment-row-writer";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -55,7 +56,12 @@ export class ImportController {
   @UseInterceptors(FileInterceptor("file", { limits: uploadLimits(MB(50)) }))
   importInvoices(@UploadedFile() file: Express.Multer.File, @CurrentUser() user: JwtPayload) {
     if (!file) throw new BadRequestException("No file uploaded");
-    return this.importService.importInvoices(file.buffer, user.sub, user.impersonatedBy);
+    return this.importService.importInvoices(
+      file.buffer,
+      user.sub,
+      recorderOf(user, "IMPORT"),
+      user.impersonatedBy,
+    );
   }
 
   @Post("payments")
@@ -63,7 +69,7 @@ export class ImportController {
   @UseInterceptors(FileInterceptor("file", { limits: uploadLimits(MB(10)) }))
   importPayments(@UploadedFile() file: Express.Multer.File, @CurrentUser() user: JwtPayload) {
     if (!file) throw new BadRequestException("No file uploaded");
-    return this.importService.importPayments(file.buffer, user.sub);
+    return this.importService.importPayments(file.buffer, user.sub, recorderOf(user, "IMPORT"));
   }
 
   @Post("expenses")

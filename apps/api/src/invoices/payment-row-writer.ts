@@ -1,4 +1,5 @@
-import { PAYMENT_RECORDED_VIA_VALUES, type PaymentRecordedVia } from "@routeflow/types";
+import { PaymentRecordedVia as PaymentRecordedViaEnum } from "@prisma/client";
+import type { PaymentRecordedVia } from "@routeflow/types";
 import type { AuditTx } from "../audit/audit-event";
 import { auditPaymentEvent } from "./payment-audit";
 
@@ -14,10 +15,13 @@ import { auditPaymentEvent } from "./payment-audit";
  * guard, clamp or refusal; an overpayment stays customer credit.
  */
 
+/** The channels whose rows always carry a signed-in user (every channel except the two below). */
+type UserVia = Exclude<PaymentRecordedVia, "BUYER_ONLINE" | "SYSTEM">;
+
 /** Who recorded a row. STAFF, DRIVER, COUNTER and IMPORT carry a user; BUYER_ONLINE may carry none only at the card settle; SYSTEM never has one. */
 export type PaymentRecorder =
   | {
-      via: "STAFF" | "DRIVER" | "COUNTER" | "IMPORT";
+      via: UserVia;
       userId: string;
       /** The platform admin behind the request (a support session, or a SUPER_ADMIN acting directly): the door writes one support audit row. */
       impersonatedBy?: string | null;
@@ -31,7 +35,7 @@ export const SYSTEM_RECORDER: PaymentRecorder = { via: "SYSTEM", userId: null };
 export const BUYER_CARD_RECORDER: PaymentRecorder = { via: "BUYER_ONLINE", userId: null };
 
 /** The surface a request came through; `recorderOf` is the one mapping from it (and the signed-in user) to a recorder. */
-export type RecorderSurface = "STAFF" | "COUNTER" | "STOP" | "IMPORT" | "BUYER_APPROVAL";
+export type RecorderSurface = Exclude<UserVia, "DRIVER"> | "STOP" | "BUYER_APPROVAL";
 
 /** The part of the signed-in principal the mapping reads (a `JwtPayload` fits). */
 export type RecorderUser = {
@@ -40,12 +44,10 @@ export type RecorderUser = {
   impersonatedBy?: string | null;
 };
 
-const VIA_OF_SURFACE: Record<Exclude<RecorderSurface, "STOP">, PaymentRecordedVia> = {
-  STAFF: "STAFF",
-  COUNTER: "COUNTER",
-  IMPORT: "IMPORT",
-  BUYER_APPROVAL: "BUYER_ONLINE",
-};
+function viaOfSurface(surface: Exclude<RecorderSurface, "STOP">): PaymentRecordedVia {
+  if (surface === "BUYER_APPROVAL") return "BUYER_ONLINE";
+  return surface; // STAFF, COUNTER and IMPORT are named alike on both sides
+}
 
 /**
  * The one mapping from the request's user and surface to the recorder. A stop is DRIVER for a driver, STAFF for an
@@ -58,7 +60,7 @@ export function recorderOf(
   surface: RecorderSurface,
 ): PaymentRecorder {
   const via: PaymentRecordedVia =
-    surface === "STOP" ? (user?.role === "DRIVER" ? "DRIVER" : "STAFF") : VIA_OF_SURFACE[surface];
+    surface === "STOP" ? (user?.role === "DRIVER" ? "DRIVER" : "STAFF") : viaOfSurface(surface);
   const admin = user?.impersonatedBy ?? (user?.role === "SUPER_ADMIN" ? (user.sub ?? null) : null);
   return {
     via,
@@ -67,7 +69,9 @@ export function recorderOf(
   } as PaymentRecorder;
 }
 
-const NEEDS_USER: ReadonlySet<string> = new Set(["STAFF", "DRIVER", "COUNTER", "IMPORT"]);
+const NEEDS_USER: ReadonlySet<string> = new Set(
+  Object.values(PaymentRecordedViaEnum).filter((v) => v !== "BUYER_ONLINE" && v !== "SYSTEM"),
+);
 
 /** Throws `PAYMENT_RECORDER_REQUIRED` unless `by` is a well-formed recorder. Programming error: a plain Error, never a 4xx. */
 export function assertRecorder(by: unknown): asserts by is PaymentRecorder {
@@ -77,7 +81,7 @@ export function assertRecorder(by: unknown): asserts by is PaymentRecorder {
   const ok =
     !!r &&
     typeof via === "string" &&
-    (PAYMENT_RECORDED_VIA_VALUES as readonly string[]).includes(via) &&
+    (Object.values(PaymentRecordedViaEnum) as string[]).includes(via) &&
     (NEEDS_USER.has(via)
       ? typeof userId === "string" && userId !== ""
       : via === "SYSTEM"

@@ -10,6 +10,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { createHash } from "crypto";
+import { recorderOf } from "../../invoices/payment-row-writer";
 import { mayCompleteAtCounter, roundMoney, confirmedRemaining } from "@routeflow/pricing";
 import type { PickupCompleteResponse, PickupEmailOutcome } from "@routeflow/types";
 import { OrderStatus } from "@prisma/client";
@@ -804,6 +805,7 @@ export class PickupCompleteService {
               ...(paidAt ? { paidAt } : {}),
             } as never,
             {
+              by: recorderOf(user, "COUNTER"), // W-1503 K2a
               paymentGroupId: pickupTenderGroupId(orderId),
               tillLockHeld: TILL_LOCK_HELD,
               refDedupe: tenderRefDedupe(user, payment),

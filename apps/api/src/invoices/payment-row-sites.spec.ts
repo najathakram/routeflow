@@ -64,7 +64,7 @@ const NESTED_RELATIONS = ["payments", "invoicePayments", "applications"];
  */
 const SAFE_UPDATE_KEYS = ["checkDate"];
 /** Shrink-only cap on the number of write sites. Lower it with the row it removes; never raise it. */
-const TOTAL = 37;
+const TOTAL = 29;
 
 const kindOfMethod = (m: string): SiteKind =>
   /^(create|upsert|connect)/.test(m)
@@ -256,52 +256,22 @@ const SC = "apps/api/scripts";
 
 /** Every InvoicePayment write site, with its class and the PR that removes it. Shrink-only. */
 const ROWS: Record<string, Row> = {
-  // 12 creates: all go through the one door in K2a
-  [`${A}/bookkeeping/bookkeeping.service.ts::writeLedgerPayment::invoicePayment.create`]: {
+  // The creates: every src create goes through the one door (K2a); the three scripts stamp SYSTEM as a literal.
+  [`${A}/invoices/payment-row-writer.ts::createPaymentRowInTx::invoicePayment.create`]: {
     kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/credit-notes/credit-notes.service.ts::applyCreditInTx::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/customers/customers.service.ts::applyAdvancePaymentToInvoiceLocked::invoicePayment.create`]:
-    { kind: "create", removedBy: K2A },
-  [`${A}/import/import.service.ts::importInvoices::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/import/import.service.ts::importInvoices::invoicePayment.create#2`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/import/import.service.ts::importPayments::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/invoices/delivery-payment-writer.ts::recordDeliveryPayment::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/invoices/invoice-payments.ts::writeInvoicePayment::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/invoices/standalone-payment-writer.ts::writeStandalonePayment::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
+    removedBy: "kept: the one row door (K2a)",
   },
   [`${SC}/backfill-invoice-payments.js::main::invoicePayment.create`]: {
     kind: "create",
-    removedBy: K2A,
+    removedBy: "kept: script, stamps SYSTEM (K2a)",
   },
   [`${SC}/demo-seed.js::writeInvoicesAndPayments::invoicePayment.create`]: {
     kind: "create",
-    removedBy: K2A,
+    removedBy: "kept: script, stamps SYSTEM (K2a)",
   },
   [`${SC}/e2e-seed.js::ensureBetaStateFixtures::nested payments.create`]: {
     kind: "create",
-    removedBy: K2A,
+    removedBy: "kept: script, stamps SYSTEM (K2a)",
   },
   // 10 deletes: wallet-row releases and the order-delete teardown are audited in K3; tenant wipes stay
   [`${A}/credit-notes/credit-notes.service.ts::restoreCreditFromPaymentInTx::invoicePayment.delete`]:

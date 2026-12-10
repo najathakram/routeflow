@@ -363,6 +363,8 @@ async function postCustomerChunk(
             receivedAt: docDate,
             legacyDocumentId: item.marker,
           },
+          // W-1503 K2a: the user who ran the import (a platform admin acting directly has no tenant user: its own id)
+          { via: "IMPORT", userId: (actor.userId ?? actor.impersonatedBy) as string },
           { refs: [{ type: "Customer", id: customerId }], via: "IMPORT", actor },
         );
         await writePostedRef(tx, tenantId, "PAYMENT", advance.id, item.marker);

@@ -1,4 +1,5 @@
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BUYER_CARD_RECORDER, recorderOf } from "../invoices/payment-row-writer";
 import { sellerDisplayName } from "../common/seller-display-name";
 import { assertTenantLivePaymentsAllowed } from "../billing/live-payments-wall";
 import { BuyerPaymentRequestStatus, InvoiceStatus, Prisma } from "@prisma/client";
@@ -624,6 +625,7 @@ export class PaymentRequestsService {
         } as any,
         {
           source: "STAFF_ALLOCATION",
+          by: recorderOf({ sub: decidedBy.id }, "BUYER_APPROVAL"), // W-1503 K2a: the approving staff member
           // W-1471 A2: never derived from source: this staff-approved buyer cash was allocated outside the locks.
           allocationCheck: "WITHIN_BALANCE",
           refDedupe,
@@ -966,6 +968,7 @@ export class PaymentRequestsService {
         } as any,
         {
           source: "STRIPE_SETTLE",
+          by: BUYER_CARD_RECORDER, // W-1503 K2a: the buyer paid online; no staff user is in the webhook
           allocationCheck: "WITHIN_BALANCE",
           capturedExternally: capture,
           onDisplaced: (invoiceId, ids) => displacedBy.push({ invoiceId, displaced: ids }),

@@ -8,6 +8,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { FulfillPath } from "@prisma/client";
+import { recorderOf } from "../../invoices/payment-row-writer";
 import { roundMoney, confirmedRemaining } from "@routeflow/pricing";
 import { sumInlineReturnCredit } from "../../returns/inline-return-credit.util";
 import type { CounterSaleResponse, CounterTenderSplitFields } from "@routeflow/types";
@@ -556,6 +557,7 @@ export class CounterSaleService {
                 ...(paidAt ? { paidAt } : {}),
               } as never,
               {
+                by: recorderOf(user, "COUNTER"), // W-1503 K2a
                 tillLockHeld: TILL_LOCK_HELD,
                 paymentAttempt,
                 refDedupe: tenderRefDedupe(user, dto.payment),
