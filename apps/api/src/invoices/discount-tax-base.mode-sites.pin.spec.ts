@@ -213,12 +213,13 @@ const MODE_SITES: Record<string, string[]> = {
   // IF-2p: an items edit's totals (the save and the "What changes" preview, one body) on the invoice's OWN mode; moved
   // out of invoices.service.ts (was its `discountModeOf(locked.invoice)`).
   "apps/api/src/invoices/invoice-edit-figures.ts": ["discountModeOf(invoice)"],
+  // W-1898: findOne moved verbatim out of invoices.service.ts (was its second `discountModeOf(inv)`).
+  "apps/api/src/invoices/invoice-find-one.ts": ["discountModeOf(inv)"],
   "apps/api/src/invoices/invoices.service.ts": [
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(order)",
     "discountModeOf(order)",
-    "discountModeOf(inv)",
     "discountModeOf(inv)",
   ],
   "apps/api/src/invoices/locked-invoice-edit.ts": ["discountModeOf(invoice)"],
