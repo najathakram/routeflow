@@ -517,9 +517,11 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
   /**
    * A function whose locks a CALLER inherits: a lock helper (`lock*`, `with*Lock*`), a `release*InTx` row-lock step, or
    * `deleteOrderInvoice` (its `invoice.delete` row-locks the Invoice; without it `deleteOrder` and the customer merge
-   * drop below two tables and stop being classified at all).
+   * drop below two tables and stop being classified at all), or `teardownOrderInvoicesInTx` (W-1503 K0: `deleteOrder`'s
+   * invoice teardown, moved verbatim; it holds the Invoice locks `deleteOrder` took inline).
    */
-  const HELPER_NAME = /^(?:lock[A-Z]\w*|with\w*Lock\w*|release\w*InTx|deleteOrderInvoice)$/;
+  const HELPER_NAME =
+    /^(?:lock[A-Z]\w*|with\w*Lock\w*|release\w*InTx|deleteOrderInvoice|teardownOrderInvoicesInTx)$/;
   const MODEL: Record<string, Table> = {
     return: "Return",
     order: "Order",

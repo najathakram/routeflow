@@ -74,7 +74,14 @@ const UNAUDITED: Record<string, [number, string]> = {
     "creditNote.updateMany: sourced-credit guard flag",
   ],
   "src/invoices/kept-invoice-lines.ts": [1, "creditNoteItem.updateMany: kept-line relink"],
-  "src/orders/orders.service.ts": [2, "payment/invoicePayment.deleteMany: order delete teardown"],
+  "src/orders/orders.service.ts": [
+    2,
+    "payment.deleteMany: order delete (the till transaction), and the call of teardownOrderInvoicesInTx (W-1503 K0)",
+  ],
+  "src/orders/order-delete-invoices.ts": [
+    1,
+    "invoicePayment.deleteMany: order delete teardown (moved verbatim out of orders.service.ts, W-1503 K0)",
+  ],
   "src/payment-requests/connect-charge-review.service.ts": [
     1,
     "advancePayment.updateMany: connect charge review",

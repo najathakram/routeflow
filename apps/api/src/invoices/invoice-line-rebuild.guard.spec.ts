@@ -12,7 +12,7 @@ const PINS: Record<string, number> = {
   "invoices/invoices.service.ts": 2, // update keep-in-place (matched rows stay), deleteInvoice teardown
   "invoices/kept-invoice-lines.ts": 1, // rebuildKeptItems itself
   "invoices/update-from-order.ts": 1, // staff Update from order: deletes only the chosen rows; a cited line refuses the whole invoice first (CITED)
-  "orders/orders.service.ts": 1, // order delete teardown
+  "orders/order-delete-invoices.ts": 1, // order delete teardown (moved verbatim out of orders.service.ts, W-1503 K0)
   "orders/order-merge-fold.ts": 1, // merge loser DRAFT teardown
   "customers/customers.service.ts": 2, // customer delete teardowns
   "system-config/settings.controller.ts": 1, // tenant wipe

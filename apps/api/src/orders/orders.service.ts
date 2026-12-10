@@ -290,7 +290,7 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { EntitlementsService } from "../billing/entitlements.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
-import { deleteOrderInvoice } from "./order-invoice-delete";
+import { teardownOrderInvoicesInTx } from "./order-delete-invoices";
 import { sumInlineReturnCredit } from "../returns/inline-return-credit.util";
 
 @Injectable()
@@ -4407,11 +4407,8 @@ export class OrdersService implements OnApplicationBootstrap {
    * status, is the gate now. `user` is optional so internal callers keep
    * working (change-requests' abandoned-draft cleanup passes none).
    *
-   * NOT extracted to `order-lifecycle.ts` with its siblings below — it is the one
-   * method in that region with a direct `orderItem`/`invoiceItem` write, which
-   * `unit-line-writers.ast.spec.ts`'s AST scanner only tracks inside a CLASS
-   * method (`ts.isClassDeclaration`); a top-level function in a sibling file is
-   * invisible to it. Kept here so the guard's coverage stays intact.
+   * The invoice teardown is `teardownOrderInvoicesInTx` (`order-delete-invoices.ts`), a listed
+   * `FREE_WRITER_FILES` row in `unit-line-writers.ast.spec.ts`, so the guard still sees its writes.
    */
   async deleteOrder(id: string, user?: JwtPayload) {
     const order = await this.prisma.forTenant().order.findUnique({
@@ -4478,37 +4475,12 @@ export class OrdersService implements OnApplicationBootstrap {
       if (held)
         await this.settleStockForEdit(tx, held.order, held.lines, [], user, { notes: "DELETE" });
       await this.creditNotes.releaseOrderCreditsInTx(tx, id);
-      for (const inv of order.invoices) {
-        await this.invoicesService.releaseWalletPaymentsInTx(tx, inv.id);
-      }
-      // B214: re-assert on post-release state — the releases above revive
-      // (un-spend/un-expire/un-VOID) notes sourced by these invoices; a throw here rolls the
-      // releases back with the tx.
-      // `lockRows` only HERE: the releases above already hold the InvoicePayment/CreditNote rows,
-      // so taking Invoice now puts it LAST — the order voidInvoice uses. Taking it on the
-      // pre-release call would make Invoice first and re-open the 40P01 cycle.
-      await assertNoUnspentSourcedCredits(
-        tx,
-        order.invoices.map((inv) => inv.id),
-        { afterRelease: true, lockRows: true },
-      );
-      // Delete all invoices associated with this order
-      for (const inv of order.invoices) {
-        // B65 (REG-B65): reverse this invoice's regulated-ledger entries
-        // before deleting it — the two sibling teardown paths
-        // (InvoicesService.voidInvoiceInTx, InvoicesService.deleteInvoice)
-        // already do this; this loop hard-deletes invoices directly and was
-        // the one path that skipped it. Zeroed in full (mirrors deleteInvoice, SA-839 INVOICE_ZEROED).
-        await this.ledger.settleRegulatedLedger(tx, { kind: "INVOICE_ZEROED", invoiceId: inv.id });
-        await tx.invoicePayment.deleteMany({ where: { invoiceId: inv.id } });
-        await tx.invoiceItem.deleteMany({ where: { invoiceId: inv.id } });
-        // Sales agents & commissions: this loop hard-deletes invoices WITHOUT
-        // going through InvoicesService.deleteInvoice — without this call an
-        // order-cascade delete would strand or silently destroy accruals.
-        // Throws when claimedAmount > 0 (same guard deleteInvoice enforces).
-        await this.commissionEngine.removeInvoiceCommission(inv.id, tx);
-        await deleteOrderInvoice(tx, inv.id, this.prisma.getTenantId());
-      }
+      await teardownOrderInvoicesInTx(tx, order.invoices, {
+        invoicesService: this.invoicesService,
+        ledger: this.ledger,
+        commissionEngine: this.commissionEngine,
+        getTenantId: () => this.prisma.getTenantId(),
+      });
       if (order.transaction) {
         await tx.transactionItem.deleteMany({ where: { transactionId: order.transaction.id } });
         await tx.payment.deleteMany({ where: { transactionId: order.transaction.id } });

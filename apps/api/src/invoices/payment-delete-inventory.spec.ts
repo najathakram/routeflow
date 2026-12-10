@@ -23,7 +23,9 @@ const SITES: Record<string, string[]> = {
     "UNAPPLY: credit note un-applied (LATER H-7)",
     "UNAPPLY: credit note un-applied, second path (LATER H-7)",
   ],
-  "src/orders/orders.service.ts": ["TEARDOWN: order delete, behind assertNoUnspentSourcedCredits"],
+  "src/orders/order-delete-invoices.ts": [
+    "TEARDOWN: order delete, behind assertNoUnspentSourcedCredits (moved verbatim out of orders.service.ts, W-1503 K0)",
+  ],
   "src/import/import.service.ts": ["TEARDOWN: a re-import replaces its own row"],
   "src/system-config/settings.controller.ts": ["TEARDOWN: tenant data reset"],
   "scripts/demo-seed.js": ["TEARDOWN: demo reseed"],
