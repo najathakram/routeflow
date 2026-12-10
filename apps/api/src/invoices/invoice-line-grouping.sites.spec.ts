@@ -26,6 +26,7 @@ const EXPECTED: Record<string, { seeded: number; nulled: number }> = {
   "invoices/invoices.service.ts": { seeded: 4, nulled: 0 }, // create, split / delivery bill, partial bill, duplicate
   "estimates/estimates.service.ts": { seeded: 1, nulled: 0 }, // estimate convert
   "import/import.service.ts": { seeded: 0, nulled: 1 }, // a historical document is never grouped
+  "invoices/nsf-fee-invoice.ts": { seeded: 0, nulled: 1 }, // W-1903: a returned-check fee invoice has one line, so it is never grouped
   "legacy-import/post/opening-poster.ts": { seeded: 0, nulled: 1 }, // IF-3c: a posted opening balance is never grouped
 };
 

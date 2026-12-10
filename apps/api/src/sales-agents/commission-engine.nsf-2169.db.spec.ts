@@ -38,6 +38,7 @@ describeDb(
     let invoiceId = "";
     let agentId = "";
     let customerId = "";
+    let feeInvoiceId = "";
 
     beforeAll(async () => {
       requireLocalDatabaseUrl();
@@ -129,6 +130,35 @@ describeDb(
         },
       });
       invoiceId = invoice.id;
+
+      // W-1903: a bounced-check fee invoice (order-less, only the stamped NSF line, paid in full)
+      const feeInvoice = await prisma.invoice.create({
+        data: {
+          tenantId,
+          customerId,
+          invoiceNumber: `INV-2169-FEE-${RUN}`,
+          status: "PAID",
+          issueDate: new Date("2026-06-01T00:00:00Z"),
+          subtotal: 25,
+          total: 25,
+          feeForPaymentId: `pay-${RUN}`,
+          items: {
+            create: [
+              {
+                tenantId,
+                description: "Returned check fee",
+                qty: 1,
+                unitPrice: 25,
+                subtotal: 25,
+                productId: null,
+                systemKind: "NSF_FEE" as never,
+              },
+            ],
+          },
+          payments: { create: [{ tenantId, amount: 25, method: "CASH", status: "PAID" }] },
+        },
+      });
+      feeInvoiceId = feeInvoice.id;
     });
 
     afterAll(async () => {
@@ -161,6 +191,16 @@ describeDb(
       // inflates it, proving the real `systemKind: true` select column round-trips correctly.
       expect(Number(accrual!.baseAmount)).toBe(1000);
       expect(Number(accrual!.accruedAmount)).toBe(100);
+    });
+
+    it("W-1903: a paid fee invoice for an agent's customer accrues nothing (base 0.00, payable 0.00)", async () => {
+      await tenantCtx.run(tenantId, () => service.syncInvoiceCommissionSafe(feeInvoiceId));
+      const accrual = await prisma.commissionAccrual.findFirst({
+        where: { tenantId, invoiceId: feeInvoiceId, agentId },
+      });
+      expect(Number(accrual?.baseAmount ?? 0)).toBe(0);
+      expect(Number(accrual?.accruedAmount ?? 0)).toBe(0);
+      expect(Number(accrual?.payableAmount ?? 0)).toBe(0);
     });
   },
 );

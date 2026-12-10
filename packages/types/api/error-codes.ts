@@ -491,6 +491,8 @@ export const API_ERROR_CODES = {
   INVOICE_ALREADY_WRITTEN_OFF: "INVOICE_ALREADY_WRITTEN_OFF",
   /** 409 (W-1797): a money or status writer met a WRITTEN_OFF invoice. Body `{ code, message, door, invoiceNumber }` (+ `amount` where the staff may confirm with `ackWriteOffGrow: true`); `message` is the door's sentence. Nothing was written. */
   INVOICE_WRITTEN_OFF_LOCKED: "INVOICE_WRITTEN_OFF_LOCKED",
+  /** 409 (W-1903): DELETE /invoices/:id on an invoice that bills a returned-check fee. The fee invoice is voided, never deleted: its payment links to it. Nothing written. */
+  NSF_FEE_INVOICE_LINKED: "NSF_FEE_INVOICE_LINKED",
   INVOICE_HAS_CASH_REFUND: "INVOICE_HAS_CASH_REFUND",
   // Order cancel refused: part of the order was refunded in cash (the invoice void keeps INVOICE_HAS_CASH_REFUND).
   ORDER_HAS_CASH_REFUND: "ORDER_HAS_CASH_REFUND",

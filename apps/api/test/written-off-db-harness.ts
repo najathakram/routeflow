@@ -6,6 +6,7 @@ import { TenantContextService } from "../src/tenant/tenant-context.service";
 import { CreditNotesService } from "../src/credit-notes/credit-notes.service";
 import { OrdersService } from "../src/orders/orders.service";
 import { InvoicesService } from "../src/invoices/invoices.service";
+import { NumberingService } from "../src/import/numbering.service";
 import { requireLocalDatabaseUrl } from "../src/common/testing/db-spec";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -52,6 +53,9 @@ export async function buildWrittenOffWorld(file: string) {
     gateway,
     commissionEngine,
     sellingRestrictions: { assertLinesSellable: async () => undefined },
+    // W-1903: the bounce fee invoice reserves a real number and reads the default terms (null config = Net 30)
+    numbering: new NumberingService(prisma),
+    systemConfig: { get: async () => null },
     logger: new Logger("w1797-invoices"),
   });
   const orders: OrdersService = Object.assign(Object.create(OrdersService.prototype), {
@@ -87,6 +91,9 @@ export async function buildWrittenOffWorld(file: string) {
         "order",
         "product",
         "customer",
+        "numberingSequence",
+        "systemConfig",
+        "tenantConfig",
         "user",
       ] as const)
         await (prisma as any)[m].deleteMany(where).catch(swallow);

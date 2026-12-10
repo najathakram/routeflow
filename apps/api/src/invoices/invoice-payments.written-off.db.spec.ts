@@ -3,11 +3,18 @@
  * invoice, a 40.00 CHECK, 60.00 written off. After a refusal the two readers still agree (events 60.00, confirmed
  * balance 60.00); after an ACKNOWLEDGED bank-fact click (owner box 1 (a)) the returned money joins the write-off
  * (events 100.00, balance 100.00). Master: the click succeeds and the readers disagree (events 60.00, balance 100.00).
+ * W-1903: a bank fee on that bounce is billed on its own issued invoice to the same customer (the written-off invoice
+ * never carries it); on any other status the fee stays a line on the invoice, as before.
  *
  * Runs only under the DB lane; every tenant is a throwaway `qa-w1797-*` slug (assertTestTenant).
  */
 import { describeDb } from "../common/testing/db-spec";
 import { buildWrittenOffWorld } from "../../test/written-off-db-harness";
+import {
+  OPEN_BALANCE_INVOICE_SELECT,
+  OPEN_BALANCE_INVOICE_WHERE,
+} from "../customers/open-balance-basis";
+import { statementOutstandingAmount } from "../customers/customer-statement";
 
 describeDb("W-1797: payment doors on a WRITTEN_OFF invoice", () => {
   let w: Awaited<ReturnType<typeof buildWrittenOffWorld>>;
@@ -127,8 +134,19 @@ describeDb("W-1797: payment doors on a WRITTEN_OFF invoice", () => {
     expect(await f.ledger()).toMatchObject({ events: 100, balance: 100 });
   }, 60_000);
 
-  it("3. Mark bounced with a 25.00 NSF fee is refused: total stays 100.00, no fee line, payment not VOID", async () => {
+  /** The INVOICE number sequence's position for a tenant: a refusal must leave it where it was (no burned number). */
+  const seqOf = async (tenantId: string) =>
+    (await w.prisma.numberingSequence.findMany({ where: { tenantId, docType: "INVOICE" } })).reduce(
+      (a, r) => a + r.nextNumber,
+      0,
+    );
+  /** Every invoice that bills this payment's bounce fee (the link column on the invoice side). */
+  const feeInvoices = (paymentId: string) =>
+    w.prisma.invoice.findMany({ where: { feeForPaymentId: paymentId }, include: { items: true } });
+
+  it("3. un-acknowledged bounce with a fee asks for the confirm (door bounce, the amount), writes nothing", async () => {
     const f = await fixture("t3");
+    const before = await seqOf(f.s.tenantId);
     const r = await f.s.refusal(
       f.s.run(() =>
         w.invoices.setCheckStatus(
@@ -140,10 +158,12 @@ describeDb("W-1797: payment doors on a WRITTEN_OFF invoice", () => {
       ),
     );
     expect(r.status).toBe(409);
-    expect(r.body).toMatchObject({ code: LOCKED, door: "bounce-fee" });
+    expect(r.body).toMatchObject({ code: LOCKED, door: "bounce", amount: 40 });
     expect(await f.ledger()).toMatchObject({ events: 60, balance: 60, total: 100 });
     expect((await f.payment())?.status).toBe("PAID");
     expect(await w.prisma.invoiceItem.count({ where: { invoiceId: f.invoice.id } })).toBe(0);
+    expect(await feeInvoices(f.check.id)).toHaveLength(0);
+    expect(await seqOf(f.s.tenantId)).toBe(before);
   }, 60_000);
 
   it("3a. acknowledged bounce: payment VOID, events 100.00 = balance 100.00, total unchanged, still WRITTEN_OFF", async () => {
@@ -165,22 +185,350 @@ describeDb("W-1797: payment doors on a WRITTEN_OFF invoice", () => {
     });
   }, 60_000);
 
-  it("3b. acknowledged bounce WITH a fee is refused (bounce-fee) and writes nothing", async () => {
+  const bounceWithFee = (f: Awaited<ReturnType<typeof fixture>>, fee = 25) =>
+    f.s.run(() =>
+      w.invoices.setCheckStatus(
+        f.invoice.id,
+        f.check.id,
+        { status: "BOUNCED", nsfFeeAmount: fee, ackWriteOffGrow: true } as any,
+        f.s.jwt,
+      ),
+    );
+
+  it("3b. acknowledged bounce with a 25.00 fee bills one SENT fee invoice linked both ways", async () => {
     const f = await fixture("t3b");
-    const r = await f.s.refusal(
-      f.s.run(() =>
+    const send = jest.spyOn(w.invoices, "send");
+    let res: any;
+    try {
+      res = await bounceWithFee(f);
+    } finally {
+      send.mockRestore();
+    }
+    const p = await f.payment();
+    expect(p).toMatchObject({ status: "VOID", checkStatus: "BOUNCED" });
+    expect(Number(p?.nsfFeeAmount)).toBe(25);
+    const fees = await feeInvoices(f.check.id);
+    expect(fees).toHaveLength(1);
+    const fee = fees[0];
+    expect(p?.nsfFeeInvoiceId).toBe(fee.id);
+    expect(res.feeInvoice).toMatchObject({ id: fee.id, invoiceNumber: fee.invoiceNumber });
+    expect(fee).toMatchObject({
+      customerId: f.s.customer.id,
+      tenantId: f.s.tenantId,
+      orderId: null,
+      status: "SENT",
+      feeForPaymentId: f.check.id,
+    });
+    expect(fee.sentAt).not.toBeNull();
+    expect([Number(fee.subtotal), Number(fee.taxAmount), Number(fee.total)]).toEqual([25, 0, 25]);
+    expect(fee.items).toHaveLength(1);
+    expect(fee.items[0].systemKind).toBe("NSF_FEE");
+    expect(Number(fee.items[0].qty)).toBe(1);
+    expect([Number(fee.items[0].taxRate), Number(fee.items[0].subtotal)]).toEqual([0, 25]);
+    // the written-off invoice is untouched: the returned 40.00 joined its write-off, the fee did not
+    expect(await f.ledger()).toMatchObject({
+      events: 100,
+      balance: 100,
+      total: 100,
+      status: "WRITTEN_OFF",
+    });
+    expect(await w.prisma.invoiceItem.count({ where: { invoiceId: f.invoice.id } })).toBe(0);
+    expect(send).not.toHaveBeenCalled(); // no send(): no notice, no email, no credit sweep
+  }, 60_000);
+
+  /** The customer's open balance on the statement's own basis. */
+  const openBalance = async (tenantId: string, customerId: string) =>
+    statementOutstandingAmount(
+      await w.prisma.invoice.findMany({
+        where: { tenantId, customerId, ...OPEN_BALANCE_INVOICE_WHERE },
+        select: OPEN_BALANCE_INVOICE_SELECT,
+      }),
+      null,
+    );
+
+  it("3d. the open balance rises by 25.00 and an open credit memo stays unapplied", async () => {
+    const f = await fixture("t3d");
+    const memo = await w.prisma.creditNote.create({
+      data: {
+        tenantId: f.s.tenantId,
+        customerId: f.s.customer.id,
+        creditNoteNumber: `CN-W1903-${f.s.tenantId.slice(0, 8)}`,
+        amount: 30,
+        status: "ISSUED",
+      },
+    });
+    const before = await openBalance(f.s.tenantId, f.s.customer.id);
+    await bounceWithFee(f);
+    expect(
+      Math.round((await openBalance(f.s.tenantId, f.s.customer.id)) * 100 - before * 100),
+    ).toBe(2500);
+    const after = await w.prisma.creditNote.findUnique({ where: { id: memo.id } });
+    expect(Number(after?.amountUsed)).toBe(0);
+    const [fee] = await feeInvoices(f.check.id);
+    expect(await w.prisma.invoicePayment.count({ where: { invoiceId: fee.id } })).toBe(0);
+  }, 60_000);
+
+  it("3e. a credit-enforced tenant with the customer over the limit still bills the fee (no credit gate)", async () => {
+    const f = await fixture("t3e");
+    await w.prisma.customer.update({ where: { id: f.s.customer.id }, data: { creditLimit: 10 } });
+    await w.prisma.systemConfig.create({
+      data: { tenantId: f.s.tenantId, key: "credit_limit.enforce_new_orders", value: "true" },
+    });
+    await f.s.invoiceWithOrder(500, 0, "SENT"); // the customer owes far over a 10.00 limit
+    const res = await bounceWithFee(f);
+    expect(res.success).toBe(true);
+    const fees = await feeInvoices(f.check.id);
+    expect(fees).toHaveLength(1);
+    expect(fees[0].status).toBe("SENT");
+  }, 60_000);
+
+  it("3f. a tax-exempt and a taxed customer both get tax 0.00 and total 25.00 on the fee invoice", async () => {
+    const exempt = await fixture("t3fx");
+    await w.prisma.customer.update({
+      where: { id: exempt.s.customer.id },
+      data: { isTaxExempt: true },
+    });
+    const taxed = await fixture("t3ft", { total: 107, tax: 7 });
+    await w.prisma.customer.update({
+      where: { id: taxed.s.customer.id },
+      data: { isTaxExempt: false },
+    });
+    for (const f of [exempt, taxed]) {
+      await bounceWithFee(f);
+      const [fee] = await feeInvoices(f.check.id);
+      expect([Number(fee.taxAmount), Number(fee.total)]).toEqual([0, 25]);
+    }
+  }, 60_000);
+
+  it("3g. a deleted, walk-in or supplier-only customer keeps the refusal (bounce-fee) and burns no number", async () => {
+    const variants: Array<[string, Record<string, unknown>]> = [
+      ["deleted", { deletedAt: new Date() }],
+      ["walkin", { isWalkIn: true }],
+      ["supplier", { supplierOnly: true }],
+    ];
+    for (const [label, data] of variants) {
+      const f = await fixture(`t3g-${label}`);
+      await w.prisma.customer.update({ where: { id: f.s.customer.id }, data });
+      const before = await seqOf(f.s.tenantId);
+      const r = await f.s.refusal(bounceWithFee(f));
+      expect([label, r.status, r.body?.door]).toEqual([label, 409, "bounce-fee"]);
+      expect(r.body).toMatchObject({ code: LOCKED });
+      expect([label, (await f.payment())?.status]).toEqual([label, "PAID"]);
+      expect(await feeInvoices(f.check.id)).toHaveLength(0);
+      expect(await seqOf(f.s.tenantId)).toBe(before);
+    }
+  }, 120_000);
+
+  it("3h. an unsound ledger (events differ from the balance), acknowledged, with a fee asks the bounce door and burns no number", async () => {
+    const s = await w.seed("t3h");
+    const { invoice } = await s.invoiceWithOrder(100, 0, "WRITTEN_OFF"); // legacy row: no write-off events
+    const check = await s.pay(invoice.id, 40, "CHECK");
+    const before = await seqOf(s.tenantId);
+    const r = await s.refusal(
+      s.run(() =>
         w.invoices.setCheckStatus(
-          f.invoice.id,
-          f.check.id,
+          invoice.id,
+          check.id,
           { status: "BOUNCED", nsfFeeAmount: 25, ackWriteOffGrow: true } as any,
-          f.s.jwt,
+          s.jwt,
         ),
       ),
     );
     expect(r.status).toBe(409);
-    expect(r.body).toMatchObject({ code: LOCKED, door: "bounce-fee" });
-    expect(await f.ledger()).toMatchObject({ events: 60, balance: 60, total: 100 });
-    expect((await f.payment())?.status).toBe("PAID");
+    expect(r.body).toMatchObject({ code: LOCKED, door: "bounce" });
+    expect((await w.prisma.invoicePayment.findUnique({ where: { id: check.id } }))?.status).toBe(
+      "PAID",
+    );
+    expect(await feeInvoices(check.id)).toHaveLength(0);
+    expect(await seqOf(s.tenantId)).toBe(before);
+  }, 60_000);
+
+  it("3i. two concurrent acknowledged bounces with a fee on one payment: one wins, one is refused, one fee invoice", async () => {
+    const f = await fixture("t3i");
+    const settled = await Promise.allSettled([bounceWithFee(f), bounceWithFee(f)]);
+    const ok = settled.filter((x) => x.status === "fulfilled");
+    const bad = settled.filter((x) => x.status === "rejected") as PromiseRejectedResult[];
+    expect([ok.length, bad.length]).toEqual([1, 1]);
+    expect(bad[0].reason?.getStatus?.()).toBe(400);
+    expect(String(bad[0].reason?.message)).toContain("Payment is voided");
+    const fees = await feeInvoices(f.check.id);
+    expect(fees).toHaveLength(1);
+    // one link, no orphan: the payment points at that one invoice, and the customer holds no other fee invoice
+    expect((await f.payment())?.nsfFeeInvoiceId).toBe(fees[0].id);
+    const customerFeeInvoices = await w.prisma.invoice.count({
+      where: { customerId: f.invoice.customerId, feeForPaymentId: { not: null } },
+    });
+    expect(customerFeeInvoices).toBe(1);
+    // numbers: the winner's, plus at most the loser's (reserved off the transaction before the race was lost): a gap of 0 or 1
+    const minted = Number(fees[0].invoiceNumber.match(/(\d+)$/)?.[1]);
+    const gap = (await seqOf(f.s.tenantId)) - minted - 1;
+    expect([0, 1]).toContain(gap);
+  }, 60_000);
+
+  it("3i2. replay: a second acknowledgement of the same bounce mints no number and writes nothing", async () => {
+    const f = await fixture("t3i2");
+    await bounceWithFee(f);
+    const [fee] = await feeInvoices(f.check.id);
+    const seqAfterFirst = await seqOf(f.s.tenantId);
+    const itemsBefore = await w.prisma.invoiceItem.count({ where: { invoiceId: f.invoice.id } });
+    const r = await f.s.refusal(f.s.run(() => bounceWithFee(f)));
+    expect(r.status).toBe(400);
+    expect(String(r.body?.message)).toContain("Payment is voided");
+    expect(await seqOf(f.s.tenantId)).toBe(seqAfterFirst); // the plan saw a voided payment: no number reserved
+    expect(await feeInvoices(f.check.id)).toHaveLength(1);
+    expect((await f.payment())?.nsfFeeInvoiceId).toBe(fee.id);
+    expect(await w.prisma.invoiceItem.count({ where: { invoiceId: f.invoice.id } })).toBe(
+      itemsBefore,
+    );
+  }, 60_000);
+
+  it("3i3. a race lost AFTER the number was reserved burns exactly that one number and writes nothing", async () => {
+    const f = await fixture("t3i3");
+    const before = await seqOf(f.s.tenantId);
+    // the other click wins between the plan's reservation and the transaction: void the check right after the number is minted
+    const mintOne = w.invoices.nextInvoiceNumber.bind(w.invoices);
+    const mint = jest.spyOn(w.invoices, "nextInvoiceNumber").mockImplementationOnce(async () => {
+      const n = await mintOne();
+      await w.prisma.invoicePayment.update({
+        where: { id: f.check.id },
+        data: { status: "VOID", checkStatus: "BOUNCED" },
+      });
+      return n;
+    });
+    let r: any;
+    try {
+      r = await f.s.refusal(f.s.run(() => bounceWithFee(f)));
+    } finally {
+      mint.mockRestore();
+    }
+    expect(r.status).toBe(400);
+    expect(await feeInvoices(f.check.id)).toHaveLength(0);
+    expect((await f.payment())?.nsfFeeInvoiceId).toBeNull();
+    // the number is reserved outside the transaction, so it is NOT restored: one number consumed, no invoice carries it (a gap)
+    expect(await seqOf(f.s.tenantId)).toBeGreaterThan(before);
+  }, 60_000);
+
+  it("3j. a retried transaction reuses the reserved number (one number, not two)", async () => {
+    const f = await fixture("t3j");
+    const sync = (w.invoices as any).commissionEngine.syncInvoiceCommissionSafe as jest.Mock;
+    let calls = 0;
+    sync.mockRejectedValueOnce(Object.assign(new Error("write conflict"), { code: "P2034" }));
+    try {
+      await bounceWithFee(f);
+      calls = sync.mock.calls.length;
+    } finally {
+      sync.mockReset();
+      sync.mockResolvedValue(undefined);
+    }
+    expect(calls).toBeGreaterThanOrEqual(3); // the written-off invoice's sync failed once, then both ran on the retry
+    expect(await feeInvoices(f.check.id)).toHaveLength(1);
+    // one number reserved: the sequence stands one past the fee invoice's own number (a re-reserve on the retry would leave a gap)
+    const [fee] = await feeInvoices(f.check.id);
+    const minted = Number(fee.invoiceNumber.match(/(\d+)$/)?.[1]);
+    expect((await seqOf(f.s.tenantId)) - minted).toBe(1);
+  }, 60_000);
+
+  it("3k. the fee invoice number takes the tenant-local year at 23:30 on 31 December", async () => {
+    const f = await fixture("t3k");
+    await w.prisma.tenantConfig.create({
+      data: { tenantId: f.s.tenantId, timezone: "America/New_York" },
+    });
+    // 23:30 on 31 Dec 2026 in New York is already 2027 in UTC; only Date is faked (the pg pool keeps its timers).
+    jest.useFakeTimers({
+      now: new Date("2027-01-01T04:30:00.000Z"),
+      doNotFake: [
+        "hrtime",
+        "nextTick",
+        "performance",
+        "queueMicrotask",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+        "requestIdleCallback",
+        "cancelIdleCallback",
+        "setImmediate",
+        "clearImmediate",
+        "setInterval",
+        "clearInterval",
+        "setTimeout",
+        "clearTimeout",
+      ],
+    });
+    try {
+      await bounceWithFee(f);
+    } finally {
+      jest.useRealTimers();
+    }
+    const [fee] = await feeInvoices(f.check.id);
+    expect(fee.invoiceNumber).toMatch(/^INV-2026-/);
+  }, 60_000);
+
+  it("3l2. the link key is absent, never null, when the fee stays on the invoice: an existing link survives the bounce", async () => {
+    const s = await w.seed("t3l2");
+    const { invoice } = await s.invoiceWithOrder(100, 0, "PARTIAL");
+    const check = await s.pay(invoice.id, 40, "CHECK");
+    await w.prisma.invoicePayment.update({
+      where: { id: check.id },
+      data: { nsfFeeInvoiceId: "legacy-link" },
+    });
+    await s.run(() =>
+      w.invoices.setCheckStatus(
+        invoice.id,
+        check.id,
+        { status: "BOUNCED", nsfFeeAmount: 25 } as any,
+        s.jwt,
+      ),
+    );
+    const p = await w.prisma.invoicePayment.findUnique({ where: { id: check.id } });
+    expect([p?.status, p?.nsfFeeInvoiceId]).toEqual(["VOID", "legacy-link"]);
+  }, 60_000);
+
+  it("3m. the fee invoice takes the customer's default terms, the tenant's terms text, and no notes", async () => {
+    const f = await fixture("t3m");
+    await w.prisma.tenantConfig.create({
+      data: {
+        tenantId: f.s.tenantId,
+        invoiceTerms: "Fee terms text",
+        invoiceNotes: "Tenant default note",
+      },
+    });
+    await w.prisma.customer.update({
+      where: { id: f.invoice.customerId },
+      data: { defaultPaymentTerms: "Net 15" },
+    });
+    await bounceWithFee(f);
+    const [fee] = await feeInvoices(f.check.id);
+    expect(fee.paymentTermsLabel).toBe("Net 15");
+    expect(fee.terms).toBe("Fee terms text");
+    expect(fee.notes).toBeNull();
+    // due 15 calendar days after the issue day, the same arithmetic as an order-built invoice
+    const days = (Number(fee.dueDate) - Number(fee.issueDate)) / 86_400_000;
+    expect(days).toBe(15);
+  }, 60_000);
+
+  it("3l. guard: a bounce with a fee on an open invoice still adds the fee line to that invoice (no fee invoice)", async () => {
+    const s = await w.seed("t3l");
+    const { invoice } = await s.invoiceWithOrder(100, 0, "PARTIAL");
+    const check = await s.pay(invoice.id, 40, "CHECK");
+    await s.run(() =>
+      w.invoices.setCheckStatus(
+        invoice.id,
+        check.id,
+        { status: "BOUNCED", nsfFeeAmount: 25 } as any,
+        s.jwt,
+      ),
+    );
+    const inv = await w.prisma.invoice.findUnique({
+      where: { id: invoice.id },
+      include: { items: true },
+    });
+    expect(Number(inv?.total)).toBe(125);
+    expect(inv?.items).toHaveLength(1);
+    expect(inv?.items[0].systemKind).toBe("NSF_FEE");
+    expect(Number(inv?.items[0].qty)).toBe(1);
+    expect([Number(inv?.items[0].taxRate), Number(inv?.items[0].subtotal)]).toEqual([0, 25]);
+    expect(await feeInvoices(check.id)).toHaveLength(0);
+    const p = await w.prisma.invoicePayment.findUnique({ where: { id: check.id } });
+    expect([p?.status, p?.nsfFeeInvoiceId]).toEqual(["VOID", null]);
   }, 60_000);
 
   it("3c. DEPOSITED and CLEARED stay allowed on a WRITTEN_OFF invoice (they move no balance)", async () => {
