@@ -456,3 +456,26 @@ test("no job reads refs/pull/*/merge; the PR tree is head merged into master fet
     "lanes, Parity, Verify",
   );
 });
+
+test("I-249: repo-hygiene is a weekly read-only report: no write permission, no delete, close or comment", () => {
+  const w = workflows.find((x) => x.file === "repo-hygiene.yml");
+  assert.ok(w, "repo-hygiene.yml is missing");
+  assert.match(w.text, /^ {4}- cron: "0 6 \* \* 1"/m, "weekly, Monday 06:00 UTC");
+  assert.match(w.text, /^ {2}workflow_dispatch:/m);
+  assert.doesNotMatch(w.text, /^ {2}(push|pull_request(_target)?):/m, "schedule and dispatch only");
+  assert.match(w.text, /^permissions:\n {2}contents: read\n {2}pull-requests: read\n/m);
+  assert.doesNotMatch(w.text, /: write\b/, "no write permission");
+  assert.match(w.text, /janitor\.mjs --stale-branches --md >> "\$GITHUB_STEP_SUMMARY"/);
+  assert.match(w.text, /timeout-minutes: [1-5]\b/, "one cheap job");
+  assert.equal((w.text.match(/^ {2}\w[\w-]*:\n {4}name:/gm) ?? []).length, 1, "exactly one job");
+  assert.doesNotMatch(w.text, /npm (ci|install)/, "no installs");
+  // Executable lines only (the header comment names what the job never does).
+  const code = w.text
+    .split("\n")
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  assert.doesNotMatch(
+    code,
+    /branch -[dD]\b|push\s+(\S+\s+)?--delete|worktree remove|update-ref -d|remote prune|gh pr (close|comment|edit)|gh api\b.*-X\s*(DELETE|POST|PATCH)/,
+  );
+});

@@ -37,6 +37,12 @@ import {
   meetsThreshold,
   findOrphanWorktreeDirs,
   findStaleBranches,
+  classifyBranch,
+  parseWorktreeBranches,
+  stalePrs,
+  buildBranchReport,
+  renderBranchReportMd,
+  BRANCH_CLASSES,
   isMergedEvidence,
   unpushedAfterEvidence,
   keptOnOriginEvidence,
@@ -431,6 +437,118 @@ t(
     assert.deepEqual(stale, ["feature/a"]);
   },
 );
+
+// I-249: the branch hygiene report. Pure fixtures; a wrong class could lead a human to delete unique work.
+{
+  const NOW = Date.parse("2026-12-10T12:00:00Z");
+  const old = NOW - 10 * 86_400_000;
+  const base = {
+    name: "fix/x",
+    scope: "remote",
+    protectedBranch: false,
+    checkedOut: false,
+    openPr: false,
+    mergedPrCoversTip: false,
+    closedPr: false,
+    uniqueCount: 3,
+    unpushedUnique: false,
+    tipMs: old,
+  };
+  const cls = (o) => classifyBranch({ ...base, ...o }, NOW);
+  t(
+    "I-249 class: a squash-merged branch whose commits look unique but whose PR is MERGED is SAFE-MERGED",
+    () => {
+      assert.equal(cls({ uniqueCount: 5, mergedPrCoversTip: true, closedPr: true }), "SAFE-MERGED");
+    },
+  );
+  t("I-249 class: a closed-PR branch with commits not on master is REVIEW-UNIQUE", () => {
+    assert.equal(cls({ closedPr: true, uniqueCount: 2 }), "REVIEW-UNIQUE");
+  });
+  t("I-249 class: a branch checked out by a worktree is CHECKED-OUT, even if merged", () => {
+    assert.equal(cls({ checkedOut: true, mergedPrCoversTip: true }), "CHECKED-OUT");
+  });
+  t(
+    "I-249 class: protected beats everything; an open PR keeps a branch whatever its commits",
+    () => {
+      assert.equal(cls({ protectedBranch: true, checkedOut: true }), "PROTECTED");
+      assert.equal(cls({ openPr: true, uniqueCount: 0, mergedPrCoversTip: true }), "KEEP-OPEN-PR");
+    },
+  );
+  t(
+    "I-249 class: nothing unique: closed PR is SAFE-CLOSED-CONTAINED, no PR is SAFE-CONTAINED-NOPR",
+    () => {
+      assert.equal(cls({ uniqueCount: 0, closedPr: true }), "SAFE-CLOSED-CONTAINED");
+      assert.equal(cls({ uniqueCount: 0 }), "SAFE-CONTAINED-NOPR");
+    },
+  );
+  t("I-249 class: a tip under 72 h old is KEEP-RECENT, exactly 72 h is not", () => {
+    assert.equal(cls({ uniqueCount: 0, tipMs: NOW - 71 * 3_600_000 }), "KEEP-RECENT");
+    assert.equal(cls({ uniqueCount: 0, tipMs: NOW - 72 * 3_600_000 }), "SAFE-CONTAINED-NOPR");
+  });
+  t("I-249 class: local commits no origin ref holds are NO-REMOTE-UNIQUE, even when recent", () => {
+    assert.equal(cls({ scope: "local", unpushedUnique: true }), "NO-REMOTE-UNIQUE");
+    assert.equal(cls({ unpushedUnique: true, tipMs: NOW }), "NO-REMOTE-UNIQUE");
+  });
+  t("I-249 class: an unknown unique count or an unreadable date never reads as safe", () => {
+    assert.equal(cls({ uniqueCount: null }), "REVIEW-UNIQUE");
+    assert.equal(cls({ uniqueCount: 0, tipMs: NaN }), "KEEP-RECENT");
+  });
+  t(
+    "I-249 worktree parse: only `branch refs/heads/` lines count; detached trees add nothing",
+    () => {
+      const out = [
+        "worktree /a",
+        "branch refs/heads/fix/a",
+        "",
+        "worktree /b",
+        "detached",
+        "",
+        "worktree /c\r",
+        "branch refs/heads/feat/c\r",
+      ].join("\n");
+      assert.deepEqual([...parseWorktreeBranches(out)].sort(), ["feat/c", "fix/a"]);
+    },
+  );
+  t("I-249 stale PRs: 24 h or older, oldest first; a younger PR is left out", () => {
+    const h = (n) => new Date(NOW - n * 3_600_000).toISOString();
+    const prs = [
+      { number: 1, title: "young", createdAt: h(23), updatedAt: h(1) },
+      { number: 2, title: "old", author: { login: "a" }, createdAt: h(30), updatedAt: h(5) },
+      { number: 3, title: "older", createdAt: h(100), updatedAt: h(100), isDraft: true },
+    ];
+    const out = stalePrs(prs, NOW);
+    assert.deepEqual(
+      out.map((p) => [p.number, p.ageHours, p.idleHours]),
+      [
+        [3, 100, 100],
+        [2, 30, 5],
+      ],
+    );
+    assert.equal(out[0].draft, true);
+  });
+  t(
+    "I-249 report: counts per class, markdown names the classes and says nothing is deleted",
+    () => {
+      const rows = [
+        { ...base, class: "REVIEW-UNIQUE", ageDays: 10 },
+        { ...base, name: "m", class: "SAFE-MERGED", ageDays: 11 },
+      ];
+      const rep = buildBranchReport(rows, [], NOW);
+      assert.equal(rep.counts["REVIEW-UNIQUE"], 1);
+      assert.equal(
+        BRANCH_CLASSES.reduce((n, c) => n + rep.counts[c], 0),
+        2,
+      );
+      const md = renderBranchReportMd(rep);
+      assert.match(md, /Report only: nothing is deleted/);
+      assert.match(md, /SAFE-MERGED/);
+    },
+  );
+  t("I-249 args: --json and --md are accepted by the parser", () => {
+    assert.doesNotThrow(() => J.validateCliArgs(["--stale-branches", "--md"]));
+    assert.doesNotThrow(() => J.validateCliArgs(["--stale-branches", "--json"]));
+  });
+}
 
 // B748 — squash merges without `gh`. GitHub's "Squash and merge" rewrites the branch's work into
 // ONE new commit on master, so the branch tip is never an ancestor and `tipOnMainline` is false:
