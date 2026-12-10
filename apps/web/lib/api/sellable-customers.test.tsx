@@ -47,6 +47,41 @@ describe("useSellableCustomers", () => {
   });
 });
 
+describe("useSellableCustomers: pending and scope", () => {
+  it("is pending while the inactive count is still loading, so no empty state may show", () => {
+    active = { data: [], meta: { total: 0 } };
+    inactive = undefined;
+    const { result } = renderHook(() => useSellableCustomers({ search: "acme" }));
+    expect(result.current.pending).toBe(true);
+    expect(result.current.inactiveMatches).toBe(0);
+  });
+
+  it("is pending while the active request is loading", () => {
+    active = undefined;
+    const { result } = renderHook(() => useSellableCustomers({ search: "acme" }));
+    expect(result.current.pending).toBe(true);
+  });
+
+  it("is not pending once both answered, or when an active customer matches", () => {
+    active = { data: [], meta: { total: 0 } };
+    expect(renderHook(() => useSellableCustomers({ search: "acme" })).result.current.pending).toBe(
+      false,
+    );
+    active = { data: [{ id: "c1" }], meta: { total: 1 } };
+    expect(renderHook(() => useSellableCustomers({ search: "acme" })).result.current.pending).toBe(
+      false,
+    );
+  });
+
+  it('scope "all" sends no status and never asks the inactive count', () => {
+    active = { data: [], meta: { total: 0 } };
+    const { result } = renderHook(() => useSellableCustomers({ search: "acme" }, { scope: "all" }));
+    expect(requests).toEqual([{ search: "acme" }]);
+    expect(result.current.inactiveMatches).toBe(0);
+    expect(result.current.pending).toBe(false);
+  });
+});
+
 describe("sellableEmptyText", () => {
   it("says how many inactive customers match", () => {
     expect(sellableEmptyText(0)).toBeNull();

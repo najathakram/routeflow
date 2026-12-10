@@ -703,9 +703,10 @@ export function CounterSaleScreen() {
     data: customersData,
     isFetching: customersFetching,
     inactiveMatches,
+    pending: customersPending,
   } = useSellableCustomers({ search: customerSearch.trim() || undefined });
   const matches = customerSearch.trim() ? (customersData?.data ?? []).slice(0, 6) : [];
-  const customersAnswered = customersData !== undefined && !customersFetching;
+  const customersAnswered = customersData !== undefined && !customersFetching && !customersPending;
   // SA-1071 C3: Enter before a typed search has answered picks nothing and says so.
   const [stillSearching, setStillSearching] = React.useState(false);
   React.useEffect(() => {

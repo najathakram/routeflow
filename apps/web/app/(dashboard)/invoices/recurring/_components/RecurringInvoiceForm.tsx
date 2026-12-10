@@ -45,7 +45,9 @@ function CustomerSearch({
     return () => clearTimeout(t);
   }, [query]);
 
-  const { data, inactiveMatches } = useSellableCustomers({ search: debouncedQuery || undefined });
+  const { data, inactiveMatches, pending } = useSellableCustomers({
+    search: debouncedQuery || undefined,
+  });
   const customers: Customer[] = data?.data ?? [];
 
   React.useEffect(() => {
@@ -101,9 +103,11 @@ function CustomerSearch({
       {open && (
         <div className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg">
           {customers.length === 0 ? (
-            <p className="px-3 py-2 text-sm text-navy/70">
-              {sellableEmptyText(inactiveMatches) ?? "No customers found."}
-            </p>
+            pending ? null : (
+              <p className="px-3 py-2 text-sm text-navy/70">
+                {sellableEmptyText(inactiveMatches) ?? "No customers found."}
+              </p>
+            )
           ) : (
             <ul className="max-h-48 overflow-y-auto">
               {customers.map((c) => (

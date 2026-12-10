@@ -664,6 +664,7 @@ export function CreateOrderModal({
     data: customersData,
     isFetching: customersFetching,
     inactiveMatches,
+    pending: customersPending,
   } = useSellableCustomers({ search: debouncedCustomerSearch || undefined });
   // A term that looks like a scanned code goes through the candidate-aware
   // `scanCode` search instead of raw `search` — a suffix-less wedge scanner
@@ -680,7 +681,10 @@ export function CreateOrderModal({
 
   // The search has an answer (not on its way, not failed): only then is "No customers found." (and Add) true.
   const customersAnswered =
-    debouncedCustomerSearch.length > 0 && customersData !== undefined && !customersFetching;
+    debouncedCustomerSearch.length > 0 &&
+    customersData !== undefined &&
+    !customersFetching &&
+    !customersPending;
   const filteredCustomers = React.useMemo(() => {
     if (!debouncedCustomerSearch) return [];
     return (customersData?.data ?? []).slice(0, 8);

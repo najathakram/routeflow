@@ -615,7 +615,7 @@ export function CreateEstimateModal({
                 className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
               {filteredCustomers.length === 0 &&
-                customerSearch &&
+                debouncedCustomerSearch &&
                 sellableEmptyText(inactiveMatches) && (
                   <p role="status" className="mt-1 text-xs text-navy/70">
                     {sellableEmptyText(inactiveMatches)}
