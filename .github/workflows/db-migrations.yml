@@ -71,6 +71,10 @@ on:
       - "apps/api/src/invoices/allocation-guard.ts"
       # #4569 broke trial-addon-checkout.db.spec.ts on master unseen (billing code only, so no Replay ran).
       - "apps/api/src/billing/**"
+      # W-1889: #5375 changed the tobacco report cron's tenant-zone read and left billing/scale-upgrade-regulated.db.spec.ts
+      # red on master unseen (tobacco code only, so no Replay ran); that spec drives both crons for real.
+      - "apps/api/src/tobacco/**"
+      - "apps/api/src/regulated/**"
       # B667 (#1185 review round 4): recomputeOrderFromInvoices' coverage/orphan-cancel logic
       # lives here, proven only by recompute-order-partial.db.spec.ts -- an edit to this file
       # ALONE (not invoices.service.ts) must still run this lane.
