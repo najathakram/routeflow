@@ -17,7 +17,6 @@ import {
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { createHash } from "node:crypto";
-import { unitNameKey } from "@routeflow/pricing";
 import type {
   StockResetApplyOutcome,
   StockResetOpenCount,
@@ -37,11 +36,12 @@ import {
   readResetMarker,
   resetRequestIdTaken,
 } from "./stock-reset-marker";
-import { resetScopeWhere } from "./stock-reset-resolver";
+import { readOpenCountHolds, readResetProducts } from "./stock-reset-reads";
 import {
   STOCK_RESET_LIMITS,
   assertMayResetScope,
   canonicalResetScope,
+  canonicalResetTarget,
   resetEligibility,
   resetPreviewToken,
   resetTargetPieces,
@@ -56,15 +56,11 @@ export function resetBodyHash(input: {
   reason: string;
   previewToken: string;
 }): string {
-  const target =
-    input.target.qty === 0
-      ? { qty: 0, unitLabel: null }
-      : { qty: input.target.qty, unitLabel: unitNameKey(input.target.unitLabel ?? "") || null };
   return createHash("sha256")
     .update(
       JSON.stringify({
         scope: canonicalResetScope(input.scope),
-        target,
+        target: canonicalResetTarget(input.target),
         includeInactive: input.includeInactive,
         reason: input.reason.trim(),
         previewToken: input.previewToken,
@@ -81,10 +77,11 @@ export class StockResetApplyService {
   ) {}
 
   async apply(user: JwtPayload, dto: StockResetApplyDto): Promise<StockResetApplyOutcome> {
-    const { scope, target, includeInactive } = StockResetService.fromDto(dto);
-    const tenantId = this.prisma.getTenantId();
-    assertMayResetScope(user, tenantId, scope);
-    if (!tenantId) throw new BadRequestException("A tenant context is required.");
+    const { scope, target, includeInactive, tenantId } = StockResetService.begin(
+      this.prisma,
+      user,
+      dto,
+    );
 
     const sessionId = dto.requestId;
     const bodyHash = resetBodyHash({
@@ -317,49 +314,12 @@ export class StockResetApplyService {
     includeInactive: boolean,
   ) {
     const db = this.prisma.forTenant();
-    const where = await resetScopeWhere(db, scope, tenantId);
-    const inScope = await db.product.count({ where });
-    if (inScope > STOCK_RESET_LIMITS.maxProducts) {
-      throw new BadRequestException({
-        code: API_ERROR_CODES.RESET_TOO_MANY_PRODUCTS,
-        message: `This reset covers ${inScope} products. Reset up to ${STOCK_RESET_LIMITS.maxProducts} at a time, by category.`,
-      });
-    }
-    const products = await db.product.findMany({
-      where,
-      orderBy: { id: "asc" },
-      select: {
-        id: true,
-        kind: true,
-        isActive: true,
-        unitsPerBox: true,
-        unit: true,
-        packLabel: true,
-        baseUnitLabel: true,
-        units: { where: { tenantId }, select: { label: true, factorToBase: true } },
-        variants: { where: { tenantId, isActive: true }, select: { id: true }, take: 1 },
-      },
-    });
-    const openLines = products.length
-      ? await db.stockCountLine.findMany({
-          where: {
-            productId: { in: products.map((p) => p.id) },
-            session: { tenantId, status: { in: ["OPEN", "REVIEW"] } },
-          },
-          select: { productId: true, sessionId: true, session: { select: { name: true } } },
-        })
-      : [];
-    const held = new Set(openLines.map((l) => l.productId));
-    const bySession = new Map<string, StockResetOpenCount>();
-    for (const l of openLines) {
-      const row = bySession.get(l.sessionId) ?? {
-        sessionId: l.sessionId,
-        sessionName: l.session.name,
-        productCount: 0,
-      };
-      row.productCount++;
-      bySession.set(l.sessionId, row);
-    }
+    const products = await readResetProducts(db, tenantId, scope);
+    const { held, bySession } = await readOpenCountHolds(
+      db,
+      tenantId,
+      products.map((p: { id: string }) => p.id),
+    );
     const eligible: Array<{ id: string; target: number }> = [];
     for (const p of products) {
       const candidate = {
@@ -371,6 +331,13 @@ export class StockResetApplyService {
       if (resetEligibility(candidate, target, includeInactive)) continue;
       eligible.push({ id: p.id, target: resetTargetPieces(candidate, target) });
     }
-    return { eligible, openCounts: [...bySession.values()] };
+    return {
+      eligible,
+      openCounts: [...bySession.entries()].map(([sessionId, o]) => ({
+        sessionId,
+        sessionName: o.name,
+        productCount: o.products.size,
+      })),
+    };
   }
 }

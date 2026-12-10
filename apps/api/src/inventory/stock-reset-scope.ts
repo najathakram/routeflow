@@ -195,19 +195,22 @@ export function canonicalResetScope(scope: StockResetScope): StockResetScope {
  * PLAN §2.13: sha256 of the canonical scope, the target, includeInactive and the sorted eligible ids. Stock values are
  * left out (they move all day); a product joining or leaving the eligible set changes the token.
  */
+/** The target as a retry repeats it: zero carries no unit label, a number carries the unit's name key. */
+export function canonicalResetTarget(target: StockResetTarget) {
+  return target.qty === 0
+    ? { qty: 0, unitLabel: null }
+    : { qty: target.qty, unitLabel: unitNameKey(target.unitLabel ?? "") || null };
+}
+
 export function resetPreviewToken(input: {
   scope: StockResetScope;
   target: StockResetTarget;
   includeInactive: boolean;
   eligibleIds: readonly string[];
 }): string {
-  const target =
-    input.target.qty === 0
-      ? { qty: 0, unitLabel: null }
-      : { qty: input.target.qty, unitLabel: unitNameKey(input.target.unitLabel ?? "") || null };
   const body = JSON.stringify({
     scope: canonicalResetScope(input.scope),
-    target,
+    target: canonicalResetTarget(input.target),
     includeInactive: input.includeInactive,
     ids: [...input.eligibleIds].sort(),
   });

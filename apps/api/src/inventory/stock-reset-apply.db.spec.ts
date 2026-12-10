@@ -141,4 +141,36 @@ describeDb("Row 562 S2b - the stock reset apply (real Postgres)", () => {
     expect(mine(started)[0]?.impersonatedBy).toBe(w.userId);
     expect(mine(committed)[0]?.impersonatedBy).toBe(w.userId);
   });
+
+  it("T4 a tobacco reset in October leaves September's ending stock alone and is dated today", async () => {
+    const w = await world("t4", 1, 40);
+    const productId = w.idOf(1);
+    await h.A.prisma.product.update({ where: { id: productId }, data: { isTobacco: true } });
+    const september = new Date(Date.UTC(new Date().getUTCFullYear() - 1, 8, 30, 12));
+    const old = await h.A.prisma.stockMovement.create({
+      data: {
+        tenantId: w.tenantId,
+        productId,
+        type: "ADJUSTMENT",
+        quantity: 40,
+        stockAfter: 40,
+        reference: "SEPT-CLOSE",
+        effectiveAt: september,
+        performedById: w.userId,
+      },
+    });
+    const dto = await body(w);
+    const r = await settle(run(w, dto));
+    const after = await h.A.prisma.stockMovement.findUniqueOrThrow({ where: { id: old.id } });
+    const [reset] = await movesOf(w, dto.requestId);
+    console.log(
+      `T4 observed: ok=${r.ok} septStockAfter=${Number(after.stockAfter)} septAt=${after.effectiveAt.toISOString()} resetAt=${reset?.effectiveAt.toISOString()}`,
+    );
+    expect(r.ok).toBe(true);
+    expect(Number(after.stockAfter)).toBe(40);
+    expect(after.effectiveAt.toISOString()).toBe(september.toISOString());
+    expect(reset.effectiveAt.toISOString().slice(0, 10)).toBe(
+      new Date().toISOString().slice(0, 10),
+    );
+  });
 });
