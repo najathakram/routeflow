@@ -137,7 +137,7 @@ describeDb("W-1504 PR-3a: customer credit (advance) audit rows", () => {
     } as any;
     await tenantCtx.run(w.tenantId, () =>
       prisma.tenantTransaction((tx) =>
-        voidPaymentInTx(deps, tx, new AfterCommit(), w.invoiceId, ip.id, null, why),
+        voidPaymentInTx(deps, tx, new AfterCommit(), w.invoiceId, ip.id, null, why, "payment-void"),
       ),
     );
     expect((await rows(w.advanceId)).slice(2)).toEqual([

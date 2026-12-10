@@ -146,7 +146,11 @@ import { buyerEditClosed } from "./edit-window";
 import { linePositionAllocator, replaceSlotPlanner, settleReplaceSlots } from "./line-position";
 import { reorderOrderLines } from "./order-line-order";
 import type { ReorderLinesDto } from "./dto/reorder-lines.dto";
-import { assertCancelImpactAllows, cancelImpact } from "./order-cancel-impact";
+import {
+  assertCancelImpactAllows,
+  assertDeleteKeepsOutsideMoney,
+  cancelImpact,
+} from "./order-cancel-impact";
 import { cancelOrderInTx, lockDeleteLines, type CancelOrderTxOptions } from "./order-cancel-tx";
 import { claimReopenInTx } from "./order-reopen-claim";
 import { judgeUnlessDraft, reopenTarget } from "./offline/reopen-target";
@@ -4445,14 +4449,12 @@ export class OrdersService implements OnApplicationBootstrap {
       );
     }
 
-    // Deleting used to hard-delete every InvoicePayment below, including applied
-    // credit notes — the credit stayed consumed with nothing left pointing at it,
-    // so the customer's money vanished with no audit trail. Give wallet money back
-    // first; external payments block the delete for the same reason they block a
-    // cancel (software can't un-take cash). Wallet-only invoices (credit notes,
-    // advances) still delete and hand the money back — that is #341's behaviour
-    // and it is preserved for the newly-deletable statuses too.
+    // Deleting used to hard-delete every InvoicePayment below, including applied credit notes: the credit stayed consumed
+    // with nothing pointing at it and the money vanished with no audit trail. Give wallet money back first; external
+    // payments block the delete as they block a cancel (software can't un-take cash). Wallet-only invoices (credit notes,
+    // advances) still delete and hand the money back (#341), also for the newly-deletable statuses.
     const impact = await this.cancelImpact(id);
+    await assertDeleteKeepsOutsideMoney(this.prisma.forTenant(), id, impact); // W-1797: before any write
     if (impact.blockingPayments.length > 0) {
       const detail = impact.blockingPayments
         .map((b) => `${formatMoney(b.amount)} on ${b.invoiceNumber || "an invoice"}`)

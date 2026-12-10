@@ -1,8 +1,13 @@
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { OrderStatus } from "@prisma/client";
+import { InvoiceStatus, OrderStatus } from "@prisma/client";
+import {
+  assertNotWrittenOff,
+  writtenOffLocked,
+  writtenOffRefusal,
+} from "../invoices/written-off-rule";
 import { formatMoney } from "../messaging/messaging.helpers";
-import { isBlockingPayment, roundMoney } from "@routeflow/pricing";
+import { BLOCKING_PAYMENT, isBlockingPayment, roundMoney } from "@routeflow/pricing";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import {
@@ -26,12 +31,23 @@ export interface CancelImpactDeps {
  * The external money that blocks a cancel, per invoice — the ONE predicate the pre-check
  * (cancelImpact) and the in-lock re-check (lockOrderForCancel, #2255 / SA-404d) share.
  */
+export type CancelBlocker =
+  { invoiceNumber: string; amount: number } | { kind: "WRITTEN_OFF"; invoiceNumber: string };
+
+/** W-1797: the blockers that are external money (the shape the cancel's refund sentence and the web already read). */
+export const moneyBlockers = (b: CancelBlocker[]) =>
+  b.filter((x): x is { invoiceNumber: string; amount: number } => !("kind" in x));
+
 export function cancelBlockers(
   invoices: Array<{
     invoiceNumber: string | null;
+    status?: string | null;
     payments?: Array<{ method: unknown; amount: unknown; status?: string }>;
   }>,
-): Array<{ invoiceNumber: string; amount: number }> {
+): CancelBlocker[] {
+  // W-1797: a WRITTEN_OFF invoice is the ONLY blocker (first by caller order), before external money.
+  const off = invoices.find((i) => i.status === InvoiceStatus.WRITTEN_OFF);
+  if (off) return [{ kind: "WRITTEN_OFF", invoiceNumber: off.invoiceNumber ?? "" }];
   const blockers: Array<{ invoiceNumber: string; amount: number }> = [];
   for (const inv of invoices) {
     const external = roundMoney(
@@ -91,11 +107,16 @@ export async function lockOrderForCancel(tx: any, orderId: string): Promise<void
     where: { id: { in: invoiceIds } },
     select: {
       invoiceNumber: true,
+      status: true,
       payments: { select: { method: true, amount: true, status: true } },
     },
+    orderBy: { id: "asc" },
   });
   const blockers = cancelBlockers(locked);
-  if (blockers.length > 0) throw new BadRequestException(cancelBlockedMessage(blockers));
+  const off = blockers.find((b) => "kind" in b);
+  if (off) assertNotWrittenOff(InvoiceStatus.WRITTEN_OFF, "order-cancel", off.invoiceNumber); // W-1797: 409, before any write
+  if (blockers.length > 0)
+    throw new BadRequestException(cancelBlockedMessage(moneyBlockers(blockers)));
 }
 
 /**
@@ -149,17 +170,21 @@ export async function cancelImpact(deps: CancelImpactDeps, id: string) {
   // isHeldPayment) — a DRAFT external payment is money in flight and must keep
   // blocking the cancel exactly as it does today; HELD (PAID ∪ PENDING) is for
   // money TOTALS only, never an existence/blocking check.
-  const blockers = cancelBlockers(invoices);
+  const allBlockers = cancelBlockers(invoices);
+  const writtenOffBlocker = allBlockers.find((b) => "kind" in b);
+  const blockers = moneyBlockers(allBlockers);
 
-  const credits = await deps.creditNotes.previewOrderCreditRelease(id);
+  const credits = writtenOffBlocker ? [] : await deps.creditNotes.previewOrderCreditRelease(id);
   // scan-ok: draft-payment-not-void — method-scoped to ADVANCE; a CHECK/PENDING row
   // can never match, so PR-2's PENDING concern doesn't apply here.
-  const advances = roundMoney(
-    invoices
-      .flatMap((i) => i.payments ?? [])
-      .filter((p: any) => p.status !== "VOID" && p.method === "ADVANCE")
-      .reduce((s: number, p: any) => s + Number(p.amount), 0),
-  );
+  const advances = writtenOffBlocker
+    ? 0
+    : roundMoney(
+        invoices
+          .flatMap((i) => i.payments ?? [])
+          .filter((p: any) => p.status !== "VOID" && p.method === "ADVANCE")
+          .reduce((s: number, p: any) => s + Number(p.amount), 0),
+      );
 
   return {
     orderId: order.id,
@@ -177,7 +202,17 @@ export async function cancelImpact(deps: CancelImpactDeps, id: string) {
     deliveredUnits,
     /** B692: delivered but no delivery quantity recorded (legacy rows): the cancel is refused, never read as undelivered. */
     deliveryQuantitiesMissing: quantitiesMissing,
-    canCancel: blockers.length === 0 && deliveredUnits <= 0.001 && !quantitiesMissing,
+    canCancel:
+      !writtenOffBlocker && blockers.length === 0 && deliveredUnits <= 0.001 && !quantitiesMissing,
+    /** W-1797: set when a WRITTEN_OFF invoice stops the cancel; web renders `message`, old clients fall back. */
+    ...(writtenOffBlocker
+      ? {
+          writtenOff: {
+            invoiceNumber: writtenOffBlocker.invoiceNumber,
+            message: writtenOffRefusal("order-cancel", writtenOffBlocker.invoiceNumber).message,
+          },
+        }
+      : {}),
   };
 }
 
@@ -194,8 +229,36 @@ export function assertQuantitiesKnown(impact: { deliveryQuantitiesMissing: boole
  */
 export function assertCancelImpactAllows(impact: Awaited<ReturnType<typeof cancelImpact>>): void {
   if (impact.canCancel) return;
+  if (impact.writtenOff)
+    assertNotWrittenOff(InvoiceStatus.WRITTEN_OFF, "order-cancel", impact.writtenOff.invoiceNumber);
   if (impact.blockingPayments.length > 0)
     throw new BadRequestException(cancelBlockedMessage(impact.blockingPayments));
   assertQuantitiesKnown(impact); // B692: legacy delivered row, no quantity recorded
   throw new BadRequestException(deliveredUnitsBlockedMessage(impact.deliveredUnits));
+}
+
+/**
+ * W-1797: a written-off invoice blanks `blockingPayments`, the list `deleteOrder` reads, so cash or a check on the order
+ * would be deleted with it. Refuse that before any write, with the cancel's door (coded 409). A written-off invoice with
+ * write-off events keeps its own later refusal (INVOICE_HAS_WRITE_OFF_HISTORY, SA-1050); one with no outside money still
+ * deletes.
+ */
+export async function assertDeleteKeepsOutsideMoney(
+  db: any,
+  orderId: string,
+  impact: Awaited<ReturnType<typeof cancelImpact>>,
+): Promise<void> {
+  if (!impact.writtenOff) return;
+  const [history, outside] = await Promise.all([
+    db.invoiceWriteOffEvent.count({ where: { invoice: { orderId } } }),
+    db.invoicePayment.count({
+      where: {
+        invoice: { orderId },
+        ...BLOCKING_PAYMENT, // PAID + the in-flight DRAFT / PENDING: the same existence filter the cancel uses
+        method: { notIn: ["CREDIT_NOTE", "ADVANCE"] },
+      },
+    }),
+  ]);
+  if (history === 0 && outside > 0)
+    throw writtenOffLocked("order-cancel", impact.writtenOff.invoiceNumber);
 }

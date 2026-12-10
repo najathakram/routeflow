@@ -264,4 +264,11 @@ export class SetCheckStatusDto {
   @IsOptionalNotNull() @IsNumber() @Min(0) nsfFeeAmount?: number;
   /** The true landing date, meaningful with status = CLEARED; sets clearedAt and settledAt. */
   @IsOptional() @IsDateString() settledAt?: string;
+  /** W-1797 box 1 (a): on a WRITTEN_OFF invoice, confirms the returned check joins its write-off. Without it: 409. */
+  @IsOptional() @IsBoolean() ackWriteOffGrow?: boolean;
+}
+
+/** W-1797 box 1 (a): the confirm flag of a staff payment void or delete on a WRITTEN_OFF invoice. */
+export class WriteOffGrowAckDto {
+  @IsOptional() @IsBoolean() ackWriteOffGrow?: boolean;
 }

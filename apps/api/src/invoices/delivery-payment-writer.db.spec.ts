@@ -228,6 +228,7 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
             paymentId,
             null,
             staffVoid({ sub: user.id, role: "TENANT_ADMIN" }),
+            "payment-void",
           ),
         ),
       );

@@ -29,6 +29,7 @@ import { statusFromPayments } from "./invoice-status";
 import { readInvoiceLayout } from "./invoice-layout";
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { voidPaymentInTx, type PaymentVoidTxDeps } from "./payment-void-tx";
+import { assertNoNetWriteOff, type WriteOffGrowAck, type WrittenOffDoor } from "./written-off-rule";
 import * as voidTx from "./invoice-void-tx"; // W-1504 PR-2: the void core
 import type { VoidInvoiceDto } from "./dto/void-invoice.dto";
 import { auditActorOf } from "../audit/request-actor";
@@ -222,7 +223,7 @@ import {
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
 import { handFeeIds, loadResyncInputs } from "./resync-plan";
-import { bailOnWrittenOff } from "./written-off-rule";
+import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
 import { resolvePartialInvoiceTerms } from "./partial-invoice-terms"; // W-1790
@@ -3401,11 +3402,11 @@ export class InvoicesService {
       include: { payments: true },
     });
     if (!inv) throw new NotFoundException("Invoice not found");
+    assertNotWrittenOff(inv.status, "invoice-void", inv.invoiceNumber); // W-1797: the coded 409 comes first
     // #2255 / SA-404: fast pre-tx refusal; the tx re-checks it on the locked row.
     const refusal = voidRefusal(externalPaidOn(inv.payments ?? []));
     if (refusal) throw new BadRequestException(refusal);
-    // Wrap in a transaction so the void + invoicedQty decrements are atomic.
-    // We need to free up the qty on the source order so the operator can
+    // One transaction: the void + invoicedQty decrements are atomic. We free the qty on the source order so the operator can
     // re-split into multiple invoices after void — the user's "after delivering
     // an order, it should be possible to split it into multiple invoices"
     // scenario. The auto-create-on-DELIVERED captured all remaining qty; voiding
@@ -3425,6 +3426,7 @@ export class InvoicesService {
           return this.voidInvoiceInTx(tx, id, inv.orderId, {
             actor: auditActorOf(user),
             reason: dto?.reason ?? null,
+            door: "invoice-void",
           });
         },
         // Serializable, matching the orders-side void caller (orders.service.ts ~:2770):
@@ -3529,6 +3531,7 @@ export class InvoicesService {
           code: API_ERROR_CODES.ORDER_BILLING_CHANGED,
           message: "The invoice changed while it was being restored. Refresh and try again.",
         });
+      await assertNoNetWriteOff(tx, id, inv.invoiceNumber); // W-1797
       await assertUnvoidOrderNotCancelled(tx, inv.orderId); // B693: 409 before any write
       const held = await uGate.lockedUnvoidHeld(tx, id, gate.judged); // row 460: the judged lines, under the lock
       const overridden = restriction?.recheck(held);
@@ -3943,8 +3946,8 @@ export class InvoicesService {
     return updatePayment(this.paymentDeps(), invoiceId, paymentId, dto, opts);
   }
 
-  async deletePayment(invoiceId: string, paymentId: string, user: TillUser) {
-    return deletePayment(this.paymentDeps(), invoiceId, paymentId, user);
+  async deletePayment(invoiceId: string, paymentId: string, user: TillUser, ack?: WriteOffGrowAck) {
+    return deletePayment(this.paymentDeps(), invoiceId, paymentId, user, ack);
   }
 
   // ─── Write-off ────────────────────────────────────────────────────────────
@@ -4053,14 +4056,23 @@ export class InvoicesService {
 
   // ─── Void a single payment ────────────────────────────────────────────────
 
-  async voidPayment(invoiceId: string, paymentId: string, user: TillUser) {
+  async voidPayment(invoiceId: string, paymentId: string, user: TillUser, ack?: WriteOffGrowAck) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const till = await counterPay.voidScope(this.prisma, invoiceId, user); // SA-750r3 + W-870 (VOID_SALE)
     return withAfterCommit(this.prisma, async (tx, after) => {
       // SA-750r3: the shared close lock FIRST, then the window check on the payment's date, then the void (payment-void-tx.ts).
       await counterPay.lock(tx, till);
       await counterPay.assertPaymentOpen(tx, till, invoiceId, paymentId);
-      return this.voidPaymentInTx(tx, after, invoiceId, paymentId, tz, payAudit.staffVoid(user));
+      return this.voidPaymentInTx(
+        tx,
+        after,
+        invoiceId,
+        paymentId,
+        tz,
+        payAudit.staffVoid(user),
+        "payment-void",
+        ack,
+      );
     });
   }
 
@@ -4072,6 +4084,8 @@ export class InvoicesService {
     paymentId: string,
     tz: string | null,
     why: payAudit.PaymentVoidWhy,
+    door: WrittenOffDoor,
+    ack?: WriteOffGrowAck,
   ) {
     const deps: PaymentVoidTxDeps = {
       reverseRunAdvancesInTx: (...args) => this.reverseRunAdvancesInTx(...args),
@@ -4079,7 +4093,7 @@ export class InvoicesService {
       commissionEngine: this.commissionEngine,
       tenantId: this.prisma.getTenantId(),
     };
-    return voidPaymentInTx(deps, tx, after, invoiceId, paymentId, tz, why);
+    return voidPaymentInTx(deps, tx, after, invoiceId, paymentId, tz, why, door, ack);
   }
 
   // ─── P5-12: check lifecycle (Recorded→Deposited→Cleared→Bounced) ──────────

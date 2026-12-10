@@ -36,6 +36,7 @@ import {
   CreateInvoiceDto,
   RecordInvoicePaymentDto,
   SetCheckStatusDto,
+  WriteOffGrowAckDto,
   StandalonePaymentDto,
   UpdatePaymentDto,
   WriteOffDto,
@@ -393,8 +394,9 @@ export class InvoicesController {
     @Param("id") id: string,
     @Param("paymentId") paymentId: string,
     @CurrentUser() user: JwtPayload,
+    @Body() ack?: WriteOffGrowAckDto,
   ) {
-    return this.invoicesService.voidPayment(id, paymentId, user);
+    return this.invoicesService.voidPayment(id, paymentId, user, ack);
   }
 
   /** P5-12: advance a CHECK payment through Recorded→Deposited→Cleared→Bounced. */
@@ -438,7 +440,8 @@ export class InvoicesController {
     @Param("id") id: string,
     @Param("paymentId") paymentId: string,
     @CurrentUser() user: JwtPayload,
+    @Body() ack?: WriteOffGrowAckDto,
   ) {
-    return this.invoicesService.deletePayment(id, paymentId, user);
+    return this.invoicesService.deletePayment(id, paymentId, user, ack);
   }
 }

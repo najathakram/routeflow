@@ -141,6 +141,7 @@ describe("SA-839: regulated ledger void / unvoid / undo (unit lane, real ledger)
   const SYSTEM_WHY = {
     actor: { userId: null, impersonatedBy: null, via: "SYSTEM" as const },
     reason: null,
+    door: "invoice-void" as const,
   };
   const voidInv = (id = "inv-1") => invoices.voidInvoiceInTx(w.prisma, id, "ord-1", SYSTEM_WHY);
   const unvoid = (id = "inv-1") => invoices.unvoidInvoice(id);

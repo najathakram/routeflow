@@ -19,6 +19,7 @@ import { lockOrderAndInvoicesInTx } from "../order-cancel-impact";
 import { assertStaffMay } from "./till-permission.guard";
 import { OrdersService } from "../orders.service";
 import { saleVoidedConflict, storedSaleState } from "../sale-replay-guard";
+import { firstWrittenOff, writtenOffLocked } from "../../invoices/written-off-rule";
 import type { CounterSaleVoidDto } from "./counter-sale-void.dto";
 import {
   counterVoidBusy,
@@ -164,10 +165,12 @@ export class CounterSaleVoidService {
     if (!order || order.counterSale !== true) throw saleNotFound();
 
     // 3. Dead already: voided here (replay the stored answer) or any other way (definitive 409).
-    const allInvoices: Array<{ status: string }> = await tx.invoice.findMany({
-      where: { orderId },
-      select: { status: true },
-    });
+    const allInvoices: Array<{ status: string; invoiceNumber: string | null }> =
+      await tx.invoice.findMany({
+        where: { orderId },
+        select: { status: true, invoiceNumber: true },
+        orderBy: { id: "asc" },
+      });
     if (
       storedSaleState(
         order.status,
@@ -189,6 +192,10 @@ export class CounterSaleVoidService {
       }
       throw saleVoidedConflict();
     }
+
+    // 3b. W-1797: a written-off sale is never voided. Refused here, before the tender voids and every other write.
+    const writtenOff = firstWrittenOff(allInvoices);
+    if (writtenOff) throw writtenOffLocked("counter-void", writtenOff.invoiceNumber);
 
     // 4. W21b guard: money already handed back in cash cannot be reversed again (409 ORDER_HAS_CASH_REFUND). It reads
     // every live invoice's lines and the order's standard returns, so it covers the invoice-level refusal too.
@@ -268,10 +275,18 @@ export class CounterSaleVoidService {
     // `after` below, is what the dashboards refresh on; the office invoice void emits no invoice event either.)
     const discardedInvoiceEvents = new AfterCommit();
     for (const p of tender)
-      await this.invoices.voidPaymentInTx(tx, discardedInvoiceEvents, p.invoiceId, p.id, tz, {
-        reason: "SALE_VOIDED",
-        actor: paymentAuditActor(user, "COUNTER"),
-      });
+      await this.invoices.voidPaymentInTx(
+        tx,
+        discardedInvoiceEvents,
+        p.invoiceId,
+        p.id,
+        tz,
+        {
+          reason: "SALE_VOIDED",
+          actor: paymentAuditActor(user, "COUNTER"),
+        },
+        "counter-void",
+      );
     const handBack = handBackOf(tender);
 
     // 9. The void undoes the hand-over: a line that reads delivered with no DeliveryMutation row behind it goes back to

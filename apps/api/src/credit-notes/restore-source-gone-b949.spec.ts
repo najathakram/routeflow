@@ -146,7 +146,10 @@ describe("CreditNotesService: B949 a SOURCE_DELETED note is never restored to sp
   it("8. the marked note's OWN void/cancel is the one exception: the restore runs (the note ends VOID, nothing becomes spendable)", async () => {
     const restore = (service as any).restoreCreditFromPaymentInTx.bind(service);
     await expect(
-      restore(prisma, null, pay("p-1", MARKED), "enclosing", undefined, { voidingNoteId: MARKED }),
+      restore(prisma, null, pay("p-1", MARKED), "enclosing", undefined, {
+        voidingNoteId: MARKED,
+        door: "return-cancel",
+      }),
     ).resolves.toBe(40);
     expect(prisma.invoicePayment.delete).toHaveBeenCalledTimes(1);
     // ...and the two own-void callers really pass the flag
@@ -154,7 +157,7 @@ describe("CreditNotesService: B949 a SOURCE_DELETED note is never restored to sp
     prisma.creditNote.findFirst.mockResolvedValue({ status: "ISSUED", amountUsed: 0 });
     armPayments(pay("p-2", MARKED));
     await service.cancelStandaloneInTx(prisma, MARKED).catch(() => undefined);
-    expect(spy.mock.calls[0][5]).toEqual({ voidingNoteId: MARKED });
+    expect(spy.mock.calls[0][5]).toEqual({ voidingNoteId: MARKED, door: "return-cancel" });
   });
 
   it("8b. the exception is scoped to THAT note: voiding note A never restores a marked note B (no global flag)", async () => {
@@ -162,6 +165,7 @@ describe("CreditNotesService: B949 a SOURCE_DELETED note is never restored to sp
     await expect(
       restore(prisma, null, pay("p-1", MARKED), "enclosing", undefined, {
         voidingNoteId: ORDINARY,
+        door: "return-cancel",
       }),
     ).rejects.toMatchObject({ response: { code: "CREDIT_NOTE_SOURCE_GONE" } });
     noWrites();

@@ -25,6 +25,7 @@ const TX_FILES = [
   "apps/api/src/invoices/correction/void-sale.ts", // IF-1S.5: the void sale joins the cancel and invoice void in one tenantTransaction
   "apps/api/src/invoices/delivered-reconcile.ts",
   "apps/api/src/invoices/delivery-payment-writer.ts",
+  "apps/api/src/invoices/written-off-grow.ts", // W-1797: grows the write-off in the caller's tx
   "apps/api/src/invoices/draft-order-restrictions.ts",
   "apps/api/src/invoices/finalize-order-recompute.ts",
   "apps/api/src/invoices/invoice-create-replay.ts",

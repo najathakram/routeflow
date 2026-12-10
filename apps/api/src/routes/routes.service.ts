@@ -134,6 +134,7 @@ import {
   withRunStopProjectionsForRunsPage,
 } from "./run-projections";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { writtenOffLocked } from "../invoices/written-off-rule";
 import { lockThenAssertNoLiveReturn, UNDO_STOP_RETURN_MESSAGE } from "../returns/live-return-guard";
 export {
   NON_ROUTABLE_ORDER_STATUSES,
@@ -2835,6 +2836,16 @@ export class RoutesService {
     }
 
     const orderIds = [...new Set(stop.orders.map((o) => o.id))];
+
+    // W-1797: a stop whose invoice was written off is not reopened (screen-only read; the cancel's in-lock guard decides).
+    const off = orderIds.length
+      ? await this.prisma.forTenant().invoice.findFirst({
+          where: { orderId: { in: orderIds }, status: InvoiceStatus.WRITTEN_OFF },
+          select: { invoiceNumber: true },
+          orderBy: { id: "asc" },
+        })
+      : null;
+    if (off) throw writtenOffLocked("reopen-stop", off.invoiceNumber);
 
     // B54: the live at-door writer is InvoicePayment via
     // recordDeliveryPaymentInTx — the legacy `transaction` model has no writer

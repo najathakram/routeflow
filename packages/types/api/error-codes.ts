@@ -489,6 +489,8 @@ export const API_ERROR_CODES = {
   WRITE_OFF_NOTHING_DUE: "WRITE_OFF_NOTHING_DUE",
   // SA-1050 rule 3: a replayed write-off. The web treats it as done and refetches (a lost-reply replay).
   INVOICE_ALREADY_WRITTEN_OFF: "INVOICE_ALREADY_WRITTEN_OFF",
+  /** 409 (W-1797): a money or status writer met a WRITTEN_OFF invoice. Body `{ code, message, door, invoiceNumber }` (+ `amount` where the staff may confirm with `ackWriteOffGrow: true`); `message` is the door's sentence. Nothing was written. */
+  INVOICE_WRITTEN_OFF_LOCKED: "INVOICE_WRITTEN_OFF_LOCKED",
   INVOICE_HAS_CASH_REFUND: "INVOICE_HAS_CASH_REFUND",
   // Order cancel refused: part of the order was refunded in cash (the invoice void keeps INVOICE_HAS_CASH_REFUND).
   ORDER_HAS_CASH_REFUND: "ORDER_HAS_CASH_REFUND",
@@ -1469,3 +1471,20 @@ export const UNVOID_BILLING_COPY: Record<OrderBillingChangedReason, string> = {
 export const FILING_LOCK_READY = false;
 export const FILING_LOCK_NOT_READY_COPY =
   "Locking a filing isn't available yet. You can still generate, check and download it.";
+
+/** W-1797: the doors named in the `door` field of a 409 INVOICE_WRITTEN_OFF_LOCKED body (mirrors apps/api written-off-rule.ts). */
+export type WrittenOffDoor =
+  | "invoice-void"
+  | "payment-void"
+  | "payment-delete"
+  | "payment-edit"
+  | "bounce"
+  | "bounce-fee"
+  | "remove-credit"
+  | "credit-note-void"
+  | "order-cancel"
+  | "reopen-stop"
+  | "counter-void"
+  | "return-cancel"
+  | "unvoid"
+  | "order-edit";
