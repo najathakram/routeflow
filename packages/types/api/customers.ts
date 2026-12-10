@@ -4,6 +4,13 @@
 
 import type { AuthorizationSource, AuthorizationStatus } from "./enums";
 
+/**
+ * Why an advance is not spendable credit (B1397, SA-C 7316766137): `pending` = its source payment is DRAFT or PENDING and
+ * can still clear; `void` = anything else (VOID, which a bounced check also becomes, or a source row that is gone).
+ * Read by `loadAdvanceSpendability.reasonOf`; the staff history and the receipt print it, never a second classifier.
+ */
+export type AdvanceUnavailableReason = "pending" | "void";
+
 export interface CustomerAuthorization {
   id: string;
   customerId: string;

@@ -483,7 +483,7 @@ describe("readReceiptGroup: read B of #4406 (H1, L1 to L4)", () => {
     expect(db.invoicePayment.findMany).not.toHaveBeenCalled();
   });
 
-  it("L2. the one-payment read is at most 3 queries (the anchor is read once and handed to the reader)", async () => {
+  it("L2. the one-payment read is at most 5 queries (the anchor is read once and handed to the reader; W-1896 adds the 2 spendability reads)", async () => {
     const a = office("g-l2", { amount: 3000 });
     const b = office("g-l2", { amount: 1000 });
     const { prisma, db } = await reader(
@@ -496,7 +496,7 @@ describe("readReceiptGroup: read B of #4406 (H1, L1 to L4)", () => {
       db.invoicePayment.findUnique.mock.calls.length +
       db.invoicePayment.findMany.mock.calls.length +
       db.advancePayment.findMany.mock.calls.length;
-    expect(queries).toBeLessThanOrEqual(3);
+    expect(queries).toBeLessThanOrEqual(5); // anchor, group, advances, then source row and its group (W-1896)
   });
 
   it("L3. the row clicked is always on its own view, even when the sibling read does not return it", async () => {

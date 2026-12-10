@@ -20,6 +20,7 @@ import type {
   ReceiptTender,
   ReceiptUnapplied,
 } from "@routeflow/types";
+import { advanceRemaining, loadAdvanceSpendability } from "../customers/available-credit";
 import { PrismaService } from "../prisma/prisma.service";
 import { pickupTenderGroupId } from "../orders/counter-sale/pickup-tender-group";
 
@@ -179,7 +180,12 @@ function toApplication(r: ReceiptRow): ReceiptApplication {
   };
 }
 
-const NOT_RECORDED: ReceiptUnapplied = { amount: null, advancePaymentId: null };
+const NOT_RECORDED: ReceiptUnapplied = {
+  amount: null,
+  advancePaymentId: null,
+  spendable: null,
+  unavailable: null,
+};
 
 /**
  * What the payment `paymentId` covered. Scope is the tenant (`forTenant()`) AND the anchor payment's customer, so a group
@@ -190,6 +196,8 @@ export async function readReceiptGroup(
   paymentId: string,
   /** The payment row when the caller already read it with `RECEIPT_INVOICE_SELECT` (L2 of #4406: no second read). */
   known?: ReceiptRow,
+  /** `credit: false` skips the kept-credit read (the list path throws `unapplied` away). */
+  opts: { credit?: boolean } = {},
 ): Promise<ReceiptGroupView> {
   const db = prisma.forTenant();
   const anchor =
@@ -229,17 +237,28 @@ export async function readReceiptGroup(
   });
   if (!members.some((r) => r.id === anchor.id)) members.push(anchor); // the row clicked is always on its own view
   const view = buildView(kind, key, members, NOT_RECORDED);
-  if (kind === "OFFICE_GROUP" && view.header?.confirmed) {
-    // Unused credit: ONLY an advance whose sourcePaymentId is a row of this group, at its ORIGINAL amount.
+  if (kind === "OFFICE_GROUP" && view.header?.confirmed && opts.credit !== false) {
+    // Kept as credit: ONLY an advance whose sourcePaymentId is a row of this group, at its ORIGINAL amount.
     const advances = await db.advancePayment.findMany({
       where: { customerId, sourcePaymentId: { in: members.map((r) => r.id) } },
-      select: { id: true, amount: true },
+      select: { id: true, amount: true, balance: true, sourcePaymentId: true },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }], // the link is the earliest advance, not whichever the database returns first (L4 of #4406)
     });
     if (advances.length > 0) {
+      // What can be spent and why not come from the one spendability read, the same as the billing tab (W-1896).
+      const { spendable, reasonOf } = await loadAdvanceSpendability(db, advances);
+      const reasons = advances.map(reasonOf);
       view.unapplied = {
         amount: roundMoney(advances.reduce((s, a) => s + Number(a.amount), 0)),
         advancePaymentId: advances[0].id,
+        spendable: roundMoney(
+          advances.reduce((s, a) => s + (spendable(a) ? advanceRemaining(a) : 0), 0),
+        ),
+        unavailable: reasons.includes("void")
+          ? "void"
+          : reasons.includes("pending")
+            ? "pending"
+            : null,
       };
     }
   }
@@ -275,7 +294,11 @@ export async function readListReceipts(
   const views: Awaited<ReturnType<typeof readReceiptGroup>>[] = [];
   for (let i = 0; i < list.length; i += 8) {
     const chunk = list.slice(i, i + 8); // at most 8 receipt reads in flight (a page may hold 1,000 rows)
-    views.push(...(await Promise.all(chunk.map(([, id]) => readReceiptGroup(prisma, id)))));
+    views.push(
+      ...(await Promise.all(
+        chunk.map(([, id]) => readReceiptGroup(prisma, id, undefined, { credit: false })),
+      )),
+    );
   }
   list.forEach(([k], i) => {
     const view = views[i];
