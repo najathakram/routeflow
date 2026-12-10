@@ -9,8 +9,13 @@
  * unrouted engine entry `commitResetSession` and `discardUnfinishedSeed`.
  */
 import { ConflictException } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
+import { roundMoney } from "@routeflow/pricing";
 import type { StockResetScope, StockResetTarget } from "@routeflow/types";
+import { writeAuditEvent, type AuditTx } from "../audit/audit-event";
+import { auditActorOf } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { effectiveUnitCost } from "./effective-unit-cost";
 
 /** The audit action written with the session create; its presence is what makes a session a reset. */
 export const STOCK_RESET_STARTED_ACTION = "stock-count.reset.started";
@@ -80,4 +85,86 @@ export async function refuseIfResetSession(
   sessionId: string,
 ): Promise<void> {
   if (await readResetMarker(db, tenantId, sessionId)) throw resetCountLocked();
+}
+
+/** The slice of a tenant transaction `writeResetCommitted` reads the movements and costs through. */
+export type ResetCommittedTx = AuditTx & {
+  stockMovement: { findMany(args: any): Promise<any[]> };
+  product: { findMany(args: any): Promise<any[]> };
+};
+
+const num = (v: Prisma.Decimal | number | string | null | undefined) => Number(v ?? 0);
+
+/**
+ * R5: the `stock-count.reset.committed` row, written by the commit's CAS transaction (`tx`), never after it. Its figures
+ * come from the movements the reset wrote (by reference: quantity, stockAfter, avgCostAfter), priced with
+ * `effectiveUnitCost` and rounded with `roundMoney`; a movement with no known cost is counted, never priced at 0.
+ * Throws on any failure, so the CAS in the same transaction rolls back with it.
+ */
+export async function writeResetCommitted(
+  tx: ResetCommittedTx,
+  args: {
+    tenantId: string;
+    sessionId: string;
+    reference: string;
+    user: { sub: string; role?: string | null; impersonatedBy?: string | null };
+    marker: ResetMarker;
+    skipped: number;
+  },
+): Promise<void> {
+  const moves = await tx.stockMovement.findMany({
+    where: { tenantId: args.tenantId, reference: args.reference, type: "ADJUSTMENT" },
+    select: { productId: true, quantity: true, stockAfter: true, avgCostAfter: true },
+  });
+  const products = moves.length
+    ? await tx.product.findMany({
+        where: { id: { in: moves.map((m) => m.productId) } },
+        select: { id: true, costingMethod: true, standardCost: true },
+      })
+    : [];
+  const byId = new Map(products.map((p) => [p.id, p]));
+  let added = 0;
+  let removed = 0;
+  let before = 0;
+  let after = 0;
+  let missingCostCount = 0;
+  for (const m of moves) {
+    const q = num(m.quantity);
+    if (q > 0) added += q;
+    else removed -= q;
+    const p = byId.get(m.productId);
+    const cost = p
+      ? effectiveUnitCost({
+          costingMethod: p.costingMethod,
+          standardCost: p.standardCost,
+          averageCost: m.avgCostAfter,
+        })
+      : null;
+    if (cost == null) {
+      missingCostCount++;
+      continue;
+    }
+    after += num(m.stockAfter) * cost;
+    before += (num(m.stockAfter) - q) * cost;
+  }
+  await writeAuditEvent(tx, {
+    tenantId: args.tenantId,
+    action: "stock-count.reset.committed",
+    entity: { type: STOCK_RESET_ENTITY_TYPE, id: args.sessionId },
+    actor: auditActorOf(args.user),
+    before: { valueBefore: roundMoney(before) },
+    after: {
+      scope: args.marker.scope,
+      target: args.marker.target,
+      includeInactive: args.marker.includeInactive,
+      changed: moves.length,
+      unitsAdded: Math.round(added * 1000) / 1000,
+      unitsRemoved: Math.round(removed * 1000) / 1000,
+      valueAfter: roundMoney(after),
+      missingCostCount,
+      skipped: args.skipped,
+    },
+    reason: args.marker.reason,
+    refs: [{ type: STOCK_RESET_ENTITY_TYPE, id: args.sessionId }],
+  });
 }

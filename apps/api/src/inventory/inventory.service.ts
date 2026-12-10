@@ -159,7 +159,7 @@ import {
   seedCompletionStamp,
   seedStockCountLines,
 } from "./stock-count-seed";
-import { refuseIfResetSession } from "./stock-reset-marker";
+import { readResetMarker, refuseIfResetSession, writeResetCommitted } from "./stock-reset-marker";
 import { readStockCountProgress } from "./stock-count-progress";
 import { assertNotDurableCountId, assertStockReferenceFree } from "./reserved-reference";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
@@ -3727,15 +3727,19 @@ export class InventoryService {
   async commitStockCountSession(
     id: string,
     dto: CommitStockCountSessionDto,
-    user: { sub: string; impersonatedBy?: string | null },
+    user: { sub: string; role?: string | null; impersonatedBy?: string | null },
+    /** Row 562 S2b: set ONLY by `commitResetSession` (an unrouted caller); the HTTP route never passes it. */
+    opts?: { reset: true },
   ): Promise<StockCountCommitOutcome> {
+    // Row 562 S2b (C1): the routed commit never finishes a reset; `commitResetSession` (unrouted) does.
+    if (!opts?.reset) {
+      await refuseIfResetSession(this.prisma.forTenant(), this.prisma.getTenantId(), id);
+    }
     const session = await this.prisma.forTenant().stockCountSession.findUnique({
       where: { id },
       include: { lines: true },
     });
     if (!session) throw new NotFoundException("Stock count session not found");
-    // Row 562 S2b (C1): the routed commit never finishes a reset; `commitResetSession` (unrouted) does.
-    await refuseIfResetSession(this.prisma.forTenant(), this.prisma.getTenantId(), id);
     if (session.status === "DISCARDED") {
       throw new BadRequestException("This count was discarded");
     }
@@ -3791,6 +3795,22 @@ export class InventoryService {
     }
     if (!held.acquired) throw stockCountCommitting();
     return held.value;
+  }
+
+  /**
+   * Row 562 S2b: the UNROUTED entry that finishes a MARKED reset session (only `stock-reset-apply.ts` calls it, pinned
+   * in `stock-reset-marker.spec.ts`). A session with no marker is a 404 here: this door is never a second way to commit
+   * an ordinary count. The commit is the same engine; the batches resolve the marker themselves (R5).
+   */
+  async commitResetSession(
+    id: string,
+    dto: CommitStockCountSessionDto,
+    user: { sub: string; role?: string | null; impersonatedBy?: string | null },
+  ): Promise<StockCountCommitOutcome> {
+    if (!(await readResetMarker(this.prisma.forTenant(), this.prisma.getTenantId(), id))) {
+      throw new NotFoundException("Stock reset not found");
+    }
+    return this.commitStockCountSession(id, dto, user, { reset: true });
   }
 
   /**
@@ -3859,7 +3879,7 @@ export class InventoryService {
     rawEffectiveDate?: string;
     notes?: string;
     finishWithSkips: boolean;
-    user: { sub: string; impersonatedBy?: string | null };
+    user: { sub: string; role?: string | null; impersonatedBy?: string | null };
   }): Promise<StockCountCommitOutcome> {
     const { id, reference, rawEffectiveDate, notes, finishWithSkips, user } = args;
 
@@ -3877,6 +3897,7 @@ export class InventoryService {
       return this.alreadyCommittedOutcome(id, reference, fresh.lines.length);
     }
     if (fresh.lines.length === 0) throw new BadRequestException("Nothing counted yet");
+    const marker = await readResetMarker(this.prisma.forTenant(), this.prisma.getTenantId(), id);
 
     // The batch order: productId, then line id (stable across a resume).
     const byProductThenId = (a: { productId: string; id: string }, b: typeof a) =>
@@ -3975,16 +3996,58 @@ export class InventoryService {
         : notes;
 
     // The CAS: only the committer that still finds the session OPEN / REVIEW flips it.
-    const flipped = await this.prisma.forTenant().stockCountSession.updateMany({
-      where: { id, status: { in: ["OPEN", "REVIEW"] } },
-      data: {
-        status: "COMMITTED",
-        committedAt: new Date(),
-        committedById: user.sub,
-        movementReference: reference,
-        ...(finalNotes !== undefined ? { notes: finalNotes } : {}),
-      },
-    });
+    const casData = {
+      status: "COMMITTED" as const,
+      committedAt: new Date(),
+      committedById: user.sub,
+      movementReference: reference,
+      ...(finalNotes !== undefined ? { notes: finalNotes } : {}),
+    };
+    const casWhere = {
+      id,
+      status: { in: ["OPEN", "REVIEW"] },
+    } as Prisma.StockCountSessionWhereInput;
+    const tenantId = this.prisma.getTenantId() ?? null;
+    // Row 562 S2b (R5): the engine resolves the marker itself, never from a caller. A marked reset flips the session,
+    // writes its committed row and the skip rows in ONE transaction (a lost CAS writes nothing); an ordinary count
+    // keeps the bare CAS and the swallow-errors skip rows below.
+    let flipped = { count: 0 };
+    if (marker) {
+      flipped = await this.prisma.tenantTransaction(
+        async (tx) => {
+          const res = await tx.stockCountSession.updateMany({ where: casWhere, data: casData });
+          if (res.count === 0) return res;
+          await writeResetCommitted(tx, {
+            tenantId: tenantId ?? "",
+            sessionId: id,
+            reference,
+            user,
+            marker,
+            skipped: skippedProducts.length,
+          });
+          for (const skip of skippedProducts) {
+            // eslint-disable-next-line no-await-in-loop
+            await tx.auditLog.create({
+              data: {
+                tenantId,
+                userId: user.sub,
+                impersonatedBy: user.impersonatedBy ?? null,
+                action: "stock-count.line-skipped",
+                entityType: "stock-count",
+                entityId: id,
+                meta: { sessionId: id, productId: skip.productId, reason: skip.reason },
+              },
+            });
+          }
+          return res;
+        },
+        { timeout: 60_000 },
+      );
+    } else {
+      flipped = await this.prisma
+        .forTenant()
+        .stockCountSession.updateMany({ where: casWhere, data: casData });
+    }
     if (flipped.count === 0) {
       const now = await this.prisma.forTenant().stockCountSession.findUnique({
         where: { id },
@@ -3995,8 +4058,9 @@ export class InventoryService {
     }
 
     // One audit row per skipped line, only by the committer whose CAS landed (a lost CAS recorded
-    // nothing above, so nothing is audited twice). AuditService.log never throws.
-    for (const skip of skippedProducts) {
+    // nothing above, so nothing is audited twice). AuditService.log never throws. A marked reset wrote its rows in
+    // the CAS transaction above.
+    for (const skip of marker ? [] : skippedProducts) {
       // eslint-disable-next-line no-await-in-loop
       await this.audit?.log({
         tenantId: this.prisma.getTenantId() ?? null,
