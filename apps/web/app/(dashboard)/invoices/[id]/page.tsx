@@ -160,7 +160,11 @@ import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
-import { writtenOffBannerCopy, writtenOffLockedCopy } from "@/lib/written-off-locked";
+import {
+  writtenOffBannerCopy,
+  writtenOffGrowAsk,
+  writtenOffLockedCopy,
+} from "@/lib/written-off-locked";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { unvoidRefusalCopy } from "@/lib/unvoid-refusal-copy";
@@ -1726,7 +1730,13 @@ export default function InvoiceDetailPage() {
     );
   };
 
-  const handleSetCheckStatus = (paymentId: string, checkStatus: CheckStatus, nsfFeeAmount = 0) => {
+  const handleSetCheckStatus = (
+    paymentId: string,
+    checkStatus: CheckStatus,
+    nsfFeeAmount = 0,
+    acked = false,
+  ) => {
+    const ack = checkStatus === "BOUNCED" && (status === "WRITTEN_OFF" || acked);
     setCheckStatus.mutate(
       {
         invoiceId: invoice.id,
@@ -1734,7 +1744,7 @@ export default function InvoiceDetailPage() {
         status: checkStatus,
         nsfFeeAmount,
         // W-1797 (owner box 1): the bounce dialog on a written-off invoice is the confirm; its click carries the flag.
-        ...(checkStatus === "BOUNCED" && status === "WRITTEN_OFF" ? { ackWriteOffGrow: true } : {}),
+        ...(ack ? { ackWriteOffGrow: true } : {}),
       },
       {
         onSuccess: () => {
@@ -1748,6 +1758,14 @@ export default function InvoiceDetailPage() {
           });
         },
         onError: (err: any) => {
+          // The invoice was written off after this page loaded: the refusal carries the amount. Ask the confirm line,
+          // then re-send once with the acknowledgement (never when this send already carried it).
+          const line = ack ? null : writtenOffGrowAsk(err);
+          if (line) {
+            if (window.confirm(line))
+              handleSetCheckStatus(paymentId, checkStatus, nsfFeeAmount, true);
+            return;
+          }
           toast({
             title: "Failed to update check status",
             description:
@@ -2199,6 +2217,16 @@ export default function InvoiceDetailPage() {
       )}
 
       {/* Write-off reason banner */}
+      {/* W-1797: customers keep the old reason block exactly as before; the new always-on banner is staff-only. */}
+      {!isStaff && status === "WRITTEN_OFF" && invoice.writeOffReason && (
+        <div className="flex items-start gap-2 rounded-lg border border-stone-200 bg-stone-50 px-4 py-3">
+          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-stone-500" />
+          <div className="text-sm text-stone-700">
+            <span className="font-medium">Written off {fmtDate(invoice.writtenOffAt)}:</span>{" "}
+            {invoice.writeOffReason}
+          </div>
+        </div>
+      )}
       {isStaff && status === "WRITTEN_OFF" && (
         <div
           data-testid="written-off-banner"

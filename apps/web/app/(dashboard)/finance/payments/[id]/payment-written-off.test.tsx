@@ -51,14 +51,17 @@ jest.mock("@/lib/api/invoices", () => ({
     isLoading: false,
   }),
   useInvoice: () => ({
-    data: {
-      id: "inv-1",
-      invoiceNumber: "INV-1042",
-      status: mockInvoiceStatus,
-      total: "100.00",
-      balanceDue: "60.00",
-      payments: [],
-    },
+    data:
+      mockInvoiceStatus === "LOADING"
+        ? undefined
+        : {
+            id: "inv-1",
+            invoiceNumber: "INV-1042",
+            status: mockInvoiceStatus,
+            total: "100.00",
+            balanceDue: "60.00",
+            payments: [],
+          },
   }),
   useGetPaymentImageUrl: () => ({ mutateAsync: jest.fn() }),
 }));
@@ -137,5 +140,70 @@ describe("finance/payments/[id]: Void on a written-off invoice (W-1797)", () => 
       description:
         "This payment is on invoice INV-1042, which was written off, so it can't be voided. The payment stays as recorded.",
     });
+  });
+});
+
+describe("finance/payments/[id]: the invoice was written off after the page loaded (W-1797, owner box 1 a)", () => {
+  let confirmSpy: jest.SpyInstance;
+  const locked = (extra: Record<string, unknown> = {}) =>
+    refusal(409, {
+      code: API_ERROR_CODES.INVOICE_WRITTEN_OFF_LOCKED,
+      message: "RAW",
+      door: "payment-void",
+      invoiceNumber: "INV-1042",
+      ...extra,
+    });
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockMethod = "CHECK";
+    mockInvoiceStatus = "LOADING"; // the invoice has not arrived (or the cached status is stale)
+    confirmSpy = jest.spyOn(window, "confirm").mockReturnValue(true);
+  });
+
+  it("a refusal carrying the amount shows the confirm line and re-sends once with the acknowledgement", async () => {
+    mockPatch.mockRejectedValueOnce(locked({ amount: 40 })).mockResolvedValueOnce({ data: {} });
+    renderWithProviders(<PaymentDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Void payment" }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
+    expect(confirmSpy).toHaveBeenNthCalledWith(
+      1,
+      "Void this payment? This reverses its effect on the invoice and cannot be undone.",
+    );
+    expect(confirmSpy).toHaveBeenNthCalledWith(2, CONFIRM);
+    expect(mockPatch).toHaveBeenNthCalledWith(1, "/invoices/inv-1/payments/pay-9/void");
+    expect(mockPatch).toHaveBeenNthCalledWith(2, "/invoices/inv-1/payments/pay-9/void", {
+      ackWriteOffGrow: true,
+    });
+  });
+
+  it("declining that confirm sends nothing again", async () => {
+    confirmSpy.mockReturnValueOnce(true).mockReturnValueOnce(false);
+    mockPatch.mockRejectedValue(locked({ amount: 40 }));
+    renderWithProviders(<PaymentDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Void payment" }));
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(2));
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refusal with no amount toasts the door sentence once and never re-sends", async () => {
+    mockPatch.mockRejectedValue(locked());
+    renderWithProviders(<PaymentDetailPage />, {
+      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Void payment" }));
+    await expectOnlyThePageToasted(mockToast, mockGlobalToast, {
+      title: "Failed to void payment",
+      description:
+        "This payment is on invoice INV-1042, which was written off, so it can't be voided. The payment stays as recorded.",
+    });
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+  });
+
+  it("a second refusal after the acknowledgement toasts once and never sends a third request", async () => {
+    mockPatch.mockRejectedValue(locked({ amount: 40 }));
+    renderWithProviders(<PaymentDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Void payment" }));
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(mockPatch).toHaveBeenCalledTimes(2);
   });
 });

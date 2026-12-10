@@ -4,7 +4,10 @@ import * as React from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button, Modal } from "@routeflow/ui/web";
 import { fmt } from "@/lib/formatting";
-import { writtenOffGrowConfirmCopy } from "@routeflow/types/payment-refusal-copy";
+import {
+  writtenOffDoorCopy,
+  writtenOffGrowConfirmCopy,
+} from "@routeflow/types/payment-refusal-copy";
 
 /**
  * Mark check bounced (NSF). W-1797 (owner box 1): on a WRITTEN_OFF invoice the same dialog stays, and its description is
@@ -35,7 +38,7 @@ export function MarkBouncedModal({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const parsed = parseFloat(fee);
-    onConfirm(!fee || isNaN(parsed) || parsed < 0 ? 0 : parsed);
+    onConfirm(writtenOffInvoiceNumber || !fee || isNaN(parsed) || parsed < 0 ? 0 : parsed);
   }
 
   return (
@@ -76,12 +79,15 @@ export function MarkBouncedModal({
             step="0.01"
             min="0"
             placeholder="0.00"
-            value={fee}
+            value={writtenOffInvoiceNumber ? "" : fee}
+            disabled={!!writtenOffInvoiceNumber}
             onChange={(e) => setFee(e.target.value)}
             className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
           <p className="mt-1 text-xs text-navy/70">
-            Adds a non-taxable fee line to the invoice for the returned-check charge.
+            {writtenOffInvoiceNumber
+              ? writtenOffDoorCopy("bounce-fee", writtenOffInvoiceNumber)
+              : "Adds a non-taxable fee line to the invoice for the returned-check charge."}
           </p>
         </div>
       </form>

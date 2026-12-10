@@ -1,5 +1,8 @@
 import { API_ERROR_CODES } from "@routeflow/types";
-import { writtenOffDoorCopy } from "@routeflow/types/payment-refusal-copy";
+import {
+  writtenOffDoorCopy,
+  writtenOffGrowConfirmCopy,
+} from "@routeflow/types/payment-refusal-copy";
 
 /**
  * W-1797: the 409 INVOICE_WRITTEN_OFF_LOCKED a money or status door answers on a WRITTEN_OFF invoice. A surface that
@@ -41,4 +44,45 @@ export function writtenOffBannerCopy(
   const base = `${when ? `Written off on ${when}` : "Written off"}. Its payments and credits are locked.`;
   const why = reason?.trim();
   return why ? `${base} Reason: ${why}` : base;
+}
+
+const GROW_DOORS = ["payment-void", "payment-delete", "bounce"];
+
+/**
+ * W-1797 owner box 1 (a): an unacknowledged void or bounce that meets a WRITTEN_OFF invoice is answered with the door, the
+ * invoice number and the AMOUNT (the staff may confirm it). Returns the confirm line to ask, or null when the refusal is
+ * not recoverable (another door, or no amount: a damaged ledger, or an acknowledgement already sent).
+ */
+export function writtenOffGrowAsk(err: unknown): string | null {
+  const data = bodyOf(err);
+  if (
+    data?.code !== API_ERROR_CODES.INVOICE_WRITTEN_OFF_LOCKED ||
+    typeof data.door !== "string" ||
+    !GROW_DOORS.includes(data.door) ||
+    typeof data.invoiceNumber !== "string" ||
+    typeof data.amount !== "number" ||
+    !Number.isFinite(data.amount)
+  )
+    return null;
+  return writtenOffGrowConfirmCopy(data.invoiceNumber, data.amount);
+}
+
+/**
+ * Runs `attempt(false)`. When the invoice turns out to be written off (it was written off while the page was open, or
+ * before it loaded the invoice), asks the confirm line and, on yes, runs `attempt(true)` ONCE (the acknowledgement). A
+ * declined confirm resolves undefined: nothing was written. Any other error, and a refusal of the acknowledged attempt,
+ * is thrown for the caller's one toast.
+ */
+export async function withWriteOffGrowConfirm<T>(
+  attempt: (ackWriteOffGrow: boolean) => Promise<T>,
+  confirmLine: (line: string) => boolean,
+): Promise<T | undefined> {
+  try {
+    return await attempt(false);
+  } catch (err) {
+    const line = writtenOffGrowAsk(err);
+    if (!line) throw err;
+    if (!confirmLine(line)) return undefined;
+    return attempt(true);
+  }
 }

@@ -226,4 +226,118 @@ describe("invoices/[id]: a WRITTEN_OFF invoice (W-1797)", () => {
     await screen.findByText("4410", { exact: false });
     expect(screen.queryByTestId("written-off-banner")).toBeNull();
   });
+
+  it("the NSF fee field is disabled on a written-off invoice and its helper is the bounce-fee sentence", async () => {
+    mockPatch.mockResolvedValue({ data: { success: true, checkStatus: "BOUNCED" } });
+    renderWithProviders(<InvoiceDetailPage />);
+    const dialog = await openBounceDialog();
+    expect(within(dialog).getByRole("spinbutton")).toBeDisabled();
+    expect(dialog.textContent).toContain(
+      "Invoice INV-1042 was written off, so a bank fee can't be added to it.",
+    );
+    expect(dialog.textContent).not.toContain("Adds a non-taxable fee line");
+  });
+
+  it("an open invoice keeps its NSF fee field and helper", async () => {
+    mockInvoiceOverride = { status: "PARTIAL", balanceDue: "60.00" };
+    renderWithProviders(<InvoiceDetailPage />);
+    const dialog = await openBounceDialog();
+    expect(within(dialog).getByRole("spinbutton")).not.toBeDisabled();
+    expect(dialog.textContent).toContain("Adds a non-taxable fee line");
+  });
+
+  describe("the invoice was written off after the page loaded (owner box 1 a)", () => {
+    const locked = (extra: Record<string, unknown> = {}) =>
+      refusal(409, {
+        code: API_ERROR_CODES.INVOICE_WRITTEN_OFF_LOCKED,
+        message: "RAW",
+        door: "bounce",
+        invoiceNumber: "INV-1042",
+        ...extra,
+      });
+    let confirmSpy: jest.SpyInstance;
+    beforeEach(() => {
+      mockPatch.mockReset();
+      mockInvoiceOverride = { status: "PARTIAL", balanceDue: "60.00" };
+      confirmSpy = jest.spyOn(window, "confirm").mockReset().mockReturnValue(true) as never;
+    });
+
+    it("a refusal carrying the amount shows the confirm line and re-sends once with the acknowledgement", async () => {
+      mockPatch
+        .mockRejectedValueOnce(locked({ amount: 40 }))
+        .mockResolvedValueOnce({ data: { success: true, checkStatus: "BOUNCED" } });
+      renderWithProviders(<InvoiceDetailPage />);
+      const dialog = await openBounceDialog();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Mark Bounced" }));
+      await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
+      expect(confirmSpy).toHaveBeenCalledWith(CONFIRM);
+      expect(mockPatch).toHaveBeenNthCalledWith(
+        1,
+        "/invoices/inv-1/payments/pay-check/check-status",
+        {
+          status: "BOUNCED",
+          nsfFeeAmount: 0,
+        },
+      );
+      expect(mockPatch).toHaveBeenNthCalledWith(
+        2,
+        "/invoices/inv-1/payments/pay-check/check-status",
+        {
+          status: "BOUNCED",
+          nsfFeeAmount: 0,
+          ackWriteOffGrow: true,
+        },
+      );
+    });
+
+    it("declining that confirm sends nothing again and toasts nothing", async () => {
+      confirmSpy.mockReturnValue(false);
+      mockPatch.mockRejectedValue(locked({ amount: 40 }));
+      renderWithProviders(<InvoiceDetailPage />);
+      const dialog = await openBounceDialog();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Mark Bounced" }));
+      await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+      expect(mockPatch).toHaveBeenCalledTimes(1);
+      expect(mockToast).not.toHaveBeenCalled();
+    });
+
+    it("a refusal with no amount toasts the door sentence once and never re-sends", async () => {
+      mockPatch.mockRejectedValue(locked());
+      renderWithProviders(<InvoiceDetailPage />);
+      const dialog = await openBounceDialog();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Mark Bounced" }));
+      await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          description:
+            "Invoice INV-1042 was written off, so this check can't be marked bounced here. It stays recorded as received.",
+        }),
+      );
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(mockPatch).toHaveBeenCalledTimes(1);
+    });
+
+    it("a second refusal after the acknowledgement toasts once and never sends a third request", async () => {
+      mockPatch.mockRejectedValue(locked({ amount: 40 }));
+      renderWithProviders(<InvoiceDetailPage />);
+      const dialog = await openBounceDialog();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Mark Bounced" }));
+      await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+      expect(mockPatch).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("customers keep the old reason block exactly as on master, with no staff banner", async () => {
+    seedSession("CUSTOMER");
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(await screen.findByText("Customer closed", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText("Written off Dec 9, 2026:")).toBeInTheDocument();
+    expect(screen.queryByTestId("written-off-banner")).toBeNull();
+  });
+
+  it("staff see the new banner (its reason included) and not the old block twice", async () => {
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByTestId("written-off-banner");
+    expect(screen.queryByText("Written off Dec 9, 2026:")).toBeNull();
+  });
 });

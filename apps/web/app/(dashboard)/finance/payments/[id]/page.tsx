@@ -13,7 +13,7 @@ import {
 } from "@/lib/api/invoices";
 import { Badge, Button, Card, cn, useToast } from "@routeflow/ui/web";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
-import { writtenOffLockedCopy } from "@/lib/written-off-locked";
+import { withWriteOffGrowConfirm, writtenOffLockedCopy } from "@/lib/written-off-locked";
 import { writtenOffGrowConfirmCopy } from "@routeflow/types/payment-refusal-copy";
 import { fmt, fmtDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
@@ -183,12 +183,17 @@ export default function PaymentDetailPage() {
       ? writtenOffGrowConfirmCopy(payment.invoice.invoiceNumber, Number(payment.amount))
       : "Void this payment? This reverses its effect on the invoice and cannot be undone.";
     if (!confirm(question)) return;
-    try {
-      await voidPayment.mutateAsync({
+    const run = (ack: boolean) =>
+      voidPayment.mutateAsync({
         invoiceId: payment.invoice.id,
         paymentId: payment.id,
-        ...(growsWriteOff ? { ackWriteOffGrow: true } : {}),
+        ...(ack ? { ackWriteOffGrow: true } : {}),
       });
+    try {
+      // A written-off invoice the page did not know about (written off while it was open, or before it loaded) is
+      // answered with the amount: ask the confirm line, then re-send once with the acknowledgement.
+      const result = growsWriteOff ? await run(true) : await withWriteOffGrowConfirm(run, confirm);
+      if (result === undefined) return;
       toast({ title: "Payment voided", variant: "success" });
     } catch (err: unknown) {
       // The global toast is quiet for a closed-day refusal (the hook's meta): this one says why, once.

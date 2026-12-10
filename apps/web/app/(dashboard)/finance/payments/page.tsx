@@ -30,6 +30,7 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
+import { withWriteOffGrowConfirm, writtenOffLockedCopy } from "@/lib/written-off-locked";
 import { useCustomers } from "@/lib/api/customers";
 import { useToast, EmptyState, Button, Badge, Select, cn } from "@routeflow/ui/web";
 import Link from "next/link";
@@ -476,14 +477,20 @@ export default function FinancePaymentsPage() {
   const handleVoid = async () => {
     if (!voidConfirm) return;
     try {
-      await voidPayment.mutateAsync(voidConfirm);
-      toast({ title: "Payment voided", variant: "success" });
+      // W-1797: a written-off invoice answers with the amount: ask the confirm line, re-send once with the acknowledgement.
+      const result = await withWriteOffGrowConfirm(
+        (ack) =>
+          voidPayment.mutateAsync(ack ? { ...voidConfirm, ackWriteOffGrow: true } : voidConfirm),
+        confirm,
+      );
       setVoidConfirm(null);
+      if (result === undefined) return;
+      toast({ title: "Payment voided", variant: "success" });
     } catch (err: unknown) {
       // The global toast is quiet for a closed-day refusal (the hook's meta): this one says why, once.
       toast({
         title: "Failed to void payment",
-        description: dayClosedCopy(err) ?? undefined,
+        description: dayClosedCopy(err) ?? writtenOffLockedCopy(err) ?? undefined,
         variant: "error",
       });
     }

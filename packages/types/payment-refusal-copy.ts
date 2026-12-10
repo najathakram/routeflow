@@ -8,6 +8,7 @@
  */
 import { API_ERROR_CODES, type WrittenOffDoor } from "./api/error-codes";
 import type { InvoiceStatus } from "./api/enums";
+import { roundMoney } from "@routeflow/pricing";
 
 /** INVOICE_NOT_PAYABLE: one sentence per body `reason` (DRAFT, VOID, WRITTEN_OFF). */
 // Each reason is its own constant, `satisfies InvoiceStatus` so a value that is not an InvoiceStatus fails to compile (L-072).
@@ -71,7 +72,7 @@ export const WRITTEN_OFF_LOCKED_DEFAULT_COPY =
 
 /** The confirm line before a staff click that grows the write-off (owner box 1, answer a): the amount joins it. */
 export function writtenOffGrowConfirmCopy(invoiceNumber: string, amount: number): string {
-  const shown = (Math.round(amount * 100) / 100).toFixed(2);
+  const shown = roundMoney(amount).toFixed(2);
   return `Invoice ${invoiceNumber} is written off, so the ${shown} goes onto its write-off. The customer will not owe it again.`;
 }
 
