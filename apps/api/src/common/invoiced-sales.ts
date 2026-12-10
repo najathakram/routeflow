@@ -704,11 +704,47 @@ export async function fetchBadDebtExpense(
   window: AccrualWindow,
   opts?: { timeZone?: string | null },
 ): Promise<number> {
+  return (await fetchBadDebtTotals(db, tenantId, window, opts)).preTax;
+}
+
+/** The period's bad-debt figures (662 S1). All of them are signed the way the ledger holds them. */
+export interface BadDebtTotals {
+  /** Σ `amount` of the WRITE_OFF events in the window, plus the legacy invoices' unpaid balance. */
+  writtenOff: number;
+  /** Σ of the REINSTATE events in the window, shown positive (the ledger holds them as negatives). */
+  reinstated: number;
+  /** `writtenOff - reinstated`. */
+  net: number;
+  /** The pre-tax share of `net`: what `fetchBadDebtExpense` returns. */
+  preTax: number;
+  /** `net - preTax`: the sales tax inside the written-off balances. A figure only; nothing is posted. */
+  salesTax: number;
+}
+
+/**
+ * The ONE bad-debt period formula (662 S1, SA-1050 rule 9): `fetchBadDebtExpense` is its `.preTax`, and the Bad Debts
+ * report prints the rest. The ledger terms read the events' snapshots (`at` in the window, tenant-scoped); the legacy
+ * term (until PR-6) reads WRITTEN_OFF invoices with no event, rounded PER INVOICE, as `fetchBadDebtExpense` always did.
+ */
+export async function fetchBadDebtTotals(
+  db: AccrualSalesDb,
+  tenantId: string,
+  window: AccrualWindow,
+  opts?: { timeZone?: string | null },
+): Promise<BadDebtTotals> {
   const eventWindow = eventWindowOf(window, opts?.timeZone); // an instant (SA-906)
-  const [ledger, legacy] = await Promise.all([
+  const [ledger, writeOffs, reinstates, legacy] = await Promise.all([
     db.invoiceWriteOffEvent.aggregate({
       where: { tenantId, at: eventWindow },
       _sum: { preTax: true },
+    }),
+    db.invoiceWriteOffEvent.aggregate({
+      where: { tenantId, at: eventWindow, kind: "WRITE_OFF" },
+      _sum: { amount: true },
+    }),
+    db.invoiceWriteOffEvent.aggregate({
+      where: { tenantId, at: eventWindow, kind: "REINSTATE" },
+      _sum: { amount: true },
     }),
     // census: I bad debt: a write-off after cutover is a real expense (lead 12-06)
     db.invoice.findMany({
@@ -726,15 +762,19 @@ export async function fetchBadDebtExpense(
     }),
   ]);
 
-  let total = roundMoney(Number(ledger?._sum?.preTax ?? 0));
+  let preTax = roundMoney(Number(ledger?._sum?.preTax ?? 0));
+  let writtenOff = roundMoney(Number(writeOffs?._sum?.amount ?? 0));
+  const reinstated = roundMoney(-Number(reinstates?._sum?.amount ?? 0));
   for (const inv of legacy) {
     const paid = (inv.payments ?? []).reduce((s: number, p: any) => s + Number(p.amount ?? 0), 0);
     // Fable review of #791: an overpaid write-off (paid > total) must never contribute a NEGATIVE expense:
     // clamp at 0, same as every other balance computation in this file.
     const unpaid = Math.max(0, roundMoney(Number(inv.total ?? 0) - paid));
-    total = roundMoney(total + badDebtPreTax(unpaid, inv.total, inv.taxAmount));
+    preTax = roundMoney(preTax + badDebtPreTax(unpaid, inv.total, inv.taxAmount));
+    writtenOff = roundMoney(writtenOff + unpaid);
   }
-  return total;
+  const net = roundMoney(writtenOff - reinstated);
+  return { writtenOff, reinstated, net, preTax, salesTax: roundMoney(net - preTax) };
 }
 
 /** Distinct non-null productIds of a line set (cost-resolver input). */

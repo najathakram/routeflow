@@ -9178,7 +9178,7 @@ describe("InvoicesService", () => {
       expect(where).toEqual({ id: "adv-1" });
       expect(data.notes).toMatch(/^edited note\nREVERSED .*: /);
       expect(prisma.advancePayment.findMany).toHaveBeenCalledWith({
-        where: { reference: "RUN:run-1:STOP:stop-1" },
+        where: { reference: "RUN:run-1:STOP:stop-1", sourcePaymentId: null },
       });
     });
 

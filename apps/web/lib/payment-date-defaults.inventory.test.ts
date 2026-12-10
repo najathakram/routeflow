@@ -145,7 +145,10 @@ describe("payment-date defaults inventory (SA-943)", () => {
   });
 
   it("the invoice edit box shows the stored instant's tenant-local day (no UTC slice)", () => {
-    const src = fs.readFileSync(path.join(WEB, "app/(dashboard)/invoices/[id]/page.tsx"), "utf8");
+    const src = fs.readFileSync(
+      path.join(WEB, "app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx"),
+      "utf8",
+    );
     expect(src).toMatch(/paidAt: tenantDateOf\(payment\.paidAt \?\? payment\.createdAt, zone\)/);
     expect(src).not.toMatch(/function dateInputValue/);
   });

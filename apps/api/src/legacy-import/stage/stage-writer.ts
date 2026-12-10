@@ -97,7 +97,8 @@ function issueRow(at: { tenantId: string; batchId: string }, i: PendingIssue) {
  *  - a document the grouper held, one whose key is not final (`keyFinal === false`, SA-1338 guard 2), one missing its
  *    customer or date, and one dated after the batch's cutover (T11);
  *  - a key already staged with other content (T16): held with a diff, the staged row is never changed;
- *  - a key already staged with the same content: not stored again, a warning;
+ *  - a key already staged with the same content: not stored again, a warning (the same batch's own equal lines on an
+ *    open-item row are counted present instead, no warning);
  *  - the same key with different content from two files of ONE batch: both are held and neither is stored (T16);
  *  - a linked document (carries its source transaction id) that matches a staged one fills that row's two id columns and
  *    adds no row (T51, SA-1295 A1 C6 rules 2 to 4); a disagreeing match is held, never inserted and never overwritten.
@@ -189,13 +190,14 @@ export class StageWriter {
       });
     }
 
-    // 3. store, a chunk per transaction
+    // 3. store, a chunk per transaction. `inserted` collects the keys this run attached to ANOTHER batch's rows, committed chunks only
+    const inserted: string[] = [];
     for (let i = 0; i < candidates.length; i += STAGE_DOCUMENT_CHUNK) {
       const chunk = candidates.slice(i, i + STAGE_DOCUMENT_CHUNK);
       // eslint-disable-next-line no-await-in-loop
-      if (!(await this.storeChunk(at, chunk, input.heartbeat, outcome))) {
+      if (!(await this.storeChunk(at, chunk, input.heartbeat, outcome, inserted))) {
         // eslint-disable-next-line no-await-in-loop
-        return this.failFile(at, input.heartbeat);
+        return this.failFile(at, input.heartbeat, inserted);
       }
     }
     return outcome;
@@ -212,6 +214,7 @@ export class StageWriter {
     chunk: readonly StageDocument[],
     heartbeat: boolean | undefined,
     outcome: StageFileOutcome,
+    inserted: string[],
   ): Promise<boolean> {
     let locked = false;
     let lockWaits = 0;
@@ -223,6 +226,7 @@ export class StageWriter {
         held: 0,
         matched: 0,
       };
+      const attemptKeys: string[] = []; // thrown away with a failed attempt, like the counters
       try {
         // eslint-disable-next-line no-await-in-loop
         await this.prisma.tenantTransaction(async (tx: any) => {
@@ -233,7 +237,7 @@ export class StageWriter {
             await advisoryXactLock(tx, "legacy-import-file", `opening-items:${at.tenantId}`);
           }
           await this.touch(tx, at, heartbeat);
-          await this.stageChunk(tx, at, chunk, attemptOutcome, locked);
+          await this.stageChunk(tx, at, chunk, attemptOutcome, locked, attemptKeys);
         });
       } catch (e) {
         if (e instanceof ChunkNeedsLock) {
@@ -255,6 +259,7 @@ export class StageWriter {
       for (const k of ["stored", "lines", "duplicates", "held", "matched"] as const) {
         outcome[k] += attemptOutcome[k];
       }
+      inserted.push(...attemptKeys);
       return true;
     }
     return false;
@@ -263,13 +268,24 @@ export class StageWriter {
   /**
    * SA-1346 (M1): the file as a whole fails. Whatever earlier chunks stored of it goes (a refused file stores nothing, as
    * `StageFileOutcome` promises), one coded ERROR issue says why, and the outcome carries `failed` so the job counts the
-   * file in `failedFiles`. The batch still ends STAGED, or FAILED only when every file failed.
+   * file in `failedFiles`. The batch still ends STAGED, or FAILED only when every file failed. `inserted` are the keys this
+   * run attached to another batch's rows (W-1890): their lines go too, under the business lock taken before the batch row.
+   * A key this run found already present is never withdrawn by it.
    */
-  private async failFile(at: Placement, heartbeat: boolean | undefined): Promise<StageFileOutcome> {
+  private async failFile(
+    at: Placement,
+    heartbeat: boolean | undefined,
+    inserted: readonly string[],
+  ): Promise<StageFileOutcome> {
     await this.prisma.tenantTransaction(async (tx: any) => {
-      await this.lockIfRows(tx, at);
+      if (inserted.length > 0) await lockBusiness(tx, at.tenantId);
+      else await this.lockIfRows(tx, at);
       await this.touch(tx, at, heartbeat);
-      await deleteOwnedRows(tx, at.tenantId, { batchId: at.batchId, fileId: at.fileId });
+      await deleteOwnedRows(tx, at.tenantId, {
+        batchId: at.batchId,
+        fileId: at.fileId,
+        keys: inserted,
+      });
       await this.writeIssues(tx, at, [
         {
           fileId: at.fileId,
@@ -357,6 +373,7 @@ export class StageWriter {
     chunk: readonly StageDocument[],
     outcome: StageFileOutcome,
     locked: boolean,
+    insertedKeys: string[],
   ): Promise<void> {
     const existingRows = await tx.legacySalesDocument.findMany({
       where: { source: LEGACY_SOURCE, sourceKey: { in: chunk.map((d) => d.sourceKey) } },
@@ -411,9 +428,11 @@ export class StageWriter {
         if (!locked) throw new ChunkNeedsLock();
         // eslint-disable-next-line no-await-in-loop
         const v = await attachHistoryLines(tx, upsert, staged, d, row, toLineRows(d, row));
-        if (v.kind === "attached") {
+        if (v.kind === "attached" || v.kind === "present") {
+          // W-1890: both are stored; only the run that inserted the lines may withdraw them if its file fails later
           outcome.stored += 1;
           outcome.lines += d.lines.length;
+          if (v.kind === "attached") insertedKeys.push(d.sourceKey);
         } else if (v.kind === "duplicate") {
           outcome.duplicates += 1;
           issues.push(

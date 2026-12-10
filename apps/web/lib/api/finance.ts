@@ -237,10 +237,34 @@ export function useInvoiceDetailsReport(
   });
 }
 
+/** 662 S1: the Bad Debts report's period figures, as the API computes them (the web prints them, derives nothing). */
+export interface BadDebtPeriodTotals {
+  writtenOff: number;
+  reinstated: number;
+  net: number;
+  preTax: number;
+  salesTax: number;
+}
+
+export interface BadDebtsReportResponse {
+  data: Array<{
+    id: string;
+    invoiceNumber: string;
+    customer: { businessName: string };
+    writtenOffAt: string;
+    writeOffReason?: string | null;
+    balance: number;
+  }>;
+  total: number;
+  expense: number;
+  periodTotals?: BadDebtPeriodTotals;
+}
+
 export function useBadDebtsReport() {
   return useQuery({
     queryKey: ["reports", "bad-debts"],
-    queryFn: () => apiClient.get("/bookkeeping/reports/bad-debts").then((r) => r.data),
+    queryFn: () =>
+      apiClient.get<BadDebtsReportResponse>("/bookkeeping/reports/bad-debts").then((r) => r.data),
   });
 }
 
