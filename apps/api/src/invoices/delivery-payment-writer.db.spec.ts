@@ -1,8 +1,9 @@
 /**
  * W-1503 A4 (W-1471): the driver's stop payment on the one planner. The stop's payable invoices are locked in ONE
  * id-sorted statement, re-read under the lock, and planned by `planAllocation` in `ALLOCATION_ORDER` (invoice date
- * first). The over-collection advance links to the stop's first written payment row (SA-879 / B839), and stays
- * unlinked when no invoice took money.
+ * first). The over-collection advance links to the stop's first written payment row (SA-879 / B839, W-1899 D2), and stays
+ * unlinked when no invoice took money. A one-customer stop that writes 2 or more rows shares one `paymentGroupId`
+ * (W-1899 D2), so a void or a bounce of the receipt finds the credit it kept and takes it back.
  * SAFETY: throwaway `qa-a4stop-<run>-<n>` tenants only (assertTestTenant); afterAll deletes what it made.
  */
 jest.mock("./invoice-pdf.service", () => ({
@@ -11,6 +12,7 @@ jest.mock("./invoice-pdf.service", () => ({
   })),
 }));
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: jest.fn() }));
 
 import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
@@ -33,7 +35,9 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { NumberingService } from "../import/numbering.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { filterAvailableAdvances } from "../customers/available-credit";
-import { staffVoid } from "./payment-audit";
+import { readReceiptGroup } from "./payment-receipt-group";
+import { _resetLockPoolForTests } from "../common/db-locks";
+import { TILL_ADMIN } from "../testing/till-user";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -112,6 +116,7 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
 
   afterAll(async () => {
     for (const tenantId of tenants) {
+      await prisma.auditLog.deleteMany({ where: { tenantId } }).catch(() => undefined);
       await prisma.advancePayment.deleteMany({ where: { tenantId } }).catch(() => undefined);
       await prisma.invoicePayment
         .deleteMany({ where: { invoice: { tenantId } } })
@@ -128,14 +133,24 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
       await prisma.tenant.delete({ where: { id: tenantId } }).catch(() => undefined);
     }
     await prisma?.$disconnect();
+    await _resetLockPoolForTests(); // the staff void takes the order-merge advisory lock
   });
 
   /**
    * One customer, two delivered orders with one $100 invoice each. `first` is created first but dated LATER
    * (11-20); `backDated` is created second and dated EARLIER (11-10): the case where created order and invoice-date
    * order disagree. `onStop`: both orders sit on one run stop and the payment carries that stop (B306 reference).
+   * `single`: only the `first` invoice exists (a one-row collection). `twoCustomers`: the earlier-dated invoice belongs
+   * to a second customer (a multi-customer stop, which writes no group and no advance).
    */
-  async function seed(opts: { status?: "DRAFT" | "SENT" | "PAID"; onStop?: boolean } = {}) {
+  async function seed(
+    opts: {
+      status?: "DRAFT" | "SENT" | "PAID";
+      onStop?: boolean;
+      single?: boolean;
+      twoCustomers?: boolean;
+    } = {},
+  ) {
     seq += 1;
     const slug = assertTestTenant(`qa-a4stop-${RUN}-${seq}`, "delivery-payment-writer.db.spec.ts");
     const tenant = await prisma.tenant.create({ data: { slug, name: `A4 ${slug}` } });
@@ -152,6 +167,20 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
     const customer = await prisma.customer.create({
       data: { userId: user.id, businessName: "A4 c", contactName: "A4", tenantId },
     });
+    let other = customer;
+    if (opts.twoCustomers) {
+      const user2 = await prisma.user.create({
+        data: {
+          email: `${tenantId}-2@example.invalid`,
+          username: `${tenantId}-2`,
+          role: "CUSTOMER",
+          tenantId,
+        },
+      });
+      other = await prisma.customer.create({
+        data: { userId: user2.id, businessName: "A4 c2", contactName: "A4b", tenantId },
+      });
+    }
     let stop: { runId: string; stopId: string } | undefined;
     if (opts.onStop) {
       const route = await prisma.route.create({ data: { name: "A4 r", tenantId } });
@@ -172,12 +201,17 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
       });
       stop = { runId: run.id, stopId: runStop.id };
     }
-    const invoiceOn = async (issueDate: string, createdAt: string, n: string) => {
+    const invoiceOn = async (
+      issueDate: string,
+      createdAt: string,
+      n: string,
+      owner: { id: string } = customer,
+    ) => {
       const order = await prisma.order.create({
         data: {
           ...(stop ? { routeRunId: stop.runId, routeRunStopId: stop.stopId } : {}),
           tenantId,
-          customerId: customer.id,
+          customerId: owner.id,
           status: "DELIVERED",
           fulfillPath: "ROUTE",
           subtotal: 100,
@@ -188,7 +222,7 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
       const invoice = await prisma.invoice.create({
         data: {
           tenantId,
-          customerId: customer.id,
+          customerId: owner.id,
           orderId: order.id,
           invoiceNumber: `INV-A4-${n}-${randomUUID().slice(0, 6)}`,
           status: opts.status ?? "SENT",
@@ -201,9 +235,11 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
       return { order, invoice };
     };
     const first = await invoiceOn("2026-11-20T12:00:00Z", "2026-11-01T12:00:00Z", "B");
-    const backDated = await invoiceOn("2026-11-10T12:00:00Z", "2026-11-02T12:00:00Z", "A");
-    const orderIds = [first.order.id, backDated.order.id];
-    const pay = (amount: number, wrap: (tx: any) => any = (tx) => tx) =>
+    const backDated = opts.single
+      ? first
+      : await invoiceOn("2026-11-10T12:00:00Z", "2026-11-02T12:00:00Z", "A", other);
+    const orderIds = opts.single ? [first.order.id] : [first.order.id, backDated.order.id];
+    const pay = (amount: number, wrap: (tx: any) => any = (tx) => tx, method = "CASH") =>
       ctx.run(tenantId, () =>
         prisma.tenantTransaction((tx: any) =>
           invoices.recordDeliveryPaymentInTx(
@@ -211,27 +247,43 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
             new AfterCommit(),
             orderIds,
             amount,
-            "CASH",
+            method,
             null,
             null,
             stop,
           ),
         ),
       );
-    const voidRow = (invoiceId: string, paymentId: string) =>
+    /**
+     * W-1899: a staff void goes through the one opener (`voidPayment`), which takes back the credit the receipt kept. The
+     * reason is the client's: "never received" (the default) or "went on the wrong invoice".
+     */
+    const voidRow = (
+      invoiceId: string,
+      paymentId: string,
+      reason: "STAFF_VOID" | "MISAPPLIED" = "STAFF_VOID",
+    ) =>
       ctx.run(tenantId, () =>
-        prisma.tenantTransaction((tx: any) =>
-          invoices.voidPaymentInTx(
-            tx,
-            new AfterCommit(),
-            invoiceId,
-            paymentId,
-            null,
-            staffVoid({ sub: user.id, role: "TENANT_ADMIN" }),
-            "payment-void",
-          ),
+        invoices.voidPayment(invoiceId, paymentId, TILL_ADMIN as any, { reason } as any),
+      );
+    const bounce = (invoiceId: string, paymentId: string) =>
+      ctx.run(tenantId, () =>
+        invoices.setCheckStatus(
+          invoiceId,
+          paymentId,
+          { status: "BOUNCED", nsfFeeAmount: 25 } as any,
+          TILL_ADMIN as any,
         ),
       );
+    const advanceState = async (advanceId: string) => {
+      const advance = await prisma.advancePayment.findUniqueOrThrow({ where: { id: advanceId } });
+      return {
+        balance: Number(advance.balance),
+        reversed: (advance.reference ?? "").endsWith(":REVERSED"),
+      };
+    };
+    const rowsOf = (ids: string[]) =>
+      prisma.invoicePayment.findMany({ where: { id: { in: ids } }, orderBy: { id: "asc" } });
     /** The one filter every apply list, apply write and credit tile runs (B1385). */
     const available = async (advanceId: string) => {
       const advance = await prisma.advancePayment.findUniqueOrThrow({ where: { id: advanceId } });
@@ -252,6 +304,9 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
       pay,
       paidOn,
       voidRow,
+      bounce,
+      advanceState,
+      rowsOf,
       available,
     };
   }
@@ -270,9 +325,9 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
     expect(r).toMatchObject({ applied: 150, excess: 0, advancePaymentId: null });
   });
 
-  // A4 Lens 12-03 (stop-link): stop rows carry no paymentGroupId, so a link to one row would make the excess hang on
-  // which row was written first. The stop's advance stays unlinked, as on master, until BF-2 groups the rows.
-  it("the stop's over-collection advance stays unlinked (sourcePaymentId null)", async () => {
+  // W-1899 D2 (replaces the A4 Lens 12-03 pin "stays unlinked"): the advance is always linked to the first written row, so a
+  // void or a bounce of the receipt finds the credit it kept. The first row is the earlier-dated invoice's (ALLOCATION_ORDER).
+  it("the stop's over-collection advance is linked to its first door row", async () => {
     const s = await seed();
     const r = await s.pay(250);
     expect(r).toMatchObject({ applied: 200, excess: 50 });
@@ -281,22 +336,79 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
     });
     expect({ amount: Number(advance.amount), sourcePaymentId: advance.sourcePaymentId }).toEqual({
       amount: 50,
-      sourcePaymentId: null,
+      sourcePaymentId: r.paymentIds[0],
     });
   });
 
-  it("voiding only the stop's first door row keeps the advance available", async () => {
+  it("two payable invoices at a one-customer stop share one paymentGroupId", async () => {
+    const s = await seed();
+    const r = await s.pay(150);
+    expect(r.paymentIds).toHaveLength(2);
+    const groups = (await s.rowsOf(r.paymentIds)).map((p) => p.paymentGroupId);
+    expect(groups[0]).not.toBeNull();
+    expect(groups[1]).toBe(groups[0]);
+  });
+
+  it("a one-row collection writes no paymentGroupId", async () => {
+    const s = await seed({ single: true });
+    const r = await s.pay(130);
+    expect(r).toMatchObject({ applied: 100, excess: 30 });
+    expect(r.paymentIds).toHaveLength(1);
+    expect((await s.rowsOf(r.paymentIds))[0].paymentGroupId).toBeNull();
+    // the advance is still linked, to the one row
+    const advance = await prisma.advancePayment.findUniqueOrThrow({
+      where: { id: r.advancePaymentId! },
+    });
+    expect(advance.sourcePaymentId).toBe(r.paymentIds[0]);
+  });
+
+  it("a two-customer stop writes no paymentGroupId and no advance", async () => {
+    const s = await seed({ onStop: true, twoCustomers: true });
+    const r = await s.pay(250);
+    expect(r).toMatchObject({ applied: 200, excess: 50, advancePaymentId: null });
+    expect(r.paymentIds).toHaveLength(2);
+    expect((await s.rowsOf(r.paymentIds)).map((p) => p.paymentGroupId)).toEqual([null, null]);
+    expect(await prisma.advancePayment.count({ where: { tenantId: s.tenantId } })).toBe(0);
+  });
+
+  it("a grouped door collection reads as one receipt with its total and its unapplied amount", async () => {
+    const s = await seed({ onStop: true });
+    const r = await s.pay(250);
+    const view = await ctx.run(s.tenantId, () => readReceiptGroup(prisma, r.paymentIds[1]));
+    expect(view.kind).toBe("OFFICE_GROUP");
+    expect(view.header).toMatchObject({ total: 200, confirmed: true, partlyVoided: false });
+    expect(view.applications.map((a) => a.paymentId).sort()).toEqual([...r.paymentIds].sort());
+    expect(view.tenders).toHaveLength(1);
+    expect(view.unapplied).toEqual({ amount: 50, advancePaymentId: r.advancePaymentId });
+  });
+
+  // W-1899 D2 (replaces "voiding only the stop's first door row keeps the advance available"): voided as never received,
+  // the first door row takes its over-collection back, while the stop's other invoice stays paid.
+  it("voiding the stop's first door row as never received takes the over-collection back while another invoice of the stop stays paid", async () => {
     const s = await seed({ onStop: true });
     const r = await s.pay(250);
     expect(r).toMatchObject({ applied: 200, excess: 50 });
-    await s.voidRow(r.invoiceIds[0], r.paymentIds[0]);
-    // The second door row is still PAID: the over-collection is real money and stays spendable.
+    await s.voidRow(r.invoiceIds[0], r.paymentIds[0], "STAFF_VOID");
+    expect(await s.advanceState(r.advancePaymentId!)).toEqual({ balance: 0, reversed: true });
+    expect(await s.available(r.advancePaymentId!)).toEqual({ balance: 0, offered: false });
+    // The second door row is untouched: its invoice stays paid.
+    expect(await s.paidOn(r.invoiceIds[1])).toBe(100);
+    expect(await s.paidOn(r.invoiceIds[0])).toBe(0);
+  });
+
+  it("a bounced door check takes its over-collection back", async () => {
+    const s = await seed({ onStop: true });
+    const r = await s.pay(250, (tx) => tx, "CHECK");
+    expect(r).toMatchObject({ applied: 200, excess: 50 });
     expect(await s.available(r.advancePaymentId!)).toEqual({ balance: 50, offered: true });
+    await s.bounce(r.invoiceIds[0], r.paymentIds[0]);
+    expect(await s.advanceState(r.advancePaymentId!)).toEqual({ balance: 0, reversed: true });
   });
 
   it("voiding every door row reverses the advance (B306)", async () => {
     const s = await seed({ onStop: true });
     const r = await s.pay(250);
+    // W-1899: the advance is linked to its rows, so the staff void's undo takes it back (the stop rule leaves it alone).
     await s.voidRow(r.invoiceIds[0], r.paymentIds[0]);
     await s.voidRow(r.invoiceIds[1], r.paymentIds[1]);
     expect((await s.available(r.advancePaymentId!)).balance).toBe(0);
