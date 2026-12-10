@@ -26,6 +26,7 @@ import {
   creditNoteRemaining,
   isAdvanceAvailable,
   loadAvailableCreditByCustomer,
+  loadAdvanceSpendability,
   loadAvailableCredit,
   sumAvailableCredit,
 } from "./available-credit";
@@ -650,5 +651,38 @@ describe("SA-1221 M1 / SA-1225: same-tenant gone source, ledger status, batch gr
     expect(db.invoicePayment.findMany.mock.calls.length).toBeLessThanOrEqual(1);
     expect(passes).toHaveLength(2);
     for (const n of passes) expect(n).toBeLessThanOrEqual(2);
+  });
+});
+
+describe("W-1896: loadAdvanceSpendability.reasonOf", () => {
+  it("DRAFT/PENDING pending, VOID/gone void, spendable null", async () => {
+    const sources = [
+      { id: "s-draft", status: "DRAFT", paymentGroupId: null },
+      { id: "s-pending", status: "PENDING", paymentGroupId: null },
+      { id: "s-void", status: "VOID", paymentGroupId: null },
+      { id: "s-paid", status: "PAID", paymentGroupId: null },
+    ];
+    const db = {
+      invoicePayment: {
+        findMany: async ({ where }: any) => sources.filter((r) => where.id.in.includes(r.id)),
+      },
+    };
+    const adv = (sourcePaymentId?: string) => ({ balance: 10, sourcePaymentId });
+    const { reasonOf } = await loadAdvanceSpendability(db as any, [
+      adv("s-draft"),
+      adv("s-pending"),
+      adv("s-void"),
+      adv("s-gone"),
+      adv("s-paid"),
+      adv(undefined),
+    ]);
+    expect([
+      reasonOf(adv("s-draft")),
+      reasonOf(adv("s-pending")),
+      reasonOf(adv("s-void")),
+      reasonOf(adv("s-gone")),
+      reasonOf(adv("s-paid")),
+      reasonOf(adv(undefined)),
+    ]).toEqual(["pending", "pending", "void", "void", null, null]);
   });
 });

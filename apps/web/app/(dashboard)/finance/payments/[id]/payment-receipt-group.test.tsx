@@ -70,7 +70,7 @@ function receipt(over: Partial<ReceiptGroupView> = {}): ReceiptGroupView {
         amount: 1000,
       }),
     ],
-    unapplied: { amount: null, advancePaymentId: null },
+    unapplied: { amount: null, advancePaymentId: null, spendable: null, unavailable: null },
     ...over,
   } as ReceiptGroupView;
 }
@@ -453,7 +453,14 @@ describe("receipt page: credit kept from the check", () => {
   it("shows the server's unused-credit figure and links to the customer's credit", () => {
     show(
       payment({
-        receipt: receipt({ unapplied: { amount: 1000, advancePaymentId: "adv-1" } }),
+        receipt: receipt({
+          unapplied: {
+            amount: 1000,
+            advancePaymentId: "adv-1",
+            spendable: 1000,
+            unavailable: null,
+          },
+        }),
       }),
     );
     renderWithProviders(<PaymentDetailPage />);
@@ -463,6 +470,71 @@ describe("receipt page: credit kept from the check", () => {
     const link = screen.getByRole("link", { name: "See credit" });
     expect(link).toHaveAttribute("href", "/customers/cust-1?tab=billing");
     expect(link.textContent).not.toMatch(/adv-1|AP-/); // a record id is never part of the sentence
+  });
+
+  const kept = (
+    unapplied: { spendable: number; unavailable: "pending" | "void" | null },
+    over: Partial<ReceiptGroupView> = {},
+  ) => {
+    show(
+      payment({
+        receipt: receipt({
+          unapplied: { amount: 100, advancePaymentId: "adv-1", ...unapplied },
+          ...over,
+        }),
+      }),
+    );
+    renderWithProviders(<PaymentDetailPage />);
+    return screen.getByTestId("kept-as-credit");
+  };
+
+  it("W1: pending kept credit says it is waiting to clear", () => {
+    const credit = kept({ spendable: 0, unavailable: "pending" });
+    expect(
+      within(credit).getByText("Waiting to clear. It can be used once the payment clears."),
+    ).toBeInTheDocument();
+    expect(within(credit).getByText("$100.00")).toHaveClass("text-navy/50");
+    expect(screen.getByRole("link", { name: "See credit" })).toBeInTheDocument();
+  });
+
+  it("W2: bounced check says the check was returned", () => {
+    const credit = kept(
+      { spendable: 0, unavailable: "void" },
+      {
+        applications: [row(), row({ paymentId: "pay-b", status: "VOID", checkStatus: "BOUNCED" })],
+      },
+    );
+    expect(
+      within(credit).getByText("The check was returned, so it can't be used."),
+    ).toBeInTheDocument();
+    expect(within(credit).queryByText(/Part of this payment was voided/)).not.toBeInTheDocument();
+  });
+
+  it("W3: partly voided says part of this payment was voided", () => {
+    const credit = kept(
+      { spendable: 0, unavailable: "void" },
+      { applications: [row(), row({ paymentId: "pay-b", status: "VOID" })] },
+    );
+    expect(
+      within(credit).getByText("Part of this payment was voided, so it can't be used."),
+    ).toBeInTheDocument();
+    expect(within(credit).queryByText(/check was returned/)).not.toBeInTheDocument();
+  });
+
+  it("W4: part used shows 50.00 left to use", () => {
+    const credit = kept({ spendable: 50, unavailable: null });
+    expect(within(credit).getByText(/50\.00 left to use/)).toBeInTheDocument();
+    expect(within(credit).getByText("$100.00")).not.toHaveClass("text-navy/50");
+  });
+
+  it("W5: all used says All used", () => {
+    const credit = kept({ spendable: 0, unavailable: null });
+    expect(within(credit).getByText("All used")).toBeInTheDocument();
+  });
+
+  it("a fully spendable kept credit adds no status line", () => {
+    const credit = kept({ spendable: 100, unavailable: null });
+    expect(within(credit).queryByText(/left to use|All used|Waiting|returned|voided/)).toBeNull();
   });
 
   it("prints no credit line when the server recorded none (never $0)", () => {
