@@ -362,3 +362,44 @@ test("expect: a declared response that never arrives fails the row with a clear 
   assert.equal(last.ok, false);
   assert.match(last.error, /expected GET \/api\/v1\/products\/barcode\/ 404 never arrived/);
 });
+
+test("W-1907: every screenshot is taken with animations disabled", async () => {
+  const shots = [];
+  const base = fakeChromium();
+  const chromium = {
+    launch: async () => {
+      const b = await base.launch();
+      return {
+        ...b,
+        newContext: async () => {
+          const c = await b.newContext();
+          return {
+            ...c,
+            newPage: async () => ({
+              ...(await c.newPage()),
+              screenshot: async (o) => shots.push(o),
+            }),
+          };
+        },
+      };
+    },
+  };
+  delete process.env.BETA_LOGIN_TENANT;
+  const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
+  await run(
+    {
+      rows: [{ name: "r", path: "/x", steps: [] }],
+      outDir,
+      baseUrl: "http://localhost:3001",
+      slug: "e2e-routeflow",
+      user: USER,
+      pass: PASS,
+    },
+    { chromium },
+  );
+  assert.ok(shots.length > 0, "the runner took no screenshot");
+  for (const o of shots) {
+    assert.equal(o.animations, "disabled");
+    assert.equal(o.fullPage, true);
+  }
+});

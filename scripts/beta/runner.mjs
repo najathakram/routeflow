@@ -141,7 +141,11 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
         rowOk = false;
       }
       await page
-        .screenshot({ path: path.join(outDir, `${row.name}@${width}.png`), fullPage: true })
+        .screenshot({
+          path: path.join(outDir, `${row.name}@${width}.png`),
+          fullPage: true,
+          animations: "disabled", // W-1907: a mid-transition frame is not evidence
+        })
         .catch(() => {});
       if (!rowOk) failed++;
       await ctx.close();
