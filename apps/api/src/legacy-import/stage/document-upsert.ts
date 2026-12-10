@@ -1,10 +1,9 @@
 import { ConflictException } from "@nestjs/common";
 import type { MigrationSource } from "@prisma/client";
-import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { advisoryXactLock } from "../../common/db-locks";
 import { normalizeCustomerName } from "../bind/customer-score";
-import { storedRowContentHash } from "./document-hash";
+import { existingLinesVerdict, storedRowContentHash } from "./document-hash";
 import { LEGACY_SOURCE, STAGE_DOCUMENT_CHUNK } from "./stage-constants";
 import type { StagePlacement } from "./stage-rows";
 
@@ -131,16 +130,22 @@ export async function attachHistoryLines(
   await immediate(tx);
   const others = await tx.legacySalesLine.findMany({
     where: { documentId: staged.id },
-    select: { total: true, batchId: true },
+    select: {
+      lineNo: true,
+      kind: true,
+      sourceItemText: true,
+      description: true,
+      qty: true,
+      unitPrice: true,
+      total: true,
+      batchId: true,
+    },
   });
   if (others.length > 0) {
-    const sum = others.reduce((s: number, l: any) => s + Number(l.total ?? 0), 0);
-    if (others.length === lines.length && roundMoney(sum) === roundMoney(row.linesTotal)) {
-      return others.every((l: any) => l.batchId === ctx.at.batchId)
-        ? { kind: "present" }
-        : { kind: "duplicate" };
-    }
-    if (!others.some((l: any) => l.batchId === ctx.at.batchId)) {
+    const verdict = existingLinesVerdict(others, lines, row.linesTotal, ctx.at.batchId);
+    if (verdict === "present") return { kind: "present" };
+    if (verdict === "duplicate") return { kind: "duplicate" };
+    if (verdict === "other-import") {
       return conflict(
         `Document ${staged.sourceNumber ?? ""} already has other lines from another import.`,
       );

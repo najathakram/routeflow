@@ -89,6 +89,48 @@ export function storedRowContentHash(
   );
 }
 
+/** A line already stored on a staged document: the columns `attachHistoryLines` reads, `batchId` says whose it is. */
+export interface ExistingLine {
+  lineNo: number;
+  kind: string;
+  sourceItemText: string | null;
+  description: string | null;
+  qty: Stored | undefined;
+  unitPrice: Stored | undefined;
+  total: Stored | undefined;
+  batchId: string | null;
+}
+
+/** A line this file carries for the document, as the raw createMany data (before the database rounds it). */
+export type IncomingLine = Omit<ExistingLine, "batchId" | "sourceItemText" | "description"> & {
+  sourceItemText?: string | null;
+  description?: string | null;
+};
+
+/**
+ * `present`: this batch's own equal lines are already there. `duplicate`: another batch's equal lines are there.
+ * `other-import`: lines of another import only, and different. `own-conflict`: this batch already holds different lines.
+ */
+export type ExistingLinesVerdict = "present" | "duplicate" | "other-import" | "own-conflict";
+
+/**
+ * W-1890: what the lines already stored on a document mean for the lines a file now carries for it (the decision of
+ * `attachHistoryLines`, kept pure here so `document-upsert.ts` takes no new import). Equal means the same count and the
+ * same rounded sum; a row holding only this batch's lines is then `present`, any other-batch line makes it `duplicate`.
+ */
+export function existingLinesVerdict(
+  others: readonly ExistingLine[],
+  incoming: readonly IncomingLine[],
+  linesTotal: number,
+  batchId: string,
+): ExistingLinesVerdict {
+  const sum = others.reduce((s, l) => s + Number(l.total ?? 0), 0);
+  if (others.length === incoming.length && roundMoney(sum) === roundMoney(linesTotal)) {
+    return others.every((l) => l.batchId === batchId) ? "present" : "duplicate";
+  }
+  return others.some((l) => l.batchId === batchId) ? "own-conflict" : "other-import";
+}
+
 /** The cents-exact net of a document's own line totals: the file's numbers, rounded once, never qty x price. */
 export function documentLinesTotal(doc: StageDocument): number {
   return roundMoney(doc.lines.reduce((sum, l) => sum + (l.total ?? 0), 0));
