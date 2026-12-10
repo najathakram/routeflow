@@ -17,6 +17,7 @@
 - `apps/api/src/buyer/buyer-catalog.service.ts`: `{BuyerProduct} from @routeflow/types`, `BuyerCatalogService{scanVisibilityWhere(customerId, tenantId), getCatalog(query, customerId, buyerAccountId?), getCatalogCounts(customerId, buyerAccountId), getProductDetail(productId, customerId), getCategories(customerId), getFavorites(buyerAccountId, customerId), addFavorite(buyerAccountId, customerId, productId, tenantId), removeFavorite(buyerAccountId, customerId, productId)}`
 - `apps/api/src/buyer/buyer-dashboard.service.ts`: `BuyerDashboardService{getDashboard(customerId, frequentWindow)}`
 - `apps/api/src/buyer/buyer-handoff.service.ts`: `BuyerHandoffService{mint(buyer, deviceId), exchange(code, deviceInfo)}`
+- `apps/api/src/buyer/buyer-invoice-visibility.ts`: `neverIssuedVoidIds(db, scope)`
 - `apps/api/src/buyer/buyer-link-scope.ts`: `LIVE_BUYER_ACCOUNT_WHERE`, `liveBuyerLinkWhere(buyerAccountId)`, `BLOCKED_SELLER_STATUSES`
 - `apps/api/src/buyer/buyer-merge.controller.ts`: `BuyerMergeController{initiateMerge(buyer, dto), verifyMerge(dto)}`
   - routes: `POST /buyer/auth/merge-request initiateMerge`, `POST /buyer/auth/verify-merge verifyMerge`
@@ -57,6 +58,6 @@
 - `apps/api/src/buyer/shelf.service.ts`: `interface ShelfEstimate`, `ShelfService{shelf(customerId, now), lowItems(customerId, now), snooze(customerId, productId, tenantId, now), unsnooze(customerId, productId)}`
 - `apps/api/src/buyer/statement-pdf-shared.tsx`: `interface StatementTenantInfo`, `DEFAULT_NAVY`, `DEFAULT_BRAND`, `GRAY`, `LIGHT_GRAY`, `BORDER`, `SUCCESS`, `DANGER`, `darken(hex, factor)`, `buildStyles(primary, navy)`, `statementBrand(tenant)`, `StatementLetterhead({…})`, `StatementFooter({…})`
 - `apps/api/src/buyer/statement-pdf-template.tsx`: `{StatementTenantInfo}`, `StatementPdfTemplate({…})`
-- `apps/api/src/buyer/statement-pdf.service.ts`: `StatementPdfService{generateAndUpload(customerId, month), generateCurrent(customerId), renderCurrent(statement, tenant, now), loadTenant()}`
+- `apps/api/src/buyer/statement-pdf.service.ts`: `StatementPdfService{generateAndUpload(customerId, month), generateCurrent(customerId, view?, clock), renderCurrent(statement, tenant, now, view?), loadTenant()}`
 - `apps/api/src/buyer/statement.service.ts`: `interface StatementLineItem`, `interface MonthlyStatement`, `StatementService{buildMonthlyStatement(customerId, month, now), listAvailableMonths(customerId, now)}`
 - `apps/api/src/buyer/strategies/buyer-jwt.strategy.ts`: `BuyerJwtStrategy{validate(payload)}`
