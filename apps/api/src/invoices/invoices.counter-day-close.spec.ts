@@ -40,12 +40,14 @@ import { pickupTenderGroupId } from "../orders/counter-sale/pickup-tender-group"
 import { TILL_ADMIN } from "../testing/till-user";
 
 import * as checkBounce from "./check-bounce";
+import { keptCreditOff } from "./testing/kept-credit-off";
 import { withAfterCommit as openTx } from "../common/after-commit";
 
 // W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
 // whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
 // check-bounce.spec.ts pin the plan, its locks and its writes.
 beforeEach(() => {
+  keptCreditOff(); // W-1899: the staff void opener's kept-credit set is off on a mocked client
   jest
     .spyOn(checkBounce, "runCheckStatusTx")
     .mockImplementation((prisma: any, _args, fn) =>
@@ -133,6 +135,7 @@ describe("InvoicesService — payment edits on a counter sale and the day close 
     prisma.order.findFirst.mockResolvedValue({ counterSale: true, registerKey });
   const payRow = (over: any = {}) => ({
     id: "pay-1",
+    invoice: { customerId: "c1" },
     amount: 30,
     status: "PAID",
     method: "CASH",
@@ -225,9 +228,9 @@ describe("InvoicesService — payment edits on a counter sale and the day close 
 
   const sqlOf = (call: unknown[]) => (call[0] as unknown as string[]).join("?");
   const lockSql = () => prisma.$executeRaw.mock.calls.map(sqlOf);
-  /** No counter lock: the Invoice FOR UPDATE alone, taken twice by deletePayment (then voidPaymentInTx; W-1503 H-3). */
+  /** No counter lock: the Invoice FOR UPDATE alone, taken twice by a staff void or delete (the opener, then voidPaymentInTx; W-1503 H-3, W-1899). */
   const invoiceLocksOnly = (path: string) => {
-    expect(lockSql()).toHaveLength(path === "deletePayment" ? 2 : 1);
+    expect(lockSql()).toHaveLength(path === "deletePayment" || path === "voidPayment" ? 2 : 1);
     expect(lockSql().filter((q) => !q.includes("FOR UPDATE"))).toEqual([]);
   };
 

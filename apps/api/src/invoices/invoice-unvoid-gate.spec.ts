@@ -1,7 +1,9 @@
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { decideStaffWrite } from "../selling-restrictions/restriction-warning";
-import { lockedUnvoidHeld, unvoidParams } from "./invoice-unvoid-gate";
+import * as fs from "fs";
+import * as path from "path";
+import { assertUnvoidCustomerParity, lockedUnvoidHeld, unvoidParams } from "./invoice-unvoid-gate";
 
 /**
  * Row 460 (SA-958 §3.1): unvoid is a new sale of the whole invoice, judged before any write on the STAFF channel with
@@ -201,5 +203,65 @@ describe("the decision over an unvoid (end to end through the pure protocol)", (
   it("the same line carrying a covering pre-void override is covered (sticky)", async () => {
     const d = await decide([{ id: "li1", productId: "p1", ...stamp }]);
     expect(d.stamps).toEqual([]);
+  });
+});
+
+describe("W-1909 assertUnvoidCustomerParity (D1 + D2)", () => {
+  const txWith = (orderCustomerId: string | null, owner: string | null = "Acme Two") =>
+    ({
+      order: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValue(orderCustomerId ? { customerId: orderCustomerId } : null),
+      },
+      customer: { findUnique: jest.fn().mockResolvedValue(owner ? { businessName: owner } : null) },
+    }) as never;
+
+  it("D1: a locked customer other than the judged one is 409 INVOICE_CHANGED_CONCURRENTLY, before any order read", async () => {
+    const tx = txWith("c2");
+    await expect(
+      assertUnvoidCustomerParity(tx, { customerId: "c2", orderId: "o1" }, "c1"),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: { code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY },
+    });
+    expect((tx as any).order.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("D2: an invoice whose order belongs to another customer is 409 ORDER_CUSTOMER_CHANGED and names that customer", async () => {
+    await expect(
+      assertUnvoidCustomerParity(txWith("c2"), { customerId: "c1", orderId: "o1" }, "c1"),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: API_ERROR_CODES.ORDER_CUSTOMER_CHANGED,
+        message:
+          "This invoice's order now belongs to Acme Two. Change this invoice's customer to match, then unvoid.",
+      },
+    });
+  });
+
+  it("an order-less invoice, or one that matches its order, passes (and an order-less one reads nothing)", async () => {
+    const tx = txWith("c1");
+    await expect(
+      assertUnvoidCustomerParity(tx, { customerId: "c1", orderId: null }, "c1"),
+    ).resolves.toBeUndefined();
+    expect((tx as any).order.findUnique).not.toHaveBeenCalled();
+    await expect(
+      assertUnvoidCustomerParity(tx, { customerId: "c1", orderId: "o1" }, "c1"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("structure pin: unvoidInvoice runs it under the lock, after lockInvoiceRow and before the re-claim", () => {
+    const src = fs.readFileSync(path.join(__dirname, "invoices.service.ts"), "utf8");
+    const body = src.slice(
+      src.indexOf("async unvoidInvoice("),
+      src.indexOf("async reopenInvoice("),
+    );
+    const at = (needle: string) => body.indexOf(needle);
+    expect(at("assertUnvoidCustomerParity(tx, locked, inv.customerId)")).toBeGreaterThan(
+      at("lockInvoiceRow(tx, id, inv.orderId)"),
+    );
+    expect(at("assertUnvoidCustomerParity(")).toBeLessThan(at("adjustInvoicedQtyForInvoice("));
   });
 });

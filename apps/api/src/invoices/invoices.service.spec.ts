@@ -55,6 +55,7 @@ const rowsOf = (items: any) =>
 
 import * as checkBounce from "./check-bounce";
 import { withAfterCommit as openTx } from "../common/after-commit";
+import { keptCreditOff } from "./testing/kept-credit-off";
 
 // W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
 // whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
@@ -144,6 +145,7 @@ describe("InvoicesService", () => {
   };
 
   beforeEach(async () => {
+    keptCreditOff(); // W-1899: the staff void opener's kept-credit set is off on a mocked client
     fillSparseCasBasis(); // #2645: sparse order fixtures vs the CAS basis pin
     prisma = createMockPrisma();
     // #2070: createPartialFromOrder's invoicedQty bump is a CAS (updateMany); a clean read matches 1.
@@ -9154,7 +9156,7 @@ describe("InvoicesService", () => {
       expect(where).toEqual({ id: "adv-1" });
       expect(data.notes).toMatch(/^edited note\nREVERSED .*: /);
       expect(prisma.advancePayment.findMany).toHaveBeenCalledWith({
-        where: { reference: "RUN:run-1:STOP:stop-1" },
+        where: { reference: "RUN:run-1:STOP:stop-1", sourcePaymentId: null },
       });
     });
 

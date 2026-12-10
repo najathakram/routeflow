@@ -735,7 +735,14 @@ const ALLOW: Allow[] = [
   {
     file: "apps/web/app/(dashboard)/invoices/[id]/page.tsx",
     form: "F4",
-    count: 2,
+    count: 1,
+    why: "pending:PR-2",
+    note: "a web money site that PR-2 converts",
+  },
+  {
+    file: "apps/web/app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx",
+    form: "F4",
+    count: 1,
     why: "pending:PR-2",
     note: "a web money site that PR-2 converts",
   },

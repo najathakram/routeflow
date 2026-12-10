@@ -136,7 +136,9 @@ export async function voidPaymentInTx(
   // cash reconciliation keeps summing it forever.
   const runStopId = (invoice as any).order?.routeRunStopId;
   const runIdForAdvance = (invoice as any).order?.routeRunId;
-  if (runStopId) {
+  // W-1899 (B306 slice): only a CONFIRMED outside-money row (cash, check, card) was door money. A DRAFT row, or an ADVANCE
+  // use the undo voids on the stop's invoice, never counted as collected, so voiding it never reverses the stop's advance.
+  if (runStopId && payment.status === "PAID" && isExternalPaymentMethod(payment.method)) {
     const remainingConfirmed = await tx.invoicePayment.count({
       where: { ...CONFIRMED_PAYMENT, invoice: { order: { routeRunStopId: runStopId } } },
     });

@@ -21,11 +21,11 @@ describe("isReversedAdvance", () => {
     expect(isReversedAdvance({ reference })).toBe(expected);
   });
 
-  it("check-bounce reads it and dates its note by ctx.now", () => {
-    const src = fs.readFileSync(path.join(__dirname, "../invoices/check-bounce.ts"), "utf8");
+  it("the kept-credit undo reads it and dates its note by ctx.now", () => {
+    const src = fs.readFileSync(path.join(__dirname, "../invoices/kept-credit-undo.ts"), "utf8");
     expect(src).toMatch(/\bisReversedAdvance\(/);
     expect(src).not.toMatch(/endsWith\(\s*REVERSED_SUFFIX/);
-    expect(src).toMatch(/REVERSED \$\{ctx\.now\.toISOString\(\)\}: check bounced/);
+    expect(src).toMatch(/REVERSED \$\{ctx\.now\.toISOString\(\)\}: \$\{ctx\.note\}/);
     expect(src).not.toMatch(/new Date\(\)/);
   });
 });

@@ -883,6 +883,33 @@ export const API_ERROR_CODES = {
    */
   PAYMENT_REOPEN_ADVANCE_REVERSED: "PAYMENT_REOPEN_ADVANCE_REVERSED",
   /**
+   * W-1899: DELETE or PATCH /invoices/:id/payments/:paymentId/void (and a PATCH status VOID), 409: the payment is
+   * confirmed and its receipt kept credit, and no reason was sent. The body carries the impact (what would reopen).
+   * Nothing written; send reason STAFF_VOID or MISAPPLIED.
+   */
+  VOID_REASON_REQUIRED: "VOID_REASON_REQUIRED",
+  /**
+   * W-1899: a STAFF_VOID of a receipt that kept credit, 409: an advance's balance is not its amount less its live uses
+   * (for instance the credit was paid back in cash). Both figures are in the body. Nothing written.
+   */
+  KEPT_CREDIT_UNRECONCILED: "KEPT_CREDIT_UNRECONCILED",
+  /**
+   * W-1899: a STAFF_VOID of a receipt that kept credit, 409: the credit paid more invoices than one step can undo.
+   * The use count is in the body; remove the credit from some invoices first. Nothing written.
+   */
+  KEPT_CREDIT_TOO_WIDE: "KEPT_CREDIT_TOO_WIDE",
+  /**
+   * W-1899: PATCH /invoices/:id/payments/:paymentId, 409: the amount of a payment whose receipt kept credit, or its
+   * un-confirm, would leave that credit standing for money that never arrived as recorded. Void and record the receipt
+   * again. Every other field still saves. Nothing written.
+   */
+  KEPT_CREDIT_AMOUNT_LOCKED: "KEPT_CREDIT_AMOUNT_LOCKED",
+  /**
+   * W-1899: PATCH /invoices/:id/payments/:paymentId, 409: status VOID was sent together with a changed amount, method
+   * or any other edit field. Void and edit are separate. Nothing written.
+   */
+  PAYMENT_VOID_EDIT_MIXED: "PAYMENT_VOID_EDIT_MIXED",
+  /**
    * W-1503 H-3 (R-1311): DELETE /invoices/:id/payments/:paymentId (and a run stop reopen), 400: the stop's at-door
    * over-collection advance has already been applied to invoices, so it can't be reversed. Nothing written; release its
    * applications first.

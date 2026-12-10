@@ -27,7 +27,18 @@ const DELETERS = [
   /\.route\.(deleteMany|delete)\(/,
 ];
 
-const sites = DELETERS.flatMap((re) => scanSource(re));
+/**
+ * Test-only teardown inventory (file -> why): DB-spec fixtures under invoices/testing that delete the rows of their own
+ * throwaway qa-* tenant in afterAll. They are never production source, so no delivery evidence can sit behind them.
+ */
+const TEST_ONLY_DELETERS: Record<string, string> = {
+  "invoices/testing/kept-credit-db-fixture.ts":
+    "cleanupTenant: DB-spec teardown of a qa-* test tenant (routeRunStop, routeRun, route deleteMany)",
+};
+
+const sites = DELETERS.flatMap((re) => scanSource(re)).filter(
+  (s) => !(s.file in TEST_ONLY_DELETERS),
+);
 
 describe("REG-B209 delivery-evidence tripwire — every RouteRun / RouteRunStop / Route deleter asks the predicate first (SA-842 §2e)", () => {
   it("the inventory is exactly deleteRoute x3 and deleteRun x2, all in routes.service.ts", () => {

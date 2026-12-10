@@ -13,6 +13,7 @@ import {
   normalizeBoxesPieces,
 } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
+import { orderLineQtyText } from "@/lib/plain-qty-text";
 import { unitPriceNote } from "@/lib/line-unit-price-note";
 import { objectPositionForUrl } from "@/lib/image-focal";
 import { splitProductName } from "@/lib/product-display";
@@ -71,6 +72,8 @@ export interface LineItemRowReadOnlyProps {
   backorderPieces?: number;
   /** B1440: the product's own selling unit, so a plain line's tag says "3 bags" like the order summary. */
   backorderUnit?: string | null;
+  /** W-666: set (a unit word, or null for the default) and a plain quantity reads "7 bottles"; omitted keeps the bare number. */
+  plainQtyUnit?: string | null;
   /**
    * Row 510: staff-only content that belongs to THIS line (the "Sold despite restriction" note). Rendered inside the
    * line's own text column, so it is part of the row and never a separate row or a block under the list.
@@ -114,6 +117,7 @@ export function LineItemRowReadOnly({
   components,
   backorderPieces,
   backorderUnit,
+  plainQtyUnit,
   footer,
   className,
   leading,
@@ -152,7 +156,11 @@ export function LineItemRowReadOnly({
         // caller maps the stored `li.unitLabel` into THIS component's `boxLabel` prop (same as the
         // boxed branch above uses), never its `unitLabel` prop (a different, loose-pieces label).
         // invoiceLineQtyText falls back to formatQtySplit(qty) byte-identical when it's empty.
-        `${invoiceLineQtyText({ qty, unitLabel: boxLabel })} × ${formatMoney(unitPrice)}`;
+        `${
+          plainQtyUnit === undefined
+            ? invoiceLineQtyText({ qty, unitLabel: boxLabel })
+            : orderLineQtyText({ qty, unitLabel: boxLabel }, { unit: plainQtyUnit, unitsPerBox })
+        } × ${formatMoney(unitPrice)}`;
   // `qty` and `deliveredQty` are both PIECES; a boxed line shows its quantity as boxes + pieces, so
   // progress must read in the same units ("0 of 2 boxes + 3 pcs", never "0 of 51").
   const progressText = (n: number) =>

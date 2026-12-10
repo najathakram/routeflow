@@ -47,6 +47,7 @@ describe("B299: unvoid re-claims invoicedQty only when the quantity is still fre
     p.invoice.findUnique.mockImplementation(async () => ({
       id: "inv-a",
       orderId: "ord-1",
+      customerId: "cust-1", // W-1909 D2: the invoice carries its order's customer
       status: db.invoices.find((i) => i.id === "inv-a")!.status,
       payments: [],
     }));

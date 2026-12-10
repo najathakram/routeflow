@@ -2256,9 +2256,52 @@ describe("BookkeepingService", () => {
       expect(report.expense).toBe(pnl.badDebtExpense);
       expect(report.total).not.toBe(report.expense);
     });
+
+    it("T5 getBadDebtsReport carries periodTotals", async () => {
+      prisma.invoice.aggregate.mockResolvedValue({ _sum: { total: 0, taxAmount: 0 } });
+      prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 0 } });
+      prisma.return.aggregate.mockResolvedValue({ _sum: { refundAmount: 0 } });
+      prisma.expense.findMany.mockResolvedValue([]);
+      prisma.invoice.findMany.mockResolvedValue([
+        {
+          id: "inv-wo-2",
+          invoiceNumber: "INV-WO-2",
+          customer: { id: "cust-1", businessName: "Acme" },
+          issueDate: new Date("2026-01-01"),
+          dueDate: null,
+          writtenOffAt: new Date("2026-06-15"),
+          writeOffReason: null,
+          total: 500,
+          taxAmount: 50,
+          payments: [{ amount: 200, status: "PAID" }],
+        },
+      ]);
+
+      const report: any = await service.getBadDebtsReport();
+
+      expect(report.periodTotals).toEqual({
+        writtenOff: 300,
+        reinstated: 0,
+        net: 300,
+        preTax: 270,
+        salesTax: 30,
+      });
+      expect(report.expense).toBe(report.periodTotals.preTax);
+    });
   });
 
   // ─── extractExpenseItems (AI receipt extraction) ──────────────────────────
+
+  describe("ensureInventoryPurchaseCategory with a custom 'Inventory Purchase' (W-1894)", () => {
+    it("reuses the business's own same-name category and never creates a second one", async () => {
+      prisma.expenseCategory.findFirst
+        .mockResolvedValueOnce(null) // no INVENTORY_PURCHASE code row
+        .mockResolvedValueOnce({ id: "custom-ip", code: "OWN_INVENTORY" });
+      await expect(service.ensureInventoryPurchaseCategory()).resolves.toBeUndefined();
+      expect(prisma.expenseCategory.create).not.toHaveBeenCalled();
+      expect(prisma.expenseCategory.createMany).not.toHaveBeenCalled();
+    });
+  });
 
   describe("createExpense — references stay inside the tenant (R5-5)", () => {
     it("rejects a reference from another business (no expense written)", async () => {

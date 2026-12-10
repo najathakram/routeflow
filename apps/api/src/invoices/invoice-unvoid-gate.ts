@@ -71,3 +71,39 @@ export async function lockedUnvoidHeld(
   }
   return asLive(rows);
 }
+
+/**
+ * W-1909 D1 + D2, inside the tx under the unvoid's Order > Invoice lock, before any write:
+ *  - D1: the locked row's customer is the one the restriction judgement read. A change-customer move that commits between
+ *    the judgement and the lock would otherwise restore the invoice under a customer nobody judged (409
+ *    INVOICE_CHANGED_CONCURRENTLY, the same code as `lockedUnvoidHeld`);
+ *  - D2: an order-linked invoice's customer is its order's. A sibling VOID invoice left behind when its order moved with
+ *    another invoice would otherwise come back as a draft for the old customer on the new customer's order (409
+ *    ORDER_CUSTOMER_CHANGED).
+ */
+export async function assertUnvoidCustomerParity(
+  tx: any,
+  locked: { customerId: string; orderId: string | null },
+  judgedCustomerId: string,
+): Promise<void> {
+  if (locked.customerId !== judgedCustomerId) {
+    throw new ConflictException({
+      code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
+      message: "The invoice changed while it was being restored. Refresh and try again.",
+    });
+  }
+  if (!locked.orderId) return;
+  const order = await tx.order.findUnique({
+    where: { id: locked.orderId },
+    select: { customerId: true },
+  });
+  if (!order || order.customerId === locked.customerId) return;
+  const owner = await tx.customer.findUnique({
+    where: { id: order.customerId },
+    select: { businessName: true },
+  });
+  throw new ConflictException({
+    code: API_ERROR_CODES.ORDER_CUSTOMER_CHANGED,
+    message: `This invoice's order now belongs to ${owner?.businessName ?? "another customer"}. Change this invoice's customer to match, then unvoid.`,
+  });
+}

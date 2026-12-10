@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
 import type { SelectablePaymentMethod } from "../payment-methods";
 import type {
+  AdvanceUnavailableReason,
   CustomerComment,
   CustomerDocument,
   InvoiceUnitDefault,
@@ -379,7 +380,7 @@ export function useCustomerAdvancePayments(customerId: string) {
  */
 export interface AdvancePaymentHistoryRow extends AdvancePayment {
   available: boolean;
-  unavailableReason: "pending" | "void" | null;
+  unavailableReason: AdvanceUnavailableReason | null;
 }
 
 export function useCustomerAdvanceHistory(customerId: string) {

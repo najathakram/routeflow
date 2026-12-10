@@ -157,13 +157,60 @@ describe("voidPaymentInTx", () => {
     expect(h.tx.invoice.update).not.toHaveBeenCalled();
   });
 
-  it("structure: voidPayment delegates to it, and no other file writes a payment VOID status through this path", () => {
+  // W-1899 (B306 slice): the stop's door advance is reversed only by a voided CONFIRMED outside-money row.
+  it.each([
+    ["a DRAFT row", { method: "CASH", status: "DRAFT" }],
+    ["an ADVANCE use", { method: "ADVANCE", status: "PAID", advancePaymentId: "ap-1" }],
+  ])("voiding %s never reverses the stop's door advance", async (_name, row) => {
+    const h = harness({ id: "p-1", invoiceId: "inv-1", amount: 50, ...row });
+    h.tx.invoice.findUnique.mockResolvedValue({
+      id: "inv-1",
+      invoiceNumber: "INV-1",
+      customerId: "c-1",
+      total: 50,
+      status: "PAID",
+      dueDate: null,
+      paidAt: new Date(),
+      payments: [],
+      order: { routeRunId: "run-1", routeRunStopId: "stop-1" },
+    });
+    await voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-1", null, WHY, DOOR);
+    expect(h.deps.reverseRunAdvancesInTx).toHaveBeenCalledTimes(0);
+  });
+
+  it("a confirmed cash row that empties the stop's door rows still reverses its advance", async () => {
+    const h = harness({
+      id: "p-1",
+      invoiceId: "inv-1",
+      method: "CASH",
+      status: "PAID",
+      amount: 50,
+    });
+    h.tx.invoice.findUnique.mockResolvedValue({
+      id: "inv-1",
+      invoiceNumber: "INV-1",
+      customerId: "c-1",
+      total: 50,
+      status: "PAID",
+      dueDate: null,
+      paidAt: new Date(),
+      payments: [],
+      order: { routeRunId: "run-1", routeRunStopId: "stop-1" },
+    });
+    await voidPaymentInTx(h.deps, h.tx, h.after, "inv-1", "p-1", null, WHY, DOOR);
+    expect(h.deps.reverseRunAdvancesInTx).toHaveBeenCalledTimes(1);
+  });
+
+  it("structure: voidPayment delegates to the one staff void opener, which calls it; no other file writes a payment VOID status through this path", () => {
     const svc = readFileSync(join(__dirname, "invoices.service.ts"), "utf8");
-    const at = svc.indexOf("  async voidPayment(");
+    const at = svc.indexOf("  voidPayment(");
     const body = svc.slice(at, svc.indexOf("\n  }\n", at));
-    expect(body).toMatch(
-      /this\.voidPaymentInTx\(\s*tx,\s*after,\s*invoiceId,\s*paymentId,\s*tz,\s*payAudit\.staffVoid\(user\),\s*"payment-void"/,
-    );
+    expect(body).toMatch(/voidPayment\(this\.paymentDeps\(\), invoiceId, paymentId, user, body\)/);
     expect(body).not.toMatch(/invoicePayment\.update/);
+    const opener = readFileSync(join(__dirname, "invoice-payments.ts"), "utf8");
+    const from = opener.indexOf("export async function runStaffVoid");
+    expect(opener.slice(from)).toMatch(
+      /deps\.svc\.voidPaymentInTx\(\s*tx,\s*after,\s*invoiceId,\s*paymentId,\s*tz,\s*\{ \.\.\.payAudit\.staffVoid\(user\)/,
+    );
   });
 });

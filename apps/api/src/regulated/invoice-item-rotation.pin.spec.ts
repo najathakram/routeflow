@@ -55,6 +55,8 @@ const SITES: Record<string, { class: RotationClass; why: string }> = {
 
 /** Test-only teardown sites (file#function -> why): never production, so no ledger class applies. Stale entries fail too. */
 const TEST_ONLY: Record<string, string> = {
+  "invoices/testing/kept-credit-db-fixture.ts#cleanupTenant":
+    "Test-only DB-spec fixture of the W-1899 kept-credit specs (invoices/testing, imported only by *.db.spec.ts): afterAll teardown deletes every row of its own throwaway qa-* tenant",
   "invoices/testing/issued-edit-db-harness.ts#cleanupTenant":
     "Test-only DB-spec harness of the IF-2a issued-invoice edit specs (invoices/testing, imported only by *.db.spec.ts): afterAll teardown deletes every row of its own throwaway qa-* tenant, ledger included",
 };

@@ -99,6 +99,11 @@ const KNOWN_DOORS: Record<string, Door> = {
     kind: "no-orphan",
     why: "DB-spec teardown of a qa-* test tenant: its credit notes are deleted first, never a production door",
   },
+  "invoices/testing/kept-credit-db-fixture.ts": {
+    count: 1,
+    kind: "no-orphan",
+    why: "DB-spec teardown of a qa-* test tenant: its credit notes are deleted first, never a production door",
+  },
 };
 
 function walk(dir: string, out: string[] = []): string[] {

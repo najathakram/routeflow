@@ -29,6 +29,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
+import { keptCreditOff } from "./testing/kept-credit-off";
 
 const operator = { sub: "op-1", role: "OPERATOR", tenantId: "t-1" } as never;
 const admin = { sub: "ad-1", role: "TENANT_ADMIN", tenantId: "t-1" } as never;
@@ -46,6 +47,7 @@ describe("InvoicesService: delete / update / bounce of a till payment need VOID_
   let prisma: ReturnType<typeof createMockPrisma>;
 
   beforeEach(async () => {
+    keptCreditOff(); // W-1899: the staff void opener's kept-credit set is off on a mocked client
     prisma = createMockPrisma();
     const mod: TestingModule = await Test.createTestingModule({
       providers: [

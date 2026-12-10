@@ -8,7 +8,8 @@ import { z } from "zod";
 import { X, AlertTriangle, Plus, Minus } from "lucide-react";
 import { Modal, Textarea, Button, cn, useToast } from "@routeflow/ui/web";
 import { useQuery } from "@tanstack/react-query";
-import { useCustomers, useCustomerPrices, useCustomer } from "@/lib/api/customers";
+import { useCustomerPrices, useCustomer } from "@/lib/api/customers";
+import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
 import { customerPricingGate } from "@/lib/customer-pricing-gate";
 import { formatDate, formatMoney } from "@/lib/format";
 import { orderBuilderTotals } from "@/lib/order-builder-totals";
@@ -659,9 +660,12 @@ export function CreateOrderModal({
     return () => clearTimeout(t);
   }, [productSearch]);
 
-  const { data: customersData, isFetching: customersFetching } = useCustomers({
-    search: debouncedCustomerSearch || undefined,
-  });
+  const {
+    data: customersData,
+    isFetching: customersFetching,
+    inactiveMatches,
+    pending: customersPending,
+  } = useSellableCustomers({ search: debouncedCustomerSearch || undefined });
   // A term that looks like a scanned code goes through the candidate-aware
   // `scanCode` search instead of raw `search` — a suffix-less wedge scanner
   // (no Enter) only ever populates this dropdown, and the raw decode
@@ -677,7 +681,10 @@ export function CreateOrderModal({
 
   // The search has an answer (not on its way, not failed): only then is "No customers found." (and Add) true.
   const customersAnswered =
-    debouncedCustomerSearch.length > 0 && customersData !== undefined && !customersFetching;
+    debouncedCustomerSearch.length > 0 &&
+    customersData !== undefined &&
+    !customersFetching &&
+    !customersPending;
   const filteredCustomers = React.useMemo(() => {
     if (!debouncedCustomerSearch) return [];
     return (customersData?.data ?? []).slice(0, 8);
@@ -2824,6 +2831,7 @@ export function CreateOrderModal({
                   }}
                   results={filteredCustomers as SelectedCustomer[]}
                   searched={customersAnswered}
+                  emptyText={sellableEmptyText(inactiveMatches)}
                   listOpen={customerListOpen}
                   onListOpenChange={setCustomerListOpen}
                   onPick={pickCustomer}

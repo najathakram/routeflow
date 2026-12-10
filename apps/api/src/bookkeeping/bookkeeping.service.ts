@@ -52,6 +52,7 @@ import {
   fetchAccrualNetSales,
   fetchAccrualNetSalesByCustomer,
   fetchBadDebtExpense,
+  fetchBadDebtTotals,
   fetchCostIndex,
   fetchInvoicedSaleLines,
   fetchProductCostFacts,
@@ -88,6 +89,7 @@ import { RECEIVABLE_DRAFT_WHERE } from "../customers/open-balance-basis";
 import { confirmedBalance, signedBalance } from "../invoices/invoice-balance-classify";
 import { paidInstantOf } from "../common/paid-instant";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
+import { resolveSystemExpenseCategoryInTx } from "./system-expense-category";
 
 @Injectable()
 export class BookkeepingService implements OnModuleInit {
@@ -1130,14 +1132,11 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   async ensureInventoryPurchaseCategory(): Promise<void> {
-    const existing = await this.prisma
-      .forTenant()
-      .expenseCategory.findFirst({ where: { code: "INVENTORY_PURCHASE" } });
-    if (!existing) {
-      await this.prisma.forTenant().expenseCategory.create({
-        data: { name: "Inventory Purchase", code: "INVENTORY_PURCHASE", isCustom: false },
-      });
-    }
+    // W-1894: reuse a business's own "Inventory Purchase" category instead of a unique-name P2002.
+    await resolveSystemExpenseCategoryInTx(this.prisma.forTenant(), {
+      code: "INVENTORY_PURCHASE",
+      name: "Inventory Purchase",
+    });
   }
 
   /** Convert any pre-existing INVENTORY_PURCHASE expenses that were never turned into vendor bills. */
@@ -1960,7 +1959,7 @@ export class BookkeepingService implements OnModuleInit {
   async getBadDebtsReport(from?: string, to?: string) {
     const { zone, fromDate, toDate } = await this.reportPeriod(from, to, { allTime: true });
 
-    const [invoices, expense] = await Promise.all([
+    const [invoices, totals] = await Promise.all([
       // census: I bad debt: a write-off after cutover is a real expense (lead 12-06)
       this.prisma.forTenant().invoice.findMany({
         where: { status: InvoiceStatus.WRITTEN_OFF },
@@ -1976,7 +1975,7 @@ export class BookkeepingService implements OnModuleInit {
       // B456/Fable review of #791: this is the P&L's pre-tax, windowed
       // expense figure — NOT the same number as `total` below, which is the
       // gross balance the `data` rows sum to (what the web footer displays).
-      fetchBadDebtExpense(
+      fetchBadDebtTotals(
         this.prisma.forTenant(),
         this.requireTenantId(),
         { gte: fromDate, lte: toDate },
@@ -2003,7 +2002,8 @@ export class BookkeepingService implements OnModuleInit {
       // Gross — Σ balance over `data`, so the web footer always equals the
       // column it's summing. Never the pre-tax/windowed `expense` figure.
       total: roundMoney(data.reduce((sum, d) => sum + d.balance, 0)),
-      expense,
+      expense: totals.preTax,
+      periodTotals: totals,
     };
   }
 

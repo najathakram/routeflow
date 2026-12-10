@@ -4,6 +4,9 @@
 
 import type { AuthorizationSource, AuthorizationStatus } from "./enums";
 
+/** Why an advance is not spendable: `pending` = its source can still clear, `void` = it never will (B1397). */
+export type AdvanceUnavailableReason = "pending" | "void";
+
 export interface CustomerAuthorization {
   id: string;
   customerId: string;
