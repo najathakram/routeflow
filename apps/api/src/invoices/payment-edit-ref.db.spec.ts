@@ -588,6 +588,27 @@ describeDb("row 752 editing a payment into a duplicate — real Postgres", () =>
       return { s, rows, advs, edit };
     }
 
+    /**
+     * W-1899 D4 (decision record lines 84-88): a row whose receipt kept credit (an advance sourced to its group, not
+     * reversed) refuses a changed amount with 409 KEPT_CREDIT_AMOUNT_LOCKED and writes nothing. The duplicate judgment
+     * of W-719 / SA-879 therefore stays reachable on such a row only through a path D4 leaves open: the VOID row's
+     * reopen at its stored amount (VOID figures are locked, so the amount cannot move), judged on the group total.
+     */
+    async function expectAmountLocked(
+      s: Awaited<ReturnType<typeof seed>>,
+      edit: (row: any, body: Record<string, unknown>) => Promise<any>,
+      row: { id: string; invoiceId: string },
+      amount: number,
+      stored: number,
+    ) {
+      const err: any = await edit(row, { amount });
+      expect(status(err)).toBe(409);
+      expect(err.getResponse()).toMatchObject({ code: "KEPT_CREDIT_AMOUNT_LOCKED" });
+      expect(Number((await s.get(row.id))?.amount)).toBe(stored);
+    }
+    const voidDirect = (id: string) =>
+      prismaA.invoicePayment.update({ where: { id }, data: { status: "VOID" } });
+
     it("the real writer links the excess advance to the group's first row (SA-879 rule 1)", async () => {
       const { rows, advs } = await standalone("w719-fx", 100, [60]);
       expect(rows).toHaveLength(1);
@@ -596,29 +617,35 @@ describeDb("row 752 editing a payment into a duplicate — real Postgres", () =>
       expect(advs[0].sourcePaymentId).toBe(rows[0].id);
     }, 60_000);
 
-    it("R1 a one-row group, its paidAt edited, then $60 -> $40: no self-409 (master: 409 naming its own advance)", async () => {
+    it("R1 a one-row group, its paidAt edited: W-1899 D4 locks $60 -> $40; the VOID row's reopen at $60 is judged with its own $40 advance, no self-409", async () => {
       const { s, rows, edit } = await standalone("w719-r1", 100, [60]);
       expect(status(await edit(rows[0], { amount: 60, paidAt: D1 }))).toBe("ok");
-      expect(status(await edit(rows[0], { amount: 40 }))).toBe("ok");
-      expect(Number((await s.get(rows[0].id))?.amount)).toBe(40);
+      await expectAmountLocked(s, edit, rows[0], 40, 60); // W-1899 D4: the row kept credit (advance sourced to it)
+      await voidDirect(rows[0].id);
+      expect(status(await edit(rows[0], { amount: 60, status: "PAID" }))).toBe("ok"); // $60 + $40 = $100, no X
+      expect((await s.get(rows[0].id))?.status).toBe("PAID");
     }, 60_000);
 
-    it("R1b ...and it is judged at $40 + $40 = $80: X = $80 'W9' elsewhere makes it 409 naming X", async () => {
+    it("R1b ...and the reopen is judged at $60 + $40 = $100: X = $100 'W9' elsewhere makes it 409 naming X (W-1899 D4 supersedes the $40 + $40 edit)", async () => {
       const { s, rows, edit } = await standalone("w719-r1b", 100, [60]);
-      const x = await s.row(s.invs[2].id, { amount: 80, reference: "W9" });
+      const x = await s.row(s.invs[2].id, { amount: 100, reference: "W9" });
       expect(status(await edit(rows[0], { amount: 60, paidAt: D1 }))).toBe("ok");
-      const err: any = await edit(rows[0], { amount: 40 });
+      await expectAmountLocked(s, edit, rows[0], 40, 60); // W-1899 D4
+      await voidDirect(rows[0].id);
+      const err: any = await edit(rows[0], { amount: 60, status: "PAID" });
       expect(status(err)).toBe(409);
       expect(err.getResponse()).toMatchObject({ existingPayment: { id: x.id } });
-      expect(Number((await s.get(rows[0].id))?.amount)).toBe(60);
+      expect((await s.get(rows[0].id))?.status).toBe("VOID");
     }, 60_000);
 
-    it("R2 the link survives a VOIDed first row: $60 (void) + $30 + a $10 advance; $30 -> $35 is judged at $45 (X = $45: 409)", async () => {
+    it("R2 the link survives a VOIDed first row: $60 (void) + $30 + a $10 advance; W-1899 D4 locks $30 -> $35; the reopen of the $30 row is judged at $40 (X = $40: 409)", async () => {
       const { s, rows, advs, edit } = await standalone("w719-r2", 100, [60, 30]);
       expect(advs[0].sourcePaymentId).toBe(rows[0].id); // the $60 row, the one voided next
       await prismaA.invoicePayment.update({ where: { id: rows[0].id }, data: { status: "VOID" } });
-      const x = await s.row(s.invs[2].id, { amount: 45, reference: "W9" });
-      const err: any = await edit(rows[1], { amount: 35 });
+      const x = await s.row(s.invs[2].id, { amount: 40, reference: "W9" });
+      await expectAmountLocked(s, edit, rows[1], 35, 30); // W-1899 D4: the group's advance is still live
+      await voidDirect(rows[1].id);
+      const err: any = await edit(rows[1], { amount: 30, status: "PAID" });
       expect(status(err)).toBe(409);
       expect(err.getResponse()).toMatchObject({ existingPayment: { id: x.id } });
     }, 60_000);
@@ -702,11 +729,11 @@ describeDb("row 752 editing a payment into a duplicate — real Postgres", () =>
         invoicesA.recordStandalonePayment(
           {
             customerId: s.customer.id,
-            totalAmount: 100,
+            totalAmount: 110,
             method: "CHECK",
             reference: "W9",
             paidAt: D0,
-            allocations: [{ invoiceId: s.invs[1].id, amount: 60 }],
+            allocations: [{ invoiceId: s.invs[1].id, amount: 70 }],
           } as any,
           { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES", ...s.staffOpts(true) }, // the repeat, recorded anyway: group 2, its own $40 advance
         ),
@@ -714,19 +741,25 @@ describeDb("row 752 editing a payment into a duplicate — real Postgres", () =>
       const g2row = await prismaA.invoicePayment.findFirstOrThrow({
         where: { invoiceId: s.invs[1].id },
       });
-      // X = $150: group 2 at $70 + its $40 + group 1's $40 would equal it, but group 2 alone is $110
+      // X = $150: group 2's $70 + its $40 + group 1's $40 would equal it, but group 2 alone is $110 (not group 1's $100)
       await s.row(s.invs[2].id, { amount: 150, reference: "W9" });
-      const err: any = await s
-        .asTenant(() =>
-          invoicesA.updatePayment(
-            s.invs[1].id,
-            g2row.id,
-            { amount: 70, method: "CHECK", reference: "W9" } as any,
-            { ...s.staffOpts(false), user: TILL_ADMIN },
-          ),
-        )
-        .catch((e) => e);
-      expect(status(err)).toBe("ok");
+      const edit2 = (body: Record<string, unknown>) =>
+        s
+          .asTenant(() =>
+            invoicesA.updatePayment(
+              s.invs[1].id,
+              g2row.id,
+              { method: "CHECK", reference: "W9", ...body } as any,
+              { ...s.staffOpts(false), user: TILL_ADMIN },
+            ),
+          )
+          .catch((e) => e);
+      // W-1899 D4: group 2's own advance is live, so $70 -> $80 is locked; the reopen at $70 keeps the judgment reachable
+      const locked: any = await edit2({ amount: 80 });
+      expect(status(locked)).toBe(409);
+      expect(locked.getResponse()).toMatchObject({ code: "KEPT_CREDIT_AMOUNT_LOCKED" });
+      await voidDirect(g2row.id);
+      expect(status(await edit2({ amount: 70, status: "PAID" }))).toBe("ok");
     }, 60_000);
 
     it("R6 a forced retry of the standalone write: the committed advance links a COMMITTED row", async () => {

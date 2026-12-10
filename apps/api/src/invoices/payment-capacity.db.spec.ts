@@ -342,9 +342,15 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     expect(stamped).not.toBeNull();
     await new Promise((r) => setTimeout(r, 25));
     await s.asTenant(() =>
-      invoices.updatePayment(s.invs[0].id, d.id, cash(40, { status: "VOID" }), {
-        user: TILL_ADMIN,
-      }),
+      // W-1899 D3: a PATCH to VOID is a pure void (amount and method equal the row, no other edit field, so no paidAt)
+      invoices.updatePayment(
+        s.invs[0].id,
+        d.id,
+        { amount: 40, method: "CASH", status: "VOID" } as any,
+        {
+          user: TILL_ADMIN,
+        },
+      ),
     );
     expect(await shape(s.invs[0].id)).toEqual(["PAID 60", "VOID 40", "PAID 40"]);
     expect(await invoiceStatus(s.invs[0].id)).toBe("PAID");
