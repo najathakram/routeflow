@@ -1,0 +1,41 @@
+# ─── Repo hygiene report (I-249) ─────────────────────────────────────────────
+# Weekly, read only. Runs `scripts/janitor.mjs --stale-branches --md` against origin and writes the
+# result to the job summary: every branch classed (SAFE-*, KEEP-*, REVIEW-UNIQUE ...) and the open PRs
+# older than 24 h (owner rule: land it, name a finisher, or close it). It never deletes a branch, closes
+# a PR, comments, or labels anything; a human acts on the summary. A test in scripts/ci/workflows.test.mjs
+# pins that.
+#
+# COST: one job, one run a week, ~1 billed minute (timeout 5). No install: actions/checkout (full
+# history, so the janitor can compare branches with master) and the node and gh already on ubuntu-latest.
+# GitHub disables `schedule:` after 60 days with no repository activity; run it by hand with
+# "Run workflow" or `gh workflow run repo-hygiene.yml` if the summaries stop.
+
+name: Repo hygiene report
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # Monday 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: repo-hygiene
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Branch and PR hygiene report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Write the report to the job summary
+        run: node scripts/janitor.mjs --stale-branches --md >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
