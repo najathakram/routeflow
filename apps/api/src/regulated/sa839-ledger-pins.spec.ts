@@ -339,6 +339,29 @@ describe("SA-839 R16: the regulated ledger is append-only, behind one helper, un
       expect(lockOffenders(sites, SETTLE_SITES)).toEqual([]);
     });
 
+    it("W-1503 K0: deleteOrder takes the Order lock (lockDeleteLines) before it calls the invoice teardown", () => {
+      // the settle site moved into teardownOrderInvoicesInTx, which runs on its caller's lock: pin the caller
+      // the definition in order-delete-invoices.ts is not a call
+      const sites = scan(/teardownOrderInvoicesInTx\s*\(/).filter(
+        (x) => x.file !== "orders/order-delete-invoices.ts",
+      );
+      expect([...new Set(sites.map(siteKey))]).toEqual(["orders/orders.service.ts#deleteOrder"]);
+      const row: Record<string, LockRow> = {
+        "orders/orders.service.ts#deleteOrder": {
+          locks: ["lockDeleteLines("],
+          why: "B284: the Order first, in the caller, before the teardown (moved verbatim, W-1503 K0)",
+        },
+      };
+      expect(lockOffenders(sites, row)).toEqual([]);
+      // dropping the lock call from the caller goes red here
+      expect(
+        lockOffenders(sites, {
+          ...row,
+          "orders/orders.service.ts#deleteOrder": { locks: ["lockNoSuchHelper("], why: "" },
+        }),
+      ).toHaveLength(1);
+    });
+
     it("every call of a caller-tx wrapper is classified and holds its locks first", () => {
       for (const [wrapper, table] of Object.entries(WRAPPER_CALLERS)) {
         const sites = scan(new RegExp(`\\.(${wrapper})\\s*\\(`));

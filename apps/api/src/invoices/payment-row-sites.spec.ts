@@ -31,10 +31,47 @@ interface Site {
   shape: string;
 }
 
-const CREATE_METHODS = ["create", "createMany", "upsert"];
-const DELETE_METHODS = ["delete", "deleteMany"];
-const UPDATE_METHODS = ["update", "updateMany"];
+/** Delegate methods that only read. ANY other method (createManyAndReturn, updateManyAndReturn, a future one) is a write. */
+const READ_METHODS = [
+  "findUnique",
+  "findUniqueOrThrow",
+  "findFirst",
+  "findFirstOrThrow",
+  "findMany",
+  "count",
+  "aggregate",
+  "groupBy",
+];
+/** The nested-relation keys that write (a `payments: { <key>: ... }` block). The read keys (some, none, every, orderBy ...) are not here. */
+const NESTED_WRITE_KEYS = [
+  "connect",
+  "connectOrCreate",
+  "set",
+  "disconnect",
+  "create",
+  "createMany",
+  "update",
+  "updateMany",
+  "upsert",
+  "delete",
+  "deleteMany",
+];
 const NESTED_RELATIONS = ["payments", "invoicePayments", "applications"];
+/**
+ * The only `data` keys an update may hold and stay off the list: columns that carry no money, no status and no link.
+ * Any other key (`invoiceId`, `amount`, `status`, `method`, a spread, a computed key) counts the site. `checkDate`
+ * is the check-date backfill's only column.
+ */
+const SAFE_UPDATE_KEYS = ["checkDate"];
+/** Shrink-only cap on the number of write sites. Lower it with the row it removes; never raise it. */
+const TOTAL = 37;
+
+const kindOfMethod = (m: string): SiteKind =>
+  /^(create|upsert|connect)/.test(m)
+    ? "create"
+    : /^(delete|set$|disconnect)/.test(m)
+      ? "delete"
+      : "update";
 const RAW_SQL =
   /\b(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+(?:ONLY\s+)?(?:"?public"?\.)?"?InvoicePayment"?/i;
 
@@ -60,7 +97,7 @@ function enclosingFn(node: ts.Node): string {
   return "(top level)";
 }
 
-/** `data` of an update call is "plain" when it is an object literal with no spread and no `status` / `amount`. */
+/** An update call is off the list only when `data` is an object literal whose every key is in SAFE_UPDATE_KEYS. */
 function updateDataIsRisky(call: ts.CallExpression): boolean {
   const arg = call.arguments[0];
   if (!arg || !ts.isObjectLiteralExpression(arg)) return true;
@@ -77,7 +114,7 @@ function updateDataIsRisky(call: ts.CallExpression): boolean {
   return data.properties.some((p) => {
     if (ts.isSpreadAssignment(p)) return true;
     const name = propName(p.name);
-    return name === undefined || name === "status" || name === "amount";
+    return name === undefined || !SAFE_UPDATE_KEYS.includes(name);
   });
 }
 
@@ -112,7 +149,7 @@ export function scanPaymentRowWrites(file: string, text: string): Site[] {
           ? parent.parent
           : undefined;
       if (method === undefined) {
-        // `x.invoicePayment` handed on as a value, or destructured/aliased (not a plain read of a nested field)
+        // `x.invoicePayment` handed on as a value, or aliased (not a plain read of a nested field)
         if (!(parent && ts.isPropertyAccessExpression(parent))) {
           const callee = parent && ts.isCallExpression(parent) ? parent.expression.getText(sf) : "";
           add(
@@ -121,27 +158,32 @@ export function scanPaymentRowWrites(file: string, text: string): Site[] {
             "invoicePayment passed as a value",
           );
         }
-      } else if (call && CREATE_METHODS.includes(method))
-        add(node, "create", `invoicePayment.${method}`);
-      else if (call && DELETE_METHODS.includes(method))
-        add(node, "delete", `invoicePayment.${method}`);
-      else if (call && UPDATE_METHODS.includes(method) && updateDataIsRisky(call))
-        add(node, "update", `invoicePayment.${method}`);
-      else if (method !== undefined && !call && !/^(find|count|aggregate|groupBy)/.test(method))
-        add(node, "update", `invoicePayment.${method} referenced as a value`);
+      } else if (!READ_METHODS.includes(method)) {
+        // any non-read method is a write; an update-like call with only safe keys in `data` is not
+        const plainUpdate = call && /^update/.test(method) && !updateDataIsRisky(call);
+        if (!plainUpdate)
+          add(
+            node,
+            kindOfMethod(method),
+            call ? `invoicePayment.${method}` : `invoicePayment.${method} referenced as a value`,
+          );
+      }
     }
+    // `const { invoicePayment } = tx;` hands the delegate on under another name
+    if (
+      ts.isBindingElement(node) &&
+      (propName(node.propertyName) ?? (ts.isIdentifier(node.name) ? node.name.text : "")) ===
+        "invoicePayment"
+    )
+      add(node, "update", "invoicePayment destructured");
     // nested `payments: { create: ... }`
     if (ts.isPropertyAssignment(node) && NESTED_RELATIONS.includes(propName(node.name) ?? "")) {
       const v = node.initializer;
       if (ts.isObjectLiteralExpression(v)) {
         for (const p of v.properties) {
           const n = ts.isSpreadAssignment(p) ? undefined : propName(p.name);
-          if (n && [...CREATE_METHODS, "connectOrCreate"].includes(n))
-            add(node, "create", `nested ${propName(node.name)}.${n}`);
-          else if (n && [...DELETE_METHODS, "set", "disconnect"].includes(n))
-            add(node, "delete", `nested ${propName(node.name)}.${n}`);
-          else if (n && [...UPDATE_METHODS].includes(n))
-            add(node, "update", `nested ${propName(node.name)}.${n}`);
+          if (n && NESTED_WRITE_KEYS.includes(n))
+            add(node, kindOfMethod(n), `nested ${propName(node.name)}.${n}`);
         }
       }
     }
@@ -357,6 +399,9 @@ describe("W-1503 K0: InvoicePayment write sites", () => {
     const got = Object.fromEntries(found.map((f) => [f.key, f.kind]));
     const want = Object.fromEntries(Object.entries(ROWS).map(([k, r]) => [k, r.kind]));
     expect(got).toEqual(want);
+    // shrink-only: the cap is pinned apart from the table, so a row added together with its site still fails
+    expect(found.length).toBeLessThanOrEqual(TOTAL);
+    expect(Object.keys(ROWS).length).toBeLessThanOrEqual(TOTAL);
     for (const [key, row] of Object.entries(ROWS)) {
       expect({ key, ok: /^(K2a|K3|kept: \S.+)$/.test(row.removedBy) }).toEqual({ key, ok: true });
     }
@@ -377,23 +422,48 @@ describe("W-1503 K0: InvoicePayment write sites", () => {
       "await tx.invoicePayment.update({ where: { id }, data });",
       "await tx.invoicePayment.update({ where: { id }, data: { amount: 1 } });",
       "await tx.invoicePayment.update({ where: { id }, data: { status: 'VOID' } });",
+      // an update whose data holds a key outside the safe list counts, whatever the key
+      "await tx.invoicePayment.update({ where: { id }, data: { invoiceId: other } });",
+      "await tx.invoicePayment.updateMany({ where: { id }, data: { checkDate: d, method: 'CASH' } });",
+      "await tx.invoicePayment.updateMany({ where: { id }, data: { [key]: 1 } });",
       'await tx.$executeRaw`UPDATE "InvoicePayment" SET amount = 1`;',
       "await client.query('DELETE FROM \"InvoicePayment\" WHERE id = $1', [id]);",
+      "await client.query('INSERT INTO \"InvoicePayment\" (id) VALUES ($1)', [id]);",
       "await tx.invoicePayment.createMany({ data: rows });",
+      "await tx.invoicePayment.createManyAndReturn({ data: rows });",
+      "await tx.invoicePayment.updateManyAndReturn({ where: {}, data: { invoiceId: x } });",
+      "await tx.invoicePayment.upsert({ where: { id }, create: {}, update: {} });",
+      "await tx.invoicePayment.someFutureWrite({ data });",
+      "await tx.invoicePayment.deleteMany({});",
       "await tx.invoice.create({ data: { payments: { create: { amount: 1 } } } });",
+      "await tx.invoice.update({ where: { id }, data: { payments: { connect: { id: p } } } });",
+      "await tx.invoice.update({ where: { id }, data: { payments: { connectOrCreate: { where, create } } } });",
+      "await tx.invoice.update({ where: { id }, data: { payments: { set: [{ id: p }] } } });",
+      "await tx.invoice.update({ where: { id }, data: { payments: { disconnect: { id: p } } } });",
+      "await tx.invoice.update({ where: { id }, data: { payments: { updateMany: { where, data } } } });",
+      "await tx.invoice.update({ where: { id }, data: { payments: { deleteMany: {} } } });",
+      "await tx.invoice.update({ where: { id }, data: { payments: { upsert: { where, create, update } } } });",
       "await wipe(tx.invoicePayment);",
+      "const p = tx.invoicePayment;",
+      "const { invoicePayment } = tx;",
+      'await tx["invoicePayment"].create({ data });',
       "await tx\n  .invoicePayment\n  .deleteMany({});",
     ];
-    expect(shapes.map((s) => scanPaymentRowWrites("probe.ts", s).length)).toEqual([
-      1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-    ]);
+    expect(shapes.map((s) => scanPaymentRowWrites("probe.ts", s).length)).toEqual(
+      shapes.map(() => 1),
+    );
     const quiet = [
       "// await tx.invoicePayment.create({ data });",
       "/* await tx.invoicePayment.deleteMany({}); */",
-      "await tx.invoicePayment.findMany({ where: {} });",
-      "await tx.invoicePayment.update({ where: { id }, data: { reference: 'x' } });",
+      ...READ_METHODS.map((m) => `await tx.invoicePayment.${m}({ where: {} });`),
+      "await tx.invoicePayment.update({ where: { id }, data: { checkDate: d } });",
+      "await tx.invoicePayment.updateMany({ where: { id }, data: { checkDate: d } });",
+      "await tx.invoice.findMany({ include: { payments: { orderBy: { createdAt: 'desc' } } } });",
+      "await tx.invoice.findMany({ where: { payments: { some: { status: 'PAID' } } } });",
       "const q = 'SELECT * FROM \"InvoicePayment\"';",
     ];
-    expect(quiet.map((s) => scanPaymentRowWrites("probe.ts", s).length)).toEqual([0, 0, 0, 0, 0]);
+    expect(quiet.map((s) => scanPaymentRowWrites("probe.ts", s).length)).toEqual(
+      quiet.map(() => 0),
+    );
   });
 });
