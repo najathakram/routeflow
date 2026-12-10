@@ -273,7 +273,7 @@ export async function orderHasDeliveredUnits(tx: any, orderId: string): Promise<
  * was already credited by its cancel, and a DELIVERED order's goods are gone.
  */
 export async function lockDeleteLines(tx: any, id: string) {
-  // $queryRaw, not $executeRaw: deleteOrder's lock-order pins count its $executeRaw row locks (the Invoice NOWAIT one).
+  // $queryRaw, not $executeRaw: deleteOrder's lock-order pins count its $executeRaw row locks (none now: the Invoice lock lists rows too).
   await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${id} FOR UPDATE`;
   const status = await lockedOrderStatus(tx, id);
   // Row 585 (SA-814, SA-1089): ANY delivered unit (a cancelled line included) refuses the delete, under the lock.

@@ -48,6 +48,19 @@ export function cancelBlockers(
   // W-1797: a WRITTEN_OFF invoice is the ONLY blocker (first by caller order), before external money.
   const off = invoices.find((i) => i.status === InvoiceStatus.WRITTEN_OFF);
   if (off) return [{ kind: "WRITTEN_OFF", invoiceNumber: off.invoiceNumber ?? "" }];
+  return externalMoneyBlockers(invoices);
+}
+
+/**
+ * W-1897: the external-money loop of `cancelBlockers` with no early return, so a written-off invoice cannot hide a
+ * sibling's cash. The order delete's in-lock re-check reads this; the cancel keeps its early return above.
+ */
+export function externalMoneyBlockers(
+  invoices: Array<{
+    invoiceNumber: string | null;
+    payments?: Array<{ method: unknown; amount: unknown; status?: string }>;
+  }>,
+): Array<{ invoiceNumber: string; amount: number }> {
   const blockers: Array<{ invoiceNumber: string; amount: number }> = [];
   for (const inv of invoices) {
     const external = roundMoney(
@@ -94,6 +107,28 @@ export async function lockOrderAndInvoicesInTx(tx: any, orderId: string): Promis
   return rows.map((r) => r.id);
 }
 
+/** The locked invoices' number, status and payments, id order: the one read the cancel's and the delete's in-lock re-checks share. */
+export async function readInvoicesWithPaymentsInTx(
+  tx: any,
+  ids: string[],
+): Promise<
+  Array<{
+    invoiceNumber: string | null;
+    status: string;
+    payments: Array<{ method: unknown; amount: unknown; status?: string }>;
+  }>
+> {
+  return tx.invoice.findMany({
+    where: { id: { in: ids } },
+    select: {
+      invoiceNumber: true,
+      status: true,
+      payments: { select: { method: true, amount: true, status: true } },
+    },
+    orderBy: { id: "asc" },
+  });
+}
+
 /**
  * #2255 / SA-404d R1: the cancel tx's FIRST statements — lock the Order, then every non-VOID
  * Invoice (SA-214 order, stable id order), re-read their payments and re-run the same blocking
@@ -103,15 +138,7 @@ export async function lockOrderAndInvoicesInTx(tx: any, orderId: string): Promis
 export async function lockOrderForCancel(tx: any, orderId: string): Promise<void> {
   const invoiceIds = await lockOrderAndInvoicesInTx(tx, orderId);
   if (invoiceIds.length === 0) return;
-  const locked = await tx.invoice.findMany({
-    where: { id: { in: invoiceIds } },
-    select: {
-      invoiceNumber: true,
-      status: true,
-      payments: { select: { method: true, amount: true, status: true } },
-    },
-    orderBy: { id: "asc" },
-  });
+  const locked = await readInvoicesWithPaymentsInTx(tx, invoiceIds);
   const blockers = cancelBlockers(locked);
   const off = blockers.find((b) => "kind" in b);
   if (off) assertNotWrittenOff(InvoiceStatus.WRITTEN_OFF, "order-cancel", off.invoiceNumber); // W-1797: 409, before any write
@@ -246,7 +273,7 @@ export function assertCancelImpactAllows(impact: Awaited<ReturnType<typeof cance
 export async function assertDeleteKeepsOutsideMoney(
   db: any,
   orderId: string,
-  impact: Awaited<ReturnType<typeof cancelImpact>>,
+  impact: { writtenOff?: { invoiceNumber: string } | null },
 ): Promise<void> {
   if (!impact.writtenOff) return;
   const [history, outside] = await Promise.all([

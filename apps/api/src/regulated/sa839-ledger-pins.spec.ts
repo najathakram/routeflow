@@ -126,8 +126,8 @@ const SETTLE_SITES: Record<string, LockRow> = {
     why: "683 (SA-896): its only caller, forceConsolidateCustomer, holds the merge group's Orders (lockAndRecheckMergeInputs); then the loser's DRAFT Invoice, before INVOICE_ZEROED",
   },
   "orders/order-delete-invoices.ts#teardownOrderInvoicesInTx": {
-    locks: ["lockRows: true"],
-    why: "W-1503 K0, moved verbatim out of deleteOrder (B284: lockDeleteLines took the Order first, in the caller, before this runs); the post-release assertNoUnspentSourcedCredits takes the Invoice rows last",
+    locks: [],
+    why: "W-1503 K0, moved verbatim out of deleteOrder; W-1897: the teardown row takes no lock of its own, its caller holds the Order (lockDeleteLines) and every Invoice (lockInvoicesForOrderDelete) first and passes that locked list",
   },
   "customers/customers.service.ts#deleteAllCustomers": {
     locks: ["releaseLiveOrderStockInTx(", "lockInvoiceRowsInOrder("],
@@ -343,7 +343,7 @@ describe("SA-839 R16: the regulated ledger is append-only, behind one helper, un
       expect(lockOffenders(sites, SETTLE_SITES)).toEqual([]);
     });
 
-    it("W-1503 K0: deleteOrder takes the Order lock (lockDeleteLines) before it calls the invoice teardown", () => {
+    it("W-1897: deleteOrder takes the Order lock (lockDeleteLines), then every Invoice (lockInvoicesForOrderDelete), before it calls the invoice teardown", () => {
       // the settle site moved into teardownOrderInvoicesInTx, which runs on its caller's lock: pin the caller
       // the definition in order-delete-invoices.ts is not a call
       const sites = scan(/teardownOrderInvoicesInTx\s*\(/).filter(
@@ -352,8 +352,8 @@ describe("SA-839 R16: the regulated ledger is append-only, behind one helper, un
       expect([...new Set(sites.map(siteKey))]).toEqual(["orders/orders.service.ts#deleteOrder"]);
       const row: Record<string, LockRow> = {
         "orders/orders.service.ts#deleteOrder": {
-          locks: ["lockDeleteLines("],
-          why: "B284: the Order first, in the caller, before the teardown (moved verbatim, W-1503 K0)",
+          locks: ["lockDeleteLines(", "lockInvoicesForOrderDelete("],
+          why: "B284: the Order first, then W-1897: every Invoice of the order (FOR UPDATE NOWAIT), in the caller, before the teardown",
         },
       };
       expect(lockOffenders(sites, row)).toEqual([]);

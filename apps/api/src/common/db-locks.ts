@@ -588,13 +588,18 @@ export async function lockRowsNoWait(
     // shape — the message check is the fallback so a wrapped error is never mistaken for a real
     // failure and rethrown as a 500.
     if (!isLockUnavailableError(err)) throw err;
-    throw new ConflictException({
-      code: API_ERROR_CODES.CONCURRENT_UPDATE,
-      reason,
-      retryable: true,
-      message: "Another update to this record is in progress. Try again in a moment.",
-    });
+    throw concurrentUpdateConflict(reason);
   }
+}
+
+/** The retryable 409 a NOWAIT lock miss becomes; one body for `lockRowsNoWait` and the order delete's Invoice lock. */
+export function concurrentUpdateConflict(reason: string): ConflictException {
+  return new ConflictException({
+    code: API_ERROR_CODES.CONCURRENT_UPDATE,
+    reason,
+    retryable: true,
+    message: "Another update to this record is in progress. Try again in a moment.",
+  });
 }
 
 /**

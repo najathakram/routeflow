@@ -54,9 +54,13 @@ export type MockPrisma = jest.Mocked<PrismaService> & {
 const ADVANCE_ROW = { tenantId: "test-tenant", balance: 0 };
 // PR-3b: credit-audit.ts reads the note the same way (numbering's own "CreditNote" reads keep []).
 const NOTE_ROW = { tenantId: "test-tenant", status: "ISSUED", amount: 0, amountUsed: 0 };
-const rawRead = () =>
+// W-1897: the order delete's Invoice lock lists the order's invoices in the same statement; the mock answers it with the
+// invoices of the order the spec stubbed (`invoicesOfOrder`), so the teardown that walks the locked list still sees them.
+const rawRead = (invoicesOfOrder?: () => Array<{ id: string; status?: string }>) =>
   jest.fn(async (sql?: TemplateStringsArray) => {
     const text = sql?.join?.("") ?? "";
+    if (/FROM "Invoice" WHERE "orderId" =/.test(text) && /FOR UPDATE NOWAIT/.test(text))
+      return (invoicesOfOrder?.() ?? []).map((i) => ({ id: i.id, status: i.status ?? "SENT" }));
     if (/"AdvancePayment"/.test(text)) return [{ ...ADVANCE_ROW }];
     return /"amountUsed" FROM "CreditNote" WHERE id =/.test(text) ? [{ ...NOTE_ROW }] : [];
   });
@@ -379,6 +383,8 @@ export function createMockPrisma(): MockPrisma {
   });
 
   const models = allModels();
+  let lastOrder: any = null; // the order a spec stubbed on `order.findUnique` (set below)
+  const lockedInvoices = () => lastOrder?.invoices ?? [];
   // W-1504 PR-3a: the one create door writes the new advance's audit row, which needs its id. (A mock's default
   // answer, not a writer: the SA-837b census counts real creates, so the delegate is reached by its key.)
   const advanceMock = models.advancePayment;
@@ -389,7 +395,6 @@ export function createMockPrisma(): MockPrisma {
   // `order.findUnique`, or stubs `orderItem.findMany` with the recompute-shaped rows (`{ subtotal, status }`, no id),
   // reads an EMPTY / id-less locked set and the vanished-line guard (409) fires on every line id. A spec that stubs
   // lines WITH ids keeps exactly what it stubbed.
-  let lastOrder: any = null;
   const orderFindUnique = models.order.findUnique;
   const stubOrder = orderFindUnique.mockResolvedValue.bind(orderFindUnique);
   orderFindUnique.mockResolvedValue = (v: any) => {
@@ -424,14 +429,14 @@ export function createMockPrisma(): MockPrisma {
       fn({
         ...models,
         $executeRaw: txExecuteRaw,
-        $queryRaw: rawRead(),
+        $queryRaw: rawRead(lockedInvoices),
       }),
     ),
     $transaction: jest.fn((fn: any) =>
       fn({
         ...models,
         $executeRaw: txExecuteRaw,
-        $queryRaw: rawRead(),
+        $queryRaw: rawRead(lockedInvoices),
       }),
     ),
     // the raw statements either transaction runs (F03 link burns are raw SQL); one shared mock so a spec can read them
