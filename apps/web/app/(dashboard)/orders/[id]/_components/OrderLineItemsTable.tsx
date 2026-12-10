@@ -36,7 +36,7 @@ function SortableRow({
 }) {
   const { setNodeRef, style, handle } = useSortableLine(id);
   return (
-    <tr role="row" ref={setNodeRef} style={style} className={className}>
+    <tr role="row" data-line-id={id} ref={setNodeRef} style={style} className={className}>
       <HandleSlot.Provider value={handle}>{children}</HandleSlot.Provider>
     </tr>
   );
@@ -99,6 +99,7 @@ type RowComponent = React.ComponentType<{
 }>;
 
 function PlainRow({
+  id,
   className,
   children,
 }: {
@@ -107,7 +108,7 @@ function PlainRow({
   children: React.ReactNode;
 }) {
   return (
-    <tr role="row" className={className}>
+    <tr role="row" data-line-id={id} className={className}>
       {children}
     </tr>
   );
