@@ -95,6 +95,7 @@ describeDb("W-1897: order delete vs a payment committed by a second client", () 
         },
         invoiceId,
         { amount, method: "CASH", ...over } as any,
+        { by: TEST_RECORDER },
       ),
     );
 

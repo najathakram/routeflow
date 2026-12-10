@@ -28,6 +28,7 @@ jest.mock("../orders/orders.service", () => ({ OrdersService: class OrdersServic
 
 import { Test } from "@nestjs/testing";
 import { TEST_RECORDER } from "../common/testing/test-recorder";
+import { TILL_ADMIN } from "../testing/till-user";
 import { Logger } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { Client } from "pg";
@@ -433,7 +434,12 @@ describeDb(
                 sharedAlso: counterCloseShared(s.tenantId, till),
               },
               () =>
-                counterSale.tender({ payment: { method: "CASH", amount: 40 } }, s.orderId, till),
+                counterSale.tender(
+                  { payment: { method: "CASH", amount: 40 } },
+                  s.orderId,
+                  till,
+                  TILL_ADMIN as any,
+                ),
             ),
           );
 

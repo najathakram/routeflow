@@ -407,7 +407,7 @@ describeDb("the end-of-day close and every writer of till money, real Postgres (
             mode: "wait",
             sharedAlso: counterCloseShared(s.tenantId, till),
           },
-          () => counterSale.tender(cash, s.orderId, till),
+          () => counterSale.tender(cash, s.orderId, till, TILL_ADMIN as any),
         ),
       );
     const stored = (invoiceId: string) => prisma.invoicePayment.findMany({ where: { invoiceId } });
