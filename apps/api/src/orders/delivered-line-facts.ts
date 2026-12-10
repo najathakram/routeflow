@@ -41,6 +41,11 @@ export interface DeliveredModeInput {
   held: ReadonlyArray<
     DeliveredLockLine & { status?: unknown; qty?: unknown; invoicedQty?: unknown }
   >;
+  /**
+   * W-1726: the lines a decrease-only cut would leave (`projectedHeldForCut`). Absent = judge on `held`, so the staff read
+   * and every other caller answer as before; only `partlyInvoiced` reads it.
+   */
+  projected?: DeliveredModeInput["held"];
   /** The status to judge by: the one read under the Order lock, else the pre-tx one. */
   status: string;
   user: { role?: string } | undefined;
@@ -154,7 +159,7 @@ export async function loadDeliveredLineFacts(
     routeLineIds,
     officeLineIds,
     liveReturn: (await i.db.return.count({ where: liveReturnWhere([i.order.id]) })) > 0,
-    partlyInvoiced: shouldSkipInPlaceResync(i.held),
+    partlyInvoiced: shouldSkipInPlaceResync(i.projected ?? i.held),
     writtenOffInvoiceNumber: writtenOff?.invoiceNumber ?? null,
     shipmentBilled: (await carrierGuard.carrierEditGuard(i.deps, i.order)).withCarrier,
     invoiceLed,

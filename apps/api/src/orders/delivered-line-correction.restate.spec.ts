@@ -5,6 +5,30 @@
 import { ForbiddenException } from "@nestjs/common";
 import { EDIT_TX_BUDGET_MS, deliveredLineEdit } from "./delivered-line-correction";
 import { LONG_BUDGET_MS } from "../common/tx-retry";
+import { deliveredLineModes } from "./delivered-line-facts";
+import { projectedHeldForCut } from "./delivered-line-projection";
+
+// W-1726: the decider's answers and the projection are driven by hand in the "projected pass" block below.
+jest.mock("./delivered-line-facts", () => ({
+  ...jest.requireActual("./delivered-line-facts"),
+  deliveredLineModes: jest.fn(),
+}));
+jest.mock("./delivered-line-projection", () => ({
+  ...jest.requireActual("./delivered-line-projection"),
+  projectedHeldForCut: jest.fn(),
+}));
+jest.mock("../regulated/filing-lock", () => ({ assertOrderEditNotLocked: jest.fn() }));
+jest.mock("../invoices/correction/sale-revision", () => ({
+  ...jest.requireActual("../invoices/correction/sale-revision"),
+  saleRevisionOf: jest.fn(() => ({})),
+  saleRowsByProduct: jest.fn().mockResolvedValue(new Map()),
+  stockLinesOf: jest.fn(() => []),
+}));
+jest.mock("../invoices/correction/sibling-group", () => ({
+  ...jest.requireActual("../invoices/correction/sibling-group"),
+  assertEachSiblingKeepsALine: jest.fn(),
+}));
+jest.mock("../returns/return-customer-lock", () => ({ lockReturnCustomersOf: jest.fn() }));
 
 const TX = { marker: "tx" };
 
@@ -134,5 +158,158 @@ describe("SA-1544 (as) txOptions: EDIT_TX_BUDGET_MS by lock class", () => {
     expect(input("TENANT_ADMIN", "CONFIRMED", 4, null).txOptions()).toEqual({ timeout: 15_000 }); // no tenant context
     expect(EDIT_TX_BUDGET_MS.correction).toBeLessThan(LONG_BUDGET_MS);
     expect(EDIT_TX_BUDGET_MS.other).toBeLessThan(EDIT_TX_BUDGET_MS.correction);
+  });
+});
+
+describe("W-1726 projected pass: restateInvoices re-checks the written rows and refuses a rise", () => {
+  const HELD = [
+    { id: "l1", productId: "p1", qty: 40, invoicedQty: 20, deliveredQty: 40, unitPrice: 5 },
+  ];
+  const PROJECTED = [{ ...HELD[0], qty: 20 }];
+
+  /** Drives the real `assertPre` / `lockFirst` / `assertLocked`, with the decider and the projection answered by hand. */
+  async function attempt(o: {
+    projected: unknown;
+    written: Array<{ qty: number; invoicedQty: number }>;
+    before: Array<Record<string, unknown>>;
+    after?: Array<Record<string, unknown>>;
+    rebuilt?: unknown;
+    sale?: { invoiceId: string; expectedUpdatedAt: string; reason: null; dryRun: boolean };
+  }) {
+    (projectedHeldForCut as jest.Mock).mockResolvedValue(o.projected);
+    (deliveredLineModes as jest.Mock).mockResolvedValue(
+      new Map([["l1", { mode: "CORRECT", basis: "OFFICE" }]]),
+    );
+    const resync = jest
+      .fn()
+      .mockResolvedValue(o.rebuilt === undefined ? [{ id: "inv-1" }] : o.rebuilt);
+    const findMany = jest.fn().mockResolvedValueOnce(o.before);
+    if (o.after) findMany.mockResolvedValueOnce(o.after);
+    const tx = {
+      order: { findUnique: jest.fn().mockResolvedValue({ status: "PARTIALLY_DELIVERED" }) },
+      orderItem: { findMany: jest.fn().mockResolvedValue(o.written) },
+      invoice: {
+        findMany: findMany,
+        findUnique: jest
+          .fn()
+          .mockResolvedValue({ status: "PAID", subtotal: 200, taxAmount: 0, total: 200 }),
+      },
+      ...(o.sale
+        ? {
+            orderItem: {
+              findMany: jest.fn().mockResolvedValue(o.written),
+              count: jest.fn().mockResolvedValue(1),
+            },
+          }
+        : {}),
+    };
+    const dl = deliveredLineEdit({
+      deps: { invoicesService: { resyncOrderInvoicesForEdit: resync } } as any,
+      order: { id: "order-1", status: "PARTIALLY_DELIVERED", lineItems: HELD } as any,
+      dto: { items: [{ id: "l1", qty: 20, correctDelivered: true }] },
+      user: { role: "TENANT_ADMIN", sub: "user-1" },
+      isDiffPayload: true,
+      prisma: { forTenant: () => ({}), getTenantId: () => "tenant-1" },
+      sale: o.sale,
+    });
+    await dl.assertPre();
+    await dl.lockFirst(tx, null, "cust-1");
+    await dl.assertLocked(tx, HELD as any);
+    return { dl, tx, resync };
+  }
+  const MAP = new Map([["l1", 20]]);
+  const issued = (total: number) => ({
+    id: "inv-1",
+    invoiceNumber: "INV-1",
+    status: "PAID",
+    total,
+  });
+
+  it("written rows that read partly invoiced are refused before the rebuild is called", async () => {
+    const { dl, tx, resync } = await attempt({
+      projected: PROJECTED,
+      written: [{ qty: 25, invoicedQty: 20 }], // the write left a partly invoiced line
+      before: [issued(100)],
+    });
+    await expect(dl.restateInvoices(tx, MAP)).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: "LINE_ALREADY_DELIVERED",
+        message: expect.stringContaining("another invoice"),
+      },
+    }); // wrong value on master: resolves and calls the rebuild
+    expect(resync).not.toHaveBeenCalled();
+  });
+
+  it("written rows that no longer read partly invoiced pass the re-check", async () => {
+    const { dl, tx, resync } = await attempt({
+      projected: PROJECTED,
+      written: [{ qty: 20, invoicedQty: 20 }],
+      before: [issued(100)],
+      after: [{ id: "inv-1", total: 100 }],
+    });
+    await expect(dl.restateInvoices(tx, MAP)).resolves.toBeUndefined();
+    expect(resync).toHaveBeenCalledTimes(1);
+    expect(dl.restatedInTx()).toBe(true);
+  });
+
+  it("an issued invoice whose total is higher after the rebuild is 409 ORDER_INVOICES_NEED_REVIEW", async () => {
+    const { dl, tx } = await attempt({
+      projected: PROJECTED,
+      written: [{ qty: 20, invoicedQty: 20 }],
+      before: [issued(100)],
+      after: [{ id: "inv-1", total: 100.01 }],
+    });
+    await expect(dl.restateInvoices(tx, MAP)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "ORDER_INVOICES_NEED_REVIEW" },
+    }); // wrong value on master: resolves
+    expect(dl.restatedInTx()).toBe(false);
+  });
+
+  it("the rise check fires in a dry run too: it sits before the dry-run stop, so the preview refuses what the real edit would", async () => {
+    const sale = { invoiceId: "inv-1", expectedUpdatedAt: "x", reason: null, dryRun: true };
+    const rises = await attempt({
+      projected: PROJECTED,
+      written: [{ qty: 20, invoicedQty: 20 }],
+      before: [issued(100)],
+      after: [{ id: "inv-1", total: 100.01 }],
+      sale,
+    });
+    await expect(rises.dl.restateInvoices(rises.tx, MAP)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "ORDER_INVOICES_NEED_REVIEW" }, // wrong value if the check sat after the stop: SaleEditDryRun
+    });
+    const holds = await attempt({
+      projected: PROJECTED,
+      written: [{ qty: 20, invoicedQty: 20 }],
+      before: [issued(100)],
+      after: [{ id: "inv-1", total: 100 }],
+      sale,
+    });
+    await expect(holds.dl.restateInvoices(holds.tx, MAP)).rejects.toThrow("sale edit dry run"); // control: no rise, the dry run reaches its stop
+  });
+
+  it("a DRAFT that rises passes, and a lower total passes", async () => {
+    const draft = { id: "inv-2", invoiceNumber: "INV-2", status: "DRAFT", total: 50 };
+    const { dl, tx } = await attempt({
+      projected: PROJECTED,
+      written: [{ qty: 20, invoicedQty: 20 }],
+      before: [issued(100), draft],
+      after: [{ id: "inv-1", total: 99.99 }], // only the issued invoice is re-read; a DRAFT is never compared
+    });
+    await expect(dl.restateInvoices(tx, MAP)).resolves.toBeUndefined();
+  });
+
+  it("an edit the projection did not decide (null) keeps today's path: no re-check, no comparison", async () => {
+    const { dl, tx, resync } = await attempt({
+      projected: null,
+      written: [{ qty: 25, invoicedQty: 20 }],
+      before: [issued(100)],
+    });
+    await expect(dl.restateInvoices(tx, MAP)).resolves.toBeUndefined();
+    expect(resync).toHaveBeenCalledTimes(1);
+    expect(tx.orderItem.findMany).not.toHaveBeenCalled();
+    expect(tx.invoice.findMany).toHaveBeenCalledTimes(1);
   });
 });
