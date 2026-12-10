@@ -123,8 +123,8 @@ describeDb(
     async function waitForWaiters(n: number) {
       for (let tries = 0; tries < 200; tries += 1) {
         const { rows } = await side.query(
-          `SELECT count(*)::int AS waiting FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`,
+          `SELECT pg_stat_clear_snapshot(), (SELECT count(*)::int FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()) AS waiting`,
         );
         if (rows[0].waiting >= n) return;
         await new Promise((r) => setTimeout(r, 25));
@@ -282,6 +282,29 @@ describeDb(
         payouts: payouts.length,
         expenses: expenses.length,
       }).toEqual({ fulfilled: 2, categories: 1, payouts: 2, expenses: 2 });
+    });
+
+    // W-1894: ExpenseCategory is unique on name AND code; a business's own category with the system name
+    // under another code must be reused, not refused with 409 "Commission expense category is unavailable."
+    it("a business with its own 'Commissions and Fees' (code CUSTOM_CF) can record a payout", async () => {
+      const f = await fixture("APPROVED", 100, false);
+      const own = await prisma.expenseCategory.create({
+        data: {
+          name: "Commissions and Fees",
+          code: "CUSTOM_CF",
+          isCustom: true,
+          tenantId: f.tenantId,
+        },
+      });
+      await inTenant(f.tenantId, () =>
+        svc.recordPayout(f.statementId, { amount: 100, method: "CASH" } as any),
+      );
+      const categories = await prisma.expenseCategory.findMany({ where: { tenantId: f.tenantId } });
+      const expenses = await prisma.expense.findMany({ where: { tenantId: f.tenantId } });
+      expect({
+        categories: categories.map((c) => c.id),
+        expenseCategoryIds: expenses.map((e) => e.categoryId),
+      }).toEqual({ categories: [own.id], expenseCategoryIds: [own.id] });
     });
   },
 );

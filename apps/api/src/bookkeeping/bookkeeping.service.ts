@@ -88,6 +88,7 @@ import { RECEIVABLE_DRAFT_WHERE } from "../customers/open-balance-basis";
 import { confirmedBalance, signedBalance } from "../invoices/invoice-balance-classify";
 import { paidInstantOf } from "../common/paid-instant";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
+import { resolveSystemExpenseCategoryInTx } from "./system-expense-category";
 
 @Injectable()
 export class BookkeepingService implements OnModuleInit {
@@ -1130,14 +1131,11 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   async ensureInventoryPurchaseCategory(): Promise<void> {
-    const existing = await this.prisma
-      .forTenant()
-      .expenseCategory.findFirst({ where: { code: "INVENTORY_PURCHASE" } });
-    if (!existing) {
-      await this.prisma.forTenant().expenseCategory.create({
-        data: { name: "Inventory Purchase", code: "INVENTORY_PURCHASE", isCustom: false },
-      });
-    }
+    // W-1894: reuse a business's own "Inventory Purchase" category instead of a unique-name P2002.
+    await resolveSystemExpenseCategoryInTx(this.prisma.forTenant(), {
+      code: "INVENTORY_PURCHASE",
+      name: "Inventory Purchase",
+    });
   }
 
   /** Convert any pre-existing INVENTORY_PURCHASE expenses that were never turned into vendor bills. */
