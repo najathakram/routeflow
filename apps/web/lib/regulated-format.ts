@@ -1,4 +1,5 @@
 import { fmt } from "./formatting";
+import { monthsOfTenantDay } from "./calendar-date";
 import type {
   InvoiceTreatment,
   ReportCadence,
@@ -50,11 +51,17 @@ export function subcategoryPickerOptions(
     .map((s) => ({ id: s.id, name: s.name, inactive: !s.active }));
 }
 
-/** The most recent completed period for a cadence, as {year, index}. */
-export function lastCompletedPeriod(cadence: ReportCadence): { year: number; index: number } {
-  const now = new Date();
-  const y = now.getUTCFullYear();
-  const m = now.getUTCMonth() + 1; // 1-12
+/**
+ * The most recent completed period for a cadence, as {year, index}, judged on the business's own day
+ * (YYYY-MM-DD, e.g. `useTenantToday`) - never the UTC or browser clock (W-1904, same rule as W-1891).
+ */
+export function lastCompletedPeriod(
+  cadence: ReportCadence,
+  day: string,
+): { year: number; index: number } {
+  const current = monthsOfTenantDay(day).current;
+  const y = Number(current.slice(0, 4));
+  const m = Number(current.slice(5, 7)); // 1-12
   if (cadence === "ANNUAL") return { year: y - 1, index: 1 };
   if (cadence === "QUARTERLY") {
     const q = Math.floor((m - 1) / 3) + 1; // current quarter 1-4
