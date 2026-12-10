@@ -33,8 +33,7 @@ import { statementOutstandingAmount, statementOverdueAmount } from "./customer-s
 import {
   advanceRemaining,
   creditNoteRemaining,
-  isAdvanceAvailable,
-  loadAdvanceSourceStatuses,
+  loadAdvanceSpendability,
   sumAvailableCredit,
 } from "./available-credit";
 
@@ -186,10 +185,11 @@ export async function buildAccountStatement(
     });
   }
   // B839: an advance whose source payment is not PAID (DRAFT, PENDING, VOID) is not credit, on the list or the total.
-  const sourceStatuses = await loadAdvanceSourceStatuses(prisma.forTenant(), advances);
-  const spendableAdvances = advances.filter((a: any) =>
-    isAdvanceAvailable(a, a.sourcePaymentId ? sourceStatuses.get(a.sourcePaymentId) : undefined),
+  const { spendable, statuses: sourceStatuses } = await loadAdvanceSpendability(
+    prisma.forTenant(),
+    advances,
   );
+  const spendableAdvances = advances.filter((a: any) => spendable(a));
   for (const a of spendableAdvances) {
     const remaining = advanceRemaining(a);
     if (remaining === 0) continue;

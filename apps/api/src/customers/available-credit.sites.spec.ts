@@ -151,6 +151,37 @@ const MUST_FILTER: Array<[string, number]> = [
   ["customers/customer-statement.ts", 1],
 ];
 
+/**
+ * B1613 pin: spendability has ONE read. `isAdvanceAvailable` is the rule and `loadAdvanceSourceStatuses` its input; no
+ * file but available-credit.ts calls either (they go through `loadAdvanceSpendability`), so a seventh hand-paired site
+ * cannot grow back. The debit's source check is the same read.
+ */
+const PAIRED = /\b(isAdvanceAvailable|loadAdvanceSourceStatuses)\s*\(/;
+
+describe("B1613 pin: one spendability read", () => {
+  it("no file outside available-credit.ts pairs the status load with the predicate by hand", () => {
+    const pairing = walk(SRC)
+      .filter((f) => PAIRED.test(stripComments(fs.readFileSync(f, "utf8"))))
+      .map((f) => path.relative(SRC, f).split(path.sep).join("/"))
+      .sort();
+    expect(pairing).toEqual(["customers/available-credit.ts"]);
+  });
+
+  it("probe: the detector sees a call, ignores a comment and an import", () => {
+    expect(PAIRED.test(stripComments("const s = await loadAdvanceSourceStatuses(db, a);"))).toBe(
+      true,
+    );
+    expect(PAIRED.test(stripComments("x.filter((a) => isAdvanceAvailable (a, s))"))).toBe(true);
+    expect(PAIRED.test(stripComments("// isAdvanceAvailable(a, s)"))).toBe(false);
+    expect(PAIRED.test(stripComments('import { isAdvanceAvailable } from "./x";'))).toBe(false);
+  });
+
+  it("the debit reads spendability through the one read", () => {
+    const code = stripComments(read("customers/advance-balance-write.ts"));
+    expect(code).toMatch(/loadAdvanceSpendability\(/);
+  });
+});
+
 describe("B1385 pin: advance readers are classified and the offering ones are filtered", () => {
   it("no unclassified file reads advance rows", () => {
     const readers = walk(SRC)
@@ -173,7 +204,7 @@ describe("B1385 pin: advance readers are classified and the offering ones are fi
         .filter((l) => !l.startsWith("import "))
         .join(String.fromCharCode(10));
       expect(
-        (code.match(/(filterAvailableAdvances|isAdvanceAvailable)[(]/g) ?? []).length,
+        (code.match(/(filterAvailableAdvances|loadAdvanceSpendability)[(]/g) ?? []).length,
       ).toBeGreaterThanOrEqual(calls);
     },
   );
