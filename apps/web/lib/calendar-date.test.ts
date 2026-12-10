@@ -1,4 +1,4 @@
-import { calendarDayBounds, calendarDayInZone } from "./calendar-date";
+import { calendarDayBounds, calendarDayInZone, monthsOfTenantDay } from "./calendar-date";
 
 /**
  * T12 (mirror pin) — `calendarDayBounds` is triplicated verbatim across
@@ -102,5 +102,18 @@ describe("calendarDayInZone is the till's business day (moved from counter-sale'
     } finally {
       (Intl as unknown as { DateTimeFormat: unknown }).DateTimeFormat = Real;
     }
+  });
+});
+
+describe("monthsOfTenantDay (W-1891)", () => {
+  it("monthsOfTenantDay on the tenant's last evening", () => {
+    // 2027-01-01T03:00Z is 2026-12-31 21:00 in Chicago: the tenant's month is still December.
+    const day = calendarDayInZone("America/Chicago", new Date("2027-01-01T03:00:00.000Z"));
+    expect(day).toBe("2026-12-31");
+    expect(monthsOfTenantDay(day)).toEqual({ current: "2026-12", previous: "2026-11" });
+  });
+
+  it("wraps January back to the previous December", () => {
+    expect(monthsOfTenantDay("2027-01-15")).toEqual({ current: "2027-01", previous: "2026-12" });
   });
 });

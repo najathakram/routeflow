@@ -17,6 +17,8 @@ import {
 import { Badge, Button, Card, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { fmt } from "@/lib/formatting";
+import { monthsOfTenantDay } from "@/lib/calendar-date";
+import { useTenantToday } from "@/lib/tenant-timezone";
 import {
   useTrackedCategory,
   useTrackedSubcategories,
@@ -56,19 +58,22 @@ export default function RegulatedSectionPage() {
   }, [setTitle, category.data?.name]);
 
   // Year-to-date ledger (net sales + tax by month) for this section. `to` is
-  // left unbounded so today's sales (after 00:00 UTC) are included — the endpoint
-  // treats `to` as an inclusive date, which would otherwise clip the current day.
-  // Amounts arrive as numbers.
-  const now = new Date();
-  const year = now.getUTCFullYear();
-  const currentMonth = now.getUTCMonth() + 1; // 1-12
+  // left unbounded so today's sales are included — the endpoint treats `to` as an
+  // inclusive date, which would otherwise clip the current day. Amounts arrive as numbers.
+  // The month is the tenant's own (never the browser's or UTC's); the ledger waits for it.
+  const today = useTenantToday();
+  const monthKey = today ? monthsOfTenantDay(today).current : "";
+  const year = monthKey.slice(0, 4);
+  const currentMonth = monthKey ? Number(monthKey.slice(5)) : 0; // 1-12, 0 until known
   const from = `${year}-01-01`;
-  const ledger = useRegulatedLedger({ category: categoryId, from }, { enabled: packEnabled });
+  const ledger = useRegulatedLedger(
+    { category: categoryId, from },
+    { enabled: packEnabled && !!monthKey },
+  );
 
   // Read the query's own array reference (stable across renders) so the memo
   // below doesn't recompute every render on a fresh `?? []`.
   const ledgerRows = ledger.data?.rows;
-  const monthKey = `${year}-${String(currentMonth).padStart(2, "0")}`;
   const thisMonth = ledgerRows?.find((r) => r.periodBucket === monthKey);
 
   const chartData = React.useMemo(() => {

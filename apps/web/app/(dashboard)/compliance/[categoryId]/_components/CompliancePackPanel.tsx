@@ -7,7 +7,13 @@ import { Download, FileText, RefreshCcw } from "lucide-react";
 import { Badge, Button, Card, cn, useToast } from "@routeflow/ui/web";
 import { isLicenceExpired } from "@routeflow/types";
 import { useAuth } from "@/lib/auth-context";
-import { useOnTenantToday, useTenantTimeZone, useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
+import {
+  useOnTenantToday,
+  useTenantTimeZone,
+  useTenantTimeZoneQuery,
+  useTenantToday,
+} from "@/lib/tenant-timezone";
+import { monthsOfTenantDay } from "@/lib/calendar-date";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { unitsLabel } from "@/lib/stock-label";
 import {
@@ -24,14 +30,6 @@ import {
 
 function monthLabel(year: number, month: number) {
   return `${year}-${String(month).padStart(2, "0")}`;
-}
-
-/** Last fully-completed month as {year, month}. */
-function previousMonth(): { year: number; month: number } {
-  const now = new Date();
-  const y = now.getUTCFullYear();
-  const m = now.getUTCMonth(); // 0-based → previous month 1-based
-  return m === 0 ? { year: y - 1, month: 12 } : { year: y, month: m };
 }
 
 /**
@@ -96,10 +94,14 @@ function ReportsTab() {
   const { toast } = useToast();
   const { data: reports = [], isLoading } = useTobaccoReports();
   const generate = useGenerateTobaccoReport();
-  const prev = previousMonth();
-  const [period, setPeriod] = React.useState(monthLabel(prev.year, prev.month));
+  // The tenant's own day (never the browser's or UTC's): Generate waits until it is known.
+  const today = useTenantToday();
+  const lastCompleted = today ? monthsOfTenantDay(today).previous : undefined;
+  const [picked, setPicked] = React.useState<string | null>(null);
+  const period = picked ?? lastCompleted ?? "";
 
   const handleGenerate = () => {
+    if (!period) return;
     const [year, month] = period.split("-").map(Number);
     generate.mutate(
       { year, month },
@@ -132,8 +134,8 @@ function ReportsTab() {
           <input
             type="month"
             value={period}
-            max={monthLabel(prev.year, prev.month)}
-            onChange={(e) => setPeriod(e.target.value)}
+            max={lastCompleted}
+            onChange={(e) => setPicked(e.target.value)}
             className="h-9 w-36 rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
         </div>
@@ -141,6 +143,7 @@ function ReportsTab() {
           size="sm"
           leftIcon={<RefreshCcw className="h-4 w-4" />}
           onClick={handleGenerate}
+          disabled={!period}
           loading={generate.isPending}
         >
           Generate / Regenerate

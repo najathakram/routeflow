@@ -124,4 +124,19 @@ export function calendarDayInZone(timeZone: string, now: Date = new Date()): str
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
+/**
+ * The business's current and last completed month (YYYY-MM) from its own day (YYYY-MM-DD, e.g. `useTenantToday`),
+ * the clock the server judges a regulated report month with. Pure string math: no browser or UTC clock.
+ */
+export function monthsOfTenantDay(day: string): { current: string; previous: string } {
+  const year = Number(day.slice(0, 4));
+  const month = Number(day.slice(5, 7));
+  const pad = (y: number, m: number) =>
+    `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}`;
+  return {
+    current: pad(year, month),
+    previous: month === 1 ? pad(year - 1, 12) : pad(year, month - 1),
+  };
+}
+
 export { fmtCalendarDate, fmtCalendarDateWithWeekday } from "./formatting";
