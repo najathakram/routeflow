@@ -61,6 +61,7 @@ import {
 import { bookedPieces } from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
+import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction-void-draft";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 
 /**
@@ -90,7 +91,7 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export interface DeliveredLineEditInput {
   deps: DeliveredModeInput["deps"] & {
-    invoicesService?: Pick<InvoicesService, "resyncOrderInvoicesForEdit">;
+    invoicesService?: Pick<InvoicesService, "resyncOrderInvoicesForEdit" | "voidInvoiceInTx">;
   };
   /** The pre-tx order read (with `lineItems`). */
   order: DeliveredModeInput["order"] & {
@@ -107,6 +108,8 @@ export interface DeliveredLineEditInput {
   prisma: { forTenant(): any; getTenantId(): string | null };
   /** IF-1S PR 3: an invoice-led sale correction sent from PATCH /invoices/:id (the translator's token and reason). */
   sale?: SaleRevisionInput;
+  /** W-1726 PR1b: the runner's void-and-cut (never a request body). */
+  correction?: CorrectionInput;
 }
 
 export interface DeliveredLineEdit {
@@ -248,6 +251,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
+  const named = i.dto.items ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)
+  const cutLine = named.length === 1 ? (named[0].id ?? named[0].orderItemId ?? null) : null;
   const assertWith = (held: DeliveredModeInput["held"], status: string, modes: DeliveredModes) =>
     assertDeliveredLinesUntouched(
       { status },
@@ -289,6 +294,12 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           stock: stockLinesOf(saleBefore ?? new Map(), await saleRowsByProduct(db, i.order.id)),
         });
       };
+      // W-1726 PR1b: a runner's void-and-cut ends every exit the same way (not restated = 409; a dry run rolls back)
+      const ended = async (db: any): Promise<void> => {
+        if (i.correction)
+          await endCorrection(db, i.correction, i.order.id, cutLine, restated, saleBefore);
+        return dryRunStop(db);
+      };
       after.reset();
       restated = false; // one answer per attempt: a retried callback starts clean
       // IF-1S PR 2: an invoice-led edit always restates in this tx (the invoice is the sale); any other only for a correction.
@@ -305,7 +316,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           });
       }
       const led = !!i.sale || (await invoiceLedOf(lockedModes)); // a sale correction always restates its invoice
-      if ((!corrected || corrected.size === 0) && !led) return;
+      if ((!corrected || corrected.size === 0) && !led) return ended(tx);
       const live: Array<{
         id: string;
         invoiceNumber: string | null;
@@ -327,15 +338,16 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       });
       // B1593: a sale whose invoice was voided since the translator's read is stale (409 INVOICE_STALE), never a 200
       if (live.length === 0 && i.sale) await saleRevisionOf(i.sale, [], tenantId).assertCurrent(tx);
-      if (live.length === 0) return dryRunStop(tx); // nothing bills these pieces: nothing to restate
+      if (live.length === 0) return ended(tx); // nothing bills these pieces: nothing to restate
       if (i.sale && !isEditableSaleGroup(live)) throw saleHasSiblings(i.order.id); // PR 3 / PR 8: re-judged under the lock
       if (i.sale) assertNoWrittenOffSibling(live); // PR 8 (plan-w1504): re-judged under the lock
       if (i.sale) await assertEachSiblingKeepsALine(tx, i.order.id, live); // PR 8: no sibling restated empty
       if (led) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void
-      const needReview = () =>
+      const needReview = (why: string) =>
         new ConflictException({
           code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
           message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: live[0].invoiceNumber }),
+          ...(i.correction ? { why } : {}), // W-1726 PR1b: the runner reads the reason
         });
       const sale = i.sale // IF-1S PR 3: the stock lines are this attempt's SALE rows (every writer holds the Order lock)
         ? saleRevisionOf(
@@ -353,7 +365,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       if (rebuilt === null) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
-        throw needReview(); // an unclean partition: the invoice cannot be restated
+        throw needReview("the invoices cannot be restated"); // an unclean partition
       }
       if (projectedPass) {
         // R1: a cut changes no issued invoice upward; a rise (price drift, a moved discount or tax) rolls the edit back
@@ -366,10 +378,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           : [];
         const was = new Map(issued.map((inv) => [inv.id, roundMoney(Number(inv.total))]));
         if (now.some((inv) => roundMoney(Number(inv.total)) > (was.get(inv.id) ?? Infinity)))
-          throw needReview();
+          throw needReview("an issued invoice would cost more");
       }
       restated = true;
-      await dryRunStop(tx);
+      await ended(tx);
     },
     flushAfterCommit() {
       after.flush();
@@ -378,6 +390,18 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (inLockClass) {
         await lockReturnCustomersOf(tx, [i.order.id]);
         returnsLockTaken = true;
+      }
+      if (i.correction?.voidDraftId) {
+        // W-1726 PR1b: the void of the unsent draft, after the returns lock and before the Order row (refused without that lock)
+        if (!returnsLockTaken) throw changedDuringEdit();
+        await voidDraftInTx(tx, {
+          orderId: i.order.id,
+          lineId: cutLine,
+          voidDraftId: i.correction.voidDraftId,
+          user: i.user,
+          reason: i.correction.reason,
+          invoices: i.deps.invoicesService!,
+        });
       }
       await lockInlineReturnCustomer(tx, inlineRet, customerId);
     },
@@ -415,7 +439,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       };
     },
     async applyCorrections(tx, modes, held) {
-      if (i.sale) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
+      if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       return applyLineCorrections(tx, i, modes, held);
     },
   };

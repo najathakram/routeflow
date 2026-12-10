@@ -1937,12 +1937,11 @@ export class OrdersService implements OnApplicationBootstrap {
     // `idempotency`. isCreateMerge: this replace-all IS the create path's own auto-merge, so a line NEW to the order (no existing
     // counterpart) skips the reason-required guard below, matching separate create's own unchecked behavior — never inferred
     // from the DTO/order state, only ever set here by the one call site that means it.
-    opts?: {
+    opts?: import("./correction-void-draft").CorrectionEditOpts & {
       idempotency?: { key: string; responseHash: string };
       isCreateMerge?: boolean;
       buyerLineIds?: boolean; // B297 row 352: ONLY the buyer's PATCH items route (entries name lines)
-      sale?: Parameters<typeof deliveredLineEdit>[0]["sale"]; // IF-1S PR 3: ONLY the invoice translator (invoices/correction/): a sale correction
-    },
+    }, // `sale`: ONLY the invoice translator (IF-1S PR 3); `correction`: ONLY the order-corrections runner (W-1726 PR1b)
   ) {
     assertNoDuplicateLineIds(dto.items); // F3: one line named twice, before any read or write
     assertRemovalsNameALine(dto.items); // #2563: an id-less CANCEL/DELETE, before any read or write
@@ -2052,6 +2051,7 @@ export class OrdersService implements OnApplicationBootstrap {
       isDiffPayload,
       prisma: this.prisma,
       sale: opts?.sale, // IF-1S PR 3: the invoice translator's token and reason (no transaction is ever passed)
+      correction: opts?.correction, // W-1726 PR1b
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
     const { carrier, postDeliveryEdit } = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
