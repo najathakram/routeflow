@@ -63,7 +63,6 @@ export async function listInvoices(
   } else if (customerId) {
     where.customerId = customerId;
   }
-  if (opts?.excludeIds?.length) where.id = { notIn: opts.excludeIds };
   applyInvoiceSearchAndDateFilters(where, query);
   // SA-770: overdue = past due AND a balance is owed (the one SQL predicate); no tenant, no list.
   if (!(await applyOverdueBalanceFilter(where, query, deps.prisma, deps.prisma.getTenantId())))
@@ -71,6 +70,8 @@ export async function listInvoices(
   // B1513: Due soon lists only invoices that still owe (after the overdue stage, so the two intersect)
   if (!(await applyDueSoonBalanceFilter(where, query, deps.prisma, deps.prisma.getTenantId())))
     return { data: [], meta: { total: 0, page, limit, totalPages: 0 } };
+  // W-1901: LAST, after both balance stages (they set `where.id = { in }`): merged into it, never overwritten.
+  if (opts?.excludeIds?.length) where.id = { ...where.id, notIn: opts.excludeIds };
   const orderBy = invoiceListOrderBy(sortBy, sortOrder);
 
   const [data, total] = await Promise.all([

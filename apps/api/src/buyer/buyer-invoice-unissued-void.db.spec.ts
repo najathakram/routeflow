@@ -120,5 +120,26 @@ describeDb(
       });
       expect(listed).toEqual([ids.importedVoided, ids.legacyVoided, ids.sentVoided].sort());
     });
+
+    it("the exclusion survives the due-soon balance stage (statuses=VOID&dueWithinDays)", async () => {
+      const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+      await prisma.invoice.updateMany({
+        where: { tenantId, status: InvoiceStatus.VOID },
+        data: { dueDate: today },
+      });
+      const listed = await tenantCtx.run(tenantId, async () => {
+        const excludeIds = [
+          ...(await neverIssuedVoidIds(prisma.forTenant() as any, { customerId })),
+        ];
+        const res: any = await listInvoices(
+          { prisma, resolveTenantInvoiceDefaults: async () => ({ timezone: "UTC" }) } as any,
+          { customerId, statuses: [InvoiceStatus.VOID], dueWithinDays: 7 } as any,
+          undefined,
+          { excludeIds },
+        );
+        return res.data.map((i: any) => i.id).sort();
+      });
+      expect(listed).toEqual([ids.importedVoided, ids.legacyVoided, ids.sentVoided].sort());
+    });
   },
 );
