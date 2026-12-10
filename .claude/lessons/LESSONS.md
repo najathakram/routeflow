@@ -67,6 +67,7 @@
 - **Root cause:** "size the gate to the delta" counts the folders a diff edits, and a move edits two files while a pin elsewhere names the old one; nothing in the move's own tests reads that path.
 - **Lesson:** **A move or a rename is never sized to the delta: run the whole api jest, and grep every spec and script for the old path and the old symbol before the reads are ordered. A census or allow-list that names files by path is edited in the same PR as the move.**
 - **Guard:** `apps/api/src/products/variant-name-writers-census.spec.ts` (its allowed list now names the new file); the grep step is a lane habit with no script yet.
+- **Recurrence (2026-12-10, #5374):** a new file that reads invoice totals (`orders/order-edit-invoice-sync.ts`, the W-1763 restate notice) landed without its `invoice-reader-census.declarations.ts` row; the targeted gate ran only the touched specs, and CI api-unit went red on the census. Same rule: a new reader of a censused model adds its census row in the same PR, and the gate runs `src/common`.
 
 ### L-393 · 2026-11-19 · deploy · the health commit equals the last merge that changed apps/api or packages, not the last merge (windows 51 to 56)
 
@@ -163,6 +164,7 @@
 - **Root cause:** the search for the service fake did not reach the SA-690 rig, which is a `*.db.spec.ts`, and "Migration replay" (`.github/workflows/db-migrations.yml`) is the only CI lane that runs DB specs, so Verify could not see it. Nothing required a Migration replay run at the merged sha for a billing PR.
 - **Lesson:** **When a change makes existing code call an outside service (Stripe, mail, storage), grep every `*.spec.ts` AND every `*.db.spec.ts` for a fake of that service and give each the new members. Wrap such a fake in `strictFake` so a missing member is named at the end of the test, not read as a refusal later. A billing, ledger or other Tier 1 PR does not merge on Verify alone: the gate needs a green Migration replay run at the exact sha.**
 - **Guard:** `apps/api/src/testing/strict-fake.ts` (`strictFake(target, name, misses)`, pinned by `testing/strict-fake.spec.ts`) wraps the Stripe fakes in `trial-addon-checkout.db.spec.ts`, whose `afterEach` asserts `fakeMisses` is empty. The Tier 1 gate requires a Migration replay run at the sha (a lead rule, not a repo file).
+- **Recurrence (2026-12-10, #5385):** once the tobacco cron read the tenant zone first (#5375), the hand-made Prisma mock in `scale-upgrade-regulated.db.spec.ts` lacked `tenantConfig` and `getTenantId`; the zone `catch` swallowed the TypeError and the spec asserted a call that never happened. The mock gained both members, the clock is pinned, and `db-migrations.yml` paths gained `tobacco/**` and `regulated/**` (L-428).
 
 ### L-396 · 2026-11-19 · testing · a change to a hook, or to a file a hook calls, runs every `*-script.spec.ts` that builds a hook fixture; a by-path review run misses them (#4363, fix round 2)
 
@@ -249,6 +251,7 @@
 - **Root cause:** two readers answered one question: the dispatch-time stamp (read by every screen) and the live check at completion. Nothing recomputed the stamp when its inputs moved, so the screen and the gate disagreed.
 - **Lesson:** **A requirement whose inputs can change after a lifecycle step is derived live by one exported function, and the gate and every read of an open item call it; only a finished item keeps the value recorded when it finished. Delete the stamp-at-step writer rather than adding a second recompute. Prove it with a case that changes an input after the step and reads again.**
 - **Guard:** `stopRegulatedRequirements()` in `apps/api/src/common/regulated-delivery.ts`; `routes/run-projections.regulated-b149.spec.ts` (only that file reads the category flags to derive a requirement), `routes/routes.regulated-live-b149.spec.ts`, `common/regulated-live-stop.db.spec.ts` (REG-B186 R1, R2). Cf. [[L-368]] (one shared predicate).
+- **Recurrence (2026-12-10, #5382, B1613):** six sites paired `loadAdvanceSourceStatuses` with `isAdvanceAvailable` by hand. They now call one read, `loadAdvanceSpendability` (`customers/available-credit.ts`), the debit reads it after its row is locked (409 `ADVANCE_NOT_AVAILABLE`), and `available-credit.sites.spec.ts` fails any other file that calls either function.
 
 ### L-426 · 2026-11-29 · domain · a loop that writes a value computed from a read taken before the loop double-posts a repeated key; resolve every entry to one row first, refuse a repeat, and write with increment (#4588, B1520)
 
@@ -270,6 +273,7 @@
 - **Root cause:** the helper was called by the writers that create or change lines; receive, the one that posts stock, was never listed. The first fix then checked every line before the qty <= 0 skip, so a PO holding a legacy zero-quantity FAMILY line could not receive its other lines.
 - **Lesson:** **When a refusal is added to a write path, list every method of that entity that writes and pin the list in a spec that fails when one skips the helper. Put the check where the effect happens (quantity above 0 posts stock), not on the row, or a legacy zero row blocks the rest of the document.**
 - **Guard:** `inventory/inventory.po-family-refuse.spec.ts`, `products/family-writers-tripwire.spec.ts`.
+- **Recurrence (2026-12-10, #5383, W-1797 PR-1):** writers on a WRITTEN_OFF invoice were refused one door at a time. The refusal moved into the four shared primitives with a required `door` argument, so a new caller fails tsc until it names one (coded 409 `INVOICE_WRITTEN_OFF_LOCKED`); 22 DB tests cover the 14 doors.
 
 ### L-401 · 2026-11-21 · domain · a background or send step that can fail writes a status the screen reads and tells the operator; a log line is not a report (#4381, #4372, #4399)
 
@@ -314,6 +318,7 @@
 - **Lesson:** **Read the guard value after taking the lock, compare, and write the new value in that same transaction. A guard stamped after commit is a log, not a guard.**
 - **Guard:** none automatic; DB specs that race two callers against one row. Cf. [[L-239]].
 - **Recurrence 2026-10-18 (B1234):** the delivered-line lock ran on the locked rows but decided whether it applied from the order status read before the lock, so a delivery landing in between skipped it. Applicability is guard state too: read it under the lock. Unit + DB stale-read cases now pin it.
+- **Recurrence (2026-12-10, #5376, W-1888):** `recordPayout`, `voidStatement` and `approve` read the commission statement before any lock, so two concurrent payouts both passed the remaining-balance guard (payout sum 2400 on a 1200 statement). `lockCommissionStatement` (`sales-agents/commission-statement-locks.ts`, `SELECT ... FOR UPDATE` with the tenant predicate) is now the first query of each writer's transaction.
 
 ### L-223 · 2026-09-26 · domain · "one ledger writer" needs a sweep of every emit site, not the named ones (B863–B866)
 
