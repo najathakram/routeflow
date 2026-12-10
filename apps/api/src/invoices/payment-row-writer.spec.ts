@@ -12,6 +12,11 @@ import {
   recorderOf,
   type PaymentRecorder,
 } from "./payment-row-writer";
+import { createAdvanceInTx } from "../customers/advance-balance-write";
+import type { InvoicesService } from "./invoices.service";
+import type { CreditNotesService } from "../credit-notes/credit-notes.service";
+import type { ImportService } from "../import/import.service";
+import type { RecordInvoicePaymentDto, StandalonePaymentDto } from "./dto/create-invoice.dto";
 
 const ROW = {
   id: "pay-1",
@@ -171,5 +176,48 @@ describe("recorderOf (K2a)", () => {
     expect(() => assertRecorder(recorderOf(undefined, "STAFF"))).toThrow(
       "PAYMENT_RECORDER_REQUIRED",
     );
+  });
+});
+
+describe("the bypass fails at compile time and at run time (K2a)", () => {
+  // Never called: each line below must NOT compile. If one compiles, check-types fails on the unused directive.
+  function neverCalled(
+    inv: InvoicesService,
+    cn: CreditNotesService,
+    imp: ImportService,
+    tx: any,
+    dto: RecordInvoicePaymentDto,
+    sdto: StandalonePaymentDto,
+  ) {
+    // @ts-expect-error recordPayment needs opts with a recorder
+    inv.recordPayment("inv-1", dto);
+    // @ts-expect-error the standalone opts need a recorder
+    inv.recordStandalonePayment(sdto, {
+      source: "STAFF_ALLOCATION",
+      allocationCheck: "SEEN_MATCHES",
+    });
+    // @ts-expect-error the delivery writer needs a recorder
+    inv.recordDeliveryPaymentInTx(tx, {} as any, ["o-1"], 5, "CASH", null, null);
+    // @ts-expect-error the advance door needs a recorder
+    createAdvanceInTx(tx, {}, { refs: [] });
+    // @ts-expect-error a credit apply needs a recorder
+    cn.applyToInvoice("cn-1", "inv-1");
+    // @ts-expect-error the order settle needs a recorder
+    cn.settleOrderCreditsInTx(tx, "o-1");
+    // @ts-expect-error an import needs a recorder
+    imp.importPayments(Buffer.from(""), "u-1");
+  }
+  void neverCalled;
+
+  it("a JS caller that skips the recorder is refused by the door and the advance writer", async () => {
+    const tx = fakeTx();
+    await expect(createPaymentRowInTx(tx, DATA, undefined as any)).rejects.toThrow(
+      "PAYMENT_RECORDER_REQUIRED",
+    );
+    await expect(
+      createAdvanceInTx({ advancePayment: { create: jest.fn() } }, {}, undefined as any, {
+        refs: [],
+      }),
+    ).rejects.toThrow("PAYMENT_RECORDER_REQUIRED");
   });
 });

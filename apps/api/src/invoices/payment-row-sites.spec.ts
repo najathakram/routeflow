@@ -79,6 +79,9 @@ function propName(n: ts.PropertyName | undefined): string | undefined {
   if (!n) return undefined;
   if (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n))
     return n.text;
+  // L-377: `["payments"]: { create }` is the same key written computed
+  if (ts.isComputedPropertyName(n) && ts.isStringLiteralLike(n.expression))
+    return n.expression.text;
   return undefined;
 }
 
@@ -187,6 +190,58 @@ export function scanPaymentRowWrites(file: string, text: string): Site[] {
         }
       }
     }
+    // L-377: a delegate chosen by a variable (`tx[model].create(...)`) in a file that names invoicePayment
+    if (
+      ts.isElementAccessExpression(node) &&
+      !ts.isStringLiteralLike(node.argumentExpression) &&
+      /invoicePayment/.test(text) &&
+      node.parent &&
+      ts.isPropertyAccessExpression(node.parent) &&
+      node.parent.expression === node &&
+      /^(create|upsert|update|delete)/.test(node.parent.name.text) &&
+      node.parent.parent &&
+      ts.isCallExpression(node.parent.parent)
+    )
+      add(node, kindOfMethod(node.parent.name.text), `dynamic delegate .${node.parent.name.text}`);
+    // L-377: a nested relation whose block is a spread, or a variable handed to a write (`data: { payments: rows }`)
+    if (ts.isPropertyAssignment(node) && NESTED_RELATIONS.includes(propName(node.name) ?? "")) {
+      const v = node.initializer;
+      const holder = node.parent?.parent;
+      const inWrite =
+        holder &&
+        ts.isPropertyAssignment(holder) &&
+        ["data", "create", "update"].includes(propName(holder.name) ?? "");
+      if (ts.isObjectLiteralExpression(v) && v.properties.some((p) => ts.isSpreadAssignment(p)))
+        add(node, "update", `nested ${propName(node.name)} spread`);
+      else if (inWrite && (ts.isIdentifier(v) || ts.isCallExpression(v)))
+        add(node, "update", `nested ${propName(node.name)} variable`);
+    }
+    // L-377: raw SQL assembled by `+` from pieces ('INSERT INTO ' + '"InvoicePayment"')
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+      !(node.parent && ts.isBinaryExpression(node.parent))
+    ) {
+      const parts: string[] = [];
+      const flat = (n: ts.Expression): void => {
+        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+          flat(n.left);
+          flat(n.right);
+        } else if (ts.isStringLiteralLike(n)) parts.push(n.text);
+        else parts.push("${}");
+      };
+      flat(node);
+      const joined = parts.join("");
+      const m = RAW_SQL.exec(joined);
+      if (m && !parts.some((p) => RAW_SQL.test(p))) {
+        const verb = m[1].toUpperCase();
+        add(
+          node,
+          verb.startsWith("INSERT") ? "create" : verb.startsWith("DELETE") ? "delete" : "rawUpdate",
+          `raw ${verb} (assembled)`,
+        );
+      }
+    }
     // raw SQL
     if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
       const raw = ts.isTemplateExpression(node)
@@ -214,13 +269,17 @@ function listFiles(dir: string): string[] {
     const p = path.join(dir, e.name);
     if (e.isDirectory())
       return ["testing", "node_modules", "dist"].includes(e.name) ? [] : listFiles(p);
-    return /\.(ts|js|mjs|cjs)$/.test(e.name) && !/\.(spec|test)\.[tj]s$/.test(e.name) ? [p] : [];
+    // .mts and .cts are source too (L-377: a glob that skips them hides a writer)
+    return /\.(ts|mts|cts|js|mjs|cjs)$/.test(e.name) && !/\.(spec|test)\.[tmc]?[tj]s$/.test(e.name)
+      ? [p]
+      : [];
   });
 }
 
 const SCAN_ROOTS = [
   path.join(API_ROOT, "src"),
   path.join(API_ROOT, "scripts"),
+  path.join(API_ROOT, "prisma"), // maintenance scripts live here too
   path.join(REPO_ROOT, "scripts"),
 ];
 
@@ -418,6 +477,12 @@ describe("W-1503 K0: InvoicePayment write sites", () => {
       "const { invoicePayment } = tx;",
       'await tx["invoicePayment"].create({ data });',
       "await tx\n  .invoicePayment\n  .deleteMany({});",
+      // W-1503 K2a carries (L-377): each shape below counts exactly once
+      'const m = "invoicePayment"; await tx[m].create({ data });',
+      "await tx.invoice.update({ where: { id }, data: { ['payments']: { create: { amount: 1 } } } });",
+      "await tx.invoice.update({ where: { id }, data: { payments: { ...extra } } });",
+      "await tx.invoice.create({ data: { payments: rows } });",
+      "await client.query('INSERT INTO ' + '\"InvoicePayment\"' + ' (id) VALUES ($1)', [id]);",
     ];
     expect(shapes.map((s) => scanPaymentRowWrites("probe.ts", s).length)).toEqual(
       shapes.map(() => 1),
