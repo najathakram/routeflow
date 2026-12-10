@@ -1,0 +1,13 @@
+# Handoff — 2026-12-07 · PC lead safe stop (owner ~20:46Z)
+- State: STOPPED. No PC agents are running. The train was stopped at 20:46Z (restart it first). Container rf-w1850-pg is kept for the W-1850 resume.
+- Full card: local-assets/handoff-2026-12-07/LEAD-HANDOFF-2026-12-07.md. Start prompt: local-assets/handoff-2026-12-07/NEXT-LEAD-PROMPT.md. Fleet prompts for all 3 computers: rf-specs handoff/NEXT-LEAD-PROMPT.md.
+- Master is 6a5bef2878 (#5186), deploy 4/4, health 200. Repo PUBLIC until 2026-12-12T09:29Z (watchdog 50572).
+- In flight:
+  - #5264 QB PR-5: 2 PASS, waiting on CI.
+  - #5262 QB PR-8: 2 PASS, held for the 12-08 13:00Z DB sitting.
+  - #5267 packing slips: 3 FAIL findings need a fix round.
+  - #5213: carried, needs 2 delta reads.
+  - W-1850 PR-1: tree C:/ClaudeCode/wt/w1850-pr1 at 46b2194c81, NOT pushed.
+- Next free verdict id: R-2601 (Mac mini R-2700+, Windows laptop R-2800+).
+- Asks: intake I-207..I-216, plus local-assets/handoff-2026-12-07/ASK-RECONCILE.md (older asks).
+- Do not: delete C:/ClaudeCode/wt/i214-hint (uncommitted, withdrawn work); restart the chooser hint (customer Rev 05 says keep the chooser).
