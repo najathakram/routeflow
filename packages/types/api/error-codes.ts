@@ -480,6 +480,9 @@ export const API_ERROR_CODES = {
   RESET_TOO_MANY_PRODUCTS: "RESET_TOO_MANY_PRODUCTS",
   // Row 562 S2a: a chosen product id is not a product of this business. 400, nothing read.
   RESET_UNKNOWN_PRODUCTS: "RESET_UNKNOWN_PRODUCTS",
+  // Row 562 S2b: a marked reset count is changed through a door that is not the reset's own (amend, line edit, discard,
+  // routed commit). 409, nothing was written.
+  RESET_COUNT_LOCKED: "RESET_COUNT_LOCKED",
   PO_ALREADY_BILLED: "PO_ALREADY_BILLED",
   BILL_EXCEEDS_PO: "BILL_EXCEEDS_PO",
   INVOICE_HAS_UNSPENT_CREDIT: "INVOICE_HAS_UNSPENT_CREDIT",

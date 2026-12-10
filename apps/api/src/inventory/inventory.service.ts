@@ -159,6 +159,7 @@ import {
   seedCompletionStamp,
   seedStockCountLines,
 } from "./stock-count-seed";
+import { refuseIfResetSession } from "./stock-reset-marker";
 import { readStockCountProgress } from "./stock-count-progress";
 import { assertNotDurableCountId, assertStockReferenceFree } from "./reserved-reference";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
@@ -3383,6 +3384,8 @@ export class InventoryService {
         include: { lines: true },
       });
       if (!source) throw new NotFoundException("Stock count session not found");
+      // Row 562 S2b (C1): a reset is not amended; its own page takes it back.
+      await refuseIfResetSession(this.prisma.forTenant(), this.prisma.getTenantId(), source.id);
       if (source.status !== "COMMITTED") {
         throw new BadRequestException("Only a committed count can be amended");
       }
@@ -3551,6 +3554,8 @@ export class InventoryService {
       select: { id: true, status: true, startedAt: true },
     });
     if (!session) throw new NotFoundException("Stock count session not found");
+    // Row 562 S2b (C1): a marked reset session is edited and discarded only by the reset service (read under the lock).
+    await refuseIfResetSession(tx, this.prisma.getTenantId(), sessionId);
     if (session.status === "COMMITTED") {
       throw new BadRequestException(
         "This count is already committed — amend it to make a correction",
@@ -3729,6 +3734,8 @@ export class InventoryService {
       include: { lines: true },
     });
     if (!session) throw new NotFoundException("Stock count session not found");
+    // Row 562 S2b (C1): the routed commit never finishes a reset; `commitResetSession` (unrouted) does.
+    await refuseIfResetSession(this.prisma.forTenant(), this.prisma.getTenantId(), id);
     if (session.status === "DISCARDED") {
       throw new BadRequestException("This count was discarded");
     }
