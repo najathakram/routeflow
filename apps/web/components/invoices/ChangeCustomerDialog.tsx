@@ -480,17 +480,9 @@ export function ChangeCustomerAction({
       setOpen(true);
     }
   }, [reopen, invoice.status]);
-  if (
-    denied ||
-    !(
-      invoice.status === "DRAFT" ||
-      invoice.status === "VOID" ||
-      invoice.status === "PAID" ||
-      invoice.status === "PARTIAL" ||
-      revertable(invoice.status)
-    )
-  )
-    return null;
+  const movable = invoice.status === "DRAFT" || invoice.status === "VOID";
+  const holdsPayment = invoice.status === "PAID" || invoice.status === "PARTIAL"; // opens on the payment sentence
+  if (denied || !(movable || holdsPayment || revertable(invoice.status))) return null;
   return (
     <>
       <button

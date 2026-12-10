@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "@routeflow/types";
+import { isReadOnlyRefusal, readOnlyRefusalCopy } from "./read-only-refusal";
 
 /**
  * W-1909 PR-2: the sentence for a change-customer request that failed WITHOUT an INVOICE_CUSTOMER_MOVE_REFUSED body, by
@@ -9,6 +10,7 @@ export function moveFailureCopy(err: unknown, targetName?: string): string | nul
   const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)
     ?.response;
   const code = res?.data?.code;
+  if (isReadOnlyRefusal(err)) return readOnlyRefusalCopy(); // a read-only workspace says so, never "no permission"
   if (code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY)
     return "This invoice changed while it was being moved. Reload it and try again.";
   if (code === API_ERROR_CODES.SELLING_RESTRICTED)

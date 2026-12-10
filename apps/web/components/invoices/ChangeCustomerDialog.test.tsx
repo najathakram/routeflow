@@ -1,6 +1,7 @@
 import * as React from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
+import { readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 import {
   CHANGE_CUSTOMER_SHEET_CLASS,
   ChangeCustomerAction,
@@ -595,6 +596,18 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       expect(screen.getByRole("alert")).not.toHaveTextContent("RAW SERVER TEXT");
     },
   );
+
+  it("a READ_ONLY workspace is told so, not that it lacks permission", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({ response: { status: 403, data: { code: "READ_ONLY", message: "RAW" } } }),
+    );
+    open();
+    await submitMove();
+    expect(screen.getByRole("alert")).toHaveTextContent(readOnlyRefusalCopy());
+    expect(screen.getByRole("alert")).not.toHaveTextContent(
+      "You can't change an invoice's customer",
+    );
+  });
 
   it("a failure where trying again can work keeps the retry line", async () => {
     mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
