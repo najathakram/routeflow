@@ -384,7 +384,11 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     );
     // voidInvoiceInTx runs on its caller's tx: voidInvoice locks (Order ->) Invoice first; order-cancel-tx holds the Order
     expect(callSites("voidInvoiceInTx")).toEqual(
-      [`${IS}#voidInvoice`, "orders/order-cancel-tx.ts#cancelOrderInTx"].sort(),
+      [
+        `${IS}#voidInvoice`,
+        "orders/correction-void-draft.ts#voidDraftInTx", // W-1726 PR1b: lockInvoiceRow (Order, Invoice) before the void
+        "orders/order-cancel-tx.ts#cancelOrderInTx",
+      ].sort(),
     );
     const voidFn = bodyOf(src, "voidInvoice");
     expect(voidFn.indexOf("lockInvoiceRow(")).toBeLessThan(voidFn.indexOf("voidInvoiceInTx("));
@@ -647,6 +651,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/locked-invoice-edit.ts#loadLockedInvoiceForEdit": "Order > Invoice",
     "invoices/order-billing-lock.ts#inOrderBillingTx": "Order > Invoice",
     "invoices/order-billing-lock.ts#withOrderBillingLock": "Order > Invoice",
+    "orders/correction-void-draft.ts#voidDraftInTx": "Order > Invoice > CreditNote", // W-1726 PR1b: lockInvoiceRow, then lockSourcedCreditNotes, before the void
     "orders/counter-sale/counter-sale-void.service.ts#voidInTx": "Order > Invoice",
     "orders/edit-overpay-judge.ts#assertEditCannotOverpay": "Order > Invoice",
     "orders/edit-overpay-judge.ts#judgeEditTail": "Order > Invoice", // B1659 C1b: withOrderBillingLock before the combined write

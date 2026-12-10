@@ -69,9 +69,10 @@ describe("W-1504 PR-2: one audited invoice void", () => {
       .filter((f) => calls(f.src, "voidInvoiceInTx") && calls(f.src, "releaseWalletPaymentsInTx"))
       .map((f) => f.rel);
     expect(both).toEqual([]);
-    // and the void's callers are the two known ones
+    // and the void's callers are the known ones (W-1726 PR1b: the runner's draft void, no release call of its own)
     expect(files.filter((f) => calls(f.src, "voidInvoiceInTx")).map((f) => f.rel)).toEqual([
       "invoices/invoices.service.ts",
+      "orders/correction-void-draft.ts",
       "orders/order-cancel-tx.ts",
     ]);
   });
