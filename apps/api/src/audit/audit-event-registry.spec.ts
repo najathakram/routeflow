@@ -135,19 +135,18 @@ describe("audit registry rules (T4)", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("pins the row set: 52 live (stock.adjusted, W-1504 PR2; 32 new + 8 adopted + #4660's 2 nav rows, PR-5b + H-2's 3 payment rows + W-1487's invoice.terms-changed + W-1504 PR-3b's capped row + IF-3c's import.opening-posted + W-1850's invoice.customer-changed + W-1497 PR-A's 2 dashboard-layout rows) and 9 reserved for H-5, SA-1552 and W-1496", () => {
+  it("pins the row set: 53 live (stock.adjusted, W-1504 PR2; 32 new + 8 adopted + #4660's 2 nav rows, PR-5b + H-2's 3 payment rows + W-1487's invoice.terms-changed + W-1504 PR-3b's capped row + IF-3c's import.opening-posted + W-1850's invoice.customer-changed + W-1497 PR-A's 2 dashboard-layout rows) and 8 reserved for SA-1552 and W-1496", () => {
     const by = (s: string) =>
       rows
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    expect(by("live")).toHaveLength(52);
+    expect(by("live")).toHaveLength(53);
     expect(by("live")).toContain("invoice.terms-changed");
     expect(by("live")).toContain("invoice.customer-changed");
     expect(by("live")).toContain("credit-note.capped");
     expect(by("live")).toContain("stock.adjusted");
     expect(by("reserved")).toEqual([
-      "payment.recorded-by-support",
       "refund.decided",
       "refund.paid",
       "refund.requested",

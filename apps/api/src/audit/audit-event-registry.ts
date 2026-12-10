@@ -204,13 +204,13 @@ export const AUDIT_EVENT_REGISTRY = {
     ],
     ["layout.dashboard.reset", "none", "Dashboard layout reset", { entityType: "SurfaceLayout" }],
   ]),
-  // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded waits for H-5. Reserved: SA-1552
+  // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded is live with K2a. Reserved: SA-1552
   // the refund rows, W-1496 T3c/T4 the role rows.
   ...area("PAYMENTS", "payment", FINANCE, [
     ["payment.edited", "none", "Payment edited"],
     ["payment.voided", "none", "Payment voided"],
     ["payment.bounced", "none", "Payment bounced"],
-    ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support", RESERVED],
+    ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support"],
   ]),
   ...area("REFUNDS", "CustomerRefund", FINANCE, [
     ["refund.requested", "optional", "Refund requested", RESERVED],
