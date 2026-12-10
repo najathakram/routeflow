@@ -3,6 +3,7 @@
  * stock reset through the count engine. `requestId` is the session id; the session is marked by the audit row
  * `stock-count.reset.started`; the commit is the engine's batched, locked commit.
  */
+import type { TobaccoReportRow } from "../tobacco/tobacco-report.types";
 import { TobaccoReportService } from "../tobacco/tobacco-report.service";
 import { describeDb } from "../common/testing/db-spec";
 import { type CountWorld } from "./testing/count-db-harness";
@@ -164,14 +165,22 @@ describeDb("Row 562 S2b - the stock reset apply (real Postgres)", () => {
     });
     // the tobacco report's own calculation: ending stock = currentStock - sum(movements dated after the period)
     const report = new TobaccoReportService(h.A.prisma, {} as never, {} as never, {} as never);
+    // buildRows is private; this is the one place a spec reads it, typed to its real result
+    const buildRows = (
+      report as unknown as {
+        buildRows(start: Date, end: Date): Promise<{ rows: TobaccoReportRow[] }>;
+      }
+    ).buildRows.bind(report);
     const septEnding = async () => {
-      const built = await h.inTenant(h.A, w, () =>
-        (report as any).buildRows(
+      let rows: TobaccoReportRow[] = [];
+      await h.inTenant(h.A, w, async () => {
+        const built = await buildRows(
           new Date(Date.UTC(year, 8, 1)),
           new Date(Date.UTC(year, 8, 30, 23, 59, 59, 999)),
-        ),
-      );
-      return built.rows.find((r: any) => r.productId === productId)?.endingStockQty;
+        );
+        rows = built.rows;
+      });
+      return rows.find((r) => r.productId === productId)?.endingStockQty;
     };
     const before = await septEnding();
     const dto = await body(w);
