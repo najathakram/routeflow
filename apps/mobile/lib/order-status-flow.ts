@@ -65,7 +65,7 @@ export function demotionRequiresReason(from: string, to: string): boolean {
  * Whether `DELETE /orders/:id` will accept this order. As of 2026-08-25 staff
  * may delete an order in ANY status ("delete any order") — the server's only
  * remaining block is a linked invoice with recorded payments (PAID/PARTIAL),
- * which 409s with "...void the invoice first." That can't be known from the
+ * which 409s with "...Reverse or refund them first." That can't be known from the
  * order's status alone, so this always returns true and lets the screen show
  * the action unconditionally, surfacing the 409 as a toast if it comes back.
  * Kept as a named function (not inlined at call sites) so a future

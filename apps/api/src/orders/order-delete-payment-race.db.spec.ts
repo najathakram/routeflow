@@ -131,7 +131,7 @@ describeDb("W-1897: order delete vs a payment committed by a second client", () 
     expect((await rowsOf(s.invoices[0].id)).map((r) => Number(r.amount))).toEqual([40]); // red: [] (the row was erased)
     expect(err?.getStatus?.()).toBe(409);
     expect(err?.message).toBe(
-      `This order's invoice has recorded payments ($40.00 on INV-W1897-${seq}-0) — void the invoice first.`,
+      `This order has recorded payments ($40.00 on INV-W1897-${seq}-0). Reverse or refund them first, then delete the order.`,
     );
     const rows = await rowsOf(s.invoices[0].id);
     expect(rows.map((r) => Number(r.amount))).toEqual([40]);
@@ -159,7 +159,7 @@ describeDb("W-1897: order delete vs a payment committed by a second client", () 
     ]);
     expect(err?.getStatus?.()).toBe(409);
     expect(err?.message).toBe(
-      `This order's invoice has recorded payments ($25.00 on INV-W1897-${seq}-0) — void the invoice first.`,
+      `This order has recorded payments ($25.00 on INV-W1897-${seq}-0). Reverse or refund them first, then delete the order.`,
     );
     const rows = await rowsOf(s.invoices[0].id);
     expect(rows.map((r) => [r.status, Number(r.amount)])).toEqual([["DRAFT", 25]]);

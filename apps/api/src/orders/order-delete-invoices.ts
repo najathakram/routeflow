@@ -21,7 +21,7 @@ export function deleteBlockedByPayments(
   const detail = blockers
     .map((b) => `${formatMoney(b.amount)} on ${b.invoiceNumber || "an invoice"}`)
     .join(", ");
-  return `This order's invoice has recorded payments (${detail}) — void the invoice first.`;
+  return `This order has recorded payments (${detail}). Reverse or refund them first, then delete the order.`;
 }
 
 /**

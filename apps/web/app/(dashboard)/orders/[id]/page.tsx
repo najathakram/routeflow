@@ -867,7 +867,7 @@ export default function OrderDetailPage() {
    * whose invoice somehow already has a payment); no local onError toast here,
    * an error just collapses the confirm back to the trigger and the global
    * mutation-error toast (app/providers.tsx) already surfaces the server's
-   * message (e.g. "void the invoice first"), which a hand-written
+   * message (e.g. "reverse or refund them first"), which a hand-written
    * `error.message` here would only shadow with a generic HTTP status string.
    *
    * Delivered orders (and any order past a real invoice, not just its DRAFT

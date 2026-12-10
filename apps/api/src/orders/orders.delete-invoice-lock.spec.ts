@@ -85,6 +85,41 @@ describe("deleteOrder: the Invoice lock and the one payments sentence (W-1897)",
     expect(seenTx.$executeRaw).toHaveBeenCalledTimes(0);
   });
 
+  const SENTENCE =
+    "This order has recorded payments ($50.00 on INV-1). Reverse or refund them first, then delete the order.";
+  const withCash = [
+    {
+      id: "d1",
+      invoiceNumber: "INV-1",
+      status: "SENT",
+      total: 50,
+      payments: [{ method: "CASH", amount: 50, status: "PAID" }],
+    },
+  ];
+
+  it("B3: the pre-check and the in-lock refusal say one sentence", async () => {
+    // the pre-check path: the order's invoices already show the cash
+    let h = await buildOrdersService();
+    deliveredOrder(h);
+    h.prisma.invoice.findMany.mockResolvedValue(withCash as never);
+    await expect(h.service.deleteOrder("ord-1", operatorPayload as never)).rejects.toMatchObject({
+      message: SENTENCE,
+    });
+
+    // the in-lock path: the pre-check saw a clean order, the rows read under the Invoice lock hold the cash
+    h = await buildOrdersService();
+    deliveredOrder(h);
+    jest
+      .spyOn(h.service as any, "cancelImpact")
+      .mockResolvedValue({ blockingPayments: [], writtenOff: undefined } as never);
+    captureDeleteTx(h);
+    h.prisma.invoice.findMany.mockResolvedValue(withCash as never);
+    await expect(h.service.deleteOrder("ord-1", operatorPayload as never)).rejects.toMatchObject({
+      message: SENTENCE,
+    });
+    expect(h.prisma.order.delete).not.toHaveBeenCalled();
+  });
+
   it("B4: order-delete-invoices.ts never calls cancelBlockers, moneyBlockers or lockOrderForCancel", () => {
     const src = readFileSync(join(__dirname, "order-delete-invoices.ts"), "utf8");
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
