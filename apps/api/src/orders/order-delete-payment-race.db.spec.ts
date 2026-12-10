@@ -335,9 +335,12 @@ describeDb("W-1897: order delete vs a payment committed by a second client", () 
   });
 
   describe("A8: no deadlock from the moved lock", () => {
-    it("20 rounds of delete against a payment and against an advance apply end with one winner and no 40P01", async () => {
-      for (let round = 0; round < 20; round++) {
+    it("20 rounds each of delete against a payment, an advance apply, an invoice void and a credit apply: no 40P01, one winner, money kept", async () => {
+      const kinds = ["payment", "advance", "void", "credit"] as const;
+      for (let round = 0; round < 80; round++) {
+        const kind = kinds[round % kinds.length];
         const s = await seed(["SENT"]);
+        const invoiceId = s.invoices[0].id;
         const ap = await w.prisma.advancePayment.create({
           data: {
             tenantId: w.tenantId,
@@ -348,31 +351,54 @@ describeDb("W-1897: order delete vs a payment committed by a second client", () 
           } as any,
         });
         advanceIds.push(ap.id);
-        const racer =
-          round % 2 === 0
-            ? () => pay(s.invoices[0].id, 40)
-            : () =>
-                w.inTenant(() =>
-                  customers.applyAdvancePaymentToInvoiceLocked(
-                    ap.id,
-                    { invoiceId: s.invoices[0].id, amount: 15 },
-                    null,
-                  ),
-                );
-        const [del, other] = await Promise.allSettled([deleteIt(s.order.id), racer()]);
-        const text = JSON.stringify([del, other], (_k, v) => (v instanceof Error ? v.message : v));
-        expect(text).not.toMatch(/40P01|deadlock/i);
-        const gone = (await w.prisma.order.count({ where: { id: s.order.id } })) === 0;
-        const rows = await w.prisma.invoicePayment.count({
-          where: { invoiceId: s.invoices[0].id },
+        const cn = await w.prisma.creditNote.create({
+          data: {
+            tenantId: w.tenantId,
+            customerId: w.customerId,
+            creditNoteNumber: `CN-W1897-${seq}`,
+            amount: 20,
+          } as any,
         });
-        // one winner: either the order is gone with no row, or the payment stands with the order
-        expect(gone ? rows === 0 && del.status === "fulfilled" : rows >= 1).toBe(true);
-        expect(gone ? other.status === "rejected" || rows === 0 : del.status === "rejected").toBe(
-          true,
+        const racer: () => Promise<unknown> = {
+          payment: () => pay(invoiceId, 40),
+          advance: () =>
+            w.inTenant(() =>
+              customers.applyAdvancePaymentToInvoiceLocked(ap.id, { invoiceId, amount: 15 }, null),
+            ),
+          void: () => w.inTenant(() => w.orders.invoicesService.voidInvoice(invoiceId, w.jwt)),
+          credit: () => w.inTenant(() => w.orders.creditNotes.applyToInvoice(cn.id, invoiceId, 10)),
+        }[kind];
+
+        // the racer starts 0, 15, 30, 45 or 60 ms after the delete, so the two sides meet at different steps
+        const lag = (Math.floor(round / kinds.length) % 5) * 15;
+        const [del, other] = await Promise.allSettled([
+          deleteIt(s.order.id),
+          sleep(lag).then(racer),
+        ]);
+
+        const text = JSON.stringify([del, other], (_k, v) => (v instanceof Error ? v.message : v));
+        expect([kind, text]).not.toEqual([kind, expect.stringMatching(/40P01|deadlock/i)]);
+        const gone = (await w.prisma.order.count({ where: { id: s.order.id } })) === 0;
+        const rows = await w.prisma.invoicePayment.count({ where: { invoiceId } });
+        const advance = Number(
+          (await w.prisma.advancePayment.findUniqueOrThrow({ where: { id: ap.id } })).balance,
         );
+        const credit = Number(
+          (await w.prisma.creditNote.findUniqueOrThrow({ where: { id: cn.id } })).amountUsed,
+        );
+        // one winner: the delete either took the order (and every row with it) or was refused
+        expect([kind, gone, del.status === "fulfilled"]).toEqual([kind, gone, gone]);
+        if (gone) {
+          expect([kind, rows]).toEqual([kind, 0]);
+          // wallet money handed back, never used up with no row
+          expect([kind, advance, credit]).toEqual([kind, 50, 0]);
+        }
+        // never gone while the racing write succeeded, for the writes that put outside money on the invoice
+        if (kind === "payment")
+          expect([kind, gone && other.status === "fulfilled"]).toEqual([kind, false]);
+        if (!gone && kind === "payment") expect([kind, rows]).toEqual([kind, 1]);
       }
-    }, 240_000);
+    }, 600_000);
 
     it("one order deleted twice in a bulk call gives one success and one coded refusal", async () => {
       const s = await seed(["SENT"]);

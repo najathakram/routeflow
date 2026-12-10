@@ -566,16 +566,19 @@ describe("the delete paths ask the same guards (a cash-refunded sale cannot be d
     const tx = body.indexOf("this.prisma.tenantTransaction(async (tx) => {");
     const guard = body.indexOf("await assertNoCashRefundOnOrder(tx, id);");
     expect(tx).toBeGreaterThan(-1);
-    // adjacent: only B284's write-free Order lock + status read (lockDeleteLines) sits between the
-    // transaction opening and the guard, so the guard still precedes every write, the stock credit included
+    // adjacent: only B284's write-free Order lock + status read (lockDeleteLines) and W-1897's Invoice lock
+    // (lockInvoicesForOrderDelete: FOR UPDATE NOWAIT plus a read), in that order, sit between the transaction
+    // opening and the guard, so the guard still precedes every write, the stock credit included
     const between = body.slice(tx, guard).split("\n").slice(1).join("\n").trim();
-    expect(between).toMatch(/^const held = await lockDeleteLines\(tx, id\);[^\n]*$/);
+    expect(between).toMatch(
+      /^const held = await lockDeleteLines\(tx, id\);[^\n]*\n\s*const locked = await lockInvoicesForOrderDelete\(tx, order, this\.prisma\.getTenantId\(\)\);[^\n]*$/,
+    );
     expect(guard).toBeLessThan(body.indexOf("this.settleStockForEdit("));
     expect(guard).toBeLessThan(body.indexOf("assertNoUnspentSourcedCredits("));
     expect(guard).toBeLessThan(body.indexOf("releaseOrderCreditsInTx(tx, id)"));
     // W-1503 K0: the wallet release, the payment deletes and the invoice delete (Row 259) are one call now:
     // teardownOrderInvoicesInTx (order-delete-invoices.ts), moved verbatim, after the guard.
-    const teardown = body.indexOf("teardownOrderInvoicesInTx(tx, order.invoices");
+    const teardown = body.indexOf("teardownOrderInvoicesInTx(tx, locked");
     expect(teardown).toBeGreaterThan(-1);
     expect(guard).toBeLessThan(teardown);
   });

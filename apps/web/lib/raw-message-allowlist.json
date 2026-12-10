@@ -403,6 +403,6 @@
   },
   "lib/order-error-text.ts": {
     "count": 1,
-    "why": "B991 / B987-E (codes + structured fields first): an UNCODED order-delete refusal keeps the server's own sentence (e.g. void the invoice first); coded ones are fixed copy; pending"
+    "why": "B991 / B987-E (codes + structured fields first): an UNCODED order-delete refusal keeps the server's own sentence (e.g. reverse or refund them first); coded ones are fixed copy; pending"
   }
 }

@@ -124,6 +124,6 @@ describe("deleteOrder: the Invoice lock and the one payments sentence (W-1897)",
     const src = readFileSync(join(__dirname, "order-delete-invoices.ts"), "utf8");
     const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
     for (const name of ["cancelBlockers", "moneyBlockers", "lockOrderForCancel"])
-      expect(code).not.toMatch(new RegExp(`\b${name}\b`));
+      expect(code).not.toMatch(new RegExp(String.raw`\b${name}\b`));
   });
 });
