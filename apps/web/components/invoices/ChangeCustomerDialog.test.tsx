@@ -270,15 +270,14 @@ describe("ChangeCustomerDialog on a VOID invoice (W-1909)", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("an unvoid that is refused keeps the sheet on the moved state and shows the server's sentence", async () => {
+  it("an unvoid that is refused keeps the sheet on the moved state and shows the sentence the screen owns, not the server's text", async () => {
     landMove();
     const onUnvoid = jest.fn().mockRejectedValue({
       response: {
         status: 409,
         data: {
           code: "ORDER_CUSTOMER_CHANGED",
-          message:
-            "This invoice's order now belongs to Acme Two. Change this invoice's customer to match, then unvoid.",
+          message: "RAW SERVER TEXT that must never reach the user",
         },
       },
     });
@@ -286,7 +285,11 @@ describe("ChangeCustomerDialog on a VOID invoice (W-1909)", () => {
     await pickNew();
     fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
     fireEvent.click(await screen.findByRole("button", { name: "Unvoid now" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("now belongs to Acme Two");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "This invoice's order now belongs to another customer. Change this invoice's customer to match, then unvoid.",
+    );
+    expect(alert).not.toHaveTextContent("RAW SERVER TEXT");
     expect(screen.getByText("Moved to Acme New. It's still void.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Unvoid now" })).toBeEnabled();
   });

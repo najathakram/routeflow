@@ -47,6 +47,16 @@ interface Refusal {
 /** SENT, VIEWED and OVERDUE: issued with nothing paid, so Revert to draft is the step before a move (PARTIAL has payments). */
 const revertable = (status: string) => isOpenInvoiceStatus(status) && status !== "PARTIAL";
 
+/** The words this screen owns for an unvoid refusal by code, never the server's raw message (B986). */
+function unvoidCodeCopy(e: any): string {
+  const code = e?.response?.data?.code;
+  if (code === API_ERROR_CODES.ORDER_CUSTOMER_CHANGED)
+    return "This invoice's order now belongs to another customer. Change this invoice's customer to match, then unvoid.";
+  if (code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY)
+    return "This invoice changed while you were working. Reload it, check the customer, then unvoid.";
+  return "Could not unvoid. Try again.";
+}
+
 function refusalOf(e: any, status?: string, targetName?: string): Refusal {
   const body = e?.response?.data ?? {};
   // The words come from the shared copy table keyed by the refusal reason, never from the server's raw message (B986).
@@ -220,8 +230,7 @@ export function ChangeCustomerDialog({
         .catch((e: any) => {
           if (rw.handle(e, run)) return;
           setRefusal({
-            message:
-              unvoidRefusalCopy(e) ?? e?.response?.data?.message ?? "Could not unvoid. Try again.",
+            message: unvoidRefusalCopy(e) ?? unvoidCodeCopy(e),
             nextStep: null,
           });
         })
