@@ -379,7 +379,13 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
     expect(view.header).toMatchObject({ total: 200, confirmed: true, partlyVoided: false });
     expect(view.applications.map((a) => a.paymentId).sort()).toEqual([...r.paymentIds].sort());
     expect(view.tenders).toHaveLength(1);
-    expect(view.unapplied).toEqual({ amount: 50, advancePaymentId: r.advancePaymentId });
+    // W-1896 (merged from master) adds what of the kept amount can still be spent: all 50, nothing held back.
+    expect(view.unapplied).toEqual({
+      amount: 50,
+      advancePaymentId: r.advancePaymentId,
+      spendable: 50,
+      unavailable: null,
+    });
   });
 
   // W-1899 D2 (replaces "voiding only the stop's first door row keeps the advance available"): voided as never received,
