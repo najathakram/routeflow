@@ -32,6 +32,7 @@ export const INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES = [
   "LINKED_DOCUMENT",
   "COMMISSION_CLAIMED",
   "TARGET_INVALID",
+  "TARGET_INACTIVE",
   "TOTALS_WOULD_CHANGE",
   "FILED_PERIOD",
 ] as const;
@@ -94,6 +95,10 @@ export const INVOICE_CUSTOMER_MOVE_COPY: Readonly<
     message: "This customer can't be billed. Pick a different customer.",
     nextStep: null,
   },
+  TARGET_INACTIVE: {
+    message: "This customer is inactive. Pick an active customer.",
+    nextStep: null,
+  },
   TOTALS_WOULD_CHANGE: {
     message:
       "Moving this invoice would change what it bills (tax or currency). Void it and create a new one for this customer.",
@@ -106,6 +111,24 @@ export const INVOICE_CUSTOMER_MOVE_COPY: Readonly<
   },
 };
 
+/** TARGET_INACTIVE with the customer's name (W-1909): the picker only offers active customers, so this is the race or a stale link. */
+export function invoiceCustomerMoveInactiveMessage(name: string): string {
+  return `${name} is inactive. Pick an active customer.`;
+}
+
+/**
+ * W-1909: a VOID invoice in a filed tax month. The usual FILED_PERIOD sentence sends the user to void the invoice; a void
+ * one is already void, so it points at the one step that is left.
+ */
+export const INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "This invoice's tax month is already filed, so its customer can't change. Create a new invoice for the right customer.",
+  nextStep: null,
+};
+
 /** The notice the dialog shows beside the picked customer (owner Q1: the old customer's prices, terms and notes stay). */
 export function invoiceCustomerMoveNotice(oldCustomerName: string): string {
   return `Prices, terms and notes were set for ${oldCustomerName}. Check them before you send.`;
@@ -114,3 +137,11 @@ export function invoiceCustomerMoveNotice(oldCustomerName: string): string {
 /** Shown on a sent invoice in place of the picker (owner Q2: two steps, Revert to draft then Change customer). */
 export const INVOICE_CUSTOMER_MOVE_SENT_NOTICE =
   "This invoice has been sent. Return it to draft, then change the customer.";
+
+/** W-1909: the words of the void flow (move a VOID invoice, then unvoid it under the new customer). */
+export const invoiceCustomerMoveVoidNotice = (newName: string): string =>
+  `This invoice stays void. After the move, unvoid it to bill ${newName}.`;
+export const invoiceCustomerMoveVoidMoved = (newName: string): string =>
+  `Moved to ${newName}. It's still void.`;
+export const invoiceCustomerMoveVoidReopened = (newName: string): string =>
+  `Reopened as a draft for ${newName}. Check it, then send.`;
