@@ -4,6 +4,8 @@ import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { advisoryXactLock } from "../../common/db-locks";
 import { normalizeCustomerName } from "../bind/customer-score";
+import { storedRowContentHash } from "./document-hash";
+import { LEGACY_SOURCE, STAGE_DOCUMENT_CHUNK } from "./stage-constants";
 import type { StagePlacement } from "./stage-rows";
 
 /**
@@ -27,8 +29,14 @@ export interface UpsertContext {
   linksKnown: boolean;
 }
 
+/**
+ * `attached`: this run inserted the lines. `present` (W-1890): this batch's own equal lines were already there and nothing
+ * was written (a stalled re-run, or a second file of one batch with identical content). `duplicate`: another batch's equal
+ * lines are there. Only `attached` makes the file answerable for withdrawing the lines if it later fails.
+ */
 export type UpsertVerdict =
   | { kind: "attached" }
+  | { kind: "present" }
   | { kind: "duplicate" }
   | { kind: "conflict"; message: string; code?: string };
 
@@ -128,7 +136,9 @@ export async function attachHistoryLines(
   if (others.length > 0) {
     const sum = others.reduce((s: number, l: any) => s + Number(l.total ?? 0), 0);
     if (others.length === lines.length && roundMoney(sum) === roundMoney(row.linesTotal)) {
-      return { kind: "duplicate" };
+      return others.every((l: any) => l.batchId === ctx.at.batchId)
+        ? { kind: "present" }
+        : { kind: "duplicate" };
     }
     if (!others.some((l: any) => l.batchId === ctx.at.batchId)) {
       return conflict(
@@ -203,14 +213,69 @@ export async function attachOpeningBalance(
 }
 
 /**
+ * W-1890 (L-368, one predicate): this batch's lines on rows ANOTHER batch owns. With `keys` (a file's source keys) it is
+ * that file's contribution only: within one batch a key belongs to one file (DUPLICATE_KEY_CONFLICT), so no other file's
+ * line is named. Without `keys` it is the whole batch's.
+ */
+const foreignLines = (tenantId: string, X: string, keys?: readonly string[]) => ({
+  tenantId,
+  batchId: X,
+  document: {
+    batchId: { not: X },
+    ...(keys ? { source: LEGACY_SOURCE, sourceKey: { in: keys } } : {}),
+  },
+});
+
+/** The key list in `IN`-sized slices; `undefined` stands for "no key filter" (the whole batch). */
+function keySlices(keys: readonly string[] | undefined): (readonly string[] | undefined)[] {
+  if (!keys) return [undefined];
+  const out: string[][] = [];
+  for (let i = 0; i < keys.length; i += STAGE_DOCUMENT_CHUNK) {
+    out.push(keys.slice(i, i + STAGE_DOCUMENT_CHUNK));
+  }
+  return out;
+}
+
+/** Deletes this batch's lines on other batches' rows (all of them, or only those of `keys`) and zeroes those rows' `linesTotal`. */
+async function withdrawForeignLines(
+  tx: any,
+  tenantId: string,
+  X: string,
+  keys?: readonly string[],
+): Promise<void> {
+  for (const slice of keySlices(keys)) {
+    // eslint-disable-next-line no-await-in-loop
+    const foreign: { documentId: string }[] = await tx.legacySalesLine.findMany({
+      where: foreignLines(tenantId, X, slice),
+      select: { documentId: true },
+      distinct: ["documentId"],
+    });
+    const ids = foreign.map((l) => l.documentId);
+    if (ids.length > 0) {
+      // eslint-disable-next-line no-await-in-loop
+      await tx.legacySalesLine.deleteMany({
+        where: { tenantId, batchId: X, documentId: { in: ids } },
+      });
+      // eslint-disable-next-line no-await-in-loop
+      await tx.legacySalesDocument.updateMany({
+        where: { tenantId, id: { in: ids } },
+        data: { linesTotal: 0 },
+      });
+    }
+  }
+}
+
+/**
  * The only delete of staged rows: removes the rows `scope` owns and withdraws only that batch's contribution from rows
- * another batch owns. A row owned here that carries another batch's part is handed to that batch (its file, its figures),
- * never deleted with this one. `scope.fileId` is a re-run of one file (its own rows only).
+ * another batch owns. A row owned here that carries another batch's part is handed to that batch (its file, its figures,
+ * its content hash restated from what it now holds), never deleted with this one. `scope.fileId` is a re-run of one file
+ * (its own rows only); its `keys` (W-1890) name the documents this run itself attached to another batch's rows (a failed file
+ * withdraws those lines); a first run or a re-run passes none.
  */
 export async function deleteOwnedRows(
   tx: any,
   tenantId: string,
-  scope: { batchId: string; fileId?: string },
+  scope: { batchId: string; fileId?: string; keys?: readonly string[] },
 ): Promise<void> {
   const X = scope.batchId;
   await immediate(tx);
@@ -224,21 +289,9 @@ export async function deleteOwnedRows(
       where: { tenantId, openingBatchId: X, batchId: { not: X } },
       data: CLEAR_OPENING,
     });
-    const foreign: { documentId: string }[] = await tx.legacySalesLine.findMany({
-      where: { tenantId, batchId: X, document: { batchId: { not: X } } },
-      select: { documentId: true },
-      distinct: ["documentId"],
-    });
-    const ids = foreign.map((l) => l.documentId);
-    if (ids.length > 0) {
-      await tx.legacySalesLine.deleteMany({
-        where: { tenantId, batchId: X, documentId: { in: ids } },
-      });
-      await tx.legacySalesDocument.updateMany({
-        where: { id: { in: ids } },
-        data: { linesTotal: 0 },
-      });
-    }
+    await withdrawForeignLines(tx, tenantId, X);
+  } else if (scope.keys && scope.keys.length > 0) {
+    await withdrawForeignLines(tx, tenantId, X, scope.keys);
   }
   // owned rows that carry an open balance of another batch: the row goes to that batch's file, as its own open item
   for (const r of await tx.legacySalesDocument.findMany({
@@ -255,7 +308,12 @@ export async function deleteOwnedRows(
     // eslint-disable-next-line no-await-in-loop
     await tx.legacySalesDocument.update({
       where: { id: r.id },
-      data: { batchId: r.openingBatchId, fileId: file.id, linesTotal: 0 },
+      data: {
+        batchId: r.openingBatchId,
+        fileId: file.id,
+        linesTotal: 0,
+        contentHash: storedRowContentHash(r, []), // no lines left: the hash says so (W-1890 B-F7)
+      },
     });
   }
   // owned rows that carry lines of another batch: the row goes to that batch's file, as its own history document
@@ -275,13 +333,24 @@ export async function deleteOwnedRows(
     if (!file) throw handoverMissing();
     // eslint-disable-next-line no-await-in-loop
     await tx.legacySalesDocument.updateMany({
-      where: { id: c.documentId, ...UNTYPED_CREDIT },
+      where: { tenantId, id: c.documentId, ...UNTYPED_CREDIT },
       data: { kind: "NEGATIVE_UNKNOWN" },
+    });
+    // eslint-disable-next-line no-await-in-loop
+    const row = await tx.legacySalesDocument.findFirst({ where: { tenantId, id: c.documentId } });
+    // eslint-disable-next-line no-await-in-loop
+    const kept = await tx.legacySalesLine.findMany({
+      where: { tenantId, documentId: c.documentId },
     });
     // eslint-disable-next-line no-await-in-loop
     await tx.legacySalesDocument.update({
       where: { id: c.documentId },
-      data: { batchId: c.batchId as string, fileId: file.id, ...CLEAR_OPENING },
+      data: {
+        batchId: c.batchId as string,
+        fileId: file.id,
+        ...CLEAR_OPENING,
+        contentHash: storedRowContentHash(row, kept), // the lines it keeps, not the departing batch's content (B-F7)
+      },
     });
   }
   await tx.legacySalesDocument.deleteMany({ where: owned });

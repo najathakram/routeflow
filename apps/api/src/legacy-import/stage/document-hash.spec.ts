@@ -1,4 +1,5 @@
-import { documentContentHash } from "./document-hash";
+import { documentContentHash, storedRowContentHash } from "./document-hash";
+import { toDocumentRow, toLineRows } from "./stage-rows";
 import type { StageDocument } from "./stage-types";
 
 /** One synthetic `acme` document, the same shape the grouper hands the writer (only the fields the hash reads). */
@@ -39,5 +40,32 @@ describe("documentContentHash (W-1890 rule E)", () => {
     expect(documentContentHash(fixtureDocument())).toBe(
       "514689196308afd6e3cc3da387c2b581a6de5c89f1c122ee8fe702e057549716",
     );
+  });
+});
+
+describe("storedRowContentHash (W-1890 rule D)", () => {
+  const at = { tenantId: "acme-tenant", batchId: "acme-batch", fileId: "acme-file" };
+
+  it("over the stored row and its lines equals the hash of the document they came from", () => {
+    const doc = fixtureDocument();
+    const row = toDocumentRow(doc, at);
+    expect(storedRowContentHash(row, toLineRows(doc, row))).toBe(documentContentHash(doc));
+  });
+
+  it("with the lines removed equals the hash of the same document with no lines", () => {
+    const doc = fixtureDocument();
+    const row = toDocumentRow(doc, at);
+    expect(storedRowContentHash(row, [])).toBe(documentContentHash({ ...doc, lines: [] }));
+    expect(storedRowContentHash(row, [])).not.toBe(documentContentHash(doc));
+  });
+
+  it("reads Decimal-like column values and orders the lines by lineNo", () => {
+    const doc = fixtureDocument();
+    const row = toDocumentRow(doc, at);
+    const decimal = (n: number) => ({ toString: () => n.toFixed(4) });
+    const lines = toLineRows(doc, row)
+      .map((l) => ({ ...l, qty: decimal(l.qty ?? 0), total: decimal(l.total ?? 0) }))
+      .reverse();
+    expect(storedRowContentHash(row, lines)).toBe(documentContentHash(doc));
   });
 });

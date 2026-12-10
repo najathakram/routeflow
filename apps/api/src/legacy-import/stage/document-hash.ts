@@ -8,7 +8,7 @@ import type { StageDocument } from "./stage-types";
  * which staging never resolves by overwriting (T16). Money is the file's own number as read: nothing is rebuilt.
  */
 export function documentContentHash(doc: StageDocument): string {
-  const canonical = JSON.stringify([
+  return canonicalHash(
     doc.sourceKey,
     doc.docNumber,
     doc.customerKey,
@@ -23,8 +23,70 @@ export function documentContentHash(doc: StageDocument): string {
       l.total,
       l.sku,
     ]),
-  ]);
+  );
+}
+
+/** The one canonical list (W-1890, L-368): both the file's document and a stored row go through it, so they cannot drift. */
+function canonicalHash(
+  sourceKey: string,
+  number: string | null,
+  customer: string | null,
+  date: string | null,
+  lines: readonly unknown[][],
+): string {
+  const canonical = JSON.stringify([sourceKey, number, customer, date, lines]);
   return createHash("sha256").update(canonical).digest("hex");
+}
+
+type Stored = { toString(): string } | number | null;
+const asNumber = (v: Stored): number | null => (v === null ? null : Number(v.toString()));
+
+export interface StoredRowForHash {
+  sourceKey: string;
+  sourceNumber: string | null;
+  sourceCustomerKey: string;
+  docDate: Date;
+}
+
+export interface StoredLineForHash {
+  lineNo: number;
+  kind: string;
+  sourceItemText: string | null;
+  description: string | null;
+  qty: Stored;
+  unitPrice: Stored;
+  total: Stored;
+}
+
+/**
+ * W-1890 (B-F7): the content hash of what a stored row holds NOW, built from the row and its remaining lines through the
+ * same canonical list as `documentContentHash`. A row handed to another batch is restated with this, so it never keeps
+ * the departing batch's hash. It describes what the row holds, not what any file said: `sku` is not a column of
+ * `LegacySalesLine`, so it enters as null, and the qty, price and total columns round at 3, 4 and 2 decimals. A later
+ * file whose lines carry no SKU and already-rounded figures matches the row; one with a SKU or more decimals does not.
+ */
+export function storedRowContentHash(
+  row: StoredRowForHash,
+  lines: readonly StoredLineForHash[],
+): string {
+  return canonicalHash(
+    row.sourceKey,
+    row.sourceNumber,
+    row.sourceCustomerKey,
+    iso(row.docDate),
+    [...lines]
+      .sort((a, b) => a.lineNo - b.lineNo)
+      .map((l) => [
+        l.lineNo,
+        l.kind,
+        l.sourceItemText,
+        l.description,
+        asNumber(l.qty),
+        asNumber(l.unitPrice),
+        asNumber(l.total),
+        null,
+      ]),
+  );
 }
 
 /** The cents-exact net of a document's own line totals: the file's numbers, rounded once, never qty x price. */
