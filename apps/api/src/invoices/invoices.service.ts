@@ -3423,6 +3423,7 @@ export class InvoicesService {
         });
       await assertNoNetWriteOff(tx, id, inv.invoiceNumber); // W-1797
       await assertUnvoidOrderNotCancelled(tx, inv.orderId); // B693: 409 before any write
+      await uGate.assertUnvoidCustomerParity(tx, locked, inv.customerId); // W-1909 D1 + D2: 409 before any write
       const held = await uGate.lockedUnvoidHeld(tx, id, gate.judged); // row 460: the judged lines, under the lock
       const overridden = restriction?.recheck(held);
       // B299 / SA-814 R4-5: the re-claim runs FIRST and is not clamped - if another invoice now bills these

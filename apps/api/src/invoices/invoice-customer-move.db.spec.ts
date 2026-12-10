@@ -915,4 +915,54 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       expect(await auditRows(s)).toBe(0);
     }, 60_000);
   });
+
+  describe("W-1909: unvoid after a move judges the customer it restores", () => {
+    const unvoid = (s: S, invoiceId: string) =>
+      run(s.tenantId, () =>
+        h.ctx.invoicesService.unvoidInvoice(invoiceId, s.actor("TENANT_ADMIN")),
+      );
+    const voidSibling = async (s: S, label: string) => {
+      const sib = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.orderId,
+          invoiceNumber: `INV-SIB-${label}-${s.tenantId}`,
+          status: "VOID",
+          subtotal: 100,
+          total: 100,
+        },
+      });
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: sib.id,
+          productId: s.product.id,
+          description: "widget sib",
+          position: 0,
+          qty: 2,
+          unitPrice: 50,
+          subtotal: 100,
+        },
+      });
+      return sib;
+    };
+
+    it("T9: a VOID sibling left with the old customer is refused ORDER_CUSTOMER_CHANGED at unvoid; nothing written", async () => {
+      const s = await draft("t9", { withOrder: true });
+      const b = await customerOf(s);
+      const sib = await voidSibling(s, "t9");
+      await move(s, b.id); // the order, and this invoice, now belong to B
+      await expect(unvoid(s, sib.id)).rejects.toMatchObject({
+        status: 409,
+        response: {
+          code: "ORDER_CUSTOMER_CHANGED",
+          message: expect.stringContaining(b.businessName),
+        },
+      });
+      const after = await prisma.invoice.findUniqueOrThrow({ where: { id: sib.id } });
+      expect(after.status).toBe("VOID");
+      expect(after.customerId).toBe(s.customerId);
+    });
+  });
 });
