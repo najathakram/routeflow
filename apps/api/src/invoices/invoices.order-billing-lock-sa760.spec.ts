@@ -257,7 +257,7 @@ describe("SA-760 R-1: one lock order for every billing-state writer", () => {
       let call = 0;
       (prisma as any).invoice.findUnique.mockImplementation(async () => {
         const status = statuses[Math.min(call++, statuses.length - 1)];
-        return { id: "inv-v", orderId: "ord-1", status, payments: [] };
+        return { id: "inv-v", orderId: "ord-1", customerId: "cust-1", status, payments: [] };
       });
     };
 

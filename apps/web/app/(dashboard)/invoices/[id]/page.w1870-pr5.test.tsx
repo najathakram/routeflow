@@ -273,7 +273,16 @@ describe("V8: the bar at 1440, 768 and 390", () => {
       "Reopen invoice",
       "Void invoice",
     ],
-    VOID: [...COMMON, "Duplicate", "Edit terms", "Reopen invoice", "Unvoid", "Void invoice"],
+    // W-1909: a VOID invoice now has "Change" (the customer), as a draft does.
+    VOID: [
+      "Change",
+      ...COMMON,
+      "Duplicate",
+      "Edit terms",
+      "Reopen invoice",
+      "Unvoid",
+      "Void invoice",
+    ],
   };
   const NL = String.fromCharCode(10);
   const pageNames = (): string[] =>

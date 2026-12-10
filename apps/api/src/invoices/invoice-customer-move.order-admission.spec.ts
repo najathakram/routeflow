@@ -53,6 +53,8 @@ const facts = (
     deleted: false,
     supplierOnly: false,
     walkIn: false,
+    inactive: false,
+    name: "Acme",
   },
   totalsWouldChange: false,
   filedPeriod: false,
