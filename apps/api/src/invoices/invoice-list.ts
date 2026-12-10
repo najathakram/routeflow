@@ -35,6 +35,8 @@ export async function listInvoices(
   deps: InvoiceListDeps,
   query: ListInvoicesDto,
   user?: JwtPayload,
+  /** W-1901: ids the buyer boundary hides (a draft voided before it was issued); never a query param. */
+  opts?: { excludeIds?: string[] },
 ) {
   const { customerId, sortBy, sortOrder, page = 1, limit = 20 } = query;
   const skip = (page - 1) * limit;
@@ -68,6 +70,8 @@ export async function listInvoices(
   // B1513: Due soon lists only invoices that still owe (after the overdue stage, so the two intersect)
   if (!(await applyDueSoonBalanceFilter(where, query, deps.prisma, deps.prisma.getTenantId())))
     return { data: [], meta: { total: 0, page, limit, totalPages: 0 } };
+  // W-1901: LAST, after both balance stages (they set `where.id = { in }`): merged into it, never overwritten.
+  if (opts?.excludeIds?.length) where.id = { ...where.id, notIn: opts.excludeIds };
   const orderBy = invoiceListOrderBy(sortBy, sortOrder);
 
   const [data, total] = await Promise.all([

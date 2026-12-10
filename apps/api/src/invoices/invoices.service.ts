@@ -2605,13 +2605,13 @@ export class InvoicesService {
     return this.numbering.reserveNext("INVOICE", { year, tenantId, ...(tx ? { tx } : {}) });
   }
 
-  async findAll(query: ListInvoicesDto, user?: JwtPayload) {
+  async findAll(query: ListInvoicesDto, user?: JwtPayload, opts?: { excludeIds?: string[] }) {
     // SA-065: the list page lives in invoice-list.ts (size ratchet), like the KPI tiles below.
     const deps = {
       prisma: this.prisma,
       resolveTenantInvoiceDefaults: () => this.resolveTenantInvoiceDefaults(),
     };
-    return listInvoices(deps, query, user);
+    return listInvoices(deps, query, user, opts);
   }
 
   /** B12: the invoices page's KPI tiles live in invoice-kpi-summary.ts (size ratchet). */
