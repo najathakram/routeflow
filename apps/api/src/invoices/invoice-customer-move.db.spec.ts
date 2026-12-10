@@ -618,7 +618,24 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         status: "VOID",
       },
     });
-    await move(s, b.id, {}, moverReal);
+    // The sync of a draft deletes the old customer's unclaimed row whether it runs before or after the write, so the rows
+    // cannot show the order: record the customer the invoice carries IN THE TRANSACTION at the moment the sync runs.
+    const seen: string[] = [];
+    const real = realCommission.syncInvoiceCommissionSafe.bind(realCommission);
+    const spy = jest
+      .spyOn(realCommission, "syncInvoiceCommissionSafe")
+      .mockImplementation(async (id: string, db?: any) => {
+        seen.push(
+          (await db.invoice.findUnique({ where: { id }, select: { customerId: true } })).customerId,
+        );
+        return real(id, db);
+      });
+    try {
+      await move(s, b.id, {}, moverReal);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seen).toEqual([b.id]);
     const stamps = await prisma.commissionAccrual.findMany({ where: { invoiceId: s.inv.id } });
     expect(stamps.map((a) => a.customerId)).toEqual(stamps.map(() => b.id));
     expect(stamps.some((a) => a.customerId === s.customerId)).toBe(false);
@@ -666,6 +683,15 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         status: "DELIVERED",
       });
       expect(await auditRows(s)).toBe(1);
+    });
+
+    it("W-1909 PR-2: an ORDER_LINKED refusal names the first failing rule as `detail`, on the pre-read", async () => {
+      const s = await sale("detail");
+      await prisma.order.update({ where: { id: s.orderId! }, data: { counterSale: true } });
+      await refuses(s, (await customerOf(s)).id, "ORDER_LINKED", {
+        nextStep: "OPEN_ORDER",
+        detail: "COUNTER_SALE",
+      });
     });
 
     it("T20: each order condition refuses ORDER_LINKED and writes nothing", async () => {

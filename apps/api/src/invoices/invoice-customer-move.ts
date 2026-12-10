@@ -6,7 +6,11 @@ import {
 } from "@nestjs/common";
 import { InvoiceStatus, Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import type { InvoiceCustomerMoveRefusal, InvoiceCustomerMoveNextStep } from "@routeflow/types";
+import type {
+  InvoiceCustomerMoveRefusal,
+  InvoiceCustomerMoveNextStep,
+  InvoiceCustomerMoveOrderDetail,
+} from "@routeflow/types";
 import { writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -171,26 +175,33 @@ export interface MoveOrderFacts {
 
 /**
  * The admission set for a New-sale (office, delivered, single-invoice) order: the invoice moves with its order only when
- * ALL of these hold. Anything else is `ORDER_LINKED`. The buyer-portal test is the one predicate the line-author channel
- * uses (`creationChannelOf`): a legacy row with `sourceRecorded` false is not the portal.
+ * ALL of these hold. Returns the FIRST rule that fails (the screen words its next step by it), or null when the order is
+ * admitted; anything else is `ORDER_LINKED`. The buyer-portal test is the one predicate the line-author channel uses
+ * (`creationChannelOf`): a legacy row with `sourceRecorded` false is not the portal. The names are pinned to the shared
+ * `INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES` by invoice-customer-move.order-admission.spec.ts.
  */
-export function orderAdmits(o: MoveOrderFacts, targetExempt: boolean): boolean {
-  return (
-    o.status === "DELIVERED" &&
-    o.otherLiveInvoices === 0 &&
-    o.routeRunId == null &&
-    o.routeRunStopId == null &&
-    (o.batch == null || (o.batch.routeRunStopId == null && o.batch.otherInvoices === 0)) &&
-    !o.counterSale &&
-    o.returns === 0 &&
-    o.orderCreditNotes === 0 &&
-    o.transactions === 0 &&
-    o.openReviews === 0 &&
-    o.templateId == null &&
-    creationChannelOf(o) !== "BUYER_PORTAL" &&
-    (o.taxRateSource === "CUSTOMER_EXEMPT") === targetExempt
-  );
+export function orderRefusalDetail(
+  o: MoveOrderFacts,
+  targetExempt: boolean,
+): InvoiceCustomerMoveOrderDetail | null {
+  if (o.status !== "DELIVERED") return "ORDER_STATUS";
+  if (o.otherLiveInvoices !== 0) return "OTHER_INVOICE";
+  if (o.routeRunId != null || o.routeRunStopId != null) return "ROUTE";
+  if (o.batch != null && (o.batch.routeRunStopId != null || o.batch.otherInvoices !== 0))
+    return "DELIVERY_BATCH";
+  if (o.counterSale) return "COUNTER_SALE";
+  if (o.returns !== 0) return "RETURN";
+  if (o.orderCreditNotes !== 0) return "CREDIT_NOTE";
+  if (o.transactions !== 0) return "TRANSACTION";
+  if (o.openReviews !== 0) return "OPEN_REVIEW";
+  if (o.templateId != null) return "TEMPLATE";
+  if (creationChannelOf(o) === "BUYER_PORTAL") return "BUYER_PORTAL";
+  if ((o.taxRateSource === "CUSTOMER_EXEMPT") !== targetExempt) return "TAX_EXEMPTION";
+  return null;
 }
+
+export const orderAdmits = (o: MoveOrderFacts, targetExempt: boolean): boolean =>
+  orderRefusalDetail(o, targetExempt) === null;
 
 /** What the refusal rule reads: plain facts, gathered by `readMoveFacts` and re-gathered under the row lock. */
 export interface CustomerMoveFacts {
@@ -262,10 +273,15 @@ export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRe
   return null;
 }
 
+/** The failing rule of the order, for an ORDER_LINKED body (null for an order-less invoice). */
+const orderDetailOf = (f: CustomerMoveFacts) =>
+  f.order ? orderRefusalDetail(f.order, f.target.targetExempt) : null;
+
 function refusalError(
   reason: InvoiceCustomerMoveRefusal,
   status: string,
   targetName?: string,
+  detail?: InvoiceCustomerMoveOrderDetail | null,
 ): never {
   let { message, nextStep } = MOVE_REFUSAL_COPY[reason];
   if (reason === "FILED_PERIOD" && status === InvoiceStatus.VOID)
@@ -281,6 +297,7 @@ function refusalError(
     reason,
     message,
     nextStep: step,
+    ...(reason === "ORDER_LINKED" && detail ? { detail } : {}), // W-1909 PR-2: which rule of the order refused
   };
   throw reason === "TARGET_INVALID" ? new BadRequestException(body) : new ConflictException(body);
 }
@@ -535,7 +552,8 @@ export class InvoiceCustomerMove {
     // Fast refusal on the pre-read; the authoritative one is judged on the LOCKED row below.
     const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto);
     const refused = customerMoveRefusal(pre.facts);
-    if (refused) refusalError(refused, pre.inv.status, pre.facts.target.name);
+    if (refused)
+      refusalError(refused, pre.inv.status, pre.facts.target.name, orderDetailOf(pre.facts));
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
@@ -590,7 +608,13 @@ export class InvoiceCustomerMove {
           message: "This invoice changed while it was being moved. Reload it and try again.",
         });
       const lockedRefusal = customerMoveRefusal(now.facts);
-      if (lockedRefusal) refusalError(lockedRefusal, now.inv.status, now.facts.target.name);
+      if (lockedRefusal)
+        refusalError(
+          lockedRefusal,
+          now.inv.status,
+          now.facts.target.name,
+          orderDetailOf(now.facts),
+        );
       const fromCustomerId: string = now.inv.customerId;
       if (now.inv.orderId) {
         await tx.order.update({
