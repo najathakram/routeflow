@@ -41,19 +41,25 @@ async function runAdvanceReversed(tx: any, orderId: string): Promise<boolean> {
   return !!reversed;
 }
 
+/** The ids of the rows of this payment's receipt: its whole group, or the row alone. */
+export async function receiptPaymentIds(
+  tx: any,
+  payment: { id: string; paymentGroupId?: string | null },
+): Promise<string[]> {
+  if (!payment.paymentGroupId) return [payment.id];
+  const rows: Array<{ id: string }> = await tx.invoicePayment.findMany({
+    where: { paymentGroupId: payment.paymentGroupId },
+    select: { id: true },
+  });
+  return rows.map((r) => r.id);
+}
+
 /** Is an advance sourced to this row's receipt (its group, or the row alone) reversed? */
 async function keptCreditReversed(
   tx: any,
   payment: { id: string; paymentGroupId?: string | null },
 ): Promise<boolean> {
-  const ids: string[] = payment.paymentGroupId
-    ? (
-        await tx.invoicePayment.findMany({
-          where: { paymentGroupId: payment.paymentGroupId },
-          select: { id: true },
-        })
-      ).map((r: { id: string }) => r.id)
-    : [payment.id];
+  const ids = await receiptPaymentIds(tx, payment);
   const reversed = await tx.advancePayment.findFirst({
     where: { sourcePaymentId: { in: ids }, reference: { endsWith: REVERSED_SUFFIX } },
     select: { id: true },

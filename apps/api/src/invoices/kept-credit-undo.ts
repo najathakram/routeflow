@@ -362,6 +362,14 @@ export interface KeptCreditFacts {
   reconciled: boolean;
 }
 
+/** One row of the impact read: the payment, its invoice and amount. */
+const impactLeg = (r: any) => ({
+  paymentId: r.id as string,
+  invoiceId: r.invoiceId as string,
+  invoiceNumber: (r.invoice?.invoiceNumber ?? null) as string | null,
+  amount: roundMoney(Number(r.amount)),
+});
+
 /**
  * Read the facts of a set (unlocked for the impact read, under the locks for the void). Only advances that are not
  * reversed count as "kept"; a reversed one is listed so the caller can see it.
@@ -423,19 +431,8 @@ export async function readKeptCreditFacts(db: any, set: KeptCreditSet): Promise<
     advances: kept,
     uses: live
       .filter((u) => keptIds.has(u.advancePaymentId))
-      .map((u) => ({
-        paymentId: u.id as string,
-        invoiceId: u.invoiceId as string,
-        invoiceNumber: (u.invoice?.invoiceNumber ?? null) as string | null,
-        amount: roundMoney(Number(u.amount)),
-        writtenOff: u.invoice?.status === "WRITTEN_OFF",
-      })),
-    legs: legRows.map((r) => ({
-      paymentId: r.id as string,
-      invoiceId: r.invoiceId as string,
-      invoiceNumber: (r.invoice?.invoiceNumber ?? null) as string | null,
-      amount: roundMoney(Number(r.amount)),
-    })),
+      .map((u) => ({ ...impactLeg(u), writtenOff: u.invoice?.status === "WRITTEN_OFF" })),
+    legs: legRows.map(impactLeg),
     reconciled,
   };
 }

@@ -42,7 +42,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict } from "../common/tx-retry";
 import { NOT_REVERSED_ADVANCE_WHERE } from "../customers/advance-balance-write";
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
-import { assertReopenKeepsRunAdvance } from "./payment-reopen-guard";
+import { assertReopenKeepsRunAdvance, receiptPaymentIds } from "./payment-reopen-guard";
 import { resolveCheckEdit, resolveCheckFields } from "./payment-check-fields";
 import { assertStaffPaymentMethod } from "./payment-method-rules";
 import { assertPayable } from "./invoice-send-guard";
@@ -756,14 +756,7 @@ async function assertKeptCreditAmountOpen(
   if (payment.status !== "PAID") return;
   const changed = roundMoney(Number(payment.amount)) !== amount || newStatus !== "PAID";
   if (!changed) return;
-  const ids = payment.paymentGroupId
-    ? (
-        await tx.invoicePayment.findMany({
-          where: { paymentGroupId: payment.paymentGroupId },
-          select: { id: true },
-        })
-      ).map((r: { id: string }) => r.id)
-    : [payment.id];
+  const ids = await receiptPaymentIds(tx, payment);
   const kept = await tx.advancePayment.findFirst({
     where: { sourcePaymentId: { in: ids }, ...NOT_REVERSED_ADVANCE_WHERE },
     select: { id: true },
