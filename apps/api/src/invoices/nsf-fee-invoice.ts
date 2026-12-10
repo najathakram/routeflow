@@ -279,15 +279,16 @@ export async function feeInvoiceStatuses(
   },
   payments: ReadonlyArray<{ nsfFeeInvoiceId?: string | null }>,
 ): Promise<Map<string, string>> {
-  const ids = [
-    ...new Set(payments.map((p) => p.nsfFeeInvoiceId).filter((id): id is string => !!id)),
-  ];
-  if (ids.length === 0) return new Map();
-  const rows = await db.invoice.findMany({
-    where: { id: { in: ids } },
+  const statusOf = new Map<string, string>();
+  const wanted = new Set<string>();
+  for (const p of payments) if (p.nsfFeeInvoiceId) wanted.add(p.nsfFeeInvoiceId);
+  if (wanted.size === 0) return statusOf;
+  const found = await db.invoice.findMany({
+    where: { id: { in: [...wanted] } },
     select: { id: true, status: true },
   });
-  return new Map(rows.map((r) => [r.id, r.status]));
+  for (const row of found) statusOf.set(row.id, row.status);
+  return statusOf;
 }
 
 /**
