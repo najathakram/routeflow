@@ -24,6 +24,11 @@ const CREDIT_DOCUMENT_KINDS: Record<LegacySalesDocumentKindValue, boolean> = {
   PAYMENT: true,
 };
 
+/** OD-4: the ONE word set that holds an unmarked item out of product uses (review screen and the predicate below). */
+export function hasExclusionWord(name: string): boolean {
+  return SHIPPING_WORD.test(name) || FEE_WORD.test(name) || TAX_WORD.test(name);
+}
+
 /**
  * The ONE predicate for "this line counts as a product use" (hint, reorder, product reports).
  * OD-4: until an item's kind is marked at review, a word-list hit (shipping, fee, tax) is
@@ -41,5 +46,5 @@ export function isProductUseLine(line: ProductUseInput, markedKind?: LineKind | 
     return markedKind === "PRODUCT" && (line.kind === "PRODUCT" || taxOnly);
   }
   if (line.kind !== "PRODUCT") return false;
-  return !(SHIPPING_WORD.test(name) || FEE_WORD.test(name) || TAX_WORD.test(name));
+  return !hasExclusionWord(name);
 }

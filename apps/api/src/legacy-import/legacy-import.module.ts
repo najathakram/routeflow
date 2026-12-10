@@ -9,6 +9,8 @@ import { StageJobService } from "./stage/stage-job.service";
 import { StageProcessor } from "./stage/stage-processor";
 import { StageRunner } from "./stage/stage-runner";
 import { StageWriter } from "./stage/stage-writer";
+import { ItemReviewController } from "./review/item-review.controller";
+import { ItemReviewService } from "./review/item-review.service";
 import { OpeningItemsController } from "./opening-balance/opening-items.controller";
 import { OpeningItemsService } from "./opening-balance/opening-items.service";
 
@@ -19,7 +21,7 @@ import { OpeningItemsService } from "./opening-balance/opening-items.service";
  */
 @Module({
   imports: [BullModule.registerQueue({ name: LEGACY_IMPORT_QUEUE }), PrismaModule, StorageModule],
-  controllers: [LegacyImportController, OpeningItemsController],
+  controllers: [LegacyImportController, OpeningItemsController, ItemReviewController],
   providers: [
     LegacyBatchService,
     StageJobService,
@@ -27,6 +29,7 @@ import { OpeningItemsService } from "./opening-balance/opening-items.service";
     StageProcessor,
     StageWriter,
     OpeningItemsService,
+    ItemReviewService,
   ],
 })
 export class LegacyImportModule {}

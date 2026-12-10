@@ -67,7 +67,6 @@ apps/api/src/invoices/invoice-line-override.ts | PriceType | 1 | pending:B6 | un
 apps/api/src/invoices/invoice-send-guard.ts | InvoiceStatus | 1 | pending:B7 | array {SENT,VIEWED,PARTIAL,OVERDUE}
 apps/api/src/invoices/payment-idempotency.ts | PaymentIdempotencyState | 1 | pending:B7 | union {CLAIMED,COMPLETED,TOMBSTONED}
 apps/api/src/invoices/payment-ref-dedupe.ts | UserRole | 1 | pending:B7 | array {SUPER_ADMIN,TENANT_ADMIN,OPERATOR}
-apps/api/src/legacy-import/match/types.ts | LegacyItemMatchMethod | 1 | derived | the matcher RESULT kind {ALIAS,EXACT,NORMALISED,AMBIGUOUS,SUGGESTED,UNMATCHED}: a result set that shares three names with the stored method enum (which has MANUAL and NONE instead), not the Prisma enum
 apps/api/src/messaging/staff-order-email.ts | NotificationEvent | 2 | pending:B4 | object+union {STAFF_NEW_ORDER,BUYER_ORDER_EDITED,BUYER_ORDER…
 apps/api/src/onboarding/dto/onboarding.dto.ts | OnboardingCaseStatus | 2 | pending:B7 | array+union {OPEN,ON_HOLD,LOST}
 apps/api/src/onboarding/onboarding-catalog.ts | OnboardingStage | 1 | pending:B7 | array {FOLLOW_UP,AGREE,ACTIVATE,COLLECT,CONFIGURE,VER…
@@ -309,6 +308,7 @@ packages/types/api/ship-state.ts | OrderStatus | 1 | pending:B3 | array {OUT_FOR
 packages/types/api/staff-capabilities.ts | OperatorPermissionGroup | 1 | pending:B3 | union {PRICING,ORDERS,FINANCE}
 packages/types/api/staff-capabilities.ts | UserRole | 2 | pending:B3 | array+union {OPERATOR,TENANT_ADMIN,SUPER_ADMIN}
 packages/types/api/stock-count.ts | StockCountStatus | 1 | pending:B3 | union {OPEN,REVIEW,COMMITTED,DISCARDED}
+packages/types/api/legacy-item-review.ts | LegacyItemMatchMethod | 1 | derived | the matcher RESULT kind {ALIAS,EXACT,NORMALISED,AMBIGUOUS,SUGGESTED,UNMATCHED}: a result set that shares three names with the stored method enum (which has MANUAL and NONE instead), not the Prisma enum
 packages/types/index.ts | ItemStatus | 2 | pending:B3 | enum {PENDING,CONFIRMED,PARTIAL,DELIVERED,CANCELLED}
 packages/types/index.ts | MutationType | 1 | pending:B3 | enum {DELIVERED,PARTIAL,REFUSED,ADD_ON,SUBSTITUTED}
 packages/types/index.ts | RouteRunStatus | 1 | pending:B3 | enum {SCHEDULED,IN_PROGRESS,COMPLETED,CANCELLED}

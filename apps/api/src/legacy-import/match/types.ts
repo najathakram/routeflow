@@ -1,3 +1,6 @@
+import type { LegacySalesLineKindValue } from "@routeflow/types/api/enums";
+import type { LegacyItemMatchKind } from "@routeflow/types/api/legacy-item-review";
+
 /** A catalog row passed IN by the caller; this module never reads a database. */
 export interface CatalogItemRow {
   id: string;
@@ -9,6 +12,9 @@ export interface ItemAliasRow {
   sourceItemKey: string;
   productId: string | null;
   ignore: boolean;
+  /** W-1437 PR-12 (OD-4, OD-3): what a person confirmed for this source item; absent or null until then. */
+  kind?: LegacySalesLineKindValue | null;
+  unitLabel?: string | null;
 }
 
 export interface ItemSuggestion {
@@ -18,8 +24,7 @@ export interface ItemSuggestion {
   score: number;
 }
 
-export type ItemMatchKind =
-  "ALIAS" | "EXACT" | "NORMALISED" | "AMBIGUOUS" | "SUGGESTED" | "UNMATCHED";
+export type ItemMatchKind = LegacyItemMatchKind;
 
 export interface ItemMatchResult {
   kind: ItemMatchKind;
@@ -29,6 +34,10 @@ export interface ItemMatchResult {
   productId: string | null;
   ignore: boolean;
   suggestions: ItemSuggestion[];
+  /** The kind and unit a confirmed alias carries. Null / false until a person confirms (fail closed). */
+  itemKind: LegacySalesLineKindValue | null;
+  unitLabel: string | null;
+  unitKnown: boolean;
 }
 
 export interface NearNameGroup {
