@@ -57,13 +57,6 @@ describe("decoder (T1 leading 0xA0)", () => {
     await expect(collectLegacyCsv(bad)).rejects.toMatchObject({ code: "INVALID_UTF8" });
   });
 
-  it("a file with NUL bytes says to save it as CSV from QuickBooks (W-1437)", async () => {
-    await expect(collectLegacyCsv(Buffer.from("a,b\r\n1,\u0000\r\n"))).rejects.toMatchObject({
-      code: "INVALID_UTF8",
-      message: "We can't read this file. Save it as CSV from QuickBooks, then upload it again.",
-    });
-  });
-
   it("decodes as Windows-1252 only when the caller asks for it", async () => {
     const cp = Buffer.concat([
       Buffer.from("a,b\r\n1,caf"),

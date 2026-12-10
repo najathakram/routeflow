@@ -77,6 +77,13 @@ describe("streamed parser (T2)", () => {
     );
   });
 
+  it("an empty file says it is empty and what to do (W-1437)", async () => {
+    await expect(collectLegacyCsv(Buffer.from(""))).rejects.toMatchObject({
+      code: "EMPTY_FILE",
+      message: "This file is empty. Export the report again and upload it.",
+    });
+  });
+
   it("streams: yields the header event before the records", async () => {
     const events: string[] = [];
     for await (const ev of parseLegacyCsv(Buffer.from("a,b\r\n1,2\r\n"))) events.push(ev.type);

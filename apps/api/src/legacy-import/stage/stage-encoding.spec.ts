@@ -98,7 +98,7 @@ describe("SA-1343 (f): file encodings in the staging job", () => {
     expect(calls[0].issues).toEqual([
       expect.objectContaining({
         code: STAGE_ISSUE_CODES.FILE_REFUSED,
-        message: expect.stringContaining("NUL"),
+        message: "We can't read this file. Save it as CSV from QuickBooks, then upload it again.",
       }),
     ]);
     expect(h.downloadStream).toHaveBeenCalledTimes(1);
@@ -111,7 +111,9 @@ describe("SA-1343 (f): file encodings in the staging job", () => {
     const calls = h.stageFile.mock.calls.map((c) => c[0] as any);
     expect(calls[0].documents).toEqual([]);
     expect(calls[0].issues[0]).toMatchObject({ code: STAGE_ISSUE_CODES.FILE_REFUSED });
-    expect(calls[0].issues[0].message).toContain("NUL");
+    expect(calls[0].issues[0].message).toBe(
+      "We can't read this file. Save it as CSV from QuickBooks, then upload it again.",
+    );
   });
 
   it("a NUL byte after the first bad byte of a windows-1252 file is still refused (the re-read checks the whole file)", async () => {
