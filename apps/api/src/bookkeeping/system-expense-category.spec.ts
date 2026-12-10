@@ -74,12 +74,14 @@ describe("no runtime file creates an ExpenseCategory outside the shared resolver
   // Setup seeds and the import creators are the only other writers (W-1894 decision scope).
   const ALLOWED = new Set([
     "bookkeeping/system-expense-category.ts",
-    "bookkeeping/bookkeeping.service.ts", // the seed block (createExpense / seed), not ensureInventoryPurchaseCategory
+    // createExpenseCategory (the custom create) and ensureSystemCategories (the seed) only; the
+    // ensureInventoryPurchaseCategory body is pinned separately below.
+    "bookkeeping/bookkeeping.service.ts",
     "tenants/tenants.service.ts",
     "platform-admin/platform-admin.service.ts",
     "import/import.service.ts",
   ]);
-  const WRITE = /expenseCategory\s*\.\s*(create|createMany|upsert)\s*\(/;
+  const WRITE = /expenseCategory\s*\.\s*(create|createMany|createManyAndReturn|upsert)\s*\(/;
 
   function walk(dir: string, out: string[]) {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
