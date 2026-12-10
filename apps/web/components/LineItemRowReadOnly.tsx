@@ -159,7 +159,7 @@ export function LineItemRowReadOnly({
         `${
           plainQtyUnit === undefined
             ? invoiceLineQtyText({ qty, unitLabel: boxLabel })
-            : orderLineQtyText({ qty, unitLabel: boxLabel }, plainQtyUnit)
+            : orderLineQtyText({ qty, unitLabel: boxLabel }, { unit: plainQtyUnit, unitsPerBox })
         } × ${formatMoney(unitPrice)}`;
   // `qty` and `deliveredQty` are both PIECES; a boxed line shows its quantity as boxes + pieces, so
   // progress must read in the same units ("0 of 2 boxes + 3 pcs", never "0 of 51").

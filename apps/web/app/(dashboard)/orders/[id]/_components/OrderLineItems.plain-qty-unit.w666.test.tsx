@@ -117,3 +117,89 @@ describe("W-666 cards: a plain quantity carries its unit", () => {
     expect(screen.getByText("3 Piece × $10.00")).toBeInTheDocument();
   });
 });
+
+const canProduct = { id: "p-1", name: "Sample Cola 12oz", unit: "can", unitsPerBox: 12 };
+const caseProduct = { id: "p-1", name: "Sample Cola 12oz", unit: "case", unitsPerBox: 12 };
+const PACK: Array<[string, Record<string, unknown>, string]> = [
+  [
+    "(a) pack product, piece-word unit",
+    { product: canProduct, unitsPerBox: 12, unitPrice: 30 },
+    "3 boxes",
+  ],
+  [
+    "(b) pack product, pack-word unit",
+    { product: caseProduct, unitsPerBox: 12, unitPrice: 30 },
+    "3 boxes",
+  ],
+];
+const EDGE: Array<[string, Record<string, unknown>, string]> = [
+  ["qty 0", { qty: 0 }, "0 bottles"],
+  ["qty 0.5", { qty: 0.5 }, "0.5 bottles"],
+  ["qty -1 is singular", { qty: -1 }, "-1 bottle"],
+  ["qty -3", { qty: -3 }, "-3 bottles"],
+  ["unit 'unit'", { product: { id: "p-1", name: "Sample Item", unit: "unit" } }, "7 each"],
+  ["unit 'Each'", { product: { id: "p-1", name: "Sample Item", unit: "Each" } }, "7 each"],
+];
+
+describe("W-666 round 1: a pack line's quantity uses the word its price is quoted per", () => {
+  it.each(PACK)("table %s", (_n, over, text) => {
+    table(line({ qty: 3, ...over }));
+    expect(qtyCell()).toHaveTextContent(new RegExp(`^${text}$`));
+    const note = screen.getByTestId("line-unit-price-unit").textContent ?? "";
+    expect(note).toBe("/ box");
+    expect(qtyCell().textContent?.endsWith(note.replace("/ ", "").concat("es"))).toBe(true);
+  });
+
+  it.each(PACK)("cards %s", (_n, over, text) => {
+    cards(line({ qty: 3, ...over }));
+    expect(screen.getByText(`${text} × $30.00`)).toBeInTheDocument();
+  });
+
+  it("a pack line with qty 1 reads '1 box'", () => {
+    table(line({ qty: 1, product: canProduct, unitsPerBox: 12 }));
+    expect(qtyCell()).toHaveTextContent(/^1 box$/);
+  });
+
+  it("pin: a boxed line on a pack product keeps its split text", () => {
+    table(line({ qty: 27, boxes: 2, pieces: 3, unitsPerBox: 12, product: canProduct }));
+    expect(qtyCell()).toHaveTextContent(/^2 boxes \+ 3 pcs$/);
+    cards(line({ id: "li-2", qty: 27, boxes: 2, pieces: 3, unitsPerBox: 12, product: canProduct }));
+    expect(screen.getByText("2 boxes + 3 pcs · $10.00 / box of 12")).toBeInTheDocument();
+  });
+});
+
+describe("W-666 round 1: edge quantities and unit spellings", () => {
+  it.each(EDGE)("table %s", (_n, over, text) => {
+    table(line(over));
+    expect(qtyCell()).toHaveTextContent(new RegExp(`^${text}$`));
+  });
+  it.each(EDGE)("cards %s", (_n, over, text) => {
+    cards(line(over));
+    expect(screen.getByText(`${text} × $10.00`)).toBeInTheDocument();
+  });
+});
+
+const word = (unit: string) => ({ product: { id: "p-1", name: "Sample Item", unit } });
+const AS_STORED: Array<[string, Record<string, unknown>, string]> = [
+  ["EA", word("EA"), "7 EA"],
+  ["CASE", word("CASE"), "7 CASE"],
+  ["6 pack", word("6 pack"), "7 6 pack"],
+  ["lbs", { ...word("lbs"), qty: 1 }, "1 lbs"],
+  ["units", { ...word("units"), qty: 1 }, "1 units"],
+  ["kg", word("kg"), "7 kg"],
+];
+
+describe("W-666 round 1: a unit that is not one lowercase word prints as stored", () => {
+  it.each(AS_STORED)("table %s", (_n, over, text) => {
+    table(line(over));
+    expect(qtyCell()).toHaveTextContent(new RegExp(`^${text}$`));
+  });
+  it.each(AS_STORED.slice(0, 2))("cards %s", (_n, over, text) => {
+    cards(line(over));
+    expect(screen.getByText(`${text} × $10.00`)).toBeInTheDocument();
+  });
+  it("still agrees 'bottle' with the quantity", () => {
+    table(line({ qty: 1 }));
+    expect(qtyCell()).toHaveTextContent(/^1 bottle$/);
+  });
+});

@@ -246,7 +246,12 @@ function TableBody({
                     {invoiceLineQtyText(li)}
                   </span>
                 ) : (
-                  <span className="mono">{orderLineQtyText(li, li.product?.unit ?? null)}</span>
+                  <span className="mono">
+                    {orderLineQtyText(li, {
+                      unit: li.product?.unit ?? null,
+                      unitsPerBox: lineDisplayPack(li),
+                    })}
+                  </span>
                 )}
                 {/* BUY_N_GET_M: name the free units, or the reduced line
                     total reads as a pricing error. */}
