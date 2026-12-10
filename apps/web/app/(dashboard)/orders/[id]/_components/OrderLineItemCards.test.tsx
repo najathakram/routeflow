@@ -216,7 +216,7 @@ describe("OrderLineItemCards", () => {
     render(<OrderLineItemCards lineItems={[line()]} orderStatus="CONFIRMED" total={520} />);
     expect(screen.getByText("Sample Cola 12oz")).toBeInTheDocument();
     expect(screen.getByText("SKU 100200300")).toBeInTheDocument();
-    expect(screen.getByText("8 × $65.00")).toBeInTheDocument();
+    expect(screen.getByText("8 each × $65.00")).toBeInTheDocument();
     expect(screen.getByRole("list").children).toHaveLength(1);
   });
 

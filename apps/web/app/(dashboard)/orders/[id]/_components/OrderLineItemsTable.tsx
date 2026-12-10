@@ -8,6 +8,7 @@ import { lineBackorderPieces } from "@routeflow/types";
 import { BackorderTag } from "@/components/BackorderTag";
 import { invoiceLineQtyText, isUnitLine } from "@/lib/invoice-line-unit";
 import { formatMoney } from "@/lib/format";
+import { orderLineQtyText } from "@/lib/plain-qty-text";
 import { unitPriceNote } from "@/lib/line-unit-price-note";
 import type { OrderItem } from "@/lib/api/orders";
 import { orderLineName } from "@/lib/product-display";
@@ -245,7 +246,7 @@ function TableBody({
                     {invoiceLineQtyText(li)}
                   </span>
                 ) : (
-                  <span className="mono">{invoiceLineQtyText(li)}</span>
+                  <span className="mono">{orderLineQtyText(li, li.product?.unit ?? null)}</span>
                 )}
                 {/* BUY_N_GET_M: name the free units, or the reduced line
                     total reads as a pricing error. */}
