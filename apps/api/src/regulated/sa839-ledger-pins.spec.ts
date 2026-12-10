@@ -165,6 +165,10 @@ const WRAPPER_CALLERS: Record<string, Record<string, LockRow>> = {
       locks: ["lockOrderForCancel("],
       why: "Order then its Invoices (lockOrderForCancel), the tx's first statement",
     },
+    "orders/correction-void-draft.ts#voidDraftInTx": {
+      locks: ["lockInvoiceRow("],
+      why: "W-1726 PR1b: after the returns lock, lockInvoiceRow takes Order then Invoice before any write (reads only until then)",
+    },
   },
   resyncInvoiceLedger: {
     "invoices/invoices.service.ts#rebuildSiblingDrafts": {

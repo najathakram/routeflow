@@ -11,13 +11,14 @@
  *  5. The budget is `dl.txOptions()` (EDIT_TX_BUDGET_MS), never a literal beside the tx call.
  *  7. The restate runs before `applyReturn`.
  */
-import { readFileSync, readdirSync } from "fs";
+import { readFileSync, readdirSync, type Dirent } from "fs";
 import { join } from "path";
 
 const read = (f: string) => readFileSync(join(__dirname, f), "utf8");
 const service = read("orders.service.ts");
 const glue = read("delivered-line-correction.ts");
 const judge = read("edit-overpay-judge.ts");
+const voidDraft = read("correction-void-draft.ts");
 
 /** The text of the edit transaction's callback: from `runEditTx(` to the options argument that closes it. */
 const txBody = (() => {
@@ -98,6 +99,7 @@ describe("SA-1544 (as): the edit transaction's lock order and budget", () => {
       ...callsOf(txBody, /this\.invoicesService/),
       ...callsOf(glue, /invoicesService!?/),
       ...callsOf(judge, /deps\.invoices/),
+      ...callsOf(voidDraft, /\ba\.invoices/), // W-1726 PR1b: the runner's void call
     ];
     const methods = inTx.map((c) => c.method).sort();
     expect(methods).toEqual(
@@ -105,6 +107,7 @@ describe("SA-1544 (as): the edit transaction's lock order and budget", () => {
         "projectEditedInvoiceTotals",
         "resyncOrderInvoicesForEdit",
         "revertLinkedInvoicesForOrderEdit",
+        "voidInvoiceInTx", // W-1726 PR1b: the runner's void, in lockFirst
       ].sort(),
     );
     for (const call of inTx)
@@ -136,5 +139,39 @@ describe("SA-1546 (bf): no spec writes outside the tree", () => {
         ["sa1506-pr1-logs", "observe" + ".txt", ":/ClaudeCode"].some((n) => read(f).includes(n)),
       );
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("W-1726 PR1b: the void-and-cut is the order-corrections runner's alone", () => {
+  /** Every non-spec source file under apps/api/src (relative path, forward slashes). */
+  const sources = (dir = join(__dirname, ".."), rel = ""): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((d: Dirent) =>
+      d.isDirectory()
+        ? sources(join(dir, d.name), `${rel}${d.name}/`)
+        : d.name.endsWith(".ts") && !d.name.endsWith(".spec.ts")
+          ? [`${rel}${d.name}`]
+          : [],
+    );
+
+  it("no controller or translator passes `correction`; the void sits in lockFirst after the returns lock", () => {
+    const passing = sources()
+      .filter((f) => /\.controller\.ts$|^invoices\/correction\//.test(f))
+      .filter((f) =>
+        callsOf(readFileSync(join(__dirname, "..", f), "utf8"), /\w+/)
+          .filter((c) => c.method === "updateOrderItems")
+          .some((c) => /correction/.test(c.args)),
+      );
+    expect(passing).toEqual([]);
+    const lockFirst = glue.slice(
+      glue.indexOf("async lockFirst("),
+      glue.indexOf("async assertLocked("),
+    );
+    const returns = lockFirst.indexOf("lockReturnCustomersOf(");
+    const voided = lockFirst.indexOf("voidDraftInTx(");
+    expect(returns).toBeGreaterThan(0);
+    expect(voided).toBeGreaterThan(returns);
+    // the void is called from the glue's lockFirst only, and the one void call lives in the new file
+    expect(glue.match(/voidDraftInTx\(/g)?.length).toBe(1);
+    expect(service).not.toMatch(/voidDraftInTx|voidInvoiceInTx\(tx, [^)]*correction/);
   });
 });
