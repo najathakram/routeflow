@@ -435,6 +435,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "InvoicesController.findPayment": "FINANCE",
   "InvoicesController.getKpiSummary": "FINANCE",
   "InvoicesController.getPaymentImage": "FINANCE",
+  "InvoicesController.getPaymentVoidImpact": "FINANCE",
   "InvoicesController.getPdf": "FINANCE|ORDERS",
   "InvoicesController.listAllPayments": "FINANCE",
   "InvoicesController.recordPayment": "FINANCE",

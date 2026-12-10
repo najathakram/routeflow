@@ -62,19 +62,26 @@ export class AfterCommit {
 
 /**
  * `prisma.tenantTransaction(body)`, with an AfterCommit queue handed to the body and flushed only
- * once the transaction has committed (a rejection propagates and flushes nothing).
+ * once the transaction has committed (a rejection propagates and flushes nothing). `options` (W-1899) is
+ * Prisma's transaction options (`timeout`, `maxWait`), for a body that needs more than the 5 s default.
  */
 export async function withAfterCommit<T>(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the tenant tx client is `any` upstream
-  prisma: { tenantTransaction<R>(fn: (tx: any) => Promise<R>): Promise<R> },
+  prisma: {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the tenant tx client is `any` upstream
+    tenantTransaction<R>(
+      fn: (tx: any) => Promise<R>,
+      options?: { timeout?: number; maxWait?: number },
+    ): Promise<R>;
+  },
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   body: (tx: any, after: AfterCommit) => Promise<T>,
+  options?: { timeout?: number; maxWait?: number },
 ): Promise<T> {
   const after = new AfterCommit();
   const result = await prisma.tenantTransaction((tx) => {
     after.reset();
     return body(tx, after);
-  });
+  }, options);
   after.flush();
   return result;
 }

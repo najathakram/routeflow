@@ -41,6 +41,7 @@ import { voidPaymentInTx } from "./payment-void-tx";
 
 import * as checkBounce from "./check-bounce";
 import { withAfterCommit as openTx } from "../common/after-commit";
+import { keptCreditOff } from "./testing/kept-credit-off";
 
 // W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
 // whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
@@ -147,6 +148,7 @@ describe("InvoicesService payment writers (H-2)", () => {
   let prisma: ReturnType<typeof createMockPrisma>;
 
   beforeEach(async () => {
+    keptCreditOff(); // W-1899: the staff void opener's kept-credit set is off on a mocked client
     prisma = createMockPrisma();
     const module: TestingModule = await Test.createTestingModule({
       providers: [

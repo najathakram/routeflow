@@ -130,6 +130,18 @@ describe("InvoicePayment status writers (H-2, M1-16)", () => {
     expect(missing).toEqual([]);
   });
 
+  // W-1899 D3: a status VOID on a stored non-VOID row is the staff void (advance returns, run-advance reversal, audit
+  // reason), never a direct write by the edit. The delegate runs before the edit opens its transaction.
+  it("the edit never writes VOID over a non-VOID row: updatePayment delegates it first", () => {
+    const src = stripComments(
+      fs.readFileSync(path.join(SRC_ROOT, "invoices/invoice-payments.ts"), "utf8"),
+    );
+    const edit = src.slice(src.indexOf("export async function updatePayment("));
+    const delegate = edit.indexOf("voidThroughOpener(");
+    expect(delegate).toBeGreaterThan(-1);
+    expect(delegate).toBeLessThan(edit.indexOf("withPaymentEditRef("));
+  });
+
   it("no raw UPDATE sets an InvoicePayment status", () => {
     expect(rawStatus).toEqual([]);
   });

@@ -322,8 +322,11 @@ import {
   writeInvoicePayment,
   updatePayment,
   deletePayment,
+  getPaymentVoidImpact,
   setCheckStatus,
+  voidPayment,
   type InvoicePaymentsDeps,
+  type StaffVoidBody,
 } from "./invoice-payments";
 
 export { addCalendarDays } from "../common/calendar-date";
@@ -3946,7 +3949,7 @@ export class InvoicesService {
     return updatePayment(this.paymentDeps(), invoiceId, paymentId, dto, opts);
   }
 
-  async deletePayment(invoiceId: string, paymentId: string, user: TillUser, ack?: WriteOffGrowAck) {
+  async deletePayment(invoiceId: string, paymentId: string, user: TillUser, ack?: StaffVoidBody) {
     return deletePayment(this.paymentDeps(), invoiceId, paymentId, user, ack);
   }
 
@@ -4056,24 +4059,13 @@ export class InvoicesService {
 
   // ─── Void a single payment ────────────────────────────────────────────────
 
-  async voidPayment(invoiceId: string, paymentId: string, user: TillUser, ack?: WriteOffGrowAck) {
-    const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
-    const till = await counterPay.voidScope(this.prisma, invoiceId, user); // SA-750r3 + W-870 (VOID_SALE)
-    return withAfterCommit(this.prisma, async (tx, after) => {
-      // SA-750r3: the shared close lock FIRST, then the window check on the payment's date, then the void (payment-void-tx.ts).
-      await counterPay.lock(tx, till);
-      await counterPay.assertPaymentOpen(tx, till, invoiceId, paymentId);
-      return this.voidPaymentInTx(
-        tx,
-        after,
-        invoiceId,
-        paymentId,
-        tz,
-        payAudit.staffVoid(user),
-        "payment-void",
-        ack,
-      );
-    });
+  voidPayment(invoiceId: string, paymentId: string, user: TillUser, body?: StaffVoidBody) {
+    return voidPayment(this.paymentDeps(), invoiceId, paymentId, user, body); // W-1899: the one staff void opener
+  }
+
+  /** W-1899: what a staff void of this payment would reopen (read-only). */
+  getPaymentVoidImpact(invoiceId: string, paymentId: string) {
+    return getPaymentVoidImpact(this.paymentDeps(), invoiceId, paymentId);
   }
 
   /** SA-762r: the single-payment void inside a caller's tx (payment-void-tx.ts); the counter-sale void reuses it. */

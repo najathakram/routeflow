@@ -45,7 +45,7 @@ import {
 } from "../common/testing/payment-db-harness";
 import { filterAvailableAdvances } from "../customers/available-credit";
 import { counterPay } from "./counter-payment-guard";
-import * as checkBounce from "./check-bounce";
+import * as keptCredit from "./kept-credit-undo";
 import { TILL_ADMIN } from "../testing/till-user";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -433,8 +433,8 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
 
   it("T5 race (ii): the bounce holds the lock first; the apply waits, then is refused (4xx) and writes nothing", async () => {
     const s = await seed("t5ii");
-    const real = checkBounce.lockCheckBounceInTx;
-    jest.spyOn(checkBounce, "lockCheckBounceInTx").mockImplementation(async (tx, plan) => {
+    const real = keptCredit.lockKeptCreditInTx;
+    jest.spyOn(keptCredit, "lockKeptCreditInTx").mockImplementation(async (tx, plan) => {
       await real(tx, plan);
       await later(1_500); // hold the transaction (and the customer lock) while the apply arrives
     });
@@ -512,9 +512,9 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
 
   it("T9b one injected 40P01 is retried and the bounce lands once", async () => {
     const s = await seed("t9b");
-    const real = checkBounce.lockCheckBounceInTx;
+    const real = keptCredit.lockKeptCreditInTx;
     const spy = jest
-      .spyOn(checkBounce, "lockCheckBounceInTx")
+      .spyOn(keptCredit, "lockKeptCreditInTx")
       .mockImplementationOnce(async () => {
         throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
       })
@@ -574,7 +574,7 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
     expect((await s.pay(use!.id)).status).toBe("VOID");
   }, 60_000);
 
-  it("T15 a use on a run-stop invoice whose RUN advance was spent: the bounce refuses, nothing written", async () => {
+  it("T15 a use on a run-stop invoice whose RUN advance was spent: the bounce goes through and leaves the RUN advance alone (W-1899 B306 slice)", async () => {
     const s = await seed("t15");
     const route = await prisma.route.create({
       data: { tenantId: s.tenantId, name: `C3 ${RUN_SUFFIX}` },
@@ -615,11 +615,9 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
         receivedAt: new Date("2026-11-20T18:00:00Z"),
       } as any,
     });
-    const before = await snapshot(s);
-    const err: any = await s.bounce(s.invA, s.rowA).catch((e) => e);
-    expect(status(err)).toBe(400);
-    expect(String(err?.message)).toMatch(/already been applied/);
-    expect(await snapshot(s)).toEqual(before);
+    // W-1899 (B306 slice): voiding an ADVANCE use never touches the stop's door advance, so a spent RUN advance no
+    // longer blocks the bounce (before: 400 "already been applied" from the door-advance reversal).
+    await s.bounce(s.invA, s.rowA);
     expect(
       n((await prisma.advancePayment.findUniqueOrThrow({ where: { id: runAdvance.id } })).balance),
     ).toBe(10);

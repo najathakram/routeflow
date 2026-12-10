@@ -5,6 +5,11 @@
  * `this.m(` -> `deps.svc.m(` for a call back through the service.
  */
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import type {
+  PaymentVoidClientReason,
+  PaymentVoidImpact,
+  PaymentVoidUndoResult,
+} from "@routeflow/types";
 import {
   assertEditFits,
   assertVoidRowLocked,
@@ -33,12 +38,26 @@ import { InvoiceItemSystemKind } from "./nsf-line";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { roundMoneyOrNull } from "./standalone-payment-writer";
 import { withAfterCommit } from "../common/after-commit";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { retryOnTxConflict } from "../common/tx-retry";
+import { NOT_REVERSED_ADVANCE_WHERE } from "../customers/advance-balance-write";
 import * as payAudit from "./payment-audit"; // W-1503 H-2: payment.* audit rows and the void date
 import { assertReopenKeepsRunAdvance } from "./payment-reopen-guard";
 import { resolveCheckEdit, resolveCheckFields } from "./payment-check-fields";
 import { assertStaffPaymentMethod } from "./payment-method-rules";
 import { assertPayable } from "./invoice-send-guard";
 import * as checkBounce from "./check-bounce"; // W-1473 C3
+import {
+  KEPT_CREDIT_TX_BUDGET_MS,
+  keptCreditImpact,
+  lockKeptCreditInTx,
+  planKeptCredit,
+  readKeptCreditFacts,
+  readKeptCreditSet,
+  undoKeptCreditInTx,
+  customerOfPayment,
+  withKeptCreditLock,
+} from "./kept-credit-undo"; // W-1899
 import type { PrismaService } from "../prisma/prisma.service";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
@@ -172,6 +191,8 @@ export async function updatePayment(
 ) {
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
   assertStaffPaymentMethod(dto.method, "edit"); // W-1474 R3
+  const voided = await voidThroughOpener(deps, invoiceId, paymentId, dto, opts.user); // W-1899 D3
+  if (voided) return voided;
   const till = await counterPay.voidScope(deps.prisma, invoiceId, opts.user); // SA-750r3 + W-870
   const ids = { invoiceId, paymentId }; // row 752 (SA-843): the payment-ref lock on the NEW key, then the tx
   return withPaymentEditRef(deps.prisma, ids, dto, opts, async (tx, after, edit) => {
@@ -246,7 +267,8 @@ export async function updatePayment(
     assertVoidRowLocked(payment, dto, dated, checkEdit); // B1618: after C6, before M2 and any write
     // W-1503 H-3 M2: after C6, before any write. A void that reversed the stop's advance is final.
     if (payment.status === "VOID" && newPaymentStatus !== "VOID")
-      await assertReopenKeepsRunAdvance(tx, inv.orderId);
+      await assertReopenKeepsRunAdvance(tx, inv.orderId, payment);
+    await assertKeptCreditAmountOpen(tx, payment, amount, newPaymentStatus); // W-1899 D4
 
     const guard = await edit.check(tx, payment, inv.customerId); // a NEW dedupe identity only
     // B1618 (Addendum 2): a stored VOID row writes only its notes (and the status on a reopen); every locked column keeps
@@ -285,11 +307,7 @@ export async function updatePayment(
             ? (inv.status === InvoiceStatus.PAID && inv.paidAt) || new Date()
             : null,
       },
-      include: {
-        customer: { select: { id: true, businessName: true } },
-        items: true,
-        payments: { orderBy: { createdAt: "desc" } },
-      },
+      include: INVOICE_WITH_PAYMENTS,
     });
     after.defer(deps.gateway).emitInvoiceUpdated(deps.prisma.getTenantId(), {
       invoiceId: updated.id,
@@ -313,45 +331,32 @@ export async function deletePayment(
   invoiceId: string,
   paymentId: string,
   user: TillUser,
-  ack?: WriteOffGrowAck,
+  body?: StaffVoidBody,
 ) {
-  const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
-  const till = await counterPay.voidScope(deps.prisma, invoiceId, user); // SA-750r3 + W-870
-  return withAfterCommit(deps.prisma, async (tx, after) => {
-    // PR-2: the Invoice FOR UPDATE lock before the payment row; SA-750r3: the counter close lock first.
-    await counterPay.lock(tx, till);
-    await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId} FOR UPDATE`;
-    const inv = await tx.invoice.findUnique({
-      where: { id: invoiceId },
-      include: { payments: true },
-    });
-    if (!inv) throw new NotFoundException("Invoice not found");
-    if (inv.status === InvoiceStatus.VOID)
-      throw new BadRequestException("Cannot delete payment on voided invoice");
-    const payment = inv.payments.find((p) => p.id === paymentId);
-    if (!payment) throw new NotFoundException("Payment not found");
-    await counterPay.assertOpen(tx, till, payment);
-    // scan-ok: draft-payment-not-void — a same-row already-VOID no-op, never a sibling sum/capacity check.
-    if (payment.status !== "VOID")
-      await deps.svc.voidPaymentInTx(
-        tx,
-        after,
-        invoiceId,
-        paymentId,
-        tz,
-        payAudit.staffVoid(user),
-        "payment-delete",
-        ack,
-      );
-    return tx.invoice.findUnique({
-      where: { id: invoiceId },
-      include: {
-        customer: { select: { id: true, businessName: true } },
-        items: true,
-        payments: { orderBy: { createdAt: "desc" } },
-      },
-    });
-  });
+  return runStaffVoid(deps, invoiceId, paymentId, user, { body, door: "payment-delete" }, (tx) =>
+    tx.invoice.findUnique({ where: { id: invoiceId }, include: INVOICE_WITH_PAYMENTS }),
+  );
+}
+
+/** `voidPayment` (W-1899): the staff void, reporting what it undid when the receipt had kept credit. */
+export async function voidPayment(
+  deps: InvoicePaymentsDeps,
+  invoiceId: string,
+  paymentId: string,
+  user: TillUser,
+  body?: StaffVoidBody,
+) {
+  return runStaffVoid(
+    deps,
+    invoiceId,
+    paymentId,
+    user,
+    { body, door: "payment-void" },
+    async (_tx, undone) => ({
+      success: true as const,
+      ...undone,
+    }),
+  );
 }
 
 /**
@@ -381,7 +386,7 @@ export async function setCheckStatus(
   return checkBounce.runCheckStatusTx(deps.prisma, args, async (tx, after, bounce) => {
     // PR-2: same Invoice FOR UPDATE lock, taken BEFORE touching the payment row and in the same order as the
     // other payment writers. SA-750r3: a BOUNCED counter payment takes the shared close lock first.
-    if (bounce) await checkBounce.lockCheckBounceInTx(tx, bounce);
+    if (bounce) await lockKeptCreditInTx(tx, bounce);
     else await counterPay.lock(tx, till);
     await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${invoiceId} FOR UPDATE`;
     const payment = await tx.invoicePayment.findFirst({
@@ -543,5 +548,230 @@ export async function setCheckStatus(
     const voidDeps = { voidPaymentInTx: deps.svc.voidPaymentInTx.bind(deps.svc) };
     const check = await checkBounce.bounceCheckInTx(voidDeps, tx, after, bounce, { by, now, tz });
     return { success: true, checkStatus: "BOUNCED" as CheckStatus, ...(check && { check }) };
+  });
+}
+
+const INVOICE_WITH_PAYMENTS = {
+  customer: { select: { id: true, businessName: true } },
+  items: true,
+  payments: { orderBy: { createdAt: "desc" } },
+} as const;
+
+/** The void body a staff client sends: the write-off ack and, for a receipt that kept credit, why (W-1899). */
+export type StaffVoidBody = WriteOffGrowAck & { reason?: PaymentVoidClientReason };
+
+/**
+ * W-1899 (panel decision 2026-12-10, D1): THE staff void opener, used by `voidPayment`, `deletePayment` and a PATCH with
+ * status VOID. Order: read the row's customer; the advisory order-merge lock on that customer (the advance apply's lock,
+ * no second one); under it the kept-credit set and till scopes; then ONE transaction under `retryOnTxConflict` with the
+ * kept-credit budget: till locks, invoices FOR UPDATE id-sorted, advances FOR UPDATE, the set re-read, the till window
+ * check on the clicked row, then the table:
+ *
+ *   row not confirmed, or its receipt kept no credit   plain void (the reason sent is recorded)
+ *   confirmed, credit kept, no reason                  409 VOID_REASON_REQUIRED with the impact, nothing written
+ *   ... STAFF_VOID                                     refuse an unreconciled or too wide credit; else undo its uses
+ *                                                      (SOURCE_VOIDED), reverse the advance, THEN void the row
+ *   ... MISAPPLIED                                     void the row only; the credit stays as it is
+ *
+ * An unconfirmed row never runs the undo and never needs a reason: its money never counted as received.
+ */
+export async function runStaffVoid<T>(
+  deps: InvoicePaymentsDeps,
+  invoiceId: string,
+  paymentId: string,
+  user: TillUser,
+  opts: { body?: StaffVoidBody; door: "payment-void" | "payment-delete" },
+  finish: (tx: any, undone: PaymentVoidUndoResult | null) => Promise<T>,
+): Promise<T> {
+  const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
+  const customerId = await customerOfPayment(deps.prisma.forTenant(), invoiceId, paymentId);
+  if (!customerId) throw new NotFoundException("Payment not found");
+  const voidDeps = { voidPaymentInTx: deps.svc.voidPaymentInTx.bind(deps.svc) };
+  const reason = opts.body?.reason;
+  return withKeptCreditLock(customerId, async () => {
+    const plan = await planKeptCredit(deps.prisma, paymentId, user);
+    if (!plan) throw new NotFoundException("Payment not found");
+    const till = plan.scopes.get(invoiceId) ?? null; // SA-750r3 + W-870 (VOID_SALE), judged in the plan
+    return retryOnTxConflict(`staff void ${paymentId}`, () =>
+      withAfterCommit(
+        deps.prisma,
+        async (tx, after) => {
+          await lockKeptCreditInTx(tx, plan);
+          if (opts.door === "payment-delete") {
+            const inv = await tx.invoice.findUnique({
+              where: { id: invoiceId },
+              select: { status: true },
+            });
+            if (!inv) throw new NotFoundException("Invoice not found");
+            if (inv.status === InvoiceStatus.VOID)
+              throw new BadRequestException("Cannot delete payment on voided invoice");
+          }
+          const payment = await tx.invoicePayment.findFirst({
+            where: { id: paymentId, invoiceId },
+          });
+          if (!payment) throw new NotFoundException("Payment not found");
+          // scan-ok: draft-payment-not-void — a same-row already-VOID no-op of a delete, never a sibling sum/capacity check.
+          if (opts.door === "payment-delete" && payment.status === "VOID") return finish(tx, null);
+          await counterPay.assertPaymentOpen(tx, till, invoiceId, paymentId);
+          const impact = keptCreditImpact(await readKeptCreditFacts(tx, plan.set), payment.status);
+          let undone: PaymentVoidUndoResult | null = null;
+          if (impact.reasonRequired) {
+            if (!reason)
+              throw new ConflictException({
+                code: API_ERROR_CODES.VOID_REASON_REQUIRED,
+                message: `This payment left ${impact.credit.toFixed(2)} of credit. Say whether the money never arrived or went on the wrong invoice.`,
+                impact,
+              });
+            if (reason === "STAFF_VOID") {
+              if (!impact.reconciled)
+                throw new ConflictException({
+                  code: API_ERROR_CODES.KEPT_CREDIT_UNRECONCILED,
+                  message:
+                    "The credit this payment left does not add up to what it paid since (it may have been paid back). Nothing was changed.",
+                  impact,
+                });
+              if (impact.tooWide)
+                throw new ConflictException({
+                  code: API_ERROR_CODES.KEPT_CREDIT_TOO_WIDE,
+                  message: `This credit paid ${impact.useCount} invoices, more than one void can reopen (${impact.maxUses}). Remove the credit from some invoices first. Nothing was changed.`,
+                  useCount: impact.useCount,
+                  maxUses: impact.maxUses,
+                });
+              const r = await undoKeptCreditInTx(voidDeps, tx, after, plan, {
+                by: user,
+                now: new Date(),
+                tz,
+                reason: "SOURCE_VOIDED",
+                door: opts.door,
+                note: "payment voided as never received",
+              });
+              undone = r && {
+                voidedUseIds: r.voidedUseIds,
+                skippedUseIds: r.skippedUseIds,
+                reversedAdvanceIds: r.advances
+                  .filter((a) => !a.alreadyFrozen)
+                  .map((a) => a.advanceId),
+              };
+            }
+          }
+          await deps.svc.voidPaymentInTx(
+            tx,
+            after,
+            invoiceId,
+            paymentId,
+            tz,
+            { ...payAudit.staffVoid(user), reason: reason ?? "STAFF_VOID" },
+            opts.door,
+            opts.body,
+          );
+          return finish(tx, undone);
+        },
+        { timeout: KEPT_CREDIT_TX_BUDGET_MS },
+      ),
+    );
+  });
+}
+
+/** `GET /invoices/:id/payments/:paymentId/void-impact`: what a staff void of this row would reopen. Read-only. */
+export async function getPaymentVoidImpact(
+  deps: InvoicePaymentsDeps,
+  invoiceId: string,
+  paymentId: string,
+): Promise<PaymentVoidImpact> {
+  const db = deps.prisma.forTenant();
+  const row = await db.invoicePayment.findFirst({
+    where: { id: paymentId, invoiceId },
+    select: { status: true },
+  });
+  const set = row ? await readKeptCreditSet(db, paymentId) : null;
+  if (!row || !set) throw new NotFoundException("Payment not found");
+  return keptCreditImpact(await readKeptCreditFacts(db, set), row.status);
+}
+
+/** The fields a PATCH with status VOID may not carry besides amount and method: void and edit are separate (D3). */
+const EDIT_FIELDS_WITH_VOID = [
+  "reference",
+  "checkNumber",
+  "checkDate",
+  "bankName",
+  "notes",
+  "paidAt",
+  "settledAt",
+  "bankCharges",
+] as const;
+
+/**
+ * W-1899 D3: a PATCH with status VOID on a stored non-VOID row is a staff void, through the one opener (no reason: an
+ * unconfirmed row needs none, and a confirmed row whose receipt kept credit is refused with the impact). Its amount
+ * (rounded on both sides) and method must equal the stored row and no other edit field may be sent. Null: not a void.
+ */
+async function voidThroughOpener(
+  deps: InvoicePaymentsDeps,
+  invoiceId: string,
+  paymentId: string,
+  dto: UpdatePaymentDto,
+  user: Parameters<typeof counterPay.voidScope>[2],
+) {
+  // scan-ok: draft-payment-not-void — the edit's own requested status, never a sibling sum or capacity check.
+  if (dto.status !== "VOID") return null;
+  const stored = await deps.prisma
+    .forTenant()
+    .invoicePayment.findFirst({ where: { id: paymentId, invoiceId } });
+  // scan-ok: draft-payment-not-void — one row's own status (stored -> written), never a sibling sum.
+  if (!stored || stored.status === "VOID") return null;
+  const same =
+    roundMoney(dto.amount) === roundMoney(Number(stored.amount)) &&
+    dto.method === stored.method &&
+    !EDIT_FIELDS_WITH_VOID.some(
+      (k) => (dto as unknown as Record<string, unknown>)[k] !== undefined,
+    );
+  if (!same)
+    throw new ConflictException({
+      code: API_ERROR_CODES.PAYMENT_VOID_EDIT_MIXED,
+      message:
+        "Void and edit are separate. Void the payment as it is, or save your edit without voiding.",
+    });
+  return runStaffVoid(
+    deps,
+    invoiceId,
+    paymentId,
+    user as TillUser,
+    { door: "payment-void" },
+    (tx) => tx.invoice.findUnique({ where: { id: invoiceId }, include: INVOICE_WITH_PAYMENTS }),
+  );
+}
+
+/**
+ * W-1899 D4, under the invoice lock: on a confirmed row whose receipt kept credit (an advance sourced to its group that
+ * is not reversed) a changed amount, or a PAID to DRAFT un-confirm, is 409 KEPT_CREDIT_AMOUNT_LOCKED. Lowering the
+ * amount would leave the credit standing for money that never arrived as recorded; the way is "Void and record the
+ * receipt again". Every other field saves.
+ */
+async function assertKeptCreditAmountOpen(
+  tx: any,
+  payment: { id: string; status: string; amount: unknown; paymentGroupId: string | null },
+  amount: number,
+  newStatus: string,
+) {
+  if (payment.status !== "PAID") return;
+  const changed = roundMoney(Number(payment.amount)) !== amount || newStatus !== "PAID";
+  if (!changed) return;
+  const ids = payment.paymentGroupId
+    ? (
+        await tx.invoicePayment.findMany({
+          where: { paymentGroupId: payment.paymentGroupId },
+          select: { id: true },
+        })
+      ).map((r: { id: string }) => r.id)
+    : [payment.id];
+  const kept = await tx.advancePayment.findFirst({
+    where: { sourcePaymentId: { in: ids }, ...NOT_REVERSED_ADVANCE_WHERE },
+    select: { id: true },
+  });
+  if (!kept) return;
+  throw new ConflictException({
+    code: API_ERROR_CODES.KEPT_CREDIT_AMOUNT_LOCKED,
+    message:
+      "This payment left credit, so its amount can't be edited in place. Void it and record the receipt again.",
   });
 }
