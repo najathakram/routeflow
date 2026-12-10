@@ -135,6 +135,7 @@ function resetAndSeedDelegates(): string[] {
 const L = "wipe-tenant-fresh-start.js NUKE_MODELS";
 const GAP =
   "pre-existing gap: model is missing from NUKE_MODELS (a tenant holding rows fails P2003)";
+const SA1552_EDGES = ["Customer", "Return", "AdvancePayment", "CreditNote", "Invoice", "Order"];
 const ALLOWED_PREEXISTING = new Map<string, string>([
   [`${L}|Invoice|CommissionAccrual`, GAP],
   [`${L}|Order|Return`, "pre-existing order gap: `returnRecord` is listed AFTER `order`"],
@@ -177,6 +178,13 @@ describe("wipe / fresh-start order lists respect RESTRICT FKs (SA-594)", () => {
       );
     });
   }
+
+  it("SA-1552: customerRefund is in NUKE_MODELS ahead of every model its RESTRICT FKs point at", () => {
+    const order = nukeModels();
+    const at = order.indexOf("CustomerRefund");
+    expect(at).toBeGreaterThanOrEqual(0);
+    for (const m of SA1552_EDGES) expect(order.indexOf(m)).toBeGreaterThan(at);
+  });
 
   it("reset-and-seed.ts is excluded because its list names delegates that are not models", () => {
     expect(resetAndSeedDelegates().filter((m) => !byName.has(m)).length).toBeGreaterThan(0);
