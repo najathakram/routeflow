@@ -68,7 +68,15 @@ async function boot(row: ReturnType<typeof invoice>) {
       oversellReaderOffProvider,
       { provide: InvoicesService, useValue: { findOne } },
       { provide: InvoicePdfService, useValue: { getOrGenerate: jest.fn() } },
-      { provide: PrismaService, useValue: { forTenant: () => ({ invoice: { update } }) } },
+      {
+        provide: PrismaService,
+        useValue: {
+          forTenant: () => ({
+            invoice: { update, findMany: async () => [] },
+            auditLog: { findMany: async () => [] },
+          }),
+        },
+      },
       { provide: FeatureConfigService, useValue: { getEffectiveMode: async () => "on" } },
       ...[
         BuyerService,

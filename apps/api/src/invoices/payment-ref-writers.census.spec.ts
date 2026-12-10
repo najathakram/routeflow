@@ -365,7 +365,7 @@ describe("W-769: the confirmed-basis axis (S1/S2)", () => {
 
   it("S1 every real-money writer file reaches it; the stored-value appliers do not (they stay on capacity)", () => {
     for (const f of [
-      "invoices/invoices.service.ts",
+      "invoices/invoice-find-one.ts", // W-1898: the service reached it only through findOne (withNoLongerFits on the payment rows), moved verbatim
       "invoices/invoice-payments.ts", // hygiene C1b: moved to invoice-payments.ts (recordPayment / updatePayment bodies)
       "invoices/standalone-payment-writer.ts",
       "invoices/delivery-payment-writer.ts",

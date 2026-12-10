@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -11,7 +10,6 @@ import { sendAfterCommit } from "./send-after-commit";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
-import { withNoLongerFits } from "./confirmed-basis";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import * as unitAware from "../orders/unit-aware-guard";
 import {
@@ -55,14 +53,8 @@ import {
   discountModeOf,
   stampDiscountMode,
 } from "../common/discount-tax-mode";
-import { deriveInvoiceDetailFields } from "./invoice-detail-read";
-import { readInvoiceRevisions, revisionFieldsOf, revisionSides } from "./invoice-revisions";
+import { readInvoiceRevisions, revisionSides } from "./invoice-revisions";
 import * as du from "./invoice-display-unit"; // SA-827 display units
-import {
-  HANDOVER_SOLD_BY_SELECT,
-  seesHandOverStamp,
-  stampHandedOverBy,
-} from "../orders/handover-stamp";
 import { relinkExactPairs } from "./invoice-line-relink";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import { recomputeOrderFromInvoices } from "./order-backsync";
@@ -77,8 +69,6 @@ import {
 } from "./invoice-edit-plan";
 import { assertWholeSaleDraftNotBelowDelivered } from "./whole-sale-draft-guard";
 import { assertCustomPricesAllowed } from "../orders/staff-override";
-import { redactUpsellForCustomer } from "../common/upsell-redaction";
-import { invoiceDetailFor } from "../common/staff-only-fields";
 import { CONFIRMED_PAYMENT, splitConfirmed, sumConfirmed } from "./payment-predicates";
 import { reconcileDeliveredOrdersInTx as reconcileDeliveredOrdersInTxImpl } from "./delivered-reconcile";
 import { packAtSaleByProduct, priorUnitsPerBoxMap, toSaleLedgerLines } from "./pack-at-sale";
@@ -98,7 +88,6 @@ import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
 import { settledAtShipment } from "../orders/order-status-invoicing";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
-import { resolvePendingMirror } from "./pending-mirror";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import {
   guardedEmail,
@@ -110,12 +99,12 @@ import {
 } from "./invoice-send-state";
 import { sendInvoiceStaffCopy } from "./invoice-staff-copy";
 import { resolveInvoiceCc } from "./invoice-cc-send";
-import { resolveInvoiceVariant } from "./invoice-stage";
 import { fingerprintOfSnapshot, readSendSnapshot, runSendCredits } from "./invoice-send-snapshot";
 import { orderShipmentFields, writeInvoiceTracking } from "./order-shipment-fields";
-import { InvoiceStatus, NotificationEvent, OrderStatus, Prisma, UserRole } from "@prisma/client";
+import { InvoiceStatus, NotificationEvent, OrderStatus, Prisma } from "@prisma/client";
 import type { InvoiceKpiSummary } from "@routeflow/types";
 import { computeInvoiceKpiSummary } from "./invoice-kpi-summary";
+import { findInvoiceOne } from "./invoice-find-one";
 import { invoicePaymentKey, keyedPayment, standalonePaymentKey } from "./payment-idempotency";
 import { IdempotencyService } from "../common/idempotency.service";
 import { invoiceCreateReplay } from "./invoice-create-replay";
@@ -133,7 +122,6 @@ import {
 import { CreatePartialInvoiceDto } from "./dto/create-partial-invoice.dto";
 import type { UpdateInvoiceDto } from "./dto/update-invoice.dto";
 import { ListInvoicesDto } from "./dto/list-invoices.dto";
-import { listRowFlags } from "./invoice-row-flags";
 import { listInvoices } from "./invoice-list";
 import { UpdateShipmentDto } from "../orders/dto/update-shipment.dto";
 import { resolveShipmentText } from "../orders/shipment-text";
@@ -163,7 +151,6 @@ import { countOrdersInvoices, tenantPreferredRate } from "./stored-tax-state";
 import { buildInvoiceEmailPayload } from "./invoice-email-payload";
 import {
   copyInvoicePositions,
-  invoiceLinesInOrder,
   restampKeptTail,
   stampEditedPositions,
   stampFromOrder,
@@ -174,7 +161,6 @@ import {
   ORDER_LINE_INCLUDE,
   displayLineDescription,
   orderLineInvoiceDescription,
-  withFamilyNames,
 } from "./invoice-line-name";
 import * as grouping from "./invoice-line-grouping"; // W-1485: seed, label, carry
 import { retakeDuplicateTaxRates } from "./duplicate-tax-rates";
@@ -302,7 +288,7 @@ import {
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms, type InvoiceTermsInput, type TermsActor } from "./invoice-terms-edit";
-import { invoiceStaffDetailFields, readCorrectIssued } from "./invoice-edit-policy";
+import { readCorrectIssued } from "./invoice-edit-policy";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import {
   reopenInvoiceFlow,
@@ -2622,13 +2608,13 @@ export class InvoicesService {
     return this.numbering.reserveNext("INVOICE", { year, tenantId, ...(tx ? { tx } : {}) });
   }
 
-  async findAll(query: ListInvoicesDto, user?: JwtPayload) {
+  async findAll(query: ListInvoicesDto, user?: JwtPayload, opts?: { excludeIds?: string[] }) {
     // SA-065: the list page lives in invoice-list.ts (size ratchet), like the KPI tiles below.
     const deps = {
       prisma: this.prisma,
       resolveTenantInvoiceDefaults: () => this.resolveTenantInvoiceDefaults(),
     };
-    return listInvoices(deps, query, user);
+    return listInvoices(deps, query, user, opts);
   }
 
   /** B12: the invoices page's KPI tiles live in invoice-kpi-summary.ts (size ratchet). */
@@ -2645,110 +2631,14 @@ export class InvoicesService {
   }
 
   async findOne(id: string, user?: JwtPayload) {
-    const inv = await this.prisma.forTenant().invoice.findUnique({
-      where: { id }, // discount-source: exempt (selects order.createdAt and estimate.createdAt below, for discountModeOf(inv))
-      include: {
-        customer: {
-          select: {
-            id: true,
-            isWalkIn: true, // SA-1197 C7: the account block fails closed without it
-            businessName: true,
-            contactName: true,
-            phone: true,
-            mobile: true,
-            email: true,
-          },
-        },
-        items: {
-          include: {
-            components: { orderBy: { position: "asc" } }, // #2717 M3: frozen sub-lines
-            product: {
-              select: { id: true, unit: true, unitsPerBox: true, ...LINE_NAME_PRODUCT_SELECT },
-            },
-            // RF-2-lite: surface the regulated category/subcategory NAME so clients can
-            // label regulated lines (previously only the trackedCategoryId was returned).
-            trackedCategory: {
-              select: { id: true, name: true, taxType: true, invoiceTreatment: true },
-            },
-            trackedSubcategory: { select: { id: true, name: true } },
-          },
-        },
-        payments: {
-          orderBy: { createdAt: "desc" },
-          include: {
-            creditNote: {
-              select: {
-                id: true,
-                creditNoteNumber: true,
-                reason: true,
-                amount: true,
-                amountUsed: true,
-                status: true,
-              },
-            },
-          },
-        },
-        // The web invoice page gates Edit/Send for an order-linked DRAFT until the
-        // order is delivered (the "pending mirror"). Surface the order's status here.
-        order: {
-          select: {
-            status: true,
-            orderNumber: true,
-            fulfillPath: true,
-            shippedAt: true,
-            // row 342: "Handed over by Pat · main · 11:14 AM" (the cashier relation is staff only)
-            registerKey: true,
-            deliveredAt: true,
-            createdAt: true, // SA-1141: the order is the source of an order-linked invoice's discount mode
-            // CQ-26: a counter sale paid at the till shows no terms / due date (the web decides; nothing is stored differently)
-            counterSale: true,
-            ...(seesHandOverStamp(user) ? { soldBy: HANDOVER_SOLD_BY_SELECT } : {}),
-          },
-        },
-        estimate: { select: { createdAt: true } },
-      },
-    });
-    if (!inv) throw new NotFoundException("Invoice not found");
-    if (user?.role === UserRole.CUSTOMER) {
-      const customer = await this.prisma
-        .forTenant()
-        .customer.findFirst({ where: { userId: user.sub } });
-      if (!customer || inv.customerId !== customer.id) throw new ForbiddenException();
-      if (inv.status === InvoiceStatus.DRAFT) throw new NotFoundException("Invoice not found");
-      // A customer must never see an upsell's base price on their invoice.
-      redactUpsellForCustomer(inv);
-    }
-    // Rides the payload (/settings/invoice is staff-only), so a CUSTOMER viewer honours the layout too.
-    const layout = await readInvoiceLayout(this.systemConfig); // + SA-1197: the account block's switch
-    stampHandedOverBy(inv.order, user); // row 342: staff only (`invoiceDetailFor` drops `order` for a buyer)
-    await iGate.stampOverrideNames(this.prisma.forTenant(), inv.items, user); // row 510: staff only
-    const db = this.prisma.forTenant();
-    return invoiceDetailFor(user, {
-      ...inv,
-      discountTaxBase: discountModeOf(inv), // SA-1141 R7: the footers read the mode, never the clock
-      ...deriveInvoiceDetailFields(
-        inv,
-        new Date(),
-        (await this.resolveTenantInvoiceDefaults()).timezone,
-      ),
-      ...(await revisionFieldsOf(db, id)), // IF-2b: revisedAt, and revisionCount (money edits only)
-      items: withFamilyNames(
-        invoiceLinesInOrder(await du.itemsWithDisplayUnits(db, inv, this.entitlements)),
-      ), // SA-1058; #2717 M3 + SA-827; the order reads the stored text, the family name composes after it
-      payments: withNoLongerFits(inv).payments, // W-769: each row's derived noLongerFits flag
-      hideOriginalPrice: layout.hideOriginalPrice,
-      hidePerPiece: layout.hidePerPiece,
-      showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: the page prints the summary only when on
-      accountBlock: await acct.detailAccountBlock(this.prisma, inv, layout), // SA-1197: staff only until PR-2
-      ...listRowFlags(inv), // row 401 paidAtSale + SA-1026 toCollect
-      pendingMirror: await resolvePendingMirror(this.featureConfig, inv.tenantId, inv, inv.order),
-      // F3: the server's default PDF stage (a shipment invoice is FINAL); clients read it, never re-derive.
-      pdfVariant: await resolveInvoiceVariant(this.featureConfig, inv.tenantId, inv, inv.order),
-      // #2088: the tracked send state ("emailed, modified since") and the pre-delivery lock, staff only.
-      ...(user?.role === UserRole.CUSTOMER
-        ? {}
-        : await invoiceStaffDetailFields(this.prisma, this.featureConfig, user, inv)), // + SA-1508 editAction / editBlocked
-    });
+    // The detail read lives in invoice-find-one.ts (size ratchet, W-1898); the tenant-defaults lookup stays here.
+    const { prisma, systemConfig, featureConfig, entitlements } = this;
+    const resolveTenantInvoiceDefaults = () => this.resolveTenantInvoiceDefaults();
+    return findInvoiceOne(
+      { prisma, systemConfig, featureConfig, entitlements, resolveTenantInvoiceDefaults },
+      id,
+      user,
+    );
   }
 
   /** IF-2p: the read-only "What changes" step of `update()` (no lock, no write; invoice-edit-preview.ts). */

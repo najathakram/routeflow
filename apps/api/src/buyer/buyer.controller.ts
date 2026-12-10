@@ -47,6 +47,7 @@ import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
 import { ChangeRequestsService } from "../orders/change-requests.service";
 import { CreateChangeRequestDto } from "../orders/dto/create-change-request.dto";
 import { InvoicesService } from "../invoices/invoices.service";
+import { neverIssuedVoidIds } from "./buyer-invoice-visibility";
 import { InvoicePdfService } from "../invoices/invoice-pdf.service";
 import { StatementService } from "./statement.service";
 import { StatementPdfService } from "./statement-pdf.service";
@@ -268,9 +269,14 @@ export class BuyerController {
       statuses: visible,
       customerId: ctx.customerId,
     };
+    // W-1901: a draft voided before it was ever issued is hidden like a DRAFT (one predicate, buyer-invoice-visibility.ts).
+    const hidden = await neverIssuedVoidIds(this.prisma.forTenant(), {
+      customerId: ctx.customerId,
+    });
     const result = await this.invoicesService.findAll(
       buyerQuery,
       makePseudoUser({ ...ctx, role: UserRole.OPERATOR }),
+      { excludeIds: [...hidden] },
     );
     // The OPERATOR pseudo-user also skips the service's customer-facing pass, so apply it here:
     // no staff-only fields, and confirmed (PAID) payment rows only (balances are already derived).
@@ -296,6 +302,10 @@ export class BuyerController {
     // #2142 N1: a DRAFT is the seller's unissued working copy: to the buyer it does not exist yet
     // (the same 404 as a missing id), and opening it must not mark it viewed.
     if (invoice.status === InvoiceStatus.DRAFT) {
+      throw new NotFoundException("Invoice not found");
+    }
+    // W-1901: the same 404 for a draft voided before it was ever issued (and no viewedAt stamp).
+    if ((await neverIssuedVoidIds(this.prisma.forTenant(), { id })).has(id)) {
       throw new NotFoundException("Invoice not found");
     }
     // Mark as viewed if not already
