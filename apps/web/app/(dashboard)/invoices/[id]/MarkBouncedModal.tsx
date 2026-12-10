@@ -3,6 +3,7 @@
 import * as React from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button, Modal } from "@routeflow/ui/web";
+import { WriteButton } from "@/lib/read-only-gate";
 import { fmt } from "@/lib/formatting";
 import { roundMoney } from "@routeflow/pricing";
 import {
@@ -57,9 +58,9 @@ export function MarkBouncedModal({
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>
-          <Button variant="danger" type="submit" form="mark-bounced-form" loading={isPending}>
+          <WriteButton variant="danger" type="submit" form="mark-bounced-form" loading={isPending}>
             Mark Bounced
-          </Button>
+          </WriteButton>
         </>
       }
     >
