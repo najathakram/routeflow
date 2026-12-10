@@ -193,6 +193,7 @@ describe("RoutesService — F11 run cancel/skip pins (no REG- token; excluded fr
       "CASH",
       null, // SA-967: the catalog loaded before the tx (null in this fixture)
       null, // SA-1029: the base words loaded before the tx (null in this fixture)
+      { via: "STAFF", userId: "user-op" },
       expect.objectContaining({ runId: "run-1", stopId: "stop-1" }),
     );
   });

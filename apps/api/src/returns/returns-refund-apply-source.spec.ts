@@ -17,6 +17,7 @@ import { NumberingService } from "../import/numbering.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 
 const SENT_INVOICE = {
   id: "inv-1",
@@ -103,7 +104,7 @@ describe("ReturnsService.processRefund applies the store credit to its own sourc
     });
     prisma.creditNote.findUnique.mockResolvedValue({ amount: 40, amountUsed: 40 });
     const res: any = await service.processRefund("ret-1");
-    expect(creditNotes.applyToInvoice).toHaveBeenCalledWith("cn-1", "inv-1");
+    expect(creditNotes.applyToInvoice).toHaveBeenCalledWith("cn-1", "inv-1", SYSTEM_RECORDER);
     expect(res.creditApplied).toEqual({
       invoiceNumber: "INV-1",
       applied: 40,

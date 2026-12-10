@@ -1,4 +1,5 @@
 import "reflect-metadata";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Test, TestingModule } from "@nestjs/testing";
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -92,7 +93,7 @@ describe("CustomersService.applyAdvancePaymentToInvoice — customer match (B808
     service = module.get(CustomersService);
     const target = service as unknown as { applyAdvancePaymentToInvoice: ApplyFn };
     apply = (apId, dto, routeCustomerId) =>
-      target.applyAdvancePaymentToInvoice(apId, dto, routeCustomerId);
+      target.applyAdvancePaymentToInvoice(apId, dto, routeCustomerId, TEST_RECORDER);
     // W-1556: the apply debits through one conditional write; by default it matches.
     prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 });
   });
@@ -248,11 +249,12 @@ describe("CustomersController.applyAdvancePayment passes the route customer (B80
     controller.customersService = { applyAdvancePaymentToInvoice: jest.fn().mockReturnValue("ok") };
     const dto = { invoiceId: "inv-1", amount: 10 };
 
-    expect(controller.applyAdvancePayment("cust-a", "ap-1", dto)).toBe("ok");
+    expect(controller.applyAdvancePayment("cust-a", "ap-1", dto, { sub: "u-1" })).toBe("ok");
     expect(controller.customersService.applyAdvancePaymentToInvoice).toHaveBeenCalledWith(
       "ap-1",
       dto,
       "cust-a",
+      { via: "STAFF", userId: "u-1" },
     );
   });
 });

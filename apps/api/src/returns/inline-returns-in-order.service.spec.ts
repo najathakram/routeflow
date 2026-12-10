@@ -20,6 +20,7 @@ import { IdempotencyService } from "../common/idempotency.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
+import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 
 const user = (role: string, sub = "u1"): JwtPayload =>
   ({ sub, role, tenantId: "t1", tenantSlug: "acme", status: "ACTIVE" }) as JwtPayload;
@@ -215,7 +216,12 @@ describe("InlineReturnsService in-transaction core (#2094)", () => {
       expect(prisma.orderCreditNote.create).toHaveBeenCalledWith({
         data: { orderId: "ord-new", creditNoteId: "cn-1", amount: 30 },
       });
-      expect(creditNotes.settleOrderCreditsInTx).toHaveBeenCalledWith(tx, "ord-new", "test-tenant");
+      expect(creditNotes.settleOrderCreditsInTx).toHaveBeenCalledWith(
+        tx,
+        "ord-new",
+        SYSTEM_RECORDER,
+        "test-tenant",
+      );
       expect(out.minted).toMatchObject({ id: "cn-1" });
       // The reserved number is used as-is: nothing reserves a second CREDIT_NOTE number in the tx.
       expect(numbering.reserveNext).not.toHaveBeenCalledWith("CREDIT_NOTE", expect.anything());

@@ -38,6 +38,7 @@ import { StripeConnectService } from "../stripe-connect/stripe-connect.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { createMockPrisma } from "../testing/prisma-mock";
+import { BUYER_CARD_RECORDER } from "../invoices/payment-row-writer";
 
 function graftBuyerPaymentRequest(prisma: ReturnType<typeof createMockPrisma>) {
   const model = {
@@ -587,6 +588,7 @@ describe("PaymentRequestsService", () => {
           source: "STRIPE_SETTLE", // SA-1124 PR-1b: money that already moved at the processor
           allocationCheck: "WITHIN_BALANCE",
           onDisplaced: expect.any(Function),
+          by: BUYER_CARD_RECORDER,
           capturedExternally: expect.objectContaining({ source: "STRIPE" }),
         },
       );
@@ -615,6 +617,7 @@ describe("PaymentRequestsService", () => {
           source: "STRIPE_SETTLE", // SA-1124 PR-1b: money that already moved at the processor
           allocationCheck: "WITHIN_BALANCE",
           onDisplaced: expect.any(Function),
+          by: BUYER_CARD_RECORDER,
           capturedExternally: expect.objectContaining({ source: "STRIPE" }),
         },
       );
@@ -642,6 +645,7 @@ describe("PaymentRequestsService", () => {
           source: "STRIPE_SETTLE", // SA-1124 PR-1b: money that already moved at the processor
           allocationCheck: "WITHIN_BALANCE",
           onDisplaced: expect.any(Function),
+          by: BUYER_CARD_RECORDER,
           capturedExternally: expect.objectContaining({ source: "STRIPE" }),
         },
       );
@@ -928,6 +932,8 @@ describe("PaymentRequestsService", () => {
           source: "STAFF_ALLOCATION", // SA-1124 PR-1b: a staff approval is gated
           allocationCheck: "WITHIN_BALANCE",
           inTx: expect.any(Function),
+          by: { via: "BUYER_ONLINE", userId: "user-1" },
+          refDedupe: undefined,
         });
       });
 
