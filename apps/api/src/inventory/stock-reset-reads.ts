@@ -9,6 +9,29 @@ import { resetScopeWhere } from "./stock-reset-resolver";
 import { STOCK_RESET_LIMITS } from "./stock-reset-scope";
 import type { StockResetScope } from "@routeflow/types";
 
+/** `{ a: true, b: true }` for the named columns. */
+const columns = (...names: string[]) => Object.fromEntries(names.map((n) => [n, true]));
+const PRODUCT_COLUMNS = columns(
+  "id",
+  "name",
+  "kind",
+  "isActive",
+  "isTobacco",
+  "trackedCategoryId",
+  "currentStock",
+  "averageCost",
+  "standardCost",
+  "costingMethod",
+  "unitsPerBox",
+  "unit",
+  "packLabel",
+  "baseUnitLabel",
+);
+const tenantRelations = (tenantId: string) => ({
+  units: { where: { tenantId }, select: { label: true, factorToBase: true } },
+  variants: { where: { tenantId, isActive: true }, select: { id: true }, take: 1 },
+});
+
 /** The products in the scope (id order), or 400 RESET_TOO_MANY_PRODUCTS above the cap. Every relation is pinned to the tenant. */
 export async function readResetProducts(db: any, tenantId: string, scope: StockResetScope) {
   const where = await resetScopeWhere(db, scope, tenantId);
@@ -22,24 +45,7 @@ export async function readResetProducts(db: any, tenantId: string, scope: StockR
   return db.product.findMany({
     where,
     orderBy: { id: "asc" },
-    select: {
-      id: true,
-      name: true,
-      kind: true,
-      isActive: true,
-      isTobacco: true,
-      trackedCategoryId: true,
-      currentStock: true,
-      averageCost: true,
-      standardCost: true,
-      costingMethod: true,
-      unitsPerBox: true,
-      unit: true,
-      packLabel: true,
-      baseUnitLabel: true,
-      units: { where: { tenantId }, select: { label: true, factorToBase: true } },
-      variants: { where: { tenantId, isActive: true }, select: { id: true }, take: 1 },
-    },
+    select: { ...PRODUCT_COLUMNS, ...tenantRelations(tenantId) },
   });
 }
 
