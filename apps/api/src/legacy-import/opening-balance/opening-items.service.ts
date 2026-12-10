@@ -166,7 +166,8 @@ export class OpeningItemsService {
       if (live?.status === "CONFIRMED") {
         throw new ConflictException({
           code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE,
-          message: "The opening balances were already confirmed; add a late item one at a time.",
+          message:
+            "Opening balances are already posted. Add a missed invoice from the customer's page.",
         });
       }
       const batch = live

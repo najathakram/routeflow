@@ -28,7 +28,7 @@ function heldReason(c: HeldCustomer): string {
     case "CUSTOMER_REMOVED":
       return "Customer was deleted after upload.";
     case "TOTALS_DIFFER":
-      return `Totals differ by ${amount}. Your file says ${money(c.sourceNetCents)}; open items add up to ${money(c.stagedNetCents)}.`;
+      return `Your total is ${money(c.sourceNetCents)}, but the invoices add up to ${money(c.stagedNetCents)} (${amount} apart). Check the report, then upload it again.`;
     case "MONEY_SINCE_CUTOVER":
       return `${amount} received since the cutover day is not yet applied. Confirm it is not already in your file.`;
     case "AMOUNT_TOO_LARGE":
@@ -41,7 +41,7 @@ function heldReason(c: HeldCustomer): string {
 }
 
 /** IF-3b PR6: the dry-run text an owner reads before a live post. Nothing in it writes or reserves anything. */
-export function renderDryRunText(plan: OpeningPlan, businessName: string): string {
+export function renderDryRunText(plan: OpeningPlan, _businessName: string): string {
   const posting = plan.customers.filter(isPostingCustomer);
   const held = plan.customers.filter((c): c is HeldCustomer => c.hold !== null);
   const heldItems = held.flatMap(willPostItems);
@@ -49,7 +49,7 @@ export function renderDryRunText(plan: OpeningPlan, businessName: string): strin
   const heldCents = held.reduce((sum, c) => sum + c.sourceNetCents, 0);
   const invoiceCents = net(posting.flatMap(willPostItems).filter((i) => i.kind === "INVOICE"));
   return [
-    `Dry run for ${businessName}. Nothing has been posted.`,
+    "Preview. Nothing has been posted yet.",
     `Will post: ${plan.totals.invoices} invoices (${money(invoiceCents)}) for ${posting.length} customers.`,
     `Already past due on posting: ${plan.totals.pastDue} invoices. They will show as Overdue straight away.`,
     `Held: ${held.length} customers (${heldItems.length} items, ${money(heldCents)}). Held customers are not posted.`,

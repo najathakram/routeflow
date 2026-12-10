@@ -78,6 +78,14 @@ const COLUMNS = {
   txnId: ["transaction id", "txn id"],
 } as const;
 const REQUIRED = ["customer", "number", "date", "due", "balance"] as const;
+/** The column names a person reads in the report, by key. */
+const COLUMN_LABELS: Record<(typeof REQUIRED)[number], string> = {
+  customer: "Customer",
+  number: "Number",
+  date: "Date",
+  due: "Due Date",
+  balance: "Open Balance",
+};
 
 /** The one declared order of an open-items file. */
 export const OPEN_ITEMS_DATE_ORDER: DateOrder = "MDY";
@@ -154,7 +162,7 @@ export async function readOpenItems(
       if (missing.length > 0) {
         throw new LegacyParseError(
           "UNKNOWN_SHAPE",
-          `An open-items file needs the columns Customer, Number, Date, Due Date and Open Balance (missing: ${missing.join(", ")}).`,
+          `This report needs the columns Customer, Number, Date, Due Date and Open Balance. Missing: ${missing.map((k) => COLUMN_LABELS[k]).join(", ")}.`,
           1,
         );
       }
