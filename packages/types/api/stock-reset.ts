@@ -148,4 +148,12 @@ export interface StockResetApplyOutcome {
   openCounts: StockResetOpenCount[];
   /** True when this id had already been applied: nothing new was written. */
   alreadyCommitted?: boolean;
+  /** Earlier resets of this business that stopped part-way and were older than the stale limit, with what became of each. */
+  staleResets?: StockResetStaleOutcome[];
+}
+
+/** FINISHED: it had stock movements, so this reset completed it. DISCARDED: it had none. LEFT: the caller may not reset its scope. */
+export interface StockResetStaleOutcome {
+  sessionId: string;
+  result: "FINISHED" | "DISCARDED" | "LEFT";
 }

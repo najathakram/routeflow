@@ -486,6 +486,8 @@ export const API_ERROR_CODES = {
   // Row 562 S2b: the request id names a count that is not this exact reset (another body, an ordinary count, another
   // business, or a discarded session; `nothingChanged` says whether any stock moved). 409.
   RESET_REQUEST_ID_TAKEN: "RESET_REQUEST_ID_TAKEN",
+  // Row 562 S2b: this reset is still running (a second tab or a quick retry). 409 with the `sessionId`.
+  RESET_IN_PROGRESS: "RESET_IN_PROGRESS",
   // Row 562 S2b: the products the reset would change differ from the preview (a product joined, left or changed). 409,
   // nothing was written; preview again.
   RESET_SCOPE_CHANGED: "RESET_SCOPE_CHANGED",

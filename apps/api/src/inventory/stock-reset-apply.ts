@@ -8,7 +8,12 @@
  *
  * Every read goes through `forTenant()`; every relation it follows is pinned to the same tenant (B1211).
  */
-import { BadRequestException, ConflictException, Injectable } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+} from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { createHash } from "node:crypto";
 import { unitNameKey } from "@routeflow/pricing";
@@ -16,6 +21,7 @@ import type {
   StockResetApplyOutcome,
   StockResetOpenCount,
   StockResetScope,
+  StockResetStaleOutcome,
   StockResetTarget,
 } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -24,6 +30,12 @@ import { PrismaService } from "../prisma/prisma.service";
 import type { StockResetApplyDto } from "./dto/stock-reset.dto";
 import type { StartStockCountDto } from "./dto/stock-count-session.dto";
 import { InventoryService } from "./inventory.service";
+import { discardUnfinishedSeed } from "./stock-count-seed";
+import {
+  STOCK_RESET_STARTED_ACTION,
+  readResetMarker,
+  resetRequestIdTaken,
+} from "./stock-reset-marker";
 import { resetScopeWhere } from "./stock-reset-resolver";
 import {
   STOCK_RESET_LIMITS,
@@ -73,6 +85,19 @@ export class StockResetApplyService {
     assertMayResetScope(user, tenantId, scope);
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
 
+    const sessionId = dto.requestId;
+    const bodyHash = resetBodyHash({
+      scope,
+      target,
+      includeInactive,
+      reason: dto.reason,
+      previewToken: dto.previewToken,
+    });
+    // R4: the request id is the session id, so a retry is answered from what that id already did.
+    const prior = await this.answerFromPriorSession(user, tenantId, sessionId, bodyHash);
+    if (prior) return prior;
+    const staleResets = await this.settleStaleOrphans(user, tenantId, sessionId);
+
     const { eligible, openCounts } = await this.resolve(tenantId, scope, target, includeInactive);
     const token = resetPreviewToken({
       scope,
@@ -94,7 +119,6 @@ export class StockResetApplyService {
       });
     }
 
-    const sessionId = dto.requestId;
     // One engine call: the marked session, its marker row, the seed (200 lines per transaction) and, on a seed failure,
     // the discard of the half-seeded session, all in the count engine's own start.
     await this.inventory.startStockCountSession(
@@ -109,13 +133,7 @@ export class StockResetApplyService {
           target,
           includeInactive,
           reason: dto.reason.trim(),
-          bodyHash: resetBodyHash({
-            scope,
-            target,
-            includeInactive,
-            reason: dto.reason,
-            previewToken: dto.previewToken,
-          }),
+          bodyHash,
           lines: eligible.map((e) => ({
             productId: e.id,
             mode: "REPLACE" as const,
@@ -126,7 +144,130 @@ export class StockResetApplyService {
         },
       },
     );
-    return this.finishSession(user, sessionId, eligible.length, openCounts);
+    return this.finishSession(user, sessionId, eligible.length, openCounts, staleResets);
+  }
+
+  private staleCutoff(): Date {
+    return new Date(Date.now() - STOCK_RESET_LIMITS.staleMinutes * 60_000);
+  }
+
+  private async movementCount(sessionId: string): Promise<number> {
+    return this.prisma.forTenant().stockMovement.count({
+      where: { reference: `STOCK_COUNT-${sessionId}` },
+    });
+  }
+
+  /** True when the session has had no progress (a seeded line, a stock movement) for the stale limit. */
+  private async isStale(sessionId: string, startedAt: Date): Promise<boolean> {
+    const db = this.prisma.forTenant();
+    const [lines, moves] = await Promise.all([
+      db.stockCountLine.aggregate({ where: { sessionId }, _max: { createdAt: true } }),
+      db.stockMovement.aggregate({
+        where: { reference: `STOCK_COUNT-${sessionId}` },
+        _max: { createdAt: true },
+      }),
+    ]);
+    const last = Math.max(
+      startedAt.getTime(),
+      lines._max.createdAt?.getTime() ?? 0,
+      moves._max.createdAt?.getTime() ?? 0,
+    );
+    return last < this.staleCutoff().getTime();
+  }
+
+  /**
+   * R4: what a request id that is already a session answers. The same exact request after success is 200
+   * `alreadyCommitted`; a running one is 409 RESET_IN_PROGRESS (a stale one of the same body is finished); anything else
+   * (another body, an ordinary count, a discarded session) is 409 TAKEN. A session of another business is invisible here
+   * and meets the primary key at create (also TAKEN). Null: the id is free.
+   */
+  private async answerFromPriorSession(
+    user: JwtPayload,
+    tenantId: string,
+    sessionId: string,
+    bodyHash: string,
+  ): Promise<StockResetApplyOutcome | null> {
+    const db = this.prisma.forTenant();
+    const session = await db.stockCountSession.findUnique({
+      where: { id: sessionId },
+      select: { id: true, status: true, startedAt: true, _count: { select: { lines: true } } },
+    });
+    if (!session) return null;
+    const marker = await readResetMarker(db, tenantId, sessionId);
+    const taken = async () => resetRequestIdTaken((await this.movementCount(sessionId)) === 0);
+    if (!marker || marker.bodyHash !== bodyHash || session.status === "DISCARDED") {
+      throw await taken();
+    }
+    if (session.status === "COMMITTED") {
+      return this.finishSession(user, sessionId, session._count.lines, [], []);
+    }
+    if (!(await this.isStale(sessionId, session.startedAt))) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.RESET_IN_PROGRESS,
+        message: "This reset is still running. Wait a moment and check the result.",
+        sessionId,
+      });
+    }
+    return this.finishSession(user, sessionId, session._count.lines, [], []);
+  }
+
+  /**
+   * R4: a reset that stopped part-way (a crash, a closed tab) holds its products until someone settles it. Ten minutes
+   * without progress, the next reset finishes it when it has stock movements and discards it when it has none, but only
+   * where the caller may reset the stored scope; otherwise it is left and listed.
+   */
+  private async settleStaleOrphans(
+    user: JwtPayload,
+    tenantId: string,
+    currentId: string,
+  ): Promise<StockResetStaleOutcome[]> {
+    const db = this.prisma.forTenant();
+    const open = await db.stockCountSession.findMany({
+      where: { status: "OPEN", id: { not: currentId } },
+      select: { id: true, startedAt: true },
+    });
+    if (open.length === 0) return [];
+    const marked = await db.auditLog.findMany({
+      where: {
+        tenantId,
+        entityType: "stock-count",
+        action: STOCK_RESET_STARTED_ACTION,
+        entityId: { in: open.map((o) => o.id) },
+      },
+      select: { entityId: true },
+    });
+    const markedIds = new Set(marked.map((m) => m.entityId));
+    const out: StockResetStaleOutcome[] = [];
+    for (const o of open) {
+      if (!markedIds.has(o.id) || !(await this.isStale(o.id, o.startedAt))) continue;
+      out.push({ sessionId: o.id, result: await this.settleOne(user, tenantId, o.id) });
+    }
+    return out;
+  }
+
+  private async settleOne(
+    user: JwtPayload,
+    tenantId: string,
+    sessionId: string,
+  ): Promise<StockResetStaleOutcome["result"]> {
+    const marker = await readResetMarker(this.prisma.forTenant(), tenantId, sessionId);
+    if (!marker?.scope) return "LEFT";
+    try {
+      assertMayResetScope(user, tenantId, marker.scope);
+    } catch (e) {
+      if (e instanceof ForbiddenException) return "LEFT";
+      throw e;
+    }
+    if ((await this.movementCount(sessionId)) === 0) {
+      await discardUnfinishedSeed(this.prisma, sessionId);
+      return "DISCARDED";
+    }
+    try {
+      await this.inventory.commitResetSession(sessionId, {}, user);
+      return "FINISHED";
+    } catch {
+      return "LEFT";
+    }
   }
 
   /** Commits the seeded session through the engine and shapes the answer. */
@@ -135,6 +276,7 @@ export class StockResetApplyService {
     sessionId: string,
     previewedCount: number,
     openCounts: StockResetOpenCount[],
+    staleResets: StockResetStaleOutcome[],
   ): Promise<StockResetApplyOutcome> {
     const r = await this.inventory.commitResetSession(sessionId, {}, user);
     return {
@@ -144,6 +286,7 @@ export class StockResetApplyService {
       skippedProducts: r.skippedProducts ?? [],
       openCounts,
       ...(r.alreadyCommitted ? { alreadyCommitted: true } : {}),
+      ...(staleResets.length ? { staleResets } : {}),
     };
   }
 
