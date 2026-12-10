@@ -41,7 +41,7 @@ function heldReason(c: HeldCustomer): string {
 }
 
 /** IF-3b PR6: the dry-run text an owner reads before a live post. Nothing in it writes or reserves anything. */
-export function renderDryRunText(plan: OpeningPlan, _businessName: string): string {
+export function renderDryRunText(plan: OpeningPlan): string {
   const posting = plan.customers.filter(isPostingCustomer);
   const held = plan.customers.filter((c): c is HeldCustomer => c.hold !== null);
   const heldItems = held.flatMap(willPostItems);

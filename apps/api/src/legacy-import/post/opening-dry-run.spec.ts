@@ -63,7 +63,7 @@ const PLAN: OpeningPlan = {
 
 describe("REG-IF3B PR6 dry run", () => {
   it("the text uses the exact strings and names each held customer's reason", () => {
-    expect(renderDryRunText(PLAN, "Acme Test Co").split("\n")).toEqual([
+    expect(renderDryRunText(PLAN).split("\n")).toEqual([
       "Preview. Nothing has been posted yet.",
       "Will post: 1 invoices ($12.34) for 1 customers.",
       "Already past due on posting: 1 invoices. They will show as Overdue straight away.",
@@ -77,10 +77,7 @@ describe("REG-IF3B PR6 dry run", () => {
 
   it("the other held reasons use the brief's strings", () => {
     const one = (hold: OpeningPlan["customers"][number]["hold"]) =>
-      renderDryRunText(
-        { ...PLAN, customers: [{ ...PLAN.customers[0], hold }] },
-        "Acme Test Co",
-      ).split("\n")[4];
+      renderDryRunText({ ...PLAN, customers: [{ ...PLAN.customers[0], hold }] }).split("\n")[4];
     expect(one({ code: "CUSTOMER_REMOVED" })).toBe(
       "Acme Foods: Customer was deleted after upload.",
     );
@@ -127,7 +124,7 @@ describe("REG-IF3B PR6 dry run", () => {
       errorItemCustomerKeys: ["Beta Shop"],
       moneySinceCutover: [],
     });
-    const lines = renderDryRunText(plan, "Acme Test Co").split("\n");
+    const lines = renderDryRunText(plan).split("\n");
     expect(lines[1]).toBe("Will post: 1 invoices ($100.00) for 1 customers.");
     expect(lines[3]).toBe("Held: 1 customers (0 items, $250.00). Held customers are not posted.");
     expect(lines[4]).toBe(

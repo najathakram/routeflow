@@ -1,6 +1,7 @@
 /**
- * W-1437 staff wording: the sentences a person reads that more than one file of the import says. One source each, so a
- * sentence never drifts between the history import and the opening balances. Text only: no code, status or control flow
+ * W-1437 staff wording: the one home of the import's shared or reused staff sentences (two of them, the linked-import
+ * and duplicate-document lines, have a single user today), so a sentence never drifts between the history import and the
+ * opening balances. Text only: no code, status or control flow
  * lives here. Each line says what is wrong and what to do next.
  */
 

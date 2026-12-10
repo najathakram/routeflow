@@ -244,7 +244,7 @@ describeDb(
       expect(done.map((d) => d.status)).toEqual(["fulfilled", "fulfilled"]);
     });
 
-    it("R-2581 B4: the 409 says the other import has documents it skipped during staging; when no order works it says so plainly", async () => {
+    it("R-2581 B4: the 409 names the other import to remove first, or keep both; when no order works it says so plainly", async () => {
       const T = await h.tenant("p");
       const A = await history(T, row("3901"));
       const C = await history(T, row("3901")); // C skipped 3901 against A
@@ -252,7 +252,9 @@ describeDb(
         h.as(T, () => svc.remove(id)).catch((e: any) => e.response);
       const one = await refusal(A);
       expect(one.batchId).toBe(C);
-      expect(one.message).toContain("has documents it skipped during staging");
+      expect(one.message).toMatch(
+        /^Another import is waiting on this one\. Remove acme-sales\.csv, uploaded \d{4}-\d{2}-\d{2} first, or keep both\.$/,
+      );
       expect(one.message).not.toMatch(/holds/);
       const D = await history(T, row("3902"));
       await history(T, row("3902")); // E skipped 3902 against D
