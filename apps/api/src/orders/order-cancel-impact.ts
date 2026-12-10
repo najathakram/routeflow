@@ -7,7 +7,7 @@ import {
   writtenOffRefusal,
 } from "../invoices/written-off-rule";
 import { formatMoney } from "../messaging/messaging.helpers";
-import { isBlockingPayment, roundMoney } from "@routeflow/pricing";
+import { BLOCKING_PAYMENT, isBlockingPayment, roundMoney } from "@routeflow/pricing";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import {
@@ -254,7 +254,7 @@ export async function assertDeleteKeepsOutsideMoney(
     db.invoicePayment.count({
       where: {
         invoice: { orderId },
-        status: { not: "VOID" },
+        ...BLOCKING_PAYMENT, // PAID + the in-flight DRAFT / PENDING: the same existence filter the cancel uses
         method: { notIn: ["CREDIT_NOTE", "ADVANCE"] },
       },
     }),
