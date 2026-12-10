@@ -57,6 +57,8 @@ export function lineRowProps(
     components: li.components ?? null,
     backorderPieces: lineBackorderPieces(li, orderStatus),
     backorderUnit: li.product?.unit ?? null,
+    // W-666: a plain quantity carries the product's unit; null (no product) reads the default word.
+    plainQtyUnit: li.product?.unit ?? null,
   };
 }
 
