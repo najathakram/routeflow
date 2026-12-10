@@ -118,6 +118,7 @@ import { InvoiceLineAmount } from "./InvoiceLineAmount";
 import { InvoiceLinePrice } from "./InvoiceLinePrice";
 import { TenantInvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
 import { RemoveCreditButton } from "./RemoveCreditButton";
+import { MarkBouncedModal } from "./MarkBouncedModal";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
 import { BarEditLink } from "./_components/BarEditLink";
 import {
@@ -159,6 +160,11 @@ import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
+import {
+  writtenOffBannerCopy,
+  writtenOffGrowAsk,
+  writtenOffLockedCopy,
+} from "@/lib/written-off-locked";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { unvoidRefusalCopy } from "@/lib/unvoid-refusal-copy";
@@ -1018,80 +1024,6 @@ function WriteOffModal({
   );
 }
 
-// ─── Mark check bounced (NSF) modal ───────────────────────────────────────────
-
-function MarkBouncedModal({
-  isOpen,
-  onClose,
-  onConfirm,
-  amount,
-  isPending,
-}: {
-  isOpen: boolean;
-  onClose: () => void;
-  onConfirm: (nsfFeeAmount: number) => void;
-  amount: number;
-  isPending: boolean;
-}) {
-  const [fee, setFee] = React.useState("");
-
-  React.useEffect(() => {
-    if (isOpen) setFee("");
-  }, [isOpen]);
-
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const parsed = parseFloat(fee);
-    onConfirm(!fee || isNaN(parsed) || parsed < 0 ? 0 : parsed);
-  }
-
-  return (
-    <Modal
-      open={isOpen}
-      onClose={onClose}
-      title="Mark Check as Bounced?"
-      description={`This check for ${fmt(amount)} will be voided (NSF) and the invoice balance will re-open.`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
-          </Button>
-          <Button variant="danger" type="submit" form="mark-bounced-form" loading={isPending}>
-            Mark Bounced
-          </Button>
-        </>
-      }
-    >
-      <form id="mark-bounced-form" onSubmit={handleSubmit} className="space-y-3">
-        <div className="flex items-start gap-2 rounded-lg bg-danger/5 p-3">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
-          <p className="text-sm text-danger">
-            This payment will be voided and no longer counts toward the paid amount. This action
-            cannot be undone.
-          </p>
-        </div>
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-            NSF Fee ($, optional)
-          </label>
-          <input
-            type="number"
-            step="0.01"
-            min="0"
-            placeholder="0.00"
-            value={fee}
-            onChange={(e) => setFee(e.target.value)}
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-          <p className="mt-1 text-xs text-navy/70">
-            Adds a non-taxable fee line to the invoice for the returned-check charge.
-          </p>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
 // ─── Send-blocked recovery modal (no email on file / email send failed) ───────
 
 function NoEmailModal({
@@ -1798,9 +1730,22 @@ export default function InvoiceDetailPage() {
     );
   };
 
-  const handleSetCheckStatus = (paymentId: string, checkStatus: CheckStatus, nsfFeeAmount = 0) => {
+  const handleSetCheckStatus = (
+    paymentId: string,
+    checkStatus: CheckStatus,
+    nsfFeeAmount = 0,
+    acked = false,
+  ) => {
+    const ack = checkStatus === "BOUNCED" && (status === "WRITTEN_OFF" || acked);
     setCheckStatus.mutate(
-      { invoiceId: invoice.id, paymentId, status: checkStatus, nsfFeeAmount },
+      {
+        invoiceId: invoice.id,
+        paymentId,
+        status: checkStatus,
+        nsfFeeAmount,
+        // W-1797 (owner box 1): the bounce dialog on a written-off invoice is the confirm; its click carries the flag.
+        ...(ack ? { ackWriteOffGrow: true } : {}),
+      },
       {
         onSuccess: () => {
           if (checkStatus === "BOUNCED") setBouncingPayment(null);
@@ -1813,9 +1758,21 @@ export default function InvoiceDetailPage() {
           });
         },
         onError: (err: any) => {
+          // The invoice was written off after this page loaded: the refusal carries the amount. Ask the confirm line,
+          // then re-send once with the acknowledgement (never when this send already carried it).
+          const line = ack ? null : writtenOffGrowAsk(err);
+          if (line) {
+            if (window.confirm(line))
+              handleSetCheckStatus(paymentId, checkStatus, nsfFeeAmount, true);
+            return;
+          }
           toast({
             title: "Failed to update check status",
-            description: dayClosedCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
+            description:
+              dayClosedCopy(err) ??
+              writtenOffLockedCopy(err) ??
+              err?.response?.data?.message ??
+              "Please try again.",
             variant: "error",
           });
         },
@@ -2260,12 +2217,24 @@ export default function InvoiceDetailPage() {
       )}
 
       {/* Write-off reason banner */}
-      {status === "WRITTEN_OFF" && invoice.writeOffReason && (
+      {/* W-1797: customers keep the old reason block exactly as before; the new always-on banner is staff-only. */}
+      {!isStaff && status === "WRITTEN_OFF" && invoice.writeOffReason && (
         <div className="flex items-start gap-2 rounded-lg border border-stone-200 bg-stone-50 px-4 py-3">
           <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-stone-500" />
           <div className="text-sm text-stone-700">
             <span className="font-medium">Written off {fmtDate(invoice.writtenOffAt)}:</span>{" "}
             {invoice.writeOffReason}
+          </div>
+        </div>
+      )}
+      {isStaff && status === "WRITTEN_OFF" && (
+        <div
+          data-testid="written-off-banner"
+          className="flex items-start gap-2 rounded-lg border border-stone-200 bg-stone-50 px-4 py-3"
+        >
+          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-stone-500" />
+          <div className="text-sm text-stone-700">
+            {writtenOffBannerCopy(invoice.writtenOffAt, invoice.writeOffReason)}
           </div>
         </div>
       )}
@@ -2822,6 +2791,7 @@ export default function InvoiceDetailPage() {
                                 <RemoveCreditButton
                                   role={user?.role}
                                   voided={isVoided}
+                                  writtenOff={status === "WRITTEN_OFF"}
                                   onRemove={() => setRemovingCreditPayment(pmt)}
                                 />
                               </div>
@@ -2971,6 +2941,7 @@ export default function InvoiceDetailPage() {
         }}
         amount={Number(bouncingPayment?.amount ?? 0)}
         isPending={setCheckStatus.isPending}
+        writtenOffInvoiceNumber={status === "WRITTEN_OFF" ? invoice.invoiceNumber : undefined}
       />
 
       <ConfirmDialog

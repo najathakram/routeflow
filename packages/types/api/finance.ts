@@ -97,6 +97,8 @@ export interface SetCheckStatusDto {
   status: CheckStatus;
   /** NSF fee billed onto the invoice when status = BOUNCED (omit/0 = no fee). */
   nsfFeeAmount?: number;
+  /** W-1797: on a WRITTEN_OFF invoice, the staff confirm that the returned check joins its write-off (without it: 409). */
+  ackWriteOffGrow?: boolean;
   /** True bank landing date — meaningful with CLEARED; sets clearedAt AND
    *  settledAt. Web's own DTO omits this optionally; the server supports it and
    *  cash-basis reporting windows on it. */
