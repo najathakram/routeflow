@@ -8,9 +8,14 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { resetScopeWhere } from "./stock-reset-resolver";
 import { STOCK_RESET_LIMITS } from "./stock-reset-scope";
 import type { StockResetScope } from "@routeflow/types";
+import type { PrismaService } from "../prisma/prisma.service";
+
+/** The tenant-scoped client (`forTenant()`): every read below goes through it. */
+type TenantDb = ReturnType<PrismaService["forTenant"]>;
 
 /** `{ a: true, b: true }` for the named columns. */
-const columns = (...names: string[]) => Object.fromEntries(names.map((n) => [n, true]));
+const columns = <N extends string>(...names: N[]) =>
+  Object.fromEntries(names.map((n) => [n, true])) as { [K in N]: true };
 const PRODUCT_COLUMNS = columns(
   "id",
   "name",
@@ -33,7 +38,7 @@ const tenantRelations = (tenantId: string) => ({
 });
 
 /** The products in the scope (id order), or 400 RESET_TOO_MANY_PRODUCTS above the cap. Every relation is pinned to the tenant. */
-export async function readResetProducts(db: any, tenantId: string, scope: StockResetScope) {
+export async function readResetProducts(db: TenantDb, tenantId: string, scope: StockResetScope) {
   const where = await resetScopeWhere(db, scope, tenantId);
   const inScope = await db.product.count({ where });
   if (inScope > STOCK_RESET_LIMITS.maxProducts) {
@@ -50,7 +55,7 @@ export async function readResetProducts(db: any, tenantId: string, scope: StockR
 }
 
 /** The open counts (OPEN / REVIEW) that hold some of `productIds`: the held product ids and, per count, its name and products. */
-export async function readOpenCountHolds(db: any, tenantId: string, productIds: string[]) {
+export async function readOpenCountHolds(db: TenantDb, tenantId: string, productIds: string[]) {
   const openLines: Array<{
     productId: string;
     sessionId: string;

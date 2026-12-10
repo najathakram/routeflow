@@ -34,6 +34,7 @@ import { discardUnfinishedSeed } from "./stock-count-seed";
 import {
   STOCK_RESET_STARTED_ACTION,
   readResetMarker,
+  resetInProgress,
   resetRequestIdTaken,
 } from "./stock-reset-marker";
 import { readOpenCountHolds, readResetProducts } from "./stock-reset-reads";
@@ -94,7 +95,6 @@ export class StockResetApplyService {
     // R4: the request id is the session id, so a retry is answered from what that id already did.
     const prior = await this.answerFromPriorSession(user, tenantId, sessionId, bodyHash);
     if (prior) return prior;
-    const staleResets = await this.settleStaleOrphans(user, tenantId, sessionId);
 
     const { eligible, openCounts } = await this.resolve(tenantId, scope, target, includeInactive);
     const token = resetPreviewToken({
@@ -117,6 +117,8 @@ export class StockResetApplyService {
       });
     }
 
+    // Only now, past this request's own refusals, may it settle another user's stale reset.
+    const staleResets = await this.settleStaleOrphans(user, tenantId, sessionId);
     // One engine call: the marked session, its marker row, the seed (200 lines per transaction) and, on a seed failure,
     // the discard of the half-seeded session, all in the count engine's own start.
     await this.inventory.startStockCountSession(
@@ -215,13 +217,19 @@ export class StockResetApplyService {
       return this.finishSession(user, sessionId, session._count.lines, [], []);
     }
     if (!(await this.isStale(sessionId, session.startedAt))) {
-      throw new ConflictException({
-        code: API_ERROR_CODES.RESET_IN_PROGRESS,
-        message: "This reset is still running. Wait a moment and check the result.",
-        sessionId,
-      });
+      throw resetInProgress(sessionId);
     }
-    return this.finishSession(user, sessionId, session._count.lines, [], []);
+    // R4: a stale session of this very id is settled like any other orphan: finished when it moved stock, otherwise
+    // discarded (a half-seeded one too), and the retry is told the id is spent.
+    if ((await this.movementCount(sessionId)) > 0) {
+      return this.finishSession(user, sessionId, session._count.lines, [], []);
+    }
+    await discardUnfinishedSeed(this.prisma, sessionId);
+    const left = await db.stockCountSession.findUnique({
+      where: { id: sessionId },
+      select: { status: true },
+    });
+    throw left?.status === "DISCARDED" ? resetRequestIdTaken(true) : resetInProgress(sessionId);
   }
 
   /**
@@ -273,7 +281,11 @@ export class StockResetApplyService {
     }
     if ((await this.movementCount(sessionId)) === 0) {
       await discardUnfinishedSeed(this.prisma, sessionId);
-      return "DISCARDED";
+      const now = await this.prisma.forTenant().stockCountSession.findUnique({
+        where: { id: sessionId },
+        select: { status: true },
+      });
+      return now?.status === "DISCARDED" ? "DISCARDED" : "LEFT";
     }
     try {
       await this.inventory.commitResetSession(sessionId, {}, user);

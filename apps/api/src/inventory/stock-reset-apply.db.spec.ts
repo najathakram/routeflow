@@ -3,6 +3,7 @@
  * stock reset through the count engine. `requestId` is the session id; the session is marked by the audit row
  * `stock-count.reset.started`; the commit is the engine's batched, locked commit.
  */
+import { TobaccoReportService } from "../tobacco/tobacco-report.service";
 import { describeDb } from "../common/testing/db-spec";
 import { type CountWorld } from "./testing/count-db-harness";
 import { ALL_PRODUCTS, useResetApplyHarness } from "./testing/stock-reset-db-helpers";
@@ -104,7 +105,7 @@ describeDb("Row 562 S2b - the stock reset apply (real Postgres)", () => {
     expect(await h.stockOfId(w.idOf(1))).toBe(100);
   });
 
-  it("T12 roles: operator All 403, operator chosen 200, driver 403, impersonated admin 200 with impersonatedBy on both rows", async () => {
+  it("T12 roles: operator All 403, operator chosen 200, driver and read-only customer 403, impersonated admin 200 with impersonatedBy on both rows", async () => {
     const w = await world("t12", 2);
     const chosen = {
       scope: {
@@ -125,10 +126,11 @@ describeDb("Row 562 S2b - the stock reset apply (real Postgres)", () => {
       status: 403,
       code: "RESET_ALL_ADMIN_ONLY",
     });
-    expect(await forbid(driver, chosen)).toMatchObject({
+    // a driver and the portal (read-only) customer role may not reset even a chosen list
+    expect(await forbid(driver, chosen)).toMatchObject({ ok: false, status: 403 });
+    expect(await forbid(admin(w, { role: "CUSTOMER" }), chosen)).toMatchObject({
       ok: false,
       status: 403,
-      code: "RESET_ALL_ADMIN_ONLY",
     });
     expect(await sessions(w)).toBe(before);
     expect((await forbid(op, chosen)).ok).toBe(true);
@@ -142,12 +144,13 @@ describeDb("Row 562 S2b - the stock reset apply (real Postgres)", () => {
     expect(mine(committed)[0]?.impersonatedBy).toBe(w.userId);
   });
 
-  it("T4 a tobacco reset in October leaves September's ending stock alone and is dated today", async () => {
+  it("T4 a tobacco reset in October leaves September's ending stock (the regulated figure) unchanged", async () => {
     const w = await world("t4", 1, 40);
     const productId = w.idOf(1);
     await h.A.prisma.product.update({ where: { id: productId }, data: { isTobacco: true } });
-    const september = new Date(Date.UTC(new Date().getUTCFullYear() - 1, 8, 30, 12));
-    const old = await h.A.prisma.stockMovement.create({
+    const year = new Date().getUTCFullYear() - 1;
+    const september = new Date(Date.UTC(year, 8, 30, 12));
+    await h.A.prisma.stockMovement.create({
       data: {
         tenantId: w.tenantId,
         productId,
@@ -159,16 +162,28 @@ describeDb("Row 562 S2b - the stock reset apply (real Postgres)", () => {
         performedById: w.userId,
       },
     });
+    // the tobacco report's own calculation: ending stock = currentStock - sum(movements dated after the period)
+    const report = new TobaccoReportService(h.A.prisma, {} as never, {} as never, {} as never);
+    const septEnding = async () => {
+      const built = await h.inTenant(h.A, w, () =>
+        (report as any).buildRows(
+          new Date(Date.UTC(year, 8, 1)),
+          new Date(Date.UTC(year, 8, 30, 23, 59, 59, 999)),
+        ),
+      );
+      return built.rows.find((r: any) => r.productId === productId)?.endingStockQty;
+    };
+    const before = await septEnding();
     const dto = await body(w);
     const r = await settle(run(w, dto));
-    const after = await h.A.prisma.stockMovement.findUniqueOrThrow({ where: { id: old.id } });
     const [reset] = await movesOf(w, dto.requestId);
+    const after = await septEnding();
     console.log(
-      `T4 observed: ok=${r.ok} septStockAfter=${Number(after.stockAfter)} septAt=${after.effectiveAt.toISOString()} resetAt=${reset?.effectiveAt.toISOString()}`,
+      `T4 observed: ok=${r.ok} septEndingBefore=${before} septEndingAfter=${after} resetAt=${reset?.effectiveAt.toISOString()}`,
     );
     expect(r.ok).toBe(true);
-    expect(Number(after.stockAfter)).toBe(40);
-    expect(after.effectiveAt.toISOString()).toBe(september.toISOString());
+    expect(before).toBe("40");
+    expect(after).toBe("40");
     expect(reset.effectiveAt.toISOString().slice(0, 10)).toBe(
       new Date().toISOString().slice(0, 10),
     );

@@ -99,6 +99,7 @@ describe("Row 562 S2a - the preview writes nothing", () => {
     "stock-reset.service.ts",
     "stock-reset-scope.ts",
     "stock-reset-resolver.ts",
+    "stock-reset-reads.ts",
     "stock-reset.controller.ts",
     "../products/effective-category-where.ts",
   ];

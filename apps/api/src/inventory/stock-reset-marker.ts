@@ -163,6 +163,15 @@ export async function writeResetCommitted(
   });
 }
 
+/** The 409 for a reset with this request id that is still running (a double click, a second tab). */
+export function resetInProgress(sessionId: string): ConflictException {
+  return new ConflictException({
+    code: API_ERROR_CODES.RESET_IN_PROGRESS,
+    message: "This reset is still running. Wait a moment and check the result.",
+    sessionId,
+  });
+}
+
 /** The 409 for a request id that does not name this exact reset. `nothingChanged`: no stock moved under that id. */
 export function resetRequestIdTaken(nothingChanged: boolean): ConflictException {
   return new ConflictException({

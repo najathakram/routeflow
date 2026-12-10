@@ -191,10 +191,6 @@ export function canonicalResetScope(scope: StockResetScope): StockResetScope {
   };
 }
 
-/**
- * PLAN §2.13: sha256 of the canonical scope, the target, includeInactive and the sorted eligible ids. Stock values are
- * left out (they move all day); a product joining or leaving the eligible set changes the token.
- */
 /** The target as a retry repeats it: zero carries no unit label, a number carries the unit's name key. */
 export function canonicalResetTarget(target: StockResetTarget) {
   return target.qty === 0
@@ -202,6 +198,10 @@ export function canonicalResetTarget(target: StockResetTarget) {
     : { qty: target.qty, unitLabel: unitNameKey(target.unitLabel ?? "") || null };
 }
 
+/**
+ * PLAN §2.13: sha256 of the canonical scope, the target, includeInactive and the sorted eligible ids. Stock values are
+ * left out (they move all day); a product joining or leaving the eligible set changes the token.
+ */
 export function resetPreviewToken(input: {
   scope: StockResetScope;
   target: StockResetTarget;

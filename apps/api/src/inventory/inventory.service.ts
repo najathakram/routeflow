@@ -163,6 +163,7 @@ import {
 import {
   readResetMarker,
   refuseIfResetSession,
+  resetInProgress,
   resetRequestIdTaken,
   writeResetCommitted,
   writeResetStarted,
@@ -3451,7 +3452,7 @@ export class InventoryService {
         : await createSession(this.prisma.forTenant());
     } catch (e) {
       if (opts?.reset && e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
-        throw resetRequestIdTaken(true);
+        throw await this.resetCreateConflict(opts.reset.sessionId, opts.reset.bodyHash);
       }
       throw e;
     }
@@ -3717,6 +3718,29 @@ export class InventoryService {
       await tx.stockCountLine.deleteMany({ where: { sessionId, productId } });
       return { removed: true };
     });
+  }
+
+  /**
+   * The create of a reset session met the primary key. The same request still running (same body, session OPEN) is
+   * IN_PROGRESS; anything else, or a session of another business (invisible here), is TAKEN.
+   */
+  private async resetCreateConflict(
+    sessionId: string,
+    bodyHash: string,
+  ): Promise<ConflictException> {
+    const db = this.prisma.forTenant();
+    const session = await db.stockCountSession.findUnique({
+      where: { id: sessionId },
+      select: { status: true },
+    });
+    if (!session) return resetRequestIdTaken(true);
+    const marker = await readResetMarker(db, this.prisma.getTenantId(), sessionId);
+    if (marker?.bodyHash === bodyHash && session.status === "OPEN")
+      return resetInProgress(sessionId);
+    const moved = await db.stockMovement.count({
+      where: { reference: `STOCK_COUNT-${sessionId}` },
+    });
+    return resetRequestIdTaken(moved === 0);
   }
 
   /**

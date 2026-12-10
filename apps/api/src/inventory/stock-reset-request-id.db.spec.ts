@@ -229,4 +229,93 @@ describeDb("Row 562 S2b - request id and stale orphans (real Postgres)", () => {
     expect(r.ok && r.v.staleResets).toEqual([{ sessionId: old.requestId, result: "LEFT" }]);
     expect(r.ok && r.v.applied).toBe(1);
   });
+
+  it("T8 simultaneous: two requests with the same id both pass the id check; the loser is 409 IN_PROGRESS, never TAKEN", async () => {
+    const w = await world("t8sim", 3);
+    const dto = await body(w);
+    // hold both requests just before the create, so each has already passed the id check (the double-click window)
+    const original = h.A.inventory.startStockCountSession.bind(h.A.inventory);
+    let arrived = 0;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    jest.spyOn(h.A.inventory, "startStockCountSession").mockImplementation(async (...a: any[]) => {
+      arrived += 1;
+      if (arrived === 2) open();
+      await gate;
+      return (original as any)(...a);
+    });
+    const [a, b] = await Promise.all([settle(run(w, dto)), settle(run(w, dto))]);
+    jest.restoreAllMocks();
+    console.log(`T8sim observed: ${JSON.stringify([a.ok ? "ok" : a.code, b.ok ? "ok" : b.code])}`);
+    const results = [a, b];
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    const loser = results.find((r) => !r.ok)!;
+    expect(loser).toMatchObject({ ok: false, status: 409, code: "RESET_IN_PROGRESS" });
+    expect(loser.ok === false && loser.body.sessionId).toBe(dto.requestId);
+    expect(await movesOf(w, dto.requestId)).toHaveLength(3);
+  });
+
+  it("R4 a stale session with no movement: the same id's retry DISCARDS it (then TAKEN, nothing changed)", async () => {
+    const { w, dto } = await orphan("r4a", 3);
+    await age(w, dto.requestId, 11);
+    const r = await settle(run(w, dto));
+    console.log(
+      `R4a observed: ${JSON.stringify(r.ok ? { ok: true, v: r.v } : r)} status=${await statusOf(dto.requestId)}`,
+    );
+    expect(r).toMatchObject({ ok: false, status: 409, code: "RESET_REQUEST_ID_TAKEN" });
+    expect(r.ok === false && r.body.nothingChanged).toBe(true);
+    expect(await statusOf(dto.requestId)).toBe("DISCARDED");
+    expect(await h.stockOfId(w.idOf(1))).toBe(100);
+  });
+
+  it("R4 a session left half-seeded by a crash is recovered by the retry: discarded, products released", async () => {
+    const { w, dto } = await orphan("r4b", 3);
+    // the crash shape: the seed stopped after some lines, so the seed was never marked complete
+    await h.A.prisma.stockCountSession.update({
+      where: { id: dto.requestId },
+      data: { seedCompletedAt: null },
+    });
+    await h.A.prisma.stockCountLine.deleteMany({
+      where: { sessionId: dto.requestId, productId: w.idOf(3) },
+    });
+    await age(w, dto.requestId, 11);
+    const r = await settle(run(w, dto));
+    console.log(
+      `R4b observed: ${JSON.stringify(r.ok ? { ok: true } : { c: r.code, s: r.status })} status=${await statusOf(dto.requestId)}`,
+    );
+    expect(r).toMatchObject({ ok: false, status: 409, code: "RESET_REQUEST_ID_TAKEN" });
+    expect(await statusOf(dto.requestId)).toBe("DISCARDED");
+    expect(await h.A.prisma.stockCountLine.count({ where: { sessionId: dto.requestId } })).toBe(0);
+    const again = await settle(run(w, await body(w)));
+    expect(again.ok && again.v.applied).toBe(3); // nothing holds the products now
+  });
+
+  it("a refused apply changes nothing: a bad token or an empty scope leaves another stale reset untouched", async () => {
+    const { w, dto: old } = await orphan("ref", 2);
+    await age(w, old.requestId, 11);
+    const chosen = await freeChosen(w, "reff");
+    const badToken = await settle(run(w, await body(w, chosen, { previewToken: "x".repeat(64) })));
+    expect(badToken).toMatchObject({ ok: false, status: 409, code: "RESET_SCOPE_CHANGED" });
+    const op = admin(w, { role: "OPERATOR" });
+    const denied = await settle(run(w, await body(w, ALL_PRODUCTS), op));
+    expect(denied).toMatchObject({ ok: false, status: 403 });
+    // the only product of this scope is held by the (not yet settled) orphan: nothing to change, still a refusal
+    const heldOnly = {
+      scope: {
+        kind: "chosen",
+        categories: [],
+        includeUncategorized: false,
+        productIds: [w.idOf(1)],
+      },
+      target: { qty: 0 },
+      includeInactive: false,
+    };
+    const empty = await settle(run(w, await body(w, heldOnly)));
+    console.log(
+      `refused observed: ${badToken.ok ? "ok" : badToken.code}/${denied.ok ? "ok" : denied.status}/${empty.ok ? "ok" : empty.code} status=${await statusOf(old.requestId)}`,
+    );
+    expect(empty).toMatchObject({ ok: false, status: 400, code: "RESET_NOTHING_TO_CHANGE" });
+    expect(await statusOf(old.requestId)).toBe("OPEN");
+    expect(await movesOf(w, old.requestId)).toHaveLength(0);
+  });
 });
