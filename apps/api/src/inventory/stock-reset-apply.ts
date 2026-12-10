@@ -13,6 +13,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  NotFoundException,
 } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { createHash } from "node:crypto";
@@ -145,6 +146,21 @@ export class StockResetApplyService {
       },
     );
     return this.finishSession(user, sessionId, eligible.length, openCounts, staleResets);
+  }
+
+  /**
+   * Finishes a reset whose commit stopped part-way (a 503 with `committedLines`, a closed tab). The caller is judged by
+   * the STORED scope, not by anything in the request, so an operator can't finish an admin's All reset. A line whose
+   * movement exists is skipped, so no product moves twice.
+   */
+  async finish(user: JwtPayload, sessionId: string): Promise<StockResetApplyOutcome> {
+    const tenantId = this.prisma.getTenantId();
+    const db = this.prisma.forTenant();
+    const marker = await readResetMarker(db, tenantId, sessionId);
+    if (!marker) throw new NotFoundException("Stock reset not found");
+    assertMayResetScope(user, tenantId, marker.scope ?? { kind: "all" });
+    const lineCount = await db.stockCountLine.count({ where: { sessionId } });
+    return this.finishSession(user, sessionId, lineCount, [], []);
   }
 
   private staleCutoff(): Date {

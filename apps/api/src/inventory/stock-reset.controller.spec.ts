@@ -126,6 +126,13 @@ describe("Row 562 S2b - the apply route", () => {
   const reflector = new Reflector();
   const proto = StockResetController.prototype as Record<string, any>;
 
+  it("finish resolves to exactly [OPERATOR] too (the stored scope decides who may finish an All reset)", () => {
+    expect(typeof proto.finish).toBe("function");
+    expect(
+      reflector.getAllAndOverride<UserRole[]>(ROLES_KEY, [proto.finish, StockResetController]),
+    ).toEqual([UserRole.OPERATOR]);
+  });
+
   it("apply resolves to exactly [OPERATOR] (no DRIVER), the CATALOG group covers it", () => {
     expect(typeof proto.apply).toBe("function");
     expect(

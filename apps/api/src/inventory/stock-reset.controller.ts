@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, HttpCode, Param, ParseUUIDPipe, Post, UseGuards } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
@@ -36,5 +36,12 @@ export class StockResetController {
   @HttpCode(200)
   apply(@CurrentUser() user: JwtPayload, @Body() dto: StockResetApplyDto) {
     return this.applies.apply(user, dto);
+  }
+
+  /** Finishes a reset that stopped part-way; the stored scope decides who may (an All reset needs an account admin). */
+  @Post(":id/finish")
+  @HttpCode(200)
+  finish(@CurrentUser() user: JwtPayload, @Param("id", new ParseUUIDPipe()) id: string) {
+    return this.applies.finish(user, id);
   }
 }

@@ -71,7 +71,7 @@ export function useResetApplyHarness(spec: string) {
     });
   };
 
-  return Object.assign(h, {
+  const out = Object.assign(h, {
     admin,
     world,
     body,
@@ -82,11 +82,14 @@ export function useResetApplyHarness(spec: string) {
     rowsOf,
     statusOf,
     beforeCommit,
-    get preview() {
-      return preview;
-    },
-    get apply() {
-      return apply;
-    },
   });
+  // The services exist only after beforeAll ran, so they are read through getters, not copied.
+  Object.defineProperties(out, {
+    preview: { get: () => preview },
+    apply: { get: () => apply },
+  });
+  return out as typeof out & {
+    readonly preview: StockResetService;
+    readonly apply: StockResetApplyService;
+  };
 }

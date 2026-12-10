@@ -912,6 +912,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "StaffRefundController.record": "UNGUARDED",
   "StaffRefundController.refundable": "UNGUARDED",
   "StockResetController.apply": "CATALOG",
+  "StockResetController.finish": "CATALOG",
   "StockResetController.preview": "CATALOG",
   "StripeConnectCallbackController.callback": "UNGUARDED",
   "StripeConnectController.disconnect": "ADMIN",
