@@ -3,7 +3,8 @@
 import * as React from "react";
 import { Search, Trash2 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
-import { useCustomers, type Customer } from "@/lib/api/customers";
+import { type Customer } from "@/lib/api/customers";
+import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 
 // The New sale / New invoice customer search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
@@ -27,7 +28,7 @@ export function CustomerSearch({
     return () => clearTimeout(t);
   }, [query]);
 
-  const { data } = useCustomers({ search: debouncedQuery || undefined });
+  const { data, inactiveMatches } = useSellableCustomers({ search: debouncedQuery || undefined });
   const customers: Customer[] = data?.data ?? [];
 
   // ArrowDown / ArrowUp move the highlight, Enter picks it, Escape closes (W-1870 V7; the shared hook).
@@ -107,7 +108,9 @@ export function CustomerSearch({
       {open && (
         <div className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg">
           {customers.length === 0 ? (
-            <p className="px-3 py-2 text-sm text-navy/70">No customers found.</p>
+            <p className="px-3 py-2 text-sm text-navy/70">
+              {sellableEmptyText(inactiveMatches) ?? "No customers found."}
+            </p>
           ) : (
             <ul id={nav.listId} role="listbox" className="max-h-48 overflow-y-auto">
               {customers.map((c, i) => (

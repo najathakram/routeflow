@@ -86,6 +86,7 @@ export function CounterCustomerMatches<C extends CustomerMatch>({
   search,
   matches,
   answered,
+  emptyText,
   disabled,
   onPick,
   listbox,
@@ -96,6 +97,8 @@ export function CounterCustomerMatches<C extends CustomerMatch>({
   matches: readonly C[];
   /** the search for `search` has an answer (not loading, not failed) */
   answered: boolean;
+  /** W-1908: replaces "No customers found" when inactive customers match the search. */
+  emptyText?: string | null;
   disabled: boolean;
   onPick: (customer: C) => void;
   /** keyboard state from `useCustomerListbox`; without it the list is click-only */
@@ -152,7 +155,7 @@ export function CounterCustomerMatches<C extends CustomerMatch>({
     return (
       <>
         <p role="status" className="text-sm text-navy/70" data-testid="counter-customer-none">
-          {COUNTER_NO_CUSTOMERS_COPY}
+          {emptyText ?? COUNTER_NO_CUSTOMERS_COPY}
         </p>
         {onCreateNew ? (
           <WriteButton
