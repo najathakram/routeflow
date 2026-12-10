@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4176 files in 134 modules.
+4178 files in 134 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -31,7 +31,7 @@
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 44 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 64 files, [inventory](api/inventory.md)
-- api `apps/api/src/invoices/`: 195 files, [invoices](api/invoices.md)
+- api `apps/api/src/invoices/`: 196 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 60 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
@@ -138,5 +138,5 @@
 - packages `packages/pricing/`: 106 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
-- packages `packages/types/`: 151 files, [types](packages/types.md)
+- packages `packages/types/`: 152 files, [types](packages/types.md)
 - packages `packages/ui/`: 42 files, [ui](packages/ui.md)

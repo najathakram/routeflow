@@ -2321,6 +2321,7 @@ export default function InvoiceDetailPage() {
                     readOnly={readOnlyGate.readOnly}
                     onRevert={() => setIsRevertToDraftOpen(true)}
                     onVoid={() => setIsVoidOpen(true)}
+                    onUnvoid={(v) => unvoid.mutateAsync(v)} // W-1909: Unvoid now, after a void invoice moved
                   />
                 </p>
                 <p className="text-sm font-semibold text-navy">

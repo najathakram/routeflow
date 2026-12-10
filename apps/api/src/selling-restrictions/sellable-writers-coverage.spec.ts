@@ -130,6 +130,9 @@ const TABLE: Record<string, Row> = {
   ["invoices/invoice-customer-move.ts::InvoiceCustomerMove.restampMsrp"]: X(
     "W-1850: display MSRP snapshot only; no line is added or changed",
   ),
+  ["invoices/invoice-customer-move.ts::InvoiceCustomerMove.writeMove"]: X(
+    "W-1909: a VOID move only clears the old customer's restriction-override stamps; it adds no line or quantity, and unvoid judges the whole document live",
+  ),
   [inv("resyncOrderInvoicesForEdit")]: X("invoicedQty bookkeeping"),
   [inv("adjustInvoicedQtyForInvoice")]: X("invoicedQty bookkeeping"),
   // hygiene C1b: moved to invoice-payments.ts (exported module function; the service keeps a delegate)

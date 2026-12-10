@@ -46,7 +46,7 @@ describe("Row 460 (SA-958 §3.1): unvoid is a new sale of the whole invoice, jud
       id: "inv-a",
       tenantId: "test-tenant", // W-1504 PR-2: the reopen row names its tenant
       orderId: "ord-1",
-      customerId: "cust-1",
+      customerId: db.invoices.find((i) => i.id === "inv-a")!.customerId,
       status: db.invoices.find((i) => i.id === "inv-a")!.status,
       payments: [],
     }));
@@ -149,6 +149,21 @@ describe("Row 460 (SA-958 §3.1): unvoid is a new sale of the whole invoice, jud
       response: expect.objectContaining({ code: "INVOICE_CHANGED_CONCURRENTLY" }),
     });
     expect(statusOfA()).toBe("VOID");
+  });
+
+  it("W-1909 T8: the customer changed after the restriction judgement is a 409 INVOICE_CHANGED_CONCURRENTLY, A stays VOID", async () => {
+    seedVoidA();
+    gate().mockImplementation(async () => {
+      // a move that commits between the judgement (for cust-1) and the unvoid lock
+      db.invoices.find((i) => i.id === "inv-a")!.customerId = "cust-2";
+      return undefined;
+    });
+    await expect(service.unvoidInvoice("inv-a", OP, undefined)).rejects.toMatchObject({
+      status: 409,
+      response: expect.objectContaining({ code: "INVOICE_CHANGED_CONCURRENTLY" }),
+    });
+    expect(statusOfA()).toBe("VOID");
+    expect(db.invoiceUpdateCalls).toHaveLength(0);
   });
 
   it("control: reopening a PAID invoice is NOT judged (a live sale stays live)", async () => {

@@ -5,6 +5,8 @@ import { MAX_MOVE_REASON } from "./dto/change-invoice-customer.dto";
 import {
   customerMoveRefusal,
   MOVE_REFUSAL_COPY,
+  MOVE_VOID_FILED_PERIOD_COPY,
+  moveInactiveMessage,
   OPEN_PAY_REQUEST_STATUSES,
   type CustomerMoveFacts,
 } from "./invoice-customer-move";
@@ -18,6 +20,8 @@ const shared = require("@routeflow/types") as {
   INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES: readonly string[];
   INVOICE_CUSTOMER_MOVE_COPY: Record<string, { message: string; nextStep: string | null }>;
   MAX_INVOICE_CUSTOMER_MOVE_REASON: number;
+  INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY: { message: string; nextStep: string | null };
+  invoiceCustomerMoveInactiveMessage: (name: string) => string;
 };
 
 describe("invoice customer move: the API's refusal union equals the shared one", () => {
@@ -26,6 +30,23 @@ describe("invoice customer move: the API's refusal union equals the shared one",
       ...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES,
     ]);
     expect(MOVE_REFUSAL_COPY).toEqual(shared.INVOICE_CUSTOMER_MOVE_COPY);
+  });
+
+  it("W-1909: TARGET_INACTIVE is the one new code, right after TARGET_INVALID; there is no regulated-history code", () => {
+    const codes = [...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES];
+    expect(codes.indexOf("TARGET_INACTIVE")).toBe(codes.indexOf("TARGET_INVALID") + 1);
+    expect(codes).not.toContain("REGULATED_HISTORY");
+    expect(codes).toHaveLength(13);
+  });
+
+  it("W-1909: the void FILED_PERIOD sentence and the named inactive sentence are the shared ones", () => {
+    expect(MOVE_VOID_FILED_PERIOD_COPY).toEqual(
+      shared.INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY,
+    );
+    expect(moveInactiveMessage("Acme Two")).toBe(
+      shared.invoiceCustomerMoveInactiveMessage("Acme Two"),
+    );
+    expect(moveInactiveMessage("Acme Two")).toBe("Acme Two is inactive. Pick an active customer.");
   });
 
   it("the reason cap is the shared one", () => {
@@ -67,6 +88,8 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       deleted: false,
       supplierOnly: false,
       walkIn: false,
+      inactive: false,
+      name: "Acme",
     },
     totalsWouldChange: false,
     filedPeriod: false,
@@ -74,6 +97,34 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
 
   it("a clean draft is not refused", () => {
     expect(customerMoveRefusal(CLEAN)).toBeNull();
+  });
+
+  it("W-1909: a clean VOID invoice is not refused; every other state still is NOT_DRAFT", () => {
+    expect(customerMoveRefusal({ ...CLEAN, status: "VOID" })).toBeNull();
+    for (const status of ["SENT", "VIEWED", "PARTIAL", "PAID", "OVERDUE", "WRITTEN_OFF"])
+      expect(customerMoveRefusal({ ...CLEAN, status })).toBe("NOT_DRAFT");
+  });
+
+  it("W-1909: a VOID invoice follows the draft rule for a filed month (FILED_PERIOD), and only TARGET_INACTIVE is new", () => {
+    const void_ = { ...CLEAN, status: "VOID" };
+    expect(customerMoveRefusal({ ...void_, filedPeriod: true })).toBe("FILED_PERIOD");
+    expect(customerMoveRefusal({ ...CLEAN, filedPeriod: true })).toBe("FILED_PERIOD");
+    expect(customerMoveRefusal({ ...void_, target: { ...CLEAN.target, inactive: true } })).toBe(
+      "TARGET_INACTIVE",
+    );
+    // every cause but the inactive target answers the same code on a draft and on a void invoice
+    for (const over of [
+      { livePayments: 1 },
+      { creditMemoLinks: 1 },
+      { openPayRequests: 1 },
+      { invoiceGroupId: "g" },
+      { claimedCommission: 1 },
+      { totalsWouldChange: true },
+      { deliveryBatchId: "b" },
+    ] as Array<Partial<CustomerMoveFacts>>)
+      expect(customerMoveRefusal({ ...void_, ...over })).toBe(
+        customerMoveRefusal({ ...CLEAN, ...over }),
+      );
   });
 
   it("with every cause set, the codes come out one at a time in the shared order", () => {
@@ -94,6 +145,8 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
         deleted: false,
         supplierOnly: false,
         walkIn: false,
+        inactive: true,
+        name: "Acme",
       },
       totalsWouldChange: true,
       filedPeriod: true,
@@ -110,6 +163,7 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       (x) => ({ ...x, openPayRequests: 0 }),
       (x) => ({ ...x, invoiceGroupId: null }),
       (x) => ({ ...x, claimedCommission: 0 }),
+      (x) => ({ ...x, target: { ...CLEAN.target, inactive: true } }),
       (x) => ({ ...x, target: CLEAN.target }),
       (x) => ({ ...x, totalsWouldChange: false }),
     ];
