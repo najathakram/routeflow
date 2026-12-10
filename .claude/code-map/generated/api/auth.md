@@ -39,8 +39,9 @@
 - `apps/api/src/auth/login-eligibility.ts`: `interface LoginSubject`, `isSignInBlocked(subject, now)`, `isLoginEligible(subject, now)`
 - `apps/api/src/auth/login-throttle.config.ts`: `loginThrottleConfig(env)`, `resolveLoginThrottle()`, `__resetLoginThrottleCache()`
 - `apps/api/src/auth/oauth-account-link.ts`: `type OAuthProviderColumn`, `resolveBySubThenEmail(args)`, `casLinkProviderId(args)`
-- `apps/api/src/auth/permissions/operator-default-denied.ts`: `OPERATOR_DEFAULT_DENIED_GROUPS`
+- `apps/api/src/auth/permissions/operator-default-denied.ts`: `OPERATOR_DEFAULT_DENIED_GROUPS`, `OPERATOR_GRANT_REQUIRED_GROUPS`, `operatorEntryStamp(deniedNow)`
 - `apps/api/src/auth/permissions/operator-denied-groups.ts`: `operatorDeniedGroups(prisma, user)`
+- `apps/api/src/auth/permissions/operator-permissions-write.ts`: `NON_EDITABLE_PERMISSION_GROUPS`, `OperatorPermissionsWriter{read(userId), write(userId, body)}`
 - `apps/api/src/auth/permissions/operator-permissions.module.ts`: `OperatorPermissionsModule`
 - `apps/api/src/auth/permissions/operator-permissions.service.ts`: `PERMISSIONS_MODE`, `ALL_PERMISSION_GROUPS`, `interface PermissionPrincipal`, `interface EffectivePermissions`, `groupsFromDenied(denied)`, `OperatorPermissionsService{effective(user), mode(), hasAny(user, groups), mine(user)}`
 - `apps/api/src/auth/permissions/permission-discovery.ts`: `type Access`, `interface Handler`, `handlersIn(file, source)`, `allHandlers(srcRoot)`, `accessOf(h)`
