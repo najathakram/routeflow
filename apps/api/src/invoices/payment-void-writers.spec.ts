@@ -22,13 +22,9 @@ const TABLE: Record<string, { writers: string[]; markers: string[] }> = {
   },
   // C1b: both writers moved verbatim from invoices.service.ts (L-391: re-pointed, not weakened)
   "invoices/invoice-payments.ts": {
-    writers: [
-      "updatePayment: status from the edit, through withVoidStamp (voidedAt set INTO VOID, cleared on a reopen)",
-      "setCheckStatus BOUNCED: compare-and-swap to VOID with bouncedAt",
-    ],
+    writers: ["setCheckStatus BOUNCED: compare-and-swap to VOID with bouncedAt"],
     markers: [
-      "payAudit.withVoidStamp(",
-      "payAudit.auditPaymentEdit(",
+      "payAudit.withVoidStamp(", // updatePayment stamps the void here, then hands the row to the one row-edit writer
       "payAudit.auditPaymentBounce(",
     ],
   },
@@ -128,6 +124,14 @@ describe("InvoicePayment status writers (H-2, M1-16)", () => {
       return r.markers.filter((mk) => !src.includes(mk)).map((mk) => `${f}: ${mk}`);
     });
     expect(missing).toEqual([]);
+  });
+
+  // W-1900: census follows the writer move: updatePayment's row write and its payment.edited audit live in payment-row-writer.ts
+  it("the one row-edit writer writes the edit's audit row through payment-audit.ts", () => {
+    const src = stripComments(
+      fs.readFileSync(path.join(SRC_ROOT, "invoices/payment-row-writer.ts"), "utf8"),
+    );
+    expect(src).toContain("auditPaymentEdit(");
   });
 
   // W-1899 D3: a status VOID on a stored non-VOID row is the staff void (advance returns, run-advance reversal, audit

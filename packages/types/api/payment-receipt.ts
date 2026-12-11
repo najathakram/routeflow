@@ -90,6 +90,8 @@ export interface ReceiptUnapplied {
   advancePaymentId: string | null;
   spendable: number | null;
   unavailable: AdvanceUnavailableReason | null;
+  /** W-1900: when the credit was kept (the earliest advance's `createdAt`, ISO); absent when nothing was kept. */
+  since?: string | null;
 }
 
 export interface ReceiptGroupView {

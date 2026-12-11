@@ -1,0 +1,631 @@
+/**
+ * W-1900, real Postgres, THROUGH OrdersService.updateOrderItems with a REAL InvoicesService: an admin cuts a delivered line
+ * under an invoice that is already paid. The excess of ONE PAID row becomes one sourced customer credit; every hold keeps
+ * today's 409 with its `heldBy` and writes nothing. Harness of delivered-line-correction.projected-cut.db.spec.ts.
+ * Acme figures only: the PAID invoice bills 10 x 10.00 = 100.00; the cut takes the line from 20 to 8 (total 80.00, excess 20.00).
+ *
+ * Collected only by jest.db.config.js. SAFETY: one throwaway `qa-w1900-<run>` tenant approved by `assertTestTenant`.
+ */
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+import { Logger } from "@nestjs/common";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { EncryptionService } from "../common/encryption.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { OrdersService } from "../orders/orders.service";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { InvoicesService } from "./invoices.service";
+import { EXCESS_HOLD_SENTENCES } from "../orders/delivered-line-copy";
+import {
+  accruedCommission,
+  collectionRatio,
+  commissionBase,
+  payableCommission,
+} from "../sales-agents/commission-math";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+interface Pay {
+  method?: "CASH" | "CHECK";
+  status: "PAID" | "PENDING";
+  amount: number;
+  paidAt?: Date;
+}
+
+describeDb("W-1900: a cut under a paid invoice keeps the excess as customer credit", () => {
+  let pool: Pool;
+  let raw: PrismaClient;
+  let prisma: PrismaService;
+  let tenantCtx: TenantContextService;
+  let orders: any;
+  const run = randomUUID().slice(0, 8);
+  const slug = assertTestTenant(`qa-w1900-${run}`, "excess-to-credit.db.spec.ts");
+  let tenantId = "";
+  let adminUserId = "";
+  const userIds: string[] = [];
+  const customerIds: string[] = [];
+  const productIds: string[] = [];
+  const orderIds: string[] = [];
+  const invoiceIds: string[] = [];
+  const creditNoteIds: string[] = [];
+  const PAID_AT = new Date("2026-10-05T10:00:00Z");
+  let invoiceLedOn = false;
+  const commissionSync = jest.fn().mockResolvedValue(undefined);
+
+  const admin = (): JwtPayload =>
+    ({
+      sub: adminUserId,
+      username: `admin-${run}`,
+      role: "TENANT_ADMIN",
+      status: "ACTIVE",
+      forcePasswordChange: false,
+      tenantId,
+      tenantSlug: slug,
+    }) as JwtPayload;
+  const edit = (orderId: string, dto: any) =>
+    tenantCtx.run(tenantId, () => orders.updateOrderItems(orderId, dto, admin()));
+  const cutDto = (lineId: string, qty: number) => ({
+    replaceAll: false,
+    items: [{ id: lineId, qty, correctDelivered: true }],
+  });
+
+  /** One order, one delivered line (20, office-delivered), a PAID invoice billing 10 (100.00) and a VOID one billing the rest. */
+  async function world(o: {
+    payments: Pay[];
+    walkIn?: boolean;
+    counterSale?: boolean;
+    invoiceTotalPaid?: boolean;
+  }) {
+    const n = customerIds.length;
+    const u = await raw.user.create({
+      data: {
+        email: `c${n}-${run}@example.test`,
+        username: `c${n}-${run}`,
+        role: "CUSTOMER",
+        tenantId,
+      },
+    });
+    userIds.push(u.id);
+    const c = await raw.customer.create({
+      data: {
+        userId: u.id,
+        businessName: "Acme Retail",
+        contactName: "Tester",
+        tenantId,
+        ...(o.walkIn ? { isWalkIn: true } : {}),
+      } as any,
+    });
+    customerIds.push(c.id);
+    const p = await raw.product.create({
+      data: {
+        name: `w1900 cola ${run} #${productIds.length + 1}`,
+        unit: "ea",
+        pricePerUnit: "10.00",
+        currentStock: "90",
+        tenantId,
+      },
+    });
+    productIds.push(p.id);
+    const ord = await raw.order.create({
+      data: {
+        customerId: c.id,
+        tenantId,
+        status: "PARTIALLY_DELIVERED",
+        subtotal: "200.00",
+        total: "200.00",
+        ...(o.counterSale ? { counterSale: true } : {}),
+        lineItems: {
+          create: [
+            {
+              tenantId,
+              productId: p.id,
+              qty: 20,
+              deliveredQty: 20,
+              invoicedQty: 10,
+              unitPrice: "10.00",
+              subtotal: "200.00",
+            },
+          ],
+        },
+      } as any,
+      include: { lineItems: true },
+    });
+    orderIds.push(ord.id);
+    const li = ord.lineItems[0];
+    await raw.deliveryMutation.create({
+      data: {
+        orderId: ord.id,
+        orderItemId: li.id,
+        productId: p.id,
+        routeRunStopId: null,
+        driverId: null,
+        type: "DELIVERED",
+        quantityDelivered: 20,
+        note: "OFFICE_MARKED",
+        tenantId,
+      },
+    });
+    const invs: string[] = [];
+    for (const [status, qty] of [
+      ["PAID", 10],
+      ["VOID", 10],
+    ] as const) {
+      const t = (qty * 10).toFixed(2);
+      const inv = await raw.invoice.create({
+        data: {
+          tenantId,
+          customerId: c.id,
+          orderId: ord.id,
+          invoiceNumber: `INV-${randomUUID().slice(0, 8)}`,
+          status,
+          subtotal: t,
+          total: t,
+          items: {
+            create: [
+              {
+                tenantId,
+                orderItemId: li.id,
+                productId: p.id,
+                description: "cola",
+                qty,
+                unitPrice: "10.00",
+                subtotal: t,
+              },
+            ],
+          } as any,
+        },
+      });
+      invoiceIds.push(inv.id);
+      invs.push(inv.id);
+    }
+    const rows: any[] = [];
+    for (const [i, pay] of o.payments.entries())
+      rows.push(
+        await raw.invoicePayment.create({
+          data: {
+            tenantId,
+            invoiceId: invs[0],
+            amount: pay.amount.toFixed(2),
+            method: pay.method ?? "CASH",
+            status: pay.status,
+            paidAt: pay.paidAt ?? new Date(PAID_AT.getTime() - i * 60_000),
+            ...(pay.method === "CHECK" ? { reference: `${1000 + i}` } : {}),
+          } as any,
+        }),
+      );
+    return { o: ord, li, invoiceId: invs[0], customerId: c.id, productId: p.id, rows };
+  }
+
+  const snapshot = async (orderId: string) => ({
+    order: await raw.order.findUniqueOrThrow({
+      where: { id: orderId },
+      select: { subtotal: true, total: true, status: true },
+    }),
+    lines: await raw.orderItem.findMany({ where: { orderId }, orderBy: { id: "asc" } }),
+    invoices: await raw.invoice.findMany({ where: { orderId }, orderBy: { id: "asc" } }),
+    payments: await raw.invoicePayment.findMany({
+      where: { invoice: { orderId } },
+      orderBy: { id: "asc" },
+    }),
+    advances: await raw.advancePayment.count({ where: { tenantId } }),
+    audits: await raw.auditLog.count({ where: { tenantId } }),
+  });
+  const advancesOf = (customerId: string) =>
+    raw.advancePayment.findMany({ where: { customerId }, orderBy: { createdAt: "asc" } });
+  const invoiceOf = (id: string) => raw.invoice.findUniqueOrThrow({ where: { id } });
+  const refusal = (heldBy: string) => ({
+    status: 409,
+    response: expect.objectContaining({
+      code: "ORDER_EDIT_WOULD_OVERPAY",
+      heldBy,
+      message: EXCESS_HOLD_SENTENCES[heldBy as keyof typeof EXCESS_HOLD_SENTENCES],
+    }),
+  });
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: requireLocalDatabaseUrl() });
+    raw = new PrismaClient({ adapter: new PrismaPg(pool) });
+    tenantCtx = new TenantContextService();
+    prisma = new PrismaService(tenantCtx);
+    await prisma.$connect();
+    const systemConfig = new SystemConfigService(
+      prisma,
+      new EncryptionService({ get: () => undefined } as any),
+    );
+    const anyMethod = new Proxy(
+      {},
+      { get: (_t, prop) => (prop === "then" || typeof prop === "symbol" ? undefined : jest.fn()) },
+    );
+    const invoices: any = Object.assign(Object.create(InvoicesService.prototype), {
+      prisma,
+      creditNotes: { settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }) },
+      authority: { can: async () => false },
+      ledger: anyMethod,
+      gateway: anyMethod,
+      commissionEngine: { syncInvoiceCommissionSafe: commissionSync },
+      logger: new Logger("w1900-invoices"),
+    });
+    orders = Object.assign(Object.create(OrdersService.prototype), {
+      prisma,
+      gateway: { emitOrderStatusChanged: jest.fn(), emitOrderCreated: jest.fn() },
+      systemConfig,
+      featureConfig: { getEffectiveMode: async () => (invoiceLedOn ? "on" : "off") },
+      entitlements: { hasFlag: async () => true },
+      sellingRestrictions: {
+        getPolicy: async () => ({ enabled: false, addressPrecedence: "BILLING_FIRST" }),
+        assertLinesSellable: async () => undefined,
+      },
+      authGuard: { assertAuthorizedOrThrow: async () => undefined },
+      promotionsService: { activeForCatalog: async () => [] },
+      tenantCtx,
+      invoicesService: invoices,
+      logger: new Logger(OrdersService.name),
+      inlineReturns: {},
+      creditNotes: {
+        settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }),
+        previewOrderCreditRelease: async () => [],
+        releaseOrderCreditsInTx: async () => undefined,
+      },
+      notifications: {
+        sendToCustomer: jest.fn().mockResolvedValue(undefined),
+        sendToUser: jest.fn().mockResolvedValue(1),
+      },
+      messaging: { notifyEvent: jest.fn().mockResolvedValue(undefined) },
+      oversellReader: { read: async () => false },
+    });
+    tenantId = (await raw.tenant.create({ data: { slug, name: `w1900 ${slug}` } })).id;
+    const a = await raw.user.create({
+      data: {
+        email: `a-${run}@example.test`,
+        username: `a-${run}`,
+        role: "TENANT_ADMIN",
+        tenantId,
+      },
+    });
+    userIds.push(a.id);
+    adminUserId = a.id;
+  }, 120_000);
+
+  afterEach(() => {
+    invoiceLedOn = false;
+  });
+
+  afterAll(async () => {
+    await raw.auditLog.deleteMany({ where: { tenantId } });
+    await raw.advancePayment.deleteMany({ where: { customerId: { in: customerIds } } });
+    await raw.deliveryMutation.deleteMany({ where: { orderId: { in: orderIds } } });
+    await raw.creditNote.deleteMany({ where: { id: { in: creditNoteIds } } });
+    await raw.invoicePayment.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
+    await raw.invoiceItem.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
+    await raw.invoice.deleteMany({ where: { id: { in: invoiceIds } } });
+    await raw.orderRevision.deleteMany({ where: { orderId: { in: orderIds } } });
+    await raw.orderItem.deleteMany({ where: { orderId: { in: orderIds } } });
+    await raw.order.deleteMany({ where: { id: { in: orderIds } } });
+    await raw.stockMovement.deleteMany({ where: { productId: { in: productIds } } });
+    await raw.product.deleteMany({ where: { id: { in: productIds } } });
+    await raw.customer.deleteMany({ where: { id: { in: customerIds } } });
+    await raw.user.deleteMany({ where: { id: { in: userIds } } });
+    await raw.tenant.deleteMany({ where: { id: tenantId } });
+    await prisma?.$disconnect();
+    await raw?.$disconnect();
+    await pool?.end();
+  }, 120_000);
+
+  it("a staff correction of a PAID 100.00 invoice to 80.00 ends PAID with one sourced advance", async () => {
+    const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+    const res: any = await edit(w.o.id, cutDto(w.li.id, 8)); // wrong value on master: 409 ORDER_EDIT_WOULD_OVERPAY {paid 100, projectedTotal 80, excess 20}
+    const inv = await invoiceOf(w.invoiceId);
+    expect(inv.status).toBe("PAID");
+    expect(Number(inv.total)).toBe(80);
+    const [row] = await raw.invoicePayment.findMany({ where: { invoiceId: w.invoiceId } });
+    expect(Number(row.amount)).toBe(80);
+    expect(row.status).toBe("PAID");
+    const advances = await advancesOf(w.customerId);
+    expect(advances).toHaveLength(1);
+    expect(advances[0]).toMatchObject({
+      sourcePaymentId: w.rows[0].id,
+      recordedVia: "STAFF",
+      recordedById: adminUserId,
+      method: "CASH",
+    });
+    expect([Number(advances[0].amount), Number(advances[0].balance)]).toEqual([20, 20]);
+    expect(advances[0].receivedAt).toEqual(w.rows[0].paidAt); // the money arrived then
+    expect(res?.invoicesRestated?.[0]).toMatchObject({
+      invoiceId: w.invoiceId,
+      totalBefore: 100,
+      totalAfter: 80,
+      toStatus: "PAID",
+      creditCreated: 20,
+    });
+    const edited = await raw.auditLog.findMany({
+      where: { tenantId, action: "payment.edited", entityId: row.id },
+    });
+    expect(edited).toHaveLength(1);
+    expect(JSON.stringify(edited[0])).toContain("100");
+    expect(
+      await raw.auditLog.count({
+        where: { tenantId, action: "customer-credit.created", entityId: advances[0].id },
+      }),
+    ).toBe(1);
+  }, 60_000);
+
+  it("PAID 50.00 CASH + PENDING check 50.00 on 100.00, cut to 80.00: the cash row gives the 20.00; the check is untouched", async () => {
+    const w = await world({
+      payments: [
+        { status: "PAID", amount: 50 },
+        { method: "CHECK", status: "PENDING", amount: 50 },
+      ],
+    });
+    await edit(w.o.id, cutDto(w.li.id, 8)); // wrong value on master: 409 excess 20.00
+    const rows = await raw.invoicePayment.findMany({
+      where: { invoiceId: w.invoiceId },
+      orderBy: { amount: "asc" },
+    });
+    expect(rows.map((r) => [r.method, r.status, Number(r.amount)])).toEqual([
+      ["CASH", "PAID", 30],
+      ["CHECK", "PENDING", 50],
+    ]);
+    const advances = await advancesOf(w.customerId);
+    expect(advances).toHaveLength(1);
+    expect(advances[0].sourcePaymentId).toBe(rows[0].id);
+    expect(Number(advances[0].amount)).toBe(20);
+    expect((await invoiceOf(w.invoiceId)).status).toBe("PARTIAL"); // confirmed 30.00 of 80.00; if the check bounces it owes 50.00, credit stays 20.00
+  }, 60_000);
+
+  it("an invoice paid only by a PENDING check 100.00, cut to 80.00: 409 heldBy UNCONFIRMED, 0 rows changed", async () => {
+    const w = await world({ payments: [{ method: "CHECK", status: "PENDING", amount: 100 }] });
+    const before = await snapshot(w.o.id);
+    await expect(edit(w.o.id, cutDto(w.li.id, 8))).rejects.toMatchObject(refusal("UNCONFIRMED")); // wrong value on master: 409 with no heldBy
+    expect(await snapshot(w.o.id)).toEqual(before);
+  }, 60_000);
+
+  describe("each hold keeps the 409 and says why", () => {
+    it("ALREADY_OVERPAID: 120.00 paid on 100.00 is left as it is (owner box 1 (a))", async () => {
+      const w = await world({ payments: [{ status: "PAID", amount: 120 }] });
+      const before = await snapshot(w.o.id);
+      await expect(edit(w.o.id, cutDto(w.li.id, 8))).rejects.toMatchObject(
+        refusal("ALREADY_OVERPAID"),
+      );
+      expect(await snapshot(w.o.id)).toEqual(before);
+    }, 60_000);
+
+    it("CREDIT_ON_ORDER: a live credit memo on the line keeps the refusal", async () => {
+      const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+      const item = await raw.invoiceItem.findFirstOrThrow({ where: { invoiceId: w.invoiceId } });
+      const cn = await raw.creditNote.create({
+        data: {
+          tenantId,
+          customerId: w.customerId,
+          invoiceId: w.invoiceId,
+          creditNoteNumber: `CN-${randomUUID().slice(0, 8)}`,
+          amount: "10.00",
+          status: "ISSUED",
+          items: { create: [{ tenantId, invoiceItemId: item.id, qty: 1, amount: "10.00" }] },
+        } as any,
+      });
+      creditNoteIds.push(cn.id);
+      const before = await snapshot(w.o.id);
+      const err: any = await edit(w.o.id, cutDto(w.li.id, 8)).catch((e) => e);
+      expect(err.status).toBe(409);
+      expect(["CREDIT_ON_ORDER", undefined]).toContain(err.response?.heldBy); // a credit memo may refuse earlier (B1595 floor / SPLIT_BILL); never a move
+      expect(await snapshot(w.o.id)).toEqual(before);
+    }, 60_000);
+
+    it("WALK_IN: a walk-in customer keeps the refusal (the paid-sale guard answers first; H3 is the second line)", async () => {
+      const w = await world({ payments: [{ status: "PAID", amount: 100 }], walkIn: true });
+      const before = await snapshot(w.o.id);
+      const err: any = await edit(w.o.id, cutDto(w.li.id, 8)).catch((e) => e);
+      expect(err.status).toBe(409);
+      expect(["WALK_IN_SALE_PAID", "ORDER_EDIT_WOULD_OVERPAY"]).toContain(err.response.code);
+      expect(await snapshot(w.o.id)).toEqual(before);
+    }, 60_000);
+
+    it("PAYMENT_ON_RUN_OR_TILL: a till tender row keeps the refusal", async () => {
+      const w = await world({ payments: [{ status: "PAID", amount: 100 }], counterSale: true });
+      const before = await snapshot(w.o.id);
+      await expect(edit(w.o.id, cutDto(w.li.id, 8))).rejects.toMatchObject(
+        refusal("PAYMENT_ON_RUN_OR_TILL"),
+      );
+      expect(await snapshot(w.o.id)).toEqual(before);
+    }, 60_000);
+
+    it("WHOLE_PAYMENT: PAID 50.00 + 50.00 cut to 40.00 (excess 60.00) gives no row that can pay it", async () => {
+      const w = await world({
+        payments: [
+          { status: "PAID", amount: 50 },
+          { status: "PAID", amount: 50 },
+        ],
+      });
+      const before = await snapshot(w.o.id);
+      await expect(edit(w.o.id, cutDto(w.li.id, 4))).rejects.toMatchObject(
+        refusal("WHOLE_PAYMENT"),
+      );
+      expect(await snapshot(w.o.id)).toEqual(before);
+    }, 60_000);
+  });
+
+  it("a second cut is not blocked: 80.00 to 60.00 lowers the row again and writes a second advance 20.00", async () => {
+    const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+    await edit(w.o.id, cutDto(w.li.id, 8));
+    await edit(w.o.id, cutDto(w.li.id, 6));
+    const [row] = await raw.invoicePayment.findMany({ where: { invoiceId: w.invoiceId } });
+    expect(Number(row.amount)).toBe(60);
+    const advances = await advancesOf(w.customerId);
+    expect(advances.map((a) => Number(a.amount))).toEqual([20, 20]);
+    expect(new Set(advances.map((a) => a.sourcePaymentId))).toEqual(new Set([row.id]));
+    expect((await invoiceOf(w.invoiceId)).status).toBe("PAID");
+  }, 60_000);
+
+  it("a cut that leaves the invoice PARTIAL clears paidAt (PAID 50.00 CASH + PENDING check 50.00, cut to 80.00)", async () => {
+    const w = await world({
+      payments: [
+        { status: "PAID", amount: 50 },
+        { method: "CHECK", status: "PENDING", amount: 50 },
+      ],
+    });
+    await raw.invoice.update({ where: { id: w.invoiceId }, data: { paidAt: PAID_AT } });
+    await edit(w.o.id, cutDto(w.li.id, 8));
+    const inv = await invoiceOf(w.invoiceId);
+    expect(inv.status).toBe("PARTIAL");
+    expect(inv.paidAt).toBeNull(); // wrong value before the fix: still the old paidAt
+  }, 60_000);
+
+  it("a raise 80.00 to 100.00 after the cut never touches the credit", async () => {
+    const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+    await edit(w.o.id, cutDto(w.li.id, 8));
+    const before = await advancesOf(w.customerId);
+    await edit(w.o.id, cutDto(w.li.id, 10));
+    const inv = await invoiceOf(w.invoiceId);
+    expect([Number(inv.total), inv.status]).toEqual([100, "PARTIAL"]);
+    const after = await advancesOf(w.customerId);
+    expect(after.map((a) => [a.id, Number(a.amount), Number(a.balance)])).toEqual(
+      before.map((a) => [a.id, Number(a.amount), Number(a.balance)]),
+    );
+    expect(Number(after[0].balance)).toBe(20);
+  }, 60_000);
+
+  it("a staff amount edit of the cut row stays locked (KEPT_CREDIT_AMOUNT_LOCKED) while a second cut is not", async () => {
+    const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+    await edit(w.o.id, cutDto(w.li.id, 8));
+    const [row] = await raw.invoicePayment.findMany({ where: { invoiceId: w.invoiceId } });
+    await expect(
+      tenantCtx.run(tenantId, () =>
+        (orders.invoicesService as InvoicesService).updatePayment(
+          w.invoiceId,
+          row.id,
+          { amount: 70 } as any,
+          { user: admin() } as any,
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 409, response: { code: "KEPT_CREDIT_AMOUNT_LOCKED" } });
+    expect(
+      Number((await raw.invoicePayment.findUniqueOrThrow({ where: { id: row.id } })).amount),
+    ).toBe(80);
+  }, 60_000);
+
+  it("commission: the cut lowers the base to 80.00 and the collection ratio stays 1, so nothing is under-released", async () => {
+    const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+    const figures = async () => {
+      const inv = await invoiceOf(w.invoiceId);
+      const rows = await raw.invoicePayment.findMany({ where: { invoiceId: w.invoiceId } });
+      const state = {
+        subtotal: Number(inv.subtotal),
+        discount: Number(inv.discount ?? 0),
+        total: Number(inv.total),
+        cashCollected: rows
+          .filter((r) => r.status === "PAID")
+          .reduce((t, r) => t + Number(r.amount), 0),
+        creditApplied: 0,
+        nsfFees: 0,
+      };
+      const base = commissionBase(state);
+      const accrued = accruedCommission(base, 10);
+      return {
+        base,
+        ratio: collectionRatio(state),
+        payable: payableCommission(accrued, collectionRatio(state)),
+        accrued,
+      };
+    };
+    const before = await figures();
+    commissionSync.mockClear();
+    await edit(w.o.id, cutDto(w.li.id, 8));
+    const after = await figures();
+    expect([before.base, after.base]).toEqual([100, 80]);
+    expect([before.ratio, after.ratio]).toEqual([1, 1]);
+    expect(after.payable).toBe(after.accrued); // payable equals accrued before and after: the lowered row still covers the whole new total
+    expect(after.payable).toBe(8);
+    expect(commissionSync.mock.calls.some((c) => c[0] === w.invoiceId)).toBe(true); // the engine re-syncs the invoice (its CLAWBACK is the engine's own)
+  }, 60_000);
+
+  it("a collected move whose row changed after the judge refuses the edit (the re-read, L-426), 0 rows changed", async () => {
+    const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+    const invoices: any = orders.invoicesService;
+    const original = invoices.resyncOrderInvoicesForEdit.bind(invoices);
+    const spy = jest
+      .spyOn(invoices, "resyncOrderInvoicesForEdit")
+      .mockImplementation(async (...args: any[]) => {
+        const rebuilt = await original(...args);
+        await args[1].invoicePayment.update({
+          where: { id: w.rows[0].id },
+          data: { amount: "90.00" },
+        }); // the money moved under the edit
+        return rebuilt;
+      });
+    const before = await snapshot(w.o.id);
+    try {
+      await expect(edit(w.o.id, cutDto(w.li.id, 8))).rejects.toMatchObject({
+        status: 409,
+        response: { code: "ORDER_INVOICES_NEED_REVIEW" },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await snapshot(w.o.id)).toEqual(before);
+  }, 60_000);
+
+  describe("races (the invoice row lock serializes a cut and a staff edit)", () => {
+    const sumMoney = async (invoiceId: string, customerId: string) => {
+      const rows = await raw.invoicePayment.findMany({ where: { invoiceId } });
+      const adv = await advancesOf(customerId);
+      return [
+        rows.reduce((t, r) => t + Number(r.amount), 0) +
+          adv.reduce((t, a) => t + Number(a.amount), 0),
+        rows,
+        adv,
+      ] as const;
+    };
+
+    it("a cut and a staff edit of R to a DIFFERENT amount in parallel: one order wins, never both (no double credit)", async () => {
+      const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+      const settled = await Promise.allSettled([
+        edit(w.o.id, cutDto(w.li.id, 8)), // 100.00 to 80.00
+        tenantCtx.run(tenantId, () =>
+          (orders.invoicesService as InvoicesService).updatePayment(
+            w.invoiceId,
+            w.rows[0].id,
+            { amount: 70, notes: "checked by staff" } as any, // a real interleave: 70.00, not the cut's 80.00
+            { user: admin() } as any,
+          ),
+        ),
+      ]);
+      const [, rows, adv] = await sumMoney(w.invoiceId, w.customerId);
+      const money = [rows.map((r) => Number(r.amount)), adv.map((a) => Number(a.amount))];
+      if (settled[1].status === "rejected") {
+        // the cut committed first: its kept credit locks the amount edit
+        expect((settled[1].reason as any)?.response?.code).toBe("KEPT_CREDIT_AMOUNT_LOCKED");
+        expect(settled[0].status).toBe("fulfilled");
+        expect(money).toEqual([[80], [20]]);
+      } else {
+        // the edit committed first (row 70.00): the cut then finds no excess, so no credit is made
+        expect(settled[0].status).toBe("fulfilled");
+        expect(money).toEqual([[70], []]);
+      }
+    }, 60_000);
+
+    it("two concurrent cuts are accepted in turn (the second is not blocked); the row ends at the lower total and the credit is the money the row gave up", async () => {
+      const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+      const settled = await Promise.allSettled([
+        edit(w.o.id, cutDto(w.li.id, 8)),
+        edit(w.o.id, cutDto(w.li.id, 6)),
+      ]);
+      // both are accepted: the invoice row lock runs them in turn; a refused-both run fails here
+      expect(settled.map((x) => x.status)).toEqual(["fulfilled", "fulfilled"]);
+      const [total, rows, adv] = await sumMoney(w.invoiceId, w.customerId);
+      expect(total).toBe(100);
+      expect(rows.map((r) => Number(r.amount))).toEqual([60]); // the lower cut wins; a later raise to 80.00 never lifts the row
+      // 8 then 6: two advances of 20.00; 6 then 8 (a raise): one advance of 40.00. Never a double credit.
+      const credits = adv.map((a) => Number(a.amount)).sort((x, y) => x - y);
+      expect([[40], [20, 20]]).toContainEqual(credits);
+    }, 60_000);
+  });
+});
