@@ -103,7 +103,12 @@ export async function voidPaymentInTx(
   const voidedAt = new Date();
   await tx.invoicePayment.update({
     where: { id: paymentId },
-    data: { status: "VOID" as any, voidedAt },
+    data: {
+      status: "VOID" as any,
+      voidedAt,
+      voidedById: why.actor.userId, // W-1503 K2a: who voided it and why live on the row too (L-125: new rows only)
+      voidReason: why.reason,
+    },
   });
   await auditPaymentEvent(tx, {
     tenantId: deps.tenantId,

@@ -17,6 +17,7 @@ export const PAYMENT_VOID_REASON_VALUES = [
   "SOURCE_BOUNCED", // reserved for Q5
   "SOURCE_VOIDED", // W-1899: a use of the kept credit of a receipt a staff void took back
   "MISAPPLIED", // W-1899: the money arrived but went on the wrong invoice; the receipt's kept credit stays
+  "REPAIR", // W-1503 K2a: a repair script voided the row by hand (scripts/repair-*.mjs); voidedById stays NULL
 ] as const;
 export type PaymentVoidReason = (typeof PAYMENT_VOID_REASON_VALUES)[number];
 
@@ -136,14 +137,14 @@ export const staffVoid = (user: Principal): PaymentVoidWhy => ({
 });
 
 /**
- * An edit's `data`, dated: an edit INTO VOID stamps `voidedAt` (`voidDateOf` reads it); a reopen out of VOID clears it.
+ * An edit's `data`, dated: an edit INTO VOID stamps `voidedAt` (`voidDateOf` reads it); a reopen out of VOID clears it with `voidedById` and `voidReason` (the audit rows keep the history).
  * Any other edit is returned unchanged.
  */
 export function withVoidStamp<D extends { status?: unknown }>(fromStatus: unknown, data: D) {
   // scan-ok: draft-payment-not-void — one row's own status transition (stored -> written), never a sibling sum.
   if (data.status === "VOID" && fromStatus !== "VOID") return { ...data, voidedAt: new Date() };
   if (fromStatus === "VOID" && data.status !== undefined && data.status !== "VOID")
-    return { ...data, voidedAt: null };
+    return { ...data, voidedAt: null, voidedById: null, voidReason: null }; // a live row never says who voided it
   return data;
 }
 

@@ -1,6 +1,6 @@
 /**
  * W-1503 K0 (decision 2026-12-09, PR-1): every write to an `InvoicePayment` row, anywhere code can reach one, is listed
- * here with its class and the PR that removes it ("removedBy" K2a or K3) or the reason it is kept. Found by the
+ * here with its class and the PR that removes it ("removedBy" K3) or the reason it is kept. Found by the
  * TypeScript AST (L-205), not a regex, so a line break, a spread, a nested create or a delegate handed to a helper
  * cannot hide a writer (L-377).
  *
@@ -305,10 +305,9 @@ function keyed(sites: Site[]): Array<{ key: string; kind: SiteKind }> {
 
 interface Row {
   kind: SiteKind;
-  /** K2a (the door stamps it), K3 (release is audited), or "kept: <reason>" */
+  /** K3 (release is audited), or "kept: <reason>" (K2a rows are kept: the door and the VOID, repair and script writers stamp) */
   removedBy: string;
 }
-const K2A = "K2a";
 const K3 = "K3";
 const A = "apps/api/src";
 const SC = "apps/api/scripts";
@@ -377,11 +376,11 @@ const ROWS: Record<string, Row> = {
     { kind: "update", removedBy: K3 },
   [`${A}/invoices/payment-void-tx.ts::voidPaymentInTx::invoicePayment.update`]: {
     kind: "update",
-    removedBy: K2A,
+    removedBy: "kept: VOID writer, stamps voidedById and voidReason (K2a)",
   },
   [`${A}/invoices/invoice-payments.ts::setCheckStatus::invoicePayment.updateMany`]: {
     kind: "update",
-    removedBy: K2A,
+    removedBy: "kept: VOID writer, stamps voidedById and voidReason (K2a)",
   },
   [`${A}/invoices/invoice-payments.ts::setCheckStatus::invoicePayment.update`]: {
     kind: "update",
@@ -412,9 +411,18 @@ const ROWS: Record<string, Row> = {
     kind: "rawUpdate",
     removedBy: "kept: tenantId backfill, no money column",
   },
-  "scripts/repair-f17.mjs::voidDuplicatePayment::raw UPDATE": { kind: "rawUpdate", removedBy: K2A },
-  "scripts/repair-integrity.mjs::plan::raw UPDATE": { kind: "rawUpdate", removedBy: K2A },
-  "scripts/repair-integrity.mjs::plan::raw UPDATE#2": { kind: "rawUpdate", removedBy: K2A },
+  "scripts/repair-f17.mjs::voidDuplicatePayment::raw UPDATE": {
+    kind: "rawUpdate",
+    removedBy: "kept: repair VOID, stamps REPAIR (K2a)",
+  },
+  "scripts/repair-integrity.mjs::plan::raw UPDATE": {
+    kind: "rawUpdate",
+    removedBy: "kept: repair VOID, stamps REPAIR (K2a)",
+  },
+  "scripts/repair-integrity.mjs::plan::raw UPDATE#2": {
+    kind: "rawUpdate",
+    removedBy: "kept: repair VOID, stamps REPAIR (K2a)",
+  },
   "scripts/repair-integrity.mjs::plan::raw UPDATE#3": {
     kind: "rawUpdate",
     removedBy: "kept: repair shrink of an excess, run by hand with a dry run",

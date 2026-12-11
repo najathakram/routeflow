@@ -475,6 +475,8 @@ export async function setCheckStatus(
         bouncedAt: now,
         nsfFeeAmount: fee,
         status: "VOID" as any,
+        voidedById: payAudit.paymentAuditActor(by).userId, // W-1503 K2a: no voidedAt here, the bounce keeps bouncedAt
+        voidReason: "BOUNCED",
       },
     });
     if (bounced.count === 0) {
