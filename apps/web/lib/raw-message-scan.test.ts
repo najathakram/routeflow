@@ -202,13 +202,27 @@ describe("rawMessageReadsInOnError (W-1933)", () => {
   it("the invoice page's payment edit save and row Void read no server text in their onError", () => {
     const page = fs.readFileSync(path.join(WEB, "app/(dashboard)/invoices/[id]/page.tsx"), "utf8");
     expect(onErrorHandlerCount(page, "updatePayment.mutate")).toBe(2); // the edit save and the row Void: a rename must not leave this checking nothing
-    // same pin (zero reads); a failure names each read's file:line and the fix
+    expect(rawMessageReadsInOnError(page, "updatePayment.mutate")).toEqual([]);
+  });
+
+  it("the same pin, with each failing read named by file:line and a fix hint", () => {
+    const page = fs.readFileSync(path.join(WEB, "app/(dashboard)/invoices/[id]/page.tsx"), "utf8");
     expect(
       locatedRawMessageReadsInOnError(page, "updatePayment.mutate").map(
         (r) =>
           `invoices/[id]/page.tsx:${r.line} reads \`${r.text}\` in an updatePayment onError: show fixed copy (genericToastCopy / payEditCopy), never the server text`,
       ),
     ).toEqual([]);
+  });
+
+  it("the located variant lists exactly the reads the plain scan lists", () => {
+    const src =
+      "updatePayment.mutate(b, { onError: (err) => { toast(err.message); log(err.response.data.detail); } });";
+    const plain = rawMessageReadsInOnError(src, "updatePayment.mutate");
+    expect(plain.length).toBeGreaterThan(0);
+    expect(locatedRawMessageReadsInOnError(src, "updatePayment.mutate").map((r) => r.text)).toEqual(
+      plain,
+    );
   });
 });
 
