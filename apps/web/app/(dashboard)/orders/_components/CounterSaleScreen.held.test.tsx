@@ -48,6 +48,7 @@ jest.mock("@/lib/api/drafts", () => ({
 }));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 let mockInactiveRows: unknown[] = [];
+let mockActiveRows: unknown[] = [];
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
   useDeniedGroups: () => [],
@@ -55,6 +56,8 @@ jest.mock("@/lib/api/my-permissions", () => ({
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: (p: { status?: string }, o?: { enabled?: boolean }) => {
     if (o?.enabled === false) return { data: undefined };
+    if (p.status === "ACTIVE")
+      return { data: { data: mockActiveRows, meta: { total: mockActiveRows.length } } };
     if (p.status === "INACTIVE")
       return { data: { data: mockInactiveRows, meta: { total: mockInactiveRows.length } } };
     return { data: { data: [], meta: { total: 0 } } };
@@ -141,6 +144,15 @@ const search = (text: string) =>
 describe("CounterSaleScreen: a held match (W-1918)", () => {
   beforeEach(() => {
     mockInactiveRows = [{ id: "c-acme", businessName: "Acme Foods" }];
+    mockActiveRows = [];
+  });
+
+  it("W-1934: an active partial match does not bring New customer back on an exact held name", async () => {
+    mockActiveRows = [{ id: "c-w", businessName: "Acme Foods Wholesale", isWalkIn: false }];
+    renderWithProviders(<CounterSaleScreen />);
+    search("acme foods");
+    expect(await screen.findByText("Acme Foods Wholesale")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New customer" })).toBeNull();
   });
 
   it("exact name: held row, no inline Add, New customer hidden", async () => {

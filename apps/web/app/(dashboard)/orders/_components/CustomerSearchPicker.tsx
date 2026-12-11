@@ -91,7 +91,7 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
           aria-label="Customers"
           className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown"
         >
-          {results.length === 0 && searched && held && (
+          {searched && held && (results.length === 0 || held.exactName) && (
             <li role="presentation">
               <HeldCustomerRow held={held} />
             </li>

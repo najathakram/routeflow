@@ -86,4 +86,14 @@ describe("CustomersService list status filter (W-1908)", () => {
     expect(where.businessName).toEqual({ equals: "Acme Ltd", mode: "insensitive" });
     expect(where.OR).toBeUndefined();
   });
+
+  it("exactName escapes _, % and backslash, so they are never wildcards (W-1934)", async () => {
+    prisma.customer.findMany.mockResolvedValue([]);
+    prisma.customer.count.mockResolvedValue(0);
+
+    await service.findAll({ exactName: "Acme_50%\\", page: 1, limit: 5 });
+
+    const where = prisma.customer.findMany.mock.calls[0][0].where;
+    expect(where.businessName).toEqual({ equals: "Acme\\_50\\%\\\\", mode: "insensitive" });
+  });
 });
