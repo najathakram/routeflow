@@ -114,7 +114,13 @@ function world(o = {}) {
     if (/\/pulls\/\d+\/files/.test(a))
       return w.files
         .map((f) =>
-          JSON.stringify([f.filename, f.previous ?? "", f.previous ? "renamed" : "modified", 5, 1]),
+          JSON.stringify([
+            f.filename,
+            f.previous ?? "",
+            f.previous ? "renamed" : "modified",
+            f.additions ?? 5,
+            f.deletions ?? 1,
+          ]),
         )
         .join("\n");
     // compare/master...<head> = branch lag; compare/<tested base>...master = how far master moved on since.
@@ -203,6 +209,8 @@ async function desk(w, extra = {}, tier = 1, argv = ["--apply"], dir = tmp(), op
     log: { log: (s) => lines.push(s) },
     now: opts.now ?? (() => new Date(T0)),
     machine: "pc",
+    // W-1956: the docs check runs git and node; the desk tests plant its verdict (docs-check.test.mjs judges it)
+    docsCheck: opts.docsCheck ?? (async () => ({ ok: true, reasons: [] })),
     // file text at the PR head / on master for the overlap import scan; none = every file reads empty
     overlapSources: opts.sources ?? { readPr: () => "", readMaster: () => "", commits: () => [] },
   });
@@ -2004,4 +2012,90 @@ test("docs-only-desk: a green docs-only PR merges; a green code PR is refused by
   assert.match(r.lines, /deskDocsGlobs/);
   // the same code PR merges when the option is off (the old behaviour is one line of config away)
   assert.ok((await desk(world(), { docsOnlyOnly: false })).merged);
+});
+
+// ---- W-1956: a desk docs PR needs no lead mark when the scripted docs check passes at its head.
+const REG = registrySource().prefix;
+/** A docs PR with no review marks and no builder status: the shape of a bot or bookkeeping PR. */
+function docsWorld(files, extraRuns = []) {
+  const w = world({ files });
+  w.at(SHA).runs = [green(1, "pr-form"), ...extraRuns];
+  w.at(SHA).statuses = [];
+  w.at(SHA).message = "docs: bookkeeping";
+  return w;
+}
+const docsCfg = { docsOnlyOnly: true };
+const spyCheck = (verdict) => {
+  const calls = [];
+  const fn = async (a) => (calls.push(a), verdict);
+  fn.calls = calls;
+  return fn;
+};
+test("W-1956: #5461's shape (generated code-map refresh, 13k lines, no marks) merges on a passing docs check", async () => {
+  const w = docsWorld([
+    { filename: ".claude/code-map/generated/a.json", additions: 9000, deletions: 4000 },
+    { filename: ".claude/code-map/_meta.json" },
+  ]);
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(d.merged, d.lines);
+  assert.equal(check.calls.length, 1);
+  assert.equal(check.calls[0].sha, SHA);
+});
+test("W-1956: #5455's shape (bug and status files, light-check green, no marks) merges", async () => {
+  const w = docsWorld(
+    [{ filename: `${REG}/bugs/B1579.md` }, { filename: `${REG}/status/B1579.json` }],
+    [green(3, "light-check")],
+  );
+  const d = await desk(w, docsCfg, 2);
+  assert.ok(d.merged, d.lines);
+});
+test("W-1956: a campaign PR with no light-check run is refused (campaign-check's CI lane must have run)", async () => {
+  const w = docsWorld([{ filename: `${REG}/bugs/B1579.md` }]);
+  const r = await refusedBy(w, "required-checks-present", docsCfg, 2);
+  assert.match(r.lines, /light-check/);
+});
+test("W-1956: the ledger and the board are never desk docs", async () => {
+  for (const f of ["bugs.jsonl", "board.json"]) {
+    const w = docsWorld([{ filename: `${REG}/${f}` }], [green(3, "light-check")]);
+    await refusedBy(w, "docs-only-desk", docsCfg, 2);
+  }
+});
+test("W-1956: a code path mixed into a docs PR is refused by docs-only-desk, and the check never runs", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }, { filename: "scripts/x.mjs" }]);
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged);
+  assert.match(d.lines, /REFUSED docs-only-desk/);
+  assert.equal(check.calls.length, 0);
+});
+test("W-1956: a failing docs check refuses, and a lead mark does not rescue it", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.at(SHA).statuses = [builderStatus, ...marks()];
+  const bad = spyCheck({ ok: false, reasons: ["leak: 1 hit in docs/x.md"] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: bad });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED docs-check: leak: 1 hit in docs\/x\.md/);
+});
+test("W-1956: a code PR keeps every gate: no marks refuses it, the docs check is never asked", async () => {
+  const w = world();
+  w.at(SHA).statuses = [builderStatus];
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, { docsOnlyOnly: false }, 1, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED marks-on-this-sha/);
+  assert.equal(check.calls.length, 0);
+  // with docsOnlyOnly on, the same code PR is refused by docs-only-desk and the check is still not asked
+  const d2 = await desk(w, docsCfg, 1, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d2.merged);
+  assert.equal(check.calls.length, 0);
+});
+test("W-1956: a failed review still blocks a docs PR the check passed", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.at(SHA).statuses = [
+    { context: "review/pass-1", state: "failure", description: desc("R-1", "s1") },
+  ];
+  const d = await desk(w, docsCfg, 2);
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED no-failed-review/);
 });

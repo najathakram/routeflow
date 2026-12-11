@@ -18,6 +18,8 @@ import {
   parseMarkDescription,
   writeAtomic,
 } from "./lib.mjs";
+import { deskDocsPaths, docsCheck as judgeDocs, isDeskCampaignPath } from "./docs-check.mjs";
+import { docsRunners } from "./docs-check-run.mjs";
 import { gitSources, staleVerdict } from "./overlap.mjs";
 import { appendPruneEntry, machineName } from "./prune-queue.mjs";
 import {
@@ -44,6 +46,16 @@ const RECENT_MERGES_KEPT = 120;
 
 /** The checkout this script runs from: its git objects answer the overlap scan (no REST budget). */
 const REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** The default docs check (W-1956): the pure judgement over the real runners; the tree copy is always removed. */
+async function defaultDocsCheck({ n, sha, files, config }) {
+  const run = docsRunners({ repoDir: REPO_DIR, pr: n, sha });
+  try {
+    return await judgeDocs({ files, config, run });
+  } finally {
+    run.cleanup();
+  }
+}
 
 /** Time a merge needs once started: gh pr merge + gh pr view (each up to GH_TIMEOUT_MS) plus 10 s margin. */
 export const MERGE_RESERVE_MS = 2 * GH_TIMEOUT_MS + 10_000;
@@ -152,7 +164,15 @@ export function checkGates({ runs, statuses, required, config, workflows = new M
 /** Evaluate one PR into gates [{ name, ok, detail }]. Network gates are skipped once a static gate refuses. */
 export async function evaluate(
   n,
-  { gh, config, tierOf, now = () => Date.now(), recentMerges = [], overlapSources = null },
+  {
+    gh,
+    config,
+    tierOf,
+    now = () => Date.now(),
+    recentMerges = [],
+    overlapSources = null,
+    docsCheck = null,
+  },
 ) {
   const gates = [];
   const add = (name, ok, detail = "") => gates.push({ name, ok, detail });
@@ -171,6 +191,10 @@ export async function evaluate(
   const renamed = files.filter((f) => f.previous).length;
   const docsOnly = isDocsOnly(paths, config);
   const noTrailer = trailerExempt(paths, config);
+  // W-1956: a desk docs PR (code-map, lessons, docs, or the register's bug and status files) is judged by the
+  // scripted docs check at its head instead of a lead mark. The ledger and board stay with the lead.
+  const deskDocs = Boolean(config.docsOnlyOnly) && deskDocsPaths(paths, config);
+  const campaign = deskDocs && paths.some((f) => isDeskCampaignPath(f, config));
   const uiPaths = paths.filter((f) => isUiPath(f, config));
   let behind = null;
   try {
@@ -198,9 +222,8 @@ export async function evaluate(
   // PRs (code-map and lessons auto PRs) and leaves every code PR to the lead, as before.
   add(
     "docs-only-desk",
-    !config.docsOnlyOnly ||
-      (docsOnly && paths.every((f) => matchesAny(f, config.deskDocsGlobs) && !isRegisterPath(f))),
-    "the desk merges only PRs whose every path is under config.deskDocsGlobs (code-map, lessons, docs); anything else is merged by the lead",
+    !config.docsOnlyOnly || deskDocs,
+    "the desk merges only PRs whose every path is under config.deskDocsGlobs (code-map, lessons, docs) or is a register bug/status file (config.deskRegisterSubdirs); anything else is merged by the lead",
   );
   const db = paths.filter((f) => startsAnyCI(f, config.dbPrefixes));
   add("no-database-paths", db.length === 0, `waits for a migration sitting: ${db[0] ?? ""}`);
@@ -221,7 +244,7 @@ export async function evaluate(
   if (!ciRuns)
     add(
       "not-too-far-behind",
-      docsOnly || (behind !== null && behind <= maxBehind),
+      docsOnly || deskDocs || (behind !== null && behind <= maxBehind),
       `behind master by ${behind ?? "unknown"} (max ${maxBehind}); update the branch`,
     );
   const later = [
@@ -233,6 +256,7 @@ export async function evaluate(
     "no-failed-review",
     "marks-on-this-sha",
   ];
+  if (deskDocs) later.splice(later.indexOf("marks-on-this-sha"), 0, "docs-check");
   if (uiPaths.length) later.splice(later.indexOf("marks-on-this-sha"), 0, "ui-captures");
   if (!noTrailer) later.push("bookkeeping-trailer");
   if (ciRuns && !docsOnly) later.push("tested-base-fresh");
@@ -269,7 +293,12 @@ export async function evaluate(
   const runs = cr.check_runs ?? [];
   const st = ghJson(gh, ["api", `repos/${config.repo}/commits/${sha}/status?per_page=100`]);
   const statuses = st.statuses ?? [];
-  const required = [...(config.requiredAlways ?? []), ...(ciRuns ? config.requiredChecks : [])];
+  // campaign-check runs in light-check on exactly these PRs (ci.yml ignores .claude/**): a register edit needs it green.
+  const required = [
+    ...(config.requiredAlways ?? []),
+    ...(ciRuns ? config.requiredChecks : []),
+    ...(campaign ? ["light-check"] : []),
+  ];
   const workflows = suiteWorkflows(gh, config.repo, sha);
   const c = checkGates({ runs, statuses, required, config, workflows });
   if ((cr.total_count ?? runs.length) > runs.length)
@@ -320,14 +349,25 @@ export async function evaluate(
     t = { tier: 1, reason: `classifier error ${e.message}` };
   }
   if (t?.tier !== 1 && t?.tier !== 2) t = { tier: 1, reason: "unknown tier" };
-  const need = marksNeeded({ tier: t.tier, docsOnly, paths, config });
+  let need = marksNeeded({ tier: t.tier, docsOnly, paths, config });
+  if (deskDocs) {
+    let dc;
+    try {
+      dc = await (docsCheck ?? defaultDocsCheck)({ n, sha, files, paths, config, gh });
+    } catch (e) {
+      dc = { ok: false, reasons: [`docs check error: ${e.message}`] };
+    }
+    add("docs-check", dc.ok === true, dc.reasons?.join("; ") ?? "");
+    // The scripted check replaces the one docs mark; a failing check refuses outright (no mark rescues it).
+    if (dc.ok === true) need = 0;
+  }
   const builder = builderFromStatuses(statuses);
   const have = [1, 2]
     .map((p) => statuses.find((s) => s.context === `review/pass-${p}`))
     .map((m) => (m && m.state === "success" ? parseMarkDescription(m.description) : null))
     .filter(Boolean);
   let markOk = have.length >= need;
-  let markDetail = `need ${need} (tier ${t.tier}: ${t.reason}${renamed ? `; ${renamed} renamed` : ""}), have ${have.length} on ${sha.slice(0, 10)}`;
+  let markDetail = `need ${need}${need === 0 ? " (the docs check passed)" : ""} (tier ${t.tier}: ${t.reason}${renamed ? `; ${renamed} renamed` : ""}), have ${have.length} on ${sha.slice(0, 10)}`;
   if (markOk && need === 2 && have[0].reviewer === have[1].reviewer) {
     markOk = false;
     markDetail = "both passes by the same reviewer";
@@ -336,11 +376,11 @@ export async function evaluate(
     markOk = false;
     markDetail = "both passes from the same session";
   }
-  if (markOk && !builder) {
+  if (markOk && need > 0 && !builder) {
     markOk = false;
     markDetail = `no fleet/builder status on ${sha.slice(0, 10)}; the builder runs: node scripts/fleet/mark.mjs --record-builder --pr ${n} --sha ${sha} --session <id>`;
   }
-  if (markOk && have.some((m) => m.session === builder)) {
+  if (markOk && need > 0 && have.some((m) => m.session === builder)) {
     markOk = false;
     markDetail = "a mark came from the builder session";
   }
@@ -358,6 +398,7 @@ export async function evaluate(
   if (config.requireVerdictSession && !builder && eligible.length)
     excluded.push(`no fleet/builder status on ${sha.slice(0, 10)}`);
   const counted = config.requireVerdictSession && !builder ? [] : independentPasses(eligible);
+  if (need === 0) excluded.length = 0; // no read is asked for, so none is explained
   const commentOk = counted.length >= need;
   add(
     "marks-on-this-sha",
@@ -766,6 +807,7 @@ export async function run(argv, deps = {}) {
             now: () => now().getTime(),
             recentMerges: state.recentMerges,
             overlapSources: deps.overlapSources ?? null,
+            docsCheck: deps.docsCheck ?? null,
           }));
         if (!cheap) {
           const fixed = ev.gates.filter((g) => !gatesPass([g]) && STATIC_AT_SHA.includes(g.name));

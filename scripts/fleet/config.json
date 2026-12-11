@@ -2,6 +2,11 @@
   "repo": "najathakram/routeflow",
   "docsOnlyOnly": true,
   "deskDocsGlobs": [".claude/code-map/**", ".claude/lessons/**", "docs/**"],
+  "deskRegisterSubdirs": ["bugs", "status"],
+  "docsCheck": {
+    "maxLines": 3000,
+    "generatedGlobs": [".claude/code-map/generated/**", ".claude/code-map/_meta.json"]
+  },
   "requiredChecks": ["Verify", "Parity"],
   "requiredAlways": [],
   "requiredWhenPresent": ["pr-form", "secrets-scan", "light-check", "tool-tests"],
