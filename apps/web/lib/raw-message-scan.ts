@@ -156,6 +156,15 @@ export function rawMessageReadsInOnError(
   return scanOnError(src, callee, kind).reads;
 }
 
+/** Like `rawMessageReadsInOnError`, but each read carries its 1-based line, so a failing pin can name where to look. */
+export function locatedRawMessageReadsInOnError(
+  src: string,
+  callee: string | RegExp,
+  kind: "ts" | "tsx" = "tsx",
+): Array<{ line: number; text: string }> {
+  return scanOnError(src, callee, kind).located;
+}
+
 /** How many `onError` handlers `<callee>(...)` calls carry in `src`: a pin asserts this first so a rename cannot leave it checking nothing. */
 export function onErrorHandlerCount(
   src: string,
@@ -165,7 +174,8 @@ export function onErrorHandlerCount(
   return scanOnError(src, callee, kind).handlers;
 }
 
-type Handler = ts.Node | "opaque" | null;
+/** The function nodes a handler expression stands for: an empty list is an opaque (counted, unreadable) handler; null is not a handler. */
+type Handler = ts.Node[] | null;
 
 const unwrap = (e: ts.Expression): ts.Expression => {
   let cur = e;
@@ -186,7 +196,68 @@ function lookupBinding(name: string, from: ts.Node): ts.Node | null {
             return d.initializer;
     }
   }
-  return null;
+  return lookupByName(name, from);
+}
+
+/** Master's fallback: the first function-valued declaration of `name` anywhere in the file (a destructured or unresolved binding). */
+function lookupByName(name: string, from: ts.Node): ts.Node | null {
+  let found: ts.Node | null = null;
+  const visit = (n: ts.Node): void => {
+    if (found) return;
+    if (ts.isFunctionDeclaration(n) && n.name?.text === name) found = n;
+    else if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.name.text === name &&
+      n.initializer &&
+      (ts.isArrowFunction(n.initializer) ||
+        ts.isFunctionExpression(n.initializer) ||
+        ts.isCallExpression(n.initializer))
+    )
+      found = n.initializer;
+    else ts.forEachChild(n, visit);
+  };
+  visit(from.getSourceFile());
+  return found;
+}
+
+/** `e` as a function node: an inline function, or a name bound (in scope of `at`) to a function declaration or function value. */
+function asFunction(e: ts.Expression, at: ts.Node): ts.Node | null {
+  if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) return e;
+  if (!ts.isIdentifier(e)) return null;
+  const b = lookupBinding(e.text, at);
+  if (!b) return null;
+  if (ts.isFunctionDeclaration(b)) return b;
+  return ts.isArrowFunction(b) || ts.isFunctionExpression(b) ? b : null;
+}
+
+/** The right sides of `name = ...` assignments inside the block that declares `name` (a `let` handler reassigned later). */
+function assignmentsTo(name: string, from: ts.Node): ts.Expression[] {
+  for (let cur: ts.Node | undefined = from.parent; cur; cur = cur.parent) {
+    if (!ts.isBlock(cur) && !ts.isSourceFile(cur)) continue;
+    const declares = cur.statements.some(
+      (st) =>
+        ts.isVariableStatement(st) &&
+        st.declarationList.declarations.some(
+          (d) => ts.isIdentifier(d.name) && d.name.text === name,
+        ),
+    );
+    if (!declares) continue;
+    const out: ts.Expression[] = [];
+    const visit = (n: ts.Node): void => {
+      if (
+        ts.isBinaryExpression(n) &&
+        n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isIdentifier(n.left) &&
+        n.left.text === name
+      )
+        out.push(n.right);
+      ts.forEachChild(n, visit);
+    };
+    visit(cur);
+    return out;
+  }
+  return [];
 }
 
 /** The function a returned expression of `fn` is (one hop: `(retry) => (err) => ...` or `{ return (err) => ... }`). */
@@ -196,15 +267,13 @@ function returnedFunction(fn: ts.Node): ts.Node | null {
   const body = fn.body;
   if (!body) return null;
   if (!ts.isBlock(body)) {
-    const e = unwrap(body);
-    return ts.isArrowFunction(e) || ts.isFunctionExpression(e) ? e : null;
+    return asFunction(unwrap(body), body);
   }
   let found: ts.Node | null = null;
   const visit = (n: ts.Node): void => {
     if (found || ts.isFunctionLike(n)) return;
     if (ts.isReturnStatement(n) && n.expression) {
-      const e = unwrap(n.expression);
-      if (ts.isArrowFunction(e) || ts.isFunctionExpression(e)) found = e;
+      found = asFunction(unwrap(n.expression), n);
       return;
     }
     ts.forEachChild(n, visit);
@@ -222,21 +291,40 @@ function returnedFunction(fn: ts.Node): ts.Node | null {
 function resolveHandler(e: ts.Expression, at: ts.Node, depth = 0): Handler {
   if (depth > 4) return null;
   const x = unwrap(e);
-  if (ts.isFunctionExpression(x) || ts.isArrowFunction(x)) return x;
+  if (ts.isFunctionExpression(x) || ts.isArrowFunction(x)) return [x];
   if (ts.isIdentifier(x)) {
     const b = lookupBinding(x.text, at);
-    if (!b) return null;
-    if (ts.isFunctionDeclaration(b)) return b;
-    return resolveHandler(b as ts.Expression, b, depth + 1);
+    const later = assignmentsTo(x.text, at);
+    const found: ts.Node[] = [];
+    let any = false;
+    const add = (r: Handler) => {
+      if (r) {
+        any = true;
+        found.push(...r);
+      }
+    };
+    if (b)
+      add(ts.isFunctionDeclaration(b) ? [b] : resolveHandler(b as ts.Expression, b, depth + 1));
+    for (const rhs of later) add(resolveHandler(rhs, rhs, depth + 1));
+    return any ? found : null;
   }
   if (ts.isCallExpression(x)) {
     const callee = x.expression.getText();
     if (/(^|\.)useCallback$/.test(callee) && x.arguments[0])
       return resolveHandler(x.arguments[0], at, depth + 1);
+    // the factory's own function arguments are handler code too (`withGate((err) => toast(err.message))`)
+    const args: ts.Node[] = [];
+    for (const a of x.arguments) {
+      const r = resolveHandler(a, at, depth + 1);
+      if (r) args.push(...r);
+    }
     const f = ts.isIdentifier(x.expression) ? resolveHandler(x.expression, at, depth + 1) : null;
-    if (f && f !== "opaque") return returnedFunction(f) ?? "opaque";
+    if (f && f.length === 1) {
+      const ret = returnedFunction(f[0]);
+      return ret ? [ret, ...args] : args;
+    }
     return ts.isIdentifier(x.expression) || ts.isPropertyAccessExpression(x.expression)
-      ? "opaque"
+      ? args
       : null;
   }
   return null;
@@ -295,7 +383,7 @@ function scanOnError(src: string, callee: string | RegExp, kind: "ts" | "tsx") {
     const fn = resolveHandler(e, at);
     if (!fn) return;
     handlers++;
-    if (fn !== "opaque") out.push(...handlerReads(sf, fn));
+    for (const f of fn) out.push(...handlerReads(sf, f));
   };
   /** True when `e` is `<callee>(...)` possibly followed by `.then(...)` / `.catch(...)` / `.finally(...)` links. */
   const rootedAtCallee = (e: ts.Expression): boolean => {
@@ -348,7 +436,15 @@ function scanOnError(src: string, callee: string | RegExp, kind: "ts" | "tsx") {
   visit(sf);
   const seen = new Set<number>();
   const uniq = out.filter((h) => (seen.has(h.at) ? false : (seen.add(h.at), true)));
-  return { handlers, reads: uniq.sort((a, b) => a.at - b.at).map((h) => h.text) };
+  const sorted = uniq.sort((a, b) => a.at - b.at);
+  return {
+    handlers,
+    reads: sorted.map((h) => h.text),
+    located: sorted.map((h) => ({
+      line: sf.getLineAndCharacterOfPosition(h.at).line + 1,
+      text: h.text,
+    })),
+  };
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".next", "e2e", "coverage", ".turbo", "dist"]);
