@@ -699,3 +699,11 @@ export function genericToastCopy(err: unknown, surfaceRefusal?: string): string 
     ? statusCopy(response.status, surfaceRefusal)
     : GENERIC_COPY;
 }
+
+/** W-1946: Apply advance. The changed-advance refusal says "advance" (the shared line names a payment); the rest is generic. */
+export function applyAdvanceCopy(err: unknown): string {
+  const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
+  return code === API_ERROR_CODES.ADVANCE_BALANCE_CHANGED
+    ? "This advance changed while you were working. Refresh the page and try again."
+    : genericToastCopy(err);
+}

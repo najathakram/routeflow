@@ -753,6 +753,8 @@ export function useApplyAdvanceToInvoice() {
       apiClient
         .post(`/customers/${customerId}/advance-payments/${advancePaymentId}/apply`, data)
         .then((r) => r.data),
+    // W-1946: the invoice page toasts every Apply advance failure itself (fixed copy): one toast, never two.
+    meta: { localErrorToast: () => true },
     onSuccess: (updated, { customerId }) => {
       invalidateInvoiceMoney(qc, updated.id);
       qc.invalidateQueries({ queryKey: ["customers", customerId, "advance-payments"] });
