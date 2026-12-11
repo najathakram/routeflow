@@ -1669,20 +1669,9 @@ describe("CustomersService", () => {
       // fix, the second apply's critical section only starts after the first's decrement has
       // landed, sees balance=0, and correctly REJECTS ("no remaining balance") instead of
       // silently overdrawing the wallet.
-      const results = await Promise.allSettled([
-        service.applyAdvancePaymentToInvoice(
-          "ap-1",
-          { invoiceId: "inv-a" },
-          customerId,
-          TEST_RECORDER,
-        ),
-        service.applyAdvancePaymentToInvoice(
-          "ap-1",
-          { invoiceId: "inv-b" },
-          customerId,
-          TEST_RECORDER,
-        ),
-      ]);
+      const apply = (invoiceId: string) =>
+        service.applyAdvancePaymentToInvoice("ap-1", { invoiceId }, customerId, TEST_RECORDER);
+      const results = await Promise.allSettled([apply("inv-a"), apply("inv-b")]);
 
       expect(balance).toBeGreaterThanOrEqual(0);
       expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
