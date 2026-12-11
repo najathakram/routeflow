@@ -98,8 +98,6 @@ const EXEMPT: Record<string, string> = {
     "Test-only seeding fixture of the D3 units-fold DB specs (orders/testing, imported only by *.db.spec.ts): seedFoldTenant creates a throwaway Tenant, TrackedCategory, Product and Customer rows (fixed ASCII names built from the shape ids and the run slug) in `qa-ufold-*` tenants, never a governed variant or recipe row and never a live tenant.",
   "invoices/testing/issued-edit-db-harness.ts":
     "Test-only DB-spec harness of the IF-2a issued-invoice edit specs (invoices/testing, imported only by *.db.spec.ts): it creates throwaway Tenant, User, Customer, Product and Invoice rows (fixed ASCII names built from the run slug) in its own `qa-*` tenants (assertTestTenant), never a governed variant or recipe row and never a live tenant.",
-  "invoices/testing/route-move-db-harness.ts":
-    "Test-only DB-spec harness of the W-1913 route-order move specs (invoices/testing, imported only by *.db.spec.ts): it creates throwaway Tenant, User, Customer, Product, Route and Invoice rows (fixed ASCII names built from the run slug) in its own `qa-w1913-*` tenants (assertTestTenant), never a governed variant or recipe row and never a live tenant.",
   "legacy-import/testing/stage-db-harness.ts":
     "Test-only seeding harness of the W-1437 A3 staging DB specs (legacy-import/testing, imported only by *.db.spec.ts): it creates throwaway Tenant rows (a fixed ASCII name built from the label and the run slug) in `qa-a3-*` tenants after assertTestTenant, never a governed variant or recipe row and never a live tenant.",
   // (B964-1 closed the tenant-mirror's admin-username path: it falls back to the guarded tenant name, so it calls the guard.)

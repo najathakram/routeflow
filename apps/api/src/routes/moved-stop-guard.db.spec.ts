@@ -4,7 +4,7 @@
  * the driver's settlement figures are identical before and after the move. Collected only by jest.db.config.js.
  * Throwaway `qa-w1913-*` tenants, acme data.
  */
-import { describeDb, routeMoveDbHarness } from "../invoices/testing/route-move-db-harness";
+import { describeDb, routeMoveDbHarness } from "../invoices/testing/route-move-world.db.spec";
 import { STOP_MOVED_MESSAGE } from "./moved-stop-guard";
 
 describeDb("W-1913 PR-B: a moved stop stays closed - real Postgres", () => {

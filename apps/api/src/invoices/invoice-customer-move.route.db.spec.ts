@@ -3,7 +3,7 @@
  * another customer with its invoice; the stop link follows, everything captured at the door stays as captured, and the
  * recurring RouteStop is never written. Collected only by jest.db.config.js. Throwaway `qa-w1913-*` tenants, acme data.
  */
-import { describeDb, routeMoveDbHarness } from "./testing/route-move-db-harness";
+import { describeDb, routeMoveDbHarness } from "./testing/route-move-world.db.spec";
 
 const ROAD = "This order is still on the road. Move it after it's delivered.";
 

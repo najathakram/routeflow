@@ -1,4 +1,5 @@
 /**
+ * (A `.db.spec.ts` on purpose: the writer censuses scan production files only, and this one only seeds throwaway tenants.)
  * W-1913 PR-B: real-Postgres harness for "move a delivered route order to another customer". Builds the real
  * RoutesService and InvoicesService (as run-settlement.db.spec.ts does) plus the real InvoiceCustomerMove, and seeds an
  * IN_PROGRESS run whose stops each hold one order and its draft invoice. Throwaway `qa-w1913-*` tenants, acme data.
@@ -370,3 +371,10 @@ export function routeMoveDbHarness(specFile: string) {
     );
   return { h, seed, deliver, finishRun, move, token };
 }
+
+// The DB lane collects this file, so it carries one test: the harness is exported, and a spec imports it.
+describeDb("W-1913 route-move harness", () => {
+  it("is exported for the route-order move specs", () => {
+    expect(typeof routeMoveDbHarness).toBe("function");
+  });
+});

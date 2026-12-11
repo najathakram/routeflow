@@ -997,26 +997,7 @@ export class InvoiceCustomerMove {
           data: { customerId: now.targetId },
         });
       }
-      const stopId = now.facts.order?.routeRunStopId ?? null;
-      if (now.inv.orderId && stopId) {
-        // W-1913 PR-B S2/S4: the run's stop follows its only order; nothing captured at the door is written, and the
-        // recurring RouteStop never is. The audit row is what the stop writers read (moved-stop-guard.ts).
-        assertOneStepReason(dto.reason);
-        await tx.routeRunStop.update({ where: { id: stopId }, data: { customerId: now.targetId } });
-        await writeAuditEvent(tx, {
-          tenantId,
-          action: "route-stop.customer-moved",
-          entity: { type: "route-stop", id: stopId },
-          actor: auditActorOf(user),
-          before: { customerId: fromCustomerId },
-          after: { customerId: now.targetId },
-          reason: dto.reason ?? null,
-          refs: [
-            { type: "Order", id: now.inv.orderId },
-            { type: "Invoice", id, label: now.inv.invoiceNumber },
-          ],
-        });
-      }
+      await this.moveStop(tx, tenantId, now, dto, user, fromCustomerId);
       const moved = await tx.invoice.update({
         where: {
           id,
@@ -1075,6 +1056,37 @@ export class InvoiceCustomerMove {
       });
       return moved;
     }
+  }
+
+  /**
+   * W-1913 PR-B S2/S4: the run's stop follows its only order (a no-op for an order with no stop). Nothing captured at the
+   * door is written, and the recurring RouteStop never is. The audit row is what the stop writers read (moved-stop-guard.ts).
+   */
+  private async moveStop(
+    tx: any,
+    tenantId: string,
+    now: Awaited<ReturnType<typeof readMoveFacts>>,
+    dto: ChangeInvoiceCustomerDto,
+    user: JwtPayload,
+    fromCustomerId: string,
+  ) {
+    const stopId = now.facts.order?.routeRunStopId ?? null;
+    if (!now.inv.orderId || !stopId) return;
+    assertOneStepReason(dto.reason);
+    await tx.routeRunStop.update({ where: { id: stopId }, data: { customerId: now.targetId } });
+    await writeAuditEvent(tx, {
+      tenantId,
+      action: "route-stop.customer-moved",
+      entity: { type: "route-stop", id: stopId },
+      actor: auditActorOf(user),
+      before: { customerId: fromCustomerId },
+      after: { customerId: now.targetId },
+      reason: dto.reason ?? null,
+      refs: [
+        { type: "Order", id: now.inv.orderId },
+        { type: "Invoice", id: now.inv.id, label: now.inv.invoiceNumber },
+      ],
+    });
   }
 
   /** MSRP is a display snapshot (customer override, else the product's): re-resolved for the new customer, never billed. */
