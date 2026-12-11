@@ -29,7 +29,9 @@ const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
 const BASE = "d".repeat(40);
 const T0 = Date.parse("2026-11-30T00:00:00Z");
-const config = { ...loadConfig(), productPaused: false };
+// docsOnlyOnly is the tracked default (W-1955); the planted code PRs below judge the other gates, so it is off here
+// and the two docs-only-desk rows turn it on.
+const config = { ...loadConfig(), productPaused: false, docsOnlyOnly: false };
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "desk-"));
 const desc = (r, s) => `${r} | opus | sess=${s}`;
 const green = (id, name, suite = 1) => ({
@@ -1966,4 +1968,22 @@ test("config pins the lead's UI prefixes and widths", () => {
     "apps/mobile/components/",
   ]);
   assert.deepEqual(config.uiCaptureWidths, [1440, 768, 390]);
+});
+
+// ---- W-1955: the desk merges only docs-only PRs when config.docsOnlyOnly is set (the tracked default).
+test("docs-only-desk: the tracked config sets docsOnlyOnly", () => {
+  assert.equal(loadConfig().docsOnlyOnly, true);
+});
+test("docs-only-desk: a green docs-only PR merges; a green code PR is refused by docs-only-desk", async () => {
+  const cfg = { docsOnlyOnly: true };
+  const docs = world({ files: [{ filename: ".claude/code-map/generated/a.json" }] });
+  docs.at(SHA).runs = [green(1, "pr-form")];
+  docs.at(SHA).statuses.pop();
+  docs.at(SHA).message = "docs(code-map): auto-refresh";
+  assert.ok((await desk(docs, cfg, 2)).merged, "docs-only merges");
+  const code = world();
+  const r = await refusedBy(code, "docs-only-desk", cfg);
+  assert.match(r.lines, /docs-only PRs only/);
+  // the same code PR merges when the option is off (the old behaviour is one line of config away)
+  assert.ok((await desk(world(), { docsOnlyOnly: false })).merged);
 });

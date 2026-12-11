@@ -49,22 +49,44 @@ const drive = (id, input = {}) => {
 };
 
 {
+  // W-1955: a PR-state mismatch (T1: "#3893 gate-complete" while its CI never ran) is DENIED, not warned.
   const { out, rows } = drive("T1");
-  check("T1 warns through additionalContext", out?.hookSpecificOutput?.hookEventName, "PreToolUse");
   check(
-    "T1 context names #3893",
-    /MISMATCH ready #3893/.test(out?.hookSpecificOutput?.additionalContext),
+    "T1 denies through permissionDecision",
+    out?.hookSpecificOutput?.permissionDecision,
+    "deny",
+  );
+  check(
+    "T1 reason names #3893",
+    /MISMATCH ready #3893/.test(out?.hookSpecificOutput?.permissionDecisionReason),
     true,
   );
   check(
-    "warn mode never sets permissionDecision",
-    "permissionDecision" in (out?.hookSpecificOutput ?? {}),
-    false,
+    "T1 logs one denied row",
+    rows.map((r) => [r.decision, r.to, r.hits.length]),
+    [["denied", "RouteFlow landing coordinator", 1]],
+  );
+}
+{
+  // The override line downgrades a denial to a warning (no permissionDecision) and logs "allowed".
+  const { out, rows } = drive("T1", {
+    message:
+      "Lead 05:04Z: W13 order. #3893 gate-complete, land it first.\n# factcheck:allow deliberate",
+  });
+  check(
+    "allow override: no permissionDecision",
+    out?.hookSpecificOutput?.permissionDecision,
+    undefined,
   );
   check(
-    "T1 logs one warned row",
-    rows.map((r) => [r.decision, r.to, r.hits.length]),
-    [["warned", "RouteFlow landing coordinator", 1]],
+    "allow override: still warns",
+    /MISMATCH ready/.test(out?.hookSpecificOutput?.additionalContext),
+    true,
+  );
+  check(
+    "allow override: logged as allowed",
+    rows.map((r) => r.decision),
+    ["allowed"],
   );
 }
 {
@@ -75,15 +97,49 @@ const drive = (id, input = {}) => {
     2,
   );
   check(
+    "T4 stamps stay warn: never a permissionDecision",
+    "permissionDecision" in (out?.hookSpecificOutput ?? {}),
+    false,
+  );
+  check(
     "T4 logs the two stamp hits",
     rows[0].hits.map((h) => h.token),
     ["05:08Z", "05:20Z"],
   );
 }
+for (const id of ["T11", "T20"]) {
+  // Branch and PR-exists mismatches stay warn.
+  const { out, rows } = drive(id);
+  check(
+    `${id} stays warn: no permissionDecision`,
+    out?.hookSpecificOutput?.permissionDecision,
+    undefined,
+  );
+  check(
+    `${id} warns`,
+    /FACT-CHECK \(warn\)/.test(out?.hookSpecificOutput?.additionalContext),
+    true,
+  );
+  check(
+    `${id} logged warned`,
+    rows.map((r) => r.decision),
+    ["warned"],
+  );
+}
 {
   const { out, rows } = drive("T8");
-  check("T8 stale head warns", /631d718de/.test(out?.hookSpecificOutput?.additionalContext), true);
-  check("T8 logged", rows.length, 1);
+  // W-1955: "#3840 unchanged at 631d718de" while #3840 is at another sha is a PR sha mismatch: DENIED.
+  check("T8 stale head denies", out?.hookSpecificOutput?.permissionDecision, "deny");
+  check(
+    "T8 reason names the sha",
+    /631d718de/.test(out?.hookSpecificOutput?.permissionDecisionReason),
+    true,
+  );
+  check(
+    "T8 logged denied",
+    rows.map((r) => r.decision),
+    ["denied"],
+  );
 }
 {
   const { out, rows } = drive("T16");

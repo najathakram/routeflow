@@ -101,6 +101,15 @@
       "modeKey": "start-gate"
     },
     {
+      "id": "R10c",
+      "routine": "No plain npm ci / npm install in a session tree (store link is tree-install)",
+      "binds": "all",
+      "kind": "hook",
+      "ref": ".claude/hooks/npm-ci-guard.mjs",
+      "event": "PreToolUse",
+      "modeKey": "npm-ci-guard"
+    },
+    {
       "id": "R10b",
       "routine": "State reprint after compact or resume",
       "binds": "lead",

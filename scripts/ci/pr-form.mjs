@@ -10,6 +10,11 @@
 //     C4: a body gate is also run through the future-proof checker (check-gate.mjs, the check
 //     reviewers run on the PR body); its problems are a finding at the same mode. A checker that
 //     cannot run is always an error.
+//     W-1955 (owner box "Required for money and screens", 2026-12-11): for a money or screen PR (isMoneyFile /
+//     isScreenFile below) a missing or invalid Design Gate is an ERROR whatever DESIGN_GATE_MODE says; any other code PR
+//     keeps the mode.
+//   Graph line (W-1955): a code PR under apps/ or packages/ whose diff adds or removes an exported declaration needs
+//     a `graph@<sha> radius` line (or `graph miss: <why>`) in the body: a WARNING until GRAPH_LINE_MODE flips.
 //   Reverts (head subject `Revert "...` AND a `revert-*` head branch, as GitHub's Revert button makes)
 //   pass with a notice; a `Revert "` subject on any other branch is checked as normal. Dependabot is skipped.
 //   Size: warn above 400 changed lines (lockfiles and generated files excluded).
@@ -27,6 +32,9 @@ import {
 
 // "warn" | "error": what a code PR without a Design Gate gets. Flip to "error" only with stop.mjs Gate 6.
 export const DESIGN_GATE_MODE = "warn";
+// "warn" | "error": what a PR that changes an exported symbol without a graph radius line gets.
+// TODO(2026-12-12): flip to "error" (owner: warn for one day, then enforce).
+export const GRAPH_LINE_MODE = "warn";
 
 // The trailer rule (which commits, and a plain line match, never git's %(trailers) parser) lives in one place,
 // shared with stop.mjs Gates 2/3: scripts/lib/bookkeeping-trailer.mjs.
@@ -58,6 +66,23 @@ const SKIP = /(node_modules|\.next|\/dist\/|\/build\/|\/coverage\/|\.turbo)/;
 const TEST_FILE = /(\.(spec|test)\.[tj]sx?$|(^|\/)__tests__\/)/;
 const GENERATED = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/;
 
+// Money code: the pricing package and the api's finance modules. Screen code: web and mobile React files.
+export const isMoneyFile = (f) =>
+  /^packages\/pricing\//.test(f) ||
+  /^apps\/api\/src\/(billing|invoices|credit-notes|estimates|vendor-bills|receivables|recurring-invoices|payment-requests|payment-review|stripe-connect|supplier-statements|bookkeeping)\//.test(
+    f,
+  );
+export const isScreenFile = (f) => /^apps\/(web|mobile)\/(app|components)\/.*\.tsx$/.test(f);
+
+// An added or removed exported declaration in a file's patch (apps/ and packages/ only).
+const EXPORT_LINE_RE =
+  /^[+-]\s*export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function\*?|class|const|let|var|enum|interface|type|\{)/m;
+export const GRAPH_LINE_RE = /graph@[0-9a-f]{7,40}\b|graph miss:/i;
+export const changesExportedSymbol = (file) =>
+  /^(apps|packages)\//.test(file.filename) &&
+  isCodeFile(file.filename) &&
+  EXPORT_LINE_RE.test(file.patch || "");
+
 export const isCodeFile = (f) =>
   /^(apps|packages|scripts)\/.*\.(ts|tsx|js|jsx|cjs|mjs|prisma)$/.test(f) &&
   !SKIP.test(f) &&
@@ -72,6 +97,7 @@ export function evaluatePrForm({
   headRef,
   actor,
   designGateMode = DESIGN_GATE_MODE,
+  graphLineMode = GRAPH_LINE_MODE,
   checkGate = checkGateBody,
 }) {
   const errors = [];
@@ -95,7 +121,8 @@ export function evaluatePrForm({
   }
   const bodyOf = (m) => (m || "").split("\n").slice(1).join("\n");
   const commitBody = `${bodyOf(headMessage)}\n${bodyOf(lastCommitMessage)}`;
-  const gateFindings = designGateMode === "error" ? errors : warnings;
+  const strictGate = names.some((n) => isCodeFile(n) && (isMoneyFile(n) || isScreenFile(n)));
+  const gateFindings = designGateMode === "error" || strictGate ? errors : warnings;
   if (codeChanged && DESIGN_GATE_RE.test(body || "")) {
     try {
       const problems = checkGate(body);
@@ -110,6 +137,11 @@ export function evaluatePrForm({
   } else if (codeChanged && !COMMIT_GATE_RE.test(commitBody)) {
     gateFindings.push(
       "no Design Gate: add a `## Design Gate` heading to the PR body, or `Design Gate` / `Design-Gate:` to the head commit body.",
+    );
+  }
+  if (files.some(changesExportedSymbol) && !GRAPH_LINE_RE.test(body || "")) {
+    (graphLineMode === "error" ? errors : warnings).push(
+      "the diff adds or removes an exported symbol under apps/ or packages/ and the body has no graph line: add `graph@<sha> radius <Sym...>: <output or 'none'>` (node scripts/graph.mjs radius <Sym...>) or `graph miss: <why>`.",
     );
   }
   const lines = files

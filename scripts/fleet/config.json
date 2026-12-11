@@ -1,5 +1,6 @@
 {
   "repo": "najathakram/routeflow",
+  "docsOnlyOnly": true,
   "requiredChecks": ["Verify", "Parity"],
   "requiredAlways": [],
   "requiredWhenPresent": ["pr-form", "secrets-scan", "light-check", "tool-tests"],
