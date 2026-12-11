@@ -293,31 +293,42 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
     ts.isMethodDeclaration(n) ||
     ts.isArrowFunction(n) ||
     ts.isFunctionExpression(n);
-  /** Every named function-like node of a file, and for each `createPaymentRowInTx(` call its outermost named function. */
+  /**
+   * Every named function-like node of a file, and for each `createPaymentRowInTx(` call its outermost named function and
+   * whether an `assertPayable(` / `assertStandalonePayable(` CALL NODE precedes it inside that function. Comments never count
+   * (the AST has no call in a comment), and a nested function that does not enclose the door call lends nothing: only an
+   * assert whose every function between it and the host also holds the door call counts.
+   */
   const scan = (text: string) => {
     const sf = ts.createSourceFile("x.ts", text, ts.ScriptTarget.Latest, true);
     const declared = new Set<string>();
-    const calls: { name: string; guarded: boolean }[] = [];
+    const doorCalls: ts.CallExpression[] = [];
+    const asserts: ts.CallExpression[] = [];
+    const isCallTo = (n: ts.Node, re: RegExp): n is ts.CallExpression =>
+      ts.isCallExpression(n) && ts.isIdentifier(n.expression) && re.test(n.expression.text);
     const visit = (n: ts.Node) => {
       if (isFn(n) && nameOfFn(n)) declared.add(nameOfFn(n) as string);
-      if (
-        ts.isCallExpression(n) &&
-        ts.isIdentifier(n.expression) &&
-        n.expression.text === "createPaymentRowInTx"
-      ) {
-        let outer: ts.Node | undefined;
-        for (let a: ts.Node | undefined = n.parent; a; a = a.parent)
-          if (isFn(a) && nameOfFn(a)) outer = a;
-        calls.push({
-          name: outer ? (nameOfFn(outer) as string) : "<top>",
-          guarded: outer
-            ? /\bassert(?:Standalone)?Payable\(/.test(text.slice(outer.getStart(), n.getStart()))
-            : false,
-        });
-      }
+      if (isCallTo(n, /^createPaymentRowInTx$/)) doorCalls.push(n);
+      if (isCallTo(n, /^assert(?:Standalone)?Payable$/)) asserts.push(n);
       ts.forEachChild(n, visit);
     };
     visit(sf);
+    const contains = (outer: ts.Node, inner: ts.Node) =>
+      outer.getStart() <= inner.getStart() && inner.getEnd() <= outer.getEnd();
+    const calls = doorCalls.map((n) => {
+      let host: ts.Node | undefined;
+      for (let a: ts.Node | undefined = n.parent; a; a = a.parent)
+        if (isFn(a) && nameOfFn(a)) host = a;
+      const guarded =
+        !!host &&
+        asserts.some((g) => {
+          if (g.getStart() >= n.getStart() || !contains(host as ts.Node, g)) return false;
+          for (let a: ts.Node | undefined = g.parent; a && a !== host; a = a.parent)
+            if (isFn(a) && !contains(a, n)) return false; // a sibling helper's guard guards nothing here
+          return true;
+        });
+      return { name: host ? (nameOfFn(host) as string) : "<top>", guarded };
+    });
     return { declared, calls };
   };
   const nonSpecSources = (): { rel: string; text: string }[] => {
