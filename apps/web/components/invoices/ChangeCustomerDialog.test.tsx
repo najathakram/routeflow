@@ -1317,3 +1317,122 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     expect(screen.getByRole("button", { name: "Revert to draft" })).toBeInTheDocument();
   });
 });
+
+describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid", () => {
+  const paidWith = (method: string, checkStatus?: string) =>
+    ({
+      ...(invoice as object),
+      status: "PAID",
+      payments: [{ id: "p1", status: "PAID", method, amount: 100, checkStatus }],
+    }) as never;
+  const openPaid = (o: { admin?: boolean; give?: () => void; inv?: never } = {}) =>
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={o.inv ?? paidWith("CHECK", "DEPOSITED")}
+        onNextStep={jest.fn()}
+        canMoveSent={o.admin ?? true}
+        onGiveCredit={o.give}
+      />,
+    );
+  const refuseWith = (reason: string) =>
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({ response: { data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason } } }),
+    );
+  const answerAndMove = (name: string) => {
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    fireEvent.click(screen.getByRole("radio", { name }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+  };
+
+  it("Who paid appears only after a customer is picked, names both customers, and holds no default", async () => {
+    openPaid();
+    expect(screen.queryByText(/Who paid/)).toBeNull();
+    await pickNew();
+    expect(screen.getByRole("radiogroup", { name: "Who paid $100.00?" })).toBeInTheDocument();
+    for (const name of ["Acme New paid", "Acme Old paid", "Not sure"])
+      expect(screen.getByRole("radio", { name })).toHaveAttribute("aria-checked", "false");
+    expect(
+      screen.getByText("If this check bounces later, the fee and the balance will be on Acme New."),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Not sure" }));
+    expect(
+      screen.getByText(
+        "Check who the payment came from in the payments on this invoice, then choose again.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Acme New paid" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(mutate.mock.calls.at(-1)?.[0]).toMatchObject({
+      paidBy: "NEW_CUSTOMER",
+      reason: "wrong account",
+    });
+  });
+
+  it("the bounce sentence shows only for a check that has not cleared", async () => {
+    openPaid({ inv: paidWith("CHECK", "CLEARED") });
+    await pickNew();
+    expect(screen.queryByText(/If this check bounces/)).toBeNull();
+  });
+
+  it("OLD_CUSTOMER and NOT_SURE: the step opens Give credit for the old customer", async () => {
+    refuseWith("WHO_PAID");
+    const give = jest.fn();
+    openPaid({ give });
+    await pickNew();
+    answerAndMove("Acme Old paid");
+    fireEvent.click(screen.getByRole("button", { name: "Give credit to Acme Old" }));
+    expect(give).toHaveBeenCalledTimes(1);
+  });
+
+  it("where credit memos are off there is no button, and the sentence says who keeps the invoice", async () => {
+    refuseWith("WHO_PAID");
+    openPaid();
+    await pickNew();
+    answerAndMove("Acme Old paid");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The invoice stays with Acme Old, who paid it.",
+    );
+    expect(screen.queryByRole("button", { name: /Give credit/ })).toBeNull();
+  });
+
+  it("when the new customer paid, no refusal tells the admin to bill again", async () => {
+    for (const reason of ["CARD_OR_ONLINE", "EXCESS_KEPT", "PAID_MONEY_LINKED"]) {
+      refuseWith(reason);
+      const { unmount } = openPaid({ give: jest.fn() });
+      await pickNew();
+      answerAndMove("Acme New paid");
+      expect(screen.getByRole("alert")).toHaveTextContent(/stays with Acme Old/);
+      expect(screen.getByRole("alert")).not.toHaveTextContent(/credit memo|new invoice|bill/i);
+      expect(screen.queryByRole("button", { name: /Give credit/ })).toBeNull();
+      unmount();
+    }
+  });
+
+  it("a PAID payment group says the invoice stays; a $& in the name is not expanded", async () => {
+    refuseWith("PAYMENT_GROUP");
+    const inv = {
+      ...(paidWith("CHECK", "DEPOSITED") as object),
+      customer: { id: "c-old", businessName: "Acme $& Old" },
+    } as never;
+    openPaid({ inv });
+    await pickNew();
+    answerAndMove("Acme New paid");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This payment also covers another invoice, so this invoice stays with Acme $& Old.",
+    );
+  });
+
+  it("a non-admin keeps today's sentence and no question", () => {
+    openPaid({ admin: false });
+    expect(screen.queryByText(/Who paid/)).toBeNull();
+    expect(screen.queryByLabelText("Search customers")).toBeNull();
+  });
+});
