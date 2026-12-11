@@ -106,9 +106,10 @@ export async function listInvoices(
   );
   // W-1949: "Moved from {A}" (staff only; it names another customer): one audit read and one name read for the page.
   const isBuyer = user?.role === UserRole.CUSTOMER;
-  const movedFrom = isBuyer
-    ? null
-    : await movedFromByInvoice(deps.prisma.forTenant(), deps.prisma.getTenantId(), data);
+  const tenantId = deps.prisma.getTenantId();
+  // No tenant id: no label, and never a read without `tenantId` in the where.
+  const movedFrom =
+    isBuyer || !tenantId ? null : await movedFromByInvoice(deps.prisma.forTenant(), tenantId, data);
   const overdueBy = overdueCutoff(new Date(), tz);
   const todayIso = overdueBy.toISOString().slice(0, 10); // the tenant's day, like isOverdue (and the deposit check)
   const computedData = data.map((inv) => {

@@ -59,4 +59,12 @@ describe("W-1949 list rows carry movedFrom", () => {
     expect(out.data[0]).not.toHaveProperty("movedFrom");
     expect(h.auditFindMany).not.toHaveBeenCalled();
   });
+
+  it("no tenant id: no label and no move query", async () => {
+    const h = harness([inv("i1")], [moved]);
+    (h.deps.prisma as any).getTenantId = () => null;
+    const out = (await listInvoices(h.deps, {} as never, { role: "TENANT_ADMIN" } as never)) as any;
+    expect(out.data[0]).not.toHaveProperty("movedFrom");
+    expect(h.auditFindMany).not.toHaveBeenCalled();
+  });
 });
