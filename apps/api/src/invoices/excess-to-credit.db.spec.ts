@@ -24,6 +24,12 @@ import { OrdersService } from "../orders/orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
 import { EXCESS_HOLD_SENTENCES } from "../orders/delivered-line-copy";
+import {
+  accruedCommission,
+  collectionRatio,
+  commissionBase,
+  payableCommission,
+} from "../sales-agents/commission-math";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -52,6 +58,8 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
   const invoiceIds: string[] = [];
   const creditNoteIds: string[] = [];
   const PAID_AT = new Date("2026-10-05T10:00:00Z");
+  let invoiceLedOn = false;
+  const commissionSync = jest.fn().mockResolvedValue(undefined);
 
   const admin = (): JwtPayload =>
     ({
@@ -243,7 +251,7 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       authority: { can: async () => false },
       ledger: anyMethod,
       gateway: anyMethod,
-      commissionEngine: { syncInvoiceCommissionSafe: async () => undefined },
+      commissionEngine: { syncInvoiceCommissionSafe: commissionSync },
       logger: new Logger("w1900-invoices"),
     });
     orders = Object.assign(Object.create(OrdersService.prototype), {
@@ -342,7 +350,7 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       where: { tenantId, action: "payment.edited", entityId: row.id },
     });
     expect(edited).toHaveLength(1);
-    expect(JSON.stringify(edited[0].before ?? edited[0])).toContain("100");
+    expect(JSON.stringify(edited[0])).toContain("100");
     expect(
       await raw.auditLog.count({
         where: { tenantId, action: "customer-credit.created", entityId: advances[0].id },
@@ -481,13 +489,74 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
           w.invoiceId,
           row.id,
           { amount: 70 } as any,
-          admin(),
+          { user: admin() } as any,
         ),
       ),
     ).rejects.toMatchObject({ status: 409, response: { code: "KEPT_CREDIT_AMOUNT_LOCKED" } });
     expect(
       Number((await raw.invoicePayment.findUniqueOrThrow({ where: { id: row.id } })).amount),
     ).toBe(80);
+  }, 60_000);
+
+  it("commission: the cut lowers the base to 80.00 and the collection ratio stays 1, so nothing is under-released", async () => {
+    const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+    const figures = async () => {
+      const inv = await invoiceOf(w.invoiceId);
+      const rows = await raw.invoicePayment.findMany({ where: { invoiceId: w.invoiceId } });
+      const state = {
+        subtotal: Number(inv.subtotal),
+        discount: Number(inv.discount ?? 0),
+        total: Number(inv.total),
+        cashCollected: rows
+          .filter((r) => r.status === "PAID")
+          .reduce((t, r) => t + Number(r.amount), 0),
+        creditApplied: 0,
+        nsfFees: 0,
+      };
+      const base = commissionBase(state);
+      const accrued = accruedCommission(base, 10);
+      return {
+        base,
+        ratio: collectionRatio(state),
+        payable: payableCommission(accrued, collectionRatio(state)),
+        accrued,
+      };
+    };
+    const before = await figures();
+    commissionSync.mockClear();
+    await edit(w.o.id, cutDto(w.li.id, 8));
+    const after = await figures();
+    expect([before.base, after.base]).toEqual([100, 80]);
+    expect([before.ratio, after.ratio]).toEqual([1, 1]);
+    expect(after.payable).toBe(after.accrued); // payable equals accrued before and after: the lowered row still covers the whole new total
+    expect(after.payable).toBe(8);
+    expect(commissionSync.mock.calls.some((c) => c[0] === w.invoiceId)).toBe(true); // the engine re-syncs the invoice (its CLAWBACK is the engine's own)
+  }, 60_000);
+
+  it("a collected move whose row changed after the judge refuses the edit (the re-read, L-426), 0 rows changed", async () => {
+    const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+    const invoices: any = orders.invoicesService;
+    const original = invoices.resyncOrderInvoicesForEdit.bind(invoices);
+    const spy = jest
+      .spyOn(invoices, "resyncOrderInvoicesForEdit")
+      .mockImplementation(async (...args: any[]) => {
+        const rebuilt = await original(...args);
+        await args[1].invoicePayment.update({
+          where: { id: w.rows[0].id },
+          data: { amount: "90.00" },
+        }); // the money moved under the edit
+        return rebuilt;
+      });
+    const before = await snapshot(w.o.id);
+    try {
+      await expect(edit(w.o.id, cutDto(w.li.id, 8))).rejects.toMatchObject({
+        status: 409,
+        response: { code: "ORDER_INVOICES_NEED_REVIEW" },
+      });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await snapshot(w.o.id)).toEqual(before);
   }, 60_000);
 
   describe("races (the invoice row lock serializes a cut and a staff edit)", () => {
@@ -511,7 +580,7 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
             w.invoiceId,
             w.rows[0].id,
             { amount: 100, notes: "checked by staff" } as any,
-            admin(),
+            { user: admin() } as any,
           ),
         ),
       ]);

@@ -67,7 +67,7 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     tag: "exempt:revert only takes SENT, VIEWED or OVERDUE (REVERTABLE_STATUSES) and reopen only PAID (loadReopenableInvoice), so WRITTEN_OFF is refused by its own status check",
   },
   "invoices/invoice-payments.ts": {
-    pay: 3,
+    pay: 2, // W-1900: updatePayment's update moved to payment-row-writer.ts
     invStatus: 3,
     tag: "guarded:assertNotWrittenOff and gateWriteOffGrow (edit, delete via P-b, bounce); the A6 skip is guarded: skip",
   },
@@ -118,9 +118,15 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
   },
   // W-1503 K2a: the one create door; the nine create sites it replaced no longer write directly
   "invoices/payment-row-writer.ts": {
-    pay: 1,
+    pay: 2, // W-1900: the create door and the one row-edit write (updatePayment's, moved here)
     invStatus: 0,
     tag: "adds-money",
+  },
+  // W-1900: the cut's move writes one invoice status after the restate; it only lowers a PAID row and keeps the difference as credit
+  "invoices/excess-to-credit.ts": {
+    pay: 0,
+    invStatus: 1,
+    tag: "exempt:the cut judge refuses an invoice that is written off (assertNoWrittenOffInvoice) before any move is planned, and the status written is recomputed from confirmed money",
   },
   "orders/order-lifecycle.ts": {
     pay: 0,

@@ -566,6 +566,32 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await expectUntouched(s);
   }, 90_000);
 
+  it("W-1900 dry run: the sale edit's preview returns the credit as figures and writes nothing", async () => {
+    const s = await seed({ shipped: false, paid: 20 });
+    const rowsBefore = await h.prisma.invoicePayment.findMany({
+      where: { invoiceId: s.invoice.id },
+    });
+    const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 3 } }) }); // total 50.00 to 15.00, 20.00 paid
+    for (const a of ["KEPT", "CAME_BACK"] as const)
+      expect(out.saleEdit?.byAnswer[a]).toMatchObject({
+        route: "in_place",
+        wouldRefuse: null, // wrong value before W-1900: "ORDER_EDIT_WOULD_OVERPAY"
+        statusAfter: "PAID",
+        totalAfter: 15,
+        creditCreated: 5,
+      });
+    // nothing written: the payment row is still 20.00, no advance, the invoice still 50.00
+    const rowsAfter = await h.prisma.invoicePayment.findMany({
+      where: { invoiceId: s.invoice.id },
+    });
+    expect(rowsAfter.map((r) => [r.id, Number(r.amount)])).toEqual(
+      rowsBefore.map((r) => [r.id, Number(r.amount)]),
+    );
+    expect(
+      await h.prisma.advancePayment.count({ where: { sourcePaymentId: rowsBefore[0].id } }),
+    ).toBe(0);
+    await expectUntouched(s);
+  }, 90_000);
   it("IF-1S.4 4a: switch off keeps today's order-linked answer (no saleEdit), the engine never called", async () => {
     const s = await seed({ on: false, shipped: false });
     const update = jest.spyOn(h.orders, "updateOrderItems");

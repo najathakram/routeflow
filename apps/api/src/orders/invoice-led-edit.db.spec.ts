@@ -735,9 +735,9 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const s = await seed({ paid: 50 });
     await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]); // wrong value before W-1900: 409 ORDER_EDIT_WOULD_OVERPAY
     expect(await newRows(s)).toEqual([]);
-    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } });
     expect([Number(inv.total), inv.status]).toEqual([40, "PAID"]);
-    const rows = await prisma.invoicePayment.findMany({ where: { invoiceId: s.invoice.id } });
+    const rows = await prisma.invoicePayment.findMany({ where: { invoiceId: s.invoice!.id } });
     expect(rows.map((r) => Number(r.amount))).toEqual([40]);
     const adv = await prisma.advancePayment.findMany({ where: { sourcePaymentId: rows[0].id } });
     expect(adv.map((a) => Number(a.amount))).toEqual([10]);
