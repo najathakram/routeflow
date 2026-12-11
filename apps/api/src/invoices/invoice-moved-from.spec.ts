@@ -84,7 +84,6 @@ describe("listAuditFacts (moves)", () => {
     expect(h.auditFindMany.mock.calls[0][0].where).toMatchObject({
       tenantId: "t1",
       entityType: "invoice",
-      action: "invoice.customer-changed",
       entityId: { in: ["i1", "i2", "i3"] },
       action: { in: [AUDIT_ACTIONS.INVOICE_REVISED, "invoice.customer-changed"] },
     });
