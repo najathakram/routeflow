@@ -141,11 +141,13 @@ describe("audit registry rules (T4)", () => {
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    expect(by("live")).toHaveLength(52);
+    expect(by("live")).toHaveLength(54);
     expect(by("live")).toContain("invoice.terms-changed");
     expect(by("live")).toContain("invoice.customer-changed");
     expect(by("live")).toContain("credit-note.capped");
     expect(by("live")).toContain("stock.adjusted");
+    expect(by("live")).toContain("stock-count.reset.started");
+    expect(by("live")).toContain("stock-count.reset.committed");
     expect(by("reserved")).toEqual([
       "payment.recorded-by-support",
       "refund.decided",
@@ -157,7 +159,7 @@ describe("audit registry rules (T4)", () => {
       "staff-role.updated",
       "user.capabilities-changed",
     ]);
-    expect(rows).toHaveLength(61);
+    expect(rows).toHaveLength(63);
   });
 
   it("the write-off keeps its required reason; void and unvoid stay optional until owner Q-B", () => {

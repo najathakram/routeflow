@@ -7,7 +7,7 @@
  * to the same tenant (B1211).
  */
 import { BadRequestException, Injectable } from "@nestjs/common";
-import { OrderStatus, Prisma, StockAlertStatus, StockCountStatus } from "@prisma/client";
+import { OrderStatus, Prisma, StockAlertStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type {
   StockResetExcludeReason,
@@ -15,14 +15,13 @@ import type {
   StockResetScope,
   StockResetTarget,
 } from "@routeflow/types";
-import { API_ERROR_CODES } from "../common/api-error-codes";
 import { maySeeCost } from "../common/cost-fields";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
 import type { StockResetPreviewDto } from "./dto/stock-reset.dto";
 import { effectiveUnitCost } from "./effective-unit-cost";
-import { resetScopeWhere } from "./stock-reset-resolver";
+import { readOpenCountHolds, readResetProducts } from "./stock-reset-reads";
 import {
   STOCK_RESET_EXCLUDE_REASONS,
   STOCK_RESET_LIMITS,
@@ -33,8 +32,10 @@ import {
   resetUnitLabels,
 } from "./stock-reset-scope";
 
-/** The audit action S2b writes when a reset commits (SA-794 CH2); the preview reads the latest one. */
-export const STOCK_RESET_COMMITTED_ACTION = "stock-count.reset.committed";
+import { STOCK_RESET_COMMITTED_ACTION } from "./stock-reset-marker";
+
+/** The audit action S2b writes when a reset commits (SA-794 CH2); the preview reads the latest one. Lives in the marker file. */
+export { STOCK_RESET_COMMITTED_ACTION };
 
 const D = (v: Prisma.Decimal | number | string | null | undefined) => new Prisma.Decimal(v ?? 0);
 const qty3 = (d: Prisma.Decimal) => d.toDecimalPlaces(3, Prisma.Decimal.ROUND_HALF_UP).toNumber();
@@ -66,62 +67,29 @@ export class StockResetService {
     };
   }
 
-  async preview(viewer: JwtPayload, dto: StockResetPreviewDto): Promise<StockResetPreview> {
-    const { scope, target, includeInactive } = StockResetService.fromDto(dto);
-    const tenantId = this.prisma.getTenantId();
-    assertMayResetScope(viewer, tenantId, scope);
+  /** The request's scope, target and tenant, after the role check on the scope (the preview and the apply both start here). */
+  static begin(prisma: PrismaService, actor: JwtPayload, dto: StockResetPreviewDto) {
+    const parsed = StockResetService.fromDto(dto);
+    const tenantId = prisma.getTenantId();
+    assertMayResetScope(actor, tenantId, parsed.scope);
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
+    return { ...parsed, tenantId };
+  }
+
+  async preview(viewer: JwtPayload, dto: StockResetPreviewDto): Promise<StockResetPreview> {
+    const { scope, target, includeInactive, tenantId } = StockResetService.begin(
+      this.prisma,
+      viewer,
+      dto,
+    );
     const db = this.prisma.forTenant();
 
-    const where = await resetScopeWhere(db, scope, tenantId);
-    const inScope = await db.product.count({ where });
-    if (inScope > STOCK_RESET_LIMITS.maxProducts) {
-      throw new BadRequestException({
-        code: API_ERROR_CODES.RESET_TOO_MANY_PRODUCTS,
-        message: `This reset covers ${inScope} products. Reset up to ${STOCK_RESET_LIMITS.maxProducts} at a time, by category.`,
-      });
-    }
-
-    const products = await db.product.findMany({
-      where,
-      orderBy: { id: "asc" },
-      select: {
-        id: true,
-        name: true,
-        kind: true,
-        isActive: true,
-        isTobacco: true,
-        trackedCategoryId: true,
-        currentStock: true,
-        averageCost: true,
-        standardCost: true,
-        costingMethod: true,
-        unitsPerBox: true,
-        unit: true,
-        packLabel: true,
-        baseUnitLabel: true,
-        units: { where: { tenantId }, select: { label: true, factorToBase: true } },
-        variants: { where: { tenantId, isActive: true }, select: { id: true }, take: 1 },
-      },
-    });
-
-    const openLines = products.length
-      ? await db.stockCountLine.findMany({
-          where: {
-            productId: { in: products.map((p) => p.id) },
-            session: { tenantId, status: { in: [StockCountStatus.OPEN, StockCountStatus.REVIEW] } },
-          },
-          select: { productId: true, sessionId: true, session: { select: { name: true } } },
-        })
-      : [];
-    const openBySession = new Map<string, { name: string | null; products: Set<string> }>();
-    const inOpenCount = new Set<string>();
-    for (const l of openLines) {
-      inOpenCount.add(l.productId);
-      const s = openBySession.get(l.sessionId) ?? { name: l.session.name, products: new Set() };
-      s.products.add(l.productId);
-      openBySession.set(l.sessionId, s);
-    }
+    const products = await readResetProducts(db, tenantId, scope);
+    const { held: inOpenCount, bySession: openBySession } = await readOpenCountHolds(
+      db,
+      tenantId,
+      products.map((p: { id: string }) => p.id),
+    );
 
     const excluded = Object.fromEntries(STOCK_RESET_EXCLUDE_REASONS.map((r) => [r, 0])) as Record<
       StockResetExcludeReason,
