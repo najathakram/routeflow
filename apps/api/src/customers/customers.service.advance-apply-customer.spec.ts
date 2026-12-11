@@ -1,3 +1,4 @@
+import type { PaymentRecorder } from "../invoices/payment-row-writer";
 import "reflect-metadata";
 import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Test, TestingModule } from "@nestjs/testing";
@@ -34,6 +35,7 @@ type ApplyFn = (
   advancePaymentId: string,
   dto: { invoiceId: string; amount?: number },
   routeCustomerId: string,
+  by: PaymentRecorder,
 ) => Promise<any>;
 
 /** Advance payment apply checks the invoice's customer (B808): both rows must be one customer's. */

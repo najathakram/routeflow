@@ -894,7 +894,6 @@ describeDb("Counter Sale integrity, the real chain on Postgres (row 383)", () =>
     const pay = (s: Shop, id: string, amount: number, reference: string) =>
       tenantCtx.run(s.tenantId, () =>
         invoices.recordPayment(id, { amount, method: "CHECK", reference } as never, {
-          ...({} as never),
           by: TEST_RECORDER,
         }),
       );

@@ -10,6 +10,7 @@
  *   balance is refused with the same code (it was an uncoded 409 message).
  */
 import { ConflictException } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertAllocationBasis, freshAllocationBalance } from "./allocation-guard";
 import { plainToInstance } from "class-transformer";
@@ -188,6 +189,7 @@ describe("W-1471 A2: assertAllocationBasis", () => {
     // @ts-expect-error allocationCheck is required: making it optional turns this line into a spec type error
     const missing: StandalonePaymentOpts = { source: "STAFF_ALLOCATION" };
     const given: StandalonePaymentOpts = {
+      by: TEST_RECORDER,
       source: "STAFF_ALLOCATION",
       allocationCheck: "SEEN_MATCHES",
     };
