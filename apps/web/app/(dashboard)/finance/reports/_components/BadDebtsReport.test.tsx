@@ -101,4 +101,26 @@ describe("BadDebtsReport (662 S1)", () => {
     expect(screen.getByTestId("bad-debt-period-totals")).toBeInTheDocument();
     expect(screen.getByText("Reinstated")).toBeInTheDocument();
   });
+
+  it("T11 a sales tax figure alone still shows the list, with its one line", () => {
+    mockReport = report({ writtenOff: 0, reinstated: 0, net: 0, preTax: 0, salesTax: 7 });
+    renderWithProviders(<BadDebtsReport ui={ui} />);
+
+    expect(screen.getByTestId("bad-debt-period-totals")).toBeInTheDocument();
+    expect(screen.getByText("Sales tax in written-off balances")).toBeInTheDocument();
+    expect(screen.getByText("$7.00")).toBeInTheDocument();
+    expect(screen.queryByText("Reinstated")).not.toBeInTheDocument();
+  });
+
+  it("T12 the totals are captioned as all-dates figures and set apart from Total Bad Debts", () => {
+    mockReport = report({ writtenOff: 107, reinstated: 0, net: 107, preTax: 100, salesTax: 7 });
+    renderWithProviders(<BadDebtsReport ui={ui} />);
+
+    expect(screen.getByText("Write-off activity, all dates")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Total Bad Debts is what's still unpaid on written-off invoices. The figures below add up every write-off and reinstatement.",
+      ),
+    ).toBeInTheDocument();
+  });
 });

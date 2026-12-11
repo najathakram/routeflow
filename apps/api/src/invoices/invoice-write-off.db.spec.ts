@@ -46,6 +46,7 @@ import { deleteNonBlockingInvoicesCas } from "../customers/customer-delete-prefl
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { fetchBadDebtExpense, fetchBadDebtTotals } from "../common/invoiced-sales";
 import { toHistoryFields } from "../audit/audit-history-fields";
+import { appendWriteOffEvent } from "./invoice-write-off";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -437,18 +438,31 @@ describeDb("SA-1050 PR-1: the write-off writes its event (real Postgres)", () =>
     });
     await tenantCtx.run(t.id, () => writeOff(a.id, actor.id));
     await tenantCtx.run(t.id, () => writeOff(b.id, actor.id));
-    await prisma.invoiceWriteOffEvent.create({
+    // The reinstate goes through the one real writer, as the caller leaves the invoice: open again, write-off fields cleared.
+    await prisma.invoice.update({
+      where: { id: b.id },
       data: {
-        tenantId: t.id,
-        invoiceId: b.id,
-        kind: "REINSTATE",
-        amount: "-53.50",
-        preTax: "-50.00",
-        at: new Date(),
-        byId: actor.id,
-        reason: "paid after all",
-      } as never,
+        status: "PARTIAL",
+        writtenOffAt: null,
+        writeOffReason: null,
+        writtenOffById: null,
+      },
     });
+    await tenantCtx.run(t.id, () =>
+      prisma.$transaction((tx) =>
+        appendWriteOffEvent(
+          { prisma },
+          tx,
+          { id: b.id, tenantId: t.id },
+          {
+            kind: "REINSTATE",
+            at: new Date(),
+            byId: actor.id,
+            reason: "paid after all",
+          },
+        ),
+      ),
+    );
     const wide = {
       gte: new Date("2026-01-01T00:00:00Z"),
       lte: new Date("2099-12-31T23:59:59.999Z"),
