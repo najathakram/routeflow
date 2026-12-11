@@ -420,9 +420,12 @@ export const oneStepAdmits = (f: CustomerMoveFacts): boolean =>
 export const moveNeedsReason = (f: CustomerMoveFacts): boolean =>
   !f.undoExempt && (oneStepAdmits(f) || paidAdmits(f) || !!f.order?.routeRunStopId);
 
+/** The automatic reason of an exact Undo, plain words: History shows it as is. The link to the undone move is `meta.extra.undoOf`. */
+export const UNDO_REASON = "Undo of the earlier move";
+
 /** What an audit row stores as the reason: the typed one, else the Undo sentence for an exact Undo. */
 const moveReason = (f: CustomerMoveFacts, typed: string | undefined | null) =>
-  typed?.trim() ? typed : f.undoExempt ? `Undo of move ${f.undoExempt}` : (typed ?? null);
+  typed?.trim() ? typed : f.undoExempt ? UNDO_REASON : (typed ?? null);
 
 /** The one-step move needs a reason (the existing audit-reason refusal); the DRAFT and VOID moves keep it optional. */
 function assertOneStepReason(reason: string | undefined | null): void {
@@ -1092,7 +1095,9 @@ export class InvoiceCustomerMove {
           ? {
               extra: now.facts.undoOf ? { undoOf: now.facts.undoOf } : { paidBy: now.facts.paidBy },
             }
-          : {}),
+          : now.facts.undoExempt
+            ? { extra: { undoOf: now.facts.undoExempt } }
+            : {}),
         refs: [
           { type: "Invoice", id, label: now.inv.invoiceNumber },
           { type: "Customer", id: fromCustomerId },
@@ -1127,6 +1132,7 @@ export class InvoiceCustomerMove {
       before: { customerId: fromCustomerId },
       after: { customerId: now.targetId },
       reason: moveReason(now.facts, dto.reason),
+      ...(now.facts.undoExempt ? { extra: { undoOf: now.facts.undoExempt } } : {}),
       refs: [
         { type: "Order", id: now.inv.orderId },
         { type: "Invoice", id: now.inv.id, label: now.inv.invoiceNumber },

@@ -3,6 +3,7 @@
  * another customer with its invoice; the stop link follows, everything captured at the door stays as captured, and the
  * recurring RouteStop is never written. Collected only by jest.db.config.js. Throwaway `qa-w1913-*` tenants, acme data.
  */
+import { readAuditHistory } from "../audit/audit-history-query";
 import { describeDb, routeMoveDbHarness } from "./testing/route-move-world.db.spec";
 
 const ROAD = "This order is still on the road. Move it after it's delivered.";
@@ -195,11 +196,22 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
     const rows = await h.prisma.auditLog.findMany({
       where: { entityId: { in: [s.rows[0].invoiceId, s.rows[0].stopId] } },
     });
-    const undone = rows.filter((r) => (r.meta as any)?.reason === `Undo of move ${first.id}`);
+    const undone = rows.filter((r) => (r.meta as any)?.reason === "Undo of the earlier move");
     expect(undone.map((r) => r.action).sort()).toEqual([
       "invoice.customer-changed",
       "route-stop.customer-moved",
     ]);
+    // The link to the undone move is in the audit meta, never in the words History shows.
+    for (const r of undone) expect((r.meta as any).extra.undoOf).toBe(first.id);
+    const history = await readAuditHistory(h.prisma, {
+      tenantId: s.tenantId,
+      tenantContext: null,
+      costVisible: true,
+      entity: { type: "invoice", id: s.rows[0].invoiceId },
+    });
+    const line = history.entries.find((e) => e.reason === "Undo of the earlier move");
+    expect(line).toBeDefined();
+    expect(JSON.stringify([line!.reason, line!.label])).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
   });
 
   it("a first move of a routed order with no reason is refused before any write", async () => {
