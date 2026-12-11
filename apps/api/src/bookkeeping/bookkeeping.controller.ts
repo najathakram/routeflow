@@ -15,6 +15,7 @@ import {
   UseInterceptors,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
+import { recorderOf } from "../invoices/payment-row-writer";
 import { ApiTags, ApiBearerAuth } from "@nestjs/swagger";
 import { BookkeepingService } from "./bookkeeping.service";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -83,7 +84,7 @@ export class BookkeepingController {
     @CurrentUser() user: JwtPayload,
   ) {
     // Row 498: the staff "record anyway" flag rides with the actor and role (the service ignores it for non-staff).
-    return this.bookkeepingService.recordPayment(id, dto, {
+    return this.bookkeepingService.recordPayment(id, dto, recorderOf(user, "STAFF"), {
       refDedupe: refDedupeFromRequest(user, dto),
     });
   }

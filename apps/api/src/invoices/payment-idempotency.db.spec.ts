@@ -1,4 +1,5 @@
 import type { PaymentMethod } from "@prisma/client";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 /**
  * DB twin for SA-824 (row 661 step 1): a customer payment submitted twice with the same
  * `Idempotency-Key` records ONE payment set, against real Postgres.
@@ -254,6 +255,7 @@ describeDb(
       // A claims and writes, then holds its transaction open for 800ms inside the money tx.
       const winner = asTenant(() =>
         invoicesA.recordStandalonePayment(dto, {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
@@ -270,6 +272,7 @@ describeDb(
       const loser = asTenant(() =>
         invoicesB
           .recordStandalonePayment(dto, {
+            by: TEST_RECORDER,
             source: "STAFF_ALLOCATION",
             allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,
@@ -304,6 +307,7 @@ describeDb(
       await expect(
         asTenant(() =>
           invoicesA.recordStandalonePayment(dto, {
+            by: TEST_RECORDER,
             source: "STAFF_ALLOCATION",
             allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,
@@ -321,6 +325,7 @@ describeDb(
 
       const retry: any = await asTenant(() =>
         invoicesB.recordStandalonePayment(dto, {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
@@ -341,6 +346,7 @@ describeDb(
 
       const a: any = await one.asTenant(() =>
         invoicesA.recordStandalonePayment(one.dto, {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
@@ -348,6 +354,7 @@ describeDb(
       );
       const b: any = await two.asTenant(() =>
         invoicesB.recordStandalonePayment(two.dto, {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
@@ -370,21 +377,29 @@ describeDb(
 
       const winner = asTenant(() =>
         invoicesA.recordPayment(invoice.id, body, {
-          idempotencyKey: key,
-          inTx: async () => {
-            winnerInTx();
-            await new Promise((r) => setTimeout(r, 800));
-            releasedAt = Date.now();
-          },
-        } as any),
+          ...({
+            idempotencyKey: key,
+            inTx: async () => {
+              winnerInTx();
+              await new Promise((r) => setTimeout(r, 800));
+              releasedAt = Date.now();
+            },
+          } as any),
+          by: TEST_RECORDER,
+        }),
       );
       await winnerHoldsKey; // A holds the claim, the till lock and the Invoice row lock, uncommitted
       let loserDoneAt = 0;
       const loser = asTenant(() =>
-        invoicesB.recordPayment(invoice.id, body, { idempotencyKey: key } as any).then((r) => {
-          loserDoneAt = Date.now();
-          return r;
-        }),
+        invoicesB
+          .recordPayment(invoice.id, body, {
+            ...({ idempotencyKey: key } as any),
+            by: TEST_RECORDER,
+          })
+          .then((r) => {
+            loserDoneAt = Date.now();
+            return r;
+          }),
       );
       const [w, l]: any[] = await Promise.all([winner, loser]);
 
@@ -403,12 +418,19 @@ describeDb(
       const failKey = `inv-fail-${randomUUID()}`;
       await expect(
         asTenant(() =>
-          invoicesA.recordPayment(invoice.id, { ...body, reference: "receipt 10" }, {
-            idempotencyKey: failKey,
-            inTx: async () => {
-              throw new Error("injected failure after the claim");
+          invoicesA.recordPayment(
+            invoice.id,
+            { ...body, reference: "receipt 10" },
+            {
+              ...({
+                idempotencyKey: failKey,
+                inTx: async () => {
+                  throw new Error("injected failure after the claim");
+                },
+              } as any),
+              by: TEST_RECORDER,
             },
-          } as any),
+          ),
         ),
       ).rejects.toThrow("injected failure after the claim");
       const afterFailure = await state();
@@ -441,7 +463,7 @@ describeDb(
       let releasedAt = 0;
 
       const winner = asTenant(() =>
-        customersA.createAdvancePayment(customer.id, body, {
+        customersA.createAdvancePayment(customer.id, body, TEST_RECORDER, {
           idempotencyKey: key,
           inTx: async () => {
             winnerInTx();
@@ -454,7 +476,7 @@ describeDb(
       let loserDoneAt = 0;
       const loser = asTenant(() =>
         customersB
-          .createAdvancePayment(customer.id, body, { idempotencyKey: key } as any)
+          .createAdvancePayment(customer.id, body, TEST_RECORDER, { idempotencyKey: key } as any)
           .then((r) => {
             loserDoneAt = Date.now();
             return r;
@@ -497,6 +519,7 @@ describeDb(
       const done = seeded
         .asTenant(() =>
           invoicesA.recordStandalonePayment(seeded.dto, {
+            by: TEST_RECORDER,
             source: "STAFF_ALLOCATION",
             allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,
@@ -560,6 +583,7 @@ describeDb(
       const late = await seeded
         .asTenant(() =>
           invoicesA.recordStandalonePayment(seeded.dto, {
+            by: TEST_RECORDER,
             source: "STAFF_ALLOCATION",
             allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,
@@ -627,6 +651,7 @@ describeDb(
       const key = `r6-${randomUUID()}`;
       const paid: any = await one.asTenant(() =>
         invoicesA.recordStandalonePayment(one.dto, {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
@@ -682,6 +707,7 @@ describeDb(
       const posting = seeded
         .asTenant(() =>
           invoicesA.recordStandalonePayment(seeded.dto, {
+            by: TEST_RECORDER,
             source: "STAFF_ALLOCATION",
             allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,
@@ -731,6 +757,7 @@ describeDb(
       const key = `r9-${randomUUID()}`;
       const paid: any = await x.asTenant(() =>
         invoicesA.recordStandalonePayment(x.dto, {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
           idempotencyKey: key,
@@ -747,6 +774,7 @@ describeDb(
       const replay: any = await x
         .asTenant(() =>
           invoicesB.recordStandalonePayment(x.dto, {
+            by: TEST_RECORDER,
             source: "STAFF_ALLOCATION",
             allocationCheck: "SEEN_MATCHES",
             idempotencyKey: key,

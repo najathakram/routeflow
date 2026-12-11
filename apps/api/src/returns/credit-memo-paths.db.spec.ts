@@ -16,6 +16,7 @@
  * Test tenant `qa-b1660c-<run>` only. Run with `npm run local:test:db`.
  */
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Test } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -354,7 +355,12 @@ describeDb(
     it("(b) the memo is used on INV-B as a CREDIT_NOTE payment and INV-B is PAID", async () => {
       const applied = await settle(
         inTenant(() =>
-          creditNotes.applyToInvoice(memoCreditNoteId, saleB.invoiceId, PRICE * PIECES),
+          creditNotes.applyToInvoice(
+            memoCreditNoteId,
+            saleB.invoiceId,
+            TEST_RECORDER,
+            PRICE * PIECES,
+          ),
         ),
       );
       expect(applied.ok ? "ok" : JSON.stringify(errOf((applied as any).error))).toBe("ok");

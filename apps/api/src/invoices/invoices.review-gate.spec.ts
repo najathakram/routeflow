@@ -21,6 +21,7 @@ jest.mock("../common/db-locks", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { InvoicesService } from "./invoices.service";
@@ -278,7 +279,9 @@ describe("InvoicesService: the review gate on an order with an open price flag (
       seedSent();
       open();
       refused(
-        await service.recordPayment("inv-1", { amount: 10, method: "CASH" } as any).catch((e) => e),
+        await service
+          .recordPayment("inv-1", { amount: 10, method: "CASH" } as any, { by: TEST_RECORDER })
+          .catch((e) => e),
       );
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
     });
@@ -286,7 +289,9 @@ describe("InvoicesService: the review gate on an order with an open price flag (
     it("recordPayment: records once the flag is resolved", async () => {
       seedSent();
       resolved();
-      await service.recordPayment("inv-1", { amount: 10, method: "CASH" } as any);
+      await service.recordPayment("inv-1", { amount: 10, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+      });
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
     });
 
@@ -296,6 +301,7 @@ describe("InvoicesService: the review gate on an order with an open price flag (
       refused(
         await service
           .recordStandalonePayment(dto(), {
+            by: TEST_RECORDER,
             source: "STAFF_ALLOCATION",
             allocationCheck: "SEEN_MATCHES",
           })
@@ -311,7 +317,11 @@ describe("InvoicesService: the review gate on an order with an open price flag (
     ])("recordStandalonePayment with %s is gated, never exempt (fail closed)", async (_n, opts) => {
       seedSent();
       open();
-      refused(await service.recordStandalonePayment(dto(), opts as any).catch((e) => e));
+      refused(
+        await service
+          .recordStandalonePayment(dto(), { ...(opts as any), by: TEST_RECORDER })
+          .catch((e) => e),
+      );
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
     });
 
@@ -319,6 +329,7 @@ describe("InvoicesService: the review gate on an order with an open price flag (
       seedSent();
       resolved();
       await service.recordStandalonePayment(dto(), {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
       });
@@ -329,6 +340,7 @@ describe("InvoicesService: the review gate on an order with an open price flag (
       seedSent();
       open();
       await service.recordStandalonePayment(dto(), {
+        by: TEST_RECORDER,
         source: "STRIPE_SETTLE",
         allocationCheck: "SEEN_MATCHES",
       });
@@ -368,6 +380,7 @@ describe("InvoicesService: the review gate on an order with an open price flag (
         "CASH",
         null,
         null,
+        TEST_RECORDER,
       );
       expect(out.applied).toBe(100);
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);

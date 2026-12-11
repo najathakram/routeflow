@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import { toCollectByCustomer, toCollectState } from "../invoices/to-collect";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { aiKeyRefusedException, aiNotAvailableException } from "../common/ai-key-failure";
@@ -264,11 +265,16 @@ export class BookkeepingService implements OnModuleInit {
    * Row 498: the same reference predicate and `payment-ref` lock as the invoice writers (payment-ref-dedupe.ts); this
    * ledger writer has no SA-824 key, so its single payment row is its own attempt.
    */
-  recordPayment(id: string, dto: RecordPaymentDto, opts?: PaymentRefOpts) {
-    return withPaymentRefLock(this.prisma, dto, () => this.writeLedgerPayment(id, dto, opts));
+  recordPayment(id: string, dto: RecordPaymentDto, by: PaymentRecorder, opts?: PaymentRefOpts) {
+    return withPaymentRefLock(this.prisma, dto, () => this.writeLedgerPayment(id, dto, by, opts));
   }
 
-  private async writeLedgerPayment(id: string, dto: RecordPaymentDto, opts?: PaymentRefOpts) {
+  private async writeLedgerPayment(
+    id: string,
+    dto: RecordPaymentDto,
+    by: PaymentRecorder,
+    opts?: PaymentRefOpts,
+  ) {
     // B1602: CREDIT_NOTE / ADVANCE are written only by the dedicated apply actions (they debit the source balance): refused
     // with the invoice record's message, before any read or write.
     if ((dto.method as string) === "CREDIT_NOTE" || (dto.method as string) === "ADVANCE") {
@@ -338,8 +344,9 @@ export class BookkeepingService implements OnModuleInit {
         { method: dto.method },
         PaymentStatus.PAID,
       );
-      const recorded = await tx.invoicePayment.create({
-        data: {
+      const recorded = await createPaymentRowInTx(
+        tx,
+        {
           invoiceId: id,
           amount: paymentAmount,
           method: dto.method as any,
@@ -349,7 +356,8 @@ export class BookkeepingService implements OnModuleInit {
           paidAt,
           checkStatus: dto.method === "CHECK" ? CheckStatus.RECORDED : null,
         },
-      });
+        by,
+      );
       await refGuard.recorded(tx, [recorded?.id], id);
       // W-769: the confirmed basis stays (REG-B11); the unconfirmed rows this real money displaced are flagged
       await flagUnconfirmedOverReserved(

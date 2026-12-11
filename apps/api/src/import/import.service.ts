@@ -8,6 +8,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { numberYear } from "../common/number-year";
+import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import type {
   ImportFamilyRowInfo,
   ImportFamilySummary,
@@ -1204,6 +1205,7 @@ export class ImportService {
   async importInvoices(
     buffer: Buffer,
     userId: string,
+    by: PaymentRecorder, // W-1503 K2a: `recorderOf(user, "IMPORT")`; stamps the synthetic payment rows
     /** Row 510: the support agent's id when the import runs in a support session (the marker's audit rows name it). */
     impersonatedBy?: string | null,
   ): Promise<{
@@ -1678,8 +1680,9 @@ export class ImportService {
                   // 14.200000000000001) — round every monetary write.
                   const paidAmount = importPaidAmount(status, balanceDue, total);
                   if (paidAmount > 0.01) {
-                    await tx.invoicePayment.create({
-                      data: {
+                    await createPaymentRowInTx(
+                      tx,
+                      {
                         invoiceId: prior.id,
                         amount: paidAmount,
                         method: "OTHER",
@@ -1687,7 +1690,8 @@ export class ImportService {
                         notes: "Imported from Zoho",
                         createdAt: paidAt || issueDate,
                       },
-                    });
+                      by,
+                    );
                   }
                 }
               }
@@ -1735,8 +1739,9 @@ export class ImportService {
             // B779: round every monetary write — see the sibling branch's comment above.
             const paidAmount = importPaidAmount(status, balanceDue, total);
             if (paidAmount > 0.01) {
-              await tx.invoicePayment.create({
-                data: {
+              await createPaymentRowInTx(
+                tx,
+                {
                   invoiceId: created.id,
                   amount: paidAmount,
                   method: "OTHER",
@@ -1744,7 +1749,8 @@ export class ImportService {
                   notes: "Imported from Zoho",
                   createdAt: paidAt || issueDate,
                 },
-              });
+                by,
+              );
             }
           }
           // SA-1050 rule 3: an imported WRITTEN_OFF invoice has no writtenOffAt (F-8), so its one event is undated
@@ -1840,6 +1846,7 @@ export class ImportService {
   async importPayments(
     buffer: Buffer,
     userId: string,
+    by: PaymentRecorder, // W-1503 K2a: `recorderOf(user, "IMPORT")`
   ): Promise<{ imported: number; skipped: number; duplicates: number; errors: string[] }> {
     const rows = this.parseCsv(buffer);
     const zone = await tenantTimeZone(this.prisma); // SA-964 §3: resolved once per run; OVERDUE is judged in it
@@ -1987,8 +1994,9 @@ export class ImportService {
           await tx.invoicePayment.deleteMany({
             where: { invoiceId: invoice.id, reference: "zoho-import" },
           });
-          await tx.invoicePayment.create({
-            data: {
+          await createPaymentRowInTx(
+            tx,
+            {
               invoiceId: invoice.id,
               amount,
               method,
@@ -1996,7 +2004,8 @@ export class ImportService {
               notes: reference && reference !== zohoPaymentId ? reference : null,
               createdAt,
             },
-          });
+            by,
+          );
           const locked = await tx.invoice.findFirst({
             where: { id: invoice.id },
             include: { payments: true },

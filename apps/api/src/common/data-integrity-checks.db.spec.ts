@@ -7,6 +7,8 @@
  *                                    applied exactly, and a SETTLED card request (it records what Stripe charged), are clean
  *
  * W-1797 PR-3: four read-only write-off checks (second section at the end of this file).
+ *   payment-unrecorded              (W-1503 K2a, I5) a row with no recordedVia written AFTER the tenant's first live-stamped row fires;
+ *                                    a stamped row, and an older null row (the self-test row, written before the cut), are clean
  *
  * Runs only under `npm run local:test:db`. Tenants are throwaway `qa-w1505-<run>-<n>` slugs approved by `assertTestTenant`;
  * afterAll deletes what this run made.
@@ -32,6 +34,7 @@ const CHECKS = [
   "invoice-partial-status-drift",
   "payment-group-mixed-tenant",
   "buyer-request-group-overapplied",
+  "payment-unrecorded",
 ] as const;
 const WRITEOFF_CHECKS = [
   "writeoff-events-differ-from-balance",
@@ -64,6 +67,15 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     a = await seedTenant("a");
     b = await seedTenant("b");
     c = await seedTenant("c");
+
+    // payment-unrecorded (I5): the cut is the first row stamped by a live surface (day 10). A null row before it is the
+    // self-test row (clean); a null row after it fires; a stamped row after it is clean.
+    const day = (n: number) => new Date(Date.UTC(2026, 0, n));
+    const inC = await invoice(c, "SENT", 500);
+    fx.unrecOld = (await paymentAt(c, inC.id, day(5), null)).id;
+    await paymentAt(c, inC.id, day(10), "STAFF");
+    fx.unrecFire = (await paymentAt(c, inC.id, day(11), null)).id;
+    fx.unrecStamped = (await paymentAt(c, inC.id, day(12), "COUNTER")).id;
 
     // invoice-partial-status-drift
     fx.partialFire = (await invoice(a, "PARTIAL", 100)).id;
@@ -219,6 +231,21 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     });
   }
 
+  function paymentAt(t: T, invoiceId: string, createdAt: Date, recordedVia: string | null) {
+    return prisma.invoicePayment.create({
+      data: {
+        tenantId: t.id,
+        invoiceId,
+        amount: 10,
+        method: "CASH",
+        status: "PAID",
+        createdAt,
+        recordedVia,
+        recordedById: recordedVia ? "u-test" : null,
+      } as any,
+    });
+  }
+
   async function request(
     t: T,
     kind: string,
@@ -327,4 +354,12 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
       expect(ids).not.toContain(fx.cashOnWo);
     }, 150_000);
   });
+  it("payment-unrecorded fires on a null-recorder row written after a stamped row, clean on a stamped row and on an older null row (the self-test row)", () => {
+    const ids = runReport(c.slug)[CHECKS[3]] ?? [];
+    expect(ids).toContain(fx.unrecFire);
+    expect(ids).not.toContain(fx.unrecStamped);
+    expect(ids).not.toContain(fx.unrecOld);
+    // tenant isolation: another tenant's unstamped rows never enter this run, and this tenant's cut never reaches tenant A
+    expect(runReport(a.slug)[CHECKS[3]] ?? []).not.toContain(fx.unrecFire);
+  }, 150_000);
 });

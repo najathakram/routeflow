@@ -51,6 +51,7 @@ import { stockTxBounded } from "../common/stock-tx";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { assertNoWrittenOffInvoice, invoiceUpdateOf, judgeEditTail } from "./edit-overpay-judge";
 import { UpdateFromOrderService } from "../invoices/update-from-order"; // B1659 C1b
+import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
@@ -1798,7 +1799,7 @@ export class OrdersService implements OnApplicationBootstrap {
         try {
           await this.prisma.tenantTransaction(
             async (tx) => {
-              await this.creditNotes.settleOrderCreditsInTx(tx, id);
+              await this.creditNotes.settleOrderCreditsInTx(tx, id, SYSTEM_RECORDER);
             },
             { isolationLevel: "Serializable" },
           );
@@ -3541,7 +3542,7 @@ export class OrdersService implements OnApplicationBootstrap {
               appliedCreditNotes,
             );
           }
-          await this.creditNotes.settleOrderCreditsInTx(tx, orderId);
+          await this.creditNotes.settleOrderCreditsInTx(tx, orderId, SYSTEM_RECORDER);
         },
         { isolationLevel: "Serializable" },
       ),

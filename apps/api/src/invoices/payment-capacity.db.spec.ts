@@ -21,6 +21,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -210,12 +211,16 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     await s.row(s.invs[0].id, 100, "PAID");
     const err = await s
       .asTenant(() =>
-        invoices.recordPayment(s.invs[0].id, {
-          amount: 10,
-          method: "CASH",
-          status: "DRAFT",
-          paidAt: "2026-10-02",
-        } as any),
+        invoices.recordPayment(
+          s.invs[0].id,
+          {
+            amount: 10,
+            method: "CASH",
+            status: "DRAFT",
+            paidAt: "2026-10-02",
+          } as any,
+          { by: TEST_RECORDER },
+        ),
       )
       .catch((e) => e);
     expect(status(err)).toBe(400);
@@ -228,12 +233,16 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     await s.row(s.invs[0].id, 60, "PAID");
     const err = await s
       .asTenant(() =>
-        invoices.recordPayment(s.invs[0].id, {
-          amount: 50,
-          method: "CASH",
-          status: "DRAFT",
-          paidAt: "2026-10-02",
-        } as any),
+        invoices.recordPayment(
+          s.invs[0].id,
+          {
+            amount: 50,
+            method: "CASH",
+            status: "DRAFT",
+            paidAt: "2026-10-02",
+          } as any,
+          { by: TEST_RECORDER },
+        ),
       )
       .catch((e) => e);
     expect(status(err)).toBe(400);
@@ -271,7 +280,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
   it("W1 recordPayment (the invoice page) PAID 100 over a DRAFT 100: recorded, invoice PAID, D stays DRAFT and is flagged once", async () => {
     const s = await seed("w769-w1");
     const d = await s.row(s.invs[0].id, 100, "DRAFT");
-    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(100)));
+    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(100), { by: TEST_RECORDER }));
     expect(await shape(s.invs[0].id)).toEqual(["DRAFT 100", "PAID 100"]);
     expect(await invoiceStatus(s.invs[0].id)).toBe("PAID");
     const rows = await overReserved(s.tenant.id);
@@ -284,6 +293,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     const d = await s.row(s.invs[0].id, 100, "DRAFT");
     await s.asTenant(() =>
       invoices.recordStandalonePayment(standalone(s.customer.id, s.invs[0].id, 100), {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
       }),
@@ -300,7 +310,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     const unused = {} as never;
     const commissions = { syncInvoiceCommissionSafe: async () => undefined } as never;
     const ledger = new BookkeepingService(prisma, unused, unused, unused, unused, commissions);
-    await s.asTenant(() => ledger.recordPayment(s.invs[0].id, cash(100)));
+    await s.asTenant(() => ledger.recordPayment(s.invs[0].id, cash(100), TEST_RECORDER));
     expect(await shape(s.invs[0].id)).toEqual(["DRAFT 100", "PAID 100"]);
     const rows = await overReserved(s.tenant.id);
     expect(rows).toHaveLength(1);
@@ -311,7 +321,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     const s = await seed("w769-w9");
     await s.row(s.invs[0].id, 60, "PAID");
     const d = await s.row(s.invs[0].id, 40, "DRAFT");
-    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(40)));
+    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(40), { by: TEST_RECORDER }));
     expect(await shape(s.invs[0].id)).toEqual(["PAID 60", "DRAFT 40", "PAID 40"]);
     expect(await invoiceStatus(s.invs[0].id)).toBe("PAID");
     expect((await overReserved(s.tenant.id))[0]?.meta).toMatchObject({ displaced: [d.id] });
@@ -324,7 +334,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     const s = await seed("w769-w9b");
     await s.row(s.invs[0].id, 60, "PAID");
     const d = await s.row(s.invs[0].id, 40, "DRAFT");
-    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(40)));
+    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(40), { by: TEST_RECORDER }));
     const stamped = await paidAtOf(s.invs[0].id);
     expect(stamped).not.toBeNull();
     await s.asTenant(() => invoices.voidPayment(s.invs[0].id, d.id, TILL_ADMIN));
@@ -337,7 +347,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     const s = await seed("w769-w9c");
     await s.row(s.invs[0].id, 60, "PAID");
     const d = await s.row(s.invs[0].id, 40, "DRAFT");
-    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(40)));
+    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(40), { by: TEST_RECORDER }));
     const stamped = await paidAtOf(s.invs[0].id);
     expect(stamped).not.toBeNull();
     await new Promise((r) => setTimeout(r, 25));
@@ -362,6 +372,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     await s.row(s.invs[0].id, 100, "DRAFT");
     await s.asTenant(() =>
       invoices.recordStandalonePayment(standalone(s.customer.id, s.invs[0].id, 150), {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
       }),
@@ -381,6 +392,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     const s = await seed("w769-w11");
     await s.asTenant(() =>
       invoices.recordStandalonePayment(standalone(s.customer.id, s.invs[0].id, 150), {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
       }),
@@ -392,7 +404,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
   it("W12 real money that still fits (DRAFT 30, PAID 50): recorded, NO audit row, nothing flagged (no over-flagging)", async () => {
     const s = await seed("w769-w12");
     await s.row(s.invs[0].id, 30, "DRAFT");
-    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(50)));
+    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(50), { by: TEST_RECORDER }));
     expect(await shape(s.invs[0].id)).toEqual(["DRAFT 30", "PAID 50"]);
     expect(await overReserved(s.tenant.id)).toHaveLength(0);
   }, 60_000);
@@ -401,7 +413,9 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
     const s = await seed("w769-u1");
     await s.row(s.invs[0].id, 100, "DRAFT");
     const err = await s
-      .asTenant(() => invoices.recordPayment(s.invs[0].id, cash(1, { status: "DRAFT" })))
+      .asTenant(() =>
+        invoices.recordPayment(s.invs[0].id, cash(1, { status: "DRAFT" }), { by: TEST_RECORDER }),
+      )
       .catch((e) => e);
     expect(status(err)).toBe(400);
     expect(err.message).toBe(
@@ -417,7 +431,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
       .asTenant(() =>
         invoices.recordStandalonePayment(
           standalone(s.customer.id, s.invs[0].id, 1, { status: "DRAFT" }),
-          { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+          { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
         ),
       )
       .catch((e) => e);
@@ -551,7 +565,7 @@ describeDb("row 2299 payment capacity — real Postgres", () => {
   it("C4 the read side: after W1 the invoice's D carries noLongerFits true; a DRAFT that still fits carries false", async () => {
     const s = await seed("w769-c4");
     const d = await s.row(s.invs[0].id, 100, "DRAFT");
-    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(100)));
+    await s.asTenant(() => invoices.recordPayment(s.invs[0].id, cash(100), { by: TEST_RECORDER }));
     const fits = await s.row(s.invs[1].id, 30, "DRAFT");
     const inv: any = await s.asTenant(() => invoices.findOne(s.invs[0].id));
     expect(inv.payments.find((p: any) => p.id === d.id)?.noLongerFits).toBe(true);

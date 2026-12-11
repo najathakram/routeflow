@@ -351,6 +351,12 @@ async function postCustomerChunk(
       const amount = money(item.amountCents);
       const docDate = calendarFieldStamp(item.docDate, "docDate");
       if (item.kind === "CREDIT") {
+        // W-1503 K2a: the user who ran the import (a platform admin acting directly has no tenant user: its own id).
+        // Neither is a programming error: refuse before any row, never stamp a made-up id.
+        const importerId = actor.userId ?? actor.impersonatedBy;
+        if (!importerId) {
+          throw new Error("PAYMENT_RECORDER_REQUIRED: the opening import has no acting user");
+        }
         const advance = await createAdvanceInTx(
           tx,
           {
@@ -363,6 +369,7 @@ async function postCustomerChunk(
             receivedAt: docDate,
             legacyDocumentId: item.marker,
           },
+          { via: "IMPORT", userId: importerId },
           { refs: [{ type: "Customer", id: customerId }], via: "IMPORT", actor },
         );
         await writePostedRef(tx, tenantId, "PAYMENT", advance.id, item.marker);

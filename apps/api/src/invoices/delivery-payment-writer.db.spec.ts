@@ -15,6 +15,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: jest.fn() }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { AfterCommit } from "../common/after-commit";
 import { InvoicesService } from "./invoices.service";
@@ -38,6 +39,7 @@ import { filterAvailableAdvances } from "../customers/available-credit";
 import { readReceiptGroup } from "./payment-receipt-group";
 import { _resetLockPoolForTests } from "../common/db-locks";
 import { TILL_ADMIN } from "../testing/till-user";
+import { recorderOf, type PaymentRecorder } from "./payment-row-writer";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -239,7 +241,12 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
       ? first
       : await invoiceOn("2026-11-10T12:00:00Z", "2026-11-02T12:00:00Z", "A", other);
     const orderIds = opts.single ? [first.order.id] : [first.order.id, backDated.order.id];
-    const pay = (amount: number, wrap: (tx: any) => any = (tx) => tx, method = "CASH") =>
+    const pay = (
+      amount: number,
+      wrap: (tx: any) => any = (tx) => tx,
+      method = "CASH",
+      by: PaymentRecorder = TEST_RECORDER,
+    ) =>
       ctx.run(tenantId, () =>
         prisma.tenantTransaction((tx: any) =>
           invoices.recordDeliveryPaymentInTx(
@@ -250,6 +257,7 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
             method,
             null,
             null,
+            by,
             stop,
           ),
         ),
@@ -310,6 +318,29 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
       available,
     };
   }
+
+  // W-1503 K2a (ruling 2): who completed the stop is who recorded the money. An office user stamps STAFF, a driver DRIVER,
+  // and the over-collection advance carries the same recorder and links to the stop's first written row.
+  it.each([
+    ["an office user", { sub: "u-office", role: "OPERATOR" }, "STAFF", "u-office"],
+    ["a driver", { sub: "u-driver", role: "DRIVER" }, "DRIVER", "u-driver"],
+  ] as const)(
+    "K2a: %s completes a stop with an over-collection: rows and advance stamp %s, the advance carries sourcePaymentId",
+    async (_who, user, via, userId) => {
+      const s = await seed({ onStop: true, single: true });
+      const r = await s.pay(130, undefined, "CASH", recorderOf(user, "STOP"));
+      expect(r).toMatchObject({ applied: 100, excess: 30 });
+      const paid = await s.rowsOf(r.paymentIds);
+      expect(paid).toHaveLength(1);
+      expect(paid[0]).toMatchObject({ recordedVia: via, recordedById: userId });
+      const advance = await prisma.advancePayment.findUniqueOrThrow({
+        where: { id: r.advancePaymentId! },
+      });
+      expect(advance).toMatchObject({ recordedVia: via, recordedById: userId });
+      expect(advance.sourcePaymentId).toBe(paid[0].id);
+      expect(Number(advance.amount)).toBe(30);
+    },
+  );
 
   it("pays the earlier-dated invoice first (ALLOCATION_ORDER), not the earlier-created one", async () => {
     const s = await seed();

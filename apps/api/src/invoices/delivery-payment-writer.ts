@@ -14,6 +14,7 @@ import { recordIssuedOutOfStep } from "./invoice-order-match";
 import { statusFromPayments } from "./invoice-status";
 import { PAYABLE } from "./invoice-status-sets";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
+import { createPaymentRowInTx, type PaymentRecorder } from "./payment-row-writer";
 
 const logger = new Logger("DeliveryPaymentWriter");
 
@@ -61,6 +62,7 @@ const NOTHING: DeliveryPaymentResult = {
  *    bounce of the receipt finds and takes back the credit it kept), or unlinked when no invoice took money. A
  *    multi-customer stop books none; the caller warns on the returned `excess`.
  *
+ * @param by the recorder of every row this writes (`recorderOf(user, "STOP")`); required, no default.
  * @param context optional `{ runId, stopId }`, only to tag the advance's `reference` (`RUN:<runId>:STOP:<stopId>`).
  */
 export async function recordDeliveryPayment(
@@ -72,6 +74,7 @@ export async function recordDeliveryPayment(
   method: string,
   catalog: du.DisplayUnitCatalog | null, // SA-967: loaded BEFORE the tx (loadUnitCatalog); null = legacy
   baseLabels: ReadonlyMap<string, string> | null, // SA-1029: loaded BEFORE the tx (loadBaseLabels)
+  by: PaymentRecorder, // W-1503 K2a: who collected it (the stop's driver, or the office user who completed it)
   context?: { runId?: string; stopId?: string },
 ): Promise<DeliveryPaymentResult> {
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
@@ -160,8 +163,9 @@ export async function recordDeliveryPayment(
     const baseStatus = wasDraft ? InvoiceStatus.SENT : inv.status;
 
     const paymentNumber = await deps.nextPaymentNumberInTx(tx);
-    const pay = await tx.invoicePayment.create({
-      data: {
+    const pay = await createPaymentRowInTx(
+      tx,
+      {
         invoiceId: inv.id,
         amount: applyHere,
         method: method as any,
@@ -171,7 +175,8 @@ export async function recordDeliveryPayment(
         checkStatus: method === "CHECK" ? CheckStatus.RECORDED : null,
         ...(paymentGroupId ? { paymentGroupId } : {}),
       },
-    });
+      by,
+    );
     // W-769 (W-707 folded): the confirmed basis and the spill stay; the displaced unconfirmed rows are flagged
     const at = { id: inv.id, tenantId: deps.prisma.getTenantId(), total };
     await flagUnconfirmedOverReserved(tx, at, pay.id);
@@ -239,6 +244,7 @@ export async function recordDeliveryPayment(
           sourcePaymentId: paymentIds[0] ?? null, // W-1899 D2: the first written row; null when no invoice took money
           notes: `Driver at-door over-collection — collected ${amount}, applied ${plan.allocated} to invoice(s) ${invoiceIds.join(",")}; orders ${orderIds.join(",")}.`,
         },
+        by,
         advWrite.doorAdvanceAudit(invoiceIds, context), // W-1504 PR-3a: the customer-credit.created row
       );
       advancePaymentId = advance.id;

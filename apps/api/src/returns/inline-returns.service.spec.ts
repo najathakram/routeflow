@@ -86,6 +86,7 @@ function priced(total = 30, subtotal = 28, taxAmount = 2, categoryTax = 0) {
 
 import { inlineReturnItemsFingerprint } from "./inline-return-fingerprint";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
+import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 
 let stock!: ReturnType<typeof wireStockHelper>;
 
@@ -336,7 +337,10 @@ describe("InlineReturnsService", () => {
 
       it("the memo door runs the pass for the issued note after the capture, and the response carries its answer", async () => {
         const out: any = await service.capture(CAPTURE_DTO as any, OPERATOR, "credit-memo");
-        expect(creditNotes.autoApplyMemoAcrossInvoices).toHaveBeenCalledWith("cn-1");
+        expect(creditNotes.autoApplyMemoAcrossInvoices).toHaveBeenCalledWith(
+          "cn-1",
+          SYSTEM_RECORDER,
+        );
         expect(out.creditNoteId).toBe("cn-1");
         expect(out.autoApplyResult).toMatchObject({ enabled: true, noUnpaidInvoices: true });
       });

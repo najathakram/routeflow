@@ -20,6 +20,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { InvoiceStatus } from "@prisma/client";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -122,6 +123,7 @@ describe("InvoicesService.recordPayment: the optional paymentGroupId (split coun
   it("writes the given paymentGroupId in the SAME create, and never updates the row afterwards", async () => {
     seed();
     await service.recordPayment("inv-1", { amount: 30, method: "CREDIT_CARD" } as any, {
+      by: TEST_RECORDER,
       paymentGroupId: GROUP,
     });
     expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
@@ -133,7 +135,9 @@ describe("InvoicesService.recordPayment: the optional paymentGroupId (split coun
 
   it("without options the create carries no paymentGroupId (today's write, byte for byte)", async () => {
     seed();
-    await service.recordPayment("inv-1", { amount: 30, method: "CASH" } as any);
+    await service.recordPayment("inv-1", { amount: 30, method: "CASH" } as any, {
+      by: TEST_RECORDER,
+    });
     expect(created().paymentGroupId).toBeUndefined();
   });
 });

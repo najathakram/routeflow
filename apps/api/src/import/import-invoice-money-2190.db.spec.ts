@@ -4,6 +4,7 @@
  * (assertTestTenant); afterAll deletes what it made. Runs on the DB lane.
  */
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { Client } from "pg";
 import { ImportService } from "./import.service";
@@ -122,7 +123,9 @@ describeDb("#2190 invoice import: a bad Total writes nothing (real Postgres)", (
   }
 
   const importInvoices = (tenantId: string, csv: string) =>
-    tenantCtx.run(tenantId, () => importService.importInvoices(Buffer.from(csv), "user-1"));
+    tenantCtx.run(tenantId, () =>
+      importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER),
+    );
 
   const csv = (total: string) =>
     "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,Item Name,Quantity,Item Price\n" +

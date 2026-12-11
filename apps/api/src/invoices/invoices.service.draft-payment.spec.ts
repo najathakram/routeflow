@@ -19,6 +19,7 @@ jest.mock("../common/db-locks", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -109,7 +110,7 @@ describe("InvoicesService — B1385 a draft payment is not credit", () => {
   ) =>
     service.recordStandalonePayment(
       { customerId: "cust-1", totalAmount: 500, method: "CASH", allocations: [], ...over } as any,
-      opts,
+      { ...opts, by: TEST_RECORDER },
     );
   const nothingWritten = () => {
     expect(prisma.advancePayment.create).not.toHaveBeenCalled();

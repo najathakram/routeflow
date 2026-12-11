@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { randomUUID } from "crypto";
+import { recorderOf } from "../invoices/payment-row-writer";
 import { ConfigService } from "@nestjs/config";
 import {
   assertStopNotSkipped,
@@ -2461,6 +2462,7 @@ export class RoutesService {
             dto.payment.method,
             catalog,
             baseLabels,
+            recorderOf(user, "STOP"),
             { runId, stopId },
           );
           paymentIds = recorded.paymentIds;

@@ -37,6 +37,7 @@ import { NSF_FEE_DESCRIPTION_PREFIX } from "../sales-agents/commission-math";
 import { InvoiceItemSystemKind } from "./nsf-line";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { roundMoneyOrNull } from "./standalone-payment-writer";
+import { createPaymentRowInTx } from "./payment-row-writer";
 import { withAfterCommit } from "../common/after-commit";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict } from "../common/tx-retry";
@@ -77,7 +78,7 @@ export async function writeInvoicePayment(
   deps: InvoicePaymentsDeps,
   id: string,
   dto: RecordInvoicePaymentDto,
-  opts?: RecordPaymentOpts & CounterPayOpts,
+  opts: RecordPaymentOpts & CounterPayOpts,
 ) {
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
   assertStaffPaymentMethod(dto.method, "record"); // W-1474 R3
@@ -132,8 +133,9 @@ export async function writeInvoicePayment(
     });
     const paymentNumber = `PAY-${tenantShort}-${String(counter.next - 1).padStart(4, "0")}`;
 
-    const createdPayment = await tx.invoicePayment.create({
-      data: {
+    const createdPayment = await createPaymentRowInTx(
+      tx,
+      {
         invoiceId: id,
         amount,
         method: dto.method,
@@ -148,7 +150,8 @@ export async function writeInvoicePayment(
         checkStatus: dto.method === "CHECK" ? CheckStatus.RECORDED : null,
         paymentGroupId: opts?.paymentGroupId,
       },
-    });
+      opts.by,
+    );
 
     // W-769: the unconfirmed rows this real money displaced are flagged (one audit row)
     if (paymentStatus === "PAID")

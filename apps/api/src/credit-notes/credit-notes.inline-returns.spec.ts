@@ -5,6 +5,7 @@
  * `InlineReturnsService.cancel()`).
  */
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { CreditNotesService } from "./credit-notes.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -142,7 +143,12 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
         { id: "inv-carrying", total: 100, status: "SENT", payments: [] },
       ]);
 
-      const result = await service.autoApplyOldestCreditsInTx(prisma, "inv-other", "cust-1");
+      const result = await service.autoApplyOldestCreditsInTx(
+        prisma,
+        "inv-other",
+        "cust-1",
+        TEST_RECORDER,
+      );
 
       expect(result.applied).toBe(0);
     });
@@ -158,7 +164,12 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
       // fallthrough (pre-fix) treated this as "met".
       prisma.invoice.findMany.mockResolvedValue([]);
 
-      const result = await service.autoApplyOldestCreditsInTx(prisma, "inv-other", "cust-1");
+      const result = await service.autoApplyOldestCreditsInTx(
+        prisma,
+        "inv-other",
+        "cust-1",
+        TEST_RECORDER,
+      );
 
       expect(result.applied).toBe(0);
     });
@@ -188,7 +199,12 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
         amountUsed: 0,
       });
 
-      const result = await service.autoApplyOldestCreditsInTx(prisma, "inv-other", "cust-1");
+      const result = await service.autoApplyOldestCreditsInTx(
+        prisma,
+        "inv-other",
+        "cust-1",
+        TEST_RECORDER,
+      );
 
       expect(result.applied).toBe(50);
     });
@@ -214,7 +230,12 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
         },
       ]);
 
-      const result = await service.autoApplyOldestCreditsInTx(prisma, "inv-other", "cust-1");
+      const result = await service.autoApplyOldestCreditsInTx(
+        prisma,
+        "inv-other",
+        "cust-1",
+        TEST_RECORDER,
+      );
 
       expect(result.applied).toBe(0);
     });
@@ -231,7 +252,12 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
         .fn()
         .mockResolvedValue({ id: "cn-inline", amount: 50, amountUsed: 0 });
 
-      const result = await service.autoApplyOldestCreditsInTx(prisma, "inv-other", "cust-1");
+      const result = await service.autoApplyOldestCreditsInTx(
+        prisma,
+        "inv-other",
+        "cust-1",
+        TEST_RECORDER,
+      );
 
       expect(result.applied).toBe(50);
     });
@@ -248,7 +274,12 @@ describe("CreditNotesService — PR-1c (m-1 mintStandaloneInTx, §6.3 met exclus
         .fn()
         .mockResolvedValue({ id: "cn-ordinary", amount: 50, amountUsed: 0 });
 
-      const result = await service.autoApplyOldestCreditsInTx(prisma, "inv-other", "cust-1");
+      const result = await service.autoApplyOldestCreditsInTx(
+        prisma,
+        "inv-other",
+        "cust-1",
+        TEST_RECORDER,
+      );
 
       expect(result.applied).toBe(50);
     });

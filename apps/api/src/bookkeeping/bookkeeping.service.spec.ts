@@ -1,4 +1,5 @@
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
@@ -300,7 +301,11 @@ describe("BookkeepingService", () => {
     it("REG-B812: a $0.10 payment on a $0.70-already-paid $0.80 invoice flips status to PAID, not PARTIAL", async () => {
       const { update } = mockInvoice([{ amount: 0.7 }]);
 
-      await service.recordPayment("inv-b812", { amount: 0.1, method: "CASH" as any });
+      await service.recordPayment(
+        "inv-b812",
+        { amount: 0.1, method: "CASH" as any },
+        TEST_RECORDER,
+      );
 
       expect(update).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ status: "PAID" }) }),
@@ -311,7 +316,7 @@ describe("BookkeepingService", () => {
       mockInvoice([{ amount: 0.7 }, { amount: 0.1 }]);
 
       await expect(
-        service.recordPayment("inv-b812", { amount: 0.01, method: "CASH" as any }),
+        service.recordPayment("inv-b812", { amount: 0.01, method: "CASH" as any }, TEST_RECORDER),
       ).rejects.toThrow("Transaction is already fully paid");
     });
   });
@@ -363,7 +368,7 @@ describe("BookkeepingService", () => {
     it("1: a DRAFT with a ledger payment of the full total is a coded 400 INVOICE_NOT_PAYABLE (DRAFT), nothing written [master: PAID, 1 row, paidAt set]", async () => {
       const { update, create } = arm({ status: "DRAFT" });
       const err = await service
-        .recordPayment("inv-1446", { amount: 100, method: "CASH" as any })
+        .recordPayment("inv-1446", { amount: 100, method: "CASH" as any }, TEST_RECORDER)
         .catch((e) => e);
       expect(err).toBeInstanceOf(BadRequestException);
       expect(err).toEqual(notPayable("DRAFT"));
@@ -374,7 +379,7 @@ describe("BookkeepingService", () => {
     it("2: the stale row (SENT on the page, back to DRAFT by an order edit's revert) is refused on the LOCKED row [master: PAID]", async () => {
       const { update, create } = arm({ status: "DRAFT" }, "SENT");
       await expect(
-        service.recordPayment("inv-1446", { amount: 100, method: "CASH" as any }),
+        service.recordPayment("inv-1446", { amount: 100, method: "CASH" as any }, TEST_RECORDER),
       ).rejects.toEqual(notPayable("DRAFT"));
       expect(create).not.toHaveBeenCalled();
       expect(update).not.toHaveBeenCalled();
@@ -383,7 +388,7 @@ describe("BookkeepingService", () => {
     it("3: a partial ledger payment on a DRAFT is refused too [master: PARTIAL]", async () => {
       const { update, create } = arm({ status: "DRAFT" });
       await expect(
-        service.recordPayment("inv-1446", { amount: 40, method: "CASH" as any }),
+        service.recordPayment("inv-1446", { amount: 40, method: "CASH" as any }, TEST_RECORDER),
       ).rejects.toEqual(notPayable("DRAFT"));
       expect(create).not.toHaveBeenCalled();
       expect(update).not.toHaveBeenCalled();
@@ -394,7 +399,7 @@ describe("BookkeepingService", () => {
       async (status) => {
         const { create } = arm({ status });
         await expect(
-          service.recordPayment("inv-1446", { amount: 10, method: "CASH" as any }),
+          service.recordPayment("inv-1446", { amount: 10, method: "CASH" as any }, TEST_RECORDER),
         ).rejects.toEqual(notPayable(status));
         expect(create).not.toHaveBeenCalled();
       },
@@ -404,7 +409,7 @@ describe("BookkeepingService", () => {
       const due = new Date("2026-01-01T00:00:00.000Z");
       const { update } = arm({ status: "OVERDUE", total: 100, dueDate: due });
       const shared = jest.spyOn(invoiceStatus, "statusFromPayments");
-      await service.recordPayment("inv-1446", { amount: 40, method: "CASH" as any });
+      await service.recordPayment("inv-1446", { amount: 40, method: "CASH" as any }, TEST_RECORDER);
       // the tenant's own zone (this mock tenant has none configured, so the shared fallback, UTC)
       expect(shared).toHaveBeenCalledWith(
         40,
@@ -428,7 +433,7 @@ describe("BookkeepingService", () => {
       async (status, amount, expected) => {
         const payments = status === "PARTIAL" ? [{ amount: 40 }] : [];
         const { update, create } = arm({ status, total: 100, payments });
-        await service.recordPayment("inv-1446", { amount, method: "CASH" as any });
+        await service.recordPayment("inv-1446", { amount, method: "CASH" as any }, TEST_RECORDER);
         expect(create).toHaveBeenCalledTimes(1);
         expect(update.mock.calls[0][0].data.status).toBe(expected);
         if (expected === "PAID") expect(update.mock.calls[0][0].data.paidAt).toBeInstanceOf(Date);
@@ -448,7 +453,7 @@ describe("BookkeepingService", () => {
       for (const status of ["DRAFT", "SENT"]) {
         arm({ status });
         await service
-          .recordPayment("inv-1446", { amount: 40, method: "CASH" as any })
+          .recordPayment("inv-1446", { amount: 40, method: "CASH" as any }, TEST_RECORDER)
           .catch(() => undefined);
         callsByPass[status] = Object.fromEntries(
           Object.entries(helpers).map(([name, fn]) => [name, (fn as jest.Mock).mock.calls.length]),
@@ -483,7 +488,11 @@ describe("BookkeepingService", () => {
         }),
       );
 
-      await service.recordPayment("inv-sa121", { amount: 10.005, method: "CASH" as any });
+      await service.recordPayment(
+        "inv-sa121",
+        { amount: 10.005, method: "CASH" as any },
+        TEST_RECORDER,
+      );
 
       expect(create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ amount: 10.01 }) }),
@@ -509,7 +518,7 @@ describe("BookkeepingService", () => {
       });
 
       await expect(
-        service.recordPayment("nonexistent", { amount: 50, method: "CASH" as any }),
+        service.recordPayment("nonexistent", { amount: 50, method: "CASH" as any }, TEST_RECORDER),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -536,7 +545,7 @@ describe("BookkeepingService", () => {
         }),
       );
       await expect(
-        service.recordPayment("inv-v", { amount: 10, method: "CASH" as any }),
+        service.recordPayment("inv-v", { amount: 10, method: "CASH" as any }, TEST_RECORDER),
       ).rejects.toEqual(
         expect.objectContaining({
           response: expect.objectContaining({
@@ -621,7 +630,7 @@ describe("BookkeepingService", () => {
       const fixedApp = new Date("2020-01-01T00:00:00.000Z");
       jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] }).setSystemTime(fixedApp);
       try {
-        await service.recordPayment("inv-c", { amount: 10, method: "CASH" as any });
+        await service.recordPayment("inv-c", { amount: 10, method: "CASH" as any }, TEST_RECORDER);
       } finally {
         jest.useRealTimers();
       }
@@ -640,7 +649,7 @@ describe("BookkeepingService", () => {
         dbNow: new Date("2026-10-09T16:00:00.000Z"),
       });
       await expect(
-        service.recordPayment("inv-c", { amount: 10, method: "CASH" as any }),
+        service.recordPayment("inv-c", { amount: 10, method: "CASH" as any }, TEST_RECORDER),
       ).rejects.toMatchObject({ response: { code: "DAY_CLOSED_FOR_PAYMENT_DATE" } });
       expect(create).not.toHaveBeenCalled();
     });
@@ -651,7 +660,7 @@ describe("BookkeepingService", () => {
         closeEnd: CLOSE_END,
         dbNow: new Date("2026-10-09T18:00:00.000Z"), // the database clock, after windowEnd
       });
-      await service.recordPayment("inv-c", { amount: 10, method: "CHECK" as any });
+      await service.recordPayment("inv-c", { amount: 10, method: "CHECK" as any }, TEST_RECORDER);
       expect(create).toHaveBeenCalledTimes(1);
     });
 
@@ -662,7 +671,7 @@ describe("BookkeepingService", () => {
         dbNow: new Date("2026-10-09T16:00:00.000Z"), // before windowEnd: inside the closed day
       });
       await expect(
-        service.recordPayment("inv-c", { amount: 10, method: "CHECK" as any }),
+        service.recordPayment("inv-c", { amount: 10, method: "CHECK" as any }, TEST_RECORDER),
       ).rejects.toMatchObject({ response: { code: "COUNTER_SALE_DAY_CLOSED" } });
       expect(create).not.toHaveBeenCalled();
     });
@@ -672,7 +681,7 @@ describe("BookkeepingService", () => {
       const fixedApp = new Date("2020-01-01T00:00:00.000Z");
       jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate"] }).setSystemTime(fixedApp);
       try {
-        await service.recordPayment("inv-c", { amount: 10, method: "CASH" as any });
+        await service.recordPayment("inv-c", { amount: 10, method: "CASH" as any }, TEST_RECORDER);
       } finally {
         jest.useRealTimers();
       }
@@ -1209,10 +1218,14 @@ describe("BookkeepingService", () => {
 
       // With the VOID payment excluded, alreadyPaid = 0 and remaining = 100,
       // so this must succeed instead of throwing "already fully paid".
-      const result = await service.recordPayment("inv-void", {
-        amount: 40,
-        method: "CASH" as any,
-      });
+      const result = await service.recordPayment(
+        "inv-void",
+        {
+          amount: 40,
+          method: "CASH" as any,
+        },
+        TEST_RECORDER,
+      );
 
       expect(result.totalOwed).toBe(100);
       // Proves the guard was passed and the new payment was written.
@@ -1287,7 +1300,7 @@ describe("BookkeepingService", () => {
       });
 
       await expect(
-        service.recordPayment("inv-wo", { amount: 50, method: "CASH" as any }),
+        service.recordPayment("inv-wo", { amount: 50, method: "CASH" as any }, TEST_RECORDER),
       ).rejects.toThrow(BadRequestException);
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
       expect(prisma.invoice.update).not.toHaveBeenCalled();
@@ -1302,7 +1315,7 @@ describe("BookkeepingService", () => {
       });
 
       await expect(
-        service.recordPayment("inv-void-2", { amount: 50, method: "CASH" as any }),
+        service.recordPayment("inv-void-2", { amount: 50, method: "CASH" as any }, TEST_RECORDER),
       ).rejects.toThrow(BadRequestException);
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
     });
@@ -1839,7 +1852,7 @@ describe("BookkeepingService", () => {
 
       // $700 fits inside the $800 genuinely still owed. On the old `not: VOID`
       // basis remaining was only $500 and this legitimate payment was rejected.
-      await service.recordPayment("inv-b11", { amount: 700, method: "CASH" as any });
+      await service.recordPayment("inv-b11", { amount: 700, method: "CASH" as any }, TEST_RECORDER);
 
       expect(create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ amount: 700 }) }),

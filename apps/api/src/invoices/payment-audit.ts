@@ -23,7 +23,7 @@ export type PaymentVoidReason = (typeof PAYMENT_VOID_REASON_VALUES)[number];
 /** What a void writer is told: the reason (required) and who did it. */
 export type PaymentVoidWhy = { reason: PaymentVoidReason; actor: AuditActor };
 
-export type PaymentAuditKind = "edited" | "voided" | "bounced";
+export type PaymentAuditKind = "edited" | "voided" | "bounced" | "recorded-by-support";
 
 /** The audited columns. No image key, no customer field: what moved money or its state. */
 export const PAYMENT_AUDIT_FIELDS = [
@@ -64,10 +64,14 @@ export function paymentAuditSnapshot(row: Record<string, unknown>): Snapshot {
 /** The actor of a payment row: the signed-in staff user handed to the writer (body: audit/request-actor.ts). */
 export const paymentAuditActor = auditActorOf;
 
-const ACTION: Record<PaymentAuditKind, "payment.edited" | "payment.voided" | "payment.bounced"> = {
+const ACTION: Record<
+  PaymentAuditKind,
+  "payment.edited" | "payment.voided" | "payment.bounced" | "payment.recorded-by-support"
+> = {
   edited: "payment.edited",
   voided: "payment.voided",
   bounced: "payment.bounced",
+  "recorded-by-support": "payment.recorded-by-support", // W-1503 K2a: the payment row door, under a support actor
 };
 
 /**
@@ -106,7 +110,7 @@ export async function auditPaymentEvent(
     action: ACTION[input.kind],
     entity: { type: "payment", id: input.paymentId },
     actor: input.actor,
-    before: pick(b),
+    before: input.kind === "recorded-by-support" ? null : pick(b), // a recording has no before
     after: pick(a),
     reason: input.reason ?? null,
     refs: [

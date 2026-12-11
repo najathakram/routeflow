@@ -2024,6 +2024,7 @@ describe("RoutesService", () => {
         "CASH",
         CATALOG, // SA-967: REQUIRED, loaded BEFORE the tx opened
         BASE_LABELS, // SA-1029: REQUIRED, loaded BEFORE the tx opened
+        { via: "STAFF", userId: "user-op" },
         { runId: "run-1", stopId: "stop-1" },
       );
       // B663: reconciled unconditionally too, even though a payment was ALSO
@@ -2111,6 +2112,7 @@ describe("RoutesService", () => {
         "CASH",
         CATALOG, // SA-967: REQUIRED, loaded BEFORE the tx opened
         BASE_LABELS, // SA-1029: REQUIRED, loaded BEFORE the tx opened
+        { via: "STAFF", userId: "user-op" },
         { runId: "run-1", stopId: "stop-1" },
       );
       // reconcile-to-delivered ONLY ord-1 — ord-2 (not delivered here) must keep its

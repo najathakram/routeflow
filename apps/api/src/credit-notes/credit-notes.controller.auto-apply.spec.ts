@@ -4,6 +4,7 @@
  * unchanged, never overwritten by the pass's object (the web CreditNote type reads it as a boolean).
  */
 import { CreditNotesController } from "./credit-notes.controller";
+import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 
 describe("CreditNotesController.create (PR-3d)", () => {
   it("keeps the note's own autoApplied boolean and adds the pass's answer as autoApplyResult", async () => {
@@ -23,7 +24,7 @@ describe("CreditNotesController.create (PR-3d)", () => {
 
     const out = await controller.create({ customerId: "c1", amount: 40 } as never, undefined);
 
-    expect(service.autoApplyMemoAcrossInvoices).toHaveBeenCalledWith("cn-1");
+    expect(service.autoApplyMemoAcrossInvoices).toHaveBeenCalledWith("cn-1", SYSTEM_RECORDER);
     expect(out).toMatchObject({ id: "cn-1", autoApplied: false, autoApplyResult: pass });
   });
 

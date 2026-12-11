@@ -3,6 +3,7 @@
  * skipped with a row error, no invoice is written for it, and the other rows still import.
  */
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ImportService } from "./import.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
@@ -110,6 +111,7 @@ describe("ImportService.importInvoices: the walk-in customer is never matched", 
         "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total\nINV-1,counter  sales,2026-09-15,Open,10\nINV-2,Acme Supply,2026-09-15,Open,20\n",
       ),
       "user-1",
+      TEST_RECORDER,
     );
 
     expect(res.errors).toContain(RESERVED);

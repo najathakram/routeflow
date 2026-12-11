@@ -40,6 +40,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -645,7 +646,9 @@ describeDb(
             if (!blocked) await new Promise((x) => setTimeout(x, 25));
           }
           payment = await tenantCtx.run(s.tenantId, () =>
-            invoicesService.recordPayment(s.invoiceId, { amount: 20, method: "CASH" } as any),
+            invoicesService.recordPayment(s.invoiceId, { amount: 20, method: "CASH" } as any, {
+              by: TEST_RECORDER,
+            }),
           );
           await t2.query("COMMIT");
           r = await p1;
@@ -866,7 +869,9 @@ describeDb(
             ),
           () =>
             tenantCtx.run(s.tenantId, () =>
-              invoicesService.recordPayment(s.invoiceId, { amount: 20, method: "CASH" } as any),
+              invoicesService.recordPayment(s.invoiceId, { amount: 20, method: "CASH" } as any, {
+                by: TEST_RECORDER,
+              }),
             ),
         );
         const order = await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
@@ -948,7 +953,9 @@ describeDb(
       );
       const b = await seedOrder("r1p");
       await tenantCtx.run(b.tenantId, () =>
-        invoicesService.recordPayment(b.invoiceId, { amount: 20, method: "CASH" } as any),
+        invoicesService.recordPayment(b.invoiceId, { amount: 20, method: "CASH" } as any, {
+          by: TEST_RECORDER,
+        }),
       );
       const r: any = await tenantCtx
         .run(b.tenantId, () =>
@@ -1030,7 +1037,7 @@ describeDb(
                 status: "DRAFT",
                 allocations: [{ invoiceId: s.invoiceId, amount: 20 }],
               } as any,
-              { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+              { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
             ),
           ),
         );
@@ -1124,7 +1131,7 @@ describeDb(
             status: "PAID",
             allocations: [{ invoiceId: s.invoiceId, amount: 20 }],
           } as any,
-          { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+          { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
         ),
       );
     const customerOf = async (invoiceId: string) =>
@@ -1166,7 +1173,7 @@ describeDb(
         s.invoiceId,
         () =>
           tenantCtx.run(s.tenantId, () =>
-            bookkeeping().recordPayment(s.invoiceId, { amount: 20, method: "CASH" }),
+            bookkeeping().recordPayment(s.invoiceId, { amount: 20, method: "CASH" }, TEST_RECORDER),
           ),
         voidUnderLock(s.invoiceId),
       );
@@ -1185,7 +1192,7 @@ describeDb(
     it("(SA-404f F1-bookkeeping control) nothing interleaves ⇒ one CASH payment", async () => {
       const s = await seed("f1bkc", "SENT");
       await tenantCtx.run(s.tenantId, () =>
-        bookkeeping().recordPayment(s.invoiceId, { amount: 20, method: "CASH" }),
+        bookkeeping().recordPayment(s.invoiceId, { amount: 20, method: "CASH" }, TEST_RECORDER),
       );
       expect((await invoiceState(s.invoiceId)).payments).toEqual(["CASH 20 PAID"]);
     });
@@ -1229,6 +1236,7 @@ describeDb(
                 "CASH",
                 null,
                 null,
+                TEST_RECORDER,
               ),
             ),
           ),

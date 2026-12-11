@@ -35,6 +35,7 @@ import { reconcileDeliveredStopOrders } from "../routes/complete-payment-reconci
 import { AfterCommit } from "../common/after-commit";
 import { SplitInvoiceFakeDb, fakeOrderLine } from "../invoices/testing/split-invoice-fake-db";
 import { buildSplitInvoicesService } from "../invoices/testing/split-invoice-service";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 
 // The harness jest.mock()s invoices.service (a stub class); this spec needs the real one.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -233,6 +234,8 @@ describe("SA-687 M1: a replace-all edit of an order with partial invoices, then 
       50,
       "CASH",
       null,
+      undefined,
+      TEST_RECORDER,
     );
 
     expect(recorded).toMatchObject({ applied: 0, excess: 50, advancePaymentId: "adv-1" });

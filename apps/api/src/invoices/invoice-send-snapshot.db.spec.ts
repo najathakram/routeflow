@@ -10,6 +10,7 @@ jest.mock("./invoice-pdf.service", () => ({
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { BadRequestException } from "@nestjs/common";
 import { InvoicesService } from "./invoices.service";
@@ -301,7 +302,9 @@ describeDb("SA-860 the email snapshot, real Postgres", () => {
     const noteId = await seedCredit(tenantId, customerId, 30);
     // the transport call sits between the dry run and markSent: a competing writer takes the whole note there
     email.sendInvoice.mockImplementationOnce(async () => {
-      await tenantCtx.run(tenantId, () => creditNotes.applyToInvoice(noteId, other, 30));
+      await tenantCtx.run(tenantId, () =>
+        creditNotes.applyToInvoice(noteId, other, TEST_RECORDER, 30),
+      );
       return { delivered: true, transport: "resend" };
     });
 

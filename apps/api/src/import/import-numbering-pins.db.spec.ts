@@ -25,6 +25,7 @@
  */
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { ImportService } from "./import.service";
 import { ProductsService } from "../products/products.service";
@@ -164,7 +165,7 @@ describeDb("B268 import-fallback numbering — green regression pins (T3b)", () 
       "Invoice ID,Invoice Number,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
       "Z-200,INV-08841,B268 Sourced Co,2026-09-15,25,Open,25\n";
     const first = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(csvFirst), "user-1"),
+      importService.importInvoices(Buffer.from(csvFirst), "user-1", TEST_RECORDER),
     );
     expect(first.imported).toBe(1);
 
@@ -180,7 +181,7 @@ describeDb("B268 import-fallback numbering — green regression pins (T3b)", () 
       "Invoice ID,Invoice Number,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
       "Z-200,INV-08841,B268 Sourced Co,2026-09-15,25,Paid,0\n";
     const second = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(csvRepaired), "user-1"),
+      importService.importInvoices(Buffer.from(csvRepaired), "user-1", TEST_RECORDER),
     );
     expect(second.updated).toBe(1);
     expect(second.imported).toBe(0);

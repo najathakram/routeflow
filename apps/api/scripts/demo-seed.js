@@ -1573,6 +1573,8 @@ async function writeInvoicesAndPayments(orders, categories) {
             createdAt: when,
             status: "PAID",
             paymentNumber,
+            recordedById: null, // W-1503 K2a: a seed is SYSTEM
+            recordedVia: "SYSTEM",
             ...checkFields,
           }),
         });

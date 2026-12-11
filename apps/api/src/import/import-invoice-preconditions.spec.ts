@@ -4,6 +4,7 @@
  * Runs the real ImportService.importInvoices with the house prisma mock. Acme rows only; no snapshots.
  */
 import { BadRequestException } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Test } from "@nestjs/testing";
 import * as fs from "fs";
 import * as path from "path";
@@ -161,7 +162,7 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
     prisma.customer.create.mock.calls.length;
   /** Runs the import and returns what a reviewer needs to see: the refusal (code, message, problems) or what was created. */
   const run = async (buf: Buffer) => {
-    const err: any = await service.importInvoices(buf, "user-1").then(
+    const err: any = await service.importInvoices(buf, "user-1", TEST_RECORDER).then(
       () => null,
       (e) => e,
     );
@@ -478,7 +479,7 @@ describe("ImportService.importInvoices: preconditions (B1405, B335 invoice slice
     );
     for (const f of [title, semi]) {
       // round 7: their headers are not on the list of columns the importer reads, so each file is refused
-      await expect(service.importInvoices(f, "user-1")).rejects.toMatchObject({
+      await expect(service.importInvoices(f, "user-1", TEST_RECORDER)).rejects.toMatchObject({
         response: { code: "IMPORT_INVOICE_FILE_REFUSED" },
       });
     }

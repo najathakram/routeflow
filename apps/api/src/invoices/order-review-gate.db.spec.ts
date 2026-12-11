@@ -18,6 +18,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ConflictException } from "@nestjs/common";
 import { AfterCommit } from "../common/after-commit";
 import { randomUUID } from "crypto";
@@ -310,7 +311,9 @@ describeDb("the offline price-review gate on a real database (SA-1124 PR-1b)", (
   it("G2: a staff payment is 409 while flagged (per invoice and standalone), and nothing is written", async () => {
     const s = await seed("g2");
     const perInvoice: any = await asTenant(s.tenantId, () =>
-      invoices.recordPayment(s.invoiceId!, { amount: 10, method: "CASH" } as never),
+      invoices.recordPayment(s.invoiceId!, { amount: 10, method: "CASH" } as never, {
+        by: TEST_RECORDER,
+      }),
     ).catch((e) => e);
     expect(perInvoice).toBeInstanceOf(ConflictException);
     expect(perInvoice.getResponse()).toMatchObject({ code: "ORDER_REVIEW_REQUIRED" });
@@ -323,7 +326,7 @@ describeDb("the offline price-review gate on a real database (SA-1124 PR-1b)", (
           method: "CASH",
           allocations: [{ invoiceId: s.invoiceId!, amount: 10 }],
         } as any,
-        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+        { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       ),
     ).catch((e) => e);
     expect(standalone).toBeInstanceOf(ConflictException);
@@ -334,7 +337,9 @@ describeDb("the offline price-review gate on a real database (SA-1124 PR-1b)", (
 
     await resolve(s.flagId); // the same call, once reviewed: master's value
     await asTenant(s.tenantId, () =>
-      invoices.recordPayment(s.invoiceId!, { amount: 10, method: "CASH" } as never),
+      invoices.recordPayment(s.invoiceId!, { amount: 10, method: "CASH" } as never, {
+        by: TEST_RECORDER,
+      }),
     );
     expect(await paymentRows(s.invoiceId!)).toBe(1);
   });
@@ -350,7 +355,7 @@ describeDb("the offline price-review gate on a real database (SA-1124 PR-1b)", (
           reference: `pi_1124${RUN}`,
           allocations: [{ invoiceId: s.invoiceId!, amount: 10 }],
         } as any,
-        { source: "STRIPE_SETTLE", allocationCheck: "SEEN_MATCHES" },
+        { by: TEST_RECORDER, source: "STRIPE_SETTLE", allocationCheck: "SEEN_MATCHES" },
       ),
     );
     expect(await paymentRows(s.invoiceId!)).toBe(1);
@@ -365,6 +370,7 @@ describeDb("the offline price-review gate on a real database (SA-1124 PR-1b)", (
           "CASH",
           null,
           null,
+          TEST_RECORDER,
         ),
       ),
     );

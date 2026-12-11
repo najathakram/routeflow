@@ -8,6 +8,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { ConflictException } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { buildDbPaymentServices } from "../common/testing/payment-db-harness";
 import { warmLockPool } from "../common/testing/warm-lock-pool";
@@ -539,7 +540,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
             method: "CASH",
             allocations: [{ invoiceId: s.inv.id, amount: 10 }],
           } as never,
-          {} as never,
+          { by: TEST_RECORDER } as never,
         ),
       ),
     ).rejects.toMatchObject({ status: 404 });
@@ -556,7 +557,12 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
     const { customers } = buildDbPaymentServices(prisma);
     await expect(
       run(s.tenantId, () =>
-        customers.applyAdvancePaymentToInvoice(ap.id, { invoiceId: s.inv.id }, s.customerId),
+        customers.applyAdvancePaymentToInvoice(
+          ap.id,
+          { invoiceId: s.inv.id },
+          s.customerId,
+          TEST_RECORDER,
+        ),
       ),
     ).rejects.toMatchObject({ response: { code: "ADVANCE_CUSTOMER_MISMATCH" } });
     expect(await customerIdOf(s)).toBe(b.id);

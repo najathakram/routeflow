@@ -75,6 +75,7 @@ jest.mock("../invoices/invoice-pdf.service", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 
 import { CreditNotesService } from "./credit-notes.service";
 import { InvoicesService } from "../invoices/invoices.service";
@@ -175,7 +176,7 @@ describe("CreditNotesService — wallet-exclusion on the credit apply paths (F09
       payments: [],
     });
 
-    const result = await service.settleOrderCreditsInTx(prisma as any, "order-wo");
+    const result = await service.settleOrderCreditsInTx(prisma as any, "order-wo", TEST_RECORDER);
 
     // Oracle: the tx mock's invoicePayment.create call list is empty for this
     // invoice — today's apply loop has no per-invoice status guard at all, so
@@ -232,7 +233,7 @@ describe("CreditNotesService — wallet-exclusion on the credit apply paths (F09
       payments: [],
     });
 
-    const result = await service.settleOrderCreditsInTx(prisma as any, "order-void");
+    const result = await service.settleOrderCreditsInTx(prisma as any, "order-void", TEST_RECORDER);
 
     expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
     expect(prisma.creditNote.update).not.toHaveBeenCalled();
@@ -272,7 +273,12 @@ describe("CreditNotesService — wallet-exclusion on the credit apply paths (F09
       },
     ]);
 
-    const result = await service.autoApplyOldestCreditsInTx(prisma as any, "inv-send-1", "cust-1");
+    const result = await service.autoApplyOldestCreditsInTx(
+      prisma as any,
+      "inv-send-1",
+      "cust-1",
+      TEST_RECORDER,
+    );
 
     // Oracle: forgiven debt is never re-paid out of the wallet. Today the
     // primitive has no invoice-status check at all, so it mints a $75

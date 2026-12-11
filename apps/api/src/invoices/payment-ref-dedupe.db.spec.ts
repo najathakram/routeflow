@@ -28,6 +28,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -230,10 +231,14 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
   it("D1 the same reference, amount, customer and method a DAY later is 409 naming the first payment; another customer records", async () => {
     const s = await seed("d1");
     const first: any = await s.asTenant(() =>
-      invoicesA.recordPayment(s.invs[0].id, s.pay({ paidAt: "2026-10-01" })),
+      invoicesA.recordPayment(s.invs[0].id, s.pay({ paidAt: "2026-10-01" }), { by: TEST_RECORDER }),
     );
     const err: any = await s
-      .asTenant(() => invoicesA.recordPayment(s.invs[1].id, s.pay({ paidAt: "2026-10-02" })))
+      .asTenant(() =>
+        invoicesA.recordPayment(s.invs[1].id, s.pay({ paidAt: "2026-10-02" }), {
+          by: TEST_RECORDER,
+        }),
+      )
       .catch((e) => e);
     expect(err.getStatus()).toBe(409);
     expect(err.getResponse()).toMatchObject({
@@ -245,7 +250,9 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
         invoiceNumber: s.invs[0].invoiceNumber,
       },
     });
-    await s.asTenant(() => invoicesA.recordPayment(s.otherInvoice.id, s.pay()));
+    await s.asTenant(() =>
+      invoicesA.recordPayment(s.otherInvoice.id, s.pay(), { by: TEST_RECORDER }),
+    );
     expect(await s.payments()).toHaveLength(2);
   }, 60_000);
 
@@ -255,17 +262,21 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
     const winnerHolds = new Promise<void>((r) => (winnerInTx = r));
     const winner = s.asTenant(() =>
       invoicesA.recordPayment(s.invs[0].id, s.pay(), {
-        idempotencyKey: `race-a-${randomUUID()}`,
-        inTx: async () => {
-          winnerInTx();
-          await new Promise((r) => setTimeout(r, 800)); // hold the transaction (and the payment-ref lock) open
-        },
-      } as any),
+        ...({
+          idempotencyKey: `race-a-${randomUUID()}`,
+          inTx: async () => {
+            winnerInTx();
+            await new Promise((r) => setTimeout(r, 800)); // hold the transaction (and the payment-ref lock) open
+          },
+        } as any),
+        by: TEST_RECORDER,
+      }),
     );
     await winnerHolds;
     const loser = s
       .asTenant(() =>
         invoicesB.recordPayment(s.invs[1].id, s.pay(), {
+          by: TEST_RECORDER,
           idempotencyKey: `race-b-${randomUUID()}`,
         }),
       )
@@ -281,9 +292,11 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
     const s = await seed("d3");
     const viaMerge = withAdvisoryLock(
       { family: "order-merge", key: s.customer.id, mode: "wait", waitMs: 10_000 },
-      () => s.asTenant(() => invoicesA.recordPayment(s.invs[0].id, s.pay())),
+      () => s.asTenant(() => invoicesA.recordPayment(s.invs[0].id, s.pay(), { by: TEST_RECORDER })),
     ).catch((e) => e);
-    const plain = s.asTenant(() => invoicesB.recordPayment(s.invs[1].id, s.pay())).catch((e) => e);
+    const plain = s
+      .asTenant(() => invoicesB.recordPayment(s.invs[1].id, s.pay(), { by: TEST_RECORDER }))
+      .catch((e) => e);
     const [a, b]: any[] = await Promise.all([viaMerge, plain]);
     const outcomes = [a?.value ?? a, b].map((x: any) => (x?.getStatus?.() === 409 ? 409 : "ok"));
     expect(outcomes.sort()).toEqual([409, "ok"]);
@@ -292,17 +305,28 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
 
   it("D4 the shared walk-in identity is never deduped", async () => {
     const s = await seed("d4", { walkIn: true });
-    await s.asTenant(() => invoicesA.recordPayment(s.invs[0].id, s.pay({ method: "CREDIT_CARD" })));
-    await s.asTenant(() => invoicesA.recordPayment(s.invs[1].id, s.pay({ method: "CREDIT_CARD" })));
+    await s.asTenant(() =>
+      invoicesA.recordPayment(s.invs[0].id, s.pay({ method: "CREDIT_CARD" }), {
+        by: TEST_RECORDER,
+      }),
+    );
+    await s.asTenant(() =>
+      invoicesA.recordPayment(s.invs[1].id, s.pay({ method: "CREDIT_CARD" }), {
+        by: TEST_RECORDER,
+      }),
+    );
     expect(await s.payments()).toHaveLength(2);
   }, 60_000);
 
   it("D5 staff recordAnyway saves the repeat with exactly one audit row; a non-staff flag is ignored", async () => {
     const s = await seed("d5");
-    const first: any = await s.asTenant(() => invoicesA.recordPayment(s.invs[0].id, s.pay()));
+    const first: any = await s.asTenant(() =>
+      invoicesA.recordPayment(s.invs[0].id, s.pay(), { by: TEST_RECORDER }),
+    );
     const refused: any = await s
       .asTenant(() =>
         invoicesA.recordPayment(s.invs[1].id, s.pay(), {
+          by: TEST_RECORDER,
           refDedupe: { actor: "u-9", role: "CUSTOMER", recordAnyway: true },
         }),
       )
@@ -312,6 +336,7 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
 
     await s.asTenant(() =>
       invoicesA.recordPayment(s.invs[1].id, s.pay(), {
+        by: TEST_RECORDER,
         refDedupe: { actor: s.staff.id, role: "OPERATOR", recordAnyway: true },
       }),
     );
@@ -335,14 +360,20 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
     const s = await seed("d6");
     const attempt = { ids: new Set<string>() };
     await s.asTenant(() =>
-      invoicesA.recordPayment(s.invs[0].id, s.pay(), { paymentAttempt: attempt } as any),
+      invoicesA.recordPayment(s.invs[0].id, s.pay(), {
+        ...({ paymentAttempt: attempt } as any),
+        by: TEST_RECORDER,
+      }),
     );
     await s.asTenant(() =>
-      invoicesA.recordPayment(s.invs[1].id, s.pay(), { paymentAttempt: attempt } as any),
+      invoicesA.recordPayment(s.invs[1].id, s.pay(), {
+        ...({ paymentAttempt: attempt } as any),
+        by: TEST_RECORDER,
+      }),
     );
     expect(await s.payments()).toHaveLength(2);
     const err: any = await s
-      .asTenant(() => invoicesA.recordPayment(s.invs[2].id, s.pay()))
+      .asTenant(() => invoicesA.recordPayment(s.invs[2].id, s.pay(), { by: TEST_RECORDER }))
       .catch((e) => e);
     expect(err.getStatus()).toBe(409);
   }, 60_000);
@@ -351,10 +382,10 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
     const s = await seed("d7");
     const key = `replay-${randomUUID()}`;
     const first: any = await s.asTenant(() =>
-      invoicesA.recordPayment(s.invs[0].id, s.pay(), { idempotencyKey: key }),
+      invoicesA.recordPayment(s.invs[0].id, s.pay(), { by: TEST_RECORDER, idempotencyKey: key }),
     );
     const again: any = await s.asTenant(() =>
-      invoicesB.recordPayment(s.invs[0].id, s.pay(), { idempotencyKey: key }),
+      invoicesB.recordPayment(s.invs[0].id, s.pay(), { by: TEST_RECORDER, idempotencyKey: key }),
     );
     expect(again.replayed).toBe(true);
     expect(again.createdPaymentId).toBe(first.createdPaymentId);
@@ -372,20 +403,23 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
       allocations: [{ invoiceId: s.invs[0].id, amount: 100 }],
     });
     await s.asTenant(() =>
-      invoicesA.recordStandalonePayment(
-        manual(" PI_3ABC ") as any,
-        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" } as any,
-      ),
+      invoicesA.recordStandalonePayment(manual(" PI_3ABC ") as any, {
+        ...({ source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" } as any),
+        by: TEST_RECORDER,
+      }),
     );
     const capture = { source: "STRIPE" as const, sourceRef: "pi_3Abc", suspects: [] as any[] };
     const res: any = await s.asTenant(() =>
       invoicesB.recordStandalonePayment(
         { ...manual("pi_3Abc"), allocations: [{ invoiceId: s.invs[1].id, amount: 100 }] } as any,
         {
-          source: "STAFF_ALLOCATION",
-          allocationCheck: "SEEN_MATCHES",
-          capturedExternally: capture,
-        } as any,
+          ...({
+            source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
+            capturedExternally: capture,
+          } as any),
+          by: TEST_RECORDER,
+        },
       ),
     );
     expect(res.paymentGroupId).toBeTruthy();
@@ -411,6 +445,7 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
       ({ capturedExternally: { source: "STRIPE", sourceRef: "pi_same", suspects: [] } }) as any;
     const first: any = await s.asTenant(() =>
       invoicesA.recordStandalonePayment(dto, {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
         ...cap(),
@@ -419,6 +454,7 @@ describeDb("row 498 payment reference dedupe — real Postgres", () => {
     const err: any = await s
       .asTenant(() =>
         invoicesB.recordStandalonePayment(dto, {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
           ...cap(),

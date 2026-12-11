@@ -124,12 +124,16 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 const read = (rel: string) => fs.readFileSync(path.join(SRC, rel), "utf8");
+// W-1503 K2a: every create goes through the one door `createPaymentRowInTx` (payment-row-writer.ts), so a writer is a file
+// that CALLS the door (its own declaration and the door file itself are not writers; the door's create is pinned by its spec).
 const WRITE_RE =
-  /invoicePayment\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\b|payments:\s*\{\s*create/g;
+  /invoicePayment\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\b|payments:\s*\{\s*create|(?<!function )\bcreatePaymentRowInTx\s*\(/g;
+const DOOR_FILE = "invoices/payment-row-writer.ts";
 
 describe("row 498: the InvoicePayment writer census", () => {
   const found = new Map<string, number>();
   for (const f of walk(SRC)) {
+    if (rel(f) === DOOR_FILE) continue;
     const n = (fs.readFileSync(f, "utf8").match(WRITE_RE) ?? []).length;
     if (n) found.set(rel(f), n);
   }
@@ -142,6 +146,14 @@ describe("row 498: the InvoicePayment writer census", () => {
         .map(([k, v]) => [k, v.creates]),
     );
     expect(actual).toEqual(expected);
+  });
+
+  it("W-1503 K2a: the door's own create is pinned by name (exactly one, in createPaymentRowInTx); its callers are the sites above", () => {
+    const door = fs.readFileSync(path.join(SRC, "invoices/payment-row-writer.ts"), "utf8");
+    expect(door.match(/invoicePayment\s*\.\s*create\b/g)).toHaveLength(1);
+    expect(door.slice(door.indexOf("export async function createPaymentRowInTx("))).toMatch(
+      /invoicePayment\s*\.\s*create\b/,
+    );
   });
 
   it("row 2299 (R7): every create site carries a capacity kind (a new site fails until classified on both axes)", () => {

@@ -16,6 +16,7 @@ jest.mock("../../storage/compress.util", () => ({ compressDocument: jest.fn() })
 jest.mock("../../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: jest.fn() }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../../common/testing/test-recorder";
 import { roundMoney } from "@routeflow/pricing";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "../invoices.service";
@@ -224,6 +225,7 @@ export async function seedKeptCredit(
         advance!.id,
         { invoiceId, amount },
         customer.id,
+        TEST_RECORDER,
       ),
     );
   const voidRow = (inv: { id: string }, pay: { id: string }, reason?: any, ack = false) =>

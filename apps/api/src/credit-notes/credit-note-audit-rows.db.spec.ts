@@ -4,6 +4,7 @@
  * transaction. Throwaway `qa-pr3cn-*` tenants (assertTestTenant), deleted in afterAll. Dummy data only.
  */
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Logger } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -156,7 +157,9 @@ describeDb("W-1504 PR-3b: credit-note audit rows (real Postgres)", () => {
   it("T11 / T12 / T13: create 50, apply 20 (remaining 50 -> 30), unapply (30 -> 50): one row each, on the note", async () => {
     const s = await seed("t11");
     const note = await mint(s);
-    await tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(note.id, s.invoiceId, 20));
+    await tenantCtx.run(s.tenantId, () =>
+      creditNotes.applyToInvoice(note.id, s.invoiceId, TEST_RECORDER, 20),
+    );
     const ip = await paymentOf(s.invoiceId);
     await tenantCtx.run(s.tenantId, () => creditNotes.unapplyFromInvoice(note.id, s.invoiceId));
     expect(await rows(note.id)).toEqual([
@@ -180,7 +183,9 @@ describeDb("W-1504 PR-3b: credit-note audit rows (real Postgres)", () => {
   it("cancel (standalone, applied 20): ONE credit-note.cancelled row, its own restore folded in (no unapplied row)", async () => {
     const s = await seed("cancel");
     const note = await mint(s);
-    await tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(note.id, s.invoiceId, 20));
+    await tenantCtx.run(s.tenantId, () =>
+      creditNotes.applyToInvoice(note.id, s.invoiceId, TEST_RECORDER, 20),
+    );
     const ip = await paymentOf(s.invoiceId);
     await tenantCtx.run(s.tenantId, () =>
       prisma.tenantTransaction((tx) => creditNotes.cancelStandaloneInTx(tx, note.id)),
@@ -225,7 +230,9 @@ describeDb("W-1504 PR-3b: credit-note audit rows (real Postgres)", () => {
   it("void with reversal (PR-3c): ONE VOIDED v1 row, its restore folded in (no unapplied row), actor and reason kept", async () => {
     const s = await seed("vwr");
     const note = await mint(s);
-    await tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(note.id, s.invoiceId, 20));
+    await tenantCtx.run(s.tenantId, () =>
+      creditNotes.applyToInvoice(note.id, s.invoiceId, TEST_RECORDER, 20),
+    );
     const ip = await paymentOf(s.invoiceId);
     await tenantCtx.run(s.tenantId, () =>
       prisma.tenantTransaction((tx) =>
@@ -272,7 +279,9 @@ describeDb("W-1504 PR-3b: credit-note audit rows (real Postgres)", () => {
   it("invoice void with an applied note (R-1475 LOW-3): the note's unapplied row (cause invoice-void) beside the invoice's invoice.voided", async () => {
     const s = await seed("ivapplied");
     const note = await mint(s);
-    await tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(note.id, s.invoiceId, 20));
+    await tenantCtx.run(s.tenantId, () =>
+      creditNotes.applyToInvoice(note.id, s.invoiceId, TEST_RECORDER, 20),
+    );
     const ip = await paymentOf(s.invoiceId);
     await tenantCtx.run(s.tenantId, () => invoices.voidInvoice(s.invoiceId, s.jwt as any));
     expect((await rows(note.id)).slice(2)).toEqual([
