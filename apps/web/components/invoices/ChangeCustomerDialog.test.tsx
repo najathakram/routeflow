@@ -1461,3 +1461,30 @@ describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid"
     expect(screen.queryByLabelText("Search customers")).toBeNull();
   });
 });
+
+describe("W-1913 PR-B: a route order's move records a reason", () => {
+  it("a routed DRAFT shows Reason and keeps Move disabled until one is typed; Move back sends none", async () => {
+    mutate.mockClear();
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        routed
+        onClose={jest.fn()}
+        invoice={invoice}
+        onNextStep={jest.fn()}
+      />,
+    );
+    await pickNew();
+    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Reason (optional)")).toBeNull();
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "wrong account" } });
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
+  });
+
+  it("a DRAFT that is not routed still has an optional reason", async () => {
+    open();
+    await pickNew();
+    expect(screen.getByLabelText("Reason (optional)")).toBeInTheDocument();
+  });
+});

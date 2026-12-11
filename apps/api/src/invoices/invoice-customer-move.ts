@@ -1,10 +1,11 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { InvoiceStatus, Prisma } from "@prisma/client";
+import { InvoiceStatus, Prisma, UserRole } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type {
   InvoiceCustomerMoveRefusal,
@@ -377,6 +378,32 @@ export interface CustomerMoveFacts {
   filedPeriod: boolean;
 }
 
+/** The audit row id of the last move when moving to `targetId` exactly reverses it (back to where it left, from where it went). */
+async function lastMoveUndoneBy(
+  db: any,
+  tenantId: string,
+  inv: any,
+  targetId: string,
+): Promise<string | null> {
+  const last = await db.auditLog.findFirst({
+    where: {
+      tenantId,
+      entityType: "invoice",
+      entityId: inv.id,
+      action: "invoice.customer-changed",
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, meta: true },
+  });
+  const m = last?.meta as {
+    before?: { customerId?: string };
+    after?: { customerId?: string };
+  } | null;
+  return m?.before?.customerId === targetId && m.after?.customerId === inv.customerId
+    ? (last.id as string)
+    : null;
+}
+
 /** W-1913 P3/P4: what the payment rows of a PAID invoice are, any status (`readPaidMoney`). */
 export interface PaidMoneyFacts {
   cardOrOnline: boolean;
@@ -408,6 +435,18 @@ export const oneStepAdmits = (f: CustomerMoveFacts): boolean =>
   f.actorIsAdmin &&
   !f.anyPaymentRows &&
   !f.nsfFeeLine;
+
+/**
+ * W-1913 PR-B: the ONE rule for "this move needs a typed reason": a sent one-step move, a paid move, or a route order's
+ * move (its stop audit row carries it), except an exact Undo (`undoOf`: the move that reverses the last one), which
+ * records "Undo of move <id>" instead. Mirrors `invoiceCustomerMoveNeedsReason` in @routeflow/types (parity-pinned).
+ */
+export const moveNeedsReason = (f: CustomerMoveFacts): boolean =>
+  !f.undoOf && (oneStepAdmits(f) || paidAdmits(f) || !!f.order?.routeRunStopId);
+
+/** What an audit row stores as the reason: the typed one, else the Undo sentence for an exact Undo. */
+const moveReason = (f: CustomerMoveFacts, typed: string | undefined | null) =>
+  typed?.trim() ? typed : f.undoOf ? `Undo of move ${f.undoOf}` : (typed ?? null);
 
 /** The one-step move needs a reason (the existing audit-reason refusal); the DRAFT and VOID moves keep it optional. */
 function assertOneStepReason(reason: string | undefined | null): void {
@@ -885,6 +924,9 @@ async function readMoveFacts(
     totalsWouldChange: false,
     filedPeriod: false,
   };
+  // W-1913 PR-B: a non-paid move that asks for a reason (one-step, or a route order's) is let off it for an exact Undo.
+  if (!facts.undoOf && inv.status !== InvoiceStatus.PAID && moveNeedsReason(facts))
+    facts.undoOf = await lastMoveUndoneBy(db, tenantId, inv, target.id);
   // The two reads below only matter once the cheap rules pass; skipping them keeps a refusal cheap (they run again under the lock).
   if (customerMoveRefusal({ ...facts, totalsWouldChange: false, filedPeriod: false }) === null) {
     facts.totalsWouldChange = totalsWouldChange(
@@ -921,11 +963,13 @@ export class InvoiceCustomerMove {
     // Fast refusal on the pre-read; the authoritative one is judged on the LOCKED row below.
     const admin = isAdminInTenant(user, this.prisma.getTenantId());
     const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto, admin);
+    // W-1913 PR-B (owner W-1909 ruling): a delivered route order moves for admins only.
+    if (pre.facts.order?.routeRunStopId && !admin && user.role !== UserRole.SUPER_ADMIN)
+      throw new ForbiddenException("Only an admin can move a delivered route order.");
     const refused = customerMoveRefusal(pre.facts);
     if (refused) refusalError(refused, pre.inv.status, pre.facts);
     // W-1913 S4: a route order's move marks its stop, and that audit row needs the reason, so it is asked for first.
-    if (oneStepAdmits(pre.facts) || paidAdmits(pre.facts) || pre.facts.order?.routeRunStopId)
-      assertOneStepReason(dto.reason); // before any write
+    if (moveNeedsReason(pre.facts)) assertOneStepReason(dto.reason); // before any write
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
@@ -984,12 +1028,12 @@ export class InvoiceCustomerMove {
       // W-1909 PR-3: a sent invoice admitted above is un-issued first, under the same row lock, so the writes below see a
       // DRAFT. One transaction: any later refusal or failure leaves it SENT. Its sync is the single one below.
       if (oneStepAdmits(now.facts)) {
-        assertOneStepReason(dto.reason);
+        if (moveNeedsReason(now.facts)) assertOneStepReason(dto.reason);
         await returnToDraftInTx(tx, id, auditActorOf(user));
       }
       // W-1913: a PAID invoice moves in place; no payment, advance or ledger row is written.
       const paidMove = paidAdmits(now.facts);
-      if (paidMove) assertOneStepReason(dto.reason);
+      if (paidMove && moveNeedsReason(now.facts)) assertOneStepReason(dto.reason);
       const fromCustomerId: string = now.inv.customerId;
       if (now.inv.orderId) {
         await tx.order.update({
@@ -1042,7 +1086,7 @@ export class InvoiceCustomerMove {
         actor: auditActorOf(user),
         before: { customerId: fromCustomerId },
         after: { customerId: now.targetId },
-        reason: dto.reason ?? null,
+        reason: moveReason(now.facts, dto.reason),
         ...(paidMove
           ? {
               extra: now.facts.undoOf ? { undoOf: now.facts.undoOf } : { paidBy: now.facts.paidBy },
@@ -1072,7 +1116,7 @@ export class InvoiceCustomerMove {
   ) {
     const stopId = now.facts.order?.routeRunStopId ?? null;
     if (!now.inv.orderId || !stopId) return;
-    assertOneStepReason(dto.reason);
+    if (moveNeedsReason(now.facts)) assertOneStepReason(dto.reason);
     await tx.routeRunStop.update({ where: { id: stopId }, data: { customerId: now.targetId } });
     await writeAuditEvent(tx, {
       tenantId,
@@ -1081,7 +1125,7 @@ export class InvoiceCustomerMove {
       actor: auditActorOf(user),
       before: { customerId: fromCustomerId },
       after: { customerId: now.targetId },
-      reason: dto.reason ?? null,
+      reason: moveReason(now.facts, dto.reason),
       refs: [
         { type: "Order", id: now.inv.orderId },
         { type: "Invoice", id: now.inv.id, label: now.inv.invoiceNumber },

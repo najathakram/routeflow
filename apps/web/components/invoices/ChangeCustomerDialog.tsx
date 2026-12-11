@@ -6,6 +6,7 @@ import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
   INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY,
+  invoiceCustomerMoveNeedsReason,
   INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY,
@@ -160,6 +161,7 @@ export function ChangeCustomerDialog({
   onReopen,
   from,
   canMoveSent = false,
+  routed = false,
   onGiveCredit,
 }: {
   open: boolean;
@@ -170,6 +172,8 @@ export function ChangeCustomerDialog({
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
   canMoveSent?: boolean;
+  /** W-1913 PR-B: the invoice's order sits on a delivery stop; that move records a reason (the server asks for it). */
+  routed?: boolean;
   /** W-1913: opens the Give credit form for this invoice; absent where the tenant cannot issue credit memos. */
   onGiveCredit?: () => void;
   /** "order": opened from the order page, so a refusal never links back to the page the user is on. */
@@ -214,7 +218,12 @@ export function ChangeCustomerDialog({
   const oneStep =
     canMoveSent && revertable(invoice.status) && (invoice.payments?.length ?? 0) === 0;
   const paidAdmin = canMoveSent && invoice.status === "PAID";
-  const reasonRequired = oneStep || paidAdmin;
+  const reasonRequired = invoiceCustomerMoveNeedsReason({
+    oneStep,
+    paid: paidAdmin,
+    routed,
+    undo: false, // Move back and the toast Undo send no reason; the server records "Undo of move <id>"
+  });
   const canMove = invoice.status === "DRAFT" || isVoid || oneStep || paidAdmin;
   const livePaid = (invoice.payments ?? []).filter((p) => p.status !== "VOID");
   const paidTotal = roundMoney(livePaid.reduce((sum, p) => sum + Number(p.amount), 0));
@@ -307,7 +316,6 @@ export function ChangeCustomerDialog({
                         id: invoice.id,
                         customerId: back,
                         expectedUpdatedAt: moved.updatedAt,
-                        ...(paidAdmin ? { reason: `Moved back to ${oldName}` } : {}), // a PAID move always carries a reason
                       })
                       .then(() => {
                         onMoved?.(); // the page re-reads the invoice: its token moved again

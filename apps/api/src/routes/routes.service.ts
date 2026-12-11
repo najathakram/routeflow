@@ -70,7 +70,7 @@ import { ListRunsDto } from "./dto/list-runs.dto";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
 import { MessagingService } from "../messaging/messaging.service";
-import { assertStopNotMoved } from "./moved-stop-guard";
+import { assertStopNotMoved, readMovedFrom } from "./moved-stop-guard";
 import { applyStopOutcomes, notifyStopOutcomes } from "./stop-outcome";
 import {
   TERMINAL_ORDER_STATUSES,
@@ -2088,6 +2088,7 @@ export class RoutesService {
       signatureUrl,
       signatureCaptured: sig.length > 0,
       driverNote: stop.driverNote ?? null,
+      movedFrom: await readMovedFrom(this.prisma.forTenant(), stopId), // W-1913 S3
       completedAt: stop.completedAt ?? null,
       ageCheckRequired,
       ageVerified: stop.ageVerified,

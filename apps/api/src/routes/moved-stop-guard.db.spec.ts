@@ -92,4 +92,23 @@ describeDb("W-1913 PR-B: a moved stop stays closed - real Postgres", () => {
       customer: s.target.id,
     });
   });
+
+  it("S3: getStopPod on a moved stop names who it moved from, when, by whom and why (read side, no stop write)", async () => {
+    const s = await seed("s3");
+    await deliver(s);
+    await finishRun(s);
+    const plain: any = await s.ctx(() => h.routes.getStopPod(s.run.id, s.rows[0].stopId, s.admin));
+    expect(plain.movedFrom).toBeNull();
+    await move(s, 0, { reason: "wrong account" });
+    const pod: any = await s.ctx(() => h.routes.getStopPod(s.run.id, s.rows[0].stopId, s.admin));
+    const from = await h.prisma.customer.findUniqueOrThrow({ where: { id: s.rows[0].customerId } });
+    const admin = await h.prisma.user.findUniqueOrThrow({ where: { id: (s.admin as any).sub } });
+    expect(pod.movedFrom).toEqual({
+      customerId: s.rows[0].customerId,
+      customerName: from.businessName,
+      movedAt: expect.any(Date),
+      movedBy: admin.username,
+      reason: "wrong account",
+    });
+  });
 });

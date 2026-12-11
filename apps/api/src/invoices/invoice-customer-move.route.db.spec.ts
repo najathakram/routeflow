@@ -154,7 +154,67 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
         await move(s);
         const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.rows[0].invoiceId } });
         expect(inv.customerId).toBe(s.target.id);
+        // The regulated report reads its buyer live from the invoice's customer (buildTxReportForRange).
+        const sale = await prisma.regulatedSalesLedger.findFirstOrThrow({
+          where: { tenantId: s.tenantId, invoiceId: s.rows[0].invoiceId },
+        });
+        const reported = await prisma.invoice.findUniqueOrThrow({
+          where: { id: sale.invoiceId! },
+          select: { customerId: true },
+        });
+        expect(reported.customerId).toBe(s.target.id);
+        expect(Number(sale.qty)).toBe(6);
       }
     }
+  });
+
+  it("Undo: a move then its exact Undo with no typed reason is accepted; the stop is back and the reason is recorded", async () => {
+    const s = await seed("undo");
+    await deliver(s);
+    await finishRun(s);
+    await move(s);
+    const first = await h.prisma.auditLog.findFirstOrThrow({
+      where: {
+        entityType: "invoice",
+        entityId: s.rows[0].invoiceId,
+        action: "invoice.customer-changed",
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    const back: any = await move(s, 0, { customerId: s.rows[0].customerId, reason: undefined });
+    expect(back.customerId).toBe(s.rows[0].customerId);
+    const stop = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
+    expect(stop.customerId).toBe(s.rows[0].customerId);
+    const order = await h.prisma.order.findUniqueOrThrow({ where: { id: s.rows[0].orderId } });
+    expect(order.customerId).toBe(s.rows[0].customerId);
+    const rows = await h.prisma.auditLog.findMany({
+      where: { entityId: { in: [s.rows[0].invoiceId, s.rows[0].stopId] } },
+    });
+    const undone = rows.filter((r) => (r.meta as any)?.reason === `Undo of move ${first.id}`);
+    expect(undone.map((r) => r.action).sort()).toEqual([
+      "invoice.customer-changed",
+      "route-stop.customer-moved",
+    ]);
+  });
+
+  it("a first move of a routed order with no reason is refused before any write", async () => {
+    const s = await seed("noreason");
+    await deliver(s);
+    await finishRun(s);
+    await expect(move(s, 0, { reason: undefined })).rejects.toMatchObject({
+      response: { code: "AUDIT_REASON_REQUIRED" },
+    });
+    const stop = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
+    expect(stop.customerId).toBe(s.rows[0].customerId);
+  });
+
+  it("an OPERATOR cannot move a delivered route order (403, nothing written); an admin can", async () => {
+    const s = await seed("operator");
+    await deliver(s);
+    await finishRun(s);
+    await expect(move(s, 0, {}, s.operator)).rejects.toMatchObject({ status: 403 });
+    const stop = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
+    expect(stop.customerId).toBe(s.rows[0].customerId);
+    await move(s);
   });
 });

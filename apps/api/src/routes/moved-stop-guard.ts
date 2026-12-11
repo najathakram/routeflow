@@ -19,3 +19,45 @@ export async function assertStopNotMoved(
   });
   if (moved) throw new BadRequestException(STOP_MOVED_MESSAGE);
 }
+
+/** W-1913 PR-B S3 (owner note): who a moved stop came from, when, by whom and why. Read from the move's audit row. */
+export interface MovedFrom {
+  customerId: string | null;
+  customerName: string | null;
+  movedAt: Date;
+  movedBy: string | null;
+  reason: string | null;
+}
+
+export async function readMovedFrom(
+  db: {
+    auditLog: { findFirst(args: unknown): Promise<any> };
+    customer: { findFirst(args: unknown): Promise<any> };
+    user: { findFirst(args: unknown): Promise<any> };
+  },
+  stopId: string,
+): Promise<MovedFrom | null> {
+  const row = await db.auditLog.findFirst({
+    where: { entityType: "route-stop", entityId: stopId, action: "route-stop.customer-moved" },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true, userId: true, meta: true },
+  });
+  if (!row) return null;
+  const meta = (row.meta ?? {}) as { before?: { customerId?: string }; reason?: string | null };
+  const customerId = meta.before?.customerId ?? null;
+  const [customer, user] = await Promise.all([
+    customerId
+      ? db.customer.findFirst({ where: { id: customerId }, select: { businessName: true } })
+      : null,
+    row.userId
+      ? db.user.findFirst({ where: { id: row.userId }, select: { username: true } })
+      : null,
+  ]);
+  return {
+    customerId,
+    customerName: customer?.businessName ?? null,
+    movedAt: row.createdAt,
+    movedBy: user?.username ?? null,
+    reason: meta.reason ?? null,
+  };
+}

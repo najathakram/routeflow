@@ -602,3 +602,15 @@ export const INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT =
   "Check who the payment came from in the payments on this invoice, then choose again.";
 export const invoiceCustomerMoveCheckNotice = (newName: string): string =>
   `If this check bounces later, the fee and the balance will be on ${newName}.`;
+
+/**
+ * W-1913 PR-B: the ONE rule for "this move needs a typed reason" (the dialog shows "Reason (required)" and keeps Move
+ * disabled while it is blank): a sent one-step move, a paid move, or a route order's move; never an exact Undo, which
+ * the server records as "Undo of move <id>". The API's `moveNeedsReason` is the same rule over its facts (parity-pinned).
+ */
+export const invoiceCustomerMoveNeedsReason = (i: {
+  oneStep: boolean;
+  paid: boolean;
+  routed: boolean;
+  undo: boolean;
+}): boolean => !i.undo && (i.oneStep || i.paid || i.routed);
