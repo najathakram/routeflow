@@ -79,4 +79,37 @@ describe("InvoicesPage: moved-from label", () => {
     expect(screen.getAllByText("Moved from Acme Old")).toHaveLength(2); // table + card
     expect(screen.getAllByText(/Moved from/)).toHaveLength(2);
   });
+
+  it("V9 phone width: the card's label is plain words with a tooltip, readable (not clipped without one), no raw ids", () => {
+    mockUseInvoices.mockReturnValue({
+      data: {
+        data: [
+          makeInvoice({
+            id: "inv-long",
+            invoiceNumber: "INV-L",
+            movedFrom: {
+              customerId: "0b6f2c1e-8d4a-4f3b-9a51-6c2d7e8f9a10",
+              businessName: "Acme Wholesale Foods and Beverage Distribution Group",
+            },
+          }),
+        ],
+        meta: { total: 1, page: 1, limit: 20, totalPages: 1 },
+      },
+      isLoading: false,
+      isError: false,
+    });
+    const { container } = renderWithProviders(<InvoicesPage />);
+    const card = container.querySelector("ul.md\\:hidden") as HTMLElement;
+    expect(card).not.toBeNull();
+    const label = within(card).getByTestId("moved-from");
+    const words = "Moved from Acme Wholesale Foods and Beverage Distribution Group";
+    expect(label).toHaveTextContent(words);
+    // The card clips a long line with an ellipsis, so the full words ride along as the tooltip.
+    expect(label).toHaveAttribute("title", words);
+    expect(label.className).toMatch(/\btruncate\b/);
+    // The customer name beside it keeps its own tooltip too, and no id reaches the screen or a tooltip.
+    expect(card.textContent).not.toMatch(/0b6f2c1e|[0-9a-f]{8}-[0-9a-f]{4}-/);
+    expect(card.innerHTML).not.toMatch(/0b6f2c1e/);
+    expect(within(card).getByTitle("Acme Foods")).toBeInTheDocument();
+  });
 });

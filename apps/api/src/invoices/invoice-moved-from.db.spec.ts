@@ -244,4 +244,138 @@ describeDb("W-1949: movedFrom on the invoices list and the move in History - rea
     expect(rows).toHaveLength(200);
     expect(rows.every((r) => r.movedFrom?.customerId === a.id)).toBe(true);
   });
+
+  // ---- Variation map V1-V8 (lead ruling): walk each invoice's moves oldest to newest; a move is a RETURN when it carries
+  // undoOf, or when it exactly reverses the previous move AND that previous move was not itself a return. ----
+  type Step = [from: "a" | "b" | "c", to: "a" | "b" | "c", extra?: Record<string, unknown>];
+  const history = async (tenantId: string, invoiceId: string, limit?: number, cursor?: string) =>
+    readAuditHistory(prisma, {
+      tenantId,
+      tenantContext: null,
+      costVisible: true,
+      entity: { type: "invoice", id: invoiceId },
+      ...(limit ? { limit } : {}),
+      ...(cursor ? { cursor } : {}),
+    });
+  /** Seeds one invoice, runs the steps (a = the seeded customer), returns its label on the final customer's list and the
+   *  History's return flags oldest to newest. */
+  const scenario = async (tag: string, steps: Step[]) => {
+    const s = await h.seed(tag, { status: "DRAFT" });
+    const cust = {
+      a: await prisma.customer.findUniqueOrThrow({ where: { id: s.customerId } }),
+      b: await otherCustomer(s.tenantId, "acme deli"),
+      c: await otherCustomer(s.tenantId, "acme bakery"),
+    };
+    for (const [from, to, extra] of steps)
+      await move(s.tenantId, s.inv.id, cust[from].id, cust[to].id, extra);
+    const last = steps[steps.length - 1][1];
+    const row = (await list(s.tenantId, cust[last].id)).data.find((r) => r.id === s.inv.id);
+    const page = await history(s.tenantId, s.inv.id, 50);
+    const flags = page.entries
+      .filter((x) => x.action === "invoice.customer-changed")
+      .map((m) => m.customerMove?.undo)
+      .reverse();
+    return { s, cust, label: row?.movedFrom ?? null, flags, page };
+  };
+  const from = (c: { id: string; businessName: string }) => ({
+    customerId: c.id,
+    businessName: c.businessName,
+  });
+
+  it("V1: A to B shows 'Moved from A' in the list and History reads a move", async () => {
+    const r = await scenario("v1", [["a", "b"]]);
+    expect(r.label).toEqual(from(r.cust.a));
+    expect(r.flags).toEqual([false]);
+  });
+
+  it("V2: A to B, then Undo (undoOf): no label", async () => {
+    const r = await scenario("v2", [
+      ["a", "b", { paidBy: "NEW_CUSTOMER" }],
+      ["b", "a", { undoOf: "x" }],
+    ]);
+    expect(r.label).toBeNull();
+    expect(r.flags).toEqual([false, true]);
+  });
+
+  it("V3: A to B to A to B, unpaid, no undoOf: 'Moved from A'", async () => {
+    const r = await scenario("v3", [
+      ["a", "b"],
+      ["b", "a"],
+      ["a", "b"],
+    ]);
+    expect(r.label).toEqual(from(r.cust.a));
+    expect(r.flags).toEqual([false, true, false]);
+  });
+
+  it("V4: A to B to A (undoOf) to B: 'Moved from A'", async () => {
+    const r = await scenario("v4", [
+      ["a", "b", { paidBy: "NEW_CUSTOMER" }],
+      ["b", "a", { undoOf: "x" }],
+      ["a", "b", { paidBy: "NEW_CUSTOMER" }],
+    ]);
+    expect(r.label).toEqual(from(r.cust.a));
+    expect(r.flags).toEqual([false, true, false]);
+  });
+
+  it("V5: A to B to A to B to A: no label", async () => {
+    const r = await scenario("v5", [
+      ["a", "b"],
+      ["b", "a"],
+      ["a", "b"],
+      ["b", "a"],
+    ]);
+    expect(r.label).toBeNull();
+    expect(r.flags).toEqual([false, true, false, true]);
+  });
+
+  it("V6: A to B to C: 'Moved from B'", async () => {
+    const r = await scenario("v6", [
+      ["a", "b"],
+      ["b", "c"],
+    ]);
+    expect(r.label).toEqual(from(r.cust.b));
+    expect(r.flags).toEqual([false, false]);
+  });
+
+  it("V7: another tenant's move rows (newer and older) never change the label or History's walk", async () => {
+    const t1 = await h.seed("v7a", { status: "DRAFT" });
+    const t2 = await h.seed("v7b", { status: "DRAFT" });
+    const a = await prisma.customer.findUniqueOrThrow({ where: { id: t1.customerId } });
+    const b = await otherCustomer(t1.tenantId, "acme deli");
+    const forged = (at: Date, fromId: string, toId: string) =>
+      rawAudit(t2.tenantId, t1.inv.id, "invoice.customer-changed", at, {
+        v: 1,
+        before: { customerId: fromId },
+        after: { customerId: toId },
+      });
+    await forged(new Date("2020-01-01T00:00:00Z"), b.id, a.id); // older, the exact reverse of t1's real move
+    await move(t1.tenantId, t1.inv.id, a.id, b.id); // t1's real move, A to B
+    await forged(new Date("2099-01-01T00:00:00Z"), b.id, a.id); // newer, the exact reverse of it
+    const row = (await list(t1.tenantId, b.id)).data.find((r) => r.id === t1.inv.id);
+    expect(row?.movedFrom).toEqual(from(a));
+    const page = await history(t1.tenantId, t1.inv.id, 50);
+    const moves = page.entries.filter((x) => x.action === "invoice.customer-changed");
+    expect(moves.map((m) => m.customerMove?.undo)).toEqual([false]);
+  });
+
+  it("V8: History walks the whole chain, so every page reads the same flags as the list's walk", async () => {
+    const steps: Step[] = [
+      ["a", "b"],
+      ["b", "a"],
+      ["a", "b"],
+      ["b", "c"],
+    ];
+    const r = await scenario("v8", steps);
+    expect(r.label).toEqual(from(r.cust.b));
+    const seen: Array<boolean | undefined> = [];
+    let cursor: string | undefined;
+    do {
+      const p = await history(r.s.tenantId, r.s.inv.id, 1, cursor); // one row per page
+      for (const e of p.entries)
+        if (e.action === "invoice.customer-changed") seen.push(e.customerMove?.undo);
+      cursor = p.nextCursor ?? undefined;
+    } while (cursor);
+    expect(seen.reverse()).toEqual([false, true, false, false]);
+    expect(r.flags).toEqual([false, true, false, false]);
+  });
 });

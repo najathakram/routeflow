@@ -29,16 +29,33 @@ const moveRow = (
   },
 });
 
-function harness(rows: unknown[], names: Array<{ id: string; businessName: string }>) {
+/**
+ * `rows` is what the page read returns (newest first). The chain read (flat `where`, no AND) returns `chain`, the invoice's
+ * moves oldest first, by default the page's own moves reversed.
+ */
+function harness(
+  rows: unknown[],
+  names: Array<{ id: string; businessName: string }>,
+  chain?: unknown[],
+) {
   const customerFindMany = jest.fn().mockResolvedValue(names);
+  const findMany = jest
+    .fn()
+    .mockImplementation(async (args: { where: Record<string, unknown> }) =>
+      "AND" in args.where
+        ? rows
+        : (chain ?? [...rows].reverse()).filter(
+            (r) => (r as { action?: string }).action === "invoice.customer-changed",
+          ),
+    );
   const db = {
-    auditLog: { findMany: jest.fn().mockResolvedValue(rows) },
+    auditLog: { findMany },
     invoicePayment: { findMany: jest.fn().mockResolvedValue([]) },
     stockMovement: { findMany: jest.fn() },
     user: { findMany: jest.fn().mockResolvedValue([{ id: "u1", username: "pat" }]) },
     customer: { findMany: customerFindMany },
   };
-  return { db: db as never, customerFindMany };
+  return { db: db as never, customerFindMany, findMany };
 }
 const scope = {
   tenantId: "t1",
@@ -178,5 +195,60 @@ describe("W-1949 History: a customer move names both customers and who paid", ()
     const h = harness([moveRow("e2", {}, { undoOf: "x" })], names);
     const page = await readAuditHistory(h.db, { ...scope });
     expect(page.entries[0].customerMove?.undo).toBe(true);
+  });
+
+  it("V8: the walk covers the whole chain, not the page (the page holds only the oldest return)", async () => {
+    // A to B (m1), B to A (m2), A to B (m3), B to C (m4): the page is m2 alone, but m1 sits on the next page.
+    const mv = (id: string, from: string, to: string, iso: string) => ({
+      ...moveRow(id, { before: { customerId: from }, after: { customerId: to } }),
+      ...at(iso),
+    });
+    const m1 = mv("e1", "a", "b", "2026-12-01T10:00:00Z");
+    const m2 = mv("e2", "b", "a", "2026-12-02T10:00:00Z");
+    const m3 = mv("e3", "a", "b", "2026-12-03T10:00:00Z");
+    const m4 = mv("e4", "b", "c", "2026-12-04T10:00:00Z");
+    const h = harness([m2], names, [m1, m2, m3, m4]);
+    const page = await readAuditHistory(h.db, { ...scope });
+    expect(page.entries[0].customerMove).toMatchObject({ undo: true, fromName: "Acme Deli" });
+    const chainCall = h.findMany.mock.calls.map((c) => c[0]).find((a) => !("AND" in a.where));
+    expect(chainCall.where).toMatchObject({ tenantId: "t1", action: "invoice.customer-changed" });
+    expect(Object.keys(chainCall.select).sort()).toEqual(["entityId", "id", "meta"]);
+  });
+
+  it("A to B to A to B: the last move is a move again, with or without undoOf on the middle one", async () => {
+    const mv = (
+      id: string,
+      from: string,
+      to: string,
+      iso: string,
+      extra?: Record<string, unknown>,
+    ) => ({
+      ...moveRow(id, { before: { customerId: from }, after: { customerId: to } }, extra),
+      ...at(iso),
+    });
+    for (const mid of [undefined, { undoOf: "x" }]) {
+      const rows = [
+        mv("e3", "a", "b", "2026-12-03T10:00:00Z"),
+        mv("e2", "b", "a", "2026-12-02T10:00:00Z", mid),
+        mv("e1", "a", "b", "2026-12-01T10:00:00Z"),
+      ];
+      const page = await readAuditHistory(harness(rows, names).db, { ...scope });
+      expect(page.entries.map((e) => e.customerMove?.undo)).toEqual([false, true, false]);
+    }
+  });
+
+  it("A to B to A to B to A: the last move is a return", async () => {
+    const mv = (id: string, from: string, to: string, iso: string) => ({
+      ...moveRow(id, { before: { customerId: from }, after: { customerId: to } }),
+      ...at(iso),
+    });
+    const rows = [
+      mv("e4", "b", "a", "2026-12-04T10:00:00Z"),
+      mv("e3", "a", "b", "2026-12-03T10:00:00Z"),
+      mv("e2", "b", "a", "2026-12-02T10:00:00Z"),
+      mv("e1", "a", "b", "2026-12-01T10:00:00Z"),
+    ];
+    const page = await readAuditHistory(harness(rows, names).db, { ...scope });
+    expect(page.entries.map((e) => e.customerMove?.undo)).toEqual([true, false, true, false]);
   });
 });

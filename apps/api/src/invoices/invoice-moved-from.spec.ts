@@ -1,11 +1,12 @@
 import { Prisma } from "@prisma/client";
 import { INVOICE_REVISED_ACTION } from "./invoice-detail-read";
-import { listAuditFacts, readMoveMeta } from "./invoice-moved-from";
+import { listAuditFacts, readMoveMeta, returnFlags } from "./invoice-moved-from";
 
 /**
  * W-1949: the invoices list's ONE audit read (a tagged-template raw read) returns, per invoice, its latest revise row and
- * its latest TWO move rows, with only ids and flags pulled from the move meta (never a revision's meta). B's list shows
- * "Moved from {A}" for the latest move unless it is a return (an Undo, or the exact reverse of the move before it).
+ * ALL its move rows oldest first (`rn` 1 is the oldest), with only ids and flags pulled from the move meta (never a
+ * revision's meta). B's list shows "Moved from {A}" for the latest move unless the walk of the whole chain
+ * (`returnFlags`) says it is a return.
  */
 const MOVE = "invoice.customer-changed";
 type R = Record<string, unknown>;
@@ -75,6 +76,40 @@ describe("readMoveMeta", () => {
   });
 });
 
+const mm = (fromId: string, toId: string, undo = false) => ({
+  fromId,
+  toId,
+  paidByNew: false,
+  undo,
+});
+
+describe("returnFlags (the one walk, oldest to newest)", () => {
+  it("V1 A to B is a move; V2 an Undo is a return; V6 A to B to C are both moves", () => {
+    expect(returnFlags([mm("a", "b")])).toEqual([false]);
+    expect(returnFlags([mm("a", "b"), mm("b", "a", true)])).toEqual([false, true]);
+    expect(returnFlags([mm("a", "b"), mm("b", "c")])).toEqual([false, false]);
+  });
+  it("V3/V4 A to B to A to B: the last is a move again, with or without undoOf on the middle one", () => {
+    expect(returnFlags([mm("a", "b"), mm("b", "a"), mm("a", "b")])).toEqual([false, true, false]);
+    expect(returnFlags([mm("a", "b"), mm("b", "a", true), mm("a", "b")])).toEqual([
+      false,
+      true,
+      false,
+    ]);
+  });
+  it("V5 A to B to A to B to A: the last is a return", () => {
+    expect(returnFlags([mm("a", "b"), mm("b", "a"), mm("a", "b"), mm("b", "a")])).toEqual([
+      false,
+      true,
+      false,
+      true,
+    ]);
+  });
+  it("no moves, no flags", () => {
+    expect(returnFlags([])).toEqual([]);
+  });
+});
+
 describe("listAuditFacts", () => {
   it("runs no query for an empty page", async () => {
     const h = harness([], []);
@@ -98,7 +133,13 @@ describe("listAuditFacts", () => {
     expect(Array.isArray(sql.values)).toBe(true); // a bound-values template, not a string
     expect(sql.values).toEqual(expect.arrayContaining(["t1"]));
     expect(sql.sql).toMatch(/DISTINCT ON/);
-    expect(sql.sql).not.toMatch(/"meta"[^#]*,|SELECT\s+\*|\bmeta\s*,/); // never the whole meta
+    expect(sql.sql).not.toMatch(/rn\s*<=/); // the whole chain is read, never a shortcut bound
+    expect(sql.sql).toMatch(/"createdAt" ASC, id ASC\) AS rn/); // oldest first
+    // Never the whole meta: once the `meta #>> '{path}'` leaves are taken out, no `meta` is left, and no `SELECT *`.
+    const bare = sql.sql.replace(/meta\s*#>>\s*'[^']*'/g, "");
+    expect(bare).not.toMatch(/\bmeta\b/i);
+    expect(bare).not.toMatch(/SELECT\s+\*/i);
+    expect((sql.sql.match(/#>>/g) ?? []).length).toBe(4); // from, to, paidBy, undoOf: nothing else
     expect(h.customerFindMany.mock.calls[0][0].where).toMatchObject({ tenantId: "t1" });
     expect(out.get("i1")).toEqual({ customerId: "a", businessName: "Acme Foods" });
     expect(out.get("i2")).toEqual({ customerId: "a2", businessName: "Acme Deli" });
@@ -108,8 +149,8 @@ describe("listAuditFacts", () => {
   it("moved more than once (A to B, then B to C): the latest from-customer wins", async () => {
     const h = harness(
       [
-        move("i1", 1, "b", "c", "2026-12-03T10:00:00Z"),
-        move("i1", 2, "a", "b", "2026-12-01T10:00:00Z"),
+        move("i1", 2, "b", "c", "2026-12-03T10:00:00Z"),
+        move("i1", 1, "a", "b", "2026-12-01T10:00:00Z"),
       ],
       [{ id: "b", businessName: "Acme Deli" }],
     );
@@ -120,8 +161,8 @@ describe("listAuditFacts", () => {
   it("B1: A to B then B to A with no extra (an unpaid Undo, or a deliberate return) shows no label", async () => {
     const h = harness(
       [
-        move("i1", 1, "b", "a", "2026-12-02T10:00:00Z"),
-        move("i1", 2, "a", "b", "2026-12-01T10:00:00Z"),
+        move("i1", 2, "b", "a", "2026-12-02T10:00:00Z"),
+        move("i1", 1, "a", "b", "2026-12-01T10:00:00Z"),
       ],
       [{ id: "b", businessName: "Acme Deli" }],
     );
@@ -129,11 +170,29 @@ describe("listAuditFacts", () => {
     expect(h.customerFindMany).not.toHaveBeenCalled();
   });
 
+  const chain = (...m: Array<[string, string, { undoOf?: string }?]>) =>
+    m.map(([f, t, o], i) => move("i1", i + 1, f, t, `2026-12-0${i + 1}T10:00:00Z`, o));
+  it("V3: A to B to A to B (unpaid) labels 'Moved from A'", async () => {
+    const h = harness(chain(["a", "b"], ["b", "a"], ["a", "b"]), [A]);
+    expect((await labels(h, ids(["i1", "b"]))).get("i1")).toEqual({
+      customerId: "a",
+      businessName: "Acme Foods",
+    });
+  });
+  it("V4: A to B to A (undoOf) to B labels 'Moved from A'", async () => {
+    const h = harness(chain(["a", "b"], ["b", "a", { undoOf: "x" }], ["a", "b"]), [A]);
+    expect((await labels(h, ids(["i1", "b"]))).has("i1")).toBe(true);
+  });
+  it("V5: A to B to A to B to A shows no label", async () => {
+    const h = harness(chain(["a", "b"], ["b", "a"], ["a", "b"], ["b", "a"]), [A]);
+    expect((await labels(h, ids(["i1", "a"]))).has("i1")).toBe(false);
+  });
+
   it("a paid Undo (extra.undoOf) still shows no label", async () => {
     const h = harness(
       [
-        move("i1", 1, "b", "a", "2026-12-02T10:00:00Z", { undoOf: "x" }),
-        move("i1", 2, "a", "b", "2026-12-01T10:00:00Z", { paidBy: "NEW_CUSTOMER" }),
+        move("i1", 2, "b", "a", "2026-12-02T10:00:00Z", { undoOf: "x" }),
+        move("i1", 1, "a", "b", "2026-12-01T10:00:00Z", { paidBy: "NEW_CUSTOMER" }),
       ],
       [{ id: "b", businessName: "Acme Deli" }],
     );

@@ -17,7 +17,8 @@ export function invoiceMoveHistoryLine(a: {
   const from = a.move.fromName ?? INVOICE_MOVE_UNKNOWN_CUSTOMER;
   const to = a.move.toName ?? INVOICE_MOVE_UNKNOWN_CUSTOMER;
   // An Undo of a paid move is stored with the automatic reason "Moved back to {A}"; the line already says it.
-  const autoReason = a.move.undo && /^Moved back to /.test(a.reason ?? "");
+  // Only that exact sentence is skipped: a typed reason that merely starts the same way is kept.
+  const autoReason = a.move.undo && a.reason === `Moved back to ${to}`;
   const parts = [
     `${a.move.undo ? "Moved back from" : "Moved from"} ${from} to ${to}${a.actorName ? ` by ${a.actorName}` : ""}.`,
     a.move.paidByName ? `Paid by ${a.move.paidByName}.` : null,

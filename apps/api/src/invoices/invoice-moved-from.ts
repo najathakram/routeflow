@@ -47,12 +47,21 @@ export async function customerNames(
 }
 
 /**
- * B1: a move that EXACTLY reverses the one before it (its to is the previous move's from, and its from is the previous
- * move's to), or one marked as an Undo (`extra.undoOf`), is a return: no list label, and History reads "Moved back".
- * This also covers a deliberate A to B to A. `prev` is the next older move of the same invoice, when known.
+ * Which of one invoice's moves are RETURNS. `moves` is the invoice's WHOLE chain, oldest to newest, so the answer never
+ * depends on a page. A move is a return when it carries `extra.undoOf`, or when it exactly reverses the move before it
+ * (its to is that move's from, and its from is that move's to) AND that earlier move was not itself a return. So
+ * A to B to A is a return (no list label, History reads "Moved back"), A to B to A to B is a move again (B's list reads
+ * "Moved from A"), and A to B to A to B to A is a return once more. One function for the list and for History.
  */
-export function isReturnMove(cur: MoveMeta, prev?: MoveMeta | null): boolean {
-  return cur.undo || (!!prev && cur.toId === prev.fromId && cur.fromId === prev.toId);
+export function returnFlags(moves: MoveMeta[]): boolean[] {
+  const flags: boolean[] = [];
+  moves.forEach((cur, i) => {
+    const prev = moves[i - 1];
+    flags.push(
+      cur.undo || (!!prev && !flags[i - 1] && cur.toId === prev.fromId && cur.fromId === prev.toId),
+    );
+  });
+  return flags;
 }
 
 export type MovedFrom = { customerId: string; businessName: string };
@@ -74,8 +83,9 @@ type AuditFactRow = {
  *  - revisions: `DISTINCT ON ("entityId", action) ... ORDER BY "entityId", action, "createdAt" DESC`, so one row per invoice,
  *    its latest `invoice.revised`; only its `createdAt` is selected (never its meta: it holds the line snapshots), which
  *    is exactly the groupBy's `_max(createdAt)`;
- *  - moves (staff only): `ROW_NUMBER()` per invoice, newest first, `rn <= 2`: the latest move and the one before it (B1
- *    needs the previous move), with only the ids and flags the reader uses pulled out of the meta with `#>>`.
+ *  - moves (staff only): every move of the page's invoices, oldest first (`rn` is its place in that invoice's chain), with
+ *    only the ids and flags the reader uses pulled out of the meta with `#>>`, so `returnFlags` can walk the whole chain
+ *    (a move row holds ids only and an invoice has a handful).
  * Without a tenant id nothing is read raw: revisions come from the tenant client as before and no move is read.
  */
 async function readAuditFacts(
@@ -99,19 +109,18 @@ async function readAuditFacts(
       SELECT "entityId", action, "createdAt",
         meta #>> '{before,customerId}' AS "fromId", meta #>> '{after,customerId}' AS "toId",
         meta #>> '{extra,paidBy}' AS "paidBy", meta #>> '{extra,undoOf}' AS "undoOf",
-        ROW_NUMBER() OVER (PARTITION BY "entityId" ORDER BY "createdAt" DESC, id DESC) AS rn
+        ROW_NUMBER() OVER (PARTITION BY "entityId" ORDER BY "createdAt" ASC, id ASC) AS rn
       FROM "AuditLog"
       WHERE "tenantId" = ${tenantId} AND "entityType" = 'invoice'
         AND action = ${CUSTOMER_MOVE_ACTION} AND "entityId" = ANY(${ids}::text[])
-    ) m
-    WHERE rn <= 2`;
+    ) m`;
   return (await raw.$queryRaw(Prisma.sql`(${revisions}) UNION ALL (${moves})`)) as AuditFactRow[];
 }
 
 /**
  * For the list: each row's `revisedAt` and (staff, `withMoves`) "Moved from {A}". A buyer path asks for revisions only and
  * never reads names. An invoice shows a label only when its latest move put it with its current customer and is not a
- * return (`isReturnMove`). The name read runs only when a shown move exists, once for the page; a from-customer whose
+ * return (`returnFlags`). The name read runs only when a shown move exists, once for the page; a from-customer whose
  * name cannot be read shows no label.
  */
 export async function listAuditFacts(
@@ -128,8 +137,7 @@ export async function listAuditFacts(
   if (!tenantId) return { revisedAt: await revisedAtByInvoice(tdb, ids), movedFrom };
   const facts = await readAuditFacts(raw, tenantId, ids, withMoves);
   const customerOf = new Map(rows.map((r) => [r.id, r.customerId]));
-  const latest = new Map<string, MoveMeta>();
-  const before = new Map<string, MoveMeta>();
+  const chains = new Map<string, Array<{ rn: number; m: MoveMeta }>>();
   for (const f of facts) {
     if (!f.entityId) continue;
     if (f.action === INVOICE_REVISED_ACTION) {
@@ -141,12 +149,19 @@ export async function listAuditFacts(
         paidByNew: f.paidBy === "NEW_CUSTOMER",
         undo: !!f.undoOf,
       };
-      (Number(f.rn) === 1 ? latest : before).set(f.entityId, m);
+      const chain = chains.get(f.entityId) ?? [];
+      chain.push({ rn: Number(f.rn), m });
+      chains.set(f.entityId, chain);
     }
   }
-  const shown = [...latest].filter(
-    ([id, m]) => m.toId === customerOf.get(id) && !isReturnMove(m, before.get(id)),
-  );
+  // Walk each invoice's moves oldest to newest; its label comes from the LAST move, when it is not a return.
+  const shown: Array<[string, MoveMeta]> = [];
+  for (const [id, chain] of chains) {
+    const moves = chain.sort((x, y) => x.rn - y.rn).map((c) => c.m);
+    const last = moves[moves.length - 1];
+    if (last.toId === customerOf.get(id) && !returnFlags(moves)[moves.length - 1])
+      shown.push([id, last]);
+  }
   if (!shown.length) return { revisedAt, movedFrom };
   const names = await customerNames(
     tdb,

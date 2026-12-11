@@ -14,10 +14,7 @@ function harness(rows: unknown[] = []) {
   const findMany = jest.fn().mockResolvedValue(rows);
   const db = {
     invoice: { findMany, count: jest.fn().mockResolvedValue(rows.length) },
-    auditLog: {
-      groupBy: jest.fn().mockResolvedValue([]),
-      findMany: jest.fn().mockResolvedValue([]),
-    }, // findMany: W-1949 movedFrom
+    auditLog: { groupBy: jest.fn().mockResolvedValue([]) },
   };
   const queryRaw = jest.fn().mockResolvedValue([{ id: "i1" }]);
   const prisma = { forTenant: () => db, getTenantId: () => "t1", $queryRaw: queryRaw };

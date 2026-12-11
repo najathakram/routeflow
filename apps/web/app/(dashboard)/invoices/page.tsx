@@ -924,7 +924,9 @@ export default function InvoicesPage() {
               amountTone={resolveInvoiceListBalanceTone(inv)}
               subtitle={
                 <>
-                  {inv.customer?.businessName ?? "—"}
+                  <span className="block truncate" title={inv.customer?.businessName ?? undefined}>
+                    {inv.customer?.businessName ?? "—"}
+                  </span>
                   <MovedFromLabel movedFrom={inv.movedFrom} />
                 </>
               }

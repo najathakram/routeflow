@@ -136,4 +136,20 @@ describe("W-1949 History: a customer move", () => {
       "Moved back from Acme Deli to Acme Foods by Pat Admin. Reason: wrong again.",
     );
   });
+
+  it("a typed reason that only starts with 'Moved back to' is kept (only the exact auto-reason is skipped)", async () => {
+    const undo = { fromName: "Acme Deli", toName: "Acme Foods", paidByName: null, undo: true };
+    const line = await show(
+      move({ reason: "Moved back to Acme Foods, the old account was closed", customerMove: undo }),
+    );
+    expect(line.textContent).toBe(
+      "Moved back from Acme Deli to Acme Foods by Pat Admin. Reason: Moved back to Acme Foods, the old account was closed.",
+    );
+  });
+
+  it("'Moved back to' naming a different customer is a typed reason too", async () => {
+    const undo = { fromName: "Acme Deli", toName: "Acme Foods", paidByName: null, undo: true };
+    const line = await show(move({ reason: "Moved back to Acme Bakery", customerMove: undo }));
+    expect(line.textContent).toContain("Reason: Moved back to Acme Bakery.");
+  });
 });

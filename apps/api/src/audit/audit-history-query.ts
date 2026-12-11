@@ -25,7 +25,7 @@ import { stockLedgerFields } from "./stock-ledger-fields";
 import {
   CUSTOMER_MOVE_ACTION,
   customerNames,
-  isReturnMove,
+  returnFlags,
   readMoveMeta,
   type MoveMeta,
 } from "../invoices/invoice-moved-from";
@@ -39,8 +39,9 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   and a request tenant that differs from `tenantId` throws. Every query also filters on `tenantId`.
  * - Keyset `(createdAt desc, id desc)`, page 25, max 50. Each source reads `limit + 1` rows after the cursor; the
  *   sources are merged here by the same key, so ties on `createdAt` never duplicate or skip a row.
- * - Queries per page, at most five, and a sixth (W-1949) when the page holds a customer move: one tenant-scoped read of the
- *   customers' names for its line. The five are: the record's rows; for an invoice, its payment and credit-note ids (capped) and the
+ * - Queries per page, at most five, and two more (W-1949) when the page holds a customer move: one tenant-scoped read of that
+ *   invoice's moves (ids only, so a return is read from the whole chain, never the page) and one of the customers' names for
+ *   its line. The five are: the record's rows; for an invoice, its payment and credit-note ids (capped) and the
  *   rows of those that ref the invoice; for a product, one `StockMovement` page (SA-Q10: the stock ledger IS the
  *   inventory trail) and, when it holds an adjustment, one read of the actors behind it; then one read of the actors' names.
  * - Interceptor rows (`POST /api/...`) are request logs and never returned.
@@ -272,14 +273,32 @@ async function customerMoves(
   const rows = page
     .filter((l) => l.entry.action === CUSTOMER_MOVE_ACTION && !l.entry.legacy)
     .map((l) => ({ id: l.entry.id, line: l, m: readMoveMeta(l.meta) }));
-  // B1: the page is newest first, so a move's previous move is the next older one on the page for the same invoice (the
-  // oldest move on a page whose previous move sits on the next page reads as a move, never wrongly as a return).
-  const olderOf = new Map<string, MoveMeta | null>();
-  const seen = new Map<string, MoveMeta | null>();
-  for (const r of [...rows].reverse()) {
-    const key = r.line.entityId ?? "";
-    olderOf.set(r.id, seen.get(key) ?? null);
-    seen.set(key, r.m);
+  // B1: a move is a return by the whole chain's walk (`returnFlags`), not by what this page happens to hold: ONE tenant-scoped
+  // read of the moves (ids only, oldest first) of the invoices that have a move on this page, only when the page holds one.
+  const flagOf = new Map<string, boolean>();
+  const entityIds = [...new Set(rows.map((r) => r.line.entityId).filter((x): x is string => !!x))];
+  if (entityIds.length) {
+    const chainRows: Array<{ id: string; entityId: string | null; meta: unknown }> =
+      await db.auditLog.findMany({
+        where: {
+          tenantId,
+          entityType: "invoice",
+          action: CUSTOMER_MOVE_ACTION,
+          entityId: { in: entityIds },
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { id: true, entityId: true, meta: true },
+      });
+    const chains = new Map<string, Array<{ id: string; m: MoveMeta }>>();
+    for (const c of chainRows) {
+      const m = readMoveMeta(c.meta);
+      if (!m || !c.entityId) continue;
+      chains.set(c.entityId, [...(chains.get(c.entityId) ?? []), { id: c.id, m }]);
+    }
+    for (const chain of chains.values()) {
+      const flags = returnFlags(chain.map((c) => c.m));
+      chain.forEach((c, i) => flagOf.set(c.id, flags[i]));
+    }
   }
   const names = await customerNames(
     db,
@@ -293,7 +312,7 @@ async function customerMoves(
         fromName: (m && names.get(m.fromId)) ?? null,
         toName: (m && names.get(m.toId)) ?? null,
         paidByName: (m?.paidByNew && names.get(m.toId)) || null,
-        undo: m ? isReturnMove(m, olderOf.get(id)) : false,
+        undo: m ? (flagOf.get(id) ?? m.undo) : false,
       },
     ]),
   );
