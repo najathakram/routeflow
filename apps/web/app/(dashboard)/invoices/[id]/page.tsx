@@ -2817,6 +2817,7 @@ export default function InvoiceDetailPage() {
                       setIsUnvoidOpen(false); // one message on screen: the refusal, not a dialog behind it
                       toast({
                         title: "Failed to unvoid the invoice",
+                        description: e?.response?.data?.message ?? "Please try again.",
                         ...unvoidToastFields(e, invoice.orderId, (href) => router.push(href)),
                         variant: "error",
                       });
