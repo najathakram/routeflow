@@ -6,6 +6,7 @@
  *   buyer-request-group-overapplied  an APPROVED cash request whose group applied more than its amount fires; an APPROVED request
  *                                    applied exactly, and a SETTLED card request (it records what Stripe charged), are clean
  *
+ * W-1797 PR-3: four read-only write-off checks (second section at the end of this file).
  *   payment-unrecorded              (W-1503 K2a, I5) a row with no recordedVia written AFTER the tenant's first live-stamped row fires;
  *                                    a stamped row, and an older null row (the self-test row, written before the cut), are clean
  *
@@ -35,6 +36,12 @@ const CHECKS = [
   "buyer-request-group-overapplied",
   "payment-unrecorded",
 ] as const;
+const WRITEOFF_CHECKS = [
+  "writeoff-events-differ-from-balance",
+  "writeoff-legacy-no-events-or-date",
+  "void-with-net-writeoff-events",
+  "writeoff-check-payment-not-cleared",
+] as const;
 
 describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
   let prisma: PrismaService;
@@ -48,7 +55,8 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
   const fx: Record<string, string> = {};
   let a: T;
   let b: T;
-  let c: T;
+  let c: T; // W-1797 PR-3 tenant
+  let rawLines: Record<string, string[]> = {};
 
   beforeAll(async () => {
     url = requireLocalDatabaseUrl();
@@ -97,6 +105,39 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     fx.cardGroup = randomUUID();
     await payment(a, card.id, 60, fx.cardGroup);
     fx.cardReq = await request(a, "CARD", "SETTLED", 50, fx.cardGroup);
+
+    // W-1797 PR-3 (tenant c). A 100.00 invoice with a 40.00 PAID payment has a confirmed balance of 60.00.
+    const wo = async (events: Array<[string, number, boolean?]>) => {
+      const inv = await invoice(c, "WRITTEN_OFF", 100);
+      await payment(c, inv.id, 40);
+      for (const [kind, amount, undated] of events) {
+        await writeOffEvent(c, inv.id, kind, amount, !undated);
+      }
+      return inv.id;
+    };
+    fx.woDiffers = await wo([["WRITE_OFF", 100]]); // events 100.00 vs balance 60.00
+    fx.woExact = await wo([["WRITE_OFF", 60]]); // events 60.00 = balance
+    fx.woReinstated = await wo([
+      ["WRITE_OFF", 100],
+      ["REINSTATE", -40], // stored negative (the kind/sign CHECK): net 60.00
+    ]);
+    fx.woNoEvents = await wo([]);
+    fx.woUndated = await wo([["WRITE_OFF", 60, true]]); // at NULL (imported, authorless)
+    const voidFire = await invoice(c, "VOID", 100);
+    fx.voidFire = voidFire.id;
+    await writeOffEvent(c, voidFire.id, "WRITE_OFF", 100, true);
+    const voidClean = await invoice(c, "VOID", 100);
+    fx.voidClean = voidClean.id;
+    await writeOffEvent(c, voidClean.id, "WRITE_OFF", 100, true);
+    await writeOffEvent(c, voidClean.id, "REINSTATE", -100, true);
+    const woChecks = await invoice(c, "WRITTEN_OFF", 100);
+    await writeOffEvent(c, woChecks.id, "WRITE_OFF", 100, true);
+    const checkPay = (status: string, checkStatus: string | null, method = "CHECK") =>
+      payment(c, woChecks.id, 40, undefined, { method, status, checkStatus });
+    fx.checkDeposited = (await checkPay("PAID", "DEPOSITED")).id;
+    fx.checkCleared = (await checkPay("PAID", "CLEARED")).id;
+    fx.checkVoid = (await checkPay("VOID", "DEPOSITED")).id;
+    fx.cashOnWo = (await checkPay("PAID", null, "CASH")).id;
   }, 120_000);
 
   afterAll(async () => {
@@ -105,6 +146,7 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
       const where = { where: { tenantId } };
       await prisma.buyerPaymentRequest.deleteMany(where).catch(swallow);
       await prisma.invoicePayment.deleteMany(where).catch(swallow);
+      await prisma.invoiceWriteOffEvent.deleteMany(where).catch(swallow); // Restrict FK: before the invoices
       await prisma.invoice.deleteMany(where).catch(swallow);
       await prisma.customer.deleteMany(where).catch(swallow);
       await prisma.user.deleteMany(where).catch(swallow);
@@ -155,7 +197,13 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     });
   }
 
-  function payment(t: T, invoiceId: string, amount: number, paymentGroupId?: string) {
+  function payment(
+    t: T,
+    invoiceId: string,
+    amount: number,
+    paymentGroupId?: string,
+    extra: Record<string, unknown> = {},
+  ) {
     return prisma.invoicePayment.create({
       data: {
         tenantId: t.id,
@@ -164,6 +212,21 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
         method: "CASH",
         status: "PAID",
         paymentGroupId,
+        ...extra,
+      } as any,
+    });
+  }
+
+  function writeOffEvent(t: T, invoiceId: string, kind: string, amount: number, dated: boolean) {
+    return prisma.invoiceWriteOffEvent.create({
+      data: {
+        tenantId: t.id,
+        invoiceId,
+        kind,
+        amount,
+        preTax: amount,
+        at: dated ? new Date("2026-11-20T12:00:00Z") : null,
+        reason: "w1797 fixture",
       } as any,
     });
   }
@@ -211,10 +274,15 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     });
     expect(res.status).not.toBe(2); // 2 = a check errored or the run failed
     const ids: Record<string, string[]> = {};
+    rawLines = {};
     const verbose = res.stdout.split("--- VERBOSE")[1] ?? "";
     for (const block of verbose.split(/\n(?=\[(?:critical|high|medium|low)\] )/)) {
       const head = /^\[\w+\] (\S+) \(\d+ rows\):/.exec(block.trim());
       if (head) {
+        rawLines[head[1]] = block
+          .split("\n")
+          .slice(1)
+          .map((l) => l.trim());
         ids[head[1]] = block
           .split("\n")
           .slice(1)
@@ -245,6 +313,47 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     expect(ids).not.toContain(fx.cardReq);
   }, 150_000);
 
+  // ── W-1797 PR-3: write-off detection counts (ids and amounts only) ──────────────────────────────
+  describe("W-1797 PR-3: write-off checks", () => {
+    const lineOf = (check: string, id: string) =>
+      rawLines[check]?.find((l) => l.startsWith(id)) ?? "";
+
+    it("writeoff-events-differ-from-balance: fires when dated events (100.00) differ from the balance (60.00); clean at 60.00 and at WRITE_OFF 100 + REINSTATE 40", () => {
+      const ids = runReport(c.slug)[WRITEOFF_CHECKS[0]] ?? [];
+      expect(ids).toContain(fx.woDiffers);
+      expect(lineOf(WRITEOFF_CHECKS[0], fx.woDiffers)).toContain("diff=40");
+      expect(ids).not.toContain(fx.woExact);
+      expect(ids).not.toContain(fx.woReinstated);
+    }, 150_000);
+
+    it("writeoff-legacy-no-events-or-date: no events, or an event with at NULL, fires here and NOT in the differ check; the dated clean invoice is in neither", () => {
+      const all = runReport(c.slug);
+      const legacy = all[WRITEOFF_CHECKS[1]] ?? [];
+      const differs = all[WRITEOFF_CHECKS[0]] ?? [];
+      for (const id of [fx.woNoEvents, fx.woUndated]) {
+        expect(legacy).toContain(id);
+        expect(differs).not.toContain(id);
+      }
+      expect(legacy).not.toContain(fx.woExact);
+      expect(differs).not.toContain(fx.woExact);
+    }, 150_000);
+
+    it("void-with-net-writeoff-events: a VOID invoice with a dated WRITE_OFF 100.00 fires with 100.00; WRITE_OFF 100 + REINSTATE 100 nets to zero and is clean", () => {
+      const ids = runReport(c.slug)[WRITEOFF_CHECKS[2]] ?? [];
+      expect(ids).toContain(fx.voidFire);
+      expect(lineOf(WRITEOFF_CHECKS[2], fx.voidFire)).toContain("net=100");
+      expect(ids).not.toContain(fx.voidClean);
+    }, 150_000);
+
+    it("writeoff-check-payment-not-cleared: a DEPOSITED CHECK on a WRITTEN_OFF invoice fires with 40.00; CLEARED, VOID and non-CHECK payments are clean", () => {
+      const ids = runReport(c.slug)[WRITEOFF_CHECKS[3]] ?? [];
+      expect(ids).toContain(fx.checkDeposited);
+      expect(lineOf(WRITEOFF_CHECKS[3], fx.checkDeposited)).toContain("amount=40");
+      expect(ids).not.toContain(fx.checkCleared);
+      expect(ids).not.toContain(fx.checkVoid);
+      expect(ids).not.toContain(fx.cashOnWo);
+    }, 150_000);
+  });
   it("payment-unrecorded fires on a null-recorder row written after a stamped row, clean on a stamped row and on an older null row (the self-test row)", () => {
     const ids = runReport(c.slug)[CHECKS[3]] ?? [];
     expect(ids).toContain(fx.unrecFire);

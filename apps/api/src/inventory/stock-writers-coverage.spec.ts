@@ -364,6 +364,11 @@ const INVENTORY_WRITERS: Record<string, WriterClass> = {
     kind: "guarded",
     where: "delegates every Product write to commitStockCountBatch (locks-first; L-2.2 pins below)",
   },
+  // Row 562 S2b: the unrouted reset entry only checks the marker and calls commitStockCountSession.
+  "InventoryService.commitResetSession": {
+    kind: "guarded",
+    where: "delegates to commitStockCountSession (the same chain; writes nothing itself)",
+  },
   "InventoryService.setCostBasis": { kind: "locks-first" },
   "InventoryService.bulkSetCostBasis": { kind: "locks-first" },
   // SA-767 L-1: domain row -> Products -> reads, pinned in common/product-locks.guard.spec.ts.

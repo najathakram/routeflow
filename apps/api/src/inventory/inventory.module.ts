@@ -8,6 +8,7 @@ import { StorageModule } from "../storage/storage.module";
 import { InventoryService } from "./inventory.service";
 import { InventoryController } from "./inventory.controller";
 import { StockResetController } from "./stock-reset.controller";
+import { StockResetApplyService } from "./stock-reset-apply";
 import { StockResetService } from "./stock-reset.service";
 import { InventoryMovementsExportService } from "./inventory-movements-export.service";
 import { LowStockDigestService } from "./low-stock-digest.service";
@@ -24,6 +25,7 @@ import { PurchaseOrderSendEmailService } from "./purchase-order-send-email";
     PurchaseOrderPdfService,
     PurchaseOrderSendEmailService,
     StockResetService,
+    StockResetApplyService,
   ],
   exports: [InventoryService],
 })

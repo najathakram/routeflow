@@ -89,6 +89,7 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
     const dups = await issuesOf(b2, STAGE_ISSUE_CODES.DUPLICATE_DOCUMENT);
     expect(dups.map((i) => i.sourceDocKey).sort()).toEqual(["untyped+:1001", "untyped+:1002"]);
     expect(dups.every((i) => i.severity === "WARNING")).toBe(true);
+    expect(dups.every((i) => i.message === "Already imported. Skipped.")).toBe(true);
   });
 
   it("T16 a changed document is held with a diff and the staged row is never changed", async () => {
@@ -169,7 +170,11 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
     expect(stored.map((d) => d.sourceNumber)).toEqual(["4001"]);
     const issues = await issuesOf(b, STAGE_ISSUE_CODES.AFTER_CUTOVER);
     expect(issues).toHaveLength(1);
-    expect(issues[0]).toMatchObject({ severity: "ERROR", sourceDocKey: "untyped+:4002" });
+    expect(issues[0]).toMatchObject({
+      severity: "ERROR",
+      sourceDocKey: "untyped+:4002",
+      message: "Dated after your start date (2025-06-30). Skipped: enter it in RouteFlow.",
+    });
   });
 
   it("guard 2: a held document and a document with keyFinal === false are never stored", async () => {
@@ -413,7 +418,7 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
         expect(warned).toHaveLength(1);
         expect(warned[0]).toMatchObject({ severity: "WARNING" });
         expect(warned[0]!.message).toBe(
-          "This file's transaction ids belong to a document in another import; upload both files in one import to link them.",
+          "Its payment is in another import. Upload both files together.",
         );
         expect(await issueCount(second)).toBe(1);
       });

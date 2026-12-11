@@ -99,6 +99,7 @@ describe("Row 562 S2a - the preview writes nothing", () => {
     "stock-reset.service.ts",
     "stock-reset-scope.ts",
     "stock-reset-resolver.ts",
+    "stock-reset-reads.ts",
     "stock-reset.controller.ts",
     "../products/effective-category-where.ts",
   ];
@@ -119,5 +120,24 @@ describe("Row 562 S2a - the preview writes nothing", () => {
     expect("data: { currentStock: 0 }".match(WRITE)).not.toBeNull();
     expect("select: { currentStock: true }".match(WRITE)).toBeNull();
     expect('createHash("sha256").update(body)'.match(WRITE)).toBeNull();
+  });
+});
+
+describe("Row 562 S2b - the apply route", () => {
+  const reflector = new Reflector();
+  const proto = StockResetController.prototype as Record<string, any>;
+
+  it("finish resolves to exactly [OPERATOR] too (the stored scope decides who may finish an All reset)", () => {
+    expect(typeof proto.finish).toBe("function");
+    expect(
+      reflector.getAllAndOverride<UserRole[]>(ROLES_KEY, [proto.finish, StockResetController]),
+    ).toEqual([UserRole.OPERATOR]);
+  });
+
+  it("apply resolves to exactly [OPERATOR] (no DRIVER), the CATALOG group covers it", () => {
+    expect(typeof proto.apply).toBe("function");
+    expect(
+      reflector.getAllAndOverride<UserRole[]>(ROLES_KEY, [proto.apply, StockResetController]),
+    ).toEqual([UserRole.OPERATOR]);
   });
 });

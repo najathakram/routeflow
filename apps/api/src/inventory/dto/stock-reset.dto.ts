@@ -10,10 +10,11 @@ import {
   IsUUID,
   Max,
   MaxLength,
+  MinLength,
   Min,
   ValidateNested,
 } from "class-validator";
-import { Type } from "class-transformer";
+import { Transform, Type } from "class-transformer";
 import { STOCK_RESET_LIMITS, STOCK_RESET_SCOPE_KINDS } from "../stock-reset-scope";
 
 /** Row 562 S2a (PLAN §3): the scope. `kind: "all"` ignores the chosen lists. */
@@ -64,4 +65,21 @@ export class StockResetPreviewDto {
 
   @IsBoolean()
   includeInactive: boolean;
+}
+
+/** Row 562 S2b: the apply = the preview's body + the request id (the session id), the reason and the preview's token. */
+export class StockResetApplyDto extends StockResetPreviewDto {
+  @IsUUID("4")
+  requestId: string;
+
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() : value))
+  @IsString()
+  @MinLength(3)
+  @MaxLength(200)
+  reason: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  previewToken: string;
 }

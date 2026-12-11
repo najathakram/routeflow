@@ -32,13 +32,12 @@ describe("sample-signature adapter: registry", () => {
     expect(defaultAdapterRegistry.resolve(reordered).ok).toBe(false);
   });
 
-  it("refuses an unknown header with exactly one sentence", () => {
+  it("refuses an unknown header with one plain message, no line break", () => {
     const r = defaultAdapterRegistry.resolve(["Date", "Num", "Name", "Amount"]);
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.message).toMatch(/\.$/);
       expect(r.message).not.toMatch(/\n/);
-      expect(r.message.match(/\./g)).toHaveLength(1);
     }
   });
 
@@ -75,6 +74,23 @@ describe("sample-signature adapter: registry", () => {
     const reg = createAdapterRegistry([SALES_LINES_SAMPLE_ADAPTER, twin]);
     const r = reg.resolve([...SAMPLE_HEADERS]);
     expect(r.ok).toBe(false);
+  });
+
+  it("an unknown layout says what to export, from where, and what to do next (W-1437)", () => {
+    expect(defaultAdapterRegistry.resolve(["Foo", "Bar"])).toEqual({
+      ok: false,
+      message:
+        "We can't read this report. Export Sales by Customer Detail from QuickBooks Desktop as CSV, then upload it again.",
+    });
+  });
+
+  it("a header two layouts match says to export again with the default columns (W-1437)", () => {
+    const twin = defineAdapter({ ...SALES_LINES_SAMPLE_ADAPTER, key: "twin" });
+    const reg = createAdapterRegistry([SALES_LINES_SAMPLE_ADAPTER, twin]);
+    expect(reg.resolve([...SAMPLE_HEADERS])).toEqual({
+      ok: false,
+      message: "We couldn't tell which report this is. Export it again with the default columns.",
+    });
   });
 
   it("has no Type / Open Balance adapter yet", () => {
@@ -295,8 +311,10 @@ describe("date order comes from the adapter, once (R-2569)", () => {
     const out = await readSalesFile(bytes, { dateOrder: "DMY" });
     expect(out.blockReasons).toContain("DATE_ORDER_CONFLICT");
     const m = fileBlockedMessage(out.blockReasons);
-    expect(m).toMatch(/contradict each other/);
-    expect(m).not.toMatch(/choose the order/);
+    expect(m).toBe(
+      "Some dates in this file are day first and some are month first. Fix them in QuickBooks, then upload again.",
+    );
+    expect(m).not.toContain("How are dates written in this file?");
   });
 
   it("a 2-digit year is refused but still counts for the order check", async () => {
@@ -441,6 +459,13 @@ describe("readSalesFile (T7 adapter half, end to end)", () => {
     const out = await readSalesFile(bytes);
     expect(out.documents[0]).toMatchObject({ held: true, keyFinal: false });
     expect(out.issues.map((i) => i.code)).toContain("MISSING_TOTAL");
+  });
+
+  it("an empty file is refused with one plain sentence (W-1437)", async () => {
+    await expect(readSalesFile(Buffer.from(""))).rejects.toMatchObject({
+      code: "EMPTY_FILE",
+      message: "This file is empty. Export the report again and upload it.",
+    });
   });
 
   it("refuses an unknown header file before reading any row", async () => {
