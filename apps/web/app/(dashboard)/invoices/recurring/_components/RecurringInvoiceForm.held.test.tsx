@@ -5,6 +5,7 @@ import { RecurringInvoiceForm } from "./RecurringInvoiceForm";
 /** W-1918 / W-1925: the recurring-invoice customer search names a hidden (inactive or suspended) match. */
 const ACME = { id: "c-acme", businessName: "Acme Foods" };
 const none = { data: { data: [], meta: { total: 0 } } };
+let mockActive: unknown = none;
 let mockInactive: unknown = none;
 let mockSuspended: unknown = none;
 const mockActivate = jest.fn();
@@ -16,6 +17,7 @@ jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
   useCustomers: (p: { status?: string }, o?: { enabled?: boolean }) => {
     if (o?.enabled === false) return { data: undefined };
+    if (p.status === "ACTIVE") return mockActive;
     if (p.status === "INACTIVE") return mockInactive;
     if (p.status === "SUSPENDED") return mockSuspended;
     return none;
@@ -42,6 +44,7 @@ function search(term: string) {
 describe("recurring invoice customer search states (W-1918)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockActive = none;
     mockInactive = none;
     mockSuspended = none;
   });
@@ -58,6 +61,16 @@ describe("recurring invoice customer search states (W-1918)", () => {
     mockSuspended = { data: { data: [ACME], meta: { total: 1 } } };
     search("Acme");
     expect(await screen.findByText("Acme Foods is suspended.")).toBeInTheDocument();
+  });
+
+  it("W-1934: an exact held name beside an active partial match is still named", async () => {
+    mockActive = {
+      data: { data: [{ id: "c-w", businessName: "Acme Foods Wholesale" }], meta: { total: 1 } },
+    };
+    mockInactive = { data: { data: [ACME], meta: { total: 1 } } };
+    search("Acme Foods");
+    expect(await screen.findByText("Acme Foods is inactive.")).toBeInTheDocument();
+    expect(screen.getByText("Acme Foods Wholesale")).toBeInTheDocument();
   });
 
   it("no match: 'No customers found.'", async () => {

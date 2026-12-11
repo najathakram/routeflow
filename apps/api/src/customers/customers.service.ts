@@ -230,6 +230,12 @@ export class CustomersService {
         { displayName: { contains: q, mode: "insensitive" } },
       ];
     }
+    // W-1934: an exact business-name lookup (trim, case-fold), so "is this name taken" never depends on the page size.
+    if (query.exactName?.trim()) {
+      // Prisma runs an insensitive `equals` as ILIKE, so `_`, `%` and `\` in a name are escaped: they are not wildcards.
+      const literal = query.exactName.trim().replace(/[\\%_]/g, "\\$&");
+      where.businessName = { equals: literal, mode: "insensitive" };
+    }
     if (query.status) {
       where.user = { status: query.status };
     }

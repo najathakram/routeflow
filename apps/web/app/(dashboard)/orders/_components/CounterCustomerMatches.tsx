@@ -114,6 +114,11 @@ export function CounterCustomerMatches<C extends CustomerMatch>({
     if (listbox && !listbox.open) return null;
     return (
       <>
+        {held?.exactName ? (
+          <div data-testid="counter-customer-held" className="rounded border">
+            <HeldCustomerRow held={held} />
+          </div>
+        ) : null}
         <ul
           className="rounded border text-sm"
           role={listbox ? "listbox" : undefined}

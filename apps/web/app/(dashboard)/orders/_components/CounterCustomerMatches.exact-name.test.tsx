@@ -38,3 +38,25 @@ it("partial name: held row plus the inline Add", () => {
   expect(screen.getByText("Acme Foods is inactive.")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: 'Add "Acme" as a new customer' })).toBeInTheDocument();
 });
+
+it("W-1934: an exact held name beside an active partial match: the held row shows", () => {
+  render(
+    <CounterCustomerMatches
+      search="Acme Foods"
+      matches={[{ id: "c-w", businessName: "Acme Foods Wholesale" }]}
+      answered
+      disabled={false}
+      onPick={() => {}}
+      onCreateNew={() => {}}
+      held={{
+        count: 1,
+        one: { id: "c-acme", businessName: "Acme Foods", status: "INACTIVE" },
+        exactName: true,
+        text: null,
+      }}
+    />,
+  );
+  expect(screen.getByText("Acme Foods is inactive.")).toBeInTheDocument();
+  expect(screen.getByText("Acme Foods Wholesale")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /as a new customer/ })).toBeNull();
+});

@@ -12,12 +12,16 @@ jest.mock("@/lib/api/customers", () => ({
 jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
 jest.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { role: "OPERATOR" } }) }));
 
-function setup(value: string, exactName: boolean) {
+function setup(
+  value: string,
+  exactName: boolean,
+  results: { id: string; businessName: string }[] = [],
+) {
   render(
     <CustomerSearchPicker
       value={value}
       onValueChange={() => {}}
-      results={[]}
+      results={results}
       searched
       listOpen
       onListOpenChange={() => {}}
@@ -53,5 +57,11 @@ describe("CustomerSearchPicker: exact-name rule", () => {
     expect(
       screen.getByRole("button", { name: 'Add "jane@acme.test" as a new customer' }),
     ).toBeInTheDocument();
+  });
+  it("W-1934: exact held name beside an active partial match: the held row shows, there is no Add", () => {
+    setup("acme foods", true, [{ id: "c-w", businessName: "Acme Foods Wholesale" }]);
+    expect(screen.getByText("Acme Foods is inactive.")).toBeInTheDocument();
+    expect(screen.getByText("Acme Foods Wholesale")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /as a new customer/ })).toBeNull();
   });
 });
