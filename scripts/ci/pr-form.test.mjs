@@ -283,6 +283,12 @@ test("W-1955: a money PR or a screen PR with no Design Gate is an ERROR; other c
   assert.equal(DESIGN_GATE_MODE, "warn", "the global mode is unchanged");
   for (const file of [
     "apps/api/src/invoices/invoices.service.ts",
+    "apps/api/src/orders/orders.service.ts",
+    "apps/api/src/returns/r.ts",
+    "apps/api/src/collections/c.ts",
+    "apps/api/src/gateways/g.ts",
+    "apps/api/src/promotions/p.ts",
+    "apps/api/src/sales-agents/s.ts",
     "packages/pricing/src/line.ts",
     "apps/web/app/orders/page.tsx",
     "apps/mobile/components/Row.tsx",

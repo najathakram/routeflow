@@ -68,25 +68,16 @@ const drive = (id, input = {}) => {
   );
 }
 {
-  // The override line downgrades a denial to a warning (no permissionDecision) and logs "allowed".
+  // R-3173: no self-granted override. The old `# factcheck:allow <reason>` line no longer changes anything.
   const { out, rows } = drive("T1", {
     message:
       "Lead 05:04Z: W13 order. #3893 gate-complete, land it first.\n# factcheck:allow deliberate",
   });
+  check("no override: still denied", out?.hookSpecificOutput?.permissionDecision, "deny");
   check(
-    "allow override: no permissionDecision",
-    out?.hookSpecificOutput?.permissionDecision,
-    undefined,
-  );
-  check(
-    "allow override: still warns",
-    /MISMATCH ready/.test(out?.hookSpecificOutput?.additionalContext),
-    true,
-  );
-  check(
-    "allow override: logged as allowed",
+    "no override: logged denied",
     rows.map((r) => r.decision),
-    ["allowed"],
+    ["denied"],
   );
 }
 {

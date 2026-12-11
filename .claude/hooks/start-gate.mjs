@@ -30,8 +30,25 @@ export const ID = "start-gate";
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const str = (x) => (typeof x === "string" ? x : "");
 const ROLE_LINE = /^role:\s*(builder|reviewer)(?![\w-])/i;
-const STEP0 = /Step 0 \(KNOW\)/i;
-const VARMAP = /Variation map/i;
+// R-3173: a LINE-START heading, with real content under it. The builder card (injected by brief.mjs) names the
+// sections inside a bullet, which neither starts a line with "#" nor has two lines of content, so it never counts.
+const STEP0 = /^#{1,6}[ \t]+Step 0 \(KNOW\)[ \t]*$/i;
+const VARMAP = /^#{1,6}[ \t]+Variation map\b.*$/i;
+const HEADING = /^#{1,6}[ \t]+\S/;
+const PLACEHOLDER = /<[^>\n]+>|\bTODO\b/i;
+
+/** True when `text` has a line-start heading matching `re` with 2 or more non-empty lines before the next heading, none a placeholder. */
+export function hasSection(text, re) {
+  const lines = String(text).split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    if (!re.test(lines[i].trim())) continue;
+    const body = [];
+    for (let j = i + 1; j < lines.length && !HEADING.test(lines[j]); j++)
+      if (lines[j].trim()) body.push(lines[j]);
+    if (body.length >= 2 && !body.some((l) => PLACEHOLDER.test(l))) return true;
+  }
+  return false;
+}
 const BRIEF_PATH = /[\w./\\:~-]*briefs[\\/][\w.-]+\.md/gi;
 const TYPE_ROLE = { builder: "builder", "feature-reviewer": "reviewer", "qa-engineer": "reviewer" };
 
@@ -208,14 +225,14 @@ export function problems(p, home, bases = []) {
     if (note) notes.push(note);
   }
   const body = brief + namedBriefText(p, bases);
-  if (!STEP0.test(body))
+  if (!hasSection(body, STEP0))
     out.push(
-      "the brief has no `## Step 0 (KNOW)` section (graph radius output plus code-map rows)",
+      "the brief has no `## Step 0 (KNOW)` section with content (2 or more real lines of graph radius output and code-map rows, no <placeholder> or TODO)",
     );
   const mapItem = named.find(needsVariationMap);
-  if (mapItem && !VARMAP.test(body))
+  if (mapItem && !hasSection(body, VARMAP))
     out.push(
-      `${mapItem.id} is a risky or screen item and the brief has no \`## Variation map\` (entry points x roles x undo/repeat/twice x phone width x old data)`,
+      `${mapItem.id} is a risky or screen item and the brief has no \`## Variation map\` with content (entry points x roles x undo/repeat/twice x phone width x old data)`,
     );
   return { out, notes };
 }

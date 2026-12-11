@@ -378,7 +378,8 @@ const fullSeats = (home, extra = {}) =>
   });
 // W-1955: a builder brief carries Step 0 (KNOW) and a Variation map. The helpers append both to a string prompt so the
 // older rows keep testing seats, ranked ids and panel records; rawAgent/rawSession send the prompt as written.
-const SECTIONS = "\n\n## Step 0 (KNOW)\ngraph@abc radius: none\n## Variation map\nrow 1";
+const SECTIONS =
+  "\n\n## Step 0 (KNOW)\ngraph@abc radius b: none\ncode-map INDEX row: units\n## Variation map\nrow 1: entry A, admin, twice, 390\nrow 2: entry B, old data";
 const withSections = (ti) =>
   typeof ti?.prompt === "string" ? { ...ti, prompt: ti.prompt + SECTIONS } : ti;
 const rawAgent = (tool_input) => ({ tool_name: "Agent", tool_input });
@@ -722,7 +723,10 @@ test("start-gate: a builder brief with no Step 0 (KNOW) is refused in enforce, w
     assert.equal(bare.permissionDecision, mode === "enforce" ? "deny" : undefined, mode);
     if (mode === "warn") assert.match(bare.additionalContext, /^WARN-ONLY/);
     const ok = gate.run(
-      rawSession({ prompt: "role: builder\nbuild bk-1\n## Step 0 (KNOW)\ngraph@abc radius: none" }),
+      rawSession({
+        prompt:
+          "role: builder\nbuild bk-1\n## Step 0 (KNOW)\ngraph@abc radius: none\ncode-map row: units",
+      }),
       c,
     );
     assert.equal(ok, "", mode);
@@ -734,7 +738,10 @@ test("start-gate: Step 0 may sit in a named brief file; _common.md never counts"
   panelSeats(c.home);
   jf(c.home, "ranked.json", { items: ["bk-1"] });
   mkdirSync(join(c.root, "local-assets", "briefs"), { recursive: true });
-  writeFileSync(join(c.root, "local-assets", "briefs", "w1.md"), "# bk-1\n## Step 0 (KNOW)\nx\n");
+  writeFileSync(
+    join(c.root, "local-assets", "briefs", "w1.md"),
+    "# bk-1\n## Step 0 (KNOW)\ngraph@abc radius: none\ncode-map row: units\n",
+  );
   writeFileSync(
     join(c.root, "local-assets", "briefs", "_common.md"),
     "## Step 0 (KNOW)\n## Variation map\n",
@@ -760,7 +767,7 @@ test("start-gate: a risky or screen item also needs a Variation map; a plain ite
       { id: "bk-kind", kind: "screen" },
     ],
   });
-  const step0 = "\n## Step 0 (KNOW)\ngraph@abc radius: none";
+  const step0 = "\n## Step 0 (KNOW)\ngraph@abc radius: none\ncode-map row: units";
   const start = (id, extra = "") =>
     rawSession({ prompt: `role: builder\nbuild ${id}${step0}${extra}` });
   assert.equal(gate.run(start("bk-plain"), c), "", "plain item: Step 0 is enough");
@@ -774,7 +781,11 @@ test("start-gate: a risky or screen item also needs a Variation map; a plain ite
       new RegExp(`${id} is a risky or screen item and the brief has no .{0,3}## Variation map`),
       id,
     );
-    assert.equal(gate.run(start(id, "\n## Variation map\nrow 1"), c), "", `${id} with the map`);
+    assert.equal(
+      gate.run(start(id, "\n## Variation map\nrow 1: entry A, twice\nrow 2: old data, 390"), c),
+      "",
+      `${id} with the map`,
+    );
   }
   const w = mk();
   panelSeats(w.home);
@@ -782,4 +793,36 @@ test("start-gate: a risky or screen item also needs a Variation map; a plain ite
   const warn = hookOut(gate.run(start("bk-screen"), w));
   assert.equal(warn.permissionDecision, undefined);
   assert.match(warn.additionalContext, /^WARN-ONLY.*Variation map/s);
+});
+
+// R-3173: line-start headings with real content only. The builder card text brief.mjs injects must not satisfy the gate.
+test("start-gate: the builder card, placeholders and one-line sections do not satisfy Step 0 or the Variation map", async () => {
+  const { readFileSync: rd } = await import("node:fs");
+  const card = rd(join(HERE, "..", "..", "scripts", "brief", "roles", "builder.md"), "utf8");
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", { items: [{ id: "bk-screen", screen: true }] });
+  const start = (body) => rawSession({ prompt: `role: builder\nbuild bk-screen\n${body}` });
+  const denied = (body, re) => {
+    const out = hookOut(gate.run(start(body), c));
+    assert.equal(out.permissionDecision, "deny");
+    assert.match(out.permissionDecisionReason, re);
+  };
+  denied(card, /no .{0,3}## Step 0 \(KNOW\).{0,3} section/); // the reviewer's probe: a screen brief made only of the card
+  denied("## Step 0 (KNOW)\ngraph@abc radius: none", /Step 0/); // one line
+  denied("## Step 0 (KNOW)\n<graph radius output>\n<code-map rows>", /Step 0/); // placeholders
+  denied("## Step 0 (KNOW)\nTODO\nTODO", /Step 0/);
+  const s0 = "## Step 0 (KNOW)\ngraph@abc radius b: none\ncode-map row: units\n";
+  denied(s0 + "## Variation map\nrow 1", /Variation map/);
+  denied(s0 + "## Variation map\n<rows>\nrow 2", /Variation map/);
+  denied(s0 + card, /Variation map/);
+  assert.equal(gate.run(start(s0 + "## Variation map\nrow 1: entry A\nrow 2: old data"), c), "");
+  assert.equal(
+    gate.hasSection("  ## Step 0 (KNOW)\na\nb", /^#{1,6}[ \t]+Step 0 \(KNOW\)[ \t]*$/i),
+    true,
+  );
+  assert.equal(
+    gate.hasSection("- `## Step 0 (KNOW)`: a\nb\nc", /^#{1,6}[ \t]+Step 0 \(KNOW\)[ \t]*$/i),
+    false,
+  );
 });

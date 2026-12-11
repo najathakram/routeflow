@@ -69,7 +69,7 @@ const GENERATED = /(^|\/)(package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/;
 // Money code: the pricing package and the api's finance modules. Screen code: web and mobile React files.
 export const isMoneyFile = (f) =>
   /^packages\/pricing\//.test(f) ||
-  /^apps\/api\/src\/(billing|invoices|credit-notes|estimates|vendor-bills|receivables|recurring-invoices|payment-requests|payment-review|stripe-connect|supplier-statements|bookkeeping)\//.test(
+  /^apps\/api\/src\/(billing|invoices|credit-notes|estimates|vendor-bills|receivables|recurring-invoices|payment-requests|payment-review|stripe-connect|supplier-statements|bookkeeping|orders|returns|collections|gateways|promotions|sales-agents)\//.test(
     f,
   );
 export const isScreenFile = (f) => /^apps\/(web|mobile)\/(app|components)\/.*\.tsx$/.test(f);
