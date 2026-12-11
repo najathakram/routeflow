@@ -9,7 +9,7 @@ import { X, AlertTriangle, Plus, Minus } from "lucide-react";
 import { Modal, Textarea, Button, cn, useToast } from "@routeflow/ui/web";
 import { useQuery } from "@tanstack/react-query";
 import { useCustomerPrices, useCustomer } from "@/lib/api/customers";
-import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
+import { useSellableCustomers } from "@/lib/api/sellable-customers";
 import { customerPricingGate } from "@/lib/customer-pricing-gate";
 import { formatDate, formatMoney } from "@/lib/format";
 import { orderBuilderTotals } from "@/lib/order-builder-totals";
@@ -663,9 +663,12 @@ export function CreateOrderModal({
   const {
     data: customersData,
     isFetching: customersFetching,
-    inactiveMatches,
+    heldMatches,
     pending: customersPending,
-  } = useSellableCustomers({ search: debouncedCustomerSearch || undefined });
+  } = useSellableCustomers(
+    { search: debouncedCustomerSearch || undefined },
+    { withSuspended: true },
+  );
   // A term that looks like a scanned code goes through the candidate-aware
   // `scanCode` search instead of raw `search` — a suffix-less wedge scanner
   // (no Enter) only ever populates this dropdown, and the raw decode
@@ -2831,7 +2834,7 @@ export function CreateOrderModal({
                   }}
                   results={filteredCustomers as SelectedCustomer[]}
                   searched={customersAnswered}
-                  emptyText={sellableEmptyText(inactiveMatches)}
+                  held={heldMatches}
                   listOpen={customerListOpen}
                   onListOpenChange={setCustomerListOpen}
                   onPick={pickCustomer}

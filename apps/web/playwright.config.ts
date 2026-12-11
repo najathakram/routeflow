@@ -184,6 +184,18 @@ const config = defineConfig({
       },
     },
 
+    // ── Held (inactive / suspended) customers in the new-sale pickers (W-1918) ──
+    // Operator auth; the customer search answers are mocked with page.route, nothing is written to the tenant.
+    {
+      name: "held-customers-pickers",
+      testMatch: /w1918-held-customers-in-pickers\.spec\.ts/,
+      dependencies: ["setup"],
+      use: {
+        ...devices["Desktop Chrome"],
+        storageState: path.join(AUTH_DIR, "operator.json"),
+      },
+    },
+
     // ── Regulated compliance smoke ─────────────────────────────────────────────
     // Report-panel UX on /compliance/[categoryId] with every regulated endpoint
     // mocked — no mutations reach any tenant. Self-skips on web builds that

@@ -3,6 +3,9 @@
 import * as React from "react";
 import { cn } from "@routeflow/ui/web";
 import { WriteButton } from "@/lib/read-only-gate";
+import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
+import type { HeldMatches } from "@/lib/api/sellable-customers";
+import { addNewCustomerLabel, noCustomersText } from "@/lib/customer-search-copy";
 
 /** CQ-11: the customer search came back empty (a typed search with no match), instead of a blank dropdown. */
 export const COUNTER_NO_CUSTOMERS_COPY = "No customers found";
@@ -86,7 +89,7 @@ export function CounterCustomerMatches<C extends CustomerMatch>({
   search,
   matches,
   answered,
-  emptyText,
+  held,
   disabled,
   onPick,
   listbox,
@@ -97,8 +100,8 @@ export function CounterCustomerMatches<C extends CustomerMatch>({
   matches: readonly C[];
   /** the search for `search` has an answer (not loading, not failed) */
   answered: boolean;
-  /** W-1908: replaces "No customers found" when inactive customers match the search. */
-  emptyText?: string | null;
+  /** W-1918: the search matched only inactive or suspended customers: ONE row names them; the Add is hidden only when the typed term is exactly that business name. */
+  held?: HeldMatches | null;
   disabled: boolean;
   onPick: (customer: C) => void;
   /** keyboard state from `useCustomerListbox`; without it the list is click-only */
@@ -154,18 +157,25 @@ export function CounterCustomerMatches<C extends CustomerMatch>({
   if (noMatchAddShows(matches.length, search, answered)) {
     return (
       <>
-        <p role="status" className="text-sm text-navy/70" data-testid="counter-customer-none">
-          {emptyText ?? COUNTER_NO_CUSTOMERS_COPY}
-        </p>
-        {onCreateNew ? (
+        {held ? (
+          <div data-testid="counter-customer-none" className="rounded border">
+            <HeldCustomerRow held={held} />
+          </div>
+        ) : (
+          <p role="status" className="text-sm text-navy/70" data-testid="counter-customer-none">
+            {noCustomersText(search, COUNTER_NO_CUSTOMERS_COPY)}
+          </p>
+        )}
+        {onCreateNew && !held?.exactName ? (
           <WriteButton
             type="button"
             variant="secondary"
             className="min-h-[44px] w-full sm:w-auto"
             disabled={disabled}
+            title={addNewCustomerLabel(search).title}
             onClick={(e) => onCreateNew(search.trim(), e.currentTarget)}
           >
-            Add &quot;{search.trim()}&quot; as a new customer
+            {addNewCustomerLabel(search).label}
           </WriteButton>
         ) : null}
       </>

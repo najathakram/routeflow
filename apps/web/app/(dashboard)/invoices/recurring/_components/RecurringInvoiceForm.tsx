@@ -9,7 +9,9 @@ import {
   type RecurringInvoiceItem,
 } from "@/lib/api/invoices";
 import { useCustomer, useCustomerPrices, type Customer } from "@/lib/api/customers";
-import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
+import { useSellableCustomers } from "@/lib/api/sellable-customers";
+import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
+import { noCustomersText } from "@/lib/customer-search-copy";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { useProduct, useProducts } from "@/lib/api/products";
 import { customerTierFor } from "@routeflow/pricing";
@@ -45,9 +47,10 @@ function CustomerSearch({
     return () => clearTimeout(t);
   }, [query]);
 
-  const { data, inactiveMatches, pending } = useSellableCustomers({
-    search: debouncedQuery || undefined,
-  });
+  const { data, heldMatches, pending } = useSellableCustomers(
+    { search: debouncedQuery || undefined },
+    { withSuspended: true },
+  );
   const customers: Customer[] = data?.data ?? [];
 
   React.useEffect(() => {
@@ -103,10 +106,10 @@ function CustomerSearch({
       {open && (
         <div className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg">
           {customers.length === 0 ? (
-            pending ? null : (
-              <p className="px-3 py-2 text-sm text-navy/70">
-                {sellableEmptyText(inactiveMatches) ?? "No customers found."}
-              </p>
+            pending ? null : heldMatches ? (
+              <HeldCustomerRow held={heldMatches} />
+            ) : (
+              <p className="px-3 py-2 text-sm text-navy/70">{noCustomersText(debouncedQuery)}</p>
             )
           ) : (
             <ul className="max-h-48 overflow-y-auto">
