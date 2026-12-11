@@ -39,7 +39,7 @@ function ActivateButton({ id }: { id: string }) {
  * A suspended customer is link-only: Activate stays on the customer page. A picker that draws this row offers no `Add as a new customer`: that would be a duplicate.
  */
 export function HeldCustomerRow({ held }: { held: HeldMatches }) {
-  const one = held.one;
+  const one = held.one ?? held.exactRow ?? null;
   if (!one) {
     return (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">

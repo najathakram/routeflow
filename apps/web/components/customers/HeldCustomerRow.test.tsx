@@ -61,3 +61,24 @@ describe("HeldCustomerRow: round 2", () => {
     );
   });
 });
+
+describe("HeldCustomerRow: exact row (W-1932)", () => {
+  it("several held customers but one named exactly as typed: that customer is shown", () => {
+    render(
+      <HeldCustomerRow
+        held={{
+          count: 2,
+          one: null,
+          exactName: true,
+          text: "2 inactive customers match. Reactivate one in Customers to use it.",
+          exactRow: { id: "c-ltd", businessName: "Acme Ltd", status: "INACTIVE" },
+        }}
+      />,
+    );
+    expect(screen.getByText("Acme Ltd is inactive.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open customer" })).toHaveAttribute(
+      "href",
+      "/customers/c-ltd",
+    );
+  });
+});
