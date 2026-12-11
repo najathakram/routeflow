@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useId } from "react";
 import Link from "next/link";
 import { useBadDebtsReport } from "@/lib/api/finance";
 import { fmt, fmtDate } from "@/lib/formatting";
@@ -14,12 +14,25 @@ type Ui = {
   SkeletonRows: (p: { cols: number }) => React.ReactElement;
 };
 
+export const UNDATED_NOTE =
+  "Write-offs with no date are listed but not counted in the figures below.";
+
 export function BadDebtsReport({ ui }: { ui: Ui }) {
   const { ErrorState, SkeletonRows } = ui;
+  const captionId = useId();
   const { data, isLoading, isFetching, isError, refetch } = useBadDebtsReport();
   if (isError) return <ErrorState onRetry={() => refetch()} />;
   const rows = data?.data ?? [];
   const totals = data?.periodTotals;
+  const footnote = [
+    rows.length > 0 && "Total Bad Debts is what's still unpaid on written-off invoices.",
+    totals?.reinstated !== 0
+      ? "The figures below add up every dated write-off and reinstatement."
+      : "The figures below add up every dated write-off.",
+    rows.some((r) => !r.writtenOffAt) && UNDATED_NOTE,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <>
       <table className="w-full text-sm">
@@ -84,15 +97,14 @@ export function BadDebtsReport({ ui }: { ui: Ui }) {
       </table>
       {totals && (totals.writtenOff !== 0 || totals.reinstated !== 0 || totals.salesTax !== 0) && (
         <div className="px-4 py-3 text-sm">
-          <p className="font-semibold text-navy">Write-off activity, all dates</p>
-          <p className="text-xs text-navy/70">
-            Total Bad Debts is what&apos;s still unpaid on written-off invoices. The figures below
-            add up every write-off and reinstatement.
+          <p id={captionId} className="font-semibold text-navy">
+            Write-off activity, all dates
           </p>
+          <p className="text-xs text-navy/70">{footnote}</p>
           <dl
             className="space-y-1 pt-2 text-sm"
             role="group"
-            aria-label="Write-off totals"
+            aria-labelledby={captionId}
             data-testid="bad-debt-period-totals"
           >
             {totals.reinstated !== 0 && (
