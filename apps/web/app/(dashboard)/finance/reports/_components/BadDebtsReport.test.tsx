@@ -101,4 +101,14 @@ describe("BadDebtsReport (662 S1)", () => {
     expect(screen.getByTestId("bad-debt-period-totals")).toBeInTheDocument();
     expect(screen.getByText("Reinstated")).toBeInTheDocument();
   });
+
+  it("T11 a sales tax figure alone still shows the list, with its one line", () => {
+    mockReport = report({ writtenOff: 0, reinstated: 0, net: 0, preTax: 0, salesTax: 7 });
+    renderWithProviders(<BadDebtsReport ui={ui} />);
+
+    expect(screen.getByTestId("bad-debt-period-totals")).toBeInTheDocument();
+    expect(screen.getByText("Sales tax in written-off balances")).toBeInTheDocument();
+    expect(screen.getByText("$7.00")).toBeInTheDocument();
+    expect(screen.queryByText("Reinstated")).not.toBeInTheDocument();
+  });
 });
