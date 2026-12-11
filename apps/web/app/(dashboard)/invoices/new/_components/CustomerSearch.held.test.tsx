@@ -8,6 +8,7 @@ import { CustomerSearch } from "./CustomerSearch";
  * per status, as the server does.
  */
 const ACME = { id: "c-acme", businessName: "Acme Foods" };
+let mockActive: unknown = { data: { data: [], meta: { total: 0 } } };
 let mockInactive: { data?: unknown } = { data: { data: [], meta: { total: 0 } } };
 let mockSuspended: { data?: unknown } = { data: { data: [], meta: { total: 0 } } };
 let mockRole = "OPERATOR";
@@ -15,6 +16,7 @@ const mockActivate = jest.fn();
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: (p: { status?: string }, o?: { enabled?: boolean }) => {
     if (o?.enabled === false) return { data: undefined };
+    if (p.status === "ACTIVE") return mockActive;
     if (p.status === "INACTIVE") return mockInactive;
     if (p.status === "SUSPENDED") return mockSuspended;
     return { data: { data: [], meta: { total: 0 } } };
@@ -39,6 +41,7 @@ describe("W-1918: the invoice customer search names a hidden match", () => {
     jest.useFakeTimers();
     jest.clearAllMocks();
     mockRole = "OPERATOR";
+    mockActive = { data: { data: [], meta: { total: 0 } } };
     mockInactive = { data: { data: [], meta: { total: 0 } } };
     mockSuspended = { data: { data: [], meta: { total: 0 } } };
   });
@@ -73,6 +76,16 @@ describe("W-1918: the invoice customer search names a hidden match", () => {
     expect(screen.getByText("Acme Foods is inactive.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
     expect(screen.getByRole("link", { name: "Open customer" })).toBeInTheDocument();
+  });
+
+  it("W-1934: an exact held name beside an active partial match is still named", () => {
+    mockActive = {
+      data: { data: [{ id: "c-w", businessName: "Acme Foods Wholesale" }], meta: { total: 1 } },
+    };
+    mockInactive = { data: { data: [ACME], meta: { total: 1 } } };
+    search("acme foods");
+    expect(screen.getByText("Acme Foods is inactive.")).toBeInTheDocument();
+    expect(screen.getByText("Acme Foods Wholesale")).toBeInTheDocument();
   });
 
   it("no match at all: plain 'No customers found.'", () => {
