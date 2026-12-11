@@ -44,7 +44,7 @@ for (const vp of [
     });
 
     for (const state of ["INACTIVE", "SUSPENDED"] as const) {
-      test(`Create Order: a ${state.toLowerCase()} match is named, Activate works, no Add`, async ({
+      test(`Create Order: a ${state.toLowerCase()} match is named, Activate only when inactive, no Add`, async ({
         page,
       }) => {
         const patches = await mockCustomerSearch(page, state);
@@ -66,9 +66,15 @@ for (const vp of [
           "href",
           `/customers/${ROW.id}`,
         );
-        await page.getByRole("button", { name: "Activate" }).click();
-        await expect.poll(() => patches.length).toBe(1);
-        expect(patches[0]).toEqual({ status: "ACTIVE" });
+        if (state === "SUSPENDED") {
+          // link-only: Activate for a suspended customer stays on the customer page
+          await expect(page.getByRole("button", { name: "Activate" })).toHaveCount(0);
+          expect(patches).toHaveLength(0);
+        } else {
+          await page.getByRole("button", { name: "Activate" }).click();
+          await expect.poll(() => patches.length).toBe(1);
+          expect(patches[0]).toEqual({ status: "ACTIVE" });
+        }
       });
 
       test(`Estimate: a ${state.toLowerCase()} match is named`, async ({ page }) => {

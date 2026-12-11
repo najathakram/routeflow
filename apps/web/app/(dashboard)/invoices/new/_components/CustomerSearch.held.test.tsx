@@ -61,7 +61,8 @@ describe("W-1918: the invoice customer search names a hidden match", () => {
     search("acme");
     expect(screen.getByText("Acme Foods is suspended.")).toBeInTheDocument();
     expect(screen.queryByText("No customers found.")).toBeNull();
-    expect(screen.getByRole("button", { name: "Activate" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Activate" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open customer" })).toBeInTheDocument();
   });
 
   it("a role that may not activate sees the state and the customer link, no Activate", () => {

@@ -30,9 +30,9 @@ function ActivateButton({ id }: { id: string }) {
 
 /**
  * W-1918: the ONE row a search draws when its only matches are customers a sale cannot start with (inactive or
- * suspended). One match: it names the customer and its state, with Activate (only for roles that may already activate;
+ * suspended). One match: it names the customer and its state, with Activate (inactive only, and only for roles that may already activate;
  * the same `PATCH /customers/:id/status` the Customers page uses) and a link to the customer. Several: the count sentence.
- * A picker that draws this row offers no `Add as a new customer`: that would be a duplicate.
+ * A suspended customer is link-only: Activate stays on the customer page. A picker that draws this row offers no `Add as a new customer`: that would be a duplicate.
  */
 export function HeldCustomerRow({ held }: { held: HeldMatches }) {
   const one = held.one;
@@ -49,7 +49,7 @@ export function HeldCustomerRow({ held }: { held: HeldMatches }) {
       className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm text-navy/70"
     >
       <span className="min-w-0 break-words">{`${one.businessName} is ${one.status.toLowerCase()}.`}</span>
-      <ActivateButton id={one.id} />
+      {one.status === "INACTIVE" && <ActivateButton id={one.id} />}
       <Link
         href={`/customers/${one.id}`}
         target="_blank"
