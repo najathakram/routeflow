@@ -26,6 +26,11 @@ jest.mock("@routeflow/ui/web", () => ({
 jest.mock("@/lib/api/invoices", () => ({
   useChangeInvoiceCustomer: () => ({ mutate, mutateAsync, isPending: false }),
 }));
+let mockRole: string | undefined;
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useOptionalAuth: () => (mockRole ? { user: { role: mockRole } } : null),
+}));
 jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
 const ALL_CUSTOMERS = {
   data: {
@@ -447,6 +452,31 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     await submitMove();
     expect(screen.queryByRole("link", { name: "Open the order" })).toBeNull();
     expect(screen.getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
+  });
+
+  it("W-1913 PR-B: a route order still on the road says so in one sentence and offers no step", async () => {
+    refused("ORDER_LINKED", {
+      detail: "ORDER_STATUS",
+      orderStatus: "PARTIALLY_DELIVERED",
+      onRoad: true,
+    });
+    openOn(withOrder, "order");
+    await submitMove();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This order is still on the road. Move it after it's delivered.",
+    );
+    expect(screen.queryByRole("link", { name: "Open the invoice" })).toBeNull();
+  });
+
+  it("W-1913 PR-B: a stop shared with other orders says so and points to Void this invoice", async () => {
+    refused("ORDER_LINKED", { detail: "STOP_SHARED" });
+    const onNextStep = openOn(withOrder);
+    await submitMove();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This delivery stop also has other orders, so this order can't be moved on its own. Void it and bill the right customer.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Void this invoice" }));
+    expect(onNextStep).toHaveBeenCalledWith("VOID_INVOICE");
   });
 
   it("from the invoice page the same route refusal says why and offers Void this invoice", async () => {
@@ -1434,5 +1464,80 @@ describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid"
     openPaid({ admin: false });
     expect(screen.queryByText(/Who paid/)).toBeNull();
     expect(screen.queryByLabelText("Search customers")).toBeNull();
+  });
+});
+
+describe("W-1913 PR-B: a route order's move records a reason", () => {
+  it("a routed DRAFT shows Reason and keeps Move disabled until one is typed; Move back sends none", async () => {
+    mutate.mockClear();
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        routed
+        onClose={jest.fn()}
+        invoice={invoice}
+        onNextStep={jest.fn()}
+      />,
+    );
+    await pickNew();
+    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Reason (optional)")).toBeNull();
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "wrong account" } });
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
+  });
+
+  it("a DRAFT that is not routed still has an optional reason", async () => {
+    open();
+    await pickNew();
+    expect(screen.getByLabelText("Reason (optional)")).toBeInTheDocument();
+  });
+
+  it("invoice page: a routed DRAFT requires a reason for an admin; an operator sees no Change on it", async () => {
+    const routed = { ...(invoice as object), routed: true } as never;
+    mockRole = "OPERATOR";
+    const { unmount } = renderWithProviders(
+      <ChangeCustomerAction
+        invoice={routed}
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Change" })).toBeNull();
+    unmount();
+    mockRole = "TENANT_ADMIN";
+    renderWithProviders(
+      <ChangeCustomerAction
+        invoice={routed}
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    await pickNew();
+    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    mockRole = undefined;
+  });
+
+  it("both Undo paths name the move they undo (undoOf) and send no reason", async () => {
+    mutateAsync.mockClear();
+    mutateAsync.mockResolvedValue({ updatedAt: "t2", customerMoveId: "move-1" });
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (m: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "t1", customerMoveId: "move-1" }),
+    );
+    open();
+    await pickNew();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    const undo = toast.mock.calls.at(-1)![0].action;
+    await undo.onClick();
+    expect(mutateAsync.mock.calls[0][0]).toEqual({
+      id: "inv-1",
+      customerId: "c-old",
+      expectedUpdatedAt: "t1",
+      undoOf: "move-1",
+    });
   });
 });
