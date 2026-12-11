@@ -540,6 +540,37 @@ describe("W-1437 staff wording of the opening-balances steps", () => {
     }
   });
 
+  it("a self-contradicting date file says nothing was saved yet, and opens no transaction (W-1938)", async () => {
+    const prev = process.env[LEGACY_IMPORT_SWITCH_ENV];
+    process.env[LEGACY_IMPORT_SWITCH_ENV] = "true";
+    try {
+      const prisma = { getTenantId: () => "t-1", tenantTransaction: jest.fn() };
+      const features = { getEffectiveMode: jest.fn(async () => "on") };
+      const svc = new OpeningItemsService(prisma as any, features as any);
+      const attempt = svc.upload(
+        "u-1",
+        { cutoverDate: "2026-11-30" },
+        {
+          bytes: csv([
+            ["Acme Foods", "3001", "25/03/2026", "", "10.00", ""],
+            ["Acme Foods", "3002", "03/25/2026", "", "20.00", ""],
+          ]),
+          fileName: "acme-open.csv",
+        },
+      );
+      await expect(attempt).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: "LEGACY_IMPORT_DATE_CONFLICT",
+          message: expect.stringMatching(/Nothing was saved from this file yet\.$/),
+        }),
+      });
+      expect(prisma.tenantTransaction).not.toHaveBeenCalled();
+    } finally {
+      if (prev === undefined) delete process.env[LEGACY_IMPORT_SWITCH_ENV];
+      else process.env[LEGACY_IMPORT_SWITCH_ENV] = prev;
+    }
+  });
+
   it("an upload after the balances are posted points at the customer's page", async () => {
     const prev = process.env[LEGACY_IMPORT_SWITCH_ENV];
     process.env[LEGACY_IMPORT_SWITCH_ENV] = "true";

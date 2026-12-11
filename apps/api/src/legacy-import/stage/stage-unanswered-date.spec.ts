@@ -74,4 +74,17 @@ describe("W-1938: an unanswered date question stores nothing (history path)", ()
     expect(calls[0].issues.some((i: any) => i.code === "DATE_ORDER")).toBe(true);
     expect(calls[0].documents).toEqual([]);
   });
+
+  it("a self-contradicting file (day first and month first) also hands the writer zero documents", async () => {
+    const mixed = [
+      acmeRow("mix-1", "Acme Foods", "25/03/2025", "Widget", "2", "5.00", "10.00"),
+      acmeRow("mix-2", "Acme Foods", "03/25/2025", "Widget", "1", "5.00", "5.00"),
+    ];
+    const h = harness(Buffer.from(csvText(mixed), "utf8"));
+    await h.run();
+    const calls = h.stageFile.mock.calls.map((c) => c[0] as any);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].issues.some((i: any) => i.code === "DATE_ORDER_CONFLICT")).toBe(true);
+    expect(calls[0].documents).toEqual([]);
+  });
 });
