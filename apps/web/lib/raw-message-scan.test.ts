@@ -1,7 +1,12 @@
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { rawMessageReads, scanTree } from "./raw-message-scan";
+import {
+  onErrorHandlerCount,
+  rawMessageReads,
+  rawMessageReadsInOnError,
+  scanTree,
+} from "./raw-message-scan";
 import ALLOWLIST from "./raw-message-allowlist.json";
 
 /**
@@ -145,5 +150,57 @@ describe("scanTree catches every bypass form (file fixtures)", () => {
     expect(
       rawMessageReads("const m = (<Error>err).message; const f = <T,>(x: T) => x;", "ts"),
     ).toHaveLength(1);
+  });
+});
+
+/**
+ * W-1933: the per-file ratchet above counts reads, it does not say WHERE. The payment edit save kept a raw
+ * `err?.response?.data?.message` in its `onError` (behind payEditCopy) and the count stayed at its allowlisted number. These
+ * pins name the handler: the invoice page's payment edit save and row Void answer with fixed copy only.
+ */
+describe("rawMessageReadsInOnError (W-1933)", () => {
+  const call = (body: string) =>
+    `updatePayment.mutate(body, { onSuccess: () => ok(), onError: (err: any) => { ${body} } });`;
+
+  it("finds a raw read inside the named call's onError, arrow or method form", () => {
+    expect(
+      rawMessageReadsInOnError(
+        call("toast({ description: payEditCopy(err) ?? err?.response?.data?.message ?? 'x' });"),
+        "updatePayment.mutate",
+      ),
+    ).toHaveLength(1);
+    expect(
+      rawMessageReadsInOnError(
+        "updatePayment.mutate(b, { onError(e) { toast(e.message); } });",
+        "updatePayment.mutate",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("ignores a read outside the onError, in another call, and fixed-copy handlers", () => {
+    expect(
+      rawMessageReadsInOnError(
+        "updatePayment.mutate(b, { onSuccess: () => toast(res.data.message) });",
+        "updatePayment.mutate",
+      ),
+    ).toEqual([]);
+    expect(
+      rawMessageReadsInOnError(
+        "other.mutate(b, { onError: (err) => toast(err.message) });",
+        "updatePayment.mutate",
+      ),
+    ).toEqual([]);
+    expect(
+      rawMessageReadsInOnError(
+        call("toast({ description: payEditCopy(err) ?? genericToastCopy(err) });"),
+        "updatePayment.mutate",
+      ),
+    ).toEqual([]);
+  });
+
+  it("the invoice page's payment edit save and row Void read no server text in their onError", () => {
+    const page = fs.readFileSync(path.join(WEB, "app/(dashboard)/invoices/[id]/page.tsx"), "utf8");
+    expect(onErrorHandlerCount(page, "updatePayment.mutate")).toBe(2); // the edit save and the row Void: a rename must not leave this checking nothing
+    expect(rawMessageReadsInOnError(page, "updatePayment.mutate")).toEqual([]);
   });
 });
