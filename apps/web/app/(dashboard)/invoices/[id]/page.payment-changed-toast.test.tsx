@@ -290,8 +290,8 @@ describe("invoices/[id]: the row Void is disabled while a payment save is pendin
   });
 });
 
-/** W-1933 (R-3137 #2): the kept-credit undo's two refusals on the edit save are fixed sentences, one toast. */
-describe("invoices/[id]: the credit-undo refusals on the edit save (W-1933)", () => {
+/** W-1933 (R-3137 #2): the kept-credit undo's two refusals (they come from the row Void / DELETE path, and any payment PATCH can see them) are fixed sentences, one toast. */
+describe("invoices/[id]: the credit-undo refusals a payment PATCH can return (W-1933)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockInvoiceStatus = "PARTIALLY_PAID";
@@ -301,7 +301,7 @@ describe("invoices/[id]: the credit-undo refusals on the edit save (W-1933)", ()
   it.each([
     [
       API_ERROR_CODES.ADVANCE_BALANCE_CHANGED,
-      "This payment's credit changed while you were working. Refresh the page and try again.",
+      "The customer's credit changed while you were working. Refresh the page and try again.",
     ],
     [
       API_ERROR_CODES.WALLET_LOCK_BUSY,

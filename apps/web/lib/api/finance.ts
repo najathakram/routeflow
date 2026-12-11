@@ -251,7 +251,8 @@ export interface BadDebtsReportResponse {
     id: string;
     invoiceNumber: string;
     customer: { businessName: string };
-    writtenOffAt: string;
+    /** Null for a legacy write-off with no timestamp (the listing is unwindowed, so it still appears). */
+    writtenOffAt: string | null;
     writeOffReason?: string | null;
     balance: number;
   }>;

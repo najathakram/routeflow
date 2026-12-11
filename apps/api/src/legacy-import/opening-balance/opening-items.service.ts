@@ -36,7 +36,7 @@ import { bindOpeningCustomers } from "./opening-binding";
 /** IF-3a: the tenant key that turns the opening-balances step on (a config row; unset = off). */
 export const OPENING_BALANCES_FEATURE = "import_opening_balances";
 export const OPENING_ITEMS_NOTICE =
-  "Ready to review. Nothing is in your books yet. Check the held items, then confirm.";
+  "Ready to review. Nothing is in your books yet. Check the held items, then post from the Balances step.";
 
 const dead = [...DEAD_BATCH_STATUSES];
 

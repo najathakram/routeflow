@@ -89,7 +89,7 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
     const dups = await issuesOf(b2, STAGE_ISSUE_CODES.DUPLICATE_DOCUMENT);
     expect(dups.map((i) => i.sourceDocKey).sort()).toEqual(["untyped+:1001", "untyped+:1002"]);
     expect(dups.every((i) => i.severity === "WARNING")).toBe(true);
-    expect(dups.every((i) => i.message === "Already imported. Skipped.")).toBe(true);
+    expect(dups.every((i) => i.message === "Already in an import. Skipped.")).toBe(true);
   });
 
   it("T16 a changed document is held with a diff and the staged row is never changed", async () => {
@@ -418,7 +418,7 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
         expect(warned).toHaveLength(1);
         expect(warned[0]).toMatchObject({ severity: "WARNING" });
         expect(warned[0]!.message).toBe(
-          "Its payment is in another import. Upload both files together.",
+          "It is linked to a document in another import. Upload both files together.",
         );
         expect(await issueCount(second)).toBe(1);
       });
