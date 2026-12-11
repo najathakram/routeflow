@@ -109,6 +109,8 @@ function world(o = {}) {
         state: w.mergedNow ? "MERGED" : "OPEN",
         mergeCommit: w.mergedNow ? { oid: "c".repeat(40) } : null,
         baseRefName: "master",
+        isCrossRepository: w.fork ?? false,
+        authorAssociation: w.author ?? "OWNER",
       });
     }
     if (/\/pulls\/\d+\/files/.test(a))
@@ -2098,4 +2100,68 @@ test("W-1956: a failed review still blocks a docs PR the check passed", async ()
   const d = await desk(w, docsCfg, 2);
   assert.ok(!d.merged, d.lines);
   assert.match(d.lines, /REFUSED no-failed-review/);
+});
+
+// ---- W-1956 fix round 1 (R-3174)
+test("R-3174 row 2: a head that moves between the read and the merge is refused", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.headAfter = "f".repeat(40);
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /head moved/);
+});
+test("R-3174 row 3: no check runs at all is refused before the docs check is called", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.at(SHA).runs = [];
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED some-check-passed/);
+  assert.equal(check.calls.length, 0);
+});
+test("R-3174 row 3: red CI is refused before the docs check is called", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.at(SHA).runs = [{ ...green(1, "pr-form"), conclusion: "failure" }];
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED checks-green/);
+  assert.equal(check.calls.length, 0);
+});
+test("R-3174 row 4: zero marks needs tier 2; tier 1 keeps its marks and never asks the check", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 1, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED marks-on-this-sha/);
+  assert.equal(check.calls.length, 0);
+});
+test("R-3174 row 4: a classifier error (tier 1 fallback) keeps its marks", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  const check = spyCheck({ ok: true, reasons: [] });
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "desk-apply.on"), "");
+  const d = await desk(w, docsCfg, 9, ["--apply"], dir, { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.equal(check.calls.length, 0);
+});
+test("R-3174 row 4: a fork PR keeps its marks", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.fork = true;
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED marks-on-this-sha/);
+  assert.equal(check.calls.length, 0);
+});
+test("R-3174 row 4: a non-member author keeps its marks", async () => {
+  for (const author of ["CONTRIBUTOR", "NONE", "FIRST_TIME_CONTRIBUTOR", undefined]) {
+    const w = docsWorld([{ filename: "docs/x.md" }]);
+    w.author = author ?? "";
+    const check = spyCheck({ ok: true, reasons: [] });
+    const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+    assert.ok(!d.merged, d.lines);
+    assert.equal(check.calls.length, 0);
+  }
 });

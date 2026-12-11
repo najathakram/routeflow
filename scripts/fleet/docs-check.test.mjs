@@ -11,13 +11,16 @@ const ok = { ok: true, detail: "" };
 const bad = (detail) => ({ ok: false, detail });
 const file = (filename, additions = 5, deletions = 1) => ({ filename, additions, deletions });
 /** Runners that record which checks ran. */
-function runs(over = {}) {
+function runs(over = {}, files = []) {
   const called = [];
   const mk = (name) => async () => (called.push(name), over[name] ?? ok);
-  return { called, run: { leak: mk("leak"), sync: mk("sync"), lessons: mk("lessons") } };
+  // the local diff at the sha: by default exactly the API list
+  const paths = async () =>
+    over.paths ?? { ok: true, detail: "", paths: files.map((f) => f.filename), binary: [] };
+  return { called, run: { paths, leak: mk("leak"), sync: mk("sync"), lessons: mk("lessons") } };
 }
 const check = (files, over, cfg = config) => {
-  const r = runs(over);
+  const r = runs(over, files);
   return docsCheck({ files, config: cfg, run: r.run }).then((res) => ({
     ...res,
     called: r.called,
@@ -107,11 +110,29 @@ test("a lessons PR runs the lessons caps check and not the sync check", async ()
   assert.equal(r.ok, true);
   assert.deepEqual(r.called, ["leak", "lessons"]);
 });
+// R-3174 row 2: the paths are bound to the sha.
+test("R-3174 row 2: a local diff that differs from the API file list is refused", async () => {
+  const r = await check([file("docs/x.md")], {
+    paths: { ok: true, paths: ["docs/x.md", "docs/y.md"], binary: [] },
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.reasons.join(), /differs from the API file list/);
+  assert.deepEqual(r.called, []);
+});
+// R-3174 row 6: a binary file is refused.
+test("R-3174 row 6: a binary file in a docs PR is refused", async () => {
+  const r = await check([file("docs/x.png")], {
+    paths: { ok: true, paths: ["docs/x.png"], binary: ["docs/x.png"] },
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.reasons.join(), /binary: docs\/x\.png/);
+});
 test("a runner that throws fails closed", async () => {
   const res = await docsCheck({
     files: [file("docs/x.md")],
     config,
     run: {
+      paths: async () => ({ ok: true, paths: ["docs/x.md"], binary: [] }),
       leak: async () => {
         throw new Error("no patterns file");
       },

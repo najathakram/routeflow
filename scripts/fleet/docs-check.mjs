@@ -53,6 +53,22 @@ export async function docsCheck({ files, config, run }) {
     );
   if (reasons.length) return { ok: false, reasons };
 
+  // Bind the API's file list to the sha: the runner's own `git diff` at that exact sha must list the same paths,
+  // and none of them may be binary.
+  try {
+    const local = await run.paths();
+    if (!local?.ok) reasons.push(`paths: ${local?.detail || "local diff failed"}`);
+    else {
+      const a = [...paths].sort().join("\n");
+      const b = [...new Set(local.paths)].sort().join("\n");
+      if (a !== b) reasons.push("paths: the local diff at this sha differs from the API file list");
+      if (local.binary?.length) reasons.push(`binary: ${local.binary[0]} is a binary file`);
+    }
+  } catch (e) {
+    reasons.push(`paths: ${e.message}`);
+  }
+  if (reasons.length) return { ok: false, reasons };
+
   const steps = ["leak"];
   if (paths.some((f) => isDeskCampaignPath(f, config))) steps.push("sync");
   if (paths.some(isLessonsPath)) steps.push("lessons");

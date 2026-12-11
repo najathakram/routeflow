@@ -33,6 +33,7 @@ import {
   trailerExempt,
 } from "./read-rule.mjs";
 import {
+  TRUSTED_AUTHORS,
   capturesOk,
   independentPasses,
   malformedBlocks,
@@ -183,7 +184,7 @@ export async function evaluate(
     "--repo",
     config.repo,
     "--json",
-    "headRefOid,isDraft,changedFiles,mergeable,state,baseRefName",
+    "headRefOid,isDraft,changedFiles,mergeable,state,baseRefName,isCrossRepository,authorAssociation",
   ]);
   const sha = pr.headRefOid;
   const files = listFiles(gh, config.repo, n);
@@ -256,7 +257,6 @@ export async function evaluate(
     "no-failed-review",
     "marks-on-this-sha",
   ];
-  if (deskDocs) later.splice(later.indexOf("marks-on-this-sha"), 0, "docs-check");
   if (uiPaths.length) later.splice(later.indexOf("marks-on-this-sha"), 0, "ui-captures");
   if (!noTrailer) later.push("bookkeeping-trailer");
   if (ciRuns && !docsOnly) later.push("tested-base-fresh");
@@ -350,13 +350,21 @@ export async function evaluate(
   }
   if (t?.tier !== 1 && t?.tier !== 2) t = { tier: 1, reason: "unknown tier" };
   let need = marksNeeded({ tier: t.tier, docsOnly, paths, config });
-  if (deskDocs) {
+  // Zero marks only for a tier-2 docs PR from a trusted source: the same repo (no fork) and a member author
+  // (verdicts.mjs's trust list). Anything else keeps the marks it needed before, and the check is not asked.
+  const trusted =
+    t.tier === 2 && pr.isCrossRepository === false && TRUSTED_AUTHORS.has(pr.authorAssociation);
+  if (deskDocs && trusted) {
     let dc;
-    try {
-      dc = await (docsCheck ?? defaultDocsCheck)({ n, sha, files, paths, config, gh });
-    } catch (e) {
-      dc = { ok: false, reasons: [`docs check error: ${e.message}`] };
-    }
+    // The check reads and runs things, so it waits for every earlier gate (CI present and green included).
+    if (gates.some((g) => g.ok !== true))
+      dc = { ok: false, reasons: ["skipped: an earlier gate refused"] };
+    else
+      try {
+        dc = await (docsCheck ?? defaultDocsCheck)({ n, sha, files, paths, config, gh });
+      } catch (e) {
+        dc = { ok: false, reasons: [`docs check error: ${e.message}`] };
+      }
     add("docs-check", dc.ok === true, dc.reasons?.join("; ") ?? "");
     // The scripted check replaces the one docs mark; a failing check refuses outright (no mark rescues it).
     if (dc.ok === true) need = 0;
