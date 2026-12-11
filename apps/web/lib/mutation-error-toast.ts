@@ -3,6 +3,7 @@ import { API_ERROR_CODES } from "@routeflow/types";
 import { genericToastCopy } from "./generic-toast-copy";
 import { safeTextBodyCopy } from "./safe-text-error-copy";
 import { markReadOnlyRefused } from "./read-only-gate";
+import { markReadOnlyToasted } from "./read-only-refusal";
 import type { SubscriptionView } from "@routeflow/types";
 import { readOnlyCopyForView } from "./read-only-copy";
 import { ownsBillingBanner, payNowOffer } from "./subscription-banner-state";
@@ -82,6 +83,8 @@ export function handleMutationError(
     const isAdmin = readOnlyState?.isAdmin?.() ?? true;
     readOnlyState?.refresh();
     markReadOnlyRefused(typeof data?.reason === "string" ? data.reason : null);
+    // W-1942b: stamp the error NOW (sync, before any await) so an owning page's later onError stays quiet.
+    markReadOnlyToasted(error);
     // SA-776: the owner's sentence + the mapped reason (+ the contact line for a non-admin), composed from the
     // subscription view in ONE helper - never from the 403's text. The reason in the 403 body is the fallback when
     // no subscription read is cached yet.
