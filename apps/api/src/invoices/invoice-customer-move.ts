@@ -86,7 +86,7 @@ export const MOVE_REFUSAL_COPY: Record<
   },
   PAYMENT_GROUP: {
     message:
-      "This payment also paid another invoice. Leave this one where it is and create a new invoice for the right customer.",
+      "A payment on this invoice also paid another invoice, so its customer can't change. Create a new invoice for the right customer.",
     nextStep: null,
   },
   CREDIT_MEMO_LINKED: {
@@ -581,7 +581,6 @@ async function readMoveFacts(
       select: { paymentGroupId: true },
     })
   ).map((r: { paymentGroupId: string | null }) => r.paymentGroupId as string);
-  // scan-ok: draft-payment-not-void — existence check of a shared receipt, not a money sum: a VOID leg still ties the group.
   const sharedReceiptRows = groupIds.length
     ? await db.invoicePayment.count({
         where: {
