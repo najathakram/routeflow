@@ -1417,7 +1417,7 @@ export default function InvoiceDetailPage() {
             return;
           toast({
             title: "Failed to update payment",
-            description: payEditCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
+            description: payEditCopy(err) ?? genericToastCopy(err),
             variant: "error",
           });
         },

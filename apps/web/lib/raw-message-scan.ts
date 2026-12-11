@@ -75,15 +75,18 @@ function sourceOfPattern(n: ts.Node): ts.Expression | null {
   return null;
 }
 
-/** Every raw message read in `src`, in source order. `kind` picks the parser mode (`.ts` vs `.tsx`). */
-export function rawMessageReads(src: string, kind: "ts" | "tsx" = "tsx"): string[] {
-  const sf = ts.createSourceFile(
+function parse(src: string, kind: "ts" | "tsx"): ts.SourceFile {
+  return ts.createSourceFile(
     kind === "tsx" ? "x.tsx" : "x.ts",
     src,
     ts.ScriptTarget.Latest,
     true,
     kind === "tsx" ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
   );
+}
+
+/** Every raw message read under `root` (the node itself included), with its start offset. */
+function readsUnder(sf: ts.SourceFile, root: ts.Node): Array<{ at: number; text: string }> {
   const hits: Array<{ at: number; text: string }> = [];
   const hit = (n: ts.Node) =>
     hits.push({ at: n.getStart(sf), text: n.getText(sf).replace(/\s+/g, " ") });
@@ -124,8 +127,43 @@ export function rawMessageReads(src: string, kind: "ts" | "tsx" = "tsx"): string
     }
     ts.forEachChild(n, visit);
   };
+  visit(root);
+  return hits.sort((a, b) => a.at - b.at);
+}
+
+/** Every raw message read in `src`, in source order. `kind` picks the parser mode (`.ts` vs `.tsx`). */
+export function rawMessageReads(src: string, kind: "ts" | "tsx" = "tsx"): string[] {
+  const sf = parse(src, kind);
+  return readsUnder(sf, sf).map((h) => h.text);
+}
+
+/**
+ * W-1933: the raw reads inside the `onError` of every `<callee>(...)` call (for example `updatePayment.mutate`). The B986
+ * ratchet counts reads per FILE, so a surface that is still allowlisted could add or keep a raw read in a handler that must show
+ * fixed copy only and the count would not name it. This names the handler: a surface pins its own `onError` at ZERO here.
+ */
+export function rawMessageReadsInOnError(
+  src: string,
+  callee: string,
+  kind: "ts" | "tsx" = "tsx",
+): string[] {
+  const sf = parse(src, kind);
+  const out: Array<{ at: number; text: string }> = [];
+  const visit = (n: ts.Node): void => {
+    if (ts.isCallExpression(n) && n.expression.getText(sf) === callee) {
+      const find = (c: ts.Node): void => {
+        if (ts.isPropertyAssignment(c) && c.name.getText(sf) === "onError")
+          out.push(...readsUnder(sf, c.initializer));
+        else if (ts.isMethodDeclaration(c) && c.name.getText(sf) === "onError")
+          out.push(...readsUnder(sf, c));
+        else ts.forEachChild(c, find);
+      };
+      n.arguments.forEach(find);
+    }
+    ts.forEachChild(n, visit);
+  };
   visit(sf);
-  return hits.sort((a, b) => a.at - b.at).map((h) => h.text);
+  return out.sort((a, b) => a.at - b.at).map((h) => h.text);
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".next", "e2e", "coverage", ".turbo", "dist"]);
