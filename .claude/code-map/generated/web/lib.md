@@ -130,6 +130,7 @@
 - `apps/web/lib/import-job-copy.ts`: `IMPORT_FAMILY_PRICING_ON_COPY`, `IMPORT_FAMILY_TOO_MANY_ROWS_COPY`, `IMPORT_JOB_FALLBACK_COPY`, `IMPORT_LOST_CONTACT_COPY`, `IMPORT_REFUSAL_COPY`, `importRefusalCopy(code)`, `importJobErrorCopy(code)`
 - `apps/web/lib/import-skipped-columns-copy.ts`: `IMPORT_REQUIREMENT_NEXT_STEP`, `IMPORT_SKIPPED_COLUMNS_TOAST`, `interface SkippedColumnsNotice`, `skippedColumnsNotice(skipped, done)`
 - `apps/web/lib/in-shell.ts`: `SHELL_ATTR`, `SHELL_MARK_SCRIPT`, `isInShell()`
+- `apps/web/lib/invoice-customer-move-failure-copy.ts`: `moveFailureCopy(err, targetName?)`
 - `apps/web/lib/invoice-draft-storage.ts`: `INVOICE_DRAFT_VERSION`, `INVOICE_DRAFT_MAX_AGE_MS`, `INVOICE_DRAFT_DEBOUNCE_MS`, `INVOICE_DRAFT_MAX_BYTES`, `INVOICE_DRAFT_MAX_LINES`, `invoiceDraftKey(tenant, userId)`, `type DraftBasis`, `interface DraftPackBase`, `interface InvoiceDraftLine`, `interface InvoiceDraftSnapshot`, `interface StoredInvoiceDraft`, `sanitizeSnapshot(raw)`, `isPristineSnapshot(s)`, `isPristineForm(form)`, `clearInvoiceDraft(key)`, `resumeInvoiceDraftWrites()`, `clearAllInvoiceDrafts()`, `writeInvoiceDraft(key, form, now)`, `readInvoiceDraft(key, now)`
 - `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `INVOICE_LOCKED_BY_CREDIT`, `invoiceLockedCopy(reason)`, `invoiceEditRefusalCopy(reason)`, `voidDisabledReason(status)`, `invoiceEditHint(reason, status)`, `voidMenuHint(canVoid, status, readOnlyGate)`, `invoiceRefusalSentence(reason, refusal?)`
 - `apps/web/lib/invoice-email-copy.ts`: `INVOICE_COPY_TOAST`, `withCcNote(text, ccTo?)`, `withCopyNote(text, copiedTo?)`
@@ -191,6 +192,7 @@
 - `apps/web/lib/payment-methods.ts`: `type AnyPaymentMethod`, `{SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, BANK_DATE_LABEL, resolvePaymentMethods, paymentMethodChoices, newPaymentMethod, CHECK_NUMBER_MAX_LENGTH, CHECK_BANK_MAX_LENGTH, PaymentCheckFields, ResolvedPaymentMethods, SelectablePaymentMethod} from @routeflow/types`, `ALL_PAYMENT_METHODS`, `PAYMENT_METHOD_COLORS`, `paymentMethodLabel(method)`
 - `apps/web/lib/payment-submit-key.ts`: `{PAYMENT_KEY_RESOLVED_COPY, PAYMENT_MAY_BE_RECORDED_COPY, PAYMENT_PHOTO_LATER_COPY, finishFoundPayment, forgetPaymentProof, paymentKeyRefusalCopy, paymentKeyScope, paymentMayBeRecordedCopy, rememberPaymentProof, sendWithPaymentKey, PaymentKeyHolder} from @routeflow/types/payment-submit-key`, `usePaymentSubmitKey(isOpen, scope)`
 - `apps/web/lib/pdf-worker.ts`: `pdfWorkerSrc()`
+- `apps/web/lib/plain-qty-text.ts`: `orderLineQtyText(line, word)`
 - `apps/web/lib/plan-gate-lock.ts`: `setRouteLocked(pathname, locked)`, `isRouteLocked(pathname)`
 - `apps/web/lib/plan-gate.ts`: `type PlanGateState`, `interface PlanGateUpgrade`, `interface PlanGateBody`, `parsePlanGate(err)`
 - `apps/web/lib/plan-gated-nav.ts`: `PLAN_GATED_NAV`, `type PlanFlagState`, `planFlagVisible(s)`, `arAgingLink(reports, from)`, `matchPlanGatedRoute(pathname)`, `MODE_GATED_NAV`, `modeGatedVisible(href, modes)`
@@ -233,7 +235,7 @@
 - `apps/web/lib/refund-toast.ts`: `refundSuccessToast(method, res)`
 - `apps/web/lib/refused-text-field.ts`: `refusedTextField(err)`, `focusRefusedContactField(err)`
 - `apps/web/lib/register-mode.ts`: `COUNTER_PATH`, `REGISTER_FALLBACK_PATH`, `isRegisterPath(pathname)`, `isSafeExitPath(p)`, `recordPreviousPath(pathname)`, `readExitTarget()`
-- `apps/web/lib/regulated-format.ts`: `interface RegulatedPickerOption`, `sectionPickerOptions(activeSections, current?)`, `subcategoryPickerOptions(subcategories, currentId?)`, `lastCompletedPeriod(cadence)`, `taxRuleLabel(c)`, `treatmentLabel(t)`, `type ReportRangePreset`, `presetRange(preset, today)`
+- `apps/web/lib/regulated-format.ts`: `interface RegulatedPickerOption`, `sectionPickerOptions(activeSections, current?)`, `subcategoryPickerOptions(subcategories, currentId?)`, `lastCompletedPeriod(cadence, day)`, `taxRuleLabel(c)`, `treatmentLabel(t)`, `type ReportRangePreset`, `presetRange(preset, today)`
 - `apps/web/lib/remembered-at-pack.ts`: `packOf(raw)`, `rememberedAtPack(history, lines, productId, pack?)`
 - `apps/web/lib/repo-links.ts`: `SECURITY_POLICY_URL`
 - `apps/web/lib/report-export.ts`: `exportReportCSV(filename, headers, rows)`, `printReport()`
@@ -299,7 +301,7 @@
 - `apps/web/lib/unit-options.ts`: `type UnitOption`, `interface OwnPackBasis`, `withLayerPrices(options, product, tier, layer?, ownPack?)`, `buildUnitOptions(product, units, tier, packPrice?)`, `defaultUnitValue(product, units, tier)`, `type HeldSnapshot`, `heldSnapshotUnitOption(snapshot, lineUnitLabel, product, units)`, `unitOptionText(o)`, `unitLineSubtotal(option, count, unitPrice?)`
 - `apps/web/lib/unknown-state.ts`: `type BucketKey`, `BUCKET_KEYS`, `type UnknownStateRow`, `{UnknownStateBucket}`, `type UnknownStateBuckets`, `type StateWriteResult`, `type BulkStateResult`, `PAGE`, `BULK_MAX`, `SAVED_MS`, `BULK_UNDO_MS`, `TRUNCATED_LINE`, `{STAFF_ORDERS_SWITCH_LABEL}`, `headerLine(total, truncated, staffOrdersChecked)`, `bucketLine(key, n)`, `bucketAction(key)`, `NEEDS_DEFAULT_LINE`, `NEEDS_DEFAULT_HINT`, `choiceLabel(c)`, `weReadLine(state, text)`, `SAVE_FAILED`, `bulkConfirmLine(count, stateName)`, `bulkDoneTitle(changed, stateName)`, `remaining(total, removed)`, `visibleRows(rows, removed)`, `totalWithoutState(b)`, `headerTotal(b, removedCustomerIds)`
 - `apps/web/lib/unmark-shipped.ts`: `UNMARK_FINAL_INVOICE_COPY`, `orderHasFinalInvoice(order)`
-- `apps/web/lib/unvoid-refusal-copy.ts`: `unvoidRefusalCopy(err)`
+- `apps/web/lib/unvoid-refusal-copy.ts`: `unvoidRefusalCopy(err)`, `isUnvoidOrderMoved(err)`, `unvoidToastFields(err, orderId, open)`, `unvoidFailureCopy(err)`
 - `apps/web/lib/update-from-order-copy.ts`: `UFO_REASON_COPY`, `UFO_UNIT_AWARE_COPY`, `UFO_STALE_COPY`, `UFO_CHOICE_MISSING_COPY`, `UFO_NOT_ALLOWED_COPY`, `UFO_DRY_CHOICE_MISSING_COPY`, `UFO_DRY_STILL_OUT_OF_STEP_COPY`, `UFO_FEE_ONLY_COPY`, `updateFromOrderCopy(code, reason)`
 - `apps/web/lib/use-back-to-close.ts`: `isSheetPop()`, `useBackToClose(open, onClose)`
 - `apps/web/lib/use-cart-line-order.ts`: `useCartLineOrder({…})`
