@@ -47,7 +47,8 @@ function enclosing(text: string, index: number): { name: string; start: number }
   return found;
 }
 
-const CREATE_RE = /invoicePayment\s*\.\s*create\b/g;
+// W-1503 K2a: a create site is a call of the one door (the door file and its declaration are not sites)
+const CREATE_RE = /invoicePayment\s*\.\s*create\b|(?<!function )\bcreatePaymentRowInTx\s*\(/g;
 /** createMany / upsert / nested create: never allowed without a new classification (the row-498 regex plus the typed forms). */
 const OTHER_WRITE_RE =
   /invoicePayment\s*\.\s*(?:createMany|createManyAndReturn|upsert)\b|(?:payments|invoicePayments|applications):\s*\{\s*(?:create|createMany|connectOrCreate|upsert)\b/g;
@@ -136,6 +137,7 @@ const EXEMPT_SOURCES = ["STRIPE_SETTLE"];
 describe("the InvoicePayment write census, review-gate axis (SA-1124 PR-1b)", () => {
   const found: Array<{ file: string; fn: string; text: string; at: number }> = [];
   for (const f of walk(SRC)) {
+    if (rel(f) === "invoices/payment-row-writer.ts") continue;
     const text = fs.readFileSync(f, "utf8");
     for (const m of text.matchAll(CREATE_RE)) {
       const e = enclosing(text, m.index!);
@@ -147,6 +149,14 @@ describe("the InvoicePayment write census, review-gate axis (SA-1124 PR-1b)", ()
     const actual = found.map((s) => `${s.file}#${s.fn}`).sort((a, b) => a.localeCompare(b));
     const expected = SITES.map((s) => `${s.file}#${s.fn}`).sort((a, b) => a.localeCompare(b));
     expect(actual).toEqual(expected);
+  });
+
+  it("W-1503 K2a: the door's own create is pinned by name (exactly one, in createPaymentRowInTx); its callers are the sites above", () => {
+    const door = fs.readFileSync(path.join(SRC, "invoices/payment-row-writer.ts"), "utf8");
+    expect(door.match(/invoicePayment\s*\.\s*create\b/g)).toHaveLength(1);
+    expect(door.slice(door.indexOf("export async function createPaymentRowInTx("))).toMatch(
+      /invoicePayment\s*\.\s*create\b/,
+    );
   });
 
   it("every site names its caller and a reason (nothing is classified by silence)", () => {

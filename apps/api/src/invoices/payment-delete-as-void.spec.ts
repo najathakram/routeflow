@@ -136,7 +136,12 @@ describe("deletePayment voids instead of deleting (H-3)", () => {
     expect(prisma.invoicePayment.delete).not.toHaveBeenCalled();
     expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
       where: { id: "pay-1" },
-      data: { status: "VOID", voidedAt: expect.any(Date) },
+      data: {
+        status: "VOID",
+        voidedAt: expect.any(Date),
+        voidedById: TILL_ADMIN.sub,
+        voidReason: "STAFF_VOID",
+      },
     });
   });
 

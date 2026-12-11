@@ -24,7 +24,7 @@ class NulRefusal extends LegacyParseError {}
 const nulRefusal = () =>
   new NulRefusal(
     "INVALID_UTF8",
-    "The file contains NUL bytes (UTF-16 or a binary file), so it was not read. Save it as CSV (UTF-8 or the Windows code page) and upload it again.",
+    "We can't read this file. Save it as CSV from QuickBooks, then upload it again.",
   );
 
 async function* chunksOf(source: LegacySource): AsyncGenerator<Buffer> {

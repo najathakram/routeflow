@@ -53,6 +53,7 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
   "CustomerRefund",
   "StaffRole",
   "SurfaceLayout",
+  "stock-count",
 ] as const;
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPE_VALUES)[number];
 
@@ -183,6 +184,11 @@ export const AUDIT_EVENT_REGISTRY = {
   ...area("COST", "Product", CATALOG, [["product.cost-changed", "none", "Cost changed"]]),
   // W-1504 PR2: stock adjust and count-accept (inventory/stock-audit.ts); a product's own History reads the ledger instead.
   ...area("STOCK", "Product", CATALOG, [["stock.adjusted", "optional", "Stock adjusted"]]),
+  // Row 562 S2b: a stock reset is a marked count session; the started row is its marker (inventory/stock-reset-marker.ts).
+  ...area("STOCK", "stock-count", CATALOG, [
+    ["stock-count.reset.started", "none", "Stock reset started"],
+    ["stock-count.reset.committed", "none", "Stock reset applied"],
+  ]),
   // People: never a credential in the stored meta (AUDIT_SECRET_WORDS).
   ...area("PEOPLE", "User", TENANT_ADMIN, [
     ["user.created", "none", "Staff member added"],
@@ -212,13 +218,13 @@ export const AUDIT_EVENT_REGISTRY = {
     ],
     ["layout.dashboard.reset", "none", "Dashboard layout reset", { entityType: "SurfaceLayout" }],
   ]),
-  // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded waits for H-5. Reserved: SA-1552
+  // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded is live with K2a. Reserved: SA-1552
   // the refund rows, W-1496 T3c/T4 the role rows.
   ...area("PAYMENTS", "payment", FINANCE, [
     ["payment.edited", "none", "Payment edited"],
     ["payment.voided", "none", "Payment voided"],
     ["payment.bounced", "none", "Payment bounced"],
-    ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support", RESERVED],
+    ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support"],
   ]),
   ...area("REFUNDS", "CustomerRefund", FINANCE, [
     ["refund.requested", "optional", "Refund requested", RESERVED],

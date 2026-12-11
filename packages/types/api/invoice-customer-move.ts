@@ -27,6 +27,7 @@ export const INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES = [
   "ORDER_LINKED",
   "DELIVERY_BATCH",
   "PAYMENT_RECORDED",
+  "PAYMENT_GROUP",
   "CREDIT_MEMO_LINKED",
   "OPEN_PAY_REQUEST",
   "LINKED_DOCUMENT",
@@ -38,8 +39,30 @@ export const INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES = [
 ] as const;
 export type InvoiceCustomerMoveRefusal = (typeof INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES)[number];
 
-/** The step a refusal offers as a button, when one exists today. */
-export type InvoiceCustomerMoveNextStep = "REVERT_TO_DRAFT" | "OPEN_ORDER" | "VOID_INVOICE";
+/** The step a refusal offers as a button, when one exists today. OPEN_INVOICE is the order page's: it never links to itself. */
+export type InvoiceCustomerMoveNextStep =
+  "REVERT_TO_DRAFT" | "OPEN_ORDER" | "OPEN_INVOICE" | "VOID_INVOICE";
+
+/**
+ * W-1909 PR-2: the rule of the order that refused, sent as `detail` on an ORDER_LINKED body, first failing rule in the
+ * server's order (`orderRefusalDetail`, invoice-customer-move.ts; pinned by invoice-customer-move.order-admission.spec.ts).
+ */
+export const INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES = [
+  "ORDER_STATUS",
+  "OTHER_INVOICE",
+  "ROUTE",
+  "DELIVERY_BATCH",
+  "COUNTER_SALE",
+  "RETURN",
+  "CREDIT_NOTE",
+  "TRANSACTION",
+  "OPEN_REVIEW",
+  "TEMPLATE",
+  "BUYER_PORTAL",
+  "TAX_EXEMPTION",
+] as const;
+export type InvoiceCustomerMoveOrderDetail =
+  (typeof INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES)[number];
 
 /** One sentence per refusal, with the step to take. The server sends the same `message`; the client picks the button from `nextStep`. */
 export const INVOICE_CUSTOMER_MOVE_COPY: Readonly<
@@ -70,6 +93,11 @@ export const INVOICE_CUSTOMER_MOVE_COPY: Readonly<
     message:
       "A payment or credit is recorded on this invoice. Void it and create a new one for the right customer.",
     nextStep: "VOID_INVOICE",
+  },
+  PAYMENT_GROUP: {
+    message:
+      "A payment on this invoice also paid another invoice, so its customer can't change. Create a new invoice for the right customer.",
+    nextStep: null,
   },
   CREDIT_MEMO_LINKED: {
     message:
@@ -134,9 +162,114 @@ export function invoiceCustomerMoveNotice(oldCustomerName: string): string {
   return `Prices, terms and notes were set for ${oldCustomerName}. Check them before you send.`;
 }
 
-/** Shown on a sent invoice in place of the picker (owner Q2: two steps, Revert to draft then Change customer). */
-export const INVOICE_CUSTOMER_MOVE_SENT_NOTICE =
-  "This invoice has been sent. Return it to draft, then change the customer.";
+/** Shown on a sent invoice in place of the picker (owner Q2: two steps for staff who are not admins). */
+export const invoiceCustomerMoveSentNotice = (oldName: string): string =>
+  `This invoice was sent to ${oldName}. Return it to draft to change the customer.`;
+
+/**
+ * W-1909 PR-2 (the W-1913 panel's dead end): voidInvoice refuses an invoice with cash, check or card money on it, so a
+ * refusal of such an invoice never says "void it" or offers the Void button. The API sends `externalPayment: true` with it.
+ */
+export const INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment is recorded on this invoice. To move it, first use Void payment on it, then void the invoice and create a new one for the right customer.",
+  nextStep: null,
+};
+
+/**
+ * A SENT, VIEWED or OVERDUE invoice with a payment row cannot go back to draft (the server refuses it), so the step before
+ * a move is the payment, not Revert to draft. A cleared payment is reversed or refunded; one that has not cleared yet
+ * (a post-dated check, an unconfirmed payment) is cleared or removed.
+ */
+export const INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment is recorded on this invoice. To move it, first use Void payment on it, then try again.",
+  nextStep: null,
+};
+/** An order-linked PAID invoice: the move after the reopen is still judged by the order's rules. */
+export const INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment is recorded on this paid invoice. To move it, reopen the invoice and use Void payment on the payment, then choose Change again. If this invoice's order doesn't allow the move, you'll be told what to do next.",
+  nextStep: null,
+};
+/** A paid walk-in (counter) sale: reopen is always refused for it, so no step is named. */
+export const INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message: "This is a paid counter sale, so it can't change customer yet.",
+  nextStep: null,
+};
+/** A PAID invoice hides Void payment, so the working path starts with Reopen invoice (it keeps the payments, as a draft). */
+export const INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment, then change the customer.",
+  nextStep: null,
+};
+export const INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.",
+  nextStep: null,
+};
+/** A written-off invoice is locked and cannot be voided, so the only way out is a new invoice. */
+export const INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.",
+  nextStep: null,
+};
+
+/**
+ * The refusal body the API sends (`INVOICE_CUSTOMER_MOVE_REFUSED`). Clients choose their words by `reason`, `detail` and
+ * the flags, never by `message` (B986).
+ */
+export interface InvoiceCustomerMoveRefusalBody {
+  code: string;
+  reason: InvoiceCustomerMoveRefusal;
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+  /** ORDER_LINKED: the first rule of the order that refused. */
+  detail?: InvoiceCustomerMoveOrderDetail;
+  /** ORDER_LINKED / OTHER_INVOICE: the order's other live invoice. */
+  otherInvoice?: { id: string; invoiceNumber: string };
+  /** Cash, check or card money is recorded (or still to clear): a void is not the next step. */
+  externalPayment?: boolean;
+  /** NOT_DRAFT of a sent invoice: the recorded payment has not cleared yet. */
+  paymentUncleared?: boolean;
+  /** NOT_DRAFT of a sent invoice that holds a credit only: the step is a void (voidInvoice allows it), not Revert. */
+  creditOnly?: boolean;
+  /** NOT_DRAFT of a PAID counter sale: reopen is refused for it, so the copy names no step. */
+  walkInSale?: boolean;
+  /** NOT_DRAFT of an order-linked invoice: the move after a reopen is still judged by the order's rules. */
+  orderLinked?: boolean;
+  /** ORDER_LINKED / ORDER_STATUS: the order's own status (a cancelled or refused order is never going to be delivered). */
+  orderStatus?: string;
+}
+
+/** A closed invoice with no such money (a credit alone does not stop a void) has no draft step. */
+export const INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE =
+  "Only a draft invoice can change customer. Void it and create a new one for the right customer.";
+
+/** Shown on a PAID or PARTIAL invoice: a payment keeps it where it is, and the way out is a new invoice. */
+export const INVOICE_CUSTOMER_MOVE_PAID_NOTICE =
+  "A payment or credit is recorded on this invoice, so it can't move. Void it and create a new one for the right customer.";
 
 /** W-1909: the words of the void flow (move a VOID invoice, then unvoid it under the new customer). */
 export const invoiceCustomerMoveVoidNotice = (newName: string): string =>
@@ -145,3 +278,214 @@ export const invoiceCustomerMoveVoidMoved = (newName: string): string =>
   `Moved to ${newName}. It's still void.`;
 export const invoiceCustomerMoveVoidReopened = (newName: string): string =>
   `Reopened as a draft for ${newName}. Check it, then send.`;
+
+/** What a refusal says when the invoice is already void: the fact, then the one step left (a new invoice). */
+const CREATE_NEW = "Create a new invoice for the right customer.";
+const VOID_REFUSAL_FACT: Partial<Record<InvoiceCustomerMoveRefusal, string>> = {
+  DELIVERY_BATCH: "This invoice is part of a delivery, so its customer can't change.",
+  PAYMENT_RECORDED:
+    "A payment or credit is recorded on this invoice, so its customer can't change.",
+  CREDIT_MEMO_LINKED: "A credit memo is linked to this invoice, so its customer can't change.",
+  LINKED_DOCUMENT: "This invoice is linked to another document, so its customer can't change.",
+  COMMISSION_CLAIMED:
+    "A sales commission on this invoice was already claimed, so its customer can't change.",
+  TOTALS_WOULD_CHANGE:
+    "Moving this invoice would change what it bills (tax or currency), so its customer can't change.",
+};
+
+/**
+ * ORDER_LINKED, one sentence per rule of the order. `fix` says where the user goes next: "ORDER" rules are settled on the
+ * order (open it, or just resolve it when already there); "VOID" rules end in a void and a new invoice (an invoice that is
+ * already void gets the new-invoice step instead, a till sale its own words).
+ */
+const ORDER_DETAIL_COPY: Record<
+  InvoiceCustomerMoveOrderDetail,
+  { fact: (o: string) => string; fix: "ORDER" | "VOID"; ask?: string; voidAsk?: string }
+> = {
+  ORDER_STATUS: {
+    fact: (o) => `${cap(o)} isn't delivered yet, so its customer can't change here.`,
+    fix: "ORDER",
+    ask: "Finish or cancel the order first, then try again.",
+  },
+  OTHER_INVOICE: {
+    fact: (o) => `${cap(o)} has another live invoice, so this one can't change customer.`,
+    fix: "ORDER",
+    ask: "Void the extra invoice first, then try again.",
+  },
+  ROUTE: {
+    fact: (o) => `${cap(o)} went out on a route, so its customer can't change here.`,
+    fix: "VOID",
+  },
+  DELIVERY_BATCH: {
+    fact: (o) => `${cap(o)} is part of a delivery stop, so its customer can't change here.`,
+    fix: "VOID",
+  },
+  COUNTER_SALE: {
+    fact: (o) => `${cap(o)} is a till sale, so its customer can't change.`,
+    fix: "VOID",
+    ask: "Void it and ring the sale up again for the right customer.",
+    voidAsk: "Ring the sale up again for the right customer.",
+  },
+  RETURN: {
+    fact: (o) => `A return is recorded on ${o}, so its customer can't change here.`,
+    fix: "VOID",
+  },
+  CREDIT_NOTE: {
+    fact: (o) => `A credit memo is recorded on ${o}, so its customer can't change here.`,
+    fix: "VOID",
+  },
+  TRANSACTION: {
+    fact: (o) => `A payment is recorded on ${o}, so its customer can't change here.`,
+    fix: "VOID",
+  },
+  OPEN_REVIEW: {
+    fact: (o) =>
+      `${cap(o)} has a change request or review flag still open, so its customer can't change yet.`,
+    fix: "ORDER",
+    ask: "Resolve it, then try again.",
+  },
+  TEMPLATE: {
+    fact: (o) => `${cap(o)} repeats from a template, so its customer can't change here.`,
+    fix: "VOID",
+  },
+  BUYER_PORTAL: {
+    fact: (o) => `The customer placed ${o} online, so its customer can't change here.`,
+    fix: "VOID",
+  },
+  TAX_EXEMPTION: {
+    fact: (o) =>
+      `The new customer's tax status differs from ${o}, so its customer can't change here.`,
+    fix: "VOID",
+    ask: "Pick a customer with the same tax status, or void this invoice and bill the right customer.",
+    voidAsk:
+      "Pick a customer with the same tax status, or create a new invoice for the right customer.",
+  },
+};
+function cap(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+export interface InvoiceCustomerMoveCopyInput {
+  reason: string | undefined;
+  /** ORDER_LINKED only. */
+  detail?: string;
+  /** The invoice's own status; VOID changes what the sentence may ask for. */
+  status?: string;
+  /** "order": the dialog was opened from the order page, so it never links back to that page. */
+  from?: "order";
+  /** The picked customer, named by TARGET_INACTIVE. */
+  targetName?: string;
+  /** The refusal body's `externalPayment`: cash, check or card money is recorded, so a void is not the next step. */
+  externalPayment?: boolean;
+  /** The refusal body's `paymentUncleared` (NOT_DRAFT of a sent invoice). */
+  paymentUncleared?: boolean;
+  /** The refusal body's `otherInvoice` (ORDER_LINKED / OTHER_INVOICE). */
+  otherInvoice?: { id: string; invoiceNumber: string };
+  /** The refusal body's `creditOnly` and `orderStatus`. */
+  creditOnly?: boolean;
+  orderStatus?: string;
+  /** The refusal body's `walkInSale` and `orderLinked`. */
+  walkInSale?: boolean;
+  orderLinked?: boolean;
+}
+
+const isOrderDetail = (d: unknown): d is InvoiceCustomerMoveOrderDetail =>
+  typeof d === "string" &&
+  (INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES as readonly string[]).includes(d);
+
+/**
+ * W-1909 PR-2: the one sentence and next step a refusal shows, picked by `reason` (and `detail`, status and the page it was
+ * opened from), never by the server's message (B986). Undefined for a reason this client does not know: the caller keeps
+ * its own line.
+ */
+export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
+  | {
+      message: string;
+      nextStep: InvoiceCustomerMoveNextStep | null;
+      openInvoice?: { id: string; invoiceNumber: string };
+    }
+  | undefined {
+  const reason = a.reason as InvoiceCustomerMoveRefusal;
+  if (!Object.prototype.hasOwnProperty.call(INVOICE_CUSTOMER_MOVE_COPY, reason)) return undefined;
+  const isVoid = a.status === "VOID";
+  const fromOrder = a.from === "order";
+  let copy: { message: string; nextStep: InvoiceCustomerMoveNextStep | null } =
+    INVOICE_CUSTOMER_MOVE_COPY[reason];
+  if (reason === "NOT_DRAFT" && a.status === "WRITTEN_OFF")
+    return INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY;
+  if (
+    reason === "NOT_DRAFT" &&
+    !a.externalPayment &&
+    (a.status === "PAID" || a.status === "PARTIAL" || a.creditOnly === true)
+  )
+    return { message: INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE, nextStep: "VOID_INVOICE" };
+  if (reason === "NOT_DRAFT" && a.externalPayment === true && a.status === "PAID")
+    return a.walkInSale === true
+      ? INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY
+      : a.orderLinked === true
+        ? INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY
+        : INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY;
+  if (reason === "NOT_DRAFT" && a.externalPayment === true)
+    return a.paymentUncleared === true
+      ? INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY
+      : a.status === "PAID"
+        ? INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY
+        : a.status === "PARTIAL"
+          ? INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY
+          : INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY;
+  if (reason === "ORDER_LINKED" && a.detail === "OTHER_INVOICE" && isVoid) {
+    // The order's live invoice is the one to change; this void one stays as a record (never "void the extra invoice").
+    const o = a.otherInvoice;
+    return {
+      message: `This order already has a live invoice${o ? ` (${o.invoiceNumber})` : ""}. Change the customer on that invoice instead. This void invoice stays as a record.`,
+      nextStep: o ? null : fromOrder ? "OPEN_INVOICE" : "OPEN_ORDER",
+      ...(o ? { openInvoice: o } : {}),
+    };
+  }
+  // An order that is not delivered refuses a void invoice's move whatever is done to the order (cancelling it too), so the
+  // only step that works is a new invoice.
+  if (reason === "ORDER_LINKED" && a.detail === "ORDER_STATUS" && isVoid)
+    // A new invoice is the step only when the order is over; while it is still open the order is where to go.
+    return a.orderStatus === "CANCELLED" || a.orderStatus === "REFUSED"
+      ? {
+          message: `${ORDER_DETAIL_COPY.ORDER_STATUS.fact("this invoice's order")} ${CREATE_NEW}`,
+          nextStep: null,
+        }
+      : {
+          message:
+            "This invoice belongs to an order that is still open, so it can't move on its own. Open the order to change it.",
+          nextStep: "OPEN_ORDER",
+        };
+  if (reason === "ORDER_LINKED" && isOrderDetail(a.detail)) {
+    const d = ORDER_DETAIL_COPY[a.detail];
+    const fact = d.fact(fromOrder ? "this order" : "this invoice's order");
+    if (d.fix === "ORDER")
+      copy = { message: `${fact} ${d.ask}`, nextStep: fromOrder ? null : "OPEN_ORDER" };
+    else if (fromOrder)
+      copy = {
+        message: `${fact} Open the invoice to void it and bill the right customer.`,
+        nextStep: "OPEN_INVOICE",
+      };
+    else if (isVoid) copy = { message: `${fact} ${d.voidAsk ?? CREATE_NEW}`, nextStep: null };
+    else
+      copy = {
+        message: `${fact} ${d.ask ?? "Void this invoice and bill the right customer."}`,
+        nextStep: "VOID_INVOICE",
+      };
+  } else if (reason === "ORDER_LINKED" && fromOrder) {
+    copy = { ...copy, nextStep: "OPEN_INVOICE" }; // an older server sends no detail: still no link to the page the user is on
+  } else if (isVoid && reason === "FILED_PERIOD") {
+    copy = INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY;
+  } else if (isVoid && VOID_REFUSAL_FACT[reason]) {
+    copy = { message: `${VOID_REFUSAL_FACT[reason]} ${CREATE_NEW}`, nextStep: null };
+  }
+  if (reason === "TARGET_INACTIVE" && a.targetName)
+    copy = { ...copy, message: invoiceCustomerMoveInactiveMessage(a.targetName) };
+  if (
+    a.externalPayment === true &&
+    (reason === "PAYMENT_RECORDED" || copy.nextStep === "VOID_INVOICE")
+  )
+    return INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY;
+  // A void invoice has no "void it" step left to offer.
+  return isVoid && copy.nextStep === "VOID_INVOICE" ? { ...copy, nextStep: null } : copy;
+}

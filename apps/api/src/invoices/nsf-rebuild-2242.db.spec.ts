@@ -27,6 +27,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoiceItemSystemKind } from "@prisma/client";
 import { InvoicesService } from "./invoices.service";
@@ -333,7 +334,9 @@ describeDb(
         });
       } else {
         await tenantCtx.run(tenantId, () =>
-          invoices.recordPayment(invoiceId, { amount, method: "CHECK" } as any),
+          invoices.recordPayment(invoiceId, { amount, method: "CHECK" } as any, {
+            by: TEST_RECORDER,
+          }),
         );
       }
       const check = await prisma.invoicePayment.findFirstOrThrow({
@@ -409,7 +412,9 @@ describeDb(
         });
         // $10 cash confirmed; a $20 check bounces with a $25 NSF fee (invoice → 75 / 5 / 80).
         await tenantCtx.run(tenantId, () =>
-          invoices.recordPayment(invoice.id, { amount: 10, method: "CASH" } as any),
+          invoices.recordPayment(invoice.id, { amount: 10, method: "CASH" } as any, {
+            by: TEST_RECORDER,
+          }),
         );
         const nsf = await bounceCheck(tenantId, invoice.id, 20, legacy);
         // The short delivery, shaped as completeStop (routes.service.ts) writes it: 1 of 2.

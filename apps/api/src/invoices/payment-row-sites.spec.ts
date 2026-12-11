@@ -1,6 +1,6 @@
 /**
  * W-1503 K0 (decision 2026-12-09, PR-1): every write to an `InvoicePayment` row, anywhere code can reach one, is listed
- * here with its class and the PR that removes it ("removedBy" K2a or K3) or the reason it is kept. Found by the
+ * here with its class and the PR that removes it ("removedBy" K3) or the reason it is kept. Found by the
  * TypeScript AST (L-205), not a regex, so a line break, a spread, a nested create or a delegate handed to a helper
  * cannot hide a writer (L-377).
  *
@@ -64,7 +64,7 @@ const NESTED_RELATIONS = ["payments", "invoicePayments", "applications"];
  */
 const SAFE_UPDATE_KEYS = ["checkDate"];
 /** Shrink-only cap on the number of write sites. Lower it with the row it removes; never raise it. */
-const TOTAL = 37;
+const TOTAL = 29;
 
 const kindOfMethod = (m: string): SiteKind =>
   /^(create|upsert|connect)/.test(m)
@@ -79,6 +79,9 @@ function propName(n: ts.PropertyName | undefined): string | undefined {
   if (!n) return undefined;
   if (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n))
     return n.text;
+  // L-377: `["payments"]: { create }` is the same key written computed
+  if (ts.isComputedPropertyName(n) && ts.isStringLiteralLike(n.expression))
+    return n.expression.text;
   return undefined;
 }
 
@@ -187,6 +190,58 @@ export function scanPaymentRowWrites(file: string, text: string): Site[] {
         }
       }
     }
+    // L-377: a delegate chosen by a variable (`tx[model].create(...)`) in a file that names invoicePayment
+    if (
+      ts.isElementAccessExpression(node) &&
+      !ts.isStringLiteralLike(node.argumentExpression) &&
+      /invoicePayment/.test(text) &&
+      node.parent &&
+      ts.isPropertyAccessExpression(node.parent) &&
+      node.parent.expression === node &&
+      /^(create|upsert|update|delete)/.test(node.parent.name.text) &&
+      node.parent.parent &&
+      ts.isCallExpression(node.parent.parent)
+    )
+      add(node, kindOfMethod(node.parent.name.text), `dynamic delegate .${node.parent.name.text}`);
+    // L-377: a nested relation whose block is a spread, or a variable handed to a write (`data: { payments: rows }`)
+    if (ts.isPropertyAssignment(node) && NESTED_RELATIONS.includes(propName(node.name) ?? "")) {
+      const v = node.initializer;
+      const holder = node.parent?.parent;
+      const inWrite =
+        holder &&
+        ts.isPropertyAssignment(holder) &&
+        ["data", "create", "update"].includes(propName(holder.name) ?? "");
+      if (ts.isObjectLiteralExpression(v) && v.properties.some((p) => ts.isSpreadAssignment(p)))
+        add(node, "update", `nested ${propName(node.name)} spread`);
+      else if (inWrite && (ts.isIdentifier(v) || ts.isCallExpression(v)))
+        add(node, "update", `nested ${propName(node.name)} variable`);
+    }
+    // L-377: raw SQL assembled by `+` from pieces ('INSERT INTO ' + '"InvoicePayment"')
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+      !(node.parent && ts.isBinaryExpression(node.parent))
+    ) {
+      const parts: string[] = [];
+      const flat = (n: ts.Expression): void => {
+        if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+          flat(n.left);
+          flat(n.right);
+        } else if (ts.isStringLiteralLike(n)) parts.push(n.text);
+        else parts.push("${}");
+      };
+      flat(node);
+      const joined = parts.join("");
+      const m = RAW_SQL.exec(joined);
+      if (m && !parts.some((p) => RAW_SQL.test(p))) {
+        const verb = m[1].toUpperCase();
+        add(
+          node,
+          verb.startsWith("INSERT") ? "create" : verb.startsWith("DELETE") ? "delete" : "rawUpdate",
+          `raw ${verb} (assembled)`,
+        );
+      }
+    }
     // raw SQL
     if (ts.isStringLiteralLike(node) || ts.isTemplateExpression(node)) {
       const raw = ts.isTemplateExpression(node)
@@ -214,13 +269,17 @@ function listFiles(dir: string): string[] {
     const p = path.join(dir, e.name);
     if (e.isDirectory())
       return ["testing", "node_modules", "dist"].includes(e.name) ? [] : listFiles(p);
-    return /\.(ts|js|mjs|cjs)$/.test(e.name) && !/\.(spec|test)\.[tj]s$/.test(e.name) ? [p] : [];
+    // .mts and .cts are source too (L-377: a glob that skips them hides a writer)
+    return /\.(ts|mts|cts|js|mjs|cjs)$/.test(e.name) && !/\.(spec|test)\.[tmc]?[tj]s$/.test(e.name)
+      ? [p]
+      : [];
   });
 }
 
 const SCAN_ROOTS = [
   path.join(API_ROOT, "src"),
   path.join(API_ROOT, "scripts"),
+  path.join(API_ROOT, "prisma"), // maintenance scripts live here too
   path.join(REPO_ROOT, "scripts"),
 ];
 
@@ -246,62 +305,31 @@ function keyed(sites: Site[]): Array<{ key: string; kind: SiteKind }> {
 
 interface Row {
   kind: SiteKind;
-  /** K2a (the door stamps it), K3 (release is audited), or "kept: <reason>" */
+  /** K3 (release is audited), or "kept: <reason>" (K2a rows are kept: the door and the VOID, repair and script writers stamp) */
   removedBy: string;
 }
-const K2A = "K2a";
 const K3 = "K3";
 const A = "apps/api/src";
 const SC = "apps/api/scripts";
 
 /** Every InvoicePayment write site, with its class and the PR that removes it. Shrink-only. */
 const ROWS: Record<string, Row> = {
-  // 12 creates: all go through the one door in K2a
-  [`${A}/bookkeeping/bookkeeping.service.ts::writeLedgerPayment::invoicePayment.create`]: {
+  // The creates: every src create goes through the one door (K2a); the three scripts stamp SYSTEM as a literal.
+  [`${A}/invoices/payment-row-writer.ts::createPaymentRowInTx::invoicePayment.create`]: {
     kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/credit-notes/credit-notes.service.ts::applyCreditInTx::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/customers/customers.service.ts::applyAdvancePaymentToInvoiceLocked::invoicePayment.create`]:
-    { kind: "create", removedBy: K2A },
-  [`${A}/import/import.service.ts::importInvoices::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/import/import.service.ts::importInvoices::invoicePayment.create#2`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/import/import.service.ts::importPayments::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/invoices/delivery-payment-writer.ts::recordDeliveryPayment::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/invoices/invoice-payments.ts::writeInvoicePayment::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
-  },
-  [`${A}/invoices/standalone-payment-writer.ts::writeStandalonePayment::invoicePayment.create`]: {
-    kind: "create",
-    removedBy: K2A,
+    removedBy: "kept: the one row door (K2a)",
   },
   [`${SC}/backfill-invoice-payments.js::main::invoicePayment.create`]: {
     kind: "create",
-    removedBy: K2A,
+    removedBy: "kept: script, stamps SYSTEM (K2a)",
   },
   [`${SC}/demo-seed.js::writeInvoicesAndPayments::invoicePayment.create`]: {
     kind: "create",
-    removedBy: K2A,
+    removedBy: "kept: script, stamps SYSTEM (K2a)",
   },
   [`${SC}/e2e-seed.js::ensureBetaStateFixtures::nested payments.create`]: {
     kind: "create",
-    removedBy: K2A,
+    removedBy: "kept: script, stamps SYSTEM (K2a)",
   },
   // 10 deletes: wallet-row releases and the order-delete teardown are audited in K3; tenant wipes stay
   [`${A}/credit-notes/credit-notes.service.ts::restoreCreditFromPaymentInTx::invoicePayment.delete`]:
@@ -348,11 +376,11 @@ const ROWS: Record<string, Row> = {
     { kind: "update", removedBy: K3 },
   [`${A}/invoices/payment-void-tx.ts::voidPaymentInTx::invoicePayment.update`]: {
     kind: "update",
-    removedBy: K2A,
+    removedBy: "kept: VOID writer, stamps voidedById and voidReason (K2a)",
   },
   [`${A}/invoices/invoice-payments.ts::setCheckStatus::invoicePayment.updateMany`]: {
     kind: "update",
-    removedBy: K2A,
+    removedBy: "kept: VOID writer, stamps voidedById and voidReason (K2a)",
   },
   [`${A}/invoices/invoice-payments.ts::setCheckStatus::invoicePayment.update`]: {
     kind: "update",
@@ -383,9 +411,18 @@ const ROWS: Record<string, Row> = {
     kind: "rawUpdate",
     removedBy: "kept: tenantId backfill, no money column",
   },
-  "scripts/repair-f17.mjs::voidDuplicatePayment::raw UPDATE": { kind: "rawUpdate", removedBy: K2A },
-  "scripts/repair-integrity.mjs::plan::raw UPDATE": { kind: "rawUpdate", removedBy: K2A },
-  "scripts/repair-integrity.mjs::plan::raw UPDATE#2": { kind: "rawUpdate", removedBy: K2A },
+  "scripts/repair-f17.mjs::voidDuplicatePayment::raw UPDATE": {
+    kind: "rawUpdate",
+    removedBy: "kept: repair VOID, stamps REPAIR (K2a)",
+  },
+  "scripts/repair-integrity.mjs::plan::raw UPDATE": {
+    kind: "rawUpdate",
+    removedBy: "kept: repair VOID, stamps REPAIR (K2a)",
+  },
+  "scripts/repair-integrity.mjs::plan::raw UPDATE#2": {
+    kind: "rawUpdate",
+    removedBy: "kept: repair VOID, stamps REPAIR (K2a)",
+  },
   "scripts/repair-integrity.mjs::plan::raw UPDATE#3": {
     kind: "rawUpdate",
     removedBy: "kept: repair shrink of an excess, run by hand with a dry run",
@@ -448,6 +485,12 @@ describe("W-1503 K0: InvoicePayment write sites", () => {
       "const { invoicePayment } = tx;",
       'await tx["invoicePayment"].create({ data });',
       "await tx\n  .invoicePayment\n  .deleteMany({});",
+      // W-1503 K2a carries (L-377): each shape below counts exactly once
+      'const m = "invoicePayment"; await tx[m].create({ data });',
+      "await tx.invoice.update({ where: { id }, data: { ['payments']: { create: { amount: 1 } } } });",
+      "await tx.invoice.update({ where: { id }, data: { payments: { ...extra } } });",
+      "await tx.invoice.create({ data: { payments: rows } });",
+      "await client.query('INSERT INTO ' + '\"InvoicePayment\"' + ' (id) VALUES ($1)', [id]);",
     ];
     expect(shapes.map((s) => scanPaymentRowWrites("probe.ts", s).length)).toEqual(
       shapes.map(() => 1),

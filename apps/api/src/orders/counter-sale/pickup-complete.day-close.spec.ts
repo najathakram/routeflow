@@ -42,6 +42,7 @@ import { pickupTenderGroupId } from "./pickup-tender-group";
 const TILL = {
   paymentGroupId: pickupTenderGroupId("ord-1"),
   tillLockHeld: true,
+  by: { via: "COUNTER", userId: "op-1" },
   refDedupe: expect.anything(),
 };
 const DB_NOW = new Date("2026-10-09T15:00:00.456Z");

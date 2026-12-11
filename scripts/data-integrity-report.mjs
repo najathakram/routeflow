@@ -219,6 +219,44 @@ const CHECKS = [
         ) ${t}`,
   },
   {
+    name: "payment-unrecorded",
+    severity: "high",
+    explain:
+      "InvoicePayment with no recordedVia written after the tenant's first row stamped by a live surface (STAFF, DRIVER, COUNTER, BUYER_ONLINE): a writer skipped the one row door (W-1503 K2a, I5); no money moves",
+    // L-436: rows from before the door stay null forever, so only a row created AFTER the tenant's first live-stamped row counts.
+    // Import and seed rows back-date createdAt, and carry IMPORT / SYSTEM once stamped, so they never set the cut.
+    sql: (t) => `
+      SELECT x.id, x.amount::float8 AS amount, x.method::text AS method
+      FROM "InvoicePayment" x
+      JOIN (
+        SELECT "tenantId", MIN("createdAt") AS first_live
+        FROM "InvoicePayment"
+        WHERE "recordedVia" IN ('STAFF','DRIVER','COUNTER','BUYER_ONLINE')
+        GROUP BY 1
+      ) f ON f."tenantId" = x."tenantId"
+      WHERE x."recordedVia" IS NULL
+        AND x."createdAt" > f.first_live ${t}`,
+  },
+  {
+    name: "payment-void-unstamped",
+    severity: "high",
+    explain:
+      "VOID InvoicePayment with no voidReason, dated after the tenant's first stamped void: a void writer skipped voidedById/voidReason (W-1503 K2a, I6); no money moves",
+    // L-436: voids from before K2a stay unstamped forever, so only a void dated AFTER the tenant's first stamped one counts.
+    // A bounce is dated by bouncedAt (voidedAt stays null), a repair script by voidedAt: COALESCE reads either.
+    sql: (t) => `
+      SELECT x.id, x.amount::float8 AS amount, x.method::text AS method
+      FROM "InvoicePayment" x
+      JOIN (
+        SELECT "tenantId", MIN(COALESCE("voidedAt", "bouncedAt")) AS first_stamped
+        FROM "InvoicePayment"
+        WHERE status = 'VOID' AND "voidReason" IS NOT NULL
+        GROUP BY 1
+      ) f ON f."tenantId" = x."tenantId"
+      WHERE x.status = 'VOID' AND x."voidReason" IS NULL
+        AND COALESCE(x."voidedAt", x."bouncedAt") > f.first_stamped ${t}`,
+  },
+  {
     name: "payment-on-undated-writeoff",
     severity: "high",
     explain:
@@ -736,6 +774,75 @@ const CHECKS = [
       JOIN "Invoice" p ON p.id = e."invoiceId"
       WHERE e."tenantId" IS DISTINCT FROM p."tenantId"
         ${t.replace(/x\./g, "p.")}`,
+  },
+  // W-1797 PR-3: read-only detection of write-offs the new refusals (PR-1) do not repair; the repair rides 662. Severity
+  // high on purpose (never critical): exit codes and the clean test-tenant gate stay as they are.
+  //   confirmed balance = GREATEST(0, round(total - SUM(PAID payments), 2)), the reading of confirmedBalance
+  //     (invoice-balance-classify.ts:38): an overpaid written-off invoice reads 0, as the app does.
+  //   net events = SUM(InvoiceWriteOffEvent.amount): a WRITE_OFF is stored positive and a REINSTATE its exact negative
+  //     (the kind/sign CHECK), so the sum is WRITE_OFF total minus REINSTATE total.
+  {
+    name: "writeoff-events-differ-from-balance",
+    severity: "high",
+    explain:
+      "WRITTEN_OFF, every write-off event dated, net events ≠ the confirmed balance (cents exact); diff = events − balance",
+    sql: (t) => `
+      SELECT i.id, b.bal::float8 AS balance, e.net::float8 AS events, round(e.net - b.bal, 2)::float8 AS diff
+      FROM "Invoice" i
+      JOIN (
+        SELECT "invoiceId", SUM(amount) AS net, COUNT(*) FILTER (WHERE "at" IS NULL) AS undated
+        FROM "InvoiceWriteOffEvent" GROUP BY 1
+      ) e ON e."invoiceId" = i.id
+      LEFT JOIN (
+        SELECT "invoiceId", SUM(amount) AS paid
+        FROM "InvoicePayment" WHERE status = '${CONFIRMED_STATUS}' GROUP BY 1
+      ) pd ON pd."invoiceId" = i.id
+      CROSS JOIN LATERAL (SELECT GREATEST(0, round(i.total - COALESCE(pd.paid, 0), 2)) AS bal) b
+      WHERE i.status = 'WRITTEN_OFF' ${t.replace(/x\./g, "i.")}
+        AND e.undated = 0
+        AND round(e.net, 2) <> b.bal`,
+  },
+  {
+    name: "writeoff-legacy-no-events-or-date",
+    severity: "high",
+    explain:
+      "WRITTEN_OFF with no write-off event, or with an event whose at is NULL (legacy or imported): kept apart from the differ check so old rows are not read as new breakage",
+    sql: (t) => `
+      SELECT i.id, i.total::float8 AS total,
+             (SELECT COUNT(*) FROM "InvoiceWriteOffEvent" e WHERE e."invoiceId" = i.id)::int AS events
+      FROM "Invoice" i
+      WHERE i.status = 'WRITTEN_OFF' ${t.replace(/x\./g, "i.")}
+        AND (
+          NOT EXISTS (SELECT 1 FROM "InvoiceWriteOffEvent" e WHERE e."invoiceId" = i.id)
+          OR EXISTS (SELECT 1 FROM "InvoiceWriteOffEvent" e WHERE e."invoiceId" = i.id AND e."at" IS NULL)
+        )`,
+  },
+  {
+    name: "void-with-net-writeoff-events",
+    severity: "high",
+    explain: "VOID invoice whose write-off events do not net to zero (net = WRITE_OFF − REINSTATE)",
+    sql: (t) => `
+      SELECT i.id, round(e.net, 2)::float8 AS net
+      FROM "Invoice" i
+      JOIN (
+        SELECT "invoiceId", SUM(amount) AS net FROM "InvoiceWriteOffEvent" GROUP BY 1
+      ) e ON e."invoiceId" = i.id
+      WHERE i.status = 'VOID' ${t.replace(/x\./g, "i.")}
+        AND round(e.net, 2) <> 0`,
+  },
+  {
+    name: "writeoff-check-payment-not-cleared",
+    severity: "high",
+    explain:
+      "CHECK payment (not VOID) on a WRITTEN_OFF invoice whose checkStatus is not CLEARED (NULL, RECORDED, DEPOSITED or BOUNCED)",
+    sql: (t) => `
+      SELECT x.id, x.amount::float8 AS amount, COALESCE(x."checkStatus"::text, 'NULL') AS check_status
+      FROM "InvoicePayment" x
+      JOIN "Invoice" i ON i.id = x."invoiceId"
+      WHERE i.status = 'WRITTEN_OFF'
+        AND x.method = 'CHECK'
+        AND x.status <> 'VOID'
+        AND x."checkStatus" IS DISTINCT FROM 'CLEARED' ${t}`,
   },
 ];
 

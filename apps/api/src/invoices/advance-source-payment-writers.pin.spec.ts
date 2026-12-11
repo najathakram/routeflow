@@ -27,6 +27,12 @@ export const SOURCE_PAYMENT_WRITERS: readonly { id: string; calls: number; reaso
     calls: 1,
     reason: "SA-879: a standalone payment's excess advance, linked to the group's first row",
   },
+  {
+    id: "invoices/delivery-payment-writer.ts#recordDeliveryPayment",
+    calls: 1,
+    reason:
+      "W-1899 D2: a door collection's over-collection advance, linked to its first door row (the group's own excess, the same meaning as the standalone one)",
+  },
 ];
 
 const siteId = (s: Pick<CallSite, "file" | "fn">) => `${s.file}#${s.fn}`;

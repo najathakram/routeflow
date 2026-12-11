@@ -3,6 +3,7 @@ import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import { LIVE_RETURN_STATUS_WHERE, returnBackingNoteWhere } from "./return-backed-note";
 import { computeCreditNoteSummary } from "./credit-note-summary";
 import { numberYear } from "../common/number-year";
+import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import { isSettleAdjustedPayment } from "../invoices/settle-adjusted-payment";
 import {
   BadRequestException,
@@ -1053,6 +1054,7 @@ export class CreditNotesService {
       orderId?: string | null;
       payments?: Array<{ amount: unknown; status?: string }>;
     },
+    by: PaymentRecorder, // W-1503 K2a: STAFF + user for a manual apply, SYSTEM for the sweeps and the settle
     requestedAmount?: number,
     opts?: {
       autoApplied?: boolean;
@@ -1098,8 +1100,9 @@ export class CreditNotesService {
     // read. On a wrapped tx the proxy overrides this with the same value; harmless.
     const effectiveTenantId = opts?.tenantId ?? this.prisma.getTenantId();
     const before = await cnAudit.snapshotCreditNoteInTx(tx, cn.id); // W-1504 PR-3b
-    const ip = await tx.invoicePayment.create({
-      data: {
+    const ip = await createPaymentRowInTx(
+      tx,
+      {
         invoiceId: inv.id,
         amount: applyAmount,
         method: PaymentMethod.CREDIT_NOTE,
@@ -1108,7 +1111,8 @@ export class CreditNotesService {
         autoApplied: !!opts?.autoApplied, // SA-436: the sweep's payments; every other writer is manual
         ...(effectiveTenantId ? { tenantId: effectiveTenantId } : {}),
       },
-    });
+      by,
+    );
 
     // PR-2 review (routeflow-Lead, 2026-09-16): the status recompute must stay
     // CONFIRMED-basis (sumConfirmed), never `total - invoiceBalance` — that capacity
@@ -1173,6 +1177,7 @@ export class CreditNotesService {
     tx: any,
     invoiceId: string,
     customerId: string,
+    by: PaymentRecorder, // W-1503 K2a: the send-time sweep passes SYSTEM_RECORDER
     opts?: { excludeCreditNoteIds?: string[] },
   ): Promise<{ applied: number; invoiceStatus: InvoiceStatus | null }> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: once per call, before any loop
@@ -1219,7 +1224,7 @@ export class CreditNotesService {
       if (!(running > 0.001)) break;
       // `running` as the requested amount = a hard clamp; over-applying is
       // impossible even if the invoice re-read were stale.
-      const res = await this.applyCreditInTx(tx, tz, cn, inv, running, {
+      const res = await this.applyCreditInTx(tx, tz, cn, inv, by, running, {
         autoApplied: true,
         skipWhenUnreviewed: true,
       });
@@ -1246,7 +1251,10 @@ export class CreditNotesService {
    * `break`. Locks once, in the SA-214 order (Orders, Invoices, then the note). The memo always saved: a failed pass
    * leaves the credit on the account (`failed: true`) and never throws.
    */
-  async autoApplyMemoAcrossInvoices(creditNoteId: string): Promise<MemoAutoApplyResult> {
+  async autoApplyMemoAcrossInvoices(
+    creditNoteId: string,
+    by: PaymentRecorder,
+  ): Promise<MemoAutoApplyResult> {
     const result: MemoAutoApplyResult = {
       enabled: false,
       applications: [],
@@ -1340,7 +1348,7 @@ export class CreditNotesService {
               });
               if (!inv || !(OPEN_INVOICE_STATUSES as readonly string[]).includes(inv.status))
                 continue;
-              const res = await this.applyCreditInTx(tx, tz, cn, inv, undefined, {
+              const res = await this.applyCreditInTx(tx, tz, cn, inv, by, undefined, {
                 autoApplied: true,
                 tenantId,
                 skipWhenUnreviewed: true,
@@ -1374,6 +1382,7 @@ export class CreditNotesService {
   async applyToInvoice(
     creditNoteId: string,
     invoiceId: string,
+    by: PaymentRecorder, // W-1503 K2a: STAFF + user from the route; SYSTEM for a return's own-invoice apply
     amount?: number,
     guards: CreditApplyGuards = {},
   ) {
@@ -1444,7 +1453,7 @@ export class CreditNotesService {
             );
           }
 
-          const { applied } = await this.applyCreditInTx(tx, tz, cn, inv, amount);
+          const { applied } = await this.applyCreditInTx(tx, tz, cn, inv, by, amount);
           if (applied <= 0)
             throw cnBad(
               API_ERROR_CODES.CREDIT_NOTE_NOTHING_TO_APPLY,
@@ -2381,6 +2390,7 @@ export class CreditNotesService {
   async settleOrderCreditsInTx(
     tx: any,
     orderId: string,
+    by: PaymentRecorder, // W-1503 K2a: SYSTEM_RECORDER from every caller (an order-intent settle is automatic)
     // Effective tenant for the credit payment rows. Defaults to the request context,
     // but callers on an unwrapped tx (fire-and-forget invoice creation) MUST pass it
     // explicitly — AsyncLocalStorage is lost there, so getTenantId() returns null and
@@ -2516,7 +2526,7 @@ export class CreditNotesService {
           include: { payments: true },
         });
         if (!cn || !freshInv) break;
-        const res = await this.applyCreditInTx(tx, tz, cn, freshInv, unmet, {
+        const res = await this.applyCreditInTx(tx, tz, cn, freshInv, by, unmet, {
           tenantId,
           skipWhenUnreviewed: true,
         });

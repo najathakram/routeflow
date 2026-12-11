@@ -17,6 +17,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../orders/orders.service", () => ({ OrdersService: class OrdersService {} }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { AfterCommit } from "../common/after-commit";
 import { InvoicesService } from "./invoices.service";
@@ -296,6 +297,7 @@ describeDb("SA-1029 A-1 base-word freeze from one pre-tx read — real Postgres"
           "CASH",
           catalog,
           baseLabels,
+          TEST_RECORDER,
         ),
       );
       expect(taken.applied).toBe(96);

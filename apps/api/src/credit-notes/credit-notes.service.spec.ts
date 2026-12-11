@@ -6,6 +6,7 @@ jest.mock("../common/db-locks", () => ({
   })),
 }));
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { CreditNotesService } from "./credit-notes.service";
 import { codeOf } from "./credit-note-errors";
@@ -472,7 +473,7 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
     });
     const refusal = async () => {
       try {
-        await service.applyToInvoice("cn-r1", "inv-r1");
+        await service.applyToInvoice("cn-r1", "inv-r1", TEST_RECORDER);
       } catch (e) {
         return e;
       }
@@ -545,7 +546,7 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
       ],
     });
 
-    await service.applyToInvoice("cn-p1", "inv-p1");
+    await service.applyToInvoice("cn-p1", "inv-p1", TEST_RECORDER);
 
     // alreadyPaid = roundMoney(0.1 + 0.2) = 0.3 (float-drift-safe), VOID excluded.
     // invoiceBalance = roundMoney(1 - 0.3) = 0.7; cnRemaining (100) is not the binding
@@ -600,7 +601,7 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
       ],
     });
 
-    await service.applyToInvoice("cn-draft-cap", "inv-draft-cap");
+    await service.applyToInvoice("cn-draft-cap", "inv-draft-cap", TEST_RECORDER);
 
     expect(prisma.invoicePayment.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -634,7 +635,7 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
       payments: [{ amount: 60, status: "DRAFT" }],
     });
 
-    await service.applyToInvoice("cn-status-draft", "inv-status-draft");
+    await service.applyToInvoice("cn-status-draft", "inv-status-draft", TEST_RECORDER);
 
     // capacity = 100 - 60(DRAFT) = 40, so applyAmount = 40. Buggy basis:
     // newPaid = alreadyPaid(60, DRAFT-inclusive) + 40 = 100 -> PAID. Fixed basis:
@@ -669,7 +670,7 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
       payments: [],
     });
 
-    await service.applyToInvoice("cn-p2", "inv-p2");
+    await service.applyToInvoice("cn-p2", "inv-p2", TEST_RECORDER);
 
     expect(prisma.creditNote.update).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -701,7 +702,9 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
       appliedToInvoiceId: null,
     });
 
-    await expect(service.applyToInvoice("cn-p3", "inv-p3")).rejects.toThrow(/expired/i);
+    await expect(service.applyToInvoice("cn-p3", "inv-p3", TEST_RECORDER)).rejects.toThrow(
+      /expired/i,
+    );
     expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
     expect(prisma.creditNote.update).not.toHaveBeenCalled();
   });
@@ -757,7 +760,12 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
         ],
       });
 
-    const result = await service.autoApplyOldestCreditsInTx(prisma as any, "inv-a1", "c1");
+    const result = await service.autoApplyOldestCreditsInTx(
+      prisma as any,
+      "inv-a1",
+      "c1",
+      TEST_RECORDER,
+    );
 
     expect(prisma.creditNote.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ orderBy: { createdAt: "asc" } }),
@@ -830,7 +838,12 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
         payments: [{ amount: 50, status: "PAID" }],
       });
 
-    const result = await service.autoApplyOldestCreditsInTx(prisma as any, "inv-a2", "c1");
+    const result = await service.autoApplyOldestCreditsInTx(
+      prisma as any,
+      "inv-a2",
+      "c1",
+      TEST_RECORDER,
+    );
 
     expect(prisma.creditNote.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -860,7 +873,12 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
       payments: [{ amount: 100, status: "PAID" }],
     });
 
-    const result = await service.autoApplyOldestCreditsInTx(prisma as any, "inv-a3", "c1");
+    const result = await service.autoApplyOldestCreditsInTx(
+      prisma as any,
+      "inv-a3",
+      "c1",
+      TEST_RECORDER,
+    );
 
     expect(result).toEqual({ applied: 0, invoiceStatus: null });
     expect(prisma.creditNote.findMany).not.toHaveBeenCalled();
@@ -877,9 +895,15 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
     });
     prisma.creditNote.findMany.mockResolvedValueOnce([]); // excluded id filtered server-side
 
-    const result = await service.autoApplyOldestCreditsInTx(prisma as any, "inv-a4", "c1", {
-      excludeCreditNoteIds: ["cn-explicit"],
-    });
+    const result = await service.autoApplyOldestCreditsInTx(
+      prisma as any,
+      "inv-a4",
+      "c1",
+      TEST_RECORDER,
+      {
+        excludeCreditNoteIds: ["cn-explicit"],
+      },
+    );
 
     expect(prisma.creditNote.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -899,7 +923,7 @@ describe("CreditNotesService — P5-13 apply-math + auto-apply", () => {
     });
     prisma.creditNote.findMany.mockResolvedValueOnce([]);
 
-    await service.autoApplyOldestCreditsInTx(prisma as any, "inv-a5", "c1", {
+    await service.autoApplyOldestCreditsInTx(prisma as any, "inv-a5", "c1", TEST_RECORDER, {
       excludeCreditNoteIds: [],
     });
 
@@ -1314,7 +1338,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         payments: [],
       });
 
-      const first = await service.settleOrderCreditsInTx(prisma as any, "order-1");
+      const first = await service.settleOrderCreditsInTx(prisma as any, "order-1", TEST_RECORDER);
       expect(first).toEqual({ applied: 50, unapplied: 0 });
 
       // Re-mock as if the first apply had actually persisted: the invoice now carries
@@ -1352,7 +1376,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         },
       ]);
 
-      const second = await service.settleOrderCreditsInTx(prisma as any, "order-1");
+      const second = await service.settleOrderCreditsInTx(prisma as any, "order-1", TEST_RECORDER);
       expect(second).toEqual({ applied: 0, unapplied: 0 });
     });
 
@@ -1403,7 +1427,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         ],
       });
 
-      const result = await service.settleOrderCreditsInTx(prisma as any, "order-4");
+      const result = await service.settleOrderCreditsInTx(prisma as any, "order-4", TEST_RECORDER);
 
       expect(result.unapplied).toBe(40);
       expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
@@ -1471,7 +1495,11 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         ],
       });
 
-      const result = await service.settleOrderCreditsInTx(prisma as any, "order-shrink-draft");
+      const result = await service.settleOrderCreditsInTx(
+        prisma as any,
+        "order-shrink-draft",
+        TEST_RECORDER,
+      );
 
       // excess = (60 DRAFT + 40 PAID) - 70 = 30 — NOT 40 - 70 (negative).
       expect(result.unapplied).toBe(30);
@@ -1518,7 +1546,11 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
       });
 
       (prisma.$executeRaw as jest.Mock).mockImplementation(async () => 1); // W-1556: the capped restore matched
-      const result = await service.settleOrderCreditsInTx(prisma as any, "order-adv");
+      const result = await service.settleOrderCreditsInTx(
+        prisma as any,
+        "order-adv",
+        TEST_RECORDER,
+      );
 
       // $40 excess (100 paid - 60 total) comes back to the wallet.
       expect(result.unapplied).toBe(40);
@@ -1580,7 +1612,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
       });
 
       (prisma.$executeRaw as jest.Mock).mockImplementation(async () => 1); // W-1556: the capped restore matched
-      await service.settleOrderCreditsInTx(prisma as any, "order-adv-2");
+      await service.settleOrderCreditsInTx(prisma as any, "order-adv-2", TEST_RECORDER);
 
       const rawCall = prisma.$executeRaw.mock.calls.find((args: any) =>
         args[0].join("?").includes("AdvancePayment"),
@@ -1632,7 +1664,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
       );
 
       const err = await service
-        .settleOrderCreditsInTx(prisma as any, "order-adv-rev")
+        .settleOrderCreditsInTx(prisma as any, "order-adv-rev", TEST_RECORDER)
         .catch((e: unknown) => e);
       expect(err).toBeInstanceOf(ConflictException);
       expect((err as ConflictException).getResponse()).toMatchObject({
@@ -1689,7 +1721,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
         payments: [],
       });
 
-      const result = await service.settleOrderCreditsInTx(prisma as any, "order-5");
+      const result = await service.settleOrderCreditsInTx(prisma as any, "order-5", TEST_RECORDER);
 
       expect(result.applied).toBe(20); // min(30 requested, 20 remaining, 50 balance)
       expect(prisma.invoicePayment.create).toHaveBeenCalledWith(
@@ -1711,7 +1743,7 @@ describe("CreditNotesService — order credit-note intents (unapply / settle / v
       ]);
       prisma.invoice.findMany.mockResolvedValueOnce([]);
 
-      const result = await service.settleOrderCreditsInTx(prisma as any, "order-9");
+      const result = await service.settleOrderCreditsInTx(prisma as any, "order-9", TEST_RECORDER);
 
       expect(result).toEqual({ applied: 0, unapplied: 0 });
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();

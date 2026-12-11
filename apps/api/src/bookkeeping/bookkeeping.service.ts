@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import { toCollectByCustomer, toCollectState } from "../invoices/to-collect";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { aiKeyRefusedException, aiNotAvailableException } from "../common/ai-key-failure";
@@ -52,6 +53,7 @@ import {
   fetchAccrualNetSales,
   fetchAccrualNetSalesByCustomer,
   fetchBadDebtExpense,
+  fetchBadDebtTotals,
   fetchCostIndex,
   fetchInvoicedSaleLines,
   fetchProductCostFacts,
@@ -263,11 +265,16 @@ export class BookkeepingService implements OnModuleInit {
    * Row 498: the same reference predicate and `payment-ref` lock as the invoice writers (payment-ref-dedupe.ts); this
    * ledger writer has no SA-824 key, so its single payment row is its own attempt.
    */
-  recordPayment(id: string, dto: RecordPaymentDto, opts?: PaymentRefOpts) {
-    return withPaymentRefLock(this.prisma, dto, () => this.writeLedgerPayment(id, dto, opts));
+  recordPayment(id: string, dto: RecordPaymentDto, by: PaymentRecorder, opts?: PaymentRefOpts) {
+    return withPaymentRefLock(this.prisma, dto, () => this.writeLedgerPayment(id, dto, by, opts));
   }
 
-  private async writeLedgerPayment(id: string, dto: RecordPaymentDto, opts?: PaymentRefOpts) {
+  private async writeLedgerPayment(
+    id: string,
+    dto: RecordPaymentDto,
+    by: PaymentRecorder,
+    opts?: PaymentRefOpts,
+  ) {
     // B1602: CREDIT_NOTE / ADVANCE are written only by the dedicated apply actions (they debit the source balance): refused
     // with the invoice record's message, before any read or write.
     if ((dto.method as string) === "CREDIT_NOTE" || (dto.method as string) === "ADVANCE") {
@@ -337,8 +344,9 @@ export class BookkeepingService implements OnModuleInit {
         { method: dto.method },
         PaymentStatus.PAID,
       );
-      const recorded = await tx.invoicePayment.create({
-        data: {
+      const recorded = await createPaymentRowInTx(
+        tx,
+        {
           invoiceId: id,
           amount: paymentAmount,
           method: dto.method as any,
@@ -348,7 +356,8 @@ export class BookkeepingService implements OnModuleInit {
           paidAt,
           checkStatus: dto.method === "CHECK" ? CheckStatus.RECORDED : null,
         },
-      });
+        by,
+      );
       await refGuard.recorded(tx, [recorded?.id], id);
       // W-769: the confirmed basis stays (REG-B11); the unconfirmed rows this real money displaced are flagged
       await flagUnconfirmedOverReserved(
@@ -1958,7 +1967,7 @@ export class BookkeepingService implements OnModuleInit {
   async getBadDebtsReport(from?: string, to?: string) {
     const { zone, fromDate, toDate } = await this.reportPeriod(from, to, { allTime: true });
 
-    const [invoices, expense] = await Promise.all([
+    const [invoices, totals] = await Promise.all([
       // census: I bad debt: a write-off after cutover is a real expense (lead 12-06)
       this.prisma.forTenant().invoice.findMany({
         where: { status: InvoiceStatus.WRITTEN_OFF },
@@ -1974,7 +1983,7 @@ export class BookkeepingService implements OnModuleInit {
       // B456/Fable review of #791: this is the P&L's pre-tax, windowed
       // expense figure — NOT the same number as `total` below, which is the
       // gross balance the `data` rows sum to (what the web footer displays).
-      fetchBadDebtExpense(
+      fetchBadDebtTotals(
         this.prisma.forTenant(),
         this.requireTenantId(),
         { gte: fromDate, lte: toDate },
@@ -2001,7 +2010,8 @@ export class BookkeepingService implements OnModuleInit {
       // Gross — Σ balance over `data`, so the web footer always equals the
       // column it's summing. Never the pre-tax/windowed `expense` figure.
       total: roundMoney(data.reduce((sum, d) => sum + d.balance, 0)),
-      expense,
+      expense: totals.preTax,
+      periodTotals: totals,
     };
   }
 

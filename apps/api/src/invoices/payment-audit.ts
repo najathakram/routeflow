@@ -6,7 +6,7 @@ import { auditActorOf, type AuditActor } from "../audit/request-actor";
  * W-1503 H-2 (SA-1549 D2): the `payment.*` audit rows. Every edit, void and bounce of an `InvoicePayment` writes ONE row
  * through `auditPaymentEvent`, inside the writer's own transaction, so the row commits or rolls back with the change.
  * The entity is `{ type: "payment", id: <payment id> }`, so the `[entityType, entityId]` index serves the history read.
- * Until H-5 adds `voidedById` / `voidReason`, the actor and the void reason live only in this row.
+ * K2a stamps `voidedById` / `voidReason` on rows voided from then on; older voids keep the actor and reason only in this row.
  */
 
 /** Why a payment became VOID. TEXT in H-5's column with no DB CHECK, so a new reason is a row here, not a migration. */
@@ -14,16 +14,17 @@ export const PAYMENT_VOID_REASON_VALUES = [
   "STAFF_VOID",
   "BOUNCED",
   "SALE_VOIDED",
-  "SOURCE_BOUNCED", // reserved for Q5
+  "SOURCE_BOUNCED", // W-1899: a use of the kept credit of a receipt whose check bounced (check-bounce.ts)
   "SOURCE_VOIDED", // W-1899: a use of the kept credit of a receipt a staff void took back
   "MISAPPLIED", // W-1899: the money arrived but went on the wrong invoice; the receipt's kept credit stays
+  "REPAIR", // W-1503 K2a: a repair script voided the row by hand (scripts/repair-*.mjs); voidedById stays NULL
 ] as const;
 export type PaymentVoidReason = (typeof PAYMENT_VOID_REASON_VALUES)[number];
 
 /** What a void writer is told: the reason (required) and who did it. */
 export type PaymentVoidWhy = { reason: PaymentVoidReason; actor: AuditActor };
 
-export type PaymentAuditKind = "edited" | "voided" | "bounced";
+export type PaymentAuditKind = "edited" | "voided" | "bounced" | "recorded-by-support";
 
 /** The audited columns. No image key, no customer field: what moved money or its state. */
 export const PAYMENT_AUDIT_FIELDS = [
@@ -64,10 +65,14 @@ export function paymentAuditSnapshot(row: Record<string, unknown>): Snapshot {
 /** The actor of a payment row: the signed-in staff user handed to the writer (body: audit/request-actor.ts). */
 export const paymentAuditActor = auditActorOf;
 
-const ACTION: Record<PaymentAuditKind, "payment.edited" | "payment.voided" | "payment.bounced"> = {
+const ACTION: Record<
+  PaymentAuditKind,
+  "payment.edited" | "payment.voided" | "payment.bounced" | "payment.recorded-by-support"
+> = {
   edited: "payment.edited",
   voided: "payment.voided",
   bounced: "payment.bounced",
+  "recorded-by-support": "payment.recorded-by-support", // W-1503 K2a: the payment row door, under a support actor
 };
 
 /**
@@ -106,7 +111,7 @@ export async function auditPaymentEvent(
     action: ACTION[input.kind],
     entity: { type: "payment", id: input.paymentId },
     actor: input.actor,
-    before: pick(b),
+    before: input.kind === "recorded-by-support" ? null : pick(b), // a recording has no before
     after: pick(a),
     reason: input.reason ?? null,
     refs: [
@@ -132,14 +137,14 @@ export const staffVoid = (user: Principal): PaymentVoidWhy => ({
 });
 
 /**
- * An edit's `data`, dated: an edit INTO VOID stamps `voidedAt` (`voidDateOf` reads it); a reopen out of VOID clears it.
+ * An edit's `data`, dated: an edit INTO VOID stamps `voidedAt` (`voidDateOf` reads it); a reopen out of VOID clears it with `voidedById` and `voidReason` (the audit rows keep the history).
  * Any other edit is returned unchanged.
  */
 export function withVoidStamp<D extends { status?: unknown }>(fromStatus: unknown, data: D) {
   // scan-ok: draft-payment-not-void — one row's own status transition (stored -> written), never a sibling sum.
   if (data.status === "VOID" && fromStatus !== "VOID") return { ...data, voidedAt: new Date() };
   if (fromStatus === "VOID" && data.status !== undefined && data.status !== "VOID")
-    return { ...data, voidedAt: null };
+    return { ...data, voidedAt: null, voidedById: null, voidReason: null }; // a live row never says who voided it
   return data;
 }
 

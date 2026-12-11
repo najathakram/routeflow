@@ -56,6 +56,7 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { NumberingService } from "../import/numbering.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
+import { SYSTEM_RECORDER } from "./payment-row-writer";
 
 const ORDER_ID = "ord-f07-settle-1";
 const INVOICE_ID = "inv-f07-settle-1";
@@ -198,11 +199,16 @@ describe("InvoicesService — send()/sendEmail() settle-before-sweep (TP-INV)", 
 
     // Call-order oracle: settle runs BEFORE the oldest-first sweep (B108), on the issuing send.
     expect(callLog).toEqual(["settleOrderCreditsInTx", "autoApplyOldestCreditsInTx"]);
-    expect(creditNotes.settleOrderCreditsInTx).toHaveBeenCalledWith(expect.anything(), ORDER_ID);
+    expect(creditNotes.settleOrderCreditsInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      ORDER_ID,
+      SYSTEM_RECORDER,
+    );
     expect(creditNotes.autoApplyOldestCreditsInTx).toHaveBeenCalledWith(
       expect.anything(),
       INVOICE_ID,
       CUSTOMER_ID,
+      SYSTEM_RECORDER,
       expect.objectContaining({ excludeCreditNoteIds: [EXPLICIT_CREDIT_NOTE_ID] }),
     );
   });
@@ -233,11 +239,16 @@ describe("InvoicesService — send()/sendEmail() settle-before-sweep (TP-INV)", 
     expect(settleTx[0]).not.toBe(settleTx[1]);
     expect(sweepTx[0]).toBe(settleTx[0]);
     expect(sweepTx[1]).toBe(settleTx[1]);
-    expect(creditNotes.settleOrderCreditsInTx).toHaveBeenCalledWith(expect.anything(), ORDER_ID);
+    expect(creditNotes.settleOrderCreditsInTx).toHaveBeenCalledWith(
+      expect.anything(),
+      ORDER_ID,
+      SYSTEM_RECORDER,
+    );
     expect(creditNotes.autoApplyOldestCreditsInTx).toHaveBeenCalledWith(
       expect.anything(),
       INVOICE_ID,
       CUSTOMER_ID,
+      SYSTEM_RECORDER,
       expect.objectContaining({ excludeCreditNoteIds: [EXPLICIT_CREDIT_NOTE_ID] }),
     );
   });

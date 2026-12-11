@@ -292,6 +292,13 @@ describeDb("SA-762r: void a counter sale, real Postgres", () => {
       audits: 1,
       cancelMovements: 1,
     });
+    // K2a: both tender rows carry SALE_VOIDED and the actor in the COLUMNS
+    const voided = await prisma.invoicePayment.findMany({
+      where: { invoice: { orderId: s.order.id } },
+      select: { voidReason: true, voidedById: true },
+    });
+    expect(voided).toHaveLength(2);
+    for (const v of voided) expect(v).toEqual({ voidReason: "SALE_VOIDED", voidedById: s.user.id });
     const audit = await prisma.auditLog.findFirst({
       where: { tenantId: s.tenantId, action: "counter-sale.voided", entityId: s.order.id },
     });

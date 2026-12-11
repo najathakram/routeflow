@@ -21,6 +21,7 @@
  * `assertTestTenant`; afterAll deletes what this run made.
  */
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { spawnSync } from "child_process";
 import path from "path";
 import { Client } from "pg";
@@ -189,7 +190,9 @@ describeDb("B1665: dead-invoice write-off checks (real Postgres)", () => {
   /** The REAL apply writer: writes the CREDIT_NOTE InvoicePayment and moves the memo's amountUsed. */
   const applyCredit = async (s: Seed, invoiceId: string): Promise<string> => {
     const cnId = await memo(s);
-    await tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(cnId, invoiceId, 40));
+    await tenantCtx.run(s.tenantId, () =>
+      creditNotes.applyToInvoice(cnId, invoiceId, TEST_RECORDER, 40),
+    );
     const row = await prisma.invoicePayment.findFirstOrThrow({
       where: { invoiceId, method: "CREDIT_NOTE", status: { not: "VOID" } },
     });

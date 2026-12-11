@@ -35,7 +35,8 @@ import { bindOpeningCustomers } from "./opening-binding";
 
 /** IF-3a: the tenant key that turns the opening-balances step on (a config row; unset = off). */
 export const OPENING_BALANCES_FEATURE = "import_opening_balances";
-export const OPENING_ITEMS_NOTICE = "Staged, not posted: customers do not see this yet";
+export const OPENING_ITEMS_NOTICE =
+  "Ready to review. Nothing is in your books yet. Check the held items, then confirm.";
 
 const dead = [...DEAD_BATCH_STATUSES];
 
@@ -165,7 +166,8 @@ export class OpeningItemsService {
       if (live?.status === "CONFIRMED") {
         throw new ConflictException({
           code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE,
-          message: "The opening balances were already confirmed; add a late item one at a time.",
+          message:
+            "Opening balances are already posted. Add a missed invoice from the customer's page.",
         });
       }
       const batch = live

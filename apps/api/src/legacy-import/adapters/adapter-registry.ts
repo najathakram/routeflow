@@ -7,8 +7,9 @@ export type { SourceAdapter, AdaptInput } from "./adapter-types";
 export type ResolveResult = { ok: true; adapter: SourceAdapter } | { ok: false; message: string };
 
 export const UNKNOWN_SHAPE_MESSAGE =
-  "This file's columns do not match any supported QuickBooks export layout.";
-const AMBIGUOUS_SHAPE_MESSAGE = "This file's columns match more than one supported layout.";
+  "We can't read this report. Export Sales by Customer Detail from QuickBooks Desktop as CSV, then upload it again.";
+const AMBIGUOUS_SHAPE_MESSAGE =
+  "We couldn't tell which report this is. Export it again with the default columns.";
 
 export interface AdapterRegistry {
   readonly adapters: readonly SourceAdapter[];

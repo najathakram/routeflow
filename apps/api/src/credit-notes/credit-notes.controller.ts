@@ -20,6 +20,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { CreditNotesService } from "./credit-notes.service";
+import { SYSTEM_RECORDER, recorderOf } from "../invoices/payment-row-writer";
 import { CreditNoteReissueService } from "./credit-note-reissue.service";
 import { ReissueCreditNoteDto } from "./dto/reissue-credit-note.dto";
 import { CreateCreditNoteDto } from "./dto/create-credit-note.dto";
@@ -55,7 +56,10 @@ export class CreditNotesController {
     const cn = await this.creditNotesService.create(dto, {}, { idempotencyKey });
     return {
       ...cn,
-      autoApplyResult: await this.creditNotesService.autoApplyMemoAcrossInvoices(cn.id),
+      autoApplyResult: await this.creditNotesService.autoApplyMemoAcrossInvoices(
+        cn.id,
+        SYSTEM_RECORDER,
+      ),
     };
   }
 
@@ -101,11 +105,18 @@ export class CreditNotesController {
     @Body() body: ApplyCreditNoteDto,
     // IF-2c0: optional, keyed per credit note; a replay returns the invoice and applies nothing.
     @Headers("idempotency-key") idempotencyKey: string | undefined,
+    @CurrentUser() user: JwtPayload,
   ) {
-    return this.creditNotesService.applyToInvoice(id, body.invoiceId, body.amount, {
-      idempotencyKey,
-      expectedInvoiceUpdatedAt: body.expectedInvoiceUpdatedAt,
-    });
+    return this.creditNotesService.applyToInvoice(
+      id,
+      body.invoiceId,
+      recorderOf(user, "STAFF"),
+      body.amount,
+      {
+        idempotencyKey,
+        expectedInvoiceUpdatedAt: body.expectedInvoiceUpdatedAt,
+      },
+    );
   }
 
   @Post(":id/void")

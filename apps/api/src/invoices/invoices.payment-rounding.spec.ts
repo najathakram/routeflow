@@ -28,6 +28,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { InvoiceStatus } from "@prisma/client";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -200,7 +201,9 @@ describe("InvoicesService — every payment write rounds (#2293)", () => {
 
     it("writes the rounded amount and computes the status from it (10.005 fully pays 10.01)", async () => {
       seedInvoice(10.01, []);
-      await service.recordPayment("inv-1", { amount: 10.005, method: "CASH" } as any);
+      await service.recordPayment("inv-1", { amount: 10.005, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+      });
       expect(created().amount).toBe(10.01);
       expect(invoiceData().status).toBe(InvoiceStatus.PAID);
     });
@@ -208,7 +211,9 @@ describe("InvoicesService — every payment write rounds (#2293)", () => {
     it("checks remaining capacity against the rounded amount (10.004 fits a 10.00 invoice)", async () => {
       seedInvoice(10, []);
       await expect(
-        service.recordPayment("inv-1", { amount: 10.004, method: "CASH" } as any),
+        service.recordPayment("inv-1", { amount: 10.004, method: "CASH" } as any, {
+          by: TEST_RECORDER,
+        }),
       ).resolves.toBeDefined();
       expect(created().amount).toBe(10);
     });
@@ -218,30 +223,42 @@ describe("InvoicesService — every payment write rounds (#2293)", () => {
         { id: "pay-2", status: "PAID", amount: 10 },
         { id: "pay-3", status: "DRAFT", amount: 10 },
       ]);
-      await service.recordPayment("inv-1", { amount: 10.004, method: "CASH" } as any);
+      await service.recordPayment("inv-1", { amount: 10.004, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+      });
       expect(created().amount).toBe(10);
       expect(invoiceData().status).toBe(InvoiceStatus.PARTIAL);
     });
 
     it("bankCharges: rounded; an explicit null stays null; absent stays absent", async () => {
       seedInvoice(100, []);
-      await service.recordPayment("inv-1", {
-        amount: 5,
-        method: "CASH",
-        bankCharges: 0.3333,
-      } as any);
+      await service.recordPayment(
+        "inv-1",
+        {
+          amount: 5,
+          method: "CASH",
+          bankCharges: 0.3333,
+        } as any,
+        { by: TEST_RECORDER },
+      );
       expect(created().bankCharges).toBe(0.33);
 
       prisma.invoicePayment.create.mockClear();
-      await service.recordPayment("inv-1", {
-        amount: 5,
-        method: "CASH",
-        bankCharges: null,
-      } as any);
+      await service.recordPayment(
+        "inv-1",
+        {
+          amount: 5,
+          method: "CASH",
+          bankCharges: null,
+        } as any,
+        { by: TEST_RECORDER },
+      );
       expect(created().bankCharges).toBeNull();
 
       prisma.invoicePayment.create.mockClear();
-      await service.recordPayment("inv-1", { amount: 5, method: "CASH" } as any);
+      await service.recordPayment("inv-1", { amount: 5, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+      });
       expect(created().bankCharges).toBeUndefined();
     });
   });
@@ -272,7 +289,7 @@ describe("InvoicesService — every payment write rounds (#2293)", () => {
             { invoiceId: "inv-1", amount: 10 },
           ],
         } as any,
-        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+        { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       );
       expect(createdAt(0).bankCharges).toBe(0.33);
       expect(createdAt(1).bankCharges).toBe(0.33);
@@ -286,7 +303,7 @@ describe("InvoicesService — every payment write rounds (#2293)", () => {
           bankCharges: null,
           allocations: [{ invoiceId: "inv-1", amount: 10 }],
         } as any,
-        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+        { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       );
       expect(createdAt(0).bankCharges).toBeNull();
     });

@@ -38,6 +38,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { InvoicesService } from "../invoices/invoices.service";
@@ -288,7 +289,7 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, [
           { creditNoteId: intentNoteId, amount: 40 },
         ]);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
 
@@ -397,7 +398,9 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
     await tenantCtx.run(tenantId, () => invoices.send(invoiceId, { allowPreDelivery: true }));
     expect(await activePaymentsFor(noteId, invoiceId)).toHaveLength(0);
 
-    await tenantCtx.run(tenantId, () => creditNotes.applyToInvoice(noteId, invoiceId));
+    await tenantCtx.run(tenantId, () =>
+      creditNotes.applyToInvoice(noteId, invoiceId, TEST_RECORDER),
+    );
     let inv = await prisma.invoice.findUnique({ where: { id: invoiceId } });
     expect(inv?.status).toBe("PAID");
 
@@ -442,7 +445,7 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, [
           { creditNoteId: noteId, amount: 60 },
         ]);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
     expect(roundSum(await activePaymentsFor(noteId, invoiceId))).toBe(40);
@@ -454,7 +457,9 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
     expect(Number(link!.amount)).toBe(20); // the intent survives, shrunk
 
     await tenantCtx.run(tenantId, () =>
-      prisma.tenantTransaction((tx) => creditNotes.settleOrderCreditsInTx(tx, order.id)),
+      prisma.tenantTransaction((tx) =>
+        creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER),
+      ),
     );
 
     expect(await activePaymentsFor(noteId, invoiceId)).toHaveLength(0);
@@ -468,13 +473,17 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
     const invoiceId = await seedDraftInvoice(tenantId, customerId, 40);
     const noteId = await seedOpenCredit(tenantId, customerId, 40);
 
-    await tenantCtx.run(tenantId, () => creditNotes.applyToInvoice(noteId, invoiceId));
+    await tenantCtx.run(tenantId, () =>
+      creditNotes.applyToInvoice(noteId, invoiceId, TEST_RECORDER),
+    );
     await tenantCtx.run(tenantId, () =>
       creditNotes.unapplyFromInvoice(noteId, invoiceId, randomUUID()),
     );
     expect(await blocksFor(noteId)).toHaveLength(1);
 
-    await tenantCtx.run(tenantId, () => creditNotes.applyToInvoice(noteId, invoiceId));
+    await tenantCtx.run(tenantId, () =>
+      creditNotes.applyToInvoice(noteId, invoiceId, TEST_RECORDER),
+    );
 
     expect(await blocksFor(noteId)).toHaveLength(0);
     const pays = await activePaymentsFor(noteId, invoiceId);
@@ -496,7 +505,7 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, [
           { creditNoteId: noteId, amount: 40 },
         ]);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
     expect(roundSum(await activePaymentsFor(noteId, invoiceId))).toBe(40);
@@ -506,7 +515,7 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, [
           { creditNoteId: noteId, amount: 25 },
         ]);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
 
@@ -528,7 +537,7 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, [
           { creditNoteId: noteId, amount: 40 },
         ]);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
     expect(roundSum(await activePaymentsFor(noteId, invoiceId))).toBe(40);
@@ -536,7 +545,7 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
     await tenantCtx.run(tenantId, () =>
       prisma.tenantTransaction(async (tx) => {
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, []);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
     expect(await activePaymentsFor(noteId, invoiceId)).toHaveLength(0);
@@ -564,13 +573,13 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, [
           { creditNoteId: noteId, amount: 40 },
         ]);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
     await tenantCtx.run(tenantId, () =>
       prisma.tenantTransaction(async (tx) => {
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, []);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
     expect(await blocksFor(noteId)).toHaveLength(1);
@@ -580,7 +589,7 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, [
           { creditNoteId: noteId, amount: 40 },
         ]);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
 
@@ -609,13 +618,13 @@ describeDb("SA-436/SA-436a credit-note auto-apply gate, blocks and exclusions (#
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, [
           { creditNoteId: noteId, amount: 80 },
         ]);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
     await tenantCtx.run(tenantId, () =>
       prisma.tenantTransaction(async (tx) => {
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, []);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
 

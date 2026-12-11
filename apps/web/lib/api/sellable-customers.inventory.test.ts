@@ -29,4 +29,16 @@ describe("W-1908: every sale-starting picker uses useSellableCustomers", () => {
     );
     expect(src).toMatch(/<CustomerSearch[^>]*scope="all"/);
   });
+
+  // W-1909: the change-customer dialog picks a customer to bill an existing invoice to; an inactive one cannot be billed.
+  it("components/invoices/ChangeCustomerDialog.tsx", () => {
+    const src = readFileSync(
+      join(__dirname, "..", "..", "components", "invoices", "ChangeCustomerDialog.tsx"),
+      "utf8",
+    );
+    expect(src).toMatch(
+      /^import\s*\{[^}]*\buseSellableCustomers\b[^}]*\}\s*from\s*"@\/lib\/api\/sellable-customers"/m,
+    );
+    expect(src).not.toMatch(/\buseCustomers\(/);
+  });
 });

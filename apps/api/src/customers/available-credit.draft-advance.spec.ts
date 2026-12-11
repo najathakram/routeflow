@@ -4,6 +4,7 @@
  * the pure filter keeps the row. Mocked at the module boundary (`forTenant()` / the tenant transaction).
  */
 import "reflect-metadata";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Test } from "@nestjs/testing";
 import { BadRequestException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
@@ -114,7 +115,12 @@ describe("B1385: an unconfirmed payment's leftover is not spendable credit", () 
 
   describe("applyAdvancePaymentToInvoice", () => {
     const run = () =>
-      (service as any).applyAdvancePaymentToInvoice("ap-1", { invoiceId: "inv-1" }, "cust-1");
+      (service as any).applyAdvancePaymentToInvoice(
+        "ap-1",
+        { invoiceId: "inv-1" },
+        "cust-1",
+        TEST_RECORDER,
+      );
 
     beforeEach(() => {
       prisma.advancePayment.findUnique.mockResolvedValue(sourced());

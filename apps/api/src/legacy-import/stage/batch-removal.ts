@@ -96,10 +96,11 @@ export function keptForOthersMessage(k: KeptForOthers): string {
   const names = k.batches
     .map((b) => `${b.fileName ?? "an import"}, uploaded ${b.uploadedAt.toISOString().slice(0, 10)}`)
     .join("; ");
+  if (!k.holderPosted) {
+    return `Another import is waiting on this one. Remove ${names} first, or keep both.`;
+  }
   const head = `Another import has documents it skipped during staging${docs}: ${names}.`;
-  return k.holderPosted
-    ? `${head} That import is already posted and cannot be removed, so this import cannot be removed either.`
-    : `${head} This import cannot be removed while that one exists. Remove that import first, or keep this one.`;
+  return `${head} That import is already posted and cannot be removed, so this import cannot be removed either.`;
 }
 
 /**

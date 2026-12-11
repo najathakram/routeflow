@@ -21,6 +21,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -158,7 +159,7 @@ describe("InvoicesService — B763", () => {
           { invoiceId: "inv-1", amount: 33.33 },
         ],
       } as any,
-      { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+      { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
     );
 
     expect(prisma.advancePayment.create).toHaveBeenCalledWith(
@@ -212,6 +213,7 @@ describe("InvoicesService — B763", () => {
         "CASH",
         null,
         null,
+        TEST_RECORDER,
       );
 
       expect(prisma.advancePayment.create).toHaveBeenCalledWith(

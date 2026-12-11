@@ -9,6 +9,7 @@
  * Throwaway `qa-*` tenants (assertTestTenant); afterAll deletes what it made. Runs on the DB lane.
  */
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { Client } from "pg";
 import { InvoiceStatus } from "@prisma/client";
@@ -177,7 +178,7 @@ describeDb("#2262 import payments + Invoice row in one transaction (real Postgre
     breakNextTx("invoice", "update"); // the status write, AFTER the payment create in the same tx
     const csv = `Invoice Number,Amount Applied to Invoice,Mode,Date\nINV-${YEAR}-7001,100,Cash,${YEAR}-01-02\n`;
     const result = await tenantCtx.run(tenantId, () =>
-      importService.importPayments(Buffer.from(csv), "user-1"),
+      importService.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER),
     );
     expect(result.imported).toBe(0);
     expect(await prisma.invoicePayment.count({ where: { invoiceId: inv.id } })).toBe(0);
@@ -191,7 +192,7 @@ describeDb("#2262 import payments + Invoice row in one transaction (real Postgre
     const number = `INV-${YEAR}-7101`;
     const csv = `Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n${number},QA Import Co,2026-09-15,100,0,Paid\n`;
     const result = await tenantCtx.run(tenantId, () =>
-      importService.importInvoices(Buffer.from(csv), "user-1"),
+      importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER),
     );
     expect(result.imported).toBe(0);
     expect(await prisma.invoice.count({ where: { tenantId, invoiceNumber: number } })).toBe(0);
@@ -202,7 +203,7 @@ describeDb("#2262 import payments + Invoice row in one transaction (real Postgre
     const inv = await seedInvoice(tenantId, customerId, `INV-${YEAR}-7201`);
     const csv = `Invoice Number,Amount Applied to Invoice,Mode,Date\nINV-${YEAR}-7201,100,Cash,${YEAR}-01-02\n`;
     const result = await tenantCtx.run(tenantId, () =>
-      importService.importPayments(Buffer.from(csv), "user-1"),
+      importService.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER),
     );
     expect(result.imported).toBe(1);
     expect(await prisma.invoicePayment.count({ where: { invoiceId: inv.id } })).toBe(1);
@@ -229,7 +230,7 @@ describeDb("#2262 import payments + Invoice row in one transaction (real Postgre
     });
     const csv = `Invoice Number,Amount Applied to Invoice,Mode,Date,InvoicePayment ID\nINV-${YEAR}-7301,100,Cash,${YEAR}-01-02,${zohoId}\n`;
     const result = await tenantCtx.run(tenantId, () =>
-      importService.importPayments(Buffer.from(csv), "user-1"),
+      importService.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER),
     );
     // Before the fix: imported 0, skipped 1 (the VOID row was taken for the duplicate).
     expect({ imported: result.imported, skipped: result.skipped }).toEqual({
@@ -259,7 +260,7 @@ describeDb("#2262 import payments + Invoice row in one transaction (real Postgre
     });
     const csv = `Invoice Number,Amount Applied to Invoice,Mode,Date,InvoicePayment ID\nINV-${YEAR}-7302,100,Cash,${YEAR}-01-02,${zohoId}\n`;
     const result = await tenantCtx.run(tenantId, () =>
-      importService.importPayments(Buffer.from(csv), "user-1"),
+      importService.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER),
     );
     expect({ imported: result.imported, skipped: result.skipped }).toEqual({
       imported: 0,
@@ -280,7 +281,7 @@ describeDb("#2262 import payments + Invoice row in one transaction (real Postgre
       const pid = (await t2.query("SELECT pg_backend_pid() AS pid")).rows[0].pid;
       const csv = `Invoice Number,Amount Applied to Invoice,Mode,Date\nINV-${YEAR}-7301,100,Cash,${YEAR}-01-02\n`;
       const t1 = tenantCtx.run(tenantId, () =>
-        importService.importPayments(Buffer.from(csv), "user-1"),
+        importService.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER),
       );
       // ENTRY CONDITION (SA-E17), proven not timed: the import's per-row tx is BLOCKED on T2's
       // Invoice row lock (it pre-read the invoice as SENT, by number, before the lock).

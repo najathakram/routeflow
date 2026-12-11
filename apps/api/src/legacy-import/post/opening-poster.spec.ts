@@ -938,7 +938,11 @@ describe("postOpeningChunk", () => {
       s.staged.rows = [row("c-1", { kind: "CREDIT_MEMO", balance: 5 }), row("c-1")];
       const actor = { userId: "owner-1", impersonatedBy: "support-9", via: "IMPORT" as const };
       await postOpeningChunk(s.deps(), run({ actor }));
-      expect((createAdvanceInTx as jest.Mock).mock.calls[0][2].actor).toEqual(actor);
+      expect((createAdvanceInTx as jest.Mock).mock.calls[0][2]).toEqual({
+        via: "IMPORT",
+        userId: "owner-1",
+      });
+      expect((createAdvanceInTx as jest.Mock).mock.calls[0][3].actor).toEqual(actor);
       expect(rowsOf()[0].actor).toEqual(actor);
     });
 
@@ -946,7 +950,7 @@ describe("postOpeningChunk", () => {
       const s = makeStore();
       s.staged.rows = [row("c-1", { kind: "CREDIT_MEMO", balance: 5 }), row("c-1")];
       await postOpeningChunk(s.deps(), run());
-      const audit = (createAdvanceInTx as jest.Mock).mock.calls[0][2];
+      const audit = (createAdvanceInTx as jest.Mock).mock.calls[0][3];
       expect(audit).toMatchObject({ via: "IMPORT", actor: { userId: "u-1", via: "IMPORT" } });
     });
 

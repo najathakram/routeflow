@@ -19,6 +19,7 @@
  */
 
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Test } from "@nestjs/testing";
 import { PrismaService, isTxClient } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -230,7 +231,7 @@ describeDb("commission sync inside a caller tx — real Postgres (#2201, SA-392/
   it("(d) control: applyToInvoice's sync joins the caller tx, RELEASEs, and books from the UNCOMMITTED credit", async () => {
     const { tenantId, invoice, cn } = await seed("control");
 
-    await inTenant(tenantId, () => creditNotes.applyToInvoice(cn.id, invoice.id));
+    await inTenant(tenantId, () => creditNotes.applyToInvoice(cn.id, invoice.id, TEST_RECORDER));
 
     const c = await counts(tenantId);
     expect(c.creditPayments.map((p) => Number(p.amount))).toEqual([40]);
@@ -245,7 +246,7 @@ describeDb("commission sync inside a caller tx — real Postgres (#2201, SA-392/
     const { tenantId, invoice, cn } = await seed("conflict");
     const fireAt = await setMode(tenantId, "conflict_once");
 
-    await inTenant(tenantId, () => creditNotes.applyToInvoice(cn.id, invoice.id));
+    await inTenant(tenantId, () => creditNotes.applyToInvoice(cn.id, invoice.id, TEST_RECORDER));
 
     // attempt 1 raised at fireAt, attempt 2 passed at fireAt + 1: the tx re-ran
     expect(await seqLastValue()).toBe(fireAt + 1);
@@ -266,7 +267,7 @@ describeDb("commission sync inside a caller tx — real Postgres (#2201, SA-392/
 
     // applyToInvoice reads the invoice back AFTER the sync (its later statement) and returns it.
     const result: any = await inTenant(tenantId, () =>
-      creditNotes.applyToInvoice(cn.id, invoice.id),
+      creditNotes.applyToInvoice(cn.id, invoice.id, TEST_RECORDER),
     );
 
     expect(result?.id).toBe(invoice.id);

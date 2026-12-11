@@ -10,6 +10,7 @@ jest.mock("./invoice-pdf.service", () => ({
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { readFileSync } from "fs";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { join } from "path";
 import { BadRequestException, ForbiddenException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
@@ -124,7 +125,7 @@ describe("W-1474 R3: staff method rules on record and edit", () => {
     "%s is still refused on record, nothing written",
     async (m) => {
       const e = await service
-        .recordPayment("inv-1", { amount: 30, method: m } as any)
+        .recordPayment("inv-1", { amount: 30, method: m } as any, { by: TEST_RECORDER })
         .catch((x) => x);
       expect(e).toBeInstanceOf(BadRequestException);
       expect(e.message).toMatch(/dedicated 'Apply Credit Note' or 'Apply Advance Payment'/);
@@ -150,7 +151,9 @@ describe("W-1474 R3: staff method rules on record and edit", () => {
 
   it("a payment by a switched-off method is still recorded (hide-only; no server refusal)", async () => {
     // Whatever a business switched off, the staff writers never read the list: CHECK records as today.
-    await service.recordPayment("inv-1", { amount: 30, method: "CHECK" } as any);
+    await service.recordPayment("inv-1", { amount: 30, method: "CHECK" } as any, {
+      by: TEST_RECORDER,
+    });
     expect((prisma as any).invoicePayment.create).toHaveBeenCalledTimes(1);
     for (const f of ["invoices.service.ts", "standalone-payment-writer.ts"]) {
       expect(readFileSync(join(__dirname, f), "utf8")).not.toMatch(/invoicing\.paymentMethods/);

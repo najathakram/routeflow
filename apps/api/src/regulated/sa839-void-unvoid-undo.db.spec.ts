@@ -21,6 +21,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "../invoices/invoices.service";
 import { InvoicePdfService } from "../invoices/invoice-pdf.service";
@@ -588,7 +589,7 @@ describeDb("SA-839: regulated ledger void / unvoid / undo on a real Postgres", (
       } as any,
     });
     await as(() => invoices.send(other.id, { allowPreDelivery: true }));
-    await as(() => creditNotes.applyToInvoice(note.id, other.id, 10));
+    await as(() => creditNotes.applyToInvoice(note.id, other.id, TEST_RECORDER, 10));
 
     await as(() =>
       invoices.voidInvoice(s.invoiceId, {

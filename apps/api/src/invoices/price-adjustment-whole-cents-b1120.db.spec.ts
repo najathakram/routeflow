@@ -22,6 +22,7 @@ jest.mock("../storage/compress.util", () => ({
   compressDocument: jest.fn(),
 }));
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { BadRequestException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
@@ -469,7 +470,9 @@ describeDb("price adjustments keep whole-cent unit prices and exact line totals 
     const s = await seed("partpaid", [[{ qty: 6, unitPrice: 10, subtotal: 60 }]]);
     const { invoiceId } = s.rows[0];
     await tenantCtx.run(s.tenantId, () =>
-      invoices.recordPayment(invoiceId, { amount: 20.01, method: "CASH" } as any),
+      invoices.recordPayment(invoiceId, { amount: 20.01, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+      }),
     );
     const before = await tenantCtx.run(s.tenantId, () => invoices.findOne(invoiceId));
     expect(before).toMatchObject({ status: "PARTIAL", balanceDue: 39.99 }); // the production writer's own state

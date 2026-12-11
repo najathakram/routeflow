@@ -1,5 +1,6 @@
 import { roundMoney } from "@routeflow/pricing";
 import type { LegacyIssue, LegacyIssueCode } from "../parse/legacy-issue";
+import { BLANK_DOCUMENT_NUMBER_MESSAGE } from "../parse/staff-wording";
 import type { CanonicalLine, LineKind } from "./canonical";
 import { classifyLine } from "./classify-line";
 import {
@@ -104,9 +105,7 @@ export function groupDocuments(
       issues.push({
         severity: blank ? "WARNING" : "ERROR",
         code: blank ? "BLANK_ROW" : "BLANK_DOCUMENT_NUMBER",
-        message: blank
-          ? "An entirely blank row was skipped."
-          : "The row has no invoice number, so it belongs to no document.",
+        message: blank ? "An entirely blank row was skipped." : BLANK_DOCUMENT_NUMBER_MESSAGE,
         recordNo: line.recordNo,
         physicalLine: line.physicalLine,
       });

@@ -1,7 +1,9 @@
+import { INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES } from "@routeflow/types";
 import {
   MOVE_REFUSAL_COPY,
   customerMoveRefusal,
   orderAdmits,
+  orderRefusalDetail,
   type CustomerMoveFacts,
   type MoveOrderFacts,
 } from "./invoice-customer-move";
@@ -38,6 +40,7 @@ const facts = (
   orderId: order ? "o1" : null,
   deliveryBatchId: null,
   livePayments: 0,
+  sharedReceiptRows: 0,
   creditMemoLinks: 0,
   openPayRequests: 0,
   invoiceGroupId: null,
@@ -109,5 +112,78 @@ describe("orderAdmits (W-1854)", () => {
   it("H3: the FILED_PERIOD refusal names a next step, as a sentence and as a button", () => {
     expect(MOVE_REFUSAL_COPY.FILED_PERIOD.nextStep).toBe("VOID_INVOICE");
     expect(MOVE_REFUSAL_COPY.FILED_PERIOD.message).toMatch(/void it/i);
+  });
+});
+
+/** W-1909 PR-2 (T18): the refusal says which rule of the order failed, so the screen can say what to do next. */
+describe("orderRefusalDetail (W-1909 PR-2)", () => {
+  it.each<[string, Partial<MoveOrderFacts>, string]>([
+    ["PENDING", { status: "PENDING" }, "ORDER_STATUS"],
+    ["a second live invoice", { otherLiveInvoices: 1 }, "OTHER_INVOICE"],
+    ["a route run", { routeRunId: "r1" }, "ROUTE"],
+    ["a route stop", { routeRunStopId: "s1" }, "ROUTE"],
+    [
+      "a batch with a stop",
+      { batch: { routeRunStopId: "s1", otherInvoices: 0 } },
+      "DELIVERY_BATCH",
+    ],
+    ["a shared batch", { batch: { routeRunStopId: null, otherInvoices: 1 } }, "DELIVERY_BATCH"],
+    ["a counter sale", { counterSale: true }, "COUNTER_SALE"],
+    ["any return", { returns: 1 }, "RETURN"],
+    ["an order credit note", { orderCreditNotes: 1 }, "CREDIT_NOTE"],
+    ["a transaction", { transactions: 1 }, "TRANSACTION"],
+    ["an open review", { openReviews: 1 }, "OPEN_REVIEW"],
+    ["a template", { templateId: "t1" }, "TEMPLATE"],
+    ["the buyer portal", { source: "APP", sourceRecorded: true }, "BUYER_PORTAL"],
+    [
+      "a customer-exempt stamp against a non-exempt target",
+      { taxRateSource: "CUSTOMER_EXEMPT" },
+      "TAX_EXEMPTION",
+    ],
+  ])("names %s", (_label, over, detail) => {
+    expect(orderRefusalDetail({ ...ADMITTED, ...over }, false)).toBe(detail);
+  });
+
+  it("returns null for an admitted order, and orderAdmits is exactly that", () => {
+    expect(orderRefusalDetail(ADMITTED, false)).toBeNull();
+    expect(orderRefusalDetail({ ...ADMITTED, taxRateSource: "CUSTOMER_EXEMPT" }, true)).toBeNull();
+    expect(orderAdmits(ADMITTED, false)).toBe(true);
+  });
+
+  it("returns the FIRST failing rule, in the order the admission set reads them", () => {
+    const worst: MoveOrderFacts = {
+      ...ADMITTED,
+      status: "PENDING",
+      otherLiveInvoices: 1,
+      routeRunId: "r1",
+      counterSale: true,
+      returns: 1,
+      templateId: "t1",
+    };
+    expect(orderRefusalDetail(worst, false)).toBe("ORDER_STATUS");
+    expect(orderRefusalDetail({ ...worst, status: "DELIVERED" }, false)).toBe("OTHER_INVOICE");
+    expect(orderRefusalDetail({ ...worst, status: "DELIVERED", otherLiveInvoices: 0 }, false)).toBe(
+      "ROUTE",
+    );
+  });
+
+  it("every detail it can return is one the shared copy knows", () => {
+    const seen = new Set<string>();
+    const rows: Array<Partial<MoveOrderFacts>> = [
+      { status: "PENDING" },
+      { otherLiveInvoices: 1 },
+      { routeRunId: "r" },
+      { batch: { routeRunStopId: "s", otherInvoices: 0 } },
+      { counterSale: true },
+      { returns: 1 },
+      { orderCreditNotes: 1 },
+      { transactions: 1 },
+      { openReviews: 1 },
+      { templateId: "t" },
+      { source: "APP", sourceRecorded: true },
+      { taxRateSource: "CUSTOMER_EXEMPT" },
+    ];
+    for (const r of rows) seen.add(orderRefusalDetail({ ...ADMITTED, ...r }, false)!);
+    expect([...seen].sort()).toEqual([...INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES].sort());
   });
 });

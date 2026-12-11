@@ -2,6 +2,7 @@ import { Readable, pipeline } from "node:stream";
 import { parse } from "csv-parse";
 import { decodeLegacyBytes, type DecodeOptions, type LegacySource } from "./decode-stream";
 import { LegacyParseError, type LegacyIssue } from "./legacy-issue";
+import { EMPTY_FILE_MESSAGE } from "./staff-wording";
 
 export interface CsvRecord {
   /** 1-based, the header is record 1. */
@@ -92,12 +93,12 @@ export async function* parseLegacyCsv(
     const e = err as { code?: string; lines?: number; message?: string };
     throw new LegacyParseError(
       "CSV_SYNTAX",
-      `The file could not be read as CSV (${e.code ?? "parse error"}).`,
+      "This file is damaged or isn't a CSV. Export it again.",
       typeof e.lines === "number" ? e.lines : null,
     );
   }
   while (queued.length) yield { type: "issue", issue: queued.shift() as LegacyIssue };
-  if (headers === null) throw new LegacyParseError("EMPTY_FILE", "The file has no header row.");
+  if (headers === null) throw new LegacyParseError("EMPTY_FILE", EMPTY_FILE_MESSAGE);
 }
 
 export interface CollectedCsv {

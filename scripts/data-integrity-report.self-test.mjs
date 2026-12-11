@@ -185,6 +185,24 @@ check(
   `exit ${scoped.status}; ${checkCalls.filter((c) => !/\$1/.test(c.sql)).length} unscoped`,
 );
 
+// W-1797 PR-3: the four write-off detection checks exist, at severity high (never critical, so the exit
+// code and the clean test-tenant gate do not change); the SQL itself is proved by
+// apps/api/src/common/data-integrity-checks.db.spec.ts (real Postgres, CI only).
+for (const name of [
+  "writeoff-events-differ-from-balance",
+  "writeoff-legacy-no-events-or-date",
+  "void-with-net-writeoff-events",
+  "writeoff-check-payment-not-cleared",
+]) {
+  const row = clean.stdout.split("\n").find((l) => l.startsWith(`${name} `)) ?? "";
+  check(
+    `W-1797 ${name} is listed with severity high and 0 rows`,
+    /^\S+\s+high\s+0\s/.test(row),
+    row || "check name absent from the summary table",
+  );
+}
+check("W-1797 default run still exits 0 with the four new checks", clean.status === 0);
+
 fs.rmSync(TMP, { recursive: true, force: true });
 if (failed) {
   console.error(`\ndata-integrity-report self-test: ${failed} failed`);

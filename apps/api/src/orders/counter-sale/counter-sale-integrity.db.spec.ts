@@ -23,6 +23,7 @@ jest.mock("../../notifications/notifications.service", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../../common/testing/test-recorder";
 import { ForbiddenException, Logger, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { PrismaClient } from "@prisma/client";
@@ -892,7 +893,9 @@ describeDb("Counter Sale integrity, the real chain on Postgres (row 383)", () =>
     };
     const pay = (s: Shop, id: string, amount: number, reference: string) =>
       tenantCtx.run(s.tenantId, () =>
-        invoices.recordPayment(id, { amount, method: "CHECK", reference } as never, {} as never),
+        invoices.recordPayment(id, { amount, method: "CHECK", reference } as never, {
+          by: TEST_RECORDER,
+        }),
       );
 
     it("A-G1 / A-S1: no payment row, the invoice is marked CHECK and OPEN (not DRAFT), the response reads To collect", async () => {

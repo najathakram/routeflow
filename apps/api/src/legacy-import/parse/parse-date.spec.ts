@@ -45,6 +45,18 @@ describe("dateOrderQuestion", () => {
     expect(dateOrderQuestion("DMY", ["04/05/2025"])).not.toBeNull();
   });
 
+  it("the question is plain, and a mismatch names the order to choose (W-1437)", () => {
+    expect(dateOrderQuestion("MDY", ["01/02/2025", "03/04/2025"])?.message).toBe(
+      "How are dates written in this file?",
+    );
+    expect(dateOrderQuestion("MDY", ["25/03/2025"])?.message).toBe(
+      "These dates are written day first. Choose Day first to read them.",
+    );
+    expect(dateOrderQuestion("DMY", ["03/25/2025"])?.message).toBe(
+      "These dates are written month first. Choose Month first to read them.",
+    );
+  });
+
   it("a staff-chosen order answers the question, unless the file's own days contradict it", () => {
     expect(dateOrderQuestion("MDY", ["01/02/2025", "03/04/2025"], "DMY")).toBeNull();
     expect(dateOrderQuestion("MDY", ["25/03/2025"], "MDY")).not.toBeNull();
@@ -63,6 +75,8 @@ describe("allowedDateOrder (untrusted job data is allow-listed at the point of u
   it("a mixed file is a conflict, not a question choosing could answer", () => {
     expect(dateOrderQuestion("MDY", ["13/01/2025", "01/13/2025"])).toMatchObject({
       code: "DATE_ORDER_CONFLICT",
+      message:
+        "Some dates in this file are day first and some are month first. Fix them in QuickBooks, then upload again.",
     });
   });
 });

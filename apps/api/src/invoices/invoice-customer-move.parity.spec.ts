@@ -5,6 +5,14 @@ import { MAX_MOVE_REASON } from "./dto/change-invoice-customer.dto";
 import {
   customerMoveRefusal,
   MOVE_REFUSAL_COPY,
+  MOVE_CLOSED_MESSAGE,
+  MOVE_EXTERNAL_PAYMENT_COPY,
+  MOVE_SENT_PAYMENT_MESSAGE,
+  MOVE_UNCLEARED_MESSAGE,
+  MOVE_PAID_REOPEN_MESSAGE,
+  MOVE_PAID_REOPEN_ORDER_MESSAGE,
+  MOVE_COUNTER_SALE_MESSAGE,
+  MOVE_WRITTEN_OFF_MESSAGE,
   MOVE_VOID_FILED_PERIOD_COPY,
   moveInactiveMessage,
   OPEN_PAY_REQUEST_STATUSES,
@@ -22,6 +30,14 @@ const shared = require("@routeflow/types") as {
   MAX_INVOICE_CUSTOMER_MOVE_REASON: number;
   INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY: { message: string; nextStep: string | null };
   invoiceCustomerMoveInactiveMessage: (name: string) => string;
+  INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY: { message: string; nextStep: string | null };
+  INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE: string;
+  INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY: { message: string };
+  INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: { message: string };
+  INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY: { message: string };
+  INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY: { message: string };
+  INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY: { message: string };
+  INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY: { message: string };
 };
 
 describe("invoice customer move: the API's refusal union equals the shared one", () => {
@@ -36,7 +52,20 @@ describe("invoice customer move: the API's refusal union equals the shared one",
     const codes = [...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES];
     expect(codes.indexOf("TARGET_INACTIVE")).toBe(codes.indexOf("TARGET_INVALID") + 1);
     expect(codes).not.toContain("REGULATED_HISTORY");
-    expect(codes).toHaveLength(13);
+    expect(codes).toHaveLength(14);
+  });
+
+  it("W-1909 PR-2: the money-received sentence and the closed-invoice sentence are the shared ones", () => {
+    expect(MOVE_EXTERNAL_PAYMENT_COPY).toEqual(shared.INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY);
+    expect(MOVE_CLOSED_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE);
+    expect(MOVE_SENT_PAYMENT_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY.message);
+    expect(MOVE_UNCLEARED_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message);
+    expect(MOVE_PAID_REOPEN_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY.message);
+    expect(MOVE_PAID_REOPEN_ORDER_MESSAGE).toBe(
+      shared.INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY.message,
+    );
+    expect(MOVE_COUNTER_SALE_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message);
+    expect(MOVE_WRITTEN_OFF_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY.message);
   });
 
   it("W-1909: the void FILED_PERIOD sentence and the named inactive sentence are the shared ones", () => {
@@ -73,6 +102,7 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
     orderId: null,
     deliveryBatchId: null,
     livePayments: 0,
+    sharedReceiptRows: 0,
     creditMemoLinks: 0,
     openPayRequests: 0,
     invoiceGroupId: null,
@@ -135,6 +165,7 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       orderId: "o",
       deliveryBatchId: "b",
       livePayments: 1,
+      sharedReceiptRows: 1,
       creditMemoLinks: 1,
       openPayRequests: 1,
       invoiceGroupId: "g",
@@ -159,6 +190,7 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       (x) => ({ ...x, orderId: null }),
       (x) => ({ ...x, deliveryBatchId: null }),
       (x) => ({ ...x, livePayments: 0 }),
+      (x) => ({ ...x, sharedReceiptRows: 0 }),
       (x) => ({ ...x, creditMemoLinks: 0 }),
       (x) => ({ ...x, openPayRequests: 0 }),
       (x) => ({ ...x, invoiceGroupId: null }),
@@ -173,5 +205,57 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
     }
     seen.push(customerMoveRefusal(f)!);
     expect(seen).toEqual([...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES]);
+  });
+});
+
+describe("W-1915: PAYMENT_GROUP, a payment group stays one customer's receipt", () => {
+  const CLEAN: CustomerMoveFacts = {
+    expectedUpdatedAt: "2026-12-07T10:00:00.000Z",
+    updatedAt: new Date("2026-12-07T10:00:00.000Z"),
+    status: "DRAFT",
+    orderId: null,
+    deliveryBatchId: null,
+    livePayments: 0,
+    sharedReceiptRows: 0,
+    creditMemoLinks: 0,
+    openPayRequests: 0,
+    invoiceGroupId: null,
+    feeForPaymentId: null,
+    legacyDocumentId: null,
+    recurringInvoiceId: null,
+    estimateLinks: 0,
+    claimedCommission: 0,
+    order: null,
+    target: {
+      targetExempt: false,
+      sameCustomer: false,
+      deleted: false,
+      supplierOnly: false,
+      walkIn: false,
+      inactive: false,
+      name: "Acme",
+    },
+    totalsWouldChange: false,
+    filedPeriod: false,
+  };
+
+  it("W-1915: PAYMENT_GROUP comes right after PAYMENT_RECORDED, with the shared sentence", () => {
+    const codes = [...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES];
+    expect(codes.indexOf("PAYMENT_GROUP")).toBe(codes.indexOf("PAYMENT_RECORDED") + 1);
+    expect(Object.keys(MOVE_REFUSAL_COPY)).toEqual(codes);
+    expect(MOVE_REFUSAL_COPY.PAYMENT_GROUP).toEqual(
+      shared.INVOICE_CUSTOMER_MOVE_COPY.PAYMENT_GROUP,
+    );
+    expect(codes).toHaveLength(14);
+  });
+
+  it("W-1915: sharedReceiptRows > 0 refuses PAYMENT_GROUP on a DRAFT and on a VOID invoice", () => {
+    for (const status of ["DRAFT", "VOID"])
+      expect(customerMoveRefusal({ ...CLEAN, status, sharedReceiptRows: 1 })).toBe("PAYMENT_GROUP");
+    expect(customerMoveRefusal({ ...CLEAN, sharedReceiptRows: 0 })).toBeNull();
+    // PAYMENT_RECORDED still wins when both hold
+    expect(customerMoveRefusal({ ...CLEAN, livePayments: 1, sharedReceiptRows: 1 })).toBe(
+      "PAYMENT_RECORDED",
+    );
   });
 });

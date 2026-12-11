@@ -18,6 +18,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: jest.fn() }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -245,6 +246,7 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
           advance!.id,
           { invoiceId, amount },
           customer.id,
+          TEST_RECORDER,
         ),
       );
     const bounce = (inv: { id: string }, pay: { id: string }, fee = 25) =>
@@ -406,6 +408,7 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
         s.advance!.id,
         { invoiceId: s.invC.id, amount: 60 },
         s.customer.id,
+        TEST_RECORDER,
       ),
     );
   }

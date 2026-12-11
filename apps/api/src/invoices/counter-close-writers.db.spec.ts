@@ -27,6 +27,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../orders/orders.service", () => ({ OrdersService: class OrdersService {} }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Logger } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { Client } from "pg";
@@ -263,11 +264,15 @@ describeDb("the end-of-day close and every writer of till money, real Postgres (
     });
     try {
       await tenantCtx.run(tenantId, () =>
-        invoices.recordPayment(invoiceId, {
-          amount: 30,
-          method,
-          paidAt: new Date(Date.now() - minAgo * MIN).toISOString(),
-        } as any),
+        invoices.recordPayment(
+          invoiceId,
+          {
+            amount: 30,
+            method,
+            paidAt: new Date(Date.now() - minAgo * MIN).toISOString(),
+          } as any,
+          { by: TEST_RECORDER },
+        ),
       );
     } finally {
       await prisma.counterDayClose.updateMany({
@@ -402,7 +407,7 @@ describeDb("the end-of-day close and every writer of till money, real Postgres (
             mode: "wait",
             sharedAlso: counterCloseShared(s.tenantId, till),
           },
-          () => counterSale.tender(cash, s.orderId, till),
+          () => counterSale.tender(cash, s.orderId, till, TILL_ADMIN as any),
         ),
       );
     const stored = (invoiceId: string) => prisma.invoicePayment.findMany({ where: { invoiceId } });

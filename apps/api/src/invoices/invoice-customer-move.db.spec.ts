@@ -8,6 +8,8 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { ConflictException } from "@nestjs/common";
+import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { buildDbPaymentServices } from "../common/testing/payment-db-harness";
 import { warmLockPool } from "../common/testing/warm-lock-pool";
@@ -250,6 +252,151 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await mk("PAID", "CREDIT_NOTE", note.id);
       await refuses(s, b.id, "PAYMENT_RECORDED");
       expect(voided.id).toBeTruthy();
+    });
+
+    const PAID_REOPEN_ORDER =
+      "A payment is recorded on this paid invoice. To move it, reopen the invoice and use Void payment on the payment, then choose Change again. If this invoice's order doesn't allow the move, you'll be told what to do next.";
+    const PAID_REOPEN =
+      "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment, then change the customer.";
+    it("W-1909 PR-2 round 4: a PAID invoice with cash follows the named steps (reopen, Void payment, change the customer) to a move", async () => {
+      const p = await seed("paid-steps", { status: "PAID", lines: [PLAIN] });
+      const b = await customerOf(p);
+      const pmt = await prisma.invoicePayment.create({
+        data: {
+          invoiceId: p.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: p.tenantId,
+        } as never,
+      });
+      await refuses(p, b.id, "NOT_DRAFT", {
+        message: PAID_REOPEN,
+        nextStep: null,
+        externalPayment: true,
+      });
+      await run(p.tenantId, () =>
+        h.ctx.invoicesService.reopenInvoice(p.inv.id, p.actor("TENANT_ADMIN")),
+      );
+      expect((await prisma.invoice.findUniqueOrThrow({ where: { id: p.inv.id } })).status).toBe(
+        "DRAFT",
+      );
+      await run(p.tenantId, () =>
+        h.ctx.invoicesService.deletePayment(p.inv.id, pmt.id, p.actor("TENANT_ADMIN") as never),
+      );
+      await move(p, b.id);
+      expect(await customerIdOf(p)).toBe(b.id);
+    });
+
+    it("W-1909 PR-2 round 5: a PAID walk-in counter sale is told plainly it can't change customer yet, and the reopen it would have named is refused", async () => {
+      const w = await seed("walk-in", { status: "PAID", lines: [PLAIN], withOrder: true });
+      await prisma.customer.update({ where: { id: w.customerId }, data: { isWalkIn: true } });
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: w.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: w.tenantId,
+        } as never,
+      });
+      await refuses(w, (await customerOf(w)).id, "NOT_DRAFT", {
+        message: "This is a paid counter sale, so it can't change customer yet.",
+        nextStep: null,
+        externalPayment: true,
+        walkInSale: true,
+        orderLinked: true,
+      });
+      // The reopen guard is untouched: it refuses this sale, which is why no Reopen is offered.
+      await expect(
+        run(w.tenantId, () =>
+          h.ctx.invoicesService.reopenInvoice(w.inv.id, w.actor("TENANT_ADMIN")),
+        ),
+      ).rejects.toMatchObject({ response: { code: "WALK_IN_SALE_PAID" } });
+    });
+
+    it("W-1909 PR-2 round 5: a PAID order-linked invoice with cash says the order still decides the move", async () => {
+      const o = await seed("paid-order", { status: "PAID", lines: [PLAIN], withOrder: true });
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: o.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: o.tenantId,
+        } as never,
+      });
+      await refuses(o, (await customerOf(o)).id, "NOT_DRAFT", {
+        message: PAID_REOPEN_ORDER,
+        nextStep: null,
+        externalPayment: true,
+        orderLinked: true,
+      });
+    });
+
+    it("W-1909 PR-2 dead end (W-1913 panel User advocate): money received never sends the user to a void that voidInvoice refuses", async () => {
+      const ext =
+        "A payment is recorded on this invoice. To move it, first use Void payment on it, then void the invoice and create a new one for the right customer.";
+      const pay = (s: S, method: string, status = "PAID", creditNoteId?: string) =>
+        prisma.invoicePayment.create({
+          data: {
+            invoiceId: s.inv.id,
+            amount: 10,
+            method,
+            status,
+            tenantId: s.tenantId,
+            creditNoteId,
+          } as never,
+        });
+      // A draft with cash on it: the payment sentence, no Void step.
+      const d = await draft("ext-draft");
+      await pay(d, "CASH");
+      await refuses(d, (await customerOf(d)).id, "PAYMENT_RECORDED", {
+        message: ext,
+        nextStep: null,
+        externalPayment: true,
+      });
+      // A paid invoice with a card payment: the same sentence, not "Return it to draft first" and not a void.
+      const p = await seed("ext-paid", { status: "PAID", lines: [PLAIN] });
+      await pay(p, "CHECK");
+      await refuses(p, (await customerOf(p)).id, "NOT_DRAFT", {
+        message: PAID_REOPEN,
+        nextStep: null,
+        externalPayment: true,
+      });
+      // A SENT invoice with a cleared cash payment, or a check that has not cleared: no Revert (the server refuses it), no void.
+      const sc = await seed("ext-sent", { status: "SENT", lines: [PLAIN] });
+      await pay(sc, "CASH");
+      await refuses(sc, (await customerOf(sc)).id, "NOT_DRAFT", {
+        message:
+          "A payment is recorded on this invoice. To move it, first use Void payment on it, then try again.",
+        nextStep: null,
+        externalPayment: true,
+      });
+      const sk = await seed("ext-sent-check", { status: "SENT", lines: [PLAIN] });
+      await pay(sk, "CHECK", "DRAFT");
+      await refuses(sk, (await customerOf(sk)).id, "NOT_DRAFT", {
+        message:
+          "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.",
+        nextStep: null,
+        paymentUncleared: true,
+      });
+      // A paid invoice that holds a credit only keeps the void path (voidInvoice allows it) and says so without "draft".
+      const c = await seed("cred-paid", { status: "PAID", lines: [PLAIN] });
+      const note = await prisma.creditNote.create({
+        data: {
+          tenantId: c.tenantId,
+          customerId: c.customerId,
+          creditNoteNumber: `CN-${n}-${c.tenantId}-x`,
+          amount: 10,
+        },
+      });
+      await pay(c, "CREDIT_NOTE", "PAID", note.id);
+      await refuses(c, (await customerOf(c)).id, "NOT_DRAFT", {
+        message:
+          "Only a draft invoice can change customer. Void it and create a new one for the right customer.",
+        nextStep: "VOID_INVOICE",
+      });
     });
 
     it("CREDIT_MEMO_LINKED: by invoiceId, by appliedToInvoiceId and by an apply block; a VOID memo does not", async () => {
@@ -539,7 +686,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
             method: "CASH",
             allocations: [{ invoiceId: s.inv.id, amount: 10 }],
           } as never,
-          {} as never,
+          { by: TEST_RECORDER } as never,
         ),
       ),
     ).rejects.toMatchObject({ status: 404 });
@@ -556,7 +703,12 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
     const { customers } = buildDbPaymentServices(prisma);
     await expect(
       run(s.tenantId, () =>
-        customers.applyAdvancePaymentToInvoice(ap.id, { invoiceId: s.inv.id }, s.customerId),
+        customers.applyAdvancePaymentToInvoice(
+          ap.id,
+          { invoiceId: s.inv.id },
+          s.customerId,
+          TEST_RECORDER,
+        ),
       ),
     ).rejects.toMatchObject({ response: { code: "ADVANCE_CUSTOMER_MISMATCH" } });
     expect(await customerIdOf(s)).toBe(b.id);
@@ -618,7 +770,24 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         status: "VOID",
       },
     });
-    await move(s, b.id, {}, moverReal);
+    // The sync of a draft deletes the old customer's unclaimed row whether it runs before or after the write, so the rows
+    // cannot show the order: record the customer the invoice carries IN THE TRANSACTION at the moment the sync runs.
+    const seen: string[] = [];
+    const real = realCommission.syncInvoiceCommissionSafe.bind(realCommission);
+    const spy = jest
+      .spyOn(realCommission, "syncInvoiceCommissionSafe")
+      .mockImplementation(async (id: string, db?: any) => {
+        seen.push(
+          (await db.invoice.findUnique({ where: { id }, select: { customerId: true } })).customerId,
+        );
+        return real(id, db);
+      });
+    try {
+      await move(s, b.id, {}, moverReal);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seen).toEqual([b.id]);
     const stamps = await prisma.commissionAccrual.findMany({ where: { invoiceId: s.inv.id } });
     expect(stamps.map((a) => a.customerId)).toEqual(stamps.map(() => b.id));
     expect(stamps.some((a) => a.customerId === s.customerId)).toBe(false);
@@ -666,6 +835,15 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         status: "DELIVERED",
       });
       expect(await auditRows(s)).toBe(1);
+    });
+
+    it("W-1909 PR-2: an ORDER_LINKED refusal names the first failing rule as `detail`, on the pre-read", async () => {
+      const s = await sale("detail");
+      await prisma.order.update({ where: { id: s.orderId! }, data: { counterSale: true } });
+      await refuses(s, (await customerOf(s)).id, "ORDER_LINKED", {
+        nextStep: "OPEN_ORDER",
+        detail: "COUNTER_SALE",
+      });
     });
 
     it("T20: each order condition refuses ORDER_LINKED and writes nothing", async () => {
@@ -1337,12 +1515,153 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         status: 409,
         response: {
           code: "ORDER_CUSTOMER_CHANGED",
-          message: expect.stringContaining(b.businessName),
+          message: expect.stringContaining("Open the order"),
         },
       });
       const after = await prisma.invoice.findUniqueOrThrow({ where: { id: sib.id } });
       expect(after.status).toBe("VOID");
       expect(after.customerId).toBe(s.customerId);
+    });
+  });
+  describe("W-1915: a move never splits a payment group across two customers", () => {
+    const TILL_ADMIN = { sub: "w1915-till", role: "TENANT_ADMIN" };
+    /** One $150 check (group G) over X ($100) and Y ($50), both of customer A. X's leg is voided first. */
+    const split = async (label: string) => {
+      const x = await seed(label, { status: "PAID", lines: [PLAIN] });
+      const y = await prisma.invoice.create({
+        data: {
+          tenantId: x.tenantId,
+          customerId: x.customerId,
+          invoiceNumber: `INV-Y-${label}-${x.tenantId}`,
+          status: "PAID",
+          subtotal: 50,
+          total: 50,
+        },
+      });
+      const groupId = randomUUID();
+      const leg = (invoiceId: string, amount: number) =>
+        prisma.invoicePayment.create({
+          data: {
+            tenantId: x.tenantId,
+            invoiceId,
+            amount,
+            method: "CHECK",
+            reference: "CHK 1915",
+            paidAt: new Date("2026-12-01T15:00:00Z"),
+            status: "PAID",
+            paymentGroupId: groupId,
+          } as never,
+        });
+      const px = await leg(x.inv.id, 100);
+      const py = await leg(y.id, 50);
+      return { x, y, px, py, groupId };
+    };
+    const asStaff = <T>(s: S, fn: () => Promise<T>) => run(s.tenantId, fn);
+    const voidLeg = (s: S, invoiceId: string, paymentId: string) =>
+      asStaff(s, () =>
+        h.ctx.invoicesService.voidPayment(invoiceId, paymentId, TILL_ADMIN as never),
+      );
+    const bounce = (s: S, invoiceId: string, paymentId: string) =>
+      asStaff(s, () =>
+        h.ctx.invoicesService.setCheckStatus(
+          invoiceId,
+          paymentId,
+          { status: "BOUNCED", nsfFeeAmount: 25 } as never,
+          TILL_ADMIN as never,
+        ),
+      );
+
+    it("W-1915 T1: a VOID invoice whose voided check leg shares a receipt with a PAID invoice of A is refused PAYMENT_GROUP; customer still A", async () => {
+      const { x, px } = await split("w15t1");
+      await prisma.invoicePayment.update({ where: { id: px.id }, data: { status: "VOID" } });
+      await prisma.invoice.update({ where: { id: x.inv.id }, data: { status: "VOID" } });
+      const b = await customerOf(x);
+      await refuses(x, b.id, "PAYMENT_GROUP", { nextStep: null });
+      expect(await customerIdOf(x)).toBe(x.customerId);
+    });
+
+    it("W-1915 T2 (real DB): one $150 check over X $100 and Y $50; void X's leg, void X, move refused; bouncing Y's leg with a $25 fee lands", async () => {
+      const { x, y, py, px } = await split("w15t2");
+      await voidLeg(x, x.inv.id, px.id);
+      await asStaff(x, () => h.ctx.invoicesService.voidInvoice(x.inv.id, TILL_ADMIN as never));
+      const b = await customerOf(x);
+      await refuses(x, b.id, "PAYMENT_GROUP");
+      await bounce(x, y.id, py.id);
+      expect((await prisma.invoicePayment.findUniqueOrThrow({ where: { id: py.id } })).status).toBe(
+        "VOID",
+      );
+      const yAfter = await prisma.invoice.findUniqueOrThrow({
+        where: { id: y.id },
+        include: { items: true, payments: true },
+      });
+      expect(["SENT", "OVERDUE"]).toContain(yAfter.status);
+      const paid = yAfter.payments
+        .filter((p) => p.status === "PAID")
+        .reduce((a, p) => a + Number(p.amount), 0);
+      expect(Math.round((Number(yAfter.total) - paid) * 100) / 100).toBe(75);
+      const open = await prisma.invoice.findMany({
+        where: {
+          tenantId: x.tenantId,
+          customerId: x.customerId,
+          status: { in: ["SENT", "OVERDUE"] },
+        },
+      });
+      expect(open.map((i) => i.id)).toContain(y.id);
+      expect(await prisma.invoice.count({ where: { customerId: b.id } })).toBe(0);
+    }, 60_000);
+
+    it("W-1915 T3: the DRAFT route (void X's leg, revert X to draft) is refused PAYMENT_GROUP", async () => {
+      const { x, px } = await split("w15t3");
+      await voidLeg(x, x.inv.id, px.id);
+      await prisma.invoice.update({ where: { id: x.inv.id }, data: { status: "SENT" } });
+      await asStaff(x, () =>
+        h.ctx.invoicesService.revertInvoiceToDraft(x.inv.id, x.actor("TENANT_ADMIN")),
+      );
+      expect((await prisma.invoice.findUniqueOrThrow({ where: { id: x.inv.id } })).status).toBe(
+        "DRAFT",
+      );
+      const b = await customerOf(x);
+      await refuses(x, b.id, "PAYMENT_GROUP");
+      expect(await customerIdOf(x)).toBe(x.customerId);
+    }, 60_000);
+
+    it("W-1915 T4 (guard): a group already split (X seeded on B) moves back to A; Y's bounce then lands", async () => {
+      const { x, y, px, py } = await split("w15t4");
+      await prisma.invoicePayment.update({ where: { id: px.id }, data: { status: "VOID" } });
+      const b = await customerOf(x);
+      await prisma.invoice.update({
+        where: { id: x.inv.id },
+        data: { status: "VOID", customerId: b.id },
+      });
+      const back = await run(x.tenantId, async () =>
+        mover.move(
+          x.inv.id,
+          { customerId: x.customerId, expectedUpdatedAt: await token(x.inv.id) } as never,
+          x.actor("TENANT_ADMIN"),
+        ),
+      );
+      expect((back as { customerId: string }).customerId).toBe(x.customerId);
+      await bounce(x, y.id, py.id);
+      expect((await prisma.invoicePayment.findUniqueOrThrow({ where: { id: py.id } })).status).toBe(
+        "VOID",
+      );
+    }, 60_000);
+
+    it("W-1915 T5 (guard): a voided leg whose group has no other invoice does not refuse", async () => {
+      const s = await seed("w15t5", { status: "VOID", lines: [PLAIN] });
+      await prisma.invoicePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.inv.id,
+          amount: 100,
+          method: "CHECK",
+          status: "VOID",
+          paymentGroupId: randomUUID(),
+        } as never,
+      });
+      const b = await customerOf(s);
+      const out: any = await move(s, b.id);
+      expect(out.customerId).toBe(b.id);
     });
   });
 });

@@ -1,0 +1,130 @@
+import { PaymentRecordedVia as PaymentRecordedViaEnum } from "@prisma/client";
+import type { PaymentRecordedVia } from "@routeflow/types";
+import type { AuditTx } from "../audit/audit-event";
+import { auditPaymentEvent } from "./payment-audit";
+
+/**
+ * W-1503 K2a (SA-1549 (b) D2, decision W-1503-K): the ONE door for creating an `InvoicePayment` row. Every writer
+ * hands it the row's data and WHO recorded it (`by`); the door stamps `recordedById` and `recordedVia`. There is no
+ * default recorder: a public entry that does not name one does not compile, and a caller that gets past the types
+ * (JS, `as any`) is refused by `assertRecorder` before anything is written.
+ *
+ * `recordedVia` names the channel, `recordedById` names the person. Old rows stay null and are never inferred (L-125).
+ *
+ * The door takes no lock and opens no transaction: it runs inside the caller's (pinned by its spec). It adds no amount
+ * guard, clamp or refusal; an overpayment stays customer credit.
+ */
+
+/** The channels whose rows always carry a signed-in user (every channel except the two below). */
+type UserVia = Exclude<PaymentRecordedVia, "BUYER_ONLINE" | "SYSTEM">;
+
+/** Who recorded a row. STAFF, DRIVER, COUNTER and IMPORT carry a user; BUYER_ONLINE may carry none only at the card settle; SYSTEM never has one. */
+export type PaymentRecorder =
+  | {
+      via: UserVia;
+      userId: string;
+      /** The platform admin behind the request (a support session, or a SUPER_ADMIN acting directly): the door writes one support audit row. */
+      impersonatedBy?: string | null;
+    }
+  | { via: "BUYER_ONLINE"; userId: string | null; impersonatedBy?: string | null }
+  | { via: "SYSTEM"; userId: null; impersonatedBy?: null };
+
+/** Automatic applications (the credit sweeps and settle, a return's own-invoice apply) and scripts. Nothing else. */
+export const SYSTEM_RECORDER: PaymentRecorder = { via: "SYSTEM", userId: null };
+/** The Stripe settle: the buyer paid online and no staff user is in the request. */
+export const BUYER_CARD_RECORDER: PaymentRecorder = { via: "BUYER_ONLINE", userId: null };
+
+/** The surface a request came through; `recorderOf` is the one mapping from it (and the signed-in user) to a recorder. */
+export type RecorderSurface = Exclude<UserVia, "DRIVER"> | "STOP" | "BUYER_APPROVAL";
+
+/** The part of the signed-in principal the mapping reads (a `JwtPayload` fits). */
+export type RecorderUser = {
+  sub?: string | null;
+  role?: string | null;
+  impersonatedBy?: string | null;
+};
+
+function viaOfSurface(surface: Exclude<RecorderSurface, "STOP">): PaymentRecordedVia {
+  if (surface === "BUYER_APPROVAL") return "BUYER_ONLINE";
+  return surface; // STAFF, COUNTER and IMPORT are named alike on both sides
+}
+
+/**
+ * The one mapping from the request's user and surface to the recorder. A stop is DRIVER for a driver, STAFF for an
+ * office user who completes it. Under impersonation `sub` is the tenant user, so that user is stamped and
+ * `impersonatedBy` keeps the support admin; a SUPER_ADMIN token that is not impersonating is stamped by its own `sub`
+ * as STAFF, and it too carries `impersonatedBy` (its own id), so a support action always leaves its support row.
+ */
+export function recorderOf(
+  user: RecorderUser | null | undefined,
+  surface: RecorderSurface,
+): PaymentRecorder {
+  const via: PaymentRecordedVia =
+    surface === "STOP" ? (user?.role === "DRIVER" ? "DRIVER" : "STAFF") : viaOfSurface(surface);
+  const admin = user?.impersonatedBy ?? (user?.role === "SUPER_ADMIN" ? (user.sub ?? null) : null);
+  return {
+    via,
+    userId: user?.sub ?? null,
+    ...(admin ? { impersonatedBy: admin } : {}),
+  } as PaymentRecorder;
+}
+
+const NEEDS_USER: ReadonlySet<string> = new Set(
+  Object.values(PaymentRecordedViaEnum).filter((v) => v !== "BUYER_ONLINE" && v !== "SYSTEM"),
+);
+
+/** Throws `PAYMENT_RECORDER_REQUIRED` unless `by` is a well-formed recorder. Programming error: a plain Error, never a 4xx. */
+export function assertRecorder(by: unknown): asserts by is PaymentRecorder {
+  const r = by as { via?: unknown; userId?: unknown } | null | undefined;
+  const via = r?.via;
+  const userId = r?.userId;
+  const ok =
+    !!r &&
+    typeof via === "string" &&
+    (Object.values(PaymentRecordedViaEnum) as string[]).includes(via) &&
+    (NEEDS_USER.has(via)
+      ? typeof userId === "string" && userId !== ""
+      : via === "SYSTEM"
+        ? userId === null
+        : userId === null || (typeof userId === "string" && userId !== ""));
+  if (!ok) {
+    throw new Error(
+      `PAYMENT_RECORDER_REQUIRED: a payment row names who recorded it (got via=${String(via)}, userId=${String(userId)})`,
+    );
+  }
+}
+
+/** The columns the door stamps on a row (the AdvancePayment writer stamps the same two). */
+export function recorderData(by: PaymentRecorder): {
+  recordedById: string | null;
+  recordedVia: PaymentRecordedVia;
+} {
+  assertRecorder(by);
+  return { recordedById: by.userId, recordedVia: by.via };
+}
+
+/**
+ * Creates the row, stamped. Under a support actor (`by.impersonatedBy`) it also writes one `payment.recorded-by-support`
+ * audit row in the same transaction, so the platform admin is findable without a column.
+ */
+export async function createPaymentRowInTx(tx: any, data: any, by: PaymentRecorder): Promise<any> {
+  assertRecorder(by);
+  const row = await tx.invoicePayment.create({ data: { ...data, ...recorderData(by) } });
+  if (by.impersonatedBy) {
+    await auditPaymentEvent(tx as AuditTx, {
+      tenantId: row.tenantId ?? data.tenantId,
+      kind: "recorded-by-support",
+      paymentId: row.id,
+      invoiceId: row.invoiceId,
+      groupId: row.paymentGroupId,
+      actor: {
+        userId: by.userId === by.impersonatedBy ? null : by.userId,
+        impersonatedBy: by.impersonatedBy,
+        via: by.via,
+      },
+      before: {},
+      after: row,
+    });
+  }
+  return row;
+}

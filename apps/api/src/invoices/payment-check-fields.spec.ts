@@ -19,6 +19,7 @@ jest.mock("../common/db-locks", () => ({
 }));
 
 import { BadRequestException } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { InvoiceStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { InvoicesService } from "./invoices.service";
@@ -54,7 +55,9 @@ describe("W-1474 R2: check details on the staff invoice record", () => {
 
   const created = () => ((prisma as any).invoicePayment.create.mock.calls[0][0] as any).data;
   const record = (body: Record<string, unknown>) =>
-    service.recordPayment("inv-1", { amount: 30, method: "CHECK", ...body } as any);
+    service.recordPayment("inv-1", { amount: 30, method: "CHECK", ...body } as any, {
+      by: TEST_RECORDER,
+    });
 
   it("a CHECK with check number 1001 stores it and writes reference 1001", async () => {
     await record({ checkNumber: " 1001 " });
