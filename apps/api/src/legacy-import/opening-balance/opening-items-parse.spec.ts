@@ -419,7 +419,7 @@ describe("W-1437 PR-5: opening parse", () => {
       const r = await read([pay("3/25/2026", "25.00")]);
       expect(codes(r, "BLANK_DOCUMENT_NUMBER")).toHaveLength(1);
       expect(codes(r, "BLANK_DOCUMENT_NUMBER")[0]!.message).toBe(
-        "No invoice number. Add one in QuickBooks and export again.",
+        "No document number. Add one in QuickBooks and export again.",
       );
       expect(codes(r, "OPEN_ITEM_UNNUMBERED_PAYMENT")).toEqual([]);
     });

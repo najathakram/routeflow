@@ -10,14 +10,14 @@ export const EMPTY_FILE_MESSAGE = "This file is empty. Export the report again a
 
 /** A row (history) or an open item with no document number. */
 export const BLANK_DOCUMENT_NUMBER_MESSAGE =
-  "No invoice number. Add one in QuickBooks and export again.";
+  "No document number. Add one in QuickBooks and export again.";
 
 /** A document the business already holds, so it was not stored again. */
-export const DUPLICATE_DOCUMENT_MESSAGE = "Already imported. Skipped.";
+export const DUPLICATE_DOCUMENT_MESSAGE = "Already in an import. Skipped.";
 
 /** A linked file whose document sits in another import. */
 export const LINKED_IN_OTHER_IMPORT_MESSAGE =
-  "Its payment is in another import. Upload both files together.";
+  "It is linked to a document in another import. Upload both files together.";
 
 /** A document dated after the business's start (cutover) day, `startDay` as written (YYYY-MM-DD). */
 export const afterStartDateMessage = (startDay: string): string =>
