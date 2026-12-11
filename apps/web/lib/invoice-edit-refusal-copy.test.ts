@@ -34,4 +34,13 @@ describe("invoice edit refusal copy (IF-2.13)", () => {
     );
     expect(invoiceLockedCopy("PAID")).toBe(INVOICE_EDIT_REFUSAL_COPY.PAID); // only CREDIT differs
   });
+
+  it("W-1924: NOT_ADMIN names the admin's own refusal, or asks an admin only when one could edit", () => {
+    expect(invoiceEditHint("NOT_ADMIN", "PAID", "PAID")).toBe(INVOICE_EDIT_REFUSAL_COPY.PAID);
+    expect(invoiceEditHint("NOT_ADMIN", "PAID", "FILED")).toBe(INVOICE_EDIT_REFUSAL_COPY.FILED);
+    expect(invoiceEditHint("NOT_ADMIN", "PAID", null)).toBe(
+      "Only an admin can change an invoice that was already sent. Ask an admin to change it.",
+    );
+    expect(invoiceEditHint("NOT_ADMIN", "PAID")).toBe(INVOICE_EDIT_REFUSAL_COPY.NOT_ADMIN);
+  });
 });

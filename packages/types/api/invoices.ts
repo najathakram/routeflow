@@ -105,6 +105,11 @@ export interface InvoiceEditBlocked {
   /** Set when the invoice comes from an order (ORDER_LINKED, PART_OF_ORDER, and NOT_ADMIN's "Edit order" button). */
   orderId?: string | null;
   orderNumber?: string | null;
+  /**
+   * W-1924: on NOT_ADMIN only. The reason an admin would ALSO be refused (the server's own admin-level decision), or
+   * null when an admin could edit. Absent from an older server.
+   */
+  adminReason?: InvoiceEditBlockReason | null;
 }
 
 export interface InvoiceEditFields {

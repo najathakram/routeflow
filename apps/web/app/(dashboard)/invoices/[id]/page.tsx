@@ -1896,7 +1896,11 @@ export default function InvoiceDetailPage() {
                         label: "Edit invoice",
                         onSelect: () => undefined,
                         disabled: true,
-                        hint: invoiceEditHint(invoice.editBlocked.reason, status),
+                        hint: invoiceEditHint(
+                          invoice.editBlocked.reason,
+                          status,
+                          invoice.editBlocked.adminReason,
+                        ),
                       },
                     ]
                   : []),

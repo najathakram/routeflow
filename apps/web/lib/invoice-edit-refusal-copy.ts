@@ -63,7 +63,16 @@ export function voidDisabledReason(status: string): string | null {
  * W-1761: the sentence under the disabled Edit item, from the server's reason alone plus the invoice status. A paid
  * invoice can't be voided, so the part-of-order advice drops "void it" and names Give credit.
  */
-export function invoiceEditHint(reason: string | null | undefined, status: string): string {
+export function invoiceEditHint(
+  reason: string | null | undefined,
+  status: string,
+  /** W-1924: on NOT_ADMIN, the reason an admin would also get (null: an admin could edit). */
+  adminReason?: string | null,
+): string {
+  if (reason === "NOT_ADMIN" && adminReason !== undefined)
+    return adminReason === null
+      ? `${INVOICE_EDIT_REFUSAL_COPY.NOT_ADMIN} Ask an admin to change it.`
+      : invoiceEditHint(adminReason, status);
   if (reason === "PART_OF_ORDER" && status === "PAID")
     return "This invoice covers only part of its order. Give credit instead.";
   return invoiceLockedCopy(reason);

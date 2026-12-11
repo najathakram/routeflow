@@ -226,6 +226,18 @@ export function invoiceEditDecision(
   return { action: "EDIT", blocked: null };
 }
 
+/**
+ * W-1924: for a viewer who is not allowed to edit, the reason an admin would ALSO be refused (null when an admin could
+ * edit). The same decision with `admin` on, so the screen never tells a non-admin "ask an admin" when that would fail.
+ */
+export function adminReasonOf(
+  i: InvoiceEditInputs,
+  change?: InvoiceEditChange,
+): InvoiceEditBlockReason | null {
+  const d = invoiceEditDecision({ ...i, admin: true }, change);
+  return d.action ? null : (d.blocked?.reason ?? null);
+}
+
 const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.PAID];
 
 /**
@@ -561,16 +573,23 @@ export async function invoiceStaffDetailFields(
   const admin =
     inv.status !== InvoiceStatus.DRAFT &&
     (await mayEditIssuedInvoice(prisma, actor, prisma.getTenantId()));
+  // W-1924: a non-admin's NOT_ADMIN also asks what an admin would get, so the same inputs are read for them.
+  const peek =
+    !admin &&
+    inv.status !== InvoiceStatus.DRAFT &&
+    inv.status !== InvoiceStatus.VOID &&
+    inv.status !== InvoiceStatus.WRITTEN_OFF;
+  const judged = admin || peek;
   const read: Partial<Awaited<ReturnType<typeof loadInvoiceEditInputs>>> =
-    admin && inv.status !== InvoiceStatus.DRAFT
+    judged && inv.status !== InvoiceStatus.DRAFT
       ? await loadInvoiceEditInputs(prisma.forTenant(), inv)
       : {};
   // B1593 (P2): the translator's own test, so a sale invoice's Edit button answers what its PATCH answers (no lock)
-  const saleEdit = admin && (await isSaleEdit(featureConfig, prisma.getTenantId(), inv));
+  const saleEdit = judged && (await isSaleEdit(featureConfig, prisma.getTenantId(), inv));
   // IF-2a: the switch, so the Edit button agrees with the save (which re-reads it under the lock); read only where it
   // can change the decision, and the per-line credit only when there is credit to judge (a sale's is the engine's).
   const correctIssued =
-    admin &&
+    judged &&
     inv.status !== InvoiceStatus.DRAFT &&
     (!inv.orderId || saleEdit) &&
     correctIssuedMatters(inv.status, read) &&
@@ -583,7 +602,7 @@ export async function invoiceStaffDetailFields(
           (inv.items ?? []).map((l) => l.id),
         )
       : {};
-  const d = invoiceEditDecision({
+  const inputs: InvoiceEditInputs = {
     admin,
     status: inv.status,
     orderId: inv.orderId ?? null,
@@ -598,7 +617,12 @@ export async function invoiceStaffDetailFields(
     ...perLine,
     correctIssued,
     saleEdit,
-  });
+  };
+  const d = invoiceEditDecision(inputs);
+  const blocked =
+    peek && d.blocked?.reason === "NOT_ADMIN"
+      ? { ...d.blocked, adminReason: adminReasonOf(inputs) }
+      : d.blocked;
   // A3-M1: the rate the screen shows and sends on a stored-rate-0 goods line; the lock reads the same value.
   const rate =
     admin && inv.status !== InvoiceStatus.DRAFT && !inv.orderId
@@ -637,7 +661,7 @@ export async function invoiceStaffDetailFields(
     issuedEditOn,
     voidSaleOffered: await voidSaleOffered,
     editAction: d.action,
-    editBlocked: d.blocked,
+    editBlocked: blocked,
     restampRate: rate?.restampRate ?? null,
   };
 }
