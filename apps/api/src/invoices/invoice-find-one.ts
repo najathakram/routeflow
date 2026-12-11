@@ -98,6 +98,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
           createdAt: true, // SA-1141: the order is the source of an order-linked invoice's discount mode
           // CQ-26: a counter sale paid at the till shows no terms / due date (the web decides; nothing is stored differently)
           counterSale: true,
+          routeRunStopId: true, // W-1913 PR-B: `routed` below (the order sits on a delivery stop)
           ...(seesHandOverStamp(user) ? { soldBy: HANDOVER_SOLD_BY_SELECT } : {}),
         },
       },
@@ -132,6 +133,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
       invoiceLinesInOrder(await du.itemsWithDisplayUnits(db, inv, deps.entitlements)),
     ), // SA-1058; #2717 M3 + SA-827; the order reads the stored text, the family name composes after it
     payments: withNoLongerFits(inv).payments, // W-769: each row's derived noLongerFits flag
+    routed: inv.order?.routeRunStopId != null, // W-1913 PR-B: read-only; the move dialog asks for a reason and hides from non-admins
     hideOriginalPrice: layout.hideOriginalPrice,
     hidePerPiece: layout.hidePerPiece,
     showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: the page prints the summary only when on

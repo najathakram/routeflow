@@ -22,6 +22,7 @@ import { gitSources, staleVerdict } from "./overlap.mjs";
 import { appendPruneEntry, machineName } from "./prune-queue.mjs";
 import {
   isDocsOnly,
+  isRegisterPath,
   isUiPath,
   listFiles,
   marksNeeded,
@@ -192,6 +193,14 @@ export async function evaluate(
     "file-list-complete",
     files.length > 0 && files.length === pr.changedFiles,
     `listed ${files.length} of ${pr.changedFiles} changed files; merge by hand`,
+  );
+  // W-1955 (owner box "Yes, auto-merge docs-only", 2026-12-11): with config.docsOnlyOnly the desk merges docs-only
+  // PRs (code-map and lessons auto PRs) and leaves every code PR to the lead, as before.
+  add(
+    "docs-only-desk",
+    !config.docsOnlyOnly ||
+      (docsOnly && paths.every((f) => matchesAny(f, config.deskDocsGlobs) && !isRegisterPath(f))),
+    "the desk merges only PRs whose every path is under config.deskDocsGlobs (code-map, lessons, docs); anything else is merged by the lead",
   );
   const db = paths.filter((f) => startsAnyCI(f, config.dbPrefixes));
   add("no-database-paths", db.length === 0, `waits for a migration sitting: ${db[0] ?? ""}`);

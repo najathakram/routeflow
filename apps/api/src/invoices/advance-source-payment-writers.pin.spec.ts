@@ -33,6 +33,12 @@ export const SOURCE_PAYMENT_WRITERS: readonly { id: string; calls: number; reaso
     reason:
       "W-1899 D2: a door collection's over-collection advance, linked to its first door row (the group's own excess, the same meaning as the standalone one)",
   },
+  {
+    id: "invoices/excess-to-credit.ts#moveInvoiceExcessToCreditInTx",
+    calls: 1,
+    reason:
+      "W-1900: an order cut's excess of a PAID row, linked to that row (the same meaning as the group's own excess: it matches at row plus advance)",
+  },
 ];
 
 const siteId = (s: Pick<CallSite, "file" | "fn">) => `${s.file}#${s.fn}`;
