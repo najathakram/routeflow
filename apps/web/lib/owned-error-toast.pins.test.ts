@@ -57,6 +57,35 @@ const importsHelper = (src: string) =>
 const OWNS = /\bownedError(?:Line|Toast)\b/;
 const HELPER_FILES = new Set(COPY_HELPERS.map((h) => `${h}.ts`));
 
+/**
+ * `src` with the arguments of every `ownedErrorToast(...)` / `ownedErrorLine(...)` call removed: a balanced-paren scan
+ * (string and template literals skipped), so a builder spanning lines, or holding a `)` inside text, is cut whole.
+ */
+function withoutOwnedCalls(src: string): string {
+  const open = /\bownedError(?:Toast|Line)\s*\(/g;
+  let out = "";
+  let last = 0;
+  for (let m = open.exec(src); m; m = open.exec(src)) {
+    let i = m.index + m[0].length;
+    for (let depth = 1; i < src.length && depth > 0; i++) {
+      const c = src[i];
+      if (c === '"' || c === "'" || c === "`") {
+        for (i++; i < src.length && src[i] !== c; i++) if (src[i] === "\\") i++;
+      } else if (c === "(") depth++;
+      else if (c === ")") depth--;
+    }
+    out += src.slice(last, m.index);
+    last = i;
+    open.lastIndex = i;
+  }
+  return out + src.slice(last);
+}
+
+/** Direct `variant: "error"` toasts in `src` (comments already stripped): the ones NOT built inside the seam. */
+function countDirectErrorToasts(src: string): number {
+  return (withoutOwnedCalls(src).match(/variant:\s*["']error["']/g) ?? []).length;
+}
+
 describe("W-1942b pin: an owning page stays quiet on a READ_ONLY error the global handler toasted", () => {
   it("scans real files (the scan is not silently empty)", () => {
     expect(text.size).toBeGreaterThan(300);
@@ -81,7 +110,7 @@ describe("W-1942b pin: an owning page stays quiet on a READ_ONLY error the globa
     const counts: Record<string, number> = {};
     for (const [f, src] of text) {
       if (!/\bonError\b|\.mutateAsync\(/.test(src)) continue;
-      const n = (src.match(/variant:\s*["']error["']/g) ?? []).length;
+      const n = countDirectErrorToasts(src);
       if (n > 0) counts[f] = n;
     }
     const base = baseline.directErrorToasts as Record<string, number>;
@@ -90,5 +119,33 @@ describe("W-1942b pin: an owning page stays quiet on a READ_ONLY error the globa
     // tight ratchet: after a page adopts the seam, lower its number here in the same PR
     const fell = Object.keys(base).filter((f) => (counts[f] ?? 0) < base[f]);
     expect(fell).toEqual([]);
+  });
+});
+
+describe("the direct-toast counter (fixtures)", () => {
+  const direct = `toast({ title: "a", variant: "error" });`;
+  const wrapped = `ownedErrorToast(toast, err, () => ({ title: "x", variant: "error" }));`;
+  const wrappedLine = `ownedErrorLine(err, () => fmt({ variant: "error" }));`;
+
+  it("(i) a wrapped error toast does not count", () => {
+    expect(countDirectErrorToasts(wrapped)).toBe(0);
+    expect(countDirectErrorToasts(wrappedLine)).toBe(0);
+  });
+  it("(ii) a direct one does, even beside a wrapped one across lines", () => {
+    expect(countDirectErrorToasts(direct)).toBe(1);
+    expect(countDirectErrorToasts(`${wrapped.replace(", () =>", ",\n () =>")}\n${direct}`)).toBe(1);
+  });
+  it("(iii) swapping a direct toast for a wrapped one lowers the count by 1", () => {
+    const before = `${direct}\n${direct}`;
+    const after = `${direct}\n${wrapped}`;
+    expect(countDirectErrorToasts(before) - countDirectErrorToasts(after)).toBe(1);
+  });
+  it("(iv) a new wrapped toast in a baselined file adds nothing", () => {
+    const file = `${direct}\n${direct}`;
+    expect(countDirectErrorToasts(`${file}\n${wrapped}`)).toBe(countDirectErrorToasts(file));
+  });
+  it("a paren or brace inside a string in the wrapped call does not end the skip early", () => {
+    const tricky = `ownedErrorToast(toast, err, () => ({ title: "a ) b", variant: "error" }));\n${direct}`;
+    expect(countDirectErrorToasts(tricky)).toBe(1);
   });
 });

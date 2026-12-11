@@ -1,7 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { MutationCache, QueryClient } from "@tanstack/react-query";
-import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import { refusal } from "@/test-utils/global-error-toast";
 import { handleMutationError } from "@/lib/mutation-error-toast";
@@ -16,6 +16,8 @@ const mockToast = jest.fn();
 const mockGlobalToast = jest.fn();
 const mockPatch = jest.fn();
 const mockPost = jest.fn();
+const mockDelete = jest.fn();
+let mockWithCash = false;
 let mockInvoiceStatus = "PARTIALLY_PAID";
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -37,7 +39,7 @@ jest.mock("@/lib/api-client", () => ({
     get: jest.fn().mockResolvedValue({ data: {} }),
     post: (...a: unknown[]) => mockPost(...a),
     patch: (...a: unknown[]) => mockPatch(...a),
-    delete: jest.fn(),
+    delete: (...a: unknown[]) => mockDelete(...a),
   },
 }));
 jest.mock("@/lib/api/invoices", () => {
@@ -59,6 +61,7 @@ jest.mock("@/lib/api/invoices", () => {
     ...hooks,
     useUpdateInvoicePayment: actual.useUpdateInvoicePayment, // the REAL hooks: their meta is under test
     useVoidInvoice: actual.useVoidInvoice,
+    useDeleteInvoicePayment: actual.useDeleteInvoicePayment,
     useInvoice: () => ({
       data: {
         id: "inv-1",
@@ -90,6 +93,18 @@ jest.mock("@/lib/api/invoices", () => {
             createdAt: "2026-10-02T00:00:00.000Z",
             noLongerFits: true,
           },
+          ...(mockWithCash
+            ? [
+                {
+                  id: "pay-cash",
+                  method: "CASH",
+                  amount: "5.00",
+                  status: "PAID",
+                  paidAt: "2026-10-03T00:00:00.000Z",
+                  createdAt: "2026-10-03T00:00:00.000Z",
+                },
+              ]
+            : []),
         ],
         orderId: "o1",
       },
@@ -149,6 +164,7 @@ describe("invoices/[id]: a READ_ONLY refusal is one toast with Pay now (W-1942b)
   beforeEach(() => {
     jest.clearAllMocks();
     mockInvoiceStatus = "PARTIALLY_PAID";
+    mockWithCash = false;
   });
   afterEach(() => seedSession(null));
 
@@ -169,6 +185,20 @@ describe("invoices/[id]: a READ_ONLY refusal is one toast with Pay now (W-1942b)
     mockPatch.mockRejectedValueOnce(READ_ONLY());
     renderWithProviders(<InvoiceDetailPage />, { queryClient: clientWithPayNow() });
     fireEvent.click(screen.getByTitle("Void payment"));
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expectOneGlobalPayNow();
+  });
+
+  it("the payment delete (Void payment dialog)", async () => {
+    seedSession("TENANT_ADMIN");
+    mockWithCash = true;
+    mockDelete.mockRejectedValueOnce(READ_ONLY());
+    renderWithProviders(<InvoiceDetailPage />, { queryClient: clientWithPayNow() });
+    const titles = screen.getAllByTitle("Void payment");
+    fireEvent.click(titles[titles.length - 1]); // the cash row: a confirm dialog, then the DELETE
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Void payment" }));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     expectOneGlobalPayNow();
   });
