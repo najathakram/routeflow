@@ -16,6 +16,7 @@ jest.mock("../common/db-locks", () => ({
 import * as fs from "fs";
 import { TEST_RECORDER } from "../common/testing/test-recorder";
 import * as path from "path";
+import * as ts from "typescript";
 import { Test, TestingModule } from "@nestjs/testing";
 import { InvoiceStatus } from "@prisma/client";
 import { InvoicesService } from "./invoices.service";
@@ -273,9 +274,52 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
     "invoices/delivery-payment-writer.ts#recordDeliveryPayment":
       "the delivery writer's ruled issue-first path: it issues a DRAFT to SENT, then pays",
   };
-  // a class member, or a top-level function (W-1503 A4's delivery writer); a control keyword is never a declaration
-  const METHOD =
-    /^(?: {2}(?:(?:private|public|protected|static|async)\s+)*(?!(?:for|if|while|switch|catch|return)\b)([A-Za-z0-9_]+)\s*\(|(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\()/gm;
+  // K2a PR-2 extra item: a door call is scoped by the TypeScript AST, not a regex. Its function is the OUTERMOST named
+  // function-like node around it (a function, a class or object-literal method, or an arrow or function expression bound
+  // to a const or a property; an anonymous callback is skipped), so an arrow const, an object-literal method or a 4-space
+  // member can never borrow the assertPayable of a guarded function declared above it, and an inner helper never splits
+  // its host. Module-level code has no function and reads "<top>".
+  const nameOfFn = (n: ts.Node): string | undefined => {
+    if (ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)) return n.name?.getText();
+    if (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) {
+      const p = n.parent;
+      if (ts.isVariableDeclaration(p) || ts.isPropertyAssignment(p) || ts.isPropertyDeclaration(p))
+        return p.name.getText();
+    }
+    return undefined;
+  };
+  const isFn = (n: ts.Node) =>
+    ts.isFunctionDeclaration(n) ||
+    ts.isMethodDeclaration(n) ||
+    ts.isArrowFunction(n) ||
+    ts.isFunctionExpression(n);
+  /** Every named function-like node of a file, and for each `createPaymentRowInTx(` call its outermost named function. */
+  const scan = (text: string) => {
+    const sf = ts.createSourceFile("x.ts", text, ts.ScriptTarget.Latest, true);
+    const declared = new Set<string>();
+    const calls: { name: string; guarded: boolean }[] = [];
+    const visit = (n: ts.Node) => {
+      if (isFn(n) && nameOfFn(n)) declared.add(nameOfFn(n) as string);
+      if (
+        ts.isCallExpression(n) &&
+        ts.isIdentifier(n.expression) &&
+        n.expression.text === "createPaymentRowInTx"
+      ) {
+        let outer: ts.Node | undefined;
+        for (let a: ts.Node | undefined = n.parent; a; a = a.parent)
+          if (isFn(a) && nameOfFn(a)) outer = a;
+        calls.push({
+          name: outer ? (nameOfFn(outer) as string) : "<top>",
+          guarded: outer
+            ? /\bassert(?:Standalone)?Payable\(/.test(text.slice(outer.getStart(), n.getStart()))
+            : false,
+        });
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    return { declared, calls };
+  };
   const nonSpecSources = (): { rel: string; text: string }[] => {
     const out: { rel: string; text: string }[] = [];
     const walk = (dir: string) => {
@@ -296,24 +340,10 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
   };
   /** Every `createPaymentRowInTx(` call (the door's own file aside): its file#function key and whether `assertPayable` precedes it there. */
   const doorCalls = () => {
-    const CALL = /(?<!function )\bcreatePaymentRowInTx\s*\(/g;
     const calls: { key: string; guarded: boolean }[] = [];
     for (const { rel, text } of nonSpecSources()) {
       if (rel === "invoices/payment-row-writer.ts") continue; // the door itself: pinned by name below
-      for (const m of text.matchAll(CALL)) {
-        // the method that holds this call: the last declaration before it
-        let start = 0;
-        let name = "<top>";
-        for (const d of text.matchAll(METHOD)) {
-          if ((d.index ?? 0) > (m.index ?? 0)) break;
-          start = d.index ?? 0;
-          name = d[1] ?? d[2];
-        }
-        calls.push({
-          key: `${rel}#${name}`,
-          guarded: /\bassert(?:Standalone)?Payable\(/.test(text.slice(start, m.index)),
-        });
-      }
+      for (const c of scan(text).calls) calls.push({ key: `${rel}#${c.name}`, guarded: c.guarded });
     }
     return calls;
   };
@@ -341,7 +371,7 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
       const text = sources.get(rel);
       expect(text).toBeDefined();
       // (1) the function is still declared in that file
-      expect([...(text ?? "").matchAll(METHOD)].some((d) => (d[1] ?? d[2]) === fn)).toBe(true);
+      expect(scan(text ?? "").declared.has(fn)).toBe(true);
       // (3) and it still holds at least one door call
       expect(calling.has(key)).toBe(true);
     }
