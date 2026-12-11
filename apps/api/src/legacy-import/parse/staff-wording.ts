@@ -17,7 +17,7 @@ export const DUPLICATE_DOCUMENT_MESSAGE = "Already in an import. Skipped.";
 
 /** A linked file whose document sits in another import. */
 export const LINKED_IN_OTHER_IMPORT_MESSAGE =
-  "It is linked to a document in another import. Upload both files together.";
+  "This document is already in another import. If that import is not posted yet, remove it, then upload both files together.";
 
 /** A document dated after the business's start (cutover) day, `startDay` as written (YYYY-MM-DD). */
 export const afterStartDateMessage = (startDay: string): string =>

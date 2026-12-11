@@ -312,7 +312,7 @@ describe("date order comes from the adapter, once (R-2569)", () => {
     expect(out.blockReasons).toContain("DATE_ORDER_CONFLICT");
     const m = fileBlockedMessage(out.blockReasons);
     expect(m).toBe(
-      "Some dates in this file are day first and some are month first. Fix them in QuickBooks, then upload again.",
+      "Some dates in this file are day first and some are month first. Fix them in your accounting software, then upload again.",
     );
     expect(m).not.toContain("How are dates written in this file?");
   });

@@ -392,7 +392,7 @@ describe("W-1437 PR-5: opening parse", () => {
 
   describe("a blank-number payment is held with a release", () => {
     const PAY_TEXT =
-      "This payment of 25.00 from Acme Foods dated 3/25/2026 has no reference number, so it is held. Give it a reference number in QuickBooks and upload the file again.";
+      "This payment of 25.00 from Acme Foods dated 3/25/2026 has no reference number, so it is held. Give it a reference number in your accounting software and upload the file again.";
     const pay = (date = "3/25/2026", amount = "-25.00") => ["Acme Foods", "", date, "", amount, ""];
 
     it("is an ERROR issue that asks for a reference, never staged and never given a key", async () => {
