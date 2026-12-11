@@ -116,4 +116,47 @@ describeDb("W-1913 PR-B: a moved stop stays closed - real Postgres", () => {
     );
     expect(asDriver.movedFrom).toBeNull();
   });
+
+  describe("S3: a stop moved more than once reads from its original customer", () => {
+    const fromOf = async (s: any) => {
+      const pod: any = await s.ctx(() => h.routes.getStopPod(s.run.id, s.rows[0].stopId, s.admin));
+      return pod.movedFrom;
+    };
+
+    it("A to B to C reads Moved from A, with the latest move's reason", async () => {
+      const s = await seed("s3abc");
+      await deliver(s);
+      await finishRun(s);
+      await move(s, 0, { reason: "first" });
+      await move(s, 0, { customerId: s.third.id, reason: "second" });
+      const m = await fromOf(s);
+      expect(m.customerId).toBe(s.rows[0].customerId);
+      expect(m.reason).toBe("second");
+    });
+
+    it("A to B then Undo reads nothing: the stop is back with its original customer", async () => {
+      const s = await seed("s3undo");
+      await deliver(s);
+      await finishRun(s);
+      const out: any = await move(s);
+      await move(s, 0, {
+        customerId: s.rows[0].customerId,
+        reason: undefined,
+        undoOf: out.customerMoveId,
+      });
+      expect(await fromOf(s)).toBeNull();
+    });
+
+    it("A to B to A to B reads Moved from A", async () => {
+      const s = await seed("s3abab");
+      await deliver(s);
+      await finishRun(s);
+      await move(s, 0, { reason: "one" });
+      await move(s, 0, { customerId: s.rows[0].customerId, reason: "two" });
+      await move(s, 0, { reason: "three" });
+      const m = await fromOf(s);
+      expect(m.customerId).toBe(s.rows[0].customerId);
+      expect(m.reason).toBe("three");
+    });
+  });
 });

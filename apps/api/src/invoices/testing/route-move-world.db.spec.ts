@@ -319,11 +319,12 @@ export function routeMoveDbHarness(specFile: string) {
       });
     }
     const target = await mkCustomer("target");
+    const third = await mkCustomer("third");
     const ctx = <T>(fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
     const admin = { sub: adminUser.id, role: "TENANT_ADMIN", tenantId } as never;
     const operator = { sub: "w1913-operator", role: "OPERATOR", tenantId } as never;
     const driverJwt = { sub: drvUser.id, role: "DRIVER", tenantId, username: "drv" } as never;
-    return { tenantId, run, rows, target, ctx, admin, operator, driverJwt };
+    return { tenantId, run, rows, target, third, ctx, admin, operator, driverJwt };
   }
   type Seeded = Awaited<ReturnType<typeof seed>>;
 

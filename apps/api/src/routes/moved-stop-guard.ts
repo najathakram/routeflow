@@ -43,14 +43,28 @@ export async function readMovedFrom(
 ): Promise<MovedFrom | null> {
   // Office roles only: a driver reads the stop's POD but not who it moved from or why.
   if (!MOVED_FROM_ROLES.includes(role)) return null;
+  // The stop is a delivery record: "from" is the customer it was delivered to (the EARLIEST move's `before`); when,
+  // by whom and why are the LATEST move's. A stop that is back with its original customer reads as never moved.
+  const where = { entityType: "route-stop", entityId: stopId, action: "route-stop.customer-moved" };
   const row = await db.auditLog.findFirst({
-    where: { entityType: "route-stop", entityId: stopId, action: "route-stop.customer-moved" },
+    where,
     orderBy: { createdAt: "desc" },
     select: { createdAt: true, userId: true, meta: true },
   });
   if (!row) return null;
+  const first = await db.auditLog.findFirst({
+    where,
+    orderBy: { createdAt: "asc" },
+    select: { meta: true },
+  });
+  type M = {
+    before?: { customerId?: string };
+    after?: { customerId?: string };
+    reason?: string | null;
+  };
+  const customerId = (first?.meta as M | null)?.before?.customerId ?? null;
+  if (customerId && customerId === (row.meta as M | null)?.after?.customerId) return null;
   const meta = (row.meta ?? {}) as { before?: { customerId?: string }; reason?: string | null };
-  const customerId = meta.before?.customerId ?? null;
   const [customer, user] = await Promise.all([
     customerId
       ? db.customer.findFirst({ where: { id: customerId }, select: { businessName: true } })
