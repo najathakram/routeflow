@@ -98,7 +98,7 @@ describe("SA-1343 (f): file encodings in the staging job", () => {
     expect(calls[0].issues).toEqual([
       expect.objectContaining({
         code: STAGE_ISSUE_CODES.FILE_REFUSED,
-        message: `INVALID_UTF8: We can't read this file. Save it as CSV from QuickBooks, then upload it again.`,
+        message: `We can't read this file. Save it as CSV from QuickBooks, then upload it again.`,
       }),
     ]);
     expect(h.downloadStream).toHaveBeenCalledTimes(1);
@@ -112,7 +112,7 @@ describe("SA-1343 (f): file encodings in the staging job", () => {
     expect(calls[0].documents).toEqual([]);
     expect(calls[0].issues[0]).toMatchObject({ code: STAGE_ISSUE_CODES.FILE_REFUSED });
     expect(calls[0].issues[0].message).toBe(
-      "INVALID_UTF8: We can't read this file. Save it as CSV from QuickBooks, then upload it again.",
+      "We can't read this file. Save it as CSV from QuickBooks, then upload it again.",
     );
   });
 
