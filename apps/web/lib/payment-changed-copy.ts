@@ -10,8 +10,11 @@ export const PAYMENT_CHANGED_COPY =
   "This payment changed while you were editing it. Refresh the page and try again.";
 
 export function paymentChangedCopy(err: unknown): string | null {
-  const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
-  return code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY ? PAYMENT_CHANGED_COPY : null;
+  const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)
+    ?.response;
+  return res?.status === 409 && res.data?.code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY
+    ? PAYMENT_CHANGED_COPY
+    : null;
 }
 
 /** The payment edit and Void refusals: the payment-changed sentence first, then the closed-day sentence; null otherwise. */

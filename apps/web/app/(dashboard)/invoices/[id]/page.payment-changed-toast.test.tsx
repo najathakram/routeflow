@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { API_ERROR_CODES } from "@routeflow/types";
@@ -139,6 +139,7 @@ describe("invoices/[id]: a payment PATCH refused INVOICE_CHANGED_CONCURRENTLY (W
       .map((c) => c[0])
       .find((x) => x.title === "Failed to update payment");
     expect(t.description).toBe(PAYMENT_SENTENCE);
+    expect(mockGlobalToast).not.toHaveBeenCalled(); // one toast: the app-wide handler stays quiet
   });
 
   it("the row Void shows the payment sentence", async () => {
@@ -149,8 +150,7 @@ describe("invoices/[id]: a payment PATCH refused INVOICE_CHANGED_CONCURRENTLY (W
       queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
     });
     fireEvent.click(screen.getByTitle("Void payment"));
-    const dialog = screen.queryByRole("dialog");
-    if (dialog) fireEvent.click(within(dialog).getByRole("button", { name: /^void/i }));
+    expect(screen.queryByRole("dialog")).toBeNull(); // the row Void sends the PATCH at once (W-769)
     await waitFor(() =>
       expect(mockToast.mock.calls.some((c) => c[0].title === "Couldn't void this payment")).toBe(
         true,
@@ -160,6 +160,7 @@ describe("invoices/[id]: a payment PATCH refused INVOICE_CHANGED_CONCURRENTLY (W
       .map((c) => c[0])
       .find((x) => x.title === "Couldn't void this payment");
     expect(t.description).toBe(PAYMENT_SENTENCE);
+    expect(mockGlobalToast).not.toHaveBeenCalled(); // one toast: the app-wide handler stays quiet
   });
 
   it("control: the same code from an invoice surface keeps the invoice sentence", () => {

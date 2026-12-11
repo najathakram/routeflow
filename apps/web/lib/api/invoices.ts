@@ -33,6 +33,7 @@ import { useState } from "react";
 import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
+import { paymentChangedCopy } from "@/lib/payment-changed-copy";
 import { isDayClosedRefusal } from "../day-closed-copy";
 import { isWrittenOffLocked } from "../written-off-locked";
 import { isWriteOffReplay } from "../write-off-replay";
@@ -873,7 +874,11 @@ export function useUpdateInvoicePayment() {
     mutationFn: ({ invoiceId, paymentId, ...data }) =>
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}`, data).then((r) => r.data),
     // W-718: the invoice page also answers a duplicate-reference refusal itself ("Record anyway").
-    meta: { localErrorToast: isRecordPaymentLocalRefusal },
+    // W-1930: and the payment-changed refusal with its own fixed sentence.
+    meta: {
+      localErrorToast: (err: unknown) =>
+        isRecordPaymentLocalRefusal(err) || paymentChangedCopy(err) !== null,
+    },
     onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
