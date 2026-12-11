@@ -100,7 +100,7 @@ export function CounterCustomerMatches<C extends CustomerMatch>({
   matches: readonly C[];
   /** the search for `search` has an answer (not loading, not failed) */
   answered: boolean;
-  /** W-1918: the search matched only inactive or suspended customers: ONE row names them, and no Add is offered. */
+  /** W-1918: the search matched only inactive or suspended customers: ONE row names them; the Add is hidden only when the typed term is exactly that business name. */
   held?: HeldMatches | null;
   disabled: boolean;
   onPick: (customer: C) => void;
@@ -155,19 +155,18 @@ export function CounterCustomerMatches<C extends CustomerMatch>({
     );
   }
   if (noMatchAddShows(matches.length, search, answered)) {
-    if (held) {
-      return (
-        <div data-testid="counter-customer-none" className="rounded border">
-          <HeldCustomerRow held={held} />
-        </div>
-      );
-    }
     return (
       <>
-        <p role="status" className="text-sm text-navy/70" data-testid="counter-customer-none">
-          {noCustomersText(search, COUNTER_NO_CUSTOMERS_COPY)}
-        </p>
-        {onCreateNew ? (
+        {held ? (
+          <div data-testid="counter-customer-none" className="rounded border">
+            <HeldCustomerRow held={held} />
+          </div>
+        ) : (
+          <p role="status" className="text-sm text-navy/70" data-testid="counter-customer-none">
+            {noCustomersText(search, COUNTER_NO_CUSTOMERS_COPY)}
+          </p>
+        )}
+        {onCreateNew && !held?.exactName ? (
           <WriteButton
             type="button"
             variant="secondary"

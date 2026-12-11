@@ -4,15 +4,18 @@ import * as React from "react";
 import Link from "next/link";
 import { useUpdateCustomerStatus } from "@/lib/api/customers";
 import type { HeldMatches } from "@/lib/api/sellable-customers";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useAuth } from "@/lib/auth-context";
 import { WriteButton } from "@/lib/read-only-gate";
 
-/** Who may change a customer's status: exactly the roles the API lets through (`@Roles(OPERATOR)` plus the admins above it). */
+/** Who is offered Activate: the roles the API's `@Roles(OPERATOR)` lets through (OPERATOR and the admins above it), minus an operator whose CUSTOMERS group is off. The server stays the authority. */
 const MAY_ACTIVATE = new Set(["OPERATOR", "TENANT_ADMIN", "SUPER_ADMIN"]);
 
 function ActivateButton({ id }: { id: string }) {
   const { user } = useAuth();
   const update = useUpdateCustomerStatus();
+  const denied = useDeniedGroups();
+  if (denied.includes("CUSTOMERS")) return null;
   if (!user?.role || !MAY_ACTIVATE.has(user.role)) return null;
   return (
     <WriteButton
@@ -38,9 +41,19 @@ export function HeldCustomerRow({ held }: { held: HeldMatches }) {
   const one = held.one;
   if (!one) {
     return (
-      <p role="status" className="px-3 py-2 text-sm text-navy/70">
-        {held.text}
-      </p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+        <p role="status" className="text-sm text-navy/70">
+          {held.text}
+        </p>
+        <Link
+          href="/customers"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-600 hover:underline lg:min-h-0"
+        >
+          Open Customers
+        </Link>
+      </div>
     );
   }
   return (

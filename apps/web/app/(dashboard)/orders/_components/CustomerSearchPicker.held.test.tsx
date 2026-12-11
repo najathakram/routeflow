@@ -11,11 +11,13 @@ const mockActivate = jest.fn();
 jest.mock("@/lib/api/customers", () => ({
   useUpdateCustomerStatus: () => ({ mutate: mockActivate, isPending: false }),
 }));
+jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
 jest.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { role: mockRole } }) }));
 
 const held = (status: "INACTIVE" | "SUSPENDED") => ({
   count: 1,
   one: { id: "c-acme", businessName: "Acme Foods", status },
+  exactName: true,
   text: null,
 });
 

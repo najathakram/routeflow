@@ -33,6 +33,7 @@ describe("useSellableCustomers: held matches", () => {
     expect(result.current.heldMatches).toEqual({
       count: 1,
       one: { id: "c-acme", businessName: "Acme Foods", status: "INACTIVE" },
+      exactName: false,
       text: "1 inactive customer matches. Reactivate it in Customers to use it.",
     });
   });

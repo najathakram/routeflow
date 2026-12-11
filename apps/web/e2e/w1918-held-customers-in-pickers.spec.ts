@@ -13,8 +13,10 @@ import { test, expect, type Page, type Route } from "@playwright/test";
 import { setTenantCookie } from "./helpers/auth";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "https://routeflowweb-production.up.railway.app";
-const TERM = "Acme Held";
+const PARTIAL = "Acme Held";
 const ROW = { id: "00000000-0000-4000-8000-000000001918", businessName: "Acme Held Foods" };
+// The exact business name: only an exact-name search hides `Add as a new customer` (a partial hit keeps it).
+const TERM = ROW.businessName;
 
 async function mockCustomerSearch(page: Page, held: "INACTIVE" | "SUSPENDED" | null) {
   const patches: unknown[] = [];
@@ -66,6 +68,16 @@ for (const vp of [
           "href",
           `/customers/${ROW.id}`,
         );
+        // a partial name still shows the held row but keeps the Add
+        await page.getByPlaceholder("Search by business name…").fill(PARTIAL);
+        await expect(
+          page.getByText(`${ROW.businessName} is ${state.toLowerCase()}.`),
+        ).toBeVisible();
+        await expect(page.getByRole("button", { name: /as a new customer/ })).toHaveCount(1);
+        await page.getByPlaceholder("Search by business name…").fill(TERM);
+        await expect(
+          page.getByText(`${ROW.businessName} is ${state.toLowerCase()}.`),
+        ).toBeVisible();
         if (state === "SUSPENDED") {
           // link-only: Activate for a suspended customer stays on the customer page
           await expect(page.getByRole("button", { name: "Activate" })).toHaveCount(0);
@@ -91,9 +103,7 @@ for (const vp of [
       });
     }
 
-    test("Estimate and Create Order: no match says so; a long search suggests a shorter one", async ({
-      page,
-    }) => {
+    test("Estimate: no match says so; a long search suggests a shorter one", async ({ page }) => {
       await mockCustomerSearch(page, null);
       await page.goto("/estimates");
       await page

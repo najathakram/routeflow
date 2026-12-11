@@ -21,6 +21,7 @@ jest.mock("@/lib/api/customers", () => ({
   },
   useUpdateCustomerStatus: () => ({ mutate: mockActivate, isPending: false }),
 }));
+jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
 jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { role: mockRole } }),
 }));

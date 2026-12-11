@@ -18,7 +18,7 @@ interface Props<C extends PickerCustomer> {
   results: C[];
   /** The debounced search is non-empty, so "No customers found." is a real answer. */
   searched: boolean;
-  /** W-1918: the search matched only inactive or suspended customers: ONE row names them, and no Add is offered. */
+  /** W-1918: the search matched only inactive or suspended customers: ONE row names them; the Add is hidden only when the typed term is exactly that business name. */
   held?: HeldMatches | null;
   /** Escape closes the list but keeps the text (K3). */
   listOpen: boolean;
@@ -101,7 +101,7 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
               {noCustomersText(value)}
             </li>
           )}
-          {results.length === 0 && searched && !held && onCreateNew && (
+          {results.length === 0 && searched && !held?.exactName && onCreateNew && (
             <li role="presentation" className="px-3 pb-2">
               <WriteButton
                 type="button"

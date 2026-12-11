@@ -704,7 +704,10 @@ export function CounterSaleScreen() {
     isFetching: customersFetching,
     heldMatches,
     pending: customersPending,
-  } = useSellableCustomers({ search: customerSearch.trim() || undefined }, { withSuspended: true });
+  } = useSellableCustomers(
+    { search: customerSearch.trim() || undefined },
+    { withSuspended: true, debounceProbe: true },
+  );
   const matches = customerSearch.trim() ? (customersData?.data ?? []).slice(0, 6) : [];
   const customersAnswered = customersData !== undefined && !customersFetching && !customersPending;
   // SA-1071 C3: Enter before a typed search has answered picks nothing and says so.
@@ -1778,7 +1781,7 @@ export function CounterSaleScreen() {
                 buyerChoice.chooseWalkIn();
               }}
               onNewCustomer={
-                noMatchAddShows(matches.length, customerSearch, customersAnswered)
+                noMatchAddShows(matches.length, customerSearch, customersAnswered) && !heldMatches
                   ? undefined
                   : (opener) => door.open("", opener)
               }

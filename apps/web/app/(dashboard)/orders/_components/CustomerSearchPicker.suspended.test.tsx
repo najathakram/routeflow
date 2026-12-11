@@ -6,6 +6,7 @@ import { CustomerSearchPicker } from "./CustomerSearchPicker";
 jest.mock("@/lib/api/customers", () => ({
   useUpdateCustomerStatus: () => ({ mutate: jest.fn(), isPending: false }),
 }));
+jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
 jest.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { role: "OPERATOR" } }) }));
 
 it("suspended match: Open customer only", () => {
@@ -22,6 +23,7 @@ it("suspended match: Open customer only", () => {
       held={{
         count: 1,
         one: { id: "c-acme", businessName: "Acme Foods", status: "SUSPENDED" },
+        exactName: true,
         text: null,
       }}
       inputRef={React.createRef()}
