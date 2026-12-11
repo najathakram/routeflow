@@ -59,3 +59,45 @@ export function showReadOnlyRefusal(
   });
   return true;
 }
+
+/**
+ * W-1942b: one toast on a READ_ONLY refusal. The app-wide mutation handler (`handleMutationError`) toasts it, then
+ * stamps the error object (synchronously, before any await). TanStack Query v5 awaits that handler BEFORE the hook's
+ * `onError`, the per-call `onError` and the `mutateAsync` rejection, so a page that owns its error UI can ask
+ * `readOnlyToastShown(err)` and stay quiet. A WeakSet entry dies with the error; a re-thrown or wrapped error loses
+ * the stamp and the page toasts again (loud, never silent).
+ */
+const toasted = new WeakSet<object>();
+
+/** Called by the app-wide handler right after it toasted a READ_ONLY refusal. */
+export function markReadOnlyToasted(err: unknown): void {
+  if (err && typeof err === "object") toasted.add(err);
+}
+
+/** True when the app-wide handler already toasted this very error object. */
+export function readOnlyToastShown(err: unknown): boolean {
+  return !!err && typeof err === "object" && toasted.has(err);
+}
+
+/**
+ * An owning page's error toast. Stamped READ_ONLY: the global toast fired, stay quiet. Unstamped READ_ONLY (a raw
+ * `apiClient` write the global handler never saw): the shared read-only toast. Anything else: the page's own toast.
+ */
+export function ownedErrorToast<T>(toast: (o: T) => unknown, err: unknown, build: () => T): void {
+  if (readOnlyToastShown(err)) return;
+  if (isReadOnlyRefusal(err)) {
+    showReadOnlyRefusal(err, toast as unknown as Parameters<typeof showReadOnlyRefusal>[1]);
+    return;
+  }
+  toast(build());
+}
+
+/**
+ * The inline-line twin of `ownedErrorToast` for a page that writes the failure into a field or banner. `null` means
+ * show no line (the global toast said it); an unstamped READ_ONLY gets the shared line; anything else the page's line.
+ */
+export function ownedErrorLine(err: unknown, build: () => string): string | null {
+  if (readOnlyToastShown(err)) return null;
+  if (isReadOnlyRefusal(err)) return readOnlyRefusalCopy();
+  return build();
+}
