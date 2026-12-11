@@ -40,6 +40,7 @@ const facts = (
   orderId: order ? "o1" : null,
   deliveryBatchId: null,
   livePayments: 0,
+  sharedReceiptRows: 0,
   creditMemoLinks: 0,
   openPayRequests: 0,
   invoiceGroupId: null,
