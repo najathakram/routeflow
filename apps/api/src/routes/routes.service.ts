@@ -2088,7 +2088,7 @@ export class RoutesService {
       signatureUrl,
       signatureCaptured: sig.length > 0,
       driverNote: stop.driverNote ?? null,
-      movedFrom: await readMovedFrom(this.prisma.forTenant(), stopId), // W-1913 S3
+      movedFrom: await readMovedFrom(this.prisma.forTenant(), stopId, user.role),
       completedAt: stop.completedAt ?? null,
       ageCheckRequired,
       ageVerified: stop.ageVerified,

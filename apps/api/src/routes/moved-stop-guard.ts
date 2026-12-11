@@ -1,4 +1,5 @@
 import { BadRequestException } from "@nestjs/common";
+import { UserRole } from "@prisma/client";
 
 /** W-1913 PR-B (S4): what a driver or an admin reads when a stop whose order was moved to another customer is touched. */
 export const STOP_MOVED_MESSAGE =
@@ -29,6 +30,8 @@ export interface MovedFrom {
   reason: string | null;
 }
 
+const MOVED_FROM_ROLES: string[] = [UserRole.TENANT_ADMIN, UserRole.SUPER_ADMIN, UserRole.OPERATOR];
+
 export async function readMovedFrom(
   db: {
     auditLog: { findFirst(args: unknown): Promise<any> };
@@ -36,7 +39,10 @@ export async function readMovedFrom(
     user: { findFirst(args: unknown): Promise<any> };
   },
   stopId: string,
+  role: string,
 ): Promise<MovedFrom | null> {
+  // Office roles only: a driver reads the stop's POD but not who it moved from or why.
+  if (!MOVED_FROM_ROLES.includes(role)) return null;
   const row = await db.auditLog.findFirst({
     where: { entityType: "route-stop", entityId: stopId, action: "route-stop.customer-moved" },
     orderBy: { createdAt: "desc" },

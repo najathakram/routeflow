@@ -270,7 +270,7 @@ describe("orderRefusalDetail for route orders (W-1913 PR-B)", () => {
     "%s: the API and the shared predicate agree on needing a reason, an exact Undo never does",
     (_l, facts, shared) => {
       for (const undo of [false, true]) {
-        const api = moveNeedsReason({ ...facts, undoOf: undo ? "move-1" : null } as never);
+        const api = moveNeedsReason({ ...facts, undoExempt: undo ? "move-1" : null } as never);
         expect(api).toBe(invoiceCustomerMoveNeedsReason({ ...shared, undo }));
         expect(api).toBe(!undo && (shared.oneStep || shared.paid || shared.routed));
       }

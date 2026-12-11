@@ -26,6 +26,11 @@ jest.mock("@routeflow/ui/web", () => ({
 jest.mock("@/lib/api/invoices", () => ({
   useChangeInvoiceCustomer: () => ({ mutate, mutateAsync, isPending: false }),
 }));
+let mockRole: string | undefined;
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useOptionalAuth: () => (mockRole ? { user: { role: mockRole } } : null),
+}));
 jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
 const ALL_CUSTOMERS = {
   data: {
@@ -1486,5 +1491,53 @@ describe("W-1913 PR-B: a route order's move records a reason", () => {
     open();
     await pickNew();
     expect(screen.getByLabelText("Reason (optional)")).toBeInTheDocument();
+  });
+
+  it("invoice page: a routed DRAFT requires a reason for an admin; an operator sees no Change on it", async () => {
+    const routed = { ...(invoice as object), routed: true } as never;
+    mockRole = "OPERATOR";
+    const { unmount } = renderWithProviders(
+      <ChangeCustomerAction
+        invoice={routed}
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Change" })).toBeNull();
+    unmount();
+    mockRole = "TENANT_ADMIN";
+    renderWithProviders(
+      <ChangeCustomerAction
+        invoice={routed}
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    await pickNew();
+    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    mockRole = undefined;
+  });
+
+  it("both Undo paths name the move they undo (undoOf) and send no reason", async () => {
+    mutateAsync.mockClear();
+    mutateAsync.mockResolvedValue({ updatedAt: "t2", customerMoveId: "move-1" });
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (m: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "t1", customerMoveId: "move-1" }),
+    );
+    open();
+    await pickNew();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    const undo = toast.mock.calls.at(-1)![0].action;
+    await undo.onClick();
+    expect(mutateAsync.mock.calls[0][0]).toEqual({
+      id: "inv-1",
+      customerId: "c-old",
+      expectedUpdatedAt: "t1",
+      undoOf: "move-1",
+    });
   });
 });

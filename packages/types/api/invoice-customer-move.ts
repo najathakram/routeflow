@@ -15,6 +15,8 @@ export interface ChangeInvoiceCustomerRequest {
   warningHash?: string;
   /** W-1913: a PAID invoice moves only when an admin answers who paid; only NEW_CUSTOMER moves it. No default. */
   paidBy?: InvoiceCustomerMovePaidBy;
+  /** W-1913 PR-B: the `customerMoveId` of the move being undone; an exact Undo of the latest move skips the reason. */
+  undoOf?: string;
 }
 
 export const INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES = [

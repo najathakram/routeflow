@@ -172,7 +172,7 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
     const s = await seed("undo");
     await deliver(s);
     await finishRun(s);
-    await move(s);
+    const out: any = await move(s);
     const first = await h.prisma.auditLog.findFirstOrThrow({
       where: {
         entityType: "invoice",
@@ -181,7 +181,12 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
       },
       orderBy: { createdAt: "asc" },
     });
-    const back: any = await move(s, 0, { customerId: s.rows[0].customerId, reason: undefined });
+    expect(out.customerMoveId).toBe(first.id);
+    const back: any = await move(s, 0, {
+      customerId: s.rows[0].customerId,
+      reason: undefined,
+      undoOf: first.id,
+    });
     expect(back.customerId).toBe(s.rows[0].customerId);
     const stop = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
     expect(stop.customerId).toBe(s.rows[0].customerId);
@@ -216,5 +221,44 @@ describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
     const stop = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
     expect(stop.customerId).toBe(s.rows[0].customerId);
     await move(s);
+  });
+
+  it("a plain move back to the old customer (no undoOf, no reason) is a normal move: reason required, nothing stored", async () => {
+    const s = await seed("plainback");
+    await deliver(s);
+    await finishRun(s);
+    await move(s);
+    await expect(
+      move(s, 0, { customerId: s.rows[0].customerId, reason: undefined }),
+    ).rejects.toMatchObject({ response: { code: "AUDIT_REASON_REQUIRED" } });
+    const stop = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
+    expect(stop.customerId).toBe(s.target.id);
+    const autos = await h.prisma.auditLog.findMany({
+      where: { entityId: { in: [s.rows[0].invoiceId, s.rows[0].stopId] } },
+    });
+    expect(autos.filter((r) => String((r.meta as any)?.reason).startsWith("Undo of move"))).toEqual(
+      [],
+    );
+  });
+
+  it("an undoOf that names an older move, or none at all, is a normal move (reason required)", async () => {
+    const s = await seed("olderundo");
+    await deliver(s);
+    await finishRun(s);
+    const out: any = await move(s);
+    await move(s, 0, {
+      customerId: s.rows[0].customerId,
+      reason: "oops",
+      undoOf: out.customerMoveId,
+    });
+    // A third move (to the target again), then "undo" naming the FIRST move: it is not the latest move.
+    await move(s, 0, { reason: "again" });
+    await expect(
+      move(s, 0, {
+        customerId: s.rows[0].customerId,
+        reason: undefined,
+        undoOf: out.customerMoveId,
+      }),
+    ).rejects.toMatchObject({ response: { code: "AUDIT_REASON_REQUIRED" } });
   });
 });

@@ -110,5 +110,10 @@ describeDb("W-1913 PR-B: a moved stop stays closed - real Postgres", () => {
       movedBy: admin.username,
       reason: "wrong account",
     });
+    // A driver reads the POD but is not told who it moved from or why.
+    const asDriver: any = await s.ctx(() =>
+      h.routes.getStopPod(s.run.id, s.rows[0].stopId, s.driverJwt),
+    );
+    expect(asDriver.movedFrom).toBeNull();
   });
 });

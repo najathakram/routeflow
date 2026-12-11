@@ -202,6 +202,8 @@ export function ChangeCustomerDialog({
     note?: string | null;
     /** For Undo: the invoice token after the move, and the customer it left. */
     token?: string;
+    /** The move just written (`customerMoveId`): Move back names it as `undoOf`. */
+    moveId?: string | null;
     backId?: string;
     backName?: string;
     /** One-step: the date the old customer's copy went out (apple-ux P06/P07). */
@@ -278,6 +280,7 @@ export function ChangeCustomerDialog({
               id: target.id,
               name: target.businessName,
               token: moved.updatedAt,
+              moveId: moved.customerMoveId,
               backId: invoice.customer?.id,
               backName: oldName,
               oneStep: true,
@@ -293,6 +296,7 @@ export function ChangeCustomerDialog({
               id: target.id,
               name: target.businessName,
               token: moved.updatedAt,
+              moveId: moved.customerMoveId,
               backId: invoice.customer?.id,
               backName: oldName,
             });
@@ -316,6 +320,7 @@ export function ChangeCustomerDialog({
                         id: invoice.id,
                         customerId: back,
                         expectedUpdatedAt: moved.updatedAt,
+                        ...(moved.customerMoveId ? { undoOf: moved.customerMoveId } : {}),
                       })
                       .then(() => {
                         onMoved?.(); // the page re-reads the invoice: its token moved again
@@ -345,11 +350,16 @@ export function ChangeCustomerDialog({
   /** W-1909: Undo in the moved view puts the invoice back with the customer it left (the fresh token, and still void). */
   const undoMove = () => {
     if (phase?.kind !== "moved" || !phase.backId || !phase.token) return;
-    const { backId, backName, token } = phase;
+    const { backId, backName, token, moveId } = phase;
     setRefusal(null);
     setWorking(true);
     move
-      .mutateAsync({ id: invoice.id, customerId: backId, expectedUpdatedAt: token })
+      .mutateAsync({
+        id: invoice.id,
+        customerId: backId,
+        expectedUpdatedAt: token,
+        ...(moveId ? { undoOf: moveId } : {}),
+      })
       .then(() => {
         onMoved?.();
         onClose();
@@ -735,7 +745,15 @@ export function ChangeCustomerAction({
 }: {
   invoice: Pick<
     Invoice,
-    "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments" | "sentAt" | "invoiceNumber"
+    | "id"
+    | "status"
+    | "updatedAt"
+    | "orderId"
+    | "customer"
+    | "payments"
+    | "sentAt"
+    | "invoiceNumber"
+    | "routed"
   >;
   readOnly: boolean;
   /** `after(true)` once the page reverted the invoice, `after(false)` when it was cancelled or refused. */
@@ -751,7 +769,11 @@ export function ChangeCustomerAction({
   const denied = useDeniedGroups().includes("FINANCE");
   const modes = useCreditMemoModes();
   const [giveCredit, setGiveCredit] = React.useState(false);
-  const canMoveSent = useOptionalAuth()?.user?.role === "TENANT_ADMIN"; // fails closed outside an AuthProvider
+  const role = useOptionalAuth()?.user?.role; // fails closed outside an AuthProvider
+  const canMoveSent = role === "TENANT_ADMIN";
+  const routed = invoice.routed === true;
+  // W-1913 PR-B: a delivered route order moves for admins only (the server answers 403 to anyone else).
+  const adminOnly = routed && role !== "TENANT_ADMIN" && role !== "SUPER_ADMIN";
   React.useEffect(() => {
     if (reopen && invoice.status === "DRAFT") {
       setReopen(false);
@@ -760,7 +782,7 @@ export function ChangeCustomerAction({
   }, [reopen, invoice.status]);
   const movable = invoice.status === "DRAFT" || invoice.status === "VOID";
   const holdsPayment = invoice.status === "PAID" || invoice.status === "PARTIAL"; // opens on the payment sentence
-  if (denied || !(movable || holdsPayment || revertable(invoice.status))) return null;
+  if (denied || adminOnly || !(movable || holdsPayment || revertable(invoice.status))) return null;
   return (
     <>
       <button
@@ -783,6 +805,7 @@ export function ChangeCustomerAction({
           onUnvoid={onUnvoid}
           onReopen={onReopen}
           canMoveSent={canMoveSent}
+          routed={routed}
           onGiveCredit={
             invoiceTakesCredit(invoice.status) && (modes.products || modes.amount)
               ? () => setGiveCredit(true)

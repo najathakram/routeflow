@@ -351,6 +351,8 @@ export interface CustomerMoveFacts {
   paidMoney?: PaidMoneyFacts;
   /** W-1913: the audit row of the move this one undoes; an Undo writes it, never an answer. */
   undoOf?: string | null;
+  /** W-1913 PR-B: the request named the last move (`dto.undoOf`) and this move exactly reverses it; the one exemption from a reason. */
+  undoExempt?: string | null;
   /** PENDING / SETTLING pay requests of the OLD customer by customerId, or naming this invoice. */
   openPayRequests: number;
   invoiceGroupId: string | null;
@@ -376,32 +378,6 @@ export interface CustomerMoveFacts {
   totalsWouldChange: boolean;
   /** True when a regulated sale of this invoice sits in a month that has a filing or a tobacco report. */
   filedPeriod: boolean;
-}
-
-/** The audit row id of the last move when moving to `targetId` exactly reverses it (back to where it left, from where it went). */
-async function lastMoveUndoneBy(
-  db: any,
-  tenantId: string,
-  inv: any,
-  targetId: string,
-): Promise<string | null> {
-  const last = await db.auditLog.findFirst({
-    where: {
-      tenantId,
-      entityType: "invoice",
-      entityId: inv.id,
-      action: "invoice.customer-changed",
-    },
-    orderBy: { createdAt: "desc" },
-    select: { id: true, meta: true },
-  });
-  const m = last?.meta as {
-    before?: { customerId?: string };
-    after?: { customerId?: string };
-  } | null;
-  return m?.before?.customerId === targetId && m.after?.customerId === inv.customerId
-    ? (last.id as string)
-    : null;
 }
 
 /** W-1913 P3/P4: what the payment rows of a PAID invoice are, any status (`readPaidMoney`). */
@@ -438,15 +414,15 @@ export const oneStepAdmits = (f: CustomerMoveFacts): boolean =>
 
 /**
  * W-1913 PR-B: the ONE rule for "this move needs a typed reason": a sent one-step move, a paid move, or a route order's
- * move (its stop audit row carries it), except an exact Undo (`undoOf`: the move that reverses the last one), which
+ * move (its stop audit row carries it), except an exact Undo (`undoExempt`: the request names the last move), which
  * records "Undo of move <id>" instead. Mirrors `invoiceCustomerMoveNeedsReason` in @routeflow/types (parity-pinned).
  */
 export const moveNeedsReason = (f: CustomerMoveFacts): boolean =>
-  !f.undoOf && (oneStepAdmits(f) || paidAdmits(f) || !!f.order?.routeRunStopId);
+  !f.undoExempt && (oneStepAdmits(f) || paidAdmits(f) || !!f.order?.routeRunStopId);
 
 /** What an audit row stores as the reason: the typed one, else the Undo sentence for an exact Undo. */
 const moveReason = (f: CustomerMoveFacts, typed: string | undefined | null) =>
-  typed?.trim() ? typed : f.undoOf ? `Undo of move ${f.undoOf}` : (typed ?? null);
+  typed?.trim() ? typed : f.undoExempt ? `Undo of move ${f.undoExempt}` : (typed ?? null);
 
 /** The one-step move needs a reason (the existing audit-reason refusal); the DRAFT and VOID moves keep it optional. */
 function assertOneStepReason(reason: string | undefined | null): void {
@@ -718,34 +694,45 @@ async function readOrderFacts(
   };
 }
 
-/** W-1913 P6: an exact Undo of the last NEW_CUSTOMER move, with no payment, refund or write-off row since, skips Who paid. */
-async function isPaidUndo(
-  db: any,
-  tenantId: string,
-  inv: any,
-  targetId: string,
-): Promise<string | null> {
-  const last = await db.auditLog.findFirst({
+/** The latest `invoice.customer-changed` row of an invoice (the one reader of "the last move": Undo and the response id). */
+async function lastCustomerMove(db: any, tenantId: string, invoiceId: string) {
+  return db.auditLog.findFirst({
     where: {
       tenantId,
       entityType: "invoice",
-      entityId: inv.id,
+      entityId: invoiceId,
       action: "invoice.customer-changed",
     },
     orderBy: { createdAt: "desc" },
     select: { id: true, createdAt: true, meta: true },
   });
+}
+
+/**
+ * The id of the last move when moving to `targetId` exactly reverses it (back to where it left, from where it went).
+ * W-1913 P6: on a PAID invoice that is also the last NEW_CUSTOMER move with no payment, refund or write-off row since
+ * (it skips Who paid); a non-paid Undo only needs the reversal.
+ */
+async function exactUndoOf(
+  db: any,
+  tenantId: string,
+  inv: any,
+  targetId: string,
+  paid: boolean,
+): Promise<string | null> {
+  const last = await lastCustomerMove(db, tenantId, inv.id);
   const m = last?.meta as {
     before?: { customerId?: string };
     after?: { customerId?: string };
     extra?: { paidBy?: string };
   } | null;
   if (
-    m?.extra?.paidBy !== "NEW_CUSTOMER" ||
-    m.before?.customerId !== targetId ||
+    (paid && m?.extra?.paidBy !== "NEW_CUSTOMER") ||
+    m?.before?.customerId !== targetId ||
     m.after?.customerId !== inv.customerId
   )
     return null;
+  if (!paid) return last.id as string;
   const gt = { gt: last.createdAt };
   const pay = { OR: [{ createdAt: gt }, { bouncedAt: gt }, { voidedAt: gt }] };
   const since =
@@ -798,7 +785,7 @@ async function readMoveFacts(
   db: any,
   tenantId: string,
   id: string,
-  dto: Pick<ChangeInvoiceCustomerDto, "customerId" | "expectedUpdatedAt" | "paidBy">,
+  dto: Pick<ChangeInvoiceCustomerDto, "customerId" | "expectedUpdatedAt" | "paidBy" | "undoOf">,
   actorIsAdmin: boolean,
 ) {
   const inv = await db.invoice.findUnique({
@@ -856,7 +843,7 @@ async function readMoveFacts(
   // W-1913: only an admin on a PAID invoice reads the answer and the money (anyone else keeps today's NOT_DRAFT).
   const undoOf =
     inv.status === InvoiceStatus.PAID && actorIsAdmin && !dto.paidBy
-      ? await isPaidUndo(db, tenantId, inv, target.id)
+      ? await exactUndoOf(db, tenantId, inv, target.id, true)
       : null;
   const paidBy =
     inv.status === InvoiceStatus.PAID && actorIsAdmin
@@ -924,9 +911,14 @@ async function readMoveFacts(
     totalsWouldChange: false,
     filedPeriod: false,
   };
-  // W-1913 PR-B: a non-paid move that asks for a reason (one-step, or a route order's) is let off it for an exact Undo.
-  if (!facts.undoOf && inv.status !== InvoiceStatus.PAID && moveNeedsReason(facts))
-    facts.undoOf = await lastMoveUndoneBy(db, tenantId, inv, target.id);
+  // W-1913 PR-B: only a request that NAMES the last move (`undoOf`) and exactly reverses it is an Undo; a plain move back is a normal move.
+  if (dto.undoOf) {
+    const exact =
+      inv.status === InvoiceStatus.PAID
+        ? undoOf
+        : await exactUndoOf(db, tenantId, inv, target.id, false);
+    facts.undoExempt = exact && exact === dto.undoOf ? exact : null;
+  }
   // The two reads below only matter once the cheap rules pass; skipping them keeps a refusal cheap (they run again under the lock).
   if (customerMoveRefusal({ ...facts, totalsWouldChange: false, filedPeriod: false }) === null) {
     facts.totalsWouldChange = totalsWouldChange(
@@ -982,20 +974,29 @@ export class InvoiceCustomerMove {
       channel: "STAFF",
     });
     const write = (tx: any) => this.writeMove(tx, tenantId, id, dto, user, pre, restriction);
-    if (!pre.inv.orderId) return this.prisma.tenantTransaction(write);
+    // W-1913 PR-B: the response carries the id of the move it just wrote (`customerMoveId`), which Undo names as `undoOf`.
+    const withMoveId = async <T extends object>(moved: T) => ({
+      ...moved,
+      customerMoveId:
+        ((await lastCustomerMove(this.prisma.forTenant(), tenantId, id)) as { id?: string } | null)
+          ?.id ?? null,
+    });
+    if (!pre.inv.orderId) return withMoveId(await this.prisma.tenantTransaction(write));
     // W-1854: an order-linked move changes the order's owner too. THE ONE LOCK ORDER (db-locks.ts ROW_LOCK_ORDER): the
     // customer-level `order-merge` advisories of both customers (sorted by withAdvisoryLocks), then in the tx both
     // customers' returns locks in key order (a return reads its customer before the Order lock), then Order > Invoice.
     const rows = [pre.inv.customerId, pre.targetId]
       .map((customerId) => ({ customerId, tenantId: (pre.inv.tenantId as string | null) ?? null }))
       .sort((x, y) => (returnCustomerLockKey(x) < returnCustomerLockKey(y) ? -1 : 1));
-    return withAdvisoryLocks(
-      { family: "order-merge", keys: [pre.inv.customerId, pre.targetId], waitMs: 10_000 },
-      () =>
-        this.prisma.tenantTransaction(async (tx: any) => {
-          for (const row of rows) await lockReturnCustomer(tx, row);
-          return write(tx);
-        }),
+    return withMoveId(
+      await withAdvisoryLocks(
+        { family: "order-merge", keys: [pre.inv.customerId, pre.targetId], waitMs: 10_000 },
+        () =>
+          this.prisma.tenantTransaction(async (tx: any) => {
+            for (const row of rows) await lockReturnCustomer(tx, row);
+            return write(tx);
+          }),
+      ),
     );
   }
 
