@@ -556,15 +556,13 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await expectParity(s);
   }, 90_000);
 
-  it("IF-1S.4 4a: the preview names the refusal the save would answer (20 paid, A cut 10 to 3), nothing written", async () => {
+  it("IF-1S.4 4a: the preview names what the save would answer (20 paid, A cut 10 to 3), nothing written", async () => {
     const s = await seed({ shipped: false, paid: 20 });
     const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 3 } }) });
-    expect(out).toMatchObject({ route: "through_order", totalAfter: null });
+    // W-1900: the preview answers what the save does now: accepted, the 5.00 excess kept as credit (was a refusal)
+    expect(out).toMatchObject({ route: "in_place", totalAfter: 15 });
     for (const a of ["KEPT", "CAME_BACK"] as const)
-      expect(out.saleEdit?.byAnswer[a]).toMatchObject({
-        route: "through_order",
-        wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY",
-      });
+      expect(out.saleEdit?.byAnswer[a]).toMatchObject({ wouldRefuse: null, creditCreated: 5 });
     await expectUntouched(s);
   }, 90_000);
 
@@ -962,16 +960,17 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       next: { qty, subtotal: qty * 5 },
     });
 
-  it("REG-B1593 S1: not shipped, 20 paid, A cut 10 to 3 through PATCH /invoices: 409 ORDER_EDIT_WOULD_OVERPAY, nothing written", async () => {
+  it("REG-B1593 S1 (W-1900): not shipped, 20 paid, A cut 10 to 3 through PATCH /invoices: 200, the row lowered to 15.00 and 5.00 kept as credit", async () => {
     const s = await seed({ shipped: false, paid: 20 });
-    // Red (pre-R4, O&R predicted): 200, total 15.00 with 20.00 paid, one +7 SALE row, one revised row.
-    await expect(cutA(s, 3, false)).rejects.toEqual(
-      coded(409, "ORDER_EDIT_WOULD_OVERPAY", { paid: 20, projectedTotal: 15, excess: 5 }),
-    );
-    await expectUntouched(s);
+    await cutA(s, 3, false); // wrong value before W-1900: 409 ORDER_EDIT_WOULD_OVERPAY {paid 20, projectedTotal 15, excess 5}
+    const inv = await invoiceOf(s.invoice.id);
+    expect({ status: inv.status, total: Number(inv.total) }).toEqual({ status: "PAID", total: 15 });
     const payments = await h.prisma.invoicePayment.findMany({ where: { invoiceId: s.invoice.id } });
-    expect(payments.map((p) => Number(p.amount))).toEqual([20]);
-    expect(await revisedRows(s)).toHaveLength(0);
+    expect(payments.map((p) => Number(p.amount))).toEqual([15]);
+    const adv = await h.prisma.advancePayment.findMany({
+      where: { sourcePaymentId: payments[0].id },
+    });
+    expect(adv.map((a) => Number(a.amount))).toEqual([5]);
   }, 90_000);
 
   it("REG-B1593 S2 guard: not shipped, 20 paid, A cut 10 to 4 (total 20): 200, status PAID", async () => {

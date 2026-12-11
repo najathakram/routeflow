@@ -15,6 +15,7 @@ import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoi
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
+import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
 import {
@@ -60,6 +61,8 @@ export interface OverpayJudgeScope {
   requireFullProjection?: boolean;
   /** SA-1506 PR-1a: the words of the overpay refusal when an admin correction is the edit (SA-C change 3). */
   overpayMessage?: string;
+  /** W-1900: a staff correction or sale edit that restates in its own tx may move an excess to customer credit instead of refusing. */
+  excessToCredit?: ExcessMoves;
 }
 
 const OVERPAY_MESSAGE =
@@ -110,15 +113,30 @@ export async function assertEditCannotOverpay(
   for (const p of [...projected].sort((a, b) => (a.invoiceId < b.invoiceId ? -1 : 1))) {
     const paid = roundMoney(paidBy.get(p.invoiceId) ?? 0);
     const projectedTotal = roundMoney(p.projectedTotal);
-    if (paid > projectedTotal + OVERPAID_EPSILON)
-      throw new ConflictException({
+    if (paid > projectedTotal + OVERPAID_EPSILON) {
+      const body = {
         code: API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY,
         message: scope.overpayMessage ?? OVERPAY_MESSAGE,
         invoiceId: p.invoiceId,
         paid,
         projectedTotal,
         excess: roundMoney(paid - projectedTotal),
-      });
+      };
+      const plan =
+        scope.excessToCredit &&
+        (await planExcessMoveInTx(tx, { invoiceId: p.invoiceId, paid, projectedTotal }));
+      if (plan && "rowId" in plan) {
+        // W-1900: collected, not refused; the restate runs it, or `ended` throws this body
+        scope.excessToCredit!.pending.push({
+          invoiceId: p.invoiceId,
+          rowId: plan.rowId,
+          excess: body.excess,
+          body,
+        });
+        continue;
+      }
+      throw new ConflictException(plan ? heldBody(body, plan.heldBy) : body);
+    }
   }
   return projected;
 }
@@ -242,7 +260,7 @@ export async function judgeEditTail(
     select: { id: true, qty: true, invoicedQty: true },
   });
   // B1595: the credit floor still judges the lines as they stood BEFORE the edit (`preEdit`), not the re-read above
-  const rest = { ...edit, heldItems, preEdit: edit.heldItems };
+  const rest = { ...edit, heldItems, preEdit: edit.heldItems, excessToCredit: undefined }; // W-1900: "Update from order" keeps the refusal
   if (iu.block.dryRun !== true) {
     await judgeTail(deps, tx, orderId, rest);
     edit.markRestated?.(); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
@@ -321,6 +339,8 @@ export type EditTailInput = {
   markRestated?: () => void;
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
+  /** W-1900: the attempt's collector (see `OverpayJudgeScope.excessToCredit`); used only by a staff correction or sale edit. */
+  excessToCredit?: ExcessMoves;
 };
 
 async function judgeTail(
@@ -355,6 +375,12 @@ async function judgeTail(
       ? { requireFullProjection: true }
       : {}),
     overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
+    // W-1900: only a staff edit that restates in its own tx, by a signed-in user (the recorder needs one)
+    ...(staffEdit &&
+    edit.excessToCredit?.user.sub &&
+    (edit.hasCorrectEntry === true || edit.sale === true)
+      ? { excessToCredit: edit.excessToCredit }
+      : {}),
   });
   // B1595: every order-door edit (office, operator, driver, buyer) meets the credit floor, whatever the overpay scope.
   await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {

@@ -267,6 +267,8 @@ export interface SaleEditAnswerPreview {
   balanceAfter: number | null;
   /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
   stock: Array<{ productId: string; pieces: number }>;
+  /** W-1900: the excess of a paid row the save would keep as customer credit; absent when none. */
+  creditCreated?: number;
 }
 
 export interface InvoiceSaleEditPreview {

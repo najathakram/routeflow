@@ -23,7 +23,7 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { OrdersService } from "./orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "../invoices/invoices.service";
-import { CORRECT_OVERPAY_MESSAGE, lockedCopy } from "./delivered-line-copy";
+import { lockedCopy } from "./delivered-line-copy";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -331,6 +331,7 @@ describeDb("W-1726 PR1: the projected cut of a delivered line", () => {
 
   afterAll(async () => {
     await raw.auditLog.deleteMany({ where: { tenantId } });
+    await raw.advancePayment.deleteMany({ where: { customerId: { in: customerIds } } });
     await raw.deliveryMutation.deleteMany({ where: { orderId: { in: orderIds } } });
     await raw.creditNote.deleteMany({ where: { id: { in: creditNoteIds } } });
     await raw.invoicePayment.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
@@ -406,14 +407,16 @@ describeDb("W-1726 PR1: the projected cut of a delivered line", () => {
     await observed("shape C1", w.o.id, w.productId, w.li.id);
   }, 60_000);
 
-  it("shape C2 (a1): cut 40 to 15 under a cash-PAID invoice billing 20 is 409 ORDER_EDIT_WOULD_OVERPAY; line, stock and invoice unchanged", async () => {
+  it("shape C2 (a1): cut 40 to 15 under a cash-PAID invoice billing 20 is accepted (W-1900): PAID at 150.00, one sourced advance of 50.00", async () => {
     const w = await shapeA();
-    const before = await snapshot(w.o.id, w.productId);
-    await expect(edit(w.o.id, cutDto(w.li.id, 15))).rejects.toMatchObject({
-      status: 409,
-      response: { code: "ORDER_EDIT_WOULD_OVERPAY", message: CORRECT_OVERPAY_MESSAGE }, // wrong value on master: LINE_ALREADY_DELIVERED
-    });
-    expect(await snapshot(w.o.id, w.productId)).toEqual(before);
+    await edit(w.o.id, cutDto(w.li.id, 15)); // wrong value before W-1900: 409 ORDER_EDIT_WOULD_OVERPAY (CORRECT_OVERPAY_MESSAGE)
+    expect(Number((await lineOf(w.li.id)).qty)).toBe(15);
+    const inv = await invoiceOf(w.invs[0].id);
+    expect([Number(inv.total), inv.status]).toEqual([150, "PAID"]);
+    const [row] = await raw.invoicePayment.findMany({ where: { invoiceId: inv.id } });
+    expect(Number(row.amount)).toBe(150);
+    const advances = await raw.advancePayment.findMany({ where: { customerId: w.customerId } });
+    expect(advances.map((a) => [Number(a.amount), a.sourcePaymentId])).toEqual([[50, row.id]]);
   }, 60_000);
 
   it("R1: the PAID invoice is priced under the order; cut 40 to 20 is 409 ORDER_INVOICES_NEED_REVIEW and nothing is written", async () => {
