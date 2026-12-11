@@ -1,0 +1,14 @@
+import { API_ERROR_CODES } from "@routeflow/types";
+
+/**
+ * W-1930: the payment PATCH (edit save, row Void) is refused 409 INVOICE_CHANGED_CONCURRENTLY when the payment moved under
+ * the editor. The generic map says "the invoice changed", which names the wrong thing here, so these two surfaces say
+ * "this payment changed" (fixed words, never the server text); null for any other failure.
+ */
+export const PAYMENT_CHANGED_COPY =
+  "This payment changed while you were editing it. Refresh the page and try again.";
+
+export function paymentChangedCopy(err: unknown): string | null {
+  const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
+  return code === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY ? PAYMENT_CHANGED_COPY : null;
+}
