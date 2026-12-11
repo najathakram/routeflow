@@ -2,6 +2,13 @@
 
 **GRAPH FIRST bullet (builder and reviewer templates; same text as `briefs/_common.md`):** GRAPH FIRST (graph@<sha>, printed by orient; one shared graph per machine, never build one). Point lookups by identifier with MCP `mcp__graphify__get_node` / `get_neighbors` / `shortest_path` (ToolSearch `select:` if deferred). Before editing an exported symbol run `node <host>/scripts/graph.mjs radius <Sym...>` and read its grep-only files first. Then one code-map INDEX row for invariants, then Read with offset/limit. An empty graph answer is UNKNOWN: grep env vars, constants, Prisma, regex sweeps, generic names and post-sha symbols, and write `graph miss: <why>`.
 
+**Builder brief skeleton, three mandatory sections (W-1955, owner 2026-12-11; start-gate refuses a builder start without Step 0, and without the Variation map when the item has a risk class or is a screen item):**
+- `## Step 0 (KNOW)`: the `graph.mjs radius <Sym...>` output (`graph@<sha>`) for each symbol the item touches, plus the code-map rows. An empty answer is UNKNOWN: `graph miss: <why>`.
+- `## Variation map`: one row per entry point x role x undo / repeat / twice x phone width (390) x old data.
+- `## Test per row`: one red test per variation row; the builder's report names the test for each row.
+
+**Reviewer and BETA templates:** paste the item's Variation map; the reviewer marks each row with its test. Gate lines, exact, one per comment: `VERDICT R-#### · seat X · #N at <40-sha> · PASS|FAIL` and `BETA · #N at <40-sha> · PASS|FAIL` (scripts/beta/post.mjs inserts host and widths before the verdict). A FAIL that names a case missing from the map adds a row to the template checklist ("missed row").
+
 **Standing lines (builder and reviewer brief templates; each with its anchor):**
 - (a) Tier 1 briefs list a red case for EVERY status the record moves through (created, recorded, deposited, voided, bounced, reversed, as applicable). Anchor: #4406 H1, a deposited check split a receipt.
 - (b) Every number in a PR body or verdict comes from running the committed test, never from a predicted or earlier grid. Anchors: SA-E13, #4405 LOW-1.

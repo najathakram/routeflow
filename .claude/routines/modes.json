@@ -1,4 +1,5 @@
 {
   "start-gate": "enforce",
-  "assign-guard": "warn"
+  "assign-guard": "warn",
+  "npm-ci-guard": "warn"
 }
