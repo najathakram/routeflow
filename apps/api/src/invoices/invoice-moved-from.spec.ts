@@ -1,4 +1,11 @@
-import { movedFromByInvoice, readMoveMeta } from "./invoice-moved-from";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { listAuditFacts, readMoveMeta } from "./invoice-moved-from";
+
+const movedFromByInvoice = async (
+  db: never,
+  tenantId: string,
+  rows: Array<{ id: string; customerId: string }>,
+) => (await listAuditFacts(db, tenantId, rows, true)).movedFrom;
 
 /**
  * W-1949: B's invoice list shows "Moved from {A}" for an invoice moved in. The label is derived from the move's audit rows
@@ -12,6 +19,7 @@ const row = (
   extra?: Record<string, unknown>,
 ) => ({
   entityId,
+  action: "invoice.customer-changed",
   createdAt: new Date(at),
   meta: {
     v: 1,
@@ -51,7 +59,7 @@ describe("readMoveMeta", () => {
   });
 });
 
-describe("movedFromByInvoice", () => {
+describe("listAuditFacts (moves)", () => {
   it("runs no query for an empty page", async () => {
     const h = harness([], []);
     expect((await movedFromByInvoice(h.db, "t1", [])).size).toBe(0);
@@ -78,6 +86,7 @@ describe("movedFromByInvoice", () => {
       entityType: "invoice",
       action: "invoice.customer-changed",
       entityId: { in: ["i1", "i2", "i3"] },
+      action: { in: [AUDIT_ACTIONS.INVOICE_REVISED, "invoice.customer-changed"] },
     });
     expect(h.customerFindMany.mock.calls[0][0].where).toMatchObject({ tenantId: "t1" });
     expect(out.get("i1")).toEqual({ customerId: "a", businessName: "Acme Foods" });
@@ -85,13 +94,16 @@ describe("movedFromByInvoice", () => {
     expect(out.has("i3")).toBe(false);
   });
 
-  it("moved more than once: the most recent from-customer wins", async () => {
+  it("moved more than once: the read is newest-first and distinct per invoice and action, so the latest from-customer wins", async () => {
     const h = harness(
-      [row("i1", "b", "c", "2026-12-03T10:00:00Z"), row("i1", "a", "b", "2026-12-01T10:00:00Z")],
+      [row("i1", "b", "c", "2026-12-03T10:00:00Z")], // what the DB returns under distinct (the older A-to-B row is not returned)
       [{ id: "b", businessName: "Acme Deli" }],
     );
     const out = await movedFromByInvoice(h.db, "t1", [{ id: "i1", customerId: "c" }]);
     expect(out.get("i1")).toEqual({ customerId: "b", businessName: "Acme Deli" });
+    const args = h.auditFindMany.mock.calls[0][0];
+    expect(args.orderBy).toEqual({ createdAt: "desc" });
+    expect(args.distinct).toEqual(["entityId", "action"]);
   });
 
   it("an invoice no longer with the customer the latest move gave it (data drift) shows no label", async () => {
@@ -105,10 +117,7 @@ describe("movedFromByInvoice", () => {
 
   it("an Undo put the invoice back where it started: no label", async () => {
     const h = harness(
-      [
-        row("i1", "b", "a", "2026-12-02T10:00:00Z", { undoOf: "x" }),
-        row("i1", "a", "b", "2026-12-01T10:00:00Z"),
-      ],
+      [row("i1", "b", "a", "2026-12-02T10:00:00Z", { undoOf: "x" })],
       [{ id: "b", businessName: "Acme Deli" }],
     );
     const out = await movedFromByInvoice(h.db, "t1", [{ id: "i1", customerId: "a" }]);
@@ -147,4 +156,53 @@ describe("movedFromByInvoice", () => {
       });
     },
   );
+
+  it("a page mixing revise rows and move rows: revisedAt is the revise rows' latest only, a move is never a revision", async () => {
+    const t = new Date("2026-12-04T10:00:00Z");
+    const revised = (id: string, at: Date) => ({
+      entityId: id,
+      action: AUDIT_ACTIONS.INVOICE_REVISED,
+      createdAt: at,
+      meta: { v: 1 },
+    });
+    const h = harness(
+      [
+        { ...row("i1", "a", "b", "2026-12-06T10:00:00Z") }, // a LATER move on i1: must not become its revisedAt
+        revised("i1", t),
+        row("i2", "a2", "b", "2026-12-07T10:00:00Z"), // moved, never revised
+        revised("i3", new Date("2026-12-02T10:00:00Z")),
+      ],
+      [
+        { id: "a", businessName: "Acme Foods" },
+        { id: "a2", businessName: "Acme Deli" },
+      ],
+    );
+    const out = await listAuditFacts(
+      h.db,
+      "t1",
+      [
+        { id: "i1", customerId: "b" },
+        { id: "i2", customerId: "b" },
+        { id: "i3", customerId: "b" },
+      ],
+      true,
+    );
+    // master's logic (revisedAtByInvoice: the max createdAt of the invoice.revised rows) on the revise rows alone
+    expect([...out.revisedAt]).toEqual([
+      ["i1", t],
+      ["i3", new Date("2026-12-02T10:00:00Z")],
+    ]);
+    expect(out.movedFrom.size).toBe(2);
+    expect(h.customerFindMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("a page with no move row makes no name read; a buyer's read asks for revisions only", async () => {
+    const h = harness([], []);
+    await listAuditFacts(h.db, "t1", [{ id: "i1", customerId: "b" }], true);
+    expect(h.customerFindMany).not.toHaveBeenCalled();
+    await listAuditFacts(h.db, "t1", [{ id: "i1", customerId: "b" }], false);
+    expect(h.auditFindMany.mock.calls[1][0].where.action).toEqual({
+      in: [AUDIT_ACTIONS.INVOICE_REVISED],
+    });
+  });
 });

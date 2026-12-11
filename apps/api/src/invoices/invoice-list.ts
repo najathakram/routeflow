@@ -5,8 +5,7 @@ import { overdueCutoff } from "../common/calendar-date";
 import { customerInvoiceList } from "../common/staff-only-fields";
 import type { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { computeDepositFields } from "./deposit-fields";
-import { revisedAtByInvoice } from "./invoice-detail-read";
-import { movedFromByInvoice } from "./invoice-moved-from";
+import { listAuditFacts } from "./invoice-moved-from";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { listRowFlags } from "./invoice-row-flags";
 import { splitConfirmed } from "./payment-predicates";
@@ -100,16 +99,13 @@ export async function listInvoices(
   // directly would treat a due date of "2026-05-01" (midnight UTC) as overdue
   // any time after midnight UTC on that date, regardless of local timezone.
   // Business rule: grace period extends through the end of the due date.
-  const revisedAt = await revisedAtByInvoice(
+  // ONE audit read for the page: each row's revisedAt, and (staff only, W-1949) "Moved from {A}" (invoice-moved-from.ts).
+  const { revisedAt, movedFrom } = await listAuditFacts(
     deps.prisma.forTenant(),
-    data.map((i) => i.id),
+    deps.prisma.getTenantId(),
+    data,
+    user?.role !== UserRole.CUSTOMER,
   );
-  // W-1949: "Moved from {A}" (staff only; it names another customer): one audit read and one name read for the page.
-  const isBuyer = user?.role === UserRole.CUSTOMER;
-  const tenantId = deps.prisma.getTenantId();
-  // No tenant id: no label, and never a read without `tenantId` in the where.
-  const movedFrom =
-    isBuyer || !tenantId ? null : await movedFromByInvoice(deps.prisma.forTenant(), tenantId, data);
   const overdueBy = overdueCutoff(new Date(), tz);
   const todayIso = overdueBy.toISOString().slice(0, 10); // the tenant's day, like isOverdue (and the deposit check)
   const computedData = data.map((inv) => {
@@ -140,7 +136,9 @@ export async function listInvoices(
       pendingAmount: pendingAmountOf(inv.payments), // P-30: shown beside balanceDue, never subtracted
       overpaidBy: overpaidByOf(inv.total, paidAmount), // SA-763r P-3
       revisedAt: revisedAt.get(inv.id) ?? null,
-      ...(movedFrom ? { movedFrom: movedFrom.get(inv.id) ?? null } : {}),
+      ...(user?.role !== UserRole.CUSTOMER && deps.prisma.getTenantId()
+        ? { movedFrom: movedFrom.get(inv.id) ?? null }
+        : {}),
       paidAmount,
       creditApplied,
       advanceApplied,

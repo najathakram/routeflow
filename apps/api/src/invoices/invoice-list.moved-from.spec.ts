@@ -24,6 +24,9 @@ function harness(rows: unknown[], auditRows: unknown[]) {
   } as unknown as InvoiceListDeps;
   return { deps, auditFindMany };
 }
+/** Whether any audit read asked for move rows. */
+const movesAsked = (h: { auditFindMany: jest.Mock }) =>
+  h.auditFindMany.mock.calls.some((c) => c[0].where.action.in.includes("invoice.customer-changed"));
 const inv = (id: string) => ({
   id,
   customerId: "b",
@@ -36,6 +39,7 @@ const inv = (id: string) => ({
 });
 const moved = {
   entityId: "i1",
+  action: "invoice.customer-changed",
   createdAt: new Date("2026-12-01T10:00:00Z"),
   meta: { v: 1, before: { customerId: "a" }, after: { customerId: "b" } },
 };
@@ -57,7 +61,7 @@ describe("W-1949 list rows carry movedFrom", () => {
       { role: "CUSTOMER", sub: "u1" } as never,
     )) as any;
     expect(out.data[0]).not.toHaveProperty("movedFrom");
-    expect(h.auditFindMany).not.toHaveBeenCalled();
+    expect(movesAsked(h)).toBe(false);
   });
 
   it("no tenant id: no label and no move query", async () => {
@@ -65,6 +69,6 @@ describe("W-1949 list rows carry movedFrom", () => {
     (h.deps.prisma as any).getTenantId = () => null;
     const out = (await listInvoices(h.deps, {} as never, { role: "TENANT_ADMIN" } as never)) as any;
     expect(out.data[0]).not.toHaveProperty("movedFrom");
-    expect(h.auditFindMany).not.toHaveBeenCalled();
+    expect(movesAsked(h)).toBe(false);
   });
 });
