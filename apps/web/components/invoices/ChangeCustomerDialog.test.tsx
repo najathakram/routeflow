@@ -1435,4 +1435,45 @@ describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid"
     expect(screen.queryByText(/Who paid/)).toBeNull();
     expect(screen.queryByLabelText("Search customers")).toBeNull();
   });
+
+  describe("W-1949 nits", () => {
+    const undoToast = async (reason: string) => {
+      mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+        h.onSuccess({ updatedAt: "2026-12-07T10:05:00.000Z" }),
+      );
+      mutateAsync.mockRejectedValue({
+        response: { data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason } },
+      });
+      openPaid();
+      await pickNew();
+      answerAndMove("Acme New paid");
+      toast.mock.calls[0][0].action.onClick();
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not undo" })),
+      );
+      return toast.mock.calls.find((c) => c[0].title === "Could not undo")![0];
+    };
+
+    it("(a) a refused Undo of a PAID move says 'something was recorded' only when that is the refusal", async () => {
+      const t = await undoToast("NOT_DRAFT");
+      expect(t.description).toMatch(/Something was recorded on this invoice after the move/);
+    });
+
+    it("(a) a STALE Undo gets the STALE sentence, not the 'recorded' one", async () => {
+      const t = await undoToast("STALE");
+      expect(t.description).toBe(invoiceCustomerMoveCopy({ reason: "STALE" })?.message);
+      expect(t.description).not.toMatch(/Something was recorded/);
+    });
+
+    it("(c) a PAID invoice with no money on it asks 'Who paid this invoice?', not '$0.00'", async () => {
+      openPaid({
+        inv: { ...(paidWith("CASH") as object), payments: [], total: 0 } as never,
+      });
+      await pickNew();
+      expect(
+        screen.getByRole("radiogroup", { name: "Who paid this invoice?" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/\$0\.00/)).toBeNull();
+    });
+  });
 });

@@ -6,6 +6,7 @@ import { customerInvoiceList } from "../common/staff-only-fields";
 import type { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { computeDepositFields } from "./deposit-fields";
 import { revisedAtByInvoice } from "./invoice-detail-read";
+import { movedFromByInvoice } from "./invoice-moved-from";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { listRowFlags } from "./invoice-row-flags";
 import { splitConfirmed } from "./payment-predicates";
@@ -103,6 +104,11 @@ export async function listInvoices(
     deps.prisma.forTenant(),
     data.map((i) => i.id),
   );
+  // W-1949: "Moved from {A}" (staff only; it names another customer): one audit read and one name read for the page.
+  const isBuyer = user?.role === UserRole.CUSTOMER;
+  const movedFrom = isBuyer
+    ? null
+    : await movedFromByInvoice(deps.prisma.forTenant(), deps.prisma.getTenantId(), data);
   const overdueBy = overdueCutoff(new Date(), tz);
   const todayIso = overdueBy.toISOString().slice(0, 10); // the tenant's day, like isOverdue (and the deposit check)
   const computedData = data.map((inv) => {
@@ -133,6 +139,7 @@ export async function listInvoices(
       pendingAmount: pendingAmountOf(inv.payments), // P-30: shown beside balanceDue, never subtracted
       overpaidBy: overpaidByOf(inv.total, paidAmount), // SA-763r P-3
       revisedAt: revisedAt.get(inv.id) ?? null,
+      ...(movedFrom ? { movedFrom: movedFrom.get(inv.id) ?? null } : {}),
       paidAmount,
       creditApplied,
       advanceApplied,

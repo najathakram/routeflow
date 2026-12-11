@@ -15,6 +15,7 @@ import {
   INVOICE_CUSTOMER_MOVE_ADMIN_HINT,
   INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE,
   INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT,
+  INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT,
   INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES,
   INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE,
   INVOICE_CUSTOMER_MOVE_REASON_HINT,
@@ -315,9 +316,10 @@ export function ChangeCustomerDialog({
                       .catch((e) =>
                         toast({
                           title: "Could not undo",
-                          description: paidAdmin
-                            ? "Something was recorded on this invoice after the move, so it can't move back on its own. Use Change and say who paid."
-                            : refusalOf(e).message,
+                          description:
+                            paidAdmin && e?.response?.data?.reason === "NOT_DRAFT"
+                              ? "Something was recorded on this invoice after the move, so it can't move back on its own. Use Change and say who paid."
+                              : refusalOf(e).message,
                           variant: "error",
                         }),
                       ),
@@ -605,7 +607,9 @@ export function ChangeCustomerDialog({
           {picked && paidAdmin && (
             <fieldset className="space-y-2">
               <legend id={`${paidId}-q`} className="text-sm font-medium text-navy">
-                {invoiceCustomerMoveWhoPaidQuestion(fmt(paidTotal))}
+                {paidTotal > 0
+                  ? invoiceCustomerMoveWhoPaidQuestion(fmt(paidTotal))
+                  : INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT}
               </legend>
               <div
                 className="flex flex-col gap-2 md:flex-row"

@@ -50,6 +50,7 @@ import type {
   RecurringInvoice,
   SendInvoiceEmailResult,
   SetCheckStatusDto,
+  InvoiceMovedFrom,
   StandalonePaymentDto,
   UpdateInvoiceItem,
   VoidSaleRequest,
@@ -217,6 +218,8 @@ export interface Invoice {
   lineGrouping?: string | null;
   /** SA-1026: STAFF reads only: "To collect" (a check not received yet), derived by the server. Never computed here. */
   toCollect?: ToCollectState;
+  /** W-1949: list reads, staff only: the customer this invoice was last moved in from (shared type); absent/null = none. */
+  movedFrom?: InvoiceMovedFrom | null;
   /** P-4: derived by the API; absent = never revised (no badge). */
   revisedAt?: string | null;
   /** P-4: > 0 only when overpaid; absent = nothing shown. */

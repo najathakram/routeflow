@@ -2,6 +2,7 @@ import { BadRequestException } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import type {
   AuditArea,
+  AuditCustomerMove,
   AuditHistoryEntry,
   AuditHistoryPage,
   MovementType,
@@ -21,6 +22,7 @@ import {
 } from "./audit-history-fields";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { stockLedgerFields } from "./stock-ledger-fields";
+import { CUSTOMER_MOVE_ACTION, customerNames, readMoveMeta } from "../invoices/invoice-moved-from";
 import type { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -31,6 +33,7 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   and a request tenant that differs from `tenantId` throws. Every query also filters on `tenantId`.
  * - Keyset `(createdAt desc, id desc)`, page 25, max 50. Each source reads `limit + 1` rows after the cursor; the
  *   sources are merged here by the same key, so ties on `createdAt` never duplicate or skip a row.
+ * - A customer move's line carries both customers' names (W-1949): one more tenant-scoped read, only when the page holds a move.
  * - Queries per page, at most five: the record's rows; for an invoice, its payment and credit-note ids (capped) and the
  *   rows of those that ref the invoice; for a product, one `StockMovement` page (SA-Q10: the stock ledger IS the
  *   inventory trail) and, when it holds an adjustment, one read of the actors behind it; then one read of the actors' names.
@@ -38,7 +41,7 @@ import type { PrismaService } from "../prisma/prisma.service";
  */
 export type AuditReadDb = Pick<
   PrismaService,
-  "auditLog" | "invoicePayment" | "stockMovement" | "user"
+  "auditLog" | "customer" | "invoicePayment" | "stockMovement" | "user"
 >;
 
 export type AuditHistoryScope = {
@@ -102,13 +105,20 @@ const AUDIT_SELECT = {
   meta: true,
 } as const;
 
-type Line = { entry: Omit<AuditHistoryEntry, "actor">; userId: string | null; support: boolean };
+type Line = {
+  entry: Omit<AuditHistoryEntry, "actor">;
+  userId: string | null;
+  support: boolean;
+  /** The stored meta of an AUDIT row (W-1949 reads a move's ids from it); never returned. */
+  meta?: unknown;
+};
 
 function auditLine(r: StoredAuditRow): Line {
   const f = toHistoryFields(r);
   return {
     userId: r.userId,
     support: !!r.impersonatedBy,
+    meta: r.meta,
     entry: {
       id: r.id,
       at: r.createdAt.toISOString(),
@@ -244,6 +254,33 @@ async function stockActors(
   return out;
 }
 
+/** W-1949: each customer-move line's names and payer, from one name read for the page (none when the page holds no move). */
+async function customerMoves(
+  db: AuditReadDb,
+  tenantId: string,
+  page: Line[],
+): Promise<Map<string, AuditCustomerMove>> {
+  const rows = page
+    .filter((l) => l.entry.action === CUSTOMER_MOVE_ACTION && !l.entry.legacy)
+    .map((l) => ({ id: l.entry.id, m: readMoveMeta(l.meta) }));
+  const names = await customerNames(
+    db,
+    tenantId,
+    rows.flatMap((r) => (r.m ? [r.m.fromId, r.m.toId] : [])),
+  );
+  return new Map(
+    rows.map(({ id, m }): [string, AuditCustomerMove] => [
+      id,
+      {
+        fromName: (m && names.get(m.fromId)) ?? null,
+        toName: (m && names.get(m.toId)) ?? null,
+        paidByName: (m?.paidByNew && names.get(m.toId)) || null,
+        undo: m?.undo ?? false,
+      },
+    ]),
+  );
+}
+
 export async function readAuditHistory(
   db: AuditReadDb,
   scope: AuditHistoryScope,
@@ -349,8 +386,10 @@ export async function readAuditHistory(
         ).map((u) => [u.id, u.username])
       : [],
   );
+  const moves = await customerMoves(db, tenantId, page);
   const entries: AuditHistoryEntry[] = page.map((l) => ({
     ...l.entry,
+    ...(moves.has(l.entry.id) ? { customerMove: moves.get(l.entry.id) } : {}),
     actor: l.support
       ? { id: null, name: AUDIT_SUPPORT_ACTOR_NAME }
       : l.userId && names.has(l.userId)

@@ -56,6 +56,7 @@ function serviceReading(row: ReturnType<typeof invoiceRow>) {
         systemConfig: { findFirst: jest.fn().mockResolvedValue(null) }, // IF-2.13 issuedEditOn switch read
         auditLog: {
           groupBy: jest.fn().mockResolvedValue([]),
+          findMany: jest.fn().mockResolvedValue([]), // W-1949 movedFrom: no move rows
           count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet
           findFirst: jest.fn().mockResolvedValue(null), // #2088: no tracked email
         }, // revisedAt: never revised
