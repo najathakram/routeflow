@@ -173,7 +173,8 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
     expect(issues[0]).toMatchObject({
       severity: "ERROR",
       sourceDocKey: "untyped+:4002",
-      message: "Dated after your start date (2025-06-30). Skipped: enter it in RouteFlow.",
+      message:
+        "Dated July 1, 2025, after your start date of June 30, 2025. Skipped: enter it in RouteFlow.",
     });
   });
 

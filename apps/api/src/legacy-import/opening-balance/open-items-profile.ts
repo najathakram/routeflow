@@ -313,7 +313,7 @@ export async function readOpenItems(
         err(
           "ERROR",
           OPEN_ITEM_ISSUE_CODES.AFTER_CUTOVER,
-          afterStartDateMessage(opts.cutoverDate),
+          afterStartDateMessage(docDate, opts.cutoverDate),
           at,
           number,
         );

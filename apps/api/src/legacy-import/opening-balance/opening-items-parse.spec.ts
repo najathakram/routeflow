@@ -122,7 +122,7 @@ describe("IF-3a open items: read", () => {
     expect(r.items).toEqual([]);
     expect(r.issues.map((i) => [i.severity, i.code])).toEqual([["ERROR", "AFTER_CUTOVER"]]);
     expect(r.issues[0]!.message).toBe(
-      "Dated after your start date (2026-11-30). Skipped: enter it in RouteFlow.",
+      "Dated December 21, 2026, after your start date of November 30, 2026. Skipped: enter it in RouteFlow.",
     );
   });
 

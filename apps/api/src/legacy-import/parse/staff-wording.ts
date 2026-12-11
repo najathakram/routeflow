@@ -5,6 +5,8 @@
  * what to do next.
  */
 
+import { formatDate } from "../../messaging/messaging.helpers";
+
 /** A file with no content, or no header row: it holds nothing to read. */
 export const EMPTY_FILE_MESSAGE = "This file is empty. Export the report again and upload it.";
 
@@ -19,6 +21,9 @@ export const DUPLICATE_DOCUMENT_MESSAGE = "Already in an import. Skipped.";
 export const LINKED_IN_OTHER_IMPORT_MESSAGE =
   "This document is already in another import. If that import is not posted yet, remove it, then upload both files together.";
 
-/** A document dated after the business's start (cutover) day, `startDay` as written (YYYY-MM-DD). */
-export const afterStartDateMessage = (startDay: string): string =>
-  `Dated after your start date (${startDay}). Skipped: enter it in RouteFlow.`;
+/** "March 25, 2026" for a YYYY-MM-DD day. Built in UTC so a date-only value never shifts by a day. */
+const dayText = (day: string): string => formatDate(new Date(`${day}T00:00:00Z`));
+
+/** A document dated after the business's start (cutover) day; both days are YYYY-MM-DD. */
+export const afterStartDateMessage = (docDay: string, startDay: string): string =>
+  `Dated ${dayText(docDay)}, after your start date of ${dayText(startDay)}. Skipped: enter it in RouteFlow.`;
