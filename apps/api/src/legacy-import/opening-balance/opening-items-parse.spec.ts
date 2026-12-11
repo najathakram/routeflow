@@ -505,7 +505,7 @@ describe("W-1437 PR-5: opening parse", () => {
 describe("W-1437 staff wording of the opening-balances steps", () => {
   it("a staged opening batch says it is ready to review and that nothing is in the books", () => {
     expect(OPENING_ITEMS_NOTICE).toBe(
-      "Ready to review. Nothing is in your books yet. Check the held items, then confirm.",
+      "Ready to review. Nothing is in your books yet. Check the held items, then post from the Balances step.",
     );
   });
 
