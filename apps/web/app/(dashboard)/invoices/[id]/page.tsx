@@ -547,11 +547,11 @@ function ApplyAdvanceModal({
           onClose();
         },
         onError: (e: any) =>
-          toast({
+          ownedErrorToast(toast, e, () => ({
             title: "Could not apply advance",
             description: genericToastCopy(e),
             variant: "error",
-          }),
+          })),
       },
     );
   };

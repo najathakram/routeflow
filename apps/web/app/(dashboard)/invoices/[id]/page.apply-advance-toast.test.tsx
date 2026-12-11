@@ -135,4 +135,26 @@ describe("invoices/[id]: Apply advance failure shows one fixed-copy toast (W-194
     expect(toasts[0].description).not.toContain("RAW server text");
     expect(mockGlobalToast).not.toHaveBeenCalled();
   });
+
+  it("READ_ONLY: the app-wide read-only toast only, the page's own stays quiet (W-1942b seam)", async () => {
+    seedSession("OPERATOR");
+    jest.spyOn(window, "confirm").mockReturnValue(true);
+    mockPost.mockRejectedValueOnce(
+      refusal(403, { code: API_ERROR_CODES.READ_ONLY, reason: "set_by_admin", message: RAW }),
+    );
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderWithProviders(<InvoiceDetailPage />, {
+      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
+    });
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Apply advance" }));
+    await user.click(await screen.findByRole("button", { name: /Wallet A/ }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expect(mockGlobalToast.mock.calls[0][0]).toMatchObject({ variant: "warning" });
+    const pageErrors = mockToast.mock.calls.filter(
+      (c) => c[0]?.title === "Could not apply advance",
+    );
+    expect(pageErrors).toHaveLength(0);
+  });
 });
