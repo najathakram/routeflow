@@ -247,7 +247,7 @@ export async function readOpenItems(
         err(
           "ERROR",
           OPEN_ITEM_ISSUE_CODES.OPEN_ITEM_UNNUMBERED_PAYMENT,
-          `This payment of ${roundMoney(-bal.value).toFixed(2)} from ${customer} dated ${dateCell || "(no date)"} has no reference number, so it is held. Give it a reference number in QuickBooks and upload the file again.`,
+          `This payment of ${roundMoney(-bal.value).toFixed(2)} from ${customer} dated ${dateCell || "(no date)"} has no reference number, so it is held. Give it a reference number in your accounting software and upload the file again.`,
           at,
           `unnumbered:${same}|${n}`,
         );
@@ -313,7 +313,7 @@ export async function readOpenItems(
         err(
           "ERROR",
           OPEN_ITEM_ISSUE_CODES.AFTER_CUTOVER,
-          afterStartDateMessage(opts.cutoverDate),
+          afterStartDateMessage(docDate, opts.cutoverDate),
           at,
           number,
         );
