@@ -62,7 +62,6 @@ const HOOKS: Array<[string, () => { mutate: (v: any, o?: any) => void }]> = [
   ],
   // already carried the meta before this row; pinned with the rest so the set stays whole
   ["useRecordInvoicePayment", () => useRecordInvoicePayment()],
-  ["useUpdateInvoicePayment", () => useUpdateInvoicePayment()],
   // useDeleteInvoicePayment owns EVERY refusal (R-1311 ruling (a): localErrorToast is `true`, not this
   // predicate); its closed-day case is pinned in delete-invoice-payment.one-toast.test.ts.
   ["useSetCheckStatus", () => useSetCheckStatus()],
@@ -105,7 +104,25 @@ describe("payment hooks: meta.localErrorToast answers a closed-day refusal (row 
     expect(predicate!(new Error("network"))).toBe(false);
   });
 
-  it.each(HOOKS.filter(([name]) => /Record|UpdateInvoicePayment/.test(name)))(
+  // W-1933: the invoice page toasts EVERY failure of the payment edit / Void PATCH itself, so this hook owns them all.
+  it("useUpdateInvoicePayment owns every failure (the page toasts each one in fixed copy, W-1933)", async () => {
+    const predicate = (await metaOf(() => useUpdateInvoicePayment()))?.localErrorToast;
+    expect(typeof predicate).toBe("function");
+    const owns = predicate!;
+    expect(owns(refusal(409, API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED))).toBe(true);
+    expect(owns(refusal(409, API_ERROR_CODES.DAY_CLOSED_FOR_PAYMENT_DATE))).toBe(true);
+    expect(owns(duplicateRefusal)).toBe(true);
+    expect(owns(refusal(409, API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED))).toBe(true);
+    expect(owns(refusal(409))).toBe(true);
+    expect(owns(refusal(500, API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED))).toBe(true);
+    expect(owns(new Error("network"))).toBe(true);
+  });
+
+  it.each(
+    HOOKS.filter(([name]) => /Record/.test(name)).concat([
+      ["useUpdateInvoicePayment", () => useUpdateInvoicePayment()],
+    ]),
+  )(
     "%s also answers a 409 DUPLICATE_PAYMENT_REF itself (row 498, W-718 for the edit: the 'Record anyway' toast)",
     async (_name, make) => {
       const predicate = (await metaOf(make))?.localErrorToast;

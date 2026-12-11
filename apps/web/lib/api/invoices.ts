@@ -33,7 +33,6 @@ import { useState } from "react";
 import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
-import { paymentChangedCopy } from "@/lib/payment-changed-copy";
 import { isDayClosedRefusal } from "../day-closed-copy";
 import { isWrittenOffLocked } from "../written-off-locked";
 import { isWriteOffReplay } from "../write-off-replay";
@@ -873,12 +872,9 @@ export function useUpdateInvoicePayment() {
   return useMutation<Invoice, Error, UpdateInvoicePaymentDto>({
     mutationFn: ({ invoiceId, paymentId, ...data }) =>
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}`, data).then((r) => r.data),
-    // W-718: the invoice page also answers a duplicate-reference refusal itself ("Record anyway").
-    // W-1930: and the payment-changed refusal with its own fixed sentence.
-    meta: {
-      localErrorToast: (err: unknown) =>
-        isRecordPaymentLocalRefusal(err) || paymentChangedCopy(err) !== null,
-    },
+    // W-1933: the invoice page toasts EVERY failure of this PATCH itself (the edit save and the row Void, in fixed copy), so the
+    // app-wide toast stays off for all of them: one toast, never two.
+    meta: { localErrorToast: () => true },
     onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
