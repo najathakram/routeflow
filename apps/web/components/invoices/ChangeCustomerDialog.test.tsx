@@ -766,17 +766,21 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       );
     });
 
-    it("shared copy: PAID names Reopen invoice first; PARTIAL names Void payment; an uncleared check says so on both", () => {
+    it("shared copy: PAID names Reopen first (counter sale: plain sentence; order-linked: the order decides); PARTIAL names Void payment", () => {
       const copy = (status: string, extra = {}) =>
         invoiceCustomerMoveCopy({ reason: "NOT_DRAFT", status, externalPayment: true, ...extra });
       expect(copy("PAID")?.message).toContain("reopen the invoice, use Void payment");
+      expect(copy("PAID", { orderLinked: true })?.message).toContain("choose Change again");
+      expect(copy("PAID", { walkInSale: true, orderLinked: true })?.message).toBe(
+        "This is a paid counter sale, so it can't change customer yet.",
+      );
       expect(copy("PARTIAL")?.message).toContain("Void payment");
-      for (const status of ["PAID", "PARTIAL", "SENT"]) {
+      expect(copy("PAID", { paymentUncleared: true })?.message).toContain("reopen the invoice");
+      for (const status of ["PARTIAL", "SENT"])
         expect(copy(status, { paymentUncleared: true })?.message).toBe(
           INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message,
         );
-        expect(copy(status)?.nextStep).toBeNull();
-      }
+      for (const status of ["PAID", "PARTIAL", "SENT"]) expect(copy(status)?.nextStep).toBeNull();
     });
 
     it("F8: a customer who exists but is inactive is named, with the step", async () => {
@@ -862,9 +866,9 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
 
   // The W-1913 panel's User advocate found this dead end: voidInvoice refuses cash, check and card money.
   const EXTERNAL =
-    "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then void the invoice and create a new one for the right customer.";
+    "A payment is recorded on this invoice. To move it, first use Void payment on it, then void the invoice and create a new one for the right customer.";
   const PAID_REOPEN =
-    "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment (or refund it), then change the customer.";
+    "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment, then change the customer.";
   const withMoney = (status: string, payments: unknown[]) =>
     ({ ...(invoice as object), status, payments }) as never;
   it("PARTIAL with cash, check or card money recorded: Void payment is on the page, and no Void button", () => {
@@ -897,20 +901,68 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reopen invoice" }));
     expect(onReopen).toHaveBeenCalledTimes(1);
   });
-  it("a PAID or PARTIAL invoice with a post-dated check that has not cleared gets the 'hasn't cleared yet' sentence", () => {
-    for (const status of ["PAID", "PARTIAL"]) {
-      const { unmount } = renderWithProviders(
+  it("an uncleared check: PARTIAL says it hasn't cleared; PAID names the reopen path (Void payment is hidden there)", () => {
+    const run = (status: string) => {
+      const view = renderWithProviders(
         <ChangeCustomerAction
           invoice={withMoney(status, [{ method: "CHECK", status: "PENDING" }])}
           readOnly={false}
           onRevert={jest.fn()}
           onVoid={jest.fn()}
+          onReopen={jest.fn()}
         />,
       );
       fireEvent.click(screen.getByRole("button", { name: "Change" }));
-      expect(screen.getByText(INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message)).toBeInTheDocument();
-      unmount();
-    }
+      return view;
+    };
+    const partial = run("PARTIAL");
+    expect(screen.getByText(INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message)).toBeInTheDocument();
+    partial.unmount();
+    run("PAID");
+    expect(screen.getByText(PAID_REOPEN)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reopen invoice" })).toBeInTheDocument();
+  });
+  it("a PAID walk-in counter sale: the plain sentence, no Reopen invoice button, no Void button", () => {
+    renderWithProviders(
+      <ChangeCustomerAction
+        invoice={
+          {
+            ...(withMoney("PAID", [{ method: "CASH", status: "PAID" }]) as object),
+            orderId: "o-1",
+            customer: { id: "c-w", businessName: "Walk-in", isWalkIn: true },
+          } as never
+        }
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+        onReopen={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(
+      screen.getByText("This is a paid counter sale, so it can't change customer yet."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reopen invoice" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
+  });
+  it("a PAID order-linked invoice: the order still decides the move after the reopen", () => {
+    renderWithProviders(
+      <ChangeCustomerAction
+        invoice={
+          {
+            ...(withMoney("PAID", [{ method: "CASH", status: "PAID" }]) as object),
+            orderId: "o-1",
+          } as never
+        }
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+        onReopen={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(screen.getByText(/If this invoice's order doesn't allow the move/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reopen invoice" })).toBeInTheDocument();
   });
 
   it("a draft refused for money received (externalPayment) shows the same sentence and no Void button", async () => {

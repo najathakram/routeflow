@@ -147,22 +147,33 @@ export const MOVE_EXTERNAL_PAYMENT_COPY: {
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then void the invoice and create a new one for the right customer.",
+    "A payment is recorded on this invoice. To move it, first use Void payment on it, then void the invoice and create a new one for the right customer.",
   nextStep: null,
 };
 
 /** Pinned equal to the shared `INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY` / `_UNCLEARED_COPY` / `_WRITTEN_OFF_COPY`. */
 export const MOVE_SENT_PAYMENT_MESSAGE =
-  "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then try again.";
+  "A payment is recorded on this invoice. To move it, first use Void payment on it, then try again.";
 export const MOVE_PAID_REOPEN_MESSAGE =
-  "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment (or refund it), then change the customer.";
+  "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment, then change the customer.";
 /** NOT_DRAFT with cash, check or card money on it: the sentence for the state (Void payment is hidden on PAID, so reopen first). */
-const externalMoneyMessage = (status: string, sent: boolean, pending: boolean): string => {
+export const MOVE_PAID_REOPEN_ORDER_MESSAGE =
+  "A payment is recorded on this paid invoice. To move it, reopen the invoice and use Void payment on the payment, then choose Change again. If this invoice's order doesn't allow the move, you'll be told what to do next.";
+export const MOVE_COUNTER_SALE_MESSAGE =
+  "This is a paid counter sale, so it can't change customer yet.";
+const externalMoneyMessage = (
+  status: string,
+  sent: boolean,
+  pending: boolean,
+  f: { orderId: string | null; walkInSale?: boolean },
+): string => {
+  if (status === InvoiceStatus.PAID) {
+    // The reopen guard refuses a paid walk-in sale (WALK_IN_SALE_PAID), so no reopen path is named for it.
+    if (f.walkInSale) return MOVE_COUNTER_SALE_MESSAGE;
+    return f.orderId ? MOVE_PAID_REOPEN_ORDER_MESSAGE : MOVE_PAID_REOPEN_MESSAGE;
+  }
   if (pending) return MOVE_UNCLEARED_MESSAGE;
-  if (sent) return MOVE_SENT_PAYMENT_MESSAGE;
-  return status === InvoiceStatus.PAID
-    ? MOVE_PAID_REOPEN_MESSAGE
-    : MOVE_EXTERNAL_PAYMENT_COPY.message;
+  return sent ? MOVE_SENT_PAYMENT_MESSAGE : MOVE_EXTERNAL_PAYMENT_COPY.message;
 };
 export const MOVE_UNCLEARED_MESSAGE =
   "A payment on this invoice hasn't cleared yet. Remove it first, or wait until it clears and refund it, then try again.";
@@ -256,6 +267,8 @@ export interface CustomerMoveFacts {
   externalPaid?: number;
   /** W-1909 PR-2: some of that cash/check/card money has not cleared (a post-dated check, an unconfirmed payment). */
   externalPending?: boolean;
+  /** An order-linked invoice of the shared Walk-in customer (a counter sale): reopen is always refused for it (W-861). */
+  walkInSale?: boolean;
   /** Non-VOID credit notes by `invoiceId` or `appliedToInvoiceId`, plus every CreditNoteApplyBlock row. */
   creditMemoLinks: number;
   /** PENDING / SETTLING pay requests of the OLD customer by customerId, or naming this invoice. */
@@ -347,7 +360,7 @@ export function refusalError(
     else if (sent && f.livePayments === 0) step = "REVERT_TO_DRAFT";
     else if (external)
       ({ message, step } = {
-        message: externalMoneyMessage(status, sent, !!f.externalPending),
+        message: externalMoneyMessage(status, sent, !!f.externalPending, f),
         step: null,
       });
     else ({ message, step } = { message: MOVE_CLOSED_MESSAGE, step: "VOID_INVOICE" });
@@ -365,6 +378,10 @@ export function refusalError(
     nextStep: step,
     ...(external ? { externalPayment: true } : {}),
     ...(external && f.externalPending && reason === "NOT_DRAFT" ? { paymentUncleared: true } : {}),
+    ...(external && f.walkInSale && reason === "NOT_DRAFT" && status === InvoiceStatus.PAID
+      ? { walkInSale: true }
+      : {}),
+    ...(reason === "NOT_DRAFT" && f.orderId ? { orderLinked: true } : {}),
     ...(creditOnly ? { creditOnly: true } : {}), // a sent invoice holding only a credit: the void step, not Revert
     ...(reason === "ORDER_LINKED" && detail ? { detail } : {}), // W-1909 PR-2: which rule of the order refused
     ...(reason === "ORDER_LINKED" && detail === "ORDER_STATUS" && f.order
@@ -538,7 +555,7 @@ async function readMoveFacts(
   if (!target) throw new NotFoundException("Customer not found"); // missing, or another business's: never named
   const source = await db.customer.findFirst({
     where: { id: inv.customerId },
-    select: { isTaxExempt: true, currency: true },
+    select: { isTaxExempt: true, currency: true, isWalkIn: true },
   });
   const count = (n: number | null | undefined) => Number(n ?? 0);
   const payments: Array<{ method: unknown; amount: unknown; status: string }> =
@@ -555,6 +572,7 @@ async function readMoveFacts(
     deliveryBatchId: inv.deliveryBatchId ?? null,
     livePayments: payments.length,
     externalPaid: externalPaidOn(payments),
+    walkInSale: !!inv.orderId && source?.isWalkIn === true,
     externalPending: externalPaidOn(payments.filter((p) => p.status !== "PAID")) > 0.001,
     creditMemoLinks:
       count(

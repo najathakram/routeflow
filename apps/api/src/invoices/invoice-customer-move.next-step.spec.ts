@@ -1,7 +1,9 @@
 import { InvoiceStatus } from "@prisma/client";
 import {
   MOVE_CLOSED_MESSAGE,
+  MOVE_COUNTER_SALE_MESSAGE,
   MOVE_PAID_REOPEN_MESSAGE,
+  MOVE_PAID_REOPEN_ORDER_MESSAGE,
   MOVE_EXTERNAL_PAYMENT_COPY,
   MOVE_SENT_PAYMENT_MESSAGE,
   MOVE_UNCLEARED_MESSAGE,
@@ -136,18 +138,45 @@ describe("a refusal never names a step the server refuses", () => {
     });
   });
 
-  it("a post-dated check that has not cleared gets the uncleared sentence on a PAID or PARTIAL invoice too", () => {
+  it("a post-dated check that has not cleared: the uncleared sentence on PARTIAL, the reopen path on PAID (Void payment is hidden there)", () => {
     const rows = [{ method: "CHECK", amount: 25, status: "PENDING" }];
     const f = facts({
       livePayments: 1,
       externalPaid: externalPaidOn(rows),
       externalPending: true,
     });
-    for (const status of ["PAID", "PARTIAL"])
-      expect(body("NOT_DRAFT" as never, status, f)).toMatchObject({
-        message: MOVE_UNCLEARED_MESSAGE,
-        paymentUncleared: true,
-      });
+    expect(body("NOT_DRAFT" as never, "PARTIAL", f)).toMatchObject({
+      message: MOVE_UNCLEARED_MESSAGE,
+      paymentUncleared: true,
+    });
+    expect(body("NOT_DRAFT" as never, "PAID", f)).toMatchObject({
+      message: MOVE_PAID_REOPEN_MESSAGE,
+    });
+  });
+
+  it("a PAID walk-in counter sale: the plain sentence and a walkInSale flag, never the reopen path the guard refuses", () => {
+    const rows = [{ method: "CASH", amount: 25, status: "PAID" }];
+    const f = facts({
+      orderId: "o-1",
+      livePayments: 1,
+      externalPaid: externalPaidOn(rows),
+      walkInSale: true,
+    });
+    expect(body("NOT_DRAFT" as never, "PAID", f)).toMatchObject({
+      message: MOVE_COUNTER_SALE_MESSAGE,
+      nextStep: null,
+      walkInSale: true,
+      externalPayment: true,
+    });
+  });
+
+  it("a PAID order-linked invoice with cash says the order still decides the move", () => {
+    const rows = [{ method: "CASH", amount: 25, status: "PAID" }];
+    const f = facts({ orderId: "o-1", livePayments: 1, externalPaid: externalPaidOn(rows) });
+    expect(body("NOT_DRAFT" as never, "PAID", f)).toMatchObject({
+      message: MOVE_PAID_REOPEN_ORDER_MESSAGE,
+      orderLinked: true,
+    });
   });
 
   it("a void invoice whose order has a live invoice points to it even while the order is still open", () => {

@@ -242,6 +242,8 @@ export interface Invoice {
     mobile?: string;
     email?: string;
     address?: string;
+    /** The shared Walk-in customer (a counter sale); the invoice read selects it. */
+    isWalkIn?: boolean;
   };
   status: InvoiceStatus;
   dueDate?: string;

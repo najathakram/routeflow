@@ -8,6 +8,8 @@ import {
   INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY,
   INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY,
+  INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY,
+  INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY,
   INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_NOTICE,
   MAX_INVOICE_CUSTOMER_MOVE_REASON,
@@ -85,6 +87,8 @@ function refusalOf(e: any, status?: string, targetName?: string, from?: "order")
           externalPayment: body.externalPayment === true,
           paymentUncleared: body.paymentUncleared === true,
           creditOnly: body.creditOnly === true,
+          walkInSale: body.walkInSale === true,
+          orderLinked: body.orderLinked === true,
           orderStatus: body.orderStatus,
           otherInvoice: body.otherInvoice,
         })
@@ -385,13 +389,24 @@ export function ChangeCustomerDialog({
                   </Button>
                 </>
               );
-            if (held === "uncleared") return <p>{INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message}</p>;
+            const walkIn = invoice.orderId != null && invoice.customer?.isWalkIn === true;
+            if (invoice.status === "PAID" && walkIn && (held === "external" || held === "unknown"))
+              return <p>{INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message}</p>;
+            if (held === "uncleared" && invoice.status !== "PAID")
+              return <p>{INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message}</p>;
             if (held === "external" && sent)
               return <p>{INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY.message}</p>;
-            if (invoice.status === "PAID" && (held === "external" || held === "unknown"))
+            if (
+              invoice.status === "PAID" &&
+              (held === "external" || held === "unknown" || held === "uncleared")
+            )
               return (
                 <>
-                  <p>{INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY.message}</p>
+                  <p>
+                    {invoice.orderId
+                      ? INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY.message
+                      : INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY.message}
+                  </p>
                   {onReopen ? (
                     <Button
                       variant="secondary"

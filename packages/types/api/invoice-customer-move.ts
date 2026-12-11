@@ -169,7 +169,7 @@ export const INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY: {
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then void the invoice and create a new one for the right customer.",
+    "A payment is recorded on this invoice. To move it, first use Void payment on it, then void the invoice and create a new one for the right customer.",
   nextStep: null,
 };
 
@@ -183,7 +183,24 @@ export const INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY: {
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then try again.",
+    "A payment is recorded on this invoice. To move it, first use Void payment on it, then try again.",
+  nextStep: null,
+};
+/** An order-linked PAID invoice: the move after the reopen is still judged by the order's rules. */
+export const INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment is recorded on this paid invoice. To move it, reopen the invoice and use Void payment on the payment, then choose Change again. If this invoice's order doesn't allow the move, you'll be told what to do next.",
+  nextStep: null,
+};
+/** A paid walk-in (counter) sale: reopen is always refused for it, so no step is named. */
+export const INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message: "This is a paid counter sale, so it can't change customer yet.",
   nextStep: null,
 };
 /** A PAID invoice hides Void payment, so the working path starts with Reopen invoice (it keeps the payments, as a draft). */
@@ -192,7 +209,7 @@ export const INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY: {
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment (or refund it), then change the customer.",
+    "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment, then change the customer.",
   nextStep: null,
 };
 export const INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: {
@@ -232,6 +249,10 @@ export interface InvoiceCustomerMoveRefusalBody {
   paymentUncleared?: boolean;
   /** NOT_DRAFT of a sent invoice that holds a credit only: the step is a void (voidInvoice allows it), not Revert. */
   creditOnly?: boolean;
+  /** NOT_DRAFT of a PAID counter sale: reopen is refused for it, so the copy names no step. */
+  walkInSale?: boolean;
+  /** NOT_DRAFT of an order-linked invoice: the move after a reopen is still judged by the order's rules. */
+  orderLinked?: boolean;
   /** ORDER_LINKED / ORDER_STATUS: the order's own status (a cancelled or refused order is never going to be delivered). */
   orderStatus?: string;
 }
@@ -357,6 +378,9 @@ export interface InvoiceCustomerMoveCopyInput {
   /** The refusal body's `creditOnly` and `orderStatus`. */
   creditOnly?: boolean;
   orderStatus?: string;
+  /** The refusal body's `walkInSale` and `orderLinked`. */
+  walkInSale?: boolean;
+  orderLinked?: boolean;
 }
 
 const isOrderDetail = (d: unknown): d is InvoiceCustomerMoveOrderDetail =>
@@ -389,6 +413,12 @@ export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
     (a.status === "PAID" || a.status === "PARTIAL" || a.creditOnly === true)
   )
     return { message: INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE, nextStep: "VOID_INVOICE" };
+  if (reason === "NOT_DRAFT" && a.externalPayment === true && a.status === "PAID")
+    return a.walkInSale === true
+      ? INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY
+      : a.orderLinked === true
+        ? INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY
+        : INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY;
   if (reason === "NOT_DRAFT" && a.externalPayment === true)
     return a.paymentUncleared === true
       ? INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY

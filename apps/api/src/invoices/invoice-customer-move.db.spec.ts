@@ -252,8 +252,10 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       expect(voided.id).toBeTruthy();
     });
 
+    const PAID_REOPEN_ORDER =
+      "A payment is recorded on this paid invoice. To move it, reopen the invoice and use Void payment on the payment, then choose Change again. If this invoice's order doesn't allow the move, you'll be told what to do next.";
     const PAID_REOPEN =
-      "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment (or refund it), then change the customer.";
+      "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment, then change the customer.";
     it("W-1909 PR-2 round 4: a PAID invoice with cash follows the named steps (reopen, Void payment, change the customer) to a move", async () => {
       const p = await seed("paid-steps", { status: "PAID", lines: [PLAIN] });
       const b = await customerOf(p);
@@ -284,9 +286,55 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       expect(await customerIdOf(p)).toBe(b.id);
     });
 
+    it("W-1909 PR-2 round 5: a PAID walk-in counter sale is told plainly it can't change customer yet, and the reopen it would have named is refused", async () => {
+      const w = await seed("walk-in", { status: "PAID", lines: [PLAIN], withOrder: true });
+      await prisma.customer.update({ where: { id: w.customerId }, data: { isWalkIn: true } });
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: w.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: w.tenantId,
+        } as never,
+      });
+      await refuses(w, (await customerOf(w)).id, "NOT_DRAFT", {
+        message: "This is a paid counter sale, so it can't change customer yet.",
+        nextStep: null,
+        externalPayment: true,
+        walkInSale: true,
+        orderLinked: true,
+      });
+      // The reopen guard is untouched: it refuses this sale, which is why no Reopen is offered.
+      await expect(
+        run(w.tenantId, () =>
+          h.ctx.invoicesService.reopenInvoice(w.inv.id, w.actor("TENANT_ADMIN")),
+        ),
+      ).rejects.toMatchObject({ response: { code: "WALK_IN_SALE_PAID" } });
+    });
+
+    it("W-1909 PR-2 round 5: a PAID order-linked invoice with cash says the order still decides the move", async () => {
+      const o = await seed("paid-order", { status: "PAID", lines: [PLAIN], withOrder: true });
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: o.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: o.tenantId,
+        } as never,
+      });
+      await refuses(o, (await customerOf(o)).id, "NOT_DRAFT", {
+        message: PAID_REOPEN_ORDER,
+        nextStep: null,
+        externalPayment: true,
+        orderLinked: true,
+      });
+    });
+
     it("W-1909 PR-2 dead end (W-1913 panel User advocate): money received never sends the user to a void that voidInvoice refuses", async () => {
       const ext =
-        "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then void the invoice and create a new one for the right customer.";
+        "A payment is recorded on this invoice. To move it, first use Void payment on it, then void the invoice and create a new one for the right customer.";
       const pay = (s: S, method: string, status = "PAID", creditNoteId?: string) =>
         prisma.invoicePayment.create({
           data: {
@@ -319,7 +367,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await pay(sc, "CASH");
       await refuses(sc, (await customerOf(sc)).id, "NOT_DRAFT", {
         message:
-          "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then try again.",
+          "A payment is recorded on this invoice. To move it, first use Void payment on it, then try again.",
         nextStep: null,
         externalPayment: true,
       });

@@ -10,6 +10,8 @@ import {
   MOVE_SENT_PAYMENT_MESSAGE,
   MOVE_UNCLEARED_MESSAGE,
   MOVE_PAID_REOPEN_MESSAGE,
+  MOVE_PAID_REOPEN_ORDER_MESSAGE,
+  MOVE_COUNTER_SALE_MESSAGE,
   MOVE_WRITTEN_OFF_MESSAGE,
   MOVE_VOID_FILED_PERIOD_COPY,
   moveInactiveMessage,
@@ -33,6 +35,8 @@ const shared = require("@routeflow/types") as {
   INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY: { message: string };
   INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: { message: string };
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY: { message: string };
+  INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY: { message: string };
+  INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY: { message: string };
   INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY: { message: string };
 };
 
@@ -57,6 +61,10 @@ describe("invoice customer move: the API's refusal union equals the shared one",
     expect(MOVE_SENT_PAYMENT_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY.message);
     expect(MOVE_UNCLEARED_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message);
     expect(MOVE_PAID_REOPEN_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY.message);
+    expect(MOVE_PAID_REOPEN_ORDER_MESSAGE).toBe(
+      shared.INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY.message,
+    );
+    expect(MOVE_COUNTER_SALE_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message);
     expect(MOVE_WRITTEN_OFF_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY.message);
   });
 
