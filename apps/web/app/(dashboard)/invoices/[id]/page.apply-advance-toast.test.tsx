@@ -5,6 +5,7 @@ import { seedSession } from "@/test-utils/session";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { API_ERROR_CODES } from "@routeflow/types";
 import InvoiceDetailPage from "./page";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 
 /**
  * W-1946: an Apply advance that fails shows ONE toast in fixed words. The page's own toast carries the sentence, the
@@ -113,23 +114,22 @@ describe("invoices/[id]: Apply advance failure shows one fixed-copy toast (W-194
   beforeEach(() => jest.clearAllMocks());
   afterEach(() => seedSession(null));
 
-  it("ADVANCE_BALANCE_CHANGED: one page toast, no id, no server text, app-wide stays quiet", async () => {
-    const toasts = await failApply(
-      refusal(409, { code: API_ERROR_CODES.ADVANCE_BALANCE_CHANGED, message: RAW }),
-    );
+  it("ADVANCE_BALANCE_CHANGED: one page toast in fixed words, no raw text, app-wide stays quiet", async () => {
+    const err = () => refusal(409, { code: API_ERROR_CODES.ADVANCE_BALANCE_CHANGED, message: RAW });
+    const toasts = await failApply(err());
     expect(toasts).toHaveLength(1);
-    expect(toasts[0].description).toMatch(/refresh/i);
-    expect(toasts[0].description).not.toMatch(/7f3c9a10|Advance 7f|changed while this was being/);
+    expect(toasts[0].description).toBe(genericToastCopy(err()));
+    expect(toasts[0].description).not.toContain("Advance ");
+    expect(toasts[0].description).not.toContain(RAW);
+    expect(toasts[0].description).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
     expect(mockGlobalToast).not.toHaveBeenCalled();
   });
 
   it("a generic 500: the generic fixed line, never the server text, one toast", async () => {
     const toasts = await failApply(refusal(500, { message: "RAW server text" }));
     expect(toasts).toHaveLength(1);
+    expect(toasts[0].description).toBe(genericToastCopy(refusal(500, {})));
     expect(toasts[0].description).not.toContain("RAW server text");
-    expect(toasts[0].description).toBe(
-      (await import("@/lib/generic-toast-copy")).genericToastCopy(refusal(500, {})),
-    );
     expect(mockGlobalToast).not.toHaveBeenCalled();
   });
 });

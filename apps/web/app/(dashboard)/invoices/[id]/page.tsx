@@ -162,7 +162,7 @@ import {
   writtenOffGrowAsk,
   writtenOffLockedCopy,
 } from "@/lib/written-off-locked";
-import { applyAdvanceCopy, genericToastCopy } from "@/lib/generic-toast-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { unvoidToastFields } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
@@ -548,7 +548,7 @@ function ApplyAdvanceModal({
         onError: (e: any) =>
           toast({
             title: "Could not apply advance",
-            description: applyAdvanceCopy(e),
+            description: genericToastCopy(e),
             variant: "error",
           }),
       },
