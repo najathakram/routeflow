@@ -184,7 +184,7 @@ export async function evaluate(
     "--repo",
     config.repo,
     "--json",
-    "headRefOid,isDraft,changedFiles,mergeable,state,baseRefName,isCrossRepository,authorAssociation",
+    "headRefOid,isDraft,changedFiles,mergeable,state,baseRefName,isCrossRepository",
   ]);
   const sha = pr.headRefOid;
   const files = listFiles(gh, config.repo, n);
@@ -352,8 +352,13 @@ export async function evaluate(
   let need = marksNeeded({ tier: t.tier, docsOnly, paths, config });
   // Zero marks only for a tier-2 docs PR from a trusted source: the same repo (no fork) and a member author
   // (verdicts.mjs's trust list). Anything else keeps the marks it needed before, and the check is not asked.
+  // (`gh pr view` has no authorAssociation field; the REST pull has author_association)
   const trusted =
-    t.tier === 2 && pr.isCrossRepository === false && TRUSTED_AUTHORS.has(pr.authorAssociation);
+    t.tier === 2 &&
+    pr.isCrossRepository === false &&
+    TRUSTED_AUTHORS.has(
+      String(gh(["api", `repos/${config.repo}/pulls/${n}`, "-q", ".author_association"])).trim(),
+    );
   if (deskDocs && trusted) {
     let dc;
     // The check reads and runs things, so it waits for every earlier gate (CI present and green included).

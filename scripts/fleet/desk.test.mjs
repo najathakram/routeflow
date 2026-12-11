@@ -52,6 +52,20 @@ const marks = () => [
   { context: "review/pass-2", state: "success", description: desc("R-2", "rev-bbb2") },
 ];
 
+/** The `gh pr` --json fields the desk asks for (a subset of gh's real list; authorAssociation is not one). */
+const GH_PR_FIELDS = [
+  "number",
+  "headRefOid",
+  "headRefName",
+  "isDraft",
+  "changedFiles",
+  "mergeable",
+  "state",
+  "baseRefName",
+  "isCrossRepository",
+  "mergeCommit",
+];
+
 /** A fake gh over one planted PR. The first `pr view` sees `head`; later ones see `headAfter`. */
 function world(o = {}) {
   const w = {
@@ -99,6 +113,16 @@ function world(o = {}) {
           w.deploy ?? config.deployStatusContexts.map((context) => ({ context, state: "success" })),
       });
     }
+    // gh rejects a --json field it does not have ("Unknown JSON field"); mirror its list for the fields the desk uses.
+    if (args[0] === "pr" && args.includes("--json")) {
+      const known = new Set(GH_PR_FIELDS);
+      const bad = args[args.indexOf("--json") + 1].split(",").filter((f) => !known.has(f));
+      if (bad.length)
+        throw Object.assign(new Error("x"), { stderr: `Unknown JSON field: "${bad[0]}"` });
+    }
+    // the PR author's role: the REST field, since `gh pr view` has no authorAssociation
+    if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(args[1]) && args[2] === "-q")
+      return `${w.author ?? "OWNER"}\n`;
     if (args[0] === "pr" && args[1] === "view") {
       views++;
       return JSON.stringify({
@@ -110,7 +134,6 @@ function world(o = {}) {
         mergeCommit: w.mergedNow ? { oid: "c".repeat(40) } : null,
         baseRefName: "master",
         isCrossRepository: w.fork ?? false,
-        authorAssociation: w.author ?? "OWNER",
       });
     }
     if (/\/pulls\/\d+\/files/.test(a))
@@ -2164,4 +2187,11 @@ test("R-3174 row 4: a non-member author keeps its marks", async () => {
     assert.ok(!d.merged, d.lines);
     assert.equal(check.calls.length, 0);
   }
+});
+test("R-3174 row 8: the author's role comes from the REST pull, never an unknown gh pr view field", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  const d = await desk(w, docsCfg, 2);
+  assert.ok(d.merged, d.lines);
+  assert.ok(w.calls.some((c) => /^api repos\/\S+\/pulls\/9000 -q \.author_association$/.test(c)));
+  assert.ok(!w.calls.some((c) => c.includes("authorAssociation")));
 });
