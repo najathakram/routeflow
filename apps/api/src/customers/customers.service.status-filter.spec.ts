@@ -75,4 +75,15 @@ describe("CustomersService list status filter (W-1908)", () => {
     expect(filtered.user).toEqual({ status: "ACTIVE" });
     expect(unfiltered.user).toBeUndefined();
   });
+
+  it("exactName filters on the whole business name, trimmed and case-folded, never a contains search (W-1934)", async () => {
+    prisma.customer.findMany.mockResolvedValue([]);
+    prisma.customer.count.mockResolvedValue(0);
+
+    await service.findAll({ exactName: "  Acme Ltd ", page: 1, limit: 5 });
+
+    const where = prisma.customer.findMany.mock.calls[0][0].where;
+    expect(where.businessName).toEqual({ equals: "Acme Ltd", mode: "insensitive" });
+    expect(where.OR).toBeUndefined();
+  });
 });

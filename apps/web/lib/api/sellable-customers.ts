@@ -59,11 +59,17 @@ export function useSellableCustomers(params?: SellableParams, options?: Sellable
     { search, status: withSuspended ? "SUSPENDED" : "INACTIVE", limit: HELD_PROBE_ROWS },
     { enabled: askSuspended },
   );
+  // W-1934: the server's exact-name answer (any status), so an exact held name past row five is still found.
+  const exact = useCustomers(
+    { exactName: search?.trim(), limit: HELD_PROBE_ROWS },
+    { enabled: askInactive },
+  );
   const inactiveMatches: number = askInactive ? (inactive.data?.meta?.total ?? 0) : 0;
   const pending =
     (!activeAnswered && !active.isError) ||
     (askInactive && inactive.data === undefined && !inactive.isError) ||
-    (askSuspended && suspended.data === undefined && !suspended.isError);
+    (askSuspended && suspended.data === undefined && !suspended.isError) ||
+    (askInactive && exact.data === undefined && !exact.isError);
   /** The inactive customer a one-match search found (the first row), so a picker can name them. */
   const inactiveFirst: { id?: string; businessName?: string } | undefined = askInactive
     ? inactive.data?.data?.[0]
@@ -89,16 +95,23 @@ export function useSellableCustomers(params?: SellableParams, options?: Sellable
           : `${heldCount} customers match, but they are not active. Open Customers to use one.`;
     const fold = (v: string | undefined) => (v ?? "").trim().toLowerCase();
     // any returned held row of either status named exactly as typed
-    const exactRow = (
-      [
-        ["INACTIVE", askInactive ? inactive.data?.data : undefined],
-        ["SUSPENDED", askSuspended ? suspended.data?.data : undefined],
-      ] as const
-    )
-      .flatMap(([status, rows]) =>
+    const exactHeld = (askInactive ? exact.data?.data : undefined)?.flatMap(
+      (r: { id?: string; businessName?: string; user?: { status?: string } }) =>
+        r.user?.status === "INACTIVE" || r.user?.status === "SUSPENDED"
+          ? [{ status: r.user.status, r }]
+          : [],
+    );
+    const exactRow = [
+      ...(
+        [
+          ["INACTIVE", askInactive ? inactive.data?.data : undefined],
+          ["SUSPENDED", askSuspended ? suspended.data?.data : undefined],
+        ] as const
+      ).flatMap(([status, rows]) =>
         (rows ?? []).map((r: { id?: string; businessName?: string }) => ({ status, r })),
-      )
-      .find(({ r }) => !!r.id && !!r.businessName && fold(r.businessName) === fold(search));
+      ),
+      ...(exactHeld ?? []),
+    ].find(({ r }) => !!r.id && !!r.businessName && fold(r.businessName) === fold(search));
     heldMatches = {
       count: heldCount,
       one,
@@ -106,7 +119,7 @@ export function useSellableCustomers(params?: SellableParams, options?: Sellable
       text,
       ...(!one && exactRow
         ? {
-            search,
+            search: search?.trim(),
             exactRow: {
               id: exactRow.r.id as string,
               businessName: exactRow.r.businessName as string,

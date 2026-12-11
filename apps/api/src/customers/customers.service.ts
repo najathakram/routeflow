@@ -230,6 +230,10 @@ export class CustomersService {
         { displayName: { contains: q, mode: "insensitive" } },
       ];
     }
+    // W-1934: an exact business-name lookup (trim, case-fold), so "is this name taken" never depends on the page size.
+    if (query.exactName?.trim()) {
+      where.businessName = { equals: query.exactName.trim(), mode: "insensitive" };
+    }
     if (query.status) {
       where.user = { status: query.status };
     }

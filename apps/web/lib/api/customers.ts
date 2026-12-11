@@ -91,6 +91,8 @@ export interface IncomeChartData {
 export function useCustomers(
   params?: {
     search?: string;
+    /** W-1934: the whole business name (trim, case-fold), looked up on the server. */
+    exactName?: string;
     status?: string;
     page?: number;
     limit?: number;

@@ -6,7 +6,7 @@ import type { SubscriptionView } from "@routeflow/types";
 import { CounterSaleScreen } from "./CounterSaleScreen";
 
 /**
- * W-1918 round 2 (S3): the Counter screen with a held (inactive) match. The inline Add hides only on an exact business name; the New customer button is always there. Scaffold: CounterSaleScreen.new-customer.test.tsx. (W-1041 original note: a customer made inside the sale. The empty search offers `Add "<typed>" as a new
+ * W-1918 round 2 (S3): the Counter screen with a held (inactive) match. The inline Add and the New customer button hide only on an exact business name (W-1935). Scaffold: CounterSaleScreen.new-customer.test.tsx. (W-1041 original note: a customer made inside the sale. The empty search offers `Add "<typed>" as a new
  * customer`, "New customer" in the buyer question opens the same window, a save picks the new customer (the cart stays
  * and re-prices, Pay waits for the answer) and a cancel changes nothing. Read-only hides the way in for good.
  */
@@ -143,12 +143,12 @@ describe("CounterSaleScreen: a held match (W-1918)", () => {
     mockInactiveRows = [{ id: "c-acme", businessName: "Acme Foods" }];
   });
 
-  it("exact name: held row, no inline Add, New customer still shown", async () => {
+  it("exact name: held row, no inline Add, New customer hidden", async () => {
     renderWithProviders(<CounterSaleScreen />);
     search("acme foods");
     expect(await screen.findByText("Acme Foods is inactive.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /as a new customer/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "New customer" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New customer" })).toBeNull();
   });
 
   it("partial name: held row, the inline Add, and New customer", async () => {
