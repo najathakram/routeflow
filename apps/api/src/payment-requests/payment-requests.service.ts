@@ -590,7 +590,8 @@ export class PaymentRequestsService {
    */
   async approve(
     requestId: string,
-    decidedBy: { id: string; username: string },
+    /** The approving staff member. `role` and `impersonatedBy` are stated by every caller: they decide the recorder (K2a). */
+    decidedBy: { id: string; username: string; role: string; impersonatedBy: string | undefined },
     /** SA-837b item 2: the APPROVING staff member (actor, role) and their `recordAnyway` choice for a duplicate reference. */
     refDedupe?: RefDedupeOpts,
   ) {
@@ -625,7 +626,10 @@ export class PaymentRequestsService {
         } as any,
         {
           source: "STAFF_ALLOCATION",
-          by: recorderOf({ sub: decidedBy.id }, "BUYER_APPROVAL"), // W-1503 K2a: the approving staff member
+          by: recorderOf(
+            { sub: decidedBy.id, role: decidedBy.role, impersonatedBy: decidedBy.impersonatedBy },
+            "BUYER_APPROVAL",
+          ), // W-1503 K2a: the approving staff member, with role and impersonation
           // W-1471 A2: never derived from source: this staff-approved buyer cash was allocated outside the locks.
           allocationCheck: "WITHIN_BALANCE",
           refDedupe,

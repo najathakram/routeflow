@@ -307,3 +307,11 @@ jobs` — a 0-step green is still the billing block, not proof it's fixed).
 
 Until step 1 happens, none of the later steps are actionable — this checklist is not a queue to
 work through now, it's the trigger condition to watch for.
+
+## Rolling deploy and the `payment-unrecorded` integrity check (W-1503 K2a)
+
+During a rolling deploy an old replica can still write an `InvoicePayment` row without `recordedVia` after a new
+replica has stamped the tenant's first live row. The `payment-unrecorded` check (high severity, `scripts/data-integrity-report.mjs`)
+flags exactly those rows. Right after a deploy that touches the payment door, a handful of flagged rows created inside the
+roll window is expected and no money moved; re-run the report once every replica is on the new build. Flags that keep
+appearing after that point mean a writer skipped the door and need a bug, not a backfill: old rows stay null by design.

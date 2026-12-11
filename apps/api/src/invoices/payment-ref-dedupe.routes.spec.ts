@@ -78,7 +78,7 @@ describe("the staff payment routes pass the staff flag to the service", () => {
     await (c as any).approve("req-1", user, { recordAnyway: true });
     expect(service.approve).toHaveBeenCalledWith(
       "req-1",
-      { id: "user-1", username: undefined },
+      { id: "user-1", username: undefined, role: "OPERATOR", impersonatedBy: undefined },
       { actor: "user-1", role: "OPERATOR", recordAnyway: true },
     );
   });

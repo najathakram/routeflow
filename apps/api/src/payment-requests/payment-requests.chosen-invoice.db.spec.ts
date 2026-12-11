@@ -272,7 +272,12 @@ describeDb("SA-1148 the chosen invoice is paid first (cash approve) — real Pos
     });
     const approve = () =>
       tenantCtx.run(tenant.id, () =>
-        service.approve(request.id, { id: user.id, username: "operator" }),
+        service.approve(request.id, {
+          id: user.id,
+          username: "operator",
+          role: "OPERATOR",
+          impersonatedBy: undefined,
+        }),
       );
     const state = async () => {
       const payments = await prisma.invoicePayment.findMany({

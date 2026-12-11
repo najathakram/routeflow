@@ -815,7 +815,12 @@ describe("PaymentRequestsService", () => {
   // ─── approve() / reject() guards ─────────────────────────────────────────────
 
   describe("approve", () => {
-    const decidedBy = { id: "user-1", username: "operator" };
+    const decidedBy = {
+      id: "user-1",
+      username: "operator",
+      role: "OPERATOR",
+      impersonatedBy: undefined,
+    };
 
     it("refuses a CARD request — cash-only path", async () => {
       buyerPaymentRequest.findFirst.mockResolvedValue({
@@ -933,8 +938,31 @@ describe("PaymentRequestsService", () => {
           allocationCheck: "WITHIN_BALANCE",
           inTx: expect.any(Function),
           by: { via: "BUYER_ONLINE", userId: "user-1" },
-          refDedupe: undefined,
         });
+      });
+
+      // W-1503 K2a: the recorder carries the approver's role and impersonation, so a support approval leaves its
+      // `payment.recorded-by-support` row at the door (the door writes it for any `by.impersonatedBy`).
+      it.each([
+        [
+          "an impersonated approve names the support admin",
+          { id: "user-1", username: "operator", role: "OPERATOR", impersonatedBy: "admin-9" },
+          { via: "BUYER_ONLINE", userId: "user-1", impersonatedBy: "admin-9" },
+        ],
+        [
+          "a direct SUPER_ADMIN approve names itself",
+          { id: "sa-1", username: "root", role: "SUPER_ADMIN", impersonatedBy: undefined },
+          { via: "BUYER_ONLINE", userId: "sa-1", impersonatedBy: "sa-1" },
+        ],
+        [
+          "an ordinary operator approve names no admin",
+          { id: "user-1", username: "operator", role: "OPERATOR", impersonatedBy: undefined },
+          { via: "BUYER_ONLINE", userId: "user-1" },
+        ],
+      ])("the recorder: %s", async (_name, who, expected) => {
+        await service.approve("req-cash", who);
+
+        expect(mockInvoices.recordStandalonePayment.mock.calls[0][1].by).toEqual(expected);
       });
 
       it("the hook claims PENDING -> APPROVED and writes the link in ONE tenant-scoped compare-and-set", async () => {
@@ -1329,7 +1357,12 @@ describe("PaymentRequestsService", () => {
       });
       prisma.invoice.findMany.mockResolvedValue([A()]);
       mockInvoices.recordStandalonePayment.mockResolvedValue({ paymentGroupId: "pg-1", excess: 0 });
-      await service.approve("req-1", { id: "u-1", username: "op" });
+      await service.approve("req-1", {
+        id: "u-1",
+        username: "op",
+        role: "OPERATOR",
+        impersonatedBy: undefined,
+      });
       expect(mockInvoices.recordStandalonePayment.mock.calls[0][0].allocations).toEqual([
         { invoiceId: "inv-a", amount: 100 },
       ]);
@@ -1348,7 +1381,12 @@ describe("PaymentRequestsService", () => {
       });
       prisma.invoice.findMany.mockResolvedValue([A(), B()]);
       mockInvoices.recordStandalonePayment.mockResolvedValue({ paymentGroupId: "pg-1", excess: 0 });
-      await service.approve("req-1", { id: "u-1", username: "op" });
+      await service.approve("req-1", {
+        id: "u-1",
+        username: "op",
+        role: "OPERATOR",
+        impersonatedBy: undefined,
+      });
       expect(mockInvoices.recordStandalonePayment.mock.calls[0][0].allocations).toEqual([
         { invoiceId: "inv-b", amount: 100 },
       ]);

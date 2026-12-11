@@ -273,47 +273,78 @@ describe("B1396 inventory: every invoice payment writer goes through the one ref
     "invoices/delivery-payment-writer.ts#recordDeliveryPayment":
       "the delivery writer's ruled issue-first path: it issues a DRAFT to SENT, then pays",
   };
-  it("W-1446: every payment create in apps/api/src is behind the one refusal, or on the named allow-list", () => {
-    // W-1503 K2a: a create is a call of the one door (the door's own file holds the raw create; it is pinned by name below)
-    const CREATE =
-      /\binvoicePayment\s*\.\s*(create|createMany|upsert)\s*\(|(?<!function )\bcreatePaymentRowInTx\s*\(/g;
-    // a class member, or a top-level function (W-1503 A4's delivery writer); a control keyword is never a declaration
-    const METHOD =
-      /^(?: {2}(?:(?:private|public|protected|static|async)\s+)*(?!(?:for|if|while|switch|catch|return)\b)([A-Za-z0-9_]+)\s*\(|(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\()/gm;
-    const unguarded: string[] = [];
-    const seen = new Set<string>();
+  // a class member, or a top-level function (W-1503 A4's delivery writer); a control keyword is never a declaration
+  const METHOD =
+    /^(?: {2}(?:(?:private|public|protected|static|async)\s+)*(?!(?:for|if|while|switch|catch|return)\b)([A-Za-z0-9_]+)\s*\(|(?:export\s+)?(?:async\s+)?function\s+([A-Za-z0-9_]+)\s*\()/gm;
+  const nonSpecSources = (): { rel: string; text: string }[] => {
+    const out: { rel: string; text: string }[] = [];
     const walk = (dir: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
         const p = path.join(dir, e.name);
         if (e.isDirectory()) {
           if (e.name !== "testing") walk(p);
-          continue;
-        }
-        if (!/\.ts$/.test(e.name) || /\.spec\.ts$/.test(e.name)) continue;
-        const text = fs.readFileSync(p, "utf8");
-        const rel = path.relative(apiSrc, p).replace(/\\/g, "/");
-        if (rel === "invoices/payment-row-writer.ts") continue; // pinned by name in the next test
-        for (const m of text.matchAll(CREATE)) {
-          // the method that holds this create: the last class-member declaration before it
-          let start = 0;
-          let name = "<top>";
-          for (const d of text.matchAll(METHOD)) {
-            if ((d.index ?? 0) > (m.index ?? 0)) break;
-            start = d.index ?? 0;
-            name = d[1] ?? d[2];
-          }
-          const key = `${rel}#${name}`;
-          seen.add(key);
-          const body = text.slice(start, m.index);
-          if (/\bassert(?:Standalone)?Payable\(/.test(body)) continue;
-          if (!(key in UNGUARDED_PAYMENT_CREATES)) unguarded.push(key);
+        } else if (/\.ts$/.test(e.name) && !/\.spec\.ts$/.test(e.name)) {
+          out.push({
+            rel: path.relative(apiSrc, p).replace(/\\/g, "/"),
+            text: fs.readFileSync(p, "utf8"),
+          });
         }
       }
     };
     walk(apiSrc);
+    return out;
+  };
+  /** Every `createPaymentRowInTx(` call (the door's own file aside): its file#function key and whether `assertPayable` precedes it there. */
+  const doorCalls = () => {
+    const CALL = /(?<!function )\bcreatePaymentRowInTx\s*\(/g;
+    const calls: { key: string; guarded: boolean }[] = [];
+    for (const { rel, text } of nonSpecSources()) {
+      if (rel === "invoices/payment-row-writer.ts") continue; // the door itself: pinned by name below
+      for (const m of text.matchAll(CALL)) {
+        // the method that holds this call: the last declaration before it
+        let start = 0;
+        let name = "<top>";
+        for (const d of text.matchAll(METHOD)) {
+          if ((d.index ?? 0) > (m.index ?? 0)) break;
+          start = d.index ?? 0;
+          name = d[1] ?? d[2];
+        }
+        calls.push({
+          key: `${rel}#${name}`,
+          guarded: /\bassert(?:Standalone)?Payable\(/.test(text.slice(start, m.index)),
+        });
+      }
+    }
+    return calls;
+  };
+
+  it("W-1446: every createPaymentRowInTx call is preceded by assertPayable in its own function, or sits in a function on the named allow-list", () => {
+    const unguarded = doorCalls()
+      .filter((c) => !c.guarded && !(c.key in UNGUARDED_PAYMENT_CREATES))
+      .map((c) => c.key);
     expect(unguarded).toEqual([]);
-    // the list never outlives a site: each entry still names a real unguarded create
-    for (const key of Object.keys(UNGUARDED_PAYMENT_CREATES)) expect(seen).toContain(key);
+  });
+
+  it("W-1503 K2a: payment-row-writer.ts holds the only invoicePayment create in apps/api/src (non-spec)", () => {
+    const raw = /\binvoicePayment\s*\.\s*(create|createMany|upsert)\s*\(/;
+    const holders = nonSpecSources()
+      .filter(({ text }) => raw.test(text))
+      .map(({ rel }) => rel);
+    expect(holders).toEqual(["invoices/payment-row-writer.ts"]);
+  });
+
+  it("the allow-list never outlives a site: each key's function is still declared, and still calls the door", () => {
+    const sources = new Map(nonSpecSources().map((x) => [x.rel, x.text] as const));
+    const calling = new Set(doorCalls().map((c) => c.key));
+    for (const key of Object.keys(UNGUARDED_PAYMENT_CREATES)) {
+      const [rel, fn] = key.split("#");
+      const text = sources.get(rel);
+      expect(text).toBeDefined();
+      // (1) the function is still declared in that file
+      expect([...(text ?? "").matchAll(METHOD)].some((d) => (d[1] ?? d[2]) === fn)).toBe(true);
+      // (3) and it still holds at least one door call
+      expect(calling.has(key)).toBe(true);
+    }
   });
 
   it("W-1503 K2a: the door's own create is pinned by name: exactly one, after the recorder refusal (its callers are the guarded sites above)", () => {

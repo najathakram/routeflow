@@ -1,7 +1,8 @@
 /**
  * W-1503 K2a: the till, the stop, the buyer settle and the import reach the door through their own services. Each
  * names its recorder at the call that matters, read here from the source (the services are too large to build for a
- * unit test; the DB spec payment-recorder-sites.db.spec.ts proves the stamped values end to end).
+ * unit test). The stop path's stamped values are proven end to end by delivery-payment-writer.db.spec.ts; the door itself
+ * by payment-row-writer.spec.ts.
  */
 import * as fs from "fs";
 import * as path from "path";
@@ -22,7 +23,8 @@ describe("each surface names its recorder (K2a)", () => {
   it("stop completion passes the STOP recorder; the buyer approval and the card settle pass BUYER_ONLINE", () => {
     expect(read("routes/routes.service.ts")).toContain('recorderOf(user, "STOP")');
     const pr = read("payment-requests/payment-requests.service.ts");
-    expect(pr).toContain('recorderOf({ sub: decidedBy.id }, "BUYER_APPROVAL")');
+    expect(pr).toContain('"BUYER_APPROVAL"');
+    expect(pr).toContain("impersonatedBy: decidedBy.impersonatedBy");
     expect(pr).toContain("by: BUYER_CARD_RECORDER");
   });
 
