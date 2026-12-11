@@ -61,3 +61,67 @@ describe("HeldCustomerRow: round 2", () => {
     );
   });
 });
+
+describe("HeldCustomerRow: exact row (W-1932)", () => {
+  it("several held customers but one named exactly as typed: that customer is shown", () => {
+    render(
+      <HeldCustomerRow
+        held={{
+          count: 2,
+          one: null,
+          exactName: true,
+          text: "2 inactive customers match. Reactivate one in Customers to use it.",
+          exactRow: { id: "c-ltd", businessName: "Acme Ltd", status: "INACTIVE" },
+        }}
+      />,
+    );
+    expect(screen.getByText("Acme Ltd is inactive.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open customer" })).toHaveAttribute(
+      "href",
+      "/customers/c-ltd",
+    );
+  });
+});
+
+describe("HeldCustomerRow: how many more match (W-1932)", () => {
+  const exact = { id: "c-ltd", businessName: "Acme Ltd", status: "INACTIVE" as const };
+  it("count 3 with an exact row: says 2 more match and links to Customers with the search", () => {
+    render(
+      <HeldCustomerRow
+        held={{
+          count: 3,
+          one: null,
+          exactName: true,
+          text: "x",
+          exactRow: exact,
+          search: "Acme Ltd",
+        }}
+      />,
+    );
+    expect(screen.getByText("2 more match.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Customers" })).toHaveAttribute(
+      "href",
+      "/customers?search=Acme%20Ltd",
+    );
+  });
+  it("count 2: says 1 more matches", () => {
+    render(
+      <HeldCustomerRow
+        held={{
+          count: 2,
+          one: null,
+          exactName: true,
+          text: "x",
+          exactRow: exact,
+          search: "Acme Ltd",
+        }}
+      />,
+    );
+    expect(screen.getByText("1 more matches.")).toBeInTheDocument();
+  });
+  it("count 1: no such line", () => {
+    render(<HeldCustomerRow held={{ count: 1, one: exact, exactName: true, text: null }} />);
+    expect(screen.queryByText(/more match/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open Customers" })).toBeNull();
+  });
+});

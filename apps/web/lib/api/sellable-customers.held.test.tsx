@@ -38,12 +38,12 @@ describe("useSellableCustomers: held matches", () => {
     });
   });
 
-  it("asks for the suspended match as one more one-row query on the same endpoint", () => {
+  it("asks for the suspended match as one more query on the same endpoint", () => {
     suspended = { data: [ACME], meta: { total: 1 } };
     const { result } = renderHook(() =>
       useSellableCustomers({ search: "acme" }, { withSuspended: true }),
     );
-    expect(requests).toContainEqual({ search: "acme", status: "SUSPENDED", limit: 1 });
+    expect(requests).toContainEqual({ search: "acme", status: "SUSPENDED", limit: 5 });
     expect(result.current.heldMatches?.one?.status).toBe("SUSPENDED");
     expect(result.current.heldMatches?.count).toBe(1);
   });

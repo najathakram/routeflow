@@ -31,7 +31,7 @@ describe("useSellableCustomers", () => {
   it("counts inactive matches when no active customer matches", () => {
     active = { data: [], meta: { total: 0 } };
     const { result } = renderHook(() => useSellableCustomers({ search: "acme" }));
-    expect(requests).toContainEqual({ search: "acme", status: "INACTIVE", limit: 1 });
+    expect(requests).toContainEqual({ search: "acme", status: "INACTIVE", limit: 5 });
     expect(result.current.inactiveMatches).toBe(1);
   });
 
