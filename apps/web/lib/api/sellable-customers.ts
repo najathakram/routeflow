@@ -28,7 +28,11 @@ export function useSellableCustomers(params?: SellableParams, options?: Sellable
   const pending =
     (!activeAnswered && !active.isError) ||
     (askInactive && inactive.data === undefined && !inactive.isError);
-  return { ...active, inactiveMatches, pending };
+  /** The inactive customer a one-match search found (the first row), so a picker can name them. */
+  const inactiveFirst: { businessName?: string } | undefined = askInactive
+    ? inactive.data?.data?.[0]
+    : undefined;
+  return { ...active, inactiveMatches, inactiveFirst, pending };
 }
 
 /** The shared empty-state sentence, or null when no inactive customer matches. */

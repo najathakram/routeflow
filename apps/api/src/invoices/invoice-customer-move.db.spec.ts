@@ -253,6 +253,151 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       expect(voided.id).toBeTruthy();
     });
 
+    const PAID_REOPEN_ORDER =
+      "A payment is recorded on this paid invoice. To move it, reopen the invoice and use Void payment on the payment, then choose Change again. If this invoice's order doesn't allow the move, you'll be told what to do next.";
+    const PAID_REOPEN =
+      "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment, then change the customer.";
+    it("W-1909 PR-2 round 4: a PAID invoice with cash follows the named steps (reopen, Void payment, change the customer) to a move", async () => {
+      const p = await seed("paid-steps", { status: "PAID", lines: [PLAIN] });
+      const b = await customerOf(p);
+      const pmt = await prisma.invoicePayment.create({
+        data: {
+          invoiceId: p.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: p.tenantId,
+        } as never,
+      });
+      await refuses(p, b.id, "NOT_DRAFT", {
+        message: PAID_REOPEN,
+        nextStep: null,
+        externalPayment: true,
+      });
+      await run(p.tenantId, () =>
+        h.ctx.invoicesService.reopenInvoice(p.inv.id, p.actor("TENANT_ADMIN")),
+      );
+      expect((await prisma.invoice.findUniqueOrThrow({ where: { id: p.inv.id } })).status).toBe(
+        "DRAFT",
+      );
+      await run(p.tenantId, () =>
+        h.ctx.invoicesService.deletePayment(p.inv.id, pmt.id, p.actor("TENANT_ADMIN") as never),
+      );
+      await move(p, b.id);
+      expect(await customerIdOf(p)).toBe(b.id);
+    });
+
+    it("W-1909 PR-2 round 5: a PAID walk-in counter sale is told plainly it can't change customer yet, and the reopen it would have named is refused", async () => {
+      const w = await seed("walk-in", { status: "PAID", lines: [PLAIN], withOrder: true });
+      await prisma.customer.update({ where: { id: w.customerId }, data: { isWalkIn: true } });
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: w.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: w.tenantId,
+        } as never,
+      });
+      await refuses(w, (await customerOf(w)).id, "NOT_DRAFT", {
+        message: "This is a paid counter sale, so it can't change customer yet.",
+        nextStep: null,
+        externalPayment: true,
+        walkInSale: true,
+        orderLinked: true,
+      });
+      // The reopen guard is untouched: it refuses this sale, which is why no Reopen is offered.
+      await expect(
+        run(w.tenantId, () =>
+          h.ctx.invoicesService.reopenInvoice(w.inv.id, w.actor("TENANT_ADMIN")),
+        ),
+      ).rejects.toMatchObject({ response: { code: "WALK_IN_SALE_PAID" } });
+    });
+
+    it("W-1909 PR-2 round 5: a PAID order-linked invoice with cash says the order still decides the move", async () => {
+      const o = await seed("paid-order", { status: "PAID", lines: [PLAIN], withOrder: true });
+      await prisma.invoicePayment.create({
+        data: {
+          invoiceId: o.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: o.tenantId,
+        } as never,
+      });
+      await refuses(o, (await customerOf(o)).id, "NOT_DRAFT", {
+        message: PAID_REOPEN_ORDER,
+        nextStep: null,
+        externalPayment: true,
+        orderLinked: true,
+      });
+    });
+
+    it("W-1909 PR-2 dead end (W-1913 panel User advocate): money received never sends the user to a void that voidInvoice refuses", async () => {
+      const ext =
+        "A payment is recorded on this invoice. To move it, first use Void payment on it, then void the invoice and create a new one for the right customer.";
+      const pay = (s: S, method: string, status = "PAID", creditNoteId?: string) =>
+        prisma.invoicePayment.create({
+          data: {
+            invoiceId: s.inv.id,
+            amount: 10,
+            method,
+            status,
+            tenantId: s.tenantId,
+            creditNoteId,
+          } as never,
+        });
+      // A draft with cash on it: the payment sentence, no Void step.
+      const d = await draft("ext-draft");
+      await pay(d, "CASH");
+      await refuses(d, (await customerOf(d)).id, "PAYMENT_RECORDED", {
+        message: ext,
+        nextStep: null,
+        externalPayment: true,
+      });
+      // A paid invoice with a card payment: the same sentence, not "Return it to draft first" and not a void.
+      const p = await seed("ext-paid", { status: "PAID", lines: [PLAIN] });
+      await pay(p, "CHECK");
+      await refuses(p, (await customerOf(p)).id, "NOT_DRAFT", {
+        message: PAID_REOPEN,
+        nextStep: null,
+        externalPayment: true,
+      });
+      // A SENT invoice with a cleared cash payment, or a check that has not cleared: no Revert (the server refuses it), no void.
+      const sc = await seed("ext-sent", { status: "SENT", lines: [PLAIN] });
+      await pay(sc, "CASH");
+      await refuses(sc, (await customerOf(sc)).id, "NOT_DRAFT", {
+        message:
+          "A payment is recorded on this invoice. To move it, first use Void payment on it, then try again.",
+        nextStep: null,
+        externalPayment: true,
+      });
+      const sk = await seed("ext-sent-check", { status: "SENT", lines: [PLAIN] });
+      await pay(sk, "CHECK", "DRAFT");
+      await refuses(sk, (await customerOf(sk)).id, "NOT_DRAFT", {
+        message:
+          "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.",
+        nextStep: null,
+        paymentUncleared: true,
+      });
+      // A paid invoice that holds a credit only keeps the void path (voidInvoice allows it) and says so without "draft".
+      const c = await seed("cred-paid", { status: "PAID", lines: [PLAIN] });
+      const note = await prisma.creditNote.create({
+        data: {
+          tenantId: c.tenantId,
+          customerId: c.customerId,
+          creditNoteNumber: `CN-${n}-${c.tenantId}-x`,
+          amount: 10,
+        },
+      });
+      await pay(c, "CREDIT_NOTE", "PAID", note.id);
+      await refuses(c, (await customerOf(c)).id, "NOT_DRAFT", {
+        message:
+          "Only a draft invoice can change customer. Void it and create a new one for the right customer.",
+        nextStep: "VOID_INVOICE",
+      });
+    });
+
     it("CREDIT_MEMO_LINKED: by invoiceId, by appliedToInvoiceId and by an apply block; a VOID memo does not", async () => {
       const s = await draft("memo");
       const b = await customerOf(s);
@@ -624,7 +769,24 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         status: "VOID",
       },
     });
-    await move(s, b.id, {}, moverReal);
+    // The sync of a draft deletes the old customer's unclaimed row whether it runs before or after the write, so the rows
+    // cannot show the order: record the customer the invoice carries IN THE TRANSACTION at the moment the sync runs.
+    const seen: string[] = [];
+    const real = realCommission.syncInvoiceCommissionSafe.bind(realCommission);
+    const spy = jest
+      .spyOn(realCommission, "syncInvoiceCommissionSafe")
+      .mockImplementation(async (id: string, db?: any) => {
+        seen.push(
+          (await db.invoice.findUnique({ where: { id }, select: { customerId: true } })).customerId,
+        );
+        return real(id, db);
+      });
+    try {
+      await move(s, b.id, {}, moverReal);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(seen).toEqual([b.id]);
     const stamps = await prisma.commissionAccrual.findMany({ where: { invoiceId: s.inv.id } });
     expect(stamps.map((a) => a.customerId)).toEqual(stamps.map(() => b.id));
     expect(stamps.some((a) => a.customerId === s.customerId)).toBe(false);
@@ -672,6 +834,15 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         status: "DELIVERED",
       });
       expect(await auditRows(s)).toBe(1);
+    });
+
+    it("W-1909 PR-2: an ORDER_LINKED refusal names the first failing rule as `detail`, on the pre-read", async () => {
+      const s = await sale("detail");
+      await prisma.order.update({ where: { id: s.orderId! }, data: { counterSale: true } });
+      await refuses(s, (await customerOf(s)).id, "ORDER_LINKED", {
+        nextStep: "OPEN_ORDER",
+        detail: "COUNTER_SALE",
+      });
     });
 
     it("T20: each order condition refuses ORDER_LINKED and writes nothing", async () => {
@@ -1343,7 +1514,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
         status: 409,
         response: {
           code: "ORDER_CUSTOMER_CHANGED",
-          message: expect.stringContaining(b.businessName),
+          message: expect.stringContaining("Open the order"),
         },
       });
       const after = await prisma.invoice.findUniqueOrThrow({ where: { id: sib.id } });

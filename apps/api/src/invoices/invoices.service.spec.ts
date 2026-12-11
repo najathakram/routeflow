@@ -3284,6 +3284,28 @@ describe("InvoicesService", () => {
     });
   });
 
+  // W-1909 PR-2: the customer-move refusals only say "void it" where this guard lets a void through.
+  describe("voidInvoice — which paid invoices a void accepts (W-1909 PR-2, the move's next step)", () => {
+    const paid = (payments: unknown[]) =>
+      prisma.invoice.findUnique.mockResolvedValue({
+        id: "inv-w1909",
+        status: InvoiceStatus.PAID,
+        orderId: null,
+        payments,
+      });
+    it.each(["CASH", "CHECK", "CARD"])("refuses an invoice with %s money on it", async (method) => {
+      paid([{ method, amount: 25, status: "PAID" }]);
+      await expect(service.voidInvoice("inv-w1909", TILL_ADMIN)).rejects.toThrow(
+        /Reverse or refund those payments first/,
+      );
+    });
+    it("lets a credit-only invoice through the guard (it reaches the void transaction)", async () => {
+      paid([{ method: "CREDIT_NOTE", amount: 25, status: "PAID" }]);
+      prisma.tenantTransaction.mockRejectedValueOnce(new Error("REACHED_TX"));
+      await expect(service.voidInvoice("inv-w1909", TILL_ADMIN)).rejects.toThrow("REACHED_TX");
+    });
+  });
+
   // PR-2 review (routeflow-Lead, 2026-09-16) REG: deletePayment and voidPayment took
   // no Invoice lock at all — a concurrent updatePayment/recordPayment (which DO lock)
   // on the same invoice could deadlock against them, or race on a stale balance read.

@@ -250,10 +250,12 @@ describe("V8: the bar at 1440, 768 and 390", () => {
       "Void invoice",
       "Write off",
     ],
+    // W-1909 PR-2: PARTIAL and PAID now have "Change" too (it opens on the payment sentence and Void this invoice).
     PARTIAL: [
       ...COMMON,
       "Adjust prices",
       "Apply advance",
+      "Change",
       "Duplicate",
       "Edit terms",
       "Email invoice",
@@ -266,6 +268,7 @@ describe("V8: the bar at 1440, 768 and 390", () => {
     ],
     PAID: [
       ...COMMON,
+      "Change",
       "Duplicate",
       "Edit terms",
       "Email invoice",
