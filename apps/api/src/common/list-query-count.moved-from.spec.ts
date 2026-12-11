@@ -26,7 +26,11 @@ async function callsFor(n: number): Promise<number> {
     entityId: r.id,
     action: "invoice.customer-changed",
     createdAt: new Date("2026-12-02T00:00:00Z"),
-    meta: { v: 1, before: { customerId: `a${i}` }, after: { customerId: "b" } },
+    fromId: `a${i}`,
+    toId: "b",
+    paidBy: null,
+    undoOf: null,
+    rn: 1,
   }));
   const names = rows.map((_r, i) => ({ id: `a${i}`, businessName: `Acme Old ${i}` }));
   const model = (name: string) =>
@@ -37,7 +41,6 @@ async function callsFor(n: number): Promise<number> {
           calls.push(`${name}.${method}`);
           if (name === "invoice" && method === "findMany") return rows;
           if (name === "invoice" && method === "count") return rows.length;
-          if (name === "auditLog" && method === "findMany") return moves;
           if (name === "customer" && method === "findMany") return names;
           if (method === "findMany") return [];
           if (method === "groupBy") return [];
@@ -58,7 +61,7 @@ async function callsFor(n: number): Promise<number> {
         if (prop.startsWith("$")) {
           return async () => {
             calls.push(prop);
-            return [];
+            return prop === "$queryRaw" ? moves : []; // the list's one audit read (flat rows)
           };
         }
         if (!models.has(prop)) models.set(prop, model(prop));
