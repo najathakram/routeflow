@@ -107,7 +107,8 @@ describe("#2175 tripwire: no gateway.emit* inside a transaction callback", () =>
     // today) + voidPaymentInTx (1, payment-void-tx.ts, SA-762r, queued on the caller's after; deletePayment emits through
     // it since W-1503 H-3)
     const deferRe = /after\.defer\((?:this|deps)\.gateway\)\.emitInvoiceUpdated\(/g;
-    expect(invoicesTotal(deferRe)).toBe(7);
+    // + billNsfFeeInvoiceInTx (W-1903, nsf-fee-invoice.ts: the bounce's fee invoice, queued on the caller's after)
+    expect(invoicesTotal(deferRe)).toBe(8);
     // + voidPayment's wrapper (lock, window check, then voidPaymentInTx on the same `after`)
     // (W-1899: voidPayment and deletePayment now share ONE opener, runStaffVoid, so 4 became 3; its call spans
     // several lines, so the pattern allows whitespace)

@@ -33,8 +33,6 @@ import {
   UpdatePaymentDto,
 } from "./dto/create-invoice.dto";
 import { nextTailPosition } from "./invoice-line-position";
-import { NSF_FEE_DESCRIPTION_PREFIX } from "../sales-agents/commission-math";
-import { InvoiceItemSystemKind } from "./nsf-line";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { roundMoneyOrNull } from "./standalone-payment-writer";
 import { createPaymentRowInTx } from "./payment-row-writer";
@@ -63,8 +61,16 @@ import type { PrismaService } from "../prisma/prisma.service";
 import type { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import type { InvoicesService } from "./invoices.service";
-import { assertNotWrittenOff, writtenOffLocked, type WriteOffGrowAck } from "./written-off-rule";
+import { assertNotWrittenOff, type WriteOffGrowAck } from "./written-off-rule";
 import { gateWriteOffGrow, growWriteOffInTx, GROW_INVOICE_SELECT } from "./written-off-grow";
+import {
+  assertFeeCustomerBillable,
+  billNsfFeeInvoiceInTx,
+  feeBillsSeparately,
+  feePlanMissing,
+  nsfFeeLineData,
+  planNsfFeeInvoice,
+} from "./nsf-fee-invoice";
 
 /** The service's collaborators the moved bodies read, plus the service itself for calls back through it. */
 export interface InvoicePaymentsDeps {
@@ -395,6 +401,8 @@ export async function setCheckStatus(
   const till = await counterPay.voidScope(deps.prisma, invoiceId, by, dto.status === "BOUNCED"); // SA-750r3 + W-870
   // W-1473 C3: a bounce plans its check's kept credit and its uses under the customer lock (null otherwise).
   const args = { paymentId, by, status: dto.status };
+  // W-1903 R3: a fee on a written-off invoice bills on its own invoice; its number is reserved here, off the transaction
+  const feePlan = await planNsfFeeInvoice(deps, { invoiceId, paymentId, dto, tz, till, by });
   return checkBounce.runCheckStatusTx(deps.prisma, args, async (tx, after, bounce) => {
     // PR-2: same Invoice FOR UPDATE lock, taken BEFORE touching the payment row and in the same order as the
     // other payment writers. SA-750r3: a BOUNCED counter payment takes the shared close lock first.
@@ -462,13 +470,19 @@ export async function setCheckStatus(
     // money joins the write-off in this transaction. A bank fee is refused there under every answer (box 5).
     const onInvoice = await tx.invoice.findUnique({
       where: { id: invoiceId },
-      select: GROW_INVOICE_SELECT,
+      select: { ...GROW_INVOICE_SELECT, customerId: true },
     });
-    if (onInvoice?.status === InvoiceStatus.WRITTEN_OFF && fee > 0)
-      throw writtenOffLocked("bounce-fee", onInvoice.invoiceNumber); // before the ack gate: one confirm covers it
+    // W-1903 R4: a fee on a written-off invoice bills on its own invoice (bounce-fee: bills separately through
+    // nsf-fee-invoice.ts); it needs a billable customer, the acknowledgement and a sound ledger, then the plan from above
+    const separate = fee > 0 && feeBillsSeparately(onInvoice?.status);
+    if (separate) await assertFeeCustomerBillable(tx, onInvoice!); // before the ack gate: one confirm covers it
     const { grow } = onInvoice
       ? await gateWriteOffGrow(tx, onInvoice, payment, "bounce", dto)
       : { grow: false };
+    // the status moved after the plan, or a merge moved the invoice to another customer (the plan's terms are that
+    // customer's): never mint in here (B100), the staff retries and the plan is made again
+    if (separate && (!feePlan || feePlan.customerId !== onInvoice!.customerId))
+      throw feePlanMissing();
     // Compare-and-swap guard against a concurrent double-bounce: two
     // overlapping requests both read the payment as PAID above, but only the
     // first flips it to VOID. The loser's updateMany matches 0 rows (the row
@@ -486,6 +500,9 @@ export async function setCheckStatus(
         status: "VOID" as any,
         voidedById: payAudit.paymentAuditActor(by).userId, // W-1503 K2a: no voidedAt here, the bounce keeps bouncedAt
         voidReason: "BOUNCED",
+        // W-1903: the link to the fee's own invoice rides this one write (a lost race matches 0 rows and aborts below, so no
+        // orphan link or invoice); absent, never null, when the fee stays on the invoice
+        ...(separate && { nsfFeeInvoiceId: feePlan!.feeInvoiceId }),
       },
     });
     if (bounced.count === 0) {
@@ -503,27 +520,20 @@ export async function setCheckStatus(
 
     let newSubtotal = Number(invoice.subtotal);
     let newTotal = Number(invoice.total);
-    if (fee > 0) {
+    const inlineFee = fee > 0 && !separate; // a separate fee never touches this invoice (its total, its write-off events)
+    if (inlineFee) {
+      const feeLine = nsfFeeLineData(payment, fee); // W-1903 R2: the one line builder (systemKind is stamped there)
       await tx.invoiceItem.create({
         data: {
           invoiceId,
           position: await nextTailPosition(tx, invoiceId), // W-1187: appended LAST (max + 1)
-          description: `${NSF_FEE_DESCRIPTION_PREFIX}${
-            payment.paymentNumber
-              ? ` ${payment.paymentNumber}`
-              : payment.reference
-                ? ` ${payment.reference}`
-                : ""
-          }`,
-          qty: 1,
-          unitPrice: fee,
-          discount: 0,
-          taxRate: 0,
-          subtotal: fee,
-          // #2169 (SA-395): the ONE writer of systemKind. Every consumer that needs to know
-          // "is this the NSF fee line" reads it via the shared predicate (invoices/nsf-line.ts),
-          // never by re-matching the description prefix above.
-          systemKind: InvoiceItemSystemKind.NSF_FEE,
+          description: feeLine.description,
+          qty: feeLine.qty,
+          unitPrice: feeLine.unitPrice,
+          discount: feeLine.discount,
+          taxRate: feeLine.taxRate,
+          subtotal: feeLine.subtotal,
+          systemKind: feeLine.systemKind,
         },
       });
       newSubtotal = roundMoney(newSubtotal + fee);
@@ -544,13 +554,23 @@ export async function setCheckStatus(
       data: {
         status: newStatus,
         paidAt: newStatus === InvoiceStatus.PAID ? invoice.paidAt : null,
-        ...(fee > 0 ? { subtotal: newSubtotal, total: newTotal } : {}),
+        ...(inlineFee ? { subtotal: newSubtotal, total: newTotal } : {}),
       },
     });
     // Sales agents & commissions: BOUNCED flips the payment to VOID, which
     // drops the collection ratio — sync releases less (or no) payable. The
     // DEPOSITED/CLEARED branches above change no balances, so no hook there.
     await deps.commissionEngine.syncInvoiceCommissionSafe(invoiceId, tx);
+    // W-1903 R4 (f): the fee's own invoice, after the commission sync, in this transaction (the plan's number)
+    const feeInvoice = separate
+      ? await billNsfFeeInvoiceInTx(
+          tx,
+          after,
+          { ...deps, tenantId: deps.prisma.getTenantId() },
+          feePlan!,
+          { payment, fee, customerId: onInvoice!.customerId },
+        )
+      : null;
 
     after.defer(deps.gateway).emitInvoiceUpdated(deps.prisma.getTenantId(), {
       invoiceId,
@@ -561,7 +581,12 @@ export async function setCheckStatus(
     });
     const voidDeps = { voidPaymentInTx: deps.svc.voidPaymentInTx.bind(deps.svc) };
     const check = await checkBounce.bounceCheckInTx(voidDeps, tx, after, bounce, { by, now, tz });
-    return { success: true, checkStatus: "BOUNCED" as CheckStatus, ...(check && { check }) };
+    return {
+      success: true,
+      checkStatus: "BOUNCED" as CheckStatus,
+      ...(check && { check }),
+      ...(feeInvoice && { feeInvoice }),
+    };
   });
 }
 

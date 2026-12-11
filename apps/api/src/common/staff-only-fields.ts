@@ -236,8 +236,16 @@ function customerInvoiceItem(line: Row): Row {
   return out;
 }
 
+/**
+ * W-1903 R7: the derived flag a loader stamps on a payment row linked to its own fee invoice (`withNsfFeeVisible`, in
+ * invoices/nsf-fee-invoice.ts): the fee note shows only while that invoice is billed. A linked row without it reads as hidden.
+ */
+export const NSF_FEE_VISIBLE_KEY = "nsfFeeVisible";
+
 function customerPayment(payment: Row): Row {
   const out = pick(payment, CUSTOMER_PAYMENT_FIELDS);
+  if ("nsfFeeAmount" in out && payment.nsfFeeInvoiceId && payment[NSF_FEE_VISIBLE_KEY] !== true)
+    out.nsfFeeAmount = null; // the fee went to its own invoice and that one is void, a draft or gone: never shown as owed
   if ("creditNote" in payment) {
     out.creditNote = shape(payment.creditNote, (c) => pick(c, CUSTOMER_CREDIT_NOTE_FIELDS));
   }

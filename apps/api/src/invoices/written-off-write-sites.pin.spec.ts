@@ -69,7 +69,7 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
   "invoices/invoice-payments.ts": {
     pay: 3,
     invStatus: 3,
-    tag: "guarded:assertNotWrittenOff and gateWriteOffGrow (edit, delete via P-b, bounce); the A6 skip is guarded: skip",
+    tag: "guarded:assertNotWrittenOff and gateWriteOffGrow (edit, delete via P-b, bounce); the A6 skip is guarded: skip; bounce-fee: bills separately through nsf-fee-invoice.ts",
   },
   "invoices/invoice-void-tx.ts": {
     pay: 1,
@@ -147,6 +147,12 @@ describe("W-1797: every InvoicePayment write site and every Invoice status write
       Object.entries(SITES).map(([k, v]) => [k, { pay: v.pay, invStatus: v.invStatus }]),
     );
     expect(found).toEqual(registry);
+  });
+
+  it("W-1903 (R9): the bounce door names where a bank fee on a written-off invoice goes", () => {
+    expect(SITES["invoices/invoice-payments.ts"].tag).toContain(
+      "bounce-fee: bills separately through nsf-fee-invoice.ts",
+    );
   });
 
   it("every entry carries a tag from the closed set", () => {
