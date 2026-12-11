@@ -147,6 +147,8 @@ function sameLines(stored: readonly ExistingLine[], incoming: readonly IncomingL
  * `attachHistoryLines`, kept pure here so `document-upsert.ts` takes no new import). Equal means the same count and the
  * same rounded sum. Another batch's equal lines (any other-batch line among them) are `duplicate`, on that test alone. A
  * row holding only this batch's lines is `present` only when the lines themselves match (`sameLines`), else `own-conflict`.
+ * Only the lines are compared: the document's date and the exact customer text are not, so a second file of one batch
+ * with identical lines but another date counts as present and its date is not kept.
  */
 export function existingLinesVerdict(
   others: readonly ExistingLine[],
