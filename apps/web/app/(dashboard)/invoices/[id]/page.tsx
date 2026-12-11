@@ -156,6 +156,7 @@ import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
+import { payEditCopy } from "@/lib/payment-changed-copy";
 import {
   writtenOffBannerCopy,
   writtenOffGrowAsk,
@@ -1416,7 +1417,7 @@ export default function InvoiceDetailPage() {
             return;
           toast({
             title: "Failed to update payment",
-            description: dayClosedCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
+            description: payEditCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
             variant: "error",
           });
         },
@@ -1439,7 +1440,7 @@ export default function InvoiceDetailPage() {
         onError: (err: any) =>
           toast({
             title: "Couldn't void this payment",
-            description: dayClosedCopy(err) ?? genericToastCopy(err),
+            description: payEditCopy(err) ?? genericToastCopy(err),
             variant: "error",
           }),
       },
