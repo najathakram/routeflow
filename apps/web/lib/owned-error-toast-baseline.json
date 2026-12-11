@@ -1,7 +1,6 @@
 {
   "callersNotYetOwned": [
     "app/(dashboard)/dashboard/page.tsx",
-    "app/(dashboard)/invoices/[id]/page.tsx",
     "app/(dashboard)/invoices/recurring/page.tsx",
     "app/(dashboard)/orders/[id]/_components/OrderLineItemCards.tsx",
     "app/(dashboard)/orders/[id]/_components/OrderLineItemsTable.tsx",

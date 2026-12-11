@@ -1,0 +1,191 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { MutationCache, QueryClient } from "@tanstack/react-query";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { seedSession } from "@/test-utils/session";
+import { refusal } from "@/test-utils/global-error-toast";
+import { handleMutationError } from "@/lib/mutation-error-toast";
+import { API_ERROR_CODES } from "@routeflow/types";
+import InvoiceDetailPage from "./page";
+
+/**
+ * W-1942b: a READ_ONLY refusal of the payment edit save or of Void raises exactly ONE toast: the app-wide one, with its
+ * Pay now action. The page's own toast stays quiet (the stamp), while the page's reset and close still run.
+ */
+const mockToast = jest.fn();
+const mockGlobalToast = jest.fn();
+const mockPatch = jest.fn();
+const mockPost = jest.fn();
+let mockInvoiceStatus = "PARTIALLY_PAID";
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: mockToast }),
+}));
+// W-1504 R16: the staff-only History panel reads its own endpoint; this spec counts the page's other calls.
+jest.mock("@/lib/api/audit", () => ({
+  ...jest.requireActual("@/lib/api/audit"),
+  useAuditHistory: () => ({ isPending: true, isError: false }),
+}));
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  useParams: () => ({ id: "inv-1" }),
+  usePathname: () => "/invoices/inv-1",
+  useSearchParams: () => new URLSearchParams(),
+}));
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: jest.fn().mockResolvedValue({ data: {} }),
+    post: (...a: unknown[]) => mockPost(...a),
+    patch: (...a: unknown[]) => mockPatch(...a),
+    delete: jest.fn(),
+  },
+}));
+jest.mock("@/lib/api/invoices", () => {
+  const actual = jest.requireActual("@/lib/api/invoices");
+  const idle = () => ({
+    data: undefined,
+    isLoading: false,
+    isError: false,
+    isPending: false,
+    mutate: jest.fn(),
+    mutateAsync: jest.fn(),
+  });
+  const hooks: Record<string, unknown> = {};
+  for (const key of Object.keys(actual)) {
+    if (/^use[A-Z]/.test(key)) hooks[key] = idle;
+  }
+  return {
+    ...actual,
+    ...hooks,
+    useUpdateInvoicePayment: actual.useUpdateInvoicePayment, // the REAL hooks: their meta is under test
+    useVoidInvoice: actual.useVoidInvoice,
+    useInvoice: () => ({
+      data: {
+        id: "inv-1",
+        invoiceNumber: "INV-0014",
+        status: mockInvoiceStatus,
+        total: "35.00",
+        paidAmount: "10.00",
+        balanceDue: "25.00",
+        issueDate: "2026-09-01T00:00:00.000Z",
+        customer: { id: "c1", businessName: "Acme Foods" },
+        items: [],
+        payments: [
+          {
+            id: "pay-1",
+            method: "CHECK",
+            amount: "10.00",
+            status: "PAID",
+            reference: "1042",
+            paidAt: "2026-10-01T00:00:00.000Z",
+            createdAt: "2026-10-01T00:00:00.000Z",
+          },
+          {
+            id: "pay-d",
+            method: "CHECK",
+            amount: "25.00",
+            status: "DRAFT",
+            reference: "2207",
+            paidAt: "2026-10-02T00:00:00.000Z",
+            createdAt: "2026-10-02T00:00:00.000Z",
+            noLongerFits: true,
+          },
+        ],
+        orderId: "o1",
+      },
+      isLoading: false,
+      isError: false,
+    }),
+  };
+});
+jest.mock("@/lib/api/tracked-categories", () => ({
+  useTrackedCategories: () => ({ data: [] }),
+}));
+jest.mock("@/lib/api/credit-notes", () => ({
+  ...jest.requireActual("@/lib/api/credit-notes"),
+  useUnapplyCreditNote: () => ({ mutate: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/customers", () => ({
+  ...jest.requireActual("@/lib/api/customers"),
+  useCustomerAdvancePayments: () => ({ data: [], isLoading: false }),
+}));
+jest.mock("@/lib/use-duplicate-invoice-action", () => ({
+  useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
+}));
+
+const READ_ONLY = () =>
+  refusal(403, { code: API_ERROR_CODES.READ_ONLY, reason: "set_by_admin", message: "RAW" });
+const push = jest.fn();
+/** The app's MutationCache config, with the cached subscription view the server answers Pay now from. */
+const clientWithPayNow = () =>
+  new QueryClient({
+    mutationCache: new MutationCache({
+      onError: (error, _v, _c, mutation) =>
+        handleMutationError(
+          error,
+          mutation,
+          mockGlobalToast as never,
+          { push },
+          {
+            view: () => ({ status: "READ_ONLY", selfPay: { eligible: true } }) as never,
+            refresh: jest.fn(),
+            isAdmin: () => true,
+          },
+        ),
+    }),
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+
+const expectOneGlobalPayNow = () => {
+  expect(mockGlobalToast).toHaveBeenCalledTimes(1);
+  expect(mockGlobalToast.mock.calls[0][0]).toMatchObject({
+    variant: "warning",
+    action: { label: "Pay now" },
+  });
+  expect(mockToast).not.toHaveBeenCalled(); // the page's own toast stays quiet
+};
+
+describe("invoices/[id]: a READ_ONLY refusal is one toast with Pay now (W-1942b)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockInvoiceStatus = "PARTIALLY_PAID";
+  });
+  afterEach(() => seedSession(null));
+
+  it("the payment edit save", async () => {
+    seedSession("TENANT_ADMIN");
+    mockPatch.mockRejectedValueOnce(READ_ONLY());
+    renderWithProviders(<InvoiceDetailPage />, { queryClient: clientWithPayNow() });
+    fireEvent.click(screen.getAllByTitle("Edit payment")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expectOneGlobalPayNow();
+  });
+
+  it("the row Void of a payment", async () => {
+    seedSession("TENANT_ADMIN");
+    mockInvoiceStatus = "PAID";
+    mockPatch.mockRejectedValueOnce(READ_ONLY());
+    renderWithProviders(<InvoiceDetailPage />, { queryClient: clientWithPayNow() });
+    fireEvent.click(screen.getByTitle("Void payment"));
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expectOneGlobalPayNow();
+  });
+
+  it("Void invoice", async () => {
+    seedSession("TENANT_ADMIN");
+    mockPost.mockRejectedValueOnce(READ_ONLY());
+    renderWithProviders(<InvoiceDetailPage />, { queryClient: clientWithPayNow() });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: /void invoice/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "Void invoice")!,
+    );
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    expectOneGlobalPayNow();
+  });
+});

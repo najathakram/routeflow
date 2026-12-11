@@ -169,6 +169,7 @@ import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry"
 import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { GiveCreditAction } from "./GiveCreditAction";
 import { ChangeCustomerAction } from "@/components/invoices/ChangeCustomerDialog";
 import {
@@ -1271,7 +1272,7 @@ export default function InvoiceDetailPage() {
         // The server explains exactly what's in the way (e.g. "$80.00 in
         // cash/check/card payments — reverse or refund those first"). Swallowing
         // it behind "Please try again" left the operator with no way forward.
-        toast(voidFailureToast(err, (href) => router.push(href)));
+        ownedErrorToast(toast, err, () => voidFailureToast(err, (href) => router.push(href)));
       },
     });
   };
@@ -1415,11 +1416,11 @@ export default function InvoiceDetailPage() {
           // W-718: an edit onto a used reference names the existing payment; staff may "Record anyway".
           if (toastDuplicatePaymentRef(err, toast, user?.role, () => handleSavePayment(data, true)))
             return;
-          toast({
+          ownedErrorToast(toast, err, () => ({
             title: "Failed to update payment",
             description: payEditCopy(err) ?? genericToastCopy(err),
             variant: "error",
-          });
+          }));
         },
       },
     );
@@ -1438,11 +1439,11 @@ export default function InvoiceDetailPage() {
       {
         onSuccess: () => toast({ title: "Payment voided", variant: "info" }),
         onError: (err: any) =>
-          toast({
+          ownedErrorToast(toast, err, () => ({
             title: "Couldn't void this payment",
             description: payEditCopy(err) ?? genericToastCopy(err),
             variant: "error",
-          }),
+          })),
       },
     );
   };
@@ -1457,11 +1458,11 @@ export default function InvoiceDetailPage() {
           toast({ title: "Payment voided", variant: "info" });
         },
         onError: (err: any) => {
-          toast({
+          ownedErrorToast(toast, err, () => ({
             title: "Couldn't void this payment",
             description: dayClosedCopy(err) ?? genericToastCopy(err),
             variant: "error",
-          });
+          }));
         },
       },
     );

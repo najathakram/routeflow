@@ -1,3 +1,4 @@
+import type { ToastData } from "@routeflow/ui/web";
 import { API_ERROR_CODES, type SubscriptionView } from "@routeflow/types";
 import { readOnlyLine } from "./subscription-banner-state";
 import { readOnlyCopyForView } from "./read-only-copy";
@@ -83,7 +84,11 @@ export function readOnlyToastShown(err: unknown): boolean {
  * An owning page's error toast. Stamped READ_ONLY: the global toast fired, stay quiet. Unstamped READ_ONLY (a raw
  * `apiClient` write the global handler never saw): the shared read-only toast. Anything else: the page's own toast.
  */
-export function ownedErrorToast<T>(toast: (o: T) => unknown, err: unknown, build: () => T): void {
+export function ownedErrorToast(
+  toast: (o: Omit<ToastData, "id">) => unknown,
+  err: unknown,
+  build: () => Omit<ToastData, "id">,
+): void {
   if (readOnlyToastShown(err)) return;
   if (isReadOnlyRefusal(err)) {
     showReadOnlyRefusal(err, toast as unknown as Parameters<typeof showReadOnlyRefusal>[1]);
