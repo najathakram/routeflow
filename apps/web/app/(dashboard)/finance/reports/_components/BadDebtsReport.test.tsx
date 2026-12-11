@@ -86,7 +86,7 @@ describe("BadDebtsReport (662 S1)", () => {
     mockReport = report({ writtenOff: 107, reinstated: 0, net: 107, preTax: 100, salesTax: 7 });
     renderWithProviders(<BadDebtsReport ui={ui} />);
 
-    expect(screen.getByLabelText("Write-off totals")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "Write-off totals" })).toBeInTheDocument();
   });
 
   it("T10 the totals list is hidden when every figure is 0 and shown when any is not", () => {

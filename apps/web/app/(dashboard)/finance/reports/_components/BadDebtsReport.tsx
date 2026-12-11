@@ -85,6 +85,7 @@ export function BadDebtsReport({ ui }: { ui: Ui }) {
       {totals && (totals.writtenOff !== 0 || totals.reinstated !== 0 || totals.salesTax !== 0) && (
         <dl
           className="space-y-1 px-4 py-3 text-sm"
+          role="group"
           aria-label="Write-off totals"
           data-testid="bad-debt-period-totals"
         >
