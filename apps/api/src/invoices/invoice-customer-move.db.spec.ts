@@ -9,6 +9,7 @@ jest.mock("../storage/compress.util", () => ({
 
 import { ConflictException } from "@nestjs/common";
 import { randomUUID } from "crypto";
+import { NSF_FEE_DESCRIPTION_PREFIX } from "@routeflow/pricing";
 import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { buildDbPaymentServices } from "../common/testing/payment-db-harness";
@@ -1669,11 +1670,14 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
   describe("W-1909 PR-3: one-step move of an unpaid sent invoice (admins)", () => {
     const sentOf = (label: string, status = "SENT", o: Parameters<typeof seed>[1] = {}) =>
       seed(label, { status, lines: [PLAIN], ...o });
-    const asOperator = (s: S, target: string) =>
+    const asOperator = (s: S, target: string, expectedUpdatedAt?: string) =>
       run(s.tenantId, async () =>
         mover.move(
           s.inv.id,
-          { customerId: target, expectedUpdatedAt: await token(s.inv.id) } as never,
+          {
+            customerId: target,
+            expectedUpdatedAt: expectedUpdatedAt ?? (await token(s.inv.id)),
+          } as never,
           s.actor("OPERATOR"),
         ),
       );
@@ -1781,6 +1785,79 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await refuses(n1, (await customerOf(n1)).id, "NOT_DRAFT", {}, { reason: "wrong account" });
       expect(await statusOf(n1)).toBe("SENT");
     });
+
+    it("fix 1: a pre-backfill NSF line (systemKind null, fee description prefix) on a clean SENT invoice keeps today's NOT_DRAFT", async () => {
+      const s = await sentOf("nsf-prefix");
+      await prisma.invoiceItem.create({
+        data: {
+          invoiceId: s.inv.id,
+          tenantId: s.tenantId,
+          description: `${NSF_FEE_DESCRIPTION_PREFIX} #1`,
+          qty: 1,
+          unitPrice: 25,
+          subtotal: 25,
+          systemKind: null,
+        } as never,
+      });
+      await refuses(s, (await customerOf(s)).id, "NOT_DRAFT", {}, { reason: "wrong account" });
+      expect(await statusOf(s)).toBe("SENT");
+    });
+
+    it("P4 (B1536): a SENT invoice with an unapplied store-credit memo refuses CREDIT_MEMO_LINKED and stays SENT", async () => {
+      const s = await sentOf("p4");
+      await prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          creditNoteNumber: `CN-${++n}-${s.tenantId}`,
+          amount: 5,
+          invoiceId: s.inv.id,
+        } as never,
+      });
+      await refuses(
+        s,
+        (await customerOf(s)).id,
+        "CREDIT_MEMO_LINKED",
+        {},
+        { reason: "wrong account" },
+      );
+      expect(await statusOf(s)).toBe("SENT");
+      expect(await rowsOf(s, "invoice.reverted-to-draft")).toHaveLength(0);
+    });
+
+    it("fix 3: the reason is re-checked on the LOCKED row: a DRAFT sent between the pre-read and the lock needs one, nothing written", async () => {
+      const s = await draft("reason-locked");
+      const b = await customerOf(s);
+      let held!: () => void;
+      const inTx = new Promise<void>((r) => (held = r));
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const holder = (prisma as any).$transaction(async (tx: any) => {
+        await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${s.inv.id} FOR UPDATE`;
+        held();
+        await gate;
+        // Raw, so updatedAt (the editor's token) stays as the pre-read saw it: the locked judgement reaches the reason check.
+        await tx.$executeRaw`UPDATE "Invoice" SET status = 'SENT'::"InvoiceStatus" WHERE id = ${s.inv.id}`;
+      });
+      await inTx;
+      const tok = await token(s.inv.id);
+      // The pre-read sees a DRAFT (no reason needed); the locked row is SENT, so the one-step reason applies.
+      const racing = run(s.tenantId, () =>
+        mover.move(
+          s.inv.id,
+          { customerId: b.id, expectedUpdatedAt: tok } as never,
+          s.actor("TENANT_ADMIN"),
+        ),
+      ).catch((e: unknown) => e);
+      await waitForBlockedSession(prisma as never);
+      release();
+      await holder;
+      const out: any = await racing;
+      expect(out).toMatchObject({ response: { code: "AUDIT_REASON_REQUIRED" } });
+      expect(await statusOf(s)).toBe("SENT");
+      expect(await customerIdOf(s)).toBe(s.customerId);
+      expect(await rowsOf(s, "invoice.reverted-to-draft")).toHaveLength(0);
+    }, 60_000);
 
     it("P6: a payment committed after the pre-read, before the lock, is refused on the LOCKED row; still SENT, customer A, no audit rows", async () => {
       const s = await sentOf("p6");
@@ -2004,10 +2081,11 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
     it("P14: Undo after a one-step moves it back to A as a DRAFT, by an OPERATOR with no reason, even when A is now inactive", async () => {
       const s = await sentOf("p14");
       const b = await customerOf(s);
-      await move(s, b.id, { reason: "wrong account" });
+      const moved: any = await move(s, b.id, { reason: "wrong account" });
       const a = await prisma.customer.findUniqueOrThrow({ where: { id: s.customerId } });
       await prisma.user.update({ where: { id: a.userId! }, data: { status: "INACTIVE" } });
-      await asOperator(s, s.customerId);
+      // The token the move returned is what the dialog sends for Undo.
+      await asOperator(s, s.customerId, moved.updatedAt.toISOString());
       expect(await customerIdOf(s)).toBe(s.customerId);
       expect(await statusOf(s)).toBe("DRAFT");
     });

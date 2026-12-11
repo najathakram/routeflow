@@ -34,6 +34,7 @@ import { editedItemsTotals } from "./invoice-edit-figures";
 import * as iGate from "./invoice-restriction-gate";
 import { returnToDraftInTx } from "./invoice-draft-return";
 import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-send-guard";
+import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { stampMsrpSnapshots } from "./msrp-snapshots";
 
 /**
@@ -291,7 +292,7 @@ export interface CustomerMoveFacts {
   actorIsAdmin: boolean;
   /** InvoicePayment rows of ANY status (a VOID or bounced one included); only read for a sent invoice. */
   anyPaymentRows: boolean;
-  /** The invoice carries an NSF bounce-fee line (`systemKind` NSF_FEE). */
+  /** The invoice carries an NSF bounce-fee line (`isNsfLine`: stamped, or an un-backfilled description prefix). */
   nsfFeeLine: boolean;
   /** PENDING / SETTLING pay requests of the OLD customer by customerId, or naming this invoice. */
   openPayRequests: number;
@@ -634,9 +635,7 @@ async function readMoveFacts(
   const facts: CustomerMoveFacts = {
     actorIsAdmin,
     anyPaymentRows,
-    nsfFeeLine: (inv.items as Array<{ systemKind?: string | null }>).some(
-      (i) => i.systemKind === "NSF_FEE",
-    ),
+    nsfFeeLine: (inv.items as NsfLineFacts[]).some((i) => isNsfLine(i)), // the shared rule, prefix leg included
     expectedUpdatedAt: dto.expectedUpdatedAt,
     updatedAt: inv.updatedAt,
     status: inv.status,

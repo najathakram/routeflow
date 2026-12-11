@@ -178,6 +178,8 @@ export function ChangeCustomerDialog({
     backName?: string;
     /** One-step: the date the old customer's copy went out (apple-ux P06/P07). */
     sentOn?: string;
+    /** One-step result (its own words, Move back, no Unvoid). */
+    oneStep?: boolean;
   } | null>(null);
   const [working, setWorking] = React.useState(false);
   const isVoid = invoice.status === "VOID";
@@ -235,7 +237,8 @@ export function ChangeCustomerDialog({
               token: moved.updatedAt,
               backId: invoice.customer?.id,
               backName: oldName,
-              sentOn: fmtDate(invoice.sentAt),
+              oneStep: true,
+              sentOn: invoice.sentAt ? fmtDate(invoice.sentAt) : undefined,
             });
             onMoved?.();
             return;
@@ -306,7 +309,7 @@ export function ChangeCustomerDialog({
         onMoved?.();
         onClose();
         toast({
-          title: phase.sentOn
+          title: phase.oneStep
             ? invoiceCustomerMoveSentUndone(backName ?? oldName)
             : `Back to ${backName}.`,
           variant: "success",
@@ -368,12 +371,12 @@ export function ChangeCustomerDialog({
             </Button>
             {phase.kind === "moved" && phase.backId ? (
               <Button variant="secondary" onClick={undoMove} disabled={working}>
-                {phase.sentOn
+                {phase.oneStep
                   ? invoiceCustomerMoveSentBackLabel(phase.backName ?? oldName)
                   : "Undo"}
               </Button>
             ) : null}
-            {phase.kind === "moved" && onUnvoid && !phase.sentOn ? (
+            {phase.kind === "moved" && onUnvoid && !phase.oneStep ? (
               <Button variant="primary" onClick={unvoidNow} loading={working}>
                 Unvoid now
               </Button>
@@ -403,7 +406,7 @@ export function ChangeCustomerDialog({
       {phase ? (
         <div className="space-y-3 text-sm text-navy">
           <p>
-            {phase.kind === "moved" && phase.sentOn
+            {phase.kind === "moved" && phase.oneStep
               ? invoiceCustomerMoveSentMoved(phase.name, phase.backName ?? oldName, phase.sentOn)
               : phase.kind === "moved"
                 ? invoiceCustomerMoveVoidMoved(phase.name)
@@ -435,7 +438,9 @@ export function ChangeCustomerDialog({
               return (
                 <>
                   <p>{invoiceCustomerMoveSentNotice(oldName)}</p>
-                  {held === "none" ? <p>{INVOICE_CUSTOMER_MOVE_ADMIN_HINT}</p> : null}
+                  {!canMoveSent && (invoice.payments?.length ?? 0) === 0 ? (
+                    <p>{INVOICE_CUSTOMER_MOVE_ADMIN_HINT}</p>
+                  ) : null}
                   <Button variant="secondary" size="sm" onClick={() => step("REVERT_TO_DRAFT")}>
                     {STEP_LABEL.REVERT_TO_DRAFT}
                   </Button>

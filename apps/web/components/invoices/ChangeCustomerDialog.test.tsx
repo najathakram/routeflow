@@ -1246,6 +1246,51 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     expect(screen.queryByLabelText("Search customers")).toBeNull();
   });
 
+  it("fix 2: the admin hint shows only for a non-admin with no payment row of any status; a VOID row hides it for both", () => {
+    const voided = {
+      ...(sentInvoice as object),
+      payments: [{ id: "p1", status: "VOID", method: "CASH", amount: 10 }],
+    } as never;
+    for (const canMoveSent of [true, false]) {
+      const { unmount } = renderWithProviders(
+        <ChangeCustomerDialog
+          open
+          onClose={jest.fn()}
+          invoice={voided}
+          onNextStep={jest.fn()}
+          canMoveSent={canMoveSent}
+        />,
+      );
+      expect(screen.queryByText("An admin can move it in one step.")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("fix 5: no sent date renders no date phrase, never 'sent on —'", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "2026-12-07T10:05:00.000Z" }),
+    );
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={{ ...(sentInvoice as object), sentAt: undefined } as never}
+        onNextStep={jest.fn()}
+        canMoveSent
+      />,
+    );
+    await pickNew();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(
+      screen.getByText(
+        "Moved to Acme New and returned to draft. Acme Old already has the copy sent. Send this one to Acme New.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("W4: AUDIT_REASON_REQUIRED shows its sentence; a refusal still shows the usual words and next step", async () => {
     mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
       h.onError({ response: { data: { code: "AUDIT_REASON_REQUIRED" } } }),

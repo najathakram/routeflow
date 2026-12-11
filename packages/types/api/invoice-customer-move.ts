@@ -498,9 +498,9 @@ export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
 export const invoiceCustomerMoveSentMoved = (
   newName: string,
   oldName: string,
-  sentOn: string,
+  sentOn?: string,
 ): string =>
-  `Moved to ${newName} and returned to draft. ${oldName} already has the copy sent on ${sentOn}. Send this one to ${newName}.`;
+  `Moved to ${newName} and returned to draft. ${oldName} already has the copy sent${sentOn ? ` on ${sentOn}` : ""}. Send this one to ${newName}.`;
 export const invoiceCustomerMoveSentBackLabel = (oldName: string): string =>
   `Move back to ${oldName}`;
 export const invoiceCustomerMoveSentUndone = (oldName: string): string =>
