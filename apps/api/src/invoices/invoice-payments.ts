@@ -240,6 +240,15 @@ export async function updatePayment(
 
     const newPaymentStatus = dto.status ?? payment.status ?? "PAID";
     const amount = roundMoney(dto.amount); // #2293: ONE rounded value — guard, status, write
+    // W-1929: voidThroughOpener read this row OUTSIDE the transaction. A void that reaches here on the LOCKED row is a
+    // PATCH whose outside read saw VOID while a reopen committed: this branch would write VOID unstamped and skip the kept-credit
+    // undo and the wallet return. Refuse before any write; the opener is the only door into VOID.
+    // scan-ok: draft-payment-not-void — one row's own status (locked read -> requested), never a sibling sum.
+    if (payment.status !== "VOID" && newPaymentStatus === "VOID")
+      throw new ConflictException({
+        code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
+        message: "This payment changed while you were editing it. Refresh the page and try again.",
+      });
 
     // F03/R1: only a CONFIRMED (PAID) row funds the recomputed status — VOID and DRAFT both
     // contribute $0, mirroring recordPayment (:4415). Counting a DRAFT here let an operator flip

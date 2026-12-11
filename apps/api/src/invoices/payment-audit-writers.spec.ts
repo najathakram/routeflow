@@ -245,6 +245,7 @@ describe("InvoicesService payment writers (H-2)", () => {
   });
 
   it("an edit that sets VOID stamps voidedAt and writes one payment.voided row", async () => {
+    prisma.invoicePayment.findFirst.mockResolvedValue(payRow());
     prisma.invoice.findUnique.mockResolvedValue(invoiceRow([payRow()]));
     prisma.invoicePayment.update.mockResolvedValue({});
     prisma.invoice.update.mockResolvedValue(invoiceRow([]));
@@ -339,7 +340,44 @@ describe("InvoicesService payment writers (H-2)", () => {
     expect(prisma.invoicePayment.update).not.toHaveBeenCalled();
   });
 
-  it("a reopen out of VOID clears voidedAt, voidedById and voidReason together; an edit into VOID is not stamped here", () => {
+  // W-1929: voidThroughOpener reads the row OUTSIDE the transaction. Its read sees VOID (so it steps aside) while a concurrent
+  // reopen commits; the locked read then sees PAID. updatePayment must refuse 409 there, before any write, instead of writing
+  // VOID unstamped through withVoidStamp and skipping the kept-credit undo and the wallet return.
+  it("W-1929: the opener saw VOID, the locked row is PAID: 409, no write into VOID, no wallet or kept-credit call", async () => {
+    prisma.invoicePayment.findFirst.mockResolvedValue(payRow({ status: "VOID" })); // the opener's outside read
+    prisma.invoice.findUnique.mockResolvedValue(invoiceRow([payRow()])); // the locked read: reopened meanwhile
+    prisma.invoicePayment.update.mockResolvedValue({});
+    await expect(
+      service.updatePayment(
+        "inv-1",
+        "pay-1",
+        { amount: 30, method: "CASH", status: "VOID" } as any,
+        { user: TILL_ADMIN },
+      ),
+    ).rejects.toMatchObject({
+      status: 409,
+      response: {
+        code: "INVOICE_CHANGED_CONCURRENTLY",
+        message: "This payment changed while you were editing it. Refresh the page and try again.",
+      },
+    });
+    expect(prisma.invoicePayment.update).not.toHaveBeenCalled();
+    expect(prisma.invoicePayment.updateMany).not.toHaveBeenCalled();
+    expect(prisma.advancePayment.updateMany).not.toHaveBeenCalled();
+    expect(prisma.advancePayment.update).not.toHaveBeenCalled();
+    expect(prisma.creditNote.update).not.toHaveBeenCalled();
+    expect(prisma.invoice.update).not.toHaveBeenCalled();
+  });
+
+  it("an edit into VOID through withVoidStamp dates it only; who and why come from the writer that owns the void", () => {
+    const into = withVoidStamp("PAID", { status: "VOID" });
+    expect(into.status).toBe("VOID");
+    expect((into as any).voidedAt).toBeInstanceOf(Date);
+    expect(into).not.toHaveProperty("voidedById");
+    expect(into).not.toHaveProperty("voidReason");
+  });
+
+  it("a reopen out of VOID clears voidedAt, voidedById and voidReason together; a PAID to PAID edit is untouched", () => {
     expect(withVoidStamp("VOID", { status: "PAID" })).toEqual({
       status: "PAID",
       voidedAt: null,
