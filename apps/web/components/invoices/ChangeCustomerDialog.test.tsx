@@ -1,6 +1,7 @@
 import * as React from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
+import { fmtDate } from "@/lib/formatting";
 import { readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 import {
   invoiceCustomerMoveCopy,
@@ -1157,5 +1158,117 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       fireEvent.click(screen.getByRole("button", { name: "Unvoid now" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Could not unvoid. Try again.");
     });
+  });
+});
+
+describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () => {
+  const sentInvoice = {
+    ...(invoice as object),
+    status: "SENT",
+    sentAt: "2026-12-01T10:00:00.000Z",
+    payments: [],
+  } as never;
+  const openSent = (canMoveSent: boolean) => {
+    const onNextStep = jest.fn();
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={sentInvoice}
+        onNextStep={onNextStep}
+        canMoveSent={canMoveSent}
+      />,
+    );
+    return onNextStep;
+  };
+
+  it("W1: an admin on a SENT invoice gets the picker and a required reason; Move stays disabled until a reason is typed", async () => {
+    openSent(true);
+    await pickNew();
+    expect(screen.getByText("Reason")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This invoice goes back to draft under the new customer. Review it, then send it again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Add a reason to continue.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
+  });
+
+  it("W2: success stays open on the moved-and-returned sentence; Move back posts the old customer with the fresh token and toasts the after-Undo sentence", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "2026-12-07T10:05:00.000Z" }),
+    );
+    mutateAsync.mockResolvedValue({});
+    openSent(true);
+    await pickNew();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(mutate.mock.calls[0][0]).toMatchObject({ reason: "wrong account" });
+    expect(
+      screen.getByText(
+        `Moved to Acme New and returned to draft. Acme Old already has the copy sent on ${fmtDate("2026-12-01T10:00:00.000Z")}. Send this one to Acme New.`,
+      ),
+    ).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled(); // no timer: the dialog holds the result
+    fireEvent.click(screen.getByRole("button", { name: "Move back to Acme Old" }));
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({
+        id: "inv-1",
+        customerId: "c-old",
+        expectedUpdatedAt: "2026-12-07T10:05:00.000Z",
+      }),
+    );
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Back to Acme Old, as a draft. Send it again if Acme Old should have it.",
+        }),
+      ),
+    );
+  });
+
+  it("W3 (guard): without canMoveSent a SENT invoice keeps the sent sentence and Return to draft, no picker; the admin hint follows it", () => {
+    openSent(false);
+    expect(
+      screen.getByText(
+        "This invoice was sent to Acme Old. Return it to draft to change the customer.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("An admin can move it in one step.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revert to draft" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Search customers")).toBeNull();
+  });
+
+  it("W4: AUDIT_REASON_REQUIRED shows its sentence; a refusal still shows the usual words and next step", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({ response: { data: { code: "AUDIT_REASON_REQUIRED" } } }),
+    );
+    openSent(true);
+    await pickNew();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "x" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Add a reason for this change.");
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({
+        response: {
+          data: {
+            code: "INVOICE_CUSTOMER_MOVE_REFUSED",
+            reason: "NOT_DRAFT",
+            nextStep: "REVERT_TO_DRAFT",
+          },
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByRole("button", { name: "Revert to draft" })).toBeInTheDocument();
   });
 });
