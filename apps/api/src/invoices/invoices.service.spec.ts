@@ -3539,6 +3539,8 @@ describe("InvoicesService", () => {
           bouncedAt: expect.any(Date),
           nsfFeeAmount: 25,
           status: "VOID",
+          voidReason: "BOUNCED",
+          voidedById: "spec-admin",
         },
       });
       expect(prisma.invoiceItem.create).toHaveBeenCalledWith({
