@@ -584,7 +584,7 @@ export const invoiceCustomerMovePaidByLabel = (
       ? `${names.oldName} paid`
       : "Not sure";
 export const INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT =
-  "Check who the payment came from in the payments on this invoice, then choose again.";
+  "Check the check number, reference or check image on this invoice's payments, then choose again.";
 export const invoiceCustomerMoveCheckNotice = (newName: string): string =>
   `If this check bounces later, the fee and the balance will be on ${newName}.`;
 

@@ -1365,7 +1365,7 @@ describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid"
     fireEvent.click(screen.getByRole("radio", { name: "Not sure" }));
     expect(
       screen.getByText(
-        "Check who the payment came from in the payments on this invoice, then choose again.",
+        "Check the check number, reference or check image on this invoice's payments, then choose again.",
       ),
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Acme New paid" }));

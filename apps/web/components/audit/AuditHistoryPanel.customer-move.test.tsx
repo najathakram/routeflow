@@ -90,4 +90,36 @@ describe("W-1949 History: a customer move", () => {
     await show(move());
     expect(screen.getAllByText(/billed to the wrong account/)).toHaveLength(1);
   });
+
+  it("an old-shape move reads exactly 'Moved from A to B by <user>. Reason: <reason>.' with no undefined or null", async () => {
+    const line = await show(
+      move({
+        customerMove: {
+          fromName: "Acme Foods",
+          toName: "Acme Deli",
+          paidByName: null,
+          undo: false,
+        },
+      }),
+    );
+    expect(line.textContent).toBe(
+      "Moved from Acme Foods to Acme Deli by Pat Admin. Reason: billed to the wrong account.",
+    );
+    expect(line.textContent).not.toMatch(/undefined|null/);
+  });
+
+  it("an old-shape move with no reason drops the Reason part", async () => {
+    const line = await show(
+      move({
+        reason: null,
+        customerMove: {
+          fromName: "Acme Foods",
+          toName: "Acme Deli",
+          paidByName: null,
+          undo: false,
+        },
+      }),
+    );
+    expect(line.textContent).toBe("Moved from Acme Foods to Acme Deli by Pat Admin.");
+  });
 });

@@ -120,4 +120,31 @@ describe("movedFromByInvoice", () => {
     const out = await movedFromByInvoice(h.db, "t1", [{ id: "i1", customerId: "b" }]);
     expect(out.has("i1")).toBe(false);
   });
+
+  it.each([
+    ["no extra at all", undefined],
+    ["an empty extra", {}],
+  ])(
+    "an old-shape move (%s) still labels when it is the latest and not an Undo",
+    async (_n, extra) => {
+      const h = harness(
+        [row("i1", "a", "b", "2026-12-01T10:00:00Z", extra as never)],
+        [{ id: "a", businessName: "Acme Foods" }],
+      );
+      const out = await movedFromByInvoice(h.db, "t1", [{ id: "i1", customerId: "b" }]);
+      expect(out.get("i1")).toEqual({ customerId: "a", businessName: "Acme Foods" });
+      expect(
+        readMoveMeta({
+          before: { customerId: "a" },
+          after: { customerId: "b" },
+          ...(extra ? { extra } : {}),
+        }),
+      ).toEqual({
+        fromId: "a",
+        toId: "b",
+        paidByNew: false,
+        undo: false,
+      });
+    },
+  );
 });

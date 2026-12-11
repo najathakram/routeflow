@@ -112,4 +112,24 @@ describe("W-1949 History: a customer move names both customers and who paid", ()
     expect(page.entries[0]).not.toHaveProperty("customerMove");
     expect(h.customerFindMany).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["no extra at all", undefined],
+    ["an empty extra", {}],
+  ])("an old-shape move (%s) has no payer and no crash", async (_n, extra) => {
+    const h = harness(
+      [moveRow("e1", {}, extra)],
+      [
+        { id: "a", businessName: "Acme Foods" },
+        { id: "b", businessName: "Acme Deli" },
+      ],
+    );
+    const page = await readAuditHistory(h.db, { ...scope });
+    expect(page.entries[0].customerMove).toEqual({
+      fromName: "Acme Foods",
+      toName: "Acme Deli",
+      paidByName: null,
+      undo: false,
+    });
+  });
 });
