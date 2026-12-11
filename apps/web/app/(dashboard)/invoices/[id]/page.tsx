@@ -1417,7 +1417,7 @@ export default function InvoiceDetailPage() {
             return;
           toast({
             title: "Failed to update payment",
-            description: payEditCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
+            description: payEditCopy(err) ?? genericToastCopy(err),
             variant: "error",
           });
         },
@@ -2417,6 +2417,7 @@ export default function InvoiceDetailPage() {
                             {isStaff && pmt.noLongerFits && !isVoided && !isEditable && (
                               <button
                                 onClick={() => handleVoidPayment(pmt)}
+                                disabled={updatePayment.isPending}
                                 className={cn(
                                   TAP_TARGET,
                                   "rounded p-1 text-navy/30 transition-all hover:text-danger",
