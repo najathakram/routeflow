@@ -183,7 +183,7 @@ export async function moveInvoiceExcessToCreditInTx(
     ctx.timeZone,
     "NOT_PAID",
   );
-  const paidAt = status === "PAID" ? (inv.paidAt ?? new Date()) : inv.paidAt;
+  const paidAt = status === "PAID" ? (inv.paidAt ?? new Date()) : null; // PARTIAL: no longer fully paid
   await tx.invoice.update({ where: { id: inv.id }, data: { status, paidAt } });
   return { credit: excess, status };
 }

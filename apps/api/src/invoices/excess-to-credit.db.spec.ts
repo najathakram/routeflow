@@ -465,6 +465,20 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
     expect((await invoiceOf(w.invoiceId)).status).toBe("PAID");
   }, 60_000);
 
+  it("a cut that leaves the invoice PARTIAL clears paidAt (PAID 50.00 CASH + PENDING check 50.00, cut to 80.00)", async () => {
+    const w = await world({
+      payments: [
+        { status: "PAID", amount: 50 },
+        { method: "CHECK", status: "PENDING", amount: 50 },
+      ],
+    });
+    await raw.invoice.update({ where: { id: w.invoiceId }, data: { paidAt: PAID_AT } });
+    await edit(w.o.id, cutDto(w.li.id, 8));
+    const inv = await invoiceOf(w.invoiceId);
+    expect(inv.status).toBe("PARTIAL");
+    expect(inv.paidAt).toBeNull(); // wrong value before the fix: still the old paidAt
+  }, 60_000);
+
   it("a raise 80.00 to 100.00 after the cut never touches the credit", async () => {
     const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
     await edit(w.o.id, cutDto(w.li.id, 8));
