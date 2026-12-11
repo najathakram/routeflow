@@ -419,7 +419,7 @@ describeDb("W-1437 A3 staging writer (real Postgres)", () => {
         expect(warned).toHaveLength(1);
         expect(warned[0]).toMatchObject({ severity: "WARNING" });
         expect(warned[0]!.message).toBe(
-          "This document is already in another import. If that import is not posted yet, remove it, then upload both files together.",
+          "It is linked to a document in another import. Upload both files together.",
         );
         expect(await issueCount(second)).toBe(1);
       });

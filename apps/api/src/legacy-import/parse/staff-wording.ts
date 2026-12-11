@@ -19,7 +19,7 @@ export const DUPLICATE_DOCUMENT_MESSAGE = "Already in an import. Skipped.";
 
 /** A linked file whose document sits in another import. */
 export const LINKED_IN_OTHER_IMPORT_MESSAGE =
-  "This document is already in another import. If that import is not posted yet, remove it, then upload both files together.";
+  "It is linked to a document in another import. Upload both files together.";
 
 /** "March 25, 2026" for a YYYY-MM-DD day. Built in UTC so a date-only value never shifts by a day. */
 const dayText = (day: string): string => formatDate(new Date(`${day}T00:00:00Z`));
