@@ -83,7 +83,11 @@ export function BadDebtsReport({ ui }: { ui: Ui }) {
         )}
       </table>
       {totals && (totals.writtenOff !== 0 || totals.reinstated !== 0 || totals.salesTax !== 0) && (
-        <dl className="space-y-1 px-4 py-3 text-sm" data-testid="bad-debt-period-totals">
+        <dl
+          className="space-y-1 px-4 py-3 text-sm"
+          aria-label="Write-off totals"
+          data-testid="bad-debt-period-totals"
+        >
           {totals.reinstated !== 0 && (
             <>
               <div className="flex justify-between text-navy/70">
