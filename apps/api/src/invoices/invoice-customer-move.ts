@@ -22,6 +22,7 @@ import { withAdvisoryLocks } from "../common/db-locks";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
 import { creationChannelOf } from "../orders/line-author-channel";
+import { isAdminInTenant } from "../common/admin-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
 import { findFiledPeriod, findGeneratedTobaccoReport } from "../regulated/filed-periods";
 import { lockReturnCustomer, returnCustomerLockKey } from "../returns/return-customer-lock";
@@ -31,6 +32,7 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import type { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto";
 import { editedItemsTotals } from "./invoice-edit-figures";
 import * as iGate from "./invoice-restriction-gate";
+import { returnToDraftInTx } from "./invoice-draft-return";
 import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-send-guard";
 import { stampMsrpSnapshots } from "./msrp-snapshots";
 
@@ -281,6 +283,16 @@ export interface CustomerMoveFacts {
   walkInSale?: boolean;
   /** Non-VOID credit notes by `invoiceId` or `appliedToInvoiceId`, plus every CreditNoteApplyBlock row. */
   creditMemoLinks: number;
+  /**
+   * W-1909 PR-3 (the ONE admission): the actor is an admin of this tenant (`isAdminInTenant`). With `anyPaymentRows` and
+   * `nsfFeeLine` below it decides whether a SENT, VIEWED or OVERDUE invoice goes to the one-step move; every other sent
+   * case keeps today's NOT_DRAFT answer.
+   */
+  actorIsAdmin: boolean;
+  /** InvoicePayment rows of ANY status (a VOID or bounced one included); only read for a sent invoice. */
+  anyPaymentRows: boolean;
+  /** The invoice carries an NSF bounce-fee line (`systemKind` NSF_FEE). */
+  nsfFeeLine: boolean;
   /** PENDING / SETTLING pay requests of the OLD customer by customerId, or naming this invoice. */
   openPayRequests: number;
   invoiceGroupId: string | null;
@@ -309,6 +321,26 @@ export interface CustomerMoveFacts {
 }
 
 /**
+ * W-1909 PR-3 (owner 2026-12-10, "One step, admins only"): a SENT, VIEWED or OVERDUE invoice is admitted to the one-step
+ * move ONLY for an admin, with no payment row in any status and no NSF fee line. Everything else about such an invoice
+ * (payments, credits, orders, filings...) is judged by the rules below, unchanged; the rest keep the NOT_DRAFT answer.
+ */
+export const oneStepAdmits = (f: CustomerMoveFacts): boolean =>
+  (REVERTABLE_STATUSES as readonly string[]).includes(f.status) &&
+  f.actorIsAdmin &&
+  !f.anyPaymentRows &&
+  !f.nsfFeeLine;
+
+/** The one-step move needs a reason (the existing audit-reason refusal); the DRAFT and VOID moves keep it optional. */
+function assertOneStepReason(reason: string | undefined | null): void {
+  if (reason?.trim()) return;
+  throw new BadRequestException({
+    code: API_ERROR_CODES.AUDIT_REASON_REQUIRED,
+    message: "Add a reason for this change.",
+  });
+}
+
+/**
  * THE refusal rule, one pure function (L-081): run on the pre-read and again on the row read under the lock. First hit
  * wins, one code each, in the order the shared list names them. The selling restriction for the target is judged after
  * this, by its own gate (its own 409 and acknowledgement).
@@ -316,7 +348,8 @@ export interface CustomerMoveFacts {
 export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRefusal | null {
   if (new Date(f.expectedUpdatedAt).getTime() !== new Date(f.updatedAt).getTime()) return "STALE";
   // W-1909: a VOID invoice moves too (it stays VOID); every other refusal below runs unchanged for both.
-  if (f.status !== InvoiceStatus.DRAFT && f.status !== InvoiceStatus.VOID) return "NOT_DRAFT";
+  if (f.status !== InvoiceStatus.DRAFT && f.status !== InvoiceStatus.VOID && !oneStepAdmits(f))
+    return "NOT_DRAFT";
   if (f.orderId && !(f.order && orderAdmits(f.order, f.target.targetExempt))) return "ORDER_LINKED";
   if (!f.orderId && f.deliveryBatchId) return "DELIVERY_BATCH"; // an order's own batch is judged in `orderAdmits`
   if (f.livePayments > 0) return "PAYMENT_RECORDED";
@@ -544,6 +577,7 @@ async function readMoveFacts(
   tenantId: string,
   id: string,
   dto: Pick<ChangeInvoiceCustomerDto, "customerId" | "expectedUpdatedAt">,
+  actorIsAdmin: boolean,
 ) {
   const inv = await db.invoice.findUnique({
     where: { id },
@@ -590,7 +624,19 @@ async function readMoveFacts(
         },
       })
     : 0;
+  // Only a sent invoice can be admitted to the one-step move, so only it pays for the any-status payment read.
+  const sent = (REVERTABLE_STATUSES as readonly string[]).includes(inv.status);
+  const anyPaymentRows =
+    payments.length > 0 ||
+    (sent &&
+      actorIsAdmin &&
+      count(await db.invoicePayment.count({ where: { invoiceId: id } })) > 0);
   const facts: CustomerMoveFacts = {
+    actorIsAdmin,
+    anyPaymentRows,
+    nsfFeeLine: (inv.items as Array<{ systemKind?: string | null }>).some(
+      (i) => i.systemKind === "NSF_FEE",
+    ),
     expectedUpdatedAt: dto.expectedUpdatedAt,
     updatedAt: inv.updatedAt,
     status: inv.status,
@@ -680,9 +726,11 @@ export class InvoiceCustomerMove {
   async move(id: string, dto: ChangeInvoiceCustomerDto, user: JwtPayload) {
     const tenantId = iGate.tenantId(this.prisma);
     // Fast refusal on the pre-read; the authoritative one is judged on the LOCKED row below.
-    const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto);
+    const admin = isAdminInTenant(user, this.prisma.getTenantId());
+    const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto, admin);
     const refused = customerMoveRefusal(pre.facts);
     if (refused) refusalError(refused, pre.inv.status, pre.facts);
+    if (oneStepAdmits(pre.facts)) assertOneStepReason(dto.reason); // before any write
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
@@ -725,7 +773,7 @@ export class InvoiceCustomerMove {
       // The row lock comes first among the row locks (the Order, then the Invoice, when the invoice has an order).
       const locked = await lockInvoiceRow(tx, id, pre.inv.orderId ?? null);
       if (!locked) throw new NotFoundException("Invoice not found");
-      const now = await readMoveFacts(tx, tenantId, id, dto);
+      const now = await readMoveFacts(tx, tenantId, id, dto, pre.facts.actorIsAdmin);
       // A move or a relink that landed between the pre-read and the locks: the pre-read judged another invoice.
       if (
         now.inv.orderId !== pre.inv.orderId ||
@@ -738,6 +786,12 @@ export class InvoiceCustomerMove {
         });
       const lockedRefusal = customerMoveRefusal(now.facts);
       if (lockedRefusal) refusalError(lockedRefusal, now.inv.status, now.facts);
+      // W-1909 PR-3: a sent invoice admitted above is un-issued first, under the same row lock, so the writes below see a
+      // DRAFT. One transaction: any later refusal or failure leaves it SENT. Its sync is the single one below.
+      if (oneStepAdmits(now.facts)) {
+        assertOneStepReason(dto.reason);
+        await returnToDraftInTx(tx, id, auditActorOf(user));
+      }
       const fromCustomerId: string = now.inv.customerId;
       if (now.inv.orderId) {
         await tx.order.update({

@@ -13,6 +13,8 @@ import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { describeDb, waitForBlockedSession } from "../common/testing/db-spec";
 import { buildDbPaymentServices } from "../common/testing/payment-db-harness";
 import { warmLockPool } from "../common/testing/warm-lock-pool";
+import { buildOperatorStatement } from "../customers/customer-statement";
+import { openBalancesByCustomer } from "../customers/open-balances";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { InvoiceCustomerMove } from "./invoice-customer-move";
 import {
@@ -29,6 +31,7 @@ import {
 describeDb("W-1850: move a draft invoice to another customer - real Postgres", () => {
   const h = issuedEditDbHarness("w1850", "invoice-customer-move.db.spec.ts", {
     extraCleanup: async (p, tenantId) => {
+      await p.collectionEntry.deleteMany({ where: { tenantId } });
       await p.creditNoteApplyBlock.deleteMany({ where: { tenantId } });
       await p.estimate.deleteMany({ where: { tenantId } });
       await p.customerPrice.deleteMany({ where: { tenantId } });
@@ -201,9 +204,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
   });
 
   describe("refusals: each has its own case, writes nothing", () => {
-    it("NOT_DRAFT: a SENT invoice offers Revert to draft; a PAID one offers void", async () => {
-      const s = await seed("sent", { status: "SENT", lines: [PLAIN] });
-      await refuses(s, (await customerOf(s)).id, "NOT_DRAFT", { nextStep: "REVERT_TO_DRAFT" });
+    it("NOT_DRAFT: a PAID invoice offers void", async () => {
       const p = await seed("paid", { status: "PAID", lines: [PLAIN] });
       await refuses(p, (await customerOf(p)).id, "NOT_DRAFT", { nextStep: "VOID_INVOICE" });
     });
@@ -1662,6 +1663,392 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       const b = await customerOf(s);
       const out: any = await move(s, b.id);
       expect(out.customerId).toBe(b.id);
+    });
+  });
+
+  describe("W-1909 PR-3: one-step move of an unpaid sent invoice (admins)", () => {
+    const sentOf = (label: string, status = "SENT", o: Parameters<typeof seed>[1] = {}) =>
+      seed(label, { status, lines: [PLAIN], ...o });
+    const asOperator = (s: S, target: string) =>
+      run(s.tenantId, async () =>
+        mover.move(
+          s.inv.id,
+          { customerId: target, expectedUpdatedAt: await token(s.inv.id) } as never,
+          s.actor("OPERATOR"),
+        ),
+      );
+    const statusOf = async (s: S) =>
+      (await prisma.invoice.findUniqueOrThrow({ where: { id: s.inv.id } })).status;
+    const rowsOf = (s: S, action: string) =>
+      prisma.auditLog.findMany({
+        where: { tenantId: s.tenantId, action, entityId: s.inv.id },
+      });
+    const NOT_DRAFT_REVERT = { nextStep: "REVERT_TO_DRAFT" };
+
+    it.each(["SENT", "VIEWED", "OVERDUE"])(
+      "P1: an admin one-step moves an unpaid %s invoice to a draft on the new customer",
+      async (status) => {
+        const s = await sentOf(`p1-${status}`, status);
+        await prisma.invoice.update({
+          where: { id: s.inv.id },
+          data: { sentAt: new Date(), pdfUrl: "https://example.com/old.pdf" },
+        });
+        const b = await customerOf(s);
+        const bill = async () => {
+          const inv = await prisma.invoice.findUniqueOrThrow({
+            where: { id: s.inv.id },
+            include: { items: { orderBy: { id: "asc" } } },
+          });
+          return [
+            [inv.subtotal, inv.taxAmount, inv.discount, inv.shippingFee, inv.total].map(String),
+            inv.items.map((i) => [i.qty, i.unitPrice, i.subtotal].map(String)),
+          ];
+        };
+        const before = await bill();
+        const out: any = await move(s, b.id, { reason: "wrong account" });
+        expect(out.customerId).toBe(b.id);
+        const after = await prisma.invoice.findUniqueOrThrow({ where: { id: s.inv.id } });
+        expect([after.status, after.sentAt, after.pdfUrl, after.customerId]).toEqual([
+          "DRAFT",
+          null,
+          null,
+          b.id,
+        ]);
+        expect(await bill()).toEqual(before);
+        expect(await rowsOf(s, "invoice.reverted-to-draft")).toHaveLength(1);
+        const moved = await rowsOf(s, "invoice.customer-changed");
+        expect(moved).toHaveLength(1);
+        expect(moved[0].meta).toMatchObject({ reason: "wrong account" });
+      },
+    );
+
+    it("P2: a SENT invoice of an admitted delivered order moves with its order and batch", async () => {
+      const s = await sentOf("p2", "SENT", { withOrder: true });
+      const batch = await prisma.deliveryBatch.create({
+        data: { tenantId: s.tenantId, customerId: s.customerId },
+      });
+      await prisma.invoice.update({ where: { id: s.inv.id }, data: { deliveryBatchId: batch.id } });
+      const b = await customerOf(s);
+      await move(s, b.id, { reason: "wrong account" });
+      expect((await prisma.order.findUniqueOrThrow({ where: { id: s.orderId! } })).customerId).toBe(
+        b.id,
+      );
+      expect(
+        (await prisma.deliveryBatch.findUniqueOrThrow({ where: { id: batch.id } })).customerId,
+      ).toBe(b.id);
+      expect(await customerIdOf(s)).toBe(b.id);
+      expect(await statusOf(s)).toBe("DRAFT");
+    });
+
+    it("P3: a refused one-step (TOTALS_WOULD_CHANGE, exempt target) leaves the invoice SENT, untouched", async () => {
+      const s = await seed("p3", {
+        status: "SENT",
+        lines: [TAXED],
+        header: { taxAmount: 10, total: 110 },
+      });
+      const exempt = await customerOf(s, { isTaxExempt: true });
+      await refuses(s, exempt.id, "TOTALS_WOULD_CHANGE", {}, { reason: "wrong account" });
+      expect(await rowsOf(s, "invoice.reverted-to-draft")).toHaveLength(0);
+    });
+
+    it("P5: any payment row, in any status, or an NSF fee line keeps today's NOT_DRAFT answer; the invoice stays SENT", async () => {
+      for (const st of ["DRAFT", "VOID", "PAID"]) {
+        const s = await sentOf(`p5-${st}`);
+        await prisma.invoicePayment.create({
+          data: {
+            invoiceId: s.inv.id,
+            amount: 10,
+            method: "CASH",
+            status: st,
+            tenantId: s.tenantId,
+          } as never,
+        });
+        await refuses(s, (await customerOf(s)).id, "NOT_DRAFT", {}, { reason: "wrong account" });
+        expect(await statusOf(s)).toBe("SENT");
+      }
+      const n1 = await sentOf("p5-nsf");
+      await prisma.invoiceItem.create({
+        data: {
+          invoiceId: n1.inv.id,
+          tenantId: n1.tenantId,
+          description: "Returned payment fee",
+          qty: 1,
+          unitPrice: 25,
+          subtotal: 25,
+          systemKind: "NSF_FEE",
+        } as never,
+      });
+      await refuses(n1, (await customerOf(n1)).id, "NOT_DRAFT", {}, { reason: "wrong account" });
+      expect(await statusOf(n1)).toBe("SENT");
+    });
+
+    it("P6: a payment committed after the pre-read, before the lock, is refused on the LOCKED row; still SENT, customer A, no audit rows", async () => {
+      const s = await sentOf("p6");
+      const b = await customerOf(s);
+      let held!: () => void;
+      const inTx = new Promise<void>((r) => (held = r));
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const holder = (prisma as any).$transaction(async (tx: any) => {
+        await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${s.inv.id} FOR UPDATE`;
+        held();
+        await gate;
+        await tx.invoicePayment.create({
+          data: {
+            invoiceId: s.inv.id,
+            amount: 10,
+            method: "CASH",
+            status: "PAID",
+            tenantId: s.tenantId,
+          },
+        });
+      });
+      await inTx;
+      const racing = move(s, b.id, { reason: "wrong account" }).catch((e: unknown) => e);
+      await waitForBlockedSession(prisma as never);
+      release();
+      await holder;
+      expect(await racing).toMatchObject({
+        response: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "NOT_DRAFT" },
+      });
+      expect(await statusOf(s)).toBe("SENT");
+      expect(await customerIdOf(s)).toBe(s.customerId);
+      expect(await auditRows(s)).toBe(0);
+      expect(await rowsOf(s, "invoice.reverted-to-draft")).toHaveLength(0);
+    }, 60_000);
+
+    it("P7: move first: a staff payment waiting on the row gets 400 INVOICE_NOT_PAYABLE (DRAFT) and lands no row; the move holds", async () => {
+      const s = await sentOf("p7");
+      const b = await customerOf(s);
+      let inSync!: () => void;
+      const reached = new Promise<void>((r) => (inSync = r));
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const gated = new InvoiceCustomerMove(
+        prisma,
+        {
+          syncInvoiceCommissionSafe: async () => {
+            inSync();
+            await gate;
+          },
+        } as never,
+        restrictions as never,
+        authority as never,
+      );
+      const moving = move(s, b.id, { reason: "wrong account" }, gated);
+      await reached; // the move holds the row inside its transaction
+      const paying = run(s.tenantId, () =>
+        h.ctx.invoicesService.recordPayment(s.inv.id, { amount: 10, method: "CASH" } as never, {
+          by: TEST_RECORDER,
+        }),
+      ).catch((e: unknown) => e);
+      await waitForBlockedSession(prisma as never);
+      release();
+      await moving;
+      expect(await paying).toMatchObject({
+        response: { code: "INVOICE_NOT_PAYABLE", reason: "DRAFT" },
+      });
+      expect(await prisma.invoicePayment.count({ where: { invoiceId: s.inv.id } })).toBe(0);
+      expect(await statusOf(s)).toBe("DRAFT");
+      expect(await customerIdOf(s)).toBe(b.id);
+    }, 60_000);
+
+    it("P8: a non-admin (OPERATOR) and a SUPER_ADMIN token get today's NOT_DRAFT with Revert to draft; nothing written", async () => {
+      const s = await sentOf("p8");
+      const b = await customerOf(s);
+      for (const role of ["OPERATOR", "SUPER_ADMIN"]) {
+        const before = JSON.stringify(await prisma.invoice.findUnique({ where: { id: s.inv.id } }));
+        await expect(
+          run(s.tenantId, async () =>
+            mover.move(
+              s.inv.id,
+              {
+                customerId: b.id,
+                expectedUpdatedAt: await token(s.inv.id),
+                reason: "wrong account",
+              } as never,
+              s.actor(role),
+            ),
+          ),
+        ).rejects.toMatchObject({
+          response: {
+            code: "INVOICE_CUSTOMER_MOVE_REFUSED",
+            reason: "NOT_DRAFT",
+            ...NOT_DRAFT_REVERT,
+          },
+        });
+        expect(JSON.stringify(await prisma.invoice.findUnique({ where: { id: s.inv.id } }))).toBe(
+          before,
+        );
+      }
+      expect(await auditRows(s)).toBe(0);
+    });
+
+    it("P9 (guard): a tenant-2 admin gets 404 on tenant 1's SENT invoice, and a tenant-2 target is 404", async () => {
+      const s = await sentOf("p9");
+      const t2 = await sentOf("p9-t2");
+      const other = await customerOf(t2);
+      await expect(
+        run(t2.tenantId, async () =>
+          mover.move(
+            s.inv.id,
+            {
+              customerId: other.id,
+              expectedUpdatedAt: await token(s.inv.id),
+              reason: "x",
+            } as never,
+            t2.actor("TENANT_ADMIN"),
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 404 });
+      const own = await customerOf(s);
+      await expect(move(s, other.id, { reason: "wrong account" })).rejects.toMatchObject({
+        status: 404,
+      });
+      expect(await statusOf(s)).toBe("SENT");
+      expect(own.id).toBeTruthy();
+    });
+
+    it("P10/P11: a SENT invoice whose SALE month has a filing refuses FILED_PERIOD; with regulated rows and no filing it moves and the rows are untouched", async () => {
+      const mk = async (label: string, filed: boolean) => {
+        const s = await sentOf(label);
+        const cat = await prisma.trackedCategory.create({
+          data: { tenantId: s.tenantId, name: `tracked w1909 ${s.tenantId}` },
+        });
+        await prisma.invoiceItem.update({
+          where: { id: s.rows[0].id },
+          data: { trackedCategoryId: cat.id },
+        });
+        await prisma.regulatedSalesLedger.create({
+          data: {
+            tenantId: s.tenantId,
+            trackedCategoryId: cat.id,
+            entryType: "SALE",
+            invoiceId: s.inv.id,
+            invoiceItemId: s.rows[0].id,
+            qty: 2,
+            netSales: 100,
+            soldAt: new Date("2031-02-10T12:00:00Z"),
+            periodBucket: "2031-02",
+          },
+        });
+        if (filed)
+          await prisma.regulatedFiling.create({
+            data: {
+              tenantId: s.tenantId,
+              trackedCategoryId: cat.id,
+              reportTemplate: "GENERIC",
+              periodKey: "2031-02",
+              periodStart: new Date("2031-02-01T00:00:00Z"),
+              periodEnd: new Date("2031-03-01T00:00:00Z"),
+              status: "GENERATED",
+              rows: [],
+            },
+          });
+        return s;
+      };
+      const f = await mk("p10", true);
+      await refuses(f, (await customerOf(f)).id, "FILED_PERIOD", {}, { reason: "wrong account" });
+      expect(await statusOf(f)).toBe("SENT");
+      const u = await mk("p11", false);
+      const ledgerBefore = await prisma.regulatedSalesLedger.findMany({
+        where: { invoiceId: u.inv.id },
+        orderBy: { id: "asc" },
+      });
+      await move(u, (await customerOf(u)).id, { reason: "wrong account" });
+      const ledgerAfter = await prisma.regulatedSalesLedger.findMany({
+        where: { invoiceId: u.inv.id },
+        orderBy: { id: "asc" },
+      });
+      expect(ledgerAfter).toEqual(ledgerBefore);
+    });
+
+    it("P12: no reason, or a blank one, is 400 AUDIT_REASON_REQUIRED; nothing written (a DRAFT move still needs none)", async () => {
+      const s = await sentOf("p12");
+      const b = await customerOf(s);
+      for (const over of [{}, { reason: "   " }]) {
+        const before = JSON.stringify(await prisma.invoice.findUnique({ where: { id: s.inv.id } }));
+        await expect(move(s, b.id, over)).rejects.toMatchObject({
+          response: { code: "AUDIT_REASON_REQUIRED", message: "Add a reason for this change." },
+        });
+        expect(JSON.stringify(await prisma.invoice.findUnique({ where: { id: s.inv.id } }))).toBe(
+          before,
+        );
+      }
+      expect(await auditRows(s)).toBe(0);
+      expect(await rowsOf(s, "invoice.reverted-to-draft")).toHaveLength(0);
+      const d = await draft("p12-draft");
+      await move(d, (await customerOf(d)).id); // no reason: the DRAFT path is unchanged
+    });
+
+    it("P13: A's open balance and statement fall, B's follow the order rule (order-less: B unchanged; delivered order: B open balance rises)", async () => {
+      const figures = (tenantId: string, id: string) =>
+        run(tenantId, async () => {
+          const open = (await openBalancesByCustomer(prisma, [id], new Date())).get(id) ?? 0;
+          const st: any = await buildOperatorStatement(prisma, id);
+          return [open, Number(st.outstandingAmount), Number(st.lifetimeInvoiced)];
+        });
+      for (const withOrder of [false, true]) {
+        const s = await sentOf(`p13-${withOrder}`, "SENT", { withOrder });
+        const b = await customerOf(s);
+        const a0 = await figures(s.tenantId, s.customerId);
+        const b0 = await figures(s.tenantId, b.id);
+        expect(a0.slice(0, 2)).toEqual([100, 100]);
+        await move(s, b.id, { reason: "wrong account" });
+        expect(await figures(s.tenantId, s.customerId)).toEqual([0, 0, 0]);
+        const b1 = await figures(s.tenantId, b.id);
+        expect(b1).toEqual(withOrder ? [100, 100, b0[2]] : b0);
+      }
+    });
+
+    it("P14: Undo after a one-step moves it back to A as a DRAFT, by an OPERATOR with no reason, even when A is now inactive", async () => {
+      const s = await sentOf("p14");
+      const b = await customerOf(s);
+      await move(s, b.id, { reason: "wrong account" });
+      const a = await prisma.customer.findUniqueOrThrow({ where: { id: s.customerId } });
+      await prisma.user.update({ where: { id: a.userId! }, data: { status: "INACTIVE" } });
+      await asOperator(s, s.customerId);
+      expect(await customerIdOf(s)).toBe(s.customerId);
+      expect(await statusOf(s)).toBe("DRAFT");
+    });
+
+    it("P15: one commission sync per one-step move, after the customer write", async () => {
+      const s = await sentOf("p15");
+      const b = await customerOf(s);
+      const seen: string[] = [];
+      const real = realCommission.syncInvoiceCommissionSafe.bind(realCommission);
+      const spy = jest
+        .spyOn(realCommission, "syncInvoiceCommissionSafe")
+        .mockImplementation(async (id: string, db?: any) => {
+          seen.push(
+            (await db.invoice.findUnique({ where: { id }, select: { customerId: true } }))
+              .customerId,
+          );
+          return real(id, db);
+        });
+      try {
+        await move(s, b.id, { reason: "wrong account" }, moverReal);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(seen).toEqual([b.id]);
+    });
+
+    it("(d) CollectionEntry rows stay with the old customer after a one-step move (B1536 stays open)", async () => {
+      const s = await sentOf("p-collect");
+      const entry = await prisma.collectionEntry.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          invoiceId: s.inv.id,
+          kind: "CONTACT",
+          note: "call back",
+        } as never,
+      });
+      await move(s, (await customerOf(s)).id, { reason: "wrong account" });
+      expect(
+        (await prisma.collectionEntry.findUniqueOrThrow({ where: { id: entry.id } })).customerId,
+      ).toBe(s.customerId);
     });
   });
 });
