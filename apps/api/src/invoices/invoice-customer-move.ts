@@ -229,7 +229,24 @@ export interface MoveOrderFacts {
   openReviews: number;
   /** This invoice's delivery batch, when it has one: a batch tied to a route stop or shared with another invoice is refused. */
   batch: { routeRunStopId: string | null; otherInvoices: number } | null;
+  /**
+   * W-1913 PR-B: the order's route stop, read for a route order. Absent (or null) on a routed order = refused as ROUTE,
+   * as before. `runStatus` is the run's status; `orderCount` is every order on the stop (the move takes the stop only
+   * when this order is its only one).
+   */
+  stop?: { status: string; runStatus: string; orderCount: number } | null;
 }
+
+/** W-1913 PR-B S1: a route order whose stop or run is not finished is still on the road. */
+export const MOVE_ON_THE_ROAD_MESSAGE =
+  "This order is still on the road. Move it after it's delivered.";
+
+/** A routed order that is not DELIVERED on a COMPLETED stop of a COMPLETED run (needs the stop facts). */
+export const isOnTheRoad = (o: MoveOrderFacts): boolean =>
+  o.stop != null &&
+  (o.status !== "DELIVERED" || o.stop.status !== "COMPLETED" || o.stop.runStatus !== "COMPLETED") &&
+  o.status !== "CANCELLED" &&
+  o.status !== "REFUSED";
 
 /**
  * The admission set for a New-sale (office, delivered, single-invoice) order: the invoice moves with its order only when
@@ -244,8 +261,18 @@ export function orderRefusalDetail(
 ): InvoiceCustomerMoveOrderDetail | null {
   if (o.status !== "DELIVERED") return "ORDER_STATUS";
   if (o.otherLiveInvoices !== 0) return "OTHER_INVOICE";
-  if (o.routeRunId != null || o.routeRunStopId != null) return "ROUTE";
-  if (o.batch != null && (o.batch.routeRunStopId != null || o.batch.otherInvoices !== 0))
+  const routed = o.routeRunId != null || o.routeRunStopId != null;
+  if (routed) {
+    // W-1913 PR-B: a delivered order on a finished stop of a finished run moves with its stop; no stop facts = ROUTE.
+    if (!o.stop || o.routeRunStopId == null) return "ROUTE";
+    if (isOnTheRoad(o)) return "ORDER_STATUS";
+    if (o.stop.orderCount !== 1) return "STOP_SHARED";
+  }
+  if (
+    o.batch != null &&
+    ((o.batch.routeRunStopId != null && !(routed && o.batch.routeRunStopId === o.routeRunStopId)) ||
+      o.batch.otherInvoices !== 0)
+  )
     return "DELIVERY_BATCH";
   if (o.counterSale) return "COUNTER_SALE";
   if (o.returns !== 0) return "RETURN";
@@ -390,7 +417,10 @@ export function refusalError(
       ? "OTHER_INVOICE"
       : orderDetailOf(f);
   const external = (f.externalPaid ?? 0) > 0.001;
+  const onRoad =
+    reason === "ORDER_LINKED" && detail === "ORDER_STATUS" && !!f.order && isOnTheRoad(f.order);
   let { message, nextStep } = MOVE_REFUSAL_COPY[reason];
+  if (onRoad) ({ message, nextStep } = { message: MOVE_ON_THE_ROAD_MESSAGE, nextStep: null });
   if (reason === "FILED_PERIOD" && status === InvoiceStatus.VOID)
     ({ message, nextStep } = MOVE_VOID_FILED_PERIOD_COPY);
   if (reason === "TARGET_INACTIVE" && targetName) message = moveInactiveMessage(targetName);
@@ -432,6 +462,7 @@ export function refusalError(
     ...(reason === "ORDER_LINKED" && detail === "ORDER_STATUS" && f.order
       ? { orderStatus: f.order.status }
       : {}),
+    ...(onRoad ? { onRoad: true } : {}), // W-1913 S1: a route order whose stop or run is not finished
     ...(reason === "ORDER_LINKED" && detail === "OTHER_INVOICE" && f.order?.otherInvoice
       ? { otherInvoice: f.order.otherInvoice }
       : {}),
@@ -522,6 +553,7 @@ async function readOrderFacts(
       customerId: true,
       routeRunId: true,
       routeRunStopId: true,
+      routeRun: { select: { status: true } },
       templateId: true,
       counterSale: true,
       source: true,
@@ -532,6 +564,13 @@ async function readOrderFacts(
   });
   if (!o) return null;
   const n = (v: number | null | undefined) => Number(v ?? 0);
+  const { routeRun, ...order } = o;
+  const stop = o.routeRunStopId
+    ? await db.routeRunStop.findUnique({
+        where: { id: o.routeRunStopId },
+        select: { status: true },
+      })
+    : null;
   const batch = inv.deliveryBatchId
     ? await db.deliveryBatch.findUnique({
         where: { id: inv.deliveryBatchId },
@@ -539,7 +578,14 @@ async function readOrderFacts(
       })
     : null;
   return {
-    ...o,
+    ...order,
+    stop: stop
+      ? {
+          status: stop.status as string,
+          runStatus: (routeRun?.status ?? "") as string,
+          orderCount: n(await db.order.count({ where: { routeRunStopId: o.routeRunStopId } })),
+        }
+      : null,
     otherLiveInvoices: n(
       await db.invoice.count({ where: { orderId, id: { not: inv.id }, status: { not: "VOID" } } }),
     ),
@@ -729,7 +775,9 @@ export class InvoiceCustomerMove {
     const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto, admin);
     const refused = customerMoveRefusal(pre.facts);
     if (refused) refusalError(refused, pre.inv.status, pre.facts);
-    if (oneStepAdmits(pre.facts)) assertOneStepReason(dto.reason); // before any write
+    // W-1913 S4: a route order's move marks its stop, and that audit row needs the reason, so it is asked for first.
+    if (oneStepAdmits(pre.facts) || pre.facts.order?.routeRunStopId)
+      assertOneStepReason(dto.reason);
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
@@ -796,6 +844,26 @@ export class InvoiceCustomerMove {
         await tx.order.update({
           where: { id: now.inv.orderId },
           data: { customerId: now.targetId },
+        });
+      }
+      const stopId = now.facts.order?.routeRunStopId ?? null;
+      if (now.inv.orderId && stopId) {
+        // W-1913 PR-B S2/S4: the run's stop follows its only order; nothing captured at the door is written, and the
+        // recurring RouteStop never is. The audit row is what the stop writers read (moved-stop-guard.ts).
+        assertOneStepReason(dto.reason);
+        await tx.routeRunStop.update({ where: { id: stopId }, data: { customerId: now.targetId } });
+        await writeAuditEvent(tx, {
+          tenantId,
+          action: "route-stop.customer-moved",
+          entity: { type: "route-stop", id: stopId },
+          actor: auditActorOf(user),
+          before: { customerId: fromCustomerId },
+          after: { customerId: now.targetId },
+          reason: dto.reason ?? null,
+          refs: [
+            { type: "Order", id: now.inv.orderId },
+            { type: "Invoice", id, label: now.inv.invoiceNumber },
+          ],
         });
       }
       const moved = await tx.invoice.update({

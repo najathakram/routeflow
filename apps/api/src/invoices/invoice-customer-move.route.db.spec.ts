@@ -1,0 +1,160 @@
+/**
+ * W-1913 PR-B (TB1, TB2, TB5), real Postgres: a DELIVERED route order on a COMPLETED stop of a COMPLETED run moves to
+ * another customer with its invoice; the stop link follows, everything captured at the door stays as captured, and the
+ * recurring RouteStop is never written. Collected only by jest.db.config.js. Throwaway `qa-w1913-*` tenants, acme data.
+ */
+import { describeDb, routeMoveDbHarness } from "./testing/route-move-db-harness";
+
+const ROAD = "This order is still on the road. Move it after it's delivered.";
+
+describeDb("W-1913 PR-B: move a delivered route order - real Postgres", () => {
+  const { h, seed, deliver, finishRun, move } = routeMoveDbHarness(
+    "invoice-customer-move.route.db.spec.ts",
+  );
+
+  it("TB1: a DELIVERED order on a COMPLETED stop and run moves; the stop and the order follow", async () => {
+    const s = await seed("tb1");
+    await deliver(s);
+    await finishRun(s);
+    const out: any = await move(s);
+    expect(out.customerId).toBe(s.target.id);
+    const order = await h.prisma.order.findUniqueOrThrow({ where: { id: s.rows[0].orderId } });
+    expect(order.customerId).toBe(s.target.id);
+    expect(order.routeRunStopId).toBe(s.rows[0].stopId);
+    const stop = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
+    expect(stop.customerId).toBe(s.target.id);
+    expect(stop.status).toBe("COMPLETED");
+  });
+
+  it.each([
+    ["PARTIALLY_DELIVERED", "PARTIALLY_DELIVERED", "IN_PROGRESS", "COMPLETED"],
+    ["a stop still IN_PROGRESS", "DELIVERED", "IN_PROGRESS", "COMPLETED"],
+    ["a run still IN_PROGRESS", "DELIVERED", "COMPLETED", "IN_PROGRESS"],
+  ])("TB1: %s refuses with the on-the-road sentence and writes nothing", async (_l, os, ss, rs) => {
+    const s = await seed("tb1r");
+    await h.prisma.order.update({
+      where: { id: s.rows[0].orderId },
+      data: { status: os as never },
+    });
+    await h.prisma.routeRunStop.update({
+      where: { id: s.rows[0].stopId },
+      data: { status: ss as never },
+    });
+    await h.prisma.routeRun.update({ where: { id: s.run.id }, data: { status: rs as never } });
+    const before = await h.prisma.order.findUniqueOrThrow({ where: { id: s.rows[0].orderId } });
+    await expect(move(s)).rejects.toMatchObject({
+      response: { reason: "ORDER_LINKED", onRoad: true, message: ROAD },
+    });
+    const after = await h.prisma.order.findUniqueOrThrow({ where: { id: s.rows[0].orderId } });
+    expect(after.customerId).toBe(before.customerId);
+    const stop = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
+    expect(stop.customerId).toBe(s.rows[0].customerId);
+  });
+
+  it("TB2: a stop with another order refuses STOP_SHARED; a sole-order stop leaves address, POD and RouteStop alone", async () => {
+    const shared = await seed("tb2s", 1, 1);
+    await h.prisma.order.updateMany({
+      where: { routeRunStopId: shared.rows[0].stopId },
+      data: { status: "DELIVERED" },
+    });
+    await h.prisma.routeRunStop.update({
+      where: { id: shared.rows[0].stopId },
+      data: { status: "COMPLETED" },
+    });
+    await finishRun(shared);
+    await expect(move(shared)).rejects.toMatchObject({
+      response: { reason: "ORDER_LINKED", detail: "STOP_SHARED" },
+    });
+    expect(
+      (await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: shared.rows[0].stopId } }))
+        .customerId,
+    ).toBe(shared.rows[0].customerId);
+
+    const s = await seed("tb2");
+    await deliver(s);
+    await finishRun(s);
+    const addr = await h.prisma.customerAddress.create({
+      data: {
+        customerId: s.rows[0].customerId,
+        line1: "1 Acme Way",
+        city: "Acmeville",
+        state: "NY",
+        zip: "10001",
+        tenantId: s.tenantId,
+      },
+    });
+    const evidence = {
+      customerAddressId: addr.id,
+      signatureUrl: "sig-key",
+      podPhotoUrls: ["pod-key"],
+      podHistory: [{ archivedAt: "2026-01-01T00:00:00.000Z", reason: "x" }],
+      ageVerified: true,
+      identityVerified: true,
+      identityType: "DRIVERS_LICENSE",
+    };
+    await h.prisma.routeRunStop.update({ where: { id: s.rows[0].stopId }, data: evidence });
+    const read = async () => {
+      const st = await h.prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.rows[0].stopId } });
+      const rs = await h.prisma.routeStop.findUniqueOrThrow({
+        where: { id: s.rows[0].routeStopId },
+      });
+      const { customerId: _c, updatedAt: _u, ...stopRest } = st;
+      return { stopRest, rs };
+    };
+    const before = await read();
+    await move(s);
+    expect(await read()).toEqual(before);
+  });
+
+  it("TB5: an unfiled month moves and the report buyer (the invoice's customer) is the new one; a filed month refuses", async () => {
+    for (const filed of [false, true]) {
+      const s = await seed(`tb5${filed}`);
+      await deliver(s);
+      await finishRun(s);
+      const { prisma } = h;
+      const cat = await prisma.trackedCategory.create({
+        data: { tenantId: s.tenantId, name: `tracked w1913 ${s.tenantId}` },
+      });
+      const item = await prisma.invoiceItem.findFirstOrThrow({
+        where: { invoiceId: s.rows[0].invoiceId },
+      });
+      await prisma.invoiceItem.update({
+        where: { id: item.id },
+        data: { trackedCategoryId: cat.id },
+      });
+      await prisma.regulatedSalesLedger.create({
+        data: {
+          tenantId: s.tenantId,
+          trackedCategoryId: cat.id,
+          entryType: "SALE",
+          invoiceId: s.rows[0].invoiceId,
+          invoiceItemId: item.id,
+          qty: 6,
+          netSales: 60,
+          soldAt: new Date("2031-02-10T12:00:00Z"),
+          periodBucket: "2031-02",
+        },
+      });
+      if (filed)
+        await prisma.regulatedFiling.create({
+          data: {
+            tenantId: s.tenantId,
+            trackedCategoryId: cat.id,
+            reportTemplate: "GENERIC",
+            periodKey: "2031-02",
+            periodStart: new Date("2031-02-01T00:00:00Z"),
+            periodEnd: new Date("2031-03-01T00:00:00Z"),
+            status: "GENERATED",
+            rows: [],
+          },
+        });
+      if (filed) {
+        await expect(move(s)).rejects.toMatchObject({ response: { reason: "FILED_PERIOD" } });
+      } else {
+        await move(s);
+        const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.rows[0].invoiceId } });
+        expect(inv.customerId).toBe(s.target.id);
+      }
+    }
+  });
+});

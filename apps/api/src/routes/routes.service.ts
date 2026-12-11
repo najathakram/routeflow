@@ -70,6 +70,7 @@ import { ListRunsDto } from "./dto/list-runs.dto";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
 import { MessagingService } from "../messaging/messaging.service";
+import { assertStopNotMoved } from "./moved-stop-guard";
 import { applyStopOutcomes, notifyStopOutcomes } from "./stop-outcome";
 import {
   TERMINAL_ORDER_STATUSES,
@@ -2151,6 +2152,7 @@ export class RoutesService {
       this.prisma.tenantTransaction(async (tx) => {
         autoCompleted = false;
         await lockStopOrdersAndFit(tx, stopId, stop.orders, dto.deliveries);
+        await assertStopNotMoved(tx, stopId); // W-1913 S4
         // Phase 4 (W7b): regulated-delivery POD gate. Re-derive the age/ID
         // requirement from the stop's current orders (authoritative — orders can be
         // linked after dispatch), then block a regulated completion that lacks the
@@ -2366,6 +2368,7 @@ export class RoutesService {
       withAfterCommit(this.prisma, async (tx, after) => {
         [autoCompleted, paymentIds, excess, advancePaymentId] = [false, [], undefined, undefined];
         await lockStopOrdersAndFit(tx, stopId, stop.orders, dto.deliveries);
+        await assertStopNotMoved(tx, stopId); // W-1913 S4
         // Phase 4 (W7b): regulated-delivery POD gate (same as completeStop).
         const requirements = await stopRegulatedRequirementsOne(
           tx as unknown as RegulatedDeliveryDb,
@@ -2895,6 +2898,7 @@ export class RoutesService {
       this.prisma.tenantTransaction(async (tx) => {
         reopened.length = 0; // a retried attempt starts clean
         await lockThenAssertNoLiveReturn(tx, orderIds, UNDO_STOP_RETURN_MESSAGE); // SA-1101 A-4
+        await assertStopNotMoved(tx, stopId); // W-1913 S4
         // 0. B306: a zero-payable-invoice completion books the WHOLE at-door
         // amount as an AdvancePayment with no InvoicePayment row, so the
         // liveMoney guard above never sees it and voidPayment's own reversal

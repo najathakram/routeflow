@@ -99,6 +99,7 @@ function refusalOf(e: any, status?: string, targetName?: string, from?: "order")
           walkInSale: body.walkInSale === true,
           orderLinked: body.orderLinked === true,
           orderStatus: body.orderStatus,
+          onRoad: body.onRoad === true,
           otherInvoice: body.otherInvoice,
         })
       : undefined;
