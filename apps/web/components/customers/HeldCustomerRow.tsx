@@ -6,17 +6,18 @@ import { useUpdateCustomerStatus } from "@/lib/api/customers";
 import type { HeldMatches } from "@/lib/api/sellable-customers";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useAuth } from "@/lib/auth-context";
+import { seesStaffControls } from "@/lib/default-unit-line";
 import { WriteButton } from "@/lib/read-only-gate";
 
-/** Who is offered Activate: the roles the API's `@Roles(OPERATOR)` lets through (OPERATOR and the admins above it), minus an operator whose CUSTOMERS group is off. The server stays the authority. */
-const MAY_ACTIVATE = new Set(["OPERATOR", "TENANT_ADMIN", "SUPER_ADMIN"]);
+/* Who is offered Activate: the roles the API's `@Roles(OPERATOR)` lets through (seesStaffControls: OPERATOR and the
+ * admins above it), minus an operator whose CUSTOMERS group is off. The server stays the authority. */
 
 function ActivateButton({ id }: { id: string }) {
   const { user } = useAuth();
   const update = useUpdateCustomerStatus();
   const denied = useDeniedGroups();
   if (denied.includes("CUSTOMERS")) return null;
-  if (!user?.role || !MAY_ACTIVATE.has(user.role)) return null;
+  if (!seesStaffControls(user?.role)) return null;
   return (
     <WriteButton
       type="button"
