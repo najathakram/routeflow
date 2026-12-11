@@ -540,7 +540,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
             method: "CASH",
             allocations: [{ invoiceId: s.inv.id, amount: 10 }],
           } as never,
-          { by: TEST_RECORDER },
+          { by: TEST_RECORDER } as never,
         ),
       ),
     ).rejects.toMatchObject({ status: 404 });

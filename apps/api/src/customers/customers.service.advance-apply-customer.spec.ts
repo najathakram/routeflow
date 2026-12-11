@@ -42,7 +42,11 @@ type ApplyFn = (
 describe("CustomersService.applyAdvancePaymentToInvoice — customer match (B808)", () => {
   let service: CustomersService;
   let prisma: ReturnType<typeof createMockPrisma>;
-  let apply: ApplyFn;
+  let apply: (
+    advancePaymentId: string,
+    dto: { invoiceId: string; amount?: number },
+    routeCustomerId: string,
+  ) => Promise<any>;
 
   const advanceOf = (customerId: string, balance = 100) => ({
     id: "ap-1",
