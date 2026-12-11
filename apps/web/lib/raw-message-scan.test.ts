@@ -1,7 +1,12 @@
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { rawMessageReads, rawMessageReadsInOnError, scanTree } from "./raw-message-scan";
+import {
+  onErrorHandlerCount,
+  rawMessageReads,
+  rawMessageReadsInOnError,
+  scanTree,
+} from "./raw-message-scan";
 import ALLOWLIST from "./raw-message-allowlist.json";
 
 /**
@@ -195,6 +200,7 @@ describe("rawMessageReadsInOnError (W-1933)", () => {
 
   it("the invoice page's payment edit save and row Void read no server text in their onError", () => {
     const page = fs.readFileSync(path.join(WEB, "app/(dashboard)/invoices/[id]/page.tsx"), "utf8");
+    expect(onErrorHandlerCount(page, "updatePayment.mutate")).toBe(2); // the edit save and the row Void: a rename must not leave this checking nothing
     expect(rawMessageReadsInOnError(page, "updatePayment.mutate")).toEqual([]);
   });
 });

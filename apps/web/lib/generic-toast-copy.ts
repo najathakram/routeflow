@@ -378,20 +378,23 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.PAYMENT_BOUNCED_FINAL]:
     "This check bounced, so it can't be reopened. Record the replacement as a new payment.",
   // W-1933: the payment edit / Void PATCH refusals that had no fixed words (the page showed the server's text for them).
-  [API_ERROR_CODES.PAYMENT_VOID_LOCKED]:
-    "This payment is void, so its amount, method, reference and dates can't change. Reopen it as it was, or record the payment again.",
+  [API_ERROR_CODES.PAYMENT_VOID_LOCKED]: "This payment was voided. Refresh the page.",
   [API_ERROR_CODES.PAYMENT_REOPEN_ADVANCE_REVERSED]:
     "This payment can't be reopened, because the extra money it left was taken back when it was voided. Record the payment again.",
   [API_ERROR_CODES.KEPT_CREDIT_AMOUNT_LOCKED]:
-    "This payment left credit, so its amount can't be edited in place. Void it and record the receipt again.",
+    "This payment left credit, so its amount can't be changed from this screen yet.",
   [API_ERROR_CODES.PAYMENT_VOID_EDIT_MIXED]:
-    "Void and edit are separate. Void the payment as it is, or save your edit without voiding.",
+    "This payment changed while you were working. Refresh the page and try again.",
   [API_ERROR_CODES.VOID_REASON_REQUIRED]:
-    "This payment left credit, so voiding it needs a reason. Use Void payment and choose one.",
+    "This payment left credit, so it can't be voided from this screen yet.",
   [API_ERROR_CODES.KEPT_CREDIT_UNRECONCILED]:
     "The credit this payment left doesn't match what is on file, so it can't be voided here. Ask an admin.",
   [API_ERROR_CODES.KEPT_CREDIT_TOO_WIDE]:
     "The credit this payment left was used on too many invoices to undo in one step. Remove it from some of those invoices first.",
+  [API_ERROR_CODES.ADVANCE_BALANCE_CHANGED]:
+    "This payment's credit changed while you were working. Refresh the page and try again.",
+  [API_ERROR_CODES.WALLET_LOCK_BUSY]:
+    "Another change to this customer's credit is in progress. Try again in a moment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.
   [API_ERROR_CODES.TENANT_ADMIN_LOCKED]:
     "This workspace is locked and can't take a payment right now. Please contact support.",

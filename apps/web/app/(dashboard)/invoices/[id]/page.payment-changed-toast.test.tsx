@@ -268,3 +268,62 @@ describe("invoices/[id]: no failure of the edit save is silent or doubled (W-193
     expect(mockGlobalToast).not.toHaveBeenCalled();
   });
 });
+
+/** W-1933: the row Void is one PATCH; while a save is pending its button is disabled, so a second click cannot send another. */
+describe("invoices/[id]: the row Void is disabled while a payment save is pending (W-1933)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockInvoiceStatus = "PAID"; // a PAID invoice offers no edit, so the flagged row shows Void (W-769)
+  });
+  afterEach(() => seedSession(null));
+
+  it("a second click sends nothing while the first PATCH is in flight", async () => {
+    seedSession("OPERATOR");
+    mockPatch.mockReturnValue(new Promise(() => undefined)); // never settles
+    renderWithProviders(<InvoiceDetailPage />, {
+      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
+    });
+    fireEvent.click(screen.getByTitle("Void payment"));
+    await waitFor(() => expect(screen.getByTitle("Void payment")).toBeDisabled());
+    fireEvent.click(screen.getByTitle("Void payment"));
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** W-1933 (R-3137 #2): the kept-credit undo's two refusals on the edit save are fixed sentences, one toast. */
+describe("invoices/[id]: the credit-undo refusals on the edit save (W-1933)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockInvoiceStatus = "PARTIALLY_PAID";
+  });
+  afterEach(() => seedSession(null));
+
+  it.each([
+    [
+      API_ERROR_CODES.ADVANCE_BALANCE_CHANGED,
+      "This payment's credit changed while you were working. Refresh the page and try again.",
+    ],
+    [
+      API_ERROR_CODES.WALLET_LOCK_BUSY,
+      "Another change to this customer's credit is in progress. Try again in a moment.",
+    ],
+  ])("%s shows its fixed sentence, never the server text", async (code, sentence) => {
+    seedSession("OPERATOR");
+    mockPatch.mockRejectedValueOnce(refusal(409, { code, message: "RAW server text" }));
+    renderWithProviders(<InvoiceDetailPage />, {
+      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
+    });
+    fireEvent.click(screen.getAllByTitle("Edit payment")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() =>
+      expect(mockToast.mock.calls.some((c) => c[0].title === "Failed to update payment")).toBe(
+        true,
+      ),
+    );
+    const t = mockToast.mock.calls
+      .map((c) => c[0])
+      .find((x) => x.title === "Failed to update payment");
+    expect(t.description).toBe(sentence);
+    expect(mockGlobalToast).not.toHaveBeenCalled();
+  });
+});

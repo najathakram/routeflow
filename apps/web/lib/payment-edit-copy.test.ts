@@ -28,6 +28,8 @@ const PATCH_CODES: Array<[number, string]> = [
   [409, API_ERROR_CODES.KEPT_CREDIT_TOO_WIDE],
   [400, API_ERROR_CODES.CHECK_REFERENCE_MISMATCH],
   [400, API_ERROR_CODES.RUN_ADVANCE_ALREADY_APPLIED],
+  [409, API_ERROR_CODES.ADVANCE_BALANCE_CHANGED],
+  [409, API_ERROR_CODES.WALLET_LOCK_BUSY],
   [503, API_ERROR_CODES.LOCK_UNAVAILABLE],
 ];
 
@@ -38,5 +40,21 @@ describe("payment PATCH refusals: fixed copy by code (W-1933)", () => {
     expect(copy).toEqual(expect.any(String));
     expect(copy).not.toContain("RAW");
     expect(genericToastCopy(err)).not.toContain("RAW");
+  });
+
+  it("the four payment-state refusals say fixed words that do not dead-end (R-3137/R-3138)", () => {
+    const copy = (code: string) => codedToastCopy(refusal(409, code));
+    expect(copy(API_ERROR_CODES.VOID_REASON_REQUIRED)).toBe(
+      "This payment left credit, so it can't be voided from this screen yet.",
+    );
+    expect(copy(API_ERROR_CODES.KEPT_CREDIT_AMOUNT_LOCKED)).toBe(
+      "This payment left credit, so its amount can't be changed from this screen yet.",
+    );
+    expect(copy(API_ERROR_CODES.PAYMENT_VOID_LOCKED)).toBe(
+      "This payment was voided. Refresh the page.",
+    );
+    expect(copy(API_ERROR_CODES.PAYMENT_VOID_EDIT_MIXED)).toBe(
+      "This payment changed while you were working. Refresh the page and try again.",
+    );
   });
 });

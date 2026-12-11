@@ -147,23 +147,39 @@ export function rawMessageReadsInOnError(
   callee: string,
   kind: "ts" | "tsx" = "tsx",
 ): string[] {
+  return scanOnError(src, callee, kind).reads;
+}
+
+/** How many `onError` handlers `<callee>(...)` calls carry in `src`: a pin asserts this first so a rename cannot leave it checking nothing. */
+export function onErrorHandlerCount(
+  src: string,
+  callee: string,
+  kind: "ts" | "tsx" = "tsx",
+): number {
+  return scanOnError(src, callee, kind).handlers;
+}
+
+function scanOnError(src: string, callee: string, kind: "ts" | "tsx") {
   const sf = parse(src, kind);
   const out: Array<{ at: number; text: string }> = [];
+  let handlers = 0;
   const visit = (n: ts.Node): void => {
     if (ts.isCallExpression(n) && n.expression.getText(sf) === callee) {
       const find = (c: ts.Node): void => {
-        if (ts.isPropertyAssignment(c) && c.name.getText(sf) === "onError")
+        if (ts.isPropertyAssignment(c) && c.name.getText(sf) === "onError") {
+          handlers++;
           out.push(...readsUnder(sf, c.initializer));
-        else if (ts.isMethodDeclaration(c) && c.name.getText(sf) === "onError")
+        } else if (ts.isMethodDeclaration(c) && c.name.getText(sf) === "onError") {
+          handlers++;
           out.push(...readsUnder(sf, c));
-        else ts.forEachChild(c, find);
+        } else ts.forEachChild(c, find);
       };
       n.arguments.forEach(find);
     }
     ts.forEachChild(n, visit);
   };
   visit(sf);
-  return out.sort((a, b) => a.at - b.at).map((h) => h.text);
+  return { handlers, reads: out.sort((a, b) => a.at - b.at).map((h) => h.text) };
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".next", "e2e", "coverage", ".turbo", "dist"]);
