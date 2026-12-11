@@ -27,3 +27,6 @@ const dayText = (day: string): string => formatDate(new Date(`${day}T00:00:00Z`)
 /** A document dated after the business's start (cutover) day; both days are YYYY-MM-DD. */
 export const afterStartDateMessage = (docDay: string, startDay: string): string =>
   `Dated ${dayText(docDay)}, after your start date of ${dayText(startDay)}. Skipped: enter it in RouteFlow.`;
+
+/** Added to a date question: the file was read, but none of it was stored until the question is answered. */
+export const NOTHING_SAVED_MESSAGE = "Nothing was saved from this file yet.";
