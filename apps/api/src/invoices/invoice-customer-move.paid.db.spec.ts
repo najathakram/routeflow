@@ -245,7 +245,17 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
         paymentGroupId: group,
       } as never,
     });
-    await refuses(s, b.id, "PAYMENT_GROUP");
+    await refuses(
+      s,
+      b.id,
+      "PAYMENT_GROUP",
+      {},
+      {
+        nextStep: null,
+        message:
+          "This payment also covers another invoice, so this invoice stays with the old customer.",
+      },
+    );
     // the shared order: a kept overpay on the same receipt answers EXCESS_KEPT, before PAYMENT_GROUP
     await prisma.advancePayment.create({
       data: {

@@ -432,6 +432,10 @@ const isOrderDetail = (d: unknown): d is InvoiceCustomerMoveOrderDetail =>
  * opened from), never by the server's message (B986). Undefined for a reason this client does not know: the caller keeps
  * its own line.
  */
+/** W-1913: PAYMENT_GROUP on a PAID invoice (the new customer paid): it stays, no "bill again". */
+export const INVOICE_CUSTOMER_MOVE_PAID_GROUP_MESSAGE =
+  "This payment also covers another invoice, so this invoice stays with the old customer.";
+
 const PAID_ONLY_REFUSALS: readonly InvoiceCustomerMoveRefusal[] = [
   "WHO_PAID",
   "CARD_OR_ONLINE",
@@ -527,8 +531,11 @@ export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
     (reason === "PAYMENT_RECORDED" || copy.nextStep === "VOID_INVOICE")
   )
     return INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY;
-  if (a.oldName && PAID_ONLY_REFUSALS.includes(reason))
-    copy = { ...copy, message: copy.message.replace(/the old customer/g, a.oldName) };
+  const paidGroup = reason === "PAYMENT_GROUP" && a.status === "PAID";
+  if (paidGroup) copy = { message: INVOICE_CUSTOMER_MOVE_PAID_GROUP_MESSAGE, nextStep: null };
+  const oldName = a.oldName;
+  if (oldName && (paidGroup || PAID_ONLY_REFUSALS.includes(reason)))
+    copy = { ...copy, message: copy.message.replace(/the old customer/g, () => oldName) };
   // A void invoice has no "void it" step left to offer.
   return isVoid && copy.nextStep === "VOID_INVOICE" ? { ...copy, nextStep: null } : copy;
 }

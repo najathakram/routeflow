@@ -1416,6 +1416,20 @@ describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid"
     }
   });
 
+  it("a PAID payment group says the invoice stays; a $& in the name is not expanded", async () => {
+    refuseWith("PAYMENT_GROUP");
+    const inv = {
+      ...(paidWith("CHECK", "DEPOSITED") as object),
+      customer: { id: "c-old", businessName: "Acme $& Old" },
+    } as never;
+    openPaid({ inv });
+    await pickNew();
+    answerAndMove("Acme New paid");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This payment also covers another invoice, so this invoice stays with Acme $& Old.",
+    );
+  });
+
   it("a non-admin keeps today's sentence and no question", () => {
     openPaid({ admin: false });
     expect(screen.queryByText(/Who paid/)).toBeNull();

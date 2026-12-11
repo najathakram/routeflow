@@ -152,6 +152,10 @@ export const MOVE_REFUSAL_COPY: Record<
   },
 };
 
+/** PAYMENT_GROUP on a PAID invoice; pinned equal to the shared `INVOICE_CUSTOMER_MOVE_PAID_GROUP_MESSAGE`. */
+export const MOVE_PAID_GROUP_MESSAGE =
+  "This payment also covers another invoice, so this invoice stays with the old customer.";
+
 /**
  * W-1909: a VOID invoice in a filed tax month. The usual FILED_PERIOD sentence tells the user to void the invoice; a void
  * one is already void. Pinned equal to `INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY` by the parity spec.
@@ -449,6 +453,8 @@ export function refusalError(
   if (reason === "FILED_PERIOD" && status === InvoiceStatus.VOID)
     ({ message, nextStep } = MOVE_VOID_FILED_PERIOD_COPY);
   if (reason === "TARGET_INACTIVE" && targetName) message = moveInactiveMessage(targetName);
+  if (reason === "PAYMENT_GROUP" && status === InvoiceStatus.PAID)
+    ({ message, nextStep } = { message: MOVE_PAID_GROUP_MESSAGE, nextStep: null });
   let step: InvoiceCustomerMoveNextStep | null = nextStep;
   let creditOnly = false;
   if (reason === "NOT_DRAFT") {

@@ -5,6 +5,7 @@ import { MAX_MOVE_REASON, MOVE_PAID_BY_VALUES } from "./dto/change-invoice-custo
 import {
   customerMoveRefusal,
   MOVE_REFUSAL_COPY,
+  MOVE_PAID_GROUP_MESSAGE,
   MOVE_CLOSED_MESSAGE,
   MOVE_EXTERNAL_PAYMENT_COPY,
   MOVE_SENT_PAYMENT_MESSAGE,
@@ -29,6 +30,7 @@ const shared = require("@routeflow/types") as {
   INVOICE_CUSTOMER_MOVE_COPY: Record<string, { message: string; nextStep: string | null }>;
   MAX_INVOICE_CUSTOMER_MOVE_REASON: number;
   INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES: readonly string[];
+  INVOICE_CUSTOMER_MOVE_PAID_GROUP_MESSAGE: string;
   INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY: { message: string; nextStep: string | null };
   invoiceCustomerMoveInactiveMessage: (name: string) => string;
   INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY: { message: string; nextStep: string | null };
@@ -321,6 +323,7 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
 
   it("W-1913: the API-local paid-by tuple and the four new sentences equal the shared ones", () => {
     expect(MOVE_PAID_BY_VALUES).toEqual(shared.INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES);
+    expect(MOVE_PAID_GROUP_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_PAID_GROUP_MESSAGE);
   });
 });
 
