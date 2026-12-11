@@ -191,6 +191,7 @@
 - `apps/web/lib/payment-methods.ts`: `type AnyPaymentMethod`, `{SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, BANK_DATE_LABEL, resolvePaymentMethods, paymentMethodChoices, newPaymentMethod, CHECK_NUMBER_MAX_LENGTH, CHECK_BANK_MAX_LENGTH, PaymentCheckFields, ResolvedPaymentMethods, SelectablePaymentMethod} from @routeflow/types`, `ALL_PAYMENT_METHODS`, `PAYMENT_METHOD_COLORS`, `paymentMethodLabel(method)`
 - `apps/web/lib/payment-submit-key.ts`: `{PAYMENT_KEY_RESOLVED_COPY, PAYMENT_MAY_BE_RECORDED_COPY, PAYMENT_PHOTO_LATER_COPY, finishFoundPayment, forgetPaymentProof, paymentKeyRefusalCopy, paymentKeyScope, paymentMayBeRecordedCopy, rememberPaymentProof, sendWithPaymentKey, PaymentKeyHolder} from @routeflow/types/payment-submit-key`, `usePaymentSubmitKey(isOpen, scope)`
 - `apps/web/lib/pdf-worker.ts`: `pdfWorkerSrc()`
+- `apps/web/lib/plain-qty-text.ts`: `orderLineQtyText(line, word)`
 - `apps/web/lib/plan-gate-lock.ts`: `setRouteLocked(pathname, locked)`, `isRouteLocked(pathname)`
 - `apps/web/lib/plan-gate.ts`: `type PlanGateState`, `interface PlanGateUpgrade`, `interface PlanGateBody`, `parsePlanGate(err)`
 - `apps/web/lib/plan-gated-nav.ts`: `PLAN_GATED_NAV`, `type PlanFlagState`, `planFlagVisible(s)`, `arAgingLink(reports, from)`, `matchPlanGatedRoute(pathname)`, `MODE_GATED_NAV`, `modeGatedVisible(href, modes)`
@@ -233,7 +234,7 @@
 - `apps/web/lib/refund-toast.ts`: `refundSuccessToast(method, res)`
 - `apps/web/lib/refused-text-field.ts`: `refusedTextField(err)`, `focusRefusedContactField(err)`
 - `apps/web/lib/register-mode.ts`: `COUNTER_PATH`, `REGISTER_FALLBACK_PATH`, `isRegisterPath(pathname)`, `isSafeExitPath(p)`, `recordPreviousPath(pathname)`, `readExitTarget()`
-- `apps/web/lib/regulated-format.ts`: `interface RegulatedPickerOption`, `sectionPickerOptions(activeSections, current?)`, `subcategoryPickerOptions(subcategories, currentId?)`, `lastCompletedPeriod(cadence)`, `taxRuleLabel(c)`, `treatmentLabel(t)`, `type ReportRangePreset`, `presetRange(preset, today)`
+- `apps/web/lib/regulated-format.ts`: `interface RegulatedPickerOption`, `sectionPickerOptions(activeSections, current?)`, `subcategoryPickerOptions(subcategories, currentId?)`, `lastCompletedPeriod(cadence, day)`, `taxRuleLabel(c)`, `treatmentLabel(t)`, `type ReportRangePreset`, `presetRange(preset, today)`
 - `apps/web/lib/remembered-at-pack.ts`: `packOf(raw)`, `rememberedAtPack(history, lines, productId, pack?)`
 - `apps/web/lib/repo-links.ts`: `SECURITY_POLICY_URL`
 - `apps/web/lib/report-export.ts`: `exportReportCSV(filename, headers, rows)`, `printReport()`
