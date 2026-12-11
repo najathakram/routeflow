@@ -154,6 +154,16 @@ export const MOVE_EXTERNAL_PAYMENT_COPY: {
 /** Pinned equal to the shared `INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY` / `_UNCLEARED_COPY` / `_WRITTEN_OFF_COPY`. */
 export const MOVE_SENT_PAYMENT_MESSAGE =
   "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then try again.";
+export const MOVE_PAID_REOPEN_MESSAGE =
+  "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment (or refund it), then change the customer.";
+/** NOT_DRAFT with cash, check or card money on it: the sentence for the state (Void payment is hidden on PAID, so reopen first). */
+const externalMoneyMessage = (status: string, sent: boolean, pending: boolean): string => {
+  if (pending) return MOVE_UNCLEARED_MESSAGE;
+  if (sent) return MOVE_SENT_PAYMENT_MESSAGE;
+  return status === InvoiceStatus.PAID
+    ? MOVE_PAID_REOPEN_MESSAGE
+    : MOVE_EXTERNAL_PAYMENT_COPY.message;
+};
 export const MOVE_UNCLEARED_MESSAGE =
   "A payment on this invoice hasn't cleared yet. Remove it first, or wait until it clears and refund it, then try again.";
 export const MOVE_WRITTEN_OFF_MESSAGE =
@@ -316,7 +326,11 @@ export function refusalError(
   f: CustomerMoveFacts,
 ): never {
   const targetName = f.target.name;
-  const detail = orderDetailOf(f);
+  // A void invoice whose order has a live invoice points to that invoice first, whatever state the order is in.
+  const detail =
+    status === InvoiceStatus.VOID && f.order?.otherInvoice && orderDetailOf(f) === "ORDER_STATUS"
+      ? "OTHER_INVOICE"
+      : orderDetailOf(f);
   const external = (f.externalPaid ?? 0) > 0.001;
   let { message, nextStep } = MOVE_REFUSAL_COPY[reason];
   if (reason === "FILED_PERIOD" && status === InvoiceStatus.VOID)
@@ -331,9 +345,9 @@ export function refusalError(
     if (status === InvoiceStatus.WRITTEN_OFF)
       ({ message, step } = { message: MOVE_WRITTEN_OFF_MESSAGE, step: null });
     else if (sent && f.livePayments === 0) step = "REVERT_TO_DRAFT";
-    else if (external && sent)
+    else if (external)
       ({ message, step } = {
-        message: f.externalPending ? MOVE_UNCLEARED_MESSAGE : MOVE_SENT_PAYMENT_MESSAGE,
+        message: externalMoneyMessage(status, sent, !!f.externalPending),
         step: null,
       });
     else ({ message, step } = { message: MOVE_CLOSED_MESSAGE, step: "VOID_INVOICE" });

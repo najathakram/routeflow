@@ -7,6 +7,7 @@ import {
   API_ERROR_CODES,
   INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY,
   INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY,
+  INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY,
   INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_NOTICE,
   MAX_INVOICE_CUSTOMER_MOVE_REASON,
@@ -119,6 +120,7 @@ export function ChangeCustomerDialog({
   onNextStep,
   onMoved,
   onUnvoid,
+  onReopen,
   from,
 }: {
   open: boolean;
@@ -132,6 +134,8 @@ export function ChangeCustomerDialog({
   onMoved?: () => void;
   /** W-1909: the page's own unvoid call, for "Unvoid now" after a void invoice moved. */
   onUnvoid?: (v: IdWithAck) => Promise<unknown>;
+  /** The page's Reopen invoice flow, offered on a PAID invoice that holds cash, check or card money. */
+  onReopen?: () => void;
 }) {
   const { toast } = useToast();
   const move = useChangeInvoiceCustomer();
@@ -381,11 +385,28 @@ export function ChangeCustomerDialog({
                   </Button>
                 </>
               );
-            if (held === "uncleared" && sent)
-              return <p>{INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message}</p>;
+            if (held === "uncleared") return <p>{INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message}</p>;
             if (held === "external" && sent)
               return <p>{INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY.message}</p>;
-            if (held === "external" || held === "uncleared" || held === "unknown")
+            if (invoice.status === "PAID" && (held === "external" || held === "unknown"))
+              return (
+                <>
+                  <p>{INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY.message}</p>
+                  {onReopen ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        onClose();
+                        onReopen();
+                      }}
+                    >
+                      Reopen invoice
+                    </Button>
+                  ) : null}
+                </>
+              );
+            if (held === "external" || held === "unknown")
               return <p>{INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY.message}</p>;
             return (
               <>
@@ -529,6 +550,7 @@ export function ChangeCustomerAction({
   onRevert,
   onVoid,
   onUnvoid,
+  onReopen,
 }: {
   invoice: Pick<Invoice, "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments">;
   readOnly: boolean;
@@ -537,6 +559,7 @@ export function ChangeCustomerAction({
   onVoid: () => void;
   /** W-1909: the page's unvoid call, for "Unvoid now" after a void invoice moved. */
   onUnvoid?: (v: IdWithAck) => Promise<unknown>;
+  onReopen?: () => void;
 }) {
   const [open, setOpen] = React.useState(false);
   /** Revert to draft was chosen from this dialog: reopen it once the invoice reads DRAFT, so it is one flow. */
@@ -571,6 +594,7 @@ export function ChangeCustomerAction({
             else onVoid();
           }}
           onUnvoid={onUnvoid}
+          onReopen={onReopen}
         />
       )}
     </>

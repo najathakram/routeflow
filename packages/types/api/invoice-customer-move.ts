@@ -186,6 +186,15 @@ export const INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY: {
     "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then try again.",
   nextStep: null,
 };
+/** A PAID invoice hides Void payment, so the working path starts with Reopen invoice (it keeps the payments, as a draft). */
+export const INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment (or refund it), then change the customer.",
+  nextStep: null,
+};
 export const INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: {
   message: string;
   nextStep: InvoiceCustomerMoveNextStep | null;
@@ -383,9 +392,11 @@ export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
   if (reason === "NOT_DRAFT" && a.externalPayment === true)
     return a.paymentUncleared === true
       ? INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY
-      : a.status === "PAID" || a.status === "PARTIAL"
-        ? INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY
-        : INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY;
+      : a.status === "PAID"
+        ? INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY
+        : a.status === "PARTIAL"
+          ? INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY
+          : INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY;
   if (reason === "ORDER_LINKED" && a.detail === "OTHER_INVOICE" && isVoid) {
     // The order's live invoice is the one to change; this void one stays as a record (never "void the extra invoice").
     const o = a.otherInvoice;

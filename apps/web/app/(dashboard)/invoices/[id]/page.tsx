@@ -2060,6 +2060,7 @@ export default function InvoiceDetailPage() {
                       setIsRevertToDraftOpen(true);
                     }}
                     onVoid={() => setIsVoidOpen(true)}
+                    onReopen={() => setIsReopenOpen(true)}
                     onUnvoid={(v) => unvoid.mutateAsync(v)} // W-1909: Unvoid now, after a void invoice moved
                   />
                 </p>

@@ -1,6 +1,7 @@
 import { InvoiceStatus } from "@prisma/client";
 import {
   MOVE_CLOSED_MESSAGE,
+  MOVE_PAID_REOPEN_MESSAGE,
   MOVE_EXTERNAL_PAYMENT_COPY,
   MOVE_SENT_PAYMENT_MESSAGE,
   MOVE_UNCLEARED_MESSAGE,
@@ -120,5 +121,45 @@ describe("a refusal never names a step the server refuses", () => {
     const order = { status: "CONFIRMED", otherLiveInvoices: 0 };
     const b = body("ORDER_LINKED" as never, "VOID", facts({ order: order as never }));
     expect(b).toMatchObject({ detail: "ORDER_STATUS", orderStatus: "CONFIRMED" });
+  });
+
+  it("a PAID invoice with cash names Reopen invoice first (Void payment is hidden on PAID); PARTIAL keeps Void payment", () => {
+    const rows = [{ method: "CASH", amount: 25, status: "PAID" }];
+    const f = facts({ livePayments: 1, externalPaid: externalPaidOn(rows) });
+    expect(body("NOT_DRAFT" as never, "PAID", f)).toMatchObject({
+      message: MOVE_PAID_REOPEN_MESSAGE,
+      nextStep: null,
+      externalPayment: true,
+    });
+    expect(body("NOT_DRAFT" as never, "PARTIAL", f)).toMatchObject({
+      message: MOVE_EXTERNAL_PAYMENT_COPY.message,
+    });
+  });
+
+  it("a post-dated check that has not cleared gets the uncleared sentence on a PAID or PARTIAL invoice too", () => {
+    const rows = [{ method: "CHECK", amount: 25, status: "PENDING" }];
+    const f = facts({
+      livePayments: 1,
+      externalPaid: externalPaidOn(rows),
+      externalPending: true,
+    });
+    for (const status of ["PAID", "PARTIAL"])
+      expect(body("NOT_DRAFT" as never, status, f)).toMatchObject({
+        message: MOVE_UNCLEARED_MESSAGE,
+        paymentUncleared: true,
+      });
+  });
+
+  it("a void invoice whose order has a live invoice points to it even while the order is still open", () => {
+    const order = {
+      status: "PENDING",
+      otherLiveInvoices: 1,
+      otherInvoice: { id: "inv-live", invoiceNumber: "INV-0042" },
+    };
+    const b = body("ORDER_LINKED" as never, "VOID", facts({ order: order as never }));
+    expect(b).toMatchObject({
+      detail: "OTHER_INVOICE",
+      otherInvoice: { id: "inv-live", invoiceNumber: "INV-0042" },
+    });
   });
 });

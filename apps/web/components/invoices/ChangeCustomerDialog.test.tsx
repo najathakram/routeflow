@@ -766,11 +766,16 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       );
     });
 
-    it("a PAID or PARTIAL invoice with cash, check or card money names the real control, Void payment, and offers no Void button", () => {
-      for (const status of ["PAID", "PARTIAL"]) {
-        const c = invoiceCustomerMoveCopy({ reason: "NOT_DRAFT", status, externalPayment: true });
-        expect(c?.message).toContain("Void payment");
-        expect(c?.nextStep).toBeNull();
+    it("shared copy: PAID names Reopen invoice first; PARTIAL names Void payment; an uncleared check says so on both", () => {
+      const copy = (status: string, extra = {}) =>
+        invoiceCustomerMoveCopy({ reason: "NOT_DRAFT", status, externalPayment: true, ...extra });
+      expect(copy("PAID")?.message).toContain("reopen the invoice, use Void payment");
+      expect(copy("PARTIAL")?.message).toContain("Void payment");
+      for (const status of ["PAID", "PARTIAL", "SENT"]) {
+        expect(copy(status, { paymentUncleared: true })?.message).toBe(
+          INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message,
+        );
+        expect(copy(status)?.nextStep).toBeNull();
       }
     });
 
@@ -858,28 +863,55 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
   // The W-1913 panel's User advocate found this dead end: voidInvoice refuses cash, check and card money.
   const EXTERNAL =
     "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then void the invoice and create a new one for the right customer.";
-  it.each(["PAID", "PARTIAL"])(
-    "%s with cash, check or card money recorded: the real next step, and no Void button",
-    (status) => {
-      renderWithProviders(
+  const PAID_REOPEN =
+    "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment (or refund it), then change the customer.";
+  const withMoney = (status: string, payments: unknown[]) =>
+    ({ ...(invoice as object), status, payments }) as never;
+  it("PARTIAL with cash, check or card money recorded: Void payment is on the page, and no Void button", () => {
+    renderWithProviders(
+      <ChangeCustomerAction
+        invoice={withMoney("PARTIAL", [{ method: "CASH", status: "PAID" }])}
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(screen.getByText(EXTERNAL)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
+  });
+  it("PAID with cash, check or card money: the page hides Void payment, so the sentence starts with Reopen invoice, and the button is here", () => {
+    const onReopen = jest.fn();
+    renderWithProviders(
+      <ChangeCustomerAction
+        invoice={withMoney("PAID", [{ method: "CASH", status: "PAID" }])}
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+        onReopen={onReopen}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(screen.getByText(PAID_REOPEN)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Reopen invoice" }));
+    expect(onReopen).toHaveBeenCalledTimes(1);
+  });
+  it("a PAID or PARTIAL invoice with a post-dated check that has not cleared gets the 'hasn't cleared yet' sentence", () => {
+    for (const status of ["PAID", "PARTIAL"]) {
+      const { unmount } = renderWithProviders(
         <ChangeCustomerAction
-          invoice={
-            {
-              ...(invoice as object),
-              status,
-              payments: [{ method: "CASH", status: "PAID" }],
-            } as never
-          }
+          invoice={withMoney(status, [{ method: "CHECK", status: "PENDING" }])}
           readOnly={false}
           onRevert={jest.fn()}
           onVoid={jest.fn()}
         />,
       );
       fireEvent.click(screen.getByRole("button", { name: "Change" }));
-      expect(screen.getByText(EXTERNAL)).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
-    },
-  );
+      expect(screen.getByText(INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message)).toBeInTheDocument();
+      unmount();
+    }
+  });
 
   it("a draft refused for money received (externalPayment) shows the same sentence and no Void button", async () => {
     mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>

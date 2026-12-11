@@ -252,6 +252,38 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       expect(voided.id).toBeTruthy();
     });
 
+    const PAID_REOPEN =
+      "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment (or refund it), then change the customer.";
+    it("W-1909 PR-2 round 4: a PAID invoice with cash follows the named steps (reopen, Void payment, change the customer) to a move", async () => {
+      const p = await seed("paid-steps", { status: "PAID", lines: [PLAIN] });
+      const b = await customerOf(p);
+      const pmt = await prisma.invoicePayment.create({
+        data: {
+          invoiceId: p.inv.id,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          tenantId: p.tenantId,
+        } as never,
+      });
+      await refuses(p, b.id, "NOT_DRAFT", {
+        message: PAID_REOPEN,
+        nextStep: null,
+        externalPayment: true,
+      });
+      await run(p.tenantId, () =>
+        h.ctx.invoicesService.reopenInvoice(p.inv.id, p.actor("TENANT_ADMIN")),
+      );
+      expect((await prisma.invoice.findUniqueOrThrow({ where: { id: p.inv.id } })).status).toBe(
+        "DRAFT",
+      );
+      await run(p.tenantId, () =>
+        h.ctx.invoicesService.deletePayment(p.inv.id, pmt.id, p.actor("TENANT_ADMIN") as never),
+      );
+      await move(p, b.id);
+      expect(await customerIdOf(p)).toBe(b.id);
+    });
+
     it("W-1909 PR-2 dead end (W-1913 panel User advocate): money received never sends the user to a void that voidInvoice refuses", async () => {
       const ext =
         "A payment is recorded on this invoice. To move it, first use Void payment on it (or refund it), then void the invoice and create a new one for the right customer.";
@@ -278,7 +310,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       const p = await seed("ext-paid", { status: "PAID", lines: [PLAIN] });
       await pay(p, "CHECK");
       await refuses(p, (await customerOf(p)).id, "NOT_DRAFT", {
-        message: ext,
+        message: PAID_REOPEN,
         nextStep: null,
         externalPayment: true,
       });
