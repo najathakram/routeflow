@@ -13,7 +13,16 @@ export interface ChangeInvoiceCustomerRequest {
   /** After a 409 RESTRICTION_WARNING for the new customer: the same acknowledgement every staff write resends. */
   restrictionOverrides?: Array<{ lineKey: string; reason: string }>;
   warningHash?: string;
+  /** W-1913: a PAID invoice moves only when an admin answers who paid; only NEW_CUSTOMER moves it. No default. */
+  paidBy?: InvoiceCustomerMovePaidBy;
 }
+
+export const INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES = [
+  "NEW_CUSTOMER",
+  "OLD_CUSTOMER",
+  "NOT_SURE",
+] as const;
+export type InvoiceCustomerMovePaidBy = (typeof INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES)[number];
 
 export const MAX_INVOICE_CUSTOMER_MOVE_REASON = 500;
 
@@ -24,6 +33,10 @@ export const MAX_INVOICE_CUSTOMER_MOVE_REASON = 500;
 export const INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES = [
   "STALE",
   "NOT_DRAFT",
+  "WHO_PAID",
+  "CARD_OR_ONLINE",
+  "EXCESS_KEPT",
+  "PAID_MONEY_LINKED",
   "ORDER_LINKED",
   "DELIVERY_BATCH",
   "PAYMENT_RECORDED",
@@ -41,7 +54,7 @@ export type InvoiceCustomerMoveRefusal = (typeof INVOICE_CUSTOMER_MOVE_REFUSAL_V
 
 /** The step a refusal offers as a button, when one exists today. OPEN_INVOICE is the order page's: it never links to itself. */
 export type InvoiceCustomerMoveNextStep =
-  "REVERT_TO_DRAFT" | "OPEN_ORDER" | "OPEN_INVOICE" | "VOID_INVOICE";
+  "REVERT_TO_DRAFT" | "OPEN_ORDER" | "OPEN_INVOICE" | "VOID_INVOICE" | "CREDIT_MEMO";
 
 /**
  * W-1909 PR-2: the rule of the order that refused, sent as `detail` on an ORDER_LINKED body, first failing rule in the
@@ -78,6 +91,26 @@ export const INVOICE_CUSTOMER_MOVE_COPY: Readonly<
   NOT_DRAFT: {
     message: "Only a draft invoice can change customer. Return it to draft first.",
     nextStep: "REVERT_TO_DRAFT",
+  },
+  WHO_PAID: {
+    message:
+      "Money the old customer paid can't move to the new customer. Issue a credit memo to the old customer, then bill the new customer on a new invoice.",
+    nextStep: "CREDIT_MEMO",
+  },
+  CARD_OR_ONLINE: {
+    message:
+      "A card or online payment is recorded on this invoice, so it can't move. Issue a credit memo to the old customer, then bill the right customer on a new invoice.",
+    nextStep: "CREDIT_MEMO",
+  },
+  EXCESS_KEPT: {
+    message:
+      "Part of a payment on this invoice was kept as credit for the customer, so it can't move. Issue a credit memo to the old customer, then bill the right customer on a new invoice.",
+    nextStep: "CREDIT_MEMO",
+  },
+  PAID_MONEY_LINKED: {
+    message:
+      "A credit, refund, bounced check, bounce fee or write-off is recorded on this invoice, so it can't move. Create a new invoice for the right customer.",
+    nextStep: null,
   },
   ORDER_LINKED: {
     message:
@@ -513,3 +546,15 @@ export const INVOICE_CUSTOMER_MOVE_ADMIN_HINT = "An admin can move it in one ste
 /** The reason field of the one-step move: required (apple-ux P10). */
 export const INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE = "For example: billed to the wrong account";
 export const INVOICE_CUSTOMER_MOVE_REASON_HINT = "Add a reason to continue.";
+
+/** W-1913: Who paid (asked with no default); only NEW_CUSTOMER moves a PAID invoice. */
+export const invoiceCustomerMoveWhoPaidQuestion = (amount: string): string => `Who paid ${amount}?`;
+export const INVOICE_CUSTOMER_MOVE_PAID_BY_LABELS: Record<InvoiceCustomerMovePaidBy, string> = {
+  NEW_CUSTOMER: "The new customer",
+  OLD_CUSTOMER: "The old customer",
+  NOT_SURE: "Not sure",
+};
+export const INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT =
+  "To find out, open the payment on the invoice and see who it was received from.";
+export const invoiceCustomerMoveCheckNotice = (newName: string): string =>
+  `If this check bounces later, the fee and the balance will be on ${newName}.`;

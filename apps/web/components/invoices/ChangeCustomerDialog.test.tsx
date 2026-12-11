@@ -1317,3 +1317,54 @@ describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () =>
     expect(screen.getByRole("button", { name: "Revert to draft" })).toBeInTheDocument();
   });
 });
+
+describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid", () => {
+  const paidInvoice = {
+    ...(invoice as object),
+    status: "PAID",
+    payments: [{ id: "p1", status: "PAID", method: "CHECK", amount: 100 }],
+  } as never;
+  const openPaid = (canMoveSent: boolean) =>
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={paidInvoice}
+        onNextStep={jest.fn()}
+        canMoveSent={canMoveSent}
+      />,
+    );
+
+  it("PAID shows Who paid with no default and the check sentence; Move waits for the answer and a reason", async () => {
+    openPaid(true);
+    await pickNew();
+    expect(screen.getByText("Who paid $100.00?")).toBeInTheDocument();
+    for (const name of ["The new customer", "The old customer", "Not sure"])
+      expect(screen.getByRole("radio", { name })).toHaveAttribute("aria-checked", "false");
+    expect(
+      screen.getByText("If this check bounces later, the fee and the balance will be on Acme New."),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Not sure" }));
+    expect(screen.getByText(/open the payment on the invoice/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "The new customer" }));
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(mutate.mock.calls.at(-1)?.[0]).toMatchObject({
+      paidBy: "NEW_CUSTOMER",
+      reason: "wrong account",
+    });
+  });
+
+  it("a credit memo refusal offers the Give credit step; a non-admin keeps today's sentence and no question", () => {
+    openPaid(false);
+    expect(screen.queryByText(/Who paid/)).toBeNull();
+    expect(screen.queryByLabelText("Search customers")).toBeNull();
+    expect(invoiceCustomerMoveCopy({ reason: "WHO_PAID", status: "PAID" })?.nextStep).toBe(
+      "CREDIT_MEMO",
+    );
+  });
+});

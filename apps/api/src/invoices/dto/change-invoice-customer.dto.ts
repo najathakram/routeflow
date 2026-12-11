@@ -1,4 +1,8 @@
-import { IsDateString, IsOptional, IsString, IsUUID, MaxLength } from "class-validator";
+import { IsDateString, IsIn, IsOptional, IsString, IsUUID, MaxLength } from "class-validator";
+import {
+  INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES,
+  type InvoiceCustomerMovePaidBy,
+} from "@routeflow/types";
 import { Trim } from "../../common/transforms/trim.transform";
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
 
@@ -22,4 +26,8 @@ export class ChangeInvoiceCustomerDto extends RestrictionAckDto {
   @MaxLength(MAX_MOVE_REASON)
   @Trim()
   reason?: string;
+
+  @IsOptional()
+  @IsIn([...INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES])
+  paidBy?: InvoiceCustomerMovePaidBy;
 }

@@ -52,7 +52,7 @@ describe("invoice customer move: the API's refusal union equals the shared one",
     const codes = [...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES];
     expect(codes.indexOf("TARGET_INACTIVE")).toBe(codes.indexOf("TARGET_INVALID") + 1);
     expect(codes).not.toContain("REGULATED_HISTORY");
-    expect(codes).toHaveLength(14);
+    expect(codes).toHaveLength(18);
   });
 
   it("W-1909 PR-2: the money-received sentence and the closed-invoice sentence are the shared ones", () => {
@@ -207,7 +207,57 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       f = step(f);
     }
     seen.push(customerMoveRefusal(f)!);
-    expect(seen).toEqual([...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES]);
+    // W-1913: the four PAID-only codes are reached through the PAID admission (next test), not on this path.
+    expect(seen).toEqual(
+      shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES.filter((c) => !PAID_ONLY.includes(c)),
+    );
+  });
+
+  const PAID_ONLY: string[] = ["WHO_PAID", "CARD_OR_ONLINE", "EXCESS_KEPT", "PAID_MONEY_LINKED"];
+  it("W-1913: a PAID invoice (admin, an answer) hits its four codes in the shared order, right after NOT_DRAFT", () => {
+    const codes = [...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES];
+    expect(codes.slice(codes.indexOf("NOT_DRAFT") + 1, codes.indexOf("NOT_DRAFT") + 5)).toEqual(
+      PAID_ONLY,
+    );
+    const paid: CustomerMoveFacts = {
+      ...CLEAN,
+      status: "PAID",
+      actorIsAdmin: true,
+      paidBy: "OLD_CUSTOMER",
+      paidMoney: {
+        cardOrOnline: true,
+        groupTouchesOther: false,
+        excessKept: true,
+        linkedMoney: true,
+      },
+    };
+    expect(customerMoveRefusal(paid)).toBe("WHO_PAID");
+    expect(customerMoveRefusal({ ...paid, paidBy: "NEW_CUSTOMER" })).toBe("CARD_OR_ONLINE");
+    const m = paid.paidMoney!;
+    expect(
+      customerMoveRefusal({
+        ...paid,
+        paidBy: "NEW_CUSTOMER",
+        paidMoney: { ...m, cardOrOnline: false },
+      }),
+    ).toBe("EXCESS_KEPT");
+    expect(
+      customerMoveRefusal({
+        ...paid,
+        paidBy: "NEW_CUSTOMER",
+        paidMoney: { ...m, cardOrOnline: false, excessKept: false },
+      }),
+    ).toBe("PAID_MONEY_LINKED");
+    expect(
+      customerMoveRefusal({
+        ...paid,
+        paidBy: "NEW_CUSTOMER",
+        paidMoney: { ...m, cardOrOnline: false, excessKept: false, linkedMoney: false },
+      }),
+    ).toBeNull();
+    // no answer, or not an admin: today's refusal, unchanged
+    expect(customerMoveRefusal({ ...paid, paidBy: null, paidMoney: undefined })).toBe("NOT_DRAFT");
+    expect(customerMoveRefusal({ ...paid, actorIsAdmin: false })).toBe("NOT_DRAFT");
   });
 });
 
@@ -252,7 +302,7 @@ describe("W-1915: PAYMENT_GROUP, a payment group stays one customer's receipt", 
     expect(MOVE_REFUSAL_COPY.PAYMENT_GROUP).toEqual(
       shared.INVOICE_CUSTOMER_MOVE_COPY.PAYMENT_GROUP,
     );
-    expect(codes).toHaveLength(14);
+    expect(codes).toHaveLength(18);
   });
 
   it("W-1915: sharedReceiptRows > 0 refuses PAYMENT_GROUP on a DRAFT and on a VOID invoice", () => {
