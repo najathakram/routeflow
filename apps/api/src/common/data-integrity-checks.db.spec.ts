@@ -9,6 +9,8 @@
  * W-1797 PR-3: four read-only write-off checks (second section at the end of this file).
  *   payment-unrecorded              (W-1503 K2a, I5) a row with no recordedVia written AFTER the tenant's first live-stamped row fires;
  *                                    a stamped row, and an older null row (the self-test row, written before the cut), are clean
+ *   payment-void-unstamped          (W-1503 K2a, I6) a VOID row with no voidReason dated after the tenant's first stamped void fires;
+ *                                    an older one, and a stamped one, are clean
  *
  * Runs only under `npm run local:test:db`. Tenants are throwaway `qa-w1505-<run>-<n>` slugs approved by `assertTestTenant`;
  * afterAll deletes what this run made.
@@ -35,6 +37,7 @@ const CHECKS = [
   "payment-group-mixed-tenant",
   "buyer-request-group-overapplied",
   "payment-unrecorded",
+  "payment-void-unstamped",
 ] as const;
 const WRITEOFF_CHECKS = [
   "writeoff-events-differ-from-balance",
@@ -56,6 +59,7 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
   let a: T;
   let b: T;
   let c: T; // W-1797 PR-3 tenant
+  let d: T; // W-1503 K2a I6 tenant
   let rawLines: Record<string, string[]> = {};
 
   beforeAll(async () => {
@@ -67,6 +71,21 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     a = await seedTenant("a");
     b = await seedTenant("b");
     c = await seedTenant("c");
+    d = await seedTenant("d");
+
+    // payment-void-unstamped (I6): the cut is the tenant's first stamped void (day 10). A VOID row with no reason before it
+    // is the old row (clean); one after it fires; a stamped void, and a bounce dated by bouncedAt, follow the same rule.
+    const day6 = (n: number) => new Date(Date.UTC(2026, 0, n));
+    const inD = await invoice(d, "SENT", 500);
+    fx.pvOld = (await voidAt(d, inD.id, { voidedAt: day6(5) })).id;
+    await voidAt(d, inD.id, { voidedAt: day6(10), voidReason: "STAFF_VOID" });
+    fx.pvFire = (await voidAt(d, inD.id, { voidedAt: day6(11) })).id;
+    fx.pvBounceFire = (await voidAt(d, inD.id, { bouncedAt: day6(12) })).id;
+    fx.pvStamped = (await voidAt(d, inD.id, { voidedAt: day6(13), voidReason: "BOUNCED" })).id;
+    fx.pvBounceOld = (await voidAt(d, inD.id, { bouncedAt: day6(6) })).id; // a bounce before the cut stays clean
+    // tenant a has no stamped void, so no cut of its own: an unstamped void dated AFTER d's cut must stay clean in a's run
+    const pvInvA = await invoice(a, "SENT", 500);
+    fx.pvOtherTenant = (await voidAt(a, pvInvA.id, { voidedAt: day6(20) })).id;
 
     // payment-unrecorded (I5): the cut is the first row stamped by a live surface (day 10). A null row before it is the
     // self-test row (clean); a null row after it fires; a stamped row after it is clean.
@@ -231,6 +250,24 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     });
   }
 
+  function voidAt(
+    t: T,
+    invoiceId: string,
+    over: { voidedAt?: Date; bouncedAt?: Date; voidReason?: string },
+  ) {
+    return prisma.invoicePayment.create({
+      data: {
+        tenantId: t.id,
+        invoiceId,
+        amount: 10,
+        method: "CASH",
+        status: "VOID",
+        recordedVia: "SYSTEM",
+        ...over,
+      } as any,
+    });
+  }
+
   function paymentAt(t: T, invoiceId: string, createdAt: Date, recordedVia: string | null) {
     return prisma.invoicePayment.create({
       data: {
@@ -311,6 +348,19 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     expect(ids).toContain(fx.overReq);
     expect(ids).not.toContain(fx.exactReq);
     expect(ids).not.toContain(fx.cardReq);
+  }, 150_000);
+
+  it("payment-void-unstamped fires on a VOID row with no reason after a stamped void, clean on an old one", () => {
+    const ids = runReport(d.slug)[CHECKS[4]] ?? [];
+    expect(ids).toContain(fx.pvFire);
+    expect(ids).toContain(fx.pvBounceFire); // dated by bouncedAt when voidedAt is null
+    expect(ids).not.toContain(fx.pvStamped);
+    expect(ids).not.toContain(fx.pvOld);
+    expect(ids).not.toContain(fx.pvBounceOld);
+    // the cut is per tenant: d's cut (day 10) never reaches a's row (day 20), and d's rows never enter a's run
+    const inA = runReport(a.slug)[CHECKS[4]] ?? [];
+    expect(inA).not.toContain(fx.pvOtherTenant);
+    expect(inA).not.toContain(fx.pvFire);
   }, 150_000);
 
   // ── W-1797 PR-3: write-off detection counts (ids and amounts only) ──────────────────────────────

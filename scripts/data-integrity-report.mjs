@@ -238,6 +238,25 @@ const CHECKS = [
         AND x."createdAt" > f.first_live ${t}`,
   },
   {
+    name: "payment-void-unstamped",
+    severity: "high",
+    explain:
+      "VOID InvoicePayment with no voidReason, dated after the tenant's first stamped void: a void writer skipped voidedById/voidReason (W-1503 K2a, I6); no money moves",
+    // L-436: voids from before K2a stay unstamped forever, so only a void dated AFTER the tenant's first stamped one counts.
+    // A bounce is dated by bouncedAt (voidedAt stays null), a repair script by voidedAt: COALESCE reads either.
+    sql: (t) => `
+      SELECT x.id, x.amount::float8 AS amount, x.method::text AS method
+      FROM "InvoicePayment" x
+      JOIN (
+        SELECT "tenantId", MIN(COALESCE("voidedAt", "bouncedAt")) AS first_stamped
+        FROM "InvoicePayment"
+        WHERE status = 'VOID' AND "voidReason" IS NOT NULL
+        GROUP BY 1
+      ) f ON f."tenantId" = x."tenantId"
+      WHERE x.status = 'VOID' AND x."voidReason" IS NULL
+        AND COALESCE(x."voidedAt", x."bouncedAt") > f.first_stamped ${t}`,
+  },
+  {
     name: "payment-on-undated-writeoff",
     severity: "high",
     explain:
