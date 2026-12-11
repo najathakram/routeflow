@@ -102,6 +102,9 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
     orderId: null,
     deliveryBatchId: null,
     livePayments: 0,
+    actorIsAdmin: false,
+    anyPaymentRows: false,
+    nsfFeeLine: false,
     sharedReceiptRows: 0,
     creditMemoLinks: 0,
     openPayRequests: 0,
@@ -216,6 +219,9 @@ describe("W-1915: PAYMENT_GROUP, a payment group stays one customer's receipt", 
     orderId: null,
     deliveryBatchId: null,
     livePayments: 0,
+    actorIsAdmin: false,
+    anyPaymentRows: false,
+    nsfFeeLine: false,
     sharedReceiptRows: 0,
     creditMemoLinks: 0,
     openPayRequests: 0,
@@ -257,5 +263,67 @@ describe("W-1915: PAYMENT_GROUP, a payment group stays one customer's receipt", 
     expect(customerMoveRefusal({ ...CLEAN, livePayments: 1, sharedReceiptRows: 1 })).toBe(
       "PAYMENT_RECORDED",
     );
+  });
+});
+
+describe("W-1909 PR-3: the one-step admission (admin, no payment row in any status, no NSF line)", () => {
+  const base: CustomerMoveFacts = {
+    expectedUpdatedAt: "2026-12-07T10:00:00.000Z",
+    updatedAt: new Date("2026-12-07T10:00:00.000Z"),
+    status: "SENT",
+    orderId: null,
+    deliveryBatchId: null,
+    livePayments: 0,
+    actorIsAdmin: true,
+    anyPaymentRows: false,
+    nsfFeeLine: false,
+    sharedReceiptRows: 0,
+    creditMemoLinks: 0,
+    openPayRequests: 0,
+    invoiceGroupId: null,
+    feeForPaymentId: null,
+    legacyDocumentId: null,
+    recurringInvoiceId: null,
+    estimateLinks: 0,
+    claimedCommission: 0,
+    order: null,
+    target: {
+      targetExempt: false,
+      sameCustomer: false,
+      deleted: false,
+      supplierOnly: false,
+      walkIn: false,
+      inactive: false,
+      name: "Acme",
+    },
+    totalsWouldChange: false,
+    filedPeriod: false,
+  };
+
+  it.each(["SENT", "VIEWED", "OVERDUE"])(
+    "%s: an admin with no payment row or NSF line is admitted",
+    (status) => {
+      expect(customerMoveRefusal({ ...base, status })).toBeNull();
+      expect(customerMoveRefusal({ ...base, status, actorIsAdmin: false })).toBe("NOT_DRAFT");
+      expect(customerMoveRefusal({ ...base, status, anyPaymentRows: true })).toBe("NOT_DRAFT");
+      expect(customerMoveRefusal({ ...base, status, nsfFeeLine: true })).toBe("NOT_DRAFT");
+    },
+  );
+
+  it("PARTIAL, PAID and WRITTEN_OFF stay NOT_DRAFT for an admin; DRAFT and VOID never read the admission", () => {
+    for (const status of ["PARTIAL", "PAID", "WRITTEN_OFF"])
+      expect(customerMoveRefusal({ ...base, status })).toBe("NOT_DRAFT");
+    for (const status of ["DRAFT", "VOID"])
+      expect(
+        customerMoveRefusal({ ...base, status, actorIsAdmin: false, anyPaymentRows: true }),
+      ).toBeNull();
+  });
+
+  it("once admitted, every other rule runs in its usual order (no new refusal code)", () => {
+    expect(customerMoveRefusal({ ...base, livePayments: 0, creditMemoLinks: 1 })).toBe(
+      "CREDIT_MEMO_LINKED",
+    );
+    expect(customerMoveRefusal({ ...base, filedPeriod: true })).toBe("FILED_PERIOD");
+    expect(customerMoveRefusal({ ...base, totalsWouldChange: true })).toBe("TOTALS_WOULD_CHANGE");
   });
 });
