@@ -2,6 +2,9 @@ import * as React from "react";
 import { cn } from "@routeflow/ui/web";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import { WriteButton } from "@/lib/read-only-gate";
+import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
+import type { HeldMatches } from "@/lib/api/sellable-customers";
+import { addNewCustomerLabel, noCustomersText } from "@/lib/customer-search-copy";
 
 interface PickerCustomer {
   id: string;
@@ -15,8 +18,8 @@ interface Props<C extends PickerCustomer> {
   results: C[];
   /** The debounced search is non-empty, so "No customers found." is a real answer. */
   searched: boolean;
-  /** W-1908: replaces "No customers found." when inactive customers match the search. */
-  emptyText?: string | null;
+  /** W-1918: the search matched only inactive or suspended customers: ONE row names them, and no Add is offered. */
+  held?: HeldMatches | null;
   /** Escape closes the list but keeps the text (K3). */
   listOpen: boolean;
   onListOpenChange: (open: boolean) => void;
@@ -37,7 +40,7 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
   onValueChange,
   results,
   searched,
-  emptyText,
+  held,
   listOpen,
   onListOpenChange,
   onPick,
@@ -88,20 +91,26 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
           aria-label="Customers"
           className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown"
         >
-          {results.length === 0 && searched && (
-            <li role="status" className="px-3 py-2 text-sm text-navy/70">
-              {emptyText ?? "No customers found."}
+          {results.length === 0 && searched && held && (
+            <li role="presentation">
+              <HeldCustomerRow held={held} />
             </li>
           )}
-          {results.length === 0 && searched && onCreateNew && (
+          {results.length === 0 && searched && !held && (
+            <li role="status" className="px-3 py-2 text-sm text-navy/70">
+              {noCustomersText(value)}
+            </li>
+          )}
+          {results.length === 0 && searched && !held && onCreateNew && (
             <li role="presentation" className="px-3 pb-2">
               <WriteButton
                 type="button"
                 variant="secondary"
                 className="min-h-[44px] w-full"
+                title={addNewCustomerLabel(value).title}
                 onClick={() => onCreateNew(value.trim())}
               >
-                Add &quot;{value.trim()}&quot; as a new customer
+                {addNewCustomerLabel(value).label}
               </WriteButton>
             </li>
           )}

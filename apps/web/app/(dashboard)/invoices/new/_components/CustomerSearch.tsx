@@ -4,7 +4,9 @@ import * as React from "react";
 import { Search, Trash2 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { type Customer } from "@/lib/api/customers";
-import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
+import { useSellableCustomers } from "@/lib/api/sellable-customers";
+import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
+import { noCustomersText } from "@/lib/customer-search-copy";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 
 // The New sale / New invoice customer search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
@@ -31,9 +33,9 @@ export function CustomerSearch({
     return () => clearTimeout(t);
   }, [query]);
 
-  const { data, inactiveMatches, pending } = useSellableCustomers(
+  const { data, heldMatches, pending } = useSellableCustomers(
     { search: debouncedQuery || undefined },
-    { scope },
+    { scope, withSuspended: true },
   );
   const customers: Customer[] = data?.data ?? [];
 
@@ -114,10 +116,10 @@ export function CustomerSearch({
       {open && (
         <div className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg">
           {customers.length === 0 ? (
-            pending ? null : (
-              <p className="px-3 py-2 text-sm text-navy/70">
-                {sellableEmptyText(inactiveMatches) ?? "No customers found."}
-              </p>
+            pending ? null : heldMatches ? (
+              <HeldCustomerRow held={heldMatches} />
+            ) : (
+              <p className="px-3 py-2 text-sm text-navy/70">{noCustomersText(debouncedQuery)}</p>
             )
           ) : (
             <ul id={nav.listId} role="listbox" className="max-h-48 overflow-y-auto">

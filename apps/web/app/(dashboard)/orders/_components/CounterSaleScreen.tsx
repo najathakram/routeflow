@@ -29,7 +29,7 @@ import {
   setCounterCartHasLines,
   setCounterDiscardHook,
 } from "@/lib/counter-cart-signal";
-import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
+import { useSellableCustomers } from "@/lib/api/sellable-customers";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
 import { useCreateDraft } from "@/lib/api/drafts";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
@@ -702,9 +702,9 @@ export function CounterSaleScreen() {
   const {
     data: customersData,
     isFetching: customersFetching,
-    inactiveMatches,
+    heldMatches,
     pending: customersPending,
-  } = useSellableCustomers({ search: customerSearch.trim() || undefined });
+  } = useSellableCustomers({ search: customerSearch.trim() || undefined }, { withSuspended: true });
   const matches = customerSearch.trim() ? (customersData?.data ?? []).slice(0, 6) : [];
   const customersAnswered = customersData !== undefined && !customersFetching && !customersPending;
   // SA-1071 C3: Enter before a typed search has answered picks nothing and says so.
@@ -1871,7 +1871,7 @@ export function CounterSaleScreen() {
               search={customerSearch}
               matches={matches as PickedCustomer[]}
               answered={customersAnswered}
-              emptyText={sellableEmptyText(inactiveMatches)}
+              held={heldMatches}
               disabled={lineLocked}
               onPick={pickCustomer}
               onCreateNew={door.open}
