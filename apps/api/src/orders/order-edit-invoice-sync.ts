@@ -36,6 +36,7 @@ export function restatedOf(rows: ReadonlyArray<any> | null | undefined): Invoice
       toStatus: r.status,
       totalBefore: from.total,
       totalAfter,
+      ...(r.creditCreated ? { creditCreated: r.creditCreated } : {}), // W-1900
     });
   }
   return out;

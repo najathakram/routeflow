@@ -1557,8 +1557,8 @@ export class InvoicesService {
     // NEW total — so an edit that shrinks the order can correctly land PARTIAL or
     // PAID. If the edit drops the total below what's already been paid,
     // recomputeStatus lands PAID and the balanceDue math (findAll/findOne) floors at
-    // 0 — the overpayment itself is surfaced by the existing credit-note workflow,
-    // not by this reconcile. depositDueDate/dueDate are never part of this update —
+    // 0 — the overpayment is left as it is (a LATER item, not the order cut's path:
+    // W-1900 moves a cut's excess to credit only in the restate). depositDueDate/dueDate are never part of this update —
     // they anchor to placement/terms, not to edits, so they're preserved verbatim.
     // F03/R1: CONFIRMED (PAID) payments only.
     const nextStatus = isDepositMirror

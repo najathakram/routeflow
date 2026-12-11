@@ -22,6 +22,7 @@ import {
 import { Button, cn, useToast, EmptyState, Select } from "@routeflow/ui/web";
 import { OPEN_INVOICE_STATUS_LIST } from "@/lib/open-invoice-status";
 import { ToCollectChip } from "@/components/ToCollectChip";
+import { MovedFromLabel } from "@/components/invoices/MovedFromLabel";
 import { FollowUpView } from "./follow-up-view";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
@@ -921,7 +922,14 @@ export default function InvoicesPage() {
               amountLabel="Balance Due"
               amount={fmt(resolveInvoiceListBalance(inv))}
               amountTone={resolveInvoiceListBalanceTone(inv)}
-              subtitle={inv.customer?.businessName ?? "—"}
+              subtitle={
+                <>
+                  <span className="block truncate" title={inv.customer?.businessName ?? undefined}>
+                    {inv.customer?.businessName ?? "—"}
+                  </span>
+                  <MovedFromLabel movedFrom={inv.movedFrom} />
+                </>
+              }
               badges={
                 <>
                   {isCustomer ? (
@@ -1100,6 +1108,7 @@ export default function InvoicesPage() {
                       </td>
                       <td className="px-4 py-3 font-medium text-navy">
                         {inv.customer?.businessName ?? "—"}
+                        <MovedFromLabel movedFrom={inv.movedFrom} />
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex flex-col items-start gap-1">

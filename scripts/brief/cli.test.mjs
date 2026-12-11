@@ -138,3 +138,28 @@ test("start-load hook: silent on CI, when off, and on a garbage payload it still
   const g = runHook({}, "not json");
   assert.equal(g.status, 0);
 });
+
+// W-1955: the builder card and the lead's template carry the three mandatory sections; the reviewer card and the
+// template carry the variation-map paste and the two exact gate lines (what gate-delta.jq counts).
+test("W-1955: builder, reviewer and lead templates carry the mandatory sections and exact gate lines", () => {
+  const read = (...p) => readFileSync(join(REPO, ...p), "utf8");
+  const builder = read("scripts", "brief", "roles", "builder.md");
+  const reviewer = read("scripts", "brief", "roles", "reviewer.md");
+  const templates = read(".claude", "skills", "fleet-lead", "references", "TEMPLATES.md");
+  for (const h of ["## Step 0 (KNOW)", "## Variation map", "## Test per row"]) {
+    assert.ok(builder.includes(h), `builder card: ${h}`);
+    assert.ok(templates.includes(h), `TEMPLATES.md: ${h}`);
+  }
+  assert.match(builder, /graph\.mjs radius/);
+  assert.match(builder, /entry point x role x undo \/ repeat \/ twice x phone width/);
+  const VERDICT = "VERDICT R-#### · seat X · #N at <40-sha> · PASS|FAIL";
+  const BETA = "BETA · #N at <40-sha> · PASS|FAIL";
+  for (const [name, text] of [
+    ["reviewer card", reviewer],
+    ["TEMPLATES.md", templates],
+  ]) {
+    assert.ok(text.includes(VERDICT), `${name}: the exact VERDICT line`);
+    assert.ok(text.includes(BETA), `${name}: the exact BETA line`);
+    assert.match(text, /Variation map/, `${name}: pastes the map`);
+  }
+});

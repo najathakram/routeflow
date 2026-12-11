@@ -498,6 +498,14 @@ export interface StopPod {
   identityCheckRequired: boolean;
   identityVerified: boolean;
   identityType: string | null;
+  /** W-1913 PR-B: set when the stop's order was moved to another customer after delivery. */
+  movedFrom?: {
+    customerId: string | null;
+    customerName: string | null;
+    movedAt: string;
+    movedBy: string | null;
+    reason: string | null;
+  } | null;
 }
 
 export function useStopPod(runId: string, stopId: string, enabled = true) {

@@ -152,6 +152,8 @@ export class StageRunner {
       }));
     } catch (e) {
       if (e instanceof LegacyParseError) {
+        // support trail only: the parser's code and the batch id, never a file name, a cell or a message from the file
+        this.logger.warn(`Import file refused by the reader: ${e.code} (batch ${batchId})`);
         return refuse(STAGE_ISSUE_CODES.FILE_REFUSED, e.message, e.physicalLine);
       }
       throw e;

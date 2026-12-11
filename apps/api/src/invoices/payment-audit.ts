@@ -152,7 +152,7 @@ export function withVoidStamp<D extends { status?: unknown }>(fromStatus: unknow
 export function auditPaymentEdit(
   tx: AuditTx,
   tenantId: string | null | undefined,
-  user: Principal,
+  actor: AuditActor,
   stored: PaymentRow,
   written: Record<string, unknown>,
 ) {
@@ -165,7 +165,7 @@ export function auditPaymentEdit(
     paymentId: stored.id,
     invoiceId: stored.invoiceId,
     groupId: stored.paymentGroupId ?? null,
-    actor: paymentAuditActor(user),
+    actor,
     reason: voiding ? "STAFF_VOID" : null,
     before: stored,
     after: { ...stored, ...set },

@@ -643,6 +643,11 @@ export function CreateEstimateModal({
                 ))}
               {filteredCustomers.length > 0 && customerSearch && (
                 <ul className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
+                  {heldMatches?.exactName && customersAnswered ? (
+                    <li role="presentation">
+                      <HeldCustomerRow held={heldMatches} />
+                    </li>
+                  ) : null}
                   {filteredCustomers.map((c: any) => (
                     <li key={c.id}>
                       <button

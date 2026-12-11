@@ -37,7 +37,7 @@ import { NSF_FEE_DESCRIPTION_PREFIX } from "../sales-agents/commission-math";
 import { InvoiceItemSystemKind } from "./nsf-line";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { roundMoneyOrNull } from "./standalone-payment-writer";
-import { createPaymentRowInTx } from "./payment-row-writer";
+import { createPaymentRowInTx, editPaymentRowInTx } from "./payment-row-writer";
 import { withAfterCommit } from "../common/after-commit";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict } from "../common/tx-retry";
@@ -302,8 +302,7 @@ export async function updatePayment(
             status: newPaymentStatus,
           },
     );
-    await tx.invoicePayment.update({ where: { id: paymentId }, data: written });
-    await payAudit.auditPaymentEdit(tx, deps.prisma.getTenantId(), opts.user, payment, written);
+    await editPaymentRowInTx(tx, deps.prisma.getTenantId(), opts.user, payment, written);
     await guard?.recorded(tx, [paymentId], invoiceId);
     if (newPaymentStatus === "PAID") await flagUnconfirmedOverReserved(tx, inv, paymentId); // W-769: what this confirm displaced
 

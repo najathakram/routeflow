@@ -1,6 +1,6 @@
 import * as React from "react";
 import { renderWithProviders, screen, within } from "@/test-utils/render";
-import { BadDebtsReport } from "./BadDebtsReport";
+import { BadDebtsReport, UNDATED_NOTE } from "./BadDebtsReport";
 
 /**
  * 662 S1: the Bad Debts report prints the API's `periodTotals` and computes nothing. The screen sends no date range, so
@@ -23,8 +23,17 @@ const ui = {
   SkeletonRows: () => <tr />,
 };
 
-const report = (periodTotals: Record<string, number>) => ({
-  data: [],
+const row = (writtenOffAt: string | null) => ({
+  id: "i1",
+  invoiceNumber: "INV-1",
+  customer: { businessName: "Acme" },
+  writtenOffAt,
+  writeOffReason: null,
+  balance: 107,
+});
+
+const report = (periodTotals: Record<string, number>, data: unknown[] = []) => ({
+  data,
   total: 0,
   expense: periodTotals.preTax,
   periodTotals,
@@ -86,7 +95,9 @@ describe("BadDebtsReport (662 S1)", () => {
     mockReport = report({ writtenOff: 107, reinstated: 0, net: 107, preTax: 100, salesTax: 7 });
     renderWithProviders(<BadDebtsReport ui={ui} />);
 
-    expect(screen.getByRole("group", { name: "Write-off totals" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Write-off activity, all dates" }),
+    ).toBeInTheDocument();
   });
 
   it("T10 the totals list is hidden when every figure is 0 and shown when any is not", () => {
@@ -100,5 +111,48 @@ describe("BadDebtsReport (662 S1)", () => {
     renderWithProviders(<BadDebtsReport ui={ui} />);
     expect(screen.getByTestId("bad-debt-period-totals")).toBeInTheDocument();
     expect(screen.getByText("Reinstated")).toBeInTheDocument();
+  });
+
+  it("T11 a sales tax figure alone still shows the list, with its one line", () => {
+    mockReport = report({ writtenOff: 0, reinstated: 0, net: 0, preTax: 0, salesTax: 7 });
+    renderWithProviders(<BadDebtsReport ui={ui} />);
+
+    expect(screen.getByTestId("bad-debt-period-totals")).toBeInTheDocument();
+    expect(screen.getByText("Sales tax in written-off balances")).toBeInTheDocument();
+    expect(screen.getByText("$7.00")).toBeInTheDocument();
+    expect(screen.queryByText("Reinstated")).not.toBeInTheDocument();
+  });
+
+  it("T12 the totals are captioned as all-dates figures and set apart from Total Bad Debts", () => {
+    mockReport = report({ writtenOff: 107, reinstated: 0, net: 107, preTax: 100, salesTax: 7 });
+    renderWithProviders(<BadDebtsReport ui={ui} />);
+
+    expect(screen.getByText("Write-off activity, all dates")).toBeInTheDocument();
+    expect(screen.getByText("The figures below add up every dated write-off.")).toBeInTheDocument();
+    expect(screen.queryByText(/Total Bad Debts is what/)).not.toBeInTheDocument();
+  });
+
+  it("T12b with rows and reinstatements the footnote names both", () => {
+    mockReport = report(
+      { writtenOff: 53.5, reinstated: 107, net: -53.5, preTax: -50, salesTax: -3.5 },
+      [row("2026-01-02T00:00:00.000Z")],
+    );
+    renderWithProviders(<BadDebtsReport ui={ui} />);
+
+    expect(
+      screen.getByText(
+        "Total Bad Debts is what's still unpaid on written-off invoices. The figures below add up every dated write-off and reinstatement.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(UNDATED_NOTE)).not.toBeInTheDocument();
+  });
+
+  it("T12c the undated-row note shows only when a listed row has no date", () => {
+    mockReport = report({ writtenOff: 107, reinstated: 0, net: 107, preTax: 100, salesTax: 7 }, [
+      row(null),
+    ]);
+    renderWithProviders(<BadDebtsReport ui={ui} />);
+
+    expect(screen.getByText(new RegExp(UNDATED_NOTE.replace(".", "\\.")))).toBeInTheDocument();
   });
 });

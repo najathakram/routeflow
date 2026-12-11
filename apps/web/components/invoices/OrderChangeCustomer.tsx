@@ -4,12 +4,15 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@routeflow/ui/web";
 import { useInvoice } from "@/lib/api/invoices";
+import { useOptionalAuth } from "@/lib/auth-context";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { ChangeCustomerDialog } from "./ChangeCustomerDialog";
 
 interface OrderForMove {
   status: string;
   counterSale?: boolean | null;
+  /** Set when the order sits on a delivery stop (W-1913 PR-B): only an admin moves it. */
+  routeRunStopId?: string | null;
   invoices?: Array<{ id: string; status: string }>;
 }
 
@@ -29,7 +32,11 @@ export function OrderChangeCustomer({ order }: { order: OrderForMove }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const denied = useDeniedGroups().includes("FINANCE");
-  const invoiceId = denied ? null : movableDraftOf(order);
+  const role = useOptionalAuth()?.user?.role; // fails closed outside an AuthProvider
+  const routed = !!order.routeRunStopId;
+  // W-1913 PR-B: moving a delivered route order is for admins only (the server says 403 otherwise).
+  const adminOnly = routed && role !== "TENANT_ADMIN" && role !== "SUPER_ADMIN";
+  const invoiceId = denied || adminOnly ? null : movableDraftOf(order);
   const { data: invoice } = useInvoice(invoiceId ?? "");
   if (!invoiceId || !invoice) return null;
   return (
@@ -43,6 +50,7 @@ export function OrderChangeCustomer({ order }: { order: OrderForMove }) {
           onClose={() => setOpen(false)}
           invoice={invoice}
           from="order"
+          routed={routed}
           onNextStep={() => router.push(`/invoices/${invoiceId}`)}
         />
       )}

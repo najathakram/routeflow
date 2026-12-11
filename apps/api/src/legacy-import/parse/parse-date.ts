@@ -49,7 +49,7 @@ export function allowedDateOrder(v: unknown): DateOrder | undefined {
 
 /** A file that is day-first in some rows and month-first in others: no choice can fix it. */
 export const DATE_ORDER_CONFLICT_MESSAGE =
-  "Some dates in this file are day first and some are month first. Fix them in QuickBooks, then upload again.";
+  "Some dates in this file are day first and some are month first. Fix them in your accounting software, then upload again.";
 
 /** Why a file the data cannot settle is not read: the one sentence a staff member answers. */
 export const DATE_ORDER_ASK = "How are dates written in this file?";

@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { Readable } from "stream";
 import { StageRunner } from "./stage-runner";
 import { hashJobToken } from "./stage-job";
@@ -98,10 +99,25 @@ describe("SA-1343 (f): file encodings in the staging job", () => {
     expect(calls[0].issues).toEqual([
       expect.objectContaining({
         code: STAGE_ISSUE_CODES.FILE_REFUSED,
-        message: `We can't read this file. Save it as CSV from QuickBooks, then upload it again.`,
+        message: `We can't read this file. Save it as CSV from your accounting software, then upload it again.`,
       }),
     ]);
     expect(h.downloadStream).toHaveBeenCalledTimes(1);
+  });
+
+  it("a refused file logs the parser code and the batch id, and staff never see the code (W-1938)", async () => {
+    const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    try {
+      const h = harness(Buffer.from(csvText(rows), "utf16le"));
+      await h.run();
+      const logged = warn.mock.calls.map((c) => String(c[0]));
+      expect(logged.some((m) => m.includes("INVALID_UTF8") && m.includes("b-1"))).toBe(true);
+      expect(logged.join(" ")).not.toContain("Caf");
+      const message = (h.stageFile.mock.calls[0]![0] as any).issues[0].message as string;
+      expect(message).not.toContain("INVALID_UTF8");
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("a UTF-16 file without a BOM (valid UTF-8 bytes with NULs) is refused too", async () => {
@@ -112,7 +128,7 @@ describe("SA-1343 (f): file encodings in the staging job", () => {
     expect(calls[0].documents).toEqual([]);
     expect(calls[0].issues[0]).toMatchObject({ code: STAGE_ISSUE_CODES.FILE_REFUSED });
     expect(calls[0].issues[0].message).toBe(
-      "We can't read this file. Save it as CSV from QuickBooks, then upload it again.",
+      "We can't read this file. Save it as CSV from your accounting software, then upload it again.",
     );
   });
 
@@ -254,7 +270,7 @@ describe("W-1437 PR-1: one named rule for UTF-8 versus Windows-1252, nothing gue
     const h = harness(Buffer.from("a,b\r\n1,2\r\n", "utf16le"));
     expect((await h.run()).failedFiles).toBe(1);
     expect((h.stageFile.mock.calls[0]![0] as any).issues[0].message).toContain(
-      "Save it as CSV from QuickBooks",
+      "Save it as CSV from your accounting software",
     );
   });
 

@@ -6,7 +6,7 @@ import type { SubscriptionView } from "@routeflow/types";
 import { CounterSaleScreen } from "./CounterSaleScreen";
 
 /**
- * W-1918 round 2 (S3): the Counter screen with a held (inactive) match. The inline Add hides only on an exact business name; the New customer button is always there. Scaffold: CounterSaleScreen.new-customer.test.tsx. (W-1041 original note: a customer made inside the sale. The empty search offers `Add "<typed>" as a new
+ * W-1918 round 2 (S3): the Counter screen with a held (inactive) match. The inline Add and the New customer button hide only on an exact business name (W-1935). Scaffold: CounterSaleScreen.new-customer.test.tsx. (W-1041 original note: a customer made inside the sale. The empty search offers `Add "<typed>" as a new
  * customer`, "New customer" in the buyer question opens the same window, a save picks the new customer (the cart stays
  * and re-prices, Pay waits for the answer) and a cancel changes nothing. Read-only hides the way in for good.
  */
@@ -48,6 +48,7 @@ jest.mock("@/lib/api/drafts", () => ({
 }));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 let mockInactiveRows: unknown[] = [];
+let mockActiveRows: unknown[] = [];
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
   useDeniedGroups: () => [],
@@ -55,6 +56,8 @@ jest.mock("@/lib/api/my-permissions", () => ({
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: (p: { status?: string }, o?: { enabled?: boolean }) => {
     if (o?.enabled === false) return { data: undefined };
+    if (p.status === "ACTIVE")
+      return { data: { data: mockActiveRows, meta: { total: mockActiveRows.length } } };
     if (p.status === "INACTIVE")
       return { data: { data: mockInactiveRows, meta: { total: mockInactiveRows.length } } };
     return { data: { data: [], meta: { total: 0 } } };
@@ -141,14 +144,23 @@ const search = (text: string) =>
 describe("CounterSaleScreen: a held match (W-1918)", () => {
   beforeEach(() => {
     mockInactiveRows = [{ id: "c-acme", businessName: "Acme Foods" }];
+    mockActiveRows = [];
   });
 
-  it("exact name: held row, no inline Add, New customer still shown", async () => {
+  it("W-1934: an active partial match does not bring New customer back on an exact held name", async () => {
+    mockActiveRows = [{ id: "c-w", businessName: "Acme Foods Wholesale", isWalkIn: false }];
+    renderWithProviders(<CounterSaleScreen />);
+    search("acme foods");
+    expect(await screen.findByText("Acme Foods Wholesale")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New customer" })).toBeNull();
+  });
+
+  it("exact name: held row, no inline Add, New customer hidden", async () => {
     renderWithProviders(<CounterSaleScreen />);
     search("acme foods");
     expect(await screen.findByText("Acme Foods is inactive.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /as a new customer/ })).toBeNull();
-    expect(screen.getByRole("button", { name: "New customer" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New customer" })).toBeNull();
   });
 
   it("partial name: held row, the inline Add, and New customer", async () => {

@@ -5,7 +5,7 @@ import { overdueCutoff } from "../common/calendar-date";
 import { customerInvoiceList } from "../common/staff-only-fields";
 import type { ListInvoicesDto } from "./dto/list-invoices.dto";
 import { computeDepositFields } from "./deposit-fields";
-import { revisedAtByInvoice } from "./invoice-detail-read";
+import { listAuditFacts } from "./invoice-moved-from";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { listRowFlags } from "./invoice-row-flags";
 import { splitConfirmed } from "./payment-predicates";
@@ -99,9 +99,16 @@ export async function listInvoices(
   // directly would treat a due date of "2026-05-01" (midnight UTC) as overdue
   // any time after midnight UTC on that date, regardless of local timezone.
   // Business rule: grace period extends through the end of the due date.
-  const revisedAt = await revisedAtByInvoice(
+  // ONE audit read for the page: each row's revisedAt, and (staff only, W-1949) "Moved from {A}" (invoice-moved-from.ts).
+  // A buyer is a CUSTOMER, or the buyer portal's OPERATOR pseudo-user (`type: "BUYER"`): no move rows, no name read.
+  const isBuyer = user?.role === UserRole.CUSTOMER || user?.type === "BUYER";
+  const tenantId = deps.prisma.getTenantId();
+  const { revisedAt, movedFrom } = await listAuditFacts(
+    deps.prisma,
     deps.prisma.forTenant(),
-    data.map((i) => i.id),
+    tenantId,
+    data,
+    !isBuyer,
   );
   const overdueBy = overdueCutoff(new Date(), tz);
   const todayIso = overdueBy.toISOString().slice(0, 10); // the tenant's day, like isOverdue (and the deposit check)
@@ -133,6 +140,7 @@ export async function listInvoices(
       pendingAmount: pendingAmountOf(inv.payments), // P-30: shown beside balanceDue, never subtracted
       overpaidBy: overpaidByOf(inv.total, paidAmount), // SA-763r P-3
       revisedAt: revisedAt.get(inv.id) ?? null,
+      ...(!isBuyer && tenantId ? { movedFrom: movedFrom.get(inv.id) ?? null } : {}),
       paidAmount,
       creditApplied,
       advanceApplied,

@@ -1778,7 +1778,9 @@ export function CounterSaleScreen() {
                 buyerChoice.chooseWalkIn();
               }}
               onNewCustomer={
-                noMatchAddShows(matches.length, customerSearch, customersAnswered) && !heldMatches
+                (noMatchAddShows(matches.length, customerSearch, customersAnswered) &&
+                  !heldMatches) ||
+                heldMatches?.exactName
                   ? undefined
                   : (opener) => door.open("", opener)
               }
