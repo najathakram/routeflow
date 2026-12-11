@@ -71,6 +71,9 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     expect(use?.status).toBe("VOID");
     expect(await voidReason(s, use!.id)).toEqual(["SOURCE_VOIDED"]);
     expect(await voidReason(s, s.rowA.id)).toEqual(["STAFF_VOID"]);
+    // K2a: the COLUMN carries the same reason, on the use and on the receipt itself
+    expect((await s.pay(use!.id)).voidReason).toBe("SOURCE_VOIDED");
+    expect((await s.pay(s.rowA.id)).voidReason).toBe("STAFF_VOID");
     const advance = await s.ap();
     expect(n(advance.balance)).toBe(0);
     expect(advance.reference).toMatch(/:REVERSED$/);
@@ -271,6 +274,13 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     const result: any = await s.voidRow(s.invA, s.rowA, "STAFF_VOID");
     const ms = Date.now() - t0;
     expect(result.voidedUseIds).toHaveLength(KEPT_CREDIT_UNDO_MAX_USES);
+    // K2a: every use carries SOURCE_VOIDED in the column, not only the first
+    const reasons = await prisma.invoicePayment.findMany({
+      where: { id: { in: result.voidedUseIds } },
+      select: { voidReason: true },
+    });
+    expect(new Set(reasons.map((r) => r.voidReason))).toEqual(new Set(["SOURCE_VOIDED"]));
+    expect(reasons).toHaveLength(KEPT_CREDIT_UNDO_MAX_USES);
     expect(ms).toBeLessThan(7_500); // half of the 15 s transaction budget
   }, 120_000);
 
