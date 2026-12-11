@@ -295,6 +295,18 @@ function existingOf(hit: { rows: any[]; cents: number }): Existing {
   };
 }
 
+/** The invoice-payment columns a duplicate hit is reported from (`existingOf`). */
+const DUPLICATE_ROW_SELECT = {
+  id: true,
+  amount: true,
+  paidAt: true,
+  paymentNumber: true,
+  paymentGroupId: true,
+  reference: true,
+  invoiceId: true,
+  invoice: { select: { invoiceNumber: true } },
+} as const;
+
 /**
  * W-1900: the ungrouped row whose OWN amount plus its sourced advances equals `target` (same customer, method and
  * normalised reference; no date fallback). The row alone was matched by the caller's candidate read. Never reads by a
@@ -331,16 +343,7 @@ async function ungroupedEventHit(
       status: { in: [...DEDUPE_STATUSES] },
       invoice: { customerId: q.customerId },
     },
-    select: {
-      id: true,
-      amount: true,
-      paidAt: true,
-      paymentNumber: true,
-      paymentGroupId: true,
-      reference: true,
-      invoiceId: true,
-      invoice: { select: { invoiceNumber: true } },
-    },
+    select: DUPLICATE_ROW_SELECT,
   });
   for (const r of rows) {
     if (r.paymentGroupId != null || q.attempt?.ids.has(r.id)) continue; // a group has its own rule
@@ -395,16 +398,7 @@ export async function findExistingDuplicate(
         ...(q.capturedSourceRef ? [{ reference: q.capturedSourceRef }] : []),
       ],
     },
-    select: {
-      id: true,
-      amount: true,
-      paidAt: true,
-      paymentNumber: true,
-      paymentGroupId: true,
-      reference: true,
-      invoiceId: true,
-      invoice: { select: { invoiceNumber: true } },
-    },
+    select: DUPLICATE_ROW_SELECT,
   });
   const others = rows.filter(
     (r) =>
