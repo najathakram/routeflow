@@ -6,8 +6,7 @@ import { dayClosedCopy } from "@/lib/day-closed-copy";
  * the editor. The generic map says "the invoice changed", which names the wrong thing here, so these two surfaces say
  * "this payment changed" (fixed words, never the server text); null for any other failure.
  */
-export const PAYMENT_CHANGED_COPY =
-  "This payment changed while you were editing it. Refresh the page and try again.";
+export const PAYMENT_CHANGED_COPY = "This payment changed. Refresh the page and try again.";
 
 export function paymentChangedCopy(err: unknown): string | null {
   const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)
