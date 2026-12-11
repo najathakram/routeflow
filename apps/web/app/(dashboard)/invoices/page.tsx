@@ -922,7 +922,12 @@ export default function InvoicesPage() {
               amountLabel="Balance Due"
               amount={fmt(resolveInvoiceListBalance(inv))}
               amountTone={resolveInvoiceListBalanceTone(inv)}
-              subtitle={inv.customer?.businessName ?? "—"}
+              subtitle={
+                <>
+                  {inv.customer?.businessName ?? "—"}
+                  <MovedFromLabel movedFrom={inv.movedFrom} />
+                </>
+              }
               badges={
                 <>
                   {isCustomer ? (

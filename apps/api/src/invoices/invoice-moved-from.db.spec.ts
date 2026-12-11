@@ -154,4 +154,94 @@ describeDb("W-1949: movedFrom on the invoices list and the move in History - rea
     });
     expect(e?.reason).toBe("billed to the wrong account");
   });
+
+  /** A raw audit row, written the way the app writes it (`invoice.revised` rows hold large line snapshots in meta). */
+  const rawAudit = (
+    tenantId: string,
+    invoiceId: string,
+    action: string,
+    createdAt: Date,
+    meta: object,
+  ) =>
+    prisma.auditLog.create({
+      data: {
+        tenantId,
+        entityType: "invoice",
+        entityId: invoiceId,
+        action,
+        createdAt,
+        meta: meta as never,
+      },
+    });
+
+  it("W5: B1, an unpaid Undo (no extra) shows no label and History reads it as moved back", async () => {
+    const s = await h.seed("w5", { status: "DRAFT" });
+    const a = await prisma.customer.findUniqueOrThrow({ where: { id: s.customerId } });
+    const b = await otherCustomer(s.tenantId, "acme deli");
+    await move(s.tenantId, s.inv.id, a.id, b.id);
+    await move(s.tenantId, s.inv.id, b.id, a.id); // exactly the reverse, no undoOf
+    const row = (await list(s.tenantId, a.id)).data.find((r) => r.id === s.inv.id);
+    expect(row?.movedFrom ?? null).toBeNull();
+    const page = await readAuditHistory(prisma, {
+      tenantId: s.tenantId,
+      tenantContext: null,
+      costVisible: true,
+      entity: { type: "invoice", id: s.inv.id },
+    });
+    const moves = page.entries.filter((x) => x.action === "invoice.customer-changed");
+    expect(moves.map((m) => m.customerMove?.undo)).toEqual([true, false]); // newest first
+  });
+
+  it("W6: revisedAt is the latest revise row (a later move never counts), and another tenant's rows never leak", async () => {
+    const s = await h.seed("w6", { status: "SENT" });
+    const t2 = await h.seed("w6b", { status: "SENT" });
+    const a = await prisma.customer.findUniqueOrThrow({ where: { id: s.customerId } });
+    const b = await otherCustomer(s.tenantId, "acme deli");
+    const old = new Date("2026-11-01T10:00:00Z");
+    const newer = new Date("2026-11-02T10:00:00Z");
+    const big = { lines: Array.from({ length: 50 }, (_v, i) => ({ id: `l${i}`, qty: i })) };
+    await rawAudit(s.tenantId, s.inv.id, "invoice.revised", old, big);
+    await rawAudit(s.tenantId, s.inv.id, "invoice.revised", newer, big);
+    // The OTHER tenant forged a later revise row naming this invoice id: it must not show.
+    await rawAudit(t2.tenantId, s.inv.id, "invoice.revised", new Date("2026-12-01T10:00:00Z"), big);
+    await move(s.tenantId, s.inv.id, a.id, b.id); // a move created now, after both revise rows
+    const row = (await list(s.tenantId, b.id)).data.find((r) => r.id === s.inv.id) as {
+      revisedAt?: Date | string | null;
+    };
+    expect(new Date(row.revisedAt as string).toISOString()).toBe(newer.toISOString());
+  });
+
+  it("W7: a page of 200 invoices, each moved in once, labels every row from one audit read", async () => {
+    const s = await h.seed("w7", { status: "SENT" });
+    const a = await prisma.customer.findUniqueOrThrow({ where: { id: s.customerId } });
+    const b = await otherCustomer(s.tenantId, "acme deli");
+    const ids: string[] = [s.inv.id];
+    for (let i = 1; i < 200; i += 1) {
+      const copy = await prisma.invoice.create({
+        data: {
+          ...(await prisma.invoice.findUniqueOrThrow({ where: { id: s.inv.id } })),
+          id: undefined,
+          invoiceNumber: `W7-${i}`,
+        } as never,
+      });
+      ids.push(copy.id);
+    }
+    await prisma.invoice.updateMany({ where: { id: { in: ids } }, data: { customerId: b.id } });
+    for (const id of ids) {
+      await rawAudit(s.tenantId, id, "invoice.customer-changed", new Date(), {
+        v: 1,
+        before: { customerId: a.id },
+        after: { customerId: b.id },
+      });
+    }
+    const out = await h.run(s.tenantId, () =>
+      h.ctx.invoicesService.findAll(
+        { customerId: b.id, limit: 200 } as never,
+        { sub: "u", role: "TENANT_ADMIN", tenantId: s.tenantId } as never,
+      ),
+    );
+    const rows = (out as { data: Array<{ movedFrom?: { customerId: string } | null }> }).data;
+    expect(rows).toHaveLength(200);
+    expect(rows.every((r) => r.movedFrom?.customerId === a.id)).toBe(true);
+  });
 });

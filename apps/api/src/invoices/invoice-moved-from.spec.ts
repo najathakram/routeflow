@@ -1,40 +1,56 @@
-import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { Prisma } from "@prisma/client";
+import { INVOICE_REVISED_ACTION } from "./invoice-detail-read";
 import { listAuditFacts, readMoveMeta } from "./invoice-moved-from";
 
-const movedFromByInvoice = async (
-  db: never,
-  tenantId: string,
-  rows: Array<{ id: string; customerId: string }>,
-) => (await listAuditFacts(db, tenantId, rows, true)).movedFrom;
-
 /**
- * W-1949: B's invoice list shows "Moved from {A}" for an invoice moved in. The label is derived from the move's audit rows
- * (`invoice.customer-changed`) with ONE audit read and ONE customer-name read for the whole page, tenant-scoped.
+ * W-1949: the invoices list's ONE audit read (a tagged-template raw read) returns, per invoice, its latest revise row and
+ * its latest TWO move rows, with only ids and flags pulled from the move meta (never a revision's meta). B's list shows
+ * "Moved from {A}" for the latest move unless it is a return (an Undo, or the exact reverse of the move before it).
  */
-const row = (
-  entityId: string,
+const MOVE = "invoice.customer-changed";
+type R = Record<string, unknown>;
+const move = (
+  id: string,
+  rn: number,
   from: string,
   to: string,
   at: string,
-  extra?: Record<string, unknown>,
-) => ({
-  entityId,
-  action: "invoice.customer-changed",
+  o: { paidBy?: string; undoOf?: string } = {},
+): R => ({
+  entityId: id,
+  action: MOVE,
   createdAt: new Date(at),
-  meta: {
-    v: 1,
-    before: { customerId: from },
-    after: { customerId: to },
-    ...(extra ? { extra } : {}),
-  },
+  fromId: from,
+  toId: to,
+  paidBy: o.paidBy ?? null,
+  undoOf: o.undoOf ?? null,
+  rn,
+});
+const revised = (id: string, at: string): R => ({
+  entityId: id,
+  action: INVOICE_REVISED_ACTION,
+  createdAt: new Date(at),
+  fromId: null,
+  toId: null,
+  paidBy: null,
+  undoOf: null,
+  rn: 1,
 });
 
-function harness(auditRows: unknown[], customers: Array<{ id: string; businessName: string }>) {
-  const auditFindMany = jest.fn().mockResolvedValue(auditRows);
+function harness(rows: R[], customers: Array<{ id: string; businessName: string }>) {
+  const queryRaw = jest.fn().mockResolvedValue(rows);
   const customerFindMany = jest.fn().mockResolvedValue(customers);
-  const db = { auditLog: { findMany: auditFindMany }, customer: { findMany: customerFindMany } };
-  return { db: db as never, auditFindMany, customerFindMany };
+  return {
+    raw: { $queryRaw: queryRaw } as never,
+    tdb: { customer: { findMany: customerFindMany } } as never,
+    queryRaw,
+    customerFindMany,
+  };
 }
+const A = { id: "a", businessName: "Acme Foods" };
+const ids = (...c: Array<[string, string]>) => c.map(([id, customerId]) => ({ id, customerId }));
+const labels = async (h: ReturnType<typeof harness>, rows: ReturnType<typeof ids>) =>
+  (await listAuditFacts(h.raw, h.tdb, "t1", rows, true)).movedFrom;
 
 describe("readMoveMeta", () => {
   it("reads from, to, the payer answer and an Undo marker", () => {
@@ -59,134 +75,113 @@ describe("readMoveMeta", () => {
   });
 });
 
-describe("listAuditFacts (moves)", () => {
+describe("listAuditFacts", () => {
   it("runs no query for an empty page", async () => {
     const h = harness([], []);
-    expect((await movedFromByInvoice(h.db, "t1", [])).size).toBe(0);
-    expect(h.auditFindMany).not.toHaveBeenCalled();
+    const out = await listAuditFacts(h.raw, h.tdb, "t1", [], true);
+    expect(out.movedFrom.size).toBe(0);
+    expect(h.queryRaw).not.toHaveBeenCalled();
   });
 
-  it("one tenant-scoped audit read and one name read for the whole page", async () => {
+  it("one raw read and one name read for the page; a tagged template, tenant-scoped", async () => {
     const h = harness(
-      [row("i1", "a", "b", "2026-12-01T10:00:00Z"), row("i2", "a2", "b", "2026-12-02T10:00:00Z")],
       [
-        { id: "a", businessName: "Acme Foods" },
-        { id: "a2", businessName: "Acme Deli" },
+        move("i1", 1, "a", "b", "2026-12-01T10:00:00Z"),
+        move("i2", 1, "a2", "b", "2026-12-02T10:00:00Z"),
       ],
+      [A, { id: "a2", businessName: "Acme Deli" }],
     );
-    const out = await movedFromByInvoice(h.db, "t1", [
-      { id: "i1", customerId: "b" },
-      { id: "i2", customerId: "b" },
-      { id: "i3", customerId: "b" },
-    ]);
-    expect(h.auditFindMany).toHaveBeenCalledTimes(1);
+    const out = await labels(h, ids(["i1", "b"], ["i2", "b"], ["i3", "b"]));
+    expect(h.queryRaw).toHaveBeenCalledTimes(1);
     expect(h.customerFindMany).toHaveBeenCalledTimes(1);
-    expect(h.auditFindMany.mock.calls[0][0].where).toMatchObject({
-      tenantId: "t1",
-      entityType: "invoice",
-      entityId: { in: ["i1", "i2", "i3"] },
-      action: { in: [AUDIT_ACTIONS.INVOICE_REVISED, "invoice.customer-changed"] },
-    });
+    const sql = h.queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(Array.isArray(sql.values)).toBe(true); // a bound-values template, not a string
+    expect(sql.values).toEqual(expect.arrayContaining(["t1"]));
+    expect(sql.sql).toMatch(/DISTINCT ON/);
+    expect(sql.sql).not.toMatch(/"meta"[^#]*,|SELECT\s+\*|\bmeta\s*,/); // never the whole meta
     expect(h.customerFindMany.mock.calls[0][0].where).toMatchObject({ tenantId: "t1" });
     expect(out.get("i1")).toEqual({ customerId: "a", businessName: "Acme Foods" });
     expect(out.get("i2")).toEqual({ customerId: "a2", businessName: "Acme Deli" });
     expect(out.has("i3")).toBe(false);
   });
 
-  it("moved more than once: the read is newest-first and distinct per invoice and action, so the latest from-customer wins", async () => {
+  it("moved more than once (A to B, then B to C): the latest from-customer wins", async () => {
     const h = harness(
-      [row("i1", "b", "c", "2026-12-03T10:00:00Z")], // what the DB returns under distinct (the older A-to-B row is not returned)
+      [
+        move("i1", 1, "b", "c", "2026-12-03T10:00:00Z"),
+        move("i1", 2, "a", "b", "2026-12-01T10:00:00Z"),
+      ],
       [{ id: "b", businessName: "Acme Deli" }],
     );
-    const out = await movedFromByInvoice(h.db, "t1", [{ id: "i1", customerId: "c" }]);
+    const out = await labels(h, ids(["i1", "c"]));
     expect(out.get("i1")).toEqual({ customerId: "b", businessName: "Acme Deli" });
-    const args = h.auditFindMany.mock.calls[0][0];
-    expect(args.orderBy).toEqual({ createdAt: "desc" });
-    expect(args.distinct).toEqual(["entityId", "action"]);
+  });
+
+  it("B1: A to B then B to A with no extra (an unpaid Undo, or a deliberate return) shows no label", async () => {
+    const h = harness(
+      [
+        move("i1", 1, "b", "a", "2026-12-02T10:00:00Z"),
+        move("i1", 2, "a", "b", "2026-12-01T10:00:00Z"),
+      ],
+      [{ id: "b", businessName: "Acme Deli" }],
+    );
+    expect((await labels(h, ids(["i1", "a"]))).has("i1")).toBe(false);
+    expect(h.customerFindMany).not.toHaveBeenCalled();
+  });
+
+  it("a paid Undo (extra.undoOf) still shows no label", async () => {
+    const h = harness(
+      [
+        move("i1", 1, "b", "a", "2026-12-02T10:00:00Z", { undoOf: "x" }),
+        move("i1", 2, "a", "b", "2026-12-01T10:00:00Z", { paidBy: "NEW_CUSTOMER" }),
+      ],
+      [{ id: "b", businessName: "Acme Deli" }],
+    );
+    expect((await labels(h, ids(["i1", "a"]))).has("i1")).toBe(false);
   });
 
   it("an invoice no longer with the customer the latest move gave it (data drift) shows no label", async () => {
-    const h = harness(
-      [row("i1", "a", "b", "2026-12-01T10:00:00Z")],
-      [{ id: "a", businessName: "Acme Foods" }],
-    );
-    const out = await movedFromByInvoice(h.db, "t1", [{ id: "i1", customerId: "z" }]);
-    expect(out.has("i1")).toBe(false);
-  });
-
-  it("an Undo put the invoice back where it started: no label", async () => {
-    const h = harness(
-      [row("i1", "b", "a", "2026-12-02T10:00:00Z", { undoOf: "x" })],
-      [{ id: "b", businessName: "Acme Deli" }],
-    );
-    const out = await movedFromByInvoice(h.db, "t1", [{ id: "i1", customerId: "a" }]);
-    expect(out.has("i1")).toBe(false);
+    const h = harness([move("i1", 1, "a", "b", "2026-12-01T10:00:00Z")], [A]);
+    expect((await labels(h, ids(["i1", "z"]))).has("i1")).toBe(false);
   });
 
   it("a from-customer whose name cannot be read shows no label", async () => {
-    const h = harness([row("i1", "a", "b", "2026-12-01T10:00:00Z")], []);
-    const out = await movedFromByInvoice(h.db, "t1", [{ id: "i1", customerId: "b" }]);
-    expect(out.has("i1")).toBe(false);
+    const h = harness([move("i1", 1, "a", "b", "2026-12-01T10:00:00Z")], []);
+    expect((await labels(h, ids(["i1", "b"]))).has("i1")).toBe(false);
   });
 
   it.each([
-    ["no extra at all", undefined],
+    ["no extra at all", {}],
     ["an empty extra", {}],
   ])(
-    "an old-shape move (%s) still labels when it is the latest and not an Undo",
-    async (_n, extra) => {
-      const h = harness(
-        [row("i1", "a", "b", "2026-12-01T10:00:00Z", extra as never)],
-        [{ id: "a", businessName: "Acme Foods" }],
-      );
-      const out = await movedFromByInvoice(h.db, "t1", [{ id: "i1", customerId: "b" }]);
-      expect(out.get("i1")).toEqual({ customerId: "a", businessName: "Acme Foods" });
-      expect(
-        readMoveMeta({
-          before: { customerId: "a" },
-          after: { customerId: "b" },
-          ...(extra ? { extra } : {}),
-        }),
-      ).toEqual({
-        fromId: "a",
-        toId: "b",
-        paidByNew: false,
-        undo: false,
+    "an old-shape move (%s) still labels when it is the latest and not a return",
+    async (_n, o) => {
+      const h = harness([move("i1", 1, "a", "b", "2026-12-01T10:00:00Z", o)], [A]);
+      expect((await labels(h, ids(["i1", "b"]))).get("i1")).toEqual({
+        customerId: "a",
+        businessName: "Acme Foods",
       });
     },
   );
 
   it("a page mixing revise rows and move rows: revisedAt is the revise rows' latest only, a move is never a revision", async () => {
     const t = new Date("2026-12-04T10:00:00Z");
-    const revised = (id: string, at: Date) => ({
-      entityId: id,
-      action: AUDIT_ACTIONS.INVOICE_REVISED,
-      createdAt: at,
-      meta: { v: 1 },
-    });
     const h = harness(
       [
-        { ...row("i1", "a", "b", "2026-12-06T10:00:00Z") }, // a LATER move on i1: must not become its revisedAt
-        revised("i1", t),
-        row("i2", "a2", "b", "2026-12-07T10:00:00Z"), // moved, never revised
-        revised("i3", new Date("2026-12-02T10:00:00Z")),
+        revised("i1", "2026-12-04T10:00:00Z"),
+        move("i1", 1, "a", "b", "2026-12-06T10:00:00Z"), // a LATER move: must not become revisedAt
+        move("i2", 1, "a", "b", "2026-12-07T10:00:00Z"),
+        revised("i3", "2026-12-02T10:00:00Z"),
       ],
-      [
-        { id: "a", businessName: "Acme Foods" },
-        { id: "a2", businessName: "Acme Deli" },
-      ],
+      [A],
     );
     const out = await listAuditFacts(
-      h.db,
+      h.raw,
+      h.tdb,
       "t1",
-      [
-        { id: "i1", customerId: "b" },
-        { id: "i2", customerId: "b" },
-        { id: "i3", customerId: "b" },
-      ],
+      ids(["i1", "b"], ["i2", "b"], ["i3", "b"]),
       true,
     );
-    // master's logic (revisedAtByInvoice: the max createdAt of the invoice.revised rows) on the revise rows alone
     expect([...out.revisedAt]).toEqual([
       ["i1", t],
       ["i3", new Date("2026-12-02T10:00:00Z")],
@@ -195,13 +190,12 @@ describe("listAuditFacts (moves)", () => {
     expect(h.customerFindMany).toHaveBeenCalledTimes(1);
   });
 
-  it("a page with no move row makes no name read; a buyer's read asks for revisions only", async () => {
-    const h = harness([], []);
-    await listAuditFacts(h.db, "t1", [{ id: "i1", customerId: "b" }], true);
+  it("a buyer-path read (withMoves false) asks for revisions only and never reads names", async () => {
+    const h = harness([move("i1", 1, "a", "b", "2026-12-01T10:00:00Z")], [A]);
+    const out = await listAuditFacts(h.raw, h.tdb, "t1", ids(["i1", "b"]), false);
+    const sql = h.queryRaw.mock.calls[0][0] as Prisma.Sql;
+    expect(sql.values).not.toContain(MOVE);
+    expect(out.movedFrom.size).toBe(0);
     expect(h.customerFindMany).not.toHaveBeenCalled();
-    await listAuditFacts(h.db, "t1", [{ id: "i1", customerId: "b" }], false);
-    expect(h.auditFindMany.mock.calls[1][0].where.action).toEqual({
-      in: [AUDIT_ACTIONS.INVOICE_REVISED],
-    });
   });
 });

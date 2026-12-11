@@ -16,10 +16,12 @@ export function invoiceMoveHistoryLine(a: {
 }): string {
   const from = a.move.fromName ?? INVOICE_MOVE_UNKNOWN_CUSTOMER;
   const to = a.move.toName ?? INVOICE_MOVE_UNKNOWN_CUSTOMER;
+  // An Undo of a paid move is stored with the automatic reason "Moved back to {A}"; the line already says it.
+  const autoReason = a.move.undo && /^Moved back to /.test(a.reason ?? "");
   const parts = [
     `${a.move.undo ? "Moved back from" : "Moved from"} ${from} to ${to}${a.actorName ? ` by ${a.actorName}` : ""}.`,
     a.move.paidByName ? `Paid by ${a.move.paidByName}.` : null,
-    a.reason ? `Reason: ${a.reason}${/[.!?]$/.test(a.reason) ? "" : "."}` : null,
+    a.reason && !autoReason ? `Reason: ${a.reason}${/[.!?]$/.test(a.reason) ? "" : "."}` : null,
   ];
   return parts.filter(Boolean).join(" ");
 }

@@ -3,7 +3,8 @@
  * with `before.customerId`, `after.customerId`, and `extra.paidBy` / `extra.undoOf` on a PAID move). Read only: nothing
  * here writes, and the writer is not touched. Ids come from the row; names come from the customers' rows.
  */
-import { INVOICE_REVISED_ACTION } from "./invoice-detail-read";
+import { Prisma } from "@prisma/client";
+import { INVOICE_REVISED_ACTION, revisedAtByInvoice } from "./invoice-detail-read";
 
 export const CUSTOMER_MOVE_ACTION = "invoice.customer-changed";
 
@@ -27,7 +28,7 @@ export function readMoveMeta(meta: unknown): MoveMeta | null {
   };
 }
 
-/** A tenant client or the global one: only these two models are read, and every where carries `tenantId`. */
+/** A tenant client or the global one: only the customer model is read here, and every where carries `tenantId`. */
 type Db = { auditLog: any; customer: any };
 
 /** `{ id -> businessName }` for these customers: one read, tenant-scoped. */
@@ -45,21 +46,77 @@ export async function customerNames(
   return new Map(rows.map((c) => [c.id, c.businessName]));
 }
 
+/**
+ * B1: a move that EXACTLY reverses the one before it (its to is the previous move's from, and its from is the previous
+ * move's to), or one marked as an Undo (`extra.undoOf`), is a return: no list label, and History reads "Moved back".
+ * This also covers a deliberate A to B to A. `prev` is the next older move of the same invoice, when known.
+ */
+export function isReturnMove(cur: MoveMeta, prev?: MoveMeta | null): boolean {
+  return cur.undo || (!!prev && cur.toId === prev.fromId && cur.fromId === prev.toId);
+}
+
 export type MovedFrom = { customerId: string; businessName: string };
 
+type AuditFactRow = {
+  entityId: string | null;
+  action: string;
+  createdAt: Date;
+  fromId: string | null;
+  toId: string | null;
+  paidBy: string | null;
+  undoOf: string | null;
+  rn: number;
+};
+
 /**
- * The invoices list's ONE audit read for a page (it replaces the list's `revisedAtByInvoice` groupBy, so `findAll` keeps its
- * pinned call count). The same filter as `revisedAtByInvoice` (`entityType`, `entityId in`, the action), with the move
- * action added when `withMoves`; `distinct` on (entityId, action) under `createdAt desc` returns the LATEST row of each,
- * so the page costs one row per invoice per action. `revisedAt` is the latest `invoice.revised` row's `createdAt`, exactly
- * the groupBy's max; a move row is never a revision. `tenantId` goes in the where when known (the tenant client adds it too).
- *
- * The name read runs only when a shown move exists (0 extra calls otherwise) and is ONE read for the whole page.
- * An invoice shows a label only when its latest move put it with its current customer and is not an Undo (an Undo
- * returns it to where it started, and A's screens get nothing new). A from-customer with no readable name shows none.
+ * The list page's ONE audit read, replacing the `revisedAtByInvoice` groupBy so `findAll` keeps its pinned call count. One
+ * tenant-scoped `$queryRaw` through the `Prisma.sql` tagged template (every value bound, never interpolated text):
+ *  - revisions: `DISTINCT ON ("entityId", action) ... ORDER BY "entityId", action, "createdAt" DESC`, so one row per invoice,
+ *    its latest `invoice.revised`; only its `createdAt` is selected (never its meta: it holds the line snapshots), which
+ *    is exactly the groupBy's `_max(createdAt)`;
+ *  - moves (staff only): `ROW_NUMBER()` per invoice, newest first, `rn <= 2`: the latest move and the one before it (B1
+ *    needs the previous move), with only the ids and flags the reader uses pulled out of the meta with `#>>`.
+ * Without a tenant id nothing is read raw: revisions come from the tenant client as before and no move is read.
+ */
+async function readAuditFacts(
+  raw: { $queryRaw: (sql: Prisma.Sql) => Promise<unknown> },
+  tenantId: string,
+  ids: string[],
+  withMoves: boolean,
+): Promise<AuditFactRow[]> {
+  const revisions = Prisma.sql`
+    SELECT DISTINCT ON ("entityId", action)
+      "entityId", action, "createdAt",
+      NULL::text AS "fromId", NULL::text AS "toId", NULL::text AS "paidBy", NULL::text AS "undoOf", 1::int AS rn
+    FROM "AuditLog"
+    WHERE "tenantId" = ${tenantId} AND "entityType" = 'invoice'
+      AND action = ${INVOICE_REVISED_ACTION} AND "entityId" = ANY(${ids}::text[])
+    ORDER BY "entityId", action, "createdAt" DESC`;
+  if (!withMoves) return (await raw.$queryRaw(revisions)) as AuditFactRow[];
+  const moves = Prisma.sql`
+    SELECT "entityId", action, "createdAt", "fromId", "toId", "paidBy", "undoOf", rn::int AS rn
+    FROM (
+      SELECT "entityId", action, "createdAt",
+        meta #>> '{before,customerId}' AS "fromId", meta #>> '{after,customerId}' AS "toId",
+        meta #>> '{extra,paidBy}' AS "paidBy", meta #>> '{extra,undoOf}' AS "undoOf",
+        ROW_NUMBER() OVER (PARTITION BY "entityId" ORDER BY "createdAt" DESC, id DESC) AS rn
+      FROM "AuditLog"
+      WHERE "tenantId" = ${tenantId} AND "entityType" = 'invoice'
+        AND action = ${CUSTOMER_MOVE_ACTION} AND "entityId" = ANY(${ids}::text[])
+    ) m
+    WHERE rn <= 2`;
+  return (await raw.$queryRaw(Prisma.sql`(${revisions}) UNION ALL (${moves})`)) as AuditFactRow[];
+}
+
+/**
+ * For the list: each row's `revisedAt` and (staff, `withMoves`) "Moved from {A}". A buyer path asks for revisions only and
+ * never reads names. An invoice shows a label only when its latest move put it with its current customer and is not a
+ * return (`isReturnMove`). The name read runs only when a shown move exists, once for the page; a from-customer whose
+ * name cannot be read shows no label.
  */
 export async function listAuditFacts(
-  db: Db,
+  raw: { $queryRaw: (sql: Prisma.Sql) => Promise<unknown> },
+  tdb: Db,
   tenantId: string | null,
   rows: Array<{ id: string; customerId: string }>,
   withMoves: boolean,
@@ -67,36 +124,33 @@ export async function listAuditFacts(
   const revisedAt = new Map<string, Date>();
   const movedFrom = new Map<string, MovedFrom>();
   if (!rows.length) return { revisedAt, movedFrom };
-  const moves = withMoves && !!tenantId;
-  const audit: Array<{ entityId: string | null; action: string; createdAt: Date; meta: unknown }> =
-    await db.auditLog.findMany({
-      where: {
-        ...(tenantId ? { tenantId } : {}),
-        entityType: "invoice",
-        action: {
-          in: moves ? [INVOICE_REVISED_ACTION, CUSTOMER_MOVE_ACTION] : [INVOICE_REVISED_ACTION],
-        },
-        entityId: { in: rows.map((r) => r.id) },
-      },
-      orderBy: { createdAt: "desc" },
-      distinct: ["entityId", "action"],
-      select: { entityId: true, action: true, createdAt: true, meta: true },
-    });
+  const ids = rows.map((r) => r.id);
+  if (!tenantId) return { revisedAt: await revisedAtByInvoice(tdb, ids), movedFrom };
+  const facts = await readAuditFacts(raw, tenantId, ids, withMoves);
   const customerOf = new Map(rows.map((r) => [r.id, r.customerId]));
-  const shown: Array<[string, MoveMeta]> = [];
-  for (const a of audit) {
-    if (!a.entityId) continue;
-    if (a.action === INVOICE_REVISED_ACTION) {
-      if (!revisedAt.has(a.entityId)) revisedAt.set(a.entityId, a.createdAt);
-    } else if (a.action === CUSTOMER_MOVE_ACTION) {
-      const m = readMoveMeta(a.meta);
-      if (m && !m.undo && m.toId === customerOf.get(a.entityId)) shown.push([a.entityId, m]);
+  const latest = new Map<string, MoveMeta>();
+  const before = new Map<string, MoveMeta>();
+  for (const f of facts) {
+    if (!f.entityId) continue;
+    if (f.action === INVOICE_REVISED_ACTION) {
+      if (!revisedAt.has(f.entityId)) revisedAt.set(f.entityId, f.createdAt);
+    } else if (withMoves && f.action === CUSTOMER_MOVE_ACTION && f.fromId && f.toId) {
+      const m: MoveMeta = {
+        fromId: f.fromId,
+        toId: f.toId,
+        paidByNew: f.paidBy === "NEW_CUSTOMER",
+        undo: !!f.undoOf,
+      };
+      (Number(f.rn) === 1 ? latest : before).set(f.entityId, m);
     }
   }
+  const shown = [...latest].filter(
+    ([id, m]) => m.toId === customerOf.get(id) && !isReturnMove(m, before.get(id)),
+  );
   if (!shown.length) return { revisedAt, movedFrom };
   const names = await customerNames(
-    db,
-    tenantId as string,
+    tdb,
+    tenantId,
     shown.map(([, m]) => m.fromId),
   );
   for (const [id, m] of shown) {

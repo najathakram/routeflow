@@ -122,4 +122,18 @@ describe("W-1949 History: a customer move", () => {
     );
     expect(line.textContent).toBe("Moved from Acme Foods to Acme Deli by Pat Admin.");
   });
+
+  it("an Undo drops the automatic 'Moved back to {A}' reason but keeps a typed one", async () => {
+    const undo = { fromName: "Acme Deli", toName: "Acme Foods", paidByName: null, undo: true };
+    const line = await show(move({ reason: "Moved back to Acme Foods", customerMove: undo }));
+    expect(line.textContent).toBe("Moved back from Acme Deli to Acme Foods by Pat Admin.");
+  });
+
+  it("a deliberate return with a typed reason keeps it", async () => {
+    const undo = { fromName: "Acme Deli", toName: "Acme Foods", paidByName: null, undo: true };
+    const line = await show(move({ reason: "wrong again", customerMove: undo }));
+    expect(line.textContent).toBe(
+      "Moved back from Acme Deli to Acme Foods by Pat Admin. Reason: wrong again.",
+    );
+  });
 });

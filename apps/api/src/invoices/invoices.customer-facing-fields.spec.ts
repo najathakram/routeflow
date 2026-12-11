@@ -44,6 +44,7 @@ function serviceReading(row: ReturnType<typeof invoiceRow>) {
     prisma: {
       // SA-770: findAll resolves the tenant for the overdue balance filter (a no-op without isOverdue)
       getTenantId: () => "tenant-1",
+      $queryRaw: jest.fn().mockResolvedValue([]), // W-1949: the list's one audit read (no revise or move rows)
       // row 308: every read resolves the tenant zone once for its isOverdue flag (none configured here)
       tenantConfig: { findUnique: jest.fn().mockResolvedValue({ timezone: null }) },
       forTenant: () => ({
@@ -56,7 +57,6 @@ function serviceReading(row: ReturnType<typeof invoiceRow>) {
         systemConfig: { findFirst: jest.fn().mockResolvedValue(null) }, // IF-2.13 issuedEditOn switch read
         auditLog: {
           groupBy: jest.fn().mockResolvedValue([]),
-          findMany: jest.fn().mockResolvedValue([]), // W-1949 movedFrom: no move rows
           count: jest.fn().mockResolvedValue(0), // IF-2b revisionCount: no money edit yet
           findFirst: jest.fn().mockResolvedValue(null), // #2088: no tracked email
         }, // revisedAt: never revised

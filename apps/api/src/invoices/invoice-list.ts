@@ -100,11 +100,15 @@ export async function listInvoices(
   // any time after midnight UTC on that date, regardless of local timezone.
   // Business rule: grace period extends through the end of the due date.
   // ONE audit read for the page: each row's revisedAt, and (staff only, W-1949) "Moved from {A}" (invoice-moved-from.ts).
+  // A buyer is a CUSTOMER, or the buyer portal's OPERATOR pseudo-user (`type: "BUYER"`): no move rows, no name read.
+  const isBuyer = user?.role === UserRole.CUSTOMER || user?.type === "BUYER";
+  const tenantId = deps.prisma.getTenantId();
   const { revisedAt, movedFrom } = await listAuditFacts(
+    deps.prisma,
     deps.prisma.forTenant(),
-    deps.prisma.getTenantId(),
+    tenantId,
     data,
-    user?.role !== UserRole.CUSTOMER,
+    !isBuyer,
   );
   const overdueBy = overdueCutoff(new Date(), tz);
   const todayIso = overdueBy.toISOString().slice(0, 10); // the tenant's day, like isOverdue (and the deposit check)
@@ -136,9 +140,7 @@ export async function listInvoices(
       pendingAmount: pendingAmountOf(inv.payments), // P-30: shown beside balanceDue, never subtracted
       overpaidBy: overpaidByOf(inv.total, paidAmount), // SA-763r P-3
       revisedAt: revisedAt.get(inv.id) ?? null,
-      ...(user?.role !== UserRole.CUSTOMER && deps.prisma.getTenantId()
-        ? { movedFrom: movedFrom.get(inv.id) ?? null }
-        : {}),
+      ...(!isBuyer && tenantId ? { movedFrom: movedFrom.get(inv.id) ?? null } : {}),
       paidAmount,
       creditApplied,
       advanceApplied,

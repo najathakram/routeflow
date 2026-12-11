@@ -22,7 +22,13 @@ import {
 } from "./audit-history-fields";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { stockLedgerFields } from "./stock-ledger-fields";
-import { CUSTOMER_MOVE_ACTION, customerNames, readMoveMeta } from "../invoices/invoice-moved-from";
+import {
+  CUSTOMER_MOVE_ACTION,
+  customerNames,
+  isReturnMove,
+  readMoveMeta,
+  type MoveMeta,
+} from "../invoices/invoice-moved-from";
 import type { PrismaService } from "../prisma/prisma.service";
 
 /**
@@ -33,8 +39,8 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   and a request tenant that differs from `tenantId` throws. Every query also filters on `tenantId`.
  * - Keyset `(createdAt desc, id desc)`, page 25, max 50. Each source reads `limit + 1` rows after the cursor; the
  *   sources are merged here by the same key, so ties on `createdAt` never duplicate or skip a row.
- * - A customer move's line carries both customers' names (W-1949): one more tenant-scoped read, only when the page holds a move.
- * - Queries per page, at most five: the record's rows; for an invoice, its payment and credit-note ids (capped) and the
+ * - Queries per page, at most five, and a sixth (W-1949) when the page holds a customer move: one tenant-scoped read of the
+ *   customers' names for its line. The five are: the record's rows; for an invoice, its payment and credit-note ids (capped) and the
  *   rows of those that ref the invoice; for a product, one `StockMovement` page (SA-Q10: the stock ledger IS the
  *   inventory trail) and, when it holds an adjustment, one read of the actors behind it; then one read of the actors' names.
  * - Interceptor rows (`POST /api/...`) are request logs and never returned.
@@ -111,6 +117,8 @@ type Line = {
   support: boolean;
   /** The stored meta of an AUDIT row (W-1949 reads a move's ids from it); never returned. */
   meta?: unknown;
+  /** The record the row is about (a move's previous move is the next older one of the same record). */
+  entityId?: string | null;
 };
 
 function auditLine(r: StoredAuditRow): Line {
@@ -119,6 +127,7 @@ function auditLine(r: StoredAuditRow): Line {
     userId: r.userId,
     support: !!r.impersonatedBy,
     meta: r.meta,
+    entityId: r.entityId,
     entry: {
       id: r.id,
       at: r.createdAt.toISOString(),
@@ -262,7 +271,16 @@ async function customerMoves(
 ): Promise<Map<string, AuditCustomerMove>> {
   const rows = page
     .filter((l) => l.entry.action === CUSTOMER_MOVE_ACTION && !l.entry.legacy)
-    .map((l) => ({ id: l.entry.id, m: readMoveMeta(l.meta) }));
+    .map((l) => ({ id: l.entry.id, line: l, m: readMoveMeta(l.meta) }));
+  // B1: the page is newest first, so a move's previous move is the next older one on the page for the same invoice (the
+  // oldest move on a page whose previous move sits on the next page reads as a move, never wrongly as a return).
+  const olderOf = new Map<string, MoveMeta | null>();
+  const seen = new Map<string, MoveMeta | null>();
+  for (const r of [...rows].reverse()) {
+    const key = r.line.entityId ?? "";
+    olderOf.set(r.id, seen.get(key) ?? null);
+    seen.set(key, r.m);
+  }
   const names = await customerNames(
     db,
     tenantId,
@@ -275,7 +293,7 @@ async function customerMoves(
         fromName: (m && names.get(m.fromId)) ?? null,
         toName: (m && names.get(m.toId)) ?? null,
         paidByName: (m?.paidByNew && names.get(m.toId)) || null,
-        undo: m?.undo ?? false,
+        undo: m ? isReturnMove(m, olderOf.get(id)) : false,
       },
     ]),
   );

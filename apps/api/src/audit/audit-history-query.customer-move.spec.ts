@@ -132,4 +132,51 @@ describe("W-1949 History: a customer move names both customers and who paid", ()
       undo: false,
     });
   });
+
+  const at = (iso: string) => ({ createdAt: new Date(iso) });
+  const names = [
+    { id: "a", businessName: "Acme Foods" },
+    { id: "b", businessName: "Acme Deli" },
+  ];
+
+  it("B1: an unpaid Undo (no extra) that exactly reverses the move before it reads as moved back", async () => {
+    const h = harness(
+      [
+        {
+          ...moveRow("e2", { before: { customerId: "b" }, after: { customerId: "a" } }),
+          ...at("2026-12-06T10:00:00Z"),
+        },
+        { ...moveRow("e1"), ...at("2026-12-05T10:00:00Z") },
+      ],
+      names,
+    );
+    const page = await readAuditHistory(h.db, { ...scope });
+    expect(page.entries[0].customerMove).toMatchObject({
+      undo: true,
+      fromName: "Acme Deli",
+      toName: "Acme Foods",
+    });
+    expect(page.entries[1].customerMove).toMatchObject({ undo: false });
+  });
+
+  it("B1: a move that is not the exact reverse stays a move (A to B, then B to C)", async () => {
+    const h = harness(
+      [
+        {
+          ...moveRow("e2", { before: { customerId: "b" }, after: { customerId: "c" } }),
+          ...at("2026-12-06T10:00:00Z"),
+        },
+        { ...moveRow("e1"), ...at("2026-12-05T10:00:00Z") },
+      ],
+      names,
+    );
+    const page = await readAuditHistory(h.db, { ...scope });
+    expect(page.entries[0].customerMove?.undo).toBe(false);
+  });
+
+  it("B1: a paid Undo (extra.undoOf) still reads as an Undo with nothing before it on the page", async () => {
+    const h = harness([moveRow("e2", {}, { undoOf: "x" })], names);
+    const page = await readAuditHistory(h.db, { ...scope });
+    expect(page.entries[0].customerMove?.undo).toBe(true);
+  });
 });
