@@ -15,12 +15,12 @@ import {
   INVOICE_CUSTOMER_MOVE_ADMIN_HINT,
   INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE,
   INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT,
-  INVOICE_CUSTOMER_MOVE_PAID_BY_LABELS,
   INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES,
   INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE,
   INVOICE_CUSTOMER_MOVE_REASON_HINT,
   MAX_INVOICE_CUSTOMER_MOVE_REASON,
   invoiceCustomerMoveCheckNotice,
+  invoiceCustomerMovePaidByLabel,
   invoiceCustomerMoveCopy,
   invoiceCustomerMoveWhoPaidQuestion,
   invoiceCustomerMoveNotice,
@@ -48,6 +48,11 @@ import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useChangeInvoiceCustomer, type Invoice } from "@/lib/api/invoices";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { fmt, fmtDate } from "@/lib/formatting";
+import {
+  CreditMemoForm,
+  useCreditMemoModes,
+} from "@/app/(dashboard)/credit-notes/_components/CreditMemoForm";
+import { invoiceTakesCredit } from "@/app/(dashboard)/credit-notes/_components/memo-invoice-status";
 
 /**
  * W-1850: "Change" beside Bill To. A DRAFT invoice moves to the picked customer; a sent one says who it went to and offers
@@ -88,7 +93,13 @@ const heldPayments = (payments: Invoice["payments"]): HeldPayments => {
   return ext.some((p) => p.status !== "PAID") ? "uncleared" : "external";
 };
 
-function refusalOf(e: any, status?: string, targetName?: string, from?: "order"): Refusal {
+function refusalOf(
+  e: any,
+  status?: string,
+  targetName?: string,
+  from?: "order",
+  oldName?: string,
+): Refusal {
   const body: Partial<InvoiceCustomerMoveRefusalBody> = e?.response?.data ?? {};
   // The words come from the shared copy function keyed by the refusal reason and detail, never from the server's raw
   // message (B986); a failure that is not a refusal has its own sentence, and the retry line is for the rest.
@@ -100,6 +111,7 @@ function refusalOf(e: any, status?: string, targetName?: string, from?: "order")
           status,
           from,
           targetName,
+          oldName,
           externalPayment: body.externalPayment === true,
           paymentUncleared: body.paymentUncleared === true,
           creditOnly: body.creditOnly === true,
@@ -134,7 +146,7 @@ const STEP_LABEL: Record<InvoiceCustomerMoveNextStep, string> = {
   OPEN_ORDER: "Open the order",
   OPEN_INVOICE: "Open the invoice",
   VOID_INVOICE: "Void this invoice",
-  CREDIT_MEMO: "Close and use Give credit",
+  CREDIT_MEMO: "Give credit",
 };
 
 export function ChangeCustomerDialog({
@@ -147,6 +159,7 @@ export function ChangeCustomerDialog({
   onReopen,
   from,
   canMoveSent = false,
+  onGiveCredit,
 }: {
   open: boolean;
   onClose: () => void;
@@ -156,6 +169,8 @@ export function ChangeCustomerDialog({
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
   canMoveSent?: boolean;
+  /** W-1913: opens the Give credit form for this invoice; absent where the tenant cannot issue credit memos. */
+  onGiveCredit?: () => void;
   /** "order": opened from the order page, so a refusal never links back to the page the user is on. */
   from?: "order";
   /** REVERT_TO_DRAFT and VOID_INVOICE hand back to the page, which owns those flows. */
@@ -191,6 +206,7 @@ export function ChangeCustomerDialog({
   } | null>(null);
   const [working, setWorking] = React.useState(false);
   /** W-1913: an admin on a PAID invoice answers who paid (no default); only "the new customer" moves it. */
+  const paidId = React.useId();
   const [paidBy, setPaidBy] = React.useState<InvoiceCustomerMovePaidBy | null>(null);
   const isVoid = invoice.status === "VOID";
   // One step: an admin, a sent invoice and no payment row of any status on the page (an NSF line is the server's call).
@@ -201,7 +217,7 @@ export function ChangeCustomerDialog({
   const canMove = invoice.status === "DRAFT" || isVoid || oneStep || paidAdmin;
   const livePaid = (invoice.payments ?? []).filter((p) => p.status !== "VOID");
   const paidTotal = roundMoney(livePaid.reduce((sum, p) => sum + Number(p.amount), 0));
-  const paidByCheck = livePaid.some((p) => p.method === "CHECK");
+  const paidByCheck = livePaid.some((p) => p.method === "CHECK" && p.checkStatus !== "CLEARED"); // a bounce can only come from a check not yet cleared
   const oldName = invoice.customer?.businessName ?? "the old customer";
   const held = heldPayments(invoice.payments);
 
@@ -299,7 +315,9 @@ export function ChangeCustomerDialog({
                       .catch((e) =>
                         toast({
                           title: "Could not undo",
-                          description: refusalOf(e).message,
+                          description: paidAdmin
+                            ? "Something was recorded on this invoice after the move, so it can't move back on its own. Use Change and say who paid."
+                            : refusalOf(e).message,
                           variant: "error",
                         }),
                       ),
@@ -309,7 +327,7 @@ export function ChangeCustomerDialog({
         },
         onError: (e) => {
           if (rw.handle(e, submit)) return;
-          setRefusal(refusalOf(e, invoice.status, target.businessName, from));
+          setRefusal(refusalOf(e, invoice.status, target.businessName, from, oldName));
         },
       },
     );
@@ -584,12 +602,16 @@ export function ChangeCustomerDialog({
               {INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE}
             </p>
           )}
-          {paidAdmin && (
+          {picked && paidAdmin && (
             <fieldset className="space-y-2">
-              <legend className="text-sm font-medium text-navy">
+              <legend id={`${paidId}-q`} className="text-sm font-medium text-navy">
                 {invoiceCustomerMoveWhoPaidQuestion(fmt(paidTotal))}
               </legend>
-              <div className="flex flex-col gap-2 md:flex-row" role="radiogroup">
+              <div
+                className="flex flex-col gap-2 md:flex-row"
+                role="radiogroup"
+                aria-labelledby={`${paidId}-q`}
+              >
                 {INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES.map((v) => (
                   <Button
                     key={v}
@@ -600,7 +622,7 @@ export function ChangeCustomerDialog({
                     className="w-full md:w-auto"
                     onClick={() => setPaidBy(v)}
                   >
-                    {INVOICE_CUSTOMER_MOVE_PAID_BY_LABELS[v]}
+                    {invoiceCustomerMovePaidByLabel(v, { oldName, newName: picked.businessName })}
                   </Button>
                 ))}
               </div>
@@ -635,7 +657,11 @@ export function ChangeCustomerDialog({
               role="alert"
               className="space-y-2 rounded-lg border border-danger/40 bg-danger/5 p-3"
             >
-              <p>{refusal.message}</p>
+              <p>
+                {refusal.nextStep === "CREDIT_MEMO" && !onGiveCredit
+                  ? `The invoice stays with ${oldName}${paidBy === "OLD_CUSTOMER" ? ", who paid it" : ""}.`
+                  : refusal.message}
+              </p>
               {refusal.openInvoice ? (
                 <a
                   className="inline-flex items-center text-brand-600 underline"
@@ -656,9 +682,18 @@ export function ChangeCustomerDialog({
                   {STEP_LABEL[refusal.nextStep]}
                 </a>
               ) : refusal.nextStep === "CREDIT_MEMO" ? (
-                <Button variant="secondary" size="sm" onClick={onClose}>
-                  {STEP_LABEL.CREDIT_MEMO}
-                </Button>
+                onGiveCredit ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      onClose();
+                      onGiveCredit();
+                    }}
+                  >
+                    {`${STEP_LABEL.CREDIT_MEMO} to ${oldName}`}
+                  </Button>
+                ) : null
               ) : refusal.nextStep === "VOID_INVOICE" || refusal.nextStep === "REVERT_TO_DRAFT" ? (
                 <Button
                   variant="secondary"
@@ -691,7 +726,7 @@ export function ChangeCustomerAction({
 }: {
   invoice: Pick<
     Invoice,
-    "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments" | "sentAt"
+    "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments" | "sentAt" | "invoiceNumber"
   >;
   readOnly: boolean;
   /** `after(true)` once the page reverted the invoice, `after(false)` when it was cancelled or refused. */
@@ -705,6 +740,8 @@ export function ChangeCustomerAction({
   /** Revert to draft was chosen from this dialog: reopen it once the invoice reads DRAFT, so it is one flow. */
   const [reopen, setReopen] = React.useState(false);
   const denied = useDeniedGroups().includes("FINANCE");
+  const modes = useCreditMemoModes();
+  const [giveCredit, setGiveCredit] = React.useState(false);
   const canMoveSent = useOptionalAuth()?.user?.role === "TENANT_ADMIN"; // fails closed outside an AuthProvider
   React.useEffect(() => {
     if (reopen && invoice.status === "DRAFT") {
@@ -737,6 +774,25 @@ export function ChangeCustomerAction({
           onUnvoid={onUnvoid}
           onReopen={onReopen}
           canMoveSent={canMoveSent}
+          onGiveCredit={
+            invoiceTakesCredit(invoice.status) && (modes.products || modes.amount)
+              ? () => setGiveCredit(true)
+              : undefined
+          }
+        />
+      )}
+      {giveCredit && invoice.customer && (
+        <CreditMemoForm
+          open
+          onClose={() => setGiveCredit(false)}
+          onSuccess={() => setGiveCredit(false)}
+          customer={{ id: invoice.customer.id, businessName: invoice.customer.businessName }}
+          invoice={{
+            id: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
+            orderId: invoice.orderId ?? null,
+            status: invoice.status,
+          }}
         />
       )}
     </>

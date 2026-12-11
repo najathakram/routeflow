@@ -6,7 +6,6 @@ import {
 } from "@nestjs/common";
 import { InvoiceStatus, Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import { INVOICE_CUSTOMER_MOVE_COPY } from "@routeflow/types";
 import type {
   InvoiceCustomerMoveRefusal,
   InvoiceCustomerMoveNextStep,
@@ -74,11 +73,25 @@ export const MOVE_REFUSAL_COPY: Record<
     message: "Only a draft invoice can change customer. Return it to draft first.",
     nextStep: "REVERT_TO_DRAFT",
   },
-  // W-1913: the four PAID-only sentences are the shared ones (one copy, nothing to drift).
-  WHO_PAID: INVOICE_CUSTOMER_MOVE_COPY.WHO_PAID,
-  CARD_OR_ONLINE: INVOICE_CUSTOMER_MOVE_COPY.CARD_OR_ONLINE,
-  EXCESS_KEPT: INVOICE_CUSTOMER_MOVE_COPY.EXCESS_KEPT,
-  PAID_MONEY_LINKED: INVOICE_CUSTOMER_MOVE_COPY.PAID_MONEY_LINKED,
+  WHO_PAID: {
+    message:
+      "This invoice stays with the old customer unless the new customer paid it. To bill the new customer instead, give the old customer a credit memo, then create a new invoice.",
+    nextStep: "CREDIT_MEMO",
+  },
+  CARD_OR_ONLINE: {
+    message: "This invoice was paid by card or online, so it stays with the old customer.",
+    nextStep: null,
+  },
+  EXCESS_KEPT: {
+    message:
+      "Part of this payment was kept as credit for the old customer, so the invoice stays with the old customer.",
+    nextStep: null,
+  },
+  PAID_MONEY_LINKED: {
+    message:
+      "A credit, refund, bounced check, bounce fee or write-off is recorded on this invoice, so it stays with the old customer.",
+    nextStep: null,
+  },
   ORDER_LINKED: {
     message:
       "This invoice belongs to an order. Cancel the order or void the invoice, then bill the right customer.",
@@ -304,6 +317,8 @@ export interface CustomerMoveFacts {
   /** W-1913: set only for an admin on a PAID invoice (an answer or an exact Undo); absent keeps today's NOT_DRAFT. */
   paidBy?: InvoiceCustomerMovePaidBy | null;
   paidMoney?: PaidMoneyFacts;
+  /** W-1913: the audit row of the move this one undoes; an Undo writes it, never an answer. */
+  undoOf?: string | null;
   /** PENDING / SETTLING pay requests of the OLD customer by customerId, or naming this invoice. */
   openPayRequests: number;
   invoiceGroupId: string | null;
@@ -347,7 +362,6 @@ function paidRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRefusal | null {
   const m = f.paidMoney!;
   if (f.paidBy !== "NEW_CUSTOMER") return "WHO_PAID";
   if (m.cardOrOnline) return "CARD_OR_ONLINE";
-  if (m.groupTouchesOther) return "PAYMENT_GROUP";
   if (m.excessKept) return "EXCESS_KEPT";
   if (m.linkedMoney || f.nsfFeeLine) return "PAID_MONEY_LINKED";
   return null;
@@ -395,7 +409,7 @@ export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRe
   if (f.orderId && !(f.order && orderAdmits(f.order, f.target.targetExempt))) return "ORDER_LINKED";
   if (!f.orderId && f.deliveryBatchId) return "DELIVERY_BATCH"; // an order's own batch is judged in `orderAdmits`
   if (f.livePayments > 0 && !paid) return "PAYMENT_RECORDED";
-  if (f.sharedReceiptRows > 0 && !paid) return "PAYMENT_GROUP";
+  if (paid ? f.paidMoney!.groupTouchesOther : f.sharedReceiptRows > 0) return "PAYMENT_GROUP";
   if (f.creditMemoLinks > 0) return "CREDIT_MEMO_LINKED";
   if (f.openPayRequests > 0) return "OPEN_PAY_REQUEST";
   if (
@@ -614,7 +628,12 @@ async function readOrderFacts(
 }
 
 /** W-1913 P6: an exact Undo of the last NEW_CUSTOMER move, with no payment, refund or write-off row since, skips Who paid. */
-async function isPaidUndo(db: any, tenantId: string, inv: any, targetId: string): Promise<boolean> {
+async function isPaidUndo(
+  db: any,
+  tenantId: string,
+  inv: any,
+  targetId: string,
+): Promise<string | null> {
   const last = await db.auditLog.findFirst({
     where: {
       tenantId,
@@ -623,7 +642,7 @@ async function isPaidUndo(db: any, tenantId: string, inv: any, targetId: string)
       action: "invoice.customer-changed",
     },
     orderBy: { createdAt: "desc" },
-    select: { createdAt: true, meta: true },
+    select: { id: true, createdAt: true, meta: true },
   });
   const m = last?.meta as {
     before?: { customerId?: string };
@@ -635,15 +654,14 @@ async function isPaidUndo(db: any, tenantId: string, inv: any, targetId: string)
     m.before?.customerId !== targetId ||
     m.after?.customerId !== inv.customerId
   )
-    return false;
+    return null;
   const gt = { gt: last.createdAt };
   const pay = { OR: [{ createdAt: gt }, { bouncedAt: gt }, { voidedAt: gt }] };
-  return (
+  const since =
     (await db.invoicePayment.count({ where: { invoiceId: inv.id, ...pay } })) +
-      (await db.customerRefund.count({ where: { invoiceId: inv.id, createdAt: gt } })) +
-      (await db.invoiceWriteOffEvent.count({ where: { invoiceId: inv.id, createdAt: gt } })) ===
-    0
-  );
+    (await db.customerRefund.count({ where: { invoiceId: inv.id, createdAt: gt } })) +
+    (await db.invoiceWriteOffEvent.count({ where: { invoiceId: inv.id, createdAt: gt } }));
+  return since === 0 ? (last.id as string) : null;
 }
 
 /** W-1913 P3/P4: plain facts of the payment rows, any status; card money is never read from `recordedVia` (no writer). */
@@ -653,7 +671,7 @@ async function readPaidMoney(db: any, tenantId: string, inv: any): Promise<PaidM
   const order = inv.orderId
     ? await db.order.findUnique({
         where: { id: inv.orderId },
-        select: { routeRunId: true, routeRunStopId: true },
+        select: { createdAt: true, routeRunId: true, routeRunStopId: true }, // createdAt: the W-989 census
       })
     : null;
   const runRef =
@@ -664,7 +682,8 @@ async function readPaidMoney(db: any, tenantId: string, inv: any): Promise<PaidM
   return {
     cardOrOnline: await any("buyerPaymentRequest", {
       tenantId,
-      status: { notIn: ["REJECTED", "FAILED", "EXPIRED"] },
+      kind: "CARD",
+      status: { in: ["SETTLING", "SETTLED"] }, // captured card money only; cancelled, expired and cash approvals are not
       OR: [{ invoiceId: inv.id }, ...(groups.length ? [{ paymentGroupId: { in: groups } }] : [])],
     }),
     groupTouchesOther:
@@ -744,13 +763,18 @@ async function readMoveFacts(
       actorIsAdmin &&
       count(await db.invoicePayment.count({ where: { invoiceId: id } })) > 0);
   // W-1913: only an admin on a PAID invoice reads the answer and the money (anyone else keeps today's NOT_DRAFT).
+  const undoOf =
+    inv.status === InvoiceStatus.PAID && actorIsAdmin && !dto.paidBy
+      ? await isPaidUndo(db, tenantId, inv, target.id)
+      : null;
   const paidBy =
     inv.status === InvoiceStatus.PAID && actorIsAdmin
-      ? (dto.paidBy ?? ((await isPaidUndo(db, tenantId, inv, target.id)) ? "NEW_CUSTOMER" : null))
+      ? (dto.paidBy ?? (undoOf ? "NEW_CUSTOMER" : null))
       : null;
   const facts: CustomerMoveFacts = {
     actorIsAdmin,
     paidBy,
+    undoOf,
     paidMoney: paidBy ? await readPaidMoney(db, tenantId, inv) : undefined,
     anyPaymentRows,
     nsfFeeLine: (inv.items as NsfLineFacts[]).some((i) => isNsfLine(i)), // the shared rule, prefix leg included
@@ -964,7 +988,11 @@ export class InvoiceCustomerMove {
         before: { customerId: fromCustomerId },
         after: { customerId: now.targetId },
         reason: dto.reason ?? null,
-        ...(paidMove ? { extra: { paidBy: now.facts.paidBy } } : {}),
+        ...(paidMove
+          ? {
+              extra: now.facts.undoOf ? { undoOf: now.facts.undoOf } : { paidBy: now.facts.paidBy },
+            }
+          : {}),
         refs: [
           { type: "Invoice", id, label: now.inv.invoiceNumber },
           { type: "Customer", id: fromCustomerId },

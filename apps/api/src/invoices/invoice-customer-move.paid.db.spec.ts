@@ -114,6 +114,13 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
   ];
   const customerIdOf = async (s: S) =>
     (await prisma.invoice.findUniqueOrThrow({ where: { id: s.inv.id } })).customerId;
+  const open = (tenantId: string, id: string) =>
+    run(
+      tenantId,
+      async () => (await openBalancesByCustomer(prisma, [id], new Date())).get(id) ?? 0,
+    );
+  /** The words each PAID-only refusal carries: no step, and the invoice stays with the old customer. */
+  const STAYS = { nextStep: null, message: expect.stringContaining("stays with") };
   /** The move is refused with `reason`; nothing is written. */
   const refuses = async (
     s: S,
@@ -138,8 +145,10 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
     const { s } = await paid("ta1");
     const b = await customerOf(s);
     const before = await rowCounts(s);
+    expect([await open(s.tenantId, s.customerId), await open(s.tenantId, b.id)]).toEqual([0, 0]);
     const out: any = await move(s, b.id);
     expect(out.customerId).toBe(b.id);
+    expect([await open(s.tenantId, s.customerId), await open(s.tenantId, b.id)]).toEqual([0, 0]);
     const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.inv.id } });
     expect([inv.status, inv.customerId]).toEqual(["PAID", b.id]);
     expect(await rowCounts(s)).toEqual(before);
@@ -184,7 +193,7 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
         } as never,
       });
     await request(onInvoice.s, { invoiceId: onInvoice.s.inv.id });
-    await refuses(onInvoice.s, bA.id, "CARD_OR_ONLINE");
+    await refuses(onInvoice.s, bA.id, "CARD_OR_ONLINE", {}, STAYS);
     const viaGroup = await paid("ta3b");
     const bB = await customerOf(viaGroup.s);
     const group = randomUUID();
@@ -193,7 +202,17 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
       data: { paymentGroupId: group },
     });
     await request(viaGroup.s, { paymentGroupId: group });
-    await refuses(viaGroup.s, bB.id, "CARD_OR_ONLINE");
+    await refuses(viaGroup.s, bB.id, "CARD_OR_ONLINE", {}, STAYS);
+    // only captured card money counts: a cancelled or expired request and an approved cash one do not
+    for (const [kind, status] of [
+      ["CARD", "CANCELLED"],
+      ["CARD", "EXPIRED"],
+      ["CASH", "APPROVED"],
+    ]) {
+      const soft = await paid(`ta3-${kind}-${status}`);
+      await request(soft.s, { invoiceId: soft.s.inv.id, kind, status });
+      expect(((await move(soft.s, (await customerOf(soft.s)).id)) as any).status).toBe("PAID");
+    }
     const clean = await paid("ta3c"); // recordedVia is null here: it is never read
     expect(
       (await prisma.invoicePayment.findUniqueOrThrow({ where: { id: clean.row.id } })).recordedVia,
@@ -227,6 +246,18 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
       } as never,
     });
     await refuses(s, b.id, "PAYMENT_GROUP");
+    // the shared order: a kept overpay on the same receipt answers EXCESS_KEPT, before PAYMENT_GROUP
+    await prisma.advancePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        amount: 10,
+        balance: 10,
+        method: "CASH",
+        sourcePaymentId: row.id,
+      },
+    });
+    await refuses(s, b.id, "EXCESS_KEPT", {}, STAYS);
   });
 
   it("TA5 kept overpay refuses EXCESS_KEPT: by sourcePaymentId, and by the RUN tag with a null sourcePaymentId", async () => {
@@ -241,7 +272,7 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
         sourcePaymentId: linked.row.id,
       },
     });
-    await refuses(linked.s, (await customerOf(linked.s)).id, "EXCESS_KEPT");
+    await refuses(linked.s, (await customerOf(linked.s)).id, "EXCESS_KEPT", {}, STAYS);
     const door = await paid("ta5b", { withOrder: true });
     const route = await prisma.route.create({
       data: { name: "acme route", tenantId: door.s.tenantId },
@@ -286,7 +317,7 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
         reference: `RUN:${runRow.id}:STOP:${stop.id}`,
       },
     });
-    await refuses(door.s, (await customerOf(door.s)).id, "EXCESS_KEPT");
+    await refuses(door.s, (await customerOf(door.s)).id, "EXCESS_KEPT", {}, STAYS);
   });
 
   it("TA6 a check that bounces after the move bills the fee and the reopened balance to B; A is unchanged", async () => {
@@ -301,13 +332,8 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
         TILL_ADMIN as never,
       ),
     );
-    const open = (id: string) =>
-      run(
-        s.tenantId,
-        async () => (await openBalancesByCustomer(prisma, [id], new Date())).get(id) ?? 0,
-      );
-    expect(await open(b.id)).toBe(125);
-    expect(await open(s.customerId)).toBe(0);
+    expect(await open(s.tenantId, b.id)).toBe(125);
+    expect(await open(s.tenantId, s.customerId)).toBe(0);
     expect(await customerIdOf(s)).toBe(b.id);
   }, 60_000);
 
@@ -417,7 +443,7 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
     for (const [label, add] of cases) {
       const { s } = await paid(`ta7-${label}`);
       await add(s);
-      await refuses(s, (await customerOf(s)).id, "PAID_MONEY_LINKED");
+      await refuses(s, (await customerOf(s)).id, "PAID_MONEY_LINKED", {}, STAYS);
     }
   }, 120_000);
 
@@ -427,7 +453,17 @@ describeDb("W-1913 PR-A: move a PAID invoice to the customer who paid - real Pos
     await move(s, b.id);
     const back: any = await move(s, s.customerId, { paidBy: undefined, reason: "undo" });
     expect(back.customerId).toBe(s.customerId);
-    // moved again, then a payment lands: Undo has no shortcut and gets today's refusal
+    expect([await open(s.tenantId, s.customerId), await open(s.tenantId, b.id)]).toEqual([0, 0]);
+    // an Undo writes no answer (it carries undoOf), and is never itself an undo target
+    const rows = await prisma.auditLog.findMany({
+      where: { tenantId: s.tenantId, action: "invoice.customer-changed" },
+      orderBy: { createdAt: "asc" },
+    });
+    expect((rows[1].meta as any).extra).toEqual({ undoOf: rows[0].id });
+    await expect(move(s, b.id, { paidBy: undefined })).rejects.toMatchObject({
+      response: { reason: "NOT_DRAFT" },
+    });
+    // moved again with an answer, then a payment lands: Undo has no shortcut and gets today's refusal
     await move(s, b.id);
     await prisma.invoicePayment.create({
       data: {

@@ -1,10 +1,10 @@
 import { IsDateString, IsIn, IsOptional, IsString, IsUUID, MaxLength } from "class-validator";
-import {
-  INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES,
-  type InvoiceCustomerMovePaidBy,
-} from "@routeflow/types";
+import type { InvoiceCustomerMovePaidBy } from "@routeflow/types";
 import { Trim } from "../../common/transforms/trim.transform";
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
+
+/** W-1913: the answers to "Who paid?" (the API imports @routeflow/types only as a type; the parity spec pins this to the shared tuple). */
+export const MOVE_PAID_BY_VALUES = ["NEW_CUSTOMER", "OLD_CUSTOMER", "NOT_SURE"] as const;
 
 /** At most this many characters of the staff member's note (mirrors `MAX_INVOICE_CUSTOMER_MOVE_REASON` in @routeflow/types). */
 export const MAX_MOVE_REASON = 500;
@@ -28,6 +28,6 @@ export class ChangeInvoiceCustomerDto extends RestrictionAckDto {
   reason?: string;
 
   @IsOptional()
-  @IsIn([...INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES])
+  @IsIn([...MOVE_PAID_BY_VALUES])
   paidBy?: InvoiceCustomerMovePaidBy;
 }
