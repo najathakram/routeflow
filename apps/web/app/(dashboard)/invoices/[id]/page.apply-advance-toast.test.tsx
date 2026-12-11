@@ -119,6 +119,9 @@ describe("invoices/[id]: Apply advance failure shows one fixed-copy toast (W-194
     const toasts = await failApply(err());
     expect(toasts).toHaveLength(1);
     expect(toasts[0].description).toBe(genericToastCopy(err()));
+    expect(toasts[0].description).toBe(
+      "The customer's credit changed while you were working. Refresh the page and try again.",
+    );
     expect(toasts[0].description).not.toContain("Advance ");
     expect(toasts[0].description).not.toContain(RAW);
     expect(toasts[0].description).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);

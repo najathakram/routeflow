@@ -2420,7 +2420,7 @@ export default function InvoiceDetailPage() {
                                 disabled={updatePayment.isPending}
                                 className={cn(
                                   TAP_TARGET,
-                                  "rounded p-1 text-navy/30 transition-all hover:text-danger disabled:opacity-50",
+                                  "rounded p-1 text-navy/30 transition-all hover:text-danger disabled:pointer-events-none disabled:opacity-50",
                                 )}
                                 title="Void payment"
                               >
