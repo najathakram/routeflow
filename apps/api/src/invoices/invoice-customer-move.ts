@@ -176,7 +176,7 @@ const externalMoneyMessage = (
   return sent ? MOVE_SENT_PAYMENT_MESSAGE : MOVE_EXTERNAL_PAYMENT_COPY.message;
 };
 export const MOVE_UNCLEARED_MESSAGE =
-  "A payment on this invoice hasn't cleared yet. Remove it first, or wait until it clears and refund it, then try again.";
+  "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.";
 export const MOVE_WRITTEN_OFF_MESSAGE =
   "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.";
 

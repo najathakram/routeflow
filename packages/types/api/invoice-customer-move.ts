@@ -217,7 +217,7 @@ export const INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY: {
   nextStep: InvoiceCustomerMoveNextStep | null;
 } = {
   message:
-    "A payment on this invoice hasn't cleared yet. Remove it first, or wait until it clears and refund it, then try again.",
+    "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.",
   nextStep: null,
 };
 /** A written-off invoice is locked and cannot be voided, so the only way out is a new invoice. */

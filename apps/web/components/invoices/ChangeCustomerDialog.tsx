@@ -390,7 +390,7 @@ export function ChangeCustomerDialog({
                 </>
               );
             const walkIn = invoice.orderId != null && invoice.customer?.isWalkIn === true;
-            if (invoice.status === "PAID" && walkIn && (held === "external" || held === "unknown"))
+            if (invoice.status === "PAID" && walkIn && held !== "none" && held !== "credit")
               return <p>{INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message}</p>;
             if (held === "uncleared" && invoice.status !== "PAID")
               return <p>{INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message}</p>;

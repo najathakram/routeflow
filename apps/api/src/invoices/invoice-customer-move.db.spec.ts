@@ -375,7 +375,7 @@ describeDb("W-1850: move a draft invoice to another customer - real Postgres", (
       await pay(sk, "CHECK", "DRAFT");
       await refuses(sk, (await customerOf(sk)).id, "NOT_DRAFT", {
         message:
-          "A payment on this invoice hasn't cleared yet. Remove it first, or wait until it clears and refund it, then try again.",
+          "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.",
         nextStep: null,
         paymentUncleared: true,
       });

@@ -945,6 +945,31 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     expect(screen.queryByRole("button", { name: "Reopen invoice" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
   });
+  it("a PAID walk-in sale with cleared cash and a pending check: the counter-sale sentence, no Reopen button", () => {
+    renderWithProviders(
+      <ChangeCustomerAction
+        invoice={
+          {
+            ...(withMoney("PAID", [
+              { method: "CASH", status: "PAID" },
+              { method: "CHECK", status: "PENDING" },
+            ]) as object),
+            orderId: "o-1",
+            customer: { id: "c-w", businessName: "Walk-in", isWalkIn: true },
+          } as never
+        }
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+        onReopen={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(
+      screen.getByText("This is a paid counter sale, so it can't change customer yet."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reopen invoice" })).toBeNull();
+  });
   it("a PAID order-linked invoice: the order still decides the move after the reopen", () => {
     renderWithProviders(
       <ChangeCustomerAction
