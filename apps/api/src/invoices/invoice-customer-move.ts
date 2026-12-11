@@ -84,6 +84,11 @@ export const MOVE_REFUSAL_COPY: Record<
       "A payment or credit is recorded on this invoice. Void it and create a new one for the right customer.",
     nextStep: "VOID_INVOICE",
   },
+  PAYMENT_GROUP: {
+    message:
+      "A payment on this invoice also paid another invoice, so its customer can't change. Create a new invoice for the right customer.",
+    nextStep: null,
+  },
   CREDIT_MEMO_LINKED: {
     message:
       "A credit memo is linked to this invoice. Void it and create a new one for the right customer.",
@@ -267,6 +272,11 @@ export interface CustomerMoveFacts {
   externalPaid?: number;
   /** W-1909 PR-2: some of that cash/check/card money has not cleared (a post-dated check, an unconfirmed payment). */
   externalPending?: boolean;
+  /**
+   * W-1915: InvoicePayment rows of ANY status, on another invoice whose customer is not the target, in a payment group
+   * that one of this invoice's rows (any status) belongs to. A move would split the check across two customers.
+   */
+  sharedReceiptRows: number;
   /** An order-linked invoice of the shared Walk-in customer (a counter sale): reopen is always refused for it (W-861). */
   walkInSale?: boolean;
   /** Non-VOID credit notes by `invoiceId` or `appliedToInvoiceId`, plus every CreditNoteApplyBlock row. */
@@ -310,6 +320,7 @@ export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRe
   if (f.orderId && !(f.order && orderAdmits(f.order, f.target.targetExempt))) return "ORDER_LINKED";
   if (!f.orderId && f.deliveryBatchId) return "DELIVERY_BATCH"; // an order's own batch is judged in `orderAdmits`
   if (f.livePayments > 0) return "PAYMENT_RECORDED";
+  if (f.sharedReceiptRows > 0) return "PAYMENT_GROUP";
   if (f.creditMemoLinks > 0) return "CREDIT_MEMO_LINKED";
   if (f.openPayRequests > 0) return "OPEN_PAY_REQUEST";
   if (
@@ -564,6 +575,21 @@ async function readMoveFacts(
       where: { invoiceId: id, status: { not: "VOID" } },
       select: { method: true, amount: true, status: true },
     });
+  const groupIds: string[] = (
+    await db.invoicePayment.findMany({
+      where: { invoiceId: id, paymentGroupId: { not: null } },
+      select: { paymentGroupId: true },
+    })
+  ).map((r: { paymentGroupId: string | null }) => r.paymentGroupId as string);
+  const sharedReceiptRows = groupIds.length
+    ? await db.invoicePayment.count({
+        where: {
+          paymentGroupId: { in: [...new Set(groupIds)] },
+          invoiceId: { not: id },
+          invoice: { customerId: { not: target.id } },
+        },
+      })
+    : 0;
   const facts: CustomerMoveFacts = {
     expectedUpdatedAt: dto.expectedUpdatedAt,
     updatedAt: inv.updatedAt,
@@ -571,6 +597,7 @@ async function readMoveFacts(
     orderId: inv.orderId ?? null,
     deliveryBatchId: inv.deliveryBatchId ?? null,
     livePayments: payments.length,
+    sharedReceiptRows: count(sharedReceiptRows),
     externalPaid: externalPaidOn(payments),
     walkInSale: !!inv.orderId && source?.isWalkIn === true,
     externalPending: externalPaidOn(payments.filter((p) => p.status !== "PAID")) > 0.001,

@@ -27,6 +27,7 @@ export const INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES = [
   "ORDER_LINKED",
   "DELIVERY_BATCH",
   "PAYMENT_RECORDED",
+  "PAYMENT_GROUP",
   "CREDIT_MEMO_LINKED",
   "OPEN_PAY_REQUEST",
   "LINKED_DOCUMENT",
@@ -92,6 +93,11 @@ export const INVOICE_CUSTOMER_MOVE_COPY: Readonly<
     message:
       "A payment or credit is recorded on this invoice. Void it and create a new one for the right customer.",
     nextStep: "VOID_INVOICE",
+  },
+  PAYMENT_GROUP: {
+    message:
+      "A payment on this invoice also paid another invoice, so its customer can't change. Create a new invoice for the right customer.",
+    nextStep: null,
   },
   CREDIT_MEMO_LINKED: {
     message:
