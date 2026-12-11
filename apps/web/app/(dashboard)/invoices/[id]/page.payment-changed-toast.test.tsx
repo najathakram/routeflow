@@ -109,8 +109,7 @@ jest.mock("@/lib/use-duplicate-invoice-action", () => ({
   useDuplicateInvoiceAction: () => ({ duplicate: jest.fn() }),
 }));
 
-const PAYMENT_SENTENCE =
-  "This payment changed while you were editing it. Refresh the page and try again.";
+const PAYMENT_SENTENCE = "This payment changed. Refresh the page and try again.";
 const INVOICE_SENTENCE = "The invoice changed while this was happening. Refresh and try again.";
 const changed = () =>
   refusal(409, { code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY, message: "RAW server text" });
