@@ -10,7 +10,7 @@ export const EMPTY_FILE_MESSAGE = "This file is empty. Export the report again a
 
 /** A row (history) or an open item with no document number. */
 export const BLANK_DOCUMENT_NUMBER_MESSAGE =
-  "No document number. Add one in QuickBooks and export again.";
+  "No document number. Add one in your accounting software and export again.";
 
 /** A document the business already holds, so it was not stored again. */
 export const DUPLICATE_DOCUMENT_MESSAGE = "Already in an import. Skipped.";
