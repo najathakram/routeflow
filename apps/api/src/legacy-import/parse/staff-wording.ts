@@ -1,8 +1,8 @@
 /**
- * W-1437 staff wording: the one home of the import's shared or reused staff sentences (two of them, the linked-import
- * and duplicate-document lines, have a single user today), so a sentence never drifts between the history import and the
- * opening balances. Text only: no code, status or control flow
- * lives here. Each line says what is wrong and what to do next.
+ * W-1437 staff wording: the one home of the import's shared or reused staff sentences, so a sentence never drifts
+ * between the history import and the opening balances. Two of them (the linked-import and duplicate-document lines)
+ * have a single user today. Text only: no code, status or control flow lives here. Each line says what is wrong and
+ * what to do next.
  */
 
 /** A file with no content, or no header row: it holds nothing to read. */
