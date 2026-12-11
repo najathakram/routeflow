@@ -585,6 +585,8 @@ export const INVOICE_CUSTOMER_MOVE_REASON_HINT = "Add a reason to continue.";
 
 /** W-1913: Who paid (asked with no default); only NEW_CUSTOMER moves a PAID invoice. */
 export const invoiceCustomerMoveWhoPaidQuestion = (amount: string): string => `Who paid ${amount}?`;
+/** W-1949 (c): the question when the invoice holds no money to name (a zero total), so it never reads "Who paid $0.00?". */
+export const INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT = "Who paid this invoice?";
 export const INVOICE_CUSTOMER_MOVE_PAID_BY_LABELS: Record<InvoiceCustomerMovePaidBy, string> = {
   NEW_CUSTOMER: "The new customer",
   OLD_CUSTOMER: "The old customer",
@@ -601,9 +603,15 @@ export const invoiceCustomerMovePaidByLabel = (
       ? `${names.oldName} paid`
       : "Not sure";
 export const INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT =
-  "Check who the payment came from in the payments on this invoice, then choose again.";
+  "Check the check number, reference or check image on this invoice's payments, then choose again.";
 export const invoiceCustomerMoveCheckNotice = (newName: string): string =>
   `If this check bounces later, the fee and the balance will be on ${newName}.`;
+
+/** W-1949: a list row of an invoice moved in from another customer (staff reads only). `null`/absent = never moved in. */
+export interface InvoiceMovedFrom {
+  customerId: string;
+  businessName: string;
+}
 
 /**
  * W-1913 PR-B: the ONE rule for "this move needs a typed reason" (the dialog shows "Reason (required)" and keeps Move

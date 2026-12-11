@@ -6,6 +6,7 @@ import { Button, Card } from "@routeflow/ui/web";
 import { useAuditHistory } from "@/lib/api/audit";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
+import { invoiceMoveHistoryLine } from "@/components/invoices/invoice-move-copy";
 
 /**
  * W-1504 R16 / T37: one record's History (invoice, credit note; more placements in PR-8b). Rows come from
@@ -51,7 +52,17 @@ function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
       <p className="text-xs text-navy/60">
         {entry.actor?.name ?? "Not recorded"} · {formatDateTime(entry.at)}
       </p>
-      {entry.reason != null && <p className="text-xs text-navy/80">{entry.reason}</p>}
+      {entry.customerMove ? (
+        <p className="break-words text-xs text-navy/80" data-testid="audit-history-move">
+          {invoiceMoveHistoryLine({
+            move: entry.customerMove,
+            actorName: entry.actor?.name ?? null,
+            reason: entry.reason,
+          })}
+        </p>
+      ) : (
+        entry.reason != null && <p className="text-xs text-navy/80">{entry.reason}</p>
+      )}
       {valueLines(entry).map((line) => (
         <p key={line} className="money text-xs text-navy/70">
           {line}
