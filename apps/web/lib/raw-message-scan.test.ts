@@ -204,3 +204,80 @@ describe("rawMessageReadsInOnError (W-1933)", () => {
     expect(rawMessageReadsInOnError(page, "updatePayment.mutate")).toEqual([]);
   });
 });
+
+/** W-1942: the handler shapes the first W-1933 rule missed. Each fixture is a raw read in a payment handler. */
+describe("rawMessageReadsInOnError: widened handler shapes (W-1942)", () => {
+  const M = "updatePayment.mutate";
+  const reads = (src: string, callee: string | RegExp = M) => rawMessageReadsInOnError(src, callee);
+
+  it("a handler passed by name is resolved to its declaration in the file", () => {
+    expect(
+      reads(
+        "const onFail = (err) => { toast(err.response.data.message); }; updatePayment.mutate(b, { onError: onFail });",
+      ),
+    ).toHaveLength(1);
+    expect(
+      reads(
+        "function onFail(err) { toast(err.message); } updatePayment.mutate(b, { onError: onFail });",
+      ),
+    ).toHaveLength(1);
+    expect(onErrorHandlerCount("updatePayment.mutate(b, { onError: unknownFn });", M)).toBe(0);
+  });
+
+  it("a message destructured in the parameter list is a read", () => {
+    expect(
+      reads(
+        "updatePayment.mutate(b, { onError: ({ response: { data: { message } } }) => toast(message) });",
+      ),
+    ).toHaveLength(1);
+    expect(
+      reads("updatePayment.mutate(b, { onError: ({ message }) => toast(message) });"),
+    ).toHaveLength(1);
+    expect(reads("updatePayment.mutate(b, { onError: ({ response }) => toast(fixed) });")).toEqual(
+      [],
+    );
+  });
+
+  it("an alias outside RECEIVERS, and a differently named error parameter, are errors too", () => {
+    expect(
+      reads(
+        "updatePayment.mutate(b, { onError: (err) => { const b = err.response.data; toast(b.message); } });",
+      ),
+    ).toHaveLength(1);
+    expect(
+      reads("updatePayment.mutate(b, { onError: (failure) => toast(failure.message) });"),
+    ).toHaveLength(1);
+    expect(
+      reads(
+        "updatePayment.mutate(b, { onError: (err) => { const x = other.thing; toast(x.message); } });",
+      ),
+    ).toEqual([]);
+  });
+
+  it("a mutateAsync().catch handler is scanned, inline or by name", () => {
+    expect(
+      reads(
+        "updatePayment.mutateAsync(b).catch((err) => toast(err.message));",
+        "updatePayment.mutateAsync",
+      ),
+    ).toHaveLength(1);
+    expect(
+      reads(
+        "const h = (e) => toast(e.response.data.message); updatePayment.mutateAsync(b).catch(h);",
+        "updatePayment.mutateAsync",
+      ),
+    ).toHaveLength(1);
+    expect(
+      reads("updatePayment.mutateAsync(b).catch(() => toast(fixed));", "updatePayment.mutateAsync"),
+    ).toEqual([]);
+  });
+
+  it("a pattern callee covers every mutate / mutateAsync call", () => {
+    expect(
+      reads(
+        "a.mutate(x, { onError: (e) => toast(e.message) }); b.mutateAsync(y).catch((e) => toast(e.message));",
+        /\.(mutate|mutateAsync)$/,
+      ),
+    ).toHaveLength(2);
+  });
+});

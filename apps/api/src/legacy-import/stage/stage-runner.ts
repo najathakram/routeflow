@@ -152,7 +152,7 @@ export class StageRunner {
       }));
     } catch (e) {
       if (e instanceof LegacyParseError) {
-        return refuse(STAGE_ISSUE_CODES.FILE_REFUSED, `${e.code}: ${e.message}`, e.physicalLine);
+        return refuse(STAGE_ISSUE_CODES.FILE_REFUSED, e.message, e.physicalLine);
       }
       throw e;
     }

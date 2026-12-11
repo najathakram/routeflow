@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
 import { BadDebtsReport } from "./BadDebtsReport";
 
 /**
@@ -62,5 +62,43 @@ describe("BadDebtsReport (662 S1)", () => {
     expect(screen.getByText("$107.00")).toBeInTheDocument();
     expect(screen.getByText("Net")).toBeInTheDocument();
     expect(screen.getByText("-$53.50")).toBeInTheDocument();
+  });
+
+  it("T8b each figure sits beside its own label (a swapped writtenOff and reinstated would fail)", () => {
+    mockReport = report({
+      writtenOff: 53.5,
+      reinstated: 107,
+      net: -53.5,
+      preTax: -50,
+      salesTax: -3.5,
+    });
+    renderWithProviders(<BadDebtsReport ui={ui} />);
+
+    const amountOf = (label: string) =>
+      within(screen.getByText(label).parentElement as HTMLElement).getByText(/\$/).textContent;
+    expect(amountOf("Written off")).toBe("$53.50");
+    expect(amountOf("Reinstated")).toBe("$107.00");
+    expect(amountOf("Net")).toBe("-$53.50");
+    expect(amountOf("Sales tax in written-off balances")).toBe("-$3.50");
+  });
+
+  it("T9 the totals list is named for screen readers", () => {
+    mockReport = report({ writtenOff: 107, reinstated: 0, net: 107, preTax: 100, salesTax: 7 });
+    renderWithProviders(<BadDebtsReport ui={ui} />);
+
+    expect(screen.getByRole("group", { name: "Write-off totals" })).toBeInTheDocument();
+  });
+
+  it("T10 the totals list is hidden when every figure is 0 and shown when any is not", () => {
+    mockReport = report({ writtenOff: 0, reinstated: 0, net: 0, preTax: 0, salesTax: 0 });
+    const { unmount } = renderWithProviders(<BadDebtsReport ui={ui} />);
+    expect(screen.queryByTestId("bad-debt-period-totals")).not.toBeInTheDocument();
+    unmount();
+
+    // Written off and reinstated in full: net is 0, but the list still shows both lines.
+    mockReport = report({ writtenOff: 100, reinstated: 100, net: 0, preTax: 0, salesTax: 0 });
+    renderWithProviders(<BadDebtsReport ui={ui} />);
+    expect(screen.getByTestId("bad-debt-period-totals")).toBeInTheDocument();
+    expect(screen.getByText("Reinstated")).toBeInTheDocument();
   });
 });

@@ -392,7 +392,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.KEPT_CREDIT_TOO_WIDE]:
     "The credit this payment left was used on too many invoices to undo in one step. Remove it from some of those invoices first.",
   [API_ERROR_CODES.ADVANCE_BALANCE_CHANGED]:
-    "This payment's credit changed while you were working. Refresh the page and try again.",
+    "The customer's credit changed while you were working. Refresh the page and try again.",
   [API_ERROR_CODES.WALLET_LOCK_BUSY]:
     "Another change to this customer's credit is in progress. Try again in a moment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.

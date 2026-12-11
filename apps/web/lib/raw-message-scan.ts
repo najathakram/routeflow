@@ -52,12 +52,14 @@ const isCastLike = (n: ts.Node): boolean =>
   ts.isTypeAssertionExpression(n);
 
 /** True when `e` is a value that holds a server error / body (an alias, a cast, or a `.data` / `.response` chain). */
-function isErrorish(e: ts.Expression): boolean {
-  if (ts.isIdentifier(e)) return RECEIVERS.has(e.text);
+function isErrorish(e: ts.Expression, extra?: ReadonlySet<string>): boolean {
+  if (ts.isIdentifier(e)) return RECEIVERS.has(e.text) || !!extra?.has(e.text);
   if (isCastLike(e)) return true;
   if (ts.isPropertyAccessExpression(e)) {
     const last = e.name.text;
-    return last === "data" || last === "response" || last === "error" || isErrorish(e.expression);
+    return (
+      last === "data" || last === "response" || last === "error" || isErrorish(e.expression, extra)
+    );
   }
   return false;
 }
@@ -86,14 +88,18 @@ function parse(src: string, kind: "ts" | "tsx"): ts.SourceFile {
 }
 
 /** Every raw message read under `root` (the node itself included), with its start offset. */
-function readsUnder(sf: ts.SourceFile, root: ts.Node): Array<{ at: number; text: string }> {
+function readsUnder(
+  sf: ts.SourceFile,
+  root: ts.Node,
+  extra?: ReadonlySet<string>,
+): Array<{ at: number; text: string }> {
   const hits: Array<{ at: number; text: string }> = [];
   const hit = (n: ts.Node) =>
     hits.push({ at: n.getStart(sf), text: n.getText(sf).replace(/\s+/g, " ") });
   const visit = (n: ts.Node): void => {
     if (ts.isPropertyAccessExpression(n)) {
       const name = n.name.text;
-      if (name === "message" && isErrorish(n.expression)) hit(n);
+      if (name === "message" && isErrorish(n.expression, extra)) hit(n);
       else if (
         (name === "error" || name === "detail") &&
         ts.isPropertyAccessExpression(n.expression) &&
@@ -107,7 +113,7 @@ function readsUnder(sf: ts.SourceFile, root: ts.Node): Array<{ at: number; text:
       const key = n.propertyName ?? n.name;
       if ((ts.isIdentifier(key) || ts.isStringLiteral(key)) && key.text === "message") {
         const from = sourceOfPattern(n.parent);
-        if (from && isErrorish(from)) hit(n);
+        if (from && isErrorish(from, extra)) hit(n);
       }
     } else if (
       (ts.isShorthandPropertyAssignment(n) || ts.isPropertyAssignment(n)) &&
@@ -121,7 +127,7 @@ function readsUnder(sf: ts.SourceFile, root: ts.Node): Array<{ at: number; text:
         ts.isBinaryExpression(bin) &&
         bin.left === n.parent &&
         bin.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        isErrorish(bin.right)
+        isErrorish(bin.right, extra)
       )
         hit(n);
     }
@@ -144,7 +150,7 @@ export function rawMessageReads(src: string, kind: "ts" | "tsx" = "tsx"): string
  */
 export function rawMessageReadsInOnError(
   src: string,
-  callee: string,
+  callee: string | RegExp,
   kind: "ts" | "tsx" = "tsx",
 ): string[] {
   return scanOnError(src, callee, kind).reads;
@@ -153,33 +159,113 @@ export function rawMessageReadsInOnError(
 /** How many `onError` handlers `<callee>(...)` calls carry in `src`: a pin asserts this first so a rename cannot leave it checking nothing. */
 export function onErrorHandlerCount(
   src: string,
-  callee: string,
+  callee: string | RegExp,
   kind: "ts" | "tsx" = "tsx",
 ): number {
   return scanOnError(src, callee, kind).handlers;
 }
 
-function scanOnError(src: string, callee: string, kind: "ts" | "tsx") {
+/** The function node a handler expression names: an inline function, or an identifier declared in the same file. */
+function resolveHandler(sf: ts.SourceFile, e: ts.Expression): ts.Node | null {
+  if (ts.isFunctionExpression(e) || ts.isArrowFunction(e)) return e;
+  if (!ts.isIdentifier(e)) return null;
+  let found: ts.Node | null = null;
+  const visit = (n: ts.Node): void => {
+    if (found) return;
+    if (ts.isFunctionDeclaration(n) && n.name?.text === e.text) found = n;
+    else if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.name.text === e.text &&
+      n.initializer &&
+      (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))
+    )
+      found = n.initializer;
+    else ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return found;
+}
+
+/**
+ * Raw reads in one handler function: its first parameter is the error whatever it is called, a local alias of the error
+ * (`const b = err.response.data; b.message`) is one too, and a `message` pulled out in the parameter list
+ * (`({ response: { data: { message } } }) =>`) is a read.
+ */
+function handlerReads(sf: ts.SourceFile, fn: ts.Node): Array<{ at: number; text: string }> {
+  const extra = new Set<string>();
+  const params = (fn as ts.FunctionLikeDeclaration).parameters ?? [];
+  const first = params[0];
+  if (first && ts.isIdentifier(first.name)) extra.add(first.name.text);
+  const hits: Array<{ at: number; text: string }> = [];
+  for (const prm of params)
+    if (ts.isObjectBindingPattern(prm.name)) {
+      const visit = (n: ts.Node): void => {
+        if (ts.isBindingElement(n) && ts.isObjectBindingPattern(n.parent)) {
+          const key = n.propertyName ?? n.name;
+          if ((ts.isIdentifier(key) || ts.isStringLiteral(key)) && key.text === "message")
+            hits.push({ at: n.getStart(sf), text: n.getText(sf).replace(/\s+/g, " ") });
+        }
+        ts.forEachChild(n, visit);
+      };
+      visit(prm.name);
+    }
+  for (let pass = 0; pass < 2; pass++) {
+    const collect = (n: ts.Node): void => {
+      if (
+        ts.isVariableDeclaration(n) &&
+        ts.isIdentifier(n.name) &&
+        n.initializer &&
+        isErrorish(n.initializer, extra)
+      )
+        extra.add(n.name.text);
+      ts.forEachChild(n, collect);
+    };
+    collect(fn);
+  }
+  return [...hits, ...readsUnder(sf, fn, extra)];
+}
+
+/** `callee` is the call's exact text (`updatePayment.mutate`) or a pattern over it (`/\.(mutate|mutateAsync)$/`). */
+function scanOnError(src: string, callee: string | RegExp, kind: "ts" | "tsx") {
   const sf = parse(src, kind);
   const out: Array<{ at: number; text: string }> = [];
   let handlers = 0;
+  const matches = (e: ts.Expression) =>
+    typeof callee === "string" ? e.getText(sf) === callee : callee.test(e.getText(sf));
+  const take = (e: ts.Expression) => {
+    const fn = resolveHandler(sf, e);
+    if (!fn) return;
+    handlers++;
+    out.push(...handlerReads(sf, fn));
+  };
   const visit = (n: ts.Node): void => {
-    if (ts.isCallExpression(n) && n.expression.getText(sf) === callee) {
+    if (ts.isCallExpression(n) && matches(n.expression)) {
       const find = (c: ts.Node): void => {
-        if (ts.isPropertyAssignment(c) && c.name.getText(sf) === "onError") {
+        if (ts.isPropertyAssignment(c) && c.name.getText(sf) === "onError") take(c.initializer);
+        else if (ts.isMethodDeclaration(c) && c.name.getText(sf) === "onError") {
           handlers++;
-          out.push(...readsUnder(sf, c.initializer));
-        } else if (ts.isMethodDeclaration(c) && c.name.getText(sf) === "onError") {
-          handlers++;
-          out.push(...readsUnder(sf, c));
+          out.push(...handlerReads(sf, c));
         } else ts.forEachChild(c, find);
       };
       n.arguments.forEach(find);
     }
+    // `<callee>(...).catch(handler)`: the rejection handler of a mutateAsync
+    if (
+      ts.isCallExpression(n) &&
+      ts.isPropertyAccessExpression(n.expression) &&
+      n.expression.name.text === "catch" &&
+      ts.isCallExpression(n.expression.expression) &&
+      matches(n.expression.expression.expression) &&
+      n.arguments[0]
+    )
+      take(n.arguments[0]);
     ts.forEachChild(n, visit);
   };
   visit(sf);
-  return { handlers, reads: out.sort((a, b) => a.at - b.at).map((h) => h.text) };
+  const seen = new Set<number>();
+  const uniq = out.filter((h) => (seen.has(h.at) ? false : (seen.add(h.at), true)));
+  return { handlers, reads: uniq.sort((a, b) => a.at - b.at).map((h) => h.text) };
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".next", "e2e", "coverage", ".turbo", "dist"]);
