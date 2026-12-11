@@ -83,28 +83,40 @@ export function BadDebtsReport({ ui }: { ui: Ui }) {
         )}
       </table>
       {totals && (totals.writtenOff !== 0 || totals.reinstated !== 0 || totals.salesTax !== 0) && (
-        <dl className="space-y-1 px-4 py-3 text-sm" data-testid="bad-debt-period-totals">
-          {totals.reinstated !== 0 && (
-            <>
-              <div className="flex justify-between text-navy/70">
-                <dt>Written off</dt>
-                <dd>{fmt(totals.writtenOff)}</dd>
-              </div>
-              <div className="flex justify-between text-navy/70">
-                <dt>Reinstated</dt>
-                <dd>{fmt(totals.reinstated)}</dd>
-              </div>
-              <div className="flex justify-between font-semibold text-navy">
-                <dt>Net</dt>
-                <dd>{fmt(totals.net)}</dd>
-              </div>
-            </>
-          )}
-          <div className="flex justify-between text-navy/70">
-            <dt>Sales tax in written-off balances</dt>
-            <dd>{fmt(totals.salesTax)}</dd>
-          </div>
-        </dl>
+        <div className="px-4 py-3 text-sm">
+          <p className="font-semibold text-navy">Write-off activity, all dates</p>
+          <p className="text-xs text-navy/70">
+            Total Bad Debts is what&apos;s still unpaid on written-off invoices. The figures below
+            add up every write-off and reinstatement.
+          </p>
+          <dl
+            className="space-y-1 pt-2 text-sm"
+            role="group"
+            aria-label="Write-off totals"
+            data-testid="bad-debt-period-totals"
+          >
+            {totals.reinstated !== 0 && (
+              <>
+                <div className="flex justify-between text-navy/70">
+                  <dt>Written off</dt>
+                  <dd>{fmt(totals.writtenOff)}</dd>
+                </div>
+                <div className="flex justify-between text-navy/70">
+                  <dt>Reinstated</dt>
+                  <dd>{fmt(totals.reinstated)}</dd>
+                </div>
+                <div className="flex justify-between font-semibold text-navy">
+                  <dt>Net</dt>
+                  <dd>{fmt(totals.net)}</dd>
+                </div>
+              </>
+            )}
+            <div className="flex justify-between text-navy/70">
+              <dt>Sales tax in written-off balances</dt>
+              <dd>{fmt(totals.salesTax)}</dd>
+            </div>
+          </dl>
+        </div>
       )}
     </>
   );

@@ -11,6 +11,7 @@ import type {
   InvoiceCustomerMoveNextStep,
   InvoiceCustomerMoveOrderDetail,
   InvoiceCustomerMoveRefusalBody,
+  InvoiceCustomerMovePaidBy,
 } from "@routeflow/types";
 import { writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
@@ -72,6 +73,25 @@ export const MOVE_REFUSAL_COPY: Record<
     message: "Only a draft invoice can change customer. Return it to draft first.",
     nextStep: "REVERT_TO_DRAFT",
   },
+  WHO_PAID: {
+    message:
+      "This invoice stays with the old customer unless the new customer paid it. To bill the new customer instead, give the old customer a credit memo, then create a new invoice.",
+    nextStep: "CREDIT_MEMO",
+  },
+  CARD_OR_ONLINE: {
+    message: "This invoice was paid by card or online, so it stays with the old customer.",
+    nextStep: null,
+  },
+  EXCESS_KEPT: {
+    message:
+      "Part of this payment was kept as credit for the old customer, so the invoice stays with the old customer.",
+    nextStep: null,
+  },
+  PAID_MONEY_LINKED: {
+    message:
+      "A credit, refund, bounced check, bounce fee or write-off is recorded on this invoice, so it stays with the old customer.",
+    nextStep: null,
+  },
   ORDER_LINKED: {
     message:
       "This invoice belongs to an order. Cancel the order or void the invoice, then bill the right customer.",
@@ -131,6 +151,10 @@ export const MOVE_REFUSAL_COPY: Record<
     nextStep: "VOID_INVOICE",
   },
 };
+
+/** PAYMENT_GROUP on a PAID invoice; pinned equal to the shared `INVOICE_CUSTOMER_MOVE_PAID_GROUP_MESSAGE`. */
+export const MOVE_PAID_GROUP_MESSAGE =
+  "This payment also covers another invoice, so this invoice stays with the old customer.";
 
 /**
  * W-1909: a VOID invoice in a filed tax month. The usual FILED_PERIOD sentence tells the user to void the invoice; a void
@@ -321,6 +345,11 @@ export interface CustomerMoveFacts {
   anyPaymentRows: boolean;
   /** The invoice carries an NSF bounce-fee line (`isNsfLine`: stamped, or an un-backfilled description prefix). */
   nsfFeeLine: boolean;
+  /** W-1913: set only for an admin on a PAID invoice (an answer or an exact Undo); absent keeps today's NOT_DRAFT. */
+  paidBy?: InvoiceCustomerMovePaidBy | null;
+  paidMoney?: PaidMoneyFacts;
+  /** W-1913: the audit row of the move this one undoes; an Undo writes it, never an answer. */
+  undoOf?: string | null;
   /** PENDING / SETTLING pay requests of the OLD customer by customerId, or naming this invoice. */
   openPayRequests: number;
   invoiceGroupId: string | null;
@@ -346,6 +375,27 @@ export interface CustomerMoveFacts {
   totalsWouldChange: boolean;
   /** True when a regulated sale of this invoice sits in a month that has a filing or a tobacco report. */
   filedPeriod: boolean;
+}
+
+/** W-1913 P3/P4: what the payment rows of a PAID invoice are, any status (`readPaidMoney`). */
+export interface PaidMoneyFacts {
+  cardOrOnline: boolean;
+  groupTouchesOther: boolean;
+  excessKept: boolean;
+  linkedMoney: boolean;
+}
+
+/** W-1913: the one admission of a PAID invoice (admin, an answer or an exact Undo is in `paidBy`); P-conditions follow. */
+export const paidAdmits = (f: CustomerMoveFacts): boolean =>
+  f.status === InvoiceStatus.PAID && f.actorIsAdmin && f.paidBy != null && f.paidMoney != null;
+
+function paidRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRefusal | null {
+  const m = f.paidMoney!;
+  if (f.paidBy !== "NEW_CUSTOMER") return "WHO_PAID";
+  if (m.cardOrOnline) return "CARD_OR_ONLINE";
+  if (m.excessKept) return "EXCESS_KEPT";
+  if (m.linkedMoney || f.nsfFeeLine) return "PAID_MONEY_LINKED";
+  return null;
 }
 
 /**
@@ -376,12 +426,21 @@ function assertOneStepReason(reason: string | undefined | null): void {
 export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRefusal | null {
   if (new Date(f.expectedUpdatedAt).getTime() !== new Date(f.updatedAt).getTime()) return "STALE";
   // W-1909: a VOID invoice moves too (it stays VOID); every other refusal below runs unchanged for both.
-  if (f.status !== InvoiceStatus.DRAFT && f.status !== InvoiceStatus.VOID && !oneStepAdmits(f))
+  if (
+    f.status !== InvoiceStatus.DRAFT &&
+    f.status !== InvoiceStatus.VOID &&
+    !oneStepAdmits(f) &&
+    !paidAdmits(f)
+  )
     return "NOT_DRAFT";
+  // W-1913: the P-conditions first; only once they pass does a PAID invoice skip the generic payment rules below.
+  const paid = paidAdmits(f);
+  const paidRefused = paid ? paidRefusal(f) : null;
+  if (paidRefused) return paidRefused;
   if (f.orderId && !(f.order && orderAdmits(f.order, f.target.targetExempt))) return "ORDER_LINKED";
   if (!f.orderId && f.deliveryBatchId) return "DELIVERY_BATCH"; // an order's own batch is judged in `orderAdmits`
-  if (f.livePayments > 0) return "PAYMENT_RECORDED";
-  if (f.sharedReceiptRows > 0) return "PAYMENT_GROUP";
+  if (f.livePayments > 0 && !paid) return "PAYMENT_RECORDED";
+  if (paid ? f.paidMoney!.groupTouchesOther : f.sharedReceiptRows > 0) return "PAYMENT_GROUP";
   if (f.creditMemoLinks > 0) return "CREDIT_MEMO_LINKED";
   if (f.openPayRequests > 0) return "OPEN_PAY_REQUEST";
   if (
@@ -424,6 +483,8 @@ export function refusalError(
   if (reason === "FILED_PERIOD" && status === InvoiceStatus.VOID)
     ({ message, nextStep } = MOVE_VOID_FILED_PERIOD_COPY);
   if (reason === "TARGET_INACTIVE" && targetName) message = moveInactiveMessage(targetName);
+  if (reason === "PAYMENT_GROUP" && status === InvoiceStatus.PAID)
+    ({ message, nextStep } = { message: MOVE_PAID_GROUP_MESSAGE, nextStep: null });
   let step: InvoiceCustomerMoveNextStep | null = nextStep;
   let creditOnly = false;
   if (reason === "NOT_DRAFT") {
@@ -618,12 +679,87 @@ async function readOrderFacts(
   };
 }
 
+/** W-1913 P6: an exact Undo of the last NEW_CUSTOMER move, with no payment, refund or write-off row since, skips Who paid. */
+async function isPaidUndo(
+  db: any,
+  tenantId: string,
+  inv: any,
+  targetId: string,
+): Promise<string | null> {
+  const last = await db.auditLog.findFirst({
+    where: {
+      tenantId,
+      entityType: "invoice",
+      entityId: inv.id,
+      action: "invoice.customer-changed",
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, createdAt: true, meta: true },
+  });
+  const m = last?.meta as {
+    before?: { customerId?: string };
+    after?: { customerId?: string };
+    extra?: { paidBy?: string };
+  } | null;
+  if (
+    m?.extra?.paidBy !== "NEW_CUSTOMER" ||
+    m.before?.customerId !== targetId ||
+    m.after?.customerId !== inv.customerId
+  )
+    return null;
+  const gt = { gt: last.createdAt };
+  const pay = { OR: [{ createdAt: gt }, { bouncedAt: gt }, { voidedAt: gt }] };
+  const since =
+    (await db.invoicePayment.count({ where: { invoiceId: inv.id, ...pay } })) +
+    (await db.customerRefund.count({ where: { invoiceId: inv.id, createdAt: gt } })) +
+    (await db.invoiceWriteOffEvent.count({ where: { invoiceId: inv.id, createdAt: gt } }));
+  return since === 0 ? (last.id as string) : null;
+}
+
+/** W-1913 P3/P4: plain facts of the payment rows, any status; card money is never read from `recordedVia` (no writer). */
+async function readPaidMoney(db: any, tenantId: string, inv: any): Promise<PaidMoneyFacts> {
+  const rows = await db.invoicePayment.findMany({ where: { invoiceId: inv.id } });
+  const groups = [...new Set(rows.map((r: any) => r.paymentGroupId).filter(Boolean))] as string[];
+  const order = inv.orderId
+    ? await db.order.findUnique({
+        where: { id: inv.orderId },
+        select: { createdAt: true, routeRunId: true, routeRunStopId: true }, // createdAt: the W-989 census
+      })
+    : null;
+  const runRef =
+    order?.routeRunId && order.routeRunStopId
+      ? `RUN:${order.routeRunId}:STOP:${order.routeRunStopId}`
+      : null;
+  const any = async (model: string, where: object) => (await db[model].count({ where })) > 0;
+  return {
+    cardOrOnline: await any("buyerPaymentRequest", {
+      tenantId,
+      kind: "CARD",
+      status: { in: ["SETTLING", "SETTLED"] }, // captured card money only; cancelled, expired and cash approvals are not
+      OR: [{ invoiceId: inv.id }, ...(groups.length ? [{ paymentGroupId: { in: groups } }] : [])],
+    }),
+    groupTouchesOther:
+      groups.length > 0 &&
+      (await any("invoicePayment", { paymentGroupId: { in: groups }, invoiceId: { not: inv.id } })),
+    excessKept: await any("advancePayment", {
+      OR: [
+        { sourcePaymentId: { in: rows.map((r: any) => r.id) } },
+        ...(runRef ? [{ reference: runRef, sourcePaymentId: null }] : []),
+      ],
+    }),
+    linkedMoney:
+      rows.some((r: any) => r.creditNoteId || r.advancePaymentId || r.checkStatus === "BOUNCED") ||
+      (await any("customerRefund", { invoiceId: inv.id })) ||
+      (await any("invoiceWriteOffEvent", { invoiceId: inv.id })),
+  };
+}
+
 /** Everything the refusal rule needs, read through `db` (the outer tenant client, or the transaction). */
 async function readMoveFacts(
   db: any,
   tenantId: string,
   id: string,
-  dto: Pick<ChangeInvoiceCustomerDto, "customerId" | "expectedUpdatedAt">,
+  dto: Pick<ChangeInvoiceCustomerDto, "customerId" | "expectedUpdatedAt" | "paidBy">,
   actorIsAdmin: boolean,
 ) {
   const inv = await db.invoice.findUnique({
@@ -678,8 +814,20 @@ async function readMoveFacts(
     (sent &&
       actorIsAdmin &&
       count(await db.invoicePayment.count({ where: { invoiceId: id } })) > 0);
+  // W-1913: only an admin on a PAID invoice reads the answer and the money (anyone else keeps today's NOT_DRAFT).
+  const undoOf =
+    inv.status === InvoiceStatus.PAID && actorIsAdmin && !dto.paidBy
+      ? await isPaidUndo(db, tenantId, inv, target.id)
+      : null;
+  const paidBy =
+    inv.status === InvoiceStatus.PAID && actorIsAdmin
+      ? (dto.paidBy ?? (undoOf ? "NEW_CUSTOMER" : null))
+      : null;
   const facts: CustomerMoveFacts = {
     actorIsAdmin,
+    paidBy,
+    undoOf,
+    paidMoney: paidBy ? await readPaidMoney(db, tenantId, inv) : undefined,
     anyPaymentRows,
     nsfFeeLine: (inv.items as NsfLineFacts[]).some((i) => isNsfLine(i)), // the shared rule, prefix leg included
     expectedUpdatedAt: dto.expectedUpdatedAt,
@@ -776,8 +924,8 @@ export class InvoiceCustomerMove {
     const refused = customerMoveRefusal(pre.facts);
     if (refused) refusalError(refused, pre.inv.status, pre.facts);
     // W-1913 S4: a route order's move marks its stop, and that audit row needs the reason, so it is asked for first.
-    if (oneStepAdmits(pre.facts) || pre.facts.order?.routeRunStopId)
-      assertOneStepReason(dto.reason);
+    if (oneStepAdmits(pre.facts) || paidAdmits(pre.facts) || pre.facts.order?.routeRunStopId)
+      assertOneStepReason(dto.reason); // before any write
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
@@ -839,6 +987,9 @@ export class InvoiceCustomerMove {
         assertOneStepReason(dto.reason);
         await returnToDraftInTx(tx, id, auditActorOf(user));
       }
+      // W-1913: a PAID invoice moves in place; no payment, advance or ledger row is written.
+      const paidMove = paidAdmits(now.facts);
+      if (paidMove) assertOneStepReason(dto.reason);
       const fromCustomerId: string = now.inv.customerId;
       if (now.inv.orderId) {
         await tx.order.update({
@@ -867,7 +1018,10 @@ export class InvoiceCustomerMove {
         });
       }
       const moved = await tx.invoice.update({
-        where: { id, status: { in: [InvoiceStatus.DRAFT, InvoiceStatus.VOID] } },
+        where: {
+          id,
+          status: { in: [InvoiceStatus.DRAFT, InvoiceStatus.VOID, InvoiceStatus.PAID] },
+        },
         data: {
           customerId: now.targetId,
           pdfUrl: null,
@@ -908,6 +1062,11 @@ export class InvoiceCustomerMove {
         before: { customerId: fromCustomerId },
         after: { customerId: now.targetId },
         reason: dto.reason ?? null,
+        ...(paidMove
+          ? {
+              extra: now.facts.undoOf ? { undoOf: now.facts.undoOf } : { paidBy: now.facts.paidBy },
+            }
+          : {}),
         refs: [
           { type: "Invoice", id, label: now.inv.invoiceNumber },
           { type: "Customer", id: fromCustomerId },

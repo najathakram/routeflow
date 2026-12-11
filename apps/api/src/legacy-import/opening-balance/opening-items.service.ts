@@ -32,11 +32,12 @@ import {
 import { reconcileOpenItems, signedCents, type OpenItemsReconcile } from "./open-items-reconcile";
 import { toOpenItemRow } from "./open-items-rows";
 import { bindOpeningCustomers } from "./opening-binding";
+import { NOTHING_SAVED_MESSAGE } from "../parse/staff-wording";
 
 /** IF-3a: the tenant key that turns the opening-balances step on (a config row; unset = off). */
 export const OPENING_BALANCES_FEATURE = "import_opening_balances";
 export const OPENING_ITEMS_NOTICE =
-  "Ready to review. Nothing is in your books yet. Check the held items, then confirm.";
+  "Ready to review. Nothing is in your books yet. Check the held items, then post from the Balances step.";
 
 const dead = [...DEAD_BATCH_STATUSES];
 
@@ -123,7 +124,9 @@ export class OpeningItemsService {
       if (!(e instanceof LegacyParseError)) throw e;
       throw new BadRequestException({
         code: PARSE_ERROR_CODES[e.code] ?? API_ERROR_CODES.LEGACY_IMPORT_FILE_INVALID,
-        message: e.message,
+        message: e.code.startsWith("DATE_ORDER")
+          ? `${e.message} ${NOTHING_SAVED_MESSAGE}`
+          : e.message,
       });
     }
     const sha = createHash("sha256").update(file.bytes).digest("hex");

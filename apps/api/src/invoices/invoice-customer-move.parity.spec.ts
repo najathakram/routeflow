@@ -1,10 +1,11 @@
 import "reflect-metadata";
 import * as fs from "fs";
 import * as path from "path";
-import { MAX_MOVE_REASON } from "./dto/change-invoice-customer.dto";
+import { MAX_MOVE_REASON, MOVE_PAID_BY_VALUES } from "./dto/change-invoice-customer.dto";
 import {
   customerMoveRefusal,
   MOVE_REFUSAL_COPY,
+  MOVE_PAID_GROUP_MESSAGE,
   MOVE_CLOSED_MESSAGE,
   MOVE_EXTERNAL_PAYMENT_COPY,
   MOVE_SENT_PAYMENT_MESSAGE,
@@ -28,6 +29,8 @@ const shared = require("@routeflow/types") as {
   INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES: readonly string[];
   INVOICE_CUSTOMER_MOVE_COPY: Record<string, { message: string; nextStep: string | null }>;
   MAX_INVOICE_CUSTOMER_MOVE_REASON: number;
+  INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES: readonly string[];
+  INVOICE_CUSTOMER_MOVE_PAID_GROUP_MESSAGE: string;
   INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY: { message: string; nextStep: string | null };
   invoiceCustomerMoveInactiveMessage: (name: string) => string;
   INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY: { message: string; nextStep: string | null };
@@ -52,7 +55,7 @@ describe("invoice customer move: the API's refusal union equals the shared one",
     const codes = [...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES];
     expect(codes.indexOf("TARGET_INACTIVE")).toBe(codes.indexOf("TARGET_INVALID") + 1);
     expect(codes).not.toContain("REGULATED_HISTORY");
-    expect(codes).toHaveLength(14);
+    expect(codes).toHaveLength(18);
   });
 
   it("W-1909 PR-2: the money-received sentence and the closed-invoice sentence are the shared ones", () => {
@@ -207,7 +210,120 @@ describe("customerMoveRefusal: first hit wins, in the shared order", () => {
       f = step(f);
     }
     seen.push(customerMoveRefusal(f)!);
-    expect(seen).toEqual([...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES]);
+    // W-1913: the four PAID-only codes are reached through the PAID admission (next test), not on this path.
+    expect(seen).toEqual(
+      shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES.filter((c) => !PAID_ONLY.includes(c)),
+    );
+  });
+
+  const PAID_ONLY: string[] = ["WHO_PAID", "CARD_OR_ONLINE", "EXCESS_KEPT", "PAID_MONEY_LINKED"];
+  it("W-1913: a PAID invoice (admin, an answer) hits its four codes in the shared order, right after NOT_DRAFT", () => {
+    const codes = [...shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES];
+    expect(codes.slice(codes.indexOf("NOT_DRAFT") + 1, codes.indexOf("NOT_DRAFT") + 5)).toEqual(
+      PAID_ONLY,
+    );
+    const paid: CustomerMoveFacts = {
+      ...CLEAN,
+      status: "PAID",
+      actorIsAdmin: true,
+      paidBy: "OLD_CUSTOMER",
+      paidMoney: {
+        cardOrOnline: true,
+        groupTouchesOther: false,
+        excessKept: true,
+        linkedMoney: true,
+      },
+    };
+    expect(customerMoveRefusal(paid)).toBe("WHO_PAID");
+    expect(customerMoveRefusal({ ...paid, paidBy: "NEW_CUSTOMER" })).toBe("CARD_OR_ONLINE");
+    const m = paid.paidMoney!;
+    expect(
+      customerMoveRefusal({
+        ...paid,
+        paidBy: "NEW_CUSTOMER",
+        paidMoney: { ...m, cardOrOnline: false },
+      }),
+    ).toBe("EXCESS_KEPT");
+    expect(
+      customerMoveRefusal({
+        ...paid,
+        paidBy: "NEW_CUSTOMER",
+        paidMoney: { ...m, cardOrOnline: false, excessKept: false },
+      }),
+    ).toBe("PAID_MONEY_LINKED");
+    expect(
+      customerMoveRefusal({
+        ...paid,
+        paidBy: "NEW_CUSTOMER",
+        paidMoney: { ...m, cardOrOnline: false, excessKept: false, linkedMoney: false },
+      }),
+    ).toBeNull();
+    // no answer, or not an admin: today's refusal, unchanged
+    expect(customerMoveRefusal({ ...paid, paidBy: null, paidMoney: undefined })).toBe("NOT_DRAFT");
+    expect(customerMoveRefusal({ ...paid, actorIsAdmin: false })).toBe("NOT_DRAFT");
+  });
+
+  it("W-1913: with every cause set on the PAID path, the codes come out one at a time in the shared order", () => {
+    const all: CustomerMoveFacts = {
+      ...CLEAN,
+      expectedUpdatedAt: "2020-01-01T00:00:00.000Z",
+      status: "PAID",
+      actorIsAdmin: true,
+      paidBy: "OLD_CUSTOMER",
+      paidMoney: {
+        cardOrOnline: true,
+        groupTouchesOther: true,
+        excessKept: true,
+        linkedMoney: true,
+      },
+      orderId: "o",
+      deliveryBatchId: "b",
+      livePayments: 1,
+      sharedReceiptRows: 1,
+      creditMemoLinks: 1,
+      openPayRequests: 1,
+      invoiceGroupId: "g",
+      claimedCommission: 1,
+      target: { ...CLEAN.target, sameCustomer: true, inactive: true },
+      totalsWouldChange: true,
+      filedPeriod: true,
+    };
+    const m = all.paidMoney!;
+    const clear: Array<(x: CustomerMoveFacts) => CustomerMoveFacts> = [
+      (x) => ({ ...x, expectedUpdatedAt: "2026-12-07T10:00:00.000Z" }),
+      (x) => ({ ...x, paidBy: "NEW_CUSTOMER" }),
+      (x) => ({ ...x, paidMoney: { ...m, cardOrOnline: false } }),
+      (x) => ({ ...x, paidMoney: { ...x.paidMoney!, excessKept: false } }),
+      (x) => ({ ...x, paidMoney: { ...x.paidMoney!, linkedMoney: false } }),
+      (x) => ({ ...x, orderId: null }),
+      (x) => ({ ...x, deliveryBatchId: null }),
+      (x) => ({ ...x, paidMoney: { ...x.paidMoney!, groupTouchesOther: false } }),
+      (x) => ({ ...x, creditMemoLinks: 0 }),
+      (x) => ({ ...x, openPayRequests: 0 }),
+      (x) => ({ ...x, invoiceGroupId: null }),
+      (x) => ({ ...x, claimedCommission: 0 }),
+      (x) => ({ ...x, target: { ...CLEAN.target, inactive: true } }),
+      (x) => ({ ...x, target: CLEAN.target }),
+      (x) => ({ ...x, totalsWouldChange: false }),
+    ];
+    const seen: string[] = [];
+    let f = all;
+    for (const step of clear) {
+      seen.push(customerMoveRefusal(f)!);
+      f = step(f);
+    }
+    seen.push(customerMoveRefusal(f)!);
+    // NOT_DRAFT (the admission replaces it) and PAYMENT_RECORDED (a PAID invoice holds payments by definition) cannot occur here
+    expect(seen).toEqual(
+      shared.INVOICE_CUSTOMER_MOVE_REFUSAL_VALUES.filter(
+        (c) => c !== "NOT_DRAFT" && c !== "PAYMENT_RECORDED",
+      ),
+    );
+  });
+
+  it("W-1913: the API-local paid-by tuple and the four new sentences equal the shared ones", () => {
+    expect(MOVE_PAID_BY_VALUES).toEqual(shared.INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES);
+    expect(MOVE_PAID_GROUP_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_PAID_GROUP_MESSAGE);
   });
 });
 
@@ -252,7 +368,7 @@ describe("W-1915: PAYMENT_GROUP, a payment group stays one customer's receipt", 
     expect(MOVE_REFUSAL_COPY.PAYMENT_GROUP).toEqual(
       shared.INVOICE_CUSTOMER_MOVE_COPY.PAYMENT_GROUP,
     );
-    expect(codes).toHaveLength(14);
+    expect(codes).toHaveLength(18);
   });
 
   it("W-1915: sharedReceiptRows > 0 refuses PAYMENT_GROUP on a DRAFT and on a VOID invoice", () => {

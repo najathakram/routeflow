@@ -115,6 +115,9 @@ export function CustomerSearch({
       {error && <p className="mt-1 text-xs text-danger">{error}</p>}
       {open && (
         <div className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg">
+          {customers.length > 0 && !pending && heldMatches?.exactName ? (
+            <HeldCustomerRow held={heldMatches} />
+          ) : null}
           {customers.length === 0 ? (
             pending ? null : heldMatches ? (
               <HeldCustomerRow held={heldMatches} />

@@ -280,7 +280,8 @@ export interface Invoice {
   showCategorySummary?: boolean;
   pdfUrl?: string;
   writeOffReason?: string;
-  writtenOffAt?: string;
+  /** Null for a legacy write-off with no timestamp (the column is nullable and the detail endpoint returns it as is). */
+  writtenOffAt?: string | null;
   orderId?: string;
   /** Set on per-batch delivery invoices; null/absent on the order-level "pending mirror" draft. */
   deliveryBatchId?: string | null;

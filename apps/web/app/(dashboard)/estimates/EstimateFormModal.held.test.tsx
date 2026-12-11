@@ -24,6 +24,7 @@ jest.mock("@/lib/api-client", () => ({
 }));
 const ACME = { id: "c-acme", businessName: "Acme Foods" };
 const none = { data: { data: [], meta: { total: 0 } } };
+let mockActive: unknown = none;
 let mockInactive: unknown = none;
 let mockSuspended: unknown = none;
 let mockRole = "OPERATOR";
@@ -32,6 +33,7 @@ jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
   useCustomers: (p: { status?: string }, o?: { enabled?: boolean }) => {
     if (o?.enabled === false) return { data: undefined };
+    if (p.status === "ACTIVE") return mockActive;
     if (p.status === "INACTIVE") return mockInactive;
     if (p.status === "SUSPENDED") return mockSuspended;
     return none;
@@ -64,6 +66,7 @@ describe("estimate form: customer search states (W-1918)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockRole = "OPERATOR";
+    mockActive = none;
     mockInactive = none;
     mockSuspended = none;
   });
@@ -80,6 +83,16 @@ describe("estimate form: customer search states (W-1918)", () => {
     mockSuspended = { data: { data: [ACME], meta: { total: 1 } } };
     const dialog = await search("Acme");
     expect(await within(dialog).findByText("Acme Foods is suspended.")).toBeInTheDocument();
+  });
+
+  it("W-1934: an exact held name beside an active partial match is still named", async () => {
+    mockActive = {
+      data: { data: [{ id: "c-w", businessName: "Acme Foods Wholesale" }], meta: { total: 1 } },
+    };
+    mockInactive = { data: { data: [ACME], meta: { total: 1 } } };
+    const dialog = await search("Acme Foods");
+    expect(await within(dialog).findByText("Acme Foods is inactive.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Acme Foods Wholesale")).toBeInTheDocument();
   });
 
   it("no match: says 'No customers found.'", async () => {
