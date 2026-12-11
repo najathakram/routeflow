@@ -46,7 +46,7 @@ for (const vp of [
     });
 
     for (const state of ["INACTIVE", "SUSPENDED"] as const) {
-      test(`Create Order: a ${state.toLowerCase()} match is named, Activate only when inactive, no Add`, async ({
+      test(`Create Order: a ${state.toLowerCase()} match is named, Activate only when inactive, Add only for a partial name`, async ({
         page,
       }) => {
         const patches = await mockCustomerSearch(page, state);

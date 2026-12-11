@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
 import { useSellableCustomers } from "./sellable-customers";
 
 /** W-1918 round 2: the exact-name rule (S3) and the debounced probe (S2). */
@@ -10,9 +10,12 @@ jest.mock("./customers", () => ({
     if (options?.enabled === false) return { data: undefined };
     requests.push(params);
     if (params.status === "INACTIVE") return { data: inactive };
+    if (params.status === "SUSPENDED")
+      return { data: { data: suspendedRows, meta: { total: suspendedRows.length } } };
     return { data: { data: [], meta: { total: 0 } } };
   },
 }));
+let suspendedRows: unknown[] = [];
 const ACME = {
   id: "c-acme",
   businessName: "Acme Foods",
@@ -23,6 +26,7 @@ const ACME = {
 beforeEach(() => {
   requests.length = 0;
   inactive = { data: [ACME], meta: { total: 1 } };
+  suspendedRows = [];
 });
 
 const held = (search: string) =>
@@ -42,24 +46,18 @@ describe("heldMatches.exactName", () => {
   });
 });
 
-describe("debounceProbe", () => {
-  beforeEach(() => jest.useFakeTimers());
-  afterEach(() => jest.useRealTimers());
-
-  it("asks the hidden-match probes only after the term has settled", () => {
-    const { rerender } = renderHook(
-      ({ q }) => useSellableCustomers({ search: q }, { withSuspended: true, debounceProbe: true }),
-      { initialProps: { q: "" } },
+describe("exactName across both held lists", () => {
+  it('"Acme" inactive plus "Acme Bakery" suspended, typed "Acme": exact, so no Add', () => {
+    inactive = { data: [{ id: "c1", businessName: "Acme" }], meta: { total: 1 } };
+    const { result } = renderHook(() =>
+      useSellableCustomers({ search: "Acme" }, { withSuspended: true }),
     );
-    rerender({ q: "a" });
-    rerender({ q: "ac" });
-    rerender({ q: "acm" });
-    expect(requests.some((r) => r.status === "INACTIVE")).toBe(false);
-    act(() => {
-      jest.advanceTimersByTime(300);
-    });
-    const probes = requests.filter((r) => r.status === "INACTIVE");
-    expect(probes.length).toBeGreaterThan(0);
-    expect(probes.every((r) => r.search === "acm")).toBe(true);
+    expect(result.current.heldMatches?.count).toBe(1);
+    suspendedRows = [{ id: "c2", businessName: "Acme Bakery" }];
+    const both = renderHook(() => useSellableCustomers({ search: "Acme" }, { withSuspended: true }))
+      .result.current.heldMatches;
+    expect(both?.count).toBe(2);
+    expect(both?.one).toBeNull();
+    expect(both?.exactName).toBe(true);
   });
 });

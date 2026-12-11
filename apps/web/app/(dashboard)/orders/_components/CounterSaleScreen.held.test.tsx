@@ -160,4 +160,22 @@ describe("CounterSaleScreen: a held match (W-1918)", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New customer" })).toBeInTheDocument();
   });
+
+  it("R-3124: an exact held name never draws 'No customers found' or Add, not even for one render", async () => {
+    const seen: boolean[] = [];
+    const watcher = new MutationObserver(() => {
+      seen.push(
+        !!screen.queryByText(/No customers found/) ||
+          !!screen.queryByRole("button", { name: /as a new customer/ }),
+      );
+    });
+    renderWithProviders(<CounterSaleScreen />);
+    watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
+    search("Acme Foods");
+    expect(await screen.findByText("Acme Foods is inactive.")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 400)); // past any settle window
+    watcher.disconnect();
+    expect(seen.some(Boolean)).toBe(false);
+    expect(screen.queryByRole("button", { name: /as a new customer/ })).toBeNull();
+  });
 });

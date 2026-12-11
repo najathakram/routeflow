@@ -704,10 +704,7 @@ export function CounterSaleScreen() {
     isFetching: customersFetching,
     heldMatches,
     pending: customersPending,
-  } = useSellableCustomers(
-    { search: customerSearch.trim() || undefined },
-    { withSuspended: true, debounceProbe: true },
-  );
+  } = useSellableCustomers({ search: customerSearch.trim() || undefined }, { withSuspended: true });
   const matches = customerSearch.trim() ? (customersData?.data ?? []).slice(0, 6) : [];
   const customersAnswered = customersData !== undefined && !customersFetching && !customersPending;
   // SA-1071 C3: Enter before a typed search has answered picks nothing and says so.

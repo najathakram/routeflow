@@ -1,5 +1,4 @@
 import { useCustomers } from "./customers";
-import { useDebounce } from "../hooks/useDebounce";
 
 type SellableParams = Parameters<typeof useCustomers>[0];
 type SellableOptions = NonNullable<Parameters<typeof useCustomers>[1]> & {
@@ -8,8 +7,6 @@ type SellableOptions = NonNullable<Parameters<typeof useCustomers>[1]> & {
   scope?: "all";
   /** W-1918: also learn of a SUSPENDED match (one more one-row query), for a picker that draws the held-customer row. */
   withSuspended?: boolean;
-  /** W-1918: ask the hidden-match probes only once the term has settled (300 ms), for a picker that does not debounce its search. */
-  debounceProbe?: boolean;
 };
 
 /** A customer the pickers hide (they list only ACTIVE ones), named so a picker can say so instead of "No customers found." */
@@ -37,24 +34,18 @@ export interface HeldMatches {
  * picker draws no "No customers found." (and no Add) while it is true.
  */
 export function useSellableCustomers(params?: SellableParams, options?: SellableOptions) {
-  const { scope, withSuspended, debounceProbe, ...queryOptions } = options ?? {};
+  const { scope, withSuspended, ...queryOptions } = options ?? {};
   const all = scope === "all";
   const search = params?.search?.trim() ? params.search : undefined;
-  const settledSearch = useDebounce(search, debounceProbe ? 300 : 0);
-  const probeSearch = debounceProbe ? settledSearch : search;
   const active = useCustomers(all ? params : { ...params, status: "ACTIVE" }, queryOptions);
   const activeAnswered = active.data !== undefined && !active.isFetching;
   const activeEmpty = activeAnswered && (active.data?.data?.length ?? 0) === 0;
-  const askInactive =
-    !all && queryOptions.enabled !== false && !!search && activeEmpty && probeSearch === search;
-  const inactive = useCustomers(
-    { search: probeSearch, status: "INACTIVE", limit: 1 },
-    { enabled: askInactive },
-  );
+  const askInactive = !all && queryOptions.enabled !== false && !!search && activeEmpty;
+  const inactive = useCustomers({ search, status: "INACTIVE", limit: 1 }, { enabled: askInactive });
   // A picker that does not ask for suspended keeps the call shape it always had (a disabled INACTIVE probe).
   const askSuspended = askInactive && !!withSuspended;
   const suspended = useCustomers(
-    { search: probeSearch, status: withSuspended ? "SUSPENDED" : "INACTIVE", limit: 1 },
+    { search, status: withSuspended ? "SUSPENDED" : "INACTIVE", limit: 1 },
     { enabled: askSuspended },
   );
   const inactiveMatches: number = askInactive ? (inactive.data?.meta?.total ?? 0) : 0;
@@ -89,7 +80,10 @@ export function useSellableCustomers(params?: SellableParams, options?: Sellable
     heldMatches = {
       count: heldCount,
       one,
-      exactName: !!one && fold(one.businessName) === fold(search),
+      // any returned held row (the first inactive, the first suspended) named exactly as typed
+      exactName: [inactiveFirst, suspended.data?.data?.[0]].some(
+        (r) => !!r?.businessName && fold(r.businessName) === fold(search),
+      ),
       text,
     };
   }
