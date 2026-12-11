@@ -585,41 +585,47 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       ] as const;
     };
 
-    it("a cut and a staff edit of R in parallel leave R plus its advances equal to the money received", async () => {
+    it("a cut and a staff edit of R to a DIFFERENT amount in parallel: one order wins, never both (no double credit)", async () => {
       const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
       const settled = await Promise.allSettled([
-        edit(w.o.id, cutDto(w.li.id, 8)),
+        edit(w.o.id, cutDto(w.li.id, 8)), // 100.00 to 80.00
         tenantCtx.run(tenantId, () =>
           (orders.invoicesService as InvoicesService).updatePayment(
             w.invoiceId,
             w.rows[0].id,
-            { amount: 100, notes: "checked by staff" } as any,
+            { amount: 70, notes: "checked by staff" } as any, // a real interleave: 70.00, not the cut's 80.00
             { user: admin() } as any,
           ),
         ),
       ]);
-      expect(settled[0].status).toBe("fulfilled");
-      // the edit either lands first (same amount) or meets the cut's kept credit and is locked
-      if (settled[1].status === "rejected")
+      const [, rows, adv] = await sumMoney(w.invoiceId, w.customerId);
+      const money = [rows.map((r) => Number(r.amount)), adv.map((a) => Number(a.amount))];
+      if (settled[1].status === "rejected") {
+        // the cut committed first: its kept credit locks the amount edit
         expect((settled[1].reason as any)?.response?.code).toBe("KEPT_CREDIT_AMOUNT_LOCKED");
-      const [total, rows, adv] = await sumMoney(w.invoiceId, w.customerId);
-      expect(total).toBe(100); // 100.00 whichever commits first
-      expect(rows.map((r) => Number(r.amount))).toEqual([80]);
-      expect(adv.map((a) => Number(a.amount))).toEqual([20]);
+        expect(settled[0].status).toBe("fulfilled");
+        expect(money).toEqual([[80], [20]]);
+      } else {
+        // the edit committed first (row 70.00): the cut then finds no excess, so no credit is made
+        expect(settled[0].status).toBe("fulfilled");
+        expect(money).toEqual([[70], []]);
+      }
     }, 60_000);
 
-    it("two concurrent cuts leave one row and advances summing to old minus the row", async () => {
+    it("two concurrent cuts are accepted in turn (the second is not blocked); the row ends at the lower total and the credit is the money the row gave up", async () => {
       const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
-      await Promise.allSettled([
+      const settled = await Promise.allSettled([
         edit(w.o.id, cutDto(w.li.id, 8)),
         edit(w.o.id, cutDto(w.li.id, 6)),
       ]);
-      const inv = await invoiceOf(w.invoiceId);
+      // both are accepted: the invoice row lock runs them in turn; a refused-both run fails here
+      expect(settled.map((x) => x.status)).toEqual(["fulfilled", "fulfilled"]);
       const [total, rows, adv] = await sumMoney(w.invoiceId, w.customerId);
       expect(total).toBe(100);
-      expect(rows).toHaveLength(1);
-      expect(adv.reduce((t, a) => t + Number(a.amount), 0)).toBe(100 - Number(rows[0].amount));
-      expect(inv.status).toMatch(/PAID|PARTIAL/);
+      expect(rows.map((r) => Number(r.amount))).toEqual([60]); // the lower cut wins; a later raise to 80.00 never lifts the row
+      // 8 then 6: two advances of 20.00; 6 then 8 (a raise): one advance of 40.00. Never a double credit.
+      const credits = adv.map((a) => Number(a.amount)).sort((x, y) => x - y);
+      expect([[40], [20, 20]]).toContainEqual(credits);
     }, 60_000);
   });
 });
