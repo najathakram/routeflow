@@ -65,4 +65,12 @@ describe("held probe: exact name beyond the first row (W-1932)", () => {
     expect(h?.exactName).toBe(false);
     expect(h?.one ?? h?.exactRow ?? null).toBeNull();
   });
+
+  it("typed Acme, server rows [Acme Ltd (newer, first), Acme]: exact, and the shown row is Acme", () => {
+    inactiveRows = [ACME_LTD, ACME];
+    const h = held("Acme");
+    expect(h?.exactName).toBe(true);
+    expect((h?.one ?? h?.exactRow)?.businessName).toBe("Acme");
+    expect(h?.exactRow?.id).toBe("c-acme");
+  });
 });

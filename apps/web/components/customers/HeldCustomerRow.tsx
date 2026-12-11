@@ -35,7 +35,7 @@ function ActivateButton({ id }: { id: string }) {
 /**
  * W-1918: the ONE row a search draws when its only matches are customers a sale cannot start with (inactive or
  * suspended). One match: it names the customer and its state, with Activate (inactive only, and only for roles that may already activate;
- * the same `PATCH /customers/:id/status` the Customers page uses) and a link to the customer. Several: the count sentence.
+ * the same `PATCH /customers/:id/status` the Customers page uses) and a link to the customer. Several: the count sentence, or, when one of them is named exactly as typed, that customer with a line saying how many more match.
  * A suspended customer is link-only: Activate stays on the customer page. A picker that draws this row offers no `Add as a new customer`: that would be a duplicate.
  */
 export function HeldCustomerRow({ held }: { held: HeldMatches }) {
@@ -57,6 +57,7 @@ export function HeldCustomerRow({ held }: { held: HeldMatches }) {
       </div>
     );
   }
+  const more = held.exactRow && !held.one ? held.count - 1 : 0;
   return (
     <div
       role="status"
@@ -72,6 +73,19 @@ export function HeldCustomerRow({ held }: { held: HeldMatches }) {
       >
         Open customer
       </Link>
+      {more > 0 && (
+        <>
+          <span className="basis-full">{`${more} more ${more === 1 ? "matches" : "match"}.`}</span>
+          <Link
+            href={`/customers?search=${encodeURIComponent(held.search ?? "")}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex min-h-[44px] items-center text-sm font-medium text-brand-600 hover:underline lg:min-h-0"
+          >
+            Open Customers
+          </Link>
+        </>
+      )}
     </div>
   );
 }
