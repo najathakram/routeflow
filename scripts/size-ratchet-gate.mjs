@@ -20,7 +20,7 @@
 // or jest cannot start. jest is spawned with node directly (no npx, no shell), so it behaves the
 // same from Git Bash on Windows as on the Mac.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,13 @@ import { isDocsOnlyPush } from "./lib/docs-only.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const API = path.join(ROOT, "apps", "api");
+const isDirectory = (p) => {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
 const SPEC = path.join(API, "src", "common", "size-ratchet.spec.ts");
 
 if (!existsSync(SPEC)) {
@@ -48,13 +55,22 @@ if (isDocsOnlyPush(refs, ROOT)) {
   process.exit(0);
 }
 
+// W-1959: a tree with no install of its own (createRequire would walk up into a parent's node_modules) is
+// refused with ONE line naming the fix; never a stack, never a silent pass. After the docs-only exemption.
+if (!isDirectory(path.join(ROOT, "node_modules"))) {
+  console.error(
+    `size-ratchet gate: this tree has no install (node_modules missing); run \`node scripts/tree-install.mjs --tree ${ROOT}\` and push again.`,
+  );
+  process.exit(1);
+}
+
 let jestBin;
 try {
   jestBin = createRequire(path.join(API, "package.json")).resolve("jest/bin/jest");
 } catch (e) {
   console.error(
     `size-ratchet gate: cannot resolve jest from apps/api (${e instanceof Error ? e.message : e}). ` +
-      `Run \`npm ci\` in this checkout.`,
+      `Run \`node scripts/tree-install.mjs --tree ${ROOT}\` and push again.`,
   );
   process.exit(1);
 }
