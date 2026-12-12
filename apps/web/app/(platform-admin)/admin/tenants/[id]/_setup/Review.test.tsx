@@ -289,4 +289,25 @@ describe("leave guard (W-1954 A2c)", () => {
     expect(screen.getByText("Save or discard your 1 change first.")).toBeInTheDocument();
     push.mockRestore();
   });
+
+  it("the history entry the guard added is taken off when the changes are discarded, once per cycle", async () => {
+    await open();
+    const go = jest.spyOn(window.history, "go").mockImplementation(() => {});
+    stageRoutes();
+    expect(go).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(go).toHaveBeenCalledTimes(1);
+    expect(go).toHaveBeenCalledWith(-1);
+    go.mockRestore();
+  });
+
+  it("leaving the page while staged does not send the browser back", async () => {
+    const { unmount } = render(<SetupTab {...TENANT} initialSection="features" />);
+    await screen.findByRole("switch", { name: "Routes and drivers" });
+    const go = jest.spyOn(window.history, "go").mockImplementation(() => {});
+    stageRoutes();
+    unmount();
+    expect(go).not.toHaveBeenCalled();
+    go.mockRestore();
+  });
 });

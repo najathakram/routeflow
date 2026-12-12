@@ -69,7 +69,7 @@ describe("the mode radios inside a setting row (until A5)", () => {
     expect(mockWrite).toHaveBeenCalledTimes(1);
     expect(mockWrite).toHaveBeenCalledWith("t-1", "fulfilment_model", {
       mode: "delivery",
-      reason: 'Mode set to "delivery" via the tenant feature console.',
+      reason: 'Mode set to "delivery" in Setup: How it works.',
     });
   });
 

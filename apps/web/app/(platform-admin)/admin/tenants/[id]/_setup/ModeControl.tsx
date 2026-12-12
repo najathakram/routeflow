@@ -38,7 +38,7 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
     try {
       await writeTenantFeatureConfig(tenantId, featureKey, {
         mode: picked,
-        reason: `Mode set to "${picked}" via the tenant feature console.`,
+        reason: `Mode set to "${picked}" in Setup: How it works.`,
       });
       setPicked(null);
       onChanged();
