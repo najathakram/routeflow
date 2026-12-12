@@ -7,6 +7,7 @@ import {
   REVERSED_SUFFIX,
   isFrozenByBouncedCheck,
 } from "./advance-balance-write";
+import { paidRefundsOfAdvances } from "../refunds/refund-reader";
 
 /**
  * SA-1208 D7 (M1-05): the ONE answer to "how much credit does this customer have available".
@@ -96,7 +97,7 @@ export interface AvailableCredit {
    * W-1473 C5 (ruling B, panel veto + R-1314 amendment): "Frozen: check returned". NOT spendable: never in `total` or a
    * bucket. Staff only. Nothing stores it (the reversal sets balance to 0), so it is DERIVED per reversed advance that
    * `isFrozenByBouncedCheck` accepts (data only, never the note): amount minus the sum of its LIVE uses (ADVANCE rows
-   * not VOID). A use the bounce skipped on a WRITTEN_OFF invoice (C3 A6) stays live and stays subtracted. Never the raw
+   * not VOID) and its PAID refunds (W-2034). A use the bounce skipped on a WRITTEN_OFF invoice (C3 A6) stays live and stays subtracted. Never the raw
    * amount, which over-states the freeze whenever a use was skipped. Each advance is floored at 0; the sum is rounded.
    */
   frozenByBouncedCheck: number;
@@ -328,7 +329,7 @@ export async function loadAvailableCredit(
         reference: { endsWith: REVERSED_SUFFIX },
         sourcePaymentId: { not: null },
       },
-      select: { id: true, amount: true, reference: true, sourcePaymentId: true },
+      select: { id: true, tenantId: true, amount: true, reference: true, sourcePaymentId: true },
     }),
     // W-1473 PR-A: the notes a live return backs, read beside the others (the shared rule, never a copy).
     db.return.findMany({
@@ -338,6 +339,7 @@ export async function loadAvailableCredit(
   ]);
   const candidates = reversed as Array<{
     id: string;
+    tenantId: string | null;
     amount: unknown;
     reference: string | null;
     sourcePaymentId: string | null;
@@ -360,7 +362,15 @@ export async function loadAvailableCredit(
           select: { advancePaymentId: true, amount: true },
         })) as LiveUse[]);
   const usedBy = new Map<string, number>();
-  for (const u of liveUses)
+  // W-2034: a paid refund took that part out, so it is not frozen. Every row here is one customer's, so one business's.
+  const refunds = frozenRows[0]?.tenantId
+    ? await paidRefundsOfAdvances(
+        db,
+        frozenRows[0].tenantId,
+        frozenRows.map((a) => a.id),
+      )
+    : [];
+  for (const u of [...liveUses, ...refunds])
     usedBy.set(u.advancePaymentId, (usedBy.get(u.advancePaymentId) ?? 0) + Number(u.amount));
   const frozen = frozenRows.map((a) => ({ amount: a.amount, liveUsed: usedBy.get(a.id) ?? 0 }));
   const returnNoteIds = new Set(returnRows.map((r) => r.creditNoteId).filter(Boolean) as string[]);

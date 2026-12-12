@@ -45,7 +45,7 @@ import {
   makeBarrier,
   prismaPausingAfterFirstRead,
 } from "../common/testing/payment-db-harness";
-import { filterAvailableAdvances } from "../customers/available-credit";
+import { filterAvailableAdvances, loadAvailableCredit } from "../customers/available-credit";
 import { counterPay } from "./counter-payment-guard";
 import * as keptCredit from "./kept-credit-undo";
 import { TILL_ADMIN } from "../testing/till-user";
@@ -353,6 +353,9 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
       await s.bounce(s.invA, s.rowA);
       expect((await s.pay(s.rowA.id)).status).toBe("VOID");
       expect(n((await s.ap()).balance)).toBe(0);
+      // W-2034: 100.00 was kept and 30.00 paid out, so 70.00 is frozen, not 100.00
+      const credit = await s.asTenant(() => loadAvailableCredit(prisma.forTenant(), s.customer.id));
+      expect(credit.frozenByBouncedCheck).toBe(70);
     } finally {
       await prisma.$executeRaw`DELETE FROM "CustomerRefund" WHERE "tenantId" = ${s.tenantId}`;
     }
