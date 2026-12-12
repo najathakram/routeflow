@@ -352,4 +352,17 @@ describe("Review sheet asks the unanswered choice itself (W-1954 A2c, round 3)",
     expect(alert.textContent).toMatch(/Repeat invoices/);
     expect(mockSave).not.toHaveBeenCalled();
   });
+
+  it("choosing free-until inside the sheet keeps focus inside the dialog", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("switch", { name: "Repeat invoices" }));
+    const dialog = await review();
+    within(dialog)
+      .getByRole("button", { name: /^30 days/ })
+      .focus();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^30 days/ }));
+    await waitFor(() => expect(mockDry).toHaveBeenCalledTimes(1));
+    expect(document.activeElement).not.toBe(document.body);
+    expect(screen.getByRole("dialog").contains(document.activeElement)).toBe(true);
+  });
 });

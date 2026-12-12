@@ -87,7 +87,12 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
                 />{" "}
                 {nameOf(o)}
               </label>
-              {why ? <span id={whyId}>{why}</span> : null}
+              {why ? (
+                <>
+                  <span aria-hidden> — </span>
+                  <span id={whyId}>{why}</span>
+                </>
+              ) : null}
             </div>
           );
         })}

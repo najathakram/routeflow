@@ -108,3 +108,13 @@ describe("Find: Enter goes to the match (W-1954 A2c, round 3)", () => {
     expect(screen.getAllByText('No setting matches "zebra".').length).toBeGreaterThan(0);
   });
 });
+
+describe("Find at a phone width shows its results (W-1954 A2c, round 4)", () => {
+  it("typing marks the tab as finding, so the results are not hidden behind the home view", async () => {
+    const box = await open();
+    fireEvent.change(box, { target: { value: "zebra" } });
+    expect(screen.getByTestId("setup-tab")).toHaveAttribute("data-find", "true");
+    fireEvent.change(box, { target: { value: "" } });
+    expect(screen.getByTestId("setup-tab")).not.toHaveAttribute("data-find");
+  });
+});

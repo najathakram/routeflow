@@ -77,6 +77,15 @@ export function ReviewSheet(p: Props) {
     return r ? needsAnswer(r, staged[k]) : false;
   });
   const askRef = React.useRef<HTMLDivElement>(null);
+  // Answering removes the choice that had focus: focus stays in the sheet, on the next unanswered choice or,
+  // with none left, on the first reason chip.
+  const askedBefore = React.useRef(unanswered.length);
+  React.useEffect(() => {
+    if (unanswered.length < askedBefore.current) {
+      (askRef.current ?? reasonRef.current)?.querySelector("button")?.focus();
+    }
+    askedBefore.current = unanswered.length;
+  }, [unanswered.length]);
 
   // Check the set when it opens, when it changes, and after a re-read: writes nothing.
   const { open, tenantId, expected, onStale } = p;
@@ -216,6 +225,15 @@ export function ReviewSheet(p: Props) {
                 return (
                   <li key={k}>
                     <span>{stagedSentence(row, staged[k], tenantName, now)}</span>
+
+                    <button
+                      type="button"
+                      className="su-x"
+                      aria-label={`Remove change: ${row.label}`}
+                      onClick={() => p.onRemove(k)}
+                    >
+                      <X className="su-ic" aria-hidden />
+                    </button>
                     {needsAnswer(row, staged[k]) ? (
                       <div
                         ref={k === unanswered[0] ? askRef : undefined}
@@ -241,14 +259,6 @@ export function ReviewSheet(p: Props) {
                         ))}
                       </div>
                     ) : null}
-                    <button
-                      type="button"
-                      className="su-x"
-                      aria-label={`Remove change: ${row.label}`}
-                      onClick={() => p.onRemove(k)}
-                    >
-                      <X className="su-ic" aria-hidden />
-                    </button>
                   </li>
                 );
               })}

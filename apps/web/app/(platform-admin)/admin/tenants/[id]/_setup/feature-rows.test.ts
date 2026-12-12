@@ -149,7 +149,7 @@ describe("what else a feature needs, said on its row (W-1954 A2c, F06)", () => {
     { key: "unset", label: "Not configured (today's behavior)", lifecycle: "ga" },
     { key: "scheduled", label: "Scheduled", lifecycle: "ga", requires: ["routes"] },
   ];
-  const snap = (needsSetup: boolean) => ({
+  const snap = (needsSetup: boolean, routesState: "on" | "needs_setup" = "on") => ({
     ...SNAPSHOT,
     registry: [
       ...SNAPSHOT.registry,
@@ -159,7 +159,7 @@ describe("what else a feature needs, said on its row (W-1954 A2c, F06)", () => {
       } as never),
     ],
     effective: [
-      ...SNAPSHOT.effective,
+      ...SNAPSHOT.effective.map((f) => (f.key === "routes" ? { ...f, state: routesState } : f)),
       eff("routes_dispatch", {
         served: true,
         state: needsSetup ? "needs_setup" : "on",
@@ -191,10 +191,77 @@ describe("what else a feature needs, said on its row (W-1954 A2c, F06)", () => {
     });
   });
 
+  it("a feature that itself still needs setup says nothing: no Ready beside its own needs-setup status", () => {
+    const row = routes(snap(false, "needs_setup"));
+    expect(row.status).toMatch(/needs setup/);
+    expect(row.follow).toBeNull();
+    expect(routes(snap(true, "needs_setup")).follow).toBeNull();
+  });
+
   it("a setting row itself, an off feature and an unrelated plain feature say nothing", () => {
-    const s = snap(true);
+    const s = snap(false);
     expect(buildRows(s).find((r) => r.key === "routes_dispatch")?.follow ?? null).toBeNull();
     expect(row("commissions").follow).toBeNull();
     expect(row("forecasting").follow).toBeNull();
+  });
+});
+
+// Round 4: the real wire has no `state` on every read, so the unset mode itself (source REGISTRY_DEFAULT, value
+// "unset") is what says a setting still needs choosing.
+describe("follow line from the unset mode itself (W-1954 A2c, round 4)", () => {
+  const unsetMode = {
+    value: "unset",
+    effective: "unset",
+    source: "REGISTRY_DEFAULT" as const,
+    allowed: ["scheduled"],
+    blocked: [],
+  };
+  const cfg = (modes: { key: string; label: string; requires?: string[] }[]) =>
+    ({
+      fallbackMode: "unset",
+      modes: modes.map((m) => ({ ...m, lifecycle: "ga" })),
+    }) as never;
+  const snap = () => ({
+    ...SNAPSHOT,
+    registry: [
+      ...SNAPSHOT.registry,
+      reg("recurring_routes", "Recurring routes"),
+      reg("routes_dispatch", "How routes run", {
+        config: cfg([
+          { key: "unset", label: "Not configured (today's behavior)" },
+          { key: "scheduled", label: "Scheduled", requires: ["recurring_routes"] },
+        ]),
+        grant: { override: false, plan: false, mode: true },
+      } as never),
+      reg("returns_entry", "Returns at order entry", {
+        config: cfg([
+          { key: "unset", label: "Not configured (today's behavior)" },
+          { key: "standard", label: "Standard" },
+        ]),
+        grant: { override: false, plan: false, mode: true },
+      } as never),
+    ],
+    effective: [
+      ...SNAPSHOT.effective,
+      eff("recurring_routes", { serving: true, served: true, source: "OVERRIDE_GRANT" }),
+      eff("routes_dispatch", { serving: true, served: true, mode: unsetMode }),
+      eff("returns_entry", { serving: true, served: true, mode: unsetMode }),
+    ],
+  });
+  const find = (key: string) => buildRows(snap()).find((r) => r.key === key)!;
+
+  it("Recurring routes points at How routes run while that is unset, never Ready", () => {
+    expect(find("recurring_routes").follow).toEqual({
+      text: "Uses today's behaviour until How routes run is set",
+      goTo: "routes_dispatch",
+    });
+  });
+
+  it("a setting that is on with its own choice unset says so on its own row, with Set it to itself", () => {
+    expect(find("returns_entry").follow).toEqual({
+      text: "Uses today's behaviour until Returns at order entry is set",
+      goTo: "returns_entry",
+    });
+    expect(find("returns_entry").status).toBe("Not set: works as today");
   });
 });

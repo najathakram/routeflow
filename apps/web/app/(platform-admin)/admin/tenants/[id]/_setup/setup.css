@@ -356,6 +356,10 @@
   .su-chev {
     display: block;
   }
+  .su[data-find="true"] .su-content,
+  .su[data-find="true"][data-view="home"] .su-content {
+    display: block;
+  }
   .su[data-view="home"] .su-content {
     display: none;
   }

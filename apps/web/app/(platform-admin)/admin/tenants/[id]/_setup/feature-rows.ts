@@ -106,15 +106,32 @@ function normallyOf(label: string, f: EffectiveFeature): string | null {
     : `${label} is normally an extra${price}.`;
 }
 
+/** A setting nobody chose: it reads its fallback by default, so the business works as before. */
+const isUnset = (
+  f: SetupSnapshot["effective"][number],
+  def: SetupSnapshot["registry"][number] | undefined,
+): boolean =>
+  def?.config?.fallbackMode === "unset" &&
+  f.mode?.source === "REGISTRY_DEFAULT" &&
+  f.mode.effective === "unset";
+
 function followOf(
   key: string,
+  label: string,
   served: boolean,
   isException: boolean,
   waitingOn: ReadonlyMap<string, { key: string; label: string }>,
   related: ReadonlySet<string>,
   isSetting: boolean,
+  ownUnset: boolean,
+  needsSetup: boolean,
 ): RowModel["follow"] {
-  if (!served || isSetting) return null;
+  // a setting that is on with its own choice unset says so on its own row, with a way to the choice
+  if (isSetting && ownUnset) {
+    return { text: `Uses today's behaviour until ${label} is set`, goTo: key };
+  }
+  // a row that itself still needs setup already says what to do; "Ready" beside it would contradict it
+  if (!served || isSetting || needsSetup) return null;
   const w = waitingOn.get(key);
   if (w) return { text: `Uses today's behaviour until ${w.label} is set`, goTo: w.key };
   return related.has(key) || isException
@@ -137,7 +154,7 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
     for (const o of d.config.modes) {
       for (const need of o.requires ?? []) {
         related.add(need);
-        if (f.state === "needs_setup" && !waitingOn.has(need)) {
+        if ((f.state === "needs_setup" || isUnset(f, d)) && !waitingOn.has(need)) {
           waitingOn.set(need, { key: f.key, label: d.label });
         }
       }
@@ -183,7 +200,17 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
                 labels,
               }
             : null,
-        follow: followOf(f.key, served, live || freeExtra, waitingOn, related, !!def.config),
+        follow: followOf(
+          f.key,
+          def.label,
+          served || (!!def.config && def.gate.via === "none"),
+          live || freeExtra,
+          waitingOn,
+          related,
+          !!def.config,
+          isUnset(f, def),
+          f.state === "needs_setup",
+        ),
       },
     ];
   });

@@ -309,6 +309,7 @@ export function SetupTab({
       className="su"
       data-view={view}
       data-bar={stagedKeys.length > 0 ? "true" : undefined}
+      data-find={query.trim() ? "true" : undefined}
       data-testid="setup-tab"
       ref={rootRef}
     >
