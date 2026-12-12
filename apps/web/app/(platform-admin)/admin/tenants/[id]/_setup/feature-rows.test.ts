@@ -264,4 +264,27 @@ describe("follow line from the unset mode itself (W-1954 A2c, round 4)", () => {
     });
     expect(find("returns_entry").status).toBe("Not set: works as today");
   });
+
+  it("a gated setting that is off and unset has no follow line, and nothing points at it", () => {
+    const s = snap();
+    const gated = {
+      ...s,
+      registry: s.registry.map((r) =>
+        r.key === "returns_entry" || r.key === "routes_dispatch"
+          ? { ...r, gate: { via: "RequirePlanFlag", state: "enforced" } }
+          : r,
+      ),
+      effective: s.effective.map((f) =>
+        f.key === "returns_entry" || f.key === "routes_dispatch"
+          ? { ...f, serving: false, served: false }
+          : f,
+      ),
+    };
+    const rows = buildRows(gated as never);
+    expect(rows.find((r) => r.key === "returns_entry")!.follow).toBeNull();
+    expect(rows.find((r) => r.key === "recurring_routes")!.follow).toEqual({
+      text: "Ready, nothing else to set",
+      goTo: null,
+    });
+  });
 });

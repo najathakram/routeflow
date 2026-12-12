@@ -111,6 +111,8 @@ const isUnset = (
   f: SetupSnapshot["effective"][number],
   def: SetupSnapshot["registry"][number] | undefined,
 ): boolean =>
+  // the mode control's own condition: a setting whose gate is closed has no control, so nothing points at it
+  (f.serving || def?.gate.via === "none") &&
   def?.config?.fallbackMode === "unset" &&
   f.mode?.source === "REGISTRY_DEFAULT" &&
   f.mode.effective === "unset";
