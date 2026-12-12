@@ -30,7 +30,7 @@ export function CostingMethodCard({
   canEdit: boolean;
 }) {
   const { toast } = useToast();
-  const updateProduct = useUpdateProduct();
+  const updateProduct = useUpdateProduct({ localErrorToast: true });
   const saved = effectiveCostingMethod(product.costingMethod);
   // The choice in flight: held while the confirm dialog is open and while the save runs, cleared on cancel or error.
   const [choice, setChoice] = React.useState<SelectableCostingMethod | null>(null);

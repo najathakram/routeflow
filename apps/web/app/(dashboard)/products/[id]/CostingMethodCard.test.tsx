@@ -150,8 +150,12 @@ describe("CostingMethodCard (W-1964)", () => {
     setup({ hasStock: false, costingMethod: "AVCO" });
     await choose("LAST_COST");
     await waitFor(() => expect(toast).toHaveBeenCalled());
-    expect(toast.mock.calls[0][0]).toMatchObject({ variant: "error" });
-    expect(toast.mock.calls[0][0].description).toBeTruthy();
+    expect(toast.mock.calls[0][0]).toEqual({
+      title: "Failed to change costing method",
+      description:
+        "FIFO and LIFO costing are retired. Pick average cost, standard cost or last cost.",
+      variant: "error",
+    });
     expect(picker().value).toBe("AVCO");
   });
 
@@ -164,8 +168,12 @@ describe("CostingMethodCard (W-1964)", () => {
   it("g. a network failure still gives the user a clear reason", async () => {
     await failWith(Object.assign(new Error("Network Error"), { code: "ERR_NETWORK" }));
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
-    expect(toast.mock.calls[0][0]).toMatchObject({ variant: "error" });
-    expect(toast.mock.calls[0][0].description).toBeTruthy();
+    expect(toast.mock.calls[0][0]).toEqual({
+      title: "Failed to change costing method",
+      description:
+        "We couldn't confirm whether this went through. Refresh and check before trying again.",
+      variant: "error",
+    });
   });
 
   it("h. a READ_ONLY refusal the global handler already toasted does not toast again", async () => {
