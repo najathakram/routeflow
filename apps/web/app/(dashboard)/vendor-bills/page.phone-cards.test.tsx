@@ -24,6 +24,10 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: { get: jest.fn().mockResolvedValue({ data: {} }), post: jest.fn() },
 }));
 jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
+jest.mock("@/lib/tenant-timezone", () => ({
+  ...jest.requireActual("@/lib/tenant-timezone"),
+  useTenantToday: () => "2026-06-01",
+}));
 
 const mockUseBills = jest.fn();
 jest.mock("@/lib/api/vendor-bills", () => ({
