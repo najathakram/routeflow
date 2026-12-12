@@ -647,18 +647,18 @@ describeDb("SA-927 parity - inventory stock writers write the same rows", () => 
     const live = await prisma.product.findUniqueOrThrow({ where: { id: v.id } });
     expect(Number(live.averageCost)).toBe(2);
     // the replay (run twice: the second is a no-op) must land on the same average, never 0.6667
-    for (let i = 0; i < 2; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
+    const replay = async () => {
       await inTenant(() =>
         inventory.recomputeCosts(
           { productIds: [v.id], dryRun: false, reason: "W-2014" } as any,
           userId,
         ),
       );
-      // eslint-disable-next-line no-await-in-loop
       const after = await prisma.product.findUniqueOrThrow({ where: { id: v.id } });
       expect(Number(after.averageCost)).toBe(2);
-    }
+    };
+    await replay();
+    await replay();
     await expectLedgerConsistent(tenantId, [parent.id, v.id], pool);
   });
 });
