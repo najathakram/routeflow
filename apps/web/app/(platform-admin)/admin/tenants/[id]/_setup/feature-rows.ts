@@ -1,4 +1,5 @@
 import type { EffectiveFeature, FeatureCategory, FeatureRegistryRow } from "@routeflow/types";
+import type { FeatureModeOption, FeatureModeState } from "../_features/types";
 import { modeLabel, modeSourceLabel } from "../_features/mode-utils";
 import { formatDate } from "./setup-facts";
 import type { SetupSnapshot } from "./types";
@@ -29,6 +30,12 @@ export interface RowModel {
   ended: boolean;
   /** The live exception on this row, if any: what a save would clear. */
   override: "GRANT" | "DENY" | null;
+  /** A setting with modes (a gate-less configuration row): its choices, the applied one, and the keys that are on. */
+  mode: {
+    options: FeatureModeOption[];
+    state: FeatureModeState;
+    effectiveKeys: ReadonlySet<string>;
+  } | null;
 }
 
 const GROUPS: Partial<Record<FeatureCategory, string>> = {
@@ -91,6 +98,7 @@ function normallyOf(label: string, f: EffectiveFeature): string | null {
 export function buildRows(snapshot: SetupSnapshot): RowModel[] {
   const defs = new Map(snapshot.registry.map((r) => [r.key, r]));
   const ended = new Map(snapshot.recentlyEnded.map((e) => [e.featureKey, e]));
+  const effectiveKeys = new Set(snapshot.effective.filter((f) => f.serving).map((f) => f.key));
   return snapshot.effective.flatMap((f): RowModel[] => {
     const def = defs.get(f.key);
     if (!def || def.kind !== "boolean" || def.internal || def.purpose === "release") return [];
@@ -120,6 +128,11 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
         ended: !!e,
         override:
           f.source === "OVERRIDE_GRANT" ? "GRANT" : f.source === "OVERRIDE_DENY" ? "DENY" : null,
+        // gated on the reported mode, not on `serving`: a gate-less setting is still changeable while it reads off
+        mode:
+          def.config && f.mode && (f.serving || def.gate.via === "none")
+            ? { options: def.config.modes, state: f.mode, effectiveKeys }
+            : null,
       },
     ];
   });

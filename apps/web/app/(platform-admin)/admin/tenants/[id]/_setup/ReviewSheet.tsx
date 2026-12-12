@@ -1,6 +1,7 @@
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
+import { API_ERROR_CODES } from "@routeflow/types";
 import type { RowModel } from "./feature-rows";
 import { dryRun, refusedBy, save, type DryRun, type Saved } from "./review-api";
 import {
@@ -57,6 +58,8 @@ export function ReviewSheet(p: Props) {
   const [conflicted, setConflicted] = React.useState(false);
   const [attempt, setAttempt] = React.useState(0);
   const eachAtOpen = React.useRef(p.eachMonth);
+  // a second click while a save is in flight sends nothing (state is a render late; the ref is not)
+  const inFlight = React.useRef(false);
   const titleRef = React.useRef<HTMLHeadingElement>(null);
   const reasonRef = React.useRef<HTMLDivElement>(null);
   const reason = reasonOf(chip, more);
@@ -84,7 +87,7 @@ export function ReviewSheet(p: Props) {
         if (said) {
           setNotice(said);
           setCheck({ s: "refused" });
-        } else if (r.code === "FEATURE_INPUTS_CHANGED") {
+        } else if (r.code === API_ERROR_CODES.FEATURE_INPUTS_CHANGED) {
           setNotice(conflictSentence(r, rows));
           setConflicted(true);
           onStale();
@@ -102,12 +105,18 @@ export function ReviewSheet(p: Props) {
     setTicked(false);
     setRefusal("");
   }, [changesKey, expected]);
+  // A changed set also ends a refusal that named the old set (the refused change may be the one just removed); the
+  // dry run of the new set says again if it still applies. A conflict's notice stays: only `expected` moved then.
+  React.useEffect(() => {
+    setNotice("");
+  }, [changesKey]);
 
   const confirm = check.s === "ready" ? check.run.confirm : "tick";
   const lost = check.s === "ready" ? check.run.lost : [];
   const missing = missingFor({ reason, confirm, ticked, typed, name: tenantName });
 
   async function onSave() {
+    if (inFlight.current) return;
     if (check.s === "refused") return setNotice((n) => n);
     if (missing.length > 0 || check.s !== "ready") {
       setRefusal(
@@ -118,6 +127,7 @@ export function ReviewSheet(p: Props) {
       (missing[0] === "a reason" ? reasonRef.current : null)?.querySelector("button")?.focus();
       return;
     }
+    inFlight.current = true;
     setSaving(true);
     setRefusal("");
     try {
@@ -127,13 +137,14 @@ export function ReviewSheet(p: Props) {
       const r = refusedBy(e);
       const said = refusalSentence(r, rows);
       if (said) setNotice(said);
-      else if (r.code === "FEATURE_INPUTS_CHANGED") {
+      else if (r.code === API_ERROR_CODES.FEATURE_INPUTS_CHANGED) {
         setNotice(conflictSentence(r, rows));
         setConflicted(true);
         setTicked(false); // a 409 clears the tick: the page it was given for is gone
         p.onStale();
       } else setNotice("Couldn't save. Nothing was changed. Try again in a minute.");
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   }

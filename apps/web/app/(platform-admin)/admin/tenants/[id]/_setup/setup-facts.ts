@@ -20,8 +20,13 @@ export function formatDate(iso: string): string {
 }
 
 /** Ends inside the server's ending-soon window (it sends the number of days; the web holds no constant of its own). */
-function endsThisWeek(expiresAt: string | null | undefined, now: Date, days: number): boolean {
-  if (!expiresAt) return false;
+function endsThisWeek(
+  expiresAt: string | null | undefined,
+  now: Date,
+  days: number | null,
+): boolean {
+  // the server did not say how long "soon" is: print no "ends this week" rather than guess a number
+  if (!expiresAt || days === null) return false;
   const end = Date.parse(expiresAt);
   if (Number.isNaN(end)) return false;
   const wait = end - now.getTime();

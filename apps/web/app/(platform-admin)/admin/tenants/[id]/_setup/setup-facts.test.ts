@@ -41,12 +41,13 @@ describe("buildFacts (W-1954 A2a)", () => {
   });
 
   it("the window is the server's number, not a web constant", () => {
-    const within = (endingSoonDays: number) =>
+    const within = (endingSoonDays: number | null) =>
       buildFacts({ ...SNAPSHOT, endingSoonDays }, { planKey: "GROWTH", trialEndsAt: null }, NOW)
         .exceptions.endingThisWeek;
     expect(within(2)).toBe(0); // the fixture's exception ends in 3 days
     expect(within(3)).toBe(1);
     expect(within(30)).toBe(1);
+    expect(within(null)).toBe(0); // the server sent no window: no "ends this week", no guessed number
   });
 
   it("prints server prices only: the special price is the override, none when null", () => {

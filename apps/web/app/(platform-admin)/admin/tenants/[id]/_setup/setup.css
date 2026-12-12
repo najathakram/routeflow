@@ -845,3 +845,14 @@
     bottom: 8.5rem; /* above the fixed bar, never over row text */
   }
 }
+
+/* The temporary mode radios inside a setting row (A5's picker replaces them). */
+.su-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 8px 16px 12px;
+  color: var(--su-tx);
+  font-size: 13px;
+}

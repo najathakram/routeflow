@@ -4,7 +4,7 @@
  * 1440, 768 and 390.
  *
  * NOT RUN by the author (no stack in the build worktree). Every API call is mocked (the same
- * pattern as bo-web-console.spec.ts), the tenant is a throwaway `qa-*` slug, and no live tenant is
+ * pattern as the other bo-web specs), the tenant is a throwaway `qa-*` slug, and no live tenant is
  * ever contacted. Auth is a locally faked super-admin token the page only decodes client-side.
  *
  * `PLAYWRIGHT_BASE_URL` has no default: `baseUrl()` throws when it is unset, so a forgotten

@@ -1,6 +1,7 @@
 import * as React from "react";
 import { ChevronRight } from "lucide-react";
 import type { RowModel } from "./feature-rows";
+import { ModeControl } from "./ModeControl";
 import {
   END_CHOICES,
   endDate,
@@ -18,10 +19,23 @@ interface Props {
   onFlip: (key: string) => void;
   onEnd: (key: string, end: EndChoice | undefined) => void;
   onOpenPlan: () => void;
+  /** The business whose mode a setting row can change, and what to do once it did. */
+  tenantId?: string;
+  onModeChanged?: () => void;
 }
 
 /** The one row component: name (opens details), status, one control. Staged, it carries its sentence and question. */
-export function FeatureRow({ row, staged, tenantName, now, onFlip, onEnd, onOpenPlan }: Props) {
+export function FeatureRow({
+  row,
+  staged,
+  tenantName,
+  now,
+  onFlip,
+  onEnd,
+  onOpenPlan,
+  tenantId,
+  onModeChanged,
+}: Props) {
   const [open, setOpen] = React.useState(false);
   const on = staged ? staged.to : row.served;
   const detailsId = `su-d-${row.key}`;
@@ -138,6 +152,15 @@ export function FeatureRow({ row, staged, tenantName, now, onFlip, onEnd, onOpen
             </>
           ) : null}
         </dl>
+      ) : null}
+      {open && row.mode && tenantId ? (
+        <ModeControl
+          tenantId={tenantId}
+          featureKey={row.key}
+          label={row.label}
+          mode={row.mode}
+          onChanged={onModeChanged ?? (() => {})}
+        />
       ) : null}
     </li>
   );

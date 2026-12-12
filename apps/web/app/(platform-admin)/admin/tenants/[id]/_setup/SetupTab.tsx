@@ -9,6 +9,7 @@ import { SectionPane } from "./SectionPane";
 import { SetupFailed, SetupLoading } from "./SetupStates";
 import { SetupStrip } from "./SetupStrip";
 import { SavedToast } from "./SavedToast";
+import { useLeaveGuard } from "./leave-guard";
 import { ReviewSheet } from "./ReviewSheet";
 import { UnsavedBar } from "./UnsavedBar";
 import { SetupSection } from "../_features/SetupSection";
@@ -59,6 +60,8 @@ export function SetupTab({
   const [discarded, setDiscarded] = React.useState<Record<string, Staged> | null>(null);
   const [said, setSaid] = React.useState("");
   const [reviewing, setReviewing] = React.useState(false);
+  // Each opening is a new review: the sheet starts with no chip, no tick and no notice from the one before.
+  const [reviewId, setReviewId] = React.useState(0);
   const [toast, setToast] = React.useState<{
     text: string;
     undo: { id: string; text: string } | null;
@@ -82,15 +85,16 @@ export function SetupTab({
     hadDiscarded.current = hasDiscarded;
   }, [hasDiscarded]);
 
-  // The leave guard: a reload, a closed tab or a tab change cannot drop staged changes without a word.
+  // The leave guard: a reload, a closed tab, a sidebar link, Back or a tab change cannot drop staged changes without a word.
   const stagedCount = Object.keys(staged).length;
   React.useEffect(() => {
     onDirty?.(stagedCount);
-    if (stagedCount === 0) return;
-    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
   }, [stagedCount, onDirty]);
+  useLeaveGuard(stagedCount > 0, () =>
+    setLeaveNote(
+      `Save or discard your ${stagedCount} ${stagedCount === 1 ? "change" : "changes"} first.`,
+    ),
+  );
   React.useEffect(() => {
     if (leaveTry > 0) {
       setLeaveNote(
@@ -237,6 +241,8 @@ export function SetupTab({
   };
   const actions: RowActions = {
     staged,
+    tenantId,
+    onModeChanged: () => void reload(),
     tenantName,
     now,
     onFlip: (key) => {
@@ -340,6 +346,7 @@ export function SetupTab({
         />
       ) : null}
       <ReviewSheet
+        key={reviewId}
         open={reviewing && stagedKeys.length > 0}
         tenantId={tenantId}
         tenantName={tenantName}
@@ -367,7 +374,10 @@ export function SetupTab({
         count={stagedKeys.length}
         needAnswer={needAnswer}
         onDiscard={discard}
-        onReview={() => setReviewing(true)}
+        onReview={() => {
+          setReviewId((i) => i + 1);
+          setReviewing(true);
+        }}
       />
     </div>
   );

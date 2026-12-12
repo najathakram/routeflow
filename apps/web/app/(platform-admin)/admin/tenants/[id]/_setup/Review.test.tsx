@@ -257,4 +257,36 @@ describe("leave guard (W-1954 A2c)", () => {
     fireEvent.click(screen.getByRole("button", { name: "See History" }));
     expect(screen.getByText("Save or discard your 1 change first.")).toBeInTheDocument();
   });
+
+  it("a sidebar link is stopped and answered while changes are staged, and goes through after", async () => {
+    await open();
+    const link = document.createElement("a");
+    link.href = "/admin/tenants";
+    link.textContent = "Tenants";
+    document.body.appendChild(link);
+    const go = () => {
+      const ev = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+      link.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    expect(go()).toBe(false); // nothing staged: the link is left alone
+    stageRoutes();
+    await act(async () => {
+      expect(go()).toBe(true);
+    });
+    expect(screen.getByText("Save or discard your 1 change first.")).toBeInTheDocument();
+    link.remove();
+  });
+
+  it("browser Back is answered, not obeyed, while changes are staged", async () => {
+    await open();
+    stageRoutes();
+    const push = jest.spyOn(window.history, "pushState");
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(push).toHaveBeenCalled(); // the page keeps its place in history
+    expect(screen.getByText("Save or discard your 1 change first.")).toBeInTheDocument();
+    push.mockRestore();
+  });
 });

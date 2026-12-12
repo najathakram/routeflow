@@ -11,6 +11,8 @@ export interface RowActions {
   onFlip: (key: string) => void;
   onEnd: (key: string, end: EndChoice | undefined) => void;
   onOpenPlan: () => void;
+  tenantId?: string;
+  onModeChanged?: () => void;
 }
 
 const FILTERS: { key: RowFilter; label: string }[] = [
@@ -33,6 +35,8 @@ function Rows({ rows, a }: { rows: RowModel[]; a: RowActions }) {
           onFlip={a.onFlip}
           onEnd={a.onEnd}
           onOpenPlan={a.onOpenPlan}
+          tenantId={a.tenantId}
+          onModeChanged={a.onModeChanged}
         />
       ))}
     </ul>

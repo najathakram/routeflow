@@ -17,7 +17,7 @@ export interface SetupSnapshot {
   /** What a save sends back as `expected`; null when the server gave none (the review cannot save then). */
   inputsHash: string | null;
   /** The server's ending-soon window in days (G6: one constant, on the server). */
-  endingSoonDays: number;
+  endingSoonDays: number | null;
   /** null = the template read failed: the Settings value is left out, never guessed. */
   template: SetupTemplate | null;
 }
