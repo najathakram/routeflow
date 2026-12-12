@@ -13,6 +13,23 @@
  *       via @routeflow/pricing (the classifyInvoiceBalance basis); open = OPEN_INVOICE_STATUSES (SENT, VIEWED,
  *       PARTIAL, OVERDUE). SQL only selects the open invoices with their payments' (amount, status); the money
  *       maths runs in JS. The invoice id is used to group rows and is never copied into the report or output.
+ *   (e) customers WITH a credit limit who hold spendable credit on account (`loadAvailableCreditByCustomer`,
+ *       customers/available-credit.ts: the wallet's own rule, total > 0), and how many of those are over their
+ *       limit today: `loadCreditExposure` (invoices/credit-exposure.ts) gives `counted`; over = `counted > limit`,
+ *       the comparison credit-limit-guard.ts makes (exposure > limit, with no order contribution). Both loaders
+ *       are imported from the compiled dist, never mirrored. The wallet loader is called in batches over the ids
+ *       of customers with a limit; the exposure loader is per customer, so it runs ONLY for customers with a
+ *       limit AND credit > 0, one after another. Customer ids stay inside JS for those lookups.
+ *   (f) customers with a limit holding OPENING credit: an AdvancePayment with its opening marker
+ *       (`legacyDocumentId` not null, finance.prisma "IF-3b PR1", the AdvancePayment twin of isOpeningInvoice in
+ *       common/invoiced-sales.ts) and balance > 0. Plain SELECT count.
+ *   (g) (d)'s overpaid open invoices that ALSO have an AdvancePayment whose `sourcePaymentId` is one of the
+ *       invoice's payments (a per-payment EXISTS in SQL, counted in JS on the same (d) basis).
+ *
+ * The (e) loaders need a Prisma-shaped client, built here read-only (pg pool option `default_transaction_read_only=on`
+ * and a statement timeout) and disconnected in `finally`. Build the compiled output once first:
+ *   npm run build -w apps/api
+ * A missing or stale dist refuses with exit 2 BEFORE any connection.
  *
  * NEVER RUN FROM AN IMPLEMENTATION SESSION. The owner runs it:
  *
@@ -23,9 +40,44 @@
  * refuses (exit 2) before any connection. The redacted target goes to stderr, so `--json` stdout stays clean.
  */
 import { createRequire } from "module";
-import { pathToFileURL } from "node:url";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { roundMoney, sumConfirmed } from "@routeflow/pricing";
 import { resolveReportDbUrl } from "./lib/report-db-url.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+/** The Prisma pool's session options: read-only and capped, set by the server on every pooled connection. */
+export const PRISMA_POOL_OPTIONS = "-c default_transaction_read_only=on -c statement_timeout=45s";
+export const readOnlyPoolConfig = (connectionString) => ({
+  connectionString,
+  options: PRISMA_POOL_OPTIONS,
+});
+
+export class DistMissingError extends Error {}
+
+/** The two compiled loaders (customers/available-credit.js, invoices/credit-exposure.js) from the Nest build. */
+export async function loadDist(distDir = process.env.CLR_DIST_DIR || resolve(HERE, "../dist")) {
+  const files = {
+    credit: join(distDir, "customers", "available-credit.js"),
+    exposure: join(distDir, "invoices", "credit-exposure.js"),
+  };
+  const build = "run `npm run build -w apps/api` first";
+  for (const f of Object.values(files))
+    if (!existsSync(f)) throw new DistMissingError(`the compiled output is missing (${build})`);
+  const pick = async (file, name) => {
+    const mod = await import(pathToFileURL(file).href);
+    const fn = mod[name] ?? mod.default?.[name];
+    if (typeof fn !== "function")
+      throw new DistMissingError(`the compiled output has no ${name}: it is stale (${build})`);
+    return fn;
+  };
+  return {
+    loadAvailableCreditByCustomer: await pick(files.credit, "loadAvailableCreditByCustomer"),
+    loadCreditExposure: await pick(files.exposure, "loadCreditExposure"),
+  };
+}
 
 export const KEYS = Object.freeze([
   "credit_limit.enforce_new_orders",
@@ -54,31 +106,71 @@ export const QUERIES = Object.freeze({
     FROM "Customer" c WHERE c."creditLimit" IS NOT NULL`,
   // Open = OPEN_INVOICE_STATUSES (SENT, VIEWED, PARTIAL, OVERDUE). The money maths is JS, not SQL.
   invoices: `
-  SELECT i.id AS invoice, i.total AS total, p.amount AS amount, p.status::text AS "paymentStatus"
+  SELECT i.id AS invoice, i.total AS total, p.amount AS amount, p.status::text AS "paymentStatus",
+         EXISTS (SELECT 1 FROM "AdvancePayment" a WHERE a."sourcePaymentId" = p.id) AS "hasAdvance"
     FROM "Invoice" i LEFT JOIN "InvoicePayment" p ON p."invoiceId" = i.id
    WHERE i.status::text IN ('SENT', 'VIEWED', 'PARTIAL', 'OVERDUE')`,
+  // (e): ids and limits stay inside JS for the loader lookups; never printed.
+  limitCustomers: `SELECT c.id AS customer, c."creditLimit" AS "creditLimit" FROM "Customer" c WHERE c."creditLimit" IS NOT NULL`,
+  // (f): opening marker = legacyDocumentId not null (AdvancePayment, finance.prisma IF-3b PR1).
+  openingAdvance: `
+  SELECT count(DISTINCT a."customerId")::int AS n
+    FROM "AdvancePayment" a JOIN "Customer" c ON c.id = a."customerId"
+   WHERE c."creditLimit" IS NOT NULL AND a."legacyDocumentId" IS NOT NULL AND a.balance > 0`,
 });
 
 const int = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const BUCKETS = ["absent", "dark", "true", "other"];
 const NUMBER_LABEL = /^-?\d+(\.\d+)?$/;
 
-/** Groups invoice x payment rows by invoice (id never leaves here) and counts roundMoney(total - sumConfirmed) < 0. */
+/**
+ * Groups invoice x payment rows by invoice (the id never leaves here). Overpaid = roundMoney(total -
+ * sumConfirmed(payments)) < 0; `withAdvance` = overpaid AND one of its payments has an advance sourced from it.
+ */
 export function countOverpaid(rows) {
   const byInvoice = new Map();
   for (const r of rows) {
-    const inv = byInvoice.get(r.invoice) ?? { total: Number(r.total), payments: [] };
+    const inv = byInvoice.get(r.invoice) ?? {
+      total: Number(r.total),
+      payments: [],
+      advance: false,
+    };
     if (r.paymentStatus != null) inv.payments.push({ amount: r.amount, status: r.paymentStatus });
+    if (r.hasAdvance === true) inv.advance = true;
     byInvoice.set(r.invoice, inv);
   }
-  let n = 0;
-  for (const inv of byInvoice.values())
-    if (roundMoney(inv.total - sumConfirmed(inv.payments)) < 0) n++;
-  return n;
+  let overpaid = 0;
+  let withAdvance = 0;
+  for (const inv of byInvoice.values()) {
+    if (roundMoney(inv.total - sumConfirmed(inv.payments)) >= 0) continue;
+    overpaid++;
+    if (inv.advance) withAdvance++;
+  }
+  return { overpaid, withAdvance };
+}
+
+const BATCH = 500;
+
+/** (e): limit customers holding spendable credit, and how many of those are over their limit today. */
+export async function countCreditHolders(rows, prisma, loaders) {
+  const limits = new Map(rows.map((r) => [r.customer, Number(r.creditLimit)]));
+  const ids = [...limits.keys()];
+  const holders = [];
+  for (let i = 0; i < ids.length; i += BATCH) {
+    const credit = await loaders.loadAvailableCreditByCustomer(prisma, ids.slice(i, i + BATCH));
+    for (const [id, c] of credit) if (c.total > 0) holders.push(id);
+  }
+  let overLimit = 0;
+  // Per customer, sequential: the exposure loader is one customer at a time.
+  for (const id of holders) {
+    const { counted } = await loaders.loadCreditExposure(prisma, id);
+    if (counted > limits.get(id)) overLimit++;
+  }
+  return { withCredit: holders.length, overLimit };
 }
 
 /** Runs every query on the injected client (read-only session first) and returns the counts only. */
-export async function runReport(client) {
+export async function runReport(client, { prisma, loaders } = {}) {
   await client.query("SET default_transaction_read_only = on");
   await client.query("SET statement_timeout = '45s'");
   const rows = async (sql) => (await client.query(sql)).rows;
@@ -104,12 +196,19 @@ export async function runReport(client) {
   }
 
   const cust = (await rows(QUERIES.customers))[0] ?? {};
+  const inv = countOverpaid(await rows(QUERIES.invoices));
+  const openingAdvance = int((await rows(QUERIES.openingAdvance))[0]?.n);
+  const limitRows = await rows(QUERIES.limitCustomers);
+  const credit = loaders
+    ? await countCreditHolders(limitRows, prisma, loaders)
+    : { withCredit: null, overLimit: null };
   return {
     tenants,
     systemConfig,
     approvalThreshold,
     creditLimit: { customers: int(cust.customers), tenants: int(cust.tenants) },
-    invoices: { overpaidOpen: countOverpaid(await rows(QUERIES.invoices)) },
+    creditOnAccount: { ...credit, openingAdvance },
+    invoices: { overpaidOpen: inv.overpaid, overpaidWithAdvance: inv.withAdvance },
   };
 }
 
@@ -123,6 +222,13 @@ export function formatReport(report) {
   lines.push(`customers with a credit limit: ${report.creditLimit.customers}`);
   lines.push(`tenants with a credit limit: ${report.creditLimit.tenants}`);
   lines.push(`open invoices overpaid (paid above total): ${report.invoices.overpaidOpen}`);
+  const e = report.creditOnAccount;
+  lines.push(`limit customers holding credit on account: ${e.withCredit ?? "skipped"}`);
+  lines.push(`  of those over their limit today: ${e.overLimit ?? "skipped"}`);
+  lines.push(`limit customers holding opening credit: ${e.openingAdvance}`);
+  lines.push(
+    `overpaid open invoices with an advance from their payment: ${report.invoices.overpaidWithAdvance}`,
+  );
   return lines;
 }
 
@@ -134,11 +240,26 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  const { Client } = createRequire(import.meta.url)("pg");
-  const client = new Client({ connectionString: databaseUrl });
+  let loaders;
   try {
+    loaders = await loadDist(); // BEFORE any connection
+  } catch (e) {
+    console.error(`report-credit-limit-readiness: ${e.message}`);
+    process.exitCode = e instanceof DistMissingError ? 2 : 1;
+    return;
+  }
+  const require = createRequire(import.meta.url);
+  const { Client, Pool } = require("pg");
+  const client = new Client({ connectionString: databaseUrl });
+  let pool;
+  let prisma;
+  try {
+    const { PrismaClient } = await import("@prisma/client");
+    const { PrismaPg } = await import("@prisma/adapter-pg");
+    pool = new Pool(readOnlyPoolConfig(databaseUrl));
+    prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
     await client.connect();
-    const report = await runReport(client);
+    const report = await runReport(client, { prisma, loaders });
     if (json) console.log(JSON.stringify(report, null, 2));
     else {
       console.log("=== CREDIT LIMIT READINESS (counts only; session was read-only) ===");
@@ -148,6 +269,8 @@ async function main() {
     console.error("credit-limit readiness report failed:", e.message);
     process.exitCode = 1;
   } finally {
+    await prisma?.$disconnect().catch(() => {});
+    await pool?.end().catch(() => {});
     await client.end().catch(() => {});
   }
 }

@@ -7,9 +7,16 @@
  * Fixture (a / b):
  *   SystemConfig credit_limit.enforce_new_orders  "dark" / "weird-value";  credit_limit.enforce_delivery "true" / none
  *   PolicyValue  credit.approvalThreshold  500 / JSON null (both active)
- *   Customer     with a creditLimit (a) / without (b)
+ *   Customer     with a creditLimit (a; plus X and Y below, so +3 customers, still 1 tenant) / without (b)
  *   Invoice (a, SENT): overpaid by one PAID payment above total / exactly paid / only a PENDING payment
- * Runs only under `npm run local:test:db`.
+ *   (e) X: limit 100, an open SENT invoice of 500 (over its limit) and a 50 advance sourced from a PAID payment
+ *       (spendable); Y: limit 100 and an OPENING advance (marker set, balance 25), no exposure. The first (a)
+ *       customer ALSO holds credit: the (g) advance (30, sourced from the overpaid invoice's PAID payment).
+ *       So e.credit = +3 (X, Y, the (a) customer), e.overLimit = +1 (X only), f = +1 (Y only: the other two
+ *       advances carry no marker), g = +1 (the overpaid invoice with an advance from its payment; the exactly-paid
+ *       and PENDING ones have none).
+ * Runs only under `npm run local:test:db`. FIRST run `npm run build -w apps/api` (the script imports the two
+ * credit loaders from dist/ and refuses with exit 2 without it).
  */
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -97,30 +104,82 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
       });
       customers.push(c.id);
     }
-    const invoice = async (n: string, payment: { amount: string; status: "PAID" | "PENDING" }) => {
+    const invoice = async (
+      n: string,
+      payment: { amount: string; status: "PAID" | "PENDING" } | null,
+      o: { customerId?: string; status?: "SENT" | "PAID"; total?: string } = {},
+    ) => {
+      const total = o.total ?? "100.00";
       const inv = await prisma.invoice.create({
         data: {
           tenantId: a,
-          customerId: customers[0],
+          customerId: o.customerId ?? customers[0],
           invoiceNumber: `CLR-${RUN}-${n}`,
-          status: "SENT",
-          subtotal: "100.00",
-          total: "100.00",
+          status: o.status ?? "SENT",
+          subtotal: total,
+          total,
         },
       });
-      await prisma.invoicePayment.create({
-        data: { invoiceId: inv.id, tenantId: a, method: "CASH", ...payment },
-      });
+      const pay = payment
+        ? await prisma.invoicePayment.create({
+            data: { invoiceId: inv.id, tenantId: a, method: "CASH", ...payment },
+          })
+        : null;
       seededIds.push(inv.id, `CLR-${RUN}-${n}`);
+      if (pay) seededIds.push(pay.id);
+      return pay;
     };
-    await invoice("over", { amount: "130.00", status: "PAID" });
+    const advance = async (customerId: string, balance: string, extra: Record<string, string>) => {
+      const adv = await prisma.advancePayment.create({
+        data: { customerId, tenantId: a, amount: balance, balance, method: "CASH", ...extra },
+      });
+      seededIds.push(adv.id);
+    };
+    const over = await invoice("over", { amount: "130.00", status: "PAID" });
     await invoice("exact", { amount: "100.00", status: "PAID" });
     await invoice("pending", { amount: "500.00", status: "PENDING" });
+    // (g): an advance sourced from the overpaid invoice's own PAID payment (a customer WITH a limit => counts in e)
+    await advance(customers[0], "30.00", { sourcePaymentId: over!.id });
+
+    // (e) X: confirmed (PAID-sourced) advance, plus an open invoice far above its limit of 100
+    const mk = async (tag: string, creditLimit: string) => {
+      const user = await prisma.user.create({
+        data: {
+          email: `clr-${tag}-${RUN}@example.test`,
+          username: `clr-${tag}-${RUN}`,
+          role: "CUSTOMER",
+          tenantId: a,
+        },
+      });
+      const c = await prisma.customer.create({
+        data: {
+          userId: user.id,
+          businessName: `Acme CLR ${tag}`,
+          contactName: "T",
+          tenantId: a,
+          creditLimit,
+        },
+      });
+      seededIds.push(c.id);
+      return c.id;
+    };
+    const x = await mk("x", "100.00");
+    await invoice("x-open", null, { customerId: x, total: "500.00" });
+    const src = await invoice(
+      "x-src",
+      { amount: "100.00", status: "PAID" },
+      { customerId: x, status: "PAID", total: "50.00" },
+    );
+    await advance(x, "50.00", { sourcePaymentId: src!.id });
+    // (f) Y: an OPENING advance (marker set), balance > 0, no exposure
+    const y = await mk("y", "100.00");
+    await advance(y, "25.00", { legacyDocumentId: `clr-open-${RUN}` });
     seededIds.push(...tenantIds, ...customers);
   }, 120_000);
 
   afterAll(async () => {
     const t = { in: tenantIds };
+    await prisma?.advancePayment.deleteMany({ where: { tenantId: t } });
     await prisma?.invoicePayment.deleteMany({ where: { tenantId: t } });
     await prisma?.invoice.deleteMany({ where: { tenantId: t } });
     await prisma?.customer.deleteMany({ where: { tenantId: t } });
@@ -150,10 +209,16 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
         }).toEqual({ key, bucket, n: delta[bucket] });
     expect(d(r.approvalThreshold["500"], b.approvalThreshold["500"])).toBe(1);
     expect(d(r.approvalThreshold["null"], b.approvalThreshold["null"])).toBe(1);
-    expect(d(r.creditLimit.customers, b.creditLimit.customers)).toBe(1);
+    expect(d(r.creditLimit.customers, b.creditLimit.customers)).toBe(3);
     expect(d(r.creditLimit.tenants, b.creditLimit.tenants)).toBe(1);
-    // only the overpaid invoice counts: exactly paid is not over, a PENDING payment is not money taken
+    // (d): only the overpaid invoice counts: exactly paid is not over, a PENDING payment is not money taken
     expect(d(r.invoices.overpaidOpen, b.invoices.overpaidOpen)).toBe(1);
+    const c = (x: { creditOnAccount: Record<string, number> }, k: string) =>
+      x.creditOnAccount[k] ?? 0;
+    expect(c(r, "withCredit") - c(b, "withCredit")).toBe(3); // X, Y, and the (a) customer with the (g) advance
+    expect(c(r, "overLimit") - c(b, "overLimit")).toBe(1); // X only
+    expect(c(r, "openingAdvance") - c(b, "openingAdvance")).toBe(1); // Y only
+    expect(d(r.invoices.overpaidWithAdvance, b.invoices.overpaidWithAdvance)).toBe(1); // (g)
   });
 
   it("prints none of the seeded slugs, names or ids", () => {

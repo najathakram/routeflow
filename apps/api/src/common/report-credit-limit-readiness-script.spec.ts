@@ -55,6 +55,22 @@ const FAKE = `
 const LEAK = { tenantId: "t-acme-123", slug: "acme-foods", name: "Acme Foods",
   customerId: "c-acme-9", invoiceId: "inv-acme-7", invoiceNumber: "INV-ACME-0007" };
 const seen = [];
+const exposureCalls = [];
+const PRISMA = { tag: "fake-prisma" };
+const DEPS = {
+  prisma: PRISMA,
+  loaders: {
+    async loadAvailableCreditByCustomer(db, ids) {
+      if (db !== PRISMA) throw new Error("wrong client");
+      const total = { "c-L1": 50, "c-L2": 20, "c-L3": 0, "c-L4": 10 };
+      return new Map(ids.map((id) => [id, { total: total[id] }]));
+    },
+    async loadCreditExposure(db, id) {
+      exposureCalls.push(id);
+      return { counted: { "c-L1": 150, "c-L2": 100, "c-L4": 90.01 }[id] };
+    },
+  },
+};
 const client = {
   async query(sql) {
     seen.push(String(sql));
@@ -73,9 +89,14 @@ const client = {
         { value: "5000", n: 3, ...LEAK }, { value: "null", n: 2, ...LEAK },
         { value: "{\\"leak\\":\\"Acme Foods\\"}", n: 1, ...LEAK },
       ] };
-    if (s.includes('FROM "Customer"')) return { rows: [{ customers: 41, tenants: 5, ...LEAK }] };
+    if (s.includes('count(DISTINCT a."customerId")')) return { rows: [{ n: 7, ...LEAK }] };
+    if (s.includes('AS "creditLimit"'))
+      return { rows: ["c-L1", "c-L2", "c-L3", "c-L4"].map((customer) => ({ customer, creditLimit: "100.00", ...LEAK })) };
+    if (s.includes('count(DISTINCT c."tenantId")')) return { rows: [{ customers: 41, tenants: 5, ...LEAK }] };
     if (s.includes('FROM "Invoice"')) return { rows: [
-        { invoice: "inv-acme-7", total: "100.00", amount: "150.00", paymentStatus: "PAID", ...LEAK },
+        { invoice: "inv-acme-7", total: "100.00", amount: "150.00", paymentStatus: "PAID", hasAdvance: true, ...LEAK },
+        { invoice: "inv-acme-13", total: "100.00", amount: "120.00", paymentStatus: "PAID", hasAdvance: false, ...LEAK },
+        { invoice: "inv-acme-14", total: "100.00", amount: "100.00", paymentStatus: "PAID", hasAdvance: true, ...LEAK },
         { invoice: "inv-acme-8", total: "100.00", amount: "60.00", paymentStatus: "PAID", ...LEAK },
         { invoice: "inv-acme-8", total: "100.00", amount: "40.00", paymentStatus: "PAID", ...LEAK },
         { invoice: "inv-acme-9", total: "100.00", amount: "30.00", paymentStatus: "PAID", ...LEAK },
@@ -91,7 +112,7 @@ const client = {
 describe("report-credit-limit-readiness (script lane)", () => {
   it("prints counts only: no tenant id, slug or name in the output", () => {
     const out = probe(`${FAKE}
-      const report = await m.runReport(client);
+      const report = await m.runReport(client, DEPS);
       console.log(JSON.stringify({ text: m.formatReport(report).join("\\n"), json: JSON.stringify(report) }));`);
     for (const form of [out.text, out.json]) {
       for (const leak of [
@@ -115,13 +136,23 @@ describe("report-credit-limit-readiness (script lane)", () => {
     expect(out.text).toMatch(/5000.*\b3\b/);
     expect(out.text).toMatch(/customers with a credit limit.*\b41\b/);
     expect(out.text).toMatch(/tenants with a credit limit.*\b5\b/);
-    expect(out.text).toMatch(/overpaid.*\b1\b/);
-    expect(JSON.parse(out.json).invoices.overpaidOpen).toBe(1);
+    expect(out.text).toMatch(/overpaid.*\b2\b/);
+    const parsed = JSON.parse(out.json);
+    expect(parsed.invoices.overpaidOpen).toBe(2);
+    // (g) only the overpaid invoice with an advance from its payment; the exactly-paid one with an advance is not
+    expect(parsed.invoices.overpaidWithAdvance).toBe(1);
+    // (e) three limit customers hold credit (L3 holds none); exactly at the limit (L2) is not over
+    expect(parsed.creditOnAccount).toEqual({ withCredit: 3, overLimit: 1, openingAdvance: 7 });
+    expect(out.text).toMatch(/holding credit on account: 3/);
+    expect(out.text).toMatch(/over their limit today: 1/);
+    expect(out.text).toMatch(/opening credit: 7/);
+    expect(out.text).toMatch(/with an advance from their payment: 1/);
+    expect(out.text).not.toMatch(/c-L\d/);
   });
 
   it("buckets (a) as absent / dark / true / other and never echoes an unexpected raw value", () => {
     const rep = probe(`${FAKE}
-      console.log(JSON.stringify(await m.runReport(client)));`);
+      console.log(JSON.stringify(await m.runReport(client, DEPS)));`);
     expect(rep.systemConfig["credit_limit.enforce_new_orders"]).toEqual({
       absent: 4,
       dark: 2,
@@ -140,7 +171,7 @@ describe("report-credit-limit-readiness (script lane)", () => {
 
   it("issues only read statements, with the read-only session setting FIRST", () => {
     const seen: string[] = probe(`${FAKE}
-      await m.runReport(client);
+      await m.runReport(client, DEPS);
       console.log(JSON.stringify(seen));`);
     expect(seen[0]).toBe("SET default_transaction_read_only = on");
     expect(seen[1]).toMatch(/^SET statement_timeout = '\d+s'$/);
@@ -154,6 +185,30 @@ describe("report-credit-limit-readiness (script lane)", () => {
     for (const sql of Object.values(queries)) expect(sql).not.toMatch(WRITE);
   });
 
+  it("(e) calls the exposure loader only for limit customers holding credit, one at a time", () => {
+    const calls = probe(`${FAKE}
+      await m.runReport(client, DEPS);
+      console.log(JSON.stringify(exposureCalls));`);
+    expect(calls).toEqual(["c-L1", "c-L2", "c-L4"]);
+  });
+
+  it("the Prisma pool is read-only and capped, set on the pool config", () => {
+    const cfg = probe(`console.log(JSON.stringify(m.readOnlyPoolConfig("postgresql://x")));`);
+    expect(cfg.options).toBe("-c default_transaction_read_only=on -c statement_timeout=45s");
+  });
+
+  it("refuses with exit 2 when the compiled dist is missing, before any connection", () => {
+    const res = spawnSync(process.execPath, [SCRIPT], {
+      encoding: "utf8",
+      cwd: API_DIR,
+      env: cleanEnv({ DATABASE_URL: URL_FOR_GUARD, CLR_DIST_DIR: "/nonexistent-dist-dir" }),
+    });
+    expect(res.status).toBe(2);
+    expect(res.stderr).toContain("npm run build -w apps/api");
+    expect(res.stdout).toBe("");
+    expect(res.stderr).not.toMatch(/ENOTFOUND|ECONNREFUSED/);
+  });
+
   it("source: no write keyword, session read-only, closes in finally, main only as entry point", () => {
     const c = code(fs.readFileSync(SCRIPT, "utf8"));
     expect(c).not.toMatch(
@@ -163,6 +218,7 @@ describe("report-credit-limit-readiness (script lane)", () => {
     expect(c).toContain("default_transaction_read_only = on");
     expect(c).toContain("statement_timeout");
     expect(c).toContain("resolveReportDbUrl");
+    expect(c).toMatch(/\$disconnect\(\)/);
     expect(c).toMatch(/finally\s*\{[\s\S]*client\.end\(\)/);
     expect(c).toMatch(/pathToFileURL\(process\.argv\[1\]\)\.href === import\.meta\.url/);
     for (const m of c.matchAll(/console\.log\(([^;]*)\);/g))
@@ -186,7 +242,7 @@ describe("report-credit-limit-readiness (script lane)", () => {
     const res = spawnSync(process.execPath, [SCRIPT], {
       encoding: "utf8",
       cwd: API_DIR,
-      env: cleanEnv({ DATABASE_URL: URL_FOR_GUARD }),
+      env: cleanEnv({ DATABASE_URL: URL_FOR_GUARD, CLR_DIST_DIR: "/nonexistent-dist-dir" }),
       timeout: 30000,
     });
     expect(res.stderr).toContain("db.guard.invalid");
