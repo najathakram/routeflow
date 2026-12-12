@@ -7,6 +7,7 @@ import {
   LOOKBACK,
   REQUIRED,
   LATE_REQUIRED,
+  hasPushTrigger,
   STALE_RED_AFTER_MIN,
   commitState,
   describe,
@@ -32,7 +33,11 @@ const run = (
 });
 const allGreen = () => REQUIRED.map((n) => run(n));
 
-// commits: [{ sha, message, date?, runs }] newest first (date: the commit's committer date; default now)
+const PUSH_ON =
+  'name: Migration replay\n\non:\n  # a comment\n  push:\n    branches: [master]\n  pull_request:\n    paths:\n      - "a"\n';
+const NO_PUSH =
+  'name: Migration replay\n\non:\n  pull_request:\n    paths:\n      - "a"\n  workflow_dispatch:\n';
+// commits: [{ sha, message, date?, runs, workflow? }] newest first (date: the commit's committer date; default now)
 function fakeGh(commits) {
   const calls = [];
   const gh = (p) => {
@@ -44,6 +49,16 @@ function fakeGh(commits) {
       }));
     const m = /^repos\/acme\/app\/commits\/(\w+)\/check-runs/.exec(p);
     if (m) return { check_runs: commits.find((c) => c.sha === m[1]).runs };
+    // The workflow file at a commit: `workflow: false` = no push trigger, "error" = the read fails, default = trigger.
+    const w = /^repos\/acme\/app\/contents\/[^?]+\?ref=(\w+)$/.exec(p);
+    if (w) {
+      const wf = commits.find((c) => c.sha === w[1]).workflow;
+      if (wf === "error") throw new Error("HTTP 502");
+      return {
+        encoding: "base64",
+        content: Buffer.from(wf === false ? NO_PUSH : PUSH_ON).toString("base64"),
+      };
+    }
     throw new Error(`unexpected gh call ${p}`);
   };
   return { gh, calls };
@@ -293,74 +308,105 @@ test("masterGreen: a check missing on 3 recent commits over a green one is pendi
   assert.equal(masterGreen({ repo: "acme/app", gh, now: NOW }).state, "pending");
 });
 
-// W-1972 F6/F7: the replay lane became required at LATE_REQUIRED[..].since. Commits dated before it predate the
-// lane and are waived; a commit dated after it must have the run, or master is pending, then red.
+// W-1972 F6-F8: a commit owes the replay run only when its own db-migrations.yml has a push trigger on master.
 const REPLAY = "Replay migrations on a fresh database";
-const SINCE = Date.parse(LATE_REQUIRED[REPLAY].since);
-const min = (n) => new Date(SINCE + n * 60_000).toISOString(); // n minutes after the required-since time
+const T0 = Date.parse("2026-12-20T00:00:00Z");
+const min = (n) => new Date(T0 + n * 60_000).toISOString(); // n minutes after T0
 const okAt = (m, withReplay) =>
   greenAt(0)
     .filter((r) => withReplay || r.name !== REPLAY)
     .map((r) => ({ ...r, completed_at: min(m) }));
+// A commit merged before the lane ran on push: no trigger in its workflow file, no replay run.
 const old = (i) => ({
   sha: `o${String(i).padStart(5, "0")}`,
   message: `feat: o (#${4700 - i})`,
   date: min(-600 - i * 30),
   runs: okAt(-590 - i * 30, false),
+  workflow: false,
 });
 
-test("masterGreen: commits dated before the required-since time are waived for the replay lane", () => {
+test("hasPushTrigger: master push in a flow list or a block list, never a comment or another branch", () => {
+  assert.equal(hasPushTrigger(PUSH_ON), true);
+  assert.equal(hasPushTrigger(NO_PUSH), false);
+  assert.equal(hasPushTrigger("on:\n  push:\n    branches:\n      - main\n      - master\n"), true);
+  assert.equal(hasPushTrigger("on:\n  push:\n    branches: [main]\n"), false);
+  assert.equal(
+    hasPushTrigger("on:\n  # push:\n  #   branches: [master]\n  pull_request:\n"),
+    false,
+  );
+  assert.equal(hasPushTrigger(""), false);
+});
+
+test("masterGreen: a commit whose workflow has no push trigger is waived for the replay lane", () => {
   assert.equal(LATE_REQUIRED[REPLAY].allowanceMin, 120);
   const olds = Array.from({ length: LOOKBACK }, (_, i) => old(i));
-  assert.equal(masterGreen({ repo: "acme/app", gh: fakeGh(olds).gh, now: SINCE }).state, "green");
-  // A new head whose replay is still running sits over the waived old ones: pending, covered by the old green.
-  const head = {
-    sha: "h00001",
-    message: "feat: h (#4800)",
-    date: min(5),
-    runs: [...okAt(6, false), run(REPLAY, "in_progress")],
-  };
-  const res = masterGreen({
-    repo: "acme/app",
-    gh: fakeGh([head, ...olds.slice(0, 9)]).gh,
-    now: Date.parse(min(30)),
-  });
-  assert.equal(res.state, "pending");
-  assert.deepEqual(res.head.waiting, [`${REPLAY} (in_progress)`]);
-  assert.equal(res.lastSettled.sha, "o00000");
-  // Finished green: GREEN. Finished red: RED, naming the replay.
-  const done = (conclusion) => ({
-    ...head,
-    runs: [...okAt(6, false), { ...run(REPLAY, "completed", conclusion), completed_at: min(30) }],
-  });
-  const at30 = Date.parse(min(31));
-  assert.equal(
-    masterGreen({ repo: "acme/app", gh: fakeGh([done("success"), old(0)]).gh, now: at30 }).state,
-    "green",
-  );
-  const red = masterGreen({
-    repo: "acme/app",
-    gh: fakeGh([done("failure"), old(0)]).gh,
-    now: at30,
-  });
-  assert.equal(red.state, "red");
-  assert.deepEqual(red.head.failing, [`${REPLAY} (failure)`]);
+  assert.equal(masterGreen({ repo: "acme/app", gh: fakeGh(olds).gh, now: T0 }).state, "green");
 });
 
-test("masterGreen: the push trigger never fires after the required-since time is pending, then RED past 120 min", () => {
-  // A commit dated after `since` with every other check green and no replay run at all.
-  const noReplay = () =>
-    fakeGh([
-      { sha: "h00001", message: "feat: h (#4800)", date: min(10), runs: okAt(12, false) },
-      old(0),
-    ]).gh;
-  const readAt = (m) => masterGreen({ repo: "acme/app", gh: noReplay(), now: Date.parse(min(m)) });
+test("masterGreen: a commit with the trigger and no replay run is pending, then RED past 120 min", () => {
+  const head = { sha: "h00001", message: "feat: h (#4800)", date: min(10), runs: okAt(12, false) };
+  const readAt = (m) =>
+    masterGreen({ repo: "acme/app", gh: fakeGh([head, old(0)]).gh, now: Date.parse(min(m)) });
   assert.equal(readAt(100).state, "pending");
   assert.deepEqual(readAt(100).head.waiting, [`${REPLAY} (missing)`]);
   assert.equal(readAt(129).state, "pending"); // 119 min after the commit
   const stale = readAt(131); // 121 min
   assert.equal(stale.state, "red");
   assert.match(stale.head.failing.join(), new RegExp(`over 120; waiting: ${REPLAY} \\(missing\\)`));
+});
+
+test("masterGreen: a train merge before this PR lands, then this PR with its replay running, is pending, not red", () => {
+  // Newest first: this PR's merge (trigger, replay running); a train merge dated after the old ones but before it
+  // (no trigger yet, so no run); an old commit. The train merge is waived by its own file, not by a date.
+  const pr = {
+    sha: "p00001",
+    message: "ci: replay (#5495)",
+    date: min(50),
+    runs: [...okAt(52, false), run(REPLAY, "in_progress")],
+  };
+  const train = {
+    sha: "t00001",
+    message: "feat: t (#5400)",
+    date: min(20),
+    runs: okAt(22, false),
+    workflow: false,
+  };
+  const res = masterGreen({
+    repo: "acme/app",
+    gh: fakeGh([pr, train, old(0)]).gh,
+    now: Date.parse(min(70)),
+  });
+  assert.equal(res.state, "pending");
+  assert.deepEqual(res.head.waiting, [`${REPLAY} (in_progress)`]);
+  assert.equal(res.lastSettled.sha, "t00001");
+  assert.equal(EXIT[res.state], 0);
+});
+
+test("masterGreen: a failed workflow-file read is not waived (fail closed)", () => {
+  const head = {
+    sha: "h00001",
+    message: "feat: h (#4800)",
+    date: min(10),
+    runs: okAt(12, false),
+    workflow: "error",
+  };
+  const res = masterGreen({ repo: "acme/app", gh: fakeGh([head]).gh, now: Date.parse(min(40)) });
+  assert.equal(res.state, "pending");
+  assert.deepEqual(res.head.waiting, [`${REPLAY} (missing)`]);
+  // A read that is not base64 content is the same.
+  const odd = (p) =>
+    p.includes("/contents/")
+      ? { message: "Not Found" }
+      : fakeGh([{ ...head, workflow: undefined }]).gh(p);
+  assert.equal(
+    masterGreen({ repo: "acme/app", gh: odd, now: Date.parse(min(40)) }).state,
+    "pending",
+  );
+  // And it turns red past the allowance, never green.
+  assert.equal(
+    masterGreen({ repo: "acme/app", gh: fakeGh([head]).gh, now: Date.parse(min(140)) }).state,
+    "red",
+  );
 });
 
 test("masterGreen: a replay lane that dies after working is RED and stays RED after 10 more commits", () => {

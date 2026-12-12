@@ -34,15 +34,32 @@ export const REQUIRED = [
 // Commits read at most (one check-runs call each, stopping at the first settled one).
 export const LOOKBACK = 10;
 export const STALE_RED_AFTER_MIN = 60;
-// A check that became required after older commits were merged. `since` is a fixed ISO time, set on purpose just
-// before the PR that added the lane was pushed (a merge sha cannot be known in advance): commits dated before it
-// predate the check and are waived. A commit dated at or after it must have the run: pending while it is
-// unfinished, red once the allowance passes, so a push trigger that never fires or a lane that dies can never
-// read green (W-1972, F7). `allowanceMin` is the check's own stall allowance: the replay lane takes 25-50 min and
-// a train can queue one more run behind it, so the shared 60 min clock would trip red with nothing failing.
+// A check that became required after older commits were merged. A commit owes the run only when the workflow
+// file AT THAT COMMIT has a push trigger on master (hasPushTrigger): older commits, merged before the lane ran
+// on push, have none and are waived. A commit that owes the run and has none is pending, then red once the
+// allowance passes, so a push trigger that never fires or a lane that dies can never read green (W-1972, F7/F8).
+// Reading the file replaces a fixed date, which went wrong when other PRs merged before this one landed.
+// `allowanceMin` is the check's own stall allowance: the replay lane takes 25-50 min and a train can queue one
+// more run behind it, so the shared 60 min clock would trip red with nothing failing.
 export const LATE_REQUIRED = {
-  "Replay migrations on a fresh database": { since: "2026-12-12T16:26:00Z", allowanceMin: 120 },
+  "Replay migrations on a fresh database": {
+    workflow: ".github/workflows/db-migrations.yml",
+    allowanceMin: 120,
+  },
 };
+
+/** True when the workflow text has `on: push: branches: [..master..]` (comment lines ignored). */
+export function hasPushTrigger(text) {
+  const bare = String(text ?? "")
+    .split("\n")
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  const push = /^ {2}push:\n((?: {4}.*\n)*)/m.exec(`${bare}\n`);
+  return (
+    !!push &&
+    /^ {4}branches:\s*(\[[^\]]*\bmaster\b|\n(?: {6}- .*\n)*? {6}- ["']?master\b)/m.test(push[1])
+  );
+}
 const OK = new Set(["success"]);
 // Conclusions that are not a verdict on the code: an `if:`-skipped job, or a superseded/cancelled run.
 const NO_VERDICT = new Set(["skipped", "cancelled"]);
@@ -97,13 +114,28 @@ export function masterGreen({ repo, gh, now = Date.now() }) {
   const commits = gh(`repos/${repo}/commits?sha=master&per_page=${LOOKBACK}`);
   if (!Array.isArray(commits) || commits.length === 0) throw new Error("no master commits read");
   const rows = [];
+  // Does the commit's own workflow file run the lane on a master push? One read per sha. A failed or
+  // undecodable read counts as "owes the run" (fail closed): never waive on what could not be read.
+  const owed = new Map();
+  const owesRun = (sha, { workflow }) => {
+    if (!owed.has(sha)) {
+      let trigger = true;
+      try {
+        const f = gh(`repos/${repo}/contents/${workflow}?ref=${sha}`);
+        if (f?.encoding === "base64" && typeof f.content === "string")
+          trigger = hasPushTrigger(Buffer.from(f.content, "base64").toString("utf8"));
+      } catch {
+        /* fail closed */
+      }
+      owed.set(sha, trigger);
+    }
+    return owed.get(sha);
+  };
   for (const c of commits) {
     const mergedAt = Date.parse(c.commit?.committer?.date ?? "");
     if (!Number.isFinite(mergedAt)) throw new Error(`no committer date on master commit ${c.sha}`);
     const runs = gh(`repos/${repo}/commits/${c.sha}/check-runs?per_page=100`).check_runs ?? [];
-    const required = REQUIRED.filter(
-      (n) => !(LATE_REQUIRED[n] && mergedAt < Date.parse(LATE_REQUIRED[n].since)),
-    );
+    const required = REQUIRED.filter((n) => !LATE_REQUIRED[n] || owesRun(c.sha, LATE_REQUIRED[n]));
     const row = { sha: c.sha, pr: prOf(c.commit?.message), ...commitState(runs, required) };
     rows.push(row);
     if (row.state !== "pending") {
