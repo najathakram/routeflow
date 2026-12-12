@@ -57,6 +57,8 @@ export interface RecomputeCostsResult {
    *  currentStock — the replay would run on a wrong stock balance, so nothing
    *  is written for these; `stockDrift` is the unaccounted quantity. */
   gapsDetected: { productId: string; name: string; stockDrift: number }[];
+  /** W-1483: products with a landed-cost charge that has no stock or known cost to sit on; nothing is written for them. */
+  landedCostUnplaceable?: { productId: string; name: string }[];
   /** B562 PR-3 (SA-136 §4): per product, the replayed average and — on an apply that changed it —
    *  the id of the one appended COST_BASIS correction row. No existing row is ever rewritten. */
   results: {
