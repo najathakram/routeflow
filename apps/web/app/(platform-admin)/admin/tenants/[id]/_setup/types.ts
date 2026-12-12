@@ -1,4 +1,4 @@
-import type { EffectiveFeature, FeatureRegistryRow } from "@routeflow/types";
+import type { EffectiveFeature, EndedFeatureOverride, FeatureRegistryRow } from "@routeflow/types";
 import type { TenantPricingResponse } from "@/lib/api/platform-pricing";
 
 /** The template read: the matched preset's label, or null when this business matches none. */
@@ -11,6 +11,8 @@ export interface SetupTemplate {
 export interface SetupSnapshot {
   effective: EffectiveFeature[];
   registry: FeatureRegistryRow[];
+  /** Exceptions that ended in the last 30 days (server list, newest first). */
+  recentlyEnded: EndedFeatureOverride[];
   pricing: TenantPricingResponse;
   /** null = the template read failed: the Settings value is left out, never guessed. */
   template: SetupTemplate | null;

@@ -26,10 +26,17 @@ export async function fetchFeatureRegistry(): Promise<FeatureRegistryRow[]> {
  *  The response is a `{ effective: [...] }` wrapper, not a bare array — unwrap it here so every
  *  caller keeps working with a plain `EffectiveFeature[]`. */
 export async function fetchTenantFeaturesEffective(tenantId: string): Promise<EffectiveFeature[]> {
+  return (await fetchTenantFeaturesRead(tenantId)).effective;
+}
+
+/** The whole wrapper: rows plus the recently ended exceptions and the two windows (W-1954 A1b). */
+export async function fetchTenantFeaturesRead(
+  tenantId: string,
+): Promise<TenantEffectiveFeaturesResponse> {
   const res = await superAdminClient.get<TenantEffectiveFeaturesResponse>(
     `/platform-admin/tenants/${tenantId}/features/effective`,
   );
-  return res.data.effective;
+  return res.data;
 }
 
 /** `GET /platform-admin/features/diffs?tenantId=` — this tenant's unexplained-diff count (item 4). */
