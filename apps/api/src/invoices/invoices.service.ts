@@ -84,6 +84,7 @@ import {
 } from "./delivered-basis-by-line";
 import { assertOrderItemIdsBelongToOrder } from "./order-item-provenance";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { PolicyService } from "../policy/policy.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
 import { settledAtShipment } from "../orders/order-status-invoicing";
@@ -334,7 +335,12 @@ export type { StandalonePaymentResult } from "./dto/create-invoice.dto";
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
   private creditDeps() {
-    return { prisma: this.prisma, entitlements: this.entitlements, logger: this.logger };
+    return {
+      prisma: this.prisma,
+      entitlements: this.entitlements,
+      logger: this.logger,
+      policies: this.policies,
+    };
   }
   private saleEditor?: SaleEditPort; // IF-1S PR 3: OrdersModule's InvoiceSaleEditor attaches itself (no module cycle)
   attachSaleEditor = (editor: SaleEditPort) => void (this.saleEditor = editor);
@@ -358,6 +364,7 @@ export class InvoicesService {
     private readonly authority: EntitlementAuthority,
     @Optional() private readonly featureConfig?: FeatureConfigService,
     @Optional() private readonly idempotency?: IdempotencyService, // IF-1a: POST /invoices replay
+    @Optional() private readonly policies?: PolicyService, // W-1963: credit.limitMode (absent in a spec = unset)
   ) {}
 
   /** Extracted to msrp-snapshots.ts (size ratchet); stamps each line's MSRP at creation time. */

@@ -367,6 +367,7 @@ export class CounterSaleService {
       prisma: this.prisma,
       entitlements: this.orders.entitlements,
       logger: this.logger,
+      policies: this.orders.policies,
     };
     // SA-849 rule 1: the SAME switch as the gate that netted the till tender (the counter sale's create gate: "order")
     const at = {
