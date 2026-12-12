@@ -94,6 +94,7 @@ const snap = (r: {
   expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
 });
 
+const STALE_MESSAGE = "Changed by someone else. Nothing was saved. Reload and review again.";
 const refuse = (code: string, message: string, extra: Record<string, unknown> = {}) =>
   new ConflictException({ statusCode: 409, code, message, ...extra });
 
@@ -123,7 +124,7 @@ export class FeatureChangeService {
    * and the locked state.
    */
   private async readInputs(tenantId: string, db: Prisma.TransactionClient | PrismaService) {
-    const [tenant, addonRows, rows] = await Promise.all([
+    const [tenant, addonRows, rows, modeRows] = await Promise.all([
       db.tenant.findUnique({
         where: { id: tenantId },
         select: { plan: true, planVersionId: true },
@@ -145,24 +146,39 @@ export class FeatureChangeService {
         },
         orderBy: [{ featureKey: "asc" }, { id: "asc" }],
       }),
+      // W-1954 A1: the saved config modes ride the hash, so a mode saved by someone else after a preview refuses
+      // this save (compare-and-set), the same as an override change does.
+      db.tenantFeatureConfig.findMany({
+        where: { tenantId },
+        select: { featureKey: true, mode: true, settings: true },
+        orderBy: { featureKey: "asc" },
+      }),
     ]);
-    return { plan: tenant?.plan ?? null, version: tenant?.planVersionId ?? null, addonRows, rows };
+    return {
+      plan: tenant?.plan ?? null,
+      version: tenant?.planVersionId ?? null,
+      addonRows,
+      rows,
+      modeRows,
+    };
   }
 
   /**
    * The hash `expected` is compared with (preview to save). It moves whenever a plan, a plan version, an add-on row or
-   * an override row (id, effect, kind, end date, whether it is still live) changes.
+   * an override row (id, effect, kind, end date, whether it is still live) or a saved config mode (key, mode,
+   * settings) changes.
    */
   async inputsHash(
     tenantId: string,
     db: Prisma.TransactionClient | PrismaService = this.prisma,
   ): Promise<string> {
     const now = Date.now();
-    const { plan, version, addonRows, rows } = await this.readInputs(tenantId, db);
+    const { plan, version, addonRows, rows, modeRows } = await this.readInputs(tenantId, db);
     return digest({
       plan,
       version,
       addonRows,
+      modeRows,
       overrideRows: rows
         .filter((r) => r.revokedAt == null)
         .map(({ revokedAt: _revokedAt, ...r }) => ({
@@ -312,6 +328,17 @@ export class FeatureChangeService {
     return { inputsHash, stale: inputsHash !== dto.expected, changes: rows };
   }
 
+  /**
+   * W-1954 A1: the compare-and-set for the saves that do not go through `apply` (a mode PUT, a profile apply).
+   * No `expected` = no check, so today's callers are unchanged. Present and stale = 409 FEATURE_INPUTS_CHANGED.
+   * The hash is read just before the write (the mode write is its own audited path, so this is not one transaction).
+   */
+  async assertFresh(tenantId: string, expected?: string): Promise<void> {
+    if (expected == null) return;
+    if ((await this.inputsHash(tenantId)) !== expected)
+      throw refuse(API_ERROR_CODES.FEATURE_INPUTS_CHANGED, STALE_MESSAGE);
+  }
+
   /** Save the set. All or nothing. Returns the audit id (the change set's id) and the new hash. */
   async apply(tenantId: string, actorId: string, dto: ApplyFeatureChangesDto) {
     await this.assertTenant(tenantId);
@@ -322,10 +349,7 @@ export class FeatureChangeService {
         await this.lockTenant(tx, tenantId);
         const hashBefore = await this.inputsHash(tenantId, tx);
         if (hashBefore !== dto.expected) {
-          throw refuse(
-            API_ERROR_CODES.FEATURE_INPUTS_CHANGED,
-            "Changed by someone else. Nothing was saved. Reload and review again.",
-          );
+          throw refuse(API_ERROR_CODES.FEATURE_INPUTS_CHANGED, STALE_MESSAGE);
         }
         const records: FeatureChangeRecord[] = [];
         for (const c of dto.changes) {
@@ -527,8 +551,8 @@ export class FeatureChangeService {
     return row.id;
   }
 
+  /** W-1954 A1: one call, `EntitlementAuthority.invalidate`, clears the resolver, override and EntitlementsService caches. */
   private afterCommit(tenantId: string): void {
-    this.overrides.invalidate(tenantId);
     this.authority.invalidate(tenantId);
   }
 

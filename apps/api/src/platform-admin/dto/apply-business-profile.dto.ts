@@ -31,4 +31,10 @@ export class ConfirmBusinessProfileDto
   @IsHexadecimal()
   @Length(64, 64)
   planFingerprint: string;
+
+  /** W-1954 A1: the Setup tab's change-set hash; present and stale = 409 FEATURE_INPUTS_CHANGED. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  expected?: string;
 }

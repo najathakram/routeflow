@@ -2,7 +2,6 @@ import { Global, Module } from "@nestjs/common";
 import { BillingModule } from "./billing.module";
 import { FeatureConfigStore, FEATURE_MODE_PROVIDER } from "./feature-config.store";
 import { FeatureConfigService } from "./feature-config.service";
-import { FeatureConfigController } from "./feature-config.controller";
 import { FulfilmentCapabilityService } from "./fulfilment-capability.service";
 import { BusinessProfileService } from "./business-profile.service";
 import { BusinessProfileApplyService } from "./business-profile-apply.service";
@@ -21,7 +20,6 @@ import { BusinessProfileApplyService } from "./business-profile-apply.service";
 @Global()
 @Module({
   imports: [BillingModule],
-  controllers: [FeatureConfigController],
   providers: [
     FeatureConfigStore,
     { provide: FEATURE_MODE_PROVIDER, useExisting: FeatureConfigStore },

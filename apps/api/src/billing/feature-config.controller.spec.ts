@@ -11,7 +11,7 @@ function make() {
     set: jest.fn(),
     clear: jest.fn(),
   } as any;
-  const controller = new FeatureConfigController(featureConfig);
+  const controller = new FeatureConfigController(featureConfig, { assertFresh: jest.fn() } as any);
   return { controller, featureConfig };
 }
 

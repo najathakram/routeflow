@@ -3,6 +3,7 @@ import { JwtModule } from "@nestjs/jwt";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { PlatformAdminController } from "./platform-admin.controller";
 import { PlatformAdminService } from "./platform-admin.service";
+import { FeatureConfigController } from "../billing/feature-config.controller";
 import { FeatureChangeService } from "./feature-change.service";
 import { PlatformConfigService } from "./platform-config.service";
 import { TenantMirrorService } from "./tenant-mirror.service";
@@ -46,6 +47,7 @@ import { BillingModule } from "../billing/billing.module";
     AiUsageAdminController,
     EntitlementSweepController,
     StaffRefundController,
+    FeatureConfigController, // W-1954 A1: moved here so the mode PUT can use FeatureChangeService
   ],
   providers: [
     PlatformAdminService,

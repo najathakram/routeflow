@@ -10,17 +10,20 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { IsString, MinLength } from "class-validator";
+import { IsOptional, IsString, MinLength } from "class-validator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { SuperAdminGuard } from "../tenant/super-admin.guard";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { FeatureConfigService, type FeatureConfigModeState } from "./feature-config.service";
+import { FeatureChangeService } from "../platform-admin/feature-change.service";
 import { PlatformScoped } from "../tenant/platform-scoped.decorator";
 
 export class SetFeatureConfigDto {
   @IsString() @MinLength(1) mode: string;
   @IsString() @MinLength(1) reason: string;
+  /** W-1954 A1: the Setup tab's change-set hash; present and stale = 409 FEATURE_INPUTS_CHANGED. */
+  @IsOptional() @IsString() expected?: string;
 }
 
 /**
@@ -36,7 +39,11 @@ export class SetFeatureConfigDto {
 @PlatformScoped()
 @Controller("platform-admin")
 export class FeatureConfigController {
-  constructor(private readonly featureConfig: FeatureConfigService) {}
+  constructor(
+    private readonly featureConfig: FeatureConfigService,
+    // Registered in PlatformAdminModule, which provides it. A VALUE import: a type-only one injects nothing.
+    private readonly featureChanges: FeatureChangeService,
+  ) {}
 
   @Get("tenants/:id/feature-config/:key")
   @ApiOperation({ summary: "Read a tenant's effective config mode for a feature key" })
@@ -53,6 +60,7 @@ export class FeatureConfigController {
     @Body() dto: SetFeatureConfigDto,
     @CurrentUser() admin: JwtPayload,
   ): Promise<FeatureConfigModeState> {
+    await this.featureChanges.assertFresh(id, dto.expected); // no expected = no check
     await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub);
     return this.featureConfig.getState(id, key);
   }
