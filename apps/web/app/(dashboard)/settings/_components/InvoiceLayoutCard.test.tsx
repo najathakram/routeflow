@@ -353,14 +353,59 @@ describe("InvoiceLayoutPreview: the sample's zone once /settings has answered", 
   });
 });
 
-// W-1485 PR2c: the section subtotal switch exists in the api but grouping is not on yet, so the card hides the row.
-// Grouping PR-4 un-hides it in the same diff that turns grouping on.
-describe("InvoiceLayoutCard section subtotals switch", () => {
-  it("is not rendered until grouping ships", () => {
+// W-1485 PR-4: "Group lines by category" is a seed switch (writes invoice.showCategorySections), and the section
+// subtotal switch beside it is shown now that grouping can be turned on.
+describe("InvoiceLayoutCard group lines by category (W-1485 PR-4)", () => {
+  const GROUP = "Group lines by category";
+
+  it("renders a real switch, not the pending placeholder, with its help, off when never written", () => {
     renderWithProviders(<Harness />);
+    expect(screen.getByRole("checkbox", { name: GROUP })).not.toBeChecked();
+    expect(screen.getByText(/Other items section last/)).toBeInTheDocument();
     expect(
-      screen.queryByRole("checkbox", { name: "Show a subtotal under each category section" }),
-    ).toBeNull();
-    expect(screen.getByRole("checkbox", { name: "Show barcodes on invoices" })).toBeInTheDocument();
+      screen.getByRole("checkbox", { name: "Show a subtotal under each category section" }),
+    ).toBeInTheDocument();
+  });
+
+  it("toggling sends exactly the one key", async () => {
+    renderWithProviders(<Harness />);
+    await userEvent.click(screen.getByRole("checkbox", { name: GROUP }));
+    await save();
+    await waitFor(() =>
+      expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { showCategorySections: true }),
+    );
+  });
+
+  it("shows the stored value and sends false when turned back off", async () => {
+    renderWithProviders(<Harness stored={{ ...ON, showCategorySections: true } as typeof ON} />);
+    expect(screen.getByRole("checkbox", { name: GROUP })).toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: GROUP }));
+    await save();
+    await waitFor(() =>
+      expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { showCategorySections: false }),
+    );
+  });
+
+  it("shows Saving while the PATCH is in flight and an error toast when it fails", async () => {
+    let reject: (e: Error) => void = () => undefined;
+    mockPatch.mockReturnValue(new Promise((_, r) => (reject = r)));
+    renderWithProviders(<Harness />);
+    await userEvent.click(screen.getByRole("checkbox", { name: GROUP }));
+    await save();
+    expect(await screen.findByRole("button", { name: "Saving…" })).toBeDisabled();
+    reject(new Error("boom"));
+    expect(await screen.findByText("Failed to save")).toBeInTheDocument();
+  });
+
+  it("the preview shows an Other items section and its subtotal only while it is on", async () => {
+    renderWithProviders(<Harness />);
+    expect(within(preview()).queryByText("Other items")).toBeNull();
+    await userEvent.click(screen.getByRole("checkbox", { name: GROUP }));
+    expect(within(preview()).getByText("Other items")).toBeInTheDocument();
+    expect(within(preview()).getByTestId("preview-section-total")).toHaveTextContent("$5.00");
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Show a subtotal under each category section" }),
+    );
+    expect(within(preview()).queryByTestId("preview-section-total")).toBeNull();
   });
 });

@@ -31,6 +31,8 @@ type LayoutKey =
   | "hideOriginalPrice"
   | "hideBarcodes"
   | "hidePerPiece"
+  | "hideSectionSubtotals"
+  | "showCategorySections"
   | "hideAmountPaid"
   | "hideBalanceDue"
   | "showCategorySummary"
@@ -54,16 +56,14 @@ interface Props {
   disabled: boolean;
 }
 
-/** W-1486 PR-1: every locked, switch and link section, in the template list's order (pending and text rows wait). */
-// W-1485 PR2c: the section subtotal switch is hidden until grouping PR-4 ships; PR-4 un-hides it in the same diff
-// that turns grouping on.
+/** W-1486 PR-1: every locked, switch, seed and link section, in the template list's order (pending and settings-text rows wait). */
 const SECTIONS = INVOICE_TEMPLATE_SECTIONS.filter(
   (s) =>
-    (s.control.kind === "locked" ||
-      s.control.kind === "switch" ||
-      s.control.kind === "link" ||
-      (s.control.kind === "text" && s.control.store === "invoice")) && // W-1486: the footer text
-    s.id !== "hideSectionSubtotals",
+    s.control.kind === "locked" ||
+    s.control.kind === "switch" ||
+    s.control.kind === "seed" || // W-1485 PR-4: Group lines by category
+    s.control.kind === "link" ||
+    (s.control.kind === "text" && s.control.store === "invoice"), // W-1486: the footer text
 );
 
 const ROW_CLASS =
@@ -209,6 +209,17 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                         readOnly
                         className="h-4 w-4 shrink-0 rounded border-surface-border"
                       />
+                    ) : c.kind === "seed" ? (
+                      <label className="inline-flex shrink-0 cursor-pointer items-center">
+                        <input
+                          type="checkbox"
+                          aria-label={label}
+                          checked={draft[c.field] === true}
+                          onChange={(e) => setEdits({ ...edits, [c.field]: e.target.checked })}
+                          disabled={disabled}
+                          className="h-4 w-4 rounded border-surface-border"
+                        />
+                      </label>
                     ) : c.kind === "switch" ? (
                       <label className="inline-flex shrink-0 cursor-pointer items-center">
                         <input

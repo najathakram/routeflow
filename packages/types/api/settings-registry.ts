@@ -158,6 +158,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("invoice.hidePerPiece", "/settings?tab=invoicing"),
   cfg("invoice.hideSectionSubtotals", "/settings?tab=invoicing"),
   cfg("invoice.showCategorySummary", "/settings?tab=invoicing"), // W-1367 PR-3
+  cfg("invoice.showCategorySections", "/settings?tab=invoicing"), // W-1485 PR-4: the seed switch, frozen on each new invoice
   cfg("invoice.hideAmountPaid", "/settings?tab=invoicing"),
   cfg("invoice.hideBalanceDue", "/settings?tab=invoicing"),
   cfg("invoice.showAccountBalance", "/settings?tab=invoicing"), // SA-1197

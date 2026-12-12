@@ -1,3 +1,5 @@
+import { useQuery } from "@tanstack/react-query";
+import { apiClient } from "@/lib/api-client";
 import { fmt } from "@/lib/formatting";
 import { invoiceCategorySummary } from "@/lib/invoice-line-sections";
 
@@ -29,5 +31,31 @@ export function CategorySummary({
         ))}
       </div>
     </div>
+  );
+}
+
+/**
+ * W-1485 PR-4 (R10): staff only. While "Group lines by category" is on, an invoice created before it was turned on
+ * (lineGrouping null) says why it is not grouped. Nothing is read for a grouped invoice or a non-staff viewer, and a
+ * failed read shows nothing (the note is a courtesy, never a gate). Own read, not useInvoiceSettings: the page's tests
+ * mock that module, and only staff may read /settings/invoice.
+ */
+export function UngroupedInvoiceNote({
+  staff,
+  lineGrouping,
+}: {
+  staff: boolean;
+  lineGrouping?: string | null;
+}) {
+  const { data } = useQuery<{ showCategorySections?: boolean }>({
+    enabled: staff && !lineGrouping,
+    queryKey: ["invoice-settings"],
+    queryFn: () => apiClient.get("/settings/invoice").then((r) => r.data),
+  });
+  if (!staff || lineGrouping || data?.showCategorySections !== true) return null;
+  return (
+    <p data-testid="ungrouped-invoice-note" className="text-sm text-navy/70">
+      This invoice was created before grouping was turned on and stays as it was.
+    </p>
   );
 }

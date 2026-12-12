@@ -667,6 +667,70 @@ describe("SettingsController — GET/PATCH /settings/invoice hideSectionSubtotal
   });
 });
 
+// W-1485 PR-4: invoice.showCategorySections, the seed switch (frozen on each NEW invoice), not a layout switch.
+describe("SettingsController — GET/PATCH /settings/invoice showCategorySections (W-1485 PR-4)", () => {
+  let controller: SettingsController;
+  let svc: { get: jest.Mock; set: jest.Mock; getAll: jest.Mock };
+
+  beforeEach(async () => {
+    svc = {
+      get: jest.fn().mockResolvedValue(null),
+      set: jest.fn().mockResolvedValue(undefined),
+      getAll: jest.fn().mockResolvedValue({}),
+    };
+    const module: TestingModule = await Test.createTestingModule({
+      controllers: [SettingsController],
+      providers: [
+        { provide: SystemConfigService, useValue: svc },
+        { provide: ConfigService, useValue: { get: jest.fn() } },
+        { provide: PrismaService, useValue: createMockPrisma() },
+        { provide: EmailService, useValue: { send: jest.fn().mockResolvedValue(undefined) } },
+        quickKeysSettingsStubProvider,
+      ],
+    }).compile();
+    controller = module.get<SettingsController>(SettingsController);
+  });
+
+  it.each([
+    [null, false],
+    ["false", false],
+    ["TRUE", false],
+    ["1", false],
+    ["", false],
+    ["true", true],
+  ])("GET reads the stored %p as %p (only the exact string true is on)", async (stored, shown) => {
+    svc.get.mockImplementation(async (k: string) =>
+      k === "invoice.showCategorySections" ? stored : null,
+    );
+    expect((await controller.getInvoiceSettings()).showCategorySections).toBe(shown);
+  });
+
+  it("PATCH writes 'true' / 'false' under the one key, and an absent field touches nothing", async () => {
+    await controller.updateInvoiceSettings({ showCategorySections: true });
+    expect(svc.set).toHaveBeenCalledWith("invoice.showCategorySections", "true", "customer");
+    await controller.updateInvoiceSettings({ showCategorySections: false });
+    expect(svc.set).toHaveBeenCalledWith("invoice.showCategorySections", "false", "customer");
+    svc.set.mockClear();
+    await controller.updateInvoiceSettings({ hideBarcodes: true });
+    expect(svc.set).not.toHaveBeenCalledWith("invoice.showCategorySections", expect.anything());
+  });
+
+  it("the DTO accepts a boolean and rejects a string", async () => {
+    expect(
+      await validate(plainToInstance(UpdateInvoiceSettingsDto, { showCategorySections: true })),
+    ).toEqual([]);
+    const bad = await validate(
+      plainToInstance(UpdateInvoiceSettingsDto, { showCategorySections: "yes" }),
+    );
+    expect(bad.map((e) => e.property)).toEqual(["showCategorySections"]);
+  });
+
+  it("a failed read of the setting fails the GET (no guessed value)", async () => {
+    svc.get.mockRejectedValue(new Error("db down"));
+    await expect(controller.getInvoiceSettings()).rejects.toThrow("db down");
+  });
+});
+
 // W-1367 PR-3: invoice.showCategorySummary, a SHOW key (absent = off: no document changes until a tenant turns it on).
 describe("SettingsController — GET/PATCH /settings/invoice showCategorySummary (W-1367)", () => {
   let controller: SettingsController;
