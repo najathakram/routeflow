@@ -1,4 +1,5 @@
 import { Test } from "@nestjs/testing";
+import { ConflictException, UnauthorizedException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { BuyerService } from "./buyer.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -58,6 +59,15 @@ describe("BuyerService: the seller's decision on a portal link is kept", () => {
     prisma.customerLink.update.mockImplementation((async ({ data }: any) => {
       row = { ...row, ...data };
       return row;
+    }) as any);
+    prisma.customerLink.updateMany.mockImplementation((async ({ where, data }: any) => {
+      const hit =
+        row !== null &&
+        ["id", "status", "disconnectedBy"].every(
+          (k) => where[k] === undefined || row![k] === where[k],
+        );
+      if (hit) row = { ...row, ...data };
+      return { count: hit ? 1 : 0 };
     }) as any);
     prisma.customerLink.upsert.mockImplementation((async ({ create, update }: any) => {
       row = row ? { ...row, ...update } : { id: "link-1", ...create };
@@ -138,5 +148,59 @@ describe("BuyerService: the seller's decision on a portal link is kept", () => {
     expect(row!.disconnectedBy).toBe("BUYER");
     await service.requestSeller("buyer-1", dto);
     expect(row!.status).toBe("ACTIVE");
+  });
+
+  it("an active link with an old marker: leaving writes the buyer, and the next request connects", async () => {
+    seed("ACTIVE", "SELLER");
+    await service.disconnectSelf("buyer-1", "acme-foods");
+    expect(row!.disconnectedBy).toBe("BUYER");
+    await service.requestSeller("buyer-1", dto);
+    expect(row!.status).toBe("ACTIVE");
+  });
+
+  it("a deleted account is refused", async () => {
+    prisma.buyerAccount.findUnique.mockResolvedValue({
+      email: "buyer@example.com",
+      name: "Buyer One",
+      emailVerified: true,
+      status: "DELETED",
+    } as any);
+    await expect(service.requestSeller("buyer-1", dto)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(prisma.customerLink.upsert).not.toHaveBeenCalled();
+  });
+
+  it("each status change is conditional on the state it read: leaving re-reads after a lost write", async () => {
+    seed("ACTIVE", null);
+    const real = prisma.customerLink.updateMany.getMockImplementation()!;
+    prisma.customerLink.updateMany.mockImplementationOnce((async () => {
+      row = { ...row, status: "DISCONNECTED", disconnectedBy: "SELLER" };
+      return { count: 0 };
+    }) as any);
+    prisma.customerLink.updateMany.mockImplementation(real);
+    const res = await service.disconnectSelf("buyer-1", "acme-foods");
+    expect(res.message).toBe("Not connected to this seller");
+    expect(row).toMatchObject({ status: "DISCONNECTED", disconnectedBy: "SELLER" });
+  });
+
+  it("approve answers 409 when the link changed after it was read, and clears nothing", async () => {
+    seed("PENDING_SELLER_APPROVAL", "SELLER");
+    prisma.customerLink.findFirst.mockImplementationOnce((async () => {
+      const read = { ...row };
+      row = { ...row, status: "DISCONNECTED" };
+      return read;
+    }) as any);
+    await expect(service.approveBuyerRequest("cust-1", "tenant-1")).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(row).toMatchObject({ status: "DISCONNECTED", disconnectedBy: "SELLER" });
+  });
+
+  it("an auto-connect whose write is lost twice answers 409 and emits nothing", async () => {
+    seed("DISCONNECTED", "BUYER");
+    prisma.customerLink.updateMany.mockResolvedValue({ count: 0 } as any);
+    await expect(service.requestSeller("buyer-1", dto)).rejects.toBeInstanceOf(ConflictException);
+    expect(gateway.emitBuyerAutoLinked).not.toHaveBeenCalled();
   });
 });

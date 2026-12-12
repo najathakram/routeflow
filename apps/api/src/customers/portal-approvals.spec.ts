@@ -105,13 +105,23 @@ describe("Portal approvals — decline endpoint + richer pending payloads", () =
         ...PENDING_LINK,
         disconnectedBy: "SELLER",
       } as any);
+      prisma.customerLink.updateMany.mockResolvedValue({ count: 1 } as any);
       const result = await service.declineBuyerRequest(CUSTOMER_ID, TENANT_ID);
       expect(result).toEqual({ declined: true });
-      expect(prisma.customerLink.delete).not.toHaveBeenCalled();
-      expect(prisma.customerLink.update).toHaveBeenCalledWith(
+      expect(prisma.customerLink.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.customerLink.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ status: "DISCONNECTED", buyerAccountId: null }),
         }),
+      );
+    });
+
+    it("409s when the link changed after it was read", async () => {
+      prisma.customerLink.findFirst.mockResolvedValue(PENDING_LINK);
+      prisma.customerLink.deleteMany.mockResolvedValue({ count: 0 } as any);
+
+      await expect(service.declineBuyerRequest(CUSTOMER_ID, TENANT_ID)).rejects.toThrow(
+        ConflictException,
       );
     });
 
@@ -135,11 +145,12 @@ describe("Portal approvals — decline endpoint + richer pending payloads", () =
 
     it("deletes the row and returns { declined: true } for a PENDING link", async () => {
       prisma.customerLink.findFirst.mockResolvedValue(PENDING_LINK);
+      prisma.customerLink.deleteMany.mockResolvedValue({ count: 1 } as any);
 
       const result = await service.declineBuyerRequest(CUSTOMER_ID, TENANT_ID);
 
-      expect(prisma.customerLink.delete).toHaveBeenCalledWith({
-        where: { id: PENDING_LINK.id },
+      expect(prisma.customerLink.deleteMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: PENDING_LINK.id, status: "PENDING_SELLER_APPROVAL" }),
       });
       // customerId is unique on CustomerLink — the row must be gone, not merely
       // status-flipped, so a future legitimate invite/request can reuse the slot.
@@ -155,12 +166,13 @@ describe("Portal approvals — decline endpoint + richer pending payloads", () =
         inviteToken: "secret-token",
         inviteExpiresAt: new Date("2099-01-01T00:00:00.000Z"),
       });
+      prisma.customerLink.updateMany.mockResolvedValue({ count: 1 } as any);
 
       const result = await service.declineBuyerRequest(CUSTOMER_ID, TENANT_ID);
 
-      expect(prisma.customerLink.delete).not.toHaveBeenCalled();
-      expect(prisma.customerLink.update).toHaveBeenCalledWith({
-        where: { id: PENDING_LINK.id },
+      expect(prisma.customerLink.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.customerLink.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: PENDING_LINK.id }),
         data: { status: "INVITED", buyerAccountId: null },
       });
       expect(result).toEqual({ declined: true });
@@ -173,12 +185,14 @@ describe("Portal approvals — decline endpoint + richer pending payloads", () =
         inviteExpiresAt: new Date("2020-01-01T00:00:00.000Z"),
       });
 
+      prisma.customerLink.deleteMany.mockResolvedValue({ count: 1 } as any);
+
       await service.declineBuyerRequest(CUSTOMER_ID, TENANT_ID);
 
-      expect(prisma.customerLink.delete).toHaveBeenCalledWith({
-        where: { id: PENDING_LINK.id },
+      expect(prisma.customerLink.deleteMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: PENDING_LINK.id }),
       });
-      expect(prisma.customerLink.update).not.toHaveBeenCalled();
+      expect(prisma.customerLink.updateMany).not.toHaveBeenCalled();
     });
   });
 
@@ -221,12 +235,12 @@ describe("Portal approvals — decline endpoint + richer pending payloads", () =
 
     it("flips a PENDING link to ACTIVE with linkedAt set, consuming any inherited invite token", async () => {
       prisma.customerLink.findFirst.mockResolvedValue(PENDING_LINK);
-      prisma.customerLink.update.mockResolvedValue({ ...PENDING_LINK, status: "ACTIVE" });
+      prisma.customerLink.updateMany.mockResolvedValue({ count: 1 } as any);
 
       const result = await service.approveBuyerRequest(CUSTOMER_ID, TENANT_ID);
 
-      expect(prisma.customerLink.update).toHaveBeenCalledWith({
-        where: { id: PENDING_LINK.id },
+      expect(prisma.customerLink.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: PENDING_LINK.id, status: "PENDING_SELLER_APPROVAL" }),
         data: {
           status: "ACTIVE",
           linkedAt: expect.any(Date),
@@ -237,6 +251,15 @@ describe("Portal approvals — decline endpoint + richer pending payloads", () =
         },
       });
       expect(result).toEqual({ message: "Buyer connection approved" });
+    });
+
+    it("409s when the link changed after it was read", async () => {
+      prisma.customerLink.findFirst.mockResolvedValue(PENDING_LINK);
+      prisma.customerLink.updateMany.mockResolvedValue({ count: 0 } as any);
+
+      await expect(service.approveBuyerRequest(CUSTOMER_ID, TENANT_ID)).rejects.toThrow(
+        ConflictException,
+      );
     });
   });
 

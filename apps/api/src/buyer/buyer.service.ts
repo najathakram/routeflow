@@ -17,6 +17,7 @@ import { excludeWalkIn } from "../customers/walk-in-protected";
 import { escapeHtml } from "../common/html-escape";
 import { sellerAcceptsBuyerWrite, sellerUnavailableException } from "./seller-status-gate";
 import { sellerDisplayName } from "../common/seller-display-name";
+import { applyLinkChange, changeLinkIf } from "./link-state";
 
 @Injectable()
 export class BuyerService {
@@ -201,12 +202,21 @@ export class BuyerService {
 
   // ─── Customer requests seller (buyer-initiated flow) ──────────────────────────
 
-  async requestSeller(buyerAccountId: string, dto: RequestSellerDto) {
+  async requestSeller(
+    buyerAccountId: string,
+    dto: RequestSellerDto,
+    retried = false,
+  ): Promise<{
+    message: string;
+    linkId: string;
+    pending?: boolean;
+    needsEmailVerification?: boolean;
+  }> {
     const account = await this.prisma.buyerAccount.findUnique({
       where: { id: buyerAccountId },
-      select: { email: true, name: true, emailVerified: true },
+      select: { email: true, name: true, emailVerified: true, status: true },
     });
-    if (!account) throw new UnauthorizedException();
+    if (!account || account.status === "DELETED") throw new UnauthorizedException();
     const signInEmail = account.email.toLowerCase();
 
     // Resolve tenant
@@ -307,23 +317,35 @@ export class BuyerService {
       // path also covers taking over an INVITED row or a pending request (this buyer's own,
       // or a stranger's un-proven one) — the proven owner wins the single link slot.
       const now = new Date();
-      const link = await this.prisma.customerLink.upsert({
-        where: { customerId: customer.id },
-        create: {
-          buyerAccountId,
-          customerId: customer.id,
-          tenantId: tenant.id,
-          status: "ACTIVE",
-          linkedAt: now,
-        },
-        update: {
-          buyerAccountId,
-          status: "ACTIVE",
-          linkedAt: now,
-          inviteToken: null,
-          inviteExpiresAt: null,
-        },
-      });
+      const connected = {
+        buyerAccountId,
+        status: "ACTIVE" as const,
+        linkedAt: now,
+        inviteToken: null,
+        inviteExpiresAt: null,
+      };
+      let linkId: string;
+      if (existing) {
+        if (!(await changeLinkIf(this.prisma, existing, connected))) {
+          if (retried) throw new ConflictException("This link just changed. Please try again.");
+          return this.requestSeller(buyerAccountId, dto, true);
+        }
+        linkId = existing.id;
+      } else {
+        linkId = (
+          await this.prisma.customerLink.upsert({
+            where: { customerId: customer.id },
+            create: {
+              buyerAccountId,
+              customerId: customer.id,
+              tenantId: tenant.id,
+              status: "ACTIVE",
+              linkedAt: now,
+            },
+            update: connected,
+          })
+        ).id;
+      }
 
       this.logger.log(
         `BuyerAccount ${buyerAccountId} auto-approved link to tenant ${tenant.id} (customer ${customer.id}) via email match`,
@@ -338,7 +360,7 @@ export class BuyerService {
 
       return {
         message: "Connected! You can now view your orders and invoices from this seller.",
-        linkId: link.id,
+        linkId,
       };
     }
 
@@ -380,10 +402,13 @@ export class BuyerService {
           update: { status: "PENDING_SELLER_APPROVAL", buyerAccountId },
         });
 
+    const reviewReason = severedBySeller
+      ? "the seller ended this link"
+      : signInEmailMatches
+        ? "sign-in email matches but is unverified"
+        : "sign-in email unproven";
     this.logger.log(
-      `BuyerAccount ${buyerAccountId} requested access to customer ${customer.id} at tenant ${tenant.id} (${
-        signInEmailMatches ? "sign-in email matches but is unverified" : "sign-in email unproven"
-      } — pending seller approval)`,
+      `BuyerAccount ${buyerAccountId} requested access to customer ${customer.id} at tenant ${tenant.id} (${reviewReason} — pending seller approval)`,
     );
 
     const tenantConfig = await this.prisma.tenantConfig.findFirst({
@@ -422,25 +447,24 @@ export class BuyerService {
   // ─── Operator: disconnect customer from buyer portal ──────────────────────────
 
   async disconnectPortal(customerId: string, tenantId: string) {
-    const link = await this.prisma.customerLink.findFirst({
-      where: { customerId, tenantId },
-    });
-    if (!link || link.status === "DISCONNECTED") {
-      return { message: "Customer is not connected to the buyer portal" };
-    }
-
-    await this.prisma.customerLink.update({
-      where: { id: link.id },
-      data: {
-        status: "DISCONNECTED",
-        disconnectedBy: "SELLER",
-        disconnectedAt: new Date(),
-        // Disconnecting revokes the link — burn any outstanding invite token with it,
-        // so it can never be redeemed or revived by a later connect request.
-        inviteToken: null,
-        inviteExpiresAt: null,
-      },
-    });
+    const { applied, exhausted } = await applyLinkChange(
+      this.prisma,
+      { customerId, tenantId },
+      (l) =>
+        l.status === "DISCONNECTED"
+          ? null
+          : {
+              status: "DISCONNECTED",
+              disconnectedBy: "SELLER",
+              disconnectedAt: new Date(),
+              // Disconnecting revokes the link — burn any outstanding invite token with it,
+              // so it can never be redeemed or revived by a later connect request.
+              inviteToken: null,
+              inviteExpiresAt: null,
+            },
+    );
+    if (exhausted) throw new ConflictException("This link just changed. Please try again.");
+    if (!applied) return { message: "Customer is not connected to the buyer portal" };
 
     this.logger.log(`Operator disconnected customer ${customerId} from buyer portal`);
     return { message: "Customer disconnected from buyer portal. All business data preserved." };
@@ -477,18 +501,16 @@ export class BuyerService {
     });
     if (!link) throw new NotFoundException("No pending buyer request found");
 
-    await this.prisma.customerLink.update({
-      where: { id: link.id },
-      // Approving consumes the slot — any invite token the pending row inherited is spent.
-      data: {
-        status: "ACTIVE",
-        linkedAt: new Date(),
-        inviteToken: null,
-        inviteExpiresAt: null,
-        disconnectedBy: null,
-        disconnectedAt: null,
-      },
+    // Approving consumes the slot — any invite token the pending row inherited is spent.
+    const approved = await changeLinkIf(this.prisma, link, {
+      status: "ACTIVE",
+      linkedAt: new Date(),
+      inviteToken: null,
+      inviteExpiresAt: null,
+      disconnectedBy: null,
+      disconnectedAt: null,
     });
+    if (!approved) throw new ConflictException("This request is no longer pending");
 
     return { message: "Buyer connection approved" };
   }
@@ -499,25 +521,27 @@ export class BuyerService {
     const tenant = await this.prisma.tenant.findUnique({ where: { slug: tenantSlug } });
     if (!tenant) throw new NotFoundException("Seller not found");
 
-    const link = await this.prisma.customerLink.findFirst({
-      where: { buyerAccountId, tenantId: tenant.id },
-    });
-    if (!link || link.status === "DISCONNECTED") {
-      return { message: "Not connected to this seller" };
-    }
-
-    await this.prisma.customerLink.update({
-      where: { id: link.id },
-      data: {
-        status: "DISCONNECTED",
-        // A pending re-request on a seller-severed row keeps the seller's marker.
-        disconnectedBy: link.disconnectedBy === "SELLER" ? "SELLER" : "BUYER",
-        disconnectedAt: new Date(),
-        // See disconnectPortal: a severed link must not leave a redeemable token behind.
-        inviteToken: null,
-        inviteExpiresAt: null,
-      },
-    });
+    const { applied, exhausted } = await applyLinkChange(
+      this.prisma,
+      { buyerAccountId, tenantId: tenant.id },
+      (l) =>
+        l.status === "DISCONNECTED"
+          ? null
+          : {
+              status: "DISCONNECTED",
+              // A pending request on a link the seller ended keeps the seller's marker.
+              disconnectedBy:
+                l.status === "PENDING_SELLER_APPROVAL" && l.disconnectedBy === "SELLER"
+                  ? "SELLER"
+                  : "BUYER",
+              disconnectedAt: new Date(),
+              // See disconnectPortal: a severed link must not leave a redeemable token behind.
+              inviteToken: null,
+              inviteExpiresAt: null,
+            },
+    );
+    if (exhausted) throw new ConflictException("This link just changed. Please try again.");
+    if (!applied) return { message: "Not connected to this seller" };
 
     return { message: "Disconnected from seller. Your order history remains accessible to them." };
   }
