@@ -395,9 +395,9 @@ describe("OrdersService.create — B587 order-number generation", () => {
 
       expect(created()).toEqual(["ORD-00001"]);
       expect(prisma.invoice.findMany).not.toHaveBeenCalled();
-      expect(warn.mock.calls.map((c) => String(c[0])).some((m) => m.includes("would DENY"))).toBe(
-        false,
-      );
+      expect(
+        warn.mock.calls.map((c) => String(c[0])).some((m) => m.includes("over the limit at")),
+      ).toBe(false);
     });
 
     it("DARK (watch): an over-limit order is still created and one would-deny line is logged", async () => {
@@ -405,8 +405,10 @@ describe("OrdersService.create — B587 order-number generation", () => {
       await service.create(items as never, customerPayload as never);
 
       expect(created()).toEqual(["ORD-00001"]);
-      const line = warn.mock.calls.map((c) => String(c[0])).find((m) => m.includes("would DENY"));
-      expect(line).toContain("exposure=10");
+      const line = warn.mock.calls
+        .map((c) => String(c[0]))
+        .find((m) => m.includes("over the limit at"));
+      expect(line).toContain("counted=10");
       expect(line).toContain("limit=5");
     });
 

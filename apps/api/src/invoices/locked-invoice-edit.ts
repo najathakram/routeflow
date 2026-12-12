@@ -354,7 +354,7 @@ export async function assertEditableUnderLock(
   const { invoice: inv } = locked;
   await assertSalesNotLockedForEdit(tx, { tenantId: edit.tenantId as string, invoiceId: inv.id });
   await unitAware.assertInvoiceRewriteAllowed(tx, inv);
-  await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal); // C-2: a raise vs the limit
+  await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal, false, true); // C-2: a raise vs the limit
 }
 
 /** B1536: a DRAFT save may not cut a line below what a live credit note or return took (a reverted invoice keeps them). */

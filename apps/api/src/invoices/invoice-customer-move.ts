@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from "@nestjs/common";
@@ -19,6 +20,14 @@ import { writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
+import { EntitlementsService } from "../billing/entitlements.service";
+import {
+  creditBeforeMove,
+  judgeCreditMove,
+  resolveCreditModeIfWired,
+  type ResolvedCreditMode,
+} from "../orders/credit-sites";
+import { PolicyService } from "../policy/policy.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { assertChangeCustomerOn } from "./change-customer-switch";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -956,7 +965,12 @@ export class InvoiceCustomerMove {
     private readonly authority: EntitlementAuthority,
     /** W-1954 A3: the `invoice_change_customer` switch; absent (a spec) reads as on. */
     @Optional() private readonly featureConfig?: FeatureConfigService,
+    /** W-1963 C2: read the credit mode so a move that takes the new customer over the limit is recorded (never refused). */
+    @Optional() private readonly policies?: PolicyService,
+    @Optional() private readonly entitlements?: EntitlementsService,
   ) {}
+
+  private readonly logger = new Logger(InvoiceCustomerMove.name);
 
   async move(id: string, dto: ChangeInvoiceCustomerDto, user: JwtPayload) {
     const tenantId = iGate.tenantId(this.prisma);
@@ -986,7 +1000,17 @@ export class InvoiceCustomerMove {
       }),
       channel: "STAFF",
     });
-    const write = (tx: any) => this.writeMove(tx, tenantId, id, dto, user, pre, restriction);
+    const creditCheck = await resolveCreditModeIfWired(
+      {
+        prisma: this.prisma,
+        entitlements: this.entitlements,
+        logger: this.logger,
+        policies: this.policies,
+      },
+      tenantId,
+    );
+    const write = (tx: any) =>
+      this.writeMove(tx, tenantId, id, dto, user, pre, restriction, creditCheck);
     // W-1913 PR-B: the response carries the id of the move it just wrote (`customerMoveId`), which Undo names as `undoOf`.
     const withMoveId = async <T extends object>(moved: T) => ({
       ...moved,
@@ -1021,6 +1045,7 @@ export class InvoiceCustomerMove {
     user: JwtPayload,
     pre: Awaited<ReturnType<typeof readMoveFacts>>,
     restriction: { stamp: (tx: any, id: string) => Promise<unknown> } | undefined,
+    creditCheck?: ResolvedCreditMode,
   ) {
     {
       // The row lock comes first among the row locks (the Order, then the Invoice, when the invoice has an order).
@@ -1039,6 +1064,8 @@ export class InvoiceCustomerMove {
         });
       const lockedRefusal = customerMoveRefusal(now.facts);
       if (lockedRefusal) refusalError(lockedRefusal, now.inv.status, now.facts);
+      // W-1963 C2: the new customer's exposure BEFORE any write below (nothing is read when the mode does not act).
+      const creditBefore = await creditBeforeMove("order.rehome", tx, creditCheck, now.targetId);
       // W-1909 PR-3: a sent invoice admitted above is un-issued first, under the same row lock, so the writes below see a
       // DRAFT. One transaction: any later refusal or failure leaves it SENT. Its sync is the single one below.
       if (oneStepAdmits(now.facts)) {
@@ -1084,6 +1111,21 @@ export class InvoiceCustomerMove {
           data: { ...CLEARED_OVERRIDE_STAMP },
         });
       }
+      // W-1963 C2 (a correction: the move always lands): recorded only when it really added exposure and the customer is over.
+      if (creditCheck)
+        await judgeCreditMove(
+          "order.rehome",
+          { db: tx, check: creditCheck, logger: this.logger, tenantId, record: true },
+          creditBefore,
+          {
+            customerId: now.targetId,
+            ref: now.targetId,
+            entity: now.inv.orderId
+              ? { type: "Order", id: now.inv.orderId }
+              : { type: "Invoice", id },
+            principal: user,
+          },
+        );
       await restriction?.stamp(tx, id); // row 510: the staff override of a restricted line, as a duplicate stamps its copy
       await this.restampMsrp(tx, now.targetId, now.inv.items);
       // An unclaimed accrual row keeps the customer it was stamped with (the sync only re-targets its money), so the

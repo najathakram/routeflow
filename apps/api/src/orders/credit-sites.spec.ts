@@ -123,7 +123,7 @@ describe("credit sites (W-1963 C1b)", () => {
       const d = build("watch");
       await expect(judge(d, site)).resolves.toBe("watch");
       expect(d.logger.warn).toHaveBeenCalledTimes(1);
-      expect(String(d.logger.warn.mock.calls[0][0])).toContain("would DENY");
+      expect(String(d.logger.warn.mock.calls[0][0])).toContain("over the limit at");
     }
     // The invoice raise through the real gate saves too.
     const d = build("watch");
@@ -155,9 +155,9 @@ describe("credit sites (W-1963 C1b)", () => {
       principal: OPERATOR,
     });
     expect((await refusalOf(point)).code).toBe("CREDIT_LIMIT_EXCEEDED");
-    // Goods leaving are never held in v1: a block on a dispatch goes out.
-    await expect(judge(build("block"), "order.dispatch")).resolves.toBe("allow");
-    await expect(judge(build("block"), "counter.handover")).resolves.toBe("allow");
+    // Goods leaving are never held: a block on a dispatch goes out, and it is recorded (C2, Q3: was "allow" with no record).
+    await expect(judge(build("block"), "order.dispatch")).resolves.toBe("watch");
+    await expect(judge(build("block"), "counter.handover")).resolves.toBe("watch");
   });
 
   it("unset: today's behaviour holds at every site", async () => {
@@ -188,7 +188,7 @@ describe("credit sites (W-1963 C1b)", () => {
       expect(d.db.invoice.findMany).not.toHaveBeenCalled();
       expect(d.logger.warn).not.toHaveBeenCalled();
     }
-    // A dispatch never reads the mode at all.
+    // A dispatch reads the mode (C2: to know whether to record) and, unset, derives nothing and returns allow.
     const dispatch = build();
     await expect(
       judgeCreditPoint("order.dispatch", dispatch as never, {
@@ -197,7 +197,7 @@ describe("credit sites (W-1963 C1b)", () => {
         projectedTotal: 1_000_000,
       }),
     ).resolves.toBe("allow");
-    expect(dispatch.prisma.policyValue.findMany).not.toHaveBeenCalled();
+    expect(dispatch.db.customer.findFirst).not.toHaveBeenCalled();
   });
 
   it("a stored mode on a business whose check does not apply is not judged", async () => {
@@ -295,7 +295,7 @@ describe("credit sites (W-1963 C1b)", () => {
     it("every site in the table is named once and carries a kind", () => {
       for (const [name, row] of Object.entries(CREDIT_SITES)) {
         expect(name).toMatch(/^[a-z]+\.[A-Za-z]+$/);
-        expect(["take", "leave"]).toContain(row.kind);
+        expect(["take", "leave", "correction", "after"]).toContain(row.kind);
       }
     });
   });
