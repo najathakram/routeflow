@@ -7,8 +7,6 @@ import {
   HttpStatus,
   Param,
   Put,
-  Optional,
-  ServiceUnavailableException,
   UseGuards,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
@@ -18,7 +16,7 @@ import { SuperAdminGuard } from "../tenant/super-admin.guard";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { FeatureConfigService, type FeatureConfigModeState } from "./feature-config.service";
-import type { FeatureChangeService } from "../platform-admin/feature-change.service";
+import { FeatureChangeService } from "../platform-admin/feature-change.service";
 import { PlatformScoped } from "../tenant/platform-scoped.decorator";
 
 export class SetFeatureConfigDto {
@@ -43,8 +41,8 @@ export class SetFeatureConfigDto {
 export class FeatureConfigController {
   constructor(
     private readonly featureConfig: FeatureConfigService,
-    // Registered in PlatformAdminModule, which provides it. Optional so positional specs stay valid.
-    @Optional() private readonly featureChanges?: FeatureChangeService,
+    // Registered in PlatformAdminModule, which provides it. A VALUE import: a type-only one injects nothing.
+    private readonly featureChanges: FeatureChangeService,
   ) {}
 
   @Get("tenants/:id/feature-config/:key")
@@ -62,10 +60,7 @@ export class FeatureConfigController {
     @Body() dto: SetFeatureConfigDto,
     @CurrentUser() admin: JwtPayload,
   ): Promise<FeatureConfigModeState> {
-    if (dto.expected != null) {
-      if (!this.featureChanges) throw new ServiceUnavailableException("Change check unavailable");
-      await this.featureChanges.assertFresh(id, dto.expected);
-    }
+    await this.featureChanges.assertFresh(id, dto.expected); // no expected = no check
     await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub);
     return this.featureConfig.getState(id, key);
   }
