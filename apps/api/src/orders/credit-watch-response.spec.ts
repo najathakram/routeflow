@@ -64,8 +64,13 @@ function createPipeline(d: ReturnType<typeof build>, principal: unknown, orderId
     await judgeCreditPoint(
       "order.create",
       d.deps as never,
-      { customerId: "cust-1", projectedTotal: 50, principal, tenantId: TENANT } as never,
-      (h) => (hit = h),
+      {
+        customerId: "cust-1",
+        projectedTotal: 50,
+        principal,
+        tenantId: TENANT,
+        onWatch: (h: CreditWatchHit) => (hit = h),
+      } as never,
     );
     await recordCreditWatch(d.deps.prisma as never, hit, { type: "Order", id: orderId });
     return { id: orderId, status: "PENDING" };
@@ -121,8 +126,12 @@ describe("credit watch response (W-1963 C2)", () => {
       await judgeCreditPoint(
         site as never,
         d.deps as never,
-        { customerId: "cust-1", projectedTotal: 50, tenantId: TENANT } as never,
-        (h) => hits.push(h),
+        {
+          customerId: "cust-1",
+          projectedTotal: 50,
+          tenantId: TENANT,
+          onWatch: (h: CreditWatchHit) => hits.push(h),
+        } as never,
       );
       expect(hits).toHaveLength(0);
     }

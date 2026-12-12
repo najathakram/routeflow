@@ -958,16 +958,16 @@ export class InvoiceCustomerMove {
     private readonly commissionEngine: CommissionEngineService,
     private readonly sellingRestrictions: SellingRestrictionsService,
     private readonly authority: EntitlementAuthority,
+    /** W-1954 A3: the `invoice_change_customer` switch; absent (a spec) reads as on. */
+    @Optional() private readonly featureConfig?: FeatureConfigService,
     /** W-1963 C2: read the credit mode so a move that takes the new customer over the limit is recorded (never refused). */
     @Optional() private readonly policies?: PolicyService,
     @Optional() private readonly entitlements?: EntitlementsService,
-    /** W-1954 A3: the `invoice_change_customer` switch; absent (a spec) reads as on. */
-    @Optional() private readonly featureConfig?: FeatureConfigService,
   ) {}
 
-  /** The mode, resolved BEFORE the transaction; unreadable or unwired reads as not judged. */
   private readonly logger = new Logger(InvoiceCustomerMove.name);
 
+  /** The mode, resolved BEFORE the transaction; unreadable or unwired reads as not judged. */
   private async creditModeForMove(tenantId: string) {
     if (!this.policies || !this.entitlements) return undefined;
     try {

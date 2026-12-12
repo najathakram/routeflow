@@ -288,6 +288,8 @@ export interface CreditPointParams {
   excludeOrderId?: string | null;
   /** Who is acting. Only office staff see limit / exposure in a refusal; absent = the signed-in request's role. */
   principal?: ChannelPrincipal | null;
+  /** The caller records the hit itself (a create: the order does not exist yet). Absent: recorded at the point. */
+  onWatch?: (hit: CreditWatchHit) => void;
 }
 
 /**
