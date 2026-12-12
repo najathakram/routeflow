@@ -23,7 +23,12 @@
 // Feature grants v2 brief C: `import type` only — never a value import — @routeflow/types'
 // entry point is raw TS with no build step; a value import would crash `node dist/main.js`
 // (see no-runtime-workspace-imports.spec.ts). FeatureLifecycle is brief A's shared contract type.
-import type { FeatureIncomplete, FeatureLifecycle, FeatureNature } from "@routeflow/types";
+import type {
+  FeatureIncomplete,
+  FeatureLifecycle,
+  FeatureNature,
+  SettingEditableBy,
+} from "@routeflow/types";
 
 export type FeatureKind = "boolean" | "limit" | "metered";
 export type FeatureArea =
@@ -111,6 +116,10 @@ export interface FeatureDef {
   label: string;
   /** One plain line on what the feature does for the business (SA-950 A6). */
   description: string;
+  /** W-1954 A1d: one plain sentence on what stops working for the business if this is turned off. */
+  ifOff: string;
+  /** W-1954 A1d: the setting a "needs setup" row points to; set exactly when `config.fallbackMode` is "unset". */
+  setupSetting?: string;
   /** What kind of choice this is; the compiler enforces the purpose/category pairs (SA-950 A1). */
   nature: FeatureNature;
   /** Lower-case search terms beyond label and description, e.g. "till" (SA-950 A4). */
@@ -124,7 +133,12 @@ export interface FeatureDef {
   requires?: { allOf?: readonly string[]; anyOf?: readonly string[] };
   conflicts?: readonly string[];
   meter?: string;
-  config?: { fallbackMode: "unset" | "off"; modes: Record<string, FeatureConfigMode> };
+  config?: {
+    fallbackMode: "unset" | "off";
+    /** Who can change the way (W-1962 Q1); pinned equal to the shared settings row by setting-editable-by.parity.spec.ts. */
+    editableBy: SettingEditableBy;
+    modes: Record<string, FeatureConfigMode>;
+  };
 }
 
 /** Shared text for the seven `RequirePlanFlag` rows that ship dark under the 2026-08-23 rollout. */
@@ -157,6 +171,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "allowance" },
     keywords: ["ocr", "scan", "scanning", "receipt", "document"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Staff can't scan a bill or statement to fill it in, so they type every line by hand.",
     kind: "metered",
     area: "finance",
     label: "OCR document scanning",
@@ -186,6 +202,9 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, addonKey: "tobacco_dealer", plan: false, mode: false },
     nature: { purpose: "business", category: "what_it_sells" },
     keywords: ["tobacco", "regulated", "compliance", "cigarettes", "filing"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "The tobacco records, reports and filings stop showing, so the business can't prepare its tobacco filings here.",
     kind: "boolean",
     area: "compliance",
     label: "Regulated tobacco dealer program",
@@ -221,6 +240,9 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, addonKey: "recurring_routes", plan: false, mode: false },
     nature: { purpose: "business", category: "hand_over" },
     keywords: ["route", "routes", "recurring", "schedule", "driver", "delivery"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "If ad hoc delivery is also off, routes, runs and drivers stop working; while it stays on, nothing changes.",
     kind: "boolean",
     area: "routes",
     label: "Recurring routes",
@@ -249,6 +271,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, addonKey: "order_delivery", plan: false, mode: false },
     nature: { purpose: "business", category: "hand_over" },
     keywords: ["ad hoc", "on demand", "one-off", "delivery", "driver"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The business can't set up one-off deliveries for single orders.",
     kind: "boolean",
     area: "routes",
     label: "Ad hoc order delivery",
@@ -277,6 +301,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, addonKey: "crm_gohighlevel", plan: false, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["crm", "gohighlevel", "ghl", "contacts", "pipeline"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Customers and deals stop syncing with GoHighLevel, so the two lists drift apart.",
     kind: "boolean",
     area: "integrations",
     label: "GoHighLevel CRM sync",
@@ -320,6 +346,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: false, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["email", "mailbox", "gmail", "outlook", "microsoft", "google"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Emails go out from RouteFlow's address, not the business's own mailbox.",
     kind: "boolean",
     area: "integrations",
     label: "Connected email mailbox",
@@ -353,6 +381,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, addonKey: "developer_mode", plan: false, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["developer", "dev", "preview", "in development"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Screens that are still being built are hidden from staff.",
     kind: "boolean",
     area: "platform",
     label: "Developer mode",
@@ -385,6 +415,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, addonKey: "driver_payments", plan: false, mode: false },
     nature: { purpose: "business", category: "how_it_gets_paid" },
     keywords: ["door", "cash", "collect", "payment", "pay at the door", "cod"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Drivers can't take a payment at the door, so the office has to enter it later.",
     kind: "boolean",
     area: "routes",
     label: "At-door payment collection",
@@ -408,6 +440,11 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: false, mode: true },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["return", "returns", "credit", "order entry"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "Staff and drivers can't take a return while writing a new order, so they enter it on its own.",
+    /** W-1954 A1d: the setting a "needs setup" row points to. */
+    setupSetting: "Returns at order entry: choose Standard",
     kind: "boolean",
     area: "sales",
     label: "Returns at order entry",
@@ -451,6 +488,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     requires: { allOf: ["flag.returns"] },
     config: {
       fallbackMode: "unset",
+      editableBy: "platform",
       modes: {
         unset: { label: "Not configured (feature ungranted)", available: true, settings: [] },
         standard: {
@@ -515,6 +553,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, addonKey: "msrp", plan: false, mode: false },
     nature: { purpose: "business", category: "what_it_sells" },
     keywords: ["msrp", "retail price", "suggested price"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The suggested retail price stops showing on products and in bulk edits.",
     kind: "boolean",
     area: "catalog",
     label: "MSRP pricing",
@@ -536,6 +576,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, addonKey: "sales_agents", plan: false, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["sales agent", "commission", "rep", "salesperson"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The business can't assign sales agents or work out what to pay them.",
     kind: "boolean",
     area: "sales",
     label: "Sales agents & commissions",
@@ -565,6 +607,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       },
     },
     keywords: ["units", "case", "pallet", "piece", "pack size"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Products can't be sold by the case, pallet or piece with a separate price for each.",
     kind: "boolean",
     area: "catalog",
     label: "Multi-level units",
@@ -596,6 +640,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       },
     },
     keywords: ["units", "rename units", "unit names"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Staff can't rename or retire the units the business sells by.",
     kind: "boolean",
     area: "catalog",
     label: "Unit names",
@@ -622,6 +668,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["analytics", "dashboard", "revenue", "performance"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The charts for sales, products, customers and routes stop showing.",
     kind: "boolean",
     area: "sales",
     label: "Analytics dashboard",
@@ -644,6 +692,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["forecast", "forcast", "reorder", "stock", "inventory"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Staff no longer get a suggestion of when to reorder each product.",
     kind: "boolean",
     area: "finance",
     label: "Inventory forecasting",
@@ -669,6 +719,9 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["reports", "bookkeeping", "p&l", "aging", "sales report"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "The full set of bookkeeping reports, such as profit and what customers owe, stops showing.",
     kind: "boolean",
     area: "finance",
     label: "Bookkeeping reports",
@@ -696,6 +749,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["returns", "refund", "credit note", "rma"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Staff and drivers can't take back goods or give customers credit for them.",
     kind: "boolean",
     area: "sales",
     label: "Returns",
@@ -718,6 +773,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["bills", "ap", "accounts payable", "vendor bills", "expenses"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The business can't record or track the bills it owes to suppliers here.",
     kind: "boolean",
     area: "finance",
     label: "Vendor bills",
@@ -747,6 +804,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       "special price",
       "history",
     ],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Customers can't have their own agreed prices, so everyone pays the standard price.",
     kind: "boolean",
     area: "sales",
     label: "Customer pricing tiers",
@@ -781,6 +840,9 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       },
     },
     keywords: ["prices", "price grid", "unit prices", "tiers"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "Each product goes back to one price instead of a price for every unit and customer group.",
     kind: "boolean",
     area: "catalog",
     label: "Prices by unit",
@@ -814,6 +876,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["import", "migrate", "migration", "switch systems"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The business can't bring its data over from another system in one go.",
     kind: "boolean",
     area: "integrations",
     label: "Import from another system",
@@ -841,6 +905,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["estimate", "quote", "quotation"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The business can't send customers a quote or turn an accepted quote into an order.",
     kind: "boolean",
     area: "sales",
     label: "Estimates",
@@ -863,6 +929,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["recurring", "subscription", "autobill", "repeat invoice"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Invoices no longer go out on their own schedule, so staff create each one by hand.",
     kind: "boolean",
     area: "finance",
     label: "Recurring invoices",
@@ -885,6 +953,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["credit note", "credit memo", "refund", "wrong customer"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The business can't give a customer credit against an invoice.",
     kind: "boolean",
     area: "finance",
     label: "Credit notes",
@@ -907,6 +977,9 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["suppliers", "vendors", "purchasing"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "The list of suppliers goes away, so staff can't pick one when they buy or enter a bill.",
     kind: "boolean",
     area: "finance",
     label: "Suppliers",
@@ -929,6 +1002,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["messages", "chat", "inbox", "sms"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Staff, drivers and customers can't send each other messages inside the app.",
     kind: "boolean",
     area: "platform",
     label: "Messaging",
@@ -951,6 +1026,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["portal", "self-serve", "customer ordering", "online ordering", "storefront"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Customers can't place their own orders online and have to ask staff to do it.",
     kind: "boolean",
     area: "sales",
     label: "Buyer portal",
@@ -985,6 +1062,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "business", category: "how_it_gets_paid" },
     keywords: ["credit limit", "credit", "over limit", "hold", "suspend"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The app stops blocking an order that would take a customer over their credit limit.",
     kind: "boolean",
     area: "finance",
     label: "Customer credit limits",
@@ -1022,6 +1101,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       missing:
         "The live dispatch board is still in development and only shows behind developer mode.",
     },
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "There is no live board of routes and drivers, because that board isn't available yet.",
     kind: "boolean",
     area: "routes",
     label: "Live dispatch",
@@ -1042,6 +1123,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["settlement", "driver cash", "reconcile", "end of run"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Staff can't check each driver's cash and payments at the end of a run.",
     kind: "boolean",
     area: "finance",
     label: "Driver run settlement",
@@ -1064,6 +1147,9 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["api", "sso", "single sign-on", "login"],
     incomplete: { missing: "Not built yet: no sign-on or API-key feature exists." },
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "Nothing changes today, because single sign-on and linking other software aren't available yet.",
     kind: "boolean",
     area: "integrations",
     label: "API / SSO access",
@@ -1086,6 +1172,9 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: true, mode: false },
     nature: { purpose: "commercial", category: "allowance" },
     keywords: ["seats", "users", "logins"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "Nothing changes, because every plan already includes as many users as the business needs.",
     kind: "limit",
     area: "platform",
     label: "Seat limit",
@@ -1106,6 +1195,9 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: true, mode: false },
     nature: { purpose: "commercial", category: "allowance" },
     keywords: ["routes", "limit"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "Nothing changes today, because the app doesn't limit how many routes a business runs yet.",
     kind: "limit",
     area: "platform",
     label: "Route limit",
@@ -1126,6 +1218,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: true, mode: false },
     nature: { purpose: "commercial", category: "allowance" },
     keywords: ["customers", "limit", "customer pack"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The business can't add more customers than its plan includes.",
     kind: "limit",
     area: "platform",
     label: "Customer limit",
@@ -1146,6 +1240,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: false },
     nature: { purpose: "commercial", category: "allowance" },
     keywords: ["scans", "scan allowance", "usage"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Nothing changes, because scans aren't counted against an allowance yet.",
     kind: "metered",
     area: "platform",
     label: "Document scans",
@@ -1167,6 +1263,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: false },
     nature: { purpose: "commercial", category: "allowance" },
     keywords: ["messages", "message allowance", "usage"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Nothing changes, because messages are always counted against the monthly allowance.",
     kind: "metered",
     area: "platform",
     label: "Messages sent",
@@ -1188,6 +1286,11 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "business", category: "what_it_sells" },
     keywords: ["varieties", "flavor", "flavour", "variants"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Nothing changes today, because the app doesn't use this choice yet.",
+    /** W-1954 A1d: the setting a "needs setup" row points to. */
+    setupSetting: "Product varieties: choose child products or line notes",
+    incomplete: { missing: "The app does not read this choice yet, so it changes nothing." },
     kind: "boolean",
     area: "catalog",
     label: "Product varieties",
@@ -1204,6 +1307,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     defaultGranted: true,
     config: {
       fallbackMode: "unset",
+      editableBy: "platform",
       modes: {
         unset: { label: "Not configured (today's behavior)", available: true, settings: [] },
         child_skus: {
@@ -1253,6 +1357,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     nature: { purpose: "business", category: "what_it_sells" },
     keywords: ["mixed pack", "recipe", "assortment", "family", "bundle"],
     incomplete: { missing: "No screen lets staff build a mixed pack yet." },
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The business can't sell a fixed mix of products as one item.",
     kind: "boolean",
     area: "catalog",
     label: "Mixed packs",
@@ -1272,6 +1378,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // write-through and the recipe routes on for the tenant; the owner flips it per tenant.
     config: {
       fallbackMode: "off",
+      editableBy: "platform",
       modes: {
         off: { label: "Off (today's behavior)", available: true, settings: [] },
         on: { label: "On", available: true, settings: [] },
@@ -1287,6 +1394,9 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       missing:
         "Turn on only after IF-1S PRs 0-5 and PR 8 are on master; the owner decides per business.",
     },
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "Changing a sent invoice no longer changes the order or the stock, so staff fix both by hand.",
     kind: "boolean",
     area: "sales",
     label: "Invoice edits move stock",
@@ -1304,6 +1414,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // IF-1S switch: read only by isInvoiceLed (invoices/invoice-led.ts); the mode is never a tenant setting.
     config: {
       fallbackMode: "off",
+      editableBy: "platform",
       modes: {
         off: { label: "Off (today's behavior)", available: true, settings: [] },
         on: { label: "On", available: true, settings: [] },
@@ -1315,6 +1426,10 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "business", category: "hand_over" },
     keywords: ["routes", "schedule", "ad hoc", "dispatch"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Routes aren't limited to one kind, so staff can start both scheduled and ad hoc runs.",
+    /** W-1954 A1d: the setting a "needs setup" row points to. */
+    setupSetting: "How routes run: choose scheduled, ad hoc or both",
     kind: "boolean",
     area: "routes",
     label: "How routes run",
@@ -1337,6 +1452,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // TenantFeatureConfig's `@@unique([tenantId, featureKey])`, not an OR of requirements).
     config: {
       fallbackMode: "unset",
+      editableBy: "platform",
       modes: {
         unset: {
           label: "Not configured (today's behavior)",
@@ -1381,6 +1497,11 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "business", category: "hand_over" },
     keywords: ["pickup", "ship", "shipping", "carrier", "delivery", "fulfilment"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "Orders keep going out the way they do today: staff pick delivery or shipping on each order, and online customers get no choice.",
+    /** W-1954 A1d: the setting a "needs setup" row points to. */
+    setupSetting: "Where orders go: choose own delivery, shipping or both",
     kind: "boolean",
     area: "routes",
     label: "Where orders go",
@@ -1401,6 +1522,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // otherwise; the registry's mode schema stays allOf-only); the ship and in-store modes need none.
     config: {
       fallbackMode: "unset",
+      editableBy: "tenant",
       modes: {
         unset: {
           label: "Not configured (today's behavior)",
@@ -1439,6 +1561,10 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "business", category: "hand_over" },
     keywords: ["pos", "till", "walk-in", "counter", "cash sale", "over the counter"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The business can't sell over the counter unless it is already a store.",
+    /** W-1954 A1d: the setting a "needs setup" row points to. */
+    setupSetting: "Counter sales: switch it on",
     kind: "boolean",
     area: "routes",
     label: "Counter sales",
@@ -1458,6 +1584,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // only, never this value.
     config: {
       fallbackMode: "unset",
+      editableBy: "tenant",
       modes: {
         unset: {
           label: "Not configured (today's behavior)",
@@ -1474,6 +1601,10 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "business", category: "what_it_sells" },
     keywords: ["promotion", "promo", "bogo", "buy one get one", "sale price"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "New orders stop using promotions, but past orders keep the price they were charged.",
+    /** W-1954 A1d: the setting a "needs setup" row points to. */
+    setupSetting: "Promotions: choose On or Off (not set already works as On)",
     kind: "boolean",
     area: "routes",
     label: "Promotions",
@@ -1492,6 +1623,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // SA-1032: no row (or "on") keeps today's behavior; "off" stops new pricing and edits only.
     config: {
       fallbackMode: "unset",
+      editableBy: "platform",
       modes: {
         unset: {
           label: "Not configured (today's behavior)",
@@ -1509,6 +1641,10 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["opening balance", "open invoices", "unapplied credit", "cutover", "migration"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "The business can't load its old system's open invoices and credits for checking.",
+    /** W-1954 A1d: the setting a "needs setup" row points to. */
+    setupSetting: "Opening balances import: switch it on",
     kind: "boolean",
     area: "finance",
     label: "Opening balances import",
@@ -1528,6 +1664,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // until the tenant's mode is "on" AND LEGACY_IMPORT_ENABLED is "true" (OpeningItemsService.requireOn).
     config: {
       fallbackMode: "unset",
+      editableBy: "platform",
       modes: {
         unset: {
           label: "Not configured (off)",

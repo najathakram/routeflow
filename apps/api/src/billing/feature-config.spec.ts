@@ -19,6 +19,7 @@ function fixtureRegistry(overrides: Partial<FeatureDef> = {}): readonly FeatureD
     area: "platform",
     label: "Fixture",
     description: "Fixture feature for feature-config.spec.ts oracle 1.",
+    ifOff: "Nothing changes, because this is only a test fixture.",
     gate: {
       via: "none",
       state: "none",
@@ -34,6 +35,7 @@ function fixtureRegistry(overrides: Partial<FeatureDef> = {}): readonly FeatureD
     grant: { override: true, plan: false, mode: true },
     config: {
       fallbackMode: "unset",
+      editableBy: "tenant",
       modes: {
         unset: { label: "Unset", available: true, settings: [] },
       },
@@ -94,6 +96,7 @@ describe("feature-config.spec.ts — FEATURE_REGISTRY config-mode invariants (or
       const broken = fixtureRegistry({
         config: {
           fallbackMode: "nonexistent_mode",
+          editableBy: "tenant",
           modes: { unset: { label: "u", available: true, settings: [] } },
         },
       });
@@ -104,6 +107,7 @@ describe("feature-config.spec.ts — FEATURE_REGISTRY config-mode invariants (or
       const broken = fixtureRegistry({
         config: {
           fallbackMode: "unset",
+          editableBy: "tenant",
           modes: {
             unset: { label: "u", available: true, settings: [] },
             on: { label: "on", available: true, requires: { allOf: ["ghost_key"] }, settings: [] },
@@ -122,6 +126,7 @@ describe("feature-config.spec.ts — FEATURE_REGISTRY config-mode invariants (or
           key: "a",
           config: {
             fallbackMode: "unset",
+            editableBy: "tenant",
             modes: {
               unset: { label: "u", available: true, settings: [] },
               on: { label: "on", available: true, requires: { allOf: ["b"] }, settings: [] },
@@ -133,6 +138,7 @@ describe("feature-config.spec.ts — FEATURE_REGISTRY config-mode invariants (or
           key: "b",
           config: {
             fallbackMode: "unset",
+            editableBy: "tenant",
             modes: {
               unset: { label: "u", available: true, settings: [] },
               on: { label: "on", available: true, requires: { allOf: ["a"] }, settings: [] },

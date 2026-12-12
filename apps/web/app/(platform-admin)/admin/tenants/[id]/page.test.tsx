@@ -24,6 +24,10 @@ jest.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(mockSearch),
 }));
 
+jest.mock("./_setup/setup-data", () => ({
+  loadSetup: () => Promise.resolve(require("./_setup/setup.fixtures").SNAPSHOT),
+}));
+
 const mockFetchRegistry = jest.fn();
 const mockFetchEffective = jest.fn();
 const mockFetchDiffs = jest.fn();
@@ -798,7 +802,6 @@ describe("SA-1: the tab lives in the URL (?tab=)", () => {
 
   // R26: every old tab key opens its new tab, and the address bar is rewritten to it.
   it.each([
-    ["setup", "features", "Current setup"],
     ["addons", "features", "Current setup"],
     ["config", "details", "Business Address & Contact"],
     ["snapshots", "history", "Configuration snapshots"],
@@ -812,6 +815,15 @@ describe("SA-1: the tab lives in the URL (?tab=)", () => {
         scroll: false,
       }),
     );
+  });
+
+  it("W-1954: ?tab=setup opens the Setup shell with no redirect, and the tab strip is unchanged", async () => {
+    mockSearch = "tab=setup";
+    render(<TenantDetailPage />);
+    expect(await screen.findByRole("navigation", { name: "Sections" })).toBeInTheDocument();
+    expect(screen.queryByText("Current setup")).toBeNull();
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Setup" })).toBeNull();
   });
 
   it("R26: the old ?tab=billing still opens Plan & billing with no rewrite", async () => {

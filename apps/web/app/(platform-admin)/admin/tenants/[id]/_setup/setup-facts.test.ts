@@ -1,0 +1,86 @@
+import { buildFacts, formatUsd } from "./setup-facts";
+import { NOW, PRICING, SNAPSHOT } from "./setup.fixtures";
+
+describe("buildFacts (W-1954 A2a)", () => {
+  const facts = buildFacts(SNAPSHOT, { planKey: "GROWTH", trialEndsAt: null }, NOW);
+
+  it("counts only the rows Setup shows: boolean, not internal, not a release row", () => {
+    expect(facts.featuresTotal).toBe(5);
+    expect(facts.featuresOn).toBe(3);
+  });
+
+  it("counts exceptions and the ones ending within 7 days; an open-ended one never ends", () => {
+    expect(facts.exceptions).toEqual({ count: 2, endingThisWeek: 1 });
+  });
+
+  it("the 7-day boundary: day 7 ends this week, day 8 and an already-ended one do not", () => {
+    const at = (days: number | null) => {
+      const s = {
+        ...SNAPSHOT,
+        effective: SNAPSHOT.effective.map((r) =>
+          r.key === "buyer_portal"
+            ? {
+                ...r,
+                detail: {
+                  ...r.detail,
+                  expiresAt:
+                    days === null
+                      ? null
+                      : new Date(NOW.getTime() + days * 86_400_000).toISOString(),
+                },
+              }
+            : r,
+        ),
+      };
+      return buildFacts(s, { planKey: "GROWTH", trialEndsAt: null }, NOW).exceptions.endingThisWeek;
+    };
+    expect(at(7)).toBe(1);
+    expect(at(8)).toBe(0);
+    expect(at(-1)).toBe(0);
+    expect(at(null)).toBe(0);
+  });
+
+  it("prints server prices only: the special price is the override, none when null", () => {
+    expect(facts.planName).toBe("Growth");
+    expect(facts.eachMonth).toBe("$99.00");
+    expect(facts.specialPrice).toBe("$99.00");
+    const none = buildFacts(
+      { ...SNAPSHOT, pricing: { ...PRICING, override: { monthly: null, annual: null } } },
+      { planKey: "GROWTH", trialEndsAt: null },
+      NOW,
+    );
+    expect(none.specialPrice).toBeNull();
+  });
+
+  it("prints no price when the server has none (an unresolvable plan)", () => {
+    const f = buildFacts(
+      {
+        ...SNAPSHOT,
+        pricing: { ...PRICING, resolvable: false, monthly: null, planName: null, planKey: null },
+      },
+      { planKey: "ENTERPRISE", trialEndsAt: null },
+      NOW,
+    );
+    expect(f.eachMonth).toBeNull();
+    expect(f.planName).toBe("Enterprise");
+  });
+
+  it("names the charged extras and the first row that needs setup", () => {
+    expect(facts.extras).toEqual(["Forecasting"]);
+    expect(facts.nextStep).toBe("Routes and drivers needs setup.");
+  });
+
+  it("a trial prints its end date", () => {
+    const f = buildFacts(
+      SNAPSHOT,
+      { planKey: "GROWTH", trialEndsAt: "2027-01-03T12:00:00.000Z" },
+      NOW,
+    );
+    expect(f.trialEnds).toBe("Jan 3, 2027");
+  });
+
+  it("formatUsd always has cents", () => {
+    expect(formatUsd(99)).toBe("$99.00");
+    expect(formatUsd(1234.5)).toBe("$1,234.50");
+  });
+});

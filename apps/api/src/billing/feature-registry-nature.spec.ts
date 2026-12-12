@@ -202,6 +202,7 @@ describe("FEATURE_REGISTRY readiness (SA-950 A5)", () => {
   it("incomplete is set on exactly the four rows with no working feature (settlement shipped, SA-1106 M-3)", () => {
     const incomplete = rows.filter((f) => f.incomplete !== undefined).map((f) => f.key);
     expect(incomplete.sort()).toEqual([
+      "catalog_varieties",
       "flag.api_sso",
       "flag.dispatch_live",
       "invoice_edit_moves_stock",

@@ -14,6 +14,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmdirSync,
   rmSync,
   writeFileSync,
@@ -115,6 +116,8 @@ function plant(name, { over = null, dropSpec = false } = {}) {
   ]) {
     copy(rel);
   }
+  // W-1959: the gate wants a node_modules at the tree root; empty is enough (jest still resolves by walking up).
+  mkdirSync(path.join(dir, "node_modules"), { recursive: true });
   if (!dropSpec) copy(SPEC);
   for (const [rel, base] of baseline) put(rel, lines(base + headroom + (rel === over ? 1 : 0)));
   return dir;
@@ -203,22 +206,37 @@ try {
   );
   const c = run(line(code, docs));
   ok(
-    "S7 a code push from the same tree still runs jest (so it fails here, with no install)",
-    c.status !== 0 && /cannot resolve jest/.test(c.stderr),
+    "S7 a code push from the same tree is not exempt (so it fails here, with no install)",
+    c.status !== 0 && /no install \(node_modules missing\)/.test(c.stderr),
     `(exit ${c.status}) ${c.stdout}${c.stderr}`,
   );
   const mixed = run(line(docs) + line(code, docs));
   ok(
     "S8 one docs-only ref plus one code ref is NOT docs-only: jest runs",
-    mixed.status !== 0 && /cannot resolve jest/.test(mixed.stderr),
+    mixed.status !== 0 && /no install \(node_modules missing\)/.test(mixed.stderr),
     `(exit ${mixed.status})`,
+  );
+  // S10 (W-1959): a non-docs push from a tree with no node_modules exits 1 with ONE clear line naming the fix.
+  const noInstall = run(line(code, docs));
+  const errLines = noInstall.stderr.split(/\r?\n/).filter(Boolean);
+  ok(
+    "S10 a code push from a tree with no install: exit 1, ONE tree-install line on stderr, no stack",
+    noInstall.status === 1 &&
+      errLines.length === 1 &&
+      errLines[0] ===
+        `size-ratchet gate: this tree has no install (node_modules missing); run \`node scripts/tree-install.mjs --tree ${realpathSync(fresh)}\` and push again.` &&
+      !/\n\s+at /.test(noInstall.stderr) &&
+      !/npm ci/.test(noInstall.stderr),
+    `(exit ${noInstall.status}) ${noInstall.stderr}`,
   );
   git("update-ref", "-d", "refs/remotes/origin/master");
   const unknown = run(line(docs, "f".repeat(40)));
   const empty = run("");
   ok(
     "S9 fails closed: an uncomputable diff (unknown remote sha, no origin/master) or empty stdin runs jest",
-    [unknown, empty].every((r) => r.status !== 0 && /cannot resolve jest/.test(r.stderr)),
+    [unknown, empty].every(
+      (r) => r.status !== 0 && /no install \(node_modules missing\)/.test(r.stderr),
+    ),
     `(exit ${unknown.status} / ${empty.status})`,
   );
 } finally {
