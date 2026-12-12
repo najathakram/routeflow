@@ -3,6 +3,7 @@
 import * as React from "react";
 import { X } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
+import { costHidden, PO_ITEMS_NEED_COST_WORDS } from "@routeflow/types";
 import { MODAL_BODY, MODAL_FOOTER, MODAL_FORM, MODAL_PANEL } from "./modal-panel";
 import {
   usePurchaseOrder,
@@ -32,6 +33,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { useRevealOnOpen } from "../../products/[id]/units-v2/units/usePanelDisclosure";
 import { PurchaseOrderLinesTable, type CatalogProduct } from "./PurchaseOrderLinesTable";
+import { PurchaseOrderReadOnlyLines } from "./PurchaseOrderReadOnlyLines";
 import { PurchaseOrderScanBar } from "./PurchaseOrderScanBar";
 import { usePurchaseOrderScan } from "./use-po-scan";
 
@@ -111,6 +113,8 @@ function EditModalBody({
   const updatePO = useUpdatePurchaseOrder({ localErrorToast: true });
   const { toast } = useToast();
   const received = isReceived(po);
+  // Without cost rights the items are read-only and never sent: a save carries the header fields only.
+  const hidden = costHidden(po);
 
   // The page list alone builds the first lines; a product a scan brings in joins it below.
   const listPack = (productId: string) =>
@@ -201,6 +205,16 @@ function EditModalBody({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (hidden) {
+      const headerOnly: UpdatePurchaseOrderInput = {
+        ...(supplierChanged ? { supplierId } : {}),
+        ...(expectedDate !== originalDate ? { expectedDate: expectedDate || null } : {}),
+        ...(notes !== (po.notes ?? "") ? { notes: notes || null } : {}),
+      };
+      if (Object.keys(headerOnly).length === 0) onClose();
+      else send(headerOnly);
+      return;
+    }
     const problem = validateEditLines(lines, unitsPerBoxFor);
     if (problem) {
       setError(problem);
@@ -337,7 +351,7 @@ function EditModalBody({
                     id="po-edit-supplier"
                     value={supplierId}
                     onChange={(e) => setSupplierId(e.target.value)}
-                    disabled={billed}
+                    disabled={billed || (hidden && received)}
                     className={`${inputCls} disabled:cursor-not-allowed disabled:bg-surface-raised disabled:text-navy/70`}
                   >
                     {!suppliers.some((s) => s.id === supplierId) && (
@@ -366,22 +380,37 @@ function EditModalBody({
                 </div>
               </div>
 
-              {!billed && <PurchaseOrderScanBar {...scan.barProps} />}
-              <PurchaseOrderLinesTable
-                lines={lines}
-                setLines={setLines}
-                products={scan.allProducts}
-                received={received}
-                frozen={billed}
-                fallbackName={nameFor}
-                stock={{
-                  byId: stock.data ?? new Map(),
-                  loading: stock.isLoading,
-                  error: stock.isError,
-                  onRetry: () => void stock.refetch(),
-                  reservedComplete: stock.reservedComplete,
-                }}
-              />
+              {hidden && (
+                <>
+                  <p className="rounded bg-surface-raised px-3 py-2 text-xs text-navy/80">
+                    {PO_ITEMS_NEED_COST_WORDS}
+                  </p>
+                  <PurchaseOrderReadOnlyLines
+                    items={po.items ?? []}
+                    catalogById={new Map(products.map((p) => [p.id, p]))}
+                    status={po.status}
+                    costHidden
+                  />
+                </>
+              )}
+              {!hidden && !billed && <PurchaseOrderScanBar {...scan.barProps} />}
+              {!hidden && (
+                <PurchaseOrderLinesTable
+                  lines={lines}
+                  setLines={setLines}
+                  products={scan.allProducts}
+                  received={received}
+                  frozen={billed}
+                  fallbackName={nameFor}
+                  stock={{
+                    byId: stock.data ?? new Map(),
+                    loading: stock.isLoading,
+                    error: stock.isError,
+                    onRetry: () => void stock.refetch(),
+                    reservedComplete: stock.reservedComplete,
+                  }}
+                />
+              )}
 
               <div>
                 <label htmlFor="po-edit-notes" className="mb-1 block text-xs text-navy">

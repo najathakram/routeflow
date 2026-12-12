@@ -57,6 +57,8 @@ export interface POItem {
   } | null;
   qtyOrdered: number | string;
   qtyReceived: number | string;
+  /** Both arrive as null when the order says `costVisible: false`; read them only after `costHidden(po)` is false
+   *  (typed non-null so the pricing helpers keep their shapes). */
   unitCost: number | string;
   totalCost?: number | string;
   /** The supplier's own SKU / pieces-per-supplier-unit — null on lines that never carried them. */
@@ -78,6 +80,8 @@ export interface PurchaseOrder {
    * Total column read `undefined` and showed $0.00 on every row. Read it through `poDisplayTotal` (@routeflow/pricing).
    */
   totalAmount?: number | string | null;
+  /** False: every amount on this order is null (the shared cost rule). Absent = visible. */
+  costVisible?: boolean;
   expectedDate: string;
   notes?: string;
   createdAt: string;

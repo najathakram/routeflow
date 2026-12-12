@@ -13,7 +13,9 @@ import {
   useToast,
 } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
+import { HiddenCost } from "@/components/HiddenCost";
 import {
+  costHidden,
   PO_SEND_WORDS,
   PURCHASE_ORDER_STATUS_VALUES,
   poSendTo,
@@ -85,6 +87,7 @@ function PODetailRow({
             items={po.items ?? []}
             catalogById={catalogById}
             status={po.status}
+            costHidden={costHidden(po)}
           />
 
           {/* Notes */}
@@ -96,7 +99,9 @@ function PODetailRow({
 
           {/* Actions */}
           <div className="flex gap-2">
-            {po.status === "DRAFT" && <SendPOButton po={po as PurchaseOrder} labelled />}
+            {po.status === "DRAFT" && !costHidden(po) && (
+              <SendPOButton po={po as PurchaseOrder} labelled />
+            )}
             {(po.status === "SENT" || po.status === "PARTIAL") && (
               <Link
                 href={`/purchase-orders/${po.id}/receive`}
@@ -366,7 +371,7 @@ export function PurchaseOrdersTab({
                     <td className="px-4 py-3">{poStatusBadge(po.status)}</td>
                     <td className="px-4 py-3 text-navy/70">{po.items?.length ?? 0}</td>
                     <td className="px-4 py-3 font-medium text-navy">
-                      {formatMoney(poDisplayTotal(po))}
+                      {costHidden(po) ? <HiddenCost /> : formatMoney(poDisplayTotal(po))}
                     </td>
                     <td className="px-4 py-3 text-navy/70">
                       {po.expectedDate ? fmtCalendarDate(po.expectedDate) : "—"}
@@ -389,7 +394,7 @@ export function PurchaseOrdersTab({
                             <Pencil className="h-4 w-4" />
                           </button>
                         )}
-                        {po.status === "DRAFT" && <SendPOButton po={po} />}
+                        {po.status === "DRAFT" && !costHidden(po) && <SendPOButton po={po} />}
                         {(po.status === "SENT" || po.status === "PARTIAL") && (
                           <Link
                             href={`/purchase-orders/${po.id}/receive`}

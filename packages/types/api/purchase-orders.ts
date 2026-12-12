@@ -1,5 +1,17 @@
 import type { VendorBillStatus } from "./enums";
 
+/**
+ * Purchase order and stock movement reads follow the shared cost rule. A caller without cost rights gets `null`
+ * amounts and `costVisible: false`; an absent `costVisible` (an older server) means visible. Never read a null
+ * amount as zero.
+ */
+export const costHidden = (r: { costVisible?: boolean } | null | undefined): boolean =>
+  r?.costVisible === false;
+
+/** The one line the edit screen shows when the items are read-only (the server refuses an item change with the same words). */
+export const PO_ITEMS_NEED_COST_WORDS =
+  "You need cost permission to change the items on this purchase order. Ask an admin.";
+
 /** One row of a purchase order's receipts history (the detail page). */
 export interface PurchaseOrderReceipt {
   /** The StockMovement id. */
@@ -10,7 +22,7 @@ export interface PurchaseOrderReceipt {
   productId: string;
   productName: string | null;
   quantity: number;
-  unitCost: number | null;
+  unitCost: number | null; // null: no cost recorded, or hidden (`costVisible: false` on the order)
   /** ISO timestamp. */
   at: string;
   /** W-1477 S2a: the user who posted the entry; null when none was recorded, absent from an older server. */
@@ -91,8 +103,9 @@ export interface ChargeRow {
   vendorBillId?: string | null;
   basis: string;
   label: string | null;
-  amount: number;
-  taxAmount: number;
+  /** Null when the caller has no cost rights (`costVisible: false` on the order). */
+  amount: number | null;
+  taxAmount: number | null;
   effectiveAt: string;
   createdAt: string;
   voidedAt: string | null;

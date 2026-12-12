@@ -135,6 +135,8 @@ export function useInventoryValuation() {
   return useQuery<InventoryValuation>({
     queryKey: ["inventory", "valuation"],
     queryFn: () => apiClient.get("/inventory/valuation").then((r) => r.data),
+    // A caller without cost rights is refused (403): no figure, not an error, and never retried.
+    retry: false,
   });
 }
 
