@@ -64,6 +64,7 @@ import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { FeaturePreviewService } from "../billing/feature-preview.service";
 import { TenantConfigSnapshotAdminService } from "../billing/tenant-config-snapshot-admin.service";
 import { toEffectiveFeature } from "../billing/feature-resolver.service";
+import { toFeatureRow } from "../billing/feature-row-model";
 import type {
   AppLinks,
   AppLinksPatch,
@@ -99,9 +100,12 @@ import type {
 import { PlatformScoped } from "../tenant/platform-scoped.decorator";
 import { assertListLimit, parseBucketParam } from "./tenant-bucket-list";
 
-/** Attach a config key's applied mode to its explain-trace row (B1132); no mode, no change. */
+/**
+ * Attach a config key's applied mode to its explain-trace row (B1132) and decide the row's Setup fields
+ * (W-1954 A1: `served`, `state`, `why`, `actions`) in the one place that does, `toFeatureRow`.
+ */
 function withConfigMode(feature: EffectiveFeature, mode?: FeatureModeState): EffectiveFeature {
-  return mode ? { ...feature, mode } : feature;
+  return toFeatureRow(mode ? { ...feature, mode } : feature, mode);
 }
 
 @ApiTags("platform-admin")
@@ -686,6 +690,8 @@ export class PlatformAdminController {
   @Get("tenants/:id/features/effective")
   @ApiOperation({ summary: "Every registry key's resolved verdict for one tenant (explain trace)" })
   async getTenantFeaturesEffective(@Param("id") id: string) {
+    // W-1954 A1: an admin read never serves this replica's 30 s caches (the row model must show what was just saved).
+    this.authority.invalidate(id);
     const [resolved, oldPathByKey, mode] = await Promise.all([
       this.authority.resolveAll(id),
       this.authority.computeOldPathAll(id),
@@ -724,6 +730,7 @@ export class PlatformAdminController {
   @Get("tenants/:id/features/effective/:key")
   @ApiOperation({ summary: "One registry key's resolved verdict for one tenant (explain trace)" })
   async getTenantFeatureEffective(@Param("id") id: string, @Param("key") key: string) {
+    this.authority.invalidate(id);
     const [resolved, oldPathByKey, mode] = await Promise.all([
       this.authority.resolveAll(id),
       this.authority.computeOldPathAll(id),

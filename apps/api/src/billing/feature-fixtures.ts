@@ -166,6 +166,7 @@ export function mockCollaborators(fixture: FeatureFixture, flagsOverride?: strin
       .fn()
       .mockImplementation(async (_t: string, key: string) => entFlags.includes(key)),
     isAlwaysEnforcedTenant: jest.fn().mockResolvedValue(fixture.planKey === "LITE"),
+    invalidate: jest.fn(), // W-1954 A1: EntitlementAuthority.invalidate clears this cache too
   };
 
   // FeatureResolverService/EntitlementAuthority/FeaturePreviewService take PrismaService
@@ -184,6 +185,7 @@ export function mockCollaborators(fixture: FeatureFixture, flagsOverride?: strin
 
   const overrideMap = new Map(fixture.overrides.map((o) => [o.featureKey, o.effect]));
   const featureOverrides = {
+    invalidate: jest.fn(),
     get: jest
       .fn()
       .mockImplementation(async (_t: string, key: string) => overrideMap.get(key) ?? null),

@@ -123,7 +123,7 @@ export class FeatureChangeService {
    * and the locked state.
    */
   private async readInputs(tenantId: string, db: Prisma.TransactionClient | PrismaService) {
-    const [tenant, addonRows, rows] = await Promise.all([
+    const [tenant, addonRows, rows, modeRows] = await Promise.all([
       db.tenant.findUnique({
         where: { id: tenantId },
         select: { plan: true, planVersionId: true },
@@ -145,24 +145,39 @@ export class FeatureChangeService {
         },
         orderBy: [{ featureKey: "asc" }, { id: "asc" }],
       }),
+      // W-1954 A1: the saved config modes ride the hash, so a mode saved by someone else after a preview refuses
+      // this save (compare-and-set), the same as an override change does.
+      db.tenantFeatureConfig.findMany({
+        where: { tenantId },
+        select: { featureKey: true, mode: true, settings: true },
+        orderBy: { featureKey: "asc" },
+      }),
     ]);
-    return { plan: tenant?.plan ?? null, version: tenant?.planVersionId ?? null, addonRows, rows };
+    return {
+      plan: tenant?.plan ?? null,
+      version: tenant?.planVersionId ?? null,
+      addonRows,
+      rows,
+      modeRows,
+    };
   }
 
   /**
    * The hash `expected` is compared with (preview to save). It moves whenever a plan, a plan version, an add-on row or
-   * an override row (id, effect, kind, end date, whether it is still live) changes.
+   * an override row (id, effect, kind, end date, whether it is still live) or a saved config mode (key, mode,
+   * settings) changes.
    */
   async inputsHash(
     tenantId: string,
     db: Prisma.TransactionClient | PrismaService = this.prisma,
   ): Promise<string> {
     const now = Date.now();
-    const { plan, version, addonRows, rows } = await this.readInputs(tenantId, db);
+    const { plan, version, addonRows, rows, modeRows } = await this.readInputs(tenantId, db);
     return digest({
       plan,
       version,
       addonRows,
+      modeRows,
       overrideRows: rows
         .filter((r) => r.revokedAt == null)
         .map(({ revokedAt: _revokedAt, ...r }) => ({
@@ -527,8 +542,8 @@ export class FeatureChangeService {
     return row.id;
   }
 
+  /** W-1954 A1: one call, `EntitlementAuthority.invalidate`, clears the resolver, override and EntitlementsService caches. */
   private afterCommit(tenantId: string): void {
-    this.overrides.invalidate(tenantId);
     this.authority.invalidate(tenantId);
   }
 

@@ -131,6 +131,29 @@ export interface FeatureModeState {
   blocked: string[];
 }
 
+/** W-1954 A1: where a row's "on" comes from, in the words the Setup tab prints. */
+export const FEATURE_ROW_WHY_VALUES = [
+  "plan",
+  "addon",
+  "override",
+  "trial",
+  "courtesy",
+  "none",
+] as const;
+export type FeatureRowWhy = (typeof FEATURE_ROW_WHY_VALUES)[number];
+
+/** `not_enforced` = served today because its gate is still dark ("On: included for now"). */
+export const FEATURE_ROW_STATE_VALUES = ["on", "off", "needs_setup", "not_enforced"] as const;
+export type FeatureRowState = (typeof FEATURE_ROW_STATE_VALUES)[number];
+
+/**
+ * The verbs the server allows on a row. GRANT turns a feature on (a GRANT override), REVOKE turns it off (a
+ * DENY override), CLEAR removes the live override, SET_UP opens the mode step. A row that is already served never
+ * lists GRANT, so a courtesy-served feature cannot become a permanent free grant.
+ */
+export const FEATURE_ROW_ACTION_VALUES = ["GRANT", "REVOKE", "CLEAR", "SET_UP"] as const;
+export type FeatureRowAction = (typeof FEATURE_ROW_ACTION_VALUES)[number];
+
 export interface EffectiveFeature {
   key: string;
   area: string;
@@ -152,6 +175,11 @@ export interface EffectiveFeature {
   };
   billing: { charged: boolean; sku?: string };
   mode?: FeatureModeState;
+  /** W-1954 A1 row model, set by `GET .../features/effective` (absent on preview rows). `served` = `serving`. */
+  served?: boolean;
+  state?: FeatureRowState;
+  why?: FeatureRowWhy;
+  actions?: FeatureRowAction[];
 }
 
 /** `GET /platform-admin/tenants/:id/features/effective` response shape (brief A) — a wrapper
