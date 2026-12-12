@@ -28,7 +28,7 @@ function walk(dir: string): string[] {
 /** A `refundedAt` value being PRODUCED: `refundedAt: new Date(...)`, `refundedAt: await dbClockNow(...)`, `const refundedAt =`. */
 const STAMP = /\brefundedAt\s*:\s*(?:new Date\(|await\s+dbClockNow\()|\bconst\s+refundedAt\s*=/;
 const METHOD =
-  /^\s{2}(?:(?:public|private|protected|static|async)\s+)*([A-Za-z_]\w*)\s*\(|^export\s+(?:async\s+)?function\s+([A-Za-z_]\w*)/;
+  /^\s{2}(?:(?:public|private|protected|static|async)\s+)*([A-Za-z_]\w*)\s*\(|^(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_]\w*)/;
 
 function stampSites(): string[] {
   const sites = new Set<string>();
@@ -47,6 +47,7 @@ function stampSites(): string[] {
 describe("SA-821 MUST 2: one refund-claim path per method", () => {
   it("only the three resolution paths stamp refundedAt (one standard EXTERNAL claimer)", () => {
     expect(stampSites()).toEqual([
+      "refunds/refund-writer.ts#payOutInTx", // SA-1552 PR1: a credit payout's PAID row (CustomerRefund, not a Return claim)
       "returns/inline-returns.service.ts#issueCreditInTx",
       "returns/inline-returns.service.ts#refund",
       "returns/returns.service.ts#claimRefund",

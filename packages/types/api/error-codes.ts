@@ -927,6 +927,21 @@ export const API_ERROR_CODES = {
    */
   KEPT_CREDIT_AMOUNT_LOCKED: "KEPT_CREDIT_AMOUNT_LOCKED",
   /**
+   * SA-1552 PR1 (customer credit refund writer): 400 when the request itself is wrong (`reason` names the field: AMOUNT,
+   * AMOUNT_ABOVE_CREDIT, REASON, REFERENCE, TENDER, KEY). Nothing written.
+   */
+  REFUND_REQUEST_INVALID: "REFUND_REQUEST_INVALID",
+  /**
+   * SA-1552 PR1: 409, this credit cannot be paid out (void, expired, frozen, not confirmed, or the refund was already
+   * decided). The refusals that already have a code (walk-in, unpaid invoice) keep it. Nothing written.
+   */
+  REFUND_NOT_AVAILABLE: "REFUND_NOT_AVAILABLE",
+  /**
+   * SA-1552 PR1: 409, the credit holds less than the payout asks (it was spent, or paid out, after the request). On an
+   * approval the row stays REQUESTED. Nothing written.
+   */
+  REFUND_CREDIT_CHANGED: "REFUND_CREDIT_CHANGED",
+  /**
    * W-1899: PATCH /invoices/:id/payments/:paymentId, 409: status VOID was sent together with a changed amount, method
    * or any other edit field. Void and edit are separate. Nothing written.
    */

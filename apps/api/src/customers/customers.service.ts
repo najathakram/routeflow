@@ -115,6 +115,7 @@ import { lockInvoiceRowsInOrder } from "../regulated/ledger-locks";
 import { advancePaymentData } from "./advance-payment-data";
 import { isLicenceExpired, licenceZone } from "../authorizations/licence-validity";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
+import { repointCustomerRefundsInTx } from "../refunds/refund-writer";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -1723,6 +1724,8 @@ export class CustomersService {
             where: { customerId: secondaryId },
             data: { customerId: primaryId },
           });
+          // SA-1552: refund rows lock before notes and advances, the refund writer's order.
+          await repointCustomerRefundsInTx(tx, tenantId, secondaryId, primaryId);
 
           // Move invoices
           await tx.invoice.updateMany({

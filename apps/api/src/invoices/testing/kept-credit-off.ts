@@ -25,6 +25,7 @@ export function keptCreditOff(): void {
           customerId: "c1",
           advanceIds: [],
           useIds: [],
+          refundIds: [],
           invoiceIds: [invoiceId],
         },
         scopes: new Map([[invoiceId, await counterPay.voidScope(prisma, invoiceId, by)]]),

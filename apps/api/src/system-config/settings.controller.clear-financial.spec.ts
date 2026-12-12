@@ -30,6 +30,8 @@ import { createMockPrisma } from "../testing/prisma-mock";
 // every deleteMany is observable here instead of being invisible at the module boundary.
 
 const MODELS = [
+  // SA-1552 PR1: a refund row FKs the invoice, note and advance (RESTRICT), so it goes first.
+  "customerRefund",
   "invoicePayment",
   "invoiceItem",
   // SA-1050 A-1: the write-off events FK the invoice ON DELETE RESTRICT, so the wipe clears them first.
@@ -55,6 +57,7 @@ const MODELS = [
 ] as const;
 
 const PARENT_MODELS = [
+  "customerRefund",
   "invoice",
   // W-1483 P2: carries tenantId directly (NOT NULL), so it is a tenant-owned parent here, not a NULL-tenant child.
   "purchaseOrderChargePosting",
@@ -308,6 +311,17 @@ describe("SettingsController#clearFinancialData — DELETE /settings/financial-d
       if (!CHILD_FK[m]) continue;
       expect(rows[m].map((r) => r.id)).not.toContain(`${m}-a`);
     }
+  });
+
+  it("SA-1552 PR1: the wipe deletes the tenant's refund rows before invoice payments, invoices and credit notes", async () => {
+    const { prisma } = makeFakeStore("tenant-a");
+    const controller = await buildController(prisma);
+    await callClearFinancialData(controller, { confirmTenantId: "tenant-a" });
+    const at = (m: (typeof MODELS)[number]) =>
+      deleteManyMocks(prisma)[m].deleteMany.mock.invocationCallOrder[0];
+    expect(at("customerRefund")).toBeDefined();
+    for (const later of ["invoicePayment", "invoice", "creditNote"] as const)
+      expect(at("customerRefund")).toBeLessThan(at(later));
   });
 
   it("R-597 F5: the wipe writes one tenant.financial-data-cleared row for the caller's tenant, inside the wipe's transaction", async () => {

@@ -206,6 +206,7 @@ export function createMockPrisma(): MockPrisma {
     paymentCounter: modelProxy(),
     creditNote: modelProxy(),
     advancePayment: modelProxy(),
+    customerRefund: modelProxy(), // SA-1552 PR1: the merge re-points it, the wipe deletes it
     supplierCredit: modelProxy(),
     estimate: modelProxy(),
     estimateItem: modelProxy(),

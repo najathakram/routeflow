@@ -26,6 +26,7 @@ const SET = {
   customerId: "cust-1",
   advanceIds: ["ap-1"],
   useIds: ["u-1"],
+  refundIds: [],
   // the clicked row's invoice and the use's; the group's other row (p-b on inv-b) is read for A3 only
   invoiceIds: ["inv-a", "inv-c"],
 };
@@ -41,7 +42,7 @@ function fakeTx(reread = SET) {
     status: "PAID",
     paidAt: null,
     amount: 1,
-    invoice: { customerId: "cust-1", status: "PAID" },
+    invoice: { customerId: "cust-1", tenantId: "t-1", status: "PAID" },
   });
   return {
     $executeRaw: jest.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -59,6 +60,7 @@ function fakeTx(reread = SET) {
     advancePayment: {
       findMany: jest.fn(async () => reread.advanceIds.map((id) => ({ id }))),
     },
+    customerRefund: { findMany: jest.fn(async () => []) },
   };
 }
 

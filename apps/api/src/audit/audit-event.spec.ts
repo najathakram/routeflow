@@ -190,7 +190,7 @@ describe("writeAuditEvent: refusals write nothing (T1, R2; L-202 no fail-open)",
     await refused(
       {
         tenantId: "t-acme",
-        action: "refund.requested", // still reserved for SA-1552 (W-1503 K2a flipped payment.recorded-by-support)
+        action: "refund.voided", // still reserved (SA-1552 row 39; PR1 flipped requested, decided and paid)
         entity: { type: "payment", id: "p-1" },
         actor: staff,
         before: null,

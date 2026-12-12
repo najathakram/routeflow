@@ -20,6 +20,7 @@ import {
   reverseAdvanceBalanceInTx,
 } from "../customers/advance-balance-write";
 import type { PrismaService } from "../prisma/prisma.service";
+import { paidRefundIdsOfAdvances } from "../refunds/refund-reader";
 import { counterPay, type CounterPaymentScope, type TillUser } from "./counter-payment-guard";
 import * as payAudit from "./payment-audit";
 import type { WrittenOffDoor } from "./written-off-rule";
@@ -64,6 +65,7 @@ export const KEPT_CREDIT_UNDO_MAX_USES = 100;
  */
 export const KEPT_CREDIT_SPEND_SITES = [
   "customers/customers.service.ts#applyAdvancePaymentToInvoiceLocked",
+  "refunds/refund-writer.ts#payOutInTx",
 ] as const;
 
 type Row = {
@@ -76,7 +78,7 @@ type Row = {
   paymentGroupId: string | null;
   paidAt: Date | string | null;
   amount: unknown;
-  invoice: { customerId: string; status: string };
+  invoice: { customerId: string; tenantId: string; status: string };
 };
 const ROW_SELECT = {
   id: true,
@@ -87,7 +89,7 @@ const ROW_SELECT = {
   paymentGroupId: true,
   paidAt: true,
   amount: true,
-  invoice: { select: { customerId: true, status: true } },
+  invoice: { select: { customerId: true, tenantId: true, status: true } },
 } as const;
 
 /** The affected set of one undo: ids only, so the unlocked read and the locked re-read compare as one string. */
@@ -97,6 +99,8 @@ export interface KeptCreditSet {
   advanceIds: string[];
   /** The live ADVANCE rows that spend those advances. */
   useIds: string[];
+  /** The PAID refunds of those advances (SA-1552: a cash payout of kept credit), so a landing refund changes the set. */
+  refundIds: string[];
   /** The clicked row's invoice and every use's invoice, sorted. */
   invoiceIds: string[];
 }
@@ -140,6 +144,11 @@ export async function readKeptCreditSet(db: Db, paymentId: string): Promise<Kept
     customerId: clicked.invoice.customerId,
     advanceIds: ids(advances),
     useIds: ids(uses),
+    refundIds: await paidRefundIdsOfAdvances(
+      db,
+      clicked.invoice.tenantId,
+      advances.map((a) => a.id),
+    ),
     invoiceIds: [...new Set([clicked, ...uses].map((r) => r.invoiceId))].sort(),
   };
 }

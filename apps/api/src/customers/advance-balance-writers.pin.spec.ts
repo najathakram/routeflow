@@ -74,6 +74,12 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
     reason: "W-1554: the run reversal, conditional on the balance and reference it read",
   },
   {
+    id: "refunds/refund-writer.ts#payOutInTx",
+    calls: 1,
+    reason:
+      "SA-1552 PR1: a credit payout, refused (409 ADVANCE_BALANCE_CHANGED) when the balance fell below it",
+  },
+  {
     id: "credit-notes/credit-notes.service.ts#restoreAdvanceFromPaymentInTx",
     calls: 1,
     reason: "B315 shrink pass: capped LEAST(amount, balance + x), refused on a reversed advance",
