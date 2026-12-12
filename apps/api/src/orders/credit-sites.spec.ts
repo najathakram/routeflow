@@ -453,6 +453,16 @@ describe("credit sites (W-1963 C1b)", () => {
         CREDIT_REFUSED_EDIT_COPY,
       ],
     ];
+    // The structured `action` each class's refusal carries (an edit site reads "edit"): the web picks its sentence by it.
+    const REFUSED_ACTION: Record<string, string> = {
+      create: "order",
+      edit: "edit",
+      "at-door": "edit",
+      "change-request": "edit",
+      raise: "edit",
+      "plain issue": "invoice",
+      "bulk price adjustment": "edit",
+    };
     const asRequest = <T>(role: string | null, fn: () => Promise<T>) =>
       role ? runWithImpersonation(null, fn, "u1", role) : fn();
 
@@ -463,9 +473,13 @@ describe("credit sites (W-1963 C1b)", () => {
     ])("a refusal read by %s", (_label, role) => {
       it.each(CLASSES)(
         "%s: the 409 carries no figures and one generic sentence",
-        async (_n, drive, copy) => {
+        async (className, drive, copy) => {
           const body = await refusalOf(asRequest(role, () => drive(build("block"))));
-          expect(body).toEqual({ code: "CREDIT_LIMIT_REFUSED", message: expect.any(String) });
+          expect(body).toEqual({
+            code: "CREDIT_LIMIT_REFUSED",
+            message: expect.any(String),
+            action: REFUSED_ACTION[className],
+          });
           expect(body.message).toBe(copy);
           expect(JSON.stringify(body)).not.toMatch(/\d/);
         },

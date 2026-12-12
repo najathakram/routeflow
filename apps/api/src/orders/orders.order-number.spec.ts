@@ -419,6 +419,7 @@ describe("OrdersService.create — B587 order-number generation", () => {
       expect(err.getResponse()).toEqual({
         code: "CREDIT_LIMIT_REFUSED",
         message: expect.stringContaining("can't be placed right now"),
+        action: "order",
       });
       expect(prisma.order.create).not.toHaveBeenCalled();
       expect(prisma.tenantTransaction).not.toHaveBeenCalled(); // refused before the stock transaction

@@ -10,7 +10,8 @@ import { useCreditLimitGuard } from "./CreditLimitGuardDialog";
  * figure dialog; it reads as the api's sentence, with no "$0.00". Office roles still get the figure dialog.
  */
 const refusal = (data: Record<string, unknown>) => ({ response: { status: 409, data } });
-const SENTENCE = "This order can't be changed right now. Please contact your account manager.";
+const PLACE = "This order can't be placed right now. Please contact your account manager.";
+const EDIT = "This order can't be changed right now. Please contact your account manager.";
 
 function Probe({ err }: { err: unknown }) {
   const credit = useCreditLimitGuard("cust-1");
@@ -28,17 +29,28 @@ function Probe({ err }: { err: unknown }) {
 }
 
 describe("CREDIT_LIMIT_REFUSED on the web", () => {
-  it("renders the server's sentence, opens no figure dialog and shows no $0.00", () => {
-    const err = refusal({ code: "CREDIT_LIMIT_REFUSED", message: SENTENCE });
+  it("a place refusal renders the fixed placed sentence, opens no figure dialog, never the server's text", () => {
+    const err = refusal({ code: "CREDIT_LIMIT_REFUSED", action: "order", message: "raw $0.00" });
     const { container } = render(<Probe err={err} />);
-    expect(screen.getByTestId("toast").textContent).toBe(SENTENCE);
-    expect(container.textContent).not.toMatch(/\$0\.00|Would be|limit \$/i);
+    expect(screen.getByTestId("toast").textContent).toBe(PLACE);
+    expect(container.textContent).not.toMatch(/\$0\.00|raw|Would be|limit \$/i);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("an unknown message falls back to the placed sentence, never a figure", () => {
+  it("an edit refusal renders the fixed changed sentence, never the server's text", () => {
+    const err = refusal({ code: "CREDIT_LIMIT_REFUSED", action: "edit", message: "raw $0.00" });
+    const { container } = render(<Probe err={err} />);
+    expect(screen.getByTestId("toast").textContent).toBe(EDIT);
+    expect(container.textContent).not.toMatch(/\$0\.00|raw/i);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("an unknown or absent action gets the placed sentence", () => {
+    expect(
+      codedToastCopy(refusal({ code: "CREDIT_LIMIT_REFUSED", action: "nope", message: EDIT })),
+    ).toBe(PLACE);
     expect(codedToastCopy(refusal({ code: "CREDIT_LIMIT_REFUSED", message: "raw $0.00" }))).toBe(
-      "This order can't be placed right now. Please contact your account manager.",
+      PLACE,
     );
   });
 
