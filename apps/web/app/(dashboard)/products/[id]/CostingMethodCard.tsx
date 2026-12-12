@@ -35,23 +35,24 @@ export function CostingMethodCard({
   // The choice in flight: held while the confirm dialog is open and while the save runs, cleared on cancel or error.
   const [choice, setChoice] = React.useState<SelectableCostingMethod | null>(null);
   const [asking, setAsking] = React.useState(false);
+  const mounted = React.useRef(true);
+  React.useEffect(() => () => void (mounted.current = false), []);
   const standardOk = hasStandardCost(product.standardCost);
   const label = COSTING_METHOD_OPTIONS.find((o) => o.value === saved)?.label ?? saved;
 
   const save = (method: SelectableCostingMethod) => {
     setChoice(method);
-    updateProduct.mutate(
-      { id: product.id, costingMethod: method },
-      {
-        onSuccess: () => setChoice(null),
-        onError: (e: any) => {
-          setChoice(null);
-          ownedErrorToast(toast, e, () => ({
-            title: "Failed to change costing method",
-            description: genericToastCopy(e),
-            variant: "error",
-          }));
-        },
+    // mutateAsync, not mutate's per-call callbacks: those are skipped once the card is unmounted, and a failure
+    // after the staff left the page must still be told. State is touched only while mounted.
+    updateProduct.mutateAsync({ id: product.id, costingMethod: method }).then(
+      () => mounted.current && setChoice(null),
+      (e: unknown) => {
+        if (mounted.current) setChoice(null);
+        ownedErrorToast(toast, e, () => ({
+          title: "Failed to change costing method",
+          description: genericToastCopy(e),
+          variant: "error",
+        }));
       },
     );
   };

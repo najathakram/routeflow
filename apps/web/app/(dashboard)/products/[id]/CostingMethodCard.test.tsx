@@ -12,7 +12,7 @@ import { CostingMethodCard } from "./CostingMethodCard";
 const mutate = jest.fn();
 jest.mock("@/lib/api/products", () => ({
   ...jest.requireActual("@/lib/api/products"),
-  useUpdateProduct: () => ({ mutate, isPending: false }),
+  useUpdateProduct: () => ({ mutateAsync: mutate, isPending: false }),
 }));
 const toast = jest.fn();
 jest.mock("@routeflow/ui/web", () => ({
@@ -47,6 +47,7 @@ const choose = (value: string) => userEvent.selectOptions(picker(), value);
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mutate.mockResolvedValue({});
 });
 
 describe("CostingMethodCard (W-1964)", () => {
@@ -140,13 +141,11 @@ describe("CostingMethodCard (W-1964)", () => {
   });
 
   it("f. a refused save toasts the error and the select returns to the saved value", async () => {
-    mutate.mockImplementation((_vars: unknown, opts: any) =>
-      opts?.onError?.({
-        response: {
-          data: { code: "COSTING_METHOD_RETIRED", message: "FIFO and LIFO costing are retired." },
-        },
-      }),
-    );
+    mutate.mockRejectedValue({
+      response: {
+        data: { code: "COSTING_METHOD_RETIRED", message: "FIFO and LIFO costing are retired." },
+      },
+    });
     setup({ hasStock: false, costingMethod: "AVCO" });
     await choose("LAST_COST");
     await waitFor(() => expect(toast).toHaveBeenCalled());
@@ -160,7 +159,7 @@ describe("CostingMethodCard (W-1964)", () => {
   });
 
   const failWith = async (err: unknown) => {
-    mutate.mockImplementation((_vars: unknown, opts: any) => opts?.onError?.(err));
+    mutate.mockRejectedValue(err);
     setup({ hasStock: false, costingMethod: "AVCO" });
     await choose("LAST_COST");
   };

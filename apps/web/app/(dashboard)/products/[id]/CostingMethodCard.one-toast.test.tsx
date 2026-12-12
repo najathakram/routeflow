@@ -51,4 +51,26 @@ describe("CostingMethodCard: one toast per failed save", () => {
     await waitFor(() => expect(global).toHaveBeenCalledTimes(1));
     expect(local).not.toHaveBeenCalled();
   });
+
+  it("the page is left before the save fails: the card still toasts once", async () => {
+    let reject: (e: unknown) => void = () => undefined;
+    patch.mockReturnValue(new Promise((_, r) => (reject = r)));
+    const global = jest.fn();
+    const queryClient = queryClientWithGlobalErrorToast(global);
+    const { unmount } = renderWithProviders(<CostingMethodCard product={product} canEdit />, {
+      queryClient,
+    });
+    await userEvent.selectOptions(screen.getByRole("combobox"), "LAST_COST");
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    unmount();
+    reject(refusal(400, { code: "COSTING_METHOD_RETIRED" }));
+    await waitFor(() => expect(local).toHaveBeenCalledTimes(1));
+    expect(local).toHaveBeenCalledWith({
+      title: "Failed to change costing method",
+      description:
+        "FIFO and LIFO costing are retired. Pick average cost, standard cost or last cost.",
+      variant: "error",
+    });
+    expect(global).not.toHaveBeenCalled();
+  });
 });
