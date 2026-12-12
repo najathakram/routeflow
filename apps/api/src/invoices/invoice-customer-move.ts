@@ -23,6 +23,8 @@ import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { judgeCreditAt, resolveCreditMode, type ResolvedCreditMode } from "../orders/credit-sites";
 import { PolicyService } from "../policy/policy.service";
+import { FeatureConfigService } from "../billing/feature-config.service";
+import { assertChangeCustomerOn } from "./change-customer-switch";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { CLEARED_OVERRIDE_STAMP } from "../common/restriction-override-columns";
 import { withAdvisoryLocks } from "../common/db-locks";
@@ -959,6 +961,8 @@ export class InvoiceCustomerMove {
     /** W-1963 C2: read the credit mode so a move that takes the new customer over the limit is recorded (never refused). */
     @Optional() private readonly policies?: PolicyService,
     @Optional() private readonly entitlements?: EntitlementsService,
+    /** W-1954 A3: the `invoice_change_customer` switch; absent (a spec) reads as on. */
+    @Optional() private readonly featureConfig?: FeatureConfigService,
   ) {}
 
   /** The mode, resolved BEFORE the transaction; unreadable or unwired reads as not judged. */
@@ -979,9 +983,14 @@ export class InvoiceCustomerMove {
 
   async move(id: string, dto: ChangeInvoiceCustomerDto, user: JwtPayload) {
     const tenantId = iGate.tenantId(this.prisma);
+    // W-1954 A3: the switch is read first (nothing else is read for a refused request); SUPER_ADMIN and an exact Undo pass.
+    await assertChangeCustomerOn(this.featureConfig, tenantId, user, !!dto.undoOf);
     // Fast refusal on the pre-read; the authoritative one is judged on the LOCKED row below.
     const admin = isAdminInTenant(user, this.prisma.getTenantId());
     const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto, admin);
+    // A named Undo that does not exactly reverse the last move is a plain move: the switch judges it again.
+    if (dto.undoOf)
+      await assertChangeCustomerOn(this.featureConfig, tenantId, user, !!pre.facts.undoExempt);
     // W-1913 PR-B (owner W-1909 ruling): a delivered route order moves for admins only.
     if (pre.facts.order?.routeRunStopId && !admin && user.role !== UserRole.SUPER_ADMIN)
       throw new ForbiddenException("Only an admin can move a delivered route order.");

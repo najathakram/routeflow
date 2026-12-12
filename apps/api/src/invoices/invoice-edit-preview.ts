@@ -400,11 +400,15 @@ async function wouldRefuseOf(
   });
   try {
     const enabled = await issuedEditCreditCheck(creditDeps as any, "ISSUED");
-    await assertIssuedRaiseCredit(db, a.locked.invoice, enabled, a.change.newTotal);
+    await assertIssuedRaiseCredit(db, a.locked.invoice, enabled, a.change.newTotal, true);
     return null;
   } catch (e) {
     const body = e instanceof ConflictException ? (e.getResponse() as any) : null;
-    if (body?.code !== API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED) throw e;
+    if (
+      body?.code !== API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED &&
+      body?.code !== API_ERROR_CODES.CREDIT_LIMIT_REFUSED
+    )
+      throw e;
     // The figures are the refusal's own: a hidden figure stays absent (never coerced to NaN).
     return {
       reason: String(body.code),

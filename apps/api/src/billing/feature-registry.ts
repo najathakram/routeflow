@@ -1637,6 +1637,91 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     },
   },
   {
+    key: "invoice_change_customer",
+    grant: { override: false, plan: false, mode: true },
+    nature: { purpose: "business", category: "hand_over" },
+    keywords: ["change customer", "move invoice", "wrong customer", "bill to"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff: "Staff can't move an invoice to another customer, so support makes the move.",
+    /** W-1954 A1d: the setting a "needs setup" row points to. */
+    setupSetting: "Change customer: leave on, or turn off for this business",
+    kind: "boolean",
+    area: "sales",
+    label: "Let staff move an invoice to another customer",
+    description:
+      "Lets staff move an invoice to another customer. Off hides Change customer; support can still move one.",
+    gate: {
+      via: "none",
+      state: "none",
+      added: "2026-12-12",
+      routes: [],
+      grantPath: NEW_ROW_GRANT_PATH,
+      backfill: NEW_ROW_BACKFILL,
+    },
+    billing: { skus: [], selfService: false },
+    // Owner ruling 2026-12-11 (pricing Dec 10, box 8a): on for every client. A gate of `none` on a mode row, never a plan
+    // flag, so a LITE business keeps it (plan-flag-policy.ts always enforces LITE).
+    defaultGranted: true,
+    // No row (or "on") keeps today's behavior; only an explicit "off" refuses a tenant user's move. Read once, by change-customer-switch.ts.
+    config: {
+      fallbackMode: "unset",
+      editableBy: "platform",
+      modes: {
+        unset: {
+          label: "Not configured (today's behavior)",
+          available: true,
+          lifecycle: "ga",
+          settings: [],
+        },
+        on: { label: "On", available: true, lifecycle: "ga", settings: [] },
+        off: { label: "Off", available: true, lifecycle: "ga", settings: [] },
+      },
+    },
+  },
+  {
+    key: "sale_active_customers_only",
+    grant: { override: false, plan: false, mode: true },
+    nature: { purpose: "business", category: "hand_over" },
+    keywords: ["inactive customers", "active customers", "new sale", "customer picker"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "A new sale lists inactive customers too, so staff can sell to an account that was switched off.",
+    /** W-1954 A1d: the setting a "needs setup" row points to. */
+    setupSetting: "Active customers only: leave on, or turn off for this business",
+    kind: "boolean",
+    area: "sales",
+    label: "New sales show active customers only",
+    description:
+      "New sales list active customers only. Off lists inactive customers too; payments, returns and credit memos are unchanged.",
+    gate: {
+      via: "none",
+      state: "none",
+      added: "2026-12-12",
+      routes: [],
+      grantPath: NEW_ROW_GRANT_PATH,
+      backfill: NEW_ROW_BACKFILL,
+    },
+    billing: { skus: [], selfService: false },
+    // Owner ruling 2026-12-11 (pricing Dec 10, box 8a): on for every client. A gate of `none` on a mode row, never a plan
+    // flag, so a LITE business keeps it (plan-flag-policy.ts always enforces LITE).
+    defaultGranted: true,
+    // No row (or "on") keeps today's behavior (active only); "off" lists inactive too. Advisory: the pickers filter, the server does not refuse a sale to an inactive customer (LATER).
+    config: {
+      fallbackMode: "unset",
+      editableBy: "platform",
+      modes: {
+        unset: {
+          label: "Not configured (today's behavior)",
+          available: true,
+          lifecycle: "ga",
+          settings: [],
+        },
+        on: { label: "On", available: true, lifecycle: "ga", settings: [] },
+        off: { label: "Off", available: true, lifecycle: "ga", settings: [] },
+      },
+    },
+  },
+  {
     key: "import_opening_balances",
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "commercial", category: "office_tools" },

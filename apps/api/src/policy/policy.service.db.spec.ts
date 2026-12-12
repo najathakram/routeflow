@@ -134,6 +134,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     ) =>
       inTenant(t.tenantId, () =>
         svc.set({
+          actorKind: "customer",
           tenantId: t.tenantId,
           key: PROBE,
           scopeType,
@@ -161,6 +162,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     // A real pilot key: CUSTOMER over TENANT through the same path.
     await inTenant(t.tenantId, () =>
       svc.set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "credit.approvalThreshold",
         scopeType: "TENANT",
@@ -171,6 +173,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     );
     await inTenant(t.tenantId, () =>
       svc.set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "credit.approvalThreshold",
         scopeType: "CUSTOMER",
@@ -189,6 +192,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     // stored as JSON null (jsonb 'null'), never SQL NULL, and resolves as null, not as "unset".
     await inTenant(t.tenantId, () =>
       svc.set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "credit.approvalThreshold",
         scopeType: "CUSTOMER",
@@ -213,6 +217,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     const svc = fresh();
     const first = await inTenant(t.tenantId, () =>
       svc.set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "orders.driverAtDoorEdit",
         scopeType: "TENANT",
@@ -223,6 +228,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     );
     const second = await inTenant(t.tenantId, () =>
       svc.set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "orders.driverAtDoorEdit",
         scopeType: "TENANT",
@@ -285,6 +291,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
       results = await Promise.all([
         inTenant(t.tenantId, () =>
           a.set({
+            actorKind: "customer",
             tenantId: t.tenantId,
             key: "credit.approvalThreshold",
             scopeType: "TENANT",
@@ -295,6 +302,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
         ),
         inTenant(t.tenantId, () =>
           b.set({
+            actorKind: "customer",
             tenantId: t.tenantId,
             key: "credit.approvalThreshold",
             scopeType: "TENANT",
@@ -325,6 +333,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     const t = await seed();
     await inTenant(t.tenantId, () =>
       fresh().set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "orders.driverAtDoorEdit",
         scopeType: "TENANT",
@@ -366,6 +375,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     const t = await seed();
     await inTenant(t.tenantId, () =>
       fresh().set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "credit.approvalThreshold",
         scopeType: "TENANT",
@@ -406,6 +416,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
 
     await inTenant(t.tenantId, () =>
       svc.set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "orders.driverAtDoorEdit",
         scopeType: "TENANT",
@@ -423,6 +434,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     const who = { id: null, name: "qa-admin", impersonatedBy: "sa-qa" };
     const first = await inTenant(t.tenantId, () =>
       svc.set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "invoicing.priceDisclosure",
         scopeType: "CUSTOMER",
@@ -434,6 +446,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     );
     const second = await inTenant(t.tenantId, () =>
       svc.set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "invoicing.priceDisclosure",
         scopeType: "CUSTOMER",
@@ -445,6 +458,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     );
     await inTenant(t.tenantId, () =>
       svc.clear({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "invoicing.priceDisclosure",
         scopeType: "CUSTOMER",
@@ -505,6 +519,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
     const b = await seed();
     await inTenant(b.tenantId, () =>
       fresh().set({
+        actorKind: "customer",
         tenantId: b.tenantId,
         key: "orders.driverAtDoorEdit",
         scopeType: "TENANT",
@@ -524,6 +539,7 @@ describeDb("PolicyService — real Postgres (SA-138 phase 1)", () => {
 
     const err = await inTenant(a.tenantId, () =>
       fresh().set({
+        actorKind: "customer",
         tenantId: a.tenantId,
         key: "orders.driverAtDoorEdit",
         scopeType: "CUSTOMER",

@@ -1,3 +1,16 @@
+/** The two sentences the api sends in a CREDIT_LIMIT_REFUSED body (no figures); anything else falls back to the first. */
+export const CREDIT_REFUSED_SENTENCES: readonly string[] = [
+  "This order can't be placed right now. Please contact your account manager.",
+  "This order can't be changed right now. Please contact your account manager.",
+];
+
+/** The sentence for a CREDIT_LIMIT_REFUSED body: the api's own words when they are one of the two, never a figure. */
+export function creditRefusedSentence(message: unknown): string {
+  return typeof message === "string" && CREDIT_REFUSED_SENTENCES.includes(message)
+    ? message
+    : CREDIT_REFUSED_SENTENCES[0];
+}
+
 const usd = (n: unknown): string | null =>
   typeof n === "number" && Number.isFinite(n) && n >= 0 ? `$${n.toFixed(2)}` : null;
 

@@ -20,10 +20,13 @@ export function SectionList({
   facts,
   current,
   onPick,
+  badges = {},
 }: {
   facts: SetupFacts;
   current: SetupSectionKey;
   onPick: (key: SetupSectionKey) => void;
+  /** Unsaved changes per section: only the section a staged control lives in gets a badge. */
+  badges?: Partial<Record<SetupSectionKey, number>>;
 }) {
   return (
     <nav className="su-seclist" aria-label="Sections">
@@ -42,6 +45,11 @@ export function SectionList({
             <span className="su-sec-n">{title}</span>
             <ChevronRight className="su-chev" aria-hidden />
             {value ? <span className="su-sec-v">{value}</span> : null}
+            {badges[key] ? (
+              <span className="su-badge" role="img" aria-label={`${badges[key]} not saved`}>
+                {badges[key]}
+              </span>
+            ) : null}
           </button>
         );
       })}

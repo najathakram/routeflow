@@ -68,6 +68,7 @@ export class SettingsInventoryService {
         value,
         reason,
         actor: actorOf(user),
+        actorKind: "customer",
       });
     }
     return this.get();

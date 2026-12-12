@@ -1,5 +1,6 @@
 import * as React from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/test-utils/render";
 import { fmtDate } from "@/lib/formatting";
 import { readOnlyRefusalCopy } from "@/lib/read-only-refusal";
@@ -631,6 +632,40 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       await submitMove();
       expect(screen.getByRole("alert")).toHaveTextContent(sentence);
       expect(screen.getByRole("alert")).not.toHaveTextContent("RAW SERVER TEXT");
+    },
+  );
+
+  it.each([
+    ["invoice", undefined],
+    ["order", "order"],
+  ] as const)(
+    "W-1954: with the switch turned off a move says so, has no retry, and re-reads the switch on close (%s dialog)",
+    async (_name, from) => {
+      const spy = jest.spyOn(QueryClient.prototype, "invalidateQueries");
+      mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+        h.onError({
+          response: { status: 409, data: { code: "CHANGE_CUSTOMER_OFF", message: "RAW" } },
+        }),
+      );
+      renderWithProviders(
+        <ChangeCustomerDialog
+          open
+          onClose={jest.fn()}
+          invoice={invoice}
+          from={from}
+          onNextStep={jest.fn()}
+        />,
+      );
+      await submitMove();
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(
+        "Changing the customer is turned off for this business. Ask support to make the change.",
+      );
+      expect(alert).not.toHaveTextContent(/try again|RAW/i);
+      expect(spy).not.toHaveBeenCalled(); // re-read only when the user closes, so the sentence stays readable
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(spy).toHaveBeenCalledWith({ queryKey: expect.arrayContaining(["features"]) });
+      spy.mockRestore();
     },
   );
 

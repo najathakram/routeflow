@@ -99,7 +99,7 @@ describe("C-2 send: a plain invoice's issue is the order-create enforcement poin
   it("no principal (an automatic send): the generic denial, no figures", async () => {
     const { deps } = db({ mode: "block", limit: 1000, invoice: row(200) });
     const body = await refusal(assertPlainInvoiceSendCredit(deps, draft, null));
-    expect(body.code).toBe("CREDIT_LIMIT_EXCEEDED");
+    expect(body.code).toBe("CREDIT_LIMIT_REFUSED");
     expect(body.limit).toBeUndefined();
   });
 

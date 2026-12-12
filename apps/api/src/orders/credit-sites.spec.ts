@@ -132,6 +132,14 @@ describe("credit sites (W-1963 C1b)", () => {
     await expect(assertIssuedRaiseCredit(d.db, plain, check, 100 + OVER)).resolves.toBeUndefined();
   });
 
+  it("watch, a preview (a read-only look): the verdict is watch and nothing is logged", async () => {
+    const d = build("watch");
+    await expect(
+      judge(d, "invoice.raise", facts({ preview: true } as never) as never),
+    ).resolves.toBe("watch");
+    expect(d.logger.warn).not.toHaveBeenCalled();
+  });
+
   it("block: every take site that exists at this slice refuses", async () => {
     for (const site of TAKE_SITES) {
       const d = build("block");
@@ -161,8 +169,9 @@ describe("credit sites (W-1963 C1b)", () => {
     const edit = build();
     const check = await issuedEditCreditCheck(() => edit as never, "ISSUED");
     const plain = { customerId: CUSTOMER, orderId: null, total: 100 };
+    // (no request role here, so the refusal is the figure-less one)
     expect((await refusalOf(assertIssuedRaiseCredit(edit.db, plain, check, 100 + OVER))).code).toBe(
-      "CREDIT_LIMIT_EXCEEDED",
+      "CREDIT_LIMIT_REFUSED",
     );
     // A new order, a draft promotion and a plain invoice's issue are not judged: nothing else is read.
     for (const site of ["order.create", "order.promote", "invoice.issue"] as const) {
@@ -297,7 +306,7 @@ describe("credit sites (W-1963 C1b)", () => {
 
     it("a CUSTOMER principal's refused edit carries no limit and no counted figure", async () => {
       const body = await refusalOf(refused({ role: "CUSTOMER" }));
-      expect(body.code).toBe("CREDIT_LIMIT_EXCEEDED");
+      expect(body.code).toBe("CREDIT_LIMIT_REFUSED");
       expect(body).not.toHaveProperty("limit");
       expect(body).not.toHaveProperty("exposure");
       expect(JSON.stringify(body)).not.toMatch(/\d/); // no number anywhere in the body
@@ -305,7 +314,7 @@ describe("credit sites (W-1963 C1b)", () => {
 
     it("a DRIVER principal's refusal carries no limit and no counted figure", async () => {
       const body = await refusalOf(refused({ role: "DRIVER" }));
-      expect(body.code).toBe("CREDIT_LIMIT_EXCEEDED");
+      expect(body.code).toBe("CREDIT_LIMIT_REFUSED");
       expect(body).not.toHaveProperty("limit");
       expect(body).not.toHaveProperty("exposure");
       expect(JSON.stringify(body)).not.toMatch(/\d/);
@@ -456,7 +465,7 @@ describe("credit sites (W-1963 C1b)", () => {
         "%s: the 409 carries no figures and one generic sentence",
         async (_n, drive, copy) => {
           const body = await refusalOf(asRequest(role, () => drive(build("block"))));
-          expect(body).toEqual({ code: "CREDIT_LIMIT_EXCEEDED", message: expect.any(String) });
+          expect(body).toEqual({ code: "CREDIT_LIMIT_REFUSED", message: expect.any(String) });
           expect(body.message).toBe(copy);
           expect(JSON.stringify(body)).not.toMatch(/\d/);
         },

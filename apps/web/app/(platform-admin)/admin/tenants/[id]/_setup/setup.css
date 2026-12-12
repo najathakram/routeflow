@@ -16,6 +16,8 @@
   --su-accent-tint: rgb(99 102 241 / 0.18);
   --su-on-tx: #4ade80;
   --su-unsaved: #fbbf24;
+  --su-unsaved-tint: rgb(251 191 36 / 0.14);
+  --su-on: #16a34a; /* green-600: the On switch */
   --su-white: #ffffff;
   --su-r-ctl: 6px;
   --su-r-card: 10px;
@@ -384,5 +386,317 @@
   .su *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Features rows (A2b): one row component, one line at 1101 px and wider */
+.su-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--su-ctl-edge);
+  border-radius: var(--su-r-ctl);
+  background: var(--su-page);
+  color: var(--su-tx-2);
+}
+.su-find input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  background: transparent;
+  border: 0;
+  color: var(--su-tx-strong);
+  font: inherit;
+}
+.su-find input:focus-visible {
+  outline: 0;
+}
+.su-find:focus-within {
+  outline: 2px solid var(--su-accent-tx);
+  outline-offset: 2px;
+}
+.su-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+.su-fchip {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--su-ctl-edge);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--su-tx-strong);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.su-fchip[aria-pressed="true"] {
+  background: var(--su-accent-tint);
+  border-color: var(--su-accent-edge);
+}
+.su-hint {
+  color: var(--su-tx-2);
+  margin-bottom: 16px;
+}
+.su-gh {
+  margin: 24px 0 8px;
+  font-size: var(--su-fs-sm);
+  font-weight: 500;
+  color: var(--su-tx-2);
+}
+.su-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--su-card);
+  border: 1px solid var(--su-edge);
+  border-radius: var(--su-r-card);
+}
+.su-row {
+  border-top: 1px solid var(--su-line);
+  padding: 0 16px;
+}
+.su-row:first-child {
+  border-top: 0;
+}
+.su-row[data-staged="true"] {
+  border-left: 3px solid var(--su-unsaved);
+}
+.su-line {
+  display: grid;
+  grid-template-columns: 46% minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  min-height: var(--su-row-h);
+}
+.su-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 4px;
+  background: none;
+  border: 0;
+  border-radius: var(--su-r-ctl);
+  color: var(--su-tx-strong);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.su-name:hover {
+  background: var(--su-raised);
+}
+.su-caret {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  transition: transform 0.15s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.su-name[aria-expanded="true"] .su-caret {
+  transform: rotate(90deg);
+}
+.su-status {
+  display: grid;
+  min-width: 0;
+}
+.su-status .su-note {
+  color: var(--su-tx-2);
+  font-size: var(--su-fs-cap);
+  line-height: 1rem;
+}
+.su-chip-unsaved {
+  justify-self: start;
+  padding: 2px 8px;
+  border: 1px solid var(--su-unsaved);
+  border-radius: 999px;
+  background: var(--su-unsaved-tint);
+  color: var(--su-unsaved);
+  font-weight: 500;
+}
+.su-switch {
+  position: relative;
+  width: 52px;
+  height: 44px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+.su-switch::before {
+  content: "";
+  position: absolute;
+  inset: 8px 0;
+  border-radius: 999px;
+  border: 2px solid var(--su-ctl-edge);
+  background: var(--su-card);
+}
+.su-switch[aria-checked="true"]::before {
+  background: var(--su-on);
+  border-color: var(--su-on);
+}
+.su-knob {
+  position: absolute;
+  top: 12px;
+  left: 6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--su-tx-2);
+  transition: transform 0.15s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.su-switch[aria-checked="true"] .su-knob {
+  transform: translateX(20px);
+  background: var(--su-white);
+}
+.su-stagednote {
+  padding: 0 4px 12px;
+  display: grid;
+  gap: 8px;
+}
+.su-q {
+  display: grid;
+  gap: 8px;
+}
+.su-q-t {
+  font-weight: 500;
+  color: var(--su-tx-strong);
+}
+.su-q-h {
+  color: var(--su-tx-2);
+}
+.su-ends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.su-end {
+  display: grid;
+  min-height: 44px;
+  padding: 4px 12px;
+  border: 1px solid var(--su-ctl-edge);
+  border-radius: var(--su-r-ctl);
+  background: transparent;
+  color: var(--su-tx-strong);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.su-end small {
+  color: var(--su-tx-2);
+  font-size: var(--su-fs-cap);
+  font-weight: 400;
+}
+.su-details {
+  margin: 0;
+  padding: 0 4px 12px 28px;
+  display: grid;
+  gap: 4px;
+}
+.su-details dt {
+  color: var(--su-tx-2);
+  font-weight: 500;
+}
+.su-details dd {
+  margin: 0 0 8px;
+}
+.su-none {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 16px 0;
+}
+.su-badge {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--su-unsaved);
+  color: var(--su-page);
+  font-weight: 600;
+  text-align: center;
+}
+.su-bar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 12px 16px;
+  border: 1px solid var(--su-ctl-edge);
+  border-radius: var(--su-r-card);
+  background: var(--su-raised);
+}
+.su-bar p {
+  flex: 1;
+  color: var(--su-tx-strong);
+  font-weight: 500;
+}
+.su-primary {
+  background: var(--su-accent);
+  border-color: var(--su-accent-edge);
+  color: var(--su-white);
+  font-weight: 600;
+}
+.su-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.su-discard {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  color: var(--su-tx);
+}
+.su-cancel {
+  display: none;
+  min-height: 44px;
+  padding: 0 8px;
+  background: none;
+  border: 0;
+  color: var(--su-accent-tx);
+  font: inherit;
+  cursor: pointer;
+}
+@media (max-width: 767px) {
+  .su-cancel {
+    display: inline-flex;
+    align-items: center;
+  }
+  .su[data-bar="true"] {
+    padding-bottom: 9rem; /* the fixed bar's height, so it never covers the staged sentence */
+  }
+  .su-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 8px;
+  }
+  .su-status {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding: 0 4px 12px;
+  }
+  .su-bar {
+    position: fixed;
+    inset: auto 8px 8px;
+    flex-wrap: wrap;
+  }
+  .su-bar p {
+    flex-basis: 100%;
+  }
+  .su-bar .su-btn {
+    flex: 1;
   }
 }

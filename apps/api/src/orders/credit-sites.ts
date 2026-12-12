@@ -193,7 +193,7 @@ export function buildCreditRefusal(
 ): ConflictException {
   if (!figures)
     return new ConflictException({
-      code: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
+      code: API_ERROR_CODES.CREDIT_LIMIT_REFUSED,
       message: over.action === "edit" ? CREDIT_REFUSED_EDIT_COPY : CREDIT_REFUSED_PLACE_COPY,
     });
   return new ConflictException({
@@ -257,6 +257,8 @@ export interface CreditFacts {
   moved?: boolean;
   /** Who a record names (the caller knows better than the request context, e.g. a till session). */
   actor?: { userId?: string | null; impersonatedBy?: string | null };
+  /** A read-only look (the What changes preview): nothing is logged, and a later watch record skips it. */
+  preview?: boolean;
 }
 
 /**
@@ -303,6 +305,7 @@ export async function judgeCreditAt(
         { action: row.action, limit, exposure },
         creditFiguresVisible(facts.principal),
       );
+    if (facts.preview) return "watch"; // a read-only look: no line, no block, no record
     const hit: CreditWatchHit = {
       site,
       customerId: facts.customerId,
@@ -348,9 +351,8 @@ export async function judgeCreditPoint(
   site: CreditSiteName,
   deps: CreditEnforcementDeps,
   p: CreditPointParams & { tenantId: string | null | undefined },
-  /** The caller records the hit itself (a create: the order does not exist yet). Absent: recorded here against `excludeOrderId`. */
-  onWatch?: (hit: CreditWatchHit) => void,
 ): Promise<CreditVerdict> {
+  const { onWatch, ...facts } = p; // onWatch set: the caller records the hit; absent: recorded here against `excludeOrderId`
   const row = siteRow(site);
   const tenantId = p.tenantId;
   if (!tenantId) return "allow";
@@ -376,7 +378,7 @@ export async function judgeCreditPoint(
       onWatch,
       record: onWatch ? undefined : deps.prisma,
     },
-    p,
+    facts,
   );
 }
 

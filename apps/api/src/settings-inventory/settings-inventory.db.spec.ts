@@ -185,6 +185,7 @@ describeDb("settings/inventory — real Postgres (WS9)", () => {
     const t = await seed();
     await inTenant(t.tenantId, () =>
       policies.set({
+        actorKind: "customer",
         tenantId: t.tenantId,
         key: "orders.buyerOversell",
         scopeType: "CUSTOMER",

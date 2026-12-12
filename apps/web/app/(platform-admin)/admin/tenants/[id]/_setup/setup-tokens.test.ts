@@ -68,7 +68,7 @@ describe("Setup tokens (W-1954 A2a)", () => {
         .matchAll(/([^{}]+)\{([^{}]*)\}/g),
     ];
     const users = rules.filter(([, , body]) => body.includes("var(--su-line)"));
-    const DIVIDERS = [".su-cell", ".su-meta", ".su-fact", ".su-skel"];
+    const DIVIDERS = [".su-cell", ".su-meta", ".su-fact", ".su-skel", ".su-row"];
     expect(users.length).toBeGreaterThan(0);
     for (const [, selector, body] of users) {
       const sel = selector.trim().replace(/\s+/g, " ");

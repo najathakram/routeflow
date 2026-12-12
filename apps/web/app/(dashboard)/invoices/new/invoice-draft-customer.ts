@@ -26,7 +26,12 @@ export async function alignDraftCustomer(args: {
     const moved = await move({ customerId: pickedId, expectedUpdatedAt: draft.token ?? "" });
     return { id: draft.id, token: moved?.updatedAt };
   } catch (err) {
-    if ((err as any)?.response?.data?.code !== API_ERROR_CODES.INVOICE_CUSTOMER_MOVE_REFUSED)
+    // W-1954: a business with "move an invoice to another customer" off refuses the move the same way: new draft.
+    const code = (err as any)?.response?.data?.code;
+    if (
+      code !== API_ERROR_CODES.INVOICE_CUSTOMER_MOVE_REFUSED &&
+      code !== API_ERROR_CODES.CHANGE_CUSTOMER_OFF
+    )
       throw err;
     const created = await fresh();
     return { id: created.id, token: created.updatedAt };

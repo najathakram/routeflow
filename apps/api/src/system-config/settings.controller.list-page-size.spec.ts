@@ -58,7 +58,7 @@ describe("SettingsController: listDefaultPageSize (IF-9b)", () => {
 
   it("PATCH 100 stores it under lists.defaultPageSize and GET returns 100", async () => {
     const res = await controller.updateSettings({ listDefaultPageSize: 100 });
-    expect(svc.set).toHaveBeenCalledWith("lists.defaultPageSize", "100");
+    expect(svc.set).toHaveBeenCalledWith("lists.defaultPageSize", "100", "customer");
     expect(res.listDefaultPageSize).toBe(100);
   });
 

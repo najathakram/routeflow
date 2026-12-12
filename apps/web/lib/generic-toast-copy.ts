@@ -34,7 +34,7 @@ import {
   orderBoundCopy,
 } from "./credit-note-error-copy";
 import { activationEndedCopy, activationOverlapsPaidCopy } from "./activation-error-copy";
-import { creditLimitSentence } from "./credit-limit-copy";
+import { creditLimitSentence, creditRefusedSentence } from "./credit-limit-copy";
 import { COUNTER_VOID_ERROR_COPY } from "./counter-void-copy";
 import { IMPORT_REFUSAL_COPY } from "./import-job-copy";
 import { COUNTER_SALE_DAY_CLOSED_COPY, DAY_CLOSED_FOR_PAYMENT_DATE_COPY } from "./day-closed-copy";
@@ -657,6 +657,8 @@ export function codedToastCopy(err: unknown): string | null {
   }
   if (code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED)
     return creditLimitSentence(data.limit, data.exposure);
+  // W-1963: the same refusal told to a reader who may not see the figures: the api's fixed sentence, no number.
+  if (code === API_ERROR_CODES.CREDIT_LIMIT_REFUSED) return creditRefusedSentence(data.message);
   if (code === API_ERROR_CODES.ACTIVATION_PERIOD_ALREADY_ENDED) return activationEndedCopy(err);
   if (code === API_ERROR_CODES.ACTIVATION_OVERLAPS_PAID_PERIOD)
     return activationOverlapsPaidCopy(err);

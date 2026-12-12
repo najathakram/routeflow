@@ -6,7 +6,20 @@ import { ForbiddenException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { ROLES_KEY } from "../auth/decorators/roles.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { PolicyController } from "./policy.controller";
+import { PolicyService } from "./policy.service";
+
+jest.mock("../common/db-locks", () => {
+  const actual = jest.requireActual("../common/db-locks");
+  return {
+    ...actual,
+    withAdvisoryLock: jest.fn(async (_opts: unknown, fn: () => Promise<unknown>) => ({
+      acquired: true,
+      value: await fn(),
+    })),
+  };
+});
 
 const rolesOf = (method: keyof PolicyController) =>
   Reflect.getMetadata(ROLES_KEY, PolicyController.prototype[method]);
@@ -30,6 +43,16 @@ describe("PolicyController roles", () => {
 
 describe("PolicyController behaviour", () => {
   const user = { sub: "u1", username: "admin", tenantId: "t1" } as unknown as JwtPayload;
+
+  it("GET /policies carries editableBy per key", async () => {
+    const svc = { listActive: jest.fn().mockResolvedValue([]) } as any;
+    const res = await new PolicyController(svc).list(user);
+    expect(res.policies).toHaveLength(14);
+    // credit.limitMode (W-1963 C1a) is the one only-we row; every other key is tenant-editable.
+    expect(
+      res.policies.map((p) => [p.key, p.editableBy]).filter(([, by]) => by !== "tenant"),
+    ).toEqual([["credit.limitMode", "platform"]]);
+  });
 
   it("GET lists every registry key with its JSON-schema and only this key's active rows", async () => {
     const svc = {
@@ -106,6 +129,7 @@ describe("PolicyController behaviour", () => {
       value: "replace",
       reason: "why",
       actor: { id: "u1", name: "admin", impersonatedBy: "sa-1" },
+      actorKind: "customer",
     });
   });
 
@@ -119,7 +143,55 @@ describe("PolicyController behaviour", () => {
 });
 
 describe("credit.limitMode is ours to set (W-1963 C1a, R1)", () => {
-  // Goes live with W-1962 W1b, which adds the 403 for a platform-only policy key; at this base PUT /policies/:key
-  // still takes every registry key, so the case is parked rather than faked.
-  it.todo("a tenant ADMIN PUT /policies/credit.limitMode is 403 SETTING_PLATFORM_ONLY");
+  const tx = {
+    policyValue: {
+      findMany: jest.fn(),
+      create: jest.fn(async ({ data }: any) => ({ id: "new-row", ...data })),
+      updateMany: jest.fn(),
+    },
+    auditLog: { create: jest.fn() },
+  };
+  const build = () => {
+    const prisma = {
+      tenantTransaction: jest.fn(async (fn: (t: unknown) => unknown) => fn(tx)),
+      getTenantId: jest.fn().mockReturnValue(null),
+    };
+    return new PolicyService(prisma as never);
+  };
+  const admin = { sub: "u1", username: "admin", tenantId: "t1" } as unknown as JwtPayload;
+  const body = { scopeType: "TENANT", value: "watch", reason: "why" } as any;
+  beforeEach(() => {
+    tx.policyValue.findMany.mockReset().mockResolvedValue([]);
+    tx.policyValue.create.mockClear();
+    tx.auditLog.create.mockReset().mockResolvedValue({});
+  });
+
+  it("a tenant ADMIN PUT /policies/credit.limitMode is 403 SETTING_PLATFORM_ONLY", async () => {
+    const err = await new PolicyController(build()).set(admin, "credit.limitMode", body).then(
+      () => null,
+      (e) => e,
+    );
+    expect(err).toBeInstanceOf(ForbiddenException);
+    expect((err as ForbiddenException).getResponse()).toMatchObject({
+      statusCode: 403,
+      code: API_ERROR_CODES.SETTING_PLATFORM_ONLY,
+    });
+    expect(tx.policyValue.create).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("control: a platform principal writing watch is accepted and stored", async () => {
+    const row = await build().set({
+      tenantId: "t1",
+      key: "credit.limitMode",
+      scopeType: "TENANT",
+      scopeId: null,
+      value: "watch",
+      reason: "why",
+      actor: { id: "sa-1", name: "platform", impersonatedBy: null },
+      actorKind: "platform",
+    });
+    expect(row).toMatchObject({ key: "credit.limitMode", value: "watch" });
+    expect(tx.policyValue.create).toHaveBeenCalledTimes(1);
+  });
 });

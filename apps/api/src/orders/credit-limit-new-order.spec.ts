@@ -168,7 +168,7 @@ describe("judgeCreditPoint at order.create", () => {
       )) as ConflictException;
       expect(error).toBeInstanceOf(ConflictException);
       expect(error.getResponse()).toEqual({
-        code: "CREDIT_LIMIT_EXCEEDED",
+        code: "CREDIT_LIMIT_REFUSED",
         message: "This order can't be placed right now. Please contact your account manager.",
       });
     },
