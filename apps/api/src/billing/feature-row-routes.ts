@@ -37,6 +37,25 @@ export interface RowCatalogFacts {
   planKey: string;
 }
 
+/**
+ * The two catalog reads a row's `includedIn` and `planGives` need. A read that fails leaves its side null, so a page still
+ * loads while the catalog is down. The ONE loader: the Setup page and the change-set dry run both call it.
+ */
+export async function loadRowCatalogFacts(
+  catalog: {
+    getPublishedVersion(): Promise<CatalogVersionFacts | null>;
+    getVersionForTenant(id: string): Promise<CatalogVersionFacts | null>;
+  },
+  planKey: string,
+  pinnedId: string,
+): Promise<RowCatalogFacts> {
+  const [published, pinned] = await Promise.all([
+    catalog.getPublishedVersion().catch(() => null),
+    catalog.getVersionForTenant(pinnedId).catch(() => null),
+  ]);
+  return { published, pinned, planKey };
+}
+
 /** The flag strings a feature goes by in a catalog: its key, and the dotted bridge name when it has one. */
 const flagNames = (def: FeatureDef): string[] =>
   def.billing.catalogFlag ? [def.key, def.billing.catalogFlag] : [def.key];
