@@ -3,10 +3,16 @@
 import * as React from "react";
 import NextLink from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { AUDIT_AREA_VALUES, type AuditArea } from "@routeflow/types";
+import {
+  API_ERROR_CODES,
+  AUDIT_ACTIVITY_DEFAULT_DAYS,
+  AUDIT_AREA_VALUES,
+  type AuditArea,
+} from "@routeflow/types";
 import { Button, Card } from "@routeflow/ui/web";
 import { HistoryRow } from "@/components/audit/AuditHistoryPanel";
 import { useAuditActivity } from "@/lib/api/audit";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAllUsers } from "@/lib/api/users";
 import { usePageTitle } from "@/lib/page-title-context";
 
@@ -32,20 +38,23 @@ const isForbidden = (err: unknown) =>
   (err as { response?: { status?: number } } | null)?.response?.status === 403;
 
 /** The API's window rules (`feedWindow`), checked here so a request that cannot succeed is never sent. */
-const FEED_MAX_DAYS = 30;
+const RANGE_TOO_WIDE = `Pick a range of ${AUDIT_ACTIVITY_DEFAULT_DAYS} days or less.`;
 function rangeProblem(from?: string, to?: string): string | null {
   if (!from) return null;
   const start = new Date(from).getTime();
   const end = to ? new Date(to).getTime() : Date.now();
   if (start > end) return "The start date is after the end date.";
-  if (end - start > FEED_MAX_DAYS * 86_400_000)
-    return `Pick a range of ${FEED_MAX_DAYS} days or less.`;
+  if (end - start > AUDIT_ACTIVITY_DEFAULT_DAYS * 86_400_000) return RANGE_TOO_WIDE;
   return null;
 }
-const serverMessage = (err: unknown) => {
-  const r = (err as { response?: { status?: number; data?: { message?: unknown } } } | null)
-    ?.response;
-  return r?.status === 400 && typeof r.data?.message === "string" ? r.data.message : null;
+/** A 400 is the API refusing the range: fixed words by code (never the server text), and no Retry. */
+const refusedRange = (err: unknown) => {
+  const r = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)?.response;
+  if (r?.status !== 400) return null;
+  return genericToastCopy(
+    err,
+    r.data?.code === API_ERROR_CODES.AUDIT_RANGE_TOO_WIDE ? RANGE_TOO_WIDE : undefined,
+  );
 };
 
 export default function ActivityPage() {
@@ -67,7 +76,7 @@ export default function ActivityPage() {
   if (q.isError && isForbidden(q.error)) return null;
 
   const entries = q.data?.pages.flatMap((p) => p.entries ?? []) ?? [];
-  const refused = problem ?? (q.isError ? serverMessage(q.error) : null);
+  const refused = problem ?? (q.isError ? refusedRange(q.error) : null);
   let body: React.ReactNode;
   if (refused) {
     body = (
@@ -95,7 +104,7 @@ export default function ActivityPage() {
       <p className="text-sm text-navy/60">
         {area || actorId || from || to
           ? "No changes match these filters."
-          : "No changes recorded yet."}
+          : `No changes in the last ${AUDIT_ACTIVITY_DEFAULT_DAYS} days.`}
       </p>
     );
   } else {

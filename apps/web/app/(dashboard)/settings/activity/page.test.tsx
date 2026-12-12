@@ -76,7 +76,7 @@ describe("Settings > Activity (W-1504 PR-8b)", () => {
   it("empty feed: a sentence that is always true, unfiltered and filtered", async () => {
     mockGet.mockImplementation(() => reply([]));
     renderWithProviders(<ActivityPage />);
-    expect(await screen.findByText("No changes recorded yet.")).toBeInTheDocument();
+    expect(await screen.findByText("No changes in the last 30 days.")).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByLabelText("Area"), "COST");
     expect(await screen.findByText("No changes match these filters.")).toBeInTheDocument();
     expect(screen.queryByText(/since/)).toBeNull();
@@ -106,7 +106,7 @@ describe("Settings > Activity (W-1504 PR-8b)", () => {
   ])("%s: says why, sends nothing, no Retry", async (_n, from, to, msg) => {
     mockGet.mockImplementation(() => reply([]));
     renderWithProviders(<ActivityPage />);
-    await screen.findByText("No changes recorded yet.");
+    await screen.findByText("No changes in the last 30 days.");
     mockGet.mockClear();
     await userEvent.type(screen.getByLabelText("From"), from);
     if (to) await userEvent.type(screen.getByLabelText("To"), to);
@@ -123,7 +123,10 @@ describe("Settings > Activity (W-1504 PR-8b)", () => {
   it("a server 400 shows its own message with no Retry", async () => {
     mockGet.mockImplementation(() =>
       Promise.reject({
-        response: { status: 400, data: { message: "Pick a range of 30 days or less." } },
+        response: {
+          status: 400,
+          data: { code: "AUDIT_RANGE_TOO_WIDE", message: "raw server text" },
+        },
       }),
     );
     renderWithProviders(<ActivityPage />);
