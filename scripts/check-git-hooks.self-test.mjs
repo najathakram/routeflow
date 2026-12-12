@@ -597,7 +597,7 @@ try {
 
   // W-1959 — hooks come from the tree's OWN checkout. Stock husky's `h` runs the .husky that CONTAINS the hooks
   // dir, so a core.hooksPath that points (absolute) into main's .husky/_ ran MAIN's hook from every worktree.
-  const STOCK_H = readFileSync(path.join(ROOT, ".husky/_/h"), "utf8");
+  const STOCK_H = readFileSync(path.join(ROOT, "node_modules/husky/husky"), "utf8"); // husky 9 stock h
   const hookEnv = { ...scrubbedGitEnv(), XDG_CONFIG_HOME: tmp, HOME: tmp };
   const fire = (cwd, marker) => {
     rmSync(marker, { force: true });
@@ -732,6 +732,64 @@ try {
         readFileSync(path.join(raceMain, ".husky/_/h"), "utf8") === TREE_H &&
         !readdirSync(path.join(raceMain, ".husky/_")).some((f) => /\.tmp$/.test(f)),
       JSON.stringify(codes),
+    );
+  }
+
+  // W1959h — `prepare` (husky, then ensure-git-hooks) leaves git status clean. husky 9 copies its STOCK h over
+  // .husky/_/h on every run (a tracked file), so a bare `npm ci` dirtied every tree; ensure puts TREE_H back.
+  // Isolated: a temp repo, HOME and GIT_CONFIG_GLOBAL at temp files; husky never runs in the real repo.
+  {
+    const gcfg = path.join(tmp, "w1959h-gitconfig");
+    writeFileSync(gcfg, "");
+    const hEnv = { ...scrubbedGitEnv(), HOME: tmp, GIT_CONFIG_GLOBAL: gcfg, CI: "" };
+    const hRepo = repo("w1959h");
+    mkdirSync(path.join(hRepo, ".husky/_"), { recursive: true });
+    writeFileSync(path.join(hRepo, ".husky/_/h"), TREE_H);
+    chmodSync(path.join(hRepo, ".husky/_/h"), 0o755); // tracked 755: ensure writes 755, so the mode must match
+    writeFileSync(path.join(hRepo, ".husky/pre-push"), "#!/bin/sh\nexit 0\n");
+    sh(hRepo, "add", "-f", ".husky");
+    sh(hRepo, "commit", "-q", "-m", "track hooks");
+    const huskyBin = path.join(ROOT, "node_modules/husky/bin.js");
+    const hr = spawnSync(process.execPath, [huskyBin], { cwd: hRepo, encoding: "utf8", env: hEnv });
+    const hPath = path.join(hRepo, ".husky/_/h");
+    ok(
+      "W1959h-1 husky (prepare's first half) puts STOCK h back: the tree is dirty",
+      hr.status === 0 &&
+        readFileSync(hPath, "utf8") !== TREE_H &&
+        sh(hRepo, "status", "--porcelain").trim() !== "",
+      `${hr.status} ${hr.stderr}`,
+    );
+    const er = spawnSync(process.execPath, [path.join(ROOT, "scripts/ensure-git-hooks.mjs")], {
+      cwd: hRepo,
+      encoding: "utf8",
+      env: hEnv,
+    });
+    ok(
+      "W1959h: prepare (husky then ensure-git-hooks) leaves git status clean",
+      er.status === 0 &&
+        readFileSync(hPath, "utf8") === TREE_H &&
+        sh(hRepo, "status", "--porcelain").trim() === "",
+      `${er.status} ${er.stdout}${er.stderr} ${sh(hRepo, "status", "--porcelain")}`,
+    );
+    const hrCi = spawnSync(process.execPath, [path.join(ROOT, "scripts/ensure-git-hooks.mjs")], {
+      cwd: tmp,
+      encoding: "utf8",
+      env: { ...hEnv, HUSKY: "0" },
+    });
+    ok(
+      "W1959h-3 ensure-git-hooks never fails an install: HUSKY=0 outside a repo exits 0",
+      hrCi.status === 0,
+      hrCi.stderr,
+    );
+    const prep = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts.prepare;
+    ok(
+      "W1959h-4 package.json prepare runs husky then ensure-git-hooks",
+      prep === "husky && node scripts/ensure-git-hooks.mjs",
+      prep,
+    );
+    ok(
+      "W1959h-5 the tracked .husky/_/h is TREE_H byte for byte",
+      readFileSync(path.join(ROOT, ".husky/_/h"), "utf8") === TREE_H,
     );
   }
 

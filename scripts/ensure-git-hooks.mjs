@@ -8,6 +8,8 @@
 // config for every worktree; this only copies files and never writes git config.
 import { ensureGitHooks } from "./lib/check-git-hooks.mjs";
 
+// HUSKY=0 is husky's own "install no hooks" switch: this must never fail (or write) in that run, nor in CI (handled in the lib).
+if (process.env.HUSKY === "0") process.exit(0);
 const { ok, message } = ensureGitHooks();
 (ok ? console.log : console.error)(message);
 process.exit(ok ? 0 : 1);
