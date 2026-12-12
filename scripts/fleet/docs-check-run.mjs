@@ -11,7 +11,7 @@ import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 import { registrySource } from "../lib/registry-root.mjs";
 
 /** What the two tree checks read, taken from master: scripts (and what they import), the register, lessons. */
-export const TREE_PATHS = ["scripts", ".claude/campaign", ".claude/lessons", "package.json"];
+export const TREE_PATHS = ["scripts", registrySource().prefix, ".claude/lessons", "package.json"];
 
 /** The only head files that reach the tree copy: register bug/status files and lessons. */
 export const isDataPath = (f, prefix = registrySource().prefix) =>
