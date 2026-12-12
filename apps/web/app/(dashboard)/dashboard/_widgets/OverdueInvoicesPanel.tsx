@@ -3,7 +3,12 @@ import Link from "next/link";
 import { ArrowRight, CheckCircle2, ExternalLink } from "lucide-react";
 import { Badge, cn } from "@routeflow/ui/web";
 import type { Invoice } from "@/lib/api/invoices";
-import { daysPastDue } from "@/lib/days-past-due";
+import { invoiceStatusTone } from "@routeflow/types";
+import {
+  INVOICE_STATUS_BADGE_VARIANT,
+  InvoiceStatusBadge,
+  invoiceTwoFactInput,
+} from "@/lib/invoice-status-display";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { OVERDUE_PANEL_MIN_H, PanelLoadError } from "./shared";
 import type { DashboardWidgetCtx } from "./ctx";
@@ -57,7 +62,12 @@ export function OverdueInvoicesPanel({
       <div className="flex items-center justify-between border-b border-surface-border px-5 py-3.5">
         <div className="flex items-center gap-2">
           <h3 className="text-base font-semibold text-navy">Overdue invoices</h3>
-          {totalCount > 0 && <Badge variant="danger" label={`${totalCount}`} />}
+          {totalCount > 0 && (
+            <Badge
+              variant={INVOICE_STATUS_BADGE_VARIANT[invoiceStatusTone("OVERDUE")]}
+              label={`${totalCount}`}
+            />
+          )}
         </div>
         <Link
           href="/invoices?status=OVERDUE"
@@ -83,17 +93,20 @@ export function OverdueInvoicesPanel({
       ) : (
         <ul className="divide-y divide-surface-border">
           {invoices.map((inv) => {
-            const days = tenantDay ? daysPastDue(tenantDay, inv.dueDate) : null;
             const balance = Number(inv.balanceDue ?? inv.total ?? 0);
             return (
-              <li key={inv.id} className="flex items-center gap-3 px-5 py-3">
-                <div className="min-w-0 flex-1">
+              <li key={inv.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3">
+                <div className="min-w-[10rem] flex-1">
                   <p className="truncate text-sm font-semibold text-navy">
                     {inv.customer?.businessName ?? "Unknown"}
                   </p>
                   <p className="mono mt-0.5 text-xs text-navy/70">#{inv.invoiceNumber}</p>
                 </div>
-                <Badge variant="danger" label={days === null ? "Overdue" : `${days}d overdue`} />
+                <InvoiceStatusBadge
+                  status={inv.status}
+                  staff
+                  twoFact={invoiceTwoFactInput(inv, tenantDay)}
+                />
                 <span className="money text-sm text-navy">
                   $
                   {(Number.isFinite(balance) ? balance : 0).toLocaleString("en-US", {
