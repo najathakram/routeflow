@@ -84,6 +84,8 @@ export interface LineItemRowReadOnlyProps {
   leading?: React.ReactNode;
   rowRef?: React.Ref<HTMLLIElement>;
   rowStyle?: React.CSSProperties;
+  /** W-671: the order line this row shows; the page finds the row it just saved by it. */
+  lineId?: string;
 }
 
 /**
@@ -123,6 +125,7 @@ export function LineItemRowReadOnly({
   leading,
   rowRef,
   rowStyle,
+  lineId,
 }: LineItemRowReadOnlyProps) {
   const [imageFailed, setImageFailed] = React.useState(false);
   const { stem, anchor } = splitProductName(displayName);
@@ -178,6 +181,7 @@ export function LineItemRowReadOnly({
   return (
     <li
       ref={rowRef}
+      data-line-id={lineId}
       style={rowStyle}
       className={cn("flex items-start gap-3 px-3 py-3", cancelled && "opacity-50", className)}
     >
