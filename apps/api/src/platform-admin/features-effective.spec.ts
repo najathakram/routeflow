@@ -209,6 +209,15 @@ describe("W-1954 A1: features/effective row model", () => {
       });
     });
 
+    it("planGives follows the resolver's default-grant rule: a default-granted add-on whose requires the plan lacks is off", async () => {
+      // orders_inline_returns is defaultGranted but requires flag.returns; the STARTER plan holds only flag.msrp.
+      const all = await rows(controller(V10_PIN_FIXTURE, jest.fn(), { published }));
+      expect(all.get("orders_inline_returns")!.planGives).toMatchObject({
+        planKey: "STARTER",
+        on: false,
+      });
+    });
+
     it("recentlyEnded: the response lists the overrides that ended, with the window constants", async () => {
       const ended = [
         {

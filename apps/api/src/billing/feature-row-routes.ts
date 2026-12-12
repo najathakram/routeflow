@@ -1,6 +1,6 @@
 import { roundMoney } from "@routeflow/pricing";
 import type { FeaturePlanGives, FeatureRoute } from "@routeflow/types";
-import type { FeatureDef } from "./feature-registry";
+import { isDefaultGrantedAddon, type FeatureDef } from "./feature-registry";
 import {
   effectivePlanFlags,
   findPlanDefinition,
@@ -40,6 +40,9 @@ export interface RowCatalogFacts {
 /** The flag strings a feature goes by in a catalog: its key, and the dotted bridge name when it has one. */
 const flagNames = (def: FeatureDef): string[] =>
   def.billing.catalogFlag ? [def.key, def.billing.catalogFlag] : [def.key];
+
+const isAddonKeyed = (def: FeatureDef): boolean =>
+  def.gate.via === "RequireAddon" || def.gate.via === "guard";
 
 /** A catalog price as a 2-decimal string, or null when the catalog gives none. */
 function price(value: unknown): string | null {
@@ -119,6 +122,11 @@ export function planGivesFor(def: FeatureDef, facts: RowCatalogFacts): FeaturePl
   return {
     planKey: facts.planKey,
     planName: plan.name ?? facts.planKey,
-    on: def.defaultGranted || bundled || flags.some((f) => names.includes(f)),
+    // The resolver's own default-grant rule (`requires` included) for add-on-keyed rows; flag-keyed rows read the flag.
+    on:
+      isDefaultGrantedAddon(def, [], flags) ||
+      (def.defaultGranted && !isAddonKeyed(def)) ||
+      bundled ||
+      flags.some((f) => names.includes(f)),
   };
 }
