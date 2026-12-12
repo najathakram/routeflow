@@ -694,7 +694,6 @@ export function clearPrivateReadOnly(tree, workspaces, { log }) {
   return n;
 }
 
-/** What `npm ci` would run after install, minus husky: root and workspace postinstall, then the git hooks. */
 /** W-1959: the generated prisma client after postinstall. Checked as files (a createRequire from apps/api would walk up
  *  into a parent's node_modules and call a bare tree installed): `.prisma/client/default.js` under a module root. Only
  *  where apps/api's postinstall is `prisma generate`; a tree whose lockfile has no prisma has nothing to assert. */
@@ -706,6 +705,7 @@ export function prismaClientPresent(tree, workspaces) {
   );
 }
 
+/** What `npm ci` would run after install, minus husky: root and workspace postinstall, then the git hooks. */
 async function afterInstall(
   tree,
   workspaces,

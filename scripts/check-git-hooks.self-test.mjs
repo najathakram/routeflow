@@ -797,6 +797,57 @@ try {
         encoding: "utf8",
       }) === TREE_H,
     );
+    // W1959j — ensure run IN THE MAIN CHECKOUT writes h only inside its own tree (R-3178: `top === main` made every
+    // hooks dir "ours"). Outside dirs get no write and one WARNING; a relative .husky/_ still gets TREE_H.
+    const warnCount = (m) => m.split("\n").filter((l) => /WARNING/.test(l)).length;
+    const jMain = repo("w1959j-a-main");
+    const jOut = path.join(tmp, "w1959j-a-out");
+    withHook(tmp, "w1959j-a-out");
+    writeFileSync(path.join(jOut, "h"), "# another tool's h\n");
+    sh(jMain, "config", "core.hooksPath", jOut.replaceAll("\\", "/"));
+    en = ensureGitHooks({ cwd: jMain, env: {} });
+    ok(
+      "W1959j-A main checkout, absolute outside hooksPath with a foreign h: no write, one WARNING, ok",
+      en.ok === true &&
+        readFileSync(path.join(jOut, "h"), "utf8") === "# another tool's h\n" &&
+        readdirSync(jOut).sort().join(",") === "h,pre-push" &&
+        warnCount(en.message) === 1,
+      JSON.stringify(en),
+    );
+    const jgMain = repo("w1959j-b-main");
+    const jgOut = path.join(tmp, "w1959j-b-global");
+    withHook(tmp, "w1959j-b-global");
+    // scrubbedGitEnv drops GIT_CONFIG_GLOBAL, so the global config comes from a temp HOME.
+    const jgHome = path.join(tmp, "w1959j-b-home");
+    mkdirSync(jgHome, { recursive: true });
+    const jgCfg = path.join(jgHome, ".gitconfig");
+    writeFileSync(jgCfg, `[core]\n\thooksPath = ${jgOut.replaceAll("\\", "/")}\n`);
+    const savedHome = process.env.HOME;
+    process.env.HOME = jgHome;
+    try {
+      en = ensureGitHooks({ cwd: jgMain, env: {} });
+    } finally {
+      process.env.HOME = savedHome;
+    }
+    ok(
+      "W1959j-B main checkout, GLOBAL hooksPath with no h: no h created, one WARNING",
+      !existsSync(path.join(jgOut, "h")) &&
+        readdirSync(jgOut).join(",") === "pre-push" &&
+        warnCount(en.message) === 1,
+      JSON.stringify(en),
+    );
+    const jcMain = repo("w1959j-c-main");
+    stockHusky(jcMain);
+    sh(jcMain, "config", "core.hooksPath", ".husky/_");
+    en = ensureGitHooks({ cwd: jcMain, env: {} });
+    ok(
+      "W1959j-C (control) main checkout, relative .husky/_: TREE_H is written, no warning",
+      en.ok === true &&
+        readFileSync(path.join(jcMain, ".husky/_/h"), "utf8") === TREE_H &&
+        warnCount(en.message) === 0,
+      JSON.stringify(en),
+    );
+
     // W1959i — postprepare must never fail an install: the api/web Dockerfiles run `npm ci` (lifecycle on) in a context
     // with no scripts/ and no .git. The exact package.json string runs through sh -c.
     const dockerLike = path.join(tmp, "w1959i-docker");

@@ -206,7 +206,7 @@ try {
   );
   const c = run(line(code, docs));
   ok(
-    "S7 a code push from the same tree still runs jest (so it fails here, with no install)",
+    "S7 a code push from the same tree is not exempt (so it fails here, with no install)",
     c.status !== 0 && /no install \(node_modules missing\)/.test(c.stderr),
     `(exit ${c.status}) ${c.stdout}${c.stderr}`,
   );

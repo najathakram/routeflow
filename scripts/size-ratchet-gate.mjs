@@ -55,8 +55,9 @@ if (isDocsOnlyPush(refs, ROOT)) {
   process.exit(0);
 }
 
-// W-1959: a tree with no install of its own (createRequire would walk up into a parent's node_modules) is
-// refused with ONE line naming the fix; never a stack, never a silent pass. After the docs-only exemption.
+// W-1959: a tree with no node_modules directory at its root is refused with ONE line naming the fix; never a stack,
+// never a silent pass. This tests only that ROOT/node_modules EXISTS: an empty one passes, and jest then resolves by
+// walking up as before (deliberate: the planted self-test fixtures rely on it). After the docs-only exemption.
 if (!isDirectory(path.join(ROOT, "node_modules"))) {
   console.error(
     `size-ratchet gate: this tree has no install (node_modules missing); run \`node scripts/tree-install.mjs --tree ${ROOT}\` and push again.`,

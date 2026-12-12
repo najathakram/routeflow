@@ -292,14 +292,14 @@ const readOrNull = (fs, p) => {
   }
 };
 
-/** Atomic write of TREE_H to `dest`: unique temp in the same dir, chmod 755, rename over. Only our own temp is ever unlinked. */
+/** Atomic write of TREE_H to `dest`: unique temp in the same dir, chmod 644, rename over. Only our own temp is ever unlinked. */
 function writeTreeH(fs, dest) {
   const tmpFile = path.join(
     path.dirname(dest),
     `.h.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`,
   );
   try {
-    fs.writeFileSync(tmpFile, TREE_H, { mode: 0o644 });
+    fs.writeFileSync(tmpFile, TREE_H, { mode: 0o644, flag: "wx" });
     // 644, like husky's own copy: h is SOURCED (`. "$(dirname "$0")/h"`), never executed, and the tracked mode is 100644,
     // so a 755 h would show as modified. The real chmod (umask), not the injected fs's, whose log counts hook modes only.
     nodeFs.chmodSync(tmpFile, 0o644);
@@ -320,7 +320,7 @@ function writeTreeH(fs, dest) {
  * outside dir (global, another tool's, a fleet shim) is never written: one warning line when its `h` differs.
  * Returns a message line ("" when there is nothing to say).
  */
-function placeTreeH(fs, mine, owner, owns) {
+function placeTreeH(fs, mine, owner) {
   const dest = path.join(mine.dir, "h");
   const cur = readOrNull(fs, dest);
   if (cur === TREE_H) return "";
@@ -331,16 +331,19 @@ function placeTreeH(fs, mine, owner, owns) {
       isMainHusky &&
       (isFile(path.join(mine.dir, "husky.sh")) ||
         (cur !== null && /dirname "\$\(dirname "\$0"\)"/.test(cur)));
-    if (owns || huskyOwn) {
+    // R-3178: authorize on where the dir IS, never on "this is the main checkout" (that made every outside dir ours).
+    const top = realPathOf(fs, mine.top);
+    const dir = realPathOf(fs, mine.dir);
+    const rel = top && dir ? path.relative(top, dir) : "..";
+    const insideTree = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+    if (insideTree || huskyOwn) {
       writeTreeH(fs, dest);
       return `ensure-git-hooks: wrote the tree-resolving h to ${dest}`;
     }
   } catch (e) {
     return `ensure-git-hooks: WARNING could not write h in ${mine.dir}: ${e instanceof Error ? e.message : e}`;
   }
-  return cur === null
-    ? ""
-    : `ensure-git-hooks: WARNING ${mine.dir} is shared and its h is not the tree-resolving one, so hooks may run another checkout's .husky; not writing there. Fix: copy TREE_H (scripts/lib/check-git-hooks.mjs) over ${dest}`;
+  return `ensure-git-hooks: WARNING ${mine.dir} is shared and its h is not the tree-resolving one, so hooks may run another checkout's .husky; not writing there. Fix: copy TREE_H (scripts/lib/check-git-hooks.mjs) over ${dest}`;
 }
 const join = (...m) => m.filter(Boolean).join("\n");
 
@@ -381,7 +384,7 @@ export function ensureGitHooks({
         false,
         join(
           `ensure-git-hooks: ok — pre-push already present in ${mine.dir}`,
-          placeTreeH(fs, mine, owner, owns),
+          placeTreeH(fs, mine, owner),
         ),
       );
     }
@@ -398,7 +401,7 @@ export function ensureGitHooks({
     }
     return ok(
       false,
-      join(`ensure-git-hooks: made ${mine_pp} executable`, placeTreeH(fs, mine, owner, owns)),
+      join(`ensure-git-hooks: made ${mine_pp} executable`, placeTreeH(fs, mine, owner)),
     );
   }
   // A link whose target is gone: realPathOf would walk past ENOENT and call it ours, then cpSync dies
@@ -422,7 +425,13 @@ export function ensureGitHooks({
     );
   }
   // A custom hooks dir keeps what it has: only the missing files are copied.
-  fs.cpSync(main.dir, mine.dir, { recursive: true, force: false, errorOnExist: false });
+  // Another lane's in-flight `.h.<pid>.<rand>.tmp` (writeTreeH) may vanish mid-copy: never copy those.
+  fs.cpSync(main.dir, mine.dir, {
+    recursive: true,
+    force: false,
+    errorOnExist: false,
+    filter: (src) => !/^\.h\..*\.tmp$/.test(path.basename(src)),
+  });
   refreshHelpers(fs, main.dir, mine.dir);
   const copied = path.join(mine.dir, "pre-push");
   if (platform !== "win32" && (fs.statSync(copied).mode & 0o111) === 0) {
@@ -430,9 +439,6 @@ export function ensureGitHooks({
   }
   return ok(
     true,
-    join(
-      `ensure-git-hooks: copied hooks ${main.dir} -> ${mine.dir}`,
-      placeTreeH(fs, mine, owner, true),
-    ),
+    join(`ensure-git-hooks: copied hooks ${main.dir} -> ${mine.dir}`, placeTreeH(fs, mine, owner)),
   );
 }
