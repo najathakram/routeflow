@@ -5,5 +5,7 @@
 - `apps/web/components/invoices/ChangeCustomerDialog.tsx`: `CHANGE_CUSTOMER_SHEET_CLASS`, `ChangeCustomerDialog({…})`, `ChangeCustomerAction({…})`, `ChangeCustomerCard({…})`
 - `apps/web/components/invoices/EmailInvoiceAction.tsx`: `EmailInvoiceAction({…})`
 - `apps/web/components/invoices/InvoiceCcLine.tsx`: `ccShownFor(recipients, to?)`, `InvoiceCcLine({…})`, `useCcRemoval()`
+- `apps/web/components/invoices/MovedFromLabel.tsx`: `MovedFromLabel({…})`
 - `apps/web/components/invoices/OrderChangeCustomer.tsx`: `movableDraftOf(order)`, `OrderChangeCustomer({…})`
 - `apps/web/components/invoices/SendInvoiceDialog.tsx`: `SendInvoiceDialog({…})`
+- `apps/web/components/invoices/invoice-move-copy.ts`: `INVOICE_MOVE_UNKNOWN_CUSTOMER`, `invoiceMovedFromLabel(name)`, `invoiceMoveHistoryLine(a)`
