@@ -59,6 +59,8 @@ describe("registry `grant` declaration (WP7 T12)", () => {
         "counter_sales",
         "promotions",
         "import_opening_balances",
+        "invoice_change_customer",
+        "sale_active_customers_only",
       ].sort(),
     );
   });

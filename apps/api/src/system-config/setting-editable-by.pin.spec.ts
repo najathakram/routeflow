@@ -23,10 +23,12 @@ const rowFor = (key: string) =>
 const notTenant = (keys: Iterable<string>) =>
   [...keys].filter((k) => rowFor(k)?.editableBy !== "tenant");
 
-/** The 7 mode features no customer route writes (the customer route writes fulfilment_model and counter_sales only). */
+/** The 9 mode features no customer route writes (the customer route writes fulfilment_model and counter_sales only). */
 const PLATFORM_MODE_FEATURES = [
   "catalog_varieties",
   "import_opening_balances",
+  "invoice_change_customer",
+  "sale_active_customers_only",
   "invoice_edit_moves_stock",
   "mixed_packs",
   "orders_inline_returns",

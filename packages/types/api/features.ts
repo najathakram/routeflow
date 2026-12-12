@@ -31,6 +31,15 @@ export function promotionsOn(mode?: string | null): boolean {
   return mode !== "off";
 }
 
+// W-1954 A3: the two client switches (default-on mode rows, gate none). `GET /tenants/me/features` serves each in `modes` as
+// "on" or "off"; anything but an explicit "off" (a missing key, "unset", an old server) is on, so a business that never touched a
+// switch sees no change. The API's own copy of the keys is pinned equal by billing/client-switch.census.spec.ts.
+export const INVOICE_CHANGE_CUSTOMER_MODE_KEY = "invoice_change_customer";
+export const SALE_ACTIVE_CUSTOMERS_ONLY_MODE_KEY = "sale_active_customers_only";
+export function clientSwitchOn(mode?: string | null): boolean {
+  return mode !== "off";
+}
+
 export type FeatureLifecycle = "proposed" | "beta" | "ga" | "deprecated" | "sunset";
 
 // ─── Back office for business nature (SA-950 piece A) ──────────────────────────────────────
