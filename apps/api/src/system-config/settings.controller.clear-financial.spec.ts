@@ -318,7 +318,7 @@ describe("SettingsController#clearFinancialData — DELETE /settings/financial-d
     const controller = await buildController(prisma);
     await callClearFinancialData(controller, { confirmTenantId: "tenant-a" });
     const at = (m: (typeof MODELS)[number]) =>
-      deleteManyMocks(prisma)[m].deleteMany.mock.invocationCallOrder[0];
+      deleteManyMocks(prisma as any)[m].deleteMany.mock.invocationCallOrder[0];
     expect(at("customerRefund")).toBeDefined();
     for (const later of ["invoicePayment", "invoice", "creditNote"] as const)
       expect(at("customerRefund")).toBeLessThan(at(later));
