@@ -45,13 +45,13 @@ type Tag = string;
 const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
   "bookkeeping/bookkeeping.service.ts": { pay: 0, invStatus: 1, tag: "adds-money" },
   "credit-notes/credit-notes.service.ts": {
-    pay: 4,
+    pay: 1, // W-1503 K3: the two restore deletes moved to the release door; one shrink update is left
     invStatus: 3,
     tag: "guarded:assertRestoreOpen (restore P-c, P-d); applies are adds-money",
   },
   "customers/customers.service.ts": { pay: 0, invStatus: 1, tag: "adds-money" },
   "import/import.service.ts": {
-    pay: 1,
+    pay: 0, // W-1503 K3: the placeholder delete moved to the release door
     invStatus: 4,
     tag: "exempt:the importer creates rows (a WRITTEN_OFF import is deliberate)",
   },
@@ -72,7 +72,7 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     tag: "guarded:assertNotWrittenOff and gateWriteOffGrow (edit, delete via P-b, bounce); the A6 skip is guarded: skip; bounce-fee: bills separately through nsf-fee-invoice.ts",
   },
   "invoices/invoice-void-tx.ts": {
-    pay: 1,
+    pay: 0, // W-1503 K3: the wallet-release delete moved to the release door
     invStatus: 1,
     tag: "guarded:assertNotWrittenOff early read plus the atomic claim (P-a); the delete is the wallet release after it",
   },
@@ -118,9 +118,9 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
   },
   // W-1503 K2a: the one create door; the nine create sites it replaced no longer write directly
   "invoices/payment-row-writer.ts": {
-    pay: 2, // W-1900: the create door and the one row-edit write (updatePayment's, moved here)
+    pay: 3, // W-1900: the create door and the one row-edit write; W-1503 K3: the release delete
     invStatus: 0,
-    tag: "adds-money",
+    tag: "guarded:the release door runs only after its callers' guards (the restores' assertRestoreOpen, the void claim, the order delete's up-front refusal); the create door adds money",
   },
   // W-1900: the cut's move writes one invoice status after the restate; it only lowers a PAID row and keeps the difference as credit
   "invoices/excess-to-credit.ts": {
@@ -132,11 +132,6 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     pay: 0,
     invStatus: 2,
     tag: "exempt:updates only shipping carrier, tracking and shipped-at on non-VOID invoices; it touches no money and no status",
-  },
-  "orders/order-delete-invoices.ts": {
-    pay: 1,
-    invStatus: 0,
-    tag: "guarded:deleteOrder refuses a WRITTEN_OFF invoice that carries outside money up front (door order-cancel), and one with write-off events at assertNoWriteOffHistory, before its payment delete",
   },
   "system-config/settings.controller.ts": {
     pay: 1,

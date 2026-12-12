@@ -410,7 +410,13 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
 
       await service.voidWithReversal("cn-a", "user-7", "   ");
 
-      const meta = prisma.auditLog.create.mock.calls[0][0].data.meta;
+      // W-1503 K3: each restore writes its payment.released row first, then the note writes its own
+      const rows = prisma.auditLog.create.mock.calls.map((c: any[]) => c[0].data);
+      expect(rows.map((d: any) => d.action)).toEqual([
+        ...livePayments.map(() => "payment.released"),
+        "VOIDED",
+      ]);
+      const meta = rows.at(-1).meta;
       expect(meta.v).toBe(1);
       expect(meta.reason).toBeNull();
       expect(meta.extra).toHaveProperty("reversed");
@@ -622,7 +628,11 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
         BadRequestException,
       );
       expect(ledger.settleRegulatedLedger).not.toHaveBeenCalled();
-      expect(prisma.auditLog.create).not.toHaveBeenCalled();
+      // Only the restores' payment.released rows, never the note's own. A mock cannot roll them back:
+      // invoices/payment-release-audit.db.spec.ts proves a rollback leaves none.
+      expect(prisma.auditLog.create.mock.calls.map((c: any[]) => c[0].data.action)).toEqual(
+        livePayments.map(() => "payment.released"),
+      );
     });
   });
 });
