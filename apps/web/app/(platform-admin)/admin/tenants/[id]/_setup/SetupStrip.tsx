@@ -33,7 +33,7 @@ export function SetupStrip({
         value={facts.planName}
         sub={facts.trialEnds ? `Trial ends ${facts.trialEnds}` : null}
       />
-      <Cell label="Plan price" value={facts.planPrice ?? "Not set"} sub="each month" />
+      <Cell label="Each month" value={facts.eachMonth ?? "Not set"} />
       <Cell label="Special price" value={facts.specialPrice ?? "None"} />
       <Cell
         label="Exceptions"

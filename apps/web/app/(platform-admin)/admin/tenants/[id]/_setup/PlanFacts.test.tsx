@@ -7,6 +7,14 @@ import { NOW, SNAPSHOT } from "./setup.fixtures";
 const facts = buildFacts(SNAPSHOT, { planKey: "GROWTH", trialEndsAt: null }, NOW);
 
 describe("Plan and price facts (W-1954 A2a)", () => {
+  it("no line pairs a Plan price label with the special figure (a special price is set)", () => {
+    render(
+      <PlanFacts tenantId="tenant-1" tenantName="Acme Supply" facts={facts} stagedCount={0} />,
+    );
+    expect(screen.queryByText(/plan price/i)).toBeNull();
+    expect(screen.getByText("Each month").closest("div")).toHaveTextContent("$99.00");
+  });
+
   it("renders no plan or price control; the one link opens today's billing tab", () => {
     render(
       <PlanFacts tenantId="tenant-1" tenantName="Acme Supply" facts={facts} stagedCount={0} />,
@@ -26,7 +34,7 @@ describe("Plan and price facts (W-1954 A2a)", () => {
     );
     const line = (label: string) => screen.getByText(label).closest("div") as HTMLElement;
     expect(line("Plan")).toHaveTextContent("Growth");
-    expect(line("Plan price each month")).toHaveTextContent("$99.00");
+    expect(line("Each month")).toHaveTextContent("$99.00");
     expect(line("Special price")).toHaveTextContent("$99.00");
     expect(line("Extras")).toHaveTextContent("Forecasting");
   });

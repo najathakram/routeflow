@@ -43,7 +43,12 @@ describe("Setup tokens (W-1954 A2a)", () => {
   const card = hex(tok("card"));
   const raised = hex(tok("raised"));
 
-  it("card on page, selected section, Find edge and the off switch are each 3:1 or more", () => {
+  // "hairline" is the visible card and section edge (--su-edge). The row dividers (--su-line, 1.72) are decoration in the
+  // approved design v2, so WCAG 1.4.11 does not apply to them; the next test pins where --su-line may be used.
+  it("card on page, hairline, selected section, Find edge, off switch are each 3:1 or more", () => {
+    const hairline = hex(tok("edge"));
+    expect(ratio(hairline, page)).toBeGreaterThanOrEqual(3);
+    expect(ratio(hairline, card)).toBeGreaterThanOrEqual(3);
     expect(ratio(hex(tok("edge")), page)).toBeGreaterThanOrEqual(3);
     expect(ratio(hex(tok("edge")), card)).toBeGreaterThanOrEqual(3);
     expect(ratio(hex(tok("edge")), raised)).toBeGreaterThanOrEqual(3);
@@ -53,6 +58,25 @@ describe("Setup tokens (W-1954 A2a)", () => {
     const tint = over(tok("accent-tint"), page);
     expect(ratio(hex(tok("accent-edge")), tint)).toBeGreaterThanOrEqual(3);
     expect(ratio(hex(tok("accent-edge")), card)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("--su-line is used only for row and cell dividers, never for a control edge or a card edge", () => {
+    const rules = [
+      ...css
+        .replace(block, "")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .matchAll(/([^{}]+)\{([^{}]*)\}/g),
+    ];
+    const users = rules.filter(([, , body]) => body.includes("var(--su-line)"));
+    const DIVIDERS = [".su-cell", ".su-meta", ".su-fact", ".su-skel"];
+    expect(users.length).toBeGreaterThan(0);
+    for (const [, selector, body] of users) {
+      const sel = selector.trim().replace(/\s+/g, " ");
+      expect(DIVIDERS.some((d) => sel.startsWith(d))).toBe(true);
+      // a divider is one side (border-top / border-left); never the whole-box `border:`
+      expect(body).not.toMatch(/(^|[;\s])border:\s*[^;]*var\(--su-line\)/);
+      expect(body).not.toMatch(/border-(right|bottom):[^;]*var\(--su-line\)/);
+    }
   });
 
   it("body and secondary text read at 4.5:1 or more on the card and the page", () => {

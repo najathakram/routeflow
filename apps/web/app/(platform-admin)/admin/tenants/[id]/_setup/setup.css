@@ -213,7 +213,7 @@
   font-weight: 600;
   color: var(--su-tx-strong);
 }
-.su-card p {
+.su-card .su-note {
   color: var(--su-tx-2);
 }
 .su-facts {

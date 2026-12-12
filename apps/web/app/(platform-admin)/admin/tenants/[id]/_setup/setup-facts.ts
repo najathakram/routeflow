@@ -54,13 +54,13 @@ export function buildFacts(
   const exceptions = [...overridden, ...freeExtras];
 
   const planName = pricing.planName ?? planLabel(pricing.planKey ?? tenant.planKey);
-  const planPrice = pricing.monthly == null ? null : formatUsd(pricing.monthly);
+  const eachMonth = pricing.monthly == null ? null : formatUsd(pricing.monthly);
   const special = pricing.override.monthly;
   const needsSetup = rows.find((r) => r.state === "needs_setup");
 
   return {
     planName,
-    planPrice,
+    eachMonth,
     specialPrice: special == null ? null : formatUsd(special),
     trialEnds: tenant.trialEndsAt ? formatDate(tenant.trialEndsAt) : null,
     extras: rows.filter((r) => r.billing.charged).map((r) => label(r.key)),
@@ -71,7 +71,7 @@ export function buildFacts(
       endingThisWeek: overridden.filter((r) => endsThisWeek(r.detail.expiresAt, now)).length,
     },
     nextStep: needsSetup ? `${label(needsSetup.key)} needs setup.` : null,
-    planValue: planPrice ? `${planName} · ${planPrice}` : planName,
+    planValue: eachMonth ? `${planName} · ${eachMonth}` : planName,
     settingsValue: !template
       ? null
       : (template.label ?? (template.configured ? "Custom" : "Not set: works as today")),

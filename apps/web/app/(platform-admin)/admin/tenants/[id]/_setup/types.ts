@@ -26,8 +26,8 @@ export interface SetupTenant {
 
 export interface SetupFacts {
   planName: string;
-  /** "$99.00" from the server's resolved price, null when the server has none. */
-  planPrice: string | null;
+  /** What the server bills each month (its resolved price: the special price when one is set), null when it has none. Never labelled "plan price". */
+  eachMonth: string | null;
   /** The override the server holds, null when the business pays the plan's normal price. */
   specialPrice: string | null;
   /** "Jan 3, 2027" while on a trial. */

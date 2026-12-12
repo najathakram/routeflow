@@ -42,7 +42,7 @@ describe("buildFacts (W-1954 A2a)", () => {
 
   it("prints server prices only: the special price is the override, none when null", () => {
     expect(facts.planName).toBe("Growth");
-    expect(facts.planPrice).toBe("$99.00");
+    expect(facts.eachMonth).toBe("$99.00");
     expect(facts.specialPrice).toBe("$99.00");
     const none = buildFacts(
       { ...SNAPSHOT, pricing: { ...PRICING, override: { monthly: null, annual: null } } },
@@ -61,7 +61,7 @@ describe("buildFacts (W-1954 A2a)", () => {
       { planKey: "ENTERPRISE", trialEndsAt: null },
       NOW,
     );
-    expect(f.planPrice).toBeNull();
+    expect(f.eachMonth).toBeNull();
     expect(f.planName).toBe("Enterprise");
   });
 

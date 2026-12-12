@@ -2,19 +2,37 @@ import * as React from "react";
 import { render, screen, within } from "@testing-library/react";
 import { SetupStrip } from "./SetupStrip";
 import { buildFacts } from "./setup-facts";
-import { NOW, SNAPSHOT } from "./setup.fixtures";
+import { CATALOG_PRICING, NOW, SNAPSHOT } from "./setup.fixtures";
 
 const facts = (trialEndsAt: string | null = null) =>
   buildFacts(SNAPSHOT, { planKey: "GROWTH", trialEndsAt }, NOW);
 
 describe("Setup summary strip (W-1954 A2a)", () => {
+  it("never calls the resolved figure the plan price: a special price shows as Each month and Special price only", () => {
+    render(<SetupStrip tenantId="tenant-1" tenantName="Acme Supply" facts={facts()} />);
+    expect(screen.queryByText(/plan price/i)).toBeNull();
+    expect(screen.getByRole("group", { name: "Each month" })).toHaveTextContent("$99.00");
+  });
+
+  it("with no special price, Each month is the catalog figure and Special price says None (list 199)", () => {
+    const f = buildFacts(
+      { ...SNAPSHOT, pricing: CATALOG_PRICING },
+      { planKey: "GROWTH", trialEndsAt: null },
+      NOW,
+    );
+    render(<SetupStrip tenantId="tenant-1" tenantName="Acme Supply" facts={f} />);
+    expect(screen.getByRole("group", { name: "Each month" })).toHaveTextContent("$199.00");
+    expect(screen.getByRole("group", { name: "Special price" })).toHaveTextContent("None");
+    expect(screen.queryByText(/plan price/i)).toBeNull();
+  });
+
   it("shows plan, plan price, special price and exceptions as four cells", () => {
     render(<SetupStrip tenantId="tenant-1" tenantName="Acme Supply" facts={facts()} />);
     const strip = screen.getByRole("region", { name: "Acme Supply at a glance" });
     const cells = within(strip).getAllByRole("group");
     expect(cells).toHaveLength(4);
     expect(cells[0]).toHaveTextContent("PlanGrowth");
-    expect(cells[1]).toHaveTextContent("Plan price$99.00");
+    expect(cells[1]).toHaveTextContent("Each month$99.00");
     expect(cells[2]).toHaveTextContent("Special price$99.00");
     expect(cells[3]).toHaveTextContent("Exceptions2 exceptions");
     expect(cells[3]).toHaveTextContent("1 ends this week");

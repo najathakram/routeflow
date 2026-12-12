@@ -32,7 +32,7 @@ export function PlanFacts({
     if (!staged) setRefused(false);
   }, [staged]);
 
-  const headline = facts.planPrice ? `${facts.planPrice} each month` : "No price set yet";
+  const headline = facts.eachMonth ? `${facts.eachMonth} each month` : "No price set yet";
   const sentence = facts.trialEnds
     ? `${tenantName} is on a trial that ends ${facts.trialEnds}.`
     : facts.specialPrice
@@ -43,11 +43,11 @@ export function PlanFacts({
     <>
       <div className="su-card">
         <p className="su-big">{headline}</p>
-        <p>{sentence}</p>
+        <p className="su-note">{sentence}</p>
       </div>
       <dl className="su-facts">
         <Fact label="Plan">{facts.planName}</Fact>
-        <Fact label="Plan price each month">{facts.planPrice ?? "No price set yet"}</Fact>
+        <Fact label="Each month">{facts.eachMonth ?? "No price set yet"}</Fact>
         <Fact label="Special price">{facts.specialPrice ?? "None"}</Fact>
         <Fact label="Extras">
           {facts.extras.length > 0 ? `${facts.extras.join(", ")}, billed on top` : "None"}

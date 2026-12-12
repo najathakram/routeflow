@@ -88,6 +88,15 @@ export const PRICING: TenantPricingResponse = {
   subscription: { stripeSubId: null, status: "none", periodEnd: null, billingInterval: null },
 };
 
+/** A business on the plan's catalog price: no special price, the resolved figure is the plan's own. */
+export const CATALOG_PRICING: TenantPricingResponse = {
+  ...PRICING,
+  monthly: 199,
+  annual: 1990,
+  source: "catalog",
+  override: { monthly: null, annual: null },
+};
+
 export const SNAPSHOT: SetupSnapshot = {
   effective: EFFECTIVE,
   registry: REGISTRY,
