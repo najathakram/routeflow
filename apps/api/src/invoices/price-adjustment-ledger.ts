@@ -234,9 +234,10 @@ export function buildPriceAdjustmentUpdates(args: {
     if (requested == null) continue;
     const newPrice = roundMoney(requested); // B1120: whole cents, the price the line is priced AT and stored as
     // SA-640 / SA-698b: a line whose price is UNCHANGED is left alone, BEFORE anything is re-derived or refused:
-    // no new subtotal, no category tax, no negative-line judgement. The panel sends every line with its current
-    // price, so re-deriving the untouched ones is what moved them (and refused a whole save over a line the
-    // operator never touched). Untouched lines are never re-derived, never refused and never moved.
+    // no new subtotal, no category tax, no negative-line judgement. A request can still carry a line at its stored
+    // price (SINGLE scope, a retyped price, a bulk repeat), and re-deriving it is what once moved untouched lines
+    // (and refused a whole save over a line the operator never touched). Untouched lines are never re-derived,
+    // never refused and never moved.
     if (newPrice === roundMoney(Number(item.unitPrice))) continue;
     const newSubtotal = repricedLineTotal(
       item,
@@ -637,8 +638,11 @@ export function bulkChangedPrices(
  *
  * Semantics: STOP at the first failure. A refusal here means the invoices changed since the pre-flight read
  * them, so the premise of the rest of the batch is gone; nothing further is written. Re-running the same bulk
- * request later is safe (a re-price to the same price re-derives the same subtotal) and finishes the skipped
- * invoices.
+ * request later finishes the skipped invoices: an invoice already at the new price is a no-op (W-2012: no second
+ * audit row, no ledger row), and the SOURCE invoice (`sourceId`, ordered last by the caller) still holds its old
+ * price until every other invoice has committed, so the repeat still sees a change. When the stop lands ON the
+ * source (refused, or its follow-up sync failed) nothing is left to repeat from it: the body says `canRepeat:
+ * false` and the copy names the source instead of promising a repeat.
  *   - nothing committed yet: the refusal is rethrown as is, named "Invoice X:" (the batch is still
  *     all-or-nothing);
  *   - 1..N-1 committed: a 409 `PRICE_ADJUSTMENT_PARTIAL` whose body lists `applied` (invoice ids),
@@ -655,6 +659,7 @@ export function bulkChangedPrices(
 export async function applyBulkPriceAdjustment<T extends BulkTarget>(
   plans: ReadonlyArray<{ inv: T; localMap: Map<string, number> }>,
   apply: (inv: T, localMap: Map<string, number>, onCommitted: () => void) => Promise<void>,
+  sourceId?: string,
 ): Promise<void> {
   const applied: string[] = [];
   for (const [index, { inv, localMap }] of plans.entries()) {
@@ -663,6 +668,7 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
       code: API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL,
       applied,
       skipped: plans.slice(index + 1).map((p) => p.inv.id),
+      canRepeat: inv.id !== sourceId, // W-2012: the source is last; a stop on it leaves nothing a repeat can change
     };
     const invoiceNumber = inv.invoiceNumber ?? null;
     try {
@@ -675,7 +681,7 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
         logPartial("post-commit sync failed", applied, inv.id, e);
         throw new ConflictException({
           ...base,
-          message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} was updated, but its follow-up sync (order totals and commissions) did not finish. Review it, then run the change again.`,
+          message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} was updated, but its follow-up sync (order totals and commissions) did not finish. ${base.canRepeat ? "Review it, then run the change again." : "Check its order; running the change again will not repeat the sync."}`,
           syncFailed: { invoiceId: inv.id, invoiceNumber },
         });
       }
@@ -688,7 +694,7 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
       logPartial("refused", applied, inv.id, e);
       throw new ConflictException({
         ...base,
-        message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} changed while saving — review it`,
+        message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} changed while saving — review it${base.canRepeat ? "" : ". It is the invoice you are on"}`,
         refused: {
           invoiceId: inv.id,
           invoiceNumber,

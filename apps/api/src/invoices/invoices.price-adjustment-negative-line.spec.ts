@@ -300,9 +300,10 @@ describe("InvoicesService.applyPriceAdjustment — the guard runs before any wri
         invoice(`inv-${n}`, InvoiceStatus.SENT, [plain(`l${n}`, { productId: "prod-x" })], over);
       return [mk(1), mk(2, { discount: 5 }), mk(3)];
     };
+    // W-2012: the source invoice commits LAST, so it is the last of the three here (order 1, 2, 3 as before).
     const run = () =>
-      service.applyPriceAdjustment("inv-1", {
-        items: [{ itemId: "l1", newUnitPrice: 20 }],
+      service.applyPriceAdjustment("inv-3", {
+        items: [{ itemId: "l3", newUnitPrice: 20 }],
         scope: "ALL_CUSTOMER_SINCE",
         sinceDate: "2026-01-01",
       });
@@ -338,6 +339,7 @@ describe("InvoicesService.applyPriceAdjustment — the guard runs before any wri
             "Invoice INV-inv-2: The invoice became PAID while the price was being adjusted. Issue a credit note instead.",
         },
         skipped: ["inv-3"],
+        canRepeat: true,
       });
       // STOP semantics: invoice 1 committed (its line + totals + commission sync), nothing for 2 or 3.
       expect(prisma.invoiceItem.update).toHaveBeenCalledTimes(1);
@@ -367,13 +369,24 @@ describe("InvoicesService.applyPriceAdjustment — the guard runs before any wri
     it("(q) the LAST invoice refusing lists nothing as skipped", async () => {
       const [one, two, three] = batch();
       arrange({ "inv-1": one, "inv-2": two, "inv-3": { ...three, status: InvoiceStatus.PAID } });
-      prisma.invoice.findMany.mockResolvedValue([one, two, three]);
-      const body = (await caught()).getResponse();
-      expect(body.applied).toEqual(["inv-1", "inv-2"]);
+      // W-2012: the source (inv-1) is outside the date here, so the last target is inv-3
+      prisma.invoice.findMany.mockResolvedValue([two, three]);
+      const err: any = await service
+        .applyPriceAdjustment("inv-1", {
+          items: [{ itemId: "l1", newUnitPrice: 20 }],
+          scope: "ALL_CUSTOMER_SINCE",
+          sinceDate: "2026-01-01",
+        })
+        .then(
+          () => null,
+          (e) => e,
+        );
+      const body = err.getResponse();
+      expect(body.applied).toEqual(["inv-2"]);
       expect(body.refused.invoiceId).toBe("inv-3");
       expect(body.skipped).toEqual([]);
       expect(body.message).toBe(
-        "2 of 3 invoices were updated; invoice INV-inv-3 changed while saving — review it",
+        "1 of 2 invoices were updated; invoice INV-inv-3 changed while saving — review it",
       );
     });
 

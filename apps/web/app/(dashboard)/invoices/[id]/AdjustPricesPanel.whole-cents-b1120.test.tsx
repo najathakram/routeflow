@@ -123,4 +123,58 @@ describe("AdjustPricesPanel: whole-cent unit prices only (B1120)", () => {
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(post.mock.calls[0][1].items).toEqual([{ itemId: "l2", newUnitPrice: 17.34 }]);
   });
+
+  it("W-2012 F2: a refetch under the open panel never turns an untouched line into a change", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const ui = (inv: any) => (
+      <QueryClientProvider client={client}>
+        <AdjustPricesPanel invoice={inv} onClose={jest.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui(invoice));
+    type(0, "9"); // staff edit line 1 (10 to 9)
+    // the invoice refetches: line 2 (untouched, opened at 20.00) now stores 25; line 1 also moved to 11
+    rerender(
+      ui({
+        ...invoice,
+        items: [
+          { ...invoice.items[0], unitPrice: 11 },
+          { ...invoice.items[1], unitPrice: 25 },
+        ],
+      }),
+    );
+    fireEvent.click(apply());
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    // only the edited line, at the value staff typed, even though its stored price moved
+    expect(post.mock.calls[0][1].items).toEqual([{ itemId: "l1", newUnitPrice: 9 }]);
+  });
+
+  it("W-2012: with nothing typed, a refetch does not turn Apply on, and the line says why (tied to the button)", () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const ui = (inv: any) => (
+      <QueryClientProvider client={client}>
+        <AdjustPricesPanel invoice={inv} onClose={jest.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui(invoice));
+    rerender(ui({ ...invoice, items: [invoice.items[0], { ...invoice.items[1], unitPrice: 22 }] }));
+    expect(apply()).toBeDisabled();
+    expect(screen.getByText("Change a price to apply.")).toBeInTheDocument();
+    expect(apply()).toHaveAttribute("aria-describedby", "adjust-apply-hint");
+    type(0, "");
+    expect(screen.getByText(/blank or unreadable box keeps its old price/)).toBeInTheDocument();
+  });
+
+  it("W-2012: clear one box, change another line: only the other is sent", async () => {
+    setup();
+    type(0, "");
+    type(1, "17.34");
+    fireEvent.click(apply());
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1].items).toEqual([{ itemId: "l2", newUnitPrice: 17.34 }]);
+  });
 });

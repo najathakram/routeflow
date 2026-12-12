@@ -111,9 +111,10 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
     expect(ledger.correctSaleForPriceChange).not.toHaveBeenCalled();
     expect(commission.syncInvoiceCommissionSafe).not.toHaveBeenCalled();
   };
-  const run = (price = 20) =>
-    service.applyPriceAdjustment("inv-1", {
-      items: [{ itemId: "l1", newUnitPrice: price }],
+  // W-2012: the source commits last; `source` is the invoice the request comes from (default: the first).
+  const run = (price = 20, source = 1) =>
+    service.applyPriceAdjustment(`inv-${source}`, {
+      items: [{ itemId: `l${source}`, newUnitPrice: price }],
       scope: "ALL_CUSTOMER_SINCE",
       sinceDate: "2026-01-01",
     });
@@ -232,7 +233,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       prisma.invoice.findUnique.mockImplementation(async ({ where }: any) =>
         where.id === "inv-2" ? live2 : (batch.find((b) => b.id === where.id) ?? null),
       );
-      const err = await caught(run());
+      const err = await caught(run(20, 3));
       expect(err).toBeInstanceOf(ConflictException);
       const body = err.getResponse();
       expect(body.code).toBe(API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL);
@@ -320,7 +321,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
         .spyOn(service, "recomputeOrderFromInvoices")
         .mockRejectedValue(new Error("deadlock detected"));
       const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
-      const err = await caught(run());
+      const err = await caught(run(20, 3));
       expect(err).toBeInstanceOf(ConflictException);
       expect(err.getResponse()).toEqual({
         code: API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL,
@@ -330,6 +331,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
         applied: ["inv-1", "inv-2"],
         syncFailed: { invoiceId: "inv-2", invoiceNumber: "INV-2" },
         skipped: ["inv-3"],
+        canRepeat: true,
       });
       // both invoices committed (STOP after the failing one); the raw error text never reaches the body
       expect(prisma.invoice.update).toHaveBeenCalledTimes(2);
@@ -405,7 +407,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
         }),
       );
       jest.spyOn(Logger.prototype, "warn").mockImplementation();
-      const err = await caught(run());
+      const err = await caught(run(20, 3));
       expect(err).toBeInstanceOf(ConflictException);
       const body = err.getResponse();
       expect(body.code).toBe(API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL);
@@ -421,7 +423,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       const boom = new Error("connection reset");
       prisma.invoiceItem.update.mockResolvedValueOnce({}).mockRejectedValueOnce(boom);
       const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
-      await expect(run()).rejects.toBe(boom);
+      await expect(run(20, 3)).rejects.toBe(boom);
       expect(warn).toHaveBeenCalledTimes(1);
       const text = String(warn.mock.calls[0][0]);
       expect(text).toContain("inv-1");
@@ -432,7 +434,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       arrange([invoiceOf(1, []), invoiceOf(2, [])]);
       prisma.invoiceItem.update.mockRejectedValueOnce(new Error("connection reset"));
       const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
-      await expect(run()).rejects.toThrow("connection reset");
+      await expect(run(20, 2)).rejects.toThrow("connection reset");
       expect(warn).not.toHaveBeenCalled();
     });
   });
@@ -535,7 +537,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
           ? { ...batch[0], payments: [paid(40)] } // a payment landed after the pre-flight read
           : (batch.find((b) => b.id === where.id) ?? null),
       );
-      const err = await caught(run());
+      const err = await caught(run(20, 2));
       expect(err).toBeInstanceOf(BadRequestException);
       expect(err.getResponse()).toEqual({
         code: API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS,

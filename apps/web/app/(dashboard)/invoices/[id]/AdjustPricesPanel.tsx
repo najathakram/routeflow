@@ -92,9 +92,11 @@ export function AdjustPricesPanel({
   }, []);
 
   const items = invoice.items ?? [];
-  const [prices, setPrices] = React.useState<Record<string, string>>(() =>
+  // W-2012: "edited" is the box differing from what it held when the panel opened, never a comparison with a refetched price.
+  const [opened] = React.useState<Record<string, string>>(() =>
     Object.fromEntries(items.map((it) => [it.id, String(Number(it.unitPrice).toFixed(2))])),
   );
+  const [prices, setPrices] = React.useState<Record<string, string>>(opened);
   const [scope, setScope] = React.useState<"SINGLE" | "ALL_CUSTOMER_SINCE">("SINGLE");
   const [sinceDate, setSinceDate] = React.useState(() => {
     const d = new Date();
@@ -105,14 +107,23 @@ export function AdjustPricesPanel({
   const [failure, setFailure] = React.useState<PriceAdjustmentFailure | null>(null);
   const hasSubCentPrice = items.some((it) => subCentPrice(prices[it.id]) != null);
 
-  // W-2012: send only the lines staff changed (whole cents); a blank box keeps the old price, a typed 0 is 0.
+  // W-2012: send only the lines staff edited, keyed by line id; a blank box keeps the old price, a typed 0 is 0.
   const changed = items.flatMap((it) => {
     const typed = prices[it.id]?.trim();
     const n = typed ? parseFloat(typed) : NaN;
-    return Number.isNaN(n) || roundMoney(n) === roundMoney(Number(it.unitPrice))
+    return Number.isNaN(n) || roundMoney(n) === roundMoney(Number(opened[it.id]))
       ? []
       : [{ itemId: it.id, newUnitPrice: n }];
   });
+
+  // Why Apply is off, in one short line (the sub-cent box has its own message under the field).
+  const applyHint = hasSubCentPrice
+    ? "Prices need whole cents."
+    : changed.length > 0
+      ? null
+      : items.some((it) => !prices[it.id]?.trim() || Number.isNaN(parseFloat(prices[it.id])))
+        ? "A blank or unreadable box keeps its old price. Type a new price to apply."
+        : "Change a price to apply.";
 
   function handleSave() {
     if (hasSubCentPrice || changed.length === 0) return; // B1120: the button is disabled too; never send a sub-cent price
@@ -124,13 +135,15 @@ export function AdjustPricesPanel({
       ...(scope === "ALL_CUSTOMER_SINCE" ? { sinceDate } : {}),
     };
     adjust.mutate(dto, {
-      onSuccess: () => {
+      onSuccess: (updated) => {
         toast({
           title: "Prices updated",
           description:
             scope === "SINGLE"
               ? "Invoice prices have been adjusted."
-              : "Prices updated across matching invoices.",
+              : (updated as { bulkSourceNotChanged?: boolean })?.bulkSourceNotChanged
+                ? "Prices updated on matching invoices. This invoice was not changed because of the date."
+                : "Prices updated across matching invoices.",
           variant: "success",
         });
         onClose();
@@ -260,6 +273,11 @@ export function AdjustPricesPanel({
 
       {failure && <PriceAdjustmentFailureNotice failure={failure} />}
 
+      {applyHint && (
+        <p id="adjust-apply-hint" className="mb-2 text-right text-xs text-navy/70">
+          {applyHint}
+        </p>
+      )}
       <div className="flex justify-end gap-2">
         <Button variant="secondary" size="sm" onClick={onClose} disabled={adjust.isPending}>
           Cancel
@@ -268,6 +286,7 @@ export function AdjustPricesPanel({
           size="sm"
           onClick={handleSave}
           disabled={hasSubCentPrice || changed.length === 0}
+          aria-describedby={applyHint ? "adjust-apply-hint" : undefined}
           loading={adjust.isPending}
           leftIcon={<SlidersHorizontal className="h-3.5 w-3.5" />}
         >

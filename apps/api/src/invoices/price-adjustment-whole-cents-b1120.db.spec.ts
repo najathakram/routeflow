@@ -733,4 +733,105 @@ describeDb("price adjustments keep whole-cent unit prices and exact line totals 
     expect(codeOf(out)).toBe("MONEY_INVARIANT");
     expect((out as Error).message).toContain(`Invoice INV-B1120-${RUN}-`);
   });
+
+  // W-2012 / F1: the source invoice commits LAST, so a bulk run that stops partway can be repeated to finish.
+  describe("a partial bulk run is finished by repeating it (W-2012)", () => {
+    const syncSpy = () => (invoices as any).commissionEngine.syncInvoiceCommissionSafe as jest.Mock;
+    afterEach(() => syncSpy().mockReset().mockResolvedValue(undefined));
+    const three = async (label: string) => {
+      const s = await seed(label, [
+        [{ qty: 10, unitPrice: 10, subtotal: 100 }],
+        [{ qty: 10, unitPrice: 10, subtotal: 100 }],
+        [{ qty: 10, unitPrice: 10, subtotal: 100 }],
+      ]);
+      for (const [i, r] of s.rows.entries())
+        // row 0 (the source) is the OLDEST
+        await prisma.invoice.update({
+          where: { id: r.invoiceId },
+          data: { createdAt: new Date(Date.now() - (10 - i) * 86_400_000) },
+        });
+      return s;
+    };
+    const totals = async (s: Seeded) =>
+      (await Promise.all(s.rows.map((r) => stored(r.invoiceId)))).map((x) => x.invoice.total);
+    const audits = async (id: string) =>
+      ((await prisma.invoice.findUnique({ where: { id } }))?.internalNotes ?? "").split(
+        "Price adjusted by operator",
+      ).length - 1;
+    const caughtBody = async (p: Promise<unknown>) => {
+      const err: any = await p.then(
+        () => null,
+        (e) => e,
+      );
+      expect(err).not.toBeNull();
+      return err.getResponse();
+    };
+
+    it("another invoice goes PAID mid-run: 409, source untouched; once it can take the change, a repeat finishes 90/90/90 with one audit row each", async () => {
+      const s = await three("w2012-a");
+      const [src, two, three_] = s.rows.map((r) => r.invoiceId);
+      syncSpy().mockImplementation(async (id: string) => {
+        if (id === two)
+          await prisma.invoice.update({ where: { id: three_ }, data: { status: "PAID" } });
+      });
+      const body = await caughtBody(bulk(s, 9));
+      expect(body.code).toBe("PRICE_ADJUSTMENT_PARTIAL");
+      expect(body.applied).toEqual([two]);
+      expect(body.canRepeat).toBe(true);
+      expect(await totals(s)).toEqual(["100.00", "90.00", "100.00"]); // the source still holds 10.00
+
+      syncSpy().mockReset().mockResolvedValue(undefined);
+      await prisma.invoice.update({ where: { id: three_ }, data: { status: "SENT" } });
+      await bulk(s, 9);
+      expect(await totals(s)).toEqual(["90.00", "90.00", "90.00"]);
+      expect([await audits(src), await audits(two), await audits(three_)]).toEqual([1, 1, 1]);
+    });
+
+    it("the source itself goes PAID mid-run: others done, the source is named, and no repeat is promised", async () => {
+      const s = await three("w2012-b");
+      const [src, , three_] = s.rows.map((r) => r.invoiceId);
+      syncSpy().mockImplementation(async (id: string) => {
+        if (id === three_)
+          await prisma.invoice.update({ where: { id: src }, data: { status: "PAID" } });
+      });
+      const body = await caughtBody(bulk(s, 9));
+      expect(body.code).toBe("PRICE_ADJUSTMENT_PARTIAL");
+      expect(body.refused.invoiceId).toBe(src);
+      expect(body.canRepeat).toBe(false);
+      expect(body.message).not.toMatch(/run the change again|apply the change again/);
+      expect(await totals(s)).toEqual(["100.00", "90.00", "90.00"]);
+    });
+
+    it("the source's own follow-up sync fails after it committed: the message does not say to run it again, and a repeat is refused plainly", async () => {
+      const s = await three("w2012-c");
+      const src = s.rows[0].invoiceId;
+      syncSpy().mockImplementation(async (id: string) => {
+        if (id === src) throw new Error("deadlock detected");
+      });
+      const body = await caughtBody(bulk(s, 9));
+      expect(body.syncFailed.invoiceId).toBe(src);
+      expect(body.canRepeat).toBe(false);
+      expect(body.message).not.toContain("run the change again.");
+      expect(await totals(s)).toEqual(["90.00", "90.00", "90.00"]);
+      syncSpy().mockReset().mockResolvedValue(undefined);
+      await expect(bulk(s, 9)).rejects.toThrow("No price was changed");
+    });
+
+    it("a follow-up sync fails on another invoice: the repeat finishes the source, re-runs that sync, and writes no second audit row", async () => {
+      const s = await three("w2012-d");
+      const [src, two, three_] = s.rows.map((r) => r.invoiceId);
+      syncSpy().mockImplementation(async (id: string) => {
+        if (id === three_) throw new Error("deadlock detected");
+      });
+      const body = await caughtBody(bulk(s, 9));
+      expect(body.syncFailed.invoiceId).toBe(three_);
+      expect(body.canRepeat).toBe(true);
+      expect(await totals(s)).toEqual(["100.00", "90.00", "90.00"]);
+      syncSpy().mockReset().mockResolvedValue(undefined);
+      await bulk(s, 9);
+      expect(await totals(s)).toEqual(["90.00", "90.00", "90.00"]);
+      expect(syncSpy()).toHaveBeenCalledWith(three_); // the sync that failed ran again
+      expect([await audits(src), await audits(two), await audits(three_)]).toEqual([1, 1, 1]);
+    });
+  });
 });

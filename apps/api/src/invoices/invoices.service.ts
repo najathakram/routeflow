@@ -4088,6 +4088,7 @@ export class InvoicesService {
           invoiceStatus: live.status,
           warn: (m) => this.logger.warn(m),
         });
+        if (itemUpdates.length === 0 && onCommitted) return; // W-2012: a bulk repeat finds it already priced: no audit row
         assertAdjustedTotalsSane(live, itemUpdates, isTaxExempt); // B1031: totals stay sane, before any write
         if (restampRate != null) {
           await tx.invoiceItem.updateMany({
@@ -4120,6 +4121,7 @@ export class InvoicesService {
       if ((inv as any).orderId) await this.recomputeOrderFromInvoices((inv as any).orderId);
     };
 
+    let sourceInScope = true;
     if (dto.scope === "SINGLE") {
       // SA-816: a NaN on the order's invoices (A included, its un-repriced lines persist) refuses BEFORE any write.
       // Read without the lock (before the price-adjust tx): the in-tx order sync stays the backstop.
@@ -4161,6 +4163,12 @@ export class InvoicesService {
         }
         if (localMap.size > 0) plans.push({ inv, localMap });
       }
+      // W-2012: the source commits LAST, so a stop earlier leaves its price "changed" and a repeat finishes the rest.
+      plans.sort((a, b) => Number(a.inv.id === invoice.id) - Number(b.inv.id === invoice.id));
+      if (plans.length === 0) {
+        throw new BadRequestException("No invoices match. Nothing was changed.");
+      }
+      sourceInScope = plans.some((p) => p.inv.id === invoice.id);
       // B1031/B1058: judge every target (bad line, totals, overpayment) BEFORE writing any.
       const orderCounts = await countOrdersInvoices(
         this.prisma.forTenant(),
@@ -4175,12 +4183,14 @@ export class InvoicesService {
         creditOn,
       );
       // SA-651 MED-1: each tx re-judges under its own lock; a race refusal is named, and a partial batch is reported.
-      await applyBulkPriceAdjustment(plans, applyToInvoice);
+      await applyBulkPriceAdjustment(plans, applyToInvoice, invoice.id);
     }
 
-    return this.prisma.forTenant().invoice.findUnique({
+    const result = await this.prisma.forTenant().invoice.findUnique({
       where: { id }, // discount-source: exempt (a response read; no mode is derived from it)
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });
+    // W-2012: the "from" date left this invoice out while others matched; the panel says so.
+    return sourceInScope ? result : { ...result, bulkSourceNotChanged: true };
   }
 }

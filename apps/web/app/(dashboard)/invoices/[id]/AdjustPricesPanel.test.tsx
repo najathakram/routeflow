@@ -75,6 +75,63 @@ const invalidatedInvoices = (spy: jest.SpyInstance) =>
 beforeEach(() => jest.clearAllMocks());
 
 describe("AdjustPricesPanel failure display (B1058)", () => {
+  it("W-2012: after a partial run and a refetch, Apply still works and the notice is true", async () => {
+    reject(409, {
+      code: "PRICE_ADJUSTMENT_PARTIAL",
+      message: RAW,
+      applied: ["a"],
+      refused: {
+        invoiceId: "c",
+        invoiceNumber: "INV-3",
+        code: "INVOICE_CHANGED_CONCURRENTLY",
+        message: RAW,
+      },
+      skipped: ["s"],
+      canRepeat: true,
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const ui = (inv: any) => (
+      <QueryClientProvider client={client}>
+        <AdjustPricesPanel invoice={inv} onClose={jest.fn()} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(ui(invoice));
+    applyBulk();
+    expect(await screen.findByRole("alert")).toHaveTextContent("apply the change again");
+    // the page refetches; the source (committed last) still holds its old price, so the edit is still a change
+    rerender(ui({ ...invoice, items: [{ ...invoice.items[0] }] }));
+    const apply = screen.getByRole("button", { name: /Apply price changes/ });
+    expect(apply).toBeEnabled();
+    post.mockResolvedValueOnce({ data: { id: "inv-1" } });
+    fireEvent.click(apply);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[1][1].items).toEqual([{ itemId: "l1", newUnitPrice: 40 }]);
+  });
+
+  it("W-2012: a stop on the invoice you are on does not promise that applying again finishes it", async () => {
+    reject(409, {
+      code: "PRICE_ADJUSTMENT_PARTIAL",
+      message: RAW,
+      applied: ["a", "b"],
+      refused: {
+        invoiceId: "s",
+        invoiceNumber: "INV-1",
+        code: "INVOICE_CHANGED_CONCURRENTLY",
+        message: RAW,
+      },
+      skipped: [],
+      canRepeat: false,
+    });
+    setup();
+    applyBulk();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("INV-1 changed while saving and was not updated");
+    expect(alert).not.toHaveTextContent("apply the change again");
+    expect(alert).toHaveTextContent("will not finish it");
+  });
+
   it("409 PARTIAL with a refused invoice: the summary, ONE toast, the invoice queries invalidated, the panel stays open", async () => {
     reject(409, {
       code: "PRICE_ADJUSTMENT_PARTIAL",

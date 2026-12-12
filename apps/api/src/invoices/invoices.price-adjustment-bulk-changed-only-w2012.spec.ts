@@ -153,4 +153,41 @@ describe("bulk re-price copies only changed lines (W-2012)", () => {
     expect(err.message).toContain("Change a price first");
     noWrites();
   });
+
+  it("the source invoice commits LAST, so an earlier stop leaves its price still changed", async () => {
+    arrange([
+      invoiceOf(1, [line("a1", "pa", 10)]),
+      invoiceOf(2, [line("a2", "pa", 10)]),
+      invoiceOf(3, [line("a3", "pa", 10)]),
+    ]);
+    await run([{ itemId: "a1", newUnitPrice: 9 }]);
+    const order = prisma.invoice.update.mock.calls.map((c: any) => c[0].where.id);
+    expect(order).toEqual(["inv-2", "inv-3", "inv-1"]);
+  });
+
+  it("an invoice already at the new price is a no-op: no second audit line", async () => {
+    const inv2 = invoiceOf(2, [line("a2", "pa", 9)]);
+    arrange([invoiceOf(1, [line("a1", "pa", 10)]), inv2]);
+    await run([{ itemId: "a1", newUnitPrice: 9 }]);
+    const touched = prisma.invoice.update.mock.calls.map((c: any) => c[0].where.id);
+    expect(touched).toEqual(["inv-1"]); // inv-2 holds 9 already: nothing written for it
+  });
+
+  it("N1: no invoice in scope: 400 and nothing written", async () => {
+    arrange([invoiceOf(1, [line("a1", "pa", 10)])]);
+    prisma.invoice.findMany.mockResolvedValue([]);
+    const err: any = await run([{ itemId: "a1", newUnitPrice: 9 }]).catch((e) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect(err.message).toBe("No invoices match. Nothing was changed.");
+    noWrites();
+  });
+
+  it("N1: the date leaves this invoice out but another matches: it is written and the result says so", async () => {
+    const inv2 = invoiceOf(2, [line("a2", "pa", 10)]);
+    arrange([invoiceOf(1, [line("a1", "pa", 10)]), inv2]);
+    prisma.invoice.findMany.mockResolvedValue([inv2]);
+    const res: any = await run([{ itemId: "a1", newUnitPrice: 9 }]);
+    expect(prisma.invoice.update.mock.calls.map((c: any) => c[0].where.id)).toEqual(["inv-2"]);
+    expect(res.bulkSourceNotChanged).toBe(true);
+  });
 });

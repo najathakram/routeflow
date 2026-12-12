@@ -59,6 +59,8 @@ export interface PriceAdjustmentPartialBody {
   refused?: { invoiceId: string; invoiceNumber: string | null; code: string; message: string };
   syncFailed?: { invoiceId: string; invoiceNumber: string | null };
   skipped: string[];
+  /** W-2012: false when the stop was on the invoice the operator is on; a repeat would change nothing. */
+  canRepeat?: boolean;
 }
 
 /** SA-827: how an invoice line reads. "pieces" = the customer's invoice unit is the base piece; "legacy" = today's layout. */
