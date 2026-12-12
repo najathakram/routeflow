@@ -4374,6 +4374,8 @@ export class InventoryService {
     }[] = [];
     const noHistory: { productId: string; name: string }[] = [];
     const gapsDetected: { productId: string; name: string; stockDrift: number }[] = [];
+    // W-1483: products with a landed-cost charge that has no stock or cost to sit on; listed, never written.
+    const landedCostUnplaceable: { productId: string; name: string }[] = [];
 
     for (const product of products) {
       // One transaction per product to bound lock time on big tenants.
@@ -4383,7 +4385,9 @@ export class InventoryService {
             this.replayProduct(product, tx, { trigger: "ENDPOINT", performedById }),
           );
 
-      if (replay.gapDetected) {
+      if (replay.landedCostUnplaceable) {
+        landedCostUnplaceable.push({ productId: product.id, name: product.name });
+      } else if (replay.gapDetected) {
         gapsDetected.push({
           productId: product.id,
           name: product.name,
@@ -4420,6 +4424,7 @@ export class InventoryService {
             correctionId,
           })),
           gapsDetected: gapsDetected.map((g) => g.productId),
+          landedCostUnplaceable: landedCostUnplaceable.map((g) => g.productId),
         },
       });
     }
@@ -4432,6 +4437,7 @@ export class InventoryService {
       updated: corrected.length,
       noHistory,
       gapsDetected,
+      landedCostUnplaceable,
       results,
     };
   }
@@ -4503,6 +4509,7 @@ export class InventoryService {
         type: true,
         quantity: true,
         unitCost: true,
+        costValue: true,
         reference: true,
         avgCostAfter: true,
       },
@@ -4516,7 +4523,7 @@ export class InventoryService {
     // carry the existing average forward untouched and never correct it.
     const isStandard = product.costingMethod === CostingMethod.STANDARD;
     // Row 635 (SA-902 MUST 3): the ONE fold, shared with the B562 D2 repair.
-    const { stock, avg, hasCostfulHistory } = foldLedger(movements, {
+    const { stock, avg, hasCostfulHistory, unplaceableAtStock } = foldLedger(movements, {
       isStandard,
       averageCost: product.averageCost,
     });
@@ -4549,6 +4556,32 @@ export class InventoryService {
         newAvgCost: null,
         stockDrift: Number(stockDrift),
         gapDetected: true,
+        landedCostUnplaceable: false,
+        correctionId: null,
+      };
+    }
+
+    // W-1483 (SA-1540 §3.3): a LANDED_COST row with no stock or no known cost to sit on. The gap check
+    // above wins (an untrusted fold is a gap, not a charge problem). Nothing is written. A caller that
+    // aborts on a gap (`throwOnGap`) gets the 409; the rest get it reported like a gap.
+    if (unplaceableAtStock != null) {
+      if (opts.throwOnGap) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.LANDED_COST_UNPLACEABLE,
+          message:
+            `A charge added to "${product.name}" has no stock or cost to sit on after this change. ` +
+            "Nothing was saved. Count or receive the stock first, then try again.",
+          productId: product.id,
+          name: product.name,
+        });
+      }
+      return {
+        hasCostfulHistory,
+        oldAvgCost,
+        newAvgCost: null,
+        stockDrift: 0,
+        gapDetected: true,
+        landedCostUnplaceable: true,
         correctionId: null,
       };
     }
@@ -4596,6 +4629,7 @@ export class InventoryService {
       newAvgCost: avg != null ? Number(avg) : null,
       stockDrift: Number(stockDrift),
       gapDetected: false,
+      landedCostUnplaceable: false,
       correctionId,
     };
   }

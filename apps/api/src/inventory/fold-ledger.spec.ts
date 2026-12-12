@@ -12,6 +12,7 @@ type Row = {
   type: MovementType;
   quantity: number;
   unitCost?: number | null;
+  costValue?: number | null;
   reference?: string | null;
 };
 const rows = (...r: Row[]) =>
@@ -20,6 +21,7 @@ const rows = (...r: Row[]) =>
     type: x.type,
     quantity: D(x.quantity),
     unitCost: x.unitCost == null ? null : D(x.unitCost),
+    costValue: x.costValue == null ? null : D(x.costValue),
     reference: x.reference ?? null,
     avgCostAfter: null,
   }));
@@ -27,9 +29,15 @@ const rows = (...r: Row[]) =>
 /** The live replay over `movements`, through the public in-tx entry, writing nothing (no drift → no correction read). */
 async function liveReplay(
   movements: ReturnType<typeof rows>,
-  opts: { costingMethod?: CostingMethod; averageCost?: number | null } = {},
+  opts: {
+    costingMethod?: CostingMethod;
+    averageCost?: number | null;
+    throwOnGap?: boolean;
+    counter?: number;
+  } = {},
 ) {
-  const stock = movements.reduce((s, m) => s.add(m.quantity), D(0));
+  const stock =
+    opts.counter != null ? D(opts.counter) : movements.reduce((s, m) => s.add(m.quantity), D(0));
   const tx = {
     product: {
       findFirst: jest.fn().mockResolvedValue({
@@ -47,7 +55,7 @@ async function liveReplay(
     },
   };
   const svc = new InventoryService({} as any, {} as any);
-  return svc.recomputeProductInTx(tx as any, "p1", { throwOnGap: false });
+  return svc.recomputeProductInTx(tx as any, "p1", { throwOnGap: opts.throwOnGap ?? false });
 }
 
 // Every row has its third element: `it.each` passes `done` to a test fn that takes more params than the row has.
@@ -93,6 +101,34 @@ const CASES: Array<
     ],
     {},
     2.25, // the average, worked by hand (Opus #3696 MUST 4: a literal, so a fold mutation goes red)
+  ],
+  [
+    "W-1483: LANDED_COST 48 after PURCHASE 10@50, SALE -6 capitalises into the 4 on hand -> 62",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+      { type: MovementType.SALE, quantity: -6 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+    ],
+    {},
+    62, // the live writer's avg for the same events (stock-movements.spec), worked by hand
+  ],
+  [
+    "a LANDED_COST row with value 0 moves nothing",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: 0 },
+    ],
+    {},
+    50,
+  ],
+  [
+    "a STANDARD product ignores a LANDED_COST row (its average is frozen)",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+    ],
+    { costingMethod: CostingMethod.STANDARD, averageCost: 40 },
+    40,
   ],
   [
     "a manual cost basis and a REPAIR row are inputs; a RECOMPUTE row is not",
@@ -150,5 +186,79 @@ describe("foldLedger (row 635, SA-902 MUST 3): one fold, the replay's own", () =
       false,
     );
     expect(isReplayCorrection({ type: "SALE", quantity: 0, reference: "RECOMPUTE:X" })).toBe(false);
+  });
+
+  const unplaceable: Array<[string, Row[]]> = [
+    ["no stock yet", [{ type: MovementType.LANDED_COST, quantity: 0, costValue: 48 }]],
+    [
+      "stock exactly 0",
+      [
+        { type: MovementType.PURCHASE, quantity: 6, unitCost: 50 },
+        { type: MovementType.SALE, quantity: -6 },
+        { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+      ],
+    ],
+    [
+      "negative stock",
+      [
+        { type: MovementType.PURCHASE, quantity: 6, unitCost: 50 },
+        { type: MovementType.SALE, quantity: -8 },
+        { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+      ],
+    ],
+    [
+      "an unknown (null) average: stock on hand but no cost",
+      [
+        { type: MovementType.ADJUSTMENT, quantity: 4 },
+        { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+      ],
+    ],
+  ];
+
+  it.each(unplaceable)(
+    "%s: the fold reports it and keeps the average; the replay lists it like a gap and writes nothing; the in-tx caller gets the 409",
+    async (_n, r) => {
+      const folded = foldLedger(rows(...r), { isStandard: false, averageCost: null });
+      expect(folded.unplaceableAtStock).not.toBeNull();
+      const noLanded = foldLedger(rows(...r.slice(0, -1)), {
+        isStandard: false,
+        averageCost: null,
+      });
+      expect(folded.avg).toEqual(noLanded.avg); // the average is unchanged by the refused row
+      const live = await liveReplay(rows(...r));
+      expect(live).toMatchObject({
+        landedCostUnplaceable: true,
+        gapDetected: true,
+        correctionId: null,
+      });
+      await expect(liveReplay(rows(...r), { throwOnGap: true })).rejects.toMatchObject({
+        status: 409,
+        response: { code: "LANDED_COST_UNPLACEABLE" },
+      });
+    },
+  );
+
+  it("a placeable replay reports no unplaceable row", async () => {
+    const r = CASES.find((c) => c[0].startsWith("W-1483"))![1];
+    expect(
+      foldLedger(rows(...r), { isStandard: false, averageCost: null }).unplaceableAtStock,
+    ).toBeNull();
+    expect(await liveReplay(rows(...r))).toMatchObject({ landedCostUnplaceable: false });
+  });
+
+  it("a ledger gap shows the gap report, never the charge refusal", async () => {
+    const r = unplaceable[0][1]; // fold alone would be unplaceable
+    for (const throwOnGap of [false, true]) {
+      const call = liveReplay(rows(...r), { counter: 3, throwOnGap });
+      if (throwOnGap) {
+        await expect(call).rejects.toMatchObject({ response: { code: "INVENTORY_LEDGER_GAP" } });
+      } else {
+        expect(await call).toMatchObject({
+          gapDetected: true,
+          landedCostUnplaceable: false,
+          stockDrift: 3,
+        });
+      }
+    }
   });
 });

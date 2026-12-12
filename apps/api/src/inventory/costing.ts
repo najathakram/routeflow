@@ -41,6 +41,22 @@ export function nextAverageCost(
 }
 
 /**
+ * W-1483 (SA-1540 §3.3): the average after capitalising a dollar `value` (a landed-cost charge) into
+ * the `currentStock` on hand: `(currentStock × currentAvg + value) / currentStock`, 4dp. The value is
+ * already cents (from pricing); there is no per-piece delta. `null` when the charge has nothing to sit
+ * on: no stock (<= 0) or an UNKNOWN average (null means unknown, never 0). The caller refuses; it
+ * never drops the cents and never invents a cost.
+ */
+export function capitaliseIntoAverage(
+  currentStock: Prisma.Decimal,
+  currentAvg: Prisma.Decimal | null,
+  value: Prisma.Decimal,
+): Prisma.Decimal | null {
+  if (currentStock.lte(0) || currentAvg == null) return null;
+  return costDecimal(currentStock.mul(currentAvg).add(value).div(currentStock));
+}
+
+/**
  * Exact inverse of {@link nextAverageCost} — the average the product had
  * BEFORE `qty` units at `unitCost` were received. Returns `null` when the
  * reversal empties (or overshoots) stock or would produce a negative average:

@@ -1,6 +1,7 @@
 import { CostingMethod, MovementType, Prisma } from "@prisma/client";
-import { NotFoundException } from "@nestjs/common";
+import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { applyStockMovements, type StockMovementRow } from "./stock-movements";
+import { foldLedger } from "./fold-ledger";
 import { lockProductsForStock } from "../common/product-locks";
 
 jest.mock("../common/product-locks", () => ({
@@ -362,5 +363,118 @@ describe("applyStockMovements", () => {
     expect(out.map((o) => o.productId)).toEqual(["a", "b", "a"]);
     expect(out.map((o) => o.stockAfter!.toString())).toEqual(["19", "9", "17"]);
     expect(tx.product.update.mock.calls.map((c: any[]) => c[0].where.id)).toEqual(["b", "a"]);
+  });
+
+  describe("LANDED_COST (W-1483, SA-1540 §3.3)", () => {
+    const landed = (over: Partial<QuantityRow> = {}) =>
+      row({
+        productId: "a",
+        type: MovementType.LANDED_COST,
+        quantity: 0,
+        costValue: D(48),
+        ...over,
+      });
+    const written = (tx: any) => tx.stockMovement.createManyAndReturn.mock.calls[0][0].data;
+    const refused = async (seed: Seed, r: StockMovementRow, status: number, code?: string) => {
+      const { tx } = makeTx([seed]);
+      const err = await applyStockMovements(tx, "t1", [r]).catch((e) => e);
+      expect(err.getStatus()).toBe(status);
+      if (code) expect(err.getResponse().code).toBe(code);
+      expect(tx.stockMovement.createManyAndReturn).not.toHaveBeenCalled();
+      expect(tx.product.update).not.toHaveBeenCalled();
+    };
+    const AVCO4 = { id: "a", stock: 4, avg: 50 };
+
+    it("keeps the quantity-0 row and writes costValue 48, stockAfter 4, avgCostAfter 62", async () => {
+      const { tx } = makeTx([AVCO4]);
+      await applyStockMovements(tx, "t1", [landed()]);
+      const data = written(tx);
+      expect(data).toHaveLength(1);
+      expect(data[0]).toMatchObject({ type: "LANDED_COST", quantity: D(0) });
+      expect(data[0].costValue.toString()).toBe("48");
+      expect(data[0].stockAfter.toString()).toBe("4");
+      expect(data[0].avgCostAfter.toString()).toBe("62");
+      expect(tx.product.update.mock.calls[0][0].data.averageCost.toString()).toBe("62");
+    });
+
+    it("live equals replay: the writer's rows folded through foldLedger give the same average", async () => {
+      const { tx } = makeTx([{ id: "a", stock: 0, avg: null }]);
+      await applyStockMovements(tx, "t1", [
+        row({
+          productId: "a",
+          type: MovementType.PURCHASE,
+          quantity: 10,
+          unitCost: D(50),
+          average: { receive: D(50) },
+        }),
+        row({ productId: "a", type: MovementType.SALE, quantity: -6 }),
+        landed({ costValue: D("48.005") }),
+      ]);
+      const data = written(tx);
+      expect(data.map((d: any) => d.avgCostAfter.toString())).toEqual(["50", "50", "62.0025"]);
+      const replay = foldLedger(data, { isStandard: false, averageCost: null });
+      expect(replay.avg!.toString()).toBe(data[2].avgCostAfter.toString());
+      expect(replay.unplaceableAtStock).toBeNull();
+    });
+
+    it("rounds the cents once: 48.005 is stored as 48.01 and that is what the average uses", async () => {
+      const { tx } = makeTx([AVCO4]);
+      await applyStockMovements(tx, "t1", [landed({ costValue: D("48.005") })]);
+      expect(written(tx)[0].costValue.toString()).toBe("48.01");
+      expect(written(tx)[0].avgCostAfter.toString()).toBe("62.0025");
+    });
+
+    it("refuses a LANDED_COST row that moves pieces or is a count target (400, nothing written)", async () => {
+      await refused(AVCO4, landed({ quantity: 5 }), 400);
+      await refused(
+        AVCO4,
+        { productId: "a", type: MovementType.LANDED_COST, target: 4, costValue: D(48) },
+        400,
+      );
+    });
+
+    it.each([null, 0, -1, "0.004"])(
+      "refuses costValue %s: needs an amount above zero (400)",
+      async (v) => {
+        await refused(AVCO4, landed({ costValue: v == null ? null : D(v) }), 400);
+      },
+    );
+
+    it("refuses an `average` mode on a LANDED_COST row, and costValue on any other type (400)", async () => {
+      await refused(AVCO4, landed({ average: { receive: D(48) } }), 400);
+      await refused(
+        AVCO4,
+        row({ productId: "a", type: MovementType.PURCHASE, quantity: 2, costValue: D(48) }),
+        400,
+      );
+      await refused(
+        AVCO4,
+        row({ productId: "a", type: MovementType.ADJUSTMENT, quantity: 2, costValue: D(48) }),
+        400,
+      );
+    });
+
+    it("refuses a STANDARD product (400): its frozen average never moves", async () => {
+      await refused({ ...AVCO4, method: CostingMethod.STANDARD }, landed(), 400);
+    });
+
+    it.each([0, -3])("stock %s: 409 LANDED_COST_UNPLACEABLE, nothing written", async (stock) => {
+      await refused({ id: "a", stock, avg: 50 }, landed(), 409, "LANDED_COST_UNPLACEABLE");
+    });
+
+    it("stock on hand but an unknown (null) average: 409, nothing written, the average stays null", async () => {
+      await refused({ id: "a", stock: 4, avg: null }, landed(), 409, "LANDED_COST_UNPLACEABLE");
+    });
+
+    it("a refused row in a batch writes none of the batch's rows", async () => {
+      const { tx } = makeTx([{ id: "a", stock: 4, avg: 50 }]);
+      await expect(
+        applyStockMovements(tx, "t1", [
+          row({ productId: "a", quantity: 1 }),
+          landed({ costValue: D(0) }),
+        ]),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(tx.stockMovement.createManyAndReturn).not.toHaveBeenCalled();
+    });
   });
 });
