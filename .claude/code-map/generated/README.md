@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4212 files in 135 modules.
+4213 files in 135 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -69,7 +69,7 @@
 - api `apps/api/src/stripe-connect/`: 5 files, [stripe-connect](api/stripe-connect.md)
 - api `apps/api/src/supplier-statements/`: 7 files, [supplier-statements](api/supplier-statements.md)
 - api `apps/api/src/suppliers/`: 6 files, [suppliers](api/suppliers.md)
-- api `apps/api/src/system-config/`: 24 files, [system-config](api/system-config.md)
+- api `apps/api/src/system-config/`: 25 files, [system-config](api/system-config.md)
 - api `apps/api/src/tenant/`: 12 files, [tenant](api/tenant.md)
 - api `apps/api/src/tenants/`: 11 files, [tenants](api/tenants.md)
 - api `apps/api/src/tobacco/`: 9 files, [tobacco](api/tobacco.md)
