@@ -113,6 +113,9 @@ export const isNoiseMergedPr = (p) =>
   /^(?:docs|chore)\/bookkeeping-/.test(String(p?.branch ?? "")) ||
   /^docs: bookkeeping/i.test(String(p?.title ?? ""));
 
+/** Branches the code-map machine writes; nobody links them to an item, so they never alarm. */
+export const isAutoMapBranch = (b) => /^docs\/code-map-auto-/.test(String(b ?? ""));
+
 /**
  * Item id a PR/branch belongs to: an item linking the PR number or the branch (register-cited
  * refPrs never count), a pr event for the number, or an id its branch, title or body names
@@ -309,6 +312,7 @@ export function reconcile({
 
   // untracked-pr
   for (const p of open) {
+    if (isAutoMapBranch(p.branch)) continue;
     if (!linkItemFor({ number: p.number, branch: p.branch, title: p.title, body: p.body }, state)) {
       add({
         kind: "untracked-pr",
@@ -342,7 +346,7 @@ export function reconcile({
   for (const b of branches ?? []) {
     const at = toMs(b.date);
     if (at === null || now - at > 48 * HOUR) continue;
-    if (b.pr || openBranches.has(b.branch)) continue;
+    if (b.pr || openBranches.has(b.branch) || isAutoMapBranch(b.branch)) continue;
     if (b.item || linkItemFor({ branch: b.branch }, state)) continue;
     add({
       kind: "untracked-branch",
