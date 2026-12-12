@@ -405,10 +405,11 @@ async function wouldRefuseOf(
   } catch (e) {
     const body = e instanceof ConflictException ? (e.getResponse() as any) : null;
     if (body?.code !== API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED) throw e;
+    // The figures are the refusal's own: a hidden figure stays absent (never coerced to NaN).
     return {
       reason: String(body.code),
-      limit: Number(body.limit),
-      exposure: Number(body.exposure),
+      ...(typeof body.limit === "number" ? { limit: body.limit } : {}),
+      ...(typeof body.exposure === "number" ? { exposure: body.exposure } : {}),
     };
   }
 }

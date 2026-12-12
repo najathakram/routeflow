@@ -154,8 +154,11 @@ const OFFICE_ROLES: ReadonlySet<string> = new Set([
   UserRole.OPERATOR,
 ]);
 
-const GENERIC_DENIAL = "This order can't be placed right now. Please contact your account manager.";
-const GENERIC_EDIT_DENIAL =
+/** The sentence anyone but office staff reads when a new order or invoice is refused. One copy, so a copy pass is one edit. */
+export const CREDIT_REFUSED_PLACE_COPY =
+  "This order can't be placed right now. Please contact your account manager.";
+/** The sentence anyone but office staff reads when a change to an order is refused. */
+export const CREDIT_REFUSED_EDIT_COPY =
   "This order can't be changed right now. Please contact your account manager.";
 
 /**
@@ -176,7 +179,7 @@ export function buildCreditRefusal(
   if (!figures)
     return new ConflictException({
       code: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
-      message: over.action === "edit" ? GENERIC_EDIT_DENIAL : GENERIC_DENIAL,
+      message: over.action === "edit" ? CREDIT_REFUSED_EDIT_COPY : CREDIT_REFUSED_PLACE_COPY,
     });
   return new ConflictException({
     code: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,

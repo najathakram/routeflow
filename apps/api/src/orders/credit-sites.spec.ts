@@ -4,8 +4,21 @@ import { join, relative } from "path";
 import * as ts from "typescript";
 import { runWithImpersonation } from "../tenant/impersonation-context";
 import { PolicyService } from "../policy/policy.service";
-import { assertIssuedRaiseCredit, issuedEditCreditCheck } from "../invoices/invoice-credit-gate";
-import { CREDIT_SITES, judgeCreditAt, judgeCreditPoint, resolveCreditMode } from "./credit-sites";
+import {
+  assertIssuedRaiseCredit,
+  assertPlainInvoiceSendCredit,
+  issuedEditCreditCheck,
+} from "../invoices/invoice-credit-gate";
+import { assertBulkRaiseCredit } from "../invoices/price-adjustment-ledger";
+import { OrdersService } from "./orders.service";
+import {
+  CREDIT_REFUSED_EDIT_COPY,
+  CREDIT_REFUSED_PLACE_COPY,
+  CREDIT_SITES,
+  judgeCreditAt,
+  judgeCreditPoint,
+  resolveCreditMode,
+} from "./credit-sites";
 
 /**
  * W-1963 C1b: ONE site table and ONE judge for every place that takes credit or lets goods leave. The mode is the policy
@@ -332,5 +345,130 @@ describe("credit sites (W-1963 C1b)", () => {
         ),
       ).not.toMatch(/\d/);
     });
+
+    // Every refusal class, driven through its real entry point (no principal passed: the request's role decides).
+    const CLASSES: Array<[string, (d: Built) => Promise<unknown>, string]> = [
+      [
+        "create",
+        (d) =>
+          judgeCreditPoint("order.create", d as never, {
+            tenantId: TENANT,
+            customerId: CUSTOMER,
+            projectedTotal: OVER,
+          }),
+        CREDIT_REFUSED_PLACE_COPY,
+      ],
+      [
+        "edit",
+        async (d) =>
+          judgeCreditAt(
+            "order.edit",
+            { db: d.db, check: await resolveCreditMode(d as never, TENANT), logger: d.logger },
+            { customerId: CUSTOMER, excludeOrderId: "order-1", projectedTotal: OVER },
+          ),
+        CREDIT_REFUSED_EDIT_COPY,
+      ],
+      [
+        "at-door",
+        async (d) =>
+          judgeCreditAt(
+            "order.atDoorChange",
+            { db: d.db, check: await resolveCreditMode(d as never, TENANT), logger: d.logger },
+            { customerId: CUSTOMER, excludeOrderId: "order-1", projectedTotal: OVER },
+          ),
+        CREDIT_REFUSED_EDIT_COPY,
+      ],
+      [
+        "change-request",
+        (d) =>
+          OrdersService.prototype.assertCreditForProjectedOrder.call(
+            {
+              prisma: d.prisma,
+              logger: d.logger,
+              resolveCreditMode: () => resolveCreditMode(d as never, TENANT),
+            },
+            CUSTOMER,
+            "order-1",
+            OVER,
+          ),
+        CREDIT_REFUSED_EDIT_COPY,
+      ],
+      [
+        "raise",
+        async (d) =>
+          assertIssuedRaiseCredit(
+            d.db,
+            { customerId: CUSTOMER, orderId: null, total: 100 },
+            await issuedEditCreditCheck(() => d as never, "ISSUED"),
+            100 + OVER,
+          ),
+        CREDIT_REFUSED_EDIT_COPY,
+      ],
+      [
+        "plain issue",
+        (d) => {
+          // The draft being sent: a balance of OVER, on top of the 60.00 already counted.
+          d.db.invoice = {
+            ...d.db.invoice,
+            findFirst: jest
+              .fn()
+              .mockResolvedValue({ customerId: CUSTOMER, total: OVER, payments: [] }),
+          } as never;
+          return assertPlainInvoiceSendCredit(d as never, {
+            id: "inv-draft",
+            status: "DRAFT",
+            orderId: null,
+          });
+        },
+        CREDIT_REFUSED_PLACE_COPY,
+      ],
+      [
+        "bulk price adjustment",
+        async (d) =>
+          assertBulkRaiseCredit(
+            d.db,
+            [
+              {
+                inv: {
+                  id: "inv-1",
+                  customerId: CUSTOMER,
+                  orderId: null,
+                  status: "SENT",
+                  total: 100,
+                },
+              },
+            ],
+            new Map([["inv-1", 100 + OVER]]),
+            await issuedEditCreditCheck(() => d as never, "ISSUED"),
+          ),
+        CREDIT_REFUSED_EDIT_COPY,
+      ],
+    ];
+    const asRequest = <T>(role: string | null, fn: () => Promise<T>) =>
+      role ? runWithImpersonation(null, fn, "u1", role) : fn();
+
+    describe.each([
+      ["no request role", null],
+      ["a CUSTOMER", "CUSTOMER"],
+      ["a DRIVER", "DRIVER"],
+    ])("a refusal read by %s", (_label, role) => {
+      it.each(CLASSES)(
+        "%s: the 409 carries no figures and one generic sentence",
+        async (_n, drive, copy) => {
+          const body = await refusalOf(asRequest(role, () => drive(build("block"))));
+          expect(body).toEqual({ code: "CREDIT_LIMIT_EXCEEDED", message: expect.any(String) });
+          expect(body.message).toBe(copy);
+          expect(JSON.stringify(body)).not.toMatch(/\d/);
+        },
+      );
+    });
+
+    it.each(CLASSES)(
+      "%s: office staff read the same refusal with its figures (control)",
+      async (_n, drive) => {
+        const body = await refusalOf(asRequest("OPERATOR", () => drive(build("block"))));
+        expect(body).toMatchObject({ code: "CREDIT_LIMIT_EXCEEDED", limit: 100, exposure: 100.01 });
+      },
+    );
   });
 });
