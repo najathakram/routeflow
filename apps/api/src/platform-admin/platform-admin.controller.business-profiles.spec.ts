@@ -97,6 +97,7 @@ function fakeTenant(start: {
 
   const featureOverrides = {
     list: jest.fn(async (tenantId: string) => rows.filter((r) => r.tenantId === tenantId)),
+    recentlyEnded: jest.fn(async () => []),
     allActive: jest.fn(
       async () =>
         new Map(rows.filter((r) => !r.revokedAt).map((r) => [r.featureKey, r.effect] as const)),

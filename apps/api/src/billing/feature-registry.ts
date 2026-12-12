@@ -691,7 +691,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     key: "flag.forecasting",
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
-    keywords: ["forecast", "reorder", "stock", "inventory"],
+    keywords: ["forecast", "forcast", "reorder", "stock", "inventory"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff: "Staff no longer get a suggestion of when to reorder each product.",
     kind: "boolean",
@@ -796,7 +796,14 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     key: "flag.pricing_tiers",
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "business", category: "what_it_sells" },
-    keywords: ["pricing", "price tiers", "negotiated", "customer price", "special price"],
+    keywords: [
+      "pricing",
+      "price tiers",
+      "negotiated",
+      "customer price",
+      "special price",
+      "history",
+    ],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff: "Customers can't have their own agreed prices, so everyone pays the standard price.",
     kind: "boolean",
@@ -945,7 +952,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     key: "flag.credit_notes",
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
-    keywords: ["credit note", "credit memo", "refund"],
+    keywords: ["credit note", "credit memo", "refund", "wrong customer"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff: "The business can't give a customer credit against an invoice.",
     kind: "boolean",
@@ -1054,7 +1061,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     key: "flag.credit_limits",
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "business", category: "how_it_gets_paid" },
-    keywords: ["credit limit", "credit", "over limit", "hold"],
+    keywords: ["credit limit", "credit", "over limit", "hold", "suspend"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff: "The app stops blocking an order that would take a customer over their credit limit.",
     kind: "boolean",

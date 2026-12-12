@@ -37,7 +37,7 @@ function build(over: { featureConfig?: object; featureChanges?: object; authorit
     stub(),
     stub(),
     stub(),
-    stub(),
+    { recentlyEnded: jest.fn(async () => []) } as never,
     { getMode: jest.fn(async () => "shadow") } as never,
     stub(),
     stub(),
