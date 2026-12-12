@@ -577,6 +577,7 @@
 - `apps/web/app/(dashboard)/settings/_components/use-hash-scroll.ts`: `useLocationHash()`, `hashId(hash)`, `useHashScroll(key)`
 - `apps/web/app/(dashboard)/settings/_components/use-settings-nav.ts`: `useSettingsNav({…})`, `type SettingsNav`
 - `apps/web/app/(dashboard)/settings/_components/useEmailSender.ts`: `type EmailSender`, `resolveEmailSender(input)`, `useEmailSender(enabled)`
+- `apps/web/app/(dashboard)/settings/activity/page.tsx`: `ActivityPage()`
 - `apps/web/app/(dashboard)/settings/batch-import/page.tsx`: `BatchImportPage()`
 - `apps/web/app/(dashboard)/settings/billing/AddonQuantityStepper.tsx`: `ADDON_QTY_MAX`, `AddonQuantityStepper({…})`
 - `apps/web/app/(dashboard)/settings/billing/BillingExportButton.tsx`: `BillingExportButton()`
