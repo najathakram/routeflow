@@ -2,7 +2,7 @@
 // Self-test for scripts/lib/check-git-hooks.mjs (B642). Real temp git repos, no network, no jest.
 // Wired into `npm run verify`. Exit 0 when every check passes, 1 otherwise.
 import { readEffectiveVerify } from "./lib/verify-chain.mjs";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -24,6 +24,7 @@ import {
   checkGitHooks,
   ensureGitHooks,
   hooksDirFor,
+  TREE_H,
   isCi,
   scrubbedGitEnv,
 } from "./lib/check-git-hooks.mjs";
@@ -484,7 +485,7 @@ try {
   ok(
     "T14s a stale husky helper is replaced; a custom commit-msg is kept",
     en.ok === true &&
-      staleRead("h") === "# fresh h\n" &&
+      staleRead("h") === TREE_H &&
       /custom commit-msg/.test(staleRead("commit-msg")),
   );
 
@@ -548,7 +549,7 @@ try {
   en = ensureGitHooks({ cwd: fresh, env: {} });
   ok(
     "T14v a tree that already has pre-push still gets its stale helper refreshed",
-    en.ok === true && readFileSync(path.join(fresh, ".husky/_/h"), "utf8") === "# fresh h\n",
+    en.ok === true && readFileSync(path.join(fresh, ".husky/_/h"), "utf8") === TREE_H,
     JSON.stringify(en),
   );
 
@@ -593,6 +594,146 @@ try {
     en.ok === false && en.copied === false && /dangling/.test(en.message),
     JSON.stringify(en),
   );
+
+  // W-1959 — hooks come from the tree's OWN checkout. Stock husky's `h` runs the .husky that CONTAINS the hooks
+  // dir, so a core.hooksPath that points (absolute) into main's .husky/_ ran MAIN's hook from every worktree.
+  const STOCK_H = readFileSync(path.join(ROOT, ".husky/_/h"), "utf8");
+  const hookEnv = { ...scrubbedGitEnv(), XDG_CONFIG_HOME: tmp, HOME: tmp };
+  const fire = (cwd, marker) => {
+    rmSync(marker, { force: true });
+    const r = spawnSync("git", ["hook", "run", "pre-push"], {
+      cwd,
+      encoding: "utf8",
+      env: { ...hookEnv, MARKER: marker },
+    });
+    return existsSync(marker)
+      ? readFileSync(marker, "utf8").trim()
+      : `none (exit ${r.status} ${r.stderr})`;
+  };
+  const stockHusky = (dir) => {
+    mkdirSync(path.join(dir, ".husky/_"), { recursive: true });
+    writeFileSync(path.join(dir, ".husky/_/h"), STOCK_H);
+    chmodSync(path.join(dir, ".husky/_/h"), 0o755);
+    writeFileSync(path.join(dir, ".husky/_/husky.sh"), "# helper\n");
+    writeFileSync(
+      path.join(dir, ".husky/_/pre-push"),
+      '#!/usr/bin/env sh\n. "$(dirname "$0")/h"\n',
+    );
+    chmodSync(path.join(dir, ".husky/_/pre-push"), 0o755);
+  };
+  const markerHook = (dir, who) => {
+    mkdirSync(path.join(dir, ".husky"), { recursive: true });
+    writeFileSync(path.join(dir, ".husky/pre-push"), `#!/bin/sh\necho ${who} > "$MARKER"\n`);
+  };
+  const absMain = repo("w1959-main");
+  stockHusky(absMain);
+  markerHook(absMain, "main");
+  sh(absMain, "config", "core.hooksPath", path.join(absMain, ".husky/_").replaceAll("\\", "/"));
+  const absTree = path.join(tmp, "w1959-linked");
+  sh(absMain, "worktree", "add", "-q", "-b", "w1959", absTree);
+  markerHook(absTree, "tree");
+  const marker = path.join(tmp, "w1959-marker");
+  if (process.platform !== "win32") {
+    ok(
+      "W1959a (setup) before ensure the tree fires MAIN's hook through the absolute hooksPath",
+      fire(absTree, marker) === "main",
+      fire(absTree, marker),
+    );
+    en = ensureGitHooks({ cwd: absTree, env: {} });
+    ok(
+      "W1959b after ensure the hook that runs from the tree is the TREE's own",
+      en.ok === true && fire(absTree, marker) === "tree",
+      JSON.stringify([en, fire(absTree, marker)]),
+    );
+    ok(
+      "W1959c main's husky h is now TREE_H, no temp file left, other files untouched",
+      readFileSync(path.join(absMain, ".husky/_/h"), "utf8") === TREE_H &&
+        statSync(path.join(absMain, ".husky/_/h")).mode & 0o111 &&
+        readdirSync(path.join(absMain, ".husky/_")).sort().join(",") === "h,husky.sh,pre-push" &&
+        readFileSync(path.join(absMain, ".husky/_/husky.sh"), "utf8") === "# helper\n",
+    );
+    const hIno = statSync(path.join(absMain, ".husky/_/h")).ino;
+    en = ensureGitHooks({ cwd: absTree, env: {} });
+    ok(
+      "W1959d a second ensure rewrites nothing (same inode, still TREE_H)",
+      en.ok === true &&
+        statSync(path.join(absMain, ".husky/_/h")).ino === hIno &&
+        readFileSync(path.join(absMain, ".husky/_/h"), "utf8") === TREE_H,
+      JSON.stringify(en),
+    );
+    // relative `.husky/_` hooksPath, tree with no install of its own: the copy path ends with the tree's hooks.
+    const relMain = repo("w1959r-main");
+    stockHusky(relMain);
+    markerHook(relMain, "main");
+    sh(relMain, "config", "core.hooksPath", ".husky/_");
+    const relTree = path.join(tmp, "w1959r-linked");
+    sh(relMain, "worktree", "add", "-q", "-b", "w1959r", relTree);
+    markerHook(relTree, "tree");
+    en = ensureGitHooks({ cwd: relTree, env: {} });
+    ok(
+      "W1959e a relative hooksPath, no-install tree: ensure copies, and the tree's own hook runs",
+      en.ok === true &&
+        en.copied === true &&
+        readFileSync(path.join(relTree, ".husky/_/h"), "utf8") === TREE_H &&
+        fire(relTree, marker) === "tree",
+      JSON.stringify([en, fire(relTree, marker)]),
+    );
+    // an outside dir that is NOT main's husky dir: no write, ONE warning line, files byte-identical.
+    const otherMain = repo("w1959o-main");
+    sh(otherMain, "config", "extensions.worktreeConfig", "true");
+    const otherDir = path.join(tmp, "w1959o-shared");
+    withHook(tmp, "w1959o-shared");
+    writeFileSync(path.join(otherDir, "h"), "# other tool's h\n");
+    const otherTree = path.join(tmp, "w1959o-linked");
+    sh(otherMain, "worktree", "add", "-q", "-b", "w1959o", otherTree);
+    sh(otherTree, "config", "--worktree", "core.hooksPath", otherDir);
+    const snap = () =>
+      readdirSync(otherDir)
+        .sort()
+        .map((f) => `${f}=${readFileSync(path.join(otherDir, f), "utf8")}`)
+        .join("|");
+    const otherBefore = snap();
+    en = ensureGitHooks({ cwd: otherTree, env: {} });
+    ok(
+      "W1959f a non-husky outside dir: one warning line naming it, every file byte-identical",
+      en.ok === true &&
+        snap() === otherBefore &&
+        en.message.split("\n").filter((l) => /WARNING/.test(l) && l.includes(otherDir)).length ===
+          1,
+      JSON.stringify(en),
+    );
+    // two lanes at once against the same main .husky/_
+    const raceMain = repo("w1959p-main");
+    stockHusky(raceMain);
+    sh(raceMain, "config", "core.hooksPath", path.join(raceMain, ".husky/_").replaceAll("\\", "/"));
+    const raceTrees = ["a", "b"].map((n) => {
+      const t = path.join(tmp, `w1959p-${n}`);
+      sh(raceMain, "worktree", "add", "-q", "-b", `w1959p-${n}`, t);
+      return t;
+    });
+    const child = (t) =>
+      new Promise((resolve) => {
+        const c = spawn(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `import {ensureGitHooks} from ${JSON.stringify(new URL("./lib/check-git-hooks.mjs", import.meta.url).href)};` +
+              `const r=ensureGitHooks({cwd:${JSON.stringify(t)},env:{}});process.exit(r.ok?0:1)`,
+          ],
+          { env: hookEnv, stdio: "ignore" },
+        );
+        c.on("exit", (code) => resolve(code));
+      });
+    const codes = await Promise.all(raceTrees.map(child));
+    ok(
+      "W1959g two parallel ensure runs: both ok, final h is TREE_H, no temp file left",
+      codes.every((c) => c === 0) &&
+        readFileSync(path.join(raceMain, ".husky/_/h"), "utf8") === TREE_H &&
+        !readdirSync(path.join(raceMain, ".husky/_")).some((f) => /\.tmp$/.test(f)),
+      JSON.stringify(codes),
+    );
+  }
 
   // T12 — structural: the guard is actually wired where it must be.
   const pkg = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8"));

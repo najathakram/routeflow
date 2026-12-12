@@ -25,6 +25,37 @@ import { createRequire } from "node:module";
 
 const cjsScrubbedGitEnv = createRequire(import.meta.url)("./scrubbed-git-env.cjs");
 
+/**
+ * W-1959: the ONE canonical husky `h`. Stock husky's `h` runs `$(dirname "$(dirname "$0")")/<hook>`: the .husky that
+ * CONTAINS the hooks dir, so a core.hooksPath that points (absolute) into the main checkout ran MAIN's hook from every
+ * worktree. This one resolves the CURRENT tree (`git rev-parse --show-toplevel`) and runs its own .husky/<hook>.
+ * Byte-identical to the Mac fleet shim's `h` (.git/husky-shim/_/h), so that shim compares equal and is never rewritten.
+ */
+export const TREE_H = [
+  "#!/usr/bin/env sh",
+  "# Fleet shim (Mac Lead, 2026-10-02): run the CURRENT worktree's .husky/<hook>, not the main clone's.",
+  '[ "$HUSKY" = "2" ] && set -x',
+  'n=$(basename "$0")',
+  "top=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0",
+  's="$top/.husky/$n"',
+  "",
+  '[ ! -f "$s" ] && exit 0',
+  "",
+  'i="${XDG_CONFIG_HOME:-$HOME/.config}/husky/init.sh"',
+  '[ -f "$i" ] && . "$i"',
+  "",
+  '[ "${HUSKY-}" = "0" ] && exit 0',
+  "",
+  'export PATH="node_modules/.bin:$PATH"',
+  'sh -e "$s" "$@"',
+  "c=$?",
+  "",
+  '[ $c != 0 ] && echo "husky - $n script failed (code $c)"',
+  '[ $c = 127 ] && echo "husky - command not found in PATH=$PATH"',
+  "exit $c",
+  "",
+].join("\n");
+
 const FIX =
   "run `node scripts/ensure-git-hooks.mjs` at the worktree root (it copies the main checkout's hooks; husky must not be run in a linked worktree: it rewrites the shared core.hooksPath)";
 
@@ -247,10 +278,70 @@ function ownsHooksDir(fs, mine, mainTop) {
 
 /** Overwrite the husky helpers (not hooks): a stale one beside a fresh pre-push breaks it. */
 function refreshHelpers(fs, fromDir, toDir) {
-  for (const f of ["h", "husky.sh"].filter((n) => isFile(path.join(fromDir, n)))) {
+  // `h` is NOT copied: main's may be stock husky's, which runs main's hooks (W-1959). placeTreeH owns it.
+  for (const f of ["husky.sh"].filter((n) => isFile(path.join(fromDir, n)))) {
     fs.copyFileSync(path.join(fromDir, f), path.join(toDir, f));
   }
 }
+
+const readOrNull = (fs, p) => {
+  try {
+    return fs.readFileSync(p, "utf8");
+  } catch {
+    return null;
+  }
+};
+
+/** Atomic write of TREE_H to `dest`: unique temp in the same dir, chmod 755, rename over. Only our own temp is ever unlinked. */
+function writeTreeH(fs, dest) {
+  const tmpFile = path.join(
+    path.dirname(dest),
+    `.h.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`,
+  );
+  try {
+    fs.writeFileSync(tmpFile, TREE_H, { mode: 0o755 });
+    // umask can strip the mode bits above; the real chmod (not the injected fs's, whose log counts hook modes only).
+    nodeFs.chmodSync(tmpFile, 0o755);
+    fs.renameSync(tmpFile, dest);
+  } catch (e) {
+    try {
+      fs.unlinkSync(tmpFile);
+    } catch {}
+    throw e;
+  }
+  if (readOrNull(fs, dest) !== TREE_H)
+    throw new Error(`${dest} does not hold the canonical h after the write`);
+}
+
+/**
+ * W-1959: make the `h` in the hooks dir git uses the canonical TREE_H. Written in this tree's own dir, and in a dir
+ * outside it ONLY when that is husky's own `.husky/_` of the main checkout (and already holds husky's files); any other
+ * outside dir (global, another tool's, a fleet shim) is never written: one warning line when its `h` differs.
+ * Returns a message line ("" when there is nothing to say).
+ */
+function placeTreeH(fs, mine, owner, owns) {
+  const dest = path.join(mine.dir, "h");
+  const cur = readOrNull(fs, dest);
+  if (cur === TREE_H) return "";
+  try {
+    const mainHusky = owner.fail ? null : realPathOf(fs, path.join(owner.top, ".husky", "_"));
+    const isMainHusky = mainHusky !== null && mainHusky === realPathOf(fs, mine.dir);
+    const huskyOwn =
+      isMainHusky &&
+      (isFile(path.join(mine.dir, "husky.sh")) ||
+        (cur !== null && /dirname "\$\(dirname "\$0"\)"/.test(cur)));
+    if (owns || huskyOwn) {
+      writeTreeH(fs, dest);
+      return `ensure-git-hooks: wrote the tree-resolving h to ${dest}`;
+    }
+  } catch (e) {
+    return `ensure-git-hooks: WARNING could not write h in ${mine.dir}: ${e instanceof Error ? e.message : e}`;
+  }
+  return cur === null
+    ? ""
+    : `ensure-git-hooks: WARNING ${mine.dir} is shared and its h is not the tree-resolving one, so hooks may run another checkout's .husky; not writing there. Fix: copy TREE_H (scripts/lib/check-git-hooks.mjs) over ${dest}`;
+}
+const join = (...m) => m.filter(Boolean).join("\n");
 
 const ok = (copied, message) => ({ ok: true, copied, message });
 const no = (message) => ({ ok: false, copied: false, message });
@@ -285,7 +376,13 @@ export function ensureGitHooks({
       refreshHelpers(fs, owner.hooks.dir, mine.dir);
     }
     if (platform === "win32" || (fs.statSync(mine_pp).mode & 0o111) !== 0) {
-      return ok(false, `ensure-git-hooks: ok — pre-push already present in ${mine.dir}`);
+      return ok(
+        false,
+        join(
+          `ensure-git-hooks: ok — pre-push already present in ${mine.dir}`,
+          placeTreeH(fs, mine, owner, owns),
+        ),
+      );
     }
     // Only this tree's own hooks: chmod on a shared dir would undo a deliberate chmod -x.
     if (owner.fail) return no(owner.fail);
@@ -298,7 +395,10 @@ export function ensureGitHooks({
     if ((fs.statSync(mine_pp).mode & 0o111) === 0) {
       return no(`ensure-git-hooks: ${mine_pp} is not executable and chmod did not change that.`);
     }
-    return ok(false, `ensure-git-hooks: made ${mine_pp} executable`);
+    return ok(
+      false,
+      join(`ensure-git-hooks: made ${mine_pp} executable`, placeTreeH(fs, mine, owner, owns)),
+    );
   }
   // A link whose target is gone: realPathOf would walk past ENOENT and call it ours, then cpSync dies
   // (exit 127, no message). Refuse it by name instead.
@@ -327,5 +427,11 @@ export function ensureGitHooks({
   if (platform !== "win32" && (fs.statSync(copied).mode & 0o111) === 0) {
     return no(`ensure-git-hooks: copied, but ${copied} is not executable; git would ignore it.`);
   }
-  return ok(true, `ensure-git-hooks: copied hooks ${main.dir} -> ${mine.dir}`);
+  return ok(
+    true,
+    join(
+      `ensure-git-hooks: copied hooks ${main.dir} -> ${mine.dir}`,
+      placeTreeH(fs, mine, owner, true),
+    ),
+  );
 }
