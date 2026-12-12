@@ -166,6 +166,9 @@ export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
   "(dashboard)/settings/import": { webOnly: "desktop file flows" },
   "(dashboard)/settings/migration": { webOnly: "desktop file flows" },
   "(dashboard)/settings/billing": { webOnly: "App Store 3.1.1: no plan purchase in the iOS app" },
+  "(dashboard)/settings/activity": {
+    webOnly: "Admin audit feed; mobile Settings is scrapped (W-1504 PR-9)",
+  },
   "(dashboard)/choose-plan": { webOnly: "App Store 3.1.1: no plan purchase in the iOS app" },
 
   // ─── Buyer portal (plan §1.1) ───
