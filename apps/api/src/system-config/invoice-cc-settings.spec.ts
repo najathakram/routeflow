@@ -81,6 +81,7 @@ describe("SettingsController: invoice CC list (IF-8b)", () => {
     expect(svc.set).toHaveBeenCalledWith(
       "invoice.ccRecipients",
       JSON.stringify(["Owner@Shop.com", "books@shop.com"]),
+      "customer",
     );
     expect(res.invoiceCcRecipients).toEqual(["Owner@Shop.com", "books@shop.com"]);
   });
@@ -136,7 +137,7 @@ describe("SettingsController: invoice CC list (IF-8b)", () => {
   it("an empty list clears it", async () => {
     stored["invoice.ccRecipients"] = JSON.stringify(["a@x.com"]);
     const res = await controller.updateSettings({ invoiceCcRecipients: [] }, admin);
-    expect(svc.set).toHaveBeenCalledWith("invoice.ccRecipients", "[]");
+    expect(svc.set).toHaveBeenCalledWith("invoice.ccRecipients", "[]", "customer");
     expect(res.invoiceCcRecipients).toEqual([]);
   });
 
@@ -164,10 +165,10 @@ describe("SettingsController: invoice CC list (IF-8b)", () => {
 
   it("automatic sends: true and false store as text, anything else is a 400", async () => {
     let res = await controller.updateSettings({ invoiceCcAutomaticSends: true }, admin);
-    expect(svc.set).toHaveBeenCalledWith("invoice.ccAutomaticSends", "true");
+    expect(svc.set).toHaveBeenCalledWith("invoice.ccAutomaticSends", "true", "customer");
     expect(res.invoiceCcAutomaticSends).toBe(true);
     res = await controller.updateSettings({ invoiceCcAutomaticSends: false }, admin);
-    expect(svc.set).toHaveBeenCalledWith("invoice.ccAutomaticSends", "false");
+    expect(svc.set).toHaveBeenCalledWith("invoice.ccAutomaticSends", "false", "customer");
     expect(res.invoiceCcAutomaticSends).toBe(false);
     await expect(
       controller.updateSettings({ invoiceCcAutomaticSends: "yes" }, admin),

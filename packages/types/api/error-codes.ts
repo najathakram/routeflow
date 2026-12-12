@@ -117,6 +117,8 @@
 //                    by anything other than whole boxes or a price (#2717 M3).
 //   INVENTORY_SETTING_INVALID — `body.code` of the 400 when PATCH /settings/inventory gets a
 //                    `buyerOversell` that is not exactly "off" or "backorder"; `details.field` names it.
+//   SETTING_PLATFORM_ONLY — `body.code` of the 403 a customer write of a setting marked `editableBy: "platform"` ("Only we change")
+//                    or a setting write that names no actor kind answers with (W-1962 W1b); nothing is written.
 //   TENANT_CONTEXT_REQUIRED — `body.code` of the 403 the messaging delivery-log / health / staff-email-settings
 //                    endpoints answer when the caller has no tenant context (SUPER_ADMIN without an
 //                    impersonated tenant): their unscoped client would read or write another tenant's rows.
@@ -347,6 +349,7 @@ export const API_ERROR_CODES = {
   INVENTORY_SETTING_INVALID: "INVENTORY_SETTING_INVALID",
   STAFF_CC_INVALID: "STAFF_CC_INVALID",
   TENANT_CONTEXT_REQUIRED: "TENANT_CONTEXT_REQUIRED",
+  SETTING_PLATFORM_ONLY: "SETTING_PLATFORM_ONLY",
   CREDIT_NOTE_VOID_NOT_EDITABLE: "CREDIT_NOTE_VOID_NOT_EDITABLE",
   CREDIT_NOTE_RETURN_BACKED: "CREDIT_NOTE_RETURN_BACKED",
   CREDIT_NOTE_CREDIT_CONSUMED: "CREDIT_NOTE_CREDIT_CONSUMED",

@@ -16,6 +16,7 @@ import {
   type PolicyKey,
   type PolicyValueOf,
 } from "./policy-registry";
+import { assertTenantWritable, type SettingActorKind } from "../system-config/setting-editable-by";
 
 /** The request-path scope a caller resolves a policy for. Absent ids skip that layer. */
 export interface PolicyScope {
@@ -39,6 +40,8 @@ export interface SetPolicyParams {
   value: unknown;
   reason: string;
   actor: PolicyActor;
+  /** Who is writing (W-1962 W1b): required, never defaulted; a customer write of an only-we key is refused (403). */
+  actorKind: SettingActorKind;
 }
 
 export interface ClearPolicyParams {
@@ -48,6 +51,8 @@ export interface ClearPolicyParams {
   scopeId?: string | null;
   reason: string;
   actor: PolicyActor;
+  /** Who is writing (W-1962 W1b): required, never defaulted; a customer write of an only-we key is refused (403). */
+  actorKind: SettingActorKind;
 }
 
 export const POLICY_AUDIT_ENTITY_TYPE = "PolicyValue";
@@ -181,6 +186,7 @@ export class PolicyService {
    * all in one transaction. Returns the new row.
    */
   async set(params: SetPolicyParams): Promise<PolicyValue> {
+    this.requireWritable(params.key, params.actorKind);
     this.requireMatchingContext(params.tenantId);
     const entry = this.requireEntry(params.key);
     const scopeId = this.requireScope(entry, params.scopeType, params.scopeId);
@@ -262,6 +268,7 @@ export class PolicyService {
    * when nothing is set there. Returns the superseded row.
    */
   async clear(params: ClearPolicyParams): Promise<PolicyValue> {
+    this.requireWritable(params.key, params.actorKind);
     this.requireMatchingContext(params.tenantId);
     const entry = this.requireEntry(params.key);
     const scopeId = this.requireScope(entry, params.scopeType, params.scopeId);
@@ -401,6 +408,11 @@ export class PolicyService {
         message: "Policy writes are limited to the caller's own tenant.",
       });
     }
+  }
+
+  /** The first check of every write: the actor kind is named, and a customer never writes an only-we key. */
+  private requireWritable(key: string, actorKind: SettingActorKind): void {
+    assertTenantWritable([key], actorKind, (k) => policyEntry(k)?.editableBy === "platform");
   }
 
   private requireEntry(key: string): PolicyEntry<unknown> {
