@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -7,9 +8,11 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { Prisma, type PolicyScopeType, type PolicyValue } from "@prisma/client";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { PrismaService } from "../prisma/prisma.service";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
 import {
+  CREDIT_LIMIT_MODE_WRITABLE,
   POLICY_REGISTRY,
   policyEntry,
   type PolicyEntry,
@@ -192,6 +195,18 @@ export class PolicyService {
         code: "POLICY_VALUE_INVALID",
         message: `Invalid value for policy "${entry.key}".`,
         issues: parsed.error.issues.map((i) => ({ path: i.path, message: i.message })),
+      });
+    }
+    // W-1963: `block` is not storable until every unjudged path is closed (C4 adds it to the writable list).
+    if (
+      entry.key === "credit.limitMode" &&
+      parsed.data !== null &&
+      !CREDIT_LIMIT_MODE_WRITABLE.includes(parsed.data as never)
+    ) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: API_ERROR_CODES.CREDIT_BLOCK_NOT_READY,
+        message: "That mode cannot be set yet.",
       });
     }
     await this.requireScopeTarget(params.tenantId, params.scopeType, scopeId);

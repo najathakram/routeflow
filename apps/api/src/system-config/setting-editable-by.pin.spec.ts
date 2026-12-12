@@ -34,12 +34,9 @@ const PLATFORM_MODE_FEATURES = [
   "routes_dispatch",
 ];
 
-/** Every other row no customer route writes: the credit enforce flags, the units keys, the receipt limits. */
+/** Every other row no customer route writes: the credit limit mode (W-1963), the units keys, the receipt limits. */
 const PLATFORM_OTHER = [
-  "credit.enforceDelivery",
-  "credit.enforceNewOrders",
-  "credit_limit.enforce_delivery",
-  "credit_limit.enforce_new_orders",
+  "credit.limitMode",
   "pricing.tierRules",
   "receipts.email.perAddressPerDay",
   "receipts.email.perOrder",
@@ -76,9 +73,9 @@ describe("no row changes hands on merge", () => {
     ).toEqual([]);
   });
 
-  it("PUT /policies/:key takes every registry key, so every policy key is tenant", () => {
-    expect(POLICY_REGISTRY.length).toBe(13);
-    expect(notTenant(POLICY_REGISTRY.map((e) => e.key))).toEqual([]);
+  it("PUT /policies/:key takes every registry key; the one marked platform is credit.limitMode (W-1963), which W1b refuses to a customer", () => {
+    expect(POLICY_REGISTRY.length).toBe(14);
+    expect(notTenant(POLICY_REGISTRY.map((e) => e.key))).toEqual(["credit.limitMode"]);
   });
 
   it("every per-person preference is tenant", () => {

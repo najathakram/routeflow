@@ -114,6 +114,18 @@ export type DueAlertOffsets = (typeof DUE_ALERT_OFFSET_VALUES)[number];
 export const STATEMENT_GROUPING_MODES = STATEMENT_GROUPINGS;
 export type StatementGroupingMode = (typeof STATEMENT_GROUPING_MODES)[number];
 
+/**
+ * W-1963: how a business's credit limit is applied. A literal copy of packages/types `CREDIT_LIMIT_MODE_VALUES` (the API
+ * cannot import it at runtime), pinned equal by policy-registry.spec.ts. Nothing stored (null) is "unset" = exactly today.
+ */
+export const CREDIT_LIMIT_MODE_VALUES = ["off", "watch", "block"] as const;
+export type CreditLimitMode = (typeof CREDIT_LIMIT_MODE_VALUES)[number];
+/**
+ * The modes `PUT /policies/credit.limitMode` may store. `block` joins in W-1963 C4's last commit, once every unjudged path is
+ * closed; until then a write of it answers 409 CREDIT_BLOCK_NOT_READY (PolicyService.set).
+ */
+export const CREDIT_LIMIT_MODE_WRITABLE: readonly CreditLimitMode[] = ["off", "watch"];
+
 export const BUYER_OVERSELL_MODES = ["off", "backorder"] as const;
 export type BuyerOversellMode = (typeof BUYER_OVERSELL_MODES)[number];
 
@@ -168,6 +180,24 @@ export const POLICY_REGISTRY = [
       "awaiting credit approval. Empty = no band: every order over the limit is blocked (today).",
     added: "2026-09-24",
     pilotPending: true,
+  }),
+  entry<CreditLimitMode | null>({
+    key: "credit.limitMode",
+    group: "ADMIN",
+    editableBy: "platform",
+    area: "credit",
+    kind: "enum",
+    // null = unset = today (an over-limit edit is refused, a new order is not judged); never "off".
+    schema: z.enum(CREDIT_LIMIT_MODE_VALUES).nullable(),
+    default: null,
+    scopes: ["TENANT"],
+    // The seller's credit-risk rule: figures to office staff only, so no buyer or driver client renders it.
+    clientVisible: false,
+    description:
+      "How this business's customer credit limits are applied: 'off' = never judged; 'watch' = a new order over the " +
+      "limit is saved and noted; 'block' = a new order over the limit is refused. Empty = today: an over-limit edit is " +
+      "refused and a new order is not checked.",
+    added: "2026-12-12",
   }),
   entry<PriceDisclosureFact[]>({
     key: "invoicing.priceDisclosure",

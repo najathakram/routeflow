@@ -219,6 +219,7 @@ import { settleSplitFreeUnits } from "./settle-split-free-units";
 import { findAllOrdersImpl } from "./order-list";
 import { resolveOversellAllowed } from "./oversell-policy";
 import { PolicyOversellReader } from "./policy-oversell-reader";
+import { PolicyService } from "../policy/policy.service";
 import {
   mergeBoxedContributions,
   rescaleBogoFreeUnits,
@@ -348,6 +349,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // #2717 M3: the `mixed_packs` mode read; absent = off (no composition work at all).
     @Optional() readonly featureConfig?: FeatureConfigService,
     @Optional() private readonly fromOrder?: UpdateFromOrderService, // B1659 C1b
+    @Optional() readonly policies?: PolicyService, // W-1963: credit.limitMode (absent in a spec = unset)
   ) {}
 
   /**
@@ -1584,7 +1586,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // any write): OUT_FOR_DELIVERY, or a counter hand-over straight to DELIVERED (the van-sale flow never
     // sets OUT_FOR_DELIVERY). An order whose goods already left (PARTIALLY_DELIVERED, or OUT_FOR_DELIVERY
     // going on to DELIVERED) was gated on its way out. A driver's stop completion is not gated. Nothing
-    // runs unless the tenant's `credit_limit.enforce_delivery` is set.
+    // runs: a delivery is never held in v1 (the delivery mode reads OFF).
     const alreadyOut =
       order.status === OrderStatus.OUT_FOR_DELIVERY ||
       order.status === OrderStatus.PARTIALLY_DELIVERED;
@@ -3648,7 +3650,12 @@ export class OrdersService implements OnApplicationBootstrap {
   /** B585: the credit check at an enforcement point; MUST run before any write / stock tx. */
   private creditGate(p: CreditPointParams): Promise<void> {
     return assertCreditAtEnforcementPoint(
-      { prisma: this.prisma, entitlements: this.entitlements, logger: this.logger },
+      {
+        prisma: this.prisma,
+        entitlements: this.entitlements,
+        logger: this.logger,
+        policies: this.policies,
+      },
       { ...p, tenantId: this.prisma.getTenantId() },
     );
   }

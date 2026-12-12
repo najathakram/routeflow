@@ -21,7 +21,6 @@ export type SettingStatus =
   | "live"
   | "legacy"
   | "pending #1337"
-  | "moves to policy (PR-3)"
   | "pending WS4"
   // Units program S6: registered dark, no reader or writer until the settings slice (S18) ships.
   | "pending units S18"
@@ -79,12 +78,6 @@ export const LEGACY_SYSTEM_CONFIG_BEHAVIOUR: Record<string, { reason: string; ta
 };
 
 export const LEGACY_SYSTEM_CONFIG_BEHAVIOUR_KEYS = Object.keys(LEGACY_SYSTEM_CONFIG_BEHAVIOUR);
-
-/** The only keys allowed to carry status "moves to policy (PR-3)" (the credit enforce flags). */
-export const CREDIT_LIMIT_MOVING_KEYS = [
-  "credit_limit.enforce_new_orders",
-  "credit_limit.enforce_delivery",
-] as const;
 
 /** Screens that live outside the settings hub link list, each with why it is still a screen. */
 export const OFF_HUB_SCREENS: Record<string, string> = {
@@ -237,16 +230,6 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     screen: "/settings/restrictions",
     adminOnly: true,
   },
-  ...["credit_limit.enforce_new_orders", "credit_limit.enforce_delivery"].map(
-    (key): SettingRow => ({
-      key,
-      home: "systemConfig",
-      editableBy: "platform", // no route or script writes it (PR-3 adds the Off/Watch card)
-      kind: "behaviour",
-      status: "moves to policy (PR-3)",
-      plannedSurface: "PR-3 credit Off/Watch card",
-    }),
-  ),
   // WS4 (SA-606) staff order email "Also send to" list: tenant CONFIG DATA (a JSON array of
   // addresses, written by `StaffEmailSettingsService` via `PUT /messaging/staff-email-settings`).
   // The switch that decides whether anything is sent is the policy row below, not this key.
@@ -259,21 +242,17 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     plannedSurface: "WS4 staff order email 'Also send to' list (Settings → Notifications tab)",
     adminOnly: true,
   },
-  // ── policy (#1337): pending, no code yet ─────────────────────────────────────
-  ...(
-    [
-      ["credit.enforceNewOrders", "PR-3 credit Off/Watch card"],
-      ["credit.enforceDelivery", "PR-3 credit Off/Watch card"],
-    ] as const
-  ).map(([key, plannedSurface]): SettingRow => ({
-    key,
+  // ── policy ───────────────────────────────────────────────────────────────────
+  // W-1963: how a business's credit limit is applied (off | watch | block). Ours to set (platform) until the customer's own card.
+  {
+    key: "credit.limitMode",
     home: "policy",
-    editableBy: "platform", // not a policy-store key yet, so no customer route can write it
+    editableBy: "platform",
     kind: "behaviour",
-    status: "pending #1337",
-    plannedSurface,
+    status: "pending screen",
+    plannedSurface: "W-1963 C7: the Credit limits card (tenant admins), after the owner's go",
     adminOnly: true,
-  })),
+  },
   // W-1474 R3: the payment-method list and default (owner boxes 1 and 2). In the policy store and read by
   // GET /invoices/payments/methods; the Settings > Invoicing control and the form picker come with R4w (F9: not pending #1337).
   ...(["invoicing.paymentMethods", "invoicing.defaultPaymentMethod"] as const).map(
@@ -589,11 +568,6 @@ export function validateSettingsRegistry(
     if (r.screen && r.plannedSurface) problems.push(`${r.key}: has both screen and plannedSurface`);
     const pending = r.status !== "live" && r.status !== "legacy";
     if (pending && r.screen) problems.push(`${r.key}: pending rows cannot claim a screen`);
-    if (
-      r.status === "moves to policy (PR-3)" &&
-      !(CREDIT_LIMIT_MOVING_KEYS as readonly string[]).includes(r.key)
-    )
-      problems.push(`${r.key}: only the named credit_limit.* keys may be "moves to policy (PR-3)"`);
     if (r.plannedSurface && r.status === "live")
       problems.push(`${r.key}: live rows need a screen, not a plannedSurface`);
     if (
@@ -617,8 +591,7 @@ export function validateSettingsRegistry(
       problems.push(`${r.key}: per-user home holds preferences only`);
     if (r.home === "systemConfig" && r.kind === "behaviour") {
       const legacy = r.key in LEGACY_SYSTEM_CONFIG_BEHAVIOUR;
-      const moving = r.status === "moves to policy (PR-3)";
-      if (!legacy && !moving)
+      if (!legacy)
         problems.push(
           `${r.key}: new SystemConfig behaviour key — behaviour switches belong in the policy store (SA-602)`,
         );

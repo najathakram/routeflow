@@ -66,18 +66,17 @@ describe("OrdersService.changeStatus: the silent option and the netted delivery 
   });
 
   /**
-   * R10 on the REAL B585 gate (SA-872 condition 2): only the DB reads are mocked (the tenant's enforce_delivery switch,
-   * the customer's credit limit, the exposure rows); creditGate -> assertCreditAtEnforcementPoint ->
-   * assertWithinCreditLimit run for real, with the real counterCreditPaidNow.
+   * R10 on the REAL B585 gate (SA-872 condition 2): only the DB reads are mocked (the tenant's credit.limitMode = block, the
+   * customer's credit limit, the exposure rows); creditGate -> assertCreditAtEnforcementPoint runs for real, with the real
+   * counterCreditPaidNow. W-1963: a delivery is never held in v1 (the delivery switch is retired), so the gate lets it out
+   * whatever the mode; the netting itself is proved on the create gate (credit-limit-counter-tender.spec.ts).
    */
   async function realGate(opts?: Record<string, unknown>) {
     const h = await buildOrdersService();
     h.prisma.order.findUnique.mockResolvedValue(order("CONFIRMED"));
     h.prisma.order.update.mockResolvedValue({ ...order("DELIVERED"), status: "DELIVERED" });
     (h.service as any).invoicesService.findOpenOrderDraft.mockResolvedValue(null);
-    h.prisma.systemConfig.findFirst.mockImplementation(async ({ where }: any) =>
-      where?.key === "credit_limit.enforce_delivery" ? { value: "true" } : null,
-    );
+    (h.service as any).policies = { resolve: jest.fn().mockResolvedValue("block") };
     h.prisma.customer.findFirst.mockResolvedValue({ creditLimit: 50 }); // the $100 order alone is over it
     const err = await (h.service as any)
       .changeStatus("ord-1", { status: "DELIVERED" }, operatorPayload, ...(opts ? [opts] : []))
@@ -88,9 +87,12 @@ describe("OrdersService.changeStatus: the silent option and the netted delivery 
     return { h, err };
   }
 
-  it("R10 master shape: no netting, the real gate refuses a $100 delivery over a $50 limit (CREDIT_LIMIT_EXCEEDED)", async () => {
-    const { err } = await realGate();
-    expect((err as any)?.getResponse?.()).toMatchObject({ code: "CREDIT_LIMIT_EXCEEDED" });
+  it("R10 master shape: no netting, a $100 delivery over a $50 limit goes out even with block stored (a delivery is never held)", async () => {
+    const { h, err } = await realGate();
+    expect(err).toBeUndefined();
+    expect(h.prisma.order.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "DELIVERED" }) }),
+    );
   });
 
   it("R10 the till tender nets the real gate: $100 cash paid at the counter -> nothing stays owed -> it passes", async () => {
@@ -105,11 +107,11 @@ describe("OrdersService.changeStatus: the silent option and the netted delivery 
     );
   });
 
-  it("R10 a post-dated check pays nothing now (counterCreditPaidNow 0): the real gate still refuses", async () => {
+  it("R10 a post-dated check pays nothing now (counterCreditPaidNow 0): the delivery still goes out (never held)", async () => {
     const tender = { method: "CHECK", reference: "1042", checkDate: "2026-10-30" } as never;
     const { err } = await realGate({
       creditPaidNow: (total: number) => counterCreditPaidNow(tender, total, "2026-10-23"),
     });
-    expect((err as any)?.getResponse?.()).toMatchObject({ code: "CREDIT_LIMIT_EXCEEDED" });
+    expect(err).toBeUndefined();
   });
 });

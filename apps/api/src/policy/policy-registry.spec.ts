@@ -9,7 +9,10 @@ import { OperatorPermissionGroup } from "@prisma/client";
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { SETTINGS_REGISTRY } from "@routeflow/types";
+import {
+  CREDIT_LIMIT_MODE_VALUES as SHARED_CREDIT_LIMIT_MODE_VALUES,
+  SETTINGS_REGISTRY,
+} from "@routeflow/types";
 import { FEATURE_REGISTRY } from "../billing/feature-registry";
 import { FLAG_KEYS } from "../billing/plan-catalog.constants";
 import {
@@ -17,6 +20,8 @@ import {
   BUYER_BACKORDER_VISIBILITY_MODES,
   STAFF_ORDER_EMAIL_POLICY_MODES,
   BUYER_OVERSELL_MODES,
+  CREDIT_LIMIT_MODE_VALUES,
+  CREDIT_LIMIT_MODE_WRITABLE,
   POLICY_REGISTRY,
   policyJsonSchema,
   type PolicyEntry,
@@ -169,6 +174,7 @@ describe("operator access group (SA-976 §8, spec T3.6)", () => {
     expect(Object.fromEntries(POLICY_REGISTRY.map((e) => [e.key, e.group]))).toEqual({
       "orders.driverAtDoorEdit": "DISPATCH",
       "credit.approvalThreshold": "ADMIN",
+      "credit.limitMode": "ADMIN",
       "invoicing.priceDisclosure": "FINANCE",
       "orders.buyerOversell": "ORDERS",
       "orders.buyerBackorderVisibility": "ORDERS",
@@ -324,5 +330,38 @@ describe("invoicing.followUpDailyBatch (W-1490 PR-A1)", () => {
   it("is the TENANT office rule: one scope, never shown to a buyer or driver client", () => {
     expect([...(e?.scopes ?? [])]).toEqual(["TENANT"]);
     expect(e?.clientVisible).toBe(false);
+  });
+});
+
+describe("credit.limitMode (W-1963 C1a)", () => {
+  const e = ENTRIES.find((x) => x.key === "credit.limitMode");
+
+  it("credit.limitMode exists with default null", () => {
+    expect(e).toBeDefined();
+    expect(e).toMatchObject({
+      area: "credit",
+      kind: "enum",
+      group: "ADMIN",
+      editableBy: "platform",
+      default: null,
+    });
+    // Unset is null, never "off": every failed read resolves to the default, and the default is today.
+    expect(e?.schema.safeParse(e?.default).success).toBe(true);
+    for (const v of ["off", "watch", "block", null])
+      expect(e?.schema.safeParse(v).success).toBe(true);
+    for (const v of ["dark", "true", "", "Block", true, 0])
+      expect(e?.schema.safeParse(v).success).toBe(false);
+    expect([...(e?.scopes ?? [])]).toEqual(["TENANT"]);
+  });
+
+  it("credit.limitMode is not client visible", () => {
+    expect(e?.clientVisible).toBe(false);
+  });
+
+  it("the value list is the shared one (the API keeps a literal copy: it cannot import @routeflow/types at runtime)", () => {
+    expect([...CREDIT_LIMIT_MODE_VALUES]).toEqual([...SHARED_CREDIT_LIMIT_MODE_VALUES]);
+    expect([...CREDIT_LIMIT_MODE_VALUES]).toEqual(["off", "watch", "block"]);
+    // block is not writable until C4 closes every unjudged path.
+    expect([...CREDIT_LIMIT_MODE_WRITABLE]).toEqual(["off", "watch"]);
   });
 });

@@ -54,6 +54,7 @@ describe("PolicyController behaviour", () => {
     expect(res.policies.map((p) => p.key)).toEqual([
       "orders.driverAtDoorEdit",
       "credit.approvalThreshold",
+      "credit.limitMode",
       "invoicing.priceDisclosure",
       "orders.buyerOversell",
       "orders.buyerBackorderVisibility",
@@ -115,4 +116,10 @@ describe("PolicyController behaviour", () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(svc.listActive).not.toHaveBeenCalled();
   });
+});
+
+describe("credit.limitMode is ours to set (W-1963 C1a, R1)", () => {
+  // Goes live with W-1962 W1b, which adds the 403 for a platform-only policy key; at this base PUT /policies/:key
+  // still takes every registry key, so the case is parked rather than faked.
+  it.todo("a tenant ADMIN PUT /policies/credit.limitMode is 403 SETTING_PLATFORM_ONLY");
 });

@@ -464,7 +464,12 @@ export class PickupCompleteService {
     if (!gateNetted) return null;
     const total = Number(order.total ?? 0);
     return creditAfterTender(
-      { prisma: this.prisma, entitlements: this.orders.entitlements, logger: this.logger },
+      {
+        prisma: this.prisma,
+        entitlements: this.orders.entitlements,
+        logger: this.logger,
+        policies: this.orders.policies,
+      },
       {
         tenantId: this.prisma.getTenantId(),
         customerId: order.customerId,
@@ -472,7 +477,7 @@ export class PickupCompleteService {
         total,
         netted: gateNetted(total),
         planError,
-        action: "delivery", // SA-849 rule 1: the hand-over is netted at the DELIVERED gate (enforce_delivery)
+        action: "delivery", // SA-849 rule 1: the hand-over is netted at the DELIVERED gate (never held, OFF)
         actor: user.sub ?? null,
         impersonatedBy: user.impersonatedBy ?? null,
       },
