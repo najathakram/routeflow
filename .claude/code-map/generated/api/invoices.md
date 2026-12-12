@@ -4,6 +4,7 @@
 
 - `apps/api/src/invoices/allocation-guard.ts`: `type AllocationCheck`, `interface AllocationBasisRow`, `interface ChangedAllocation`, `freshAllocationBalance(invoice)`, `assertAllocationBasis(check, rows)`
 - `apps/api/src/invoices/backsync-stock-settle.ts`: `settleBackSyncStock(db, deps, order, held, actorId)`
+- `apps/api/src/invoices/change-customer-switch.ts`: `CHANGE_CUSTOMER_OFF_MESSAGE`, `isChangeCustomerOn(featureConfig, tenantId)`, `assertChangeCustomerOn(featureConfig, tenantId, user, undoExempt)`
 - `apps/api/src/invoices/check-bounce.ts`: `type BouncePlan`, `planCheckBounce(prisma, paymentId, by, status)`, `runCheckStatusTx(prisma, args, fn)`, `type CheckBounceDeps`, `interface CheckBounceResult`, `bounceCheckInTx(deps, tx, after, plan, ctx)`
 - `apps/api/src/invoices/confirmed-basis.ts`: `assertPaymentFits(p)`, `assertConfirmFits(p)`, `flagUnconfirmedOverReserved(tx, inv, writtenId)`, `assertEditFits(p)`, `assertVoidRowLocked(payment, dto, dated, check)`, `assertUnconfirmedAllocationFits(tx, inv, amount, status)`, `withNoLongerFits(invoice)`
 - `apps/api/src/invoices/correction/correction-plan.ts`: `stockOwnerFor(doc)`, `correctionRoute(a)`, `stockEffectOf(storedRows, lines)`, `reductionLinesOf(storedRows, lines)`
