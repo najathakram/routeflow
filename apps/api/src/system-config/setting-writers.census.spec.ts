@@ -38,7 +38,7 @@ const E = (writes: number, why: string): Row => ({ kind: "EXEMPT", writes, why }
 const TABLE: Record<string, Row> = {
   "billing/feature-config.service.ts": E(
     3,
-    "set / clear are the platform admin's (FeatureConfigController is platform-guarded; profile apply is the back office); setAuditedInTx is the customer mode writer whose only caller, settings-fulfilment.service.ts, is GUARDED below",
+    "set / clear are the platform admin's (FeatureConfigController is platform-guarded; the profile apply is reached from the back office, and from the customer first-run route, listed in CALLERS); setAuditedInTx is the customer mode writer whose only caller, settings-fulfilment.service.ts, is GUARDED below",
   ),
   "billing/first-run-marker.ts": E(
     2,
@@ -83,6 +83,48 @@ const TABLE: Record<string, Row> = {
     "signup create; the customer's own SMTP and OAuth mailbox columns, branding (name, colour, logo): the customer's profile data with no settings row, none of it in PLATFORM_ONLY_SETTING_KEYS",
   ),
 };
+
+/**
+ * The callers of the mode writers that sit behind the store writes: `featureConfig.set` and `applyResolvedLocked` (the
+ * profile apply). A direct store write is counted above; these are the paths that reach `TenantFeatureConfig` through
+ * another service, so a new caller without an actor kind or a reason fails here.
+ */
+const CALLER = /\bfeatureConfig\.set\(|\.applyResolvedLocked\(/g;
+const CALLERS: Record<string, Row> = {
+  "billing/business-profile-apply.service.ts": E(
+    1,
+    "the apply sequence itself: its callers are listed here and each is GUARDED or a platform-admin route",
+  ),
+  "billing/feature-config.controller.ts": E(
+    1,
+    "the Feature Console PUT: a platform-admin route (kind platform), never a customer",
+  ),
+  "platform-admin/platform-admin.controller.ts": E(
+    2,
+    "business-profile apply and business-capabilities: platform-admin routes (kind platform)",
+  ),
+  "settings-fulfilment/first-run.service.ts": G(
+    1,
+    "POST /settings/fulfilment/first-run: a customer route, so it checks its modes as kind customer first",
+  ),
+};
+
+/** Problems with a set of caller files (file -> source text), against a table. Pure, so a planted caller can be tested. */
+function callerProblems(files: Map<string, string>, table: Record<string, Row>): string[] {
+  const out: string[] = [];
+  for (const [f, text] of files) {
+    const n = (text.match(CALLER) ?? []).length;
+    if (n === 0) continue;
+    const row = table[f];
+    if (!row) out.push(`${f}: unlisted caller`);
+    else if (row.writes !== n) out.push(`${f}: table ${row.writes}, source ${n}`);
+    else if (row.kind === "GUARDED" && !/assertTenantWritable\(/.test(text))
+      out.push(`${f}: guarded caller without assertTenantWritable`);
+  }
+  for (const f of Object.keys(table))
+    if (((files.get(f) ?? "").match(CALLER) ?? []).length === 0) out.push(`${f}: stale row`);
+  return out;
+}
 
 /** Customer-written settings that live in a store outside the four: named, so none is a silent gap. */
 const OTHER_STORES: Array<{ what: string; file: string; needle: string; why: string }> = [
@@ -156,6 +198,30 @@ describe("setting-store writer census (W-1962 W1b)", () => {
       .filter(([, r]) => r.kind === "EXEMPT" && r.why.trim().length < 20)
       .map(([f]) => f);
     expect(bare).toEqual([]);
+  });
+
+  it("every caller of featureConfig.set and applyResolvedLocked is listed, and a customer one is guarded", () => {
+    const files = new Map<string, string>();
+    for (const f of walk(SRC)) files.set(rel(f), fs.readFileSync(f, "utf8"));
+    expect(callerProblems(files, CALLERS)).toEqual([]);
+  });
+
+  it("a planted caller with no listing, or a listed one that lost its guard, is caught", () => {
+    const planted = new Map<string, string>([
+      ["planted/new-caller.ts", "await this.featureConfig.set(id, key, mode, reason, user.sub);"],
+      [
+        "settings-fulfilment/first-run.service.ts",
+        "await this.applyService.applyResolvedLocked(a);",
+      ],
+    ]);
+    const table = {
+      "settings-fulfilment/first-run.service.ts":
+        CALLERS["settings-fulfilment/first-run.service.ts"],
+    };
+    expect(callerProblems(planted, table)).toEqual([
+      "planted/new-caller.ts: unlisted caller",
+      "settings-fulfilment/first-run.service.ts: guarded caller without assertTenantWritable",
+    ]);
   });
 
   it("the frozen platform list is exactly these keys: a new entry is a reviewed change, here", () => {
