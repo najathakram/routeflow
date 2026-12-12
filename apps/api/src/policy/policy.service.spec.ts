@@ -323,6 +323,7 @@ describe("credit.limitMode writes (W-1963 C1a)", () => {
     value,
     reason: "set by us",
     actor,
+    actorKind: "platform" as const, // only we write this key (W-1962 W1b)
   });
 
   it("a write of block is refused until the writable list includes it", async () => {
