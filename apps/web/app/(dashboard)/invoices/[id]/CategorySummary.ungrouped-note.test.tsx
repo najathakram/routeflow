@@ -12,7 +12,7 @@ it("says why the invoice is not grouped while the setting is on", async () => {
   mockGet.mockResolvedValue({ data: { showCategorySections: true } });
   renderWithProviders(<UngroupedInvoiceNote staff lineGrouping={null} />);
   expect(await screen.findByTestId("ungrouped-invoice-note")).toHaveTextContent(
-    "This invoice was created before grouping was turned on and stays as it was.",
+    "The lines on this invoice aren't grouped by category. The grouping setting applies only to new invoices, not to earlier or imported ones.",
   );
 });
 

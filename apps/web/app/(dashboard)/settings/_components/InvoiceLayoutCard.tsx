@@ -214,6 +214,7 @@ export function InvoiceLayoutCard({ settings, pending, onToggle, disabled }: Pro
                         <input
                           type="checkbox"
                           aria-label={label}
+                          aria-describedby={sec.help ? `${sec.id}-help` : undefined}
                           checked={draft[c.field] === true}
                           onChange={(e) => setEdits({ ...edits, [c.field]: e.target.checked })}
                           disabled={disabled}

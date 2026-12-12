@@ -397,15 +397,34 @@ describe("InvoiceLayoutCard group lines by category (W-1485 PR-4)", () => {
     expect(await screen.findByText("Failed to save")).toBeInTheDocument();
   });
 
-  it("the preview shows an Other items section and its subtotal only while it is on", async () => {
+  it("the preview groups every line under a heading, Other items last, and the lines sum to the Total", async () => {
+    const money = (el: HTMLElement) => Number(el.textContent!.replace(/[^0-9.]/g, ""));
     renderWithProviders(<Harness />);
-    expect(within(preview()).queryByText("Other items")).toBeNull();
+    const sum = () =>
+      40 +
+      money(within(preview()).getByTestId("preview-extra-line").lastElementChild as HTMLElement);
+    const total = () =>
+      money(
+        within(preview()).getAllByTestId("preview-total-label")[0]
+          .nextElementSibling as HTMLElement,
+      );
+    expect(within(preview()).queryByTestId("preview-section-heading")).toBeNull();
+    expect(sum()).toBe(total());
     await userEvent.click(screen.getByRole("checkbox", { name: GROUP }));
-    expect(within(preview()).getByText("Other items")).toBeInTheDocument();
-    expect(within(preview()).getByTestId("preview-section-total")).toHaveTextContent("$5.00");
+    const heads = within(preview())
+      .getAllByTestId("preview-section-heading")
+      .map((h) => h.textContent);
+    expect(heads).toEqual(["Sample category", "Other items"]);
+    const subs = within(preview())
+      .getAllByTestId("preview-section-total")
+      .map((e) => e.textContent);
+    expect(subs).toEqual(["Sample category subtotal$40.00", "Other items subtotal$5.00"]);
+    expect(sum()).toBe(total());
+    expect(within(preview()).queryByText("Delivery fee")).toBeNull();
     await userEvent.click(
       screen.getByRole("checkbox", { name: "Show a subtotal under each category section" }),
     );
     expect(within(preview()).queryByTestId("preview-section-total")).toBeNull();
+    expect(sum()).toBe(total());
   });
 });

@@ -712,7 +712,11 @@ describe("SettingsController — GET/PATCH /settings/invoice showCategorySection
     expect(svc.set).toHaveBeenCalledWith("invoice.showCategorySections", "false", "customer");
     svc.set.mockClear();
     await controller.updateInvoiceSettings({ hideBarcodes: true });
-    expect(svc.set).not.toHaveBeenCalledWith("invoice.showCategorySections", expect.anything());
+    expect(svc.set).not.toHaveBeenCalledWith(
+      "invoice.showCategorySections",
+      expect.anything(),
+      expect.anything(),
+    );
   });
 
   it("the DTO accepts a boolean and rejects a string", async () => {

@@ -24,22 +24,24 @@ export interface InvoiceLayoutFlags {
 const BARS = [2, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 3, 1, 2, 1, 3, 2, 1];
 const SAMPLE_CODE = "0123456789";
 // One sample Balance Due: the account block's "This invoice" row is the same figure (T16 on the sample).
-const SAMPLE_BALANCE = "$25.00";
+const SAMPLE_BALANCE = "$30.00";
 const TOTALS = [
-  ["Total", "$40.00"],
+  ["Total", "$45.00"],
   ["Amount Paid", "$15.00"],
   ["Balance Due", SAMPLE_BALANCE],
 ] as const;
 // SA-1197: a fixed sample of the account block (the real one is the server's figures, never added on a screen).
 const SAMPLE_OTHERS = "$30.00";
-const SAMPLE_OPEN = "$55.00";
+const SAMPLE_OPEN = "$60.00";
 const SAMPLE_CREDIT = "$20.00";
-const SAMPLE_AFTER_CREDIT = "$35.00";
+const SAMPLE_AFTER_CREDIT = "$40.00";
 // SA-1209 D3: a fixed sample instant, printed by the same formatter as the real block, in the business's zone
 // (America/Chicago only until /settings has answered).
 const SAMPLE_INSTANT = "2026-11-21T22:46:00.000Z";
 const SAMPLE_ZONE = "America/Chicago";
 const API_FALLBACK_ZONE = "UTC";
+// Sample lines: $40.00 (2 boxes) + $5.00 = the $45.00 Total, with grouping on or off.
+const SAMPLE_CATEGORY = "Sample category";
 
 /**
  * R-32 L5 / R-33 L4: the zone the API would print. It mirrors the API's read-side check (`isValidTimeZone` in
@@ -58,12 +60,33 @@ function previewZone(zone: string | undefined, answered: boolean): string {
   return answered ? API_FALLBACK_ZONE : SAMPLE_ZONE;
 }
 
+function SectionHeading({ title }: { title: string }) {
+  return (
+    <p
+      data-testid="preview-section-heading"
+      className="text-xs font-semibold uppercase tracking-wide text-navy/70"
+    >
+      {title}
+    </p>
+  );
+}
+
+function SectionSubtotal({ title, amount }: { title: string; amount: string }) {
+  return (
+    <div data-testid="preview-section-total" className="flex justify-between text-xs font-semibold">
+      <span>{title} subtotal</span>
+      <span className="money">{amount}</span>
+    </div>
+  );
+}
+
 export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags }) {
   const tz = useTenantTimeZoneQuery();
   const sampleAsOf = asOfText(SAMPLE_INSTANT, previewZone(tz.zone, tz.answered));
   const showOriginal = !layout.hideOriginalPrice;
   const showBarcode = !layout.hideBarcodes;
   const showPerPiece = !layout.hidePerPiece;
+  const grouped = layout.showCategorySections === true;
   return (
     <div>
       <h4 className="mb-2 text-sm font-semibold text-navy">Preview</h4>
@@ -72,6 +95,7 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
         aria-label="Invoice preview"
         className="space-y-3 rounded-card border border-surface-border bg-white p-4 text-sm text-navy shadow-card"
       >
+        {grouped ? <SectionHeading title={SAMPLE_CATEGORY} /> : null}
         <div className="flex items-start justify-between gap-3 border-b border-surface-border pb-2">
           <div>
             <p className="font-medium">Sample item, 2 boxes</p>
@@ -110,25 +134,16 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
             ) : null}
           </div>
         </div>
-        {layout.showCategorySections ? (
-          <div data-testid="preview-sections" className="space-y-1 text-xs">
-            <p className="font-semibold uppercase tracking-wide text-navy/70">
-              {OTHER_ITEMS_TITLE}
-            </p>
-            <div className="flex justify-between">
-              <span>Delivery fee</span>
-              <span className="money">$5.00</span>
-            </div>
-            {layout.hideSectionSubtotals ? null : (
-              <div
-                data-testid="preview-section-total"
-                className="flex justify-between font-semibold"
-              >
-                <span>{OTHER_ITEMS_TITLE} subtotal</span>
-                <span className="money">$5.00</span>
-              </div>
-            )}
-          </div>
+        {grouped && !layout.hideSectionSubtotals ? (
+          <SectionSubtotal title={SAMPLE_CATEGORY} amount="$40.00" />
+        ) : null}
+        {grouped ? <SectionHeading title={OTHER_ITEMS_TITLE} /> : null}
+        <div data-testid="preview-extra-line" className="flex justify-between text-xs">
+          <span>Sample extra item</span>
+          <span className="money">$5.00</span>
+        </div>
+        {grouped && !layout.hideSectionSubtotals ? (
+          <SectionSubtotal title={OTHER_ITEMS_TITLE} amount="$5.00" />
         ) : null}
         {layout.hideDueTerms ? null : (
           <p data-testid="preview-due-terms" className="text-xs text-navy/70">

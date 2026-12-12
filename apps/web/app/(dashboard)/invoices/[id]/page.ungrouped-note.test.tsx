@@ -89,7 +89,8 @@ const invoice = (lineGrouping: string | null) => ({
   payments: [],
   lineGrouping,
 });
-const NOTE = "This invoice was created before grouping was turned on and stays as it was.";
+const NOTE =
+  "The lines on this invoice aren't grouped by category. The grouping setting applies only to new invoices, not to earlier or imported ones.";
 
 beforeEach(() => {
   mockTracked = [];

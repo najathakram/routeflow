@@ -134,18 +134,18 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     control: { kind: "switch", field: "hidePerPiece", shownWhenAbsent: true },
   },
   {
-    id: "hideSectionSubtotals",
-    group: "lines",
-    label: "Show a subtotal under each category section",
-    help: "Only matters when lines are grouped by category. Turn off to print the section headings without the subtotal rows on the PDF.",
-    control: { kind: "switch", field: "hideSectionSubtotals", shownWhenAbsent: true },
-  },
-  {
     id: "lineGrouping",
     group: "lines",
     label: "Group lines by category",
     help: "New invoices list their lines under a heading for each product category, with an Other items section last. Invoices already created stay as they were.",
     control: { kind: "seed", field: "showCategorySections" },
+  },
+  {
+    id: "hideSectionSubtotals",
+    group: "lines",
+    label: "Show a subtotal under each category section",
+    help: "Only matters when lines are grouped by category. Turn off to leave the subtotal rows out of the PDF, the invoice email and reminders. The invoice page still shows them.",
+    control: { kind: "switch", field: "hideSectionSubtotals", shownWhenAbsent: true },
   },
   // Totals
   {
