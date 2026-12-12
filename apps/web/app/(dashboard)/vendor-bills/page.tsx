@@ -79,23 +79,31 @@ import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import Link from "next/link";
 import { fmt, fmtCalendarDate, fmtDate, todayIso } from "@/lib/formatting";
-import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
+import {
+  tenantTodayIso,
+  useResyncOnZone,
+  useTenantTimeZone,
+  useTenantToday,
+} from "@/lib/tenant-timezone";
+import { calendarDateFromIso } from "@/lib/calendar-date";
+import { daysPastDue } from "@/lib/days-past-due";
 import { apiClient } from "@/lib/api-client";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
   paymentMethodLabel,
 } from "@/lib/payment-methods";
-import { roundMoney } from "@routeflow/pricing";
+import { addDays, roundMoney } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function isOverdue(bill: VendorBill) {
-  if (!bill.dueDate) return false;
+// Both judge the due day on the business's day (`today`); unknown yet (zone loading) claims nothing.
+function isOverdue(bill: VendorBill, today: string | undefined) {
   return (
+    !!today &&
     bill.status !== "PAID" &&
     bill.status !== "VOID" &&
-    new Date(bill.dueDate) < new Date(new Date().toDateString())
+    daysPastDue(today, bill.dueDate) > 0
   );
 }
 
@@ -104,13 +112,10 @@ function billBalance(bill: VendorBill) {
   return Math.max(0, Number(bill.totalOwed ?? 0) - Number(bill.totalPaid ?? 0));
 }
 
-function dueThisWeek(bill: VendorBill) {
-  if (bill.status === "PAID" || bill.status === "VOID" || !bill.dueDate) return false;
-  const due = new Date(bill.dueDate);
-  const now = new Date();
-  const weekEnd = new Date();
-  weekEnd.setDate(now.getDate() + 7);
-  return due >= now && due <= weekEnd;
+function dueThisWeek(bill: VendorBill, today: string | undefined) {
+  if (!today || bill.status === "PAID" || bill.status === "VOID") return false;
+  const due = calendarDateFromIso(bill.dueDate);
+  return !!due && due >= today && due <= addDays(today, 7);
 }
 
 // ─── Stat tile (Ledger idiom: overline · value · hint) ──────────────────────────
@@ -1098,6 +1103,7 @@ function InventoryPurchasesTab() {
   const { data: allData } = useVendorBills({ limit: 999 });
   const all = allData?.data ?? [];
 
+  const today = useTenantToday();
   const kpis = React.useMemo(() => {
     let outstanding = 0;
     let unpaidCount = 0;
@@ -1110,9 +1116,9 @@ function InventoryPurchasesTab() {
       const owed = Number((b as any).totalOwed ?? (b as any).total ?? 0);
       const paid = Number((b as any).totalPaid ?? (b as any).amountPaid ?? 0);
       const bal = Math.max(0, owed - paid);
-      outstanding += bal;
+      if ((b as any).status !== "VOID") outstanding += bal;
       if (bal > 0 && (b as any).status !== "VOID") unpaidCount++;
-      if (dueThisWeek(b)) {
+      if (dueThisWeek(b, today)) {
         dueThisWeekCount++;
         dueThisWeekAmount += bal;
       }
@@ -1122,7 +1128,7 @@ function InventoryPurchasesTab() {
       }
     }
     return { outstanding, unpaidCount, dueThisWeekCount, dueThisWeekAmount, spend30d };
-  }, [all]);
+  }, [all, today]);
 
   const totalPages = meta?.totalPages ?? 1;
 
@@ -1455,7 +1461,7 @@ function InventoryPurchasesTab() {
           {/* While bills are selected the fixed bar covers the bottom of the screen: pad the list. */}
           <RecordCardList>
             {sortedBills.map((bill: VendorBill) => {
-              const overdue = isOverdue(bill);
+              const overdue = isOverdue(bill, today);
               const balance = billBalance(bill);
               return (
                 <RecordCard
@@ -1612,7 +1618,7 @@ function InventoryPurchasesTab() {
                 </tr>
               ) : (
                 sortedBills.map((bill: VendorBill) => {
-                  const overdue = isOverdue(bill);
+                  const overdue = isOverdue(bill, today);
                   return (
                     <tr
                       key={bill.id}
