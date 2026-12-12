@@ -1,0 +1,79 @@
+import { planLabel } from "../../../../_components/AdminBadge";
+import type { SetupFacts, SetupSnapshot, SetupTenant } from "./types";
+
+/** The ending-soon window the strip counts (G6: one constant). */
+export const ENDING_SOON_DAYS = 7;
+const DAY_MS = 86_400_000;
+
+const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+/** Money as the server sent it, with cents. Formatting only: no arithmetic on the figure. */
+export function formatUsd(value: number): string {
+  return usd.format(value);
+}
+
+/** "Jan 15, 2027". */
+export function formatDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function endsThisWeek(expiresAt: string | null | undefined, now: Date): boolean {
+  if (!expiresAt) return false;
+  const end = Date.parse(expiresAt);
+  if (Number.isNaN(end)) return false;
+  const wait = end - now.getTime();
+  return wait >= 0 && wait <= ENDING_SOON_DAYS * DAY_MS;
+}
+
+/** What Setup shows, read off the server's rows. Every figure is a server answer printed as is. */
+export function buildFacts(
+  snapshot: SetupSnapshot,
+  tenant: Pick<SetupTenant, "planKey" | "trialEndsAt">,
+  now: Date,
+): SetupFacts {
+  const { pricing, effective, registry, template } = snapshot;
+  const defs = new Map(registry.map((r) => [r.key, r]));
+  // Features shows plain on/off choices: no allowance rows, no internal rows, no release flags.
+  const rows = effective.filter((row) => {
+    const def = defs.get(row.key);
+    return !!def && def.kind === "boolean" && !def.internal && def.purpose !== "release";
+  });
+  const label = (key: string) => defs.get(key)?.label ?? "A feature";
+
+  const overridden = rows.filter(
+    (r) => r.source === "OVERRIDE_GRANT" || r.source === "OVERRIDE_DENY",
+  );
+  // A free extra (served by an add-on that is not charged) counts as an exception too.
+  const freeExtras = rows.filter(
+    (r) => r.source === "ADDON_SKU" && r.serving && !r.billing.charged,
+  );
+  const exceptions = [...overridden, ...freeExtras];
+
+  const planName = pricing.planName ?? planLabel(pricing.planKey ?? tenant.planKey);
+  const planPrice = pricing.monthly == null ? null : formatUsd(pricing.monthly);
+  const special = pricing.override.monthly;
+  const needsSetup = rows.find((r) => r.state === "needs_setup");
+
+  return {
+    planName,
+    planPrice,
+    specialPrice: special == null ? null : formatUsd(special),
+    trialEnds: tenant.trialEndsAt ? formatDate(tenant.trialEndsAt) : null,
+    extras: rows.filter((r) => r.billing.charged).map((r) => label(r.key)),
+    featuresOn: rows.filter((r) => r.serving).length,
+    featuresTotal: rows.length,
+    exceptions: {
+      count: exceptions.length,
+      endingThisWeek: overridden.filter((r) => endsThisWeek(r.detail.expiresAt, now)).length,
+    },
+    nextStep: needsSetup ? `${label(needsSetup.key)} needs setup.` : null,
+    planValue: planPrice ? `${planName} · ${planPrice}` : planName,
+    settingsValue: !template
+      ? null
+      : (template.label ?? (template.configured ? "Custom" : "Not set: works as today")),
+  };
+}

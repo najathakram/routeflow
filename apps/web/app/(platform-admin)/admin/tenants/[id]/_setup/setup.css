@@ -1,0 +1,388 @@
+/* Setup tokens (W-1954). Every colour is a step of the back office's own slate and indigo; the Tailwind name is in the
+   comment. No raw colour value outside this block (setup-tokens.test.ts). A light theme is a second copy of this block. */
+.surface-admin {
+  --su-page: #020617; /* slate-950, the shell */
+  --su-card: #0f172a; /* slate-900 */
+  --su-raised: #1e293b; /* slate-800 */
+  --su-line: #334155; /* slate-700: dividers inside a card, decoration only */
+  --su-edge: #64748b; /* slate-500: card edge, 4.24 on page */
+  --su-ctl-edge: #94a3b8; /* slate-400: every control edge */
+  --su-tx: #e2e8f0;
+  --su-tx-strong: #f1f5f9;
+  --su-tx-2: #94a3b8;
+  --su-accent: #4f46e5; /* indigo-600: the one primary action */
+  --su-accent-edge: #818cf8;
+  --su-accent-tx: #a5b4fc;
+  --su-accent-tint: rgb(99 102 241 / 0.18);
+  --su-on-tx: #4ade80;
+  --su-unsaved: #fbbf24;
+  --su-white: #ffffff;
+  --su-r-ctl: 6px;
+  --su-r-card: 10px;
+  --su-row-h: 52px;
+  --su-fs-cap: 0.75rem;
+  --su-fs-sm: 0.875rem;
+  --su-fs-body: 1rem;
+  --su-fs-h2: 1.25rem;
+}
+
+.su {
+  color: var(--su-tx);
+  font-size: var(--su-fs-sm);
+  line-height: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.su :focus-visible {
+  outline: 2px solid var(--su-accent-tx);
+  outline-offset: 2px;
+}
+.su h2,
+.su p,
+.su dl,
+.su dd {
+  margin: 0;
+}
+.su .su-ic {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+.su-lnk {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+  background: none;
+  border: 0;
+  border-radius: var(--su-r-ctl);
+  color: var(--su-accent-tx);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  font: inherit;
+}
+
+/* summary strip */
+.su-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border: 1px solid var(--su-edge);
+  border-radius: var(--su-r-card);
+  background: var(--su-card);
+  margin-bottom: 24px;
+}
+.su-cell {
+  padding: 12px 16px;
+  border-left: 1px solid var(--su-line);
+  min-height: 76px;
+  min-width: 0;
+}
+.su-cell:first-child {
+  border-left: 0;
+}
+.su-l,
+.su-s {
+  display: block;
+  font-size: var(--su-fs-cap);
+  line-height: 1rem;
+  color: var(--su-tx-2);
+}
+.su-v {
+  display: block;
+  font-size: var(--su-fs-body);
+  line-height: 1.5rem;
+  font-weight: 500;
+  color: var(--su-tx-strong);
+}
+.su-meta {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--su-line);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  min-height: 52px;
+  padding: 4px 8px 4px 16px;
+  color: var(--su-tx-2);
+}
+.su-meta .su-sp {
+  margin-left: auto;
+}
+.su-next {
+  color: var(--su-tx);
+}
+
+/* two columns: a section list and one content column, never a third */
+.su-cols {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 760px);
+  gap: 24px;
+  align-items: start;
+}
+.su-secs {
+  position: sticky;
+  top: 16px;
+}
+.su-seclist {
+  display: grid;
+  gap: 4px;
+}
+.su-sec {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 0 12px;
+  align-items: center;
+  min-height: 56px;
+  padding: 8px 12px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: var(--su-r-ctl);
+  background: none;
+  color: var(--su-tx);
+  font: inherit;
+  cursor: pointer;
+}
+.su-sec:hover {
+  background: var(--su-card);
+}
+.su-sec[aria-current="page"] {
+  background: var(--su-accent-tint);
+  border-color: var(--su-accent-edge);
+}
+.su-sec .su-ic {
+  grid-row: 1 / 3;
+  color: var(--su-tx-2);
+}
+.su-sec-n {
+  font-weight: 500;
+  color: var(--su-tx-strong);
+}
+.su-sec-v {
+  grid-column: 2;
+  font-size: var(--su-fs-cap);
+  line-height: 1rem;
+  color: var(--su-tx-2);
+}
+.su-chev {
+  display: none;
+  grid-row: 1 / 3;
+  grid-column: 3;
+  width: 16px;
+  height: 16px;
+  color: var(--su-tx-2);
+}
+.su-content {
+  min-width: 0;
+}
+.su-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.su-title {
+  font-size: var(--su-fs-h2);
+  line-height: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--su-tx-strong);
+}
+.su-title:focus {
+  outline: none;
+}
+.su-back {
+  display: none;
+}
+.su-lead {
+  color: var(--su-tx-2);
+  margin: 4px 0 16px;
+  max-width: 60ch;
+}
+
+/* facts */
+.su-card {
+  background: var(--su-card);
+  border: 1px solid var(--su-edge);
+  border-radius: var(--su-r-card);
+  padding: 16px;
+  margin-bottom: 8px;
+}
+.su-big {
+  font-size: var(--su-fs-h2);
+  line-height: 1.75rem;
+  font-weight: 600;
+  color: var(--su-tx-strong);
+}
+.su-card p {
+  color: var(--su-tx-2);
+}
+.su-facts {
+  background: var(--su-card);
+  border: 1px solid var(--su-edge);
+  border-radius: var(--su-r-card);
+}
+.su-fact {
+  display: grid;
+  grid-template-columns: 46% minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  min-height: var(--su-row-h);
+  padding: 8px 16px;
+  border-top: 1px solid var(--su-line);
+}
+.su-fact:first-child {
+  border-top: 0;
+}
+.su-fact dt {
+  color: var(--su-tx-2);
+}
+.su-fact dd {
+  color: var(--su-tx-strong);
+  font-weight: 500;
+}
+.su-linkrow {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.su-notice {
+  border: 1px solid var(--su-ctl-edge);
+  border-left: 4px solid var(--su-accent-edge);
+  border-radius: var(--su-r-ctl);
+  background: var(--su-raised);
+  padding: 12px;
+  color: var(--su-tx);
+  margin-top: 12px;
+}
+
+/* states */
+.su-skel {
+  height: var(--su-row-h);
+  border-top: 1px solid var(--su-line);
+  background: linear-gradient(90deg, transparent, var(--su-raised), transparent);
+  background-size: 200% 100%;
+  animation: su-sh 1.4s linear infinite;
+}
+@keyframes su-sh {
+  to {
+    background-position: -200% 0;
+  }
+}
+.su-fail {
+  background: var(--su-card);
+  border: 1px solid var(--su-edge);
+  border-radius: var(--su-r-card);
+  padding: 24px;
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.su-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--su-ctl-edge);
+  border-radius: var(--su-r-ctl);
+  background: transparent;
+  color: var(--su-tx-strong);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.su-btn:hover {
+  background: var(--su-raised);
+}
+
+/* 768 to 1100: the three sections become a strip above the content */
+@media (max-width: 1100px) {
+  .su-cols {
+    grid-template-columns: minmax(0, 760px);
+  }
+  .su-secs {
+    position: static;
+  }
+  .su-seclist {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .su-sec {
+    border-color: var(--su-edge);
+    background: var(--su-card);
+  }
+  .su-sec[aria-current="page"] {
+    background: var(--su-accent-tint);
+    border-color: var(--su-accent-edge);
+  }
+}
+
+/* below 768: the section list is the home screen */
+@media (max-width: 767px) {
+  .su {
+    font-size: var(--su-fs-body);
+    line-height: 1.5rem;
+  }
+  .su-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .su-cell:nth-child(3) {
+    border-left: 0;
+  }
+  .su-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--su-line);
+  }
+  .su-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    padding: 4px 8px;
+  }
+  .su-meta .su-sp {
+    margin-left: 0;
+  }
+  .su-seclist {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .su-sec {
+    min-height: 64px;
+  }
+  .su-sec-v {
+    font-size: var(--su-fs-sm);
+    line-height: 1.25rem;
+  }
+  .su-chev {
+    display: block;
+  }
+  .su[data-view="home"] .su-content {
+    display: none;
+  }
+  .su[data-view="sec"] .su-secs,
+  .su[data-view="sec"] .su-strip {
+    display: none;
+  }
+  .su[data-view="sec"] .su-back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 8px 0 4px;
+    background: none;
+    border: 0;
+    color: var(--su-accent-tx);
+    border-radius: var(--su-r-ctl);
+    font: inherit;
+    cursor: pointer;
+  }
+  .su-fact {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: 12px 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .su *,
+  .su *::before,
+  .su *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

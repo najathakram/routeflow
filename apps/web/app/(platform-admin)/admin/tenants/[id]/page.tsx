@@ -46,6 +46,7 @@ import {
 import { SetupSection } from "./_features/SetupSection";
 import { ConfigSnapshotsTab } from "./_features/ConfigSnapshotsTab";
 import { FeatureChangeHistory } from "./_features/FeatureChangeHistory";
+import { SetupTab } from "./_setup/SetupTab";
 import { TierChangeControl } from "./_features/TierChangeControl";
 import { adminCreatedNote } from "@/lib/platform-admin/admin-created-note";
 import { tenantDisplayName } from "@/lib/tenant-display-name";
@@ -136,7 +137,6 @@ const TABS = [
 
 /** R26: the old tab keys, and the one new tab each opens. */
 const LEGACY_TAB_KEYS: Record<string, string> = {
-  setup: "features",
   addons: "features",
   config: "details",
   snapshots: "history",
@@ -150,7 +150,8 @@ const LEGACY_TAB_KEYS: Record<string, string> = {
 function resolveTab(param: string | null | undefined, focus?: string | null): string {
   if (focus === "admin-account" && (!param || param === "overview")) return "details";
   const key = param ? (LEGACY_TAB_KEYS[param] ?? param) : param;
-  return TABS.some((t) => t.key === key) ? (key as string) : "overview";
+  // W-1954: Setup is reached by ?tab=setup only; it has no tab in the strip until the review lands.
+  return key === "setup" || TABS.some((t) => t.key === key) ? (key as string) : "overview";
 }
 
 // ─── Helper ────────────────────────────────────────────────────────────────────
@@ -1377,7 +1378,7 @@ export default function AdminTenantDetailPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlTab = resolveTab(searchParams?.get("tab"), searchParams?.get("focus"));
-  // R26: an old link (?tab=setup, config, snapshots, audit, addons, or a bare ?focus=admin-account) opens the new tab
+  // R26: an old link (?tab=config, snapshots, audit, addons, or a bare ?focus=admin-account) opens the new tab
   // and the address bar is rewritten to it, keeping every other param (the focus target survives the move).
   const rawTab = searchParams?.get("tab") ?? null;
   React.useEffect(() => {
@@ -1637,6 +1638,14 @@ export default function AdminTenantDetailPage() {
 
       {/* Tab Content */}
       {activeTab === "overview" && <OverviewTab tenant={tenant} adminRead={adminRead} />}
+      {activeTab === "setup" && (
+        <SetupTab
+          tenantId={tenant.id}
+          tenantName={tenantDisplayName(tenant)}
+          planKey={tenant.planKey}
+          trialEndsAt={tenant.trialEndsAt}
+        />
+      )}
       {activeTab === "features" && (
         <FeaturesTab tenant={tenant} onAction={handleAction} actionLoading={actionLoading} />
       )}

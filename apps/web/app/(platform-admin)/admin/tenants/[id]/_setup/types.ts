@@ -1,0 +1,47 @@
+import type { EffectiveFeature, FeatureRegistryRow } from "@routeflow/types";
+import type { TenantPricingResponse } from "@/lib/api/platform-pricing";
+
+/** The template read: the matched preset's label, or null when this business matches none. */
+export interface SetupTemplate {
+  label: string | null;
+  configured: boolean;
+}
+
+/** Everything the Setup shell reads for one business. The web prints these answers; it computes no money. */
+export interface SetupSnapshot {
+  effective: EffectiveFeature[];
+  registry: FeatureRegistryRow[];
+  pricing: TenantPricingResponse;
+  /** null = the template read failed: the Settings value is left out, never guessed. */
+  template: SetupTemplate | null;
+}
+
+/** What the page already knows about the business; the shell reads nothing else from it. */
+export interface SetupTenant {
+  tenantId: string;
+  tenantName: string;
+  planKey: string;
+  trialEndsAt: string | null;
+}
+
+export interface SetupFacts {
+  planName: string;
+  /** "$99.00" from the server's resolved price, null when the server has none. */
+  planPrice: string | null;
+  /** The override the server holds, null when the business pays the plan's normal price. */
+  specialPrice: string | null;
+  /** "Jan 3, 2027" while on a trial. */
+  trialEnds: string | null;
+  /** Labels of extras the business is charged for. */
+  extras: string[];
+  featuresOn: number;
+  featuresTotal: number;
+  exceptions: { count: number; endingThisWeek: number };
+  nextStep: string | null;
+  /** Section-list value for Plan and price: "Growth · $99.00". */
+  planValue: string;
+  /** Section-list value for Settings, null when the read failed. */
+  settingsValue: string | null;
+}
+
+export type SetupSectionKey = "plan" | "features" | "settings";
