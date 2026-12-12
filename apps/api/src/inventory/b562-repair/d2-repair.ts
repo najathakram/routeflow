@@ -212,6 +212,8 @@ export async function planD2(
         quantity: true,
         unitCost: true,
         costValue: true,
+        // no avgCostAfter on purpose (W-2014): the D2 reconstruction rewrites the ledger, so the stored snapshots are
+        // the thing under repair; a split row folds here as it did before W-2014.
         reference: true,
         notes: true, // PR-2's order event kind (CREATE | EDIT | … | PROMOTE) on an ORDER:<id> row
         effectiveAt: true,

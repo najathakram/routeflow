@@ -646,7 +646,7 @@ describeDb("SA-927 parity - inventory stock writers write the same rows", () => 
     );
     const live = await prisma.product.findUniqueOrThrow({ where: { id: v.id } });
     expect(Number(live.averageCost)).toBe(2);
-    // the replay (run twice: the second is a no-op) must land on the same average, never 0.6667
+    // the replay (run twice: the second is a no-op) must land on the same average, never 0.7143
     const replay = async () => {
       await inTenant(() =>
         inventory.recomputeCosts(
@@ -660,5 +660,39 @@ describeDb("SA-927 parity - inventory stock writers write the same rows", () => 
     await replay();
     await replay();
     await expectLedgerConsistent(tenantId, [parent.id, v.id], pool);
+  });
+
+  it("W-2014: a costed split then an uncosted split keeps the live average through a replay (stored as 0, snapshot kept)", async () => {
+    const parent = await product({ label: "Keep parent", stock: 150, avg: null });
+    const v = await product({
+      label: "Keep variant",
+      stock: 0,
+      avg: null,
+      parentProductId: parent.id,
+    });
+    const split = (qty: number, unitCostOverride?: number) =>
+      inTenant(() =>
+        inventory.assignToVariants(
+          {
+            parentProductId: parent.id,
+            assignments: [
+              { productId: v.id, qty, ...(unitCostOverride ? { unitCostOverride } : {}) },
+            ],
+          } as any,
+          userId,
+        ),
+      );
+    await split(100, 2);
+    await split(50);
+    const live = await prisma.product.findUniqueOrThrow({ where: { id: v.id } });
+    expect(Number(live.averageCost)).toBe(2);
+    await inTenant(() =>
+      inventory.recomputeCosts(
+        { productIds: [v.id], dryRun: false, reason: "W-2014" } as any,
+        userId,
+      ),
+    );
+    const after = await prisma.product.findUniqueOrThrow({ where: { id: v.id } });
+    expect(Number(after.averageCost)).toBe(2);
   });
 });
