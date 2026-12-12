@@ -1,4 +1,4 @@
-import { fetchFeatureRegistry, fetchTenantFeaturesEffective } from "@/lib/platform-admin/features";
+import { fetchFeatureRegistry, fetchTenantFeaturesRead } from "@/lib/platform-admin/features";
 import { fetchTenantPricing } from "@/lib/api/platform-pricing";
 import {
   fetchBusinessCapabilities,
@@ -23,11 +23,17 @@ async function readTemplate(tenantId: string): Promise<SetupTemplate | null> {
 
 /** One read per page: features, the registry for names, the price, and the template (G6). Writes nothing. */
 export async function loadSetup(tenantId: string): Promise<SetupSnapshot> {
-  const [effective, registry, pricing, template] = await Promise.all([
-    fetchTenantFeaturesEffective(tenantId),
+  const [read, registry, pricing, template] = await Promise.all([
+    fetchTenantFeaturesRead(tenantId),
     fetchFeatureRegistry(),
     fetchTenantPricing(tenantId),
     readTemplate(tenantId),
   ]);
-  return { effective, registry, pricing, template };
+  return {
+    effective: read.effective,
+    recentlyEnded: read.recentlyEnded ?? [],
+    registry,
+    pricing,
+    template,
+  };
 }

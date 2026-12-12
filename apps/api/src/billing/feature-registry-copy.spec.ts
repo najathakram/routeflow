@@ -1,4 +1,5 @@
 import { FEATURE_REGISTRY } from "./feature-registry";
+import { toFeatureRegistryRow } from "./feature-registry-row";
 
 /**
  * W-1954 A1d (G12): every registry feature carries one plain "if you turn it off" sentence, and every
@@ -40,5 +41,13 @@ describe("feature registry copy (W-1954 A1d)", () => {
     const stray = rows.filter((r) => !r.unset && r.setupSetting !== undefined);
     expect(missing.map((r) => r.key)).toEqual([]);
     expect(stray.map((r) => r.key)).toEqual([]);
+  });
+
+  it("the registry wire row carries ifOff and setupSetting, so the Setup screen prints them (A2b)", () => {
+    for (const f of FEATURE_REGISTRY) {
+      const wire = toFeatureRegistryRow(f);
+      expect(wire.ifOff).toBe(f.ifOff);
+      expect(wire.setupSetting).toBe(f.setupSetting);
+    }
   });
 });

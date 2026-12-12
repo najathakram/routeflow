@@ -1,0 +1,128 @@
+import type { EffectiveFeature, FeatureCategory, FeatureRegistryRow } from "@routeflow/types";
+import { formatDate } from "./setup-facts";
+import type { SetupSnapshot } from "./types";
+
+export type RowControl = "switch" | "link" | "none";
+export type RowFilter = "all" | "on" | "off" | "exceptions";
+
+/** One Features row, read off the server's row and the registry. Every word and figure is printed as sent. */
+export interface RowModel {
+  key: string;
+  label: string;
+  description: string;
+  ifOff: string | null;
+  setupSetting: string | null;
+  keywords: string[];
+  group: string;
+  served: boolean;
+  /** "On · in Growth": the state, then the reason. */
+  status: string;
+  /** Who and why: the exception's reason, or how a recent one ended. */
+  note: string | null;
+  control: RowControl;
+  /** The plan already gives it: turning it on again is not a free grant. */
+  inPlan: boolean;
+  /** The normal route to it, in the server's words and price ("normally part of Scale, $599.00 a month"). */
+  normally: string | null;
+  isException: boolean;
+  ended: boolean;
+}
+
+const GROUPS: Partial<Record<FeatureCategory, string>> = {
+  what_it_sells: "Selling",
+  hand_over: "Handing over",
+  how_it_gets_paid: "Getting paid",
+  office_tools: "Office tools",
+};
+export const GROUP_ORDER = ["Selling", "Handing over", "Getting paid", "Office tools", "Other"];
+
+const quoted = (reason?: string) => (reason ? `“${reason}”` : null);
+
+function endedNote(e: SetupSnapshot["recentlyEnded"][number]): string {
+  const day = formatDate(e.endedAt);
+  const what = e.effect === "GRANT" ? "free" : "turned off";
+  const how =
+    e.how === "expired"
+      ? `Was ${what} until ${day}, now ended`
+      : `Was ${what}, ended early on ${day}`;
+  return e.reason ? `${how} · ${quoted(e.reason)}` : how;
+}
+
+function statusOf(f: EffectiveFeature, def: FeatureRegistryRow, served: boolean): string {
+  const route = f.includedIn?.[0];
+  if (f.state === "needs_setup") {
+    return def.setupSetting ? `On · needs setup: ${def.setupSetting}` : "On · needs setup";
+  }
+  if (served) {
+    if (f.billing.charged) return "On · extra, charged";
+    if (f.why === "override" || f.why === "trial") {
+      const until = f.detail.expiresAt
+        ? `until ${formatDate(f.detail.expiresAt)}`
+        : "with no end date";
+      return `On · ${f.why === "trial" ? "trial" : "free"} ${until}`;
+    }
+    if (f.why === "addon") return "On · extra, free";
+    if (f.why === "courtesy") return "On · included for now";
+    return f.planGives?.on ? `On · in ${f.planGives.planName}` : "On";
+  }
+  if (f.why === "override") return "Off · turned off for this business";
+  if (route?.kind === "plan") return `Off · part of ${route.name}`;
+  if (route?.kind === "extra" && route.monthlyPrice) return `Off · $${route.monthlyPrice} a month`;
+  return "Off";
+}
+
+function normallyOf(label: string, f: EffectiveFeature): string | null {
+  const route = f.includedIn?.[0];
+  if (!route) return null;
+  const price = route.monthlyPrice ? `, $${route.monthlyPrice} a month` : "";
+  return route.kind === "plan"
+    ? `${label} is normally part of ${route.name}${price}.`
+    : `${label} is normally an extra${price}.`;
+}
+
+/** The rows Setup shows: plain on/off features only (no allowance, internal or release rows), in registry order. */
+export function buildRows(snapshot: SetupSnapshot): RowModel[] {
+  const defs = new Map(snapshot.registry.map((r) => [r.key, r]));
+  const ended = new Map(snapshot.recentlyEnded.map((e) => [e.featureKey, e]));
+  return snapshot.effective.flatMap((f): RowModel[] => {
+    const def = defs.get(f.key);
+    if (!def || def.kind !== "boolean" || def.internal || def.purpose === "release") return [];
+    const served = f.served ?? f.serving;
+    const actions = f.actions ?? [];
+    const live = f.source === "OVERRIDE_GRANT" || f.source === "OVERRIDE_DENY";
+    const freeExtra = f.source === "ADDON_SKU" && served && !f.billing.charged;
+    const e = live ? undefined : ended.get(f.key);
+    const canFlip = actions.includes("GRANT") || actions.includes("DENY");
+    return [
+      {
+        key: f.key,
+        label: def.label,
+        description: def.description,
+        ifOff: def.ifOff ?? null,
+        setupSetting: def.setupSetting ?? null,
+        keywords: [...(f.keywords ?? def.keywords)],
+        group: (def.category && GROUPS[def.category]) || "Other",
+        served,
+        status: statusOf(f, def, served),
+        note: e ? endedNote(e) : live ? quoted(f.detail.reason) : null,
+        control: f.billing.charged ? "link" : canFlip ? "switch" : "none",
+        inPlan: f.planGives?.on === true,
+        normally: normallyOf(def.label, f),
+        isException: live || freeExtra,
+        ended: !!e,
+      },
+    ];
+  });
+}
+
+/** The filter's rows, plus (Exceptions only) the ones that ended in the window, listed apart. */
+export function filterRows(rows: RowModel[], filter: RowFilter) {
+  const current = rows.filter(
+    (r) =>
+      filter === "all" ||
+      (filter === "on" && r.served) ||
+      (filter === "off" && !r.served) ||
+      (filter === "exceptions" && r.isException),
+  );
+  return { current, ended: filter === "exceptions" ? rows.filter((r) => r.ended) : [] };
+}

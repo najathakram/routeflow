@@ -105,6 +105,10 @@ export interface FeatureRegistryRow {
   category?: FeatureCategory;
   /** Lower-case search terms beyond the label and description ("till", "walk-in"). */
   keywords: string[];
+  /** W-1954 A1d on the wire: one plain sentence on what stops working if this is turned off. */
+  ifOff?: string;
+  /** W-1954 A1d on the wire: the setting a "needs setup" row points to. */
+  setupSetting?: string;
   /** Present only when the feature does not work end to end yet. */
   incomplete?: FeatureIncomplete;
   /** Present only on a `release` row. */
