@@ -18,6 +18,7 @@ import {
   isBillableCustomer,
   type CustomerMoveFacts,
 } from "./invoice-customer-move";
+import { isNsfLine } from "./nsf-line";
 import { pickCustomerInvoiceFields } from "../common/staff-only-fields";
 
 describe("feeBillsSeparately (R1): only a WRITTEN_OFF invoice bills its fee on its own invoice", () => {
@@ -179,6 +180,9 @@ describe("the customer rule (R6): one predicate shared with the customer move", 
     expectedUpdatedAt: "2026-12-01T00:00:00.000Z",
     updatedAt: "2026-12-01T00:00:00.000Z",
     status: "DRAFT",
+    actorIsAdmin: false,
+    anyPaymentRows: false,
+    nsfFeeLine: false,
     orderId: null,
     deliveryBatchId: null,
     livePayments: 0,
@@ -213,6 +217,30 @@ describe("the customer rule (R6): one predicate shared with the customer move", 
       "LINKED_DOCUMENT",
     );
     expect(customerMoveRefusal(facts({ status: "DRAFT" }))).toBeNull();
+  });
+  it("guard (W-1909 one-step and W-1913 paid moves): an ADMIN cannot move a fee invoice to another customer", () => {
+    // the real fee line: it loses its stamp, nsfFeeLine reads false and the first two cases below go red
+    const nsfFeeLine = isNsfLine(nsfFeeLineData({ paymentNumber: "PAY-1" }, 25));
+    expect(nsfFeeLine).toBe(true);
+    const admin = { actorIsAdmin: true, feeForPaymentId: "pay-1" };
+    expect(customerMoveRefusal(facts({ ...admin, status: "SENT", nsfFeeLine }))).toBe("NOT_DRAFT");
+    const paid = {
+      ...admin,
+      status: "PAID",
+      nsfFeeLine,
+      paidBy: "NEW_CUSTOMER" as const,
+      paidMoney: {
+        cardOrOnline: false,
+        groupTouchesOther: false,
+        excessKept: false,
+        linkedMoney: false,
+      },
+    };
+    expect(customerMoveRefusal(facts(paid))).toBe("PAID_MONEY_LINKED");
+    // the second wall: with the line fact false the link to the bounced payment still refuses
+    expect(customerMoveRefusal(facts({ ...admin, status: "SENT", nsfFeeLine: false }))).toBe(
+      "LINKED_DOCUMENT",
+    );
   });
   it("the move's target rule is the shared predicate: a deleted, supplier-only or walk-in target is invalid", () => {
     for (const bad of [{ deleted: true }, { supplierOnly: true }, { walkIn: true }]) {
