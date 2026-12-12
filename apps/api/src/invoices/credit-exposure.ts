@@ -250,6 +250,15 @@ export function invoiceBalance(inv: BalancedInvoice): number {
 }
 
 /**
+ * What ONE counted invoice adds to the limit: its balance, never less than 0.00 (W-1963 C0b). An
+ * invoice paid above its total counts 0, so its extra money never pays down another invoice. The 12-09
+ * overpay ruling is untouched: no payment is refused or clamped, only this counted figure is floored.
+ */
+function countedBalance(inv: BalancedInvoice): number {
+  return Math.max(0, roundMoney(invoiceBalance(inv)));
+}
+
+/**
  * Pure core (no I/O).
  *
  * Algorithm (`excludeOrderId` first drops that order's row and its invoices from EVERYTHING):
@@ -334,7 +343,7 @@ export function computeCreditExposure(input: {
     const orderTotal =
       openOrderTotals.get(orderId) ??
       toNumber(group.find((inv) => inv.order != null)?.order?.total);
-    const groupBalance = group.reduce((sum, inv) => sum + invoiceBalance(inv), 0);
+    const groupBalance = group.reduce((sum, inv) => sum + countedBalance(inv), 0);
     const groupTotal =
       group.reduce((sum, inv) => sum + toNumber(inv.total), 0) + (settledCover.get(orderId) ?? 0);
     invoiceExposure += groupBalance;
@@ -342,10 +351,10 @@ export function computeCreditExposure(input: {
   }
 
   // Step 4: everything outside a max-rule group counts by plain balance.
-  for (const inv of plain) invoiceExposure += invoiceBalance(inv);
+  for (const inv of plain) invoiceExposure += countedBalance(inv);
   for (const [orderId, group] of byOrder) {
     if (maxRuleOrderIds.has(orderId)) continue;
-    for (const inv of group) invoiceExposure += invoiceBalance(inv);
+    for (const inv of group) invoiceExposure += countedBalance(inv);
   }
 
   return {
