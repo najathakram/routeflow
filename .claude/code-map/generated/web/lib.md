@@ -49,6 +49,7 @@
 - `apps/web/lib/checkout-error-copy.ts`: `CHECKOUT_FAILED_COPY`, `CHECKOUT_REOPENS_SOON_COPY`, `checkoutErrorCopy(err)`
 - `apps/web/lib/checkout-return.ts`: `isStripeReturn(search)`, `isCheckoutCancelled(params)`
 - `apps/web/lib/claude-key-copy.ts`: `CLAUDE_KEY_SHAPE_COPY`, `saveKeyErrorDescription(err)`
+- `apps/web/lib/client-switches.ts`: `useChangeCustomerOn()`, `useSaleActiveCustomersOnly()`
 - `apps/web/lib/common-units.ts`: `COMMON_UNITS`, `UNIT_CHIPS`, `MORE_UNIT_CHIPS`
 - `apps/web/lib/contact-person-payload.ts`: `clearableField(next, loaded)`, `interface ContactPersonForm`, `contactPersonPayload(form, stored)`
 - `apps/web/lib/counter-back-guard.ts`: `useCounterBackGuard(active, onNoPreviousPage)`
