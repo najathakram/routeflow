@@ -12,8 +12,6 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { IsOptional, IsString, MinLength } from "class-validator";
 import { ReviewedWriteDto } from "../platform-admin/dto/reviewed-write.dto";
-import { ConflictException } from "@nestjs/common";
-import { API_ERROR_CODES } from "../common/api-error-codes";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { SuperAdminGuard } from "../tenant/super-admin.guard";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
@@ -67,21 +65,16 @@ export class FeatureConfigController {
         this.featureChanges.inputsHash(id),
         this.featureConfig.previewMode(id, key, dto.mode),
       ]);
-      return { inputsHash, stale: dto.expected != null && inputsHash !== dto.expected, ...preview };
+      const stale =
+        (dto.expected != null && inputsHash !== dto.expected) ||
+        (dto.expectedValue !== undefined && dto.expectedValue !== preview.before);
+      return { inputsHash, stale, ...preview };
     }
     await this.featureChanges.assertFresh(id, dto.expected); // no expected = no check
-    if (
-      dto.expectedValue !== undefined &&
-      (await this.featureConfig.storedMode(id, key)) !== dto.expectedValue
-    ) {
-      throw new ConflictException({
-        statusCode: 409,
-        code: API_ERROR_CODES.FEATURE_INPUTS_CHANGED,
-        message: "Changed by someone else. Nothing was saved. Reload and review again.",
-        cause: "CHANGED",
-      });
-    }
-    await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub);
+    // expectedValue is compared inside the write (one statement), not here: two admins cannot both pass.
+    const compare: [] | [string | null] =
+      dto.expectedValue === undefined ? [] : [dto.expectedValue];
+    await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub, ...compare);
     return this.featureConfig.getState(id, key);
   }
 

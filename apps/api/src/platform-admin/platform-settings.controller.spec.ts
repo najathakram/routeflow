@@ -25,7 +25,8 @@ function make() {
       expectedHash: "h1",
     })),
   } as any;
-  return { c: new PlatformSettingsController(policies), policies };
+  const prisma = { tenant: { findUnique: jest.fn(async () => ({ id: "t-acme" })) } } as any;
+  return { c: new PlatformSettingsController(policies, prisma), policies, prisma };
 }
 
 const dto = (extra: Record<string, unknown> = {}) =>
@@ -71,6 +72,19 @@ describe("A5-api: platform settings write", () => {
     await expect(c.set("t-acme", "k", dto({ expected: "old" }), admin)).rejects.toMatchObject({
       response: { cause: "CHANGED" },
     });
+  });
+
+  it("an unknown business is a 404 TENANT_NOT_FOUND on the write and on the dry run", async () => {
+    const { c, policies, prisma } = make();
+    prisma.tenant.findUnique.mockResolvedValue(null);
+    for (const extra of [{}, { dryRun: true }]) {
+      await expect(c.set("nope", "k", dto(extra), admin)).rejects.toMatchObject({
+        status: 404,
+        response: { code: "TENANT_NOT_FOUND" },
+      });
+    }
+    expect(policies.set).not.toHaveBeenCalled();
+    expect(policies.previewSet).not.toHaveBeenCalled();
   });
 
   it("dryRun returns the preview and never calls set", async () => {

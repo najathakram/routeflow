@@ -132,6 +132,13 @@ describe("A5-api: policy setting dry run", () => {
     });
   });
 
+  it("unchanged accounts for the registry default: no row and the value equals the default", async () => {
+    const same = await build([]).svc.previewSet(base({ value: "amend" }) as never);
+    expect(same.unchanged).toBe(true);
+    const diff = await build([]).svc.previewSet(base({ value: "replace" }) as never);
+    expect(diff.unchanged).toBe(false);
+  });
+
   it("a tenant (customer) actor is still refused a platform-only row, on the dry run too (W1b)", async () => {
     const { svc } = build([]);
     const platformOnly = "orders.onlyWeFixture";

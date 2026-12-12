@@ -330,7 +330,9 @@ export class PolicyService {
     const { entry, scopeId, value } = await this.checkSet(params);
     const active = await this.activeAt(this.prisma, params, entry.key, scopeId);
     const before = (active[0]?.value ?? null) as unknown;
-    const unchanged = active.length > 0 && JSON.stringify(before) === JSON.stringify(value);
+    // No row reads as the registry default ("Not set: works as today"), so writing the default changes nothing.
+    const current = active.length > 0 ? before : (entry.default as unknown);
+    const unchanged = JSON.stringify(current) === JSON.stringify(value);
     return {
       key: entry.key,
       before,

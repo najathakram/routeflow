@@ -260,13 +260,15 @@ export class FeatureConfigService {
     mode: string,
     reason: string,
     byUserId: string | null,
+    /** W-1954 A5-api: the stored mode the admin saw (null = no row). Compared inside the write; absent = no check. */
+    expectedValue?: string | null,
   ): Promise<void> {
     if (isFulfilmentLockedKey(key)) {
       return underFulfilmentLock(tenantId, () =>
-        this.setUnlocked(tenantId, key, mode, reason, byUserId),
+        this.setUnlocked(tenantId, key, mode, reason, byUserId, expectedValue),
       );
     }
-    return this.setUnlocked(tenantId, key, mode, reason, byUserId);
+    return this.setUnlocked(tenantId, key, mode, reason, byUserId, expectedValue);
   }
 
   /**
@@ -321,21 +323,67 @@ export class FeatureConfigService {
     };
   }
 
+  /**
+   * W-1954 A5-api: compare-and-set in ONE statement, so two admins who saw the same mode cannot both win. A stored
+   * `expected` mode is an `updateMany` that matches on it; "no row" (null) is a `create`, whose unique key refuses a
+   * row that appeared meanwhile. Either miss is 409 FEATURE_INPUTS_CHANGED, cause CHANGED, and nothing is audited.
+   */
+  private async writeIfStillAs(
+    tenantId: string,
+    key: string,
+    mode: string,
+    reason: string,
+    byUserId: string | null,
+    expected: string | null,
+  ): Promise<void> {
+    let won: boolean;
+    if (expected === null) {
+      try {
+        await this.prisma.tenantFeatureConfig.create({
+          data: { tenantId, featureKey: key, mode, reason, updatedById: byUserId },
+        });
+        won = true;
+      } catch (e) {
+        if ((e as { code?: string })?.code !== "P2002") throw e;
+        won = false;
+      }
+    } else {
+      const r = await this.prisma.tenantFeatureConfig.updateMany({
+        where: { tenantId, featureKey: key, mode: expected },
+        data: { mode, reason, updatedById: byUserId },
+      });
+      won = r.count === 1;
+    }
+    if (!won) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: API_ERROR_CODES.FEATURE_INPUTS_CHANGED,
+        message: "Changed by someone else. Nothing was saved. Reload and review again.",
+        cause: "CHANGED",
+      });
+    }
+  }
+
   private async setUnlocked(
     tenantId: string,
     key: string,
     mode: string,
     reason: string,
     byUserId: string | null,
+    expectedValue?: string | null,
   ): Promise<void> {
     await this.validate(tenantId, key, mode);
     await this.assertNoCarrierInTransitFor(tenantId, key, mode);
 
-    await this.prisma.tenantFeatureConfig.upsert({
-      where: { tenantId_featureKey: { tenantId, featureKey: key } },
-      create: { tenantId, featureKey: key, mode, reason, updatedById: byUserId },
-      update: { mode, reason, updatedById: byUserId },
-    });
+    if (expectedValue === undefined) {
+      await this.prisma.tenantFeatureConfig.upsert({
+        where: { tenantId_featureKey: { tenantId, featureKey: key } },
+        create: { tenantId, featureKey: key, mode, reason, updatedById: byUserId },
+        update: { mode, reason, updatedById: byUserId },
+      });
+    } else {
+      await this.writeIfStillAs(tenantId, key, mode, reason, byUserId, expectedValue);
+    }
     this.store.invalidate(tenantId, key);
 
     await this.audit.log({

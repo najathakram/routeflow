@@ -1,4 +1,13 @@
-import { Body, Controller, HttpCode, HttpStatus, Param, Put, UseGuards } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+  Param,
+  Put,
+  UseGuards,
+} from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { IsDefined } from "class-validator";
 import { ReviewedWriteDto } from "./dto/reviewed-write.dto";
@@ -8,6 +17,7 @@ import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlatformScoped } from "../tenant/platform-scoped.decorator";
 import { PolicyService } from "../policy/policy.service";
+import { PrismaService } from "../prisma/prisma.service";
 
 export class SetPlatformSettingDto extends ReviewedWriteDto {
   /** The new value, validated by the policy registry's own schema (400 POLICY_VALUE_INVALID). */
@@ -25,7 +35,10 @@ export class SetPlatformSettingDto extends ReviewedWriteDto {
 @PlatformScoped()
 @Controller("platform-admin")
 export class PlatformSettingsController {
-  constructor(private readonly policies: PolicyService) {}
+  constructor(
+    private readonly policies: PolicyService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   @Put("tenants/:id/settings/:key")
   @HttpCode(HttpStatus.OK)
@@ -36,6 +49,14 @@ export class PlatformSettingsController {
     @Body() dto: SetPlatformSettingDto,
     @CurrentUser() admin: JwtPayload,
   ) {
+    const tenant = await this.prisma.tenant.findUnique({ where: { id }, select: { id: true } });
+    if (!tenant) {
+      throw new NotFoundException({
+        statusCode: 404,
+        code: "TENANT_NOT_FOUND",
+        message: "Business not found.",
+      });
+    }
     const params = {
       tenantId: id,
       key,

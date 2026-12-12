@@ -69,15 +69,7 @@ describe("A5-api: mode PUT compare-and-set", () => {
     expect(featureConfig.set).not.toHaveBeenCalled();
   });
 
-  it("an `expectedValue` that is not the stored mode is a 409 CHANGED and nothing is written", async () => {
-    const { c, featureConfig } = make({ storedMode: "mixed" });
-    await expect(
-      c.setState("t-acme", "routes_dispatch", dto({ expectedValue: "unset" }), admin),
-    ).rejects.toMatchObject({ response: { code: "FEATURE_INPUTS_CHANGED", cause: "CHANGED" } });
-    expect(featureConfig.set).not.toHaveBeenCalled();
-  });
-
-  it("`expectedValue: null` means not set, and matches a tenant with no stored row", async () => {
+  it("`expectedValue: null` is passed into set, which compares it inside the write", async () => {
     const { c, featureConfig } = make({ storedMode: null });
     await c.setState("t-acme", "routes_dispatch", dto({ expectedValue: null }), admin);
     expect(featureConfig.set).toHaveBeenCalledWith(
@@ -86,7 +78,20 @@ describe("A5-api: mode PUT compare-and-set", () => {
       "scheduled",
       "Pilot asked for it",
       "admin-1",
+      null,
     );
+  });
+
+  it("the dry run reports stale when expectedValue is not the stored mode", async () => {
+    const { c, featureConfig } = make();
+    const out: any = await c.setState(
+      "t-acme",
+      "routes_dispatch",
+      dto({ dryRun: true, expectedValue: "mixed" }),
+      admin,
+    );
+    expect(out.stale).toBe(true);
+    expect(featureConfig.set).not.toHaveBeenCalled();
   });
 });
 
@@ -125,6 +130,71 @@ describe("A5-api: mode PUT dry run", () => {
     );
     expect(out.stale).toBe(true);
     expect(featureConfig.set).not.toHaveBeenCalled();
+  });
+});
+
+describe("A5-api fix round 1: the mode compare-and-set is inside the write", () => {
+  const build = (updateCount: number, createError?: unknown) => {
+    const prisma = {
+      tenant: { findUnique: jest.fn(async () => ({ id: "t-acme" })) },
+      order: { count: jest.fn(async () => 0) },
+      tenantFeatureConfig: {
+        findUnique: jest.fn(async () => null),
+        upsert: jest.fn(),
+        updateMany: jest.fn(async () => ({ count: updateCount })),
+        create: jest.fn(async () => {
+          if (createError) throw createError;
+          return {};
+        }),
+      },
+    };
+    const audit = { log: jest.fn() };
+    const svc = new FeatureConfigService(
+      prisma as never,
+      { getMode: jest.fn(), invalidate: jest.fn() } as never,
+      audit as never,
+      { hasAddon: jest.fn(async () => true) } as never,
+      { hasFlag: jest.fn(async () => true) } as never,
+      { get: jest.fn(async () => null) } as never,
+    );
+    return { svc, prisma, audit };
+  };
+
+  it("a concurrent stale write (the stored mode moved after the admin read it) is a 409 CHANGED and writes no audit row", async () => {
+    const { svc, prisma, audit } = build(0);
+    await expect(
+      svc.set("t-acme", "routes_dispatch", "scheduled", "r", "admin-1", "unset"),
+    ).rejects.toMatchObject({ response: { code: "FEATURE_INPUTS_CHANGED", cause: "CHANGED" } });
+    expect(prisma.tenantFeatureConfig.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ mode: "unset" }) }),
+    );
+    expect(prisma.tenantFeatureConfig.upsert).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("expectedValue null: a row that appeared meanwhile (unique violation) is a 409 CHANGED", async () => {
+    const { svc, audit } = build(0, { code: "P2002" });
+    await expect(
+      svc.set("t-acme", "routes_dispatch", "scheduled", "r", "admin-1", null),
+    ).rejects.toMatchObject({ response: { cause: "CHANGED" } });
+    expect(audit.log).not.toHaveBeenCalled();
+  });
+
+  it("the matching expectedValue writes and audits once", async () => {
+    const { svc, audit } = build(1);
+    await svc.set("t-acme", "routes_dispatch", "scheduled", "r", "admin-1", "unset");
+    expect(audit.log).toHaveBeenCalledTimes(1);
+  });
+
+  it("an unknown business is a 404 on the write and on the dry run", async () => {
+    const { svc, prisma } = build(1);
+    (prisma.tenant.findUnique as jest.Mock).mockResolvedValue(null);
+    await expect(svc.previewMode("nope", "routes_dispatch", "unset")).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(
+      svc.set("nope", "routes_dispatch", "scheduled", "r", "admin-1"),
+    ).rejects.toMatchObject({ status: 404 });
   });
 });
 

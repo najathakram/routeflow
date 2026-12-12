@@ -37,8 +37,8 @@ const E = (writes: number, why: string): Row => ({ kind: "EXEMPT", writes, why }
 
 const TABLE: Record<string, Row> = {
   "billing/feature-config.service.ts": E(
-    3,
-    "set / clear are the platform admin's (FeatureConfigController is platform-guarded; the profile apply is reached from the back office, and from the customer first-run route, listed in CALLERS); setAuditedInTx is the customer mode writer whose only caller, settings-fulfilment.service.ts, is GUARDED below",
+    5,
+    "set / clear (and the compare-and-set create and updateMany of `writeIfStillAs`) are the platform admin's (FeatureConfigController is platform-guarded; the profile apply is reached from the back office, and from the customer first-run route, listed in CALLERS); setAuditedInTx is the customer mode writer whose only caller, settings-fulfilment.service.ts, is GUARDED below",
   ),
   "billing/first-run-marker.ts": E(
     2,
