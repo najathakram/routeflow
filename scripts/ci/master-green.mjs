@@ -22,7 +22,15 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const REQUIRED = ["Verify", "Parity", "tool-tests", "light-check"];
+// "Replay migrations on a fresh database" is db-migrations.yml's job name: since W-1972 that lane runs on every
+// master push, so a DB spec left red by a change no PR path filter listed (#5457) turns master red here.
+export const REQUIRED = [
+  "Verify",
+  "Parity",
+  "tool-tests",
+  "light-check",
+  "Replay migrations on a fresh database",
+];
 // Commits read at most (one check-runs call each, stopping at the first settled one).
 export const LOOKBACK = 10;
 export const STALE_RED_AFTER_MIN = 60;

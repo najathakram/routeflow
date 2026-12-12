@@ -112,7 +112,9 @@ on:
 
 concurrency:
   group: migrations-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Master pushes are never cancelled (this lane takes about 25 min, so a cancel per merge would starve it);
+  # GitHub keeps one pending run, so a burst tests the newest master. Same shape as ci.yml.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NODE_VERSION: "24"

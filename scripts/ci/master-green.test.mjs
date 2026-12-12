@@ -49,7 +49,13 @@ function fakeGh(commits) {
 }
 
 test("the required checks are the master-push ones, by their exact names", () => {
-  assert.deepEqual(REQUIRED, ["Verify", "Parity", "tool-tests", "light-check"]);
+  assert.deepEqual(REQUIRED, [
+    "Verify",
+    "Parity",
+    "tool-tests",
+    "light-check",
+    "Replay migrations on a fresh database",
+  ]);
 });
 
 test("prOf reads the squash title's PR number only", () => {
