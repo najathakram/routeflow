@@ -47,7 +47,7 @@ export function SetupStrip({
       <div className="su-meta">
         {facts.nextStep ? <span className="su-next">{facts.nextStep}</span> : null}
         <span className="su-sp">
-          <Link className="su-lnk" href={`/admin/tenants/${tenantId}?tab=history`}>
+          <Link className="su-lnk admin-tap-text" href={`/admin/tenants/${tenantId}?tab=history`}>
             See History
           </Link>
         </span>

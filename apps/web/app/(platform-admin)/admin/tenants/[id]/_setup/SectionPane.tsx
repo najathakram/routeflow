@@ -39,7 +39,7 @@ export const SectionPane = React.forwardRef<
           stagedCount={stagedCount}
         />
       ) : (
-        <Link className="su-lnk" href={`/admin/tenants/${tenantId}?tab=features`}>
+        <Link className="su-lnk admin-tap-text" href={`/admin/tenants/${tenantId}?tab=features`}>
           Open the Features tab to change this
         </Link>
       )}

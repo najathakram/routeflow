@@ -59,7 +59,7 @@ export function PlanFacts({
             Change plan or price
           </button>
         ) : (
-          <Link className="su-lnk" href={`/admin/tenants/${tenantId}?tab=billing`}>
+          <Link className="su-lnk admin-tap-text" href={`/admin/tenants/${tenantId}?tab=billing`}>
             Change plan or price
           </Link>
         )}
