@@ -128,7 +128,7 @@ describeDb("IF-8b: the invoice CC list (real Postgres)", () => {
   }
 
   const setList = (tid: string, list: string[]) =>
-    ctx.run(tid, () => config.set("invoice.ccRecipients", JSON.stringify(list)));
+    ctx.run(tid, () => config.set("invoice.ccRecipients", JSON.stringify(list), "customer"));
 
   it("tenant list of two addresses: the email goes To the customer and Cc both; three delivery rows", async () => {
     await setList(tenantA, [OWNER, BOOKS]);
@@ -162,7 +162,7 @@ describeDb("IF-8b: the invoice CC list (real Postgres)", () => {
     const off = await sendInvoiceEmail(tenantA, { staffSend: false });
     expect(off.sendMail.mock.calls[0][0].cc).toBeUndefined();
     expect(off.rows).toHaveLength(1);
-    await ctx.run(tenantA, () => config.set("invoice.ccAutomaticSends", "true"));
+    await ctx.run(tenantA, () => config.set("invoice.ccAutomaticSends", "true", "customer"));
     const on = await sendInvoiceEmail(tenantA, { staffSend: false });
     expect([...on.sendMail.mock.calls[0][0].cc].sort()).toEqual([BOOKS, OWNER].sort());
   });

@@ -166,7 +166,11 @@ describe("TobaccoService", () => {
 
       const result = await service.updateSettings({ excludeFromMainAnalytics: true }, "user-1");
 
-      expect(systemConfig.set).toHaveBeenCalledWith("tobacco.excludeFromMainAnalytics", "true");
+      expect(systemConfig.set).toHaveBeenCalledWith(
+        "tobacco.excludeFromMainAnalytics",
+        "true",
+        "customer",
+      );
       expect(audit.log).toHaveBeenCalledWith(
         expect.objectContaining({ action: "tobacco_settings.updated", userId: "user-1" }),
       );

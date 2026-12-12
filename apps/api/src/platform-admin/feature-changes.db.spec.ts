@@ -83,7 +83,15 @@ describeDb("WP11: feature change sets (real Postgres)", () => {
     expected: string,
     changes: ApplyFeatureChangesDto["changes"],
     extra: Partial<ApplyFeatureChangesDto> = {},
-  ): ApplyFeatureChangesDto => ({ expected, reason: `${SPEC} fixture`, changes, ...extra });
+  ): ApplyFeatureChangesDto => ({
+    expected,
+    reason: `${SPEC} fixture`,
+    // A1c: a GRANT states its end (a date or null); these fixtures grant with no end unless a test says otherwise.
+    changes: changes.map((c) =>
+      c.action === "GRANT" && c.expiresAt === undefined ? { ...c, expiresAt: null } : c,
+    ),
+    ...extra,
+  });
 
   const live = (tenantId: string) =>
     prisma.tenantFeatureOverride.findMany({
@@ -128,7 +136,10 @@ describeDb("WP11: feature change sets (real Postgres)", () => {
       new FeatureDiffService(prisma as never),
       prisma as never,
     );
-    svc = new FeatureChangeService(prisma as never, overrides, authority);
+    // A DENY needs a preview service (A1c); no fixture here has a charged extra, so it reports none.
+    svc = new FeatureChangeService(prisma as never, overrides, authority, undefined, {
+      preview: async () => ({}),
+    } as never);
   });
 
   afterAll(async () => {

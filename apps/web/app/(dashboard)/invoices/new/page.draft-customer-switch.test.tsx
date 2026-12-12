@@ -33,6 +33,7 @@ jest.mock("@/lib/api/customers", () => ({
 }));
 
 let mockMoveRefused = false;
+let mockMoveOff = false;
 let mockMoveWarning = false;
 const warning409 = {
   response: {
@@ -59,6 +60,11 @@ const mockPost = jest.fn((url: string, _body?: unknown) => {
   if (url.endsWith("/change-customer")) {
     if (mockMoveWarning && !(_body as { warningHash?: string })?.warningHash) {
       return Promise.reject(warning409);
+    }
+    if (mockMoveOff) {
+      return Promise.reject({
+        response: { status: 409, data: { code: "CHANGE_CUSTOMER_OFF", message: "off" } },
+      });
     }
     return mockMoveRefused
       ? Promise.reject({
@@ -165,6 +171,7 @@ describe("W-1850 F5: the composer bills the customer picked last", () => {
     jest.clearAllMocks();
     capturedOnScan = undefined;
     mockMoveRefused = false;
+    mockMoveOff = false;
     mockMoveWarning = false;
     mockCreate.mockReset();
     mockCreate
@@ -198,6 +205,19 @@ describe("W-1850 F5: the composer bills the customer picked last", () => {
     expect(mockCreate.mock.calls[1][0]).toMatchObject({ customerId: "cust-b" });
     const saved = updateInvoiceMutate.mock.calls[0][0] as Record<string, unknown>;
     expect(saved).toMatchObject({ id: "draft-b", customerId: "cust-b" });
+  });
+
+  it("W-1954: with the change-customer switch off the move is refused and the new invoice saves on a fresh draft", async () => {
+    mockMoveOff = true;
+    await previewForAThenSaveForB();
+    await waitFor(() => expect(updateInvoiceMutate).toHaveBeenCalled());
+    expect(mockCreate).toHaveBeenCalledTimes(2);
+    expect(mockCreate.mock.calls[1][0]).toMatchObject({ customerId: "cust-b" });
+    expect(updateInvoiceMutate.mock.calls[0][0]).toMatchObject({
+      id: "draft-b",
+      customerId: "cust-b",
+    });
+    expect(JSON.stringify(mockToast.mock.calls)).not.toMatch(/connection/i);
   });
 
   it("T8: a restriction warning on the move shows its copy (not a connection error); Sell anyway resends the move with the ack", async () => {

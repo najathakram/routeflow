@@ -33,7 +33,6 @@ import { useState } from "react";
 import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
-import { paymentChangedCopy } from "@/lib/payment-changed-copy";
 import { isDayClosedRefusal } from "../day-closed-copy";
 import { isWrittenOffLocked } from "../written-off-locked";
 import { isWriteOffReplay } from "../write-off-replay";
@@ -51,6 +50,7 @@ import type {
   RecurringInvoice,
   SendInvoiceEmailResult,
   SetCheckStatusDto,
+  InvoiceMovedFrom,
   StandalonePaymentDto,
   UpdateInvoiceItem,
   VoidSaleRequest,
@@ -214,10 +214,14 @@ export interface InvoicePayment {
 export interface Invoice {
   id: string;
   invoiceNumber: string;
+  /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
+  routed?: boolean;
   /** W-1485: "category" = print headings over the stored line order; frozen at create, null on every older invoice. */
   lineGrouping?: string | null;
   /** SA-1026: STAFF reads only: "To collect" (a check not received yet), derived by the server. Never computed here. */
   toCollect?: ToCollectState;
+  /** W-1949: list reads, staff only: the customer this invoice was last moved in from (shared type); absent/null = none. */
+  movedFrom?: InvoiceMovedFrom | null;
   /** P-4: derived by the API; absent = never revised (no badge). */
   revisedAt?: string | null;
   /** P-4: > 0 only when overpaid; absent = nothing shown. */
@@ -281,7 +285,8 @@ export interface Invoice {
   showCategorySummary?: boolean;
   pdfUrl?: string;
   writeOffReason?: string;
-  writtenOffAt?: string;
+  /** Null for a legacy write-off with no timestamp (the column is nullable and the detail endpoint returns it as is). */
+  writtenOffAt?: string | null;
   orderId?: string;
   /** Set on per-batch delivery invoices; null/absent on the order-level "pending mirror" draft. */
   deliveryBatchId?: string | null;
@@ -560,7 +565,11 @@ export function useUpdateInvoice() {
  */
 export function useChangeInvoiceCustomer() {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, { id: string } & ChangeInvoiceCustomerRequest>({
+  return useMutation<
+    Invoice & { customerMoveId?: string | null },
+    Error,
+    { id: string } & ChangeInvoiceCustomerRequest
+  >({
     meta: { localErrorToast: true },
     mutationFn: ({ id, ...dto }) =>
       apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),
@@ -754,6 +763,8 @@ export function useApplyAdvanceToInvoice() {
       apiClient
         .post(`/customers/${customerId}/advance-payments/${advancePaymentId}/apply`, data)
         .then((r) => r.data),
+    // W-1946: the invoice page toasts every Apply advance failure itself (fixed copy): one toast, never two.
+    meta: { localErrorToast: () => true },
     onSuccess: (updated, { customerId }) => {
       invalidateInvoiceMoney(qc, updated.id);
       qc.invalidateQueries({ queryKey: ["customers", customerId, "advance-payments"] });
@@ -873,12 +884,9 @@ export function useUpdateInvoicePayment() {
   return useMutation<Invoice, Error, UpdateInvoicePaymentDto>({
     mutationFn: ({ invoiceId, paymentId, ...data }) =>
       apiClient.patch(`/invoices/${invoiceId}/payments/${paymentId}`, data).then((r) => r.data),
-    // W-718: the invoice page also answers a duplicate-reference refusal itself ("Record anyway").
-    // W-1930: and the payment-changed refusal with its own fixed sentence.
-    meta: {
-      localErrorToast: (err: unknown) =>
-        isRecordPaymentLocalRefusal(err) || paymentChangedCopy(err) !== null,
-    },
+    // W-1933: the invoice page toasts EVERY failure of this PATCH itself (the edit save and the row Void, in fixed copy), so the
+    // app-wide toast stays off for all of them: one toast, never two.
+    meta: { localErrorToast: () => true },
     onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write

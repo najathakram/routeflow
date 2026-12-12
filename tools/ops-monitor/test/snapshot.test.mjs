@@ -181,7 +181,13 @@ test("top-level contract keys and stats", () => {
   );
   assert.equal(s.generatedAt, "2026-10-19T12:00:00.000Z");
   assert.equal(s.machine, "pc");
-  assert.deepEqual(s.stats, { events: 12, items: 8, openBugs: 2, anomalies: 2 });
+  assert.deepEqual(s.stats, {
+    events: 12,
+    items: 8,
+    openBugs: 2,
+    anomalies: 1,
+    anomaliesAcked: 0,
+  });
 });
 
 test("sources: ages from now, stale flag, error text", () => {

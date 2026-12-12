@@ -6,6 +6,7 @@ import { Button, Card } from "@routeflow/ui/web";
 import { useAuditHistory } from "@/lib/api/audit";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
+import { invoiceMoveHistoryLine } from "@/components/invoices/invoice-move-copy";
 
 /**
  * W-1504 R16 / T37: one record's History (invoice, credit note; more placements in PR-8b). Rows come from
@@ -42,7 +43,7 @@ function valueLines(entry: AuditHistoryEntry): string[] {
   );
 }
 
-function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
+export function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
   return (
     <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm last:border-b-0">
       <p className="font-medium text-navy" data-testid="audit-history-label">
@@ -51,7 +52,17 @@ function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
       <p className="text-xs text-navy/60">
         {entry.actor?.name ?? "Not recorded"} · {formatDateTime(entry.at)}
       </p>
-      {entry.reason != null && <p className="text-xs text-navy/80">{entry.reason}</p>}
+      {entry.customerMove ? (
+        <p className="break-words text-xs text-navy/80" data-testid="audit-history-move">
+          {invoiceMoveHistoryLine({
+            move: entry.customerMove,
+            actorName: entry.actor?.name ?? null,
+            reason: entry.reason,
+          })}
+        </p>
+      ) : (
+        entry.reason != null && <p className="text-xs text-navy/80">{entry.reason}</p>
+      )}
       {valueLines(entry).map((line) => (
         <p key={line} className="money text-xs text-navy/70">
           {line}
@@ -61,8 +72,13 @@ function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
   );
 }
 
-export function AuditHistoryPanel(props: { entityType: AuditEntityType; entityId: string }) {
-  const q = useAuditHistory(props.entityType, props.entityId);
+export function AuditHistoryPanel(props: {
+  entityType: AuditEntityType;
+  entityId: string;
+  /** A short first page for a crowded screen; "Show more" still pages by the same size. */
+  pageSize?: number;
+}) {
+  const q = useAuditHistory(props.entityType, props.entityId, props.pageSize);
   if (q.isError && isForbidden(q.error)) return null;
 
   let body: React.ReactNode;

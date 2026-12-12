@@ -93,6 +93,45 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     });
   }, 60_000);
 
+  // W-1900: the order cut leaves the same shape (the receipt row lowered, the excess kept as a sourced advance), so the
+  // seeded receipt is lowered here by hand: the row and its invoice to 80.00, the advance 20.00 stays on the row.
+  it("W-1900: a void of the cut row as never arrived, after its credit paid B, reopens B", async () => {
+    const s = await seed("cutvoid", { receipt: 120 });
+    await prisma.invoicePayment.update({ where: { id: s.rowA.id }, data: { amount: 80 } });
+    await prisma.invoice.update({ where: { id: s.invA.id }, data: { total: 80, subtotal: 80 } });
+    await s.applyCredit(s.invB.id, 20);
+    expect(await s.owes()).toBe(30); // B owes 50 less the 20.00 credit
+    await s.voidRow(s.invA, s.rowA, "STAFF_VOID");
+    expect((await s.inv(s.invB.id)).status).toBe("SENT"); // B reopened: owes 50.00
+    expect((await s.useOn(s.invB.id))?.status).toBe("VOID");
+    expect(await s.owes()).toBe(130); // A owes its 80.00 again, B 50.00
+    expect(n((await s.ap()).balance)).toBe(0); // the credit is gone
+  }, 60_000);
+
+  it("W-1900: a void of a group whose second row a cut lowered reverses both advances", async () => {
+    const s = await seed("cutgroup", { receipt: 150, extraLeg: { total: 30, amount: 30 } }); // rows 100 + 30, kept 20 on row A
+    await prisma.invoicePayment.update({ where: { id: s.rowC!.id }, data: { amount: 25 } });
+    await prisma.invoice.update({ where: { id: s.invC!.id }, data: { total: 25, subtotal: 25 } });
+    const second = await prisma.advancePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customer.id,
+        amount: 5,
+        balance: 5,
+        method: "CASH",
+        receivedAt: new Date("2026-11-20T15:00:00Z"),
+        sourcePaymentId: s.rowC!.id,
+      },
+    });
+    await s.voidRow(s.invA, s.rowA, "STAFF_VOID");
+    expect(n((await s.ap()).balance)).toBe(0);
+    expect(
+      n((await prisma.advancePayment.findUniqueOrThrow({ where: { id: second.id } })).balance),
+    ).toBe(0);
+    const left = await prisma.advancePayment.findMany({ where: { customerId: s.customer.id } });
+    expect(left.reduce((t, a) => t + n(a.balance), 0)).toBe(0); // credit 0.00
+  }, 60_000);
+
   it("a leg voided as MISAPPLIED leaves the credit's uses paid", async () => {
     const s = await seed("misapplied", { receipt: 160, extraLeg: { total: 30, amount: 30 } });
     await s.applyCredit(s.invB.id, 30);

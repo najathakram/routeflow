@@ -94,7 +94,15 @@ describeDb(
       scope: { scopeType: "TENANT" | "CUSTOMER"; scopeId?: string } = { scopeType: "TENANT" },
     ) =>
       tenantCtx.run(tenantId, () =>
-        policies.set({ tenantId, key: KEY, reason: "qa", actor, value, ...scope }),
+        policies.set({
+          actorKind: "customer",
+          tenantId,
+          key: KEY,
+          reason: "qa",
+          actor,
+          value,
+          ...scope,
+        }),
       );
 
     /** A single plain piece-line order create through the REAL OrdersService.create(). */

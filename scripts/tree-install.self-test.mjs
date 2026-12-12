@@ -225,6 +225,7 @@ const deps = (calls, extra = {}) => ({
   log: () => {},
   freeGb: () => 50,
   ensureHooks: () => {},
+  checkClient: () => true, // W-1959: fixture trees run no real `prisma generate`; the cases below use the real check
   acl: testAcl,
   ...extra,
 });
@@ -1112,6 +1113,54 @@ check(
       skipCalls.filter((c) => c.args[0] === "exec").length,
     ],
     [0, 0],
+  );
+
+  // W-1959: a tree never comes out of tree-install without the generated prisma client. After apps/api's postinstall
+  // (`prisma generate`) the client must exist (.prisma/client/default.js under a module root); a missing one fails the
+  // install with ONE line naming the fix. The check is injectable (deps.checkClient) like the other steps.
+  const pcLog = [];
+  const pcTree = mkTree("treePrismaMissing");
+  const pcCode = await main(
+    ["--tree", pcTree],
+    deps([], { checkClient: undefined, log: (l) => pcLog.push(l) }),
+  );
+  const pcLines = pcLog.filter((l) => /prisma client/i.test(l));
+  check(
+    "W-1959: postinstall that leaves no generated prisma client fails the install with ONE line naming the fix",
+    [pcCode, pcLines.length, /cd apps\/api && npx prisma generate/.test(pcLines[0] ?? "")],
+    [1, 1, true],
+  );
+  const plantClient = (calls) => (cmd, args, opts) => {
+    if (
+      args[0] === "run" &&
+      args[1] === "postinstall" &&
+      opts.cwd.endsWith(path.join("apps", "api"))
+    )
+      write(
+        path.join(opts.cwd, "..", "..", "node_modules", ".prisma", "client", "default.js"),
+        "x",
+      );
+    return fakeRun(calls)(cmd, args, opts);
+  };
+  check(
+    "W-1959: postinstall that generates the client passes the real check",
+    await main(
+      ["--tree", mkTree("treePrismaOk")],
+      deps([], { checkClient: undefined, run: plantClient([]) }),
+    ),
+    0,
+  );
+  const injLog = [];
+  check(
+    "W-1959: an injected checkClient reporting a missing client fails the install, one line",
+    [
+      await main(
+        ["--tree", mkTree("treePrismaInjected")],
+        deps([], { checkClient: () => false, log: (l) => injLog.push(l) }),
+      ),
+      injLog.filter((l) => /prisma client/i.test(l)).length,
+    ],
+    [1, 1],
   );
 
   // B1609: prisma generate copies runtime files out of the store-linked @prisma/client, and a copy keeps the

@@ -163,11 +163,6 @@ describe("the web payment / refund hooks keep the global toast quiet for a day-c
     readonly [string, () => { mutateAsync: (v: never) => Promise<unknown> }, unknown]
   > = [
     ["useRecordInvoicePayment", useRecordInvoicePayment, { id: "i1", method: "CASH", amount: 1 }],
-    [
-      "useUpdateInvoicePayment",
-      useUpdateInvoicePayment,
-      { invoiceId: "i1", paymentId: "p1", method: "CASH", amount: 1 },
-    ],
     // useDeleteInvoicePayment owns EVERY refusal (R-1311 ruling (a): localErrorToast is `true`, not this
     // predicate); its closed-day case is pinned in lib/api/delete-invoice-payment.one-toast.test.ts.
     [
@@ -195,5 +190,27 @@ describe("the web payment / refund hooks keep the global toast quiet for a day-c
     expect(meta.localErrorToast(PAYMENT_DATE)).toBe(true);
     expect(meta.localErrorToast(refusal("SOMETHING_ELSE"))).toBe(false);
     expect(meta.localErrorToast(new Error("Network Error"))).toBe(false);
+  });
+
+  // W-1933: the invoice page toasts EVERY failure of the payment edit / Void PATCH itself, so this hook owns them all.
+  it("useUpdateInvoicePayment owns every failure (the page toasts each in fixed copy, W-1933)", async () => {
+    for (const fn of [apiClient.post, apiClient.patch, apiClient.delete])
+      (fn as jest.Mock).mockRejectedValue(COUNTER);
+    const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const wrapper = ({ children }: { children: React.ReactNode }) =>
+      React.createElement(QueryClientProvider, { client: qc }, children);
+    const { result } = renderHook(() => useUpdateInvoicePayment(), { wrapper });
+    await act(async () => {
+      await result.current
+        .mutateAsync({ invoiceId: "i1", paymentId: "p1", method: "CASH", amount: 1 })
+        .catch(() => undefined);
+    });
+    const meta = qc.getMutationCache().getAll()[0].meta as {
+      localErrorToast: (e: unknown) => boolean;
+    };
+    expect(meta.localErrorToast(COUNTER)).toBe(true);
+    expect(meta.localErrorToast(PAYMENT_DATE)).toBe(true);
+    expect(meta.localErrorToast(refusal("SOMETHING_ELSE"))).toBe(true);
+    expect(meta.localErrorToast(new Error("Network Error"))).toBe(true);
   });
 });

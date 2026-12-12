@@ -96,6 +96,9 @@ export function keptForOthersMessage(k: KeptForOthers): string {
   const names = k.batches
     .map((b) => `${b.fileName ?? "an import"}, uploaded ${b.uploadedAt.toISOString().slice(0, 10)}`)
     .join("; ");
+  // W-1916: the line between the two texts. A holder that can still be removed gets the short sentence that names it
+  // (file and upload day). The skipped documents are not listed there; they still travel in the response `documents`.
+  // A posted holder keeps the long text below, because removing it is not possible and staff need the reason.
   if (!k.holderPosted) {
     return `Another import is waiting on this one. Remove ${names} first, or keep both.`;
   }

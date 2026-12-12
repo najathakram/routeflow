@@ -47,6 +47,7 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
   "StaffRole",
   "SurfaceLayout",
   "stock-count",
+  "route-stop",
 ] as const satisfies readonly AuditEntityType[]; // compile-time half of the parity pin
 
 /** A reason is trimmed and cut to this length (the credit-note void DTO's `MaxLength(500)`). */
@@ -123,6 +124,10 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.deleted", "optional", "Invoice deleted"],
     ["invoice.written_off", "required", "Invoice written off"],
     ["invoice.terms-changed", "none", "Payment terms changed"],
+  ]),
+  // W-1913 PR-B: a delivered route order moved to another customer marks its stop (the guard reads this row).
+  ...area("INVOICES", "route-stop", FINANCE, [
+    ["route-stop.customer-moved", "required", "Delivery stop moved to another customer"],
   ]),
   // Credit notes: the adopted rows keep SA-442's stored words.
   ...area("CREDIT", "CreditNote", FINANCE, [

@@ -741,7 +741,7 @@ describeDb("R-402 B1 / M1: documents shared between batches (real Postgres)", ()
         writer.stageFile(stageInput({ tenantId: T, batchId, fileId: file2 }, read2)),
       );
       expect(out1).toMatchObject({ stored: 1, lines: 1 });
-      // expected, CI observes (master): stored 1 and no issue (count and sum matched, so file 2 was counted present)
+      // expected, CI observed at b87a751b7a: stored 1 and no issue (count and sum matched, so file 2 was counted present)
       expect(out2).toMatchObject({ stored: 0, lines: 0 });
       expect((await issueCodes(batchId)).map((i) => i[1])).toContain("DUPLICATE_KEY_CONFLICT");
       // same values as the neighbouring case: neither file's lines are trusted, the open item's own figures remain

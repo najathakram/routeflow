@@ -20,6 +20,7 @@
 import { isWholeCents, STATEMENT_GROUPINGS } from "@routeflow/pricing";
 import { z, type ZodType } from "zod/v4";
 import type { OperatorPermissionGroup, PolicyScopeType } from "@prisma/client";
+import type { SettingEditableBy } from "@routeflow/types";
 
 export type { PolicyScopeType };
 
@@ -42,6 +43,11 @@ export interface PolicyEntry<T = unknown> {
    * history or change it (PR6), or "ADMIN" when only the account admin may. REQUIRED on every key.
    */
   group: OperatorPermissionGroup | "ADMIN";
+  /**
+   * Who can change it (W-1962 Q1). "tenant" = the customer, and us; "platform" = only we change it. Required on every key;
+   * pinned equal to the shared settings row by setting-editable-by.parity.spec.ts. Every key is "tenant" today (the guard).
+   */
+  editableBy: SettingEditableBy;
   /** Rendered by the admin UI. */
   description: string;
   /** YYYY-MM-DD the entry was added. */
@@ -123,6 +129,7 @@ export const POLICY_REGISTRY = [
   entry<AtDoorEditMode>({
     key: "orders.driverAtDoorEdit",
     group: "DISPATCH",
+    editableBy: "tenant",
     area: "orders",
     kind: "enum",
     schema: z.enum(AT_DOOR_EDIT_MODES),
@@ -139,6 +146,7 @@ export const POLICY_REGISTRY = [
     key: "credit.approvalThreshold",
     // SA-976 §8 (SA-726 M4): the credit-risk band stays account-admin only; supersedes spec Q5.
     group: "ADMIN",
+    editableBy: "tenant",
     area: "credit",
     kind: "money",
     // Cents-precision, non-negative, finite. `null` = no approval band (today's hard block).
@@ -164,6 +172,7 @@ export const POLICY_REGISTRY = [
   entry<PriceDisclosureFact[]>({
     key: "invoicing.priceDisclosure",
     group: "FINANCE",
+    editableBy: "tenant",
     area: "invoicing",
     kind: "set",
     schema: z
@@ -180,6 +189,7 @@ export const POLICY_REGISTRY = [
   entry<BuyerOversellMode>({
     key: "orders.buyerOversell",
     group: "ORDERS",
+    editableBy: "tenant",
     area: "orders",
     kind: "enum",
     schema: z.enum(BUYER_OVERSELL_MODES),
@@ -196,6 +206,7 @@ export const POLICY_REGISTRY = [
   entry<BuyerBackorderVisibility>({
     key: "orders.buyerBackorderVisibility",
     group: "ORDERS",
+    editableBy: "tenant",
     area: "orders",
     kind: "enum",
     schema: z.enum(BUYER_BACKORDER_VISIBILITY_MODES),
@@ -214,6 +225,7 @@ export const POLICY_REGISTRY = [
   entry<PackingSlipPathMode>({
     key: "orders.packingSlipAllPaths",
     group: "ORDERS",
+    editableBy: "tenant",
     area: "orders",
     kind: "enum",
     schema: z.enum(PACKING_SLIP_PATH_MODES),
@@ -231,6 +243,7 @@ export const POLICY_REGISTRY = [
   entry<StaffPaymentMethod[]>({
     key: "invoicing.paymentMethods",
     group: "FINANCE",
+    editableBy: "tenant",
     area: "invoicing",
     kind: "set",
     schema: z
@@ -248,6 +261,7 @@ export const POLICY_REGISTRY = [
   entry<DefaultPaymentMethod>({
     key: "invoicing.defaultPaymentMethod",
     group: "FINANCE",
+    editableBy: "tenant",
     area: "invoicing",
     kind: "enum",
     schema: z.enum(DEFAULT_PAYMENT_METHOD_VALUES),
@@ -262,6 +276,7 @@ export const POLICY_REGISTRY = [
     key: "notifications.staffOrderEmail",
     // SA-1063 item 13 / R15 (A-2): the office email switch stays account-admin only.
     group: "ADMIN",
+    editableBy: "tenant",
     area: "notifications",
     kind: "enum",
     schema: z.enum(STAFF_ORDER_EMAIL_POLICY_MODES),
@@ -279,6 +294,7 @@ export const POLICY_REGISTRY = [
     key: "invoicing.issuedEditBy",
     // IF-2c: only the account admin changes who may edit an issued invoice.
     group: "ADMIN",
+    editableBy: "tenant",
     area: "invoicing",
     kind: "enum",
     schema: z.enum(ISSUED_EDIT_BY_VALUES),
@@ -295,6 +311,7 @@ export const POLICY_REGISTRY = [
     key: "invoicing.followUpDailyBatch",
     // W-1490: the day's Follow up list is one business-wide size, so every staff member works the same list.
     group: "FINANCE",
+    editableBy: "tenant",
     area: "invoicing",
     kind: "enum",
     schema: z.union([z.literal(5), z.literal(10), z.literal(20), z.literal(50)]),
@@ -311,6 +328,7 @@ export const POLICY_REGISTRY = [
     key: "invoicing.dueAlertOffsets",
     // W-1489: one business-wide cadence for the staff digest of invoices coming due and overdue.
     group: "FINANCE",
+    editableBy: "tenant",
     area: "invoicing",
     kind: "enum",
     schema: z.enum(DUE_ALERT_OFFSET_VALUES),
@@ -327,6 +345,7 @@ export const POLICY_REGISTRY = [
     key: "invoicing.statementGrouping",
     // W-1475: one business-wide choice, so every statement a business sends reads the same way.
     group: "FINANCE",
+    editableBy: "tenant",
     area: "invoicing",
     kind: "enum",
     schema: z.enum(STATEMENT_GROUPING_MODES),

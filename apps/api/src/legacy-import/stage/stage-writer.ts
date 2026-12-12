@@ -169,7 +169,7 @@ export class StageWriter {
             d,
             "ERROR",
             STAGE_ISSUE_CODES.AFTER_CUTOVER,
-            afterStartDateMessage(input.cutoverDate),
+            afterStartDateMessage(d.issueDate, input.cutoverDate),
           ),
         );
       } else if (Math.abs(documentLinesTotal(d)) >= MONEY_TOTAL_LIMIT) {

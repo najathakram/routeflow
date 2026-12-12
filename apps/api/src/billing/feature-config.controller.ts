@@ -10,17 +10,20 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { IsString, MinLength } from "class-validator";
+import { IsOptional, IsString, MinLength } from "class-validator";
+import { ReviewedWriteDto } from "../platform-admin/dto/reviewed-write.dto";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { SuperAdminGuard } from "../tenant/super-admin.guard";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { FeatureConfigService, type FeatureConfigModeState } from "./feature-config.service";
+import { FeatureChangeService } from "../platform-admin/feature-change.service";
 import { PlatformScoped } from "../tenant/platform-scoped.decorator";
 
-export class SetFeatureConfigDto {
+export class SetFeatureConfigDto extends ReviewedWriteDto {
   @IsString() @MinLength(1) mode: string;
-  @IsString() @MinLength(1) reason: string;
+  /** W-1954 A5-api: the mode the admin saw (null = not set); a different stored mode = 409 CHANGED. Absent = no check. */
+  @IsOptional() @IsString() expectedValue?: string | null;
 }
 
 /**
@@ -36,7 +39,11 @@ export class SetFeatureConfigDto {
 @PlatformScoped()
 @Controller("platform-admin")
 export class FeatureConfigController {
-  constructor(private readonly featureConfig: FeatureConfigService) {}
+  constructor(
+    private readonly featureConfig: FeatureConfigService,
+    // Registered in PlatformAdminModule, which provides it. A VALUE import: a type-only one injects nothing.
+    private readonly featureChanges: FeatureChangeService,
+  ) {}
 
   @Get("tenants/:id/feature-config/:key")
   @ApiOperation({ summary: "Read a tenant's effective config mode for a feature key" })
@@ -52,8 +59,22 @@ export class FeatureConfigController {
     @Param("key") key: string,
     @Body() dto: SetFeatureConfigDto,
     @CurrentUser() admin: JwtPayload,
-  ): Promise<FeatureConfigModeState> {
-    await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub);
+  ) {
+    if (dto.dryRun) {
+      const [inputsHash, preview] = await Promise.all([
+        this.featureChanges.inputsHash(id),
+        this.featureConfig.previewMode(id, key, dto.mode),
+      ]);
+      const stale =
+        (dto.expected != null && inputsHash !== dto.expected) ||
+        (dto.expectedValue !== undefined && dto.expectedValue !== preview.before);
+      return { inputsHash, stale, ...preview };
+    }
+    await this.featureChanges.assertFresh(id, dto.expected); // no expected = no check
+    // expectedValue is compared inside the write (one statement), not here: two admins cannot both pass.
+    const compare: [] | [string | null] =
+      dto.expectedValue === undefined ? [] : [dto.expectedValue];
+    await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub, ...compare);
     return this.featureConfig.getState(id, key);
   }
 

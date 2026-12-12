@@ -110,9 +110,9 @@ function txnPatch(ctx: UpsertContext, staged: any, space: string | null, id: str
 }
 
 /**
- * A history document meets the row an open-items batch staged (same source and key): its lines attach to that row. The
- * batch's own earlier lines go first, so a re-run is the same every time. Lines another history batch already attached
- * make this one a duplicate, never a second copy.
+ * A history document meets the row an open-items batch staged (same source and key): its lines attach to that row. When
+ * the row already has lines, `existingLinesVerdict` decides: another batch's equal lines make this one a duplicate, never
+ * a second copy; this batch's own identical lines are present; other lines are a conflict.
  */
 export async function attachHistoryLines(
   tx: any,

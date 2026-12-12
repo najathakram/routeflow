@@ -190,6 +190,7 @@ describe("PolicyService.set / clear validation (400s never reach the lock)", () 
     value: "replace",
     reason: "office wants it",
     actor,
+    actorKind: "customer" as const,
   };
 
   it.each([
@@ -289,7 +290,14 @@ describe("PolicyService.set / clear validation (400s never reach the lock)", () 
   it("clear 404s when nothing is set at that scope", async () => {
     const { svc } = build([]);
     const err = await svc
-      .clear({ tenantId: T, key: base.key, scopeType: "TENANT", reason: "revert", actor })
+      .clear({
+        tenantId: T,
+        key: base.key,
+        scopeType: "TENANT",
+        reason: "revert",
+        actor,
+        actorKind: "customer",
+      })
       .catch((e) => e);
     expect(err.getResponse().code).toBe("POLICY_NOT_SET");
   });

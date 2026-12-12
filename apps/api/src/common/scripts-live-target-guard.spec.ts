@@ -112,6 +112,7 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/report-p5-gates.mjs": "read-only", // R-1711 gates: SELECT only, read-only session and transaction, rolled back
   "apps/api/scripts/report-addon-default-grant-flip.mjs": "read-only",
   "apps/api/scripts/report-addon-gate-blast-radius.mjs": "read-only",
+  "apps/api/scripts/report-credit-limit-readiness.mjs": "read-only", // W-1963 C0: SELECT only, default_transaction_read_only = on, counts only
   "apps/api/scripts/report-billing-pause-blast-radius.mjs": "read-only",
   "apps/api/scripts/report-bookkeeping-month-shift-census.mjs": "read-only",
   "apps/api/scripts/report-operator-account-blast-radius.mjs": "read-only",

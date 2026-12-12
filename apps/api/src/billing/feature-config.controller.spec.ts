@@ -11,7 +11,7 @@ function make() {
     set: jest.fn(),
     clear: jest.fn(),
   } as any;
-  const controller = new FeatureConfigController(featureConfig);
+  const controller = new FeatureConfigController(featureConfig, { assertFresh: jest.fn() } as any);
   return { controller, featureConfig };
 }
 
@@ -59,7 +59,7 @@ describe("FeatureConfigController", () => {
       "pilot",
       "admin-1",
     );
-    expect(result.value).toBe("scheduled");
+    expect((result as { value: string }).value).toBe("scheduled");
   });
 
   it("PUT propagates a 409/400 from the service untouched (never swallowed)", async () => {

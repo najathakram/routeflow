@@ -36,6 +36,7 @@ import { statementMoney } from "@/lib/customer-statement-display";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { WriteLink } from "@/lib/read-only-gate";
+import { MovedFromLabel } from "@/components/invoices/MovedFromLabel";
 import { renderInvoiceStatus } from "../invoice-status-badge";
 
 const SORTABLE: readonly { key: HistorySortKey; label: string; align: string }[] = [
@@ -370,6 +371,7 @@ export function CustomerInvoiceHistory({
                         >
                           {inv.invoiceNumber}
                         </Link>
+                        <MovedFromLabel movedFrom={inv.movedFrom} />
                       </td>
                       <td className="px-4 py-3 text-navy/70">
                         {inv.issueDate ? fmtCalendarDate(inv.issueDate) : "—"}

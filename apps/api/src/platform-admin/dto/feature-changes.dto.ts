@@ -48,11 +48,13 @@ export class FeatureChangeDto {
   kind?: FeatureOverrideKind;
 
   @ApiPropertyOptional({
-    description: "ISO date the override stops applying; omit for a standing one",
+    description:
+      "ISO date the override stops applying, or null for no end date. A GRANT on a feature the plan lacks must send the field (a date or null); leaving it out is refused END_DATE_REQUIRED.",
+    nullable: true,
   })
   @IsOptional()
   @IsDateString()
-  expiresAt?: string;
+  expiresAt?: string | null;
 }
 
 export class ApplyFeatureChangesDto {

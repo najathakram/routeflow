@@ -19,7 +19,8 @@ import { fmt, fmtDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
 import { STATEMENT_COPY } from "@/lib/account-statement-display";
 import { paidInAdvance } from "@/lib/invoice-pending-mirror";
-import { InvoiceStatusBadge } from "@/lib/invoice-status-display";
+import { InvoiceStatusBadge, invoiceTwoFactInput } from "@/lib/invoice-status-display";
+import { useTenantToday } from "@/lib/tenant-timezone";
 import {
   receiptStatusText,
   type PaymentStatus,
@@ -171,6 +172,7 @@ export default function PaymentDetailPage() {
   // Enrich the "Applied invoice" card with the invoice's own total / balance /
   // status. Guarded below for loading/undefined so the card degrades gracefully.
   const { data: invoice } = useInvoice(payment?.invoice.id ?? "");
+  const tenantDay = useTenantToday();
 
   // Receipt image (expense-viewer pattern): resolve the presigned URL once we
   // know the payment has one attached. Called unconditionally (before the
@@ -477,7 +479,11 @@ export default function PaymentDetailPage() {
                     <div className="flex items-center justify-between">
                       <dt className="text-navy/70">Invoice status</dt>
                       <dd>
-                        <InvoiceStatusBadge status={invoice.status} staff />
+                        <InvoiceStatusBadge
+                          status={invoice.status}
+                          staff
+                          twoFact={invoiceTwoFactInput(invoice, tenantDay)}
+                        />
                         {paidInAdvance(invoice) !== "none" && (
                           <span className="ml-2 inline-flex items-center rounded-full bg-surface-raised px-2 text-[11px] font-medium text-navy/70">
                             {paidInAdvance(invoice) === "full"

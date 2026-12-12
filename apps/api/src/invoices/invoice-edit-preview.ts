@@ -341,6 +341,7 @@ function saleEditPreview(
       taxDifference: f ? roundMoney(f.tax - base.taxBefore) : null,
       balanceAfter: f ? Math.max(0, roundMoney(f.total - paid)) : null,
       stock: f ? f.stock : [],
+      ...(f?.creditCreated ? { creditCreated: f.creditCreated } : {}),
     };
   };
   const byAnswer = { KEPT: answer(sale.byAnswer.KEPT), CAME_BACK: answer(sale.byAnswer.CAME_BACK) };

@@ -29,7 +29,11 @@ import {
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
-import { InvoiceStatusBadge, invoiceDetailFacts } from "@/lib/invoice-status-display";
+import {
+  InvoiceStatusBadge,
+  invoiceDetailFacts,
+  invoiceTwoFactInput,
+} from "@/lib/invoice-status-display";
 import {
   useInvoice,
   useSendInvoice,
@@ -169,6 +173,7 @@ import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry"
 import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { GiveCreditAction } from "./GiveCreditAction";
 import { ChangeCustomerAction } from "@/components/invoices/ChangeCustomerDialog";
 import {
@@ -546,11 +551,11 @@ function ApplyAdvanceModal({
           onClose();
         },
         onError: (e: any) =>
-          toast({
+          ownedErrorToast(toast, e, () => ({
             title: "Could not apply advance",
-            description: e?.response?.data?.message ?? e?.message ?? "Try again.",
+            description: genericToastCopy(e),
             variant: "error",
-          }),
+          })),
       },
     );
   };
@@ -1050,16 +1055,7 @@ export default function InvoiceDetailPage() {
     payments,
   );
   const status = invoice.status;
-  const twoFact = // W-1470 PR-3: badge + ribbon; a read without the server's two figures keeps the stored word
-    invoice.balanceDue != null && invoice.isOverdue != null
-      ? {
-          ...invoice,
-          balanceDue: invoice.balanceDue,
-          isOverdue: invoice.isOverdue,
-          dueDate: invoice.dueDate,
-          tenantDay,
-        }
-      : undefined;
+  const twoFact = invoiceTwoFactInput(invoice, tenantDay); // W-1470 PR-3: a read without the server's two figures keeps the stored word
   const facts = invoiceDetailFacts(status, isStaff ? twoFact : undefined); // W-1470 PR2: banner state + red due date
   // CQ-26: a counter sale paid at the till has no terms or due date to show (display only; stored values untouched).
   const showTerms = !isPaidAtSale(invoice);
@@ -1271,7 +1267,7 @@ export default function InvoiceDetailPage() {
         // The server explains exactly what's in the way (e.g. "$80.00 in
         // cash/check/card payments — reverse or refund those first"). Swallowing
         // it behind "Please try again" left the operator with no way forward.
-        toast(voidFailureToast(err, (href) => router.push(href)));
+        ownedErrorToast(toast, err, () => voidFailureToast(err, (href) => router.push(href)));
       },
     });
   };
@@ -1415,11 +1411,11 @@ export default function InvoiceDetailPage() {
           // W-718: an edit onto a used reference names the existing payment; staff may "Record anyway".
           if (toastDuplicatePaymentRef(err, toast, user?.role, () => handleSavePayment(data, true)))
             return;
-          toast({
+          ownedErrorToast(toast, err, () => ({
             title: "Failed to update payment",
-            description: payEditCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
+            description: payEditCopy(err) ?? genericToastCopy(err),
             variant: "error",
-          });
+          }));
         },
       },
     );
@@ -1438,11 +1434,11 @@ export default function InvoiceDetailPage() {
       {
         onSuccess: () => toast({ title: "Payment voided", variant: "info" }),
         onError: (err: any) =>
-          toast({
+          ownedErrorToast(toast, err, () => ({
             title: "Couldn't void this payment",
             description: payEditCopy(err) ?? genericToastCopy(err),
             variant: "error",
-          }),
+          })),
       },
     );
   };
@@ -1457,11 +1453,11 @@ export default function InvoiceDetailPage() {
           toast({ title: "Payment voided", variant: "info" });
         },
         onError: (err: any) => {
-          toast({
+          ownedErrorToast(toast, err, () => ({
             title: "Couldn't void this payment",
             description: dayClosedCopy(err) ?? genericToastCopy(err),
             variant: "error",
-          });
+          }));
         },
       },
     );
@@ -2417,9 +2413,10 @@ export default function InvoiceDetailPage() {
                             {isStaff && pmt.noLongerFits && !isVoided && !isEditable && (
                               <button
                                 onClick={() => handleVoidPayment(pmt)}
+                                disabled={updatePayment.isPending}
                                 className={cn(
                                   TAP_TARGET,
-                                  "rounded p-1 text-navy/30 transition-all hover:text-danger",
+                                  "rounded p-1 text-navy/30 transition-all hover:text-danger disabled:pointer-events-none disabled:opacity-50",
                                 )}
                                 title="Void payment"
                               >

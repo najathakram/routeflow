@@ -21,6 +21,7 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { SystemConfigService } from "./system-config.service";
+import { assertTenantWritable } from "./setting-editable-by";
 import { secretPreview } from "../common/secret-at-rest";
 import { auditAiKeyChange } from "../common/claude-api-key";
 import { UpdateAnthropicKeyDto } from "./dto/update-anthropic-key.dto";
@@ -337,7 +338,13 @@ export class SettingsController {
       // SA-738: a zone change commits WITH these fields and its audit row in one transaction, so a
       // failed save changes no TenantConfig field; without a zone the fields are written as before.
       if (newZone !== undefined)
-        await changeTenantTimeZone(this.prisma, { tenantId, user, zone: newZone, configUpdate });
+        await changeTenantTimeZone(this.prisma, {
+          tenantId,
+          user,
+          zone: newZone,
+          configUpdate,
+          actorKind: "customer",
+        });
       if (Object.keys(configUpdate).length > 0) {
         if (newZone === undefined) {
           await this.prisma.tenantConfig.upsert({
@@ -377,18 +384,31 @@ export class SettingsController {
     const allowed = ["taxRate", "logoUrl"];
     // R-597 F4: one save at a time (each set is a locked transaction with its audit row; never N at once)
     for (const k of allowed.filter((k) => dto[k] !== undefined))
-      await this.svc.set(`settings.${k}`, String(dto[k]));
+      await this.svc.set(`settings.${k}`, String(dto[k]), "customer");
     // SA-762r F6: the receipt footer (validated above) follows taxRate/logoUrl.
-    if (receiptFooter !== undefined) await this.svc.set("settings.receiptFooter", receiptFooter);
+    if (receiptFooter !== undefined)
+      await this.svc.set("settings.receiptFooter", receiptFooter, "customer");
     if (listDefaultPageSize !== undefined)
-      await this.svc.set(LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, String(listDefaultPageSize));
+      await this.svc.set(
+        LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY,
+        String(listDefaultPageSize),
+        "customer",
+      );
     if (invoiceStartMode !== undefined)
-      await this.svc.set(INVOICE_START_MODE_CONFIG_KEY, invoiceStartMode);
+      await this.svc.set(INVOICE_START_MODE_CONFIG_KEY, invoiceStartMode, "customer");
     // IF-8b: each write carries its own `settings.changed` audit row with before and after (SystemConfigService.set).
     if (invoiceCcRecipients !== undefined)
-      await this.svc.set(INVOICE_CC_RECIPIENTS_CONFIG_KEY, JSON.stringify(invoiceCcRecipients));
+      await this.svc.set(
+        INVOICE_CC_RECIPIENTS_CONFIG_KEY,
+        JSON.stringify(invoiceCcRecipients),
+        "customer",
+      );
     if (invoiceCcAutomaticSends !== undefined)
-      await this.svc.set(INVOICE_CC_AUTOMATIC_CONFIG_KEY, String(invoiceCcAutomaticSends));
+      await this.svc.set(
+        INVOICE_CC_AUTOMATIC_CONFIG_KEY,
+        String(invoiceCcAutomaticSends),
+        "customer",
+      );
     // SA-747: the quick keys are settings JSON too, so they follow the TenantConfig save as well.
     if (quickKeys) await this.quickKeys.save(quickKeys);
 
@@ -423,7 +443,7 @@ export class SettingsController {
     if (dto.apiKey !== undefined) {
       // "" clears the key (the DTO has already refused anything that is not a Claude key). SA-1102 A-1(d): one audit
       // row per change, with the last 4 characters only.
-      await this.svc.set("anthropic.apiKey", dto.apiKey);
+      await this.svc.set("anthropic.apiKey", dto.apiKey, "customer");
       await auditAiKeyChange(this.prisma, {
         tenantId: this.prisma.getTenantId() ?? null,
         userId: user?.sub ?? null,
@@ -492,11 +512,11 @@ export class SettingsController {
       const mailboxChanged =
         (newHost !== undefined && newHost !== (curHost ?? "")) ||
         (newUser !== undefined && newUser !== (curUser ?? ""));
-      if (mailboxChanged) await this.svc.set("email.smtpPassword", "");
+      if (mailboxChanged) await this.svc.set("email.smtpPassword", "", "customer");
     }
     // R-597 F4: one save at a time; never overwrite with the masked password
     for (const k of allowed.filter((k) => dto[k] !== undefined && dto[k] !== "••••••••"))
-      await this.svc.set(`email.${k}`, String(dto[k]));
+      await this.svc.set(`email.${k}`, String(dto[k]), "customer");
     return this.getEmailSettings();
   }
 
@@ -772,17 +792,17 @@ export class SettingsController {
       throw new BadRequestException("depotLat and depotLng must be provided together");
     }
     if (dto.averageSpeedKmh !== undefined) {
-      await this.svc.set("route.averageSpeedKmh", String(dto.averageSpeedKmh));
+      await this.svc.set("route.averageSpeedKmh", String(dto.averageSpeedKmh), "customer");
     }
     if (dto.serviceTimeMinutes !== undefined) {
-      await this.svc.set("route.serviceTimeMinutes", String(dto.serviceTimeMinutes));
+      await this.svc.set("route.serviceTimeMinutes", String(dto.serviceTimeMinutes), "customer");
     }
     if (dto.defaultStartTime !== undefined) {
-      await this.svc.set("route.defaultStartTime", dto.defaultStartTime);
+      await this.svc.set("route.defaultStartTime", dto.defaultStartTime, "customer");
     }
     if (dto.depotLat !== undefined && dto.depotLng !== undefined) {
-      await this.svc.set("route.defaultDepotLat", String(dto.depotLat));
-      await this.svc.set("route.defaultDepotLng", String(dto.depotLng));
+      await this.svc.set("route.defaultDepotLat", String(dto.depotLat), "customer");
+      await this.svc.set("route.defaultDepotLng", String(dto.depotLng), "customer");
     }
     return this.getRouteSettings();
   }
@@ -838,27 +858,37 @@ export class SettingsController {
   @UsePipes(new ValidationPipe({ whitelist: true }))
   async updateInvoiceSettings(@Body() dto: UpdateInvoiceSettingsDto) {
     if (dto.defaultTerms !== undefined) {
-      await this.svc.set("invoice.defaultTerms", dto.defaultTerms);
+      await this.svc.set("invoice.defaultTerms", dto.defaultTerms, "customer");
     }
     // Every invoice layout switch is a "true"/"false" string under its INVOICE_LAYOUT_KEYS key; one loop, not a copy per switch.
     for (const name of Object.keys(INVOICE_LAYOUT_KEYS) as (keyof typeof INVOICE_LAYOUT_KEYS)[]) {
       const value = dto[name];
-      if (value !== undefined) await this.svc.set(INVOICE_LAYOUT_KEYS[name], String(value));
+      if (value !== undefined)
+        await this.svc.set(INVOICE_LAYOUT_KEYS[name], String(value), "customer");
     }
     if (dto.footerText !== undefined) {
-      await this.svc.set(INVOICE_TEXT_KEYS.footerText, dto.footerText.trim());
+      await this.svc.set(INVOICE_TEXT_KEYS.footerText, dto.footerText.trim(), "customer");
     }
     if (dto.accountBalanceMode !== undefined) {
-      await this.svc.set(ACCOUNT_BALANCE_MODE_KEY, dto.accountBalanceMode); // IF-4b
+      await this.svc.set(ACCOUNT_BALANCE_MODE_KEY, dto.accountBalanceMode, "customer"); // IF-4b
     }
     if (dto.depositDefaultPercent !== undefined) {
-      await this.svc.set("invoice.depositDefaultPercent", String(dto.depositDefaultPercent));
+      await this.svc.set(
+        "invoice.depositDefaultPercent",
+        String(dto.depositDefaultPercent),
+        "customer",
+      );
     }
     if (dto.depositCollectAtOrder !== undefined) {
-      await this.svc.set("invoice.depositCollectAtOrder", String(dto.depositCollectAtOrder));
+      await this.svc.set(
+        "invoice.depositCollectAtOrder",
+        String(dto.depositCollectAtOrder),
+        "customer",
+      );
     }
     const tenantId = this.prisma.getTenantId();
     if (dto.creditAutoApplyOnSend !== undefined && tenantId) {
+      assertTenantWritable(["creditAutoApplyOnSend"], "customer");
       await this.prisma.tenantConfig.upsert({
         where: { tenantId },
         create: {

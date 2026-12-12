@@ -21,6 +21,7 @@
 - `apps/api/src/routes/dto/update-route.dto.ts`: `UpdateRouteDto`
 - `apps/api/src/routes/dto/update-run-status.dto.ts`: `UpdateRunStatusDto`, `forbiddenRunTransition(from, to, ctx)`
 - `apps/api/src/routes/dto/update-stop-status.dto.ts`: `PATCHABLE_STOP_STATUSES`, `type PatchableStopStatus`, `UpdateStopStatusDto`
+- `apps/api/src/routes/moved-stop-guard.ts`: `STOP_MOVED_MESSAGE`, `assertStopNotMoved(tx, stopId)`, `interface MovedFrom`, `readMovedFrom(db, stopId, role)`
 - `apps/api/src/routes/pod-artifacts.util.ts`: `POD_ARTIFACT_KINDS`, `type PodArtifactKind`, `POD_ARTIFACT_ID_RE`, `interface ParsedImageDataUrl`, `parseImageDataUrl(value)`, `podKeyPrefix(tenantId, stopId)`, `podArtifactKey(tenantId, stopId, kind, artifactId, ext)`, `isPodStorageKey(value, tenantId)`, `podCaptureValueRefusal(value, tenantId, stopId?)`, `isRenderableDataUrl(value)`
 - `apps/api/src/routes/pod-ingest.ts`: `interface PodIngestDeps`, `requirePodTenantId(prisma)`, `ingestPodDataUrl(deps, value, stopId, kind, artifactId?)`, `ingestPodCapture(deps, dto, stopId, opts)`
 - `apps/api/src/routes/route-dispatch-mode.ts`: `ROUTES_DISPATCH_KEY`, `allowedRouteKindsForMode(mode)`, `assertRouteKindDispatchAllowed(effectiveMode, kind)`

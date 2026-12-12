@@ -1,6 +1,8 @@
 import * as React from "react";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { QueryClient } from "@tanstack/react-query";
 import { renderWithProviders } from "@/test-utils/render";
+import { fmtDate } from "@/lib/formatting";
 import { readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 import {
   invoiceCustomerMoveCopy,
@@ -24,6 +26,11 @@ jest.mock("@routeflow/ui/web", () => ({
 }));
 jest.mock("@/lib/api/invoices", () => ({
   useChangeInvoiceCustomer: () => ({ mutate, mutateAsync, isPending: false }),
+}));
+let mockRole: string | undefined;
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useOptionalAuth: () => (mockRole ? { user: { role: mockRole } } : null),
 }));
 jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
 const ALL_CUSTOMERS = {
@@ -448,6 +455,31 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     expect(screen.getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
   });
 
+  it("W-1913 PR-B: a route order still on the road says so in one sentence and offers no step", async () => {
+    refused("ORDER_LINKED", {
+      detail: "ORDER_STATUS",
+      orderStatus: "PARTIALLY_DELIVERED",
+      onRoad: true,
+    });
+    openOn(withOrder, "order");
+    await submitMove();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This order is still on the road. Move it after it's delivered.",
+    );
+    expect(screen.queryByRole("link", { name: "Open the invoice" })).toBeNull();
+  });
+
+  it("W-1913 PR-B: a stop shared with other orders says so and points to Void this invoice", async () => {
+    refused("ORDER_LINKED", { detail: "STOP_SHARED" });
+    const onNextStep = openOn(withOrder);
+    await submitMove();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This delivery stop also has other orders, so this order can't be moved on its own. Void it and bill the right customer.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Void this invoice" }));
+    expect(onNextStep).toHaveBeenCalledWith("VOID_INVOICE");
+  });
+
   it("from the invoice page the same route refusal says why and offers Void this invoice", async () => {
     refused("ORDER_LINKED", { detail: "ROUTE" });
     const onNextStep = openOn(withOrder);
@@ -600,6 +632,40 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       await submitMove();
       expect(screen.getByRole("alert")).toHaveTextContent(sentence);
       expect(screen.getByRole("alert")).not.toHaveTextContent("RAW SERVER TEXT");
+    },
+  );
+
+  it.each([
+    ["invoice", undefined],
+    ["order", "order"],
+  ] as const)(
+    "W-1954: with the switch turned off a move says so, has no retry, and re-reads the switch on close (%s dialog)",
+    async (_name, from) => {
+      const spy = jest.spyOn(QueryClient.prototype, "invalidateQueries");
+      mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+        h.onError({
+          response: { status: 409, data: { code: "CHANGE_CUSTOMER_OFF", message: "RAW" } },
+        }),
+      );
+      renderWithProviders(
+        <ChangeCustomerDialog
+          open
+          onClose={jest.fn()}
+          invoice={invoice}
+          from={from}
+          onNextStep={jest.fn()}
+        />,
+      );
+      await submitMove();
+      const alert = screen.getByRole("alert");
+      expect(alert).toHaveTextContent(
+        "Changing the customer is turned off for this business. Ask support to make the change.",
+      );
+      expect(alert).not.toHaveTextContent(/try again|RAW/i);
+      expect(spy).not.toHaveBeenCalled(); // re-read only when the user closes, so the sentence stays readable
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(spy).toHaveBeenCalledWith({ queryKey: expect.arrayContaining(["features"]) });
+      spy.mockRestore();
     },
   );
 
@@ -1156,6 +1222,398 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       await openMoved(jest.fn().mockRejectedValue(new Error("network")));
       fireEvent.click(screen.getByRole("button", { name: "Unvoid now" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Could not unvoid. Try again.");
+    });
+  });
+});
+
+describe("W-1909 PR-3: an admin moves a sent, unpaid invoice in one step", () => {
+  const sentInvoice = {
+    ...(invoice as object),
+    status: "SENT",
+    sentAt: "2026-12-01T10:00:00.000Z",
+    payments: [],
+  } as never;
+  const openSent = (canMoveSent: boolean) => {
+    const onNextStep = jest.fn();
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={sentInvoice}
+        onNextStep={onNextStep}
+        canMoveSent={canMoveSent}
+      />,
+    );
+    return onNextStep;
+  };
+
+  it("W1: an admin on a SENT invoice gets the picker and a required reason; Move stays disabled until a reason is typed", async () => {
+    openSent(true);
+    await pickNew();
+    expect(screen.getByText("Reason")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "This invoice goes back to draft under the new customer. Review it, then send it again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Add a reason to continue.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
+  });
+
+  it("W2: success stays open on the moved-and-returned sentence; Move back posts the old customer with the fresh token and toasts the after-Undo sentence", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "2026-12-07T10:05:00.000Z" }),
+    );
+    mutateAsync.mockResolvedValue({});
+    openSent(true);
+    await pickNew();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(mutate.mock.calls[0][0]).toMatchObject({ reason: "wrong account" });
+    expect(
+      screen.getByText(
+        `Moved to Acme New and returned to draft. Acme Old already has the copy sent on ${fmtDate("2026-12-01T10:00:00.000Z")}. Send this one to Acme New.`,
+      ),
+    ).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled(); // no timer: the dialog holds the result
+    fireEvent.click(screen.getByRole("button", { name: "Move back to Acme Old" }));
+    await waitFor(() =>
+      expect(mutateAsync).toHaveBeenCalledWith({
+        id: "inv-1",
+        customerId: "c-old",
+        expectedUpdatedAt: "2026-12-07T10:05:00.000Z",
+      }),
+    );
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Back to Acme Old, as a draft. Send it again if Acme Old should have it.",
+        }),
+      ),
+    );
+  });
+
+  it("W3 (guard): without canMoveSent a SENT invoice keeps the sent sentence and Return to draft, no picker; the admin hint follows it", () => {
+    openSent(false);
+    expect(
+      screen.getByText(
+        "This invoice was sent to Acme Old. Return it to draft to change the customer.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("An admin can move it in one step.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revert to draft" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Search customers")).toBeNull();
+  });
+
+  it("fix 2: the admin hint shows only for a non-admin with no payment row of any status; a VOID row hides it for both", () => {
+    const voided = {
+      ...(sentInvoice as object),
+      payments: [{ id: "p1", status: "VOID", method: "CASH", amount: 10 }],
+    } as never;
+    for (const canMoveSent of [true, false]) {
+      const { unmount } = renderWithProviders(
+        <ChangeCustomerDialog
+          open
+          onClose={jest.fn()}
+          invoice={voided}
+          onNextStep={jest.fn()}
+          canMoveSent={canMoveSent}
+        />,
+      );
+      expect(screen.queryByText("An admin can move it in one step.")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("fix 5: no sent date renders no date phrase, never 'sent on —'", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "2026-12-07T10:05:00.000Z" }),
+    );
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={{ ...(sentInvoice as object), sentAt: undefined } as never}
+        onNextStep={jest.fn()}
+        canMoveSent
+      />,
+    );
+    await pickNew();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(
+      screen.getByText(
+        "Moved to Acme New and returned to draft. Acme Old already has the copy sent. Send this one to Acme New.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("W4: AUDIT_REASON_REQUIRED shows its sentence; a refusal still shows the usual words and next step", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({ response: { data: { code: "AUDIT_REASON_REQUIRED" } } }),
+    );
+    openSent(true);
+    await pickNew();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "x" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Add a reason for this change.");
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({
+        response: {
+          data: {
+            code: "INVOICE_CUSTOMER_MOVE_REFUSED",
+            reason: "NOT_DRAFT",
+            nextStep: "REVERT_TO_DRAFT",
+          },
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByRole("button", { name: "Revert to draft" })).toBeInTheDocument();
+  });
+});
+
+describe("W-1913 PR-A: an admin moves a PAID invoice when the new customer paid", () => {
+  const paidWith = (method: string, checkStatus?: string) =>
+    ({
+      ...(invoice as object),
+      status: "PAID",
+      payments: [{ id: "p1", status: "PAID", method, amount: 100, checkStatus }],
+    }) as never;
+  const openPaid = (o: { admin?: boolean; give?: () => void; inv?: never } = {}) =>
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={o.inv ?? paidWith("CHECK", "DEPOSITED")}
+        onNextStep={jest.fn()}
+        canMoveSent={o.admin ?? true}
+        onGiveCredit={o.give}
+      />,
+    );
+  const refuseWith = (reason: string) =>
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({ response: { data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason } } }),
+    );
+  const answerAndMove = (name: string) => {
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    fireEvent.click(screen.getByRole("radio", { name }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+  };
+
+  it("Who paid appears only after a customer is picked, names both customers, and holds no default", async () => {
+    openPaid();
+    expect(screen.queryByText(/Who paid/)).toBeNull();
+    await pickNew();
+    expect(screen.getByRole("radiogroup", { name: "Who paid $100.00?" })).toBeInTheDocument();
+    for (const name of ["Acme New paid", "Acme Old paid", "Not sure"])
+      expect(screen.getByRole("radio", { name })).toHaveAttribute("aria-checked", "false");
+    expect(
+      screen.getByText("If this check bounces later, the fee and the balance will be on Acme New."),
+    ).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText("For example: billed to the wrong account"), {
+      target: { value: "wrong account" },
+    });
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Not sure" }));
+    expect(
+      screen.getByText(
+        "Check the check number, reference or check image on this invoice's payments, then choose again.",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Acme New paid" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(mutate.mock.calls.at(-1)?.[0]).toMatchObject({
+      paidBy: "NEW_CUSTOMER",
+      reason: "wrong account",
+    });
+  });
+
+  it("the bounce sentence shows only for a check that has not cleared", async () => {
+    openPaid({ inv: paidWith("CHECK", "CLEARED") });
+    await pickNew();
+    expect(screen.queryByText(/If this check bounces/)).toBeNull();
+  });
+
+  it("OLD_CUSTOMER and NOT_SURE: the step opens Give credit for the old customer", async () => {
+    refuseWith("WHO_PAID");
+    const give = jest.fn();
+    openPaid({ give });
+    await pickNew();
+    answerAndMove("Acme Old paid");
+    fireEvent.click(screen.getByRole("button", { name: "Give credit to Acme Old" }));
+    expect(give).toHaveBeenCalledTimes(1);
+  });
+
+  it("where credit memos are off there is no button, and the sentence says who keeps the invoice", async () => {
+    refuseWith("WHO_PAID");
+    openPaid();
+    await pickNew();
+    answerAndMove("Acme Old paid");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "The invoice stays with Acme Old, who paid it.",
+    );
+    expect(screen.queryByRole("button", { name: /Give credit/ })).toBeNull();
+  });
+
+  it("when the new customer paid, no refusal tells the admin to bill again", async () => {
+    for (const reason of ["CARD_OR_ONLINE", "EXCESS_KEPT", "PAID_MONEY_LINKED"]) {
+      refuseWith(reason);
+      const { unmount } = openPaid({ give: jest.fn() });
+      await pickNew();
+      answerAndMove("Acme New paid");
+      expect(screen.getByRole("alert")).toHaveTextContent(/stays with Acme Old/);
+      expect(screen.getByRole("alert")).not.toHaveTextContent(/credit memo|new invoice|bill/i);
+      expect(screen.queryByRole("button", { name: /Give credit/ })).toBeNull();
+      unmount();
+    }
+  });
+
+  it("a PAID payment group says the invoice stays; a $& in the name is not expanded", async () => {
+    refuseWith("PAYMENT_GROUP");
+    const inv = {
+      ...(paidWith("CHECK", "DEPOSITED") as object),
+      customer: { id: "c-old", businessName: "Acme $& Old" },
+    } as never;
+    openPaid({ inv });
+    await pickNew();
+    answerAndMove("Acme New paid");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This payment also covers another invoice, so this invoice stays with Acme $& Old.",
+    );
+  });
+
+  it("a non-admin keeps today's sentence and no question", () => {
+    openPaid({ admin: false });
+    expect(screen.queryByText(/Who paid/)).toBeNull();
+    expect(screen.queryByLabelText("Search customers")).toBeNull();
+  });
+
+  describe("W-1949 nits", () => {
+    const undoToast = async (reason: string) => {
+      mutate.mockImplementation((_dto: unknown, h: { onSuccess: (r: unknown) => void }) =>
+        h.onSuccess({ updatedAt: "2026-12-07T10:05:00.000Z" }),
+      );
+      mutateAsync.mockRejectedValue({
+        response: { data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason } },
+      });
+      openPaid();
+      await pickNew();
+      answerAndMove("Acme New paid");
+      toast.mock.calls[0][0].action.onClick();
+      await waitFor(() =>
+        expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Could not undo" })),
+      );
+      return toast.mock.calls.find((c) => c[0].title === "Could not undo")![0];
+    };
+
+    it("(a) a refused Undo of a PAID move says 'something was recorded' only when that is the refusal", async () => {
+      const t = await undoToast("NOT_DRAFT");
+      expect(t.description).toMatch(/Something was recorded on this invoice after the move/);
+    });
+
+    it("(a) a STALE Undo gets the STALE sentence, not the 'recorded' one", async () => {
+      const t = await undoToast("STALE");
+      expect(t.description).toBe(invoiceCustomerMoveCopy({ reason: "STALE" })?.message);
+      expect(t.description).not.toMatch(/Something was recorded/);
+    });
+
+    it("(c) a PAID invoice with no money on it asks 'Who paid this invoice?', not '$0.00'", async () => {
+      openPaid({
+        inv: { ...(paidWith("CASH") as object), payments: [], total: 0 } as never,
+      });
+      await pickNew();
+      expect(
+        screen.getByRole("radiogroup", { name: "Who paid this invoice?" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/\$0\.00/)).toBeNull();
+    });
+  });
+});
+
+describe("W-1913 PR-B: a route order's move records a reason", () => {
+  it("a routed DRAFT shows Reason and keeps Move disabled until one is typed; Move back sends none", async () => {
+    mutate.mockClear();
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        routed
+        onClose={jest.fn()}
+        invoice={invoice}
+        onNextStep={jest.fn()}
+      />,
+    );
+    await pickNew();
+    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Reason (optional)")).toBeNull();
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "wrong account" } });
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
+  });
+
+  it("a DRAFT that is not routed still has an optional reason", async () => {
+    open();
+    await pickNew();
+    expect(screen.getByLabelText("Reason (optional)")).toBeInTheDocument();
+  });
+
+  it("invoice page: a routed DRAFT requires a reason for an admin; an operator sees no Change on it", async () => {
+    const routed = { ...(invoice as object), routed: true } as never;
+    mockRole = "OPERATOR";
+    const { unmount } = renderWithProviders(
+      <ChangeCustomerAction
+        invoice={routed}
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Change" })).toBeNull();
+    unmount();
+    mockRole = "TENANT_ADMIN";
+    renderWithProviders(
+      <ChangeCustomerAction
+        invoice={routed}
+        readOnly={false}
+        onRevert={jest.fn()}
+        onVoid={jest.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    await pickNew();
+    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeDisabled();
+    mockRole = undefined;
+  });
+
+  it("both Undo paths name the move they undo (undoOf) and send no reason", async () => {
+    mutateAsync.mockClear();
+    mutateAsync.mockResolvedValue({ updatedAt: "t2", customerMoveId: "move-1" });
+    mutate.mockImplementation((_dto: unknown, h: { onSuccess: (m: unknown) => void }) =>
+      h.onSuccess({ updatedAt: "t1", customerMoveId: "move-1" }),
+    );
+    open();
+    await pickNew();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    const undo = toast.mock.calls.at(-1)![0].action;
+    await undo.onClick();
+    expect(mutateAsync.mock.calls[0][0]).toEqual({
+      id: "inv-1",
+      customerId: "c-old",
+      expectedUpdatedAt: "t1",
+      undoOf: "move-1",
     });
   });
 });

@@ -76,7 +76,7 @@ describe("allowedDateOrder (untrusted job data is allow-listed at the point of u
     expect(dateOrderQuestion("MDY", ["13/01/2025", "01/13/2025"])).toMatchObject({
       code: "DATE_ORDER_CONFLICT",
       message:
-        "Some dates in this file are day first and some are month first. Fix them in QuickBooks, then upload again.",
+        "Some dates in this file are day first and some are month first. Fix them in your accounting software, then upload again.",
     });
   });
 });

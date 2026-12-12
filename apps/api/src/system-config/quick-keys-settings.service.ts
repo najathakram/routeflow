@@ -80,7 +80,7 @@ export class QuickKeysSettingsService {
   async save(value: QuickKeysSettings): Promise<void> {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("quickKeys needs a tenant-scoped session");
-    await this.svc.set(QUICK_KEYS_CONFIG_KEY, JSON.stringify(value));
+    await this.svc.set(QUICK_KEYS_CONFIG_KEY, JSON.stringify(value), "customer");
     this.cache.invalidateTenant(tenantId);
   }
 }

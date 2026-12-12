@@ -69,7 +69,7 @@ describe("SettingsController: invoiceStartMode (IF-1b)", () => {
     "an admin's PATCH %s stores it under invoices.startMode",
     async (mode) => {
       const res = await controller.updateSettings({ invoiceStartMode: mode }, admin);
-      expect(svc.set).toHaveBeenCalledWith("invoices.startMode", mode);
+      expect(svc.set).toHaveBeenCalledWith("invoices.startMode", mode, "customer");
       expect(res.invoiceStartMode).toBe(mode);
     },
   );

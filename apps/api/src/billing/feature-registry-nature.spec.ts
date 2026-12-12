@@ -19,8 +19,8 @@ const rows = FEATURE_REGISTRY;
 const nature = (f: FeatureDef) => f.nature;
 
 describe("FEATURE_REGISTRY nature (SA-950 A1)", () => {
-  it("covers all 44 rows (a new row must be classified, not skipped)", () => {
-    expect(rows).toHaveLength(44);
+  it("covers all 46 rows (a new row must be classified, not skipped)", () => {
+    expect(rows).toHaveLength(46);
   });
 
   it("every row has a purpose from the shared list", () => {
@@ -202,6 +202,7 @@ describe("FEATURE_REGISTRY readiness (SA-950 A5)", () => {
   it("incomplete is set on exactly the four rows with no working feature (settlement shipped, SA-1106 M-3)", () => {
     const incomplete = rows.filter((f) => f.incomplete !== undefined).map((f) => f.key);
     expect(incomplete.sort()).toEqual([
+      "catalog_varieties",
       "flag.api_sso",
       "flag.dispatch_live",
       "invoice_edit_moves_stock",
@@ -271,6 +272,8 @@ describe("GET features/registry wire row (SA-950 A3)", () => {
         purpose: _purpose,
         category: _category,
         keywords: _keywords,
+        ifOff: _ifOff,
+        setupSetting: _setupSetting,
         incomplete: _incomplete,
         release: _release,
         grant: _grant,

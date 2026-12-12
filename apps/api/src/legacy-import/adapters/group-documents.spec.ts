@@ -139,7 +139,7 @@ describe("groupDocuments (holds and reports)", () => {
     expect(documents.map((d) => d.docNumber)).toEqual(["5"]);
     expect(issues.find((i) => i.code === "BLANK_DOCUMENT_NUMBER")).toMatchObject({
       severity: "ERROR",
-      message: "No invoice number. Add one in QuickBooks and export again.",
+      message: "No document number. Add one in your accounting software and export again.",
       physicalLine: orphan.physicalLine,
     });
   });

@@ -25,6 +25,22 @@ export interface InvoiceDraftReturnDeps {
   actor: AuditActor;
 }
 
+/**
+ * W-1909 PR-3: the DRAFT-return write, shared by Revert to draft and the one-step customer move. Takes NO lock, opens NO
+ * transaction and syncs NO commission: the caller holds the invoice row lock (and has re-judged the locked row), and runs
+ * its own single commission sync after its writes.
+ */
+export async function returnToDraftInTx(tx: any, id: string, actor: AuditActor) {
+  const before = await invoiceAuditSnapshot(tx, id); // W-1504 PR-2: under the lock, before the write
+  const reverted = await tx.invoice.update({
+    where: { id, status: { in: REVERTABLE_STATUSES } },
+    data: { status: InvoiceStatus.DRAFT, sentAt: null, pdfUrl: null },
+  });
+  await du.clearIssueDisplayUnits(tx, id); // SA-827: a DRAFT renders live; a re-issue freezes afresh
+  if (before) await auditInvoiceBackToDraft(tx, "invoice.reverted-to-draft", id, before, actor);
+  return reverted;
+}
+
 export async function revertInvoiceToDraftFlow(deps: InvoiceDraftReturnDeps, id: string) {
   const inv = await deps.findOneOrThrow(id);
   // Fast refusal on the pre-read; the authoritative one is re-judged on the LOCKED row below.
@@ -55,15 +71,8 @@ export async function revertInvoiceToDraftFlow(deps: InvoiceDraftReturnDeps, id:
       locked.payments.filter((p: any) => p.status !== "VOID").length,
     );
     if (lockedRefusal) throw new BadRequestException(lockedRefusal);
-    const before = await invoiceAuditSnapshot(tx, id); // W-1504 PR-2: under the lock, before the write
-    const reverted = await tx.invoice.update({
-      where: { id, status: { in: REVERTABLE_STATUSES } },
-      data: { status: InvoiceStatus.DRAFT, sentAt: null, pdfUrl: null },
-    });
-    await du.clearIssueDisplayUnits(tx, id); // SA-827: a DRAFT renders live; a re-issue freezes afresh
+    const reverted = await returnToDraftInTx(tx, id, deps.actor);
     await deps.commissionEngine.syncInvoiceCommissionSafe(id, tx);
-    if (before)
-      await auditInvoiceBackToDraft(tx, "invoice.reverted-to-draft", id, before, deps.actor);
     return reverted;
   });
 }

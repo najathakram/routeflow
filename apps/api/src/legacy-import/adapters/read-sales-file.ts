@@ -8,7 +8,7 @@ import {
 } from "../parse/parse-date";
 import { assertAdapter } from "./adapter-types";
 import { LegacyParseError, type LegacyIssue, type LegacyIssueCode } from "../parse/legacy-issue";
-import { EMPTY_FILE_MESSAGE } from "../parse/staff-wording";
+import { EMPTY_FILE_MESSAGE, NOTHING_SAVED_MESSAGE } from "../parse/staff-wording";
 import {
   defaultAdapterRegistry,
   type AdapterRegistry,
@@ -35,10 +35,10 @@ export interface SalesFileResult {
 
 /** The one sentence a blocked file shows: a date-order block says so, not "a row names no document". */
 export function fileBlockedMessage(reasons: readonly LegacyIssueCode[]): string {
-  if (reasons.includes("DATE_ORDER_CONFLICT")) return DATE_ORDER_CONFLICT_MESSAGE;
-  if (reasons.includes("DATE_ORDER")) {
-    return DATE_ORDER_ASK;
+  if (reasons.includes("DATE_ORDER_CONFLICT")) {
+    return `${DATE_ORDER_CONFLICT_MESSAGE} ${NOTHING_SAVED_MESSAGE}`;
   }
+  if (reasons.includes("DATE_ORDER")) return `${DATE_ORDER_ASK} ${NOTHING_SAVED_MESSAGE}`;
   return `A row names no document (${reasons.join(", ")}), so nothing of this file was stored.`;
 }
 

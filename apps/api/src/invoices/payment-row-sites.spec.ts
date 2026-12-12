@@ -386,9 +386,10 @@ const ROWS: Record<string, Row> = {
     kind: "update",
     removedBy: "kept: check grouping dates only, never cash",
   },
-  [`${A}/invoices/invoice-payments.ts::updatePayment::invoicePayment.update`]: {
+  [`${A}/invoices/payment-row-writer.ts::writeRowInTx::invoicePayment.update`]: {
     kind: "update",
-    removedBy: "kept: staff edit, audited as payment.edited",
+    removedBy:
+      "kept: the one row-edit writer: updatePayment (guarded) and the order cut (amount down only), audited as payment.edited",
   },
   [`${A}/invoices/payment-image.ts::uploadPaymentImage::invoicePayment.updateMany`]: {
     kind: "update",

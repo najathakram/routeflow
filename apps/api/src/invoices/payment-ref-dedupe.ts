@@ -295,6 +295,68 @@ function existingOf(hit: { rows: any[]; cents: number }): Existing {
   };
 }
 
+/** The invoice-payment columns a duplicate hit is reported from (`existingOf`). */
+const DUPLICATE_ROW_SELECT = {
+  id: true,
+  amount: true,
+  paidAt: true,
+  paymentNumber: true,
+  paymentGroupId: true,
+  reference: true,
+  invoiceId: true,
+  invoice: { select: { invoiceNumber: true } },
+} as const;
+
+/**
+ * W-1900: the ungrouped row whose OWN amount plus its sourced advances equals `target` (same customer, method and
+ * normalised reference; no date fallback). The row alone was matched by the caller's candidate read. Never reads by a
+ * null group; this attempt's own ids never match.
+ */
+async function ungroupedEventHit(
+  tx: any,
+  q: { customerId: string; method: string; attempt?: PaymentAttempt },
+  target: number,
+  norm: string,
+): Promise<{ rows: any[]; cents: number; grouped: boolean } | undefined> {
+  const advances: any[] = (
+    await tx.advancePayment.findMany({
+      where: {
+        customerId: q.customerId,
+        method: q.method,
+        reference: { not: null },
+        sourcePaymentId: { not: null },
+      },
+      select: { id: true, amount: true, reference: true, sourcePaymentId: true },
+    })
+  ).filter(
+    (a: any) =>
+      a.sourcePaymentId != null &&
+      !q.attempt?.ids.has(a.id) &&
+      normalizePaymentRef(a.reference) === norm,
+  );
+  if (advances.length === 0) return undefined;
+  const ids = [...new Set<string>(advances.map((a) => a.sourcePaymentId))];
+  const rows: any[] = await tx.invoicePayment.findMany({
+    where: {
+      id: { in: ids },
+      method: q.method,
+      status: { in: [...DEDUPE_STATUSES] },
+      invoice: { customerId: q.customerId },
+    },
+    select: DUPLICATE_ROW_SELECT,
+  });
+  for (const r of rows) {
+    if (r.paymentGroupId != null || q.attempt?.ids.has(r.id)) continue; // a group has its own rule
+    if (normalizePaymentRef(r.reference) !== norm) continue;
+    const kept = advances
+      .filter((a) => a.sourcePaymentId === r.id)
+      .reduce((sum, a) => sum + toCents(Number(a.amount)), 0);
+    if (toCents(Number(r.amount)) + kept === target)
+      return { rows: [r], cents: target, grouped: false };
+  }
+  return undefined;
+}
+
 /**
  * The ONE duplicate rule (SA-837b, SA-879, G4): the existing payment event or advance a payment of `amount` on
  * `customerId` with the same method and normalised reference repeats, or null. An event is one payment group (its rows
@@ -336,16 +398,7 @@ export async function findExistingDuplicate(
         ...(q.capturedSourceRef ? [{ reference: q.capturedSourceRef }] : []),
       ],
     },
-    select: {
-      id: true,
-      amount: true,
-      paidAt: true,
-      paymentNumber: true,
-      paymentGroupId: true,
-      reference: true,
-      invoiceId: true,
-      invoice: { select: { invoiceNumber: true } },
-    },
+    select: DUPLICATE_ROW_SELECT,
   });
   const others = rows.filter(
     (r) =>
@@ -392,6 +445,9 @@ export async function findExistingDuplicate(
     }
     if (hit) hit.cents = target; // the named amount is the whole payment, excess included
   }
+  // W-1900: an UNGROUPED row and the advances kept from it (sourcePaymentId: a cut's credit, a door over-collection) are
+  // one payment event, matched at the whole as a group is. Only on a miss: two indexed reads, no tenant scan.
+  if (!hit) hit = await ungroupedEventHit(tx, q, target, norm);
   let existing: Existing | null = hit ? existingOf(hit) : null;
   if (!existing) {
     // SA-837b item 2 / G4: an AdvancePayment (no status: every row is live) with the same method, normalised

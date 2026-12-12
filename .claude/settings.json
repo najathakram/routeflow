@@ -97,6 +97,12 @@
         "hooks": [
           { "type": "command", "command": "node .claude/hooks/start-gate.mjs", "timeout": 5 }
         ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          { "type": "command", "command": "node .claude/hooks/npm-ci-guard.mjs", "timeout": 5 }
+        ]
       }
     ],
     "PostToolUse": [

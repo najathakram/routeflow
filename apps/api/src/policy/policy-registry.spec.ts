@@ -9,6 +9,7 @@ import { OperatorPermissionGroup } from "@prisma/client";
  */
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { SETTINGS_REGISTRY } from "@routeflow/types";
 import { FEATURE_REGISTRY } from "../billing/feature-registry";
 import { FLAG_KEYS } from "../billing/plan-catalog.constants";
 import {
@@ -151,6 +152,13 @@ describe("POLICY_REGISTRY pins (SA-138 §3.1)", () => {
     expect(flagged.filter((k) => !POLICY_PILOT_PENDING_ALLOWLIST.includes(k))).toEqual([]);
     expect(POLICY_PILOT_PENDING_ALLOWLIST.filter((k) => !PHASE1_PILOTS.includes(k))).toEqual([]);
     expect(POLICY_PILOT_PENDING_ALLOWLIST.filter((k) => !flagged.includes(k))).toEqual([]);
+  });
+});
+
+describe("settings registry coverage (W-1962 W1a)", () => {
+  it("every policy key has a settings row", () => {
+    const rows = new Set(SETTINGS_REGISTRY.filter((r) => r.home === "policy").map((r) => r.key));
+    expect(KEYS.filter((k) => !rows.has(k))).toEqual([]);
   });
 });
 

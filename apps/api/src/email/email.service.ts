@@ -895,7 +895,7 @@ export class EmailService {
   private async writeSendingDomainConfig(cfg: object | null): Promise<void> {
     // SA-1105 Q6: the one config-write home. `forTenant()` is the UNSCOPED client with no business in context, so the
     // find-then-update that stood here could rewrite another business's row; `set` refuses without a business.
-    await this.systemConfig.set(EmailService.SENDING_DOMAIN_KEY, JSON.stringify(cfg));
+    await this.systemConfig.set(EmailService.SENDING_DOMAIN_KEY, JSON.stringify(cfg), "customer");
   }
 
   /** Current sending-domain state for the settings UI. */

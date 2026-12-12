@@ -1,7 +1,12 @@
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { rawMessageReads, scanTree } from "./raw-message-scan";
+import {
+  onErrorHandlerCount,
+  rawMessageReads,
+  rawMessageReadsInOnError,
+  scanTree,
+} from "./raw-message-scan";
 import ALLOWLIST from "./raw-message-allowlist.json";
 
 /**
@@ -145,5 +150,134 @@ describe("scanTree catches every bypass form (file fixtures)", () => {
     expect(
       rawMessageReads("const m = (<Error>err).message; const f = <T,>(x: T) => x;", "ts"),
     ).toHaveLength(1);
+  });
+});
+
+/**
+ * W-1933: the per-file ratchet above counts reads, it does not say WHERE. The payment edit save kept a raw
+ * `err?.response?.data?.message` in its `onError` (behind payEditCopy) and the count stayed at its allowlisted number. These
+ * pins name the handler: the invoice page's payment edit save and row Void answer with fixed copy only.
+ */
+describe("rawMessageReadsInOnError (W-1933)", () => {
+  const call = (body: string) =>
+    `updatePayment.mutate(body, { onSuccess: () => ok(), onError: (err: any) => { ${body} } });`;
+
+  it("finds a raw read inside the named call's onError, arrow or method form", () => {
+    expect(
+      rawMessageReadsInOnError(
+        call("toast({ description: payEditCopy(err) ?? err?.response?.data?.message ?? 'x' });"),
+        "updatePayment.mutate",
+      ),
+    ).toHaveLength(1);
+    expect(
+      rawMessageReadsInOnError(
+        "updatePayment.mutate(b, { onError(e) { toast(e.message); } });",
+        "updatePayment.mutate",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("ignores a read outside the onError, in another call, and fixed-copy handlers", () => {
+    expect(
+      rawMessageReadsInOnError(
+        "updatePayment.mutate(b, { onSuccess: () => toast(res.data.message) });",
+        "updatePayment.mutate",
+      ),
+    ).toEqual([]);
+    expect(
+      rawMessageReadsInOnError(
+        "other.mutate(b, { onError: (err) => toast(err.message) });",
+        "updatePayment.mutate",
+      ),
+    ).toEqual([]);
+    expect(
+      rawMessageReadsInOnError(
+        call("toast({ description: payEditCopy(err) ?? genericToastCopy(err) });"),
+        "updatePayment.mutate",
+      ),
+    ).toEqual([]);
+  });
+
+  it("the invoice page's payment edit save and row Void read no server text in their onError", () => {
+    const page = fs.readFileSync(path.join(WEB, "app/(dashboard)/invoices/[id]/page.tsx"), "utf8");
+    expect(onErrorHandlerCount(page, "updatePayment.mutate")).toBe(2); // the edit save and the row Void: a rename must not leave this checking nothing
+    expect(rawMessageReadsInOnError(page, "updatePayment.mutate")).toEqual([]);
+  });
+});
+
+/** W-1942: the handler shapes the first W-1933 rule missed. Each fixture is a raw read in a payment handler. */
+describe("rawMessageReadsInOnError: widened handler shapes (W-1942)", () => {
+  const M = "updatePayment.mutate";
+  const reads = (src: string, callee: string | RegExp = M) => rawMessageReadsInOnError(src, callee);
+
+  it("a handler passed by name is resolved to its declaration in the file", () => {
+    expect(
+      reads(
+        "const onFail = (err) => { toast(err.response.data.message); }; updatePayment.mutate(b, { onError: onFail });",
+      ),
+    ).toHaveLength(1);
+    expect(
+      reads(
+        "function onFail(err) { toast(err.message); } updatePayment.mutate(b, { onError: onFail });",
+      ),
+    ).toHaveLength(1);
+    expect(onErrorHandlerCount("updatePayment.mutate(b, { onError: unknownFn });", M)).toBe(0);
+  });
+
+  it("a message destructured in the parameter list is a read", () => {
+    expect(
+      reads(
+        "updatePayment.mutate(b, { onError: ({ response: { data: { message } } }) => toast(message) });",
+      ),
+    ).toHaveLength(1);
+    expect(
+      reads("updatePayment.mutate(b, { onError: ({ message }) => toast(message) });"),
+    ).toHaveLength(1);
+    expect(reads("updatePayment.mutate(b, { onError: ({ response }) => toast(fixed) });")).toEqual(
+      [],
+    );
+  });
+
+  it("an alias outside RECEIVERS, and a differently named error parameter, are errors too", () => {
+    expect(
+      reads(
+        "updatePayment.mutate(b, { onError: (err) => { const b = err.response.data; toast(b.message); } });",
+      ),
+    ).toHaveLength(1);
+    expect(
+      reads("updatePayment.mutate(b, { onError: (failure) => toast(failure.message) });"),
+    ).toHaveLength(1);
+    expect(
+      reads(
+        "updatePayment.mutate(b, { onError: (err) => { const x = other.thing; toast(x.message); } });",
+      ),
+    ).toEqual([]);
+  });
+
+  it("a mutateAsync().catch handler is scanned, inline or by name", () => {
+    expect(
+      reads(
+        "updatePayment.mutateAsync(b).catch((err) => toast(err.message));",
+        "updatePayment.mutateAsync",
+      ),
+    ).toHaveLength(1);
+    expect(
+      reads(
+        "const h = (e) => toast(e.response.data.message); updatePayment.mutateAsync(b).catch(h);",
+        "updatePayment.mutateAsync",
+      ),
+    ).toHaveLength(1);
+    expect(
+      reads("updatePayment.mutateAsync(b).catch(() => toast(fixed));", "updatePayment.mutateAsync"),
+    ).toEqual([]);
+  });
+
+  it("a pattern callee covers every mutate / mutateAsync call", () => {
+    expect(
+      reads(
+        "a.mutate(x, { onError: (e) => toast(e.message) }); b.mutateAsync(y).catch((e) => toast(e.message));",
+        /\.(mutate|mutateAsync)$/,
+      ),
+    ).toHaveLength(2);
   });
 });

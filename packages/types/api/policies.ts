@@ -5,6 +5,7 @@
 // from `GET /policies`, never from a hand-copied key list.
 
 import type { PolicyScopeTypeValue } from "./enums";
+import type { SettingEditableBy } from "./settings-registry";
 
 export type PolicyKindValue = "enum" | "money" | "set";
 
@@ -38,6 +39,8 @@ export interface PolicyDescriptor {
   description: string;
   added: string;
   pilotPending: boolean;
+  /** W-1962: "tenant" = the customer (and us) can change it; "platform" = only we change it. Clients prefer this over a built-in list. */
+  editableBy: SettingEditableBy;
   /** Active (non-superseded) rows for this tenant, one per scope target at most. */
   active: PolicyValueRow[];
 }

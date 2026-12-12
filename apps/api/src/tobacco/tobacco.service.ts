@@ -248,6 +248,7 @@ export class TobaccoService {
     await this.systemConfig.set(
       TOBACCO_EXCLUDE_KEY,
       dto.excludeFromMainAnalytics ? "true" : "false",
+      "customer",
     );
     await this.audit.log({
       tenantId: this.prisma.getTenantId(),

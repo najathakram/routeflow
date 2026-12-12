@@ -699,7 +699,10 @@ describe("RoutesService — F10 stop-state guards (REG-B54/B55/B71/B72/B120/B121
       const txMock = {
         $executeRaw: jest.fn().mockResolvedValue(0), // A-4: the Order row lock
         return: { count: jest.fn().mockResolvedValue(0) }, // A-4: no live return
-        auditLog: { create: jest.fn().mockResolvedValue({}) },
+        auditLog: {
+          create: jest.fn().mockResolvedValue({}),
+          findFirst: jest.fn().mockResolvedValue(null), // W-1913: the moved-stop guard's read
+        },
         deliveryMutation: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
           findMany: jest.fn().mockResolvedValue([]),
@@ -788,7 +791,10 @@ describe("RoutesService — F10 stop-state guards (REG-B54/B55/B71/B72/B120/B121
       const txMock = {
         $executeRaw: jest.fn().mockResolvedValue(0), // A-4: the Order row lock
         return: { count: jest.fn().mockResolvedValue(0) }, // A-4: no live return
-        auditLog: { create: jest.fn().mockResolvedValue({}) },
+        auditLog: {
+          create: jest.fn().mockResolvedValue({}),
+          findFirst: jest.fn().mockResolvedValue(null), // W-1913: the moved-stop guard's read
+        },
         deliveryMutation: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
           findMany: jest.fn().mockResolvedValue([]),

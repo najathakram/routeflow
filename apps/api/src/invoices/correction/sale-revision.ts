@@ -39,6 +39,8 @@ export interface SaleEditDryRunFigures {
   tax: number;
   total: number;
   stock: Array<{ productId: string; pieces: number }>;
+  /** W-1900: what a real save would keep as customer credit (the excess of an already-paid invoice); absent when none. */
+  creditCreated?: number;
 }
 
 /** The dry run's answer travels as this error, thrown inside the edit transaction so it rolls back (like `EditDryRun`). */

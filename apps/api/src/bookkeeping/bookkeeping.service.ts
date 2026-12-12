@@ -1950,20 +1950,21 @@ export class BookkeepingService implements OnModuleInit {
     };
   }
 
-  /**
-   * B456: `total` is sourced through `fetchBadDebtExpense` — the SAME
-   * expression the P&L's `badDebtExpense` uses — so the two figures always
-   * agree for the same window. `from`/`to` are optional and default to
-   * full-tenant-history (this method had no window before B440); `data`'s
-   * own listing query is intentionally left unwindowed (unlike `total`) so a
-   * legacy WRITTEN_OFF invoice with no `writtenOffAt` timestamp still shows
-   * up in the human-readable list even though it can't be windowed.
-   */
   /** W-1473 C7: the "Customer credit held" report (customer-credit-held.ts; figures from available-credit.ts). */
   getCustomerCreditHeld() {
     return readCustomerCreditHeld(this.prisma.forTenant());
   }
 
+  /**
+   * B456: `expense` and `periodTotals` are sourced through `fetchBadDebtTotals` (`fetchBadDebtExpense` is its
+   * `.preTax`) — the SAME expression the P&L's `badDebtExpense` uses — so the two figures always
+   * agree for the same window. `from`/`to` are optional and default to
+   * full-tenant-history (this method had no window before B440); `data`'s
+   * own listing query is intentionally left unwindowed (unlike `periodTotals`) so a
+   * legacy WRITTEN_OFF invoice with no `writtenOffAt` timestamp still shows
+   * up in the human-readable list even though it can't be windowed. `total` is the gross
+   * balance the `data` rows sum to, not a period figure.
+   */
   async getBadDebtsReport(from?: string, to?: string) {
     const { zone, fromDate, toDate } = await this.reportPeriod(from, to, { allTime: true });
 

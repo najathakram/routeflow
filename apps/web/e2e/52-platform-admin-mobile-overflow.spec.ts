@@ -1,7 +1,7 @@
 /**
  * Platform-admin mobile overflow — B559, spec 52.
  *
- * The owner reported the TENANT DETAIL page's "Features" tab broken at
+ * The owner reported the TENANT DETAIL page's "Features" tab (now "Setup") broken at
  * ~390px: content clipped at the left edge, the page "moves around and won't
  * settle". Root cause: `(platform-admin)/_components/AdminTabs.tsx` rendered its
  * 5 tabs in a plain `flex` row with no wrap, no `overflow-x-auto`, and no
@@ -195,13 +195,13 @@ for (const vp of VIEWPORTS) {
       // never clicks into these. Click each and re-assert, proving the fix
       // holds under the exact interaction that exposed the bug.
       const tabs = [
-        { name: "Features", shot: "tenant-detail-addons" },
+        { name: "Setup", shot: "tenant-detail-setup" },
         { name: "Plan & billing", shot: "tenant-detail-billing" },
         { name: "Business details", shot: "tenant-detail-config" },
         { name: "History", shot: "tenant-detail-audit" },
       ];
       for (const tab of tabs) {
-        await page.getByRole("button", { name: tab.name }).click();
+        await page.getByRole("button", { name: tab.name, exact: true }).click();
         await assertNoOverflow(page, `admin/tenants/[id] — ${tab.name}`);
         expect(await documentLevelOverflowPx(page)).toBeLessThanOrEqual(0);
         // `<main>` is the actual scroll container for this shell (see header) —

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Trash2 } from "lucide-react";
+import { Trash2, UserCheck } from "lucide-react";
 import { Badge, cn } from "@routeflow/ui/web";
 
 /** Why the tenant's system walk-in customer (counter sales) offers no deactivate / remove / merge. */
@@ -38,6 +38,17 @@ export function AccountStatusControls({
         <p className="text-sm text-navy/70">{WALK_IN_PROTECTED_COPY}</p>
       ) : (
         <>
+          {currentStatus !== "ACTIVE" && (
+            <button
+              type="button"
+              onClick={() => onChange("ACTIVE")}
+              disabled={pending}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-brand-500 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-600 disabled:opacity-50"
+            >
+              <UserCheck className="h-4 w-4" />
+              Activate customer
+            </button>
+          )}
           <div className="space-y-2">
             {STATUS_CYCLE.map((s) => (
               <button

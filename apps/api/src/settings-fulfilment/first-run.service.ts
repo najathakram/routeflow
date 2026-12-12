@@ -15,7 +15,9 @@ import {
 import { fillsBlanks } from "../billing/business-capabilities";
 import { BusinessProfileService, planFingerprint } from "../billing/business-profile.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
+import { FEATURE_REGISTRY } from "../billing/feature-registry";
 import { closeFirstRun, readFirstRun } from "../billing/first-run-marker";
+import { assertTenantWritable } from "../system-config/setting-editable-by";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { OwnerAlertService } from "../email/owner-alert.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -163,6 +165,12 @@ export class FirstRunService {
             meta: details,
           }),
       };
+      // W-1962 W1b: this customer route writes modes through the profile apply; refuse an only-we way first.
+      assertTenantWritable(
+        resolved.plan.modes.map((m) => m.key),
+        "customer",
+        (k) => FEATURE_REGISTRY.find((f) => f.key === k)?.config?.editableBy === "platform",
+      );
       await this.applyService.applyResolvedLocked(
         tenantId,
         resolved,

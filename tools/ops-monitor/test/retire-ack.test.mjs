@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateEvent } from "../lib/schema.mjs";
-import { fold } from "../lib/fold.mjs";
+import { fold, listedAnomalies } from "../lib/fold.mjs";
 import { readAllEvents, validateAgainstState } from "../lib/store.mjs";
 import { reconcile } from "../lib/reconcile.mjs";
 import { buildSnapshot } from "../lib/snapshot.mjs";
@@ -369,4 +369,43 @@ test("cli: rf lane retire / unretire and rf anomaly ls / ack", T, async () => {
   r = await rf(["lane", "retire", "old-box", "--note", "the old box is gone"], L);
   assert.equal(r.code, 0, r.stderr);
   assert.match(r.stdout, /retired lane old-box/);
+});
+
+// ── W-1939: the snapshot count is what `rf anomaly ls` lists ─────────────────
+test("snapshot: stats.anomalies counts only listed anomalies; acked ones are anomaliesAcked", () => {
+  const events = [ev("item.new", "W-1", { title: "Counter totals", type: "feature" }, T0)];
+  const dups = [];
+  for (let i = 1; i <= 5; i++) {
+    const d = ev("item.new", "W-1", { title: `Counter totals ${i}`, type: "feature" }, at(i));
+    dups.push(d);
+    events.push(d);
+  }
+  for (const d of dups) {
+    events.push(ev("anomaly.ack", null, { eventId: d.id, note: "old import" }, at(10)));
+  }
+  const snapOf = (evs) =>
+    buildSnapshot({
+      sources: {
+        specs: {
+          ok: true,
+          at: NOW,
+          tried: NOW,
+          error: null,
+          intervalSec: 30,
+          data: { config: LEGACY_CONFIG, events: evs },
+        },
+      },
+      config: LEGACY_CONFIG,
+      now: NOW,
+      machine: "pc",
+    });
+  const s = snapOf(events);
+  assert.equal(s.stats.anomalies, 0);
+  assert.equal(s.stats.anomaliesAcked, 5);
+  assert.equal(listedAnomalies(fold(events)).length, s.stats.anomalies);
+  assert.equal(listedAnomalies(fold(events), { all: true }).length, 5);
+  const one = ev("item.new", "W-1", { title: "Counter totals again", type: "feature" }, at(20));
+  const s2 = snapOf([...events, one]);
+  assert.equal(s2.stats.anomalies, 1);
+  assert.equal(s2.stats.anomaliesAcked, 5);
 });

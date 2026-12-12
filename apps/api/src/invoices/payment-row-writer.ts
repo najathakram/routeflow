@@ -1,7 +1,9 @@
 import { PaymentRecordedVia as PaymentRecordedViaEnum } from "@prisma/client";
 import type { PaymentRecordedVia } from "@routeflow/types";
+import { roundMoney } from "@routeflow/pricing";
 import type { AuditTx } from "../audit/audit-event";
-import { auditPaymentEvent } from "./payment-audit";
+import type { AuditActor } from "../audit/request-actor";
+import { auditPaymentEdit, auditPaymentEvent, paymentAuditActor } from "./payment-audit";
 
 /**
  * W-1503 K2a (SA-1549 (b) D2, decision W-1503-K): the ONE door for creating an `InvoicePayment` row. Every writer
@@ -127,4 +129,54 @@ export async function createPaymentRowInTx(tx: any, data: any, by: PaymentRecord
     });
   }
   return row;
+}
+
+type StoredRow = {
+  id: string;
+  invoiceId: string;
+  status?: unknown;
+  paymentGroupId?: string | null;
+};
+type RowEditor = Parameters<typeof paymentAuditActor>[0];
+
+/** W-1900: the ONE `invoicePayment.update` of a row edit and its `payment.edited` / `payment.voided` row; the doors below are its only callers. */
+async function writeRowInTx(
+  tx: any,
+  tenantId: string | null,
+  stored: StoredRow,
+  data: Record<string, unknown>,
+  actor: AuditActor,
+): Promise<void> {
+  await tx.invoicePayment.update({ where: { id: stored.id }, data });
+  await auditPaymentEdit(tx, tenantId, actor, stored, data);
+}
+
+/** `updatePayment`'s door: the staff edit, every guard already passed by the caller. */
+export function editPaymentRowInTx(
+  tx: any,
+  tenantId: string | null,
+  user: RowEditor,
+  stored: StoredRow,
+  written: Record<string, unknown>,
+): Promise<void> {
+  return writeRowInTx(tx, tenantId, stored, written, paymentAuditActor(user));
+}
+
+/**
+ * W-1900: the order cut's door: lowers ONE PAID row's amount to `newAmount` (at least 0.01, below the stored amount) and
+ * writes nothing else. A status key, a non-PAID row or a raise is a programming error (a plain Error, as `assertRecorder`).
+ */
+export function lowerPaymentAmountInTx(
+  tx: any,
+  tenantId: string | null,
+  actor: AuditActor,
+  stored: StoredRow & { amount: unknown },
+  newAmount: number,
+): Promise<void> {
+  const next = roundMoney(newAmount);
+  if (stored.status !== "PAID" || !(next >= 0.01) || !(next < roundMoney(Number(stored.amount))))
+    throw new Error(
+      `PAYMENT_LOWER_REFUSED: only a PAID row's amount goes down, to 0.01 or more (got status=${String(stored.status)}, ${String(stored.amount)} to ${String(newAmount)})`,
+    );
+  return writeRowInTx(tx, tenantId, stored, { amount: next }, actor);
 }

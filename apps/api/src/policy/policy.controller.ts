@@ -74,6 +74,7 @@ export class PolicyController {
         description: e.description,
         added: e.added,
         pilotPending: e.pilotPending === true,
+        editableBy: e.editableBy,
         active: rows.filter((r) => r.key === e.key).map(toRow),
       })),
     };
@@ -106,6 +107,7 @@ export class PolicyController {
       value: body.value,
       reason: body.reason,
       actor: this.actorOf(user),
+      actorKind: "customer",
     });
     return { row: toRow(row) };
   }
@@ -126,6 +128,7 @@ export class PolicyController {
       scopeId: query.scopeId ?? null,
       reason: body.reason,
       actor: this.actorOf(user),
+      actorKind: "customer",
     });
     return { row: toRow(row) };
   }

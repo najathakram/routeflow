@@ -9,6 +9,7 @@ import {
   SYSTEM_RECORDER,
   assertRecorder,
   createPaymentRowInTx,
+  lowerPaymentAmountInTx,
   recorderOf,
   type PaymentRecorder,
 } from "./payment-row-writer";
@@ -219,5 +220,43 @@ describe("the bypass fails at compile time and at run time (K2a)", () => {
         refs: [],
       }),
     ).rejects.toThrow("PAYMENT_RECORDER_REQUIRED");
+  });
+});
+
+// W-1900: the amount-only door of the order cut. One row, one audit row; nothing else is writable through it.
+describe("lowerPaymentAmountInTx (W-1900)", () => {
+  const actor = { userId: "u-1", impersonatedBy: null, via: "STAFF" } as const;
+  const stored = { id: "pay-1", invoiceId: "inv-1", status: "PAID", amount: 100, method: "CASH" };
+  const lowerTx = () => ({
+    invoicePayment: { update: jest.fn().mockResolvedValue({}) },
+    auditLog: { create: jest.fn().mockResolvedValue({}) },
+  });
+
+  it("refuses a status key, a non-PAID row and an amount that is not lower", () => {
+    const refuse = (row: any, amount: number) => {
+      const tx = lowerTx();
+      expect(() => lowerPaymentAmountInTx(tx, "t-acme", actor as any, row, amount)).toThrow(
+        "PAYMENT_LOWER_REFUSED",
+      );
+      expect(tx.invoicePayment.update).not.toHaveBeenCalled();
+    };
+    refuse({ ...stored, status: "VOID" }, 80); // a VOID row
+    refuse({ ...stored, status: "PENDING" }, 80); // an unconfirmed row
+    refuse(stored, 120); // a raise
+    refuse(stored, 100); // the same amount
+    refuse(stored, 0); // nothing left of the payment
+    refuse(stored, 0.004); // rounds to 0.00
+  });
+
+  it("writes { amount } only and one payment.edited row", async () => {
+    const tx = lowerTx();
+    await lowerPaymentAmountInTx(tx, "t-acme", actor as any, stored, 80);
+    expect(tx.invoicePayment.update).toHaveBeenCalledTimes(1);
+    expect(tx.invoicePayment.update).toHaveBeenCalledWith({
+      where: { id: "pay-1" },
+      data: { amount: 80 },
+    });
+    expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(tx.auditLog.create.mock.calls[0][0].data).toMatchObject({ action: "payment.edited" });
   });
 });

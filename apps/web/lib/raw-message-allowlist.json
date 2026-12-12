@@ -84,7 +84,7 @@
     "why": "B986-6 invoices + bills + finance: per-surface raw message read, pending"
   },
   "app/(dashboard)/invoices/[id]/page.tsx": {
-    "count": 14,
+    "count": 11,
     "why": "B986-6 invoices + bills + finance: per-surface raw message read, pending"
   },
   "app/(dashboard)/invoices/page.tsx": {
@@ -238,10 +238,6 @@
   },
   "app/(platform-admin)/admin/tenants/[id]/_features/EnableAddonModal.tsx": {
     "count": 1,
-    "why": "B986-2 platform-admin: per-surface raw message read, pending"
-  },
-  "app/(platform-admin)/admin/tenants/[id]/_features/FeatureOverridesSection.tsx": {
-    "count": 2,
     "why": "B986-2 platform-admin: per-surface raw message read, pending"
   },
   "app/(platform-admin)/admin/tenants/[id]/page.tsx": {
