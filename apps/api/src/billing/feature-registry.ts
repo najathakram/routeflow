@@ -232,7 +232,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     keywords: ["route", "routes", "recurring", "schedule", "driver", "delivery"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff:
-      "Repeating delivery routes and driver planning stop working, so the business plans each delivery day by hand.",
+      "If ad hoc delivery is also off, routes, runs and drivers stop working; while it stays on, nothing changes.",
     kind: "boolean",
     area: "routes",
     label: "Recurring routes",
@@ -434,7 +434,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     ifOff:
       "Staff and drivers can't take a return while writing a new order, so they enter it on its own.",
     /** W-1954 A1d: the setting a "needs setup" row points to. */
-    setupSetting: "Returns at order entry: choose how returns are taken",
+    setupSetting: "Returns at order entry: choose Standard",
     kind: "boolean",
     area: "sales",
     label: "Returns at order entry",
@@ -1178,7 +1178,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     nature: { purpose: "commercial", category: "allowance" },
     keywords: ["routes", "limit"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
-    ifOff: "The business can't add more active routes than its plan includes.",
+    ifOff:
+      "Nothing changes today, because the app doesn't limit how many routes a business runs yet.",
     kind: "limit",
     area: "platform",
     label: "Route limit",
@@ -1222,8 +1223,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     nature: { purpose: "commercial", category: "allowance" },
     keywords: ["scans", "scan allowance", "usage"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
-    ifOff:
-      "Scans stop being counted, so the business can't see how much of its monthly allowance is left.",
+    ifOff: "Nothing changes, because scans aren't counted against an allowance yet.",
     kind: "metered",
     area: "platform",
     label: "Document scans",
@@ -1246,8 +1246,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     nature: { purpose: "commercial", category: "allowance" },
     keywords: ["messages", "message allowance", "usage"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
-    ifOff:
-      "Messages stop being counted, so the business can't see how much of its monthly allowance is left.",
+    ifOff: "Nothing changes, because messages are always counted against the monthly allowance.",
     kind: "metered",
     area: "platform",
     label: "Messages sent",
@@ -1270,10 +1269,10 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     nature: { purpose: "business", category: "what_it_sells" },
     keywords: ["varieties", "flavor", "flavour", "variants"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
-    ifOff:
-      "Staff can't choose a flavor or variety on an order line the way the business set it up.",
+    ifOff: "Nothing changes today, because the app doesn't use this choice yet.",
     /** W-1954 A1d: the setting a "needs setup" row points to. */
-    setupSetting: "Product varieties: choose how a variety is picked",
+    setupSetting: "Product varieties: choose child products or line notes",
+    incomplete: { missing: "The app does not read this choice yet, so it changes nothing." },
     kind: "boolean",
     area: "catalog",
     label: "Product varieties",
@@ -1407,7 +1406,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     nature: { purpose: "business", category: "hand_over" },
     keywords: ["routes", "schedule", "ad hoc", "dispatch"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
-    ifOff: "Staff can't pick whether routes run on a schedule, ad hoc or both.",
+    ifOff: "Routes aren't limited to one kind, so staff can start both scheduled and ad hoc runs.",
     /** W-1954 A1d: the setting a "needs setup" row points to. */
     setupSetting: "How routes run: choose scheduled, ad hoc or both",
     kind: "boolean",
@@ -1478,7 +1477,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     keywords: ["pickup", "ship", "shipping", "carrier", "delivery", "fulfilment"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff:
-      "Orders keep going out the way they do today, and the business can't switch to its own delivery or to shipping.",
+      "Orders keep going out the way they do today: staff pick delivery or shipping on each order, and online customers get no choice.",
     /** W-1954 A1d: the setting a "needs setup" row points to. */
     setupSetting: "Where orders go: choose own delivery, shipping or both",
     kind: "boolean",
@@ -1581,7 +1580,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff: "New orders stop using promotions, but past orders keep the price they were charged.",
     /** W-1954 A1d: the setting a "needs setup" row points to. */
-    setupSetting: "Promotions: switch it on",
+    setupSetting: "Promotions: choose On or Off (not set already works as On)",
     kind: "boolean",
     area: "routes",
     label: "Promotions",
