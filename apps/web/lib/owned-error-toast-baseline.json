@@ -78,7 +78,7 @@
     "app/(dashboard)/invoices/[id]/AdjustPricesPanel.tsx": 1,
     "app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx": 3,
     "app/(dashboard)/invoices/[id]/edit/page.tsx": 3,
-    "app/(dashboard)/invoices/[id]/page.tsx": 19,
+    "app/(dashboard)/invoices/[id]/page.tsx": 18,
     "app/(dashboard)/invoices/new/_components/ExistingOrderInvoiceFlow.tsx": 1,
     "app/(dashboard)/invoices/new/page.tsx": 9,
     "app/(dashboard)/invoices/page.tsx": 2,
