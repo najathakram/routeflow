@@ -1,20 +1,15 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { AUDIT_HISTORY_SINCE } from "@routeflow/types";
 import type { AuditHistoryEntry } from "@routeflow/types";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
-import { fmtCalendarDate } from "@/lib/formatting";
 import ActivityPage from "./page";
 
 /** W-1504 PR-8b (T38): the admin Activity feed sends area, person and dates as server params and never filters a page. */
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: (...a: unknown[]) => mockGet(...a) } }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
-jest.mock("@/lib/api/users", () => ({
-  useUsers: () => ({
-    data: { data: [{ id: "11111111-1111-4111-8111-111111111111", username: "pat" }] },
-  }),
-}));
+const mockUsers = jest.fn();
+jest.mock("@/lib/api/users", () => ({ useAllUsers: () => mockUsers() }));
 
 const entry = (id: string, over: Partial<AuditHistoryEntry> = {}): AuditHistoryEntry => ({
   id,
@@ -37,7 +32,11 @@ const reply = (entries: AuditHistoryEntry[], nextCursor: string | null = null) =
   Promise.resolve({ data: { entries, nextCursor } });
 const lastParams = () => mockGet.mock.calls[mockGet.mock.calls.length - 1][1].params;
 
-beforeEach(() => mockGet.mockReset());
+const PAT = "11111111-1111-4111-8111-111111111111";
+beforeEach(() => {
+  mockGet.mockReset();
+  mockUsers.mockReturnValue({ data: [{ id: PAT, username: "pat" }] });
+});
 
 describe("Settings > Activity (W-1504 PR-8b)", () => {
   it("T38: area, person and a date range go to the server as params; the page is never filtered here", async () => {
@@ -74,12 +73,62 @@ describe("Settings > Activity (W-1504 PR-8b)", () => {
     expect(mockGet).toHaveBeenCalledTimes(1);
   });
 
-  it("empty feed: the since line", async () => {
+  it("empty feed: a sentence that is always true, unfiltered and filtered", async () => {
     mockGet.mockImplementation(() => reply([]));
     renderWithProviders(<ActivityPage />);
+    expect(await screen.findByText("No changes recorded yet.")).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("Area"), "COST");
+    expect(await screen.findByText("No changes match these filters.")).toBeInTheDocument();
+    expect(screen.queryByText(/since/)).toBeNull();
+  });
+
+  it("the person list holds every account, more than one page of /users", () => {
+    const many = Array.from({ length: 45 }, (_, i) => ({ id: `id-${i}`, username: `user${i}` }));
+    mockUsers.mockReturnValue({ data: many });
+    mockGet.mockImplementation(() => reply([]));
+    renderWithProviders(<ActivityPage />);
+    expect(screen.getByRole("option", { name: "user44" })).toBeInTheDocument();
+  });
+
+  it("one visible heading and visible From and To labels", async () => {
+    mockGet.mockImplementation(() => reply([]));
+    renderWithProviders(<ActivityPage />);
+    expect(screen.getAllByText("Activity")).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 1, name: "Activity" })).toBeInTheDocument();
+    expect(screen.getByText("From")).toBeVisible();
+    expect(screen.getByLabelText("To")).toHaveAttribute("type", "date");
+  });
+
+  it.each([
+    ["a range over 30 days", "2026-10-01", "2026-12-05", "Pick a range of 30 days or less."],
+    ["From older than 30 days, no To", "2020-01-01", "", "Pick a range of 30 days or less."],
+    ["To before From", "2026-12-05", "2026-12-01", "The start date is after the end date."],
+  ])("%s: says why, sends nothing, no Retry", async (_n, from, to, msg) => {
+    mockGet.mockImplementation(() => reply([]));
+    renderWithProviders(<ActivityPage />);
+    await screen.findByText("No changes recorded yet.");
+    mockGet.mockClear();
+    await userEvent.type(screen.getByLabelText("From"), from);
+    if (to) await userEvent.type(screen.getByLabelText("To"), to);
+    expect(await screen.findByRole("alert")).toHaveTextContent(msg);
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(
-      await screen.findByText(`No changes recorded since ${fmtCalendarDate(AUDIT_HISTORY_SINCE)}`),
-    ).toBeInTheDocument();
+      mockGet.mock.calls.filter((c) => c[1].params.to === undefined && !c[1].params.from),
+    ).toHaveLength(0);
+    mockGet.mockClear();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mockGet).not.toHaveBeenCalled();
+  });
+
+  it("a server 400 shows its own message with no Retry", async () => {
+    mockGet.mockImplementation(() =>
+      Promise.reject({
+        response: { status: 400, data: { message: "Pick a range of 30 days or less." } },
+      }),
+    );
+    renderWithProviders(<ActivityPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pick a range of 30 days or less.");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
   it("Show more carries the cursor, appends, and is gone at a null cursor", async () => {

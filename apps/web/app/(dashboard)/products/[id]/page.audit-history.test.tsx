@@ -123,10 +123,21 @@ describe("Product page History (W-1504 PR-8b)", () => {
       }),
     );
     renderWithProviders(<ProductDetailPage />);
-    expect(useAuditHistory).toHaveBeenCalledWith("Product", "p1");
+    expect(useAuditHistory).toHaveBeenCalledWith("Product", "p1", 5);
     expect(screen.getByText("Cost changed")).toBeInTheDocument();
     expect(screen.getByText("Stock moved")).toBeInTheDocument();
     expect(screen.queryByText(/product\.cost-changed|user\./)).toBeNull();
+  });
+
+  it("sits below Variants and asks for a short first page of 5", () => {
+    useAuditHistory.mockReturnValue(state({ data: { pages: [{ entries: [row()] }] } }));
+    renderWithProviders(<ProductDetailPage />);
+    expect(useAuditHistory).toHaveBeenCalledWith("Product", "p1", 5);
+    const variants = screen.getByText("Variants");
+    const history = screen.getByTestId("audit-history");
+    expect(
+      variants.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("states: loading, empty, error with retry", () => {

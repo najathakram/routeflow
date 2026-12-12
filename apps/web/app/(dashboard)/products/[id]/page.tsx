@@ -2337,9 +2337,6 @@ export default function ProductDetailPage() {
                 {/* Purchase cost history — real data from PURCHASE / COST_BASIS movements */}
                 <CostHistoryCard productId={product.id} />
 
-                {/* W-1504 PR-8b: this product's History (stock movements merged by the reader). 403 renders nothing. */}
-                {isStaff && <AuditHistoryPanel entityType="Product" entityId={product.id} />}
-
                 {/* Variants section — only for non-variant (parent) products */}
                 {!product.parentProductId && product.kind !== "FAMILY" && (
                   <div className="overflow-hidden rounded-lg border border-surface-border bg-white shadow-card">
@@ -2499,6 +2496,11 @@ export default function ProductDetailPage() {
                       </div>
                     )}
                   </div>
+                )}
+
+                {/* W-1504 PR-8b: this product's History, last card and 5 rows first (the reader merges stock movements). 403 renders nothing. */}
+                {isStaff && (
+                  <AuditHistoryPanel entityType="Product" entityId={product.id} pageSize={5} />
                 )}
               </>
             }

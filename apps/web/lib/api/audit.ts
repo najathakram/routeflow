@@ -11,15 +11,18 @@ export function auditHistoryKey(entityType: AuditEntityType, entityId: string) {
   return ["audit-history", entityType, entityId] as const;
 }
 
-export function useAuditHistory(entityType: AuditEntityType, entityId: string) {
+export function useAuditHistory(entityType: AuditEntityType, entityId: string, pageSize?: number) {
   return useInfiniteQuery<AuditHistoryPage>({
-    queryKey: auditHistoryKey(entityType, entityId),
+    queryKey: pageSize
+      ? [...auditHistoryKey(entityType, entityId), pageSize]
+      : auditHistoryKey(entityType, entityId),
     queryFn: ({ pageParam }) =>
       apiClient
         .get("/audit/history", {
           params: {
             entityType,
             entityId,
+            ...(pageSize ? { limit: pageSize } : {}),
             ...(pageParam ? { cursor: pageParam as string } : {}),
           },
         })
@@ -40,7 +43,7 @@ export type AuditActivityFilters = {
 
 /** W-1504 R13/T38: the admin feed from `GET /audit/activity`. Every filter is a server param and each change is a new
  * query; a loaded page is never filtered here. Never retried (a 403 must not loop). */
-export function useAuditActivity(f: AuditActivityFilters) {
+export function useAuditActivity(f: AuditActivityFilters, enabled = true) {
   return useInfiniteQuery<AuditHistoryPage>({
     queryKey: ["audit-activity", f] as const,
     queryFn: ({ pageParam }) =>
@@ -51,6 +54,7 @@ export function useAuditActivity(f: AuditActivityFilters) {
         .then((r) => r.data),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (p) => p.nextCursor ?? undefined,
+    enabled,
     retry: false,
   });
 }

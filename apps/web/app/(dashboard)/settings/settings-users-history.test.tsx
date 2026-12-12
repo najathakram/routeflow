@@ -82,7 +82,7 @@ describe("Staff edit dialog History (W-1504 PR-8b)", () => {
     );
     renderWithProviders(<SettingsPage />);
     await openEdit();
-    expect(useAuditHistory).toHaveBeenCalledWith("User", "user-1");
+    expect(useAuditHistory).toHaveBeenCalledWith("User", "user-1", undefined);
     expect(screen.getByText("Role changed")).toBeInTheDocument();
     expect(screen.queryByText(/user\.role-changed/)).toBeNull();
   });

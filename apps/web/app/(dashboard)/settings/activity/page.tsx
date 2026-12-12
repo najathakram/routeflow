@@ -3,12 +3,11 @@
 import * as React from "react";
 import NextLink from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { AUDIT_AREA_VALUES, AUDIT_HISTORY_SINCE, type AuditArea } from "@routeflow/types";
+import { AUDIT_AREA_VALUES, type AuditArea } from "@routeflow/types";
 import { Button, Card } from "@routeflow/ui/web";
 import { HistoryRow } from "@/components/audit/AuditHistoryPanel";
 import { useAuditActivity } from "@/lib/api/audit";
-import { useUsers } from "@/lib/api/users";
-import { fmtCalendarDate } from "@/lib/formatting";
+import { useAllUsers } from "@/lib/api/users";
 import { usePageTitle } from "@/lib/page-title-context";
 
 /** W-1504 R16 / T38: Settings > Activity. Area, person and dates go to the server; rows are shown as returned. */
@@ -32,25 +31,51 @@ const dayEnd = (d: string) => (d ? new Date(`${d}T23:59:59.999`).toISOString() :
 const isForbidden = (err: unknown) =>
   (err as { response?: { status?: number } } | null)?.response?.status === 403;
 
+/** The API's window rules (`feedWindow`), checked here so a request that cannot succeed is never sent. */
+const FEED_MAX_DAYS = 30;
+function rangeProblem(from?: string, to?: string): string | null {
+  if (!from) return null;
+  const start = new Date(from).getTime();
+  const end = to ? new Date(to).getTime() : Date.now();
+  if (start > end) return "The start date is after the end date.";
+  if (end - start > FEED_MAX_DAYS * 86_400_000)
+    return `Pick a range of ${FEED_MAX_DAYS} days or less.`;
+  return null;
+}
+const serverMessage = (err: unknown) => {
+  const r = (err as { response?: { status?: number; data?: { message?: unknown } } } | null)
+    ?.response;
+  return r?.status === 400 && typeof r.data?.message === "string" ? r.data.message : null;
+};
+
 export default function ActivityPage() {
   const { setTitle } = usePageTitle();
-  React.useEffect(() => setTitle("Activity"), [setTitle]);
+  React.useEffect(() => setTitle("Activity", { pageHasH1: true }), [setTitle]);
   const [area, setArea] = React.useState("");
   const [actorId, setActorId] = React.useState("");
   const [from, setFrom] = React.useState("");
   const [to, setTo] = React.useState("");
-  const users = useUsers();
-  const q = useAuditActivity({
+  const users = useAllUsers();
+  const filters = {
     area: (area || undefined) as AuditArea | undefined,
     actorId: actorId || undefined,
     from: dayStart(from),
     to: dayEnd(to),
-  });
+  };
+  const problem = rangeProblem(filters.from, filters.to);
+  const q = useAuditActivity(filters, !problem);
   if (q.isError && isForbidden(q.error)) return null;
 
   const entries = q.data?.pages.flatMap((p) => p.entries ?? []) ?? [];
+  const refused = problem ?? (q.isError ? serverMessage(q.error) : null);
   let body: React.ReactNode;
-  if (q.isPending) {
+  if (refused) {
+    body = (
+      <p role="alert" className="text-sm text-danger">
+        {refused}
+      </p>
+    );
+  } else if (q.isPending) {
     body = (
       <div aria-busy="true" className="h-10 animate-pulse rounded bg-surface-raised">
         <span className="sr-only">Loading activity</span>
@@ -68,7 +93,9 @@ export default function ActivityPage() {
   } else if (entries.length === 0) {
     body = (
       <p className="text-sm text-navy/60">
-        No changes recorded since {fmtCalendarDate(AUDIT_HISTORY_SINCE)}
+        {area || actorId || from || to
+          ? "No changes match these filters."
+          : "No changes recorded yet."}
       </p>
     );
   } else {
@@ -102,8 +129,8 @@ export default function ActivityPage() {
       >
         <ArrowLeft className="h-4 w-4" /> All settings
       </NextLink>
-      <h2 className="text-2xl font-bold text-navy">Activity</h2>
-      <div className="flex flex-wrap gap-3">
+      <h1 className="text-2xl font-bold text-navy">Activity</h1>
+      <div className="flex flex-wrap items-end gap-3">
         <select
           aria-label="Area"
           className={fieldCls}
@@ -124,30 +151,32 @@ export default function ActivityPage() {
           onChange={(e) => setActorId(e.target.value)}
         >
           <option value="">Everyone</option>
-          {(users.data?.data ?? []).map((u) => (
+          {(users.data ?? []).map((u) => (
             <option key={u.id} value={u.id}>
               {u.username}
             </option>
           ))}
         </select>
-        <input
-          aria-label="From"
-          type="date"
-          className={dateCls}
-          value={from}
-          onChange={(e) => setFrom(e.target.value)}
-        />
-        <input
-          aria-label="To"
-          type="date"
-          className={dateCls}
-          value={to}
-          onChange={(e) => setTo(e.target.value)}
-        />
+        <label className="flex flex-col gap-1 text-xs font-medium text-navy/70">
+          From
+          <input
+            type="date"
+            className={dateCls}
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium text-navy/70">
+          To
+          <input
+            type="date"
+            className={dateCls}
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+          />
+        </label>
       </div>
-      <Card title="Activity" data-testid="audit-activity">
-        {body}
-      </Card>
+      <Card data-testid="audit-activity">{body}</Card>
     </div>
   );
 }

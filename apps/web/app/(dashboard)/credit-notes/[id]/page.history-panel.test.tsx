@@ -56,6 +56,6 @@ beforeEach(() => {
 
 it("mounts the History panel for this credit note with the registry's CreditNote entity type", () => {
   renderWithProviders(<CreditNoteDetailPage />);
-  expect(mockUseAuditHistory).toHaveBeenCalledWith("CreditNote", "cn-1");
+  expect(mockUseAuditHistory).toHaveBeenCalledWith("CreditNote", "cn-1", undefined);
   expect(AUDIT_ENTITY_TYPE_VALUES).toContain(mockUseAuditHistory.mock.calls[0][0]);
 });

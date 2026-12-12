@@ -89,7 +89,7 @@ describe("invoice page History panel (W-1504 T37)", () => {
   it("staff see the panel for this invoice, entity type invoice (lower case, as the registry stores it)", () => {
     seedSession("OPERATOR");
     renderWithProviders(<InvoiceDetailPage />);
-    expect(mockUseAuditHistory).toHaveBeenCalledWith("invoice", "inv-1");
+    expect(mockUseAuditHistory).toHaveBeenCalledWith("invoice", "inv-1", undefined);
     expect(AUDIT_ENTITY_TYPE_VALUES).toContain(mockUseAuditHistory.mock.calls[0][0]);
   });
 

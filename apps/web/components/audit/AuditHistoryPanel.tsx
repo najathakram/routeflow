@@ -72,8 +72,13 @@ export function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
   );
 }
 
-export function AuditHistoryPanel(props: { entityType: AuditEntityType; entityId: string }) {
-  const q = useAuditHistory(props.entityType, props.entityId);
+export function AuditHistoryPanel(props: {
+  entityType: AuditEntityType;
+  entityId: string;
+  /** A short first page for a crowded screen; "Show more" still pages by the same size. */
+  pageSize?: number;
+}) {
+  const q = useAuditHistory(props.entityType, props.entityId, props.pageSize);
   if (q.isError && isForbidden(q.error)) return null;
 
   let body: React.ReactNode;
