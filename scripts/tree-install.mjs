@@ -695,7 +695,22 @@ export function clearPrivateReadOnly(tree, workspaces, { log }) {
 }
 
 /** What `npm ci` would run after install, minus husky: root and workspace postinstall, then the git hooks. */
-async function afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb }) {
+/** W-1959: the generated prisma client after postinstall. Checked as files (a createRequire from apps/api would walk up
+ *  into a parent's node_modules and call a bare tree installed): `.prisma/client/default.js` under a module root. Only
+ *  where apps/api's postinstall is `prisma generate`; a tree whose lockfile has no prisma has nothing to assert. */
+export function prismaClientPresent(tree, workspaces) {
+  const generates = readJson(path.join(tree, "apps", "api", "package.json"))?.scripts?.postinstall;
+  if (!/prisma generate/.test(generates ?? "")) return true;
+  return moduleRoots(workspaces).some((r) =>
+    fs.existsSync(path.join(tree, r, ".prisma", "client", "default.js")),
+  );
+}
+
+async function afterInstall(
+  tree,
+  workspaces,
+  { run, log, ensureHooks, freeGb, checkClient = prismaClientPresent },
+) {
   // Postinstall (package builds, prisma generate) writes after the link-time check: re-check, net of other runs.
   try {
     floorOrRefuse(tree, freeGb, "postinstall", MIN_FREE_GB);
@@ -714,6 +729,13 @@ async function afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb })
       log(`tree-install: FAILED in ${cwd}`);
       return 1;
     }
+  }
+  if (!checkClient(tree, workspaces)) {
+    log(
+      "tree-install: the prisma client was not generated (.prisma/client/default missing) and the tree is NOT usable: " +
+        "run `cd apps/api && npx prisma generate`",
+    );
+    return 1;
   }
   await ensureHooks(tree, log);
   return 0;
@@ -948,7 +970,13 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       floorOrRefuse(tree, freeGb, "npm ci");
       const s = underSlot(tree, "tree-install-fallback", tree, run);
       if (s !== 0) return (log(`tree-install: npm ci exited ${s}`), s === 2 ? 2 : 1);
-      return afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb });
+      return afterInstall(tree, workspaces, {
+        run,
+        log,
+        ensureHooks,
+        freeGb,
+        checkClient: deps.checkClient,
+      });
     };
     if (env.RF_TREE_INSTALL === "off") return fallback("RF_TREE_INSTALL=off (kill switch)");
     if (!acl) return fallback("no store on this OS (Windows hardlinks, darwin clones)");
@@ -1037,7 +1065,13 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     log(
       `tree-install: store check ${secs(t1 - t0)}; ${plan.files.length} files ${marker.mode === "clone" ? "cloned" : "linked"} in ${secs(now() - t1)}`,
     );
-    const after = await afterInstall(tree, workspaces, { run, log, ensureHooks, freeGb });
+    const after = await afterInstall(tree, workspaces, {
+      run,
+      log,
+      ensureHooks,
+      freeGb,
+      checkClient: deps.checkClient,
+    });
     if (after !== 0) return after;
     clearPrivateReadOnly(tree, workspaces, { log });
     return smokeTree(tree, plan, workspaces, { run, log, bins: deps.smokeBins ?? SMOKE_BINS });
