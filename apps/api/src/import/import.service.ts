@@ -10,10 +10,10 @@ import {
 import { numberYear } from "../common/number-year";
 import {
   createPaymentRowInTx,
+  recorderActor,
   releasePaymentRowInTx,
   type PaymentRecorder,
 } from "../invoices/payment-row-writer";
-import { auditActorOf } from "../audit/request-actor";
 import type {
   ImportFamilyRowInfo,
   ImportFamilySummary,
@@ -2004,7 +2004,7 @@ export class ImportService {
             await releasePaymentRowInTx(
               tx,
               current?.tenantId ?? this.prisma.getTenantId(),
-              auditActorOf({ sub: by.userId, impersonatedBy: by.impersonatedBy }, by.via),
+              recorderActor(by),
               p,
             );
           await createPaymentRowInTx(

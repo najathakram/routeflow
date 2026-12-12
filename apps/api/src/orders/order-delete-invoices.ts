@@ -117,7 +117,7 @@ export async function teardownOrderInvoicesInTx(
     // W-1503 K3: the teardown stays; each row it erases leaves one `payment.released` row first
     const erased = await tx.invoicePayment.findMany({ where: { invoiceId: inv.id } });
     for (const p of erased)
-      await releasePaymentRowInTx(tx, deps.getTenantId(), requestAuditActor(), p);
+      await releasePaymentRowInTx(tx, p.tenantId ?? deps.getTenantId(), requestAuditActor(), p);
     await tx.invoiceItem.deleteMany({ where: { invoiceId: inv.id } });
     // Sales agents & commissions: this loop hard-deletes invoices WITHOUT
     // going through InvoicesService.deleteInvoice — without this call an

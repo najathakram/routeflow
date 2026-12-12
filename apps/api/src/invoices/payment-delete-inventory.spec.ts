@@ -11,6 +11,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import * as ts from "typescript";
 
 const API_ROOT = path.resolve(__dirname, "../..");
 
@@ -82,67 +83,133 @@ describe("InvoicePayment delete sites (H-3)", () => {
 });
 
 /**
- * W-1503 K3: the delete lives in one door, so each CALLER of `releasePaymentRowInTx(` is pinned here with the guard that
- * runs before it (the marker must appear in the file, before the call). An added caller fails until it is listed.
+ * W-1503 K3: the delete lives in one door, so every file that names `releasePaymentRowInTx` in code is pinned here. Each
+ * import form (named, aliased, namespace, re-export, `door["..."]`) has to write the name, so none of them hides a caller.
+ * Each path names the function, the guard that runs first in that function's own body, and the release call.
  */
 describe("callers of releasePaymentRowInTx (W-1503 K3)", () => {
-  const CALLERS: Record<string, { calls: number; guard: string; why: string }> = {
+  type Path = { fn: string; guard: string; release: string };
+  const CALLERS: Record<string, { uses: number; paths: Path[]; why: string }> = {
     "src/credit-notes/credit-notes.service.ts": {
-      calls: 1,
-      guard: "assertRestoreOpen",
-      why: "releaseOrShrinkPaymentInTx, called after assertRestoreOpen by both restore methods (below)",
+      uses: 2,
+      paths: ["restoreCreditFromPaymentInTx", "restoreAdvanceFromPaymentInTx"].map((m) => ({
+        fn: m,
+        guard: "await this.assertRestoreOpen(",
+        release: "this.releaseOrShrinkPaymentInTx(",
+      })),
+      why: "both restore methods, through releaseOrShrinkPaymentInTx",
     },
     "src/invoices/invoice-void-tx.ts": {
-      calls: 1,
-      guard: "assertNotWrittenOff",
+      uses: 2,
+      paths: [
+        {
+          fn: "voidInvoiceAndAuditInTx",
+          guard: "assertNotWrittenOff(",
+          release: "await releaseWalletApplicationsInTx(",
+        },
+      ],
       why: "the wallet release of the invoice void, after the early written-off read and before the atomic claim",
     },
     "src/orders/order-delete-invoices.ts": {
-      calls: 1,
-      guard: "assertNoUnspentSourcedCredits",
+      uses: 2,
+      paths: [
+        {
+          fn: "teardownOrderInvoicesInTx",
+          guard: "await assertNoUnspentSourcedCredits(",
+          release: "await releasePaymentRowInTx(",
+        },
+      ],
       why: "order-delete teardown: lockInvoicesForOrderDelete applied the money rule first; assertNoWriteOffHistory runs later in the same transaction (deleteOrderInvoice) and rolls the release back",
     },
     "src/import/import.service.ts": {
-      calls: 1,
-      guard: "importPaymentRefusal",
+      uses: 2,
+      paths: [
+        {
+          fn: "importPayments",
+          guard: "if (refused) throw new ImportRowRefused(refused)",
+          release: "await releasePaymentRowInTx(",
+        },
+      ],
       why: "the zoho-import placeholder of an invoice that passed importPaymentRefusal, nothing else",
     },
   };
-  const callRe = /(?<![\w.])releasePaymentRowInTx\(/g;
+  const DOOR = "releasePaymentRowInTx";
+  const parse = (code: string) =>
+    ts.createSourceFile("x.ts", code, ts.ScriptTarget.Latest, /* setParentNodes */ true);
+  const walk = (n: ts.Node, visit: (n: ts.Node) => void): void => {
+    visit(n);
+    ts.forEachChild(n, (c) => walk(c, visit));
+  };
+  /** Every identifier or string that is the door's name; comments are not nodes. */
+  const uses = (code: string) => {
+    if (!code.includes(DOOR)) return 0;
+    let n = 0;
+    walk(parse(code), (x) => {
+      if ((ts.isIdentifier(x) || ts.isStringLiteralLike(x)) && x.text === DOOR) n++;
+    });
+    return n;
+  };
+  /** `fn`'s own body, to its closing brace: a guard in the next function down does not count. */
+  const bodyOf = (code: string, fn: string) => {
+    let body = "";
+    walk(parse(code), (x) => {
+      if ((ts.isFunctionDeclaration(x) || ts.isMethodDeclaration(x)) && x.body)
+        if (x.name?.getText() === fn) body = x.body.getText();
+    });
+    return body;
+  };
+  const guarded = (code: string, p: Path) => {
+    const body = bodyOf(code, p.fn);
+    const guard = body.indexOf(p.guard);
+    return guard > 0 && guard < body.indexOf(p.release);
+  };
   const callers: Record<string, string> = {};
   for (const f of files(path.join(API_ROOT, "src"))) {
     const code = stripComments(fs.readFileSync(f, "utf8"));
     const rel = path.relative(API_ROOT, f).split(path.sep).join("/");
-    if (rel.endsWith("payment-row-writer.ts")) continue; // the door itself
-    if ((code.match(callRe) ?? []).length) callers[rel] = code;
+    if (rel === "src/invoices/payment-row-writer.ts") continue; // the door itself
+    if (uses(code)) callers[rel] = code;
   }
 
-  it("every caller is listed, with its call count and a guard before the call", () => {
-    const got = Object.fromEntries(
-      Object.entries(callers).map(([f, c]) => [f, (c.match(callRe) ?? []).length]),
+  it("every file that names the door is listed, with its number of uses", () => {
+    expect(Object.fromEntries(Object.entries(callers).map(([f, c]) => [f, uses(c)]))).toEqual(
+      Object.fromEntries(Object.entries(CALLERS).map(([f, v]) => [f, v.uses])),
     );
-    expect(got).toEqual(Object.fromEntries(Object.entries(CALLERS).map(([f, v]) => [f, v.calls])));
-    for (const [f, v] of Object.entries(CALLERS)) {
-      const c = callers[f];
-      expect({
-        f,
-        // credit notes: the helper sits above assertRestoreOpen in the file; its order is pinned per method below
-        guarded:
-          c.indexOf(v.guard) >= 0 &&
-          (f.includes("credit-notes") || c.indexOf(v.guard) < c.search(callRe)),
-      }).toEqual({ f, guarded: true });
-    }
   });
 
-  it("credit notes: the helper is called exactly twice, after assertRestoreOpen in both restore methods", () => {
+  it.each(Object.entries(CALLERS).flatMap(([f, v]) => v.paths.map((p) => [f, p.fn, p] as const)))(
+    "%s: %s runs its guard before the release",
+    (f, _fn, p) => {
+      expect(guarded(callers[f], p)).toBe(true);
+      // The probe: the same code with that guard call taken out is seen, whatever the import lines say.
+      const body = bodyOf(callers[f], p.fn);
+      const without = callers[f].replace(body, () => body.replace(p.guard, "void ("));
+      expect(guarded(without, p)).toBe(false);
+    },
+  );
+
+  it("credit notes: the helper that releases has exactly those two callers", () => {
     const c = callers["src/credit-notes/credit-notes.service.ts"];
     expect(c.match(/this\.releaseOrShrinkPaymentInTx\(/g)).toHaveLength(2);
-    for (const m of ["restoreCreditFromPaymentInTx", "restoreAdvanceFromPaymentInTx"]) {
-      const body = c.slice(c.indexOf(`private async ${m}(`));
-      expect(body.indexOf("this.assertRestoreOpen(")).toBeGreaterThan(-1);
-      expect(body.indexOf("this.assertRestoreOpen(")).toBeLessThan(
-        body.indexOf("this.releaseOrShrinkPaymentInTx("),
-      );
-    }
+  });
+
+  it.each([
+    ["named", `import { releasePaymentRowInTx } from "./payment-row-writer";`],
+    ["aliased", `import { releasePaymentRowInTx as drop } from "./payment-row-writer"; drop(tx);`],
+    ["namespace", `import * as d from "./payment-row-writer"; d.releasePaymentRowInTx(tx);`],
+    ["computed", `import * as d from "./payment-row-writer"; d["releasePaymentRowInTx"](tx);`],
+    ["re-export", `export { releasePaymentRowInTx as drop } from "./payment-row-writer";`],
+  ])("probe: a new caller with a %s import is counted", (_form, code) => {
+    expect(uses(code)).toBe(1);
+  });
+
+  it("probe: a comment is not a use, and a guard outside the function does not count", () => {
+    expect(uses(`const a = 1; // releasePaymentRowInTx\n/* releasePaymentRowInTx */`)).toBe(0);
+    const p = { fn: "a", guard: "guard(", release: "release(" };
+    expect(guarded(`function a() { guard(); release(); }`, p)).toBe(true);
+    expect(guarded(`function a() { release(); } function b() { guard(); release(); }`, p)).toBe(
+      false,
+    );
+    expect(guarded(`function a() { release(); guard(); }`, p)).toBe(false);
   });
 });

@@ -11,10 +11,12 @@ import {
   createPaymentRowInTx,
   lowerPaymentAmountInTx,
   recorderOf,
+  recorderActor,
   releasePaymentRowInTx,
   type PaymentRecorder,
 } from "./payment-row-writer";
 import { createAdvanceInTx } from "../customers/advance-balance-write";
+import { teardownOrderInvoicesInTx } from "../orders/order-delete-invoices";
 import type { InvoicesService } from "./invoices.service";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { ImportService } from "../import/import.service";
@@ -288,6 +290,42 @@ describe("releasePaymentRowInTx (W-1503 K3)", () => {
     expect(text).toMatch(/"before":\{"amount":10,"method":"CASH","status":"PAID"\}/);
     expect(text).toContain("inv-1");
     expect(text).toContain("grp-1");
+  });
+
+  it("an order delete with no business in context (a platform admin) files the row under the payment's own tenant", async () => {
+    const tx = {
+      ...releaseTx(),
+      creditNote: { findMany: jest.fn().mockResolvedValue([]) },
+      invoiceItem: { deleteMany: jest.fn() },
+    };
+    tx.invoicePayment = {
+      ...tx.invoicePayment,
+      findMany: jest.fn().mockResolvedValue([stored]),
+    } as any;
+    const stop = new Error("stop after the release"); // the rest of the teardown has its own specs
+    await expect(
+      teardownOrderInvoicesInTx(tx, [{ id: "inv-1" }], {
+        invoicesService: { releaseWalletPaymentsInTx: jest.fn() },
+        ledger: { settleRegulatedLedger: jest.fn() },
+        commissionEngine: { removeInvoiceCommission: jest.fn().mockRejectedValue(stop) },
+        getTenantId: () => null,
+      } as any),
+    ).rejects.toBe(stop);
+    expect(tx.order).toEqual(["audit", "delete"]);
+    expect(tx.auditLog.create.mock.calls[0][0].data.tenantId).toBe("t-acme");
+  });
+
+  it("recorderActor: a platform admin acting directly is the support admin, never also the tenant user", () => {
+    expect(recorderActor({ via: "IMPORT", userId: "sa-1", impersonatedBy: "sa-1" })).toEqual({
+      userId: null,
+      impersonatedBy: "sa-1",
+      via: "IMPORT",
+    });
+    expect(recorderActor({ via: "IMPORT", userId: "u-1" })).toEqual({
+      userId: "u-1",
+      impersonatedBy: null,
+      via: "IMPORT",
+    });
   });
 
   it("an audit refusal deletes nothing", async () => {

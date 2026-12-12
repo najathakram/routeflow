@@ -122,8 +122,9 @@ describeDb("W-1503 K3: payment rows leave a history row", () => {
 
   it("a rollback after the release keeps the row and writes no audit row", async () => {
     const f = await fixture("rollback", "CREDIT_NOTE");
-    await f
-      .asUser(() =>
+    const seen: { rows?: number; audits?: number } = {};
+    await expect(
+      f.asUser(() =>
         w.prisma.tenantTransaction(async (tx: any) => {
           await (w.creditNotes as any).restoreCreditFromPaymentInTx(
             tx,
@@ -133,10 +134,16 @@ describeDb("W-1503 K3: payment rows leave a history row", () => {
             undefined,
             { door: "order-edit" },
           );
+          // Inside the transaction the release did happen: the row is gone and its history row is there.
+          seen.rows = await tx.invoicePayment.count({ where: { id: f.pay.id } });
+          seen.audits = await tx.auditLog.count({
+            where: { action: "payment.released", entityId: f.pay.id },
+          });
           throw new Error("force rollback");
         }),
-      )
-      .catch(() => undefined);
+      ),
+    ).rejects.toThrow("force rollback");
+    expect(seen).toEqual({ rows: 0, audits: 1 });
     expect(await w.prisma.invoicePayment.count({ where: { id: f.pay.id } })).toBe(1);
     expect(await f.rows("payment.released")).toHaveLength(0);
   }, 60_000);

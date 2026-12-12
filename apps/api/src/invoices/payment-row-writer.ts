@@ -105,6 +105,15 @@ export function recorderData(by: PaymentRecorder): {
   return { recordedById: by.userId, recordedVia: by.via };
 }
 
+/** Who an audit row names for this recorder: a platform admin acting directly is the support admin, not also a tenant user. */
+export function recorderActor(by: PaymentRecorder): AuditActor {
+  return {
+    userId: by.impersonatedBy && by.userId === by.impersonatedBy ? null : by.userId,
+    impersonatedBy: by.impersonatedBy ?? null,
+    via: by.via,
+  };
+}
+
 /**
  * Creates the row, stamped. Under a support actor (`by.impersonatedBy`) it also writes one `payment.recorded-by-support`
  * audit row in the same transaction, so the platform admin is findable without a column.
@@ -119,11 +128,7 @@ export async function createPaymentRowInTx(tx: any, data: any, by: PaymentRecord
       paymentId: row.id,
       invoiceId: row.invoiceId,
       groupId: row.paymentGroupId,
-      actor: {
-        userId: by.userId === by.impersonatedBy ? null : by.userId,
-        impersonatedBy: by.impersonatedBy,
-        via: by.via,
-      },
+      actor: recorderActor(by),
       before: {},
       after: row,
     });
