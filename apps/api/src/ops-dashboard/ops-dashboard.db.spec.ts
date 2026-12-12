@@ -93,7 +93,24 @@ describeDb("ops dashboard figures (W-1980)", () => {
     E = await mk("e");
     D = await mk("d");
   });
-  afterAll(() => prisma.$disconnect());
+  afterAll(async () => {
+    // Children first; no swallow, so a failed delete fails the run. Then prove nothing of ours is left.
+    const where = { tenantId: { in: [A, B, E, D].map((t) => t.id) } };
+    await prisma.orderItem.deleteMany({ where });
+    await prisma.order.deleteMany({ where });
+    await prisma.routeRun.deleteMany({ where });
+    await prisma.route.deleteMany({ where });
+    await prisma.product.deleteMany({ where });
+    await prisma.supplier.deleteMany({ where });
+    await prisma.customer.deleteMany({ where });
+    await prisma.user.deleteMany({ where });
+    await prisma.tenantConfig.deleteMany({ where });
+    await prisma.tenant.deleteMany({ where: { id: where.tenantId } });
+    expect(await prisma.tenant.count({ where: { slug: { endsWith: R } } })).toBe(0);
+    expect(await prisma.order.count({ where })).toBe(0);
+    expect(await prisma.user.count({ where })).toBe(0);
+    await prisma.$disconnect();
+  });
 
   it("empty tenant: counts are zero and the fill rate is null, never 0 or 100", async () => {
     expect(await fill(E)).toEqual({
