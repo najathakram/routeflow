@@ -392,6 +392,7 @@
 - `apps/web/app/(dashboard)/orders/new/page.tsx`: `OrdersNewPage({…})`
 - `apps/web/app/(dashboard)/orders/page.tsx`: `OrdersPage()`
 - `apps/web/app/(dashboard)/products/[id]/CostHistoryCard.tsx`: `CostHistoryCard({…})`
+- `apps/web/app/(dashboard)/products/[id]/CostingMethodCard.tsx`: `CostingMethodCard({…})`
 - `apps/web/app/(dashboard)/products/[id]/CountAdjustModal.tsx`: `interface CountTarget`, `CountAdjustModal({…})`
 - `apps/web/app/(dashboard)/products/[id]/CropModal.tsx`: `interface CropModalProps`, `CropModal({…})`
 - `apps/web/app/(dashboard)/products/[id]/DeleteProductConfirm.tsx`: `DeleteProductConfirm({…})`
@@ -426,6 +427,7 @@
 - `apps/web/app/(dashboard)/products/[id]/ReactivateConflictDialog.tsx`: `type NewCodes`, `ReactivateConflictDialog({…})`
 - `apps/web/app/(dashboard)/products/[id]/SalesHistoryCard.tsx`: `SalesHistoryCard({…})`
 - `apps/web/app/(dashboard)/products/[id]/SalesPeriodRow.tsx`: `SalesPeriodRow({…})`
+- `apps/web/app/(dashboard)/products/[id]/costing-switch-copy.ts`: `COSTING_SWITCH_SENTENCE`, `NEEDS_STANDARD_COST_HINT`, `effectiveCostingMethod(stored)`, `hasStandardCost(standardCost)`
 - `apps/web/app/(dashboard)/products/[id]/page.tsx`: `ProductDetailPage()`
 - `apps/web/app/(dashboard)/products/[id]/tier-order.ts`: `tiersBreakOrder(retail, tiers, idx, skipAuto, rules?)`, `tierWarns(idx, draft, product, priceNumber, skipAuto, rules?)`
 - `apps/web/app/(dashboard)/products/[id]/units-v2-testids.ts`: `UNITS_V2_TESTIDS`

@@ -52,6 +52,7 @@
 - `apps/web/lib/client-switches.ts`: `useChangeCustomerOn()`, `useSaleActiveCustomersOnly()`
 - `apps/web/lib/common-units.ts`: `COMMON_UNITS`, `UNIT_CHIPS`, `MORE_UNIT_CHIPS`
 - `apps/web/lib/contact-person-payload.ts`: `clearableField(next, loaded)`, `interface ContactPersonForm`, `contactPersonPayload(form, stored)`
+- `apps/web/lib/costing-method-options.ts`: `COSTING_METHOD_OPTIONS`
 - `apps/web/lib/counter-back-guard.ts`: `useCounterBackGuard(active, onNoPreviousPage)`
 - `apps/web/lib/counter-cart-signal.ts`: `getCounterCartHasLines()`, `setCounterCartHasLines(next)`, `subscribeCounterCart(fn)`, `getCounterCartBusy()`, `setCounterCartBusy(next)`, `COUNTER_LEAVE_BLOCKED_COPY`, `getCounterLeaveNotice()`, `getCounterLeaveRequest()`, `setCounterDiscardHook(fn)`, `setCounterAutoParkHook(fn)`, `confirmCounterLeave()`, `cancelCounterLeave()`, `guardCounterLeave(proceed?)`
 - `apps/web/lib/counter-category-search.ts`: `CATEGORY_PAGE_SIZE`, `interface CategoryPage`, `matchCategory(typed, categories)`, `fetchCategoryPage(category, page)`, `findCategoryProducts(typed)`
