@@ -7,6 +7,7 @@ import {
   creditEnforcementMode,
   isCreditLimitCheckEnabled,
   type CreditEnforcementDeps,
+  type CreditLimitCheckDeps,
 } from "../orders/credit-limit-guard";
 import { invoiceBalance } from "./credit-exposure";
 
@@ -16,7 +17,7 @@ import { invoiceBalance } from "./credit-exposure";
  * exposure is read only through `loadCreditExposure`.
  *
  * - Issue (DRAFT -> sent) is the order-CREATE enforcement point (`assertCreditAtEnforcementPoint`), under the same
- *   `credit_limit.enforce_new_orders` switch: absent = off, "dark" = log only, "true" = 409.
+ *   mode (`credit.limitMode`): unset or off = not judged, watch = log only, block = 409.
  * - A money edit that RAISES an issued plain invoice's total is the order-EDIT guard (`assertWithinCreditLimit`), judged
  *   whenever `isCreditLimitCheckEnabled` says so, like `updateOrderItems`.
  *
@@ -40,7 +41,7 @@ export async function assertPlainInvoiceSendCredit(
   const tenantId = deps.prisma.getTenantId();
   if (!tenantId) return;
   try {
-    if ((await creditEnforcementMode(deps.prisma, tenantId, "invoice")) === "OFF") return;
+    if ((await creditEnforcementMode(deps, tenantId, "invoice")) === "OFF") return;
   } catch {
     return; // unreadable: the enforcement point below reads it again and logs it as off
   }
@@ -67,7 +68,7 @@ export async function assertPlainInvoiceSendCredit(
 /** Resolved BEFORE the edit's transaction (pool-starvation rule): does the raise check run for this save. */
 export async function issuedEditCreditCheck(
   /** A thunk: a DRAFT save never builds the deps (nor reads anything). */
-  deps: () => CreditEnforcementDeps,
+  deps: () => CreditLimitCheckDeps,
   mode: string,
 ): Promise<boolean> {
   return mode === "ISSUED" && (await isCreditLimitCheckEnabled(deps()));

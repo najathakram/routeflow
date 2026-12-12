@@ -66,6 +66,8 @@ const SENT_WRITERS: Record<string, string> = {
     "statusFromPayments derives a status from payments for an already ISSUED invoice; a DRAFT is returned unchanged",
   "import/invoice-import-preconditions.ts":
     "resolveImportStatus names the status an imported invoice is written with (SENT for an open one); the writes stay in import.service.ts: (a) order-less historical creates, allowed (the create carries no orderId, pinned below); (b) the two status-sync branches (`data: { status, dueDate, paidAt }`) ask the judge before they write (F-7, THROW as a row refusal)",
+  "invoices/nsf-fee-invoice.ts":
+    "W-1903: a returned-check fee on a written-off invoice is issued raw as its own SENT invoice in the bounce transaction (a bank fact, like the deposit flip): no send(), no notice, no email, no credit sweep",
   "invoices/delivery-payment-writer.ts":
     "driver cash at delivery (path 4): money in hand is never refused, so it RECORDS an out-of-step issue (F-5, `recordIssuedOutOfStep`)",
 };
@@ -95,6 +97,7 @@ describe("B1659: every writer of the status SENT is behind the send choke point 
     expect(filesOf("helperCall")).toEqual(["invoices/invoices.service.ts"]);
     expect(hits(SENT_PATTERNS.objectForm.pattern).map((h) => h.file)).toEqual([
       "invoices/invoices.service.ts",
+      "invoices/nsf-fee-invoice.ts", // W-1903: the returned-check fee invoice is born SENT in the bounce transaction
     ]);
   });
 

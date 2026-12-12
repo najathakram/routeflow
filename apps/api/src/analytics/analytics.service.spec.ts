@@ -85,6 +85,38 @@ describe("AnalyticsService — invoiced-sales readers", () => {
       expect(result.grossMarginPct).toBe(90);
     });
 
+    it("W-1483 P5: COGS adds the landed-cost true-up (signed) and reports it; the window is the invoice window", async () => {
+      prisma.invoice.findMany.mockResolvedValue([]);
+      prisma.purchaseOrderChargePosting.findMany.mockResolvedValue([
+        { toCogs: D("72.00") },
+        { toCogs: D("-10.00") },
+      ]);
+
+      const result = await service.getGrossMarginTrend("2026-06-01", "2026-06-30");
+
+      expect(result.landedCostTrueUp).toBe(62);
+      expect(result.cogs).toBe(62);
+      const where = prisma.purchaseOrderChargePosting.findMany.mock.calls[0][0].where;
+      expect(where.effectiveAt).toEqual({ gte: result.period.from, lte: result.period.to });
+      expect(where.product).toBeUndefined();
+    });
+
+    it("W-1483 P5: with no postings the true-up is 0 and COGS is the estimate alone", async () => {
+      prisma.invoice.findMany.mockResolvedValue([]);
+      const result = await service.getGrossMarginTrend("2026-06-01", "2026-06-30");
+      expect(result.landedCostTrueUp).toBe(0);
+      expect(result.cogs).toBe(0);
+    });
+
+    it("W-1483 P5: tobacco postings are filtered out when the exclusion is active", async () => {
+      addonService.hasAddon.mockResolvedValue(true);
+      systemConfig.get.mockResolvedValue("true");
+      prisma.invoice.findMany.mockResolvedValue([]);
+      await service.getGrossMarginTrend("2026-06-01", "2026-06-30");
+      const where = prisma.purchaseOrderChargePosting.findMany.mock.calls[0][0].where;
+      expect(where.product).toEqual({ isTobacco: false });
+    });
+
     it("falls back to current averageCost when no snapshot predates the sale", async () => {
       prisma.invoice.findMany.mockResolvedValue([
         {

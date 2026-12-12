@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from
 import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import { toCollectByCustomer, toCollectState } from "../invoices/to-collect";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
+import { landedCostTrueUp } from "../common/landed-cost-true-up";
 import { aiKeyRefusedException, aiNotAvailableException } from "../common/ai-key-failure";
 import { flagUnconfirmedOverReserved } from "../invoices/confirmed-basis";
 import { lockBillRows } from "../vendor-bills/bill-locks";
@@ -35,6 +36,7 @@ import {
   roundMoney,
   summarizeReceivables,
   sumMoney,
+  sumSignedMoney,
   type AgingBucket,
 } from "@routeflow/pricing";
 import type { ArAgingColumnWire, ArAgingCustomerRowWire } from "@routeflow/types";
@@ -1183,20 +1185,22 @@ export class BookkeepingService implements OnModuleInit {
     const window = { gte: fromDate, lte: toDate };
     const tenantId = this.requireTenantId();
 
-    const [netSales, cogsLines, expenses, badDebtExpense] = await Promise.all([
-      fetchAccrualNetSales(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
-      fetchInvoicedSaleLines(this.prisma.forTenant(), {
-        from: fromDate,
-        to: toDate,
-        dateBasis: "issueDate",
-        status: ACCRUAL_REVENUE_STATUSES,
-      }),
-      this.prisma.forTenant().expense.findMany({
-        where: { deletedAt: null, date: { gte: fromDate, lte: toDate } },
-        include: { category: true },
-      }),
-      fetchBadDebtExpense(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
-    ]);
+    const [netSales, cogsLines, expenses, badDebtExpense, landedCostTrueUpAmount] =
+      await Promise.all([
+        fetchAccrualNetSales(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
+        fetchInvoicedSaleLines(this.prisma.forTenant(), {
+          from: fromDate,
+          to: toDate,
+          dateBasis: "issueDate",
+          status: ACCRUAL_REVENUE_STATUSES,
+        }),
+        this.prisma.forTenant().expense.findMany({
+          where: { deletedAt: null, date: { gte: fromDate, lte: toDate } },
+          include: { category: true },
+        }),
+        fetchBadDebtExpense(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
+        landedCostTrueUp(this.prisma.forTenant(), { from: fromDate, to: toDate }),
+      ]);
 
     const revenue = netSales.net;
     const productIds = soldProductIds(cogsLines);
@@ -1209,7 +1213,10 @@ export class BookkeepingService implements OnModuleInit {
       ),
       fetchProductCostFacts(this.prisma.forTenant(), productIds),
     ]);
-    const cogs = roundMoney(estimateCogs(cogsLines, costIndex, costFacts));
+    const cogs = sumSignedMoney([
+      roundMoney(estimateCogs(cogsLines, costIndex, costFacts)),
+      landedCostTrueUpAmount,
+    ]);
     const grossProfit = roundMoney(revenue - cogs);
     const opEx = roundMoney(expenses.reduce((s, e) => s + Number(e.amount), 0));
     const netProfit = roundMoney(grossProfit - opEx - badDebtExpense);
@@ -1226,6 +1233,7 @@ export class BookkeepingService implements OnModuleInit {
       creditNotes: netSales.creditNotes,
       externalRefunds: netSales.externalRefunds,
       cogs,
+      landedCostTrueUp: landedCostTrueUpAmount,
       grossProfit,
       operatingExpenses: opEx,
       badDebtExpense,

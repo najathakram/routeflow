@@ -84,6 +84,7 @@ import {
 } from "./delivered-basis-by-line";
 import { assertOrderItemIdsBelongToOrder } from "./order-item-provenance";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { PolicyService } from "../policy/policy.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
 import { settledAtShipment } from "../orders/order-status-invoicing";
@@ -222,6 +223,7 @@ import {
 } from "./default-terms"; // C-2 commit 1 (ratchet)
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
+import { assertNotFeeInvoice } from "./nsf-fee-invoice";
 import {
   orderInvoiceDue,
   orderInvoiceText,
@@ -334,7 +336,12 @@ export type { StandalonePaymentResult } from "./dto/create-invoice.dto";
 export class InvoicesService {
   private readonly logger = new Logger(InvoicesService.name);
   private creditDeps() {
-    return { prisma: this.prisma, entitlements: this.entitlements, logger: this.logger };
+    return {
+      prisma: this.prisma,
+      entitlements: this.entitlements,
+      logger: this.logger,
+      policies: this.policies,
+    };
   }
   private saleEditor?: SaleEditPort; // IF-1S PR 3: OrdersModule's InvoiceSaleEditor attaches itself (no module cycle)
   attachSaleEditor = (editor: SaleEditPort) => void (this.saleEditor = editor);
@@ -358,6 +365,7 @@ export class InvoicesService {
     private readonly authority: EntitlementAuthority,
     @Optional() private readonly featureConfig?: FeatureConfigService,
     @Optional() private readonly idempotency?: IdempotencyService, // IF-1a: POST /invoices replay
+    @Optional() private readonly policies?: PolicyService, // W-1963: credit.limitMode (absent in a spec = unset)
   ) {}
 
   /** Extracted to msrp-snapshots.ts (size ratchet); stamps each line's MSRP at creation time. */
@@ -374,7 +382,7 @@ export class InvoicesService {
    * Resolve the tenant's customer-facing invoice Notes and Terms & Conditions defaults,
    * plus its timezone — the calendar day a same-day invoice is dated in.
    */
-  private async resolveTenantInvoiceDefaults(): Promise<{
+  async resolveTenantInvoiceDefaults(): Promise<{
     notes: string | null;
     terms: string | null;
     timezone: string | null;
@@ -394,7 +402,7 @@ export class InvoicesService {
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
-  private async nextInvoiceNumber(): Promise<string> {
+  async nextInvoiceNumber(): Promise<string> {
     return this.generateInvoiceNumber();
   }
 
@@ -3875,6 +3883,7 @@ export class InvoicesService {
         include: { payments: true },
       });
       if (!inv) throw new NotFoundException("Invoice not found");
+      assertNotFeeInvoice(inv); // W-1903 R7: a returned-check fee invoice is voided, never deleted
       // The order was locked from the PEEK. If the link moved since (no writer re-points it today:
       // only A -> null), rederiveInvoicedQty below would write an order we never locked.
       if (inv.orderId !== peek.orderId)

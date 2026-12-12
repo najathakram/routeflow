@@ -507,6 +507,8 @@ export const API_ERROR_CODES = {
   INVOICE_ALREADY_WRITTEN_OFF: "INVOICE_ALREADY_WRITTEN_OFF",
   /** 409 (W-1797): a money or status writer met a WRITTEN_OFF invoice. Body `{ code, message, door, invoiceNumber }` (+ `amount` where the staff may confirm with `ackWriteOffGrow: true`); `message` is the door's sentence. Nothing was written. */
   INVOICE_WRITTEN_OFF_LOCKED: "INVOICE_WRITTEN_OFF_LOCKED",
+  /** 409 (W-1903): DELETE /invoices/:id on an invoice that bills a returned-check fee. The fee invoice is voided, never deleted: its payment links to it. Nothing written. */
+  NSF_FEE_INVOICE_LINKED: "NSF_FEE_INVOICE_LINKED",
   INVOICE_HAS_CASH_REFUND: "INVOICE_HAS_CASH_REFUND",
   // Order cancel refused: part of the order was refunded in cash (the invoice void keeps INVOICE_HAS_CASH_REFUND).
   ORDER_HAS_CASH_REFUND: "ORDER_HAS_CASH_REFUND",
@@ -538,6 +540,8 @@ export const API_ERROR_CODES = {
   WALK_IN_SALE_PAID: "WALK_IN_SALE_PAID",
   ORDER_BELOW_RETURN_CREDIT: "ORDER_BELOW_RETURN_CREDIT",
   CREDIT_LIMIT_EXCEEDED: "CREDIT_LIMIT_EXCEEDED",
+  /** W-1963: a write of the credit limit mode `block` is refused until every place that extends credit is judged (409). */
+  CREDIT_BLOCK_NOT_READY: "CREDIT_BLOCK_NOT_READY",
   MERGE_CHOICE_REQUIRED: "MERGE_CHOICE_REQUIRED",
   ORDER_MERGE_DISCOUNTED: "ORDER_MERGE_DISCOUNTED",
   SOURCE_LINE_AMBIGUOUS: "SOURCE_LINE_AMBIGUOUS",
@@ -596,6 +600,8 @@ export const API_ERROR_CODES = {
    */
   PO_DRAFT_GONE: "PO_DRAFT_GONE",
   INVENTORY_LEDGER_GAP: "INVENTORY_LEDGER_GAP",
+  /** W-1483 P3 (SA-1540 §3.3): a replay reached a LANDED_COST row at stock <= 0; refused, nothing written. */
+  LANDED_COST_UNPLACEABLE: "LANDED_COST_UNPLACEABLE",
   /** B297 PR5: a money-bearing edit to a line whose regulated SALE rows sit in a LOCKED filing period. */
   FILED_PERIOD_LOCKED: "FILED_PERIOD_LOCKED",
   /** B297 PR5: the last-line ledger guard: a row would be booked into a LOCKED filing's period. */

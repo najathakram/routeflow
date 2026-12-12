@@ -43,6 +43,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "../../common/testing/db-spec";
 import { OrdersService } from "../orders.service";
+import { PolicyService } from "../../policy/policy.service";
 import { GATE_FLAG_KINDS, resolveReviewFlag } from "./review-flags";
 import { offlineCreateOptions, resolveOfflineRequest } from "./offline-create";
 import { oversellReaderOffProvider } from "../testing/policy-reader-provider";
@@ -181,6 +182,7 @@ describeDb("SA-1124 PR-1a: offline create mode - real Postgres", () => {
     const module = await Test.createTestingModule({
       providers: [
         oversellReaderOffProvider,
+        PolicyService, // W-1963: OrdersService reads credit.limitMode through it
         OrdersService,
         SellingRestrictionsService,
         ProductLabelsService,
@@ -258,9 +260,15 @@ describeDb("SA-1124 PR-1a: offline create mode - real Postgres", () => {
     }).compile();
     svc = module.get(OrdersService);
     w = await seedOverrideWorld(raw, RUN, "offline-create.db.spec.ts");
-    // The credit gate is OFF by default: switch it on for THIS spec's tenant only (owner-only key in prod).
-    await raw.systemConfig.create({
-      data: { tenantId: w.tenantId, key: "credit_limit.enforce_new_orders", value: "true" },
+    // The credit gate is OFF by default: set the mode to block for THIS spec's tenant only (W-1963: policy credit.limitMode).
+    await raw.policyValue.create({
+      data: {
+        tenantId: w.tenantId,
+        key: "credit.limitMode",
+        scopeType: "TENANT",
+        value: "block",
+        reason: "offline-create.db.spec",
+      },
     });
     pricey = (
       await raw.product.create({

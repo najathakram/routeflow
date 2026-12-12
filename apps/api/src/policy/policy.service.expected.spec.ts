@@ -139,6 +139,17 @@ describe("A5-api: policy setting dry run", () => {
     expect(diff.unchanged).toBe(false);
   });
 
+  it("a dry run of block for credit.limitMode is refused like the write: 409 CREDIT_BLOCK_NOT_READY, nothing written", async () => {
+    const { svc, prisma, tx } = build([]);
+    const err = (await svc
+      .previewSet(base({ key: "credit.limitMode", value: "block" }) as never)
+      .catch((e: unknown) => e)) as ConflictException;
+    expect(err).toBeInstanceOf(ConflictException);
+    expect(err.getResponse()).toMatchObject({ statusCode: 409, code: "CREDIT_BLOCK_NOT_READY" });
+    expect(prisma.tenantTransaction).not.toHaveBeenCalled();
+    expect(tx.policyValue.create).not.toHaveBeenCalled();
+  });
+
   it("a tenant (customer) actor is still refused a platform-only row, on the dry run too (W1b)", async () => {
     const { svc } = build([]);
     const platformOnly = "orders.onlyWeFixture";

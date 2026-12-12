@@ -134,18 +134,18 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     control: { kind: "switch", field: "hidePerPiece", shownWhenAbsent: true },
   },
   {
-    id: "hideSectionSubtotals",
-    group: "lines",
-    label: "Show a subtotal under each category section",
-    help: "Only matters when lines are grouped by category. Turn off to print the section headings without the subtotal rows on the PDF.",
-    control: { kind: "switch", field: "hideSectionSubtotals", shownWhenAbsent: true },
-  },
-  {
     id: "lineGrouping",
     group: "lines",
     label: "Group lines by category",
-    help: "",
-    control: { kind: "pending", owner: "W-1485" },
+    help: "New invoices list their lines under a heading for each product category, with an Other items section last. Invoices already created stay as they were.",
+    control: { kind: "seed", field: "showCategorySections" },
+  },
+  {
+    id: "hideSectionSubtotals",
+    group: "lines",
+    label: "Show a subtotal under each category section",
+    help: "Only matters when lines are grouped by category. Turn off to leave the subtotal rows out of the PDF, the invoice email and reminders. The invoice page still shows them.",
+    control: { kind: "switch", field: "hideSectionSubtotals", shownWhenAbsent: true },
   },
   // Totals
   {
@@ -282,6 +282,8 @@ export interface InvoiceSettingsDto {
   hidePerPiece?: boolean;
   /** W-1485 PR2c: true = a grouped invoice PDF prints no per-section subtotal row. Absent/false = shown. */
   hideSectionSubtotals?: boolean;
+  /** W-1485 PR-4: true = each NEW invoice is created grouped by category (frozen on it). Not a layout switch. Absent/false = off. */
+  showCategorySections?: boolean;
   /** W-1367 PR-3: true = a category-grouped invoice prints a Summary by category block. Absent/false = off. */
   showCategorySummary?: boolean;
   /** true = no Amount Paid line or payments list on printed invoices. Absent/false = shown. */
