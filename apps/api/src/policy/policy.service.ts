@@ -310,7 +310,7 @@ export class PolicyService {
   }
 
   private async activeAt(
-    db: Pick<Prisma.TransactionClient, "policyValue">,
+    db: { policyValue: { findMany: PrismaService["policyValue"]["findMany"] } },
     at: { tenantId: string; scopeType: PolicyScopeType },
     key: string,
     scopeId: string | null,
