@@ -466,6 +466,11 @@ export class BuyerAuthService {
       await revokeBuyerLinkTokens(tx, buyerAccountId);
     });
 
+    // A pending request on a seller-severed row keeps the seller's marker.
+    await this.prisma.customerLink.updateMany({
+      where: { buyerAccountId, status: "PENDING_SELLER_APPROVAL", disconnectedBy: "SELLER" },
+      data: { status: "DISCONNECTED", disconnectedAt: new Date() },
+    });
     // Disconnect all active/pending links
     await this.prisma.customerLink.updateMany({
       where: {

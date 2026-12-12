@@ -2873,7 +2873,14 @@ export class CustomersService {
     await this.prisma.customerLink.update({
       where: { id: link.id },
       // Approving consumes the link slot: an inherited INVITED invite token is spent with it.
-      data: { status: "ACTIVE", linkedAt: new Date(), inviteToken: null, inviteExpiresAt: null },
+      data: {
+        status: "ACTIVE",
+        linkedAt: new Date(),
+        inviteToken: null,
+        inviteExpiresAt: null,
+        disconnectedBy: null,
+        disconnectedAt: null,
+      },
     });
     return { message: "Buyer connection approved" };
   }
@@ -2883,6 +2890,19 @@ export class CustomersService {
     if (!link) throw new NotFoundException("No pending buyer request found");
     if (link.status !== "PENDING_SELLER_APPROVAL") {
       throw new ConflictException("This request is no longer pending");
+    }
+    // A row the seller severed goes back to the seller's decision: kept, DISCONNECTED, no buyer.
+    if (link.disconnectedBy === "SELLER") {
+      await this.prisma.customerLink.update({
+        where: { id: link.id },
+        data: {
+          status: "DISCONNECTED",
+          buyerAccountId: null,
+          inviteToken: null,
+          inviteExpiresAt: null,
+        },
+      });
+      return { declined: true };
     }
     // A row with a LIVE invite token was an INVITED link a buyer requested against (the request keeps the token
     // so the invitee's emailed link works): revert it to INVITED and drop the requester. An expired token falls through to the delete.

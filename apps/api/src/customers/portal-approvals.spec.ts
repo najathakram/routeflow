@@ -100,6 +100,21 @@ describe("Portal approvals — decline endpoint + richer pending payloads", () =
   // ─── declineBuyerRequest ────────────────────────────────────────────────
 
   describe("declineBuyerRequest", () => {
+    it("a pending row the seller severed goes back to disconnected and is kept", async () => {
+      prisma.customerLink.findFirst.mockResolvedValue({
+        ...PENDING_LINK,
+        disconnectedBy: "SELLER",
+      } as any);
+      const result = await service.declineBuyerRequest(CUSTOMER_ID, TENANT_ID);
+      expect(result).toEqual({ declined: true });
+      expect(prisma.customerLink.delete).not.toHaveBeenCalled();
+      expect(prisma.customerLink.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ status: "DISCONNECTED", buyerAccountId: null }),
+        }),
+      );
+    });
+
     it("404s when no link exists for the customer", async () => {
       prisma.customerLink.findFirst.mockResolvedValue(null);
 
@@ -217,6 +232,8 @@ describe("Portal approvals — decline endpoint + richer pending payloads", () =
           linkedAt: expect.any(Date),
           inviteToken: null,
           inviteExpiresAt: null,
+          disconnectedBy: null,
+          disconnectedAt: null,
         },
       });
       expect(result).toEqual({ message: "Buyer connection approved" });

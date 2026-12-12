@@ -166,6 +166,7 @@ const TABLE: Record<string, Row> = {
   // ALLOWED: the buyer leaves / merges their own accounts.
   "buyer/buyer.service.ts::disconnectSelf::update#0": LEAVES,
   "buyer/buyer-auth.service.ts::deleteAccount::updateMany#0": LEAVES,
+  "buyer/buyer-auth.service.ts::deleteAccount::updateMany#1": LEAVES,
   "buyer/buyer-merge.service.ts::executeMerge::updateMany#0": A(
     "re-points the buyer's EXISTING links from a merged secondary account to the primary (same person; no new seller access)",
   ),
@@ -177,6 +178,7 @@ const TABLE: Record<string, Row> = {
   "customers/customers.service.ts::disconnectPortal::update#0": STAFF,
   "customers/customers.service.ts::approveBuyerRequest::update#0": STAFF,
   "customers/customers.service.ts::declineBuyerRequest::update#0": STAFF,
+  "customers/customers.service.ts::declineBuyerRequest::update#1": STAFF,
   "customers/customers.service.ts::declineBuyerRequest::delete#0": STAFF,
   "customers/customers.service.ts::mergeCustomers::updateMany#0": STAFF,
   "customers/customers.service.ts::mergeCustomers::deleteMany#0": STAFF,

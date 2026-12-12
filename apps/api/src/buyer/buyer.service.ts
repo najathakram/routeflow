@@ -264,12 +264,13 @@ export class BuyerService {
       .filter(Boolean)
       .map((e) => String(e).toLowerCase());
     const signInEmailMatches = customerEmails.includes(signInEmail);
-    const emailProven = signInEmailMatches && account.emailVerified;
-
     // Check for existing link
     const existing = await this.prisma.customerLink.findFirst({
       where: { customerId: customer.id },
     });
+    // A link the seller severed is the seller's decision: it is reviewed again, never auto-approved.
+    const severedBySeller = existing?.disconnectedBy === "SELLER" && existing.status !== "INVITED";
+    const emailProven = signInEmailMatches && account.emailVerified && !severedBySeller;
     if (existing) {
       if (existing.status === "ACTIVE" && existing.buyerAccountId === buyerAccountId) {
         throw new ConflictException("You are already connected to this seller");
@@ -407,7 +408,7 @@ export class BuyerService {
     // A matching-but-unverified owner gets told the faster path. This leaks nothing:
     // the only way to hit it is signing in with the customer's email, and if that
     // account isn't the customer's, its holder registered it and knows the address.
-    const needsEmailVerification = signInEmailMatches && !account.emailVerified;
+    const needsEmailVerification = signInEmailMatches && !account.emailVerified && !severedBySeller;
     return {
       message: needsEmailVerification
         ? `Request sent — ${sellerName} will review it. Tip: your sign-in email matches this seller's records, so verifying it (check your inbox for the RouteFlow verification link) connects you instantly.`
@@ -479,7 +480,14 @@ export class BuyerService {
     await this.prisma.customerLink.update({
       where: { id: link.id },
       // Approving consumes the slot — any invite token the pending row inherited is spent.
-      data: { status: "ACTIVE", linkedAt: new Date(), inviteToken: null, inviteExpiresAt: null },
+      data: {
+        status: "ACTIVE",
+        linkedAt: new Date(),
+        inviteToken: null,
+        inviteExpiresAt: null,
+        disconnectedBy: null,
+        disconnectedAt: null,
+      },
     });
 
     return { message: "Buyer connection approved" };
@@ -502,7 +510,8 @@ export class BuyerService {
       where: { id: link.id },
       data: {
         status: "DISCONNECTED",
-        disconnectedBy: "BUYER",
+        // A pending re-request on a seller-severed row keeps the seller's marker.
+        disconnectedBy: link.disconnectedBy === "SELLER" ? "SELLER" : "BUYER",
         disconnectedAt: new Date(),
         // See disconnectPortal: a severed link must not leave a redeemable token behind.
         inviteToken: null,
