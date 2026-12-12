@@ -34,7 +34,7 @@ const product = (over: Record<string, unknown> = {}) => ({
   standardCost: "4.25",
   averageCost: "3.10",
   currentStock: 12,
-  costingMethod: "AVCO",
+  costingMethod: "AVCO" as const,
   hasStock: false,
   ...over,
 });
