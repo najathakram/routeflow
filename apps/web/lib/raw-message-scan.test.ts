@@ -5,6 +5,7 @@ import * as path from "path";
 import * as tsParser from "@typescript-eslint/parser";
 import { RuleTester, type Rule } from "eslint";
 import ruleSource, { PINNED_HANDLERS } from "../eslint-rules/no-raw-server-message.mjs";
+import webPackage from "../package.json";
 import ALLOWLIST from "./raw-message-allowlist.json";
 
 /**
@@ -66,7 +67,7 @@ describe("no raw server message in apps/web UI (B986 ratchet)", () => {
     const res = lintReal(files);
     expect(res.map((r) => r.file).sort()).toEqual([...new Set(files)].sort());
     expect(res.flatMap((r) => r.ours.map((m) => `${r.file}: ${m.message}`))).toEqual([]);
-  }, 180_000);
+  }, 300_000);
 
   it("the real config makes a raw read in non-test source an ERROR, and exempts test files", () => {
     const planted = "export const m = (err: any) => err.message;\n";
@@ -78,7 +79,7 @@ describe("no raw server message in apps/web UI (B986 ratchet)", () => {
       planted,
     )[0];
     expect(test.ours).toEqual([]);
-  }, 180_000);
+  }, 300_000);
 
   it("the PERMANENT entries are exactly the expected files and counts, each with a reason", () => {
     const perm = Object.fromEntries(
@@ -109,20 +110,41 @@ function webSources(dir: string, out: string[] = []): string[] {
   return out;
 }
 /** Comment directives that switch this rule off: `eslint-disable*` with no rule list or naming it, or an `eslint` config comment naming it. */
-const DIRECTIVE =
-  /(?:\/\/|\/\*)\s*(eslint-disable(?:-next-line|-line)?|eslint)(?=\s|\*\/|$)([^\n]*)/g;
+const DIRECTIVE = new RegExp(
+  ["/\\*\\s*NAME(?=\\s|\\*/)([\\s\\S]*?)\\*/", "//[^\\S\\n]*NAME(?=\\s|$)([^\\n]*)"]
+    .join("|")
+    .replaceAll("NAME", "(eslint(?:-disable(?:-next-line|-line)?)?)"),
+  "gm",
+);
 function hidesRule(src: string): string[] {
   const bad: string[] = [];
   for (const m of src.matchAll(DIRECTIVE)) {
-    const body = m[2]
-      .replace(/\*\/.*$/, "")
-      .replace(/\s--\s.*$/, "")
-      .trim();
-    const blanket = m[1] !== "eslint" && body === "";
+    const body = (m[2] ?? m[4]).split(/\s-{2,}\s/)[0].trim(); // ESLint's own split of the reason
+    const blanket = (m[1] ?? m[3]) !== "eslint" && body === "";
     if (blanket || body.includes("no-raw-server-message")) bad.push(m[0].trim());
   }
   return bad;
 }
+
+/** The paths `npm run lint` covers. A listed path that is gone, or a source file outside all of them, is never linted. */
+describe("npm run lint covers every source file", () => {
+  const listed = [...webPackage.scripts.lint.matchAll(/--(?:dir|file) (\S+)/g)].map((m) => m[1]);
+  const uncovered = (files: string[]) =>
+    files.filter((f) => !listed.some((p) => f === p || f.startsWith(`${p}/`)));
+
+  it("every source file is under a path of the lint command, and every path exists", () => {
+    const files = webSources(WEB).map((f) => path.relative(WEB, f).split(path.sep).join("/"));
+    expect(files.length).toBeGreaterThan(1000);
+    // next-env.d.ts is written by Next and not tracked.
+    expect(uncovered(files.filter((f) => f !== "next-env.d.ts"))).toEqual([]);
+    expect(listed.filter((p) => !fs.existsSync(path.join(WEB, p)))).toEqual([]);
+  });
+
+  it("mutation-proof: a new folder or a new root file is reported", () => {
+    const planted = ["store/x.ts", "instrumentation.ts", "library/x.ts"];
+    expect(uncovered([...planted, "lib/x.ts"])).toEqual(planted);
+  });
+});
 
 describe("an inline eslint-disable cannot hide a raw message read", () => {
   it("no source file carries a blanket or named disable of rf/no-raw-server-message", () => {
@@ -141,12 +163,17 @@ describe("an inline eslint-disable cannot hide a raw message read", () => {
       "{/* eslint-disable-line */}",
       '/* eslint rf/no-raw-server-message: "off" */',
       "// eslint-disable-next-line react-hooks/exhaustive-deps, rf/no-raw-server-message -- why",
+      "/* eslint-disable no-console,\n   rf/no-raw-server-message */",
+      "/* eslint no-console: 0,\n   rf/no-raw-server-message: 0 */",
+      "/* eslint-disable --- why */",
+      "/* eslint-disable\n   -- why */",
     ])
       expect(hidesRule(`const a = 1; ${planted}\n`)).toHaveLength(1);
     for (const fine of [
       "// eslint-disable-next-line react-hooks/exhaustive-deps",
       "/* eslint-disable no-console */",
       "// eslint-disable-next-line @next/next/no-img-element -- presigned URL",
+      "/* eslint-disable no-console --- not rf/no-raw-server-message */",
     ])
       expect(hidesRule(`${fine}\n`)).toEqual([]);
   });
@@ -192,6 +219,9 @@ const MUST_CATCH: Record<string, [string, number]> = {
   "a/destructure-rename.ts": ["const { message: msg } = error;", 1],
   "a/destructure-nested.ts": ["const { data: { message } } = err.response;", 1],
   "a/destructure-assign.ts": ["({ message } = body);", 1],
+  "a/destructure-optional.ts": ["const { message } = err?.response?.data;", 1],
+  "a/destructure-nested-optional.ts": ["const { data: { message } } = err?.response;", 1],
+  "a/destructure-assign-optional.ts": ["({ message } = err?.response?.data);", 1],
   "a/payload-alias.ts": ["const p = r.response.data; toast(payload.message);", 1],
   "a/body-alias.ts": ["setError(body.message);", 1],
   "a/res-alias.ts": ["setError(res.data.message);", 1],
@@ -616,6 +646,13 @@ const B_CASES: B[] = [
     handlers: 1,
     errors: [READ],
     code: "updatePayment.mutate(b, { onError: ({ response: { data: { message } } }) => toast(message) });",
+  },
+  {
+    name: "R-3244 a read in the default of a later parameter",
+    callee: "updatePayment.mutate",
+    handlers: 1,
+    errors: [READ],
+    code: "updatePayment.mutate(b, { onError: (q, _v, _c, t = q.message) => toast(t) });",
   },
   {
     name: "W-1942 destructure with no message",

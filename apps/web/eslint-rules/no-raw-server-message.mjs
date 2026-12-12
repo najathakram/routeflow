@@ -26,8 +26,9 @@ import path from "node:path";
  * never reassigned, that is a function or `useCallback(function, ...)`. Anything else (a factory call, an import, a destructured
  * or member binding, a parameter, a reassigned `let`, a conditional, a spread options object) is an error: write it inline.
  * In a pinned handler ANY `message` read is an error whatever the receiver is called (`x.message`, `x["message"]`, a `message` key
- * in any object pattern, the parameter list included), plus `.data.error` / `.data.detail`. KNOWN LIMIT: passing the error on to a
- * helper (`show(err)`) or `String(err)` is not followed.
+ * in any object pattern, the parameter list included), plus `.data.error` / `.data.detail`. KNOWN LIMITS: passing the error on to a
+ * helper (`show(err)`) or `String(err)` is not followed; `onSettled`, a key held in a variable (`q[k]`), `["error"]` and
+ * `.error` / `.detail` on an alias of the body are not read. A spread in any object argument, the data included, is an error.
  *
  * OUT OF SCOPE by design (never counted, and listed here so nobody re-asks): reads of a message from a SUCCESS body or from
  * AI output, which is product content, not an error string: `refund-toast.ts` (`u.message` of an unbilled-lines list),
@@ -143,6 +144,7 @@ const rule = {
     /** True when `e` holds a server error / body: an alias, a cast, a parenthesised expression or a `.data` / `.response` chain. */
     function isErrorish(e) {
       if (CAST.has(e.type) || isParen(e)) return true;
+      if (e.type === "ChainExpression") return isErrorish(e.expression); // `err?.response?.data`
       if (e.type === "Identifier") return RECEIVERS.has(e.name);
       if (e.type === "MemberExpression" && !e.computed && e.property.type === "Identifier") {
         const last = e.property.name;
@@ -217,16 +219,20 @@ const rule = {
     }
 
     /** Raw reads in one handler: ANY `message` read, whatever the receiver is called, in its parameter list or body. */
-    function handlerReads(param, body) {
-      return [...(param ? readsUnder(param, true) : []), ...readsUnder(body, true)];
+    function handlerReads(params, body) {
+      return [...params, body].flatMap((n) => readsUnder(n, true));
     }
 
-    /** Every handler of one pinned call: { param, body } when readable, { bad } when not ({ skip } when it is not known to be a handler: not counted). */
+    /** Every handler of one pinned call: { params, body } when readable, { bad } when not ({ skip } when it is not known to be a handler: not counted). */
     function handlersOf(call) {
       const out = [];
       const take = (e) => {
         const fn = e.type === "SpreadElement" ? null : resolveFn(e);
-        out.push(fn ? { param: fn.params[0] ?? null, body: fn.body } : { bad: e });
+        if (!fn) return out.push({ bad: e });
+        // The error is the first parameter. A later one is not it, but its default can read the error: `(q, t = q.message) =>`.
+        const [first, ...later] = fn.params;
+        const defaults = later.filter((p) => p.type === "AssignmentPattern").map((p) => p.right);
+        out.push({ params: first ? [first, ...defaults] : [], body: fn.body });
       };
       call.arguments.forEach((a, i) => {
         if (a.type === "ObjectExpression") {
@@ -260,7 +266,8 @@ const rule = {
       for (let c = top, p = top.parent; p && !FN.has(p.type); c = p, p = p.parent) {
         awaited ||= p.type === "AwaitExpression";
         if (p.type === "TryStatement" && p.block === c && p.handler) {
-          if (awaited) out.push({ param: p.handler.param, body: p.handler.body });
+          if (awaited)
+            out.push({ params: p.handler.param ? [p.handler.param] : [], body: p.handler.body });
           break;
         }
       }
@@ -309,7 +316,7 @@ const rule = {
                   data: { callee: pin.callee },
                 });
               else
-                for (const r of handlerReads(h.param, h.body))
+                for (const r of handlerReads(h.params, h.body))
                   if (!seen.has(r)) {
                     seen.add(r);
                     context.report({

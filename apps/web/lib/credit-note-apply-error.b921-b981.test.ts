@@ -4,6 +4,7 @@ import { API_ERROR_CODES } from "@routeflow/types";
 import { creditNoteErrorCopy } from "./credit-note-error-copy";
 import { customerFormErrorCopy } from "./customer-form-error-copy";
 import { genericToastCopy } from "./generic-toast-copy";
+import ALLOWLIST from "./raw-message-allowlist.json";
 
 /**
  * B921: the credit-note Apply refusals show FIXED copy chosen by `body.code`, never the server message.
@@ -40,12 +41,11 @@ describe("B921: credit-note Apply refusals map by code", () => {
     expect(genericToastCopy(err)).toBe(copy);
   });
 
-  it("the credit-note page routes its Apply toast through the copy map (its zero raw reads are the lint ratchet)", () => {
-    const src = fs.readFileSync(
-      path.resolve(__dirname, "../app/(dashboard)/credit-notes/[id]/page.tsx"),
-      "utf8",
-    );
+  it("the credit-note page routes its Apply toast through the copy map and may never get a raw-read allowance", () => {
+    const page = "app/(dashboard)/credit-notes/[id]/page.tsx";
+    const src = fs.readFileSync(path.resolve(__dirname, "..", page), "utf8");
     expect(src).toContain("creditNoteErrorCopy(");
+    expect(Object.keys(ALLOWLIST)).not.toContain(page);
   });
 });
 
