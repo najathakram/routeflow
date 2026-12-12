@@ -34,12 +34,15 @@ export const REQUIRED = [
 // Commits read at most (one check-runs call each, stopping at the first settled one).
 export const LOOKBACK = 10;
 export const STALE_RED_AFTER_MIN = 60;
-// A check that became required after older commits were merged: those commits have no run of it, which is
-// "predates the check", not "missing". Missing counts only on commits newer than the newest one that has it,
-// and when no commit read has it at all (the first read after the check was added) it is not required yet.
-// The value is the check's own stall allowance in minutes: the replay lane takes 25-50 min and a train can
-// queue one more run behind it, so the shared 60 min clock would trip red with nothing failing (W-1972, F6).
-export const LATE_REQUIRED = { "Replay migrations on a fresh database": 120 };
+// A check that became required after older commits were merged. `since` is a fixed ISO time, set on purpose just
+// before the PR that added the lane was pushed (a merge sha cannot be known in advance): commits dated before it
+// predate the check and are waived. A commit dated at or after it must have the run: pending while it is
+// unfinished, red once the allowance passes, so a push trigger that never fires or a lane that dies can never
+// read green (W-1972, F7). `allowanceMin` is the check's own stall allowance: the replay lane takes 25-50 min and
+// a train can queue one more run behind it, so the shared 60 min clock would trip red with nothing failing.
+export const LATE_REQUIRED = {
+  "Replay migrations on a fresh database": { since: "2026-12-12T16:26:00Z", allowanceMin: 120 },
+};
 const OK = new Set(["success"]);
 // Conclusions that are not a verdict on the code: an `if:`-skipped job, or a superseded/cancelled run.
 const NO_VERDICT = new Set(["skipped", "cancelled"]);
@@ -94,30 +97,13 @@ export function masterGreen({ repo, gh, now = Date.now() }) {
   const commits = gh(`repos/${repo}/commits?sha=master&per_page=${LOOKBACK}`);
   if (!Array.isArray(commits) || commits.length === 0) throw new Error("no master commits read");
   const rows = [];
-  const runsCache = new Map(); // one check-runs call per commit, only as far as a decision needs
-  const runsOf = (c) => {
-    if (!runsCache.has(c.sha))
-      runsCache.set(
-        c.sha,
-        gh(`repos/${repo}/commits/${c.sha}/check-runs?per_page=100`).check_runs ?? [],
-      );
-    return runsCache.get(c.sha);
-  };
-  const has = (c, name) => runsOf(c).some((r) => r.name === name);
-  // The checks required on commit i: a LATE_REQUIRED one with no run on i is waived when a newer commit has
-  // it (i predates the check) or no commit in the window has it (the first read after it became required).
-  const requiredOn = (i) =>
-    REQUIRED.filter(
-      (name) =>
-        !(name in LATE_REQUIRED) ||
-        has(commits[i], name) ||
-        (!commits.slice(0, i).some((c) => has(c, name)) && commits.some((c) => has(c, name))),
-    );
-  for (const [i, c] of commits.entries()) {
+  for (const c of commits) {
     const mergedAt = Date.parse(c.commit?.committer?.date ?? "");
     if (!Number.isFinite(mergedAt)) throw new Error(`no committer date on master commit ${c.sha}`);
-    const runs = runsOf(c);
-    const required = requiredOn(i);
+    const runs = gh(`repos/${repo}/commits/${c.sha}/check-runs?per_page=100`).check_runs ?? [];
+    const required = REQUIRED.filter(
+      (n) => !(LATE_REQUIRED[n] && mergedAt < Date.parse(LATE_REQUIRED[n].since)),
+    );
     const row = { sha: c.sha, pr: prOf(c.commit?.message), ...commitState(runs, required) };
     rows.push(row);
     if (row.state !== "pending") {
@@ -150,7 +136,9 @@ export function masterGreen({ repo, gh, now = Date.now() }) {
   // Per-check allowance: the shortest one among the checks the head waits on, so a stalled shared check
   // still trips at 60 min and only a head waiting on the replay lane alone gets its longer window.
   const allowance = Math.min(
-    ...head.waiting.map((w) => LATE_REQUIRED[w.replace(/ \(\w+\)$/, "")] ?? STALE_RED_AFTER_MIN),
+    ...head.waiting.map(
+      (w) => LATE_REQUIRED[w.replace(/ \(\w+\)$/, "")]?.allowanceMin ?? STALE_RED_AFTER_MIN,
+    ),
   );
   if (mins > allowance) {
     const failing = [
