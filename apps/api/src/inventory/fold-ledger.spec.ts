@@ -162,6 +162,15 @@ const CASES: Array<
     0.6667,
   ],
   [
+    "W-2014: a split row written while STANDARD (average kept, snapshot null) is ignored; PURCHASE 50 @ 3 on 100 -> 1 (live 1, old head 2.3333)",
+    [
+      { type: MovementType.ADJUSTMENT, quantity: 100, unitCost: 2, avgCostAfter: null },
+      { type: MovementType.PURCHASE, quantity: 50, unitCost: 3, avgCostAfter: 1 },
+    ],
+    {},
+    1, // live: stock 100 with no average, then (100 * 0 + 50 * 3) / 150
+  ],
+  [
     "W-2014: a backdated PURCHASE before the split blends into it (PURCHASE 50 @ 4, split +50 @ 2 snapshot 3 -> 3)",
     [
       { type: MovementType.PURCHASE, quantity: 50, unitCost: 4, avgCostAfter: 4 },
@@ -254,6 +263,15 @@ describe("foldLedger (row 635, SA-902 MUST 3): one fold, the replay's own", () =
       movements.reduce((s, m) => s.add(m.quantity), D(0)).toString(),
     );
     expect(folded.hasCostfulHistory).toBe(live?.hasCostfulHistory);
+  });
+
+  it("W-2014: a costed split row with a stored snapshot marks the history costful (hasCostfulHistory)", () => {
+    const r = foldLedger(
+      rows({ type: MovementType.ADJUSTMENT, quantity: 100, unitCost: 2, avgCostAfter: 2 }),
+      { isStandard: false, averageCost: null },
+    );
+    expect(r.hasCostfulHistory).toBe(true);
+    expect(Number(r.avg)).toBe(2);
   });
 
   it("the §0 pair folds to the true average; sales-blind folds to 2.0", () => {
