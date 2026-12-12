@@ -183,6 +183,19 @@ test("light-check, tool-tests and ci.yml run on every master push, unfiltered (r
   }
 });
 
+test("db-migrations.yml runs on every master push, unfiltered, and a master run is never cancelled (W-1972)", () => {
+  const text = workflows.find((w) => w.file === "db-migrations.yml").text;
+  const push = /^ {2}push:\n((?: {4}.*\n|\s*#.*\n)*)/m.exec(text);
+  assert.ok(push, "db-migrations.yml: no push trigger");
+  assert.match(push[1], /^ {4}branches: \[master\]$/m, "push to master");
+  assert.doesNotMatch(push[1], /paths(-ignore)?:/, "the master push must not be path-filtered");
+  // A 25 min lane under cancel-in-progress:true would be cancelled by the next merge and never give a verdict.
+  assert.match(
+    text,
+    /^concurrency:\n {2}group: migrations-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n(?: {2}#.*\n)* {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
+  );
+});
+
 test("light-check and tool-tests set up Node 24 with the same setup-node pin as ci.yml", () => {
   const pin = /uses: (actions\/setup-node@[0-9a-f]{40}) # v[\d.]+/;
   const ciPin = pin.exec(workflows.find((w) => w.file === "ci.yml").text)?.[1];
@@ -454,5 +467,28 @@ test("no job reads refs/pull/*/merge; the PR tree is head merged into master fet
     (code.match(/run: bash -c "\$RF_TESTED_MERGE"/g) ?? []).length,
     3,
     "lanes, Parity, Verify",
+  );
+});
+
+test("I-249: repo-hygiene is a weekly read-only report: no write permission, no delete, close or comment", () => {
+  const w = workflows.find((x) => x.file === "repo-hygiene.yml");
+  assert.ok(w, "repo-hygiene.yml is missing");
+  assert.match(w.text, /^ {4}- cron: "0 6 \* \* 1"/m, "weekly, Monday 06:00 UTC");
+  assert.match(w.text, /^ {2}workflow_dispatch:/m);
+  assert.doesNotMatch(w.text, /^ {2}(push|pull_request(_target)?):/m, "schedule and dispatch only");
+  assert.match(w.text, /^permissions:\n {2}contents: read\n {2}pull-requests: read\n/m);
+  assert.doesNotMatch(w.text, /: write\b/, "no write permission");
+  assert.match(w.text, /janitor\.mjs --stale-branches --md >> "\$GITHUB_STEP_SUMMARY"/);
+  assert.match(w.text, /timeout-minutes: [1-5]\b/, "one cheap job");
+  assert.equal((w.text.match(/^ {2}\w[\w-]*:\n {4}name:/gm) ?? []).length, 1, "exactly one job");
+  assert.doesNotMatch(w.text, /npm (ci|install)/, "no installs");
+  // Executable lines only (the header comment names what the job never does).
+  const code = w.text
+    .split("\n")
+    .filter((l) => !/^\s*#/.test(l))
+    .join("\n");
+  assert.doesNotMatch(
+    code,
+    /branch -[dD]\b|push\s+(\S+\s+)?--delete|worktree remove|update-ref -d|remote prune|gh pr (close|comment|edit)|gh api\b.*-X\s*(DELETE|POST|PATCH)/,
   );
 });

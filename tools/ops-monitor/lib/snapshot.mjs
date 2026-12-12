@@ -1,7 +1,7 @@
 // Snapshot: folds the human events and joins them with the derived-fact sources into the one
 // JSON document the UI and generated views consume. Pure given its inputs.
 import { BUG_ID_RE, DONE_STATUSES } from "./schema.mjs";
-import { fold } from "./fold.mjs";
+import { fold, listedAnomalies } from "./fold.mjs";
 import { parseEta, tagDue, tagRank, tagWords } from "./ids.mjs";
 import { pickNext, laneNow } from "./next.mjs";
 import { areaDomain, buildAreaTree, fileToArea, guessDomainFromText } from "./areas.mjs";
@@ -1182,7 +1182,8 @@ export function buildSnapshot({
       events: state.eventCount,
       items: state.items.size,
       openBugs: registryBugs.length,
-      anomalies: state.anomalies.length,
+      anomalies: listedAnomalies(state).length,
+      anomaliesAcked: state.anomalies.filter((a) => a.acked).length,
     },
   };
 }

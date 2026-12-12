@@ -433,7 +433,7 @@ export const ROWS = [
         }
         actions.push({
           label: `VOID payment ${p.id} (${Number(p.amount).toFixed(2)} ${p.method})`,
-          sql: `UPDATE "InvoicePayment" SET status = 'VOID' WHERE id = $1 AND status <> 'VOID'`,
+          sql: `UPDATE "InvoicePayment" SET status = 'VOID', "voidedAt" = now(), "voidReason" = 'REPAIR' WHERE id = $1 AND status <> 'VOID'`,
           params: [p.id],
         });
         const newPaid = roundMoney(inv.paid - Number(p.amount));
@@ -468,7 +468,7 @@ export const ROWS = [
           newAmount <= 0.001
             ? {
                 label: `VOID payment ${src.id} entirely (its full ${Number(src.amount).toFixed(2)} is the excess — a 0.00 payment row would be left otherwise)`,
-                sql: `UPDATE "InvoicePayment" SET status = 'VOID' WHERE id = $1 AND status <> 'VOID'`,
+                sql: `UPDATE "InvoicePayment" SET status = 'VOID', "voidedAt" = now(), "voidReason" = 'REPAIR' WHERE id = $1 AND status <> 'VOID'`,
                 params: [src.id],
               }
             : {

@@ -60,19 +60,13 @@ const TABLE: Row[] = [
     // invoice-void-tx.ts, the service holds none: master's 4 = 3 here + 1 in invoice-void-tx.ts. The void path's
     // counterPay.assertPaymentOpen stays in the service (payment-void-tx.ts's guardedBy below still pins it).
     file: "invoices/invoice-payments.ts",
-    count: 3,
+    count: 2, // W-1900: updatePayment's update moved to payment-row-writer.ts (the row below)
     guardMarkers: [
       "counterPay.lock",
       "counterPay.assertEditDated",
       "counterPay.assertOpen(tx, till, payment)",
     ],
     mutators: [
-      {
-        where: "updatePayment (update)",
-        class: "till-guarded",
-        reason:
-          "counterPay.lock first, then counterPay.assertEditDated, whose first step is the per-row assertOpen on the STORED row and the row's NEW state (tender + closed window = 409 COUNTER_SALE_DAY_CLOSED); the 1b DAY_CLOSED_FOR_PAYMENT_DATE rule follows",
-      },
       {
         where: "setCheckStatus DEPOSITED / CLEARED (update)",
         class: "non-till",
@@ -84,6 +78,22 @@ const TABLE: Row[] = [
         class: "till-guarded",
         reason:
           "scope is read for BOUNCED, counterPay.lock first, then counterPay.assertOpen on the stored row (per-row rule)",
+      },
+    ],
+  },
+  {
+    // W-1900: census follows the writer move: updatePayment's one update (its guards stay in invoice-payments.ts, run first)
+    // and the order cut's amount-only door share this one write.
+    file: "invoices/payment-row-writer.ts",
+    count: 1,
+    guardedBy: [{ file: "invoices/invoice-payments.ts", marker: "counterPay.assertEditDated" }],
+    mutators: [
+      {
+        where:
+          "writeRowInTx (update), reached by updatePayment (till-guarded) and lowerPaymentAmountInTx (the order cut)",
+        class: "till-guarded",
+        reason:
+          "updatePayment takes counterPay.lock + assertEditDated before it; the cut (lowerPaymentAmountInTx) lowers a PAID non-tender row's amount only, and its judge refuses any counter tender row (H4(b) isCounterTenderRow) first",
       },
     ],
   },

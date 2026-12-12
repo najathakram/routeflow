@@ -5,6 +5,7 @@ import { writeAuditEvent } from "../audit/audit-event";
 import { requestAuditActor, type AuditActor } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { loadAdvanceSpendability } from "./available-credit";
+import { recorderData, type PaymentRecorder } from "../invoices/payment-row-writer";
 
 /**
  * W-1556 (SA-1552): the ONE writer of `AdvancePayment.balance` after the advance is created. Every debit, credit and
@@ -93,8 +94,13 @@ async function auditAdvance(
 }
 
 /** The ONE create door: the advance, then its `customer-credit.created` row. Returns the created advance. */
-export async function createAdvanceInTx(tx: any, data: any, audit: AdvanceAudit): Promise<any> {
-  const created = await tx.advancePayment.create({ data });
+export async function createAdvanceInTx(
+  tx: any,
+  data: any,
+  by: PaymentRecorder, // W-1503 K2a: who recorded it (required, no default); stamps recordedById / recordedVia
+  audit: AdvanceAudit,
+): Promise<any> {
+  const created = await tx.advancePayment.create({ data: { ...data, ...recorderData(by) } });
   await auditAdvance(tx, "customer-credit.created", created.id, null, audit);
   return created;
 }

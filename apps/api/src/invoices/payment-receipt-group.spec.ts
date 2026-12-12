@@ -204,6 +204,30 @@ describe("readReceiptGroup: the office check (case table D1)", () => {
   });
 });
 
+describe("readReceiptGroup: W-1900 a one-row receipt shows the credit kept from it", () => {
+  it("a single row with a sourced advance shows its kept credit", async () => {
+    const r = pay({ amount: 80, method: "CASH", reference: null }); // a cut 100.00 to 80.00 left 20.00
+    const adv = {
+      id: "adv-cut",
+      customerId: "cust-1",
+      sourcePaymentId: r.id,
+      amount: 20,
+      balance: 20,
+      createdAt: new Date("2026-12-11T09:00:00Z"),
+    };
+    const { prisma } = await reader([r], [adv]);
+    const view = await readReceiptGroup(prisma, r.id);
+    expect(view.kind).toBe("SINGLE");
+    expect(view.unapplied).toEqual({
+      amount: 20, // wrong value before: null (not recorded)
+      advancePaymentId: "adv-cut",
+      spendable: 20,
+      unavailable: null,
+      since: "2026-12-11T09:00:00.000Z",
+    });
+  });
+});
+
 describe("readReceiptGroup: red tests (cross.md, the Bug skeptic's seven)", () => {
   it("1. null groups of $100, $200 and $300 across two customers: the $100 row reads $100, never merged", async () => {
     const r100 = pay({ amount: 100, customerId: "cust-1", reference: null });

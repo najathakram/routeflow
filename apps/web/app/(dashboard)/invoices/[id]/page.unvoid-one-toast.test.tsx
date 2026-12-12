@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import {
   expectOnlyThePageToasted,
@@ -119,6 +119,44 @@ describe("invoices/[id]: a refused unvoid raises exactly one toast (SA-814)", ()
       title: "Failed to unvoid the invoice",
       description: copy,
     });
+  });
+
+  it("the order now belongs to another customer: the ruled sentence and an Open the order action, never 'to match'", async () => {
+    mockPost.mockRejectedValue(
+      refusal(409, {
+        code: API_ERROR_CODES.ORDER_CUSTOMER_CHANGED,
+        message:
+          "This invoice's order now belongs to Acme Two. Change this invoice's customer to match, then unvoid.",
+      }),
+    );
+    renderWithProviders(<InvoiceDetailPage />, {
+      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
+    const buttons = screen.getAllByRole("button", { name: "Unvoid" });
+    fireEvent.click(buttons[buttons.length - 1]);
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    const arg = mockToast.mock.calls[0][0];
+    expect(arg.description).toBe(
+      "This invoice's order now belongs to another customer, so this invoice can't be restored under the old one. Open the order to bill it for its current customer.",
+    );
+    expect(arg.description).not.toMatch(/to match/);
+    expect(arg.action.label).toBe("Open the order");
+  });
+
+  it("F9: the confirm dialog closes with the refusal, so one message is on screen", async () => {
+    mockPost.mockRejectedValue(
+      refusal(409, { code: API_ERROR_CODES.ORDER_BILLING_CHANGED, reason: "OTHER_INVOICE" }),
+    );
+    renderWithProviders(<InvoiceDetailPage />, {
+      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
+    expect(screen.getByText("Unvoid invoice?")).toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: "Unvoid" });
+    fireEvent.click(buttons[buttons.length - 1]);
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByText("Unvoid invoice?")).toBeNull());
   });
 
   it("a refusal with no reason keeps the server's message on the page's one toast", async () => {

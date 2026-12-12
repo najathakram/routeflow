@@ -61,8 +61,8 @@ describeDb("SystemConfigService fails closed without a tenant (SA-1102 S-8)", ()
   it("S-8: with two businesses holding a key, a read with no tenant throws and returns neither", async () => {
     const a = await makeTenant(1);
     const b = await makeTenant(2);
-    await tenantCtx.run(a, () => service.set("anthropic.apiKey", KEY_A));
-    await tenantCtx.run(b, () => service.set("anthropic.apiKey", KEY_B));
+    await tenantCtx.run(a, () => service.set("anthropic.apiKey", KEY_A, "customer"));
+    await tenantCtx.run(b, () => service.set("anthropic.apiKey", KEY_B, "customer"));
 
     // Each business still reads its OWN key.
     await expect(tenantCtx.run(a, () => service.get("anthropic.apiKey"))).resolves.toBe(KEY_A);
@@ -77,7 +77,9 @@ describeDb("SystemConfigService fails closed without a tenant (SA-1102 S-8)", ()
       );
     expect(err.leaked).toBeUndefined();
     expect(err.getResponse?.()).toMatchObject({ code: "SYSTEM_CONFIG_TENANT_REQUIRED" });
-    await expect(tenantCtx.run(null, () => service.set("anthropic.apiKey", "x"))).rejects.toThrow();
+    await expect(
+      tenantCtx.run(null, () => service.set("anthropic.apiKey", "x", "customer")),
+    ).rejects.toThrow();
     // Nothing was written by the refused set.
     await expect(tenantCtx.run(a, () => service.get("anthropic.apiKey"))).resolves.toBe(KEY_A);
   });
@@ -85,12 +87,12 @@ describeDb("SystemConfigService fails closed without a tenant (SA-1102 S-8)", ()
   it("S-13: a tenantless write of a non-secret key throws and changes no business's row", async () => {
     const a = await makeTenant(5);
     const b = await makeTenant(6);
-    await tenantCtx.run(a, () => service.set("route.defaultDepotLat", "10"));
-    await tenantCtx.run(b, () => service.set("route.defaultDepotLat", "20"));
+    await tenantCtx.run(a, () => service.set("route.defaultDepotLat", "10", "customer"));
+    await tenantCtx.run(b, () => service.set("route.defaultDepotLat", "20", "customer"));
 
     // On the base the unscoped findFirst picked one of these rows and overwrote it.
     await expect(
-      tenantCtx.run(null, () => service.set("route.defaultDepotLat", "99")),
+      tenantCtx.run(null, () => service.set("route.defaultDepotLat", "99", "customer")),
     ).rejects.toMatchObject({
       response: expect.objectContaining({ code: "SYSTEM_CONFIG_TENANT_REQUIRED" }),
     });
@@ -112,7 +114,7 @@ describeDb("SystemConfigService fails closed without a tenant (SA-1102 S-8)", ()
     await prisma.systemConfig.create({
       data: { tenantId: c, key: "anthropic.apiKey", value: KEY_A },
     });
-    await tenantCtx.run(d, () => service.set("anthropic.apiKey", KEY_B));
+    await tenantCtx.run(d, () => service.set("anthropic.apiKey", KEY_B, "customer"));
 
     const after = await report.counts();
     expect(after.systemConfig["anthropic.apiKey"] ?? 0).toBe(

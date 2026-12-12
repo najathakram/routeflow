@@ -1,8 +1,10 @@
 import { randomUUID } from "crypto";
 import { AdjustmentReason, CostingMethod, MovementType, Prisma } from "@prisma/client";
-import { NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import { roundMoney } from "@routeflow/pricing";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockProductsForStock, PRODUCT_LOCK_RANK_SQL } from "../common/product-locks";
-import { nextAverageCost, reverseAverageCost } from "./costing";
+import { capitaliseIntoAverage, nextAverageCost, reverseAverageCost } from "./costing";
 
 /**
  * SA-927 §1: the ONE StockMovement writer. Every write to `Product.currentStock` (and the average it
@@ -16,7 +18,7 @@ import { nextAverageCost, reverseAverageCost } from "./costing";
  *     requested id missing from that read is a 404 before any write (the cross-tenant refusal);
  *  3. `rows` may be a function of that read (policy checks such as oversell throw from it);
  *  4. resolve a `target` row to `quantity = target - the running counter` (an absolute count is an
- *     input form, never a counter write of its own), drop zero-quantity rows (except COST_BASIS),
+ *     input form, never a counter write of its own), drop zero-quantity rows (except COST_BASIS and LANDED_COST),
  *     order by the locked read, fold the running {stock, average} per product (Decimal math,
  *     `costing.ts` for every average);
  *  5. ONE `createManyAndReturn`, every row with `tenantId` set;
@@ -43,6 +45,11 @@ interface StockMovementRowFields {
   productId: string;
   type: MovementType;
   unitCost?: Prisma.Decimal | null;
+  /**
+   * W-1483: the ONE source of a LANDED_COST row's dollar value (rounded to cents here). Only a LANDED_COST
+   * row (quantity 0, non-STANDARD product) may carry it; it moves the average through `capitaliseIntoAverage`.
+   */
+  costValue?: Prisma.Decimal | null;
   average?: StockAverage;
   reference?: string | null;
   notes?: string | null;
@@ -95,6 +102,7 @@ interface ReadRow {
 
 const OPTIONAL_KEYS = [
   "unitCost",
+  "costValue",
   "reference",
   "notes",
   "performedById",
@@ -105,6 +113,40 @@ const OPTIONAL_KEYS = [
   "createdAt",
   "receiptLineId",
 ] as const;
+
+/** A LANDED_COST row's dollar value in whole cents (null when absent). */
+const landedValue = (r: StockMovementRow) =>
+  r.costValue == null ? null : new Prisma.Decimal(roundMoney(Number(r.costValue)));
+
+/**
+ * W-1483 (SA-1540 §3.3): the only shape of a LANDED_COST row is quantity 0, a rounded costValue > 0, a
+ * non-STANDARD product, no `average` mode. `costValue` on any other type is refused too. A 400 before
+ * anything is written; live and replay then read the same number.
+ */
+function assertLandedCostShape(r: StockMovementRow, lk: LockedStock): void {
+  if (r.type !== MovementType.LANDED_COST) {
+    if (r.costValue != null) {
+      throw new BadRequestException("costValue belongs only on a landed-cost movement");
+    }
+    return;
+  }
+  const value = landedValue(r);
+  if (
+    r.target !== undefined ||
+    !new Prisma.Decimal(r.quantity as Prisma.Decimal | number).isZero()
+  ) {
+    throw new BadRequestException("A landed-cost movement moves no pieces");
+  }
+  if (value == null || !value.gt(0)) {
+    throw new BadRequestException("A landed-cost movement needs an amount above zero");
+  }
+  if (r.average !== undefined && r.average !== "keep") {
+    throw new BadRequestException("A landed-cost movement sets no average of its own");
+  }
+  if (lk.costingMethod === CostingMethod.STANDARD) {
+    throw new BadRequestException("A standard-cost product takes no landed-cost movement");
+  }
+}
 
 export async function applyStockMovements(
   tx: StockTx,
@@ -150,6 +192,7 @@ export async function applyStockMovements(
   const planned = typeof rows === "function" ? await rows(locked) : rows;
   for (const r of planned) {
     if (!locked.has(r.productId)) throw new NotFoundException("Product not found");
+    assertLandedCostShape(r, locked.get(r.productId) as LockedStock);
   }
 
   // 4. resolve targets against the running counter (per product, input order = fold order), keep,
@@ -166,7 +209,12 @@ export async function applyStockMovements(
       sim.set(row.productId, before.add(qty));
       return { row, index, qty };
     })
-    .filter((k) => !k.qty.isZero() || k.row.type === MovementType.COST_BASIS)
+    .filter(
+      (k) =>
+        !k.qty.isZero() ||
+        k.row.type === MovementType.COST_BASIS ||
+        k.row.type === MovementType.LANDED_COST,
+    )
     .sort((a, b) => {
       const d = (order.get(a.row.productId) as number) - (order.get(b.row.productId) as number);
       return d !== 0 ? d : a.index - b.index;
@@ -199,7 +247,18 @@ export async function applyStockMovements(
     const standard = lk.costingMethod === CostingMethod.STANDARD;
 
     const mode = row.average ?? "keep";
-    if (mode !== "keep" && "receive" in mode) {
+    if (row.type === MovementType.LANDED_COST) {
+      // W-1483 (SA-1540 §3.3): the value is the stored (rounded) costValue, the same number replay folds.
+      const next = capitaliseIntoAverage(stockBefore, st.avg, landedValue(row) as Prisma.Decimal);
+      if (next == null) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.LANDED_COST_UNPLACEABLE,
+          message:
+            "This charge can't be added to stock value: the product has no stock on hand, or its cost is unknown.",
+        });
+      }
+      st.avg = next;
+    } else if (mode !== "keep" && "receive" in mode) {
       if (!standard && mode.receive != null) {
         st.avg = nextAverageCost(stockBefore, st.avg, qty, mode.receive);
       }
@@ -229,6 +288,7 @@ export async function applyStockMovements(
     for (const key of OPTIONAL_KEYS) {
       if (key in row && row[key] !== undefined) out[key] = row[key];
     }
+    if (row.type === MovementType.LANDED_COST) out.costValue = landedValue(row);
     // 5 (stamp). A product written more than once in a batch gets strictly increasing stamps, so
     // fold order = insertion order, not uuid order.
     if ((perProduct.get(row.productId) as number) > 1 && row.createdAt === undefined) {

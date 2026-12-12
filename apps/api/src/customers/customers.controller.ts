@@ -16,6 +16,7 @@ import {
   UploadedFiles,
 } from "@nestjs/common";
 import { FilesInterceptor } from "@nestjs/platform-express";
+import { recorderOf } from "../invoices/payment-row-writer";
 import { memoryStorage } from "multer";
 import { MB, uploadLimits } from "../common/upload-limits";
 import { ApiTags, ApiBearerAuth } from "@nestjs/swagger";
@@ -289,7 +290,7 @@ export class CustomersController {
     const idempotencyKey = optionalIdempotencyKey(rawIdempotencyKey);
     // Row 498 / SA-837b item 2: staff may resend a flagged duplicate with `recordAnyway`.
     const refDedupe = refDedupeFromRequest(user, dto);
-    return this.customersService.createAdvancePayment(id, dto, {
+    return this.customersService.createAdvancePayment(id, dto, recorderOf(user, "STAFF"), {
       ...(idempotencyKey ? { idempotencyKey } : {}),
       refDedupe,
     });
@@ -323,8 +324,14 @@ export class CustomersController {
     @Param("id") id: string,
     @Param("apId") apId: string,
     @Body() dto: ApplyAdvancePaymentDto,
+    @CurrentUser() user: JwtPayload,
   ) {
-    return this.customersService.applyAdvancePaymentToInvoice(apId, dto, id);
+    return this.customersService.applyAdvancePaymentToInvoice(
+      apId,
+      dto,
+      id,
+      recorderOf(user, "STAFF"),
+    );
   }
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")

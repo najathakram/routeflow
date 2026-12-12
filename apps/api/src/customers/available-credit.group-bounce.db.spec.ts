@@ -20,6 +20,7 @@ jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: j
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { BadRequestException } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import type { PaymentStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -171,7 +172,12 @@ describeDb("W-1473 C1: a group's excess is credit only while the whole group is 
 
     const caught: any = await tenantCtx
       .run(w.tenantId, () =>
-        customers.applyAdvancePaymentToInvoice(w.advanceId, { invoiceId: w.invC }, w.customerId),
+        customers.applyAdvancePaymentToInvoice(
+          w.advanceId,
+          { invoiceId: w.invC },
+          w.customerId,
+          TEST_RECORDER,
+        ),
       )
       .catch((e: unknown) => e);
 

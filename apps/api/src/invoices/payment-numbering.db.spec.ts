@@ -51,6 +51,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { NotFoundException } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
@@ -275,7 +276,7 @@ describeDb(
               method: "CASH",
               allocations: [{ invoiceId: invoiceA.id, amount: 5 }],
             } as any,
-            { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+            { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
           ),
         );
         numberA = resultA.payments[0].paymentNumber;
@@ -293,7 +294,7 @@ describeDb(
               method: "CASH",
               allocations: [{ invoiceId: invoiceB.id, amount: 5 }],
             } as any,
-            { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+            { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
           ),
         );
         numberB = resultB.payments[0].paymentNumber;
@@ -329,7 +330,7 @@ describeDb(
                 { invoiceId: invoiceA.id, amount: 5 },
               ],
             } as any,
-            { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+            { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
           ),
         );
       } catch (err) {
@@ -365,7 +366,7 @@ describeDb(
             method: "CASH",
             allocations: [{ invoiceId: invoiceA.id, amount: 5 }],
           } as any,
-          { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+          { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
         ),
       );
       const retryNumber = retry.payments[0].paymentNumber;
@@ -400,7 +401,7 @@ describeDb(
             method: "CASH",
             allocations: [{ invoiceId: invoiceA.id, amount: 5 }],
           } as any,
-          { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+          { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
         );
         outcome = result.payments[0].paymentNumber;
       } catch (err: any) {

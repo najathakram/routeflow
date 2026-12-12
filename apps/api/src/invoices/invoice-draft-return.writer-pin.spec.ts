@@ -87,22 +87,25 @@ function violations(rawSrc: string, guardText: string): string[] {
 
   // R4
   const ws = writers(src);
-  const bindsOnlyTx = ws.every((w) => {
-    const txCallbacks = w.body.match(/\btenantTransaction\(\s*async \(tx(?::\s*any)?\)\s*=>/g);
-    const txArrowParams = w.body.match(/(?:async\s*)?\(\s*tx\s*(?::[^)]*)?\)\s*=>|\btx\s*=>/g);
-    return (
-      txCallbacks?.length === 1 &&
-      txArrowParams?.length === 1 &&
-      !/\b(?:const|let|var)\s+tx\b/.test(w.body) &&
-      !/\btx\s*=(?![=>])/.test(w.body) &&
-      !/[{,]\s*tx\s*[,}]\s*=/.test(w.body) &&
-      !/\bfunction\s*\w*\(\s*tx\b/.test(w.body)
-    );
-  });
+  // W-1909 PR-3: `returnToDraftInTx` is the shared in-transaction helper; it opens no transaction (R9 pins that).
+  const bindsOnlyTx = ws
+    .filter((w) => w.name !== "returnToDraftInTx")
+    .every((w) => {
+      const txCallbacks = w.body.match(/\btenantTransaction\(\s*async \(tx(?::\s*any)?\)\s*=>/g);
+      const txArrowParams = w.body.match(/(?:async\s*)?\(\s*tx\s*(?::[^)]*)?\)\s*=>|\btx\s*=>/g);
+      return (
+        txCallbacks?.length === 1 &&
+        txArrowParams?.length === 1 &&
+        !/\b(?:const|let|var)\s+tx\b/.test(w.body) &&
+        !/\btx\s*=(?![=>])/.test(w.body) &&
+        !/[{,]\s*tx\s*[,}]\s*=/.test(w.body) &&
+        !/\bfunction\s*\w*\(\s*tx\b/.test(w.body)
+      );
+    });
   const callbackParams = [...src.matchAll(/\btenantTransaction\(\s*async \((\w+)/g)].map(
     (m) => m[1],
   );
-  if (ws.length !== 2 || !bindsOnlyTx || callbackParams.join() !== "tx,tx") out.push("R4");
+  if (ws.length !== 3 || !bindsOnlyTx || callbackParams.join() !== "tx,tx") out.push("R4");
 
   // R5
   if ((src.match(/\bclearIssueDisplayUnits\(tx, /g) ?? []).length !== 2) out.push("R5");
@@ -115,13 +118,23 @@ function violations(rawSrc: string, guardText: string): string[] {
   const cb = revert.match(/tenantTransaction\(async \(tx(?:: any)?\) => \{\s*([\s\S]*)/);
   const firstStatement = cb?.[1].trim() ?? "";
   const lock = revert.indexOf("lockInvoiceRow(tx,");
+  const write = revert.indexOf("returnToDraftInTx(tx,");
   if (
     !/^const locked = await lockInvoiceRow\(tx,/.test(firstStatement) ||
     lock < 0 ||
-    lock > revert.indexOf("tx.invoice.update(") ||
+    write < 0 ||
+    lock > write ||
     (src.match(/\blockInvoiceRow\(/g) ?? []).length !== 1
   )
     out.push("R6");
+
+  // R9 (W-1909 PR-3): the shared helper takes the transaction client first and takes no lock, transaction or sync.
+  const helper = ws.find((w) => w.name === "returnToDraftInTx")?.body ?? "";
+  if (
+    !/^export async function returnToDraftInTx\(tx: any, /.test(helper) ||
+    /\btenantTransaction\(|\blockInvoiceRow\(|FOR UPDATE|\bsyncInvoiceCommissionSafe\(/.test(helper)
+  )
+    out.push("R9");
 
   // R7 (on the file as written: the gap is named in a comment)
   const reopenAt = rawSrc.indexOf("export async function reopenInvoiceFlow(");
@@ -140,9 +153,10 @@ describe("invoice-draft-return.ts writer pin (SA-1508 R-252L MEDIUM-1)", () => {
     expect(violations(raw, guardRaw)).toEqual([]);
   });
 
-  it("is not vacuous: two writers, two Invoice writes on tx, two data literals", () => {
+  it("is not vacuous: three writers, two Invoice writes on tx (the helper and reopen), two data literals", () => {
     const flat = strip(raw).replace(/\s*\n\s*\./g, ".");
     expect(writers(strip(raw)).map((w) => w.name)).toEqual([
+      "returnToDraftInTx",
       "revertInvoiceToDraftFlow",
       "reopenInvoiceFlow",
     ]);
@@ -228,7 +242,7 @@ describe("invoice-draft-return.ts writer pin (SA-1508 R-252L MEDIUM-1)", () => {
       "a dropped display clear",
       () =>
         mutate(
-          "    await du.clearIssueDisplayUnits(tx, id); // SA-827: a DRAFT renders live; a re-issue freezes afresh\n",
+          "  await du.clearIssueDisplayUnits(tx, id); // SA-827: a DRAFT renders live; a re-issue freezes afresh\n",
           "",
         ),
     ],
@@ -271,6 +285,24 @@ describe("invoice-draft-return.ts writer pin (SA-1508 R-252L MEDIUM-1)", () => {
         mutate(
           "const locked = await lockInvoiceRow(tx,",
           "await tx.invoicePayment.count({ where: { invoiceId: id } });\n    const locked = await lockInvoiceRow(tx,",
+        ),
+    ],
+    [
+      "R9",
+      "a lock inside the shared helper",
+      () =>
+        mutate(
+          "  const before = await invoiceAuditSnapshot(tx, id); // W-1504 PR-2: under the lock, before the write\n  const reverted",
+          "  await lockInvoiceRow(tx, id, null);\n  const before = await invoiceAuditSnapshot(tx, id); // W-1504 PR-2: under the lock, before the write\n  const reverted",
+        ),
+    ],
+    [
+      "R9",
+      "a commission sync inside the shared helper",
+      () =>
+        mutate(
+          "  return reverted;\n}\n\nexport async function revertInvoiceToDraftFlow",
+          "  await actorSync(tx).syncInvoiceCommissionSafe(id, tx);\n  return reverted;\n}\n\nexport async function revertInvoiceToDraftFlow",
         ),
     ],
     ["R7", "reopen's gap note removed", () => mutate("W-1458", "W-0000")],

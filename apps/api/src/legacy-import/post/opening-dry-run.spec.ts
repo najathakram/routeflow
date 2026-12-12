@@ -63,13 +63,13 @@ const PLAN: OpeningPlan = {
 
 describe("REG-IF3B PR6 dry run", () => {
   it("the text uses the exact strings and names each held customer's reason", () => {
-    expect(renderDryRunText(PLAN, "Acme Test Co").split("\n")).toEqual([
-      "Dry run for Acme Test Co. Nothing has been posted.",
+    expect(renderDryRunText(PLAN).split("\n")).toEqual([
+      "Preview. Nothing has been posted yet.",
       "Will post: 1 invoices ($12.34) for 1 customers.",
       "Already past due on posting: 1 invoices. They will show as Overdue straight away.",
       "Held: 2 customers (2 items, $190.00). Held customers are not posted.",
       "Nobody Ltd: No matching customer in RouteFlow. Match or create the customer, then upload again.",
-      "Beta Shop: Totals differ by $20.00. Your file says $170.00; open items add up to $150.00.",
+      "Beta Shop: Your total is $170.00, but the invoices add up to $150.00 ($20.00 apart). Check the report, then upload it again.",
       "Reminders: Off. Credit limit: opening balances are not counted.",
       "To post, type the business name to confirm.",
     ]);
@@ -77,10 +77,7 @@ describe("REG-IF3B PR6 dry run", () => {
 
   it("the other held reasons use the brief's strings", () => {
     const one = (hold: OpeningPlan["customers"][number]["hold"]) =>
-      renderDryRunText(
-        { ...PLAN, customers: [{ ...PLAN.customers[0], hold }] },
-        "Acme Test Co",
-      ).split("\n")[4];
+      renderDryRunText({ ...PLAN, customers: [{ ...PLAN.customers[0], hold }] }).split("\n")[4];
     expect(one({ code: "CUSTOMER_REMOVED" })).toBe(
       "Acme Foods: Customer was deleted after upload.",
     );
@@ -127,7 +124,7 @@ describe("REG-IF3B PR6 dry run", () => {
       errorItemCustomerKeys: ["Beta Shop"],
       moneySinceCutover: [],
     });
-    const lines = renderDryRunText(plan, "Acme Test Co").split("\n");
+    const lines = renderDryRunText(plan).split("\n");
     expect(lines[1]).toBe("Will post: 1 invoices ($100.00) for 1 customers.");
     expect(lines[3]).toBe("Held: 1 customers (0 items, $250.00). Held customers are not posted.");
     expect(lines[4]).toBe(

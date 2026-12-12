@@ -47,7 +47,10 @@ function files(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
     const p = path.join(dir, e.name);
     if (e.isDirectory()) return e.name === "node_modules" ? [] : files(p);
-    return /\.ts$/.test(e.name) && !/\.spec\.ts$/.test(e.name) && !/\.d\.ts$/.test(e.name)
+    return /\.ts$/.test(e.name) &&
+      !/\.spec\.ts$/.test(e.name) &&
+      !/\.d\.ts$/.test(e.name) &&
+      e.name !== "payment-row-writer.ts" // K2a: the door
       ? [p]
       : [];
   });
@@ -103,13 +106,20 @@ function inventory(): Site[] {
   const out: Site[] = [];
   for (const file of files(SRC)) {
     const text = fs.readFileSync(file, "utf8");
-    if (!text.includes("invoicePayment")) continue;
+    if (!text.includes("invoicePayment") && !text.includes("createPaymentRowInTx")) continue;
     const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
     const rel = path.relative(SRC, file).split(path.sep).join("/");
     const visitMethod = (owner: string, m: ts.Node, name: string) => {
       const creates: Array<{ node: ts.Node; receiver: string }> = [];
       const updates: Array<{ node: ts.Node; receiver: string }> = [];
       const walk = (n: ts.Node) => {
+        // W-1503 K2a: `createPaymentRowInTx(<client>, ...)` is a create whose receiver is its first argument.
+        if (
+          ts.isCallExpression(n) &&
+          n.expression.getText(sf) === "createPaymentRowInTx" &&
+          n.arguments[0]
+        )
+          creates.push({ node: n, receiver: n.arguments[0].getText(sf).replace(/\s+/g, "") });
         if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
           const callee = n.expression.getText(sf).replace(/\s+/g, "");
           const c = callee.match(/^(.*)\.invoicePayment\.(create|createMany|upsert)$/);

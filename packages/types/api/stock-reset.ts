@@ -61,6 +61,8 @@ export const STOCK_RESET_LIMITS = {
   previewSample: 20,
   /** The largest target, in pieces. */
   maxTargetPieces: 9_999_999,
+  /** Minutes of no progress after which an unfinished reset session is a stale orphan (R4); the next reset finishes or discards it. */
+  staleMinutes: 10,
 } as const;
 
 /** The preview request (`POST /inventory/stock-resets/preview`). */
@@ -115,4 +117,43 @@ export interface StockResetPreview {
   unitOptions: StockResetUnitOption[];
   sample: StockResetSampleRow[];
   lastReset: { at: string; byName: string | null } | null;
+}
+
+/** The apply request (`POST /inventory/stock-resets`): the preview's body plus the id, the reason and the preview's token. */
+export interface StockResetApplyRequest extends StockResetPreviewRequest {
+  /** A fresh UUID v4 per attempt; it becomes the id of the reset's count session, so a retry names the same reset. */
+  requestId: string;
+  /** Why the stock is reset (3 to 200 characters); kept in the audit trail. */
+  reason: string;
+  previewToken: string;
+}
+
+/** Why a product the reset covered was skipped at the commit (it can no longer be reset), with its name when known. */
+export interface StockResetSkippedProduct {
+  productId: string;
+  name?: string;
+  reason: "PRODUCT_DELETED" | "PRODUCT_IS_FAMILY" | "PRODUCT_INACTIVE";
+}
+
+/**
+ * What an apply did. `applied` = movements written (products whose stock really changed); `previewedCount` = the products the
+ * preview token covered, so the screen can say "N of M" when some were skipped, deleted or already at the target.
+ */
+export interface StockResetApplyOutcome {
+  sessionId: string;
+  applied: number;
+  previewedCount: number;
+  skippedProducts: StockResetSkippedProduct[];
+  /** Products left out because another open count holds them (the count's name is on each row). */
+  openCounts: StockResetOpenCount[];
+  /** True when this id had already been applied: nothing new was written. */
+  alreadyCommitted?: boolean;
+  /** Earlier resets of this business that stopped part-way and were older than the stale limit, with what became of each. */
+  staleResets?: StockResetStaleOutcome[];
+}
+
+/** FINISHED: it had stock movements, so this reset completed it. DISCARDED: it had none. LEFT: the caller may not reset its scope. */
+export interface StockResetStaleOutcome {
+  sessionId: string;
+  result: "FINISHED" | "DISCARDED" | "LEFT";
 }

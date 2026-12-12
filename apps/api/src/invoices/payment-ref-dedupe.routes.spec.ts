@@ -50,6 +50,7 @@ describe("the staff payment routes pass the staff flag to the service", () => {
     const dto = { amount: 10, method: "CHECK", reference: "R-1", recordAnyway: true } as never;
     await c.recordPayment("inv-1", dto, user, "key-1");
     expect(service.recordPayment).toHaveBeenCalledWith("inv-1", dto, {
+      by: { via: "STAFF", userId: "user-1" },
       idempotencyKey: "key-1",
       refDedupe: { actor: "user-1", role: "OPERATOR", recordAnyway: true },
     });
@@ -61,6 +62,7 @@ describe("the staff payment routes pass the staff flag to the service", () => {
     const dto = { customerId: "c1", totalAmount: 10, recordAnyway: true } as never;
     await c.recordStandalonePayment(dto, user, "key-2");
     expect(service.recordStandalonePayment).toHaveBeenCalledWith(dto, {
+      by: { via: "STAFF", userId: "user-1" },
       source: "STAFF_ALLOCATION",
       allocationCheck: "SEEN_MATCHES",
       actor: "user-1",
@@ -76,7 +78,7 @@ describe("the staff payment routes pass the staff flag to the service", () => {
     await (c as any).approve("req-1", user, { recordAnyway: true });
     expect(service.approve).toHaveBeenCalledWith(
       "req-1",
-      { id: "user-1", username: undefined },
+      { id: "user-1", username: undefined, role: "OPERATOR", impersonatedBy: undefined },
       { actor: "user-1", role: "OPERATOR", recordAnyway: true },
     );
   });
@@ -97,9 +99,12 @@ describe("the staff payment routes pass the staff flag to the service", () => {
     const c = new BookkeepingController(service as never);
     const dto = { amount: 10, method: "CHECK", recordAnyway: true } as never;
     await c.recordPayment("inv-1", dto, user);
-    expect(service.recordPayment).toHaveBeenCalledWith("inv-1", dto, {
-      refDedupe: { actor: "user-1", role: "OPERATOR", recordAnyway: true },
-    });
+    expect(service.recordPayment).toHaveBeenCalledWith(
+      "inv-1",
+      dto,
+      { via: "STAFF", userId: "user-1" },
+      { refDedupe: { actor: "user-1", role: "OPERATOR", recordAnyway: true } },
+    );
   });
 });
 

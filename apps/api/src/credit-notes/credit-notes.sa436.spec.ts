@@ -1,4 +1,5 @@
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { NotFoundException } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { UserRole } from "@prisma/client";
@@ -80,7 +81,12 @@ describe("CreditNotesService — SA-436 credit auto-apply off, exclusion and app
       prisma.invoice.findUnique.mockResolvedValue(openInvoice("inv-1", 100));
       prisma.creditNote.findMany.mockResolvedValue([note("cn-a", 50, "2026-01-01")]);
 
-      const res = await service.autoApplyOldestCreditsInTx(prisma as any, "inv-1", "c1");
+      const res = await service.autoApplyOldestCreditsInTx(
+        prisma as any,
+        "inv-1",
+        "c1",
+        TEST_RECORDER,
+      );
 
       expect(res).toEqual({ applied: 0, invoiceStatus: null });
       expect(prisma.tenantConfig.findUnique).toHaveBeenCalledWith({
@@ -98,7 +104,12 @@ describe("CreditNotesService — SA-436 credit auto-apply off, exclusion and app
       prisma.invoice.findUnique.mockResolvedValue(openInvoice("inv-1", 100));
       prisma.creditNote.findMany.mockResolvedValue([note("cn-a", 50, "2026-01-01")]);
 
-      const res = await service.autoApplyOldestCreditsInTx(prisma as any, "inv-1", "c1");
+      const res = await service.autoApplyOldestCreditsInTx(
+        prisma as any,
+        "inv-1",
+        "c1",
+        TEST_RECORDER,
+      );
 
       expect(res.applied).toBe(0);
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
@@ -109,7 +120,7 @@ describe("CreditNotesService — SA-436 credit auto-apply off, exclusion and app
       prisma.invoice.findUnique.mockResolvedValue(openInvoice("inv-1", 100));
       prisma.creditNote.findMany.mockResolvedValue([]);
 
-      await service.autoApplyOldestCreditsInTx(prisma as any, "inv-1", "c1");
+      await service.autoApplyOldestCreditsInTx(prisma as any, "inv-1", "c1", TEST_RECORDER);
 
       expect(prisma.creditNote.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -129,7 +140,12 @@ describe("CreditNotesService — SA-436 credit auto-apply off, exclusion and app
         { creditNoteId: "cn-a", invoiceId: "inv-1" },
       ]);
 
-      const res = await service.autoApplyOldestCreditsInTx(prisma as any, "inv-1", "c1");
+      const res = await service.autoApplyOldestCreditsInTx(
+        prisma as any,
+        "inv-1",
+        "c1",
+        TEST_RECORDER,
+      );
 
       expect(prisma.creditNoteApplyBlock.findMany).toHaveBeenCalledWith({
         where: { invoiceId: { in: ["inv-1"] } },
@@ -151,7 +167,7 @@ describe("CreditNotesService — SA-436 credit auto-apply off, exclusion and app
         customerId: "c1",
       });
 
-      await service.applyToInvoice("cn-a", "inv-1");
+      await service.applyToInvoice("cn-a", "inv-1", TEST_RECORDER);
 
       expect(prisma.invoicePayment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ creditNoteId: "cn-a", autoApplied: false }),
@@ -184,7 +200,7 @@ describe("CreditNotesService — SA-436 credit auto-apply off, exclusion and app
         Promise.resolve(openInvoice(args.where.id, 100)),
       );
 
-      const res = await service.settleOrderCreditsInTx(prisma as any, "order-1");
+      const res = await service.settleOrderCreditsInTx(prisma as any, "order-1", TEST_RECORDER);
 
       expect(res.applied).toBe(20);
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);

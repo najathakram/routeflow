@@ -149,12 +149,13 @@ describe("U22: one name for the figure on the customer page", () => {
 
 describe("A-4: a host of OpenBalanceButton never hides its rows on a background refresh", () => {
   // Closing the sheet refreshes ["reports"]; a `isLoading || isFetching ?` gate unmounts the tapped figure and drops focus.
-  // AR aging and Customer Balance Summary moved to `isLoading ?`. The 13 left on the reports page host no button; a report
-  // moving to `isLoading` lowers the 13. The pin only shrinks. W-1503 H-2b: Refund History moved out to
-  // components/RefundHistoryReport.tsx with its gate (14 -> 13); it hosts no OpenBalanceButton.
+  // AR aging and Customer Balance Summary moved to `isLoading ?`. The 12 left on the reports page host no button; a report
+  // moving to `isLoading` lowers the 12. The pin only shrinks. W-1503 H-2b: Refund History moved out to
+  // components/RefundHistoryReport.tsx with its gate (14 -> 13); it hosts no OpenBalanceButton. 662 S1: Bad Debts moved to
+  // finance/reports/_components/BadDebtsReport.tsx with its gate (13 -> 12).
   const GATE = /isLoading \|\| isFetching \?/g;
-  it("the reports page keeps exactly 13 isLoading || isFetching gates", () => {
-    expect(read("app/(dashboard)/finance/reports/page.tsx").match(GATE)?.length ?? 0).toBe(13);
+  it("the reports page keeps exactly 12 isLoading || isFetching gates", () => {
+    expect(read("app/(dashboard)/finance/reports/page.tsx").match(GATE)?.length ?? 0).toBe(12);
   });
   it.each([
     "app/(dashboard)/customers/[id]/page.tsx",

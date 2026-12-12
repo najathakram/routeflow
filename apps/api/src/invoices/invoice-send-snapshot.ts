@@ -1,4 +1,5 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { SYSTEM_RECORDER } from "./payment-row-writer";
 import { InvoiceStatus, type Prisma } from "@prisma/client";
 import { lockCreditsForSend } from "../credit-notes/credit-note-locks";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
@@ -116,7 +117,7 @@ export async function runSendCredits(
   // if it already ran (e.g. at order-create time). The explicitIds exclusion below is deliberately KEPT: settling an
   // explicit intent doesn't change that the sweep must still never override it.
   if (row.orderId) {
-    await creditNotes.settleOrderCreditsInTx(tx, row.orderId);
+    await creditNotes.settleOrderCreditsInTx(tx, row.orderId, SYSTEM_RECORDER);
   }
   // An operator's EXPLICIT-amount order selection must not be overridden by the oldest-first sweep; null-amount intents
   // are already settled and clamp to 0.
@@ -128,7 +129,7 @@ export async function runSendCredits(
         })
       ).map((r: any) => r.creditNoteId)
     : [];
-  return creditNotes.autoApplyOldestCreditsInTx(tx, id, row.customerId, {
+  return creditNotes.autoApplyOldestCreditsInTx(tx, id, row.customerId, SYSTEM_RECORDER, {
     excludeCreditNoteIds: explicitIds,
   });
 }

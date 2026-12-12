@@ -23,6 +23,7 @@ import { MAX_ALLOCATION_ROWS } from "@routeflow/pricing";
 import type { KeyedWriterOpts, PaymentKeyRefs } from "../payment-idempotency";
 import type { AllocationCheck } from "../allocation-guard";
 import type { HandSplitMode } from "../payment-allocation.service";
+import type { PaymentRecorder } from "../payment-row-writer";
 import type { PermissionPrincipal } from "../../auth/permissions/operator-permissions.service";
 import { StripHtml } from "../../common/transforms/strip-html.transform";
 import { RestrictionAckDto } from "../../selling-restrictions/dto/restriction-ack.dto";
@@ -122,6 +123,8 @@ export class CreateInvoiceDto extends RestrictionAckDto {
 
 /** Internal options of `recordPayment` (never part of a request body). SA-824: + the key's hooks. */
 export interface RecordPaymentOpts extends KeyedWriterOpts<any> {
+  /** W-1503 K2a: who is recording (`recorderOf(user, surface)`). Required, no default: the caller states it. */
+  by: PaymentRecorder;
   /** The split counter tender's leg group (uuidv5 of orderId:legIndex), written IN the payment's create. */
   paymentGroupId?: string;
 }
@@ -141,6 +144,8 @@ export type StandalonePaymentSource = "STAFF_ALLOCATION" | "STRIPE_SETTLE";
 /** Internal options of `recordStandalonePayment` (never part of a request body). SA-824: + the key's hooks. */
 export interface StandalonePaymentOpts extends KeyedWriterOpts<StandalonePaymentResult> {
   source: StandalonePaymentSource;
+  /** W-1503 K2a: who is recording (`recorderOf(user, surface)`). Required, no default; kept apart from `actor` below. */
+  by: PaymentRecorder;
   /**
    * W-1471 A2 (SA-1549): how the allocation list is checked against the fresh balances read under the lock. Required,
    * no default, never derived from `source`. SEEN_MATCHES (the staff route): each row's `seenBalance` must equal

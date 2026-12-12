@@ -35,6 +35,7 @@
 - api `apps/api/src/tracked-categories/` (11 files)
 - api `apps/api/src/units/` (9 files)
 - api `apps/api/src/users/` (15 files)
+- web `apps/web/components/customers/` (1 files)
 - web `apps/web/components/record-kit/` (1 files)
 - web `apps/web/components/restrictions/` (6 files)
 - mobile `apps/mobile/components/charts/` (1 files)

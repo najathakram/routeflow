@@ -78,6 +78,8 @@ async function main() {
           method: "OTHER",
           reference: "zoho-import",
           notes: "Backfilled from Zoho import — payment recorded in Zoho",
+          recordedById: null, // W-1503 K2a: a script is SYSTEM
+          recordedVia: "SYSTEM",
           createdAt: inv.paidAt || inv.issueDate || new Date(),
         },
       });

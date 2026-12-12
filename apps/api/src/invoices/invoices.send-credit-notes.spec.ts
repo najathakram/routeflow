@@ -44,6 +44,7 @@ import { CheckStatus, InvoiceStatus, NotificationEvent, UserRole } from "@prisma
 import { computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
+import { SYSTEM_RECORDER } from "./payment-row-writer";
 
 const mockCompressDocument = compressDocument as jest.Mock;
 
@@ -294,6 +295,7 @@ describe("InvoicesService", () => {
         expect.anything(),
         "i2",
         "c2",
+        SYSTEM_RECORDER,
         { excludeCreditNoteIds: ["cn-explicit-1", "cn-explicit-2"] },
       );
     });

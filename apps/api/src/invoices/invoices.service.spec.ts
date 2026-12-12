@@ -21,6 +21,7 @@ jest.mock("../storage/compress.util", () => ({
 // Row 752: a re-referenced edit takes the payment-ref lock; no DB here (real lock: payment-edit-ref.db.spec.ts R7)
 jest.mock("../common/db-locks", () => require("../common/testing/pass-through-locks").locks());
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { InvoicesService, addCalendarDays } from "./invoices.service";
 import { startOfCalendarDay } from "../common/calendar-date";
@@ -56,6 +57,7 @@ const rowsOf = (items: any) =>
 import * as checkBounce from "./check-bounce";
 import { withAfterCommit as openTx } from "../common/after-commit";
 import { keptCreditOff } from "./testing/kept-credit-off";
+import { SYSTEM_RECORDER } from "./payment-row-writer";
 
 // W-1473 C3: these pins drive setCheckStatus's own clicked-row path on a mocked client (rows without relations), so the
 // whole-check plan is off here (the same transaction, no customer lock, a null plan); check-bounce.db.spec.ts and
@@ -77,6 +79,7 @@ describe("InvoicesService", () => {
   /** SA-1124 PR-1b: a staff allocation names its payment source (the review gate's required discriminant). */
   const staffPay = (dto: object) =>
     service.recordStandalonePayment(dto as any, {
+      by: TEST_RECORDER,
       source: "STAFF_ALLOCATION",
       allocationCheck: "SEEN_MATCHES",
     });
@@ -2152,6 +2155,7 @@ describe("InvoicesService", () => {
       expect(mockCreditNotes.settleOrderCreditsInTx).toHaveBeenCalledWith(
         expect.anything(),
         "ord-credit",
+        SYSTEM_RECORDER,
         "test-tenant",
       );
     });
@@ -3280,6 +3284,28 @@ describe("InvoicesService", () => {
     });
   });
 
+  // W-1909 PR-2: the customer-move refusals only say "void it" where this guard lets a void through.
+  describe("voidInvoice — which paid invoices a void accepts (W-1909 PR-2, the move's next step)", () => {
+    const paid = (payments: unknown[]) =>
+      prisma.invoice.findUnique.mockResolvedValue({
+        id: "inv-w1909",
+        status: InvoiceStatus.PAID,
+        orderId: null,
+        payments,
+      });
+    it.each(["CASH", "CHECK", "CARD"])("refuses an invoice with %s money on it", async (method) => {
+      paid([{ method, amount: 25, status: "PAID" }]);
+      await expect(service.voidInvoice("inv-w1909", TILL_ADMIN)).rejects.toThrow(
+        /Reverse or refund those payments first/,
+      );
+    });
+    it("lets a credit-only invoice through the guard (it reaches the void transaction)", async () => {
+      paid([{ method: "CREDIT_NOTE", amount: 25, status: "PAID" }]);
+      prisma.tenantTransaction.mockRejectedValueOnce(new Error("REACHED_TX"));
+      await expect(service.voidInvoice("inv-w1909", TILL_ADMIN)).rejects.toThrow("REACHED_TX");
+    });
+  });
+
   // PR-2 review (routeflow-Lead, 2026-09-16) REG: deletePayment and voidPayment took
   // no Invoice lock at all — a concurrent updatePayment/recordPayment (which DO lock)
   // on the same invoice could deadlock against them, or race on a stale balance read.
@@ -3535,6 +3561,8 @@ describe("InvoicesService", () => {
           bouncedAt: expect.any(Date),
           nsfFeeAmount: 25,
           status: "VOID",
+          voidReason: "BOUNCED",
+          voidedById: "spec-admin",
         },
       });
       expect(prisma.invoiceItem.create).toHaveBeenCalledWith({
@@ -3777,7 +3805,9 @@ describe("InvoicesService", () => {
     });
 
     it("stamps checkStatus RECORDED when method is CHECK", async () => {
-      await service.recordPayment("inv-1", { amount: 100, method: "CHECK" } as any);
+      await service.recordPayment("inv-1", { amount: 100, method: "CHECK" } as any, {
+        by: TEST_RECORDER,
+      });
 
       expect(prisma.invoicePayment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ checkStatus: CheckStatus.RECORDED }),
@@ -3785,7 +3815,9 @@ describe("InvoicesService", () => {
     });
 
     it("leaves checkStatus null when method is not CHECK", async () => {
-      await service.recordPayment("inv-1", { amount: 100, method: "CASH" } as any);
+      await service.recordPayment("inv-1", { amount: 100, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+      });
 
       expect(prisma.invoicePayment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ checkStatus: null }),
@@ -4272,7 +4304,17 @@ describe("InvoicesService", () => {
   describe("recordDeliveryPaymentInTx (driver Collect payment)", () => {
     // SA-967 / SA-1029: the catalog slot then the base-label slot (null = none) sit between the method and the ctx
     const payInTx = (orders: string[], amount: number, method: any, ctx?: any) =>
-      service.recordDeliveryPaymentInTx(prisma as any, q, orders, amount, method, null, null, ctx);
+      service.recordDeliveryPaymentInTx(
+        prisma as any,
+        q,
+        orders,
+        amount,
+        method,
+        null,
+        null,
+        TEST_RECORDER,
+        ctx,
+      );
 
     const inv = (over: any = {}) => ({
       id: "inv-1",
@@ -5570,6 +5612,7 @@ describe("InvoicesService", () => {
       expect(mockCreditNotes.settleOrderCreditsInTx).toHaveBeenCalledWith(
         txClient,
         "ord-b85",
+        SYSTEM_RECORDER,
         "test-tenant",
       );
     });
@@ -5723,10 +5766,14 @@ describe("InvoicesService", () => {
           payments: [],
         });
 
-        const result = (await service.recordPayment("inv-1", {
-          amount: 100,
-          method: "CASH",
-        } as any)) as any;
+        const result = (await service.recordPayment(
+          "inv-1",
+          {
+            amount: 100,
+            method: "CASH",
+          } as any,
+          { by: TEST_RECORDER },
+        )) as any;
 
         expect(result.createdPaymentId).toBe("pay-new-1");
         // Existing consumers reading Invoice fields off the response are unaffected.
@@ -5754,7 +5801,9 @@ describe("InvoicesService", () => {
         // this $80 payment sailed through. After PR-2: remainingCapacity reserves
         // the $30 DRAFT too, so only $70 remains and this must be refused.
         await expect(
-          service.recordPayment("inv-cap", { amount: 120, method: "CASH" } as any),
+          service.recordPayment("inv-cap", { amount: 120, method: "CASH" } as any, {
+            by: TEST_RECORDER,
+          }),
         ).rejects.toThrow(BadRequestException);
         expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
       });
@@ -5778,7 +5827,9 @@ describe("InvoicesService", () => {
         });
 
         await expect(
-          service.recordPayment("inv-cap-2", { amount: 70, method: "CASH" } as any),
+          service.recordPayment("inv-cap-2", { amount: 70, method: "CASH" } as any, {
+            by: TEST_RECORDER,
+          }),
         ).resolves.toBeDefined();
         // F03/R1 status discipline is unchanged: the recomputed status still funds
         // off CONFIRMED (PAID) only, so the DRAFT sibling contributes nothing to it.
@@ -5800,7 +5851,9 @@ describe("InvoicesService", () => {
         });
 
         await expect(
-          service.recordPayment("inv-cap-3", { amount: 120, method: "CASH" } as any),
+          service.recordPayment("inv-cap-3", { amount: 120, method: "CASH" } as any, {
+            by: TEST_RECORDER,
+          }),
         ).rejects.toThrow(/exceeds remaining balance of 100.00/);
       });
 
@@ -5814,7 +5867,9 @@ describe("InvoicesService", () => {
         });
 
         await expect(
-          service.recordPayment("inv-cap-4", { amount: 10, method: "CASH" } as any),
+          service.recordPayment("inv-cap-4", { amount: 10, method: "CASH" } as any, {
+            by: TEST_RECORDER,
+          }),
         ).rejects.toThrow(/already fully paid/i);
       });
     });
@@ -6051,11 +6106,15 @@ describe("InvoicesService", () => {
     it("recordPayment stores a post-dated settlement without clamping it to today", async () => {
       seedInvoiceForPayment();
 
-      await service.recordPayment("inv-1", {
-        amount: 100,
-        method: "CHECK",
-        settledAt: futureSettlement,
-      } as any);
+      await service.recordPayment(
+        "inv-1",
+        {
+          amount: 100,
+          method: "CHECK",
+          settledAt: futureSettlement,
+        } as any,
+        { by: TEST_RECORDER },
+      );
 
       expect(prisma.invoicePayment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ settledAt: new Date(futureSettlement) }),
@@ -6065,7 +6124,9 @@ describe("InvoicesService", () => {
     it("recordPayment leaves settledAt null when the bank date is unknown", async () => {
       seedInvoiceForPayment();
 
-      await service.recordPayment("inv-1", { amount: 100, method: "CASH" } as any);
+      await service.recordPayment("inv-1", { amount: 100, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+      });
 
       expect(prisma.invoicePayment.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ settledAt: null }),
@@ -6374,7 +6435,7 @@ describe("InvoicesService", () => {
             method: "CASH",
             allocations: [{ invoiceId: "inv-1", amount: 80 }],
           } as any,
-          { source: "STAFF_ALLOCATION", allocationCheck: "WITHIN_BALANCE" },
+          { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "WITHIN_BALANCE" },
         );
 
       // Two concurrent $80 payments against a $100 invoice. Without the row lock, both read
@@ -8994,7 +9055,9 @@ describe("InvoicesService", () => {
       // shared counter row — a resolved promise where BadRequestException is
       // expected, not an unresolved import or a stub.
       await expect(
-        service.recordPayment("inv-b269-4", { amount: 100, method: "CASH" } as any),
+        service.recordPayment("inv-b269-4", { amount: 100, method: "CASH" } as any, {
+          by: TEST_RECORDER,
+        }),
       ).rejects.toBeInstanceOf(BadRequestException);
       // Refused BEFORE the counter is touched: no number is burnt on the refusal.
       expect(prisma.paymentCounter.upsert).not.toHaveBeenCalled();
@@ -9030,7 +9093,9 @@ describe("InvoicesService", () => {
       seedInvoiceAndUpdate("inv-b269-6");
       prisma.paymentCounter.upsert.mockResolvedValue({ id: "qa269e", next: 2 });
 
-      await service.recordPayment("inv-b269-6", { amount: 100, method: "CASH" } as any);
+      await service.recordPayment("inv-b269-6", { amount: 100, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+      });
 
       // Without the explicit `tenantId` the row lands tenant-less whenever the
       // callback gets a raw (unwrapped) client — the legacy shape
@@ -9156,7 +9221,7 @@ describe("InvoicesService", () => {
       expect(where).toEqual({ id: "adv-1" });
       expect(data.notes).toMatch(/^edited note\nREVERSED .*: /);
       expect(prisma.advancePayment.findMany).toHaveBeenCalledWith({
-        where: { reference: "RUN:run-1:STOP:stop-1" },
+        where: { reference: "RUN:run-1:STOP:stop-1", sourcePaymentId: null },
       });
     });
 

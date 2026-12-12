@@ -3,11 +3,14 @@
  * that compares what the file says with what would be staged, per customer and overall, per sign, to the cent. Pure: no
  * database. Synthetic `acme` rows only.
  */
+import { ConflictException } from "@nestjs/common";
+import { LEGACY_IMPORT_SWITCH_ENV } from "../stage/legacy-import-switch";
 import type { StageIssueInput } from "../stage/stage-types";
 import { csvCell } from "../testing/synthetic-sales-file";
 import { readOpenItems } from "./open-items-profile";
 import { reconcileOpenItems } from "./open-items-reconcile";
 import { toOpenItemRow } from "./open-items-rows";
+import { OPENING_ITEMS_NOTICE, OpeningItemsService } from "./opening-items.service";
 
 const HEADERS = ["Customer", "Number", "Date", "Due Date", "Open Balance", "Original Amount"];
 const csv = (rows: string[][], headers = HEADERS) =>
@@ -118,6 +121,9 @@ describe("IF-3a open items: read", () => {
     const r = await read([["Acme Foods", "1004", "12/21/2026", "12/31/2026", "9.00", ""]]);
     expect(r.items).toEqual([]);
     expect(r.issues.map((i) => [i.severity, i.code])).toEqual([["ERROR", "AFTER_CUTOVER"]]);
+    expect(r.issues[0]!.message).toBe(
+      "Dated December 21, 2026, after your start date of November 30, 2026. Skipped: enter it in RouteFlow.",
+    );
   });
 
   it("an open balance of 0.00 is counted and skipped, never a 0.00 document", async () => {
@@ -132,6 +138,8 @@ describe("IF-3a open items: read", () => {
       readOpenItems(csv([["x"]], ["Invoice Number"]), { cutoverDate: "2026-11-30" }),
     ).rejects.toMatchObject({
       code: "UNKNOWN_SHAPE",
+      message:
+        "This report needs the columns Customer, Number, Date, Due Date and Open Balance. Missing: Customer, Date, Due Date, Open Balance.",
     });
   });
 });
@@ -384,7 +392,7 @@ describe("W-1437 PR-5: opening parse", () => {
 
   describe("a blank-number payment is held with a release", () => {
     const PAY_TEXT =
-      "This payment of 25.00 from Acme Foods dated 3/25/2026 has no reference number, so it is held. Give it a reference number in QuickBooks and upload the file again.";
+      "This payment of 25.00 from Acme Foods dated 3/25/2026 has no reference number, so it is held. Give it a reference number in your accounting software and upload the file again.";
     const pay = (date = "3/25/2026", amount = "-25.00") => ["Acme Foods", "", date, "", amount, ""];
 
     it("is an ERROR issue that asks for a reference, never staged and never given a key", async () => {
@@ -410,6 +418,9 @@ describe("W-1437 PR-5: opening parse", () => {
     it("a blank-number debit is still BLANK_DOCUMENT_NUMBER", async () => {
       const r = await read([pay("3/25/2026", "25.00")]);
       expect(codes(r, "BLANK_DOCUMENT_NUMBER")).toHaveLength(1);
+      expect(codes(r, "BLANK_DOCUMENT_NUMBER")[0]!.message).toBe(
+        "No document number. Add one in your accounting software and export again.",
+      );
       expect(codes(r, "OPEN_ITEM_UNNUMBERED_PAYMENT")).toEqual([]);
     });
 
@@ -488,5 +499,110 @@ describe("W-1437 PR-5: opening parse", () => {
       expect(w[0]).toMatchObject({ severity: "WARNING" });
       expect(r.sourceRows).toEqual([]);
     });
+  });
+});
+
+describe("W-1437 staff wording of the opening-balances steps", () => {
+  it("a staged opening batch says it is ready to review and that nothing is in the books", () => {
+    expect(OPENING_ITEMS_NOTICE).toBe(
+      "Ready to review. Nothing is in your books yet. Check the held items, then post from the Balances step.",
+    );
+  });
+
+  it("an unanswered date question says nothing was saved yet (W-1938)", async () => {
+    const prev = process.env[LEGACY_IMPORT_SWITCH_ENV];
+    process.env[LEGACY_IMPORT_SWITCH_ENV] = "true";
+    try {
+      const prisma = { getTenantId: () => "t-1", tenantTransaction: jest.fn() };
+      const features = { getEffectiveMode: jest.fn(async () => "on") };
+      const svc = new OpeningItemsService(prisma as any, features as any);
+      const attempt = svc.upload(
+        "u-1",
+        { cutoverDate: "2026-11-30" },
+        {
+          bytes: csv([
+            ["Acme Foods", "3001", "01/02/2026", "03/04/2026", "10.00", ""],
+            ["Acme Foods", "3002", "02/03/2026", "", "20.00", ""],
+          ]),
+          fileName: "acme-open.csv",
+        },
+      );
+      await expect(attempt).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: "LEGACY_IMPORT_DATE_ORDER",
+          message: "How are dates written in this file? Nothing was saved from this file yet.",
+        }),
+      });
+      expect(prisma.tenantTransaction).not.toHaveBeenCalled();
+    } finally {
+      if (prev === undefined) delete process.env[LEGACY_IMPORT_SWITCH_ENV];
+      else process.env[LEGACY_IMPORT_SWITCH_ENV] = prev;
+    }
+  });
+
+  it("a self-contradicting date file says nothing was saved yet, and opens no transaction (W-1938)", async () => {
+    const prev = process.env[LEGACY_IMPORT_SWITCH_ENV];
+    process.env[LEGACY_IMPORT_SWITCH_ENV] = "true";
+    try {
+      const prisma = { getTenantId: () => "t-1", tenantTransaction: jest.fn() };
+      const features = { getEffectiveMode: jest.fn(async () => "on") };
+      const svc = new OpeningItemsService(prisma as any, features as any);
+      const attempt = svc.upload(
+        "u-1",
+        { cutoverDate: "2026-11-30" },
+        {
+          bytes: csv([
+            ["Acme Foods", "3001", "25/03/2026", "", "10.00", ""],
+            ["Acme Foods", "3002", "03/25/2026", "", "20.00", ""],
+          ]),
+          fileName: "acme-open.csv",
+        },
+      );
+      await expect(attempt).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: "LEGACY_IMPORT_DATE_CONFLICT",
+          message: expect.stringMatching(/Nothing was saved from this file yet\.$/),
+        }),
+      });
+      expect(prisma.tenantTransaction).not.toHaveBeenCalled();
+    } finally {
+      if (prev === undefined) delete process.env[LEGACY_IMPORT_SWITCH_ENV];
+      else process.env[LEGACY_IMPORT_SWITCH_ENV] = prev;
+    }
+  });
+
+  it("an upload after the balances are posted points at the customer's page", async () => {
+    const prev = process.env[LEGACY_IMPORT_SWITCH_ENV];
+    process.env[LEGACY_IMPORT_SWITCH_ENV] = "true";
+    try {
+      const tx = {
+        $executeRaw: jest.fn(async () => 0),
+        customer: { findMany: jest.fn(async () => []) },
+        importExternalRef: { findMany: jest.fn(async () => []) },
+        legacyImportBatch: { findFirst: jest.fn(async () => ({ id: "b-9", status: "CONFIRMED" })) },
+        legacyImportFile: { findFirst: jest.fn(async () => null) },
+      };
+      const prisma = {
+        getTenantId: () => "t-1",
+        tenantTransaction: jest.fn(async (fn: any) => fn(tx)),
+      };
+      const features = { getEffectiveMode: jest.fn(async () => "on") };
+      const svc = new OpeningItemsService(prisma as any, features as any);
+      const attempt = svc.upload(
+        "u-1",
+        { cutoverDate: "2026-11-30" },
+        { bytes: csv(ABC), fileName: "acme-open.csv" },
+      );
+      await expect(attempt).rejects.toBeInstanceOf(ConflictException);
+      await expect(attempt).rejects.toMatchObject({
+        response: expect.objectContaining({
+          message:
+            "Opening balances are already posted. Add a missed invoice from the customer's page.",
+        }),
+      });
+    } finally {
+      if (prev === undefined) delete process.env[LEGACY_IMPORT_SWITCH_ENV];
+      else process.env[LEGACY_IMPORT_SWITCH_ENV] = prev;
+    }
   });
 });

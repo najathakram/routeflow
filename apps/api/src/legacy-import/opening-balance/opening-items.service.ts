@@ -32,10 +32,12 @@ import {
 import { reconcileOpenItems, signedCents, type OpenItemsReconcile } from "./open-items-reconcile";
 import { toOpenItemRow } from "./open-items-rows";
 import { bindOpeningCustomers } from "./opening-binding";
+import { NOTHING_SAVED_MESSAGE } from "../parse/staff-wording";
 
 /** IF-3a: the tenant key that turns the opening-balances step on (a config row; unset = off). */
 export const OPENING_BALANCES_FEATURE = "import_opening_balances";
-export const OPENING_ITEMS_NOTICE = "Staged, not posted: customers do not see this yet";
+export const OPENING_ITEMS_NOTICE =
+  "Ready to review. Nothing is in your books yet. Check the held items, then post from the Balances step.";
 
 const dead = [...DEAD_BATCH_STATUSES];
 
@@ -122,7 +124,9 @@ export class OpeningItemsService {
       if (!(e instanceof LegacyParseError)) throw e;
       throw new BadRequestException({
         code: PARSE_ERROR_CODES[e.code] ?? API_ERROR_CODES.LEGACY_IMPORT_FILE_INVALID,
-        message: e.message,
+        message: e.code.startsWith("DATE_ORDER")
+          ? `${e.message} ${NOTHING_SAVED_MESSAGE}`
+          : e.message,
       });
     }
     const sha = createHash("sha256").update(file.bytes).digest("hex");
@@ -165,7 +169,8 @@ export class OpeningItemsService {
       if (live?.status === "CONFIRMED") {
         throw new ConflictException({
           code: API_ERROR_CODES.LEGACY_IMPORT_BATCH_STATE,
-          message: "The opening balances were already confirmed; add a late item one at a time.",
+          message:
+            "Opening balances are already posted. Add a missed invoice from the customer's page.",
         });
       }
       const batch = live

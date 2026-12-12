@@ -1,7 +1,16 @@
 import {
+  INVOICE_CUSTOMER_MOVE_ON_THE_ROAD_MESSAGE,
+  INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES,
+  invoiceCustomerMoveNeedsReason,
+} from "@routeflow/types";
+import {
+  MOVE_ON_THE_ROAD_MESSAGE,
   MOVE_REFUSAL_COPY,
+  isOnTheRoad,
+  moveNeedsReason,
   customerMoveRefusal,
   orderAdmits,
+  orderRefusalDetail,
   type CustomerMoveFacts,
   type MoveOrderFacts,
 } from "./invoice-customer-move";
@@ -28,6 +37,15 @@ const ADMITTED: MoveOrderFacts = {
   batch: null,
 };
 
+/** W-1913 PR-B: a delivered order on the only (finished) stop of a finished run. */
+const DONE_STOP = { status: "COMPLETED", runStatus: "COMPLETED", orderCount: 1 };
+const ROUTED: MoveOrderFacts = {
+  ...ADMITTED,
+  routeRunId: "r1",
+  routeRunStopId: "s1",
+  stop: DONE_STOP,
+};
+
 const facts = (
   order: MoveOrderFacts | null,
   over: Partial<CustomerMoveFacts> = {},
@@ -38,6 +56,10 @@ const facts = (
   orderId: order ? "o1" : null,
   deliveryBatchId: null,
   livePayments: 0,
+  actorIsAdmin: false,
+  anyPaymentRows: false,
+  nsfFeeLine: false,
+  sharedReceiptRows: 0,
   creditMemoLinks: 0,
   openPayRequests: 0,
   invoiceGroupId: null,
@@ -53,6 +75,8 @@ const facts = (
     deleted: false,
     supplierOnly: false,
     walkIn: false,
+    inactive: false,
+    name: "Acme",
   },
   totalsWouldChange: false,
   filedPeriod: false,
@@ -108,4 +132,148 @@ describe("orderAdmits (W-1854)", () => {
     expect(MOVE_REFUSAL_COPY.FILED_PERIOD.nextStep).toBe("VOID_INVOICE");
     expect(MOVE_REFUSAL_COPY.FILED_PERIOD.message).toMatch(/void it/i);
   });
+});
+
+/** W-1909 PR-2 (T18): the refusal says which rule of the order failed, so the screen can say what to do next. */
+describe("orderRefusalDetail (W-1909 PR-2)", () => {
+  it.each<[string, Partial<MoveOrderFacts>, string]>([
+    ["PENDING", { status: "PENDING" }, "ORDER_STATUS"],
+    ["a second live invoice", { otherLiveInvoices: 1 }, "OTHER_INVOICE"],
+    ["a route run", { routeRunId: "r1" }, "ROUTE"],
+    ["a route stop", { routeRunStopId: "s1" }, "ROUTE"],
+    [
+      "a batch with a stop",
+      { batch: { routeRunStopId: "s1", otherInvoices: 0 } },
+      "DELIVERY_BATCH",
+    ],
+    ["a shared batch", { batch: { routeRunStopId: null, otherInvoices: 1 } }, "DELIVERY_BATCH"],
+    ["a counter sale", { counterSale: true }, "COUNTER_SALE"],
+    ["any return", { returns: 1 }, "RETURN"],
+    ["an order credit note", { orderCreditNotes: 1 }, "CREDIT_NOTE"],
+    ["a transaction", { transactions: 1 }, "TRANSACTION"],
+    ["an open review", { openReviews: 1 }, "OPEN_REVIEW"],
+    ["a template", { templateId: "t1" }, "TEMPLATE"],
+    ["the buyer portal", { source: "APP", sourceRecorded: true }, "BUYER_PORTAL"],
+    [
+      "a customer-exempt stamp against a non-exempt target",
+      { taxRateSource: "CUSTOMER_EXEMPT" },
+      "TAX_EXEMPTION",
+    ],
+  ])("names %s", (_label, over, detail) => {
+    expect(orderRefusalDetail({ ...ADMITTED, ...over }, false)).toBe(detail);
+  });
+
+  it("returns null for an admitted order, and orderAdmits is exactly that", () => {
+    expect(orderRefusalDetail(ADMITTED, false)).toBeNull();
+    expect(orderRefusalDetail({ ...ADMITTED, taxRateSource: "CUSTOMER_EXEMPT" }, true)).toBeNull();
+    expect(orderAdmits(ADMITTED, false)).toBe(true);
+  });
+
+  it("returns the FIRST failing rule, in the order the admission set reads them", () => {
+    const worst: MoveOrderFacts = {
+      ...ADMITTED,
+      status: "PENDING",
+      otherLiveInvoices: 1,
+      routeRunId: "r1",
+      counterSale: true,
+      returns: 1,
+      templateId: "t1",
+    };
+    expect(orderRefusalDetail(worst, false)).toBe("ORDER_STATUS");
+    expect(orderRefusalDetail({ ...worst, status: "DELIVERED" }, false)).toBe("OTHER_INVOICE");
+    expect(orderRefusalDetail({ ...worst, status: "DELIVERED", otherLiveInvoices: 0 }, false)).toBe(
+      "ROUTE",
+    );
+  });
+
+  it("every detail it can return is one the shared copy knows", () => {
+    const seen = new Set<string>();
+    const rows: Array<Partial<MoveOrderFacts>> = [
+      { status: "PENDING" },
+      { otherLiveInvoices: 1 },
+      { routeRunId: "r" },
+      { routeRunId: "r", routeRunStopId: "s", stop: { ...DONE_STOP, orderCount: 2 } },
+      { batch: { routeRunStopId: "s", otherInvoices: 0 } },
+      { counterSale: true },
+      { returns: 1 },
+      { orderCreditNotes: 1 },
+      { transactions: 1 },
+      { openReviews: 1 },
+      { templateId: "t" },
+      { source: "APP", sourceRecorded: true },
+      { taxRateSource: "CUSTOMER_EXEMPT" },
+    ];
+    for (const r of rows) seen.add(orderRefusalDetail({ ...ADMITTED, ...r }, false)!);
+    expect([...seen].sort()).toEqual([...INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES].sort());
+  });
+});
+
+/** W-1913 PR-B (S1, S2): a delivered route order on a finished stop and run moves; anything unfinished is on the road. */
+describe("orderRefusalDetail for route orders (W-1913 PR-B)", () => {
+  it("admits a delivered order on the only COMPLETED stop of a COMPLETED run, and its own batch", () => {
+    expect(orderAdmits(ROUTED, false)).toBe(true);
+    expect(
+      orderAdmits({ ...ROUTED, batch: { routeRunStopId: "s1", otherInvoices: 0 } }, false),
+    ).toBe(true);
+    expect(
+      orderAdmits({ ...ROUTED, batch: { routeRunStopId: "s2", otherInvoices: 0 } }, false),
+    ).toBe(false);
+  });
+
+  it.each<[string, Partial<MoveOrderFacts>]>([
+    ["a stop still in progress", { stop: { ...DONE_STOP, status: "IN_PROGRESS" } }],
+    ["a run still in progress", { stop: { ...DONE_STOP, runStatus: "IN_PROGRESS" } }],
+    ["a partly delivered order", { status: "PARTIALLY_DELIVERED" }],
+  ])("%s is on the road: ORDER_STATUS, and the one sentence", (_l, over) => {
+    const o = { ...ROUTED, ...over };
+    expect(orderRefusalDetail(o, false)).toBe("ORDER_STATUS");
+    expect(isOnTheRoad(o)).toBe(true);
+  });
+
+  it("a cancelled routed order is not on the road; a routed order with no stop facts stays ROUTE", () => {
+    expect(isOnTheRoad({ ...ROUTED, status: "CANCELLED" })).toBe(false);
+    expect(orderRefusalDetail({ ...ADMITTED, routeRunId: "r1" }, false)).toBe("ROUTE");
+    expect(orderRefusalDetail({ ...ROUTED, stop: null }, false)).toBe("ROUTE");
+  });
+
+  it("a stop with another order is STOP_SHARED", () => {
+    expect(orderRefusalDetail({ ...ROUTED, stop: { ...DONE_STOP, orderCount: 2 } }, false)).toBe(
+      "STOP_SHARED",
+    );
+  });
+
+  it("the on-the-road sentence is the same one in the API and the shared copy", () => {
+    expect(MOVE_ON_THE_ROAD_MESSAGE).toBe(INVOICE_CUSTOMER_MOVE_ON_THE_ROAD_MESSAGE);
+    expect(MOVE_ON_THE_ROAD_MESSAGE).toBe(
+      "This order is still on the road. Move it after it's delivered.",
+    );
+  });
+
+  it.each([
+    ["a plain DRAFT", { status: "DRAFT" }, { oneStep: false, paid: false, routed: false }],
+    [
+      "a one-step SENT",
+      { status: "SENT", actorIsAdmin: true, anyPaymentRows: false, nsfFeeLine: false },
+      { oneStep: true, paid: false, routed: false },
+    ],
+    [
+      "a PAID answer",
+      { status: "PAID", actorIsAdmin: true, paidBy: "NEW_CUSTOMER", paidMoney: {} },
+      { oneStep: false, paid: true, routed: false },
+    ],
+    [
+      "a routed DRAFT",
+      { status: "DRAFT", order: { routeRunStopId: "s1" } },
+      { oneStep: false, paid: false, routed: true },
+    ],
+  ])(
+    "%s: the API and the shared predicate agree on needing a reason, an exact Undo never does",
+    (_l, facts, shared) => {
+      for (const undo of [false, true]) {
+        const api = moveNeedsReason({ ...facts, undoExempt: undo ? "move-1" : null } as never);
+        expect(api).toBe(invoiceCustomerMoveNeedsReason({ ...shared, undo }));
+        expect(api).toBe(!undo && (shared.oneStep || shared.paid || shared.routed));
+      }
+    },
+  );
 });

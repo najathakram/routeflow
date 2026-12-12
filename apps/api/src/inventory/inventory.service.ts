@@ -156,9 +156,18 @@ import {
   discardUnfinishedSeed,
   findOpenCountConflicts,
   planSeedLines,
+  type SeedLine,
   seedCompletionStamp,
   seedStockCountLines,
 } from "./stock-count-seed";
+import {
+  readResetMarker,
+  refuseIfResetSession,
+  resetInProgress,
+  resetRequestIdTaken,
+  writeResetCommitted,
+  writeResetStarted,
+} from "./stock-reset-marker";
 import { readStockCountProgress } from "./stock-count-progress";
 import { assertNotDurableCountId, assertStockReferenceFree } from "./reserved-reference";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
@@ -2689,9 +2698,17 @@ export class InventoryService {
 
       if (!editsLines) {
         if (Object.keys(header).length === 0)
-          return { po: await this.loadPoForResponse(tx, id), gapsDetected: [] };
+          return {
+            po: await this.loadPoForResponse(tx, id),
+            gapsDetected: [],
+            landedCostUnplaceable: [],
+          };
         await tx.purchaseOrder.update({ where: { id }, data: header });
-        return { po: await this.loadPoForResponse(tx, id), gapsDetected: [] };
+        return {
+          po: await this.loadPoForResponse(tx, id),
+          gapsDetected: [],
+          landedCostUnplaceable: [],
+        };
       }
 
       // ── Resolve the edited line set ──
@@ -2792,6 +2809,7 @@ export class InventoryService {
       // Ids of every movement THIS edit wrote: the replay below never counts them as "newer".
       const ownRowIds: string[] = [];
       const gapsDetected: { productId: string; name: string; stockDrift: number }[] = [];
+      const landedCostUnplaceable: { productId: string; name: string }[] = [];
       // Strictly increasing movement timestamps: compensation(s) first, then the re-post.
       const clockBase = Date.now();
       let tick = 0;
@@ -2947,23 +2965,26 @@ export class InventoryService {
             trigger: `PO:${id}`,
             performedById: userId,
           });
+          const replayName = products.find((p) => p.id === productId)?.name ?? productId;
           if (replay?.gapDetected) {
-            gapsDetected.push({
-              productId,
-              name: products.find((p) => p.id === productId)?.name ?? productId,
-              stockDrift: replay.stockDrift,
-            });
+            gapsDetected.push({ productId, name: replayName, stockDrift: replay.stockDrift });
+          } else if (replay?.landedCostUnplaceable) {
+            landedCostUnplaceable.push({ productId, name: replayName });
           }
         }
       }
 
-      return { po: await this.loadPoForResponse(tx, id), gapsDetected };
+      return { po: await this.loadPoForResponse(tx, id), gapsDetected, landedCostUnplaceable };
     };
     const result = await retryStockTx("inventory.updatePurchaseOrder", () => this.stockTx(runBody));
 
     this.fireStockAlerts([...new Set(restockedProductIds)]);
     // gapsDetected is additive (as in a bill receive): products whose cost history could not be replayed.
-    return { ...result.po, gapsDetected: result.gapsDetected };
+    return {
+      ...result.po,
+      gapsDetected: result.gapsDetected,
+      landedCostUnplaceable: result.landedCostUnplaceable,
+    };
   }
 
   private loadPoForResponse(tx: Prisma.TransactionClient, id: string) {
@@ -3359,7 +3380,18 @@ export class InventoryService {
     } as const;
   }
 
-  async startStockCountSession(dto: StartStockCountDto, user: { sub: string }) {
+  async startStockCountSession(
+    dto: StartStockCountDto,
+    user: { sub: string; role?: string | null; impersonatedBy?: string | null },
+    /**
+     * Row 562 S2b (C1): set ONLY by the stock reset's apply (an unrouted caller; the HTTP route never passes it). The
+     * session takes the request id as its id, its lines are the reset's pre-filled targets, and its marker row commits in
+     * the same transaction as the create. An id that already names a session is the 409 RESET_REQUEST_ID_TAKEN.
+     */
+    opts?: {
+      reset: Parameters<typeof writeResetStarted>[1] & { lines: SeedLine[] };
+    },
+  ) {
     // A pre-existing OPEN session is a WARNING, never a lock: two people
     // counting different aisles must not block each other. The client shows
     // "you already have a count open — open it instead?" and decides.
@@ -3377,12 +3409,15 @@ export class InventoryService {
       pieces: number | null;
       mode: "REPLACE" | "ADD";
     }> = [];
+    if (opts?.reset) seedLines = opts.reset.lines;
     if (dto.amendsSessionId) {
       const source = await this.prisma.forTenant().stockCountSession.findUnique({
         where: { id: dto.amendsSessionId },
         include: { lines: true },
       });
       if (!source) throw new NotFoundException("Stock count session not found");
+      // Row 562 S2b (C1): a reset is not amended; its own page takes it back.
+      await refuseIfResetSession(this.prisma.forTenant(), this.prisma.getTenantId(), source.id);
       if (source.status !== "COMMITTED") {
         throw new BadRequestException("Only a committed count can be amended");
       }
@@ -3407,15 +3442,32 @@ export class InventoryService {
     // (the count AFTER the one-line-per-product dedupe); a 0-line seed has no batch to stamp it, so it is complete
     // in the create. Until the final batch stamps seedCompletedAt the commit answers 409 STOCK_COUNT_SEEDING.
     const planned = planSeedLines(seedLines);
-    const session = await this.prisma.forTenant().stockCountSession.create({
-      data: {
-        name: dto.name ?? null,
-        startedById: user.sub,
-        amendsSessionId: dto.amendsSessionId ?? null,
-        seedPlannedLines: planned.length,
-        ...(planned.length === 0 ? seedCompletionStamp() : {}),
-      },
-    });
+    const createSession = (db: Prisma.TransactionClient | ReturnType<PrismaService["forTenant"]>) =>
+      db.stockCountSession.create({
+        data: {
+          ...(opts?.reset ? { id: opts.reset.sessionId } : {}),
+          name: dto.name ?? null,
+          startedById: user.sub,
+          amendsSessionId: dto.amendsSessionId ?? null,
+          seedPlannedLines: planned.length,
+          ...(planned.length === 0 ? seedCompletionStamp() : {}),
+        },
+      });
+    let session: Awaited<ReturnType<typeof createSession>>;
+    try {
+      session = opts?.reset
+        ? await this.prisma.tenantTransaction(async (tx) => {
+            const created = await createSession(tx);
+            await writeResetStarted(tx, opts.reset);
+            return created;
+          })
+        : await createSession(this.prisma.forTenant());
+    } catch (e) {
+      if (opts?.reset && e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+        throw await this.resetCreateConflict(opts.reset.sessionId, opts.reset.bodyHash);
+      }
+      throw e;
+    }
     try {
       await seedStockCountLines(this.prisma, {
         sessionId: session.id,
@@ -3551,6 +3603,8 @@ export class InventoryService {
       select: { id: true, status: true, startedAt: true },
     });
     if (!session) throw new NotFoundException("Stock count session not found");
+    // Row 562 S2b (C1): a marked reset session is edited and discarded only by the reset service (read under the lock).
+    await refuseIfResetSession(tx, this.prisma.getTenantId(), sessionId);
     if (session.status === "COMMITTED") {
       throw new BadRequestException(
         "This count is already committed — amend it to make a correction",
@@ -3679,6 +3733,29 @@ export class InventoryService {
   }
 
   /**
+   * The create of a reset session met the primary key. The same request still running (same body, session OPEN) is
+   * IN_PROGRESS; anything else, or a session of another business (invisible here), is TAKEN.
+   */
+  private async resetCreateConflict(
+    sessionId: string,
+    bodyHash: string,
+  ): Promise<ConflictException> {
+    const db = this.prisma.forTenant();
+    const session = await db.stockCountSession.findUnique({
+      where: { id: sessionId },
+      select: { status: true },
+    });
+    if (!session) return resetRequestIdTaken(true);
+    const marker = await readResetMarker(db, this.prisma.getTenantId(), sessionId);
+    if (marker?.bodyHash === bodyHash && session.status === "OPEN")
+      return resetInProgress(sessionId);
+    const moved = await db.stockMovement.count({
+      where: { reference: `STOCK_COUNT-${sessionId}` },
+    });
+    return resetRequestIdTaken(moved === 0);
+  }
+
+  /**
    * Discard a count. Under the shared `stock-count` lock (a commit in flight is 409), and a CAS:
    * only an OPEN / REVIEW session flips, so a discard can never overwrite a status a commit set - and a
    * commit that finds DISCARDED under its own lock stops before its first batch, so stock is never
@@ -3722,8 +3799,14 @@ export class InventoryService {
   async commitStockCountSession(
     id: string,
     dto: CommitStockCountSessionDto,
-    user: { sub: string; impersonatedBy?: string | null },
+    user: { sub: string; role?: string | null; impersonatedBy?: string | null },
+    /** Row 562 S2b: set ONLY by `commitResetSession` (an unrouted caller); the HTTP route never passes it. */
+    opts?: { reset: true },
   ): Promise<StockCountCommitOutcome> {
+    // Row 562 S2b (C1): the routed commit never finishes a reset; `commitResetSession` (unrouted) does.
+    if (!opts?.reset) {
+      await refuseIfResetSession(this.prisma.forTenant(), this.prisma.getTenantId(), id);
+    }
     const session = await this.prisma.forTenant().stockCountSession.findUnique({
       where: { id },
       include: { lines: true },
@@ -3749,7 +3832,7 @@ export class InventoryService {
     // A product that can never be counted (gone, or a FAMILY: WS8) is refused HERE, before a lock
     // connection is spent. The same check runs again on the lines re-read under the lock. "Finish with skips" decides this
     // under the lock instead.
-    if (dto.finishWithSkips !== true) {
+    if (dto.finishWithSkips !== true && !opts?.reset) {
       this.refuseUncountableProducts(await this.readCountProducts(session.lines));
     }
 
@@ -3784,6 +3867,22 @@ export class InventoryService {
     }
     if (!held.acquired) throw stockCountCommitting();
     return held.value;
+  }
+
+  /**
+   * Row 562 S2b: the UNROUTED entry that finishes a MARKED reset session (only `stock-reset-apply.ts` calls it, pinned
+   * in `stock-reset-marker.spec.ts`). A session with no marker is a 404 here: this door is never a second way to commit
+   * an ordinary count. The commit is the same engine; the batches resolve the marker themselves (R5).
+   */
+  async commitResetSession(
+    id: string,
+    dto: CommitStockCountSessionDto,
+    user: { sub: string; role?: string | null; impersonatedBy?: string | null },
+  ): Promise<StockCountCommitOutcome> {
+    if (!(await readResetMarker(this.prisma.forTenant(), this.prisma.getTenantId(), id))) {
+      throw new NotFoundException("Stock reset not found");
+    }
+    return this.commitStockCountSession(id, dto, user, { reset: true });
   }
 
   /**
@@ -3852,9 +3951,9 @@ export class InventoryService {
     rawEffectiveDate?: string;
     notes?: string;
     finishWithSkips: boolean;
-    user: { sub: string; impersonatedBy?: string | null };
+    user: { sub: string; role?: string | null; impersonatedBy?: string | null };
   }): Promise<StockCountCommitOutcome> {
-    const { id, reference, rawEffectiveDate, notes, finishWithSkips, user } = args;
+    const { id, reference, rawEffectiveDate, notes, user } = args;
 
     // Under the lock: no edit is in flight and none can start. Re-read the session AND its lines - a
     // committer that waited out an edit sees the finished edit; one that waited out another committer
@@ -3870,6 +3969,9 @@ export class InventoryService {
       return this.alreadyCommittedOutcome(id, reference, fresh.lines.length);
     }
     if (fresh.lines.length === 0) throw new BadRequestException("Nothing counted yet");
+    const marker = await readResetMarker(this.prisma.forTenant(), this.prisma.getTenantId(), id);
+    // Row 562 S2b (R6): a marked reset always runs in skip mode (never a 400 on a first run).
+    const finishWithSkips = args.finishWithSkips || marker != null;
 
     // The batch order: productId, then line id (stable across a resume).
     const byProductThenId = (a: { productId: string; id: string }, b: typeof a) =>
@@ -3906,12 +4008,15 @@ export class InventoryService {
     // batches as the retry / 503 they always were.
     let batchLines = lines;
     const skippedProducts: StockCountSkippedProduct[] = [];
+    // Row 562 S2b (R6): a MARKED reset skips and lists a product that is gone, a FAMILY now, or inactive when the reset
+    // left inactive ones out, on the FIRST run too (no "partly saved" rule), and still commits the rest.
+    const skipInactive = marker != null && !marker.includeInactive;
     if (finishWithSkips) {
       const started = await this.prisma.forTenant().stockMovement.findMany({
         where: { reference, ...(fresh.startedAt ? { createdAt: { gte: fresh.startedAt } } : {}) },
         select: { productId: true },
       });
-      if (started.length === 0) {
+      if (started.length === 0 && !marker) {
         throw new BadRequestException(
           "Finish with skips is only for a count that was partly saved. Fix or remove the line instead.",
         );
@@ -3924,7 +4029,9 @@ export class InventoryService {
           ? "PRODUCT_DELETED"
           : product.kind === "FAMILY"
             ? "PRODUCT_IS_FAMILY"
-            : null;
+            : skipInactive && product.isActive === false
+              ? "PRODUCT_INACTIVE"
+              : null;
         if (!reason) return true;
         skippedProducts.push({
           productId: l.productId,
@@ -3949,6 +4056,8 @@ export class InventoryService {
         userId: user.sub,
         impersonatedBy: user.impersonatedBy ?? null,
         finishWithSkips,
+        reset: marker != null,
+        skipInactive,
       });
       // A product that became a FAMILY after the pre-checks, found under the batch lock (SA-767 n2).
       skippedProducts.push(...batch.skippedFamilies);
@@ -3968,16 +4077,58 @@ export class InventoryService {
         : notes;
 
     // The CAS: only the committer that still finds the session OPEN / REVIEW flips it.
-    const flipped = await this.prisma.forTenant().stockCountSession.updateMany({
-      where: { id, status: { in: ["OPEN", "REVIEW"] } },
-      data: {
-        status: "COMMITTED",
-        committedAt: new Date(),
-        committedById: user.sub,
-        movementReference: reference,
-        ...(finalNotes !== undefined ? { notes: finalNotes } : {}),
-      },
-    });
+    const casData = {
+      status: "COMMITTED" as const,
+      committedAt: new Date(),
+      committedById: user.sub,
+      movementReference: reference,
+      ...(finalNotes !== undefined ? { notes: finalNotes } : {}),
+    };
+    const casWhere = {
+      id,
+      status: { in: ["OPEN", "REVIEW"] },
+    } as Prisma.StockCountSessionWhereInput;
+    const tenantId = this.prisma.getTenantId() ?? null;
+    // Row 562 S2b (R5): the engine resolves the marker itself, never from a caller. A marked reset flips the session,
+    // writes its committed row and the skip rows in ONE transaction (a lost CAS writes nothing); an ordinary count
+    // keeps the bare CAS and the swallow-errors skip rows below.
+    let flipped = { count: 0 };
+    if (marker) {
+      flipped = await this.prisma.tenantTransaction(
+        async (tx) => {
+          const res = await tx.stockCountSession.updateMany({ where: casWhere, data: casData });
+          if (res.count === 0) return res;
+          await writeResetCommitted(tx, {
+            tenantId: tenantId ?? "",
+            sessionId: id,
+            reference,
+            user,
+            marker,
+            skipped: skippedProducts.length,
+          });
+          for (const skip of skippedProducts) {
+            // eslint-disable-next-line no-await-in-loop
+            await tx.auditLog.create({
+              data: {
+                tenantId,
+                userId: user.sub,
+                impersonatedBy: user.impersonatedBy ?? null,
+                action: "stock-count.line-skipped",
+                entityType: "stock-count",
+                entityId: id,
+                meta: { sessionId: id, productId: skip.productId, reason: skip.reason },
+              },
+            });
+          }
+          return res;
+        },
+        { timeout: 60_000 },
+      );
+    } else {
+      flipped = await this.prisma
+        .forTenant()
+        .stockCountSession.updateMany({ where: casWhere, data: casData });
+    }
     if (flipped.count === 0) {
       const now = await this.prisma.forTenant().stockCountSession.findUnique({
         where: { id },
@@ -3988,8 +4139,9 @@ export class InventoryService {
     }
 
     // One audit row per skipped line, only by the committer whose CAS landed (a lost CAS recorded
-    // nothing above, so nothing is audited twice). AuditService.log never throws.
-    for (const skip of skippedProducts) {
+    // nothing above, so nothing is audited twice). AuditService.log never throws. A marked reset wrote its rows in
+    // the CAS transaction above.
+    for (const skip of marker ? [] : skippedProducts) {
       // eslint-disable-next-line no-await-in-loop
       await this.audit?.log({
         tenantId: this.prisma.getTenantId() ?? null,
@@ -4070,6 +4222,9 @@ export class InventoryService {
       userId: string;
       impersonatedBy: string | null;
       finishWithSkips: boolean;
+      /** A marked reset (R6): a product gone since the pre-read is skipped, and one deactivated too when `skipInactive`. */
+      reset?: boolean;
+      skipInactive?: boolean;
     },
   ) {
     const { reference } = ctx;
@@ -4112,6 +4267,35 @@ export class InventoryService {
               });
             }
             pending = pending.filter((l) => !familyLines.includes(l));
+          }
+
+          // Row 562 S2b (R6): under the lock a reset also skips a product that vanished since the pre-read (listed as
+          // PRODUCT_DELETED) or was deactivated (PRODUCT_INACTIVE); the ordinary count refuses or errors as before.
+          if (ctx.reset) {
+            const gone = pending.filter((l) => !lockedMap.has(l.productId));
+            const off = ctx.skipInactive
+              ? new Set(
+                  (
+                    await tx.product.findMany({
+                      where: { id: { in: pending.map((l) => l.productId) } },
+                      select: { id: true, isActive: true },
+                    })
+                  )
+                    .filter((r) => r.isActive === false)
+                    .map((r) => r.id),
+                )
+              : new Set<string>();
+            for (const l of pending) {
+              const locked = lockedMap.get(l.productId);
+              if (locked && !off.has(l.productId)) continue;
+              skippedFamilies.push({
+                productId: l.productId,
+                ...(locked ? { name: locked.name } : {}),
+                reason: locked ? "PRODUCT_INACTIVE" : "PRODUCT_DELETED",
+              });
+            }
+            const out = new Set([...gone.map((l) => l.productId), ...off]);
+            pending = pending.filter((l) => !out.has(l.productId));
           }
 
           // 1) Cost corrections first — see the ordering note on commitStockCountSession.
@@ -4202,6 +4386,8 @@ export class InventoryService {
     }[] = [];
     const noHistory: { productId: string; name: string }[] = [];
     const gapsDetected: { productId: string; name: string; stockDrift: number }[] = [];
+    // W-1483: products with a landed-cost charge that has no stock or cost to sit on; listed, never written.
+    const landedCostUnplaceable: { productId: string; name: string }[] = [];
 
     for (const product of products) {
       // One transaction per product to bound lock time on big tenants.
@@ -4211,7 +4397,9 @@ export class InventoryService {
             this.replayProduct(product, tx, { trigger: "ENDPOINT", performedById }),
           );
 
-      if (replay.gapDetected) {
+      if (replay.landedCostUnplaceable) {
+        landedCostUnplaceable.push({ productId: product.id, name: product.name });
+      } else if (replay.gapDetected) {
         gapsDetected.push({
           productId: product.id,
           name: product.name,
@@ -4248,6 +4436,7 @@ export class InventoryService {
             correctionId,
           })),
           gapsDetected: gapsDetected.map((g) => g.productId),
+          landedCostUnplaceable: landedCostUnplaceable.map((g) => g.productId),
         },
       });
     }
@@ -4260,6 +4449,7 @@ export class InventoryService {
       updated: corrected.length,
       noHistory,
       gapsDetected,
+      landedCostUnplaceable,
       results,
     };
   }
@@ -4331,6 +4521,7 @@ export class InventoryService {
         type: true,
         quantity: true,
         unitCost: true,
+        costValue: true,
         reference: true,
         avgCostAfter: true,
       },
@@ -4344,7 +4535,7 @@ export class InventoryService {
     // carry the existing average forward untouched and never correct it.
     const isStandard = product.costingMethod === CostingMethod.STANDARD;
     // Row 635 (SA-902 MUST 3): the ONE fold, shared with the B562 D2 repair.
-    const { stock, avg, hasCostfulHistory } = foldLedger(movements, {
+    const { stock, avg, hasCostfulHistory, unplaceableAtStock } = foldLedger(movements, {
       isStandard,
       averageCost: product.averageCost,
     });
@@ -4377,6 +4568,33 @@ export class InventoryService {
         newAvgCost: null,
         stockDrift: Number(stockDrift),
         gapDetected: true,
+        landedCostUnplaceable: false,
+        correctionId: null,
+      };
+    }
+
+    // W-1483 (SA-1540 §3.3): a LANDED_COST row with no stock or no known cost to sit on. The gap check
+    // above wins (an untrusted fold is a gap, not a charge problem). Nothing is written. A caller that
+    // aborts on a gap (`throwOnGap`) gets the 409; the rest get `landedCostUnplaceable: true` (never `gapDetected`: the stock records do explain the quantity).
+    if (unplaceableAtStock != null) {
+      if (opts.throwOnGap) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.LANDED_COST_UNPLACEABLE,
+          message:
+            `This change would leave "${product.name}" with no stock, or no known cost, under a landed ` +
+            "cost charge that is already recorded, so nothing was saved. The change must be dated after " +
+            "that charge and after every later stock record.",
+          productId: product.id,
+          name: product.name,
+        });
+      }
+      return {
+        hasCostfulHistory,
+        oldAvgCost,
+        newAvgCost: null,
+        stockDrift: 0,
+        gapDetected: false,
+        landedCostUnplaceable: true,
         correctionId: null,
       };
     }
@@ -4424,6 +4642,7 @@ export class InventoryService {
       newAvgCost: avg != null ? Number(avg) : null,
       stockDrift: Number(stockDrift),
       gapDetected: false,
+      landedCostUnplaceable: false,
       correctionId,
     };
   }

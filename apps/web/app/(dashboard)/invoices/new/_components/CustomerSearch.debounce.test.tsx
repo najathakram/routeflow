@@ -20,10 +20,10 @@ describe("W-1870 r2 A7: the customer search asks at 150 ms", () => {
     act(() => {
       jest.advanceTimersByTime(149);
     });
-    expect(mockUseCustomers).not.toHaveBeenCalledWith({ search: "ac" });
+    expect(mockUseCustomers).not.toHaveBeenCalledWith({ search: "ac", status: "ACTIVE" });
     act(() => {
       jest.advanceTimersByTime(1);
     });
-    expect(mockUseCustomers).toHaveBeenCalledWith({ search: "ac" });
+    expect(mockUseCustomers).toHaveBeenCalledWith({ search: "ac", status: "ACTIVE" });
   });
 });

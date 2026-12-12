@@ -775,6 +775,8 @@ async function ensureBetaStateFixtures(tenantId, customers, products, supplier) 
             method: "CASH",
             status: "PAID",
             paymentNumber: BETA_PAYMENT_NUMBER,
+            recordedById: null, // W-1503 K2a: a seed is SYSTEM
+            recordedVia: "SYSTEM",
           },
         ],
       },

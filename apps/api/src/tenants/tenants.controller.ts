@@ -43,6 +43,11 @@ import { MB, uploadLimits } from "../common/upload-limits";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { TenantFeaturesResponse } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import {
+  clientSwitchMode,
+  INVOICE_CHANGE_CUSTOMER_KEY,
+  SALE_ACTIVE_CUSTOMERS_ONLY_KEY,
+} from "../billing/client-switch-mode";
 
 import { PermissionBase } from "../auth/permissions/permission.decorators";
 @ApiTags("tenants")
@@ -130,6 +135,17 @@ export class TenantsController {
         promotions: await this.featureConfig
           .getEffectiveMode(user.tenantId, "promotions")
           .catch(() => "on"),
+        // W-1954 A3: the two client switches, "on" or "off" (never "unset"); the pickers and Change customer read them.
+        invoice_change_customer: await clientSwitchMode(
+          this.featureConfig,
+          user.tenantId,
+          INVOICE_CHANGE_CUSTOMER_KEY,
+        ),
+        sale_active_customers_only: await clientSwitchMode(
+          this.featureConfig,
+          user.tenantId,
+          SALE_ACTIVE_CUSTOMERS_ONLY_KEY,
+        ),
       },
       capabilities: { fulfilment: capabilityFromInputs(fulfilment) },
       catalogVersionId: resolved.catalogVersionId,

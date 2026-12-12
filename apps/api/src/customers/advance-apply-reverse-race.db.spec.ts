@@ -12,6 +12,7 @@
  * holder; the holder commits. The tenant is a throwaway `qa-1556-<run>` slug approved by `assertTestTenant`, and
  * `afterAll` deletes exactly what it created.
  */
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { ConflictException } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
@@ -80,7 +81,7 @@ describeDb(
       };
       const locked = (CustomersService.prototype as any).applyAdvancePaymentToInvoiceLocked;
       apply = (advanceId, dto) =>
-        tenantCtx.run(tenantId, () => locked.call(self, advanceId, dto, ZONE));
+        tenantCtx.run(tenantId, () => locked.call(self, advanceId, dto, ZONE, TEST_RECORDER));
     });
 
     // A test that fails before its COMMIT must not leave the holder's row lock behind (it would hang afterAll).

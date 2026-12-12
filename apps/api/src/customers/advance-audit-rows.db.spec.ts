@@ -9,6 +9,7 @@ jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: j
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { PrismaService } from "../prisma/prisma.service";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { buildDbPaymentServices, createPaymentSeeder } from "../common/testing/payment-db-harness";
@@ -70,7 +71,11 @@ describeDb("W-1504 PR-3a: customer credit (advance) audit rows", () => {
     const invoiceId = await seed.invoice(tenantId, customerId, 100);
     const { customers } = buildDbPaymentServices(prisma);
     const advance: any = await tenantCtx.run(tenantId, () =>
-      customers.createAdvancePayment(customerId, { amount: 100, method: "CASH" as any }),
+      customers.createAdvancePayment(
+        customerId,
+        { amount: 100, method: "CASH" as any },
+        TEST_RECORDER,
+      ),
     );
     const apply = () =>
       tenantCtx.run(tenantId, () =>
@@ -78,6 +83,7 @@ describeDb("W-1504 PR-3a: customer credit (advance) audit rows", () => {
           advance.id,
           { invoiceId, amount: 60 },
           customerId,
+          TEST_RECORDER,
         ),
       );
     return { tenantId, customerId, invoiceId, advanceId: advance.id as string, apply };
@@ -210,6 +216,7 @@ describeDb("W-1504 PR-3a: customer credit (advance) audit rows", () => {
           "CASH",
           null,
           null,
+          TEST_RECORDER,
           {
             runId: "run-t15d",
             stopId: "stop-t15d",

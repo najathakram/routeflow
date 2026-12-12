@@ -21,6 +21,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../orders/orders.service", () => ({ OrdersService: class OrdersService {} }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -214,7 +215,9 @@ describeDb("a date-only paid date for a Chicago tenant, real Postgres (SA-943)",
     prisma.invoicePayment.findMany({ where: { invoiceId }, orderBy: { createdAt: "asc" } });
   const record = (tenantId: string, invoiceId: string, method: string, paidAt: string) =>
     tenantCtx.run(tenantId, () =>
-      invoices.recordPayment(invoiceId, { amount: 20, method, paidAt } as any),
+      invoices.recordPayment(invoiceId, { amount: 20, method, paidAt } as any, {
+        by: TEST_RECORDER,
+      }),
     );
   /** What the date box shows the user today: the TENANT's day. */
   const chicagoToday = () => tenantTodayDay(CHI, new Date());
@@ -432,7 +435,7 @@ describeDb("a date-only paid date for a Chicago tenant, real Postgres (SA-943)",
           settledAt: "2026-10-01",
           allocations: [{ invoiceId: s.invoiceId, amount: 20 }],
         } as any,
-        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+        { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       ),
     );
 

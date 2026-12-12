@@ -19,6 +19,7 @@ jest.mock("../common/db-locks", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { NotFoundException } from "@nestjs/common";
 import { InvoicesService } from "./invoices.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -144,7 +145,7 @@ describe("InvoicesService — tenant refs (681 sites 2, 3, 10)", () => {
           method: "CASH",
           allocations,
         } as never,
-        { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+        { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
       );
 
     beforeEach(() => {

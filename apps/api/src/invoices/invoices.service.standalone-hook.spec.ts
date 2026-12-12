@@ -19,6 +19,7 @@ jest.mock("../common/db-locks", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -131,6 +132,7 @@ describe("InvoicesService — row 615 standalone payment hook", () => {
 
     it("(e) a call with no hook writes the same rows, with the buyer's reference as entered", async () => {
       const plain = await service.recordStandalonePayment(dto(), {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
       });
@@ -140,6 +142,7 @@ describe("InvoicesService — row 615 standalone payment hook", () => {
       prisma.advancePayment.create.mockClear();
 
       const hooked = await service.recordStandalonePayment(dto(), {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
         inTx: async () => undefined,
@@ -164,6 +167,7 @@ describe("InvoicesService — row 615 standalone payment hook", () => {
       const inTx = jest.fn().mockResolvedValue(undefined);
 
       const result = await service.recordStandalonePayment(dto(), {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: "SEEN_MATCHES",
         inTx,
@@ -182,6 +186,7 @@ describe("InvoicesService — row 615 standalone payment hook", () => {
     it("a hook that throws rejects the call with its error (the transaction rolls back)", async () => {
       await expect(
         service.recordStandalonePayment(dto(), {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: "SEEN_MATCHES",
           inTx: async () => {

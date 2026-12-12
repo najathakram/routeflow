@@ -11,6 +11,7 @@ import { isInternalEmail } from "../common/internal-email";
 import { maskEmail } from "./messaging-deliveries.service";
 import { PolicyService, type PolicyActor } from "../policy/policy.service";
 import { StaffOrderEmailService, toStaffOrderEmailMode } from "./staff-order-email";
+import { assertTenantWritable } from "../system-config/setting-editable-by";
 import { requireTenantContext } from "./require-tenant-context";
 
 /** Local literal copy (the API never value-imports `@routeflow/types`); mirrors the shared
@@ -69,6 +70,7 @@ export class StaffEmailSettingsService {
     }
     if (body?.staffCc !== undefined || !hasMode) {
       const staffCc = this.validate(body?.staffCc);
+      assertTenantWritable([STAFF_CC_KEY], "customer");
       const db = this.prisma.forTenant();
       const value = JSON.stringify(staffCc);
       const existing = await db.systemConfig.findFirst({ where: { key: STAFF_CC_KEY } });
@@ -87,6 +89,7 @@ export class StaffEmailSettingsService {
         value: body.mode,
         reason: `Settings → Notifications: staff order email turned ${body.mode}`,
         actor: actorOf(user),
+        actorKind: "customer",
       });
     }
     return this.get("TENANT_ADMIN");

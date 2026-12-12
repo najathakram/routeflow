@@ -13,6 +13,7 @@ jest.mock("./invoice-pdf.service", () => ({
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ConflictException } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
@@ -188,6 +189,7 @@ describeDb("W-1471 A2 allocation guard under a real two-connection race", () => 
     const gate = new Promise<void>((r) => (release = r));
     const w = s.as(() =>
       iA.recordStandalonePayment(s.dto(winner.amount, winner.seen), {
+        by: TEST_RECORDER,
         source: "STAFF_ALLOCATION",
         allocationCheck: winner.check,
         inTx: async () => {
@@ -200,6 +202,7 @@ describeDb("W-1471 A2 allocation guard under a real two-connection race", () => 
     const l = s
       .as(() =>
         iB.recordStandalonePayment(s.dto(loser.amount, loser.seen), {
+          by: TEST_RECORDER,
           source: "STAFF_ALLOCATION",
           allocationCheck: loser.check,
         }),

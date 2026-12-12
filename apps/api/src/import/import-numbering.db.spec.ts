@@ -31,6 +31,7 @@
  */
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { ImportService } from "./import.service";
 import { ProductsService } from "../products/products.service";
@@ -188,7 +189,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
       "Z-101,B268 Fallback Co,2026-09-15,60,Paid,0\n";
 
     const result = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(csv), "user-1"),
+      importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER),
     );
 
     expect(result.updated).toBe(0);
@@ -219,12 +220,12 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
       "A1,B268 Reimport Co,2026-09-15,50,Paid,0\n";
 
     const first = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(csv), "user-1"),
+      importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER),
     );
     expect(first.imported).toBe(1);
 
     const second = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(csv), "user-1"),
+      importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER),
     );
     expect(second.imported).toBe(0);
     expect(second.updated + second.skipped).toBe(1);
@@ -247,7 +248,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
       `Z-301,INV-${YEAR}-0001,B268 Order Co,2026-09-15,70,Open,70\n`;
 
     const result = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(csv), "user-1"),
+      importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER),
     );
 
     expect(result.updated).toBe(0);
@@ -286,7 +287,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
       "P1,B268 Synthetic Pay Co,2026-09-15,80,Paid,0\n";
 
     const run1 = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(openCsv), "user-1"),
+      importService.importInvoices(Buffer.from(openCsv), "user-1", TEST_RECORDER),
     );
     expect(run1.imported).toBe(1);
 
@@ -295,7 +296,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     const invoiceId = invoicesAfterRun1[0].id;
 
     const run2 = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(paidCsv), "user-1"),
+      importService.importInvoices(Buffer.from(paidCsv), "user-1", TEST_RECORDER),
     );
     expect(run2.updated).toBe(1);
 
@@ -311,7 +312,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     // Re-importing the same already-PAID row a third time must not duplicate
     // the synthetic payment (the "no payment already exists" guard).
     const run3 = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(paidCsv), "user-1"),
+      importService.importInvoices(Buffer.from(paidCsv), "user-1", TEST_RECORDER),
     );
     expect(run3.imported).toBe(0);
 
@@ -336,7 +337,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
       "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
       "X1,B268 Overlap Co One,2026-09-15,40,Open,40\n";
     const run1 = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(fileOneCsv), "user-1"),
+      importService.importInvoices(Buffer.from(fileOneCsv), "user-1", TEST_RECORDER),
     );
     expect(run1.imported).toBe(1);
 
@@ -351,7 +352,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
       "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status,Balance Due\n" +
       "X1,B268 Overlap Co Two,2026-09-15,90,Open,90\n";
     const run2 = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(fileTwoCsv), "user-1"),
+      importService.importInvoices(Buffer.from(fileTwoCsv), "user-1", TEST_RECORDER),
     );
 
     // A NEW invoice, never an update of the first one.
@@ -400,7 +401,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
 
     // Run 1: A — mints a brand-new invoice under the plain "X1" key.
     const run1 = await tenantCtx.run(tenant.id, () =>
-      importService.importInvoices(Buffer.from(fileA), "user-1"),
+      importService.importInvoices(Buffer.from(fileA), "user-1", TEST_RECORDER),
     );
     expect(run1.imported).toBe(1);
     expect(run1.updated).toBe(0);
@@ -408,7 +409,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     // Run 2: B — customer/total mismatch against A's "X1" record, so it mints
     // its OWN new invoice (recorded under the composite key), never touching A.
     const run2 = await tenantCtx.run(tenant.id, () =>
-      importService.importInvoices(Buffer.from(fileB), "user-1"),
+      importService.importInvoices(Buffer.from(fileB), "user-1", TEST_RECORDER),
     );
     expect(run2.imported).toBe(1);
     expect(run2.updated).toBe(0);
@@ -427,7 +428,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     // Run 3: A again — must resolve back to invoice A (plain key), never mint a
     // third invoice and never touch invoice B.
     const run3 = await tenantCtx.run(tenant.id, () =>
-      importService.importInvoices(Buffer.from(fileA), "user-1"),
+      importService.importInvoices(Buffer.from(fileA), "user-1", TEST_RECORDER),
     );
     expect(run3.imported).toBe(0);
     expect(run3.updated + run3.skipped).toBe(1);
@@ -435,7 +436,7 @@ describeDb("B268 import-fallback numbering — real Postgres (T3: live-invoice s
     // Run 4: B again — must resolve back to invoice B (composite key), never
     // mint a third invoice and never touch invoice A.
     const run4 = await tenantCtx.run(tenant.id, () =>
-      importService.importInvoices(Buffer.from(fileB), "user-1"),
+      importService.importInvoices(Buffer.from(fileB), "user-1", TEST_RECORDER),
     );
     expect(run4.imported).toBe(0);
     expect(run4.updated + run4.skipped).toBe(1);

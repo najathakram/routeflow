@@ -7,6 +7,12 @@ import { OrderChangeCustomer, movableDraftOf } from "./OrderChangeCustomer";
 const denied: string[] = [];
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
 jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => denied }));
+let mockRole: string | undefined;
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useOptionalAuth: () => (mockRole ? { user: { role: mockRole } } : null),
+}));
+const mockMutate = jest.fn();
 jest.mock("@/lib/api/invoices", () => ({
   useInvoice: (id: string) => ({
     data: id
@@ -19,9 +25,15 @@ jest.mock("@/lib/api/invoices", () => ({
         }
       : undefined,
   }),
-  useChangeInvoiceCustomer: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
+  useChangeInvoiceCustomer: () => ({
+    mutate: mockMutate,
+    mutateAsync: jest.fn(),
+    isPending: false,
+  }),
 }));
-jest.mock("@/lib/api/customers", () => ({ useCustomers: () => ({ data: { data: [] } }) }));
+jest.mock("@/lib/api/customers", () => ({
+  useCustomers: () => ({ data: { data: [{ id: "c-new", businessName: "Acme New" }] } }),
+}));
 
 const order = (over: Record<string, unknown> = {}) => ({
   status: "DELIVERED",
@@ -31,7 +43,10 @@ const order = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("OrderChangeCustomer (W-1854)", () => {
-  beforeEach(() => (denied.length = 0));
+  beforeEach(() => {
+    denied.length = 0;
+    mockRole = undefined;
+  });
 
   it("is shown for a delivered order with one draft invoice, and opens the same dialog", () => {
     renderWithProviders(<OrderChangeCustomer order={order()} />);
@@ -72,5 +87,40 @@ describe("OrderChangeCustomer (W-1854)", () => {
     denied.push("FINANCE");
     renderWithProviders(<OrderChangeCustomer order={order()} />);
     expect(screen.queryByRole("button", { name: "Change customer" })).toBeNull();
+  });
+
+  it("W-1909 PR-2: a refusal opened from the order page never links to the order, it opens the invoice", async () => {
+    mockMutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({
+        response: {
+          data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "ORDER_LINKED", detail: "ROUTE" },
+        },
+      }),
+    );
+    renderWithProviders(<OrderChangeCustomer order={order()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Change customer" }));
+    fireEvent.change(screen.getByLabelText("Search customers"), { target: { value: "Acme" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Acme New" }, { timeout: 2000 }));
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This order went out on a route, so its customer can't change here. Open the invoice to void it and bill the right customer.",
+    );
+    expect(screen.getByRole("link", { name: "Open the invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-1",
+    );
+    expect(screen.queryByRole("link", { name: "Open the order" })).toBeNull();
+  });
+
+  it("W-1913 PR-B: a route order's entry is for admins only; an operator never sees it, an admin does and must give a reason", () => {
+    const routed = order({ routeRunStopId: "stop-1" });
+    mockRole = "OPERATOR";
+    const { unmount } = renderWithProviders(<OrderChangeCustomer order={routed} />);
+    expect(screen.queryByRole("button", { name: "Change customer" })).toBeNull();
+    unmount();
+    mockRole = "TENANT_ADMIN";
+    renderWithProviders(<OrderChangeCustomer order={routed} />);
+    fireEvent.click(screen.getByRole("button", { name: "Change customer" }));
+    expect(screen.getByLabelText("Reason")).toBeInTheDocument();
   });
 });

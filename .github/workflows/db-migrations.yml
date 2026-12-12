@@ -24,6 +24,10 @@
 name: Migration replay
 
 on:
+  # W-1972: the PR lane is path-filtered, so a change to code a *.db.spec.ts asserts on that no filter lists
+  # (#5457, W-1967) left master red unseen. Every master push runs it unfiltered, like ci.yml.
+  push:
+    branches: [master]
   pull_request:
     # No `branches:` filter (was `[master]`): it filtered on the PR's BASE, so a stacked PR that
     # adds a migration got no lint/replay at all. `--base` below is the PR's own base.sha, so a
@@ -107,8 +111,10 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: migrations-${{ github.ref }}
-  cancel-in-progress: true
+  group: migrations-${{ github.event.pull_request.number || github.ref }}
+  # Master pushes are never cancelled (this lane takes about 25 min, so a cancel per merge would starve it);
+  # GitHub keeps one pending run, so a burst tests the newest master. Same shape as ci.yml.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NODE_VERSION: "24"

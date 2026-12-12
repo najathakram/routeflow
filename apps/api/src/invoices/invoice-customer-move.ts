@@ -1,30 +1,45 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
+import { InvoiceStatus, Prisma, UserRole } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import type { InvoiceCustomerMoveRefusal, InvoiceCustomerMoveNextStep } from "@routeflow/types";
+import type {
+  InvoiceCustomerMoveRefusal,
+  InvoiceCustomerMoveNextStep,
+  InvoiceCustomerMoveOrderDetail,
+  InvoiceCustomerMoveRefusalBody,
+  InvoiceCustomerMovePaidBy,
+} from "@routeflow/types";
 import { writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
+import { FeatureConfigService } from "../billing/feature-config.service";
+import { assertChangeCustomerOn } from "./change-customer-switch";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { CLEARED_OVERRIDE_STAMP } from "../common/restriction-override-columns";
 import { withAdvisoryLocks } from "../common/db-locks";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
 import { defaultSaleFulfilmentKind } from "../orders/default-sale-fulfilment";
 import { creationChannelOf } from "../orders/line-author-channel";
+import { isAdminInTenant } from "../common/admin-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
 import { findFiledPeriod, findGeneratedTobaccoReport } from "../regulated/filed-periods";
 import { lockReturnCustomer, returnCustomerLockKey } from "../returns/return-customer-lock";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
+import { orderFulfilmentKind } from "../selling-restrictions/sale-fulfilment";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import type { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto";
 import { editedItemsTotals } from "./invoice-edit-figures";
 import * as iGate from "./invoice-restriction-gate";
-import { lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-send-guard";
+import { returnToDraftInTx } from "./invoice-draft-return";
+import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-send-guard";
+import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { stampMsrpSnapshots } from "./msrp-snapshots";
 
 /**
@@ -62,6 +77,25 @@ export const MOVE_REFUSAL_COPY: Record<
     message: "Only a draft invoice can change customer. Return it to draft first.",
     nextStep: "REVERT_TO_DRAFT",
   },
+  WHO_PAID: {
+    message:
+      "This invoice stays with the old customer unless the new customer paid it. To bill the new customer instead, give the old customer a credit memo, then create a new invoice.",
+    nextStep: "CREDIT_MEMO",
+  },
+  CARD_OR_ONLINE: {
+    message: "This invoice was paid by card or online, so it stays with the old customer.",
+    nextStep: null,
+  },
+  EXCESS_KEPT: {
+    message:
+      "Part of this payment was kept as credit for the old customer, so the invoice stays with the old customer.",
+    nextStep: null,
+  },
+  PAID_MONEY_LINKED: {
+    message:
+      "A credit, refund, bounced check, bounce fee or write-off is recorded on this invoice, so it stays with the old customer.",
+    nextStep: null,
+  },
   ORDER_LINKED: {
     message:
       "This invoice belongs to an order. Cancel the order or void the invoice, then bill the right customer.",
@@ -76,6 +110,11 @@ export const MOVE_REFUSAL_COPY: Record<
     message:
       "A payment or credit is recorded on this invoice. Void it and create a new one for the right customer.",
     nextStep: "VOID_INVOICE",
+  },
+  PAYMENT_GROUP: {
+    message:
+      "A payment on this invoice also paid another invoice, so its customer can't change. Create a new invoice for the right customer.",
+    nextStep: null,
   },
   CREDIT_MEMO_LINKED: {
     message:
@@ -101,6 +140,10 @@ export const MOVE_REFUSAL_COPY: Record<
     message: "This customer can't be billed. Pick a different customer.",
     nextStep: null,
   },
+  TARGET_INACTIVE: {
+    message: "This customer is inactive. Pick an active customer.",
+    nextStep: null,
+  },
   TOTALS_WOULD_CHANGE: {
     message:
       "Moving this invoice would change what it bills (tax or currency). Void it and create a new one for this customer.",
@@ -112,6 +155,74 @@ export const MOVE_REFUSAL_COPY: Record<
     nextStep: "VOID_INVOICE",
   },
 };
+
+/** PAYMENT_GROUP on a PAID invoice; pinned equal to the shared `INVOICE_CUSTOMER_MOVE_PAID_GROUP_MESSAGE`. */
+export const MOVE_PAID_GROUP_MESSAGE =
+  "This payment also covers another invoice, so this invoice stays with the old customer.";
+
+/**
+ * W-1909: a VOID invoice in a filed tax month. The usual FILED_PERIOD sentence tells the user to void the invoice; a void
+ * one is already void. Pinned equal to `INVOICE_CUSTOMER_MOVE_VOID_FILED_PERIOD_COPY` by the parity spec.
+ */
+export const MOVE_VOID_FILED_PERIOD_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "This invoice's tax month is already filed, so its customer can't change. Create a new invoice for the right customer.",
+  nextStep: null,
+};
+
+/**
+ * W-1909 PR-2 (the W-1913 panel's dead end): voidInvoice refuses an invoice with cash, check or card money on it, so no
+ * refusal may send the user to "void it" while such money sits there. Pinned equal to the shared
+ * `INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY` by the parity spec.
+ */
+export const MOVE_EXTERNAL_PAYMENT_COPY: {
+  message: string;
+  nextStep: InvoiceCustomerMoveNextStep | null;
+} = {
+  message:
+    "A payment is recorded on this invoice. To move it, first use Void payment on it, then void the invoice and create a new one for the right customer.",
+  nextStep: null,
+};
+
+/** Pinned equal to the shared `INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY` / `_UNCLEARED_COPY` / `_WRITTEN_OFF_COPY`. */
+export const MOVE_SENT_PAYMENT_MESSAGE =
+  "A payment is recorded on this invoice. To move it, first use Void payment on it, then try again.";
+export const MOVE_PAID_REOPEN_MESSAGE =
+  "A payment is recorded on this paid invoice. To move it, reopen the invoice, use Void payment on the payment, then change the customer.";
+/** NOT_DRAFT with cash, check or card money on it: the sentence for the state (Void payment is hidden on PAID, so reopen first). */
+export const MOVE_PAID_REOPEN_ORDER_MESSAGE =
+  "A payment is recorded on this paid invoice. To move it, reopen the invoice and use Void payment on the payment, then choose Change again. If this invoice's order doesn't allow the move, you'll be told what to do next.";
+export const MOVE_COUNTER_SALE_MESSAGE =
+  "This is a paid counter sale, so it can't change customer yet.";
+const externalMoneyMessage = (
+  status: string,
+  sent: boolean,
+  pending: boolean,
+  f: { orderId: string | null; walkInSale?: boolean },
+): string => {
+  if (status === InvoiceStatus.PAID) {
+    // The reopen guard refuses a paid walk-in sale (WALK_IN_SALE_PAID), so no reopen path is named for it.
+    if (f.walkInSale) return MOVE_COUNTER_SALE_MESSAGE;
+    return f.orderId ? MOVE_PAID_REOPEN_ORDER_MESSAGE : MOVE_PAID_REOPEN_MESSAGE;
+  }
+  if (pending) return MOVE_UNCLEARED_MESSAGE;
+  return sent ? MOVE_SENT_PAYMENT_MESSAGE : MOVE_EXTERNAL_PAYMENT_COPY.message;
+};
+export const MOVE_UNCLEARED_MESSAGE =
+  "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.";
+export const MOVE_WRITTEN_OFF_MESSAGE =
+  "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.";
+
+/** A closed invoice (paid, part-paid, void) has no draft step; a credit alone does not stop a void. */
+export const MOVE_CLOSED_MESSAGE =
+  "Only a draft invoice can change customer. Void it and create a new one for the right customer.";
+
+/** TARGET_INACTIVE names the customer (the shared `invoiceCustomerMoveInactiveMessage`, pinned by the parity spec). */
+export const moveInactiveMessage = (name: string): string =>
+  `${name} is inactive. Pick an active customer.`;
 
 /**
  * `BuyerPaymentRequest` statuses that hold a customer's pay request open. Mirrors `OPEN_REQUEST_STATUSES`
@@ -136,6 +247,8 @@ export interface MoveOrderFacts {
   taxRateSource: string | null;
   /** Non-VOID invoices of the order other than this one. */
   otherLiveInvoices: number;
+  /** The first of them, named in the sentence a void invoice gets. */
+  otherInvoice?: { id: string; invoiceNumber: string } | null;
   /** Return rows of ANY status by `orderId`, or whose items name this order as their source. */
   returns: number;
   orderCreditNotes: number;
@@ -144,30 +257,64 @@ export interface MoveOrderFacts {
   openReviews: number;
   /** This invoice's delivery batch, when it has one: a batch tied to a route stop or shared with another invoice is refused. */
   batch: { routeRunStopId: string | null; otherInvoices: number } | null;
+  /**
+   * W-1913 PR-B: the order's route stop, read for a route order. Absent (or null) on a routed order = refused as ROUTE,
+   * as before. `runStatus` is the run's status; `orderCount` is every order on the stop (the move takes the stop only
+   * when this order is its only one).
+   */
+  stop?: { status: string; runStatus: string; orderCount: number } | null;
 }
+
+/** W-1913 PR-B S1: a route order whose stop or run is not finished is still on the road. */
+export const MOVE_ON_THE_ROAD_MESSAGE =
+  "This order is still on the road. Move it after it's delivered.";
+
+/** A routed order that is not DELIVERED on a COMPLETED stop of a COMPLETED run (needs the stop facts). */
+export const isOnTheRoad = (o: MoveOrderFacts): boolean =>
+  o.stop != null &&
+  (o.status !== "DELIVERED" || o.stop.status !== "COMPLETED" || o.stop.runStatus !== "COMPLETED") &&
+  o.status !== "CANCELLED" &&
+  o.status !== "REFUSED";
 
 /**
  * The admission set for a New-sale (office, delivered, single-invoice) order: the invoice moves with its order only when
- * ALL of these hold. Anything else is `ORDER_LINKED`. The buyer-portal test is the one predicate the line-author channel
- * uses (`creationChannelOf`): a legacy row with `sourceRecorded` false is not the portal.
+ * ALL of these hold. Returns the FIRST rule that fails (the screen words its next step by it), or null when the order is
+ * admitted; anything else is `ORDER_LINKED`. The buyer-portal test is the one predicate the line-author channel uses
+ * (`creationChannelOf`): a legacy row with `sourceRecorded` false is not the portal. The names are pinned to the shared
+ * `INVOICE_CUSTOMER_MOVE_ORDER_DETAIL_VALUES` by invoice-customer-move.order-admission.spec.ts.
  */
-export function orderAdmits(o: MoveOrderFacts, targetExempt: boolean): boolean {
-  return (
-    o.status === "DELIVERED" &&
-    o.otherLiveInvoices === 0 &&
-    o.routeRunId == null &&
-    o.routeRunStopId == null &&
-    (o.batch == null || (o.batch.routeRunStopId == null && o.batch.otherInvoices === 0)) &&
-    !o.counterSale &&
-    o.returns === 0 &&
-    o.orderCreditNotes === 0 &&
-    o.transactions === 0 &&
-    o.openReviews === 0 &&
-    o.templateId == null &&
-    creationChannelOf(o) !== "BUYER_PORTAL" &&
-    (o.taxRateSource === "CUSTOMER_EXEMPT") === targetExempt
-  );
+export function orderRefusalDetail(
+  o: MoveOrderFacts,
+  targetExempt: boolean,
+): InvoiceCustomerMoveOrderDetail | null {
+  if (o.status !== "DELIVERED") return "ORDER_STATUS";
+  if (o.otherLiveInvoices !== 0) return "OTHER_INVOICE";
+  const routed = o.routeRunId != null || o.routeRunStopId != null;
+  if (routed) {
+    // W-1913 PR-B: a delivered order on a finished stop of a finished run moves with its stop; no stop facts = ROUTE.
+    if (!o.stop || o.routeRunStopId == null) return "ROUTE";
+    if (isOnTheRoad(o)) return "ORDER_STATUS";
+    if (o.stop.orderCount !== 1) return "STOP_SHARED";
+  }
+  if (
+    o.batch != null &&
+    ((o.batch.routeRunStopId != null && !(routed && o.batch.routeRunStopId === o.routeRunStopId)) ||
+      o.batch.otherInvoices !== 0)
+  )
+    return "DELIVERY_BATCH";
+  if (o.counterSale) return "COUNTER_SALE";
+  if (o.returns !== 0) return "RETURN";
+  if (o.orderCreditNotes !== 0) return "CREDIT_NOTE";
+  if (o.transactions !== 0) return "TRANSACTION";
+  if (o.openReviews !== 0) return "OPEN_REVIEW";
+  if (o.templateId != null) return "TEMPLATE";
+  if (creationChannelOf(o) === "BUYER_PORTAL") return "BUYER_PORTAL";
+  if ((o.taxRateSource === "CUSTOMER_EXEMPT") !== targetExempt) return "TAX_EXEMPTION";
+  return null;
 }
+
+export const orderAdmits = (o: MoveOrderFacts, targetExempt: boolean): boolean =>
+  orderRefusalDetail(o, targetExempt) === null;
 
 /** What the refusal rule reads: plain facts, gathered by `readMoveFacts` and re-gathered under the row lock. */
 export interface CustomerMoveFacts {
@@ -179,8 +326,36 @@ export interface CustomerMoveFacts {
   deliveryBatchId: string | null;
   /** InvoicePayment rows that are not VOID: payments, CREDIT_NOTE and ADVANCE applications, DRAFT ones too. */
   livePayments: number;
+  /** W-1909 PR-2: cash, check and card money on the invoice (`externalPaidOn`), the amount voidInvoice refuses on. */
+  externalPaid?: number;
+  /** W-1909 PR-2: some of that cash/check/card money has not cleared (a post-dated check, an unconfirmed payment). */
+  externalPending?: boolean;
+  /**
+   * W-1915: InvoicePayment rows of ANY status, on another invoice whose customer is not the target, in a payment group
+   * that one of this invoice's rows (any status) belongs to. A move would split the check across two customers.
+   */
+  sharedReceiptRows: number;
+  /** An order-linked invoice of the shared Walk-in customer (a counter sale): reopen is always refused for it (W-861). */
+  walkInSale?: boolean;
   /** Non-VOID credit notes by `invoiceId` or `appliedToInvoiceId`, plus every CreditNoteApplyBlock row. */
   creditMemoLinks: number;
+  /**
+   * W-1909 PR-3 (the ONE admission): the actor is an admin of this tenant (`isAdminInTenant`). With `anyPaymentRows` and
+   * `nsfFeeLine` below it decides whether a SENT, VIEWED or OVERDUE invoice goes to the one-step move; every other sent
+   * case keeps today's NOT_DRAFT answer.
+   */
+  actorIsAdmin: boolean;
+  /** InvoicePayment rows of ANY status (a VOID or bounced one included); only read for a sent invoice. */
+  anyPaymentRows: boolean;
+  /** The invoice carries an NSF bounce-fee line (`isNsfLine`: stamped, or an un-backfilled description prefix). */
+  nsfFeeLine: boolean;
+  /** W-1913: set only for an admin on a PAID invoice (an answer or an exact Undo); absent keeps today's NOT_DRAFT. */
+  paidBy?: InvoiceCustomerMovePaidBy | null;
+  paidMoney?: PaidMoneyFacts;
+  /** W-1913: the audit row of the move this one undoes; an Undo writes it, never an answer. */
+  undoOf?: string | null;
+  /** W-1913 PR-B: the request named the last move (`dto.undoOf`) and this move exactly reverses it; the one exemption from a reason. */
+  undoExempt?: string | null;
   /** PENDING / SETTLING pay requests of the OLD customer by customerId, or naming this invoice. */
   openPayRequests: number;
   invoiceGroupId: string | null;
@@ -198,11 +373,70 @@ export interface CustomerMoveFacts {
     deleted: boolean;
     supplierOnly: boolean;
     walkIn: boolean;
+    /** W-1909: the target's login is not ACTIVE (INACTIVE or SUSPENDED), unless this is the Undo of the last move. */
+    inactive: boolean;
+    name: string;
   };
   /** True when any billed figure would differ at the target (currency, exemption, or the re-total). */
   totalsWouldChange: boolean;
   /** True when a regulated sale of this invoice sits in a month that has a filing or a tobacco report. */
   filedPeriod: boolean;
+}
+
+/** W-1913 P3/P4: what the payment rows of a PAID invoice are, any status (`readPaidMoney`). */
+export interface PaidMoneyFacts {
+  cardOrOnline: boolean;
+  groupTouchesOther: boolean;
+  excessKept: boolean;
+  linkedMoney: boolean;
+}
+
+/** W-1913: the one admission of a PAID invoice (admin, an answer or an exact Undo is in `paidBy`); P-conditions follow. */
+export const paidAdmits = (f: CustomerMoveFacts): boolean =>
+  f.status === InvoiceStatus.PAID && f.actorIsAdmin && f.paidBy != null && f.paidMoney != null;
+
+function paidRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRefusal | null {
+  const m = f.paidMoney!;
+  if (f.paidBy !== "NEW_CUSTOMER") return "WHO_PAID";
+  if (m.cardOrOnline) return "CARD_OR_ONLINE";
+  if (m.excessKept) return "EXCESS_KEPT";
+  if (m.linkedMoney || f.nsfFeeLine) return "PAID_MONEY_LINKED";
+  return null;
+}
+
+/**
+ * W-1909 PR-3 (owner 2026-12-10, "One step, admins only"): a SENT, VIEWED or OVERDUE invoice is admitted to the one-step
+ * move ONLY for an admin, with no payment row in any status and no NSF fee line. Everything else about such an invoice
+ * (payments, credits, orders, filings...) is judged by the rules below, unchanged; the rest keep the NOT_DRAFT answer.
+ */
+export const oneStepAdmits = (f: CustomerMoveFacts): boolean =>
+  (REVERTABLE_STATUSES as readonly string[]).includes(f.status) &&
+  f.actorIsAdmin &&
+  !f.anyPaymentRows &&
+  !f.nsfFeeLine;
+
+/**
+ * W-1913 PR-B: the ONE rule for "this move needs a typed reason": a sent one-step move, a paid move, or a route order's
+ * move (its stop audit row carries it), except an exact Undo (`undoExempt`: the request names the last move), which
+ * records "Undo of move <id>" instead. Mirrors `invoiceCustomerMoveNeedsReason` in @routeflow/types (parity-pinned).
+ */
+export const moveNeedsReason = (f: CustomerMoveFacts): boolean =>
+  !f.undoExempt && (oneStepAdmits(f) || paidAdmits(f) || !!f.order?.routeRunStopId);
+
+/** The automatic reason of an exact Undo, plain words: History shows it as is. The link to the undone move is `meta.extra.undoOf`. */
+export const UNDO_REASON = "Undo of the earlier move";
+
+/** What an audit row stores as the reason: the typed one, else the Undo sentence for an exact Undo. */
+const moveReason = (f: CustomerMoveFacts, typed: string | undefined | null) =>
+  typed?.trim() ? typed : f.undoExempt ? UNDO_REASON : (typed ?? null);
+
+/** The one-step move needs a reason (the existing audit-reason refusal); the DRAFT and VOID moves keep it optional. */
+function assertOneStepReason(reason: string | undefined | null): void {
+  if (reason?.trim()) return;
+  throw new BadRequestException({
+    code: API_ERROR_CODES.AUDIT_REASON_REQUIRED,
+    message: "Add a reason for this change.",
+  });
 }
 
 /**
@@ -212,10 +446,22 @@ export interface CustomerMoveFacts {
  */
 export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRefusal | null {
   if (new Date(f.expectedUpdatedAt).getTime() !== new Date(f.updatedAt).getTime()) return "STALE";
-  if (f.status !== InvoiceStatus.DRAFT) return "NOT_DRAFT";
+  // W-1909: a VOID invoice moves too (it stays VOID); every other refusal below runs unchanged for both.
+  if (
+    f.status !== InvoiceStatus.DRAFT &&
+    f.status !== InvoiceStatus.VOID &&
+    !oneStepAdmits(f) &&
+    !paidAdmits(f)
+  )
+    return "NOT_DRAFT";
+  // W-1913: the P-conditions first; only once they pass does a PAID invoice skip the generic payment rules below.
+  const paid = paidAdmits(f);
+  const paidRefused = paid ? paidRefusal(f) : null;
+  if (paidRefused) return paidRefused;
   if (f.orderId && !(f.order && orderAdmits(f.order, f.target.targetExempt))) return "ORDER_LINKED";
   if (!f.orderId && f.deliveryBatchId) return "DELIVERY_BATCH"; // an order's own batch is judged in `orderAdmits`
-  if (f.livePayments > 0) return "PAYMENT_RECORDED";
+  if (f.livePayments > 0 && !paid) return "PAYMENT_RECORDED";
+  if (paid ? f.paidMoney!.groupTouchesOther : f.sharedReceiptRows > 0) return "PAYMENT_GROUP";
   if (f.creditMemoLinks > 0) return "CREDIT_MEMO_LINKED";
   if (f.openPayRequests > 0) return "OPEN_PAY_REQUEST";
   if (
@@ -229,23 +475,79 @@ export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRe
   if (f.claimedCommission > 0) return "COMMISSION_CLAIMED";
   if (f.target.sameCustomer || f.target.deleted || f.target.supplierOnly || f.target.walkIn)
     return "TARGET_INVALID";
+  if (f.target.inactive) return "TARGET_INACTIVE";
   if (f.totalsWouldChange) return "TOTALS_WOULD_CHANGE";
   if (f.filedPeriod) return "FILED_PERIOD";
   return null;
 }
 
-function refusalError(reason: InvoiceCustomerMoveRefusal, status: string): never {
-  const { message, nextStep } = MOVE_REFUSAL_COPY[reason];
-  // A sent invoice is returned to draft first; a closed one (paid, void, written off) has no such step: void and re-enter.
-  const step =
-    reason === "NOT_DRAFT" && !(REVERTABLE_STATUSES as readonly string[]).includes(status)
-      ? "VOID_INVOICE"
-      : nextStep;
-  const body = {
+/** The failing rule of the order, for an ORDER_LINKED body (null for an order-less invoice). */
+const orderDetailOf = (f: CustomerMoveFacts) =>
+  f.order ? orderRefusalDetail(f.order, f.target.targetExempt) : null;
+
+export function refusalError(
+  reason: InvoiceCustomerMoveRefusal,
+  status: string,
+  f: CustomerMoveFacts,
+): never {
+  const targetName = f.target.name;
+  // A void invoice whose order has a live invoice points to that invoice first, whatever state the order is in.
+  const detail =
+    status === InvoiceStatus.VOID && f.order?.otherInvoice && orderDetailOf(f) === "ORDER_STATUS"
+      ? "OTHER_INVOICE"
+      : orderDetailOf(f);
+  const external = (f.externalPaid ?? 0) > 0.001;
+  const onRoad =
+    reason === "ORDER_LINKED" && detail === "ORDER_STATUS" && !!f.order && isOnTheRoad(f.order);
+  let { message, nextStep } = MOVE_REFUSAL_COPY[reason];
+  if (onRoad) ({ message, nextStep } = { message: MOVE_ON_THE_ROAD_MESSAGE, nextStep: null });
+  if (reason === "FILED_PERIOD" && status === InvoiceStatus.VOID)
+    ({ message, nextStep } = MOVE_VOID_FILED_PERIOD_COPY);
+  if (reason === "TARGET_INACTIVE" && targetName) message = moveInactiveMessage(targetName);
+  if (reason === "PAYMENT_GROUP" && status === InvoiceStatus.PAID)
+    ({ message, nextStep } = { message: MOVE_PAID_GROUP_MESSAGE, nextStep: null });
+  let step: InvoiceCustomerMoveNextStep | null = nextStep;
+  let creditOnly = false;
+  if (reason === "NOT_DRAFT") {
+    // Revert to draft is the step only for a sent invoice with no payment row (revertRefusal refuses any); a closed one
+    // is voided and re-entered, except where voidInvoice refuses it too (money received, written off).
+    const sent = (REVERTABLE_STATUSES as readonly string[]).includes(status);
+    if (status === InvoiceStatus.WRITTEN_OFF)
+      ({ message, step } = { message: MOVE_WRITTEN_OFF_MESSAGE, step: null });
+    else if (sent && f.livePayments === 0) step = "REVERT_TO_DRAFT";
+    else if (external)
+      ({ message, step } = {
+        message: externalMoneyMessage(status, sent, !!f.externalPending, f),
+        step: null,
+      });
+    else ({ message, step } = { message: MOVE_CLOSED_MESSAGE, step: "VOID_INVOICE" });
+    creditOnly = sent && f.livePayments > 0 && !external;
+  }
+  // Never say "void it" while money that blocks the void is on the invoice (voidInvoice would refuse the next step).
+  if (external && (reason === "PAYMENT_RECORDED" || step === "VOID_INVOICE")) {
+    message = MOVE_EXTERNAL_PAYMENT_COPY.message;
+    step = MOVE_EXTERNAL_PAYMENT_COPY.nextStep;
+  }
+  const body: InvoiceCustomerMoveRefusalBody = {
     code: API_ERROR_CODES.INVOICE_CUSTOMER_MOVE_REFUSED,
     reason,
     message,
     nextStep: step,
+    ...(external ? { externalPayment: true } : {}),
+    ...(external && f.externalPending && reason === "NOT_DRAFT" ? { paymentUncleared: true } : {}),
+    ...(external && f.walkInSale && reason === "NOT_DRAFT" && status === InvoiceStatus.PAID
+      ? { walkInSale: true }
+      : {}),
+    ...(reason === "NOT_DRAFT" && f.orderId ? { orderLinked: true } : {}),
+    ...(creditOnly ? { creditOnly: true } : {}), // a sent invoice holding only a credit: the void step, not Revert
+    ...(reason === "ORDER_LINKED" && detail ? { detail } : {}), // W-1909 PR-2: which rule of the order refused
+    ...(reason === "ORDER_LINKED" && detail === "ORDER_STATUS" && f.order
+      ? { orderStatus: f.order.status }
+      : {}),
+    ...(onRoad ? { onRoad: true } : {}), // W-1913 S1: a route order whose stop or run is not finished
+    ...(reason === "ORDER_LINKED" && detail === "OTHER_INVOICE" && f.order?.otherInvoice
+      ? { otherInvoice: f.order.otherInvoice }
+      : {}),
   };
   throw reason === "TARGET_INVALID" ? new BadRequestException(body) : new ConflictException(body);
 }
@@ -273,6 +575,31 @@ function totalsWouldChange(
     same(t.shipping, inv.shippingFee) &&
     same(t.total, inv.total) &&
     rows.every((r, i) => same(catTax(clones[i]), catTax(r)))
+  );
+}
+
+/**
+ * W-1909 Undo: the target is the customer this invoice had before its latest move (that row's `meta.before`). An inactive
+ * old customer stays reachable that way, so Undo after a mistaken move always works.
+ */
+async function isUndoTarget(
+  db: any,
+  tenantId: string,
+  invoiceId: string,
+  targetId: string,
+): Promise<boolean> {
+  const last = await db.auditLog.findFirst({
+    where: {
+      tenantId,
+      entityType: "invoice",
+      entityId: invoiceId,
+      action: "invoice.customer-changed",
+    },
+    orderBy: { createdAt: "desc" },
+    select: { meta: true },
+  });
+  return (
+    (last?.meta as { before?: { customerId?: string } } | null)?.before?.customerId === targetId
   );
 }
 
@@ -308,6 +635,7 @@ async function readOrderFacts(
       customerId: true,
       routeRunId: true,
       routeRunStopId: true,
+      routeRun: { select: { status: true } },
       templateId: true,
       counterSale: true,
       source: true,
@@ -318,6 +646,13 @@ async function readOrderFacts(
   });
   if (!o) return null;
   const n = (v: number | null | undefined) => Number(v ?? 0);
+  const { routeRun, ...order } = o;
+  const stop = o.routeRunStopId
+    ? await db.routeRunStop.findUnique({
+        where: { id: o.routeRunStopId },
+        select: { status: true },
+      })
+    : null;
   const batch = inv.deliveryBatchId
     ? await db.deliveryBatch.findUnique({
         where: { id: inv.deliveryBatchId },
@@ -325,10 +660,22 @@ async function readOrderFacts(
       })
     : null;
   return {
-    ...o,
+    ...order,
+    stop: stop
+      ? {
+          status: stop.status as string,
+          runStatus: (routeRun?.status ?? "") as string,
+          orderCount: n(await db.order.count({ where: { routeRunStopId: o.routeRunStopId } })),
+        }
+      : null,
     otherLiveInvoices: n(
       await db.invoice.count({ where: { orderId, id: { not: inv.id }, status: { not: "VOID" } } }),
     ),
+    otherInvoice: await db.invoice.findFirst({
+      where: { orderId, id: { not: inv.id }, status: { not: "VOID" } },
+      select: { id: true, invoiceNumber: true },
+      orderBy: { createdAt: "asc" },
+    }),
     returns: n(
       await db.return.count({
         where: { OR: [{ orderId }, { items: { some: { sourceOrderId: orderId } } }] },
@@ -353,12 +700,99 @@ async function readOrderFacts(
   };
 }
 
+/** The latest `invoice.customer-changed` row of an invoice (the one reader of "the last move": Undo and the response id). */
+async function lastCustomerMove(db: any, tenantId: string, invoiceId: string) {
+  return db.auditLog.findFirst({
+    where: {
+      tenantId,
+      entityType: "invoice",
+      entityId: invoiceId,
+      action: "invoice.customer-changed",
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, createdAt: true, meta: true },
+  });
+}
+
+/**
+ * The id of the last move when moving to `targetId` exactly reverses it (back to where it left, from where it went).
+ * W-1913 P6: on a PAID invoice that is also the last NEW_CUSTOMER move with no payment, refund or write-off row since
+ * (it skips Who paid); a non-paid Undo only needs the reversal.
+ */
+async function exactUndoOf(
+  db: any,
+  tenantId: string,
+  inv: any,
+  targetId: string,
+  paid: boolean,
+): Promise<string | null> {
+  const last = await lastCustomerMove(db, tenantId, inv.id);
+  const m = last?.meta as {
+    before?: { customerId?: string };
+    after?: { customerId?: string };
+    extra?: { paidBy?: string };
+  } | null;
+  if (
+    (paid && m?.extra?.paidBy !== "NEW_CUSTOMER") ||
+    m?.before?.customerId !== targetId ||
+    m.after?.customerId !== inv.customerId
+  )
+    return null;
+  if (!paid) return last.id as string;
+  const gt = { gt: last.createdAt };
+  const pay = { OR: [{ createdAt: gt }, { bouncedAt: gt }, { voidedAt: gt }] };
+  const since =
+    (await db.invoicePayment.count({ where: { invoiceId: inv.id, ...pay } })) +
+    (await db.customerRefund.count({ where: { invoiceId: inv.id, createdAt: gt } })) +
+    (await db.invoiceWriteOffEvent.count({ where: { invoiceId: inv.id, createdAt: gt } }));
+  return since === 0 ? (last.id as string) : null;
+}
+
+/** W-1913 P3/P4: plain facts of the payment rows, any status; card money is never read from `recordedVia` (no writer). */
+async function readPaidMoney(db: any, tenantId: string, inv: any): Promise<PaidMoneyFacts> {
+  const rows = await db.invoicePayment.findMany({ where: { invoiceId: inv.id } });
+  const groups = [...new Set(rows.map((r: any) => r.paymentGroupId).filter(Boolean))] as string[];
+  const order = inv.orderId
+    ? await db.order.findUnique({
+        where: { id: inv.orderId },
+        select: { createdAt: true, routeRunId: true, routeRunStopId: true }, // createdAt: the W-989 census
+      })
+    : null;
+  const runRef =
+    order?.routeRunId && order.routeRunStopId
+      ? `RUN:${order.routeRunId}:STOP:${order.routeRunStopId}`
+      : null;
+  const any = async (model: string, where: object) => (await db[model].count({ where })) > 0;
+  return {
+    cardOrOnline: await any("buyerPaymentRequest", {
+      tenantId,
+      kind: "CARD",
+      status: { in: ["SETTLING", "SETTLED"] }, // captured card money only; cancelled, expired and cash approvals are not
+      OR: [{ invoiceId: inv.id }, ...(groups.length ? [{ paymentGroupId: { in: groups } }] : [])],
+    }),
+    groupTouchesOther:
+      groups.length > 0 &&
+      (await any("invoicePayment", { paymentGroupId: { in: groups }, invoiceId: { not: inv.id } })),
+    excessKept: await any("advancePayment", {
+      OR: [
+        { sourcePaymentId: { in: rows.map((r: any) => r.id) } },
+        ...(runRef ? [{ reference: runRef, sourcePaymentId: null }] : []),
+      ],
+    }),
+    linkedMoney:
+      rows.some((r: any) => r.creditNoteId || r.advancePaymentId || r.checkStatus === "BOUNCED") ||
+      (await any("customerRefund", { invoiceId: inv.id })) ||
+      (await any("invoiceWriteOffEvent", { invoiceId: inv.id })),
+  };
+}
+
 /** Everything the refusal rule needs, read through `db` (the outer tenant client, or the transaction). */
 async function readMoveFacts(
   db: any,
   tenantId: string,
   id: string,
-  dto: Pick<ChangeInvoiceCustomerDto, "customerId" | "expectedUpdatedAt">,
+  dto: Pick<ChangeInvoiceCustomerDto, "customerId" | "expectedUpdatedAt" | "paidBy" | "undoOf">,
+  actorIsAdmin: boolean,
 ) {
   const inv = await db.invoice.findUnique({
     where: { id },
@@ -374,24 +808,70 @@ async function readMoveFacts(
       supplierOnly: true,
       isWalkIn: true,
       deletedAt: true,
+      businessName: true,
+      user: { select: { status: true } },
     },
   });
   if (!target) throw new NotFoundException("Customer not found"); // missing, or another business's: never named
   const source = await db.customer.findFirst({
     where: { id: inv.customerId },
-    select: { isTaxExempt: true, currency: true },
+    select: { isTaxExempt: true, currency: true, isWalkIn: true },
   });
   const count = (n: number | null | undefined) => Number(n ?? 0);
+  const payments: Array<{ method: unknown; amount: unknown; status: string }> =
+    // scan-ok: draft-payment-not-void — existence check, not a money sum: a DRAFT payment row still blocks (it may confirm later).
+    await db.invoicePayment.findMany({
+      where: { invoiceId: id, status: { not: "VOID" } },
+      select: { method: true, amount: true, status: true },
+    });
+  const groupIds: string[] = (
+    await db.invoicePayment.findMany({
+      where: { invoiceId: id, paymentGroupId: { not: null } },
+      select: { paymentGroupId: true },
+    })
+  ).map((r: { paymentGroupId: string | null }) => r.paymentGroupId as string);
+  const sharedReceiptRows = groupIds.length
+    ? await db.invoicePayment.count({
+        where: {
+          paymentGroupId: { in: [...new Set(groupIds)] },
+          invoiceId: { not: id },
+          invoice: { customerId: { not: target.id } },
+        },
+      })
+    : 0;
+  // Only a sent invoice can be admitted to the one-step move, so only it pays for the any-status payment read.
+  const sent = (REVERTABLE_STATUSES as readonly string[]).includes(inv.status);
+  const anyPaymentRows =
+    payments.length > 0 ||
+    (sent &&
+      actorIsAdmin &&
+      count(await db.invoicePayment.count({ where: { invoiceId: id } })) > 0);
+  // W-1913: only an admin on a PAID invoice reads the answer and the money (anyone else keeps today's NOT_DRAFT).
+  const undoOf =
+    inv.status === InvoiceStatus.PAID && actorIsAdmin && !dto.paidBy
+      ? await exactUndoOf(db, tenantId, inv, target.id, true)
+      : null;
+  const paidBy =
+    inv.status === InvoiceStatus.PAID && actorIsAdmin
+      ? (dto.paidBy ?? (undoOf ? "NEW_CUSTOMER" : null))
+      : null;
   const facts: CustomerMoveFacts = {
+    actorIsAdmin,
+    paidBy,
+    undoOf,
+    paidMoney: paidBy ? await readPaidMoney(db, tenantId, inv) : undefined,
+    anyPaymentRows,
+    nsfFeeLine: (inv.items as NsfLineFacts[]).some((i) => isNsfLine(i)), // the shared rule, prefix leg included
     expectedUpdatedAt: dto.expectedUpdatedAt,
     updatedAt: inv.updatedAt,
     status: inv.status,
     orderId: inv.orderId ?? null,
     deliveryBatchId: inv.deliveryBatchId ?? null,
-    livePayments: count(
-      // scan-ok: draft-payment-not-void — existence check, not a money sum: a DRAFT payment row still blocks (it may confirm later).
-      await db.invoicePayment.count({ where: { invoiceId: id, status: { not: "VOID" } } }),
-    ),
+    livePayments: payments.length,
+    sharedReceiptRows: count(sharedReceiptRows),
+    externalPaid: externalPaidOn(payments),
+    walkInSale: !!inv.orderId && source?.isWalkIn === true,
+    externalPending: externalPaidOn(payments.filter((p) => p.status !== "PAID")) > 0.001,
     creditMemoLinks:
       count(
         await db.creditNote.count({
@@ -430,10 +910,21 @@ async function readMoveFacts(
       deleted: target.deletedAt != null,
       supplierOnly: !!target.supplierOnly,
       walkIn: target.isWalkIn === true,
+      inactive:
+        target.user?.status !== "ACTIVE" && !(await isUndoTarget(db, tenantId, id, target.id)),
+      name: target.businessName as string,
     },
     totalsWouldChange: false,
     filedPeriod: false,
   };
+  // W-1913 PR-B: only a request that NAMES the last move (`undoOf`) and exactly reverses it is an Undo; a plain move back is a normal move.
+  if (dto.undoOf) {
+    const exact =
+      inv.status === InvoiceStatus.PAID
+        ? undoOf
+        : await exactUndoOf(db, tenantId, inv, target.id, false);
+    facts.undoExempt = exact && exact === dto.undoOf ? exact : null;
+  }
   // The two reads below only matter once the cheap rules pass; skipping them keeps a refusal cheap (they run again under the lock).
   if (customerMoveRefusal({ ...facts, totalsWouldChange: false, filedPeriod: false }) === null) {
     facts.totalsWouldChange = totalsWouldChange(
@@ -448,11 +939,13 @@ async function readMoveFacts(
 }
 
 /**
- * W-1850 PR-1: moves a DRAFT, order-less invoice to another customer. Nothing money-bearing is written: prices, tax,
- * terms and notes stay as they were set for the old customer (owner Q1) and the move REFUSES when any billed figure
- * would differ at the new customer (`TOTALS_WOULD_CHANGE`). Written: `Invoice.customerId`, the PDF and viewed stamps
- * cleared, each line's MSRP display snapshot re-stamped for the new customer, the commission sync after the write, and
- * one `invoice.customer-changed` audit row, all in one transaction under the invoice's row lock.
+ * W-1850 PR-1: moves a DRAFT, order-less invoice to another customer (W-1909: or a VOID one,
+ * which stays VOID). Nothing money-bearing is written: prices, tax, terms and notes stay as they
+ * were set for the old customer (owner Q1) and the move REFUSES when any billed figure would differ
+ * at the new customer (`TOTALS_WOULD_CHANGE`). Written: `Invoice.customerId`, the PDF and viewed
+ * stamps cleared, each line's MSRP display snapshot re-stamped for the new customer, the commission
+ * sync after the write, and one `invoice.customer-changed` audit row, all in one transaction under
+ * the invoice's row lock.
  */
 @Injectable()
 export class InvoiceCustomerMove {
@@ -461,36 +954,62 @@ export class InvoiceCustomerMove {
     private readonly commissionEngine: CommissionEngineService,
     private readonly sellingRestrictions: SellingRestrictionsService,
     private readonly authority: EntitlementAuthority,
+    /** W-1954 A3: the `invoice_change_customer` switch; absent (a spec) reads as on. */
+    @Optional() private readonly featureConfig?: FeatureConfigService,
   ) {}
 
   async move(id: string, dto: ChangeInvoiceCustomerDto, user: JwtPayload) {
     const tenantId = iGate.tenantId(this.prisma);
+    // W-1954 A3: the switch is read first (nothing else is read for a refused request); SUPER_ADMIN and an exact Undo pass.
+    await assertChangeCustomerOn(this.featureConfig, tenantId, user, !!dto.undoOf);
     // Fast refusal on the pre-read; the authoritative one is judged on the LOCKED row below.
-    const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto);
+    const admin = isAdminInTenant(user, this.prisma.getTenantId());
+    const pre = await readMoveFacts(this.prisma.forTenant(), tenantId, id, dto, admin);
+    // A named Undo that does not exactly reverse the last move is a plain move: the switch judges it again.
+    if (dto.undoOf)
+      await assertChangeCustomerOn(this.featureConfig, tenantId, user, !!pre.facts.undoExempt);
+    // W-1913 PR-B (owner W-1909 ruling): a delivered route order moves for admins only.
+    if (pre.facts.order?.routeRunStopId && !admin && user.role !== UserRole.SUPER_ADMIN)
+      throw new ForbiddenException("Only an admin can move a delivered route order.");
     const refused = customerMoveRefusal(pre.facts);
-    if (refused) refusalError(refused, pre.inv.status);
+    if (refused) refusalError(refused, pre.inv.status, pre.facts);
+    // W-1913 S4: a route order's move marks its stop, and that audit row needs the reason, so it is asked for first.
+    if (moveNeedsReason(pre.facts)) assertOneStepReason(dto.reason); // before any write
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
-        fulfilmentKind: await defaultSaleFulfilmentKind(this.prisma, tenantId, pre.targetId),
+        // A VOID invoice of an order is unvoided at the order's kind (unvoidParams), so it is judged there now too.
+        fulfilmentKind:
+          pre.inv.status === InvoiceStatus.VOID && pre.inv.orderId
+            ? await orderFulfilmentKind(this.prisma.forTenant(), pre.inv.orderId)
+            : await defaultSaleFulfilmentKind(this.prisma, tenantId, pre.targetId),
       }),
       channel: "STAFF",
     });
     const write = (tx: any) => this.writeMove(tx, tenantId, id, dto, user, pre, restriction);
-    if (!pre.inv.orderId) return this.prisma.tenantTransaction(write);
+    // W-1913 PR-B: the response carries the id of the move it just wrote (`customerMoveId`), which Undo names as `undoOf`.
+    const withMoveId = async <T extends object>(moved: T) => ({
+      ...moved,
+      customerMoveId:
+        ((await lastCustomerMove(this.prisma.forTenant(), tenantId, id)) as { id?: string } | null)
+          ?.id ?? null,
+    });
+    if (!pre.inv.orderId) return withMoveId(await this.prisma.tenantTransaction(write));
     // W-1854: an order-linked move changes the order's owner too. THE ONE LOCK ORDER (db-locks.ts ROW_LOCK_ORDER): the
     // customer-level `order-merge` advisories of both customers (sorted by withAdvisoryLocks), then in the tx both
     // customers' returns locks in key order (a return reads its customer before the Order lock), then Order > Invoice.
     const rows = [pre.inv.customerId, pre.targetId]
       .map((customerId) => ({ customerId, tenantId: (pre.inv.tenantId as string | null) ?? null }))
       .sort((x, y) => (returnCustomerLockKey(x) < returnCustomerLockKey(y) ? -1 : 1));
-    return withAdvisoryLocks(
-      { family: "order-merge", keys: [pre.inv.customerId, pre.targetId], waitMs: 10_000 },
-      () =>
-        this.prisma.tenantTransaction(async (tx: any) => {
-          for (const row of rows) await lockReturnCustomer(tx, row);
-          return write(tx);
-        }),
+    return withMoveId(
+      await withAdvisoryLocks(
+        { family: "order-merge", keys: [pre.inv.customerId, pre.targetId], waitMs: 10_000 },
+        () =>
+          this.prisma.tenantTransaction(async (tx: any) => {
+            for (const row of rows) await lockReturnCustomer(tx, row);
+            return write(tx);
+          }),
+      ),
     );
   }
 
@@ -507,7 +1026,7 @@ export class InvoiceCustomerMove {
       // The row lock comes first among the row locks (the Order, then the Invoice, when the invoice has an order).
       const locked = await lockInvoiceRow(tx, id, pre.inv.orderId ?? null);
       if (!locked) throw new NotFoundException("Invoice not found");
-      const now = await readMoveFacts(tx, tenantId, id, dto);
+      const now = await readMoveFacts(tx, tenantId, id, dto, pre.facts.actorIsAdmin);
       // A move or a relink that landed between the pre-read and the locks: the pre-read judged another invoice.
       if (
         now.inv.orderId !== pre.inv.orderId ||
@@ -519,7 +1038,16 @@ export class InvoiceCustomerMove {
           message: "This invoice changed while it was being moved. Reload it and try again.",
         });
       const lockedRefusal = customerMoveRefusal(now.facts);
-      if (lockedRefusal) refusalError(lockedRefusal, now.inv.status);
+      if (lockedRefusal) refusalError(lockedRefusal, now.inv.status, now.facts);
+      // W-1909 PR-3: a sent invoice admitted above is un-issued first, under the same row lock, so the writes below see a
+      // DRAFT. One transaction: any later refusal or failure leaves it SENT. Its sync is the single one below.
+      if (oneStepAdmits(now.facts)) {
+        if (moveNeedsReason(now.facts)) assertOneStepReason(dto.reason);
+        await returnToDraftInTx(tx, id, auditActorOf(user));
+      }
+      // W-1913: a PAID invoice moves in place; no payment, advance or ledger row is written.
+      const paidMove = paidAdmits(now.facts);
+      if (paidMove && moveNeedsReason(now.facts)) assertOneStepReason(dto.reason);
       const fromCustomerId: string = now.inv.customerId;
       if (now.inv.orderId) {
         await tx.order.update({
@@ -527,15 +1055,33 @@ export class InvoiceCustomerMove {
           data: { customerId: now.targetId },
         });
       }
+      await this.moveStop(tx, tenantId, now, dto, user, fromCustomerId);
       const moved = await tx.invoice.update({
-        where: { id, status: InvoiceStatus.DRAFT },
-        data: { customerId: now.targetId, pdfUrl: null, viewedAt: null },
+        where: {
+          id,
+          status: { in: [InvoiceStatus.DRAFT, InvoiceStatus.VOID, InvoiceStatus.PAID] },
+        },
+        data: {
+          customerId: now.targetId,
+          pdfUrl: null,
+          viewedAt: null,
+          billTo: Prisma.DbNull, // the old customer's address block is not the new one's (W-1909 G)
+          shipTo: Prisma.DbNull,
+        },
         include: { customer: { select: { id: true, businessName: true } } },
       });
       if (now.inv.orderId && now.inv.deliveryBatchId) {
         await tx.deliveryBatch.update({
           where: { id: now.inv.deliveryBatchId },
           data: { customerId: now.targetId },
+        });
+      }
+      // W-1909 D3: a VOID invoice's lines hold stamps judged for the OLD customer, and unvoid counts held stamps as coverage
+      // (sticky). Cleared here, so only the mover's own acknowledgement below survives and unvoid judges the rest live.
+      if (now.inv.status === InvoiceStatus.VOID) {
+        await tx.invoiceItem.updateMany({
+          where: { invoiceId: id },
+          data: { ...CLEARED_OVERRIDE_STAMP },
         });
       }
       await restriction?.stamp(tx, id); // row 510: the staff override of a restricted line, as a duplicate stamps its copy
@@ -554,7 +1100,14 @@ export class InvoiceCustomerMove {
         actor: auditActorOf(user),
         before: { customerId: fromCustomerId },
         after: { customerId: now.targetId },
-        reason: dto.reason ?? null,
+        reason: moveReason(now.facts, dto.reason),
+        ...(paidMove
+          ? {
+              extra: now.facts.undoOf ? { undoOf: now.facts.undoOf } : { paidBy: now.facts.paidBy },
+            }
+          : now.facts.undoExempt
+            ? { extra: { undoOf: now.facts.undoExempt } }
+            : {}),
         refs: [
           { type: "Invoice", id, label: now.inv.invoiceNumber },
           { type: "Customer", id: fromCustomerId },
@@ -563,6 +1116,38 @@ export class InvoiceCustomerMove {
       });
       return moved;
     }
+  }
+
+  /**
+   * W-1913 PR-B S2/S4: the run's stop follows its only order (a no-op for an order with no stop). Nothing captured at the
+   * door is written, and the recurring RouteStop never is. The audit row is what the stop writers read (moved-stop-guard.ts).
+   */
+  private async moveStop(
+    tx: any,
+    tenantId: string,
+    now: Awaited<ReturnType<typeof readMoveFacts>>,
+    dto: ChangeInvoiceCustomerDto,
+    user: JwtPayload,
+    fromCustomerId: string,
+  ) {
+    const stopId = now.facts.order?.routeRunStopId ?? null;
+    if (!now.inv.orderId || !stopId) return;
+    if (moveNeedsReason(now.facts)) assertOneStepReason(dto.reason);
+    await tx.routeRunStop.update({ where: { id: stopId }, data: { customerId: now.targetId } });
+    await writeAuditEvent(tx, {
+      tenantId,
+      action: "route-stop.customer-moved",
+      entity: { type: "route-stop", id: stopId },
+      actor: auditActorOf(user),
+      before: { customerId: fromCustomerId },
+      after: { customerId: now.targetId },
+      reason: moveReason(now.facts, dto.reason),
+      ...(now.facts.undoExempt ? { extra: { undoOf: now.facts.undoExempt } } : {}),
+      refs: [
+        { type: "Order", id: now.inv.orderId },
+        { type: "Invoice", id: now.inv.id, label: now.inv.invoiceNumber },
+      ],
+    });
   }
 
   /** MSRP is a display snapshot (customer override, else the product's): re-resolved for the new customer, never billed. */

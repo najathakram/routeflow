@@ -117,6 +117,10 @@ const TABLE: Record<string, Row> = {
   [f("invoices/delivery-payment-writer.ts", "recordDeliveryPayment")]: X(
     "the customer is read off the delivered order the route already loaded, never from a request body",
   ),
+  // W-1900: the cut's advance.
+  [f("invoices/excess-to-credit.ts", "moveInvoiceExcessToCreditInTx")]: X(
+    "the customer and the source payment come off the invoice and the PAID row it re-read under the billing lock, never from a request body",
+  ),
   [f("inventory/inventory.service.ts", "InventoryService.createVariantRowInTx")]: X(
     "copies the loaded parent product's own trackedCategoryId",
   ),

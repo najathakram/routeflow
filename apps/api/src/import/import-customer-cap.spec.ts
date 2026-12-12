@@ -5,6 +5,7 @@
  * permanently disarmed (it only ever fires on an aged, already-open window).
  */
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ForbiddenException } from "@nestjs/common";
 import { ImportService } from "./import.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -123,6 +124,7 @@ describe("ImportService — CUSTOMERS soft cap", () => {
         "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total\nINV-1,Acme Supply,2026-09-15,Open,10\n",
       ),
       "user-1",
+      TEST_RECORDER,
     );
 
     // A finance import is never blocked by the customer cap...

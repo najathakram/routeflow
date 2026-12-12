@@ -195,7 +195,7 @@ const FEEDING_READS: Record<string, number> = {
 const OTHER_READS: Record<string, number> = {
   "billing/entitlement-sweep.service.ts": 1, // hash input only
   "billing/feature-override-review.job.ts": 2, // expired page, ending-soon page
-  "billing/feature-override.service.ts": 1, // the expiry chunk
+  "billing/feature-override.service.ts": 2, // the expiry chunk, and W-1954 A1b recentlyEnded (ended rows, display only)
   "platform-admin/feature-change.service.ts": 2, // WP11: the save's hash input, and the live rows of one key it is about to revoke (no served answer)
 };
 

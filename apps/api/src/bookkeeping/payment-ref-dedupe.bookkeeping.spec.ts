@@ -19,6 +19,7 @@ jest.mock("../vendor-bills/vendor-bills.service", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { BookkeepingService } from "./bookkeeping.service";
 import { InvoicePdfService } from "../invoices/invoice-pdf.service";
 import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
@@ -137,7 +138,7 @@ describe("row 498: BookkeepingService.recordPayment dedupes on a normalised refe
   const dto = (over: Record<string, unknown> = {}) =>
     ({ amount: 40, method: "CHECK", reference: "CHK-7788", ...over }) as any;
   const pay = (id: string, over: Record<string, unknown> = {}, opts?: Record<string, unknown>) =>
-    (service as any).recordPayment(id, dto(over), opts);
+    (service as any).recordPayment(id, dto(over), TEST_RECORDER, opts);
 
   it("the same normalised reference, amount, customer and method on another invoice is 409, naming the first payment", async () => {
     await pay("inv-1");

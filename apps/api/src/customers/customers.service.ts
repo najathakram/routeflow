@@ -1,4 +1,5 @@
 import { assertNotWalkIn, assertWalkInLoginUntouched, excludeWalkIn } from "./walk-in-protected";
+import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import { sellerDisplayName } from "../common/seller-display-name";
 import { restoredUsernameFor } from "./restore-username";
 import { resumeSchedulesOnRestore } from "../recurring-invoices/recurring-schedule";
@@ -228,6 +229,12 @@ export class CustomersService {
         { email: { contains: q, mode: "insensitive" } },
         { displayName: { contains: q, mode: "insensitive" } },
       ];
+    }
+    // W-1934: an exact business-name lookup (trim, case-fold), so "is this name taken" never depends on the page size.
+    if (query.exactName?.trim()) {
+      // Prisma runs an insensitive `equals` as ILIKE, so `_`, `%` and `\` in a name are escaped: they are not wildcards.
+      const literal = query.exactName.trim().replace(/[\\%_]/g, "\\$&");
+      where.businessName = { equals: literal, mode: "insensitive" };
     }
     if (query.status) {
       where.user = { status: query.status };
@@ -967,6 +974,7 @@ export class CustomersService {
       notes?: string;
       receivedAt?: string;
     },
+    by: PaymentRecorder, // W-1503 K2a: `recorderOf(user, "STAFF")` from the route
     opts?: KeyedWriterOpts<any> & PaymentRefOpts,
   ) {
     // CREDIT_NOTE / ADVANCE are written only by the dedicated apply actions (they debit the source balance): refused
@@ -985,7 +993,7 @@ export class CustomersService {
     return keyedPayment(this.prisma, advancePaymentKey(customerId, dto), opts, (o) =>
       this.prisma.tenantTransaction(async (tx) => {
         await o?.claim?.(tx);
-        const created = await createAdvanceInTx(tx, data, { refs: [] });
+        const created = await createAdvanceInTx(tx, data, by, { refs: [] });
         await o?.inTx?.(tx, created);
         return created;
       }),
@@ -1154,6 +1162,7 @@ export class CustomersService {
     dto: { invoiceId: string; amount?: number },
     /** The route's customer id (`:id`): the advance must belong to this customer (B808). */
     routeCustomerId: string,
+    by: PaymentRecorder, // W-1503 K2a: `recorderOf(user, "STAFF")` from the route
   ) {
     const apStub = await this.prisma.forTenant().advancePayment.findUnique({
       where: { id: advancePaymentId },
@@ -1169,7 +1178,7 @@ export class CustomersService {
     try {
       const lock = await withAdvisoryLock(
         { family: "order-merge", key: apStub.customerId, mode: "wait", waitMs: 10_000 },
-        () => this.applyAdvancePaymentToInvoiceLocked(advancePaymentId, dto, zone),
+        () => this.applyAdvancePaymentToInvoiceLocked(advancePaymentId, dto, zone, by),
       );
       // Unreachable in practice: `mode: "wait"` either resolves acquired (fn ran) or the
       // acquire itself rejects (LockTimeoutError/LockUnavailableError, caught below) — it
@@ -1203,6 +1212,7 @@ export class CustomersService {
     advancePaymentId: string,
     dto: { invoiceId: string; amount?: number },
     zone: string | null,
+    by: PaymentRecorder,
   ) {
     return this.prisma.tenantTransaction(async (tx) => {
       const ap = await tx.advancePayment.findUnique({ where: { id: advancePaymentId } });
@@ -1261,15 +1271,17 @@ export class CustomersService {
 
       if (applyAmount <= 0) throw new BadRequestException("Invoice has no outstanding balance");
 
-      const ip = await tx.invoicePayment.create({
-        data: {
+      const ip = await createPaymentRowInTx(
+        tx,
+        {
           invoiceId: dto.invoiceId,
           amount: roundMoney(applyAmount),
           method: "ADVANCE" as any,
           advancePaymentId: ap.id,
           reference: `AP-${ap.id.slice(0, 8)}`,
         },
-      });
+        by,
+      );
 
       // W-1556: ONE conditional write (not reversed, balance >= amount). A reversal or another draw that committed
       // after the unlocked read above makes it match nothing: it throws a coded 409 and this whole tx rolls back,

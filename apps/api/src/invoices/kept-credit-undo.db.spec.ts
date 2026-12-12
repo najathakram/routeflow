@@ -6,6 +6,8 @@
  * Fixture (testing/kept-credit-db-fixture.ts): a cash receipt of 150 pays invoice A (owes 100) and keeps 50 as credit.
  * SAFETY: throwaway `qa-w1899-*` tenants only; afterAll deletes what it made.
  */
+import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import {
   buildInvoicesService,
   cleanupTenant,
@@ -20,6 +22,11 @@ import { _resetLockPoolForTests } from "../common/db-locks";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { TILL_ADMIN } from "../testing/till-user";
 import { KEPT_CREDIT_UNDO_MAX_USES } from "./kept-credit-undo";
+import { AfterCommit } from "../common/after-commit";
+import { buildDbPaymentServices } from "../common/testing/payment-db-harness";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
 
 describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres", () => {
   let tenantCtx: TenantContextService;
@@ -64,6 +71,9 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     expect(use?.status).toBe("VOID");
     expect(await voidReason(s, use!.id)).toEqual(["SOURCE_VOIDED"]);
     expect(await voidReason(s, s.rowA.id)).toEqual(["STAFF_VOID"]);
+    // K2a: the COLUMN carries the same reason, on the use and on the receipt itself
+    expect((await s.pay(use!.id)).voidReason).toBe("SOURCE_VOIDED");
+    expect((await s.pay(s.rowA.id)).voidReason).toBe("STAFF_VOID");
     const advance = await s.ap();
     expect(n(advance.balance)).toBe(0);
     expect(advance.reference).toMatch(/:REVERSED$/);
@@ -81,6 +91,45 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
       owes: 150,
       balance: 0,
     });
+  }, 60_000);
+
+  // W-1900: the order cut leaves the same shape (the receipt row lowered, the excess kept as a sourced advance), so the
+  // seeded receipt is lowered here by hand: the row and its invoice to 80.00, the advance 20.00 stays on the row.
+  it("W-1900: a void of the cut row as never arrived, after its credit paid B, reopens B", async () => {
+    const s = await seed("cutvoid", { receipt: 120 });
+    await prisma.invoicePayment.update({ where: { id: s.rowA.id }, data: { amount: 80 } });
+    await prisma.invoice.update({ where: { id: s.invA.id }, data: { total: 80, subtotal: 80 } });
+    await s.applyCredit(s.invB.id, 20);
+    expect(await s.owes()).toBe(30); // B owes 50 less the 20.00 credit
+    await s.voidRow(s.invA, s.rowA, "STAFF_VOID");
+    expect((await s.inv(s.invB.id)).status).toBe("SENT"); // B reopened: owes 50.00
+    expect((await s.useOn(s.invB.id))?.status).toBe("VOID");
+    expect(await s.owes()).toBe(130); // A owes its 80.00 again, B 50.00
+    expect(n((await s.ap()).balance)).toBe(0); // the credit is gone
+  }, 60_000);
+
+  it("W-1900: a void of a group whose second row a cut lowered reverses both advances", async () => {
+    const s = await seed("cutgroup", { receipt: 150, extraLeg: { total: 30, amount: 30 } }); // rows 100 + 30, kept 20 on row A
+    await prisma.invoicePayment.update({ where: { id: s.rowC!.id }, data: { amount: 25 } });
+    await prisma.invoice.update({ where: { id: s.invC!.id }, data: { total: 25, subtotal: 25 } });
+    const second = await prisma.advancePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customer.id,
+        amount: 5,
+        balance: 5,
+        method: "CASH",
+        receivedAt: new Date("2026-11-20T15:00:00Z"),
+        sourcePaymentId: s.rowC!.id,
+      },
+    });
+    await s.voidRow(s.invA, s.rowA, "STAFF_VOID");
+    expect(n((await s.ap()).balance)).toBe(0);
+    expect(
+      n((await prisma.advancePayment.findUniqueOrThrow({ where: { id: second.id } })).balance),
+    ).toBe(0);
+    const left = await prisma.advancePayment.findMany({ where: { customerId: s.customer.id } });
+    expect(left.reduce((t, a) => t + n(a.balance), 0)).toBe(0); // credit 0.00
   }, 60_000);
 
   it("a leg voided as MISAPPLIED leaves the credit's uses paid", async () => {
@@ -264,6 +313,13 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     const result: any = await s.voidRow(s.invA, s.rowA, "STAFF_VOID");
     const ms = Date.now() - t0;
     expect(result.voidedUseIds).toHaveLength(KEPT_CREDIT_UNDO_MAX_USES);
+    // K2a: every use carries SOURCE_VOIDED in the column, not only the first
+    const reasons = await prisma.invoicePayment.findMany({
+      where: { id: { in: result.voidedUseIds } },
+      select: { voidReason: true },
+    });
+    expect(new Set(reasons.map((r) => r.voidReason))).toEqual(new Set(["SOURCE_VOIDED"]));
+    expect(reasons).toHaveLength(KEPT_CREDIT_UNDO_MAX_USES);
     expect(ms).toBeLessThan(7_500); // half of the 15 s transaction budget
   }, 120_000);
 
@@ -295,4 +351,194 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     expect((await s.pay(s.rowA.id)).status).toBe("VOID");
     expect(await voidReason(s, s.rowA.id)).toEqual(["STAFF_VOID"]);
   }, 60_000);
+  /**
+   * W-1899 PR W1899-2 (panel decision D2): a driver's door collection links its over-collection to its first row, so the
+   * staff void's undo (and the stop rule's run reversal) treat it by its own rows. Every case drives the advance through
+   * the REAL writer (`recordDeliveryPaymentInTx`): a hand-seeded advance that already carried `sourcePaymentId` would pass
+   * on the old code and prove nothing. The one hand-seeded row, an advance written before the link existed (unlinked, the
+   * same `RUN:` reference), is the thing the run reversal must still reverse; it is red on old code because the old
+   * lookup reversed it AND the linked one (count 2).
+   */
+  describe("W1899-2: a door collection's over-collection", () => {
+    const doorTenants: string[] = [];
+    afterAll(async () => {
+      for (const id of doorTenants)
+        await prisma.paymentCounter.deleteMany({ where: { id } }).catch(() => undefined);
+    });
+
+    /** One customer, one run stop with one delivered order and its open invoice X (owes 100); Z (owes 20) is off the stop. */
+    async function seedDoor(label: string) {
+      const slug = assertTestTenant(
+        `qa-w1899-door-${randomUUID().slice(0, 8)}-${label}`,
+        "kept-credit",
+      );
+      const tenant = await prisma.tenant.create({ data: { slug, name: `W1899 ${slug}` } });
+      tenantIds.push(tenant.id);
+      doorTenants.push(tenant.id);
+      const tenantId = tenant.id;
+      const buyer = await prisma.user.create({
+        data: {
+          email: `w1899-door-${tenantId}@example.invalid`,
+          username: `w1899-door-${tenantId}`,
+          role: "CUSTOMER",
+          tenantId,
+        },
+      });
+      const customer = await prisma.customer.create({
+        data: { userId: buyer.id, businessName: "acme-door", contactName: "acme-door", tenantId },
+      });
+      const route = await prisma.route.create({ data: { tenantId, name: "w1899 door" } });
+      const routeStop = await prisma.routeStop.create({
+        data: { tenantId, routeId: route.id, customerId: customer.id, stopNumber: 1 },
+      });
+      const run = await prisma.routeRun.create({
+        data: { tenantId, routeId: route.id, scheduledDate: new Date("2026-11-20T12:00:00Z") },
+      });
+      const runStop = await prisma.routeRunStop.create({
+        data: {
+          tenantId,
+          routeRunId: run.id,
+          routeStopId: routeStop.id,
+          customerId: customer.id,
+          stopNumber: 1,
+        },
+      });
+      const order = await prisma.order.create({
+        data: {
+          tenantId,
+          customerId: customer.id,
+          status: "DELIVERED" as any,
+          fulfillPath: "ROUTE" as any,
+          subtotal: 100,
+          tax: 0,
+          total: 100,
+          routeRunId: run.id,
+          routeRunStopId: runStop.id,
+        } as any,
+      });
+      const invoice = (total: number, extra: Record<string, unknown> = {}) =>
+        prisma.invoice.create({
+          data: {
+            tenantId,
+            customerId: customer.id,
+            invoiceNumber: `INV-W1899-D-${randomUUID().slice(0, 8)}`,
+            status: "SENT" as any,
+            subtotal: total,
+            total,
+            ...extra,
+          },
+        });
+      const invX = await invoice(100, { orderId: order.id });
+      const invZ = await invoice(20);
+      const asTenant = <T>(fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
+      const stop = { runId: run.id, stopId: runStop.id };
+      const reference = `RUN:${run.id}:STOP:${runStop.id}`;
+      /** The real writer: the driver collects `amount` cash at the stop (X owes 100). */
+      const collect = (amount: number) =>
+        asTenant(() =>
+          prisma.tenantTransaction((tx: any) =>
+            invoices.recordDeliveryPaymentInTx(
+              tx,
+              new AfterCommit(),
+              [order.id],
+              amount,
+              "CASH",
+              null,
+              null,
+              TEST_RECORDER,
+              stop,
+            ),
+          ),
+        );
+      const applyCredit = (advanceId: string, invoiceId: string, amount: number) =>
+        asTenant(() =>
+          buildDbPaymentServices(prisma).customers.applyAdvancePaymentToInvoice(
+            advanceId,
+            { invoiceId, amount },
+            customer.id,
+            TEST_RECORDER,
+          ),
+        );
+      const owes = async (invoiceId: string) => {
+        const inv = await prisma.invoice.findUniqueOrThrow({
+          where: { id: invoiceId },
+          include: { payments: { where: { status: "PAID" } } },
+        });
+        return Number(inv.total) - inv.payments.reduce((t, p) => t + Number(p.amount), 0);
+      };
+      const advance = (id: string) => prisma.advancePayment.findUniqueOrThrow({ where: { id } });
+      return {
+        tenantId,
+        customer,
+        invX,
+        invZ,
+        stop,
+        reference,
+        asTenant,
+        collect,
+        applyCredit,
+        owes,
+        advance,
+      };
+    }
+
+    it("void of a stop's only door row whose linked over-collection was spent reopens the use", async () => {
+      const s = await seedDoor("spent");
+      const door = await s.collect(120); // X 100 paid, 20 over-collected and booked as a linked advance
+      expect(door).toMatchObject({ applied: 100, excess: 20 });
+      expect(door.paymentIds).toHaveLength(1);
+      await s.applyCredit(door.advancePaymentId!, s.invZ.id, 20); // the 20 pays Z
+      expect(await s.owes(s.invZ.id)).toBe(0);
+      const result: any = await s.asTenant(() =>
+        invoices.voidPayment(
+          s.invX.id,
+          door.paymentIds[0],
+          TILL_ADMIN as any,
+          {
+            reason: "STAFF_VOID",
+          } as any,
+        ),
+      );
+      // Old code: 400 RUN_ADVANCE_ALREADY_APPLIED (the unlinked advance was spent). Now the undo reopens Z's use, takes the
+      // credit back and voids the door row: the customer owes 100 on X and 20 on Z.
+      expect(result.voidedUseIds).toHaveLength(1);
+      expect({ x: await s.owes(s.invX.id), z: await s.owes(s.invZ.id) }).toEqual({ x: 100, z: 20 });
+      const advance = await s.advance(door.advancePaymentId!);
+      expect(Number(advance.balance)).toBe(0);
+      expect(advance.reference).toBe(`${s.reference}:REVERSED`);
+    }, 60_000);
+
+    it("the run reversal on a stop with one linked and one unlinked advance reverses only the unlinked one", async () => {
+      const s = await seedDoor("mixed");
+      const door = await s.collect(120); // linked advance of 20 (the real writer)
+      const old = await prisma.advancePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customer.id,
+          amount: 15,
+          balance: 15,
+          method: "CASH",
+          reference: s.reference, // an advance written before the link existed: same reference, no source row
+          receivedAt: new Date("2026-11-20T18:00:00Z"),
+        } as any,
+      });
+      const reversed = await s.asTenant(() =>
+        prisma.tenantTransaction((tx: any) =>
+          invoices.reverseRunAdvancesInTx(tx, {
+            runId: s.stop.runId,
+            stopId: s.stop.stopId,
+            reason: "door payments voided",
+          }),
+        ),
+      );
+      expect(reversed).toBe(1); // old code: 2
+      expect(Number((await s.advance(old.id)).balance)).toBe(0);
+      expect((await s.advance(old.id)).reference).toBe(`${s.reference}:REVERSED`);
+      const linked = await s.advance(door.advancePaymentId!);
+      expect({ balance: Number(linked.balance), reference: linked.reference }).toEqual({
+        balance: 20,
+        reference: s.reference,
+      });
+    }, 60_000);
+  });
 });

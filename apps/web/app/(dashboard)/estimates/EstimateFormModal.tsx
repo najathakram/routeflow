@@ -14,7 +14,10 @@ import {
   type CreateEstimateItem,
   type Estimate,
 } from "@/lib/api/estimates";
-import { useCustomer, useCustomers, useCustomerPrices } from "@/lib/api/customers";
+import { useCustomer, useCustomerPrices } from "@/lib/api/customers";
+import { useSellableCustomers } from "@/lib/api/sellable-customers";
+import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
+import { noCustomersText } from "@/lib/customer-search-copy";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import {
@@ -211,7 +214,22 @@ export function CreateEstimateModal({
     return () => clearTimeout(t);
   }, [productSearch]);
 
-  const { data: customersData } = useCustomers({ search: debouncedCustomerSearch || undefined });
+  const {
+    data: customersData,
+    isFetching: customersFetching,
+    heldMatches,
+    pending: customersPending,
+  } = useSellableCustomers(
+    { search: debouncedCustomerSearch || undefined },
+    { withSuspended: true },
+  );
+  // The search has an answer (not on its way, not failed): only then is "No customers found." true.
+  const customersAnswered =
+    debouncedCustomerSearch.length > 0 &&
+    customerSearch === debouncedCustomerSearch &&
+    customersData !== undefined &&
+    !customersFetching &&
+    !customersPending;
   const { data: productsData } = useProducts({
     search: debouncedProductSearch || undefined,
     isActive: true,
@@ -611,8 +629,25 @@ export function CreateEstimateModal({
                 onChange={(e) => setCustomerSearch(e.target.value)}
                 className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
+              {filteredCustomers.length === 0 &&
+                customerSearch &&
+                customersAnswered &&
+                (heldMatches ? (
+                  <div className="mt-1 overflow-hidden rounded-lg border border-surface-border bg-white">
+                    <HeldCustomerRow held={heldMatches} />
+                  </div>
+                ) : (
+                  <p role="status" className="mt-1 text-xs text-navy/70">
+                    {noCustomersText(customerSearch)}
+                  </p>
+                ))}
               {filteredCustomers.length > 0 && customerSearch && (
                 <ul className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
+                  {heldMatches?.exactName && customersAnswered ? (
+                    <li role="presentation">
+                      <HeldCustomerRow held={heldMatches} />
+                    </li>
+                  ) : null}
                   {filteredCustomers.map((c: any) => (
                     <li key={c.id}>
                       <button

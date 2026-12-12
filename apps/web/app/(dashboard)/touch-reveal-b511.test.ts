@@ -89,7 +89,7 @@ describe("B511 — hover-reveal row actions stay visible on touch", () => {
 
   // W-1503 H-3w: the row's Delete became "Void payment" (the last one in source is the hover-revealed row action).
   it("invoices payment-history Edit/Void carry touch-reveal", () => {
-    const src = read("invoices/[id]/page.tsx");
+    const src = read("invoices/[id]/_components/PaymentRowActions.tsx");
     const editTag = extractButtonOpenTag(src, 'title="Edit payment"');
     const deleteTag = extractButtonOpenTag(src, 'title="Void payment"');
     for (const tag of [editTag, deleteTag]) {

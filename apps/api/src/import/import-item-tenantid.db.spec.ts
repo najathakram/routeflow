@@ -6,6 +6,7 @@
  */
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { ImportService } from "./import.service";
 import { ProductsService } from "../products/products.service";
@@ -150,7 +151,7 @@ describeDb("T6 importer InvoiceItem tenantId — real Postgres", () => {
       `INV-${YEAR}-9002,T6 Import Co,2026-09-15,40,Paid,0,,,,\n`; // a line-less row (a qty <= 0 row is refused up front now, so a file can no longer reach the "Services" fallback line)
 
     const result = await tenantCtx.run(tenantA.id, () =>
-      importService.importInvoices(Buffer.from(csv), "user-1"),
+      importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER),
     );
     expect(result.imported).toBe(2);
 

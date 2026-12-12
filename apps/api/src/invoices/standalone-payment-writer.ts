@@ -29,6 +29,7 @@ import {
 } from "./payment-allocation.service";
 import { resolveCheckFields } from "./payment-check-fields";
 import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
+import { createPaymentRowInTx } from "./payment-row-writer";
 import { assertDraftHasNoExcess, standaloneAllocationTotals } from "./standalone-payment-totals";
 
 const logger = new Logger("StandalonePaymentWriter");
@@ -180,8 +181,9 @@ export class StandalonePaymentWriter {
             roundMoney(alloc.amount),
             status,
           );
-          const payment = await tx.invoicePayment.create({
-            data: {
+          const payment = await createPaymentRowInTx(
+            tx,
+            {
               invoiceId: alloc.invoiceId,
               amount: roundMoney(alloc.amount),
               method: dto.method as any,
@@ -195,7 +197,8 @@ export class StandalonePaymentWriter {
               paymentGroupId,
               checkStatus: dto.method === "CHECK" ? CheckStatus.RECORDED : null,
             },
-          });
+            opts.by,
+          );
           payments.push(payment);
 
           // #2255 / SA-404d R2: EVERY payment updates its Invoice row in this tx, unconditionally — a
@@ -258,6 +261,7 @@ export class StandalonePaymentWriter {
               receivedAt: paidAt,
               sourcePaymentId: payments[0]?.id ?? null, // SA-879: the group's own excess, linked to its first row
             },
+            opts.by,
             // W-1504 R7: the payments it came from and the invoices they paid
             {
               refs: [

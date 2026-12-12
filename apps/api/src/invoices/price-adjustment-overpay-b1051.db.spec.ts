@@ -28,6 +28,7 @@ jest.mock("./price-adjustment-ledger", () => {
 });
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { BadRequestException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
@@ -248,7 +249,7 @@ describeDb("a lower re-price never leaves an invoice overpaid or silently PAID (
 
   const pay = (tenantId: string, invoiceId: string, amount: number) =>
     tenantCtx.run(tenantId, () =>
-      invoices.recordPayment(invoiceId, { amount, method: "CASH" } as any),
+      invoices.recordPayment(invoiceId, { amount, method: "CASH" } as any, { by: TEST_RECORDER }),
     );
 
   async function seed(label: string, paid: number, opts: { second?: boolean } = {}) {

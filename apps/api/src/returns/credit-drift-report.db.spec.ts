@@ -17,6 +17,7 @@
  * `assertTestTenant`; afterAll deletes what this run made.
  */
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
 import path from "path";
@@ -515,7 +516,7 @@ describeDb("B1660 PR-10: credit memo vs return drift checks (real Postgres)", ()
     f.voidPartial = await standardRefundedToCredit(c.two.s);
     const partialMemo = await memoOf(f.voidPartial); // the memo id the writer linked on the return
     await tenantCtx.run(c.base.tenantId, () =>
-      creditNotes.applyToInvoice(partialMemo, c.open.invoiceId, 5),
+      creditNotes.applyToInvoice(partialMemo, c.open.invoiceId, TEST_RECORDER, 5),
     );
     await voidLegacy(f.voidPartial, c.two.invoiceId);
 

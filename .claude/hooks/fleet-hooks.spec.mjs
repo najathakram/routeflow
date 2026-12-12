@@ -376,8 +376,16 @@ const fullSeats = (home, extra = {}) =>
     seats: [1, 2, 3, 4].map((i) => ({ item: `bk-${i}`, machine: "pc" })),
     ...extra,
   });
-const agent = (tool_input) => ({ tool_name: "Agent", tool_input });
-const session = (tool_input) => ({ tool_name: "mcp__ccd_session__start_session", tool_input });
+// W-1955: a builder brief carries Step 0 (KNOW) and a Variation map. The helpers append both to a string prompt so the
+// older rows keep testing seats, ranked ids and panel records; rawAgent/rawSession send the prompt as written.
+const SECTIONS =
+  "\n\n## Step 0 (KNOW)\ngraph@abc radius b: none\ncode-map INDEX row: units\n## Variation map\nrow 1: entry A, admin, twice, 390\nrow 2: entry B, old data";
+const withSections = (ti) =>
+  typeof ti?.prompt === "string" ? { ...ti, prompt: ti.prompt + SECTIONS } : ti;
+const rawAgent = (tool_input) => ({ tool_name: "Agent", tool_input });
+const rawSession = (tool_input) => ({ tool_name: "mcp__ccd_session__start_session", tool_input });
+const agent = (tool_input) => rawAgent(withSections(tool_input));
+const session = (tool_input) => rawSession(withSections(tool_input));
 
 test("start-gate: seat cap and ranked id; warn default, deny in enforce; missing files never refuse", () => {
   const c = mk({ modes: { "start-gate": "enforce" } });
@@ -437,7 +445,24 @@ test("start-gate: a role line on line 1 or 3 counts, on line 4 it does not", () 
     l4.additionalContext,
     /names bk-09 but has no `role: builder` \/ `role: reviewer` line: not counted/,
   );
-  assert.equal(gate.classify(agent({ prompt: "role: builder please" })), "none", "whole line only");
+  // W-1955: a role line that STARTS with the role counts even with trailing text; a role deeper than line 3 does not.
+  assert.equal(gate.classify(agent({ prompt: "role: builder please" })), "builder");
+  assert.equal(gate.classify(agent({ prompt: "Role: Reviewer (W-1955, seat A)\nx" })), "reviewer");
+  assert.equal(
+    gate.classify(agent({ prompt: "role: builders\nx" })),
+    "none",
+    "a longer word is no role",
+  );
+  assert.equal(
+    gate.classify(agent({ prompt: "role: builder-x\nx" })),
+    "none",
+    "nor a hyphenated one",
+  );
+  assert.equal(
+    gate.classify(agent({ prompt: "please note role: builder" })),
+    "none",
+    "starts the line",
+  );
 });
 
 test("start-gate: a reviewer brief quoting the builder brief is not counted and not denied at 4/4", () => {
@@ -683,5 +708,121 @@ test("start-gate: machine from host/target, local/this, hosts map, caps key; unk
   assert.match(
     unknown.additionalContext,
     /unknown machine mac-mini: not counted, add it to seats\.json hosts/,
+  );
+});
+
+// ---- start-gate (W-1955): Step 0 (KNOW) and, for risky or screen items, a Variation map; warn vs enforce.
+test("start-gate: a builder brief with no Step 0 (KNOW) is refused in enforce, warned in warn; with it, clear", () => {
+  for (const mode of ["enforce", "warn"]) {
+    const c = mk({ modes: { "start-gate": mode } });
+    panelSeats(c.home);
+    jf(c.home, "ranked.json", { items: ["bk-1"] });
+    const bare = hookOut(gate.run(rawSession({ prompt: "role: builder (bk-1)\nbuild bk-1" }), c));
+    const text = bare.permissionDecisionReason ?? bare.additionalContext;
+    assert.match(text, /no `## Step 0 \(KNOW\)` section/, mode);
+    assert.equal(bare.permissionDecision, mode === "enforce" ? "deny" : undefined, mode);
+    if (mode === "warn") assert.match(bare.additionalContext, /^WARN-ONLY/);
+    const ok = gate.run(
+      rawSession({
+        prompt:
+          "role: builder\nbuild bk-1\n## Step 0 (KNOW)\ngraph@abc radius: none\ncode-map row: units",
+      }),
+      c,
+    );
+    assert.equal(ok, "", mode);
+  }
+});
+
+test("start-gate: Step 0 may sit in a named brief file; _common.md never counts", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", { items: ["bk-1"] });
+  mkdirSync(join(c.root, "local-assets", "briefs"), { recursive: true });
+  writeFileSync(
+    join(c.root, "local-assets", "briefs", "w1.md"),
+    "# bk-1\n## Step 0 (KNOW)\ngraph@abc radius: none\ncode-map row: units\n",
+  );
+  writeFileSync(
+    join(c.root, "local-assets", "briefs", "_common.md"),
+    "## Step 0 (KNOW)\n## Variation map\n",
+  );
+  const prompt = (b) =>
+    `role: builder\nbk-1. Brief: local-assets/briefs/${b}. Common: local-assets/briefs/_common.md`;
+  assert.equal(gate.run(rawAgent({ prompt: prompt("w1.md") }), c), "", "named brief has Step 0");
+  const common = hookOut(gate.run(rawAgent({ prompt: prompt("nope.md") }), c));
+  assert.equal(common.permissionDecision, "deny", "a missing brief and _common.md do not count");
+  assert.match(common.permissionDecisionReason, /Step 0/);
+});
+
+test("start-gate: a risky or screen item also needs a Variation map; a plain item does not", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  const dec = join(c.home, "decision.md");
+  writeFileSync(dec, "ruling");
+  jf(c.home, "ranked.json", {
+    items: [
+      { id: "bk-plain" },
+      { id: "bk-money", risk: "money", decision: dec },
+      { id: "bk-screen", screen: true },
+      { id: "bk-kind", kind: "screen" },
+    ],
+  });
+  const step0 = "\n## Step 0 (KNOW)\ngraph@abc radius: none\ncode-map row: units";
+  const start = (id, extra = "") =>
+    rawSession({ prompt: `role: builder\nbuild ${id}${step0}${extra}` });
+  assert.equal(gate.run(start("bk-plain"), c), "", "plain item: Step 0 is enough");
+  for (const id of ["bk-money", "bk-screen", "bk-kind"]) {
+    const raw = gate.run(start(id), c);
+    assert.notEqual(raw, "", id + " gave empty");
+    const out = hookOut(raw);
+    assert.equal(out.permissionDecision, "deny", id);
+    assert.match(
+      out.permissionDecisionReason,
+      new RegExp(`${id} is a risky or screen item and the brief has no .{0,3}## Variation map`),
+      id,
+    );
+    assert.equal(
+      gate.run(start(id, "\n## Variation map\nrow 1: entry A, twice\nrow 2: old data, 390"), c),
+      "",
+      `${id} with the map`,
+    );
+  }
+  const w = mk();
+  panelSeats(w.home);
+  jf(w.home, "ranked.json", { items: [{ id: "bk-screen", screen: true }] });
+  const warn = hookOut(gate.run(start("bk-screen"), w));
+  assert.equal(warn.permissionDecision, undefined);
+  assert.match(warn.additionalContext, /^WARN-ONLY.*Variation map/s);
+});
+
+// R-3173: line-start headings with real content only. The builder card text brief.mjs injects must not satisfy the gate.
+test("start-gate: the builder card, placeholders and one-line sections do not satisfy Step 0 or the Variation map", async () => {
+  const { readFileSync: rd } = await import("node:fs");
+  const card = rd(join(HERE, "..", "..", "scripts", "brief", "roles", "builder.md"), "utf8");
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", { items: [{ id: "bk-screen", screen: true }] });
+  const start = (body) => rawSession({ prompt: `role: builder\nbuild bk-screen\n${body}` });
+  const denied = (body, re) => {
+    const out = hookOut(gate.run(start(body), c));
+    assert.equal(out.permissionDecision, "deny");
+    assert.match(out.permissionDecisionReason, re);
+  };
+  denied(card, /no .{0,3}## Step 0 \(KNOW\).{0,3} section/); // the reviewer's probe: a screen brief made only of the card
+  denied("## Step 0 (KNOW)\ngraph@abc radius: none", /Step 0/); // one line
+  denied("## Step 0 (KNOW)\n<graph radius output>\n<code-map rows>", /Step 0/); // placeholders
+  denied("## Step 0 (KNOW)\nTODO\nTODO", /Step 0/);
+  const s0 = "## Step 0 (KNOW)\ngraph@abc radius b: none\ncode-map row: units\n";
+  denied(s0 + "## Variation map\nrow 1", /Variation map/);
+  denied(s0 + "## Variation map\n<rows>\nrow 2", /Variation map/);
+  denied(s0 + card, /Variation map/);
+  assert.equal(gate.run(start(s0 + "## Variation map\nrow 1: entry A\nrow 2: old data"), c), "");
+  assert.equal(
+    gate.hasSection("  ## Step 0 (KNOW)\na\nb", /^#{1,6}[ \t]+Step 0 \(KNOW\)[ \t]*$/i),
+    true,
+  );
+  assert.equal(
+    gate.hasSection("- `## Step 0 (KNOW)`: a\nb\nc", /^#{1,6}[ \t]+Step 0 \(KNOW\)[ \t]*$/i),
+    false,
   );
 });

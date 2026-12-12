@@ -93,6 +93,7 @@ const ACCRUAL_READS = [
   "fetchAccrualNetSales",
   "fetchAccrualNetSalesByCustomer",
   "fetchBadDebtExpense",
+  "fetchBadDebtTotals",
 ];
 // A call is zone-less when it names no `timeZone` at all, or names one only as a literal `null` / `undefined` (UTC by another route).
 const zonelessCalls = (source: string) =>
@@ -105,7 +106,7 @@ describe("SA-1057 F-6: MUST 1's ban list and the zone at every accrual read", ()
     expect(bannedIn(src)).toEqual([]);
   });
 
-  it("every fetchAccrualNetSales / ByCustomer / fetchBadDebtExpense call passes the zone, and there are nine", () => {
+  it("every fetchAccrualNetSales / ByCustomer / fetchBadDebtExpense / fetchBadDebtTotals call passes the zone, and there are nine", () => {
     const calls = ACCRUAL_READS.flatMap((n) => callsOf(src, n));
     expect(calls).toHaveLength(9);
     expect(zonelessCalls(src)).toEqual([]);

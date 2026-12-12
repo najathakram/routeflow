@@ -37,6 +37,7 @@ import { NSF_FEE_DESCRIPTION_PREFIX } from "../sales-agents/commission-math";
 import { InvoiceItemSystemKind } from "./nsf-line";
 import { counterPay, type CounterPayOpts, type TillUser } from "./counter-payment-guard";
 import { roundMoneyOrNull } from "./standalone-payment-writer";
+import { createPaymentRowInTx, editPaymentRowInTx } from "./payment-row-writer";
 import { withAfterCommit } from "../common/after-commit";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict } from "../common/tx-retry";
@@ -77,7 +78,7 @@ export async function writeInvoicePayment(
   deps: InvoicePaymentsDeps,
   id: string,
   dto: RecordInvoicePaymentDto,
-  opts?: RecordPaymentOpts & CounterPayOpts,
+  opts: RecordPaymentOpts & CounterPayOpts,
 ) {
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
   assertStaffPaymentMethod(dto.method, "record"); // W-1474 R3
@@ -132,8 +133,9 @@ export async function writeInvoicePayment(
     });
     const paymentNumber = `PAY-${tenantShort}-${String(counter.next - 1).padStart(4, "0")}`;
 
-    const createdPayment = await tx.invoicePayment.create({
-      data: {
+    const createdPayment = await createPaymentRowInTx(
+      tx,
+      {
         invoiceId: id,
         amount,
         method: dto.method,
@@ -148,7 +150,8 @@ export async function writeInvoicePayment(
         checkStatus: dto.method === "CHECK" ? CheckStatus.RECORDED : null,
         paymentGroupId: opts?.paymentGroupId,
       },
-    });
+      opts.by,
+    );
 
     // W-769: the unconfirmed rows this real money displaced are flagged (one audit row)
     if (paymentStatus === "PAID")
@@ -237,6 +240,15 @@ export async function updatePayment(
 
     const newPaymentStatus = dto.status ?? payment.status ?? "PAID";
     const amount = roundMoney(dto.amount); // #2293: ONE rounded value — guard, status, write
+    // W-1929: voidThroughOpener read this row OUTSIDE the transaction. A void that reaches here on the LOCKED row is a
+    // PATCH whose outside read saw VOID while a reopen committed: this branch would write VOID unstamped and skip the kept-credit
+    // undo and the wallet return. Refuse before any write; the opener is the only door into VOID.
+    // scan-ok: draft-payment-not-void — one row's own status (locked read -> requested), never a sibling sum.
+    if (payment.status !== "VOID" && newPaymentStatus === "VOID")
+      throw new ConflictException({
+        code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
+        message: "This payment changed while you were editing it. Refresh the page and try again.",
+      });
 
     // F03/R1: only a CONFIRMED (PAID) row funds the recomputed status — VOID and DRAFT both
     // contribute $0, mirroring recordPayment (:4415). Counting a DRAFT here let an operator flip
@@ -290,8 +302,7 @@ export async function updatePayment(
             status: newPaymentStatus,
           },
     );
-    await tx.invoicePayment.update({ where: { id: paymentId }, data: written });
-    await payAudit.auditPaymentEdit(tx, deps.prisma.getTenantId(), opts.user, payment, written);
+    await editPaymentRowInTx(tx, deps.prisma.getTenantId(), opts.user, payment, written);
     await guard?.recorded(tx, [paymentId], invoiceId);
     if (newPaymentStatus === "PAID") await flagUnconfirmedOverReserved(tx, inv, paymentId); // W-769: what this confirm displaced
 
@@ -472,6 +483,8 @@ export async function setCheckStatus(
         bouncedAt: now,
         nsfFeeAmount: fee,
         status: "VOID" as any,
+        voidedById: payAudit.paymentAuditActor(by).userId, // W-1503 K2a: no voidedAt here, the bounce keeps bouncedAt
+        voidReason: "BOUNCED",
       },
     });
     if (bounced.count === 0) {

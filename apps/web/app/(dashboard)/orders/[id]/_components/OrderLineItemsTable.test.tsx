@@ -45,7 +45,7 @@ describe("OrderLineItemsTable — columns and a plain line", () => {
   it("a plain line: name, whole qty, unit price, stored subtotal", () => {
     renderTable([line({})]);
     const row = within(rowFor("Sample Cola 12oz"));
-    expect(row.getByText("8")).toBeInTheDocument();
+    expect(row.getByText("8 each")).toBeInTheDocument();
     expect(row.getAllByText("$65.00").length).toBeGreaterThan(0);
     expect(row.getByText("$520.00")).toBeInTheDocument();
   });

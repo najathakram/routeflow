@@ -212,6 +212,35 @@ describe("FEATURE_REGISTRY (feature grants PR-1)", () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
+  // W-1954 A3 (pricing Dec 10, item 9): the two client switches are default-on mode rows with gate `none`, never a plan flag
+  // (plan-flag-policy.ts always enforces LITE, so a plan-flag row would take Change customer from a LITE business).
+  it("invoice_change_customer and sale_active_customers_only declare state none, defaultGranted true, unset = on", () => {
+    for (const key of ["invoice_change_customer", "sale_active_customers_only"]) {
+      const row = byKey.get(key);
+      expect(row).toBeDefined();
+      expect(row!.gate.via).toBe("none");
+      expect(row!.gate.state).toBe("none");
+      expect(row!.defaultGranted).toBe(true);
+      expect(row!.config?.fallbackMode).toBe("unset");
+      expect(Object.keys(row!.config!.modes).sort()).toEqual(["off", "on", "unset"]);
+      expect(row!.config!.editableBy).toBe("platform");
+    }
+  });
+
+  it("a LITE tenant keeps change customer: neither switch row names a plan, a plan flag or an add-on", () => {
+    for (const key of ["invoice_change_customer", "sale_active_customers_only"]) {
+      const row = byKey.get(key)!;
+      expect(row.grant).toEqual({ override: false, plan: false, mode: true });
+      expect(row.requires).toBeUndefined();
+      expect(row.billing).toEqual({ skus: [], selfService: false });
+      expect(row.gate.via).not.toBe("RequirePlanFlag");
+    }
+  });
+
+  it("every registry row declares state explicitly", () => {
+    expect(FEATURE_REGISTRY.filter((f) => !f.gate || typeof f.gate.state !== "string")).toEqual([]);
+  });
+
   // Non-vacuity floors (mirrors addon-gate-registry.spec.ts's P1e): a scanner that silently
   // finds zero call sites (wrong root dir, decorator renamed, regex broken by a refactor)
   // would otherwise make every "missing" check below pass by having nothing to check.

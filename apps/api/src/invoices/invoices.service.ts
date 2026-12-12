@@ -300,6 +300,7 @@ import { revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
 import { assertNoCashRefundOnInvoice } from "./invoice-cash-refund-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
 import { orderInvoiceIssueDate } from "./invoice-issue-date";
+import { SYSTEM_RECORDER, type PaymentRecorder } from "./payment-row-writer";
 import {
   isPostDeliveryOrderStatus,
   isTerminalOrderStatus,
@@ -1215,7 +1216,7 @@ export class InvoicesService {
       // Pass the effective tenantId explicitly: this runs on an unwrapped tx in the
       // fire-and-forget path (createInvoiceFromOrderWithTenant), where the tenant
       // proxy can't inject it and the credit payment would be tenant-orphaned.
-      await this.creditNotes.settleOrderCreditsInTx(tx, order.id, tenantId);
+      await this.creditNotes.settleOrderCreditsInTx(tx, order.id, SYSTEM_RECORDER, tenantId);
       return out;
     };
 
@@ -1254,7 +1255,7 @@ export class InvoicesService {
     if (!runId) return 0;
 
     const advances = await tx.advancePayment.findMany({
-      where: { reference: `RUN:${runId}:STOP:${stopId}` },
+      where: { reference: `RUN:${runId}:STOP:${stopId}`, sourcePaymentId: null }, // W-1899: a linked advance follows its rows
     });
     // R-1311: typed, so the screen says it in plain words; the status stays 400.
     const applied = (id: string) =>
@@ -1297,7 +1298,8 @@ export class InvoicesService {
       msrp: (db, customerId, items) => this.applyMsrpSnapshots(db, customerId, items),
       ledger: (id, orderId, items, db) => this.resyncInvoiceLedger(id, orderId, items, db),
       backSync: (orderId, tx, actor) => this.recomputeOrderFromInvoices(orderId, tx, actor),
-      settleCredits: (tx, orderId) => this.creditNotes.settleOrderCreditsInTx(tx, orderId, t),
+      settleCredits: (tx, orderId) =>
+        this.creditNotes.settleOrderCreditsInTx(tx, orderId, SYSTEM_RECORDER, t),
     };
   }
 
@@ -1555,8 +1557,8 @@ export class InvoicesService {
     // NEW total — so an edit that shrinks the order can correctly land PARTIAL or
     // PAID. If the edit drops the total below what's already been paid,
     // recomputeStatus lands PAID and the balanceDue math (findAll/findOne) floors at
-    // 0 — the overpayment itself is surfaced by the existing credit-note workflow,
-    // not by this reconcile. depositDueDate/dueDate are never part of this update —
+    // 0 — the overpayment is left as it is (a LATER item, not the order cut's path:
+    // W-1900 moves a cut's excess to credit only in the restate). depositDueDate/dueDate are never part of this update —
     // they anchor to placement/terms, not to edits, so they're preserved verbatim.
     // F03/R1: CONFIRMED (PAID) payments only.
     const nextStatus = isDepositMirror
@@ -2566,7 +2568,7 @@ export class InvoicesService {
       // SA-962 row 721: the partial's regulated lines book in this tx (under the Order lock above).
       await this.resyncInvoiceLedger(created.id, order.id, created.items ?? [], tx);
 
-      await this.creditNotes.settleOrderCreditsInTx(tx, order.id, tenantId);
+      await this.creditNotes.settleOrderCreditsInTx(tx, order.id, SYSTEM_RECORDER, tenantId);
       return created;
     };
 
@@ -3426,6 +3428,7 @@ export class InvoicesService {
         });
       await assertNoNetWriteOff(tx, id, inv.invoiceNumber); // W-1797
       await assertUnvoidOrderNotCancelled(tx, inv.orderId); // B693: 409 before any write
+      await uGate.assertUnvoidCustomerParity(tx, locked, inv.customerId); // W-1909 D1 + D2: 409 before any write
       const held = await uGate.lockedUnvoidHeld(tx, id, gate.judged); // row 460: the judged lines, under the lock
       const overridden = restriction?.recheck(held);
       // B299 / SA-814 R4-5: the re-claim runs FIRST and is not clamped - if another invoice now bills these
@@ -3671,18 +3674,18 @@ export class InvoicesService {
   recordPayment(
     id: string,
     dto: RecordInvoicePaymentDto,
-    opts?: RecordPaymentOpts & CounterPayOpts,
+    opts: RecordPaymentOpts & CounterPayOpts,
   ) {
     // SA-824: a keyed call claims in the money tx below (its first statement) or replays the stored result.
     return keyedPayment(this.prisma, invoicePaymentKey(id, dto), opts, (o) =>
-      this.writeInvoicePayment(id, dto, o),
+      this.writeInvoicePayment(id, dto, o ?? opts),
     );
   }
 
   private async writeInvoicePayment(
     id: string,
     dto: RecordInvoicePaymentDto,
-    opts?: RecordPaymentOpts & CounterPayOpts,
+    opts: RecordPaymentOpts & CounterPayOpts,
   ) {
     return writeInvoicePayment(this.paymentDeps(), id, dto, opts);
   }
@@ -3746,6 +3749,7 @@ export class InvoicesService {
     method: string,
     catalog: du.DisplayUnitCatalog | null, // SA-967: REQUIRED, loaded BEFORE the tx (loadUnitCatalog); null = legacy
     baseLabels: ReadonlyMap<string, string> | null, // SA-1029: REQUIRED, loaded BEFORE the tx (loadBaseLabels); null = nothing freezes
+    by: PaymentRecorder, // W-1503 K2a: REQUIRED, `recorderOf(user, "STOP")`
     context?: { runId?: string; stopId?: string },
   ): Promise<DeliveryPaymentResult> {
     const deps = {
@@ -3763,6 +3767,7 @@ export class InvoicesService {
       method,
       catalog,
       baseLabels,
+      by,
       context,
     );
   }

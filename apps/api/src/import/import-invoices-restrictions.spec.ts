@@ -1,4 +1,5 @@
 import * as fs from "fs";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import * as path from "path";
 /**
  * F-05 (#2093, owner ruling 2026-09-25; row 510 ruling 2026-10-13): historical invoice IMPORT is EXEMPT. Every row
@@ -84,7 +85,7 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
   it("imports the row (never refused), flags it, MARKS the item with the imported reason and audits it", async () => {
     restrictions.judgeStaffWrite.mockResolvedValue(block);
 
-    const result = await service.importInvoices(csv("INV-200"), "user-1");
+    const result = await service.importInvoices(csv("INV-200"), "user-1", TEST_RECORDER);
 
     expect(result.imported).toBe(1);
     expect(result.skipped).toBe(0);
@@ -133,7 +134,7 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
       breaches: [{ ...block.breaches[0], outcome: "INDETERMINATE", state: null }],
     });
 
-    await service.importInvoices(csv("INV-204"), "user-1");
+    await service.importInvoices(csv("INV-204"), "user-1", TEST_RECORDER);
 
     expect(prisma.invoiceItem.updateMany.mock.calls[0][0].data.restrictionOverrideRuleIds).toEqual([
       "r1:UNKNOWN",
@@ -147,7 +148,7 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
 
   it("a support session's import names the support agent on the audit row (impersonatedBy), an ordinary one does not", async () => {
     restrictions.judgeStaffWrite.mockResolvedValue(block);
-    await service.importInvoices(csv("INV-205"), "user-1", "support-1");
+    await service.importInvoices(csv("INV-205"), "user-1", TEST_RECORDER, "support-1");
     const overridden = () =>
       prisma.auditLog.create.mock.calls
         .map((c: any) => c[0].data)
@@ -159,20 +160,20 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
     prisma.invoice.create.mockImplementationOnce((args: any) =>
       Promise.resolve({ id: "inv-9", ...args.data }),
     );
-    await service.importInvoices(csv("INV-206"), "user-1");
+    await service.importInvoices(csv("INV-206"), "user-1", TEST_RECORDER);
     expect(overridden()[0].impersonatedBy).toBeNull();
   });
 
   it("L8: at a PICKUP-ONLY tenant this sale is judged as PICKUP (the store's state), not DELIVERY", async () => {
     prisma.tenantFeatureConfig.findFirst.mockResolvedValue({ mode: "pickup" });
-    await service.importInvoices(csv("INV-900"), "user-1");
+    await service.importInvoices(csv("INV-900"), "user-1", TEST_RECORDER);
     expect(restrictions.judgeStaffWrite).toHaveBeenCalledWith(
       expect.objectContaining({ fulfilmentKind: "PICKUP" }),
     );
   });
 
   it("ALLOW imports normally: empty restrictedLines, no marker, no audit row", async () => {
-    const result = await service.importInvoices(csv("INV-201"), "user-1");
+    const result = await service.importInvoices(csv("INV-201"), "user-1", TEST_RECORDER);
 
     expect(result.imported).toBe(1);
     expect(result.restrictedLines).toEqual([]);
@@ -183,7 +184,7 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
   it("a failing restrictions check never blocks the import: the row still lands, unmarked", async () => {
     restrictions.judgeStaffWrite.mockRejectedValue(new Error("db down"));
 
-    const result = await service.importInvoices(csv("INV-202"), "user-1");
+    const result = await service.importInvoices(csv("INV-202"), "user-1", TEST_RECORDER);
 
     expect(result.imported).toBe(1);
     expect(result.restrictedLines).toEqual([]);
@@ -195,7 +196,7 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
     restrictions.judgeStaffWrite.mockResolvedValue(block);
     prisma.invoiceItem.updateMany.mockRejectedValue(new Error("write failed"));
 
-    const result = await service.importInvoices(csv("INV-203"), "user-1");
+    const result = await service.importInvoices(csv("INV-203"), "user-1", TEST_RECORDER);
 
     expect(result.imported).toBe(1);
     expect(result.skipped).toBe(0);
@@ -213,7 +214,7 @@ describe("ImportService.importInvoices — historical import is exempt, marked a
         "INV-301,Acme Co,2026-09-15,Open,10,10,Widget,SKU-TOB,1,10\n",
     );
 
-    const result = await service.importInvoices(twoRows, "user-1");
+    const result = await service.importInvoices(twoRows, "user-1", TEST_RECORDER);
 
     expect(result.imported).toBe(2);
     expect(restrictions.judgeStaffWrite).toHaveBeenCalledTimes(1);

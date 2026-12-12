@@ -36,6 +36,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { CreditNotesService } from "./credit-notes.service";
 import { OrdersService } from "../orders/orders.service";
@@ -330,7 +331,11 @@ describeDb("B1052 a credit note can't be spent twice (concurrent settles, real P
     return tenantCtx.run(tenantId, () =>
       prisma.tenantTransaction(
         (tx) =>
-          creditNotes.settleOrderCreditsInTx(barrier ? readThenWait(tx, barrier) : tx, orderId),
+          creditNotes.settleOrderCreditsInTx(
+            barrier ? readThenWait(tx, barrier) : tx,
+            orderId,
+            TEST_RECORDER,
+          ),
         { timeout: 15_000 },
       ),
     );
@@ -350,6 +355,7 @@ describeDb("B1052 a credit note can't be spent twice (concurrent settles, real P
             barrier ? readThenWait(tx, barrier, "findMany") : tx,
             invoiceId,
             customerId,
+            TEST_RECORDER,
           ),
         { timeout: 15_000 },
       ),

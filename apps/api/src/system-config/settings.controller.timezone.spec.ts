@@ -305,7 +305,7 @@ describe("PATCH /settings: timezone writer (SA-738 R16-4)", () => {
     expect(stub.save.mock.invocationCallOrder[0]).toBeGreaterThan(
       tx.tenantConfig.upsert.mock.invocationCallOrder[0],
     );
-    expect(set).toHaveBeenCalledWith("settings.taxRate", "5");
+    expect(set).toHaveBeenCalledWith("settings.taxRate", "5", "customer");
   });
 
   it("a failed TenantConfig save leaves the validated quickKeys unsaved", async () => {
@@ -323,8 +323,8 @@ describe("PATCH /settings: timezone writer (SA-738 R16-4)", () => {
   it("when everything succeeds taxRate and logoUrl are written after the TenantConfig save", async () => {
     const { c, tx, set } = await build({ timezone: "America/New_York" });
     await c.updateSettings({ timezone: "America/Chicago", taxRate: 5, logoUrl: "logo.png" }, admin);
-    expect(set).toHaveBeenCalledWith("settings.taxRate", "5");
-    expect(set).toHaveBeenCalledWith("settings.logoUrl", "logo.png");
+    expect(set).toHaveBeenCalledWith("settings.taxRate", "5", "customer");
+    expect(set).toHaveBeenCalledWith("settings.logoUrl", "logo.png", "customer");
     expect(tx.tenantConfig.upsert.mock.invocationCallOrder[0]).toBeLessThan(
       set.mock.invocationCallOrder[0],
     );

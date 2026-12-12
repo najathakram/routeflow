@@ -1,5 +1,6 @@
 "use client";
 
+import { MovedFromLine } from "./MovedFromLine";
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -246,10 +247,11 @@ function StopPodSection({ runId, stopId }: { runId: string; stopId: string }) {
     pod.signatureCaptured ||
     pod.ageCheckRequired ||
     pod.identityCheckRequired;
-  if (!hasAnything) return null;
+  if (!hasAnything) return <MovedFromLine movedFrom={pod.movedFrom} />;
 
   return (
     <div>
+      <MovedFromLine movedFrom={pod.movedFrom} />
       <p className="mb-1 flex items-center gap-1 text-xs font-semibold text-navy/70">
         <Camera className="h-3.5 w-3.5" /> Proof of delivery
       </p>

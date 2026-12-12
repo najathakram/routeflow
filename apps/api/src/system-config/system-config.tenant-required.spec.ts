@@ -61,9 +61,9 @@ describe("SystemConfigService without a tenant (SA-1102 S-7)", () => {
   });
 
   it("every set throws, secret or not, and writes nothing", async () => {
-    await coded(service.set("settings.taxRate", "8"));
-    await coded(service.set("route.defaultDepotLat", "1"));
-    await coded(service.set("anthropic.apiKey", "x"));
+    await coded(service.set("settings.taxRate", "8", "customer"));
+    await coded(service.set("route.defaultDepotLat", "1", "customer"));
+    await coded(service.set("anthropic.apiKey", "x", "customer"));
     expect(prisma.systemConfig.findFirst).not.toHaveBeenCalled();
     expect(prisma.systemConfig.create).not.toHaveBeenCalled();
     expect(prisma.systemConfig.update).not.toHaveBeenCalled();

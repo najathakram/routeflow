@@ -54,6 +54,9 @@
 //   node scripts/janitor.mjs --apply [--target <gb>]   reclaim, default target 10
 //   node scripts/janitor.mjs --preflight <gb>   exit 1 if free space < <gb>
 //   node scripts/janitor.mjs --stale-branches   report merged branches still on origin
+//   node scripts/janitor.mjs --stale-branches --md|--json
+//                                               classify every origin and local branch (read only), list open
+//                                               PRs older than 24 h; never deletes, closes or prunes anything
 //   node scripts/janitor.mjs --allow-list <file>   also plan removal of LISTED detached/unproven
 //                                               worktrees that are clean, on origin/*, idle 24h+
 //   node scripts/janitor.mjs --worktrees-only [--apply]   steps 1-3 only: never docker, npm cache,
@@ -494,6 +497,114 @@ export function findStaleBranches(
   return remoteBranches.filter(
     (b) => mergedBranchNames.has(b) && !protectedBranches.has(b) && !onMainline.has(b),
   );
+}
+
+// ---------------------------------------------------------------------------
+// I-249: the branch hygiene REPORT (read only). Pure classification on facts the IO layer gathers; nothing
+// here, or in the code that feeds it, deletes, closes, prunes or comments on anything. A wrong class could lead
+// a human to delete unique work, so every rule below fails toward KEEP/REVIEW and is pinned on fixtures.
+// ---------------------------------------------------------------------------
+
+export const BRANCH_RECENT_HOURS = 72;
+export const OPEN_PR_LIMIT_HOURS = 24;
+export const BRANCH_CLASSES = [
+  "PROTECTED",
+  "CHECKED-OUT",
+  "KEEP-OPEN-PR",
+  "SAFE-MERGED",
+  "NO-REMOTE-UNIQUE",
+  "KEEP-RECENT",
+  "SAFE-CLOSED-CONTAINED",
+  "SAFE-CONTAINED-NOPR",
+  "REVIEW-UNIQUE",
+];
+
+/**
+ * One branch's class. `f`: { name, scope: "remote"|"local", protectedBranch, checkedOut, openPr,
+ * mergedPrCoversTip (a MERGED PR covers the tip, via mergedPrCoversTip(): a squash merge keeps the
+ * commits looking unique), closedPr, uniqueCount (commits ahead of master by ancestry; null = unknown), unpushedUnique
+ * (local only: unique commits no origin ref holds), tipMs }. First match wins:
+ *   PROTECTED > CHECKED-OUT (a worktree uses it) > KEEP-OPEN-PR > SAFE-MERGED > NO-REMOTE-UNIQUE
+ *   > KEEP-RECENT (72 h) > SAFE-CLOSED-CONTAINED / SAFE-CONTAINED-NOPR (nothing unique) > REVIEW-UNIQUE.
+ * A SAFE-* class means "nothing on this branch is missing from master"; it never means "deleted".
+ */
+export function classifyBranch(f, nowMs, recentHours = BRANCH_RECENT_HOURS) {
+  if (f.protectedBranch) return "PROTECTED";
+  if (f.checkedOut) return "CHECKED-OUT";
+  if (f.openPr) return "KEEP-OPEN-PR";
+  if (f.mergedPrCoversTip) return "SAFE-MERGED";
+  if (f.unpushedUnique) return "NO-REMOTE-UNIQUE";
+  if (!Number.isFinite(f.tipMs) || nowMs - f.tipMs < recentHours * 3_600_000) return "KEEP-RECENT";
+  if (f.uniqueCount === 0) return f.closedPr ? "SAFE-CLOSED-CONTAINED" : "SAFE-CONTAINED-NOPR";
+  return "REVIEW-UNIQUE"; // unique commits, or the count is unknown (null): a human decides
+}
+
+/** Branch names a `git worktree list --porcelain` output has checked out. */
+export function parseWorktreeBranches(porcelain) {
+  const out = new Set();
+  for (const line of String(porcelain).split(/\r?\n/)) {
+    const m = line.trim().match(/^branch refs\/heads\/(.+)$/);
+    if (m) out.add(m[1]);
+  }
+  return out;
+}
+
+/** Open PRs with no activity inside `hours` (owner rule: land, name a finisher, or close within 24 h). */
+export function stalePrs(openPrs, nowMs, hours = OPEN_PR_LIMIT_HOURS) {
+  return openPrs
+    .map((p) => ({
+      number: p.number,
+      title: p.title,
+      author: p.author?.login ?? "",
+      branch: p.headRefName,
+      draft: !!p.isDraft,
+      ageHours: Math.floor((nowMs - Date.parse(p.createdAt)) / 3_600_000),
+      idleHours: Math.floor((nowMs - Date.parse(p.updatedAt)) / 3_600_000),
+    }))
+    .filter((p) => p.ageHours >= hours)
+    .sort((a, b) => b.ageHours - a.ageHours);
+}
+
+export function buildBranchReport(rows, openPrs, nowMs) {
+  const counts = Object.fromEntries(BRANCH_CLASSES.map((c) => [c, 0]));
+  for (const r of rows) counts[r.class] += 1;
+  return {
+    generatedAt: new Date(nowMs).toISOString(),
+    counts,
+    branches: rows,
+    stalePrs: stalePrs(openPrs, nowMs),
+  };
+}
+
+/** One screen: counts, the classes a human must look at, and the stale PRs. Lists are capped; --json has all. */
+export function renderBranchReportMd(report, cap = 15) {
+  const lines = [
+    `## Repo hygiene report ${report.generatedAt}`,
+    "",
+    "Report only: nothing is deleted.",
+    "",
+  ];
+  lines.push("| Class | Branches |", "| --- | ---: |");
+  for (const c of BRANCH_CLASSES) lines.push(`| ${c} | ${report.counts[c]} |`);
+  const list = (cls, title) => {
+    const rows = report.branches.filter((b) => b.class === cls);
+    if (!rows.length) return;
+    lines.push("", `### ${title} (${rows.length})`);
+    for (const b of rows.slice(0, cap)) lines.push(`- ${b.scope}: \`${b.name}\` (${b.ageDays} d)`);
+    if (rows.length > cap) lines.push(`- ... ${rows.length - cap} more (run with --json)`);
+  };
+  list("NO-REMOTE-UNIQUE", "Local commits no remote holds: push or review");
+  list("REVIEW-UNIQUE", "Unique commits not on master: a human decides");
+  list("SAFE-MERGED", "Merged PR covers the tip: safe to remove by hand");
+  list("SAFE-CLOSED-CONTAINED", "Closed PR, nothing unique");
+  list("SAFE-CONTAINED-NOPR", "No PR, nothing unique");
+  lines.push("", `### Open PRs older than ${OPEN_PR_LIMIT_HOURS} h (${report.stalePrs.length})`);
+  for (const p of report.stalePrs.slice(0, cap))
+    lines.push(
+      `- #${p.number} ${p.title.slice(0, 70)} (${p.author}${p.draft ? ", draft" : ""}): age ${p.ageHours} h, idle ${p.idleHours} h`,
+    );
+  if (report.stalePrs.length > cap) lines.push(`- ... ${report.stalePrs.length - cap} more`);
+  return lines.join("\n") + "\n";
 }
 
 // ---------------------------------------------------------------------------
@@ -3341,6 +3452,8 @@ const FLAGS_PLAIN = new Set([
   "--sizes",
   "--report-unlisted",
   "--stale-branches",
+  "--json",
+  "--md",
 ]);
 const FLAGS_WITH_VALUE = new Set([
   "--paths",
@@ -3393,6 +3506,118 @@ export function validateCliArgs(argv) {
   }
 }
 
+/** Facts for every origin and local branch, read only. Fetches remote-tracking refs with --no-prune. */
+function collectBranchFacts(repoRoot, nowMs) {
+  const g = (args) => trySh("git", ["-C", repoRoot, ...args], { timeout: 120_000 }) ?? "";
+  if (
+    trySh(
+      "git",
+      [
+        "-C",
+        repoRoot,
+        "fetch",
+        "--quiet",
+        "--no-prune",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+      ],
+      { timeout: 300_000 },
+    ) === null
+  )
+    console.error("janitor: fetch failed; the report uses the refs already here");
+  const refs = g([
+    "for-each-ref",
+    "--format=%(refname)\t%(objectname)\t%(committerdate:unix)",
+    "refs/heads",
+    "refs/remotes/origin",
+  ])
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => l.split("\t"))
+    .map(([ref, tip, ts]) => ({ ref, tip, tipMs: Number(ts) * 1000 }))
+    .filter((r) => r.ref !== "refs/remotes/origin/HEAD");
+  // One pass: every commit a local branch has that no origin ref holds (a local tip in here is unpushed work).
+  const notOnOrigin = new Set(
+    g(["rev-list", "--branches", "--not", "--remotes=origin"]).split("\n"),
+  );
+  const merged = new Set(
+    g([
+      "for-each-ref",
+      "--merged",
+      "origin/master",
+      "--format=%(refname)",
+      "refs/heads",
+      "refs/remotes/origin",
+    ]).split("\n"),
+  );
+  const checkedOut = parseWorktreeBranches(g(["worktree", "list", "--porcelain"]));
+  const prsJson = trySh(
+    "gh",
+    [
+      "pr",
+      "list",
+      "--state",
+      "all",
+      "--limit",
+      "3000",
+      "--json",
+      "number,title,headRefName,headRefOid,state,isDraft,author,createdAt,updatedAt,mergeCommit",
+    ],
+    { cwd: repoRoot, maxBuffer: 256 * 1024 * 1024, timeout: 120_000 },
+  );
+  if (prsJson === null)
+    console.error(
+      "janitor: gh could not list PRs; classes that need a PR answer fall to REVIEW-UNIQUE",
+    );
+  const prs = prsJson ? JSON.parse(prsJson) : [];
+  const byBranch = new Map();
+  for (const p of prs) byBranch.set(p.headRefName, [...(byBranch.get(p.headRefName) ?? []), p]);
+  const rows = refs.map(({ ref, tip, tipMs }) => {
+    const local = ref.startsWith("refs/heads/");
+    const name = ref.replace(local ? "refs/heads/" : "refs/remotes/origin/", "");
+    const mine = byBranch.get(name) ?? [];
+    // Commits ahead of master by ancestry (cheap). `git cherry` would also see rebased copies but costs seconds per
+    // old branch (too slow for a weekly job); the miss only ever leaves a branch in REVIEW-UNIQUE, never SAFE.
+    let uniqueCount = 0;
+    if (!merged.has(ref)) {
+      const out = trySh("git", ["-C", repoRoot, "rev-list", "--count", `origin/master..${tip}`]);
+      uniqueCount = out !== null && /^[0-9]+$/.test(out) ? Number(out) : null;
+    }
+    const unpushedUnique = local && uniqueCount !== 0 && notOnOrigin.has(tip);
+    const f = {
+      name,
+      scope: local ? "local" : "remote",
+      protectedBranch: PROTECTED_BRANCHES.has(name),
+      checkedOut: checkedOut.has(name),
+      openPr: mine.some((p) => p.state === "OPEN" && p.headRefOid === tip),
+      mergedPrCoversTip: mergedPrCoversTip(
+        repoRoot,
+        tip,
+        mine.filter((p) => p.state === "MERGED"),
+        "origin/master",
+      ),
+      closedPr: mine.some((p) => p.state === "CLOSED" || p.state === "MERGED"),
+      uniqueCount,
+      unpushedUnique,
+      tipMs,
+    };
+    return {
+      ...f,
+      tip,
+      ageDays: Math.floor((nowMs - tipMs) / 86_400_000),
+      class: classifyBranch(f, nowMs),
+    };
+  });
+  return { rows, openPrs: prs.filter((p) => p.state === "OPEN") };
+}
+
+function runBranchReport(repoRoot, format) {
+  const nowMs = Date.now();
+  const { rows, openPrs } = collectBranchFacts(repoRoot, nowMs);
+  const report = buildBranchReport(rows, openPrs, nowMs);
+  console.log(format === "json" ? JSON.stringify(report, null, 2) : renderBranchReportMd(report));
+}
+
 function runStaleBranches(repoRoot) {
   sh("git", ["-C", repoRoot, "fetch", "origin", "master"]);
   const remoteOut = trySh("git", ["-C", repoRoot, "branch", "-r"]) ?? "";
@@ -3430,6 +3655,10 @@ function main() {
     process.exit(2);
   }
 
+  if ((argv.includes("--json") || argv.includes("--md")) && !argv.includes("--stale-branches")) {
+    console.error("janitor: --json and --md only work with --stale-branches");
+    process.exit(2);
+  }
   // --preflight is a free-space check only; it needs no repo context.
   if (argv.includes("--preflight")) {
     const gb = Number(flagValue(argv, "--preflight", "6"));
@@ -3440,7 +3669,13 @@ function main() {
   const { repoRoot, mainCheckoutPath, worktreesRoot } = resolveRepoContext();
 
   if (argv.includes("--stale-branches")) {
-    runStaleBranches(repoRoot);
+    if (argv.includes("--json") && argv.includes("--md")) {
+      console.error("janitor: give --json or --md, not both");
+      process.exit(2);
+    }
+    if (argv.includes("--json") || argv.includes("--md"))
+      runBranchReport(repoRoot, argv.includes("--json") ? "json" : "md");
+    else runStaleBranches(repoRoot);
     return;
   }
 

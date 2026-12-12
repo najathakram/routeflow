@@ -25,6 +25,7 @@ export const VALID_RETURN_REASONS = [
 // default; the rest go back into stock unless the caller says otherwise.
 export const NO_RESTOCK_REASONS = new Set(["DAMAGED", "QUALITY_ISSUE"]);
 import { numberYear } from "../common/number-year";
+import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import { MovementType, Prisma } from "@prisma/client";
 import { lockProductsForStock } from "../common/product-locks";
 import { applyStockMovements } from "../inventory/stock-movements";
@@ -1941,7 +1942,11 @@ export class ReturnsService {
       if (!source || !(OPEN_INVOICE_STATUSES as readonly string[]).includes(source.status)) {
         return null;
       }
-      const inv = await this.creditNotes.applyToInvoice(creditNoteId, sourceInvoiceId);
+      const inv = await this.creditNotes.applyToInvoice(
+        creditNoteId,
+        sourceInvoiceId,
+        SYSTEM_RECORDER,
+      );
       if (!inv) return null;
       const applied = roundMoney(
         (inv.payments ?? [])

@@ -219,8 +219,8 @@ export class RouteOptimizationService {
     if (!coords) return null;
 
     // Cache for future calls
-    await this.systemConfig.set("route.defaultDepotLat", String(coords.lat));
-    await this.systemConfig.set("route.defaultDepotLng", String(coords.lng));
+    await this.systemConfig.set("route.defaultDepotLat", String(coords.lat), "customer");
+    await this.systemConfig.set("route.defaultDepotLng", String(coords.lng), "customer");
 
     return {
       lat: coords.lat,

@@ -30,6 +30,7 @@ jest.mock("./invoice-display-unit", () => {
 });
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { InvoiceStatus } from "@prisma/client";
 
 import { InvoicesService } from "./invoices.service";
@@ -285,6 +286,7 @@ describe("InvoicesService display-unit wiring (SA-827)", () => {
         "CASH",
         null,
         null,
+        TEST_RECORDER,
       );
 
     const CATALOG = { customerId: CUSTOMER_ID } as any;
@@ -297,6 +299,7 @@ describe("InvoicesService display-unit wiring (SA-827)", () => {
         "CASH",
         CATALOG,
         WORDS,
+        TEST_RECORDER,
       );
 
     it("a finalized DRAFT freezes from the catalog loaded BEFORE the tx: nothing but the caller's tx is used (no second pooled connection)", async () => {
@@ -352,6 +355,7 @@ describe("InvoicesService display-unit wiring (SA-827)", () => {
         "CASH",
         null,
         null,
+        TEST_RECORDER,
       );
       expect(freezeIssueUnitsFromCatalog).toHaveBeenCalledWith(prisma, expect.anything(), null);
       expect((writeIssueBaseLabels as jest.Mock).mock.calls[0][3]).toBeNull(); // nothing freezes; the payment still lands
@@ -423,6 +427,8 @@ describe("InvoicesService display-unit wiring (SA-827)", () => {
         100,
         "CASH",
         catalog,
+        undefined,
+        TEST_RECORDER,
       );
       expect(poolCalls.n - before).toBe(0); // observed: 7 at 6ef25abeb
 

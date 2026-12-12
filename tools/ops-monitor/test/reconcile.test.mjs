@@ -980,3 +980,25 @@ test("blocker-cleared: an open unclaimed item whose blockers landed warns, namin
   assert.equal(find(alarms, "blocker-cleared:W-3"), undefined, "claimed");
   assert.equal(find(alarms, "blocker-cleared:W-4"), undefined, "blocker still building");
 });
+
+test("W-1939: code-map-auto PRs and branches never alarm; other docs/* branches still do", () => {
+  const prBranch = "docs/code-map-auto-2026-12-11";
+  const pr = { number: 3600, title: "docs: map", branch: prBranch, draft: false };
+  assert.equal(
+    find(run({ prs: { open: [pr], merged: [] } }), "untracked-pr:3600"),
+    undefined,
+    "auto-map PR",
+  );
+  const fresh = new Date(NOW - 5 * HOUR).toISOString();
+  const auto = { branch: "docs/code-map-auto-x", sha: "abc1234", date: fresh };
+  assert.equal(
+    find(run({ branches: [auto] }), "untracked-branch:docs/code-map-auto-x"),
+    undefined,
+    "auto-map branch",
+  );
+  const other = { branch: "docs/other", sha: "abc1234", date: fresh };
+  assert.ok(find(run({ branches: [other] }), "untracked-branch:docs/other"), "control branch");
+  assert.equal(REC.isAutoMapBranch("docs/code-map-auto-1"), true);
+  assert.equal(REC.isAutoMapBranch("docs/other"), false);
+  assert.equal(REC.isAutoMapBranch(null), false);
+});

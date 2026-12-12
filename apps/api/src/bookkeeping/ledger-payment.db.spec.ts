@@ -17,6 +17,7 @@ jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: j
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { BadRequestException } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
@@ -78,7 +79,7 @@ describeDb("P5 writeLedgerPayment (BookkeepingService.recordPayment) on a real d
     amount: number,
   ) {
     return tenantCtx.run(tenantId, () =>
-      svc.recordPayment(invoiceId, { amount, method: "CASH" } as any),
+      svc.recordPayment(invoiceId, { amount, method: "CASH" } as any, TEST_RECORDER),
     ) as Promise<any>;
   }
 

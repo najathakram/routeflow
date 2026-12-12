@@ -17,6 +17,7 @@ import {
   UseInterceptors,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
+import { recorderOf } from "./payment-row-writer";
 import type { Response } from "express";
 import { UserRole } from "@prisma/client";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -138,6 +139,7 @@ export class InvoicesController {
   ) {
     return this.invoicesService.recordStandalonePayment(dto, {
       source: "STAFF_ALLOCATION",
+      by: recorderOf(user, "STAFF"), // W-1503 K2a
       // W-1471 A2: the staff route compares each row's seenBalance with the fresh balance (rows without one: logged).
       allocationCheck: "SEEN_MATCHES",
       actor: user?.sub ?? null,
@@ -383,6 +385,7 @@ export class InvoicesController {
     @Headers("idempotency-key") rawIdempotencyKey?: string, // SA-824: optional, as above
   ) {
     return this.invoicesService.recordPayment(id, dto, {
+      by: recorderOf(user, "STAFF"), // W-1503 K2a
       idempotencyKey: optionalIdempotencyKey(rawIdempotencyKey),
       refDedupe: refDedupeFromRequest(user, dto), // row 498: the staff "record anyway" flag
     });

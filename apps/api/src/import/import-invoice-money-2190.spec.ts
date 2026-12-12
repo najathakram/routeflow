@@ -5,6 +5,7 @@
  * Negative money is legitimate on a line (credits).
  */
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ImportService } from "./import.service";
 import { ProductsService } from "../products/products.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
@@ -135,7 +136,7 @@ describe("#2190 invoice importer: a bad money cell refuses the file, never impor
     prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", businessName: "Acme Corp" });
   });
 
-  const run = (text: string) => service.importInvoices(Buffer.from(text), "user-1");
+  const run = (text: string) => service.importInvoices(Buffer.from(text), "user-1", TEST_RECORDER);
 
   const BAD: Array<[string, Record<string, string>]> = [
     ["Total", { Total: "12abc" }],

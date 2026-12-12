@@ -38,6 +38,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { BadRequestException } from "@nestjs/common";
 import { InvoicesService } from "../invoices/invoices.service";
@@ -269,8 +270,12 @@ describeDb("SA-436 PR-2 credit-note void-with-reversal (#2402)", () => {
     await tenantCtx.run(tenantId, () => invoices.send(invB, { allowPreDelivery: true }));
 
     const noteId = await seedOpenCredit(tenantId, customerId, 60);
-    await tenantCtx.run(tenantId, () => creditNotes.applyToInvoice(noteId, invA, 40));
-    await tenantCtx.run(tenantId, () => creditNotes.applyToInvoice(noteId, invB, 20));
+    await tenantCtx.run(tenantId, () =>
+      creditNotes.applyToInvoice(noteId, invA, TEST_RECORDER, 40),
+    );
+    await tenantCtx.run(tenantId, () =>
+      creditNotes.applyToInvoice(noteId, invB, TEST_RECORDER, 20),
+    );
 
     let a = await prisma.invoice.findUnique({ where: { id: invA } });
     let b = await prisma.invoice.findUnique({ where: { id: invB } });
@@ -326,8 +331,12 @@ describeDb("SA-436 PR-2 credit-note void-with-reversal (#2402)", () => {
     await tenantCtx.run(tenantId, () => invoices.send(invB, { allowPreDelivery: true }));
 
     const noteId = await seedOpenCredit(tenantId, customerId, 60);
-    await tenantCtx.run(tenantId, () => creditNotes.applyToInvoice(noteId, invA, 40));
-    await tenantCtx.run(tenantId, () => creditNotes.applyToInvoice(noteId, invB, 20));
+    await tenantCtx.run(tenantId, () =>
+      creditNotes.applyToInvoice(noteId, invA, TEST_RECORDER, 40),
+    );
+    await tenantCtx.run(tenantId, () =>
+      creditNotes.applyToInvoice(noteId, invB, TEST_RECORDER, 20),
+    );
 
     const preview = await tenantCtx.run(tenantId, () => creditNotes.voidPreview(noteId));
 
@@ -364,7 +373,7 @@ describeDb("SA-436 PR-2 credit-note void-with-reversal (#2402)", () => {
         await creditNotes.syncOrderCreditSelections(tx, order.id, customerId, [
           { creditNoteId: noteId, amount: 40 },
         ]);
-        await creditNotes.settleOrderCreditsInTx(tx, order.id);
+        await creditNotes.settleOrderCreditsInTx(tx, order.id, TEST_RECORDER);
       }),
     );
     expect(await activePaymentsFor(noteId, invoiceId)).toHaveLength(1);

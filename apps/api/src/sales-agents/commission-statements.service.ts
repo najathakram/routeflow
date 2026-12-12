@@ -16,6 +16,7 @@ import {
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { paidInstantOf } from "../common/paid-instant";
 import { lockCommissionStatement } from "./commission-statement-locks";
+import { resolveSystemExpenseCategoryInTx } from "../bookkeeping/system-expense-category";
 
 type PendingLine = {
   kind: "CLAIM" | "ADJUSTMENT" | "CARRYFORWARD";
@@ -363,13 +364,10 @@ export class CommissionStatementsService {
         );
       }
 
-      // One non-aborting INSERT ... ON CONFLICT DO NOTHING: a P2002 caught here would leave the transaction aborted.
-      await tx.expenseCategory.createMany({
-        data: [{ name: "Commissions and Fees", code: "COMMISSIONS_AND_FEES", isCustom: false }],
-        skipDuplicates: true,
-      });
-      const category = await tx.expenseCategory.findFirst({
-        where: { code: "COMMISSIONS_AND_FEES" },
+      // W-1894: by code, else the business's own same-name category, else one non-aborting insert.
+      const category = await resolveSystemExpenseCategoryInTx(tx, {
+        code: "COMMISSIONS_AND_FEES",
+        name: "Commissions and Fees",
       });
       if (!category) throw new ConflictException("Commission expense category is unavailable.");
 

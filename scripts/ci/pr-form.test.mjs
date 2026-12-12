@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluatePrForm, run, DESIGN_GATE_MODE } from "./pr-form.mjs";
+import { evaluatePrForm, run, DESIGN_GATE_MODE, GRAPH_LINE_MODE } from "./pr-form.mjs";
 
 const f = (filename, additions = 1, deletions = 0) => ({ filename, additions, deletions });
 const base = {
@@ -269,4 +269,88 @@ test("run(): the last real commit comes from the compare API (base...head), neve
   );
   // a non-merge head is its own last real commit
   assert.equal(run({ env, gh: make([real(T)], T).gh, log }), 0);
+});
+
+// ---- W-1955: Design Gate enforced for money and screens; graph line for exported-symbol changes.
+const withPatch = (filename, patch) => ({ ...f(filename), patch });
+const noGate = {
+  ...base,
+  body: "no gate here",
+  headMessage: "feat: x\n\nBookkeeping-Follow-Up: pending",
+};
+
+test("W-1955: a money PR or a screen PR with no Design Gate is an ERROR; other code stays a warning", () => {
+  assert.equal(DESIGN_GATE_MODE, "warn", "the global mode is unchanged");
+  for (const file of [
+    "apps/api/src/invoices/invoices.service.ts",
+    "apps/api/src/orders/orders.service.ts",
+    "apps/api/src/returns/r.ts",
+    "apps/api/src/collections/c.ts",
+    "apps/api/src/gateways/g.ts",
+    "apps/api/src/promotions/p.ts",
+    "apps/api/src/sales-agents/s.ts",
+    "packages/pricing/src/line.ts",
+    "apps/web/app/orders/page.tsx",
+    "apps/mobile/components/Row.tsx",
+  ]) {
+    const r = evaluatePrForm({ ...noGate, files: [f(file)] });
+    assert.equal(r.errors.length, 1, file);
+    assert.match(r.errors[0], /no Design Gate/, file);
+  }
+  const other = evaluatePrForm({ ...noGate, files: [f("apps/api/src/units/units.service.ts")] });
+  assert.deepEqual(other.errors, []);
+  assert.match(other.warnings[0], /no Design Gate/);
+  // a test file in a money folder is not a money PR
+  const spec = evaluatePrForm({ ...noGate, files: [f("apps/api/src/invoices/a.spec.ts")] });
+  assert.deepEqual(spec.errors, []);
+});
+
+test("W-1955: a money PR with a valid Design Gate passes; an invalid body gate is an error for it", () => {
+  const ok = evaluatePrForm({ ...base, files: [f("apps/api/src/invoices/a.ts")] });
+  assert.deepEqual(ok.errors, []);
+  const bad = evaluatePrForm({
+    ...base,
+    checkGate: () => ["[missing] G8"],
+    files: [f("apps/web/app/a.tsx")],
+  });
+  assert.match(bad.errors.join(), /fails check-gate\.mjs/);
+});
+
+test("W-1955: a docs-only PR is untouched by the gate and the graph line", () => {
+  const r = evaluatePrForm({
+    ...noGate,
+    headMessage: "docs: x",
+    files: [withPatch("docs/a.md", "+export function x() {}"), f(".claude/code-map/a.md")],
+  });
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.warnings, []);
+});
+
+test("W-1955: an exported-symbol change with no graph line warns now; a graph line or miss clears it", () => {
+  assert.equal(GRAPH_LINE_MODE, "warn", "warn until the dated flip (TODO 2026-12-12)");
+  const files = [
+    withPatch("apps/api/src/units/u.ts", "@@\n-export function a() {}\n+export function b() {}"),
+  ];
+  const r = evaluatePrForm({ ...base, files });
+  assert.deepEqual(r.errors, []);
+  assert.match(r.warnings.join(), /no graph line/);
+  for (const line of [
+    "graph@efc1d8e9cb radius b: none",
+    "graph miss: new symbol, graph predates it",
+  ]) {
+    const ok = evaluatePrForm({ ...base, body: `## Design Gate\nok\n${line}`, files });
+    assert.deepEqual(ok.warnings, [], line);
+  }
+  const err = evaluatePrForm({ ...base, graphLineMode: "error", files });
+  assert.match(err.errors.join(), /no graph line/, "the flip makes it an error");
+  const inner = evaluatePrForm({
+    ...base,
+    files: [withPatch("apps/api/src/units/u.ts", "+  const x = 1;\n+  // export function z")],
+  });
+  assert.deepEqual(inner.warnings, [], "a non-export line is not an export change");
+  const script = evaluatePrForm({
+    ...base,
+    files: [withPatch("scripts/a.mjs", "+export function s() {}")],
+  });
+  assert.deepEqual(script.warnings, [], "scripts/ is outside apps/ and packages/");
 });

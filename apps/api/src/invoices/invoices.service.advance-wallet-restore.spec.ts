@@ -36,7 +36,7 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { entitlementAuthorityFromEntitlements } from "../testing/entitlement-authority-provider";
 import { fillSparseCasBasis } from "./testing/sparse-line-fixtures";
-import { tillCalls } from "../testing/till-user";
+import { TILL_ADMIN, tillCalls } from "../testing/till-user";
 import { keptCreditOff } from "./testing/kept-credit-off";
 
 describe("InvoicesService: ADVANCE applications give money back only to a live advance", () => {
@@ -175,7 +175,12 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
       expect(prisma.invoicePayment.delete).not.toHaveBeenCalled();
       expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
         where: { id: "pay-adv" },
-        data: { status: "VOID", voidedAt: expect.any(Date) },
+        data: {
+          status: "VOID",
+          voidedAt: expect.any(Date),
+          voidedById: TILL_ADMIN.sub,
+          voidReason: "STAFF_VOID",
+        },
       });
     });
 
@@ -252,7 +257,12 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
       });
       expect(prisma.invoicePayment.update).toHaveBeenCalledWith({
         where: { id: "pay-adv" },
-        data: { status: "VOID", voidedAt: expect.any(Date) },
+        data: {
+          status: "VOID",
+          voidedAt: expect.any(Date),
+          voidedById: TILL_ADMIN.sub,
+          voidReason: "STAFF_VOID",
+        },
       });
     });
 
@@ -389,7 +399,7 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
         code: API_ERROR_CODES.ADVANCE_REVERSED,
       });
       expect(prisma.invoicePayment.update).not.toHaveBeenCalledWith(
-        expect.objectContaining({ data: { status: "VOID", voidedAt: expect.any(Date) } }),
+        expect.objectContaining({ data: expect.objectContaining({ status: "VOID" }) }),
       );
     });
 

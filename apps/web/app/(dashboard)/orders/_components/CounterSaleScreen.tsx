@@ -29,7 +29,7 @@ import {
   setCounterCartHasLines,
   setCounterDiscardHook,
 } from "@/lib/counter-cart-signal";
-import { useCustomers } from "@/lib/api/customers";
+import { useSellableCustomers } from "@/lib/api/sellable-customers";
 import { useTrackedCategories } from "@/lib/api/tracked-categories";
 import { useCreateDraft } from "@/lib/api/drafts";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
@@ -699,11 +699,14 @@ export function CounterSaleScreen() {
     resolveTender(method, checkNotReceived).method === "CASH" &&
     tenderTextProblem(tendered) === null;
 
-  const { data: customersData, isFetching: customersFetching } = useCustomers({
-    search: customerSearch.trim() || undefined,
-  });
+  const {
+    data: customersData,
+    isFetching: customersFetching,
+    heldMatches,
+    pending: customersPending,
+  } = useSellableCustomers({ search: customerSearch.trim() || undefined }, { withSuspended: true });
   const matches = customerSearch.trim() ? (customersData?.data ?? []).slice(0, 6) : [];
-  const customersAnswered = customersData !== undefined && !customersFetching;
+  const customersAnswered = customersData !== undefined && !customersFetching && !customersPending;
   // SA-1071 C3: Enter before a typed search has answered picks nothing and says so.
   const [stillSearching, setStillSearching] = React.useState(false);
   React.useEffect(() => {
@@ -1775,7 +1778,9 @@ export function CounterSaleScreen() {
                 buyerChoice.chooseWalkIn();
               }}
               onNewCustomer={
-                noMatchAddShows(matches.length, customerSearch, customersAnswered)
+                (noMatchAddShows(matches.length, customerSearch, customersAnswered) &&
+                  !heldMatches) ||
+                heldMatches?.exactName
                   ? undefined
                   : (opener) => door.open("", opener)
               }
@@ -1868,6 +1873,7 @@ export function CounterSaleScreen() {
               search={customerSearch}
               matches={matches as PickedCustomer[]}
               answered={customersAnswered}
+              held={heldMatches}
               disabled={lineLocked}
               onPick={pickCustomer}
               onCreateNew={door.open}

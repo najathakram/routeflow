@@ -15,6 +15,7 @@ jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: j
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { BadRequestException } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { plainToInstance } from "class-transformer";
 import { validate } from "class-validator";
 import { PrismaService } from "../prisma/prisma.service";
@@ -81,7 +82,9 @@ describeDb("B1602 ledger payment refuses the source-balance methods on a real da
       const { bookkeeping } = buildDbPaymentServices(prisma);
 
       const outcome: any = await tenantCtx
-        .run(tenantId, () => bookkeeping.recordPayment(invoiceId, { amount: 40, method } as any))
+        .run(tenantId, () =>
+          bookkeeping.recordPayment(invoiceId, { amount: 40, method } as any, TEST_RECORDER),
+        )
         .then(
           (value: any) => ({ accepted: value?.status ?? "ok" }),
           (e: unknown) => e,
@@ -114,7 +117,7 @@ describeDb("B1602 ledger payment refuses the source-balance methods on a real da
     const { bookkeeping } = buildDbPaymentServices(prisma);
 
     const res: any = await tenantCtx.run(tenantId, () =>
-      bookkeeping.recordPayment(invoiceId, { amount: 40, method: "CASH" } as any),
+      bookkeeping.recordPayment(invoiceId, { amount: 40, method: "CASH" } as any, TEST_RECORDER),
     );
     expect(res.status).toBe("PARTIAL");
     expect(await invoiceMoney(prisma, invoiceId)).toEqual({

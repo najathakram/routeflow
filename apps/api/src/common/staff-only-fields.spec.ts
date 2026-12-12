@@ -142,6 +142,30 @@ describe("pickCustomerOrderFields", () => {
 });
 
 describe("pickCustomerInvoiceFields", () => {
+  it("K2a: a bounced check row a buyer may see carries none of the staff stamps (voidedById, voidReason, recordedById, recordedVia)", () => {
+    const out = pickCustomerInvoiceFields({
+      id: "inv-1",
+      payments: [
+        {
+          id: "p-bounced",
+          invoiceId: "inv-1",
+          amount: 40,
+          method: "CHECK",
+          status: "VOID",
+          checkStatus: "BOUNCED",
+          voidedById: "staff-user-1",
+          voidReason: "BOUNCED",
+          recordedById: "staff-user-2",
+          recordedVia: "STAFF",
+        },
+      ],
+    }) as Row;
+    expect(out.payments).toHaveLength(1);
+    expect(out.payments[0]).toMatchObject({ id: "p-bounced", checkStatus: "BOUNCED" });
+    for (const k of ["voidedById", "voidReason", "recordedById", "recordedVia"])
+      expect(out.payments[0]).not.toHaveProperty(k);
+  });
+
   it("drops every known staff-internal column and a future one, at every level", () => {
     const out = pickCustomerInvoiceFields(leakyInvoice()) as Row;
     expectNoStaffLeaks(out);

@@ -144,8 +144,9 @@ const TABLE: Row[] = [
   },
 ];
 
+// W-1503 K2a: a row created through the one door (`createPaymentRowInTx(`) is a writer; the door file itself is skipped.
 const WRITER_RE =
-  /\binvoicePayment\s*\.\s*(create|createMany|upsert)\b|INSERT\s+INTO\s+"InvoicePayment"/g;
+  /\binvoicePayment\s*\.\s*(create|createMany|upsert)\b|\bcreatePaymentRowInTx\s*\(|INSERT\s+INTO\s+"InvoicePayment"/g;
 
 function sourceFiles(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -153,7 +154,11 @@ function sourceFiles(dir: string, out: string[] = []): string[] {
     if (entry.isDirectory()) {
       if (entry.name === "node_modules" || entry.name === "testing") continue;
       sourceFiles(full, out);
-    } else if (/\.ts$/.test(entry.name) && !/\.(spec|test)\.ts$/.test(entry.name)) {
+    } else if (
+      /\.ts$/.test(entry.name) &&
+      !/\.(spec|test)\.ts$/.test(entry.name) &&
+      entry.name !== "payment-row-writer.ts" // K2a: the door
+    ) {
       out.push(full);
     }
   }

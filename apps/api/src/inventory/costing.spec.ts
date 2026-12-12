@@ -1,5 +1,11 @@
 import { Prisma } from "@prisma/client";
-import { costDecimal, nextAverageCost, planLotConsumption, reverseAverageCost } from "./costing";
+import {
+  capitaliseIntoAverage,
+  costDecimal,
+  nextAverageCost,
+  planLotConsumption,
+  reverseAverageCost,
+} from "./costing";
 
 const D = (n: number | string) => new Prisma.Decimal(n);
 
@@ -117,5 +123,24 @@ describe("planLotConsumption", () => {
     // 1 @ 1.00 + 2 @ 2.00 over qty 3 → 5/3 = 1.6667
     const plan = planLotConsumption([lot("a", 1, 1), lot("b", 2, 2)], D(3), D(9));
     expect(plan.weightedUnitCost.toString()).toBe("1.6667");
+  });
+});
+
+describe("capitaliseIntoAverage (W-1483, SA-1540 §3.3)", () => {
+  it("spreads a dollar value over the stock on hand: 4 @ 50 + 48 -> 62", () => {
+    expect(capitaliseIntoAverage(D(4), D(50), D(48))!.toString()).toBe("62");
+  });
+
+  it("is 4dp, never 2dp: 10 over 3 pieces at avg 1 -> 4.3333", () => {
+    expect(capitaliseIntoAverage(D(3), D(1), D(10))!.toString()).toBe("4.3333");
+  });
+
+  it("has no answer for an unknown (null) average: null is never 0", () => {
+    expect(capitaliseIntoAverage(D(4), null, D(10))).toBeNull();
+  });
+
+  it("has no answer with no stock to carry the value (zero and negative): the caller refuses", () => {
+    expect(capitaliseIntoAverage(D(0), D(50), D(48))).toBeNull();
+    expect(capitaliseIntoAverage(D(-2), D(50), D(48))).toBeNull();
   });
 });

@@ -124,12 +124,16 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 const read = (rel: string) => fs.readFileSync(path.join(SRC, rel), "utf8");
+// W-1503 K2a: every create goes through the one door `createPaymentRowInTx` (payment-row-writer.ts), so a writer is a file
+// that CALLS the door (its own declaration and the door file itself are not writers; the door's create is pinned by its spec).
 const WRITE_RE =
-  /invoicePayment\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\b|payments:\s*\{\s*create/g;
+  /invoicePayment\s*\.\s*(?:create|createMany|createManyAndReturn|upsert)\b|payments:\s*\{\s*create|(?<!function )\bcreatePaymentRowInTx\s*\(/g;
+const DOOR_FILE = "invoices/payment-row-writer.ts";
 
 describe("row 498: the InvoicePayment writer census", () => {
   const found = new Map<string, number>();
   for (const f of walk(SRC)) {
+    if (rel(f) === DOOR_FILE) continue;
     const n = (fs.readFileSync(f, "utf8").match(WRITE_RE) ?? []).length;
     if (n) found.set(rel(f), n);
   }
@@ -142,6 +146,14 @@ describe("row 498: the InvoicePayment writer census", () => {
         .map(([k, v]) => [k, v.creates]),
     );
     expect(actual).toEqual(expected);
+  });
+
+  it("W-1503 K2a: the door's own create is pinned by name (exactly one, in createPaymentRowInTx); its callers are the sites above", () => {
+    const door = fs.readFileSync(path.join(SRC, "invoices/payment-row-writer.ts"), "utf8");
+    expect(door.match(/invoicePayment\s*\.\s*create\b/g)).toHaveLength(1);
+    expect(door.slice(door.indexOf("export async function createPaymentRowInTx("))).toMatch(
+      /invoicePayment\s*\.\s*create\b/,
+    );
   });
 
   it("row 2299 (R7): every create site carries a capacity kind (a new site fails until classified on both axes)", () => {
@@ -241,14 +253,17 @@ describe("row 498: the InvoicePayment writer census", () => {
  * set, and it runs the ONE predicate (GUARDED). A new `invoicePayment.update` / `updateMany` anywhere in
  * apps/api/src that is not listed here FAILS the build: add it with its kind, or route it through the guard.
  */
-type EditKind = "GUARDED" | "SYSTEM_METHOD" | "TO_VOID" | "NO_KEY_FIELD";
+type EditKind = "GUARDED" | "SYSTEM_METHOD" | "TO_VOID" | "NO_KEY_FIELD" | "WRITER";
 const EDITS: Record<string, Array<{ kind: EditKind; why: string }>> = {
   // hygiene C1b: moved to invoice-payments.ts (updatePayment + setCheckStatus; 0 edits left in invoices.service.ts)
-  "invoices/invoice-payments.ts": [
+  // W-1900: updatePayment's write moved behind the row-edit writer; its guard (withPaymentEditRef) stays in invoice-payments.ts
+  "invoices/payment-row-writer.ts": [
     {
-      kind: "GUARDED",
-      why: "updatePayment: withPaymentEditRef (payment-edit-ref.ts) runs createPaymentRefGuard + withPaymentRefLock when the edit gives the row a new dedupe identity.",
+      kind: "WRITER",
+      why: "writeRowInTx, the one row-edit writer: updatePayment (GUARDED by withPaymentEditRef before it) and the order cut (amount down only, never a new dedupe identity).",
     },
+  ],
+  "invoices/invoice-payments.ts": [
     { kind: "NO_KEY_FIELD", why: "setCheckStatus: check lifecycle dates and status only." },
     { kind: "TO_VOID", why: "a bounced check's payment moves OUT of the set (to VOID)." },
   ],
@@ -281,6 +296,20 @@ describe("row 752: the InvoicePayment EDIT census (SA-843)", () => {
     );
   });
 
+  it("W-1900: the WRITER doors equal the caller pin (two exported doors, one update)", () => {
+    const door = read("invoices/payment-row-writer.ts");
+    expect(
+      [
+        ...door.matchAll(
+          /export (?:async )?function (editPaymentRowInTx|lowerPaymentAmountInTx)\b/g,
+        ),
+      ]
+        .map((m) => m[1])
+        .sort(),
+    ).toEqual(["editPaymentRowInTx", "lowerPaymentAmountInTx"]);
+    expect(door.match(/invoicePayment\s*\.\s*update\(/g)).toHaveLength(1);
+  });
+
   it("the GUARDED edit reaches the ONE predicate and its lock", () => {
     const edit = read("invoices/payment-edit-ref.ts");
     expect(edit).toContain('from "./payment-ref-dedupe"');
@@ -311,6 +340,10 @@ const ADVANCE_WRITERS: Record<string, { creates: number; why: string }> = {
   "invoices/standalone-payment-writer.ts": {
     creates: 1,
     why: "GUARDED VIA PARENT: the standalone payment's excess advance (writeStandalonePayment, behind keyedPayment: its group check counts the advance).",
+  },
+  "invoices/excess-to-credit.ts": {
+    creates: 1,
+    why: "W-1900: an order cut's excess of a PAID row, kept as one sourced advance (moveInvoiceExcessToCreditInTx, through the one create door; the row keeps its own reference).",
   },
   "legacy-import/post/opening-poster.ts": {
     creates: 1,

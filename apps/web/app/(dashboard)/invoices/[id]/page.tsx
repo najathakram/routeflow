@@ -14,8 +14,6 @@ import {
   Ban,
   Loader2,
   CheckCircle2,
-  Pencil,
-  Trash2,
   AlertTriangle,
   XCircle,
   MoreHorizontal,
@@ -25,15 +23,17 @@ import {
   Package,
   SlidersHorizontal,
   Paperclip,
-  Eye,
-  Upload,
   X,
   Clock,
   Wallet,
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
-import { InvoiceStatusBadge, invoiceDetailFacts } from "@/lib/invoice-status-display";
+import {
+  InvoiceStatusBadge,
+  invoiceDetailFacts,
+  invoiceTwoFactInput,
+} from "@/lib/invoice-status-display";
 import {
   useInvoice,
   useSendInvoice,
@@ -46,7 +46,6 @@ import {
   useUpdateInvoicePayment,
   useDeleteInvoicePayment,
   useUploadPaymentImage,
-  useDeletePaymentImage,
   useGetPaymentImageUrl,
   useDownloadInvoicePdf,
   type InvoicePdfVariant,
@@ -105,6 +104,9 @@ import {
 } from "@routeflow/pricing";
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
+import { EditPaymentModal } from "./_components/EditPaymentModal";
+import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
+import { BANK_DATE_HELP, BANK_DATE_LABEL, type PaymentFormState } from "./_components/payment-form";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
 import { CategorySummary } from "./CategorySummary";
@@ -122,7 +124,6 @@ import { MarkBouncedModal } from "./MarkBouncedModal";
 import { AdjustPricesPanel } from "./AdjustPricesPanel";
 import { BarEditLink } from "./_components/BarEditLink";
 import {
-  type PaymentCheckFields,
   PAYMENT_METHOD_COLORS,
   paymentMethodLabel,
   type AnyPaymentMethod,
@@ -147,7 +148,6 @@ import {
 } from "@/lib/invoice-sale-terms";
 import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import {
-  tenantDateOf,
   tenantTodayIso,
   useResyncOnZone,
   useTenantTimeZone,
@@ -160,6 +160,7 @@ import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
+import { payEditCopy } from "@/lib/payment-changed-copy";
 import {
   writtenOffBannerCopy,
   writtenOffGrowAsk,
@@ -167,11 +168,12 @@ import {
 } from "@/lib/written-off-locked";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
-import { unvoidRefusalCopy } from "@/lib/unvoid-refusal-copy";
+import { unvoidToastFields } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { GiveCreditAction } from "./GiveCreditAction";
 import { ChangeCustomerAction } from "@/components/invoices/ChangeCustomerDialog";
 import {
@@ -279,23 +281,6 @@ function DraftPaymentBadge() {
 }
 
 // ─── Record payment modal ─────────────────────────────────────────────────────
-
-interface PaymentFormState {
-  method: SelectablePaymentMethod;
-  amount: string;
-  /** YYYY-MM-DD. */
-  paidAt: string;
-  /** YYYY-MM-DD, empty when unknown. Never capped — a post-dated check settles in the future. */
-  settledAt: string;
-  reference: string;
-  notes: string;
-  /** W-1474 R4w: a CHECK's number, bank and date. */
-  check?: PaymentCheckFields;
-}
-
-const BANK_DATE_LABEL = "Money received in bank";
-const BANK_DATE_HELP =
-  "When the funds actually landed in your account — e.g. a post-dated check's clearing date. Leave blank if unknown.";
 
 function RecordPaymentModal({
   isOpen,
@@ -566,11 +551,11 @@ function ApplyAdvanceModal({
           onClose();
         },
         onError: (e: any) =>
-          toast({
+          ownedErrorToast(toast, e, () => ({
             title: "Could not apply advance",
-            description: e?.response?.data?.message ?? e?.message ?? "Try again.",
+            description: genericToastCopy(e),
             variant: "error",
-          }),
+          })),
       },
     );
   };
@@ -606,255 +591,6 @@ function ApplyAdvanceModal({
           })}
         </div>
       )}
-    </Modal>
-  );
-}
-
-// ─── Edit payment modal ───────────────────────────────────────────────────────
-
-function EditPaymentModal({
-  isOpen,
-  onClose,
-  onSave,
-  payment,
-  maxAmount,
-  isPending,
-}: {
-  isOpen: boolean;
-  onClose: () => void;
-  onSave: (data: PaymentFormState) => void;
-  payment: InvoicePayment | null;
-  maxAmount: number;
-  isPending: boolean;
-}) {
-  const { toast } = useToast();
-  const zone = useTenantTimeZone(); // SA-943: the edit box shows the stored instant's TENANT-local day
-  const [form, setForm] = React.useState<PaymentFormState>({
-    method: "ACH",
-    amount: "",
-    paidAt: tenantTodayIso(zone),
-    settledAt: "",
-    reference: "",
-    notes: "",
-  });
-  // The edit box shows the stored instants in the zone that arrives after the modal opened.
-  useResyncOnZone(
-    zone,
-    (z) => (payment ? tenantDateOf(payment.paidAt ?? payment.createdAt, z) : tenantTodayIso(z)),
-    form.paidAt,
-    (paidAt) => setForm((f) => ({ ...f, paidAt })),
-  );
-  useResyncOnZone(
-    zone,
-    (z) => tenantDateOf(payment?.settledAt, z),
-    form.settledAt,
-    (settledAt) => setForm((f) => ({ ...f, settledAt })),
-  );
-  const [amountError, setAmountError] = React.useState("");
-  const imageFileInputRef = React.useRef<HTMLInputElement>(null);
-  const uploadPaymentImage = useUploadPaymentImage();
-  const deletePaymentImage = useDeletePaymentImage();
-  const getPaymentImageUrl = useGetPaymentImageUrl();
-
-  React.useEffect(() => {
-    if (isOpen && payment) {
-      setForm({
-        method: payment.method as PaymentFormState["method"],
-        amount: Number(payment.amount).toFixed(2),
-        paidAt: tenantDateOf(payment.paidAt ?? payment.createdAt, zone),
-        settledAt: tenantDateOf(payment.settledAt, zone),
-        reference: payment.reference ?? "",
-        notes: payment.notes ?? "",
-      });
-      setAmountError("");
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
-  }, [isOpen, payment]);
-
-  function handleViewImage() {
-    if (!payment) return;
-    getPaymentImageUrl.mutate(payment.id, {
-      onSuccess: (res) => window.open(res.url, "_blank", "noopener,noreferrer"),
-      onError: () => toast({ title: "Failed to load image", variant: "error" }),
-    });
-  }
-
-  function handleReplaceImage(newFile: File) {
-    if (!payment) return;
-    uploadPaymentImage.mutate(
-      { paymentId: payment.id, file: newFile },
-      {
-        onSuccess: () => toast({ title: "Image updated", variant: "success" }),
-        onError: () => toast({ title: "Failed to upload image", variant: "error" }),
-      },
-    );
-  }
-
-  function handleRemoveImage() {
-    if (!payment) return;
-    deletePaymentImage.mutate(payment.id, {
-      onSuccess: () => toast({ title: "Image removed", variant: "success" }),
-      onError: () => toast({ title: "Failed to remove image", variant: "error" }),
-    });
-  }
-
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const amt = parseFloat(form.amount);
-    if (!form.amount || isNaN(amt) || amt <= 0) {
-      setAmountError("Enter an amount greater than 0.");
-      return;
-    }
-    if (amt > maxAmount + 0.001) {
-      setAmountError(`Amount cannot exceed remaining balance of ${fmt(maxAmount)}.`);
-      return;
-    }
-    setAmountError("");
-    onSave(form);
-  }
-
-  return (
-    <Modal
-      open={isOpen}
-      onClose={onClose}
-      title="Edit payment"
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" form="edit-payment-form" loading={isPending}>
-            Save Changes
-          </Button>
-        </>
-      }
-    >
-      <form id="edit-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
-        <PaymentMethodPicker
-          method={form.method}
-          onMethodChange={(method) => setForm((f) => ({ ...f, method }))}
-          storedMethod={payment?.method}
-        />
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Amount ($)</label>
-          <input
-            type="number"
-            step="0.01"
-            min="0.01"
-            value={form.amount}
-            onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
-            className={cn(
-              "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
-              amountError ? "border-danger" : "border-surface-border",
-            )}
-          />
-          {amountError && <p className="mt-1 text-xs text-danger">{amountError}</p>}
-        </div>
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Payment date</label>
-          <input
-            type="date"
-            value={form.paidAt}
-            onChange={(e) => setForm((f) => ({ ...f, paidAt: e.target.value }))}
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-          <label className="mb-1.5 mt-3 block text-sm font-medium text-navy/60">
-            {BANK_DATE_LABEL} (optional)
-          </label>
-          <input
-            type="date"
-            value={form.settledAt}
-            onChange={(e) => setForm((f) => ({ ...f, settledAt: e.target.value }))}
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-          <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
-        </div>
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-            Reference # (optional)
-          </label>
-          <input
-            type="text"
-            value={form.reference}
-            onChange={(e) => setForm((f) => ({ ...f, reference: e.target.value }))}
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-        </div>
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Notes (optional)</label>
-          <textarea
-            rows={2}
-            value={form.notes}
-            onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-            className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-        </div>
-      </form>
-
-      {/* Receipt image — View / Replace / Remove act immediately (the payment
-          already exists), independent of the Save Changes button above. */}
-      <div className="mt-4 space-y-2 border-t border-surface-border pt-4">
-        <label className="block text-sm font-medium text-navy/80">Receipt image</label>
-        <input
-          ref={imageFileInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const newFile = e.target.files?.[0];
-            e.target.value = "";
-            if (newFile) handleReplaceImage(newFile);
-          }}
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          {payment?.imageKey ? (
-            <>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                leftIcon={<Eye className="h-3.5 w-3.5" />}
-                onClick={handleViewImage}
-                loading={getPaymentImageUrl.isPending}
-              >
-                View
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                leftIcon={<Upload className="h-3.5 w-3.5" />}
-                onClick={() => imageFileInputRef.current?.click()}
-                loading={uploadPaymentImage.isPending}
-              >
-                Replace
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                leftIcon={<Trash2 className="h-3.5 w-3.5" />}
-                onClick={handleRemoveImage}
-                loading={deletePaymentImage.isPending}
-                className="text-danger"
-              >
-                Remove
-              </Button>
-            </>
-          ) : (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              leftIcon={<Paperclip className="h-3.5 w-3.5" />}
-              onClick={() => imageFileInputRef.current?.click()}
-              loading={uploadPaymentImage.isPending}
-            >
-              Attach image
-            </Button>
-          )}
-        </div>
-      </div>
     </Modal>
   );
 }
@@ -1200,6 +936,12 @@ export default function InvoiceDetailPage() {
   const [isWriteOffOpen, setIsWriteOffOpen] = React.useState(false);
   const [isEditTermsOpen, setIsEditTermsOpen] = React.useState(false);
   const [isRevertToDraftOpen, setIsRevertToDraftOpen] = React.useState(false);
+  /** Change's "Revert to draft" step: told how the revert ended, so the dialog reopens only after a real revert. */
+  const afterRevertRef = React.useRef<((reverted: boolean) => void) | null>(null);
+  const settleRevert = (reverted: boolean) => {
+    afterRevertRef.current?.(reverted);
+    afterRevertRef.current = null;
+  };
   const [isUnvoidOpen, setIsUnvoidOpen] = React.useState(false);
   // Why the email path is blocked: no usable address on file, or the server refused
   // the send (EMAIL_SEND_FAILED). Either way the operator gets the same recovery
@@ -1313,16 +1055,7 @@ export default function InvoiceDetailPage() {
     payments,
   );
   const status = invoice.status;
-  const twoFact = // W-1470 PR-3: badge + ribbon; a read without the server's two figures keeps the stored word
-    invoice.balanceDue != null && invoice.isOverdue != null
-      ? {
-          ...invoice,
-          balanceDue: invoice.balanceDue,
-          isOverdue: invoice.isOverdue,
-          dueDate: invoice.dueDate,
-          tenantDay,
-        }
-      : undefined;
+  const twoFact = invoiceTwoFactInput(invoice, tenantDay); // W-1470 PR-3: a read without the server's two figures keeps the stored word
   const facts = invoiceDetailFacts(status, isStaff ? twoFact : undefined); // W-1470 PR2: banner state + red due date
   // CQ-26: a counter sale paid at the till has no terms or due date to show (display only; stored values untouched).
   const showTerms = !isPaidAtSale(invoice);
@@ -1534,7 +1267,7 @@ export default function InvoiceDetailPage() {
         // The server explains exactly what's in the way (e.g. "$80.00 in
         // cash/check/card payments — reverse or refund those first"). Swallowing
         // it behind "Please try again" left the operator with no way forward.
-        toast(voidFailureToast(err, (href) => router.push(href)));
+        ownedErrorToast(toast, err, () => voidFailureToast(err, (href) => router.push(href)));
       },
     });
   };
@@ -1678,11 +1411,11 @@ export default function InvoiceDetailPage() {
           // W-718: an edit onto a used reference names the existing payment; staff may "Record anyway".
           if (toastDuplicatePaymentRef(err, toast, user?.role, () => handleSavePayment(data, true)))
             return;
-          toast({
+          ownedErrorToast(toast, err, () => ({
             title: "Failed to update payment",
-            description: dayClosedCopy(err) ?? err?.response?.data?.message ?? "Please try again.",
+            description: payEditCopy(err) ?? genericToastCopy(err),
             variant: "error",
-          });
+          }));
         },
       },
     );
@@ -1701,11 +1434,11 @@ export default function InvoiceDetailPage() {
       {
         onSuccess: () => toast({ title: "Payment voided", variant: "info" }),
         onError: (err: any) =>
-          toast({
+          ownedErrorToast(toast, err, () => ({
             title: "Couldn't void this payment",
-            description: dayClosedCopy(err) ?? genericToastCopy(err),
+            description: payEditCopy(err) ?? genericToastCopy(err),
             variant: "error",
-          }),
+          })),
       },
     );
   };
@@ -1720,11 +1453,11 @@ export default function InvoiceDetailPage() {
           toast({ title: "Payment voided", variant: "info" });
         },
         onError: (err: any) => {
-          toast({
+          ownedErrorToast(toast, err, () => ({
             title: "Couldn't void this payment",
             description: dayClosedCopy(err) ?? genericToastCopy(err),
             variant: "error",
-          });
+          }));
         },
       },
     );
@@ -2319,8 +2052,13 @@ export default function InvoiceDetailPage() {
                   <ChangeCustomerAction
                     invoice={invoice}
                     readOnly={readOnlyGate.readOnly}
-                    onRevert={() => setIsRevertToDraftOpen(true)}
+                    onRevert={(after) => {
+                      afterRevertRef.current = after ?? null;
+                      setIsRevertToDraftOpen(true);
+                    }}
                     onVoid={() => setIsVoidOpen(true)}
+                    onReopen={() => setIsReopenOpen(true)}
+                    onUnvoid={(v) => unvoid.mutateAsync(v)} // W-1909: Unvoid now, after a void invoice moved
                   />
                 </p>
                 <p className="text-sm font-semibold text-navy">
@@ -2625,13 +2363,7 @@ export default function InvoiceDetailPage() {
               <ul className="-mx-6 -mb-6 divide-y divide-surface-border">
                 {payments.map((pmt) => {
                   const isVoided = pmt.status === "VOID";
-                  const isEditable =
-                    pmt.method !== "CREDIT_NOTE" &&
-                    pmt.method !== "ADVANCE" &&
-                    !isVoided &&
-                    status !== "VOID" &&
-                    status !== "WRITTEN_OFF" &&
-                    status !== "PAID";
+                  const isEditable = isPaymentEditable(pmt, status);
                   const checkStatusForRow = effectiveCheckStatus(pmt);
                   // P5-12: available on any CHECK payment that isn't voided yet — a
                   // paid invoice can still have its check advanced/bounced.
@@ -2681,39 +2413,23 @@ export default function InvoiceDetailPage() {
                             {isStaff && pmt.noLongerFits && !isVoided && !isEditable && (
                               <button
                                 onClick={() => handleVoidPayment(pmt)}
+                                disabled={updatePayment.isPending}
                                 className={cn(
                                   TAP_TARGET,
-                                  "rounded p-1 text-navy/30 transition-all hover:text-danger",
+                                  "rounded p-1 text-navy/30 transition-all hover:text-danger disabled:pointer-events-none disabled:opacity-50",
                                 )}
                                 title="Void payment"
                               >
                                 <XCircle className="h-3.5 w-3.5" />
                               </button>
                             )}
-                            {isStaff && isEditable && (
-                              <>
-                                <button
-                                  onClick={() => setEditingPayment(pmt)}
-                                  className={cn(
-                                    TAP_TARGET,
-                                    "touch-reveal rounded p-1 text-navy/30 opacity-0 transition-all group-hover:opacity-100 hover:text-brand-500",
-                                  )}
-                                  title="Edit payment"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  onClick={() => setDeletingPayment(pmt)}
-                                  className={cn(
-                                    TAP_TARGET,
-                                    "touch-reveal rounded p-1 text-navy/30 opacity-0 transition-all group-hover:opacity-100 hover:text-danger",
-                                  )}
-                                  title="Void payment"
-                                >
-                                  <XCircle className="h-3.5 w-3.5" />
-                                </button>
-                              </>
-                            )}
+                            <PaymentRowActions
+                              payment={pmt}
+                              invoiceStatus={status}
+                              isStaff={isStaff}
+                              onEdit={setEditingPayment}
+                              onVoid={setDeletingPayment}
+                            />
                           </div>
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -3011,14 +2727,20 @@ export default function InvoiceDetailPage() {
 
       <Modal
         open={isRevertToDraftOpen}
-        onClose={() => setIsRevertToDraftOpen(false)}
+        onClose={() => {
+          setIsRevertToDraftOpen(false);
+          settleRevert(false);
+        }}
         title="Revert to draft?"
         description={`Invoice ${invoice.invoiceNumber} will be moved back to Draft status.`}
         footer={
           <>
             <Button
               variant="secondary"
-              onClick={() => setIsRevertToDraftOpen(false)}
+              onClick={() => {
+                setIsRevertToDraftOpen(false);
+                settleRevert(false);
+              }}
               disabled={revertToDraft.isPending}
             >
               Cancel
@@ -3029,14 +2751,17 @@ export default function InvoiceDetailPage() {
                 revertToDraft.mutate(invoice.id, {
                   onSuccess: () => {
                     setIsRevertToDraftOpen(false);
+                    settleRevert(true);
                     toast({ title: "Invoice reverted to draft", variant: "success" });
                   },
-                  onError: (e: any) =>
+                  onError: (e: any) => {
+                    settleRevert(false);
                     toast({
                       title: "Failed to revert the invoice to draft",
                       description: e?.response?.data?.message ?? "Please try again.",
                       variant: "error",
-                    }),
+                    });
+                  },
                 });
               }}
               loading={revertToDraft.isPending}
@@ -3087,10 +2812,11 @@ export default function InvoiceDetailPage() {
                         setIsUnvoidOpen(false); // the warning dialog owns the screen; "Sell anyway" re-runs this
                         return;
                       }
+                      setIsUnvoidOpen(false); // one message on screen: the refusal, not a dialog behind it
                       toast({
                         title: "Failed to unvoid the invoice",
-                        description:
-                          unvoidRefusalCopy(e) ?? e?.response?.data?.message ?? "Please try again.",
+                        description: e?.response?.data?.message ?? "Please try again.",
+                        ...unvoidToastFields(e, invoice.orderId, (href) => router.push(href)),
                         variant: "error",
                       });
                     },

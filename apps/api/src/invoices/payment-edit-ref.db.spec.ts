@@ -29,6 +29,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -566,7 +567,12 @@ describeDb("row 752 editing a payment into a duplicate — real Postgres", () =>
             paidAt: D0,
             allocations: allocs.map((amount, i) => ({ invoiceId: s.invs[i].id, amount })),
           } as any,
-          { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES", ...opts },
+          {
+            by: TEST_RECORDER,
+            source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
+            ...opts,
+          },
         ),
       );
       const rows = await prismaA.invoicePayment.findMany({
@@ -685,7 +691,7 @@ describeDb("row 752 editing a payment into a duplicate — real Postgres", () =>
           invoicesA.recordPayment(
             s.invs[2].id,
             { amount: 100, method: "CHECK", reference: "W9" } as any,
-            s.staffOpts(false),
+            { ...s.staffOpts(false), by: TEST_RECORDER },
           ),
         )
         .catch((e) => e);
@@ -716,7 +722,7 @@ describeDb("row 752 editing a payment into a duplicate — real Postgres", () =>
           invoicesA.recordPayment(
             s.invs[2].id,
             { amount: 40, method: "CHECK", reference: "W9" } as any,
-            s.staffOpts(false),
+            { ...s.staffOpts(false), by: TEST_RECORDER },
           ),
         )
         .catch((e) => e);
@@ -737,7 +743,12 @@ describeDb("row 752 editing a payment into a duplicate — real Postgres", () =>
             paidAt: D0,
             allocations: [{ invoiceId: s.invs[1].id, amount: 70 }],
           } as any,
-          { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES", ...s.staffOpts(true) }, // recorded anyway: group 2 ($110, a different total from group 1's $100), its own $40 advance
+          {
+            by: TEST_RECORDER,
+            source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
+            ...s.staffOpts(true),
+          }, // recorded anyway: group 2 ($110, a different total from group 1's $100), its own $40 advance
         ),
       );
       const g2row = await prismaA.invoicePayment.findFirstOrThrow({

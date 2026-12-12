@@ -73,6 +73,7 @@ import {
   NotificationEvent,
 } from "@prisma/client";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
+import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 
 /** Absolute counter write (SA-927: the helper writes currentStock = stockAfter, never an increment). */
 const stockIs = (n: number) => ({ asymmetricMatch: (v: unknown) => Number(v) === n });
@@ -1740,6 +1741,7 @@ describe("OrdersService", () => {
         expect(creditNotesService.settleOrderCreditsInTx).toHaveBeenCalledWith(
           expect.anything(),
           MOCK_ORDER.id,
+          SYSTEM_RECORDER,
         );
       });
 
@@ -2911,6 +2913,7 @@ describe("OrdersService", () => {
       expect(creditNotesService.settleOrderCreditsInTx).toHaveBeenCalledWith(
         expect.anything(),
         "ord-1",
+        SYSTEM_RECORDER,
       );
     });
 
@@ -4427,6 +4430,7 @@ describe("OrdersService", () => {
       expect(creditNotesService.settleOrderCreditsInTx).toHaveBeenCalledWith(
         expect.anything(),
         "ord-1",
+        SYSTEM_RECORDER,
       );
     });
 
@@ -4458,6 +4462,7 @@ describe("OrdersService", () => {
       expect(creditNotesService.settleOrderCreditsInTx).toHaveBeenCalledWith(
         expect.anything(),
         "ord-1",
+        SYSTEM_RECORDER,
       );
     });
   });
@@ -7552,6 +7557,7 @@ describe("OrdersService", () => {
       expect(creditNotesService.settleOrderCreditsInTx).toHaveBeenCalledWith(
         expect.anything(),
         "ord-1",
+        SYSTEM_RECORDER,
       );
     });
 

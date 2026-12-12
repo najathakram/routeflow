@@ -58,7 +58,12 @@ export class PaymentRequestsController {
     // SA-837b item 2: the APPROVING staff member's actor, role and flag: they are the one who can record a repeat anyway.
     return this.payments.approve(
       id,
-      { id: user.sub, username: user.username },
+      {
+        id: user.sub,
+        username: user.username,
+        role: user.role,
+        impersonatedBy: user.impersonatedBy,
+      },
       refDedupeFromRequest(user, dto ?? {}),
     );
   }

@@ -19,6 +19,7 @@ jest.mock("../common/db-locks", () => ({
 }));
 
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { BadRequestException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { InvoiceStatus } from "@prisma/client";
@@ -136,7 +137,7 @@ describe("standalone payment save: CREDIT_NOTE and ADVANCE are refused like the 
         method,
         allocations: [{ invoiceId: "inv-1", amount: 100 }],
       } as any,
-      { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+      { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
     );
 
   it.each(SOURCE_METHODS)(
@@ -193,7 +194,7 @@ describe("advance record: CREDIT_NOTE and ADVANCE are refused like the invoice r
   });
 
   const record = (method: string) =>
-    service.createAdvancePayment("cust-1", { amount: 50, method } as any);
+    service.createAdvancePayment("cust-1", { amount: 50, method } as any, TEST_RECORDER);
 
   it.each(SOURCE_METHODS)(
     "%s: 400 with the invoice record's message, and no advance written",

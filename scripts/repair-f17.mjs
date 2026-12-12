@@ -728,7 +728,7 @@ export function createPgStore(client, protectedIds = []) {
           // setting one here makes every write fail with 42703, which applyRepairs would report as
           // a harmless per-row skip. scripts/repair-integrity.mjs omits it for the same reason.
           `UPDATE "InvoicePayment"
-              SET status = 'VOID'
+              SET status = 'VOID', "voidedAt" = now(), "voidReason" = 'REPAIR'
             WHERE id = $1 AND "invoiceId" = $2 AND status = $3::text::"PaymentStatus"
               AND EXISTS (SELECT 1 FROM "Invoice" i WHERE i.id = $2 AND i."tenantId" <> ALL($4::text[]))`,
           [paymentId, invoiceId, before.paymentStatus, protectedIds],

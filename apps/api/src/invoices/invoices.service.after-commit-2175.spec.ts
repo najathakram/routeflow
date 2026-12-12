@@ -32,6 +32,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -230,7 +231,10 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
         prisma.invoicePayment.create.mockResolvedValue({ id: "pay-new" });
         prisma.invoice.update.mockResolvedValue(invoiceRow({ status: InvoiceStatus.PARTIAL }));
       },
-      act: () => service.recordPayment("inv-1", { amount: 40, method: "CASH" } as any),
+      act: () =>
+        service.recordPayment("inv-1", { amount: 40, method: "CASH" } as any, {
+          by: TEST_RECORDER,
+        }),
       lastWrite: () => prisma.invoice.update,
       invoiceId: "inv-1",
     },
@@ -399,6 +403,8 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
         150,
         "CASH",
         null,
+        undefined,
+        TEST_RECORDER,
       );
 
       expect(res.invoiceIds).toEqual(["inv-a", "inv-b"]);

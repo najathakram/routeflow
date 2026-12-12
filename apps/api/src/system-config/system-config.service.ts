@@ -6,6 +6,7 @@ import { decryptIfSecret, encryptIfSecret } from "../common/secret-at-rest";
 import { assertCostingMethodAllowed } from "../inventory/costing-method-policy";
 import { requestAuditActor } from "../audit/request-actor";
 import { auditSettingChange } from "./settings-audit";
+import { assertTenantWritable, type SettingActorKind } from "./setting-editable-by";
 
 /**
  * Seller remit-to / how-to-pay info shown to buyers (P5-14). Stored as ONE JSON
@@ -90,8 +91,8 @@ export class SystemConfigService {
     return this.decrypt(key, record?.value ?? null);
   }
 
-  async set(key: string, value: string): Promise<void> {
-    await this.setMany([[key, value]]);
+  async set(key: string, value: string, actorKind: SettingActorKind): Promise<void> {
+    await this.setMany([[key, value]], actorKind);
   }
 
   /**
@@ -99,7 +100,15 @@ export class SystemConfigService {
    * nothing. W-1504 PR-5b (R11): each value and its `settings.changed` row commit together; each row (if any) is locked
    * first, in key order (two batches never deadlock), so `before` is the value this write replaces.
    */
-  async setMany(entries: [key: string, value: string][]): Promise<void> {
+  async setMany(
+    entries: [key: string, value: string][],
+    actorKind: SettingActorKind,
+  ): Promise<void> {
+    // W-1962 W1b: every key is checked before any is written (a customer never writes an only-we key).
+    assertTenantWritable(
+      entries.map(([k]) => k),
+      actorKind,
+    );
     if (entries.length === 0) return;
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) this.refuse("set", entries[0][0]);
@@ -208,7 +217,7 @@ export class SystemConfigService {
       updates.push(["margin.floor.default", String(dto.defaultMarginFloor)]);
     for (const [category, floor] of Object.entries(dto.categoryFloors ?? {}))
       updates.push([`margin.floor.category.${category}`, String(floor)]);
-    await this.setMany(updates);
+    await this.setMany(updates, "customer");
   }
 
   // ─── Remittance / how-to-pay config (P5-14) ─────────────────────────────────
@@ -242,7 +251,7 @@ export class SystemConfigService {
       if (value === "") delete next[field];
       else next[field] = value;
     }
-    await this.set(SystemConfigService.REMITTANCE_KEY, JSON.stringify(next));
+    await this.set(SystemConfigService.REMITTANCE_KEY, JSON.stringify(next), "customer");
   }
 
   // ─── Pricing tier labels (rung-2 config) ────────────────────────────────────
@@ -292,7 +301,7 @@ export class SystemConfigService {
       if (value === "") delete next[key];
       else next[key] = value;
     }
-    await this.set(SystemConfigService.TIER_LABELS_KEY, JSON.stringify(next));
+    await this.set(SystemConfigService.TIER_LABELS_KEY, JSON.stringify(next), "customer");
   }
 
   async setZohoConfig(dto: {
@@ -302,12 +311,13 @@ export class SystemConfigService {
     region?: string;
   }): Promise<void> {
     const updates: Promise<void>[] = [];
-    if (dto.clientId !== undefined) updates.push(this.set("zoho.clientId", dto.clientId));
+    if (dto.clientId !== undefined)
+      updates.push(this.set("zoho.clientId", dto.clientId, "customer"));
     if (dto.clientSecret !== undefined)
-      updates.push(this.set("zoho.clientSecret", dto.clientSecret));
+      updates.push(this.set("zoho.clientSecret", dto.clientSecret, "customer"));
     if (dto.refreshToken !== undefined)
-      updates.push(this.set("zoho.refreshToken", dto.refreshToken));
-    if (dto.region !== undefined) updates.push(this.set("zoho.region", dto.region));
+      updates.push(this.set("zoho.refreshToken", dto.refreshToken, "customer"));
+    if (dto.region !== undefined) updates.push(this.set("zoho.region", dto.region, "customer"));
     await Promise.all(updates);
   }
 }

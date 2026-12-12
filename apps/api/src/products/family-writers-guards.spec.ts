@@ -110,6 +110,8 @@ describe("the skipped line / stock writers now refuse a FAMILY (400 FAMILY_NOT_S
             findFirst: jest.fn().mockResolvedValue(FAMILY),
             findUnique: jest.fn().mockResolvedValue(FAMILY),
           },
+          // Row 562 S2b: every count door reads the reset marker first; no marker = an ordinary count
+          auditLog: { findFirst: jest.fn().mockResolvedValue(null) },
           // only "s1" is a saved count; the legacy one-shot sessionId "x" is not (B640 refuses a durable id)
           stockCountSession: {
             findUnique: jest.fn(({ where }: { where: { id: string } }) =>
@@ -136,6 +138,7 @@ describe("the skipped line / stock writers now refuse a FAMILY (400 FAMILY_NOT_S
       stockCountSession: {
         findFirst: jest.fn().mockResolvedValue({ id: "s1", status: "OPEN", startedAt: new Date() }),
       },
+      auditLog: { findFirst: jest.fn().mockResolvedValue(null) }, // Row 562 S2b: no reset marker
       stockMovement: { findFirst: jest.fn().mockResolvedValue(null) },
       product: { findFirst: jest.fn().mockResolvedValue(FAMILY) },
       stockCountLine: { findUnique: writes, create: writes, update: writes },

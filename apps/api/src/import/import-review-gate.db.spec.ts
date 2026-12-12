@@ -14,6 +14,7 @@
  * Throwaway `qa-*` tenants (assertTestTenant); afterAll deletes what it made. Runs on the DB lane.
  */
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { InvoiceStatus } from "@prisma/client";
 import { ImportService } from "./import.service";
@@ -232,9 +233,13 @@ describeDb("SA-1130 the import honours the offline price-review gate (real Postg
   const paymentsCsv = (number: string) =>
     `Invoice Number,Amount Applied to Invoice,Mode,Date\n${number},100,Cash,${YEAR}-01-02\n`;
   const importInvoices = (tenantId: string, csv: string) =>
-    tenantCtx.run(tenantId, () => importService.importInvoices(Buffer.from(csv), "user-1"));
+    tenantCtx.run(tenantId, () =>
+      importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER),
+    );
   const importPayments = (tenantId: string, csv: string) =>
-    tenantCtx.run(tenantId, () => importService.importPayments(Buffer.from(csv), "user-1"));
+    tenantCtx.run(tenantId, () =>
+      importService.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER),
+    );
 
   it("I-1: importPayments onto a flagged order's invoice is skipped with the reason: 0 new payments, placeholder kept, invoice unchanged, flag open", async () => {
     const { tenantId, customerId } = await seedTenant("i1");

@@ -7,6 +7,7 @@
  * in). Real-Postgres race proof: the DB lane (F2).
  */
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { ImportService } from "./import.service";
@@ -149,7 +150,7 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
       "a %s prior re-imported with Balance Due 0 is SKIPPED with a row error — no status write, no payment",
       async (st, why) => {
         prisma.invoice.findFirst.mockResolvedValue(prior(st));
-        const r = await service.importInvoices(Buffer.from(numberless()), "user-1");
+        const r = await service.importInvoices(Buffer.from(numberless()), "user-1", TEST_RECORDER);
         expect(r.errors).toEqual([expect.stringContaining(why)]);
         expect(r.errors[0]).toContain("import-ref zoho-77");
         expect({ updated: r.updated, skipped: r.skipped, imported: r.imported }).toEqual({
@@ -167,7 +168,7 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
       prisma.invoice.findFirst
         .mockResolvedValueOnce(prior(InvoiceStatus.SENT)) // the pre-tx lookup
         .mockResolvedValue(prior(InvoiceStatus.VOID)); // re-read under the row lock
-      const r = await service.importInvoices(Buffer.from(numberless()), "user-1");
+      const r = await service.importInvoices(Buffer.from(numberless()), "user-1", TEST_RECORDER);
       expect(r.errors).toEqual([expect.stringContaining("invoice is voided")]);
       expect(writesOf("invoiceUpdate")).toHaveLength(0);
       expect(writesOf("payment")).toHaveLength(0);
@@ -182,7 +183,11 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
       "#2478: a %s prior re-imported unchanged is a silent skip — no error, no write",
       async (st, csvStatus) => {
         prisma.invoice.findFirst.mockResolvedValue(prior(st));
-        const r = await service.importInvoices(Buffer.from(numberless(csvStatus)), "user-1");
+        const r = await service.importInvoices(
+          Buffer.from(numberless(csvStatus)),
+          "user-1",
+          TEST_RECORDER,
+        );
         expect(r.errors).toEqual([]);
         expect({ updated: r.updated, skipped: r.skipped, imported: r.imported }).toEqual({
           updated: 0,
@@ -197,7 +202,7 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
 
     it("control: a SENT prior still syncs to PAID with one synthetic payment, in one tx", async () => {
       prisma.invoice.findFirst.mockResolvedValue(prior(InvoiceStatus.SENT));
-      const r = await service.importInvoices(Buffer.from(numberless()), "user-1");
+      const r = await service.importInvoices(Buffer.from(numberless()), "user-1", TEST_RECORDER);
       expect(r.errors).toEqual([]);
       expect(r.updated).toBe(1);
       const [upd] = writesOf("invoiceUpdate");
@@ -215,7 +220,7 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
       "an existing %s invoice is SKIPPED with a row error — its status is never overwritten",
       async (st, why) => {
         prisma.invoice.findFirst.mockResolvedValue(prior(st));
-        const r = await service.importInvoices(Buffer.from(numbered()), "user-1");
+        const r = await service.importInvoices(Buffer.from(numbered()), "user-1", TEST_RECORDER);
         expect(r.errors).toEqual([expect.stringContaining(why)]);
         expect(r.errors[0]).toContain("INV-8801");
         expect(r.updated).toBe(0);
@@ -231,7 +236,11 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
       async (st, csvStatus) => {
         prisma.invoice.findFirst.mockResolvedValue(prior(st));
         for (let run = 0; run < 2; run++) {
-          const r = await service.importInvoices(Buffer.from(numbered(csvStatus)), "user-1");
+          const r = await service.importInvoices(
+            Buffer.from(numbered(csvStatus)),
+            "user-1",
+            TEST_RECORDER,
+          );
           expect(r.errors).toEqual([]);
           expect(r.skipped).toBe(1);
           expect(r.updated).toBe(0);
@@ -245,14 +254,18 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
         ...prior(InvoiceStatus.VOID),
         dueDate: new Date("2026-01-15T00:00:00Z"),
       });
-      const r = await service.importInvoices(Buffer.from(numbered("Void")), "user-1");
+      const r = await service.importInvoices(
+        Buffer.from(numbered("Void")),
+        "user-1",
+        TEST_RECORDER,
+      );
       expect(r.errors).toEqual([expect.stringContaining("invoice is voided")]);
       expect(writesOf("invoiceUpdate")).toHaveLength(0);
     });
 
     it("control: a SENT invoice still syncs its status, now under the row lock (inside a tx)", async () => {
       prisma.invoice.findFirst.mockResolvedValue(prior(InvoiceStatus.SENT));
-      const r = await service.importInvoices(Buffer.from(numbered()), "user-1");
+      const r = await service.importInvoices(Buffer.from(numbered()), "user-1", TEST_RECORDER);
       expect(r.updated).toBe(1);
       const [upd] = writesOf("invoiceUpdate");
       expect(upd?.tx).not.toBeNull();
@@ -293,7 +306,11 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
 
     it("numbered branch: an order-linked flip locks Order before Invoice", async () => {
       prisma.invoice.findFirst.mockResolvedValue(linked(InvoiceStatus.SENT, "ord-1"));
-      const r = await service.importInvoices(Buffer.from(numbered("Written Off")), "user-1");
+      const r = await service.importInvoices(
+        Buffer.from(numbered("Written Off")),
+        "user-1",
+        TEST_RECORDER,
+      );
       expect(r.errors).toEqual([]);
       expect(r.updated).toBe(1);
       expect(locks[0]).toBe("Order");
@@ -303,7 +320,11 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
     it("numberless branch: an order-linked flip locks Order before Invoice", async () => {
       externalRefs.findLocalId.mockResolvedValueOnce(null).mockResolvedValueOnce("inv-prior");
       prisma.invoice.findFirst.mockResolvedValue(linked(InvoiceStatus.SENT, "ord-1"));
-      const r = await service.importInvoices(Buffer.from(numberless("Written Off")), "user-1");
+      const r = await service.importInvoices(
+        Buffer.from(numberless("Written Off")),
+        "user-1",
+        TEST_RECORDER,
+      );
       expect(r.errors).toEqual([]);
       expect(r.updated).toBe(1);
       expect(locks[0]).toBe("Order");
@@ -317,7 +338,7 @@ describe("#2468 invoice re-import never resurrects a VOID / WRITTEN_OFF invoice 
         orderId: null,
         payments: [],
       });
-      await service.importInvoices(Buffer.from(numbered("Written Off")), "user-1");
+      await service.importInvoices(Buffer.from(numbered("Written Off")), "user-1", TEST_RECORDER);
       expect(locks.length).toBeGreaterThan(0);
       expect(locks.every((l) => l === "Invoice")).toBe(true);
     });

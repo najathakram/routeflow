@@ -270,6 +270,7 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
     await raw.order.deleteMany({ where: { id: { in: orderIds } } });
     await raw.stockMovement.deleteMany({ where: { productId: { in: productIds } } });
     await raw.product.deleteMany({ where: { id: { in: productIds } } });
+    await raw.advancePayment.deleteMany({ where: { customerId: { in: customerIds } } });
     await raw.customer.deleteMany({ where: { id: { in: customerIds } } });
     await raw.user.deleteMany({ where: { id: { in: userIds } } });
     await raw.tenant.deleteMany({ where: { id: tenantId } });
@@ -312,16 +313,12 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
     ).toBe(13);
   }, 60_000);
 
-  it("case 8: a PAID invoice cut below what was paid is 409 ORDER_EDIT_WOULD_OVERPAY, nothing written", async () => {
-    const { o, li } = await fixture({ status: "PAID", paid: 100 });
-    const before = await snapshot(o.id);
-    await expect(
-      edit(o.id, { replaceAll: false, items: [{ id: li.id, qty: 8, correctDelivered: true }] }),
-    ).rejects.toMatchObject({
-      status: 409,
-      response: { code: "ORDER_EDIT_WOULD_OVERPAY" },
-    });
-    expect(await snapshot(o.id)).toEqual(before);
+  it("case 8 (W-1900): a PAID invoice cut below what was paid is accepted: the cash row is lowered to 80.00 and 20.00 kept as credit", async () => {
+    const { o, li, inv } = await fixture({ status: "PAID", paid: 100 });
+    await edit(o.id, { replaceAll: false, items: [{ id: li.id, qty: 8, correctDelivered: true }] }); // wrong value before W-1900: 409 ORDER_EDIT_WOULD_OVERPAY
+    const after = await invoiceOf(inv.id);
+    expect([Number(after.total), after.status]).toEqual([80, "PAID"]);
+    expect((await paymentRows(inv.id)).map((r: any) => Number(r.amount))).toEqual([80]);
   }, 60_000);
 
   it("case 7: an operator's delivered-line cut is refused, nothing written", async () => {
@@ -920,16 +917,14 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
     expect(await paymentRows(fx.inv.id)).toEqual(paymentsBefore);
   }, 60_000);
 
-  it("SA-1544 (at): a cut below what was paid stays 409 ORDER_EDIT_WOULD_OVERPAY for an admin AND for the operator's own edit of the undelivered line (case 8 kept)", async () => {
+  it("SA-1544 (at) (W-1900): a cut below what was paid by an admin is accepted (the credit is kept), no longer 409", async () => {
     const fx = await fixture({ status: "PAID", paid: 100 });
-    const before = await snapshot(fx.o.id);
-    await expect(
-      edit(fx.o.id, {
-        replaceAll: false,
-        items: [{ id: fx.li.id, qty: 8, correctDelivered: true }],
-      }),
-    ).rejects.toMatchObject({ status: 409, response: { code: "ORDER_EDIT_WOULD_OVERPAY" } });
-    expect(await snapshot(fx.o.id)).toEqual(before);
+    await edit(fx.o.id, {
+      replaceAll: false,
+      items: [{ id: fx.li.id, qty: 8, correctDelivered: true }],
+    }); // wrong value before W-1900: 409 ORDER_EDIT_WOULD_OVERPAY
+    expect((await invoiceOf(fx.inv.id)).status).toBe("PAID");
+    expect((await paymentRows(fx.inv.id)).map((r: any) => Number(r.amount))).toEqual([80]);
   }, 60_000);
 
   it("SA-1544 (au) 9.2 rows 'hold none': PAID / PARTIAL refuse 400 ORDER_EDIT_INVOICE_HAS_PAYMENTS, SENT refuses 409 ORDER_EDIT_REVERTS_SENT_INVOICE without the ack; every staff role, cut and raise, 0 writes", async () => {

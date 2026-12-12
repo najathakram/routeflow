@@ -3,7 +3,10 @@
 import * as React from "react";
 import { Search, Trash2 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
-import { useCustomers, type Customer } from "@/lib/api/customers";
+import { type Customer } from "@/lib/api/customers";
+import { useSellableCustomers } from "@/lib/api/sellable-customers";
+import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
+import { noCustomersText } from "@/lib/customer-search-copy";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 
 // The New sale / New invoice customer search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
@@ -12,10 +15,13 @@ export function CustomerSearch({
   value,
   onSelect,
   error,
+  scope,
 }: {
   value: Customer | null;
   onSelect: (c: Customer | null) => void;
   error?: string;
+  /** "all": list every customer, for a flow that starts no sale (billing an existing delivered order). */
+  scope?: "all";
 }) {
   const [query, setQuery] = React.useState("");
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
@@ -27,7 +33,10 @@ export function CustomerSearch({
     return () => clearTimeout(t);
   }, [query]);
 
-  const { data } = useCustomers({ search: debouncedQuery || undefined });
+  const { data, heldMatches, pending } = useSellableCustomers(
+    { search: debouncedQuery || undefined },
+    { scope, withSuspended: true },
+  );
   const customers: Customer[] = data?.data ?? [];
 
   // ArrowDown / ArrowUp move the highlight, Enter picks it, Escape closes (W-1870 V7; the shared hook).
@@ -106,8 +115,15 @@ export function CustomerSearch({
       {error && <p className="mt-1 text-xs text-danger">{error}</p>}
       {open && (
         <div className="absolute z-10 mt-1 w-full rounded-lg border border-surface-border bg-white shadow-lg">
+          {customers.length > 0 && !pending && heldMatches?.exactName ? (
+            <HeldCustomerRow held={heldMatches} />
+          ) : null}
           {customers.length === 0 ? (
-            <p className="px-3 py-2 text-sm text-navy/70">No customers found.</p>
+            pending ? null : heldMatches ? (
+              <HeldCustomerRow held={heldMatches} />
+            ) : (
+              <p className="px-3 py-2 text-sm text-navy/70">{noCustomersText(debouncedQuery)}</p>
+            )
           ) : (
             <ul id={nav.listId} role="listbox" className="max-h-48 overflow-y-auto">
               {customers.map((c, i) => (

@@ -1,4 +1,5 @@
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ConflictException } from "@nestjs/common";
 import { CreditNotesService } from "./credit-notes.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -80,7 +81,7 @@ describe("CreditNotesService: the review gate (SA-1124 PR-1b)", () => {
 
     it("409 ORDER_REVIEW_REQUIRED while the order is flagged, no payment row", async () => {
       open();
-      const err = await service.applyToInvoice("cn-a", "inv-1").catch((e) => e);
+      const err = await service.applyToInvoice("cn-a", "inv-1", TEST_RECORDER).catch((e) => e);
       expect(err).toBeInstanceOf(ConflictException);
       expect(err.getResponse()).toMatchObject({
         code: "ORDER_REVIEW_REQUIRED",
@@ -92,14 +93,14 @@ describe("CreditNotesService: the review gate (SA-1124 PR-1b)", () => {
 
     it("applies once the flag is resolved (master's value)", async () => {
       resolved();
-      await service.applyToInvoice("cn-a", "inv-1");
+      await service.applyToInvoice("cn-a", "inv-1", TEST_RECORDER);
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
     });
 
     it("an invoice with no order never asks the gate", async () => {
       open();
       prisma.invoice.findUnique.mockResolvedValue({ ...invoice("inv-1", 40), orderId: null });
-      await service.applyToInvoice("cn-a", "inv-1");
+      await service.applyToInvoice("cn-a", "inv-1", TEST_RECORDER);
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
       expect(prisma.orderReviewFlag.findMany).not.toHaveBeenCalled();
     });
@@ -116,14 +117,24 @@ describe("CreditNotesService: the review gate (SA-1124 PR-1b)", () => {
 
     it("applies nothing to a flagged order's invoice, and does not throw", async () => {
       open();
-      const res = await service.autoApplyOldestCreditsInTx(prisma as any, "inv-1", "c1");
+      const res = await service.autoApplyOldestCreditsInTx(
+        prisma as any,
+        "inv-1",
+        "c1",
+        TEST_RECORDER,
+      );
       expect(res).toEqual({ applied: 0, invoiceStatus: null });
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
     });
 
     it("applies on an unflagged order (master's value)", async () => {
       resolved();
-      const res = await service.autoApplyOldestCreditsInTx(prisma as any, "inv-1", "c1");
+      const res = await service.autoApplyOldestCreditsInTx(
+        prisma as any,
+        "inv-1",
+        "c1",
+        TEST_RECORDER,
+      );
       expect(res.applied).toBe(30);
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
     });
@@ -143,14 +154,14 @@ describe("CreditNotesService: the review gate (SA-1124 PR-1b)", () => {
 
     it("applies nothing while the order is flagged (the intent waits for the review)", async () => {
       open();
-      const res = await service.settleOrderCreditsInTx(prisma as any, "ord-1");
+      const res = await service.settleOrderCreditsInTx(prisma as any, "ord-1", TEST_RECORDER);
       expect(res.applied).toBe(0);
       expect(prisma.invoicePayment.create).not.toHaveBeenCalled();
     });
 
     it("applies once the flag is resolved (master's value)", async () => {
       resolved();
-      const res = await service.settleOrderCreditsInTx(prisma as any, "ord-1");
+      const res = await service.settleOrderCreditsInTx(prisma as any, "ord-1", TEST_RECORDER);
       expect(res.applied).toBe(20);
     });
   });

@@ -14,6 +14,7 @@ jest.mock("../invoices/invoice-pdf.service", () => ({
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "./testing/test-recorder";
 import { Test } from "@nestjs/testing";
 import { NotFoundException } from "@nestjs/common";
 import { describeDb, requireLocalDatabaseUrl } from "./testing/db-spec";
@@ -186,7 +187,7 @@ describeDb("681: cross-tenant refs are refused against real rows - real Postgres
               method: "CASH",
               allocations: [],
             } as never,
-            { source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+            { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
           ),
         ),
       ).rejects.toThrow(NotFoundException);

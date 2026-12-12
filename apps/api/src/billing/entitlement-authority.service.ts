@@ -189,9 +189,15 @@ export class EntitlementAuthority {
   /** Drops `tenantId`'s cached resolution — callers must invoke this after a write that
    *  changes what `resolveAll`/`can`/`config` would return for that tenant (an addon grant, an
    *  override create/revoke, a plan change), or a request landing inside the 30s window reads
-   *  stale data. See `assertFeatureRequiresMet`'s own doc for the bug this specifically fixes. */
+   *  stale data. See `assertFeatureRequiresMet`'s own doc for the bug this specifically fixes.
+   *
+   *  W-1954 A1: the ONE cache helper for every feature write. It clears all three per-process 30 s caches a feature
+   *  read can come from (resolver, overrides, EntitlementsService), so a save can never leave `caps` or `hasFlag`
+   *  stale on this replica. Other replicas expire within 30 s (apps/api/railway.toml). */
   invalidate(tenantId: string): void {
     this.resolver.invalidate(tenantId);
+    this.featureOverrides.invalidate(tenantId);
+    this.entitlements.invalidate(tenantId);
   }
 
   /**

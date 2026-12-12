@@ -41,8 +41,8 @@ describe("SettingsController — PATCH/GET /settings/route depot", () => {
 
   it("persists both depot keys and GET round-trips the numbers", async () => {
     const res = await controller.updateRouteSettings({ depotLat: 40.7128, depotLng: -74.006 });
-    expect(svc.set).toHaveBeenCalledWith("route.defaultDepotLat", "40.7128");
-    expect(svc.set).toHaveBeenCalledWith("route.defaultDepotLng", "-74.006");
+    expect(svc.set).toHaveBeenCalledWith("route.defaultDepotLat", "40.7128", "customer");
+    expect(svc.set).toHaveBeenCalledWith("route.defaultDepotLng", "-74.006", "customer");
     expect(res.depotLat).toBe(40.7128);
     expect(res.depotLng).toBe(-74.006);
     const got = await controller.getRouteSettings();
@@ -69,7 +69,7 @@ describe("SettingsController — PATCH/GET /settings/route depot", () => {
   it("leaves depot untouched when neither is sent", async () => {
     await controller.updateRouteSettings({ serviceTimeMinutes: 20 });
     expect(svc.set).toHaveBeenCalledTimes(1);
-    expect(svc.set).toHaveBeenCalledWith("route.serviceTimeMinutes", "20");
+    expect(svc.set).toHaveBeenCalledWith("route.serviceTimeMinutes", "20", "customer");
   });
 
   it("role pin: PATCH route stays OPERATOR-only", () => {
@@ -132,6 +132,6 @@ describe("SettingsController — PATCH /settings/route over HTTP (real RolesGuar
       .patch("/settings/route")
       .send({ serviceTimeMinutes: 20 })
       .expect(200);
-    expect(svc.set).toHaveBeenCalledWith("route.serviceTimeMinutes", "20");
+    expect(svc.set).toHaveBeenCalledWith("route.serviceTimeMinutes", "20", "customer");
   });
 });

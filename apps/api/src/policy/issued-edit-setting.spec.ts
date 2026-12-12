@@ -75,6 +75,7 @@ describe("IF-2c: the issuedEditBy setting", () => {
       getTenantId: jest.fn().mockReturnValue(T),
     };
     await new PolicyService(prisma as never).set({
+      actorKind: "customer",
       tenantId: T,
       key: KEY,
       scopeType: "TENANT",

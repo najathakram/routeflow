@@ -12,6 +12,7 @@
  * what it made. Runs on the DB lane (F2); not run by the authoring lane.
  */
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
 import { Client } from "pg";
 import { InvoiceStatus } from "@prisma/client";
@@ -162,7 +163,9 @@ describeDb(
       `Invoice ID,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n${ref},QA Import Co,2026-09-15,100,${balance},${status}\n`;
 
     const importInvoices = (tenantId: string, csv: string) =>
-      tenantCtx.run(tenantId, () => importService.importInvoices(Buffer.from(csv), "user-1"));
+      tenantCtx.run(tenantId, () =>
+        importService.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER),
+      );
 
     const state = async (invoiceId: string) => {
       const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } });

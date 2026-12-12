@@ -219,32 +219,37 @@ export async function readReceiptGroup(
       unapplied: NOT_RECORDED,
     };
   }
-  if (kind === "SINGLE" || kind === "SPLIT_LEG") {
-    return buildView(kind, key, [anchor], NOT_RECORDED); // one row, never merged
-  }
-
   const customerId = anchor.invoice.customerId;
-  const siblings = (await db.invoicePayment.findMany({
-    where: { paymentGroupId: key, invoice: { customerId } },
-    include: { invoice: RECEIPT_INVOICE_SELECT },
-  })) as ReceiptRow[];
+  // W-1900: a one-row receipt shows the credit kept from it too (a cut's excess, a door over-collection)
+  const single = kind === "SINGLE" || kind === "SPLIT_LEG";
+  const siblings = single
+    ? []
+    : ((await db.invoicePayment.findMany({
+        where: { paymentGroupId: key, invoice: { customerId } },
+        include: { invoice: RECEIPT_INVOICE_SELECT },
+      })) as ReceiptRow[]);
   // SA-1220: ONE key decides membership. A row is in this receipt iff its own `receiptKeyOf` is the anchor's, so every
   // row of a receipt reads the same view. No till rule here (the pin spec bans it): any method or status shows, only
   // PAID counts toward the total, and a credit use is a different kind.
-  const members = siblings.filter((r) => {
-    const k = receiptKeyOf(r);
-    return r.invoice.customerId === customerId && k.kind === kind && k.key === key;
-  });
+  const members = single
+    ? [anchor]
+    : siblings.filter((r) => {
+        // one row, never merged
+        const k = receiptKeyOf(r);
+        return r.invoice.customerId === customerId && k.kind === kind && k.key === key;
+      });
   if (!members.some((r) => r.id === anchor.id)) members.push(anchor); // the row clicked is always on its own view
   const view = buildView(kind, key, members, NOT_RECORDED);
-  if (kind === "OFFICE_GROUP" && view.header?.confirmed && opts.credit !== false) {
+  if ((single || kind === "OFFICE_GROUP") && view.header?.confirmed && opts.credit !== false) {
     // Kept as credit: ONLY an advance whose sourcePaymentId is a row of this group, at its ORIGINAL amount.
     const advances = await db.advancePayment.findMany({
       where: { customerId, sourcePaymentId: { in: members.map((r) => r.id) } },
-      select: { id: true, amount: true, balance: true, sourcePaymentId: true },
+      select: { id: true, amount: true, balance: true, sourcePaymentId: true, createdAt: true },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }], // the link is the earliest advance, not whichever the database returns first (L4 of #4406)
     });
     if (advances.length > 0) {
+      const { createdAt } = advances[0];
+      const since = createdAt ? isoOrNull(createdAt) : null;
       // What can be spent and why not come from the one spendability read, the same as the billing tab (W-1896).
       const { spendable, reasonOf } = await loadAdvanceSpendability(db, advances);
       const reasons = advances.map(reasonOf);
@@ -259,6 +264,7 @@ export async function readReceiptGroup(
           : reasons.includes("pending")
             ? "pending"
             : null,
+        ...(since ? { since } : {}),
       };
     }
   }

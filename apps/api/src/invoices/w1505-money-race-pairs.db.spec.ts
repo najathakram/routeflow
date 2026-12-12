@@ -10,6 +10,7 @@
  * SAFETY: throwaway `qa-w1505-<run>-<n>-<label>` tenants (assertTestTenant); afterAll deletes what this run made.
  */
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Client } from "pg";
 import { Test } from "@nestjs/testing";
 import { Logger } from "@nestjs/common";
@@ -199,10 +200,13 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
           ...(hand ? { scopeInvoiceIds: hand.scope } : {}),
         } as any,
         {
-          source: "STAFF_ALLOCATION",
-          allocationCheck: "SEEN_MATCHES",
-          ...(hand ? { handSplit: { principal: hand.principal, mode: "live" as const } } : {}),
-        } as any,
+          ...({
+            source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
+            ...(hand ? { handSplit: { principal: hand.principal, mode: "live" as const } } : {}),
+          } as any),
+          by: TEST_RECORDER,
+        },
       ),
     );
 
@@ -247,7 +251,8 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
     const s = await seed("p2");
     const cn = await memoFor(s, "");
     const [out] = await voidWhile(s.a, [
-      () => tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(cn.id, s.a, 40)),
+      () =>
+        tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(cn.id, s.a, TEST_RECORDER, 40)),
     ]);
     expect(statusOf(out)).toBe(400);
     expect(bodyOf(out)).toMatchObject({ code: "CREDIT_NOTE_INVOICE_NOT_APPLICABLE" });
@@ -266,7 +271,7 @@ describeDb("W-1505 PR2: void vs allocate, memo apply, hand-split (real Postgres)
     await holder.query("BEGIN");
     await holder.query(`SELECT id FROM "Invoice" WHERE id = $1 FOR UPDATE`, [s.a]);
     const apply = settle(
-      tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(cn.id, s.a, 40)),
+      tenantCtx.run(s.tenantId, () => creditNotes.applyToInvoice(cn.id, s.a, TEST_RECORDER, 40)),
     );
     const voiding = settle(
       tenantCtx.run(s.tenantId, () => invoices.voidInvoice(s.a, s.principal, undefined)),

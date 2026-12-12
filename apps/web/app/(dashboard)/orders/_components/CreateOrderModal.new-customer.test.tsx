@@ -51,9 +51,11 @@ jest.mock("@/lib/tenant-features", () => ({
   }),
 }));
 let mockCustomers: { data?: { data: unknown[] }; isFetching?: boolean; isError?: boolean } = {};
+let mockInactive: { data?: { data: unknown[]; meta?: { total: number } } } = { data: { data: [] } };
 let mockRefuse = false;
 jest.mock("@/lib/api/customers", () => ({
-  useCustomers: () => mockCustomers,
+  useCustomers: (p?: { status?: string }) =>
+    p?.status === "INACTIVE" ? mockInactive : mockCustomers,
   useCustomerPrices: () => ({ data: [] }),
   useCustomer: () => ({ data: undefined }),
   useCreateCustomer: () => ({
@@ -139,6 +141,7 @@ const openDoor = async () => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockCustomers = { data: { data: [] } };
+  mockInactive = { data: { data: [], meta: { total: 0 } } };
   mockRefuse = false;
   mockMethods = ["ROUTE", "SHIP"];
   (apiClient.get as jest.Mock).mockImplementation((url: string) =>
@@ -238,6 +241,18 @@ describe("CreateOrderModal: a new customer in the builder (W-1041)", () => {
     });
     await new Promise((r) => setTimeout(r, 400));
     expect(screen.queryByRole("button", { name: /as a new customer/ })).toBeNull();
+  });
+
+  it("W-1908: no Add and no empty text while the inactive count is still on its way", async () => {
+    mockCustomers = { data: { data: [] } };
+    mockInactive = { data: undefined };
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    fireEvent.change(await screen.findByPlaceholderText("Search by business name…"), {
+      target: { value: "Acme Cafe" },
+    });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(screen.queryByRole("button", { name: /as a new customer/ })).toBeNull();
+    expect(screen.queryByText("No customers found.")).toBeNull();
   });
 
   it("P5: no Add after a failed search", async () => {

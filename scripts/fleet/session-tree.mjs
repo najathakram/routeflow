@@ -17,6 +17,10 @@
 // 4. Records the session in <the tree's git dir>/session-tree.json (name, role, branch, base, machine, time), for the
 //    prune job's box 4; it is outside the work tree, so the tree stays clean.
 //
+// 5. (I-249) Hygiene, never destructive: sets `fetch.prune true` on the shared repo config when it is unset (the only
+//    config write; an existing value, true or false, is left alone), and at --role builder prints one line counting local
+//    branches already merged into origin/master and not checked out. It deletes, prunes and removes nothing.
+//
 // Refuses (exit 2, nothing created): a bad name or flag; an existing folder; a branch that exists here or on origin;
 // --at with --branch, --at with a sha origin does not have; an install with under 20 GB free (MIN_FREE_GB, the house floor). Exit 1: the tree was made but its install failed
 // or left a linked node_modules; the message names the recovery.
@@ -27,6 +31,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { scrubbedGitEnv } from "../lib/check-git-hooks.mjs";
 import { MIN_FREE_GB } from "../lib/install-floor.mjs";
+import { parseWorktreeBranches } from "../janitor.mjs";
 
 export const MARKER = "session-tree.json";
 export const ROLES = ["builder", "reviewer", "sa", "lead", "infra"];
@@ -131,6 +136,42 @@ export function parseArgs(argv) {
   return o;
 }
 
+/** I-249: `fetch.prune true` once, only when unset. Returns "set", "kept" (already has a value) or "failed". */
+export function ensureFetchPrune(git) {
+  try {
+    let cur = "";
+    try {
+      cur = git(["config", "--get", "fetch.prune"]);
+    } catch {
+      cur = ""; // exit 1 = unset
+    }
+    if (cur !== "") return "kept";
+    git(["config", "fetch.prune", "true"]);
+    return "set";
+  } catch {
+    return "failed";
+  }
+}
+
+/** I-249: local branches already merged into origin/master and not checked out by any worktree; null if unreadable. */
+export function staleLocalBranchCount(git) {
+  try {
+    const merged = git([
+      "for-each-ref",
+      "--merged",
+      "origin/master",
+      "--format=%(refname:short)",
+      "refs/heads",
+    ])
+      .split("\n")
+      .filter(Boolean);
+    const held = parseWorktreeBranches(git(["worktree", "list", "--porcelain"]));
+    return merged.filter((b) => b !== "master" && b !== "main" && !held.has(b)).length;
+  } catch {
+    return null;
+  }
+}
+
 /** The folder new trees go in: RF_WT_ROOT, else `wt` beside the main checkout (whichever tree this runs from).
  *  RF_WT_ROOT must resolve outside the repository: not in the main checkout, this tree, or the git dir. */
 export function wtRootFor(cwd, env, git = gitIn(cwd, env)) {
@@ -217,6 +258,17 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     log(
       `session-tree: ${tree} at ${base.slice(0, 10)} (${o.branch ? `new branch ${o.branch}` : o.at ? "detached, --at" : "detached"})`,
     );
+
+    if (ensureFetchPrune(git) === "set")
+      log("session-tree: set fetch.prune true on the shared repo config (it was unset)");
+    if (o.role === "builder") {
+      const n = staleLocalBranchCount(git);
+      if (n)
+        log(
+          `session-tree: ${n} local branches are already merged into origin/master and not checked out; ` +
+            `report: node scripts/janitor.mjs --stale-branches --md (nothing is removed for you)`,
+        );
+    }
 
     if (!o.install) {
       log(await ensureHooks(tree));

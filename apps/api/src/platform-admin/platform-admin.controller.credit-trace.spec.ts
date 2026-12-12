@@ -51,7 +51,7 @@ function controller() {
     stub(), // featurePreview
     stub(), // snapshotAdmin
     stub(), // businessProfiles
-    { getState: jest.fn() } as never, // featureConfig
+    { getState: jest.fn(), forgetCachedModes: jest.fn() } as never, // featureConfig
     stub(), // businessProfileApply
   );
 }

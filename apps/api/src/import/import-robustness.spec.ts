@@ -53,6 +53,7 @@
  * of scope for this fix.
  */
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { ImportService } from "./import.service";
@@ -157,7 +158,7 @@ describe("ImportService — import robustness (F17)", () => {
         'INV-2001,Acme Corp,2026-09-15,Open,"1,980.44","$2,000.00","$34.56","$15.00",Widget,"1,200","$500.25","$1,000.50"\n' +
         'INV-2001,Acme Corp,2026-09-15,Open,"1,980.44","$2,000.00","$34.56","$15.00",Gadget,1,"$999.50","$999.50"\n';
 
-      await service.importInvoices(Buffer.from(csv), "user-1");
+      await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
       const data = (prisma.invoice.create.mock.calls[0][0] as any).data;
@@ -184,7 +185,7 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,Customer Name,Invoice Date,Invoice Status,Total,Item Name,Quantity,Item Price,Discount Amount\n" +
         'INV-6001,Acme Corp,2026-09-15,Open,"3,000.00",Widget,3,"$1,000.00","$1,250.75"\n';
 
-      await service.importInvoices(Buffer.from(csv), "user-1");
+      await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
       const data = (prisma.invoice.create.mock.calls[0][0] as any).data;
@@ -204,7 +205,7 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,Amount Applied to Invoice,Mode,Date\n" +
         'INV-3001,"2,345.10",Cash,2026-01-01\n';
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1");
+      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
       const data = (prisma.invoicePayment.create.mock.calls[0][0] as any).data;
@@ -365,7 +366,7 @@ describe("ImportService — import robustness (F17)", () => {
         'INV-5002,Acme Corp,2026-09-15,"2,000.00","$772.50",\n' +
         'INV-5003,Acme Corp,2026-09-15,"2,000.00",,Overdue\n';
 
-      await service.importInvoices(Buffer.from(csv), "user-1");
+      await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       const calls = prisma.invoice.create.mock.calls as any[];
       const byNumber = (num: string) =>
@@ -392,7 +393,7 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,Customer Name,Invoice Date,Total,Balance Due,Invoice Status\n" +
         "INV-7791,Acme Corp,2026-09-15,100.10,55.33,Overdue\n";
 
-      await service.importInvoices(Buffer.from(csv), "user-1");
+      await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
       const invoiceData = (prisma.invoice.create.mock.calls[0][0] as any).data;
@@ -476,7 +477,11 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,Amount Applied to Invoice,Mode,Date\n" +
         "INV-9001,500.00,Cash,2026-02-10\n";
 
-      const firstRun = await service.importPayments(Buffer.from(reuploadCsv), "user-1");
+      const firstRun = await service.importPayments(
+        Buffer.from(reuploadCsv),
+        "user-1",
+        TEST_RECORDER,
+      );
       expect(firstRun.imported).toBe(1);
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
       // 500 of a 1000 invoice — the recalc flips SENT → PARTIAL exactly once.
@@ -484,7 +489,11 @@ describe("ImportService — import robustness (F17)", () => {
       const invoiceWritesAfterFirstRun = prisma.invoice.update.mock.calls.length;
       const recalcTxAfterFirstRun = transaction.mock.calls.length;
 
-      const secondRun = await service.importPayments(Buffer.from(reuploadCsv), "user-1");
+      const secondRun = await service.importPayments(
+        Buffer.from(reuploadCsv),
+        "user-1",
+        TEST_RECORDER,
+      );
       expect(secondRun.imported).toBe(0);
       expect(secondRun.duplicates).toBe(1);
       // No second create call — the dedupe must fire BEFORE any write.
@@ -502,7 +511,11 @@ describe("ImportService — import robustness (F17)", () => {
         "INV-9002,100.00,Cash,2026-02-01\n" +
         "INV-9002,100.00,Cash,2026-02-01\n";
 
-      const thirdRun = await service.importPayments(Buffer.from(twoRowCsv), "user-1");
+      const thirdRun = await service.importPayments(
+        Buffer.from(twoRowCsv),
+        "user-1",
+        TEST_RECORDER,
+      );
       expect(thirdRun.imported).toBe(2);
       expect(thirdRun.duplicates).toBe(0);
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(3); // 1 (run 1) + 2 (run 3)
@@ -554,7 +567,11 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,Amount Applied to Invoice,Mode,Date,Reference Number\n" +
         "INV-9003,100.00,,2026-06-01,CHK-4471\n";
 
-      const result = (await service.importPayments(Buffer.from(csv), "user-1")) as any;
+      const result = (await service.importPayments(
+        Buffer.from(csv),
+        "user-1",
+        TEST_RECORDER,
+      )) as any;
 
       expect(result.imported).toBe(1);
       expect(result.duplicates).toBe(0);
@@ -627,7 +644,7 @@ describe("ImportService — import robustness (F17)", () => {
         "INV-9004,500.00,Cash,2026-03-01\n" +
         "INV-9004,500.00,Cash,2026-03-01\n";
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1");
+      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(result.duplicates).toBe(1);
       expect(result.imported).toBe(1);
@@ -748,7 +765,7 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,Amount Applied to Invoice,Mode,Date\n" +
         "INV-9007,100.00,Cash,2026-04-10\n";
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1");
+      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(result.imported).toBe(1);
       // The unconfirmed payment is NOT collected money: the invoice stays SENT.
@@ -821,7 +838,7 @@ describe("ImportService — import robustness (F17)", () => {
         "INV-9102,500.00,Cash,2026-07-01\n" +
         "INV-9101,500.00,Cash,2026-07-01\n";
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1");
+      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(result.imported).toBe(1);
       expect(result.duplicates).toBe(1);
@@ -876,7 +893,7 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,Amount Applied to Invoice,Mode,Date,Reference Number\n" +
         "INV-9201,500.00,Check,2026-05-01,CHK-9002\n";
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1");
+      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(result.imported).toBe(1);
       expect(result.duplicates).toBe(0);
@@ -937,7 +954,7 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,InvoicePayment ID,Amount Applied to Invoice,Mode,Date\n" +
         "INV-9301,PAY-778899,500.00,Cash,2026-08-01\n";
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1");
+      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       // The reference branch increments `skipped`, NOT `duplicates`.
       expect(result.skipped).toBe(1);
@@ -1003,7 +1020,7 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,InvoicePayment ID,Amount Applied to Invoice,Mode,Date\n" +
         "INV-9303,PAY-445566,500.00,Cash,2026-08-01\n";
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1");
+      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(result.imported).toBe(1);
       expect(result.skipped).toBe(0);
@@ -1051,7 +1068,7 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,Amount Applied to Invoice,Mode,Date,Reference Number\n" +
         "INV-9304,500.00,Check,2026-05-01,CHK-7002\n";
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1");
+      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(result.imported).toBe(1);
       expect(result.duplicates).toBe(0);
@@ -1105,7 +1122,7 @@ describe("ImportService — import robustness (F17)", () => {
         "Invoice Number,InvoicePayment ID,Amount Applied to Invoice,Mode,Date\n" +
         "INV-9302,PAY-222222,500.00,Cash,2026-08-02\n";
 
-      const result = await service.importPayments(Buffer.from(csv), "user-1");
+      const result = await service.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(result.imported).toBe(1);
       expect(result.duplicates).toBe(0);
@@ -1134,7 +1151,7 @@ describe("ImportService — import robustness (F17)", () => {
       const csv =
         "Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\nA1,Acme Corp,2026-09-15,100,Open\n";
 
-      const result = await service.importInvoices(Buffer.from(csv), "user-1");
+      const result = await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(result.imported).toBe(0);
       expect(result.updated).toBe(0);
@@ -1167,7 +1184,7 @@ describe("ImportService — import robustness (F17)", () => {
       const csv =
         'Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\n" ",Acme Corp,2026-09-15,100,Open\n';
 
-      const first = await service.importInvoices(Buffer.from(csv), "user-1");
+      const first = await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
       expect(first.imported).toBe(0);
       expect(first.skipped).toBe(1);
       expect(prisma.invoice.create).not.toHaveBeenCalled();
@@ -1176,7 +1193,7 @@ describe("ImportService — import robustness (F17)", () => {
 
       // Re-uploading the SAME file must not mint a second (or first) number —
       // it is rejected identically every time, never duplicated.
-      const second = await service.importInvoices(Buffer.from(csv), "user-1");
+      const second = await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
       expect(second.imported).toBe(0);
       expect(second.skipped).toBe(1);
       expect(prisma.invoice.create).not.toHaveBeenCalled();
@@ -1197,7 +1214,7 @@ describe("ImportService — import robustness (F17)", () => {
       const csv =
         'Invoice Number,Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\nINV-9001," ",Acme Corp,2026-09-15,100,Open\n';
 
-      const result = await service.importInvoices(Buffer.from(csv), "user-1");
+      const result = await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(result.imported).toBe(1);
       expect(result.errors).toHaveLength(0);
@@ -1214,7 +1231,7 @@ describe("ImportService — import robustness (F17)", () => {
       const csv =
         'Invoice Number,Invoice ID,Customer Name,Invoice Date,Total,Invoice Status\n" "," ",Acme Corp,2026-09-15,100,Open\n';
 
-      const result = await service.importInvoices(Buffer.from(csv), "user-1");
+      const result = await service.importInvoices(Buffer.from(csv), "user-1", TEST_RECORDER);
 
       expect(result.imported).toBe(0);
       expect(result.skipped).toBe(1);

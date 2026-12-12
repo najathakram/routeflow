@@ -1,4 +1,5 @@
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { BadRequestException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
@@ -80,6 +81,7 @@ describe("CustomersService — B769 money rounding", () => {
       "ap-1",
       { invoiceId: "inv-1", amount: 10.005 },
       "cust-1",
+      TEST_RECORDER,
     );
 
     // Unrounded, Math.min(1000, 1000, 10.005) writes 10.005 verbatim to both rows.
@@ -98,7 +100,11 @@ describe("CustomersService — B769 money rounding", () => {
     // $0.00 AdvancePayment row stored forever. Rounded first, it becomes exactly 0, which the
     // existing `dto.amount <= 0` guard already refuses.
     await expect(
-      service.createAdvancePayment("cust-1", { amount: 0.004, method: "CASH" } as any),
+      service.createAdvancePayment(
+        "cust-1",
+        { amount: 0.004, method: "CASH" } as any,
+        TEST_RECORDER,
+      ),
     ).rejects.toThrow(BadRequestException);
     expect(prisma.advancePayment.create).not.toHaveBeenCalled();
   });
@@ -106,7 +112,11 @@ describe("CustomersService — B769 money rounding", () => {
   it("REG-B769 createAdvancePayment rounds a real sub-cent amount before writing (10.005 -> 10.01)", async () => {
     prisma.customer.findUnique.mockResolvedValue(MOCK_CUSTOMER);
 
-    await service.createAdvancePayment("cust-1", { amount: 10.005, method: "CASH" } as any);
+    await service.createAdvancePayment(
+      "cust-1",
+      { amount: 10.005, method: "CASH" } as any,
+      TEST_RECORDER,
+    );
 
     expect(prisma.advancePayment.create).toHaveBeenCalledWith(
       expect.objectContaining({

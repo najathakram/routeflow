@@ -127,7 +127,9 @@ describeDb("BO-04 - capability ticks and the carrier-in-transit rule (real Postg
         prisma as any,
       ),
     );
-    consoleController = new FeatureConfigController(featureConfig);
+    consoleController = new FeatureConfigController(featureConfig, {
+      assertFresh: async () => undefined,
+    } as never);
   });
 
   beforeEach(() => {

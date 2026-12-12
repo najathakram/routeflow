@@ -56,7 +56,7 @@ export function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
         </button>
         <h1 className="text-2xl font-bold text-navy">Bill an existing order</h1>
         <Card title="Customer *">
-          <CustomerSearch value={customer} onSelect={setCustomer} />
+          <CustomerSearch value={customer} onSelect={setCustomer} scope="all" />
         </Card>
         {customer && (
           <Card title="Open orders ready to bill">

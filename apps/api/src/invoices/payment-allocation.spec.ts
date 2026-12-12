@@ -23,6 +23,7 @@ jest.mock("../auth/permissions/operator-denied-groups", () => ({
 }));
 
 import { ConflictException, ForbiddenException, Logger } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import { InvoicesService } from "./invoices.service";
@@ -240,11 +241,14 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
           scopeInvoiceIds: extra.scopeInvoiceIds,
         } as any,
         {
-          source: "STAFF_ALLOCATION",
-          allocationCheck: "SEEN_MATCHES",
-          actor: "op-1",
-          handSplit: { principal: extra.principal ?? OPERATOR, mode: extra.mode ?? "live" },
-        } as any,
+          ...({
+            source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
+            actor: "op-1",
+            handSplit: { principal: extra.principal ?? OPERATOR, mode: extra.mode ?? "live" },
+          } as any),
+          by: TEST_RECORDER,
+        },
       );
 
     it("the planned list is written for a person without the grant", async () => {
@@ -316,10 +320,13 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
           allocations: [{ invoiceId: "inv-new", amount: 50, seenBalance: 50, handSet: true }],
         } as any,
         {
-          source: "STAFF_ALLOCATION",
-          allocationCheck: "SEEN_MATCHES",
-          handSplit: { principal: OPERATOR },
-        } as any,
+          ...({
+            source: "STAFF_ALLOCATION",
+            allocationCheck: "SEEN_MATCHES",
+            handSplit: { principal: OPERATOR },
+          } as any),
+          by: TEST_RECORDER,
+        },
       );
       expect(res.payments).toHaveLength(1);
     });
@@ -434,7 +441,7 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
           method: "CASH",
           allocations: [{ invoiceId: "inv-new", amount: 50, handSet: true }],
         } as any,
-        { source: "STAFF_ALLOCATION", allocationCheck: "WITHIN_BALANCE" },
+        { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "WITHIN_BALANCE" },
       );
       // the open set is read only through readReceivables; no check, no read
       const openSetReads = (prisma as any).$queryRaw.mock.calls.filter(([a]: any) =>

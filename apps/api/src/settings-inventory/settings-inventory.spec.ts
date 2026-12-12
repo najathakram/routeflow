@@ -194,6 +194,7 @@ describe("PATCH /settings/inventory", () => {
       value: "backorder",
       reason: INVENTORY_SETTINGS_DEFAULT_REASON,
       actor: { id: "u1", name: "admin", impersonatedBy: "sa1" },
+      actorKind: "customer",
     });
     expect(res).toEqual({
       buyerOversell: "backorder",
@@ -358,6 +359,7 @@ describe("buyerBackorderVisibility (OOS PR2)", () => {
       value: "hide",
       reason: INVENTORY_SETTINGS_DEFAULT_REASON,
       actor: { id: "u1", name: "admin", impersonatedBy: "sa1" },
+      actorKind: "customer",
     });
     expect(res).toEqual({
       buyerOversell: "backorder",

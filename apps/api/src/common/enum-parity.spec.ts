@@ -5,7 +5,7 @@ import {
   PLAN_KEYS as API_PLAN_KEYS,
   FLAG_KEYS as API_FLAG_KEYS,
 } from "../billing/plan-catalog.constants";
-import { SELL_LEVEL_VALUES } from "@routeflow/pricing";
+import { BLOCKING_PAYMENT_STATUSES, SELL_LEVEL_VALUES } from "@routeflow/pricing";
 
 /**
  * Guards the class of bug found by the Wave E DTO sweep (imp-10b): web and
@@ -855,5 +855,26 @@ describe("regression: the billing-cycle union is derived, never hand-typed (L-07
   ])("%s declares no literal MONTHLY | ANNUAL union", (relPath) => {
     const text = fs.readFileSync(path.join(REPO_ROOT, relPath), "utf8");
     expect(text).not.toMatch(/"MONTHLY"\s*\|\s*"ANNUAL"|"ANNUAL"\s*\|\s*"MONTHLY"/);
+  });
+});
+
+// W-1503 K2a (carry 5): a payment status added to the schema must be decided as blocking or not. The blocking set plus the one
+// non-blocking status (VOID) is every PaymentStatus, so a new status fails here until it is classified in packages/pricing.
+describe("payment status classification (W-1503 K2a)", () => {
+  const equalSets = (a: readonly string[], b: readonly string[]) =>
+    [...a].sort().join("|") === [...b].sort().join("|");
+
+  it("BLOCKING_PAYMENT_STATUSES plus VOID equals PaymentStatus", () => {
+    const all = Object.values(
+      (PrismaEnums as unknown as Record<string, Record<string, string>>).PaymentStatus,
+    );
+    expect(equalSets([...BLOCKING_PAYMENT_STATUSES, "VOID"], all)).toBe(true);
+  });
+
+  it("probe: a status missing from, or extra in, the classification makes the check fail", () => {
+    const all = ["DRAFT", "PAID", "PENDING", "VOID"];
+    expect(equalSets(["DRAFT", "PAID", "VOID"], all)).toBe(false);
+    expect(equalSets(["DRAFT", "PAID", "PENDING", "VOID", "HELD"], all)).toBe(false);
+    expect(equalSets(["VOID", "PENDING", "PAID", "DRAFT"], all)).toBe(true);
   });
 });

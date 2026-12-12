@@ -44,8 +44,9 @@ import { NumberingService } from "../import/numbering.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { deleteNonBlockingInvoicesCas } from "../customers/customer-delete-preflight";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
-import { fetchBadDebtExpense } from "../common/invoiced-sales";
+import { fetchBadDebtExpense, fetchBadDebtTotals } from "../common/invoiced-sales";
 import { toHistoryFields } from "../audit/audit-history-fields";
+import { appendWriteOffEvent } from "./invoice-write-off";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -420,5 +421,62 @@ describeDb("SA-1050 PR-1: the write-off writes its event (real Postgres)", () =>
 
     expect(sept).toBe(29.91); // head: 29.92
     expect(all).toBe(79.91); // 29.91 legacy + 50.00 the event; the evented invoice is not counted twice
+  }, 60_000);
+
+  it("rule 4 totals: fetchBadDebtTotals splits WRITE_OFF and REINSTATE by kind, with the sales tax", async () => {
+    const t = await seedTenant("tot");
+    const customer = await seedCustomer(t.id, "tot");
+    const actor = await seedActor(t.id, "tot");
+    // A: 107.00 owed (tax 7) written off whole: WRITE_OFF 107 / 100.
+    const a = await seedOpen(t.id, customer.id, "tota", { total: 107, tax: 7 });
+    // B: 53.50 owed (tax 3.50) written off, then reinstated: WRITE_OFF 53.50 / 50 and REINSTATE -53.50 / -50.
+    const b = await seedOpen(t.id, customer.id, "totb", {
+      total: 107,
+      tax: 7,
+      paid: [53.5],
+      status: "PARTIAL",
+    });
+    await tenantCtx.run(t.id, () => writeOff(a.id, actor.id));
+    await tenantCtx.run(t.id, () => writeOff(b.id, actor.id));
+    // The reinstate goes through the one real writer, as the caller leaves the invoice: open again, write-off fields cleared.
+    await prisma.invoice.update({
+      where: { id: b.id },
+      data: {
+        status: "PARTIAL",
+        writtenOffAt: null,
+        writeOffReason: null,
+        writtenOffById: null,
+      },
+    });
+    await tenantCtx.run(t.id, () =>
+      prisma.$transaction((tx) =>
+        appendWriteOffEvent(
+          { prisma },
+          tx,
+          { id: b.id, tenantId: t.id },
+          {
+            kind: "REINSTATE",
+            at: new Date(),
+            byId: actor.id,
+            reason: "paid after all",
+          },
+        ),
+      ),
+    );
+    const wide = {
+      gte: new Date("2026-01-01T00:00:00Z"),
+      lte: new Date("2099-12-31T23:59:59.999Z"),
+    };
+
+    const totals = await tenantCtx.run(t.id, () => fetchBadDebtTotals(prisma as any, t.id, wide));
+
+    // A real Postgres read of the kind filter: a swapped or misspelt kind would move these figures.
+    expect(totals).toEqual({
+      writtenOff: 160.5,
+      reinstated: 53.5,
+      net: 107,
+      preTax: 100,
+      salesTax: 7,
+    });
   }, 60_000);
 });

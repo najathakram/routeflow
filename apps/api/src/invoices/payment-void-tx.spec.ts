@@ -65,7 +65,12 @@ describe("voidPaymentInTx", () => {
     });
     expect(h.tx.invoicePayment.update).toHaveBeenCalledWith({
       where: { id: "p-1" },
-      data: { status: "VOID", voidedAt: expect.any(Date) },
+      data: {
+        status: "VOID",
+        voidedAt: expect.any(Date),
+        voidedById: "u-1",
+        voidReason: "STAFF_VOID",
+      },
     });
     // the invoice row lock comes first, the status recompute (no confirmed payment left) after the VOID write
     expect(h.tx.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(

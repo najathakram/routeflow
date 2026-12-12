@@ -353,3 +353,55 @@ test("without --at nothing changes: the default is still an install at the fetch
   assert.equal(r.code, 0, r.out);
   assert.ok(fs.existsSync(path.join(f.wt, "plain", "node_modules", "ran.txt")));
 });
+
+// I-249: hygiene, never destructive. Fixture repos only; the real repo's config is never touched.
+const cfg = (cwd) => {
+  try {
+    return git(cwd, "config", "--get", "fetch.prune");
+  } catch {
+    return "";
+  }
+};
+
+test("I-249: a new tree sets fetch.prune true once when it is unset, and says so", async () => {
+  const f = fixture();
+  assert.equal(cfg(f.home), "");
+  const r = await run(f, ["p1", "--no-install"]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(cfg(f.home), "true");
+  assert.match(r.out, /set fetch\.prune true/);
+  const again = await run(f, ["p2", "--no-install"]);
+  assert.doesNotMatch(again.out, /set fetch\.prune/);
+});
+
+test("I-249: an existing fetch.prune value, even false, is left alone", async () => {
+  const f = fixture();
+  git(f.home, "config", "fetch.prune", "false");
+  const r = await run(f, ["p3", "--no-install"]);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(cfg(f.home), "false");
+  assert.doesNotMatch(r.out, /set fetch\.prune/);
+});
+
+test("I-249: --role builder prints one stale-branch line (merged, not checked out); it removes nothing", async () => {
+  const f = fixture();
+  git(f.home, "branch", "old/merged-a");
+  git(f.home, "branch", "old/merged-b");
+  const r = await run(f, ["b1", "--branch", "fix/b1", "--role", "builder", "--no-install"]);
+  assert.equal(r.code, 0, r.out);
+  const lines = r.logs.filter((l) => /local branches are already merged/.test(l));
+  assert.equal(lines.length, 1, r.out);
+  assert.match(lines[0], /session-tree: 2 local branches/);
+  assert.match(lines[0], /janitor\.mjs --stale-branches --md/);
+  assert.match(git(f.home, "branch", "--list", "old/*"), /merged-a[\s\S]*merged-b/);
+});
+
+test("I-249: other roles, and a builder with nothing stale, print no stale-branch line", async () => {
+  const f = fixture();
+  git(f.home, "branch", "old/merged-a");
+  const other = await run(f, ["r1", "--role", "reviewer", "--no-install"]);
+  assert.doesNotMatch(other.out, /local branches are already merged/);
+  const g = fixture();
+  const none = await run(g, ["b2", "--branch", "fix/b2", "--role", "builder", "--no-install"]);
+  assert.doesNotMatch(none.out, /local branches are already merged/);
+});

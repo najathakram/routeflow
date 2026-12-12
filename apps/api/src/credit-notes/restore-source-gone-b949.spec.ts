@@ -1,4 +1,5 @@
 import { Test } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { ConflictException } from "@nestjs/common";
 import { CreditNotesService } from "./credit-notes.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -215,7 +216,9 @@ describe("CreditNotesService: B949 a SOURCE_DELETED note is never restored to sp
         ],
       },
     ]);
-    await expect(service.settleOrderCreditsInTx(prisma, "ord-1", "t-1")).rejects.toMatchObject({
+    await expect(
+      service.settleOrderCreditsInTx(prisma, "ord-1", TEST_RECORDER, "t-1"),
+    ).rejects.toMatchObject({
       response: { code: "CREDIT_NOTE_SOURCE_GONE" },
     });
     noWrites();
@@ -249,7 +252,9 @@ describe("CreditNotesService: B949 a SOURCE_DELETED note is never restored to sp
         ],
       },
     ]);
-    await expect(service.settleOrderCreditsInTx(prisma, "ord-1", "t-1")).rejects.toMatchObject({
+    await expect(
+      service.settleOrderCreditsInTx(prisma, "ord-1", TEST_RECORDER, "t-1"),
+    ).rejects.toMatchObject({
       response: { code: "CREDIT_NOTE_SOURCE_GONE" },
     });
     noWrites();

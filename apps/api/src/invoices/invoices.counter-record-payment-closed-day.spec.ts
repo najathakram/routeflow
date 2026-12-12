@@ -15,6 +15,7 @@ jest.mock("./invoice-pdf.service", () => ({
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { Test, TestingModule } from "@nestjs/testing";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { InvoiceStatus } from "@prisma/client";
 import { InvoicesService } from "./invoices.service";
 import { TILL_LOCK_HELD } from "./counter-payment-guard";
@@ -144,7 +145,9 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
 
   describe("a backdated CASH payment on a COUNTER invoice", () => {
     it("is refused 409 DAY_CLOSED_FOR_PAYMENT_DATE with closedThrough, and nothing is written", async () => {
-      const err: any = await service.recordPayment("inv-1", pay() as any).catch((e: unknown) => e);
+      const err: any = await service
+        .recordPayment("inv-1", pay() as any, { by: TEST_RECORDER })
+        .catch((e: unknown) => e);
       expect(err.getStatus?.()).toBe(409);
       expect(err.getResponse()).toEqual({
         code: "DAY_CLOSED_FOR_PAYMENT_DATE",
@@ -157,7 +160,7 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
     });
 
     it("takes the SHARED close lock for the order's register as the FIRST statement, before the Invoice FOR UPDATE", async () => {
-      await service.recordPayment("inv-1", pay({ paidAt: AFTER }) as any);
+      await service.recordPayment("inv-1", pay({ paidAt: AFTER }) as any, { by: TEST_RECORDER });
       const sql = lockSql();
       expect(sql[0]).toContain("pg_advisory_xact_lock_shared(hashtext('counter-close')");
       expect(prisma.$executeRaw.mock.calls[0][1]).toBe("test-tenant:main");
@@ -166,17 +169,21 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
     });
 
     it("dated AFTER the latest cutoff is accepted", async () => {
-      await service.recordPayment("inv-1", pay({ paidAt: AFTER }) as any);
+      await service.recordPayment("inv-1", pay({ paidAt: AFTER }) as any, { by: TEST_RECORDER });
       expect(written().paidAt).toEqual(new Date(AFTER));
     });
 
     it("dated exactly AT the cutoff is accepted (the window is [start, end): the cutoff belongs to the next day)", async () => {
-      await service.recordPayment("inv-1", pay({ paidAt: CUTOFF.toISOString() }) as any);
+      await service.recordPayment("inv-1", pay({ paidAt: CUTOFF.toISOString() }) as any, {
+        by: TEST_RECORDER,
+      });
       expect(prisma.invoicePayment.create).toHaveBeenCalled();
     });
 
     it("with no paidAt, after a close: accepted (it is dated now)", async () => {
-      await service.recordPayment("inv-1", pay({ paidAt: undefined }) as any);
+      await service.recordPayment("inv-1", pay({ paidAt: undefined }) as any, {
+        by: TEST_RECORDER,
+      });
       expect(written().paidAt).toBeInstanceOf(Date);
       expect(written().paidAt.getTime()).toBeGreaterThan(CUTOFF.getTime());
     });
@@ -200,7 +207,9 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
         ],
       });
       try {
-        await service.recordPayment("inv-1", pay({ paidAt: undefined }) as any);
+        await service.recordPayment("inv-1", pay({ paidAt: undefined }) as any, {
+          by: TEST_RECORDER,
+        });
       } finally {
         jest.useRealTimers();
       }
@@ -213,11 +222,15 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
         { registerKey: "main", reopenedAt: new Date("2026-10-09T08:00:00Z"), windowEnd: CUTOFF },
       ];
       // after the earlier cutoff, inside the reopened (open again) window: accepted
-      await service.recordPayment("inv-1", pay({ paidAt: "2026-10-08T12:00:00Z" }) as any);
+      await service.recordPayment("inv-1", pay({ paidAt: "2026-10-08T12:00:00Z" }) as any, {
+        by: TEST_RECORDER,
+      });
       expect(prisma.invoicePayment.create).toHaveBeenCalledTimes(1);
       // before the earlier (standing) cutoff: refused, closedThrough is THAT cutoff
       const err: any = await service
-        .recordPayment("inv-1", pay({ paidAt: "2026-10-07T12:00:00Z" }) as any)
+        .recordPayment("inv-1", pay({ paidAt: "2026-10-07T12:00:00Z" }) as any, {
+          by: TEST_RECORDER,
+        })
         .catch((e: unknown) => e);
       expect(err.getResponse()).toMatchObject({
         code: "DAY_CLOSED_FOR_PAYMENT_DATE",
@@ -228,13 +241,13 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
 
     it("with no close at all: accepted", async () => {
       closes = [];
-      await service.recordPayment("inv-1", pay() as any);
+      await service.recordPayment("inv-1", pay() as any, { by: TEST_RECORDER });
       expect(written().paidAt).toEqual(new Date(BEFORE));
     });
 
     it("a closed window of ANOTHER register does not matter", async () => {
       counterOrder("b");
-      await service.recordPayment("inv-1", pay() as any);
+      await service.recordPayment("inv-1", pay() as any, { by: TEST_RECORDER });
       expect(prisma.$executeRaw.mock.calls[0][1]).toBe("test-tenant:b");
       expect(prisma.invoicePayment.create).toHaveBeenCalled();
     });
@@ -242,7 +255,7 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
 
   describe("methods that move no close total keep their TRUE paidAt on a counter invoice", () => {
     it.each(["ACH", "ZELLE"])("a backdated %s is accepted", async (m) => {
-      await service.recordPayment("inv-1", pay({ method: m }) as any);
+      await service.recordPayment("inv-1", pay({ method: m }) as any, { by: TEST_RECORDER });
       expect(written().paidAt).toEqual(new Date(BEFORE));
       expect(written().method).toBe(m);
     });
@@ -253,7 +266,7 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
       "a backdated %s INSIDE a closed window is refused COUNTER_SALE_DAY_CLOSED and nothing is written",
       async (m) => {
         await expect(
-          service.recordPayment("inv-1", pay({ method: m }) as any),
+          service.recordPayment("inv-1", pay({ method: m }) as any, { by: TEST_RECORDER }),
         ).rejects.toMatchObject({
           response: { code: "COUNTER_SALE_DAY_CLOSED" },
         });
@@ -262,7 +275,9 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
     );
 
     it.each(["CHECK", "CREDIT_CARD"])("a %s dated AFTER the cutoff keeps its date", async (m) => {
-      await service.recordPayment("inv-1", pay({ method: m, paidAt: AFTER }) as any);
+      await service.recordPayment("inv-1", pay({ method: m, paidAt: AFTER }) as any, {
+        by: TEST_RECORDER,
+      });
       expect(written().paidAt).toEqual(new Date(AFTER));
     });
 
@@ -270,7 +285,7 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
       "a backdated %s is accepted when the close is reopened",
       async (m) => {
         closes[0].reopenedAt = new Date("2026-10-09T08:00:00Z");
-        await service.recordPayment("inv-1", pay({ method: m }) as any);
+        await service.recordPayment("inv-1", pay({ method: m }) as any, { by: TEST_RECORDER });
         expect(written().paidAt).toEqual(new Date(BEFORE));
       },
     );
@@ -282,7 +297,9 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
         fulfillPath: "PICKUP",
         registerKey: null,
       });
-      await service.recordPayment("inv-1", pay({ method: "CREDIT_CARD" }) as any);
+      await service.recordPayment("inv-1", pay({ method: "CREDIT_CARD" }) as any, {
+        by: TEST_RECORDER,
+      });
       expect(written().paidAt).toEqual(new Date(BEFORE));
     });
 
@@ -296,6 +313,7 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
         await service.recordPayment(
           "inv-1",
           pay({ method: "CREDIT_CARD", paidAt: undefined }) as any,
+          { by: TEST_RECORDER },
         );
       } finally {
         jest.useRealTimers();
@@ -309,13 +327,15 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
         fulfillPath: "DELIVERY",
         registerKey: null,
       });
-      await service.recordPayment("inv-1", pay({ method: "CREDIT_CARD" }) as any);
+      await service.recordPayment("inv-1", pay({ method: "CREDIT_CARD" }) as any, {
+        by: TEST_RECORDER,
+      });
       expect(written().paidAt).toEqual(new Date(BEFORE));
       expect(prisma.counterDayClose.findFirst).not.toHaveBeenCalled();
     });
 
     it("a backdated CASH that is a DRAFT (not PAID) is accepted", async () => {
-      await service.recordPayment("inv-1", pay({ status: "DRAFT" }) as any);
+      await service.recordPayment("inv-1", pay({ status: "DRAFT" }) as any, { by: TEST_RECORDER });
       expect(written().paidAt).toEqual(new Date(BEFORE));
     });
   });
@@ -323,6 +343,7 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
   describe("the payment's REAL group id decides whether it is till cash (isTillCashRow)", () => {
     it("a backdated CASH row recorded WITH a foreign payment group is not till cash: it keeps its true date", async () => {
       await service.recordPayment("inv-1", pay() as any, {
+        by: TEST_RECORDER,
         paymentGroupId: "5b0f4a6e-2b0a-4c53-9a54-6f1c8d1f2a11",
       });
       expect(written().paidAt).toEqual(new Date(BEFORE));
@@ -330,7 +351,9 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
     });
 
     it("the same row UNGROUPED is till cash and is refused", async () => {
-      await expect(service.recordPayment("inv-1", pay() as any, {})).rejects.toMatchObject({
+      await expect(
+        service.recordPayment("inv-1", pay() as any, { by: TEST_RECORDER }),
+      ).rejects.toMatchObject({
         response: { code: "DAY_CLOSED_FOR_PAYMENT_DATE" },
       });
     });
@@ -339,7 +362,7 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
   describe("a NON-counter invoice is unchanged", () => {
     it("backdated CASH: no close-lock statement, no close read, written with its date", async () => {
       prisma.order.findFirst.mockResolvedValue({ counterSale: false, registerKey: null });
-      await service.recordPayment("inv-1", pay() as any);
+      await service.recordPayment("inv-1", pay() as any, { by: TEST_RECORDER });
       expect(lockSql()).toHaveLength(1); // the Invoice FOR UPDATE alone
       expect(lockSql()[0]).toContain("FOR UPDATE");
       expect(prisma.counterDayClose.findFirst).not.toHaveBeenCalled();
@@ -348,7 +371,7 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
 
     it("an invoice with no order behaves as today too", async () => {
       prisma.order.findFirst.mockResolvedValue(null);
-      await service.recordPayment("inv-1", pay() as any);
+      await service.recordPayment("inv-1", pay() as any, { by: TEST_RECORDER });
       expect(lockSql()).toHaveLength(1);
       expect(prisma.counterDayClose.findFirst).not.toHaveBeenCalled();
     });
@@ -357,6 +380,7 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
   describe("TILL_LOCK_HELD (the counter tender and the pickup tender)", () => {
     it("issues NO lock statement but still reads the scope and the close", async () => {
       await service.recordPayment("inv-1", pay({ paidAt: AFTER }) as any, {
+        by: TEST_RECORDER,
         tillLockHeld: TILL_LOCK_HELD,
       });
       expect(lockSql()).toHaveLength(1); // the Invoice FOR UPDATE alone
@@ -367,7 +391,7 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
 
     it("still refuses 409 DAY_CLOSED_FOR_PAYMENT_DATE for a CASH payment dated before the latest standing close", async () => {
       const err: any = await service
-        .recordPayment("inv-1", pay() as any, { tillLockHeld: TILL_LOCK_HELD })
+        .recordPayment("inv-1", pay() as any, { by: TEST_RECORDER, tillLockHeld: TILL_LOCK_HELD })
         .catch((e: unknown) => e);
       expect(err.getStatus?.()).toBe(409);
       expect(err.getResponse()).toEqual({
@@ -381,13 +405,14 @@ describe("InvoicesService.recordPayment — counter invoice and the day close (S
 
     it("the counter tender (paidAt = the DB clock stamped after the lock) still passes", async () => {
       await service.recordPayment("inv-1", pay({ paidAt: AFTER }) as any, {
+        by: TEST_RECORDER,
         tillLockHeld: TILL_LOCK_HELD,
       });
       expect(written().paidAt).toEqual(new Date(AFTER));
     });
 
     it("without it (opts omitted), the shared lock is the first statement", async () => {
-      await service.recordPayment("inv-1", pay({ paidAt: AFTER }) as any, {});
+      await service.recordPayment("inv-1", pay({ paidAt: AFTER }) as any, { by: TEST_RECORDER });
       expect(lockSql()[0]).toContain("pg_advisory_xact_lock_shared");
     });
   });

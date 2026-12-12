@@ -92,8 +92,8 @@ export default function RegulatedSectionPage() {
   const [preparing, setPreparing] = React.useState(false);
   const handlePrepare = () => {
     const c = category.data;
-    if (!c) return;
-    const { year: py, index } = lastCompletedPeriod(c.reportCadence);
+    if (!c || !today) return; // the business day is the clock; never the browser's or UTC's
+    const { year: py, index } = lastCompletedPeriod(c.reportCadence, today);
     setPreparing(true);
     prepare.mutate(
       { trackedCategoryId: c.id, cadence: c.reportCadence, year: py, index },
@@ -314,7 +314,7 @@ export default function RegulatedSectionPage() {
                   )
                 }
                 onClick={handlePrepare}
-                disabled={preparing}
+                disabled={preparing || !today}
               >
                 Prepare last period
               </Button>

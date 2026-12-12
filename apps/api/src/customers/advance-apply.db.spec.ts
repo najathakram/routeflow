@@ -24,6 +24,7 @@ jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: j
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { BadRequestException } from "@nestjs/common";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import type { PaymentStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -111,7 +112,7 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     const { customers, commissionSync } = buildDbPaymentServices(prisma);
 
     const res: any = await tenantCtx.run(tenantId, () =>
-      customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId),
+      customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId, TEST_RECORDER),
     );
 
     expect(res.appliedAmount).toBe(100);
@@ -135,7 +136,12 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     const { customers } = buildDbPaymentServices(prisma);
 
     const res: any = await tenantCtx.run(tenantId, () =>
-      customers.applyAdvancePaymentToInvoice(apId, { invoiceId, amount: 40 }, customerId),
+      customers.applyAdvancePaymentToInvoice(
+        apId,
+        { invoiceId, amount: 40 },
+        customerId,
+        TEST_RECORDER,
+      ),
     );
 
     expect(res.appliedAmount).toBe(40);
@@ -150,7 +156,12 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     const { customers } = buildDbPaymentServices(prisma);
 
     const res: any = await tenantCtx.run(tenantId, () =>
-      customers.applyAdvancePaymentToInvoice(apId, { invoiceId, amount: 500 }, customerId),
+      customers.applyAdvancePaymentToInvoice(
+        apId,
+        { invoiceId, amount: 500 },
+        customerId,
+        TEST_RECORDER,
+      ),
     );
 
     expect(res.appliedAmount).toBe(100);
@@ -171,7 +182,9 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     const { customers } = buildDbPaymentServices(prisma);
 
     const caught = await tenantCtx
-      .run(tenantId, () => customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId))
+      .run(tenantId, () =>
+        customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId, TEST_RECORDER),
+      )
       .catch((e: unknown) => e);
 
     expect(caught).toBeInstanceOf(BadRequestException);
@@ -195,7 +208,12 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     const { customers } = buildDbPaymentServices(prisma);
 
     const res: any = await tenantCtx.run(tenantId, () =>
-      customers.applyAdvancePaymentToInvoice(apId, { invoiceId, amount: 33.335 }, customerId),
+      customers.applyAdvancePaymentToInvoice(
+        apId,
+        { invoiceId, amount: 33.335 },
+        customerId,
+        TEST_RECORDER,
+      ),
     );
 
     expect(res.appliedAmount).toBe(33.34);
@@ -213,11 +231,16 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     const { customers } = buildDbPaymentServices(prisma);
 
     await tenantCtx.run(tenantId, () =>
-      customers.applyAdvancePaymentToInvoice(apId, { invoiceId, amount: 0.7 }, customerId),
+      customers.applyAdvancePaymentToInvoice(
+        apId,
+        { invoiceId, amount: 0.7 },
+        customerId,
+        TEST_RECORDER,
+      ),
     );
     expect((await invoiceMoney(prisma, invoiceId)).status).toBe("PARTIAL");
     const res: any = await tenantCtx.run(tenantId, () =>
-      customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId),
+      customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId, TEST_RECORDER),
     );
 
     expect(res.appliedAmount).toBe(0.1);
@@ -242,7 +265,7 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     );
     const apply = (invoiceId: string) =>
       tenantCtx.run(tenantId, () =>
-        customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId),
+        customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId, TEST_RECORDER),
       );
 
     const results = await Promise.allSettled([apply(a), apply(b)]);
@@ -268,7 +291,7 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     );
     const apply = (apId: string) =>
       tenantCtx.run(tenantId, () =>
-        customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId),
+        customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId, TEST_RECORDER),
       );
 
     const results = await Promise.allSettled([apply(ap1), apply(ap2)]);
@@ -304,11 +327,15 @@ describeDb("P5 applyAdvancePaymentToInvoice on a real database", () => {
     const plain = buildDbPaymentServices(prisma);
     const advance = (s: typeof plain) =>
       tenantCtx.run(tenantId, () =>
-        s.customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId),
+        s.customers.applyAdvancePaymentToInvoice(apId, { invoiceId }, customerId, TEST_RECORDER),
       );
     const ledger = (s: typeof plain) =>
       tenantCtx.run(tenantId, () =>
-        s.bookkeeping.recordPayment(invoiceId, { amount: 60, method: "CASH" } as any),
+        s.bookkeeping.recordPayment(
+          invoiceId,
+          { amount: 60, method: "CASH" } as any,
+          TEST_RECORDER,
+        ),
       );
 
     let firstDoneAt = Infinity;

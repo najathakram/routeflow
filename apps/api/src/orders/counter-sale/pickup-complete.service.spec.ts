@@ -56,6 +56,7 @@ import { pickupTenderGroupId } from "./pickup-tender-group";
 /** SA-763r R7: every hand-over tender is written with the order's v5 group id, in the create. */
 const TENDER_GROUP = {
   paymentGroupId: pickupTenderGroupId("ord-1"),
+  by: { via: "COUNTER", userId: "op-1" },
   refDedupe: expect.anything(), // SA-837b: the signed-in user rides every tender (the generic flag)
 };
 

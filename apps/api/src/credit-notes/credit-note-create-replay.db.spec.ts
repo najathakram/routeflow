@@ -9,6 +9,7 @@
  * `jest.db.config.js`.
  */
 import { randomUUID } from "crypto";
+import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { Test } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -227,10 +228,10 @@ describeDb("IF-2c0: keyed, retry-safe credit-note create and apply: real Postgre
     const key = applyKey(s.tenantId, cn.id);
 
     const first = await s.as(() =>
-      svc().applyToInvoice(cn.id, s.invoice.id, undefined, { idempotencyKey: key }),
+      svc().applyToInvoice(cn.id, s.invoice.id, TEST_RECORDER, undefined, { idempotencyKey: key }),
     );
     const second = await s.as(() =>
-      svc().applyToInvoice(cn.id, s.invoice.id, undefined, { idempotencyKey: key }),
+      svc().applyToInvoice(cn.id, s.invoice.id, TEST_RECORDER, undefined, { idempotencyKey: key }),
     );
 
     // Today: the second call is a 400 CREDIT_NOTE_NOT_APPLICABLE (the note is APPLIED), so a client retry after a
@@ -256,7 +257,9 @@ describeDb("IF-2c0: keyed, retry-safe credit-note create and apply: real Postgre
     const aKey = applyKey(s.tenantId, a.id);
     for (let i = 0; i < 2; i++)
       await s.as(() =>
-        svc().applyToInvoice(a.id, s.invoice.id, undefined, { idempotencyKey: aKey }),
+        svc().applyToInvoice(a.id, s.invoice.id, TEST_RECORDER, undefined, {
+          idempotencyKey: aKey,
+        }),
       );
 
     expect(b.id).toBe(a.id);
@@ -273,10 +276,14 @@ describeDb("IF-2c0: keyed, retry-safe credit-note create and apply: real Postgre
     const s = await seed("apply-conflict");
     const cn = await s.as(() => svc().create({ customerId: s.customerId, amount: 30 }));
     const key = applyKey(s.tenantId, cn.id);
-    await s.as(() => svc().applyToInvoice(cn.id, s.invoice.id, 10, { idempotencyKey: key }));
+    await s.as(() =>
+      svc().applyToInvoice(cn.id, s.invoice.id, TEST_RECORDER, 10, { idempotencyKey: key }),
+    );
 
     const err = await s
-      .as(() => svc().applyToInvoice(cn.id, s.invoice.id, 12, { idempotencyKey: key }))
+      .as(() =>
+        svc().applyToInvoice(cn.id, s.invoice.id, TEST_RECORDER, 12, { idempotencyKey: key }),
+      )
       .catch((e: any) => e);
 
     expect(err?.status).toBe(409);
@@ -323,7 +330,7 @@ describeDb("IF-2c0: keyed, retry-safe credit-note create and apply: real Postgre
 
     const err = await s
       .as(() =>
-        svc().applyToInvoice(cn.id, s.invoice.id, undefined, {
+        svc().applyToInvoice(cn.id, s.invoice.id, TEST_RECORDER, undefined, {
           idempotencyKey: applyKey(s.tenantId, cn.id),
           expectedInvoiceUpdatedAt: token,
         }),
@@ -348,7 +355,7 @@ describeDb("IF-2c0: keyed, retry-safe credit-note create and apply: real Postgre
     const inv = await prisma.invoice.findUnique({ where: { id: s.invoice.id } });
 
     await s.as(() =>
-      svc().applyToInvoice(cn.id, s.invoice.id, undefined, {
+      svc().applyToInvoice(cn.id, s.invoice.id, TEST_RECORDER, undefined, {
         expectedInvoiceUpdatedAt: inv!.updatedAt.toISOString(),
       }),
     );
@@ -363,9 +370,13 @@ describeDb("IF-2c0: keyed, retry-safe credit-note create and apply: real Postgre
     const token = s.invoice.updatedAt.toISOString();
     const guards = { idempotencyKey: key, expectedInvoiceUpdatedAt: token };
 
-    const first = await s.as(() => svc().applyToInvoice(cn.id, s.invoice.id, undefined, guards));
+    const first = await s.as(() =>
+      svc().applyToInvoice(cn.id, s.invoice.id, TEST_RECORDER, undefined, guards),
+    );
     // The first apply moved the invoice on, so its token is now stale: a token-first check would 409 the retry.
-    const second = await s.as(() => svc().applyToInvoice(cn.id, s.invoice.id, undefined, guards));
+    const second = await s.as(() =>
+      svc().applyToInvoice(cn.id, s.invoice.id, TEST_RECORDER, undefined, guards),
+    );
 
     expect(second.id).toBe(first.id);
     const pays = await s.creditPayments();
