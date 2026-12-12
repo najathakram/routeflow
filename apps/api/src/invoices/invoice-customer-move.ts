@@ -383,6 +383,36 @@ export interface CustomerMoveFacts {
   filedPeriod: boolean;
 }
 
+/** W-1903: the three facts of a customer a document can be billed to: not removed, not supplier-only, not the walk-in account. */
+export function billableCustomerFacts(f: {
+  deleted: boolean;
+  supplierOnly: boolean;
+  walkIn: boolean;
+}): boolean {
+  return !f.deleted && !f.supplierOnly && !f.walkIn;
+}
+
+/** The columns `isBillableCustomer` reads. */
+export const BILLABLE_CUSTOMER_SELECT = {
+  deletedAt: true,
+  supplierOnly: true,
+  isWalkIn: true,
+} as const;
+
+/** `billableCustomerFacts` over a customer row (null, a missing customer, is not billable): the move's target rule, shared. */
+export function isBillableCustomer(
+  c: { deletedAt?: unknown; supplierOnly?: unknown; isWalkIn?: unknown } | null | undefined,
+): boolean {
+  return (
+    !!c &&
+    billableCustomerFacts({
+      deleted: c.deletedAt != null,
+      supplierOnly: !!c.supplierOnly,
+      walkIn: c.isWalkIn === true,
+    })
+  );
+}
+
 /** W-1913 P3/P4: what the payment rows of a PAID invoice are, any status (`readPaidMoney`). */
 export interface PaidMoneyFacts {
   cardOrOnline: boolean;
@@ -473,8 +503,7 @@ export function customerMoveRefusal(f: CustomerMoveFacts): InvoiceCustomerMoveRe
   )
     return "LINKED_DOCUMENT";
   if (f.claimedCommission > 0) return "COMMISSION_CLAIMED";
-  if (f.target.sameCustomer || f.target.deleted || f.target.supplierOnly || f.target.walkIn)
-    return "TARGET_INVALID";
+  if (f.target.sameCustomer || !billableCustomerFacts(f.target)) return "TARGET_INVALID";
   if (f.target.inactive) return "TARGET_INACTIVE";
   if (f.totalsWouldChange) return "TOTALS_WOULD_CHANGE";
   if (f.filedPeriod) return "FILED_PERIOD";
