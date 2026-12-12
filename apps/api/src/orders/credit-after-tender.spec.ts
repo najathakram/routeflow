@@ -7,7 +7,7 @@ import { creditAfterTender } from "./credit-limit-guard";
  * mocked here) and, on a breach, warns (DARK) or warns + writes ONE idempotent audit row + answers the figures (ENFORCED).
  * Red on master: `creditAfterTender` does not exist.
  */
-type Mode = "block" | "watch" | null; // W-1963: the tenant's credit.limitMode
+type Mode = "block" | "watch" | "off" | null; // W-1963: the tenant's credit.limitMode
 function deps(mode: Mode, opts: { limit?: number | null; audited?: boolean } = {}) {
   const audits: any[] = opts.audited ? [{ id: "a-1" }] : [];
   const db = {
