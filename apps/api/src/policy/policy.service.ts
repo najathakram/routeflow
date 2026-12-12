@@ -210,65 +210,70 @@ export class PolicyService {
     // `Prisma.JsonNull`, never SQL NULL (the column is NOT NULL). The audit meta keeps plain null.
     const stored = value === null ? Prisma.JsonNull : value;
 
-    const row = await this.underWriteLock(tenantId, entry.key, () =>
-      this.prisma.tenantTransaction(async (tx) => {
-        const previous: PolicyValue[] = await this.activeAt(
-          tx,
+    const row = await this.inWriteTx(params, entry.key, scopeId, async (tx, previous) => {
+      // W-1954 A5-api: compare-and-set under the write lock, so two admins cannot both win.
+      if (params.expected != null && hashOfRows(previous) !== params.expected) {
+        throw new ConflictException({
+          statusCode: 409,
+          code: API_ERROR_CODES.FEATURE_INPUTS_CHANGED,
+          message: "Changed by someone else. Nothing was saved. Reload and review again.",
+          cause: "CHANGED",
+        });
+      }
+      const created: PolicyValue = await tx.policyValue.create({
+        data: {
           tenantId,
-          entry.key,
-          params.scopeType,
+          key: entry.key,
+          scopeType: params.scopeType,
           scopeId,
-        );
-        // W-1954 A5-api: compare-and-set under the write lock, so two admins cannot both win.
-        if (params.expected != null && hashOfRows(previous) !== params.expected) {
-          throw new ConflictException({
-            statusCode: 409,
-            code: API_ERROR_CODES.FEATURE_INPUTS_CHANGED,
-            message: "Changed by someone else. Nothing was saved. Reload and review again.",
-            cause: "CHANGED",
-          });
-        }
-        const created: PolicyValue = await tx.policyValue.create({
-          data: {
-            tenantId,
+          value: stored,
+          reason,
+          setById: actor.id,
+          setByName: actor.name,
+        },
+      });
+      if (previous.length > 0) {
+        await tx.policyValue.updateMany({
+          where: { tenantId, id: { in: previous.map((p) => p.id) }, supersededAt: null },
+          data: { supersededAt: new Date(), supersededById: created.id },
+        });
+      }
+      await tx.auditLog.create({
+        data: {
+          tenantId,
+          userId: actor.id,
+          impersonatedBy: actor.impersonatedBy ?? null,
+          action: POLICY_SET_ACTION,
+          entityType: POLICY_AUDIT_ENTITY_TYPE,
+          entityId: created.id,
+          meta: {
             key: entry.key,
             scopeType: params.scopeType,
             scopeId,
-            value: stored,
+            old: (previous[0]?.value ?? null) as Prisma.InputJsonValue,
+            new: value,
             reason,
-            setById: actor.id,
-            setByName: actor.name,
           },
-        });
-        if (previous.length > 0) {
-          await tx.policyValue.updateMany({
-            where: { tenantId, id: { in: previous.map((p) => p.id) }, supersededAt: null },
-            data: { supersededAt: new Date(), supersededById: created.id },
-          });
-        }
-        await tx.auditLog.create({
-          data: {
-            tenantId,
-            userId: actor.id,
-            impersonatedBy: actor.impersonatedBy ?? null,
-            action: POLICY_SET_ACTION,
-            entityType: POLICY_AUDIT_ENTITY_TYPE,
-            entityId: created.id,
-            meta: {
-              key: entry.key,
-              scopeType: params.scopeType,
-              scopeId,
-              old: (previous[0]?.value ?? null) as Prisma.InputJsonValue,
-              new: value,
-              reason,
-            },
-          },
-        });
-        return created;
-      }),
-    );
+        },
+      });
+      return created;
+    });
     this.invalidate(tenantId);
     return row;
+  }
+
+  /** One write: the `policy-write` lock, then a transaction that has read the active rows at this (key, scope). */
+  private inWriteTx<T>(
+    params: { tenantId: string; scopeType: PolicyScopeType },
+    key: string,
+    scopeId: string | null,
+    fn: (tx: Prisma.TransactionClient, active: PolicyValue[]) => Promise<T>,
+  ): Promise<T> {
+    return this.underWriteLock(params.tenantId, key, () =>
+      this.prisma.tenantTransaction(async (tx) =>
+        fn(tx, await this.activeAt(tx, params, key, scopeId)),
+      ),
+    );
   }
 
   /** The first checks of every write, in order: actor kind, tenant, key, scope, reason. */
@@ -306,13 +311,12 @@ export class PolicyService {
 
   private async activeAt(
     db: Pick<Prisma.TransactionClient, "policyValue">,
-    tenantId: string,
+    at: { tenantId: string; scopeType: PolicyScopeType },
     key: string,
-    scopeType: PolicyScopeType,
     scopeId: string | null,
   ) {
     return db.policyValue.findMany({
-      where: { tenantId, key, scopeType, scopeId, supersededAt: null },
+      where: { tenantId: at.tenantId, key, scopeType: at.scopeType, scopeId, supersededAt: null },
       orderBy: { createdAt: "desc" },
     });
   }
@@ -324,13 +328,7 @@ export class PolicyService {
    */
   async previewSet(params: Omit<SetPolicyParams, "expected">) {
     const { entry, scopeId, value } = await this.checkSet(params);
-    const active = await this.activeAt(
-      this.prisma,
-      params.tenantId,
-      entry.key,
-      params.scopeType,
-      scopeId,
-    );
+    const active = await this.activeAt(this.prisma, params, entry.key, scopeId);
     const before = (active[0]?.value ?? null) as unknown;
     const unchanged = active.length > 0 && JSON.stringify(before) === JSON.stringify(value);
     return {
@@ -353,7 +351,7 @@ export class PolicyService {
   ): Promise<string> {
     const entry = this.requireEntry(key);
     const id = this.requireScope(entry, scopeType, scopeId);
-    return hashOfRows(await this.activeAt(this.prisma, tenantId, entry.key, scopeType, id));
+    return hashOfRows(await this.activeAt(this.prisma, { tenantId, scopeType }, entry.key, id));
   }
 
   /**
@@ -365,48 +363,39 @@ export class PolicyService {
     const { entry, scopeId, reason } = this.checkWrite(params);
     const { tenantId, actor } = params;
 
-    const row = await this.underWriteLock(tenantId, entry.key, () =>
-      this.prisma.tenantTransaction(async (tx) => {
-        const active: PolicyValue[] = await this.activeAt(
-          tx,
+    const row = await this.inWriteTx(params, entry.key, scopeId, async (tx, active) => {
+      if (active.length === 0) {
+        throw new NotFoundException({
+          statusCode: 404,
+          code: "POLICY_NOT_SET",
+          message: `Policy "${entry.key}" has no value at this scope.`,
+        });
+      }
+      const supersededAt = new Date();
+      await tx.policyValue.updateMany({
+        where: { tenantId, id: { in: active.map((a) => a.id) }, supersededAt: null },
+        data: { supersededAt },
+      });
+      await tx.auditLog.create({
+        data: {
           tenantId,
-          entry.key,
-          params.scopeType,
-          scopeId,
-        );
-        if (active.length === 0) {
-          throw new NotFoundException({
-            statusCode: 404,
-            code: "POLICY_NOT_SET",
-            message: `Policy "${entry.key}" has no value at this scope.`,
-          });
-        }
-        const supersededAt = new Date();
-        await tx.policyValue.updateMany({
-          where: { tenantId, id: { in: active.map((a) => a.id) }, supersededAt: null },
-          data: { supersededAt },
-        });
-        await tx.auditLog.create({
-          data: {
-            tenantId,
-            userId: actor.id,
-            impersonatedBy: actor.impersonatedBy ?? null,
-            action: POLICY_CLEAR_ACTION,
-            entityType: POLICY_AUDIT_ENTITY_TYPE,
-            entityId: active[0].id,
-            meta: {
-              key: entry.key,
-              scopeType: params.scopeType,
-              scopeId,
-              old: active[0].value as Prisma.InputJsonValue,
-              new: null,
-              reason,
-            },
+          userId: actor.id,
+          impersonatedBy: actor.impersonatedBy ?? null,
+          action: POLICY_CLEAR_ACTION,
+          entityType: POLICY_AUDIT_ENTITY_TYPE,
+          entityId: active[0].id,
+          meta: {
+            key: entry.key,
+            scopeType: params.scopeType,
+            scopeId,
+            old: active[0].value as Prisma.InputJsonValue,
+            new: null,
+            reason,
           },
-        });
-        return { ...active[0], supersededAt, supersededById: null };
-      }),
-    );
+        },
+      });
+      return { ...active[0], supersededAt, supersededById: null };
+    });
     this.invalidate(tenantId);
     return row;
   }
