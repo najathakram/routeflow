@@ -1,3 +1,6 @@
+import * as React from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
@@ -72,5 +75,23 @@ describe("CostingMethodCard: one toast per failed save", () => {
       variant: "error",
     });
     expect(global).not.toHaveBeenCalled();
+  });
+
+  it("StrictMode: a failed save puts the saved method back in the picker", async () => {
+    patch.mockRejectedValue(refusal(500, {}));
+    const queryClient = queryClientWithGlobalErrorToast(jest.fn());
+    // Plain render: renderWithProviders' wrapper hides StrictMode's second effect pass.
+    render(
+      <QueryClientProvider client={queryClient}>
+        <React.StrictMode>
+          <CostingMethodCard product={product} canEdit />
+        </React.StrictMode>
+      </QueryClientProvider>,
+    );
+    await userEvent.selectOptions(screen.getByRole("combobox"), "LAST_COST");
+    await waitFor(() => expect(local).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("AVCO"),
+    );
   });
 });
