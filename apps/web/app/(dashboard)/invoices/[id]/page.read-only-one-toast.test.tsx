@@ -1,7 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { MutationCache, QueryClient } from "@tanstack/react-query";
-import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import { refusal } from "@/test-utils/global-error-toast";
 import { handleMutationError } from "@/lib/mutation-error-toast";
@@ -151,7 +151,16 @@ const clientWithPayNow = () =>
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
 
-const expectOneGlobalPayNow = () => {
+/** The mutation has settled AND the observer's per-call onError (notified a tick later) has run. */
+const settled = async (queryClient: QueryClient) => {
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+};
+
+const expectOneGlobalPayNow = async (queryClient: QueryClient) => {
+  await settled(queryClient);
   expect(mockGlobalToast).toHaveBeenCalledTimes(1);
   expect(mockGlobalToast.mock.calls[0][0]).toMatchObject({
     variant: "warning",
@@ -171,42 +180,46 @@ describe("invoices/[id]: a READ_ONLY refusal is one toast with Pay now (W-1942b)
   it("the payment edit save", async () => {
     seedSession("TENANT_ADMIN");
     mockPatch.mockRejectedValueOnce(READ_ONLY());
-    renderWithProviders(<InvoiceDetailPage />, { queryClient: clientWithPayNow() });
+    const queryClient = clientWithPayNow();
+    renderWithProviders(<InvoiceDetailPage />, { queryClient });
     fireEvent.click(screen.getAllByTitle("Edit payment")[0]);
     fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
-    expectOneGlobalPayNow();
+    await expectOneGlobalPayNow(queryClient);
   });
 
   it("the row Void of a payment", async () => {
     seedSession("TENANT_ADMIN");
     mockInvoiceStatus = "PAID";
     mockPatch.mockRejectedValueOnce(READ_ONLY());
-    renderWithProviders(<InvoiceDetailPage />, { queryClient: clientWithPayNow() });
+    const queryClient = clientWithPayNow();
+    renderWithProviders(<InvoiceDetailPage />, { queryClient });
     fireEvent.click(screen.getByTitle("Void payment"));
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
-    expectOneGlobalPayNow();
+    await expectOneGlobalPayNow(queryClient);
   });
 
   it("the payment delete (Void payment dialog)", async () => {
     seedSession("TENANT_ADMIN");
     mockWithCash = true;
     mockDelete.mockRejectedValueOnce(READ_ONLY());
-    renderWithProviders(<InvoiceDetailPage />, { queryClient: clientWithPayNow() });
+    const queryClient = clientWithPayNow();
+    renderWithProviders(<InvoiceDetailPage />, { queryClient });
     const titles = screen.getAllByTitle("Void payment");
     fireEvent.click(titles[titles.length - 1]); // the cash row: a confirm dialog, then the DELETE
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Void payment" }));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
-    expectOneGlobalPayNow();
+    await expectOneGlobalPayNow(queryClient);
   });
 
   it("Void invoice", async () => {
     seedSession("TENANT_ADMIN");
     mockPost.mockRejectedValueOnce(READ_ONLY());
-    renderWithProviders(<InvoiceDetailPage />, { queryClient: clientWithPayNow() });
+    const queryClient = clientWithPayNow();
+    renderWithProviders(<InvoiceDetailPage />, { queryClient });
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(await screen.findByRole("menuitem", { name: /void invoice/i }));
@@ -216,6 +229,46 @@ describe("invoices/[id]: a READ_ONLY refusal is one toast with Pay now (W-1942b)
     );
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-    expectOneGlobalPayNow();
+    await expectOneGlobalPayNow(queryClient);
+  });
+});
+
+describe("invoices/[id]: a live-return void refusal is one toast with View return (W-1957)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockInvoiceStatus = "PARTIALLY_PAID";
+    mockWithCash = false;
+  });
+  afterEach(() => seedSession(null));
+
+  it("Void invoice refused 409 INVOICE_HAS_LIVE_RETURN_CREDIT: the page toasts once, the app-wide handler stays off", async () => {
+    seedSession("TENANT_ADMIN");
+    mockPost.mockRejectedValueOnce(
+      refusal(409, {
+        code: API_ERROR_CODES.INVOICE_HAS_LIVE_RETURN_CREDIT,
+        message: "RAW SERVER TEXT",
+        returnId: "ret-1",
+      }),
+    );
+    const queryClient = clientWithPayNow();
+    renderWithProviders(<InvoiceDetailPage />, { queryClient });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    await user.click(screen.getByRole("button", { name: "More actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: /void invoice/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(
+      Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "Void invoice")!,
+    );
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    await settled(queryClient);
+    expect(mockToast).toHaveBeenCalledTimes(1);
+    expect(mockToast.mock.calls[0][0]).toMatchObject({
+      title: "Couldn't void this invoice",
+      variant: "error",
+      action: { label: "View return" },
+    });
+    expect(JSON.stringify(mockToast.mock.calls[0][0])).not.toContain("RAW SERVER TEXT");
+    expect(mockGlobalToast).not.toHaveBeenCalled();
   });
 });
