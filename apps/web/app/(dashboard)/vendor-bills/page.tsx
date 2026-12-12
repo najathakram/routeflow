@@ -1267,8 +1267,11 @@ function InventoryPurchasesTab() {
         <div data-kpi-cell className={KPI_CELL + " order-2"}>
           <StatTile
             label="Due This Week"
-            value={fmt(kpis.dueThisWeekAmount)}
-            hint={`${kpis.dueThisWeekCount} bill${kpis.dueThisWeekCount === 1 ? "" : "s"} due in 7 days`}
+            value={today ? fmt(kpis.dueThisWeekAmount) : "—"}
+            hint={
+              today &&
+              `${kpis.dueThisWeekCount} bill${kpis.dueThisWeekCount === 1 ? "" : "s"} due in 7 days`
+            }
             money
             ring={kpis.dueThisWeekCount > 0 ? "warning" : undefined}
           />

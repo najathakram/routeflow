@@ -23,8 +23,10 @@ jest.mock("@/lib/api-client", () => ({
 jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
 jest.mock("@/lib/tenant-timezone", () => ({
   ...jest.requireActual("@/lib/tenant-timezone"),
-  useTenantToday: () => "2026-12-12",
+  useTenantToday: () => mockToday,
 }));
+
+let mockToday: string | undefined = "2026-12-12";
 
 const mockUseBills = jest.fn();
 jest.mock("@/lib/api/vendor-bills", () => ({
@@ -57,11 +59,13 @@ function bill(n: string, dueDay: string, total: number, status = "RECEIVED") {
 }
 
 function show(bills: ReturnType<typeof bill>[]) {
-  mockUseBills.mockImplementation(() => ({
+  // One stable answer, as the query cache gives: only the day changes between renders.
+  const answer = {
     data: { data: bills, meta: { total: bills.length, page: 1, limit: 999, totalPages: 1 } },
     isLoading: false,
     isError: false,
-  }));
+  };
+  mockUseBills.mockImplementation(() => answer);
   return renderWithProviders(<ExpensesPage />);
 }
 
@@ -70,6 +74,7 @@ const tile = (label: string) => screen.getByText(label).parentElement as HTMLEle
 describe("Supplier bills: tiles and Overdue on the business's day", () => {
   beforeEach(() => {
     mockUseBills.mockReset();
+    mockToday = "2026-12-12";
     jest.useFakeTimers({
       now: new Date("2026-12-13T03:00:00Z"),
       doNotFake: [
@@ -91,10 +96,12 @@ describe("Supplier bills: tiles and Overdue on the business's day", () => {
     expect(within(tile("Open bills")).getByText("1 bill unpaid")).toBeInTheDocument();
   });
 
-  it("a bill due today is not overdue; a bill due yesterday is", () => {
+  it("a bill due today is not overdue; a bill due yesterday is, unless void or paid", () => {
     const { container } = show([
       bill("B-TODAY", "2026-12-12", 10),
       bill("B-YDAY", "2026-12-11", 20),
+      bill("B-VOID", "2026-12-11", 30, "VOID"),
+      bill("B-PAID", "2026-12-11", 40, "PAID"),
     ]);
     const cards = within(container.querySelector("ul.md\\:hidden") as HTMLElement).getAllByRole(
       "listitem",
@@ -104,16 +111,32 @@ describe("Supplier bills: tiles and Overdue on the business's day", () => {
       const of = (n: string) => group.find((el) => within(el).queryByText(n)) as HTMLElement;
       expect(within(of("B-TODAY")).queryByText("Overdue")).toBeNull();
       expect(within(of("B-YDAY")).getByText("Overdue")).toBeInTheDocument();
+      expect(within(of("B-VOID")).queryByText("Overdue")).toBeNull();
+      expect(within(of("B-PAID")).queryByText("Overdue")).toBeNull();
     }
   });
 
-  it("Due This Week counts today through the seventh day", () => {
+  it("Due This Week counts today through the seventh day, never a late, void or paid bill", () => {
     show([
+      bill("B-LATE", "2026-12-11", 500),
+      bill("B-VOID", "2026-12-14", 600, "VOID"),
+      bill("B-PAID", "2026-12-14", 700, "PAID"),
       bill("B-D0", "2026-12-12", 64.2),
       bill("B-D7", "2026-12-19", 31.75),
       bill("B-D8", "2026-12-20", 18.6),
     ]);
     expect(within(tile("Due This Week")).getByText("$95.95")).toBeInTheDocument();
     expect(within(tile("Due This Week")).getByText("2 bills due in 7 days")).toBeInTheDocument();
+  });
+
+  it("Due This Week claims no figure until the business's day is known, then counts", () => {
+    mockToday = undefined;
+    const { rerender } = show([bill("B-D3", "2026-12-15", 500)]);
+    expect(within(tile("Due This Week")).getByText("—")).toBeInTheDocument();
+    expect(within(tile("Due This Week")).queryByText(/due in 7 days/)).toBeNull();
+    mockToday = "2026-12-12";
+    rerender(<ExpensesPage />);
+    expect(within(tile("Due This Week")).getByText("$500.00")).toBeInTheDocument();
+    expect(within(tile("Due This Week")).getByText("1 bill due in 7 days")).toBeInTheDocument();
   });
 });
