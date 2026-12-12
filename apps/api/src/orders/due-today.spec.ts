@@ -33,14 +33,31 @@ describe("readDueToday", () => {
       status: { notIn: ["DRAFT", "CANCELLED"] },
     });
   });
+  const row = (status: string, shippedAt: Date | null = null, fulfillPath = "SHIP") => ({
+    status,
+    fulfillPath,
+    shippedAt,
+  });
   it("done, refused and to go", async () => {
     const { db } = fake([
-      { status: "DELIVERED", fulfillPath: "ROUTE", shippedAt: null },
-      { status: "CONFIRMED", fulfillPath: "SHIP", shippedAt: new Date() },
-      { status: "REFUSED", fulfillPath: "ROUTE", shippedAt: null },
-      { status: "CONFIRMED", fulfillPath: "ROUTE", shippedAt: null },
+      row("DELIVERED", null, "ROUTE"),
+      row("OUT_FOR_DELIVERY", new Date()),
+      row("REFUSED", null, "ROUTE"),
+      row("CONFIRMED", null, "ROUTE"),
     ]);
     expect(await readDueToday(db, null, NOW)).toEqual({ due: 4, done: 2, refused: 1, toGo: 1 });
+  });
+  it("a SHIP order unmarked shipped (CONFIRMED, shippedAt kept) is still to go", async () => {
+    const { db } = fake([row("CONFIRMED", new Date()), row("CONFIRMED", null, "ROUTE")]);
+    expect(await readDueToday(db, null, NOW)).toEqual({ due: 2, done: 0, refused: 0, toGo: 2 });
+  });
+  it("a REFUSED SHIP order with shippedAt counts as refused only", async () => {
+    const { db } = fake([row("REFUSED", new Date())]);
+    expect(await readDueToday(db, null, NOW)).toEqual({ due: 1, done: 0, refused: 1, toGo: 0 });
+  });
+  it("an OUT_FOR_DELIVERY SHIP order with the carrier is done", async () => {
+    const { db } = fake([row("OUT_FOR_DELIVERY", new Date())]);
+    expect(await readDueToday(db, null, NOW)).toEqual({ due: 1, done: 1, refused: 0, toGo: 0 });
   });
   it("nothing due is all zeros", async () => {
     expect(await readDueToday(fake([]).db, null, NOW)).toEqual({

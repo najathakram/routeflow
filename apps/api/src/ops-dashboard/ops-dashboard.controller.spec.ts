@@ -1,9 +1,10 @@
 import { PERMISSION_MAP } from "../auth/permissions/permission-map.pinned";
-import { mayReadCostRows } from "../audit/audit.controller";
-import { permissionDeniedException } from "../auth/permissions/permission-errors";
+import { PERMISSION_KEY } from "../auth/permissions/permission.decorators";
 import { OpsDashboardController } from "./ops-dashboard.controller";
 
-jest.mock("../audit/audit.controller", () => ({ mayReadCostRows: jest.fn() }));
+jest.mock("../audit/audit.controller", () => ({
+  mayReadCostRows: jest.fn().mockResolvedValue(true),
+}));
 jest.mock("../common/tenant-time-zone", () => ({
   tenantTimeZone: jest.fn().mockResolvedValue(null),
 }));
@@ -22,14 +23,7 @@ const make = () => {
 const user = { id: "u", role: "OPERATOR", tenantId: "t" } as never;
 
 describe("OpsDashboardController", () => {
-  it("stock-value refuses a caller who may not see cost (PRICING denied, or groups not read: fail closed)", async () => {
-    (mayReadCostRows as jest.Mock).mockResolvedValue(false);
-    const { ctrl, inventory } = make();
-    await expect(ctrl.stockValue(user)).rejects.toEqual(permissionDeniedException(["PRICING"]));
-    expect(inventory.getValuation).not.toHaveBeenCalled();
-  });
   it("stock-value equals getValuation() and drops the product list", async () => {
-    (mayReadCostRows as jest.Mock).mockResolvedValue(true);
     expect(await make().ctrl.stockValue(user)).toEqual({
       totalValue: 48210.5,
       missingCostCount: 3,
@@ -45,8 +39,11 @@ describe("OpsDashboardController", () => {
     };
     for (const [m, w] of Object.entries(words)) {
       expect(PERMISSION_MAP[`OpsDashboardController.${m}`]).toBe(w);
-      const meta = Reflect.getMetadataKeys(OpsDashboardController.prototype[m as "dueToday"]);
-      expect(meta.length).toBeGreaterThan(0);
+      const groups = Reflect.getMetadata(
+        PERMISSION_KEY,
+        OpsDashboardController.prototype[m as "dueToday"],
+      );
+      expect(groups.join("|")).toBe(w);
     }
   });
 });

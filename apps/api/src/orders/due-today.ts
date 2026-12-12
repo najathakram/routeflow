@@ -25,7 +25,10 @@ export async function readDueToday(
   });
   const refused = rows.filter((o) => o.status === "REFUSED").length;
   const done = rows.filter(
-    (o) => o.status === "DELIVERED" || (o.fulfillPath === "SHIP" && o.shippedAt != null),
+    (o) =>
+      o.status === "DELIVERED" ||
+      // currently with the carrier: an unmarked order goes back to CONFIRMED and keeps shippedAt
+      (o.fulfillPath === "SHIP" && o.status === "OUT_FOR_DELIVERY" && o.shippedAt != null),
   ).length;
   return { due: rows.length, done, refused, toGo: rows.length - done - refused };
 }
