@@ -55,8 +55,8 @@ export function UngroupedInvoiceNote({
   if (!staff || lineGrouping || data?.showCategorySections !== true) return null;
   return (
     <p data-testid="ungrouped-invoice-note" className="text-sm text-navy/70">
-      The lines on this invoice aren't grouped by category. The grouping setting applies only to new
-      invoices, not to earlier or imported ones.
+      The lines on this invoice aren&apos;t grouped by category. The grouping setting applies only
+      to new invoices, not to earlier or imported ones.
     </p>
   );
 }
