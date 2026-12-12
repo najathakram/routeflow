@@ -1,6 +1,6 @@
 import { ConflictException, Logger } from "@nestjs/common";
 import { assertWithinCreditLimit } from "./credit-limit-guard";
-import { judgeCreditAt } from "./credit-sites";
+import { creditBeforeMove, judgeCreditAt, judgeCreditMove } from "./credit-sites";
 
 /**
  * W-1963 C2: under watch the audit record never fails the write (it runs under a savepoint and a failure is logged once);
@@ -68,10 +68,14 @@ describe("the Watch record is best-effort", () => {
     expect(db.sql.filter((q) => q.startsWith("ROLLBACK TO SAVEPOINT"))).toHaveLength(1);
     expect(db.sql.some((q) => q.startsWith("RELEASE"))).toBe(false);
     expect(logged).toHaveBeenCalledTimes(1);
+    expect(logged.mock.calls[0]).toHaveLength(1); // exactly one argument: a string, never the error object
+    expect(typeof logged.mock.calls[0][0]).toBe("string");
     const line = String(logged.mock.calls[0][0]);
+    expect(line).not.toContain("insert refused"); // never the error's message
     expect(line).toContain("site=order.rehome");
     expect(line).toContain("entity=Order:order-1");
     expect(line).toContain("tenant=tenant-1");
+    expect(line).toContain("error=Error");
     expect(line).not.toMatch(/limit|counted|\b50\b|\b60\b/); // no figures
   });
 
@@ -80,6 +84,26 @@ describe("the Watch record is best-effort", () => {
     await judgeCreditAt("order.rehome", ctx(db, "watch") as never, facts());
     expect(db.auditLog.create).toHaveBeenCalledTimes(1);
     expect(db.sql.some((q) => q.startsWith("RELEASE SAVEPOINT"))).toBe(true);
+    expect(logged).not.toHaveBeenCalled();
+  });
+
+  it("watch: the log line carries a Postgres code when there is one, never the message", async () => {
+    const err = Object.assign(new Error("duplicate key value violates unique constraint (acme)"), {
+      code: "23505",
+    });
+    const db = tx({ insert: jest.fn().mockRejectedValue(err) });
+    await judgeCreditAt("order.rehome", ctx(db, "watch") as never, facts());
+    const line = String(logged.mock.calls[0][0]);
+    expect(line).toContain("error=23505");
+    expect(line).not.toContain("acme");
+  });
+
+  it("watch with no raw client (no savepoint possible): the insert error is rethrown, not swallowed", async () => {
+    const db = tx();
+    delete (db as { $executeRaw?: unknown }).$executeRaw;
+    await expect(
+      judgeCreditAt("order.rehome", ctx(db, "watch") as never, facts()),
+    ).rejects.toThrow();
     expect(logged).not.toHaveBeenCalled();
   });
 
@@ -120,5 +144,45 @@ describe("a move is judged like a new order", () => {
   it("a zero or negative move onto an over-limit customer is not judged", async () => {
     await expect(guard(150, 0)).resolves.toBeUndefined();
     await expect(guard(150, -20)).resolves.toBeUndefined();
+  });
+});
+
+describe("a customer move records only the exposure it really added", () => {
+  const move = (db: ReturnType<typeof tx>, before: number | undefined) =>
+    judgeCreditMove("order.rehome", ctx(db, "watch") as never, before, {
+      customerId: "cust-1",
+      ref: "cust-1",
+      entity: { type: "Order", id: "order-1" },
+      principal: OPERATOR,
+    });
+
+  it("it added a positive amount and the customer is over after it: recorded", async () => {
+    const db = tx({ limit: 50, counted: 60 });
+    await expect(move(db, 0)).resolves.toBe("watch");
+    expect(db.auditLog.create).toHaveBeenCalledTimes(1);
+  });
+  it("it added nothing (a PAID or VOID invoice): not judged, nothing recorded, even over the limit", async () => {
+    const db = tx({ limit: 50, counted: 60 });
+    await expect(move(db, 60)).resolves.toBe("allow");
+    expect(db.auditLog.create).not.toHaveBeenCalled();
+  });
+  it("exposure after the move exactly equal to the limit is not over: nothing recorded", async () => {
+    const db = tx({ limit: 60, counted: 60 });
+    await expect(move(db, 0)).resolves.toBe("allow");
+    expect(db.auditLog.create).not.toHaveBeenCalled();
+  });
+  it("one cent over the limit is recorded", async () => {
+    const db = tx({ limit: 59.99, counted: 60 });
+    await expect(move(db, 0)).resolves.toBe("watch");
+  });
+  it("unset or off: no exposure is read before or after (merge and move)", async () => {
+    for (const mode of [undefined, { stored: "off", applied: true, mode: "off" }, false] as const) {
+      const db = tx();
+      for (const site of ["customer.merge", "order.rehome"] as const)
+        await expect(creditBeforeMove(site, db, mode as never, "cust-1")).resolves.toBeUndefined();
+      await expect(move(db, undefined)).resolves.toBe("allow");
+      expect(db.invoice.findMany).not.toHaveBeenCalled();
+      expect(db.order.findMany).not.toHaveBeenCalled();
+    }
   });
 });

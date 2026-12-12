@@ -25,12 +25,12 @@ describeDb("W-1963 C2: a customer move records an over-limit take - real Postgre
 
   const setup = async (
     mode: "watch" | "block" | null,
-    opts: { limit?: number; alreadyOwes?: number } = {},
+    opts: { limit?: number; alreadyOwes?: number; status?: string; withOrder?: boolean } = {},
   ) => {
     const { prisma } = h.ctx;
     const s = await h.seed("mv", {
-      status: "DRAFT",
-      withOrder: true,
+      status: opts.status ?? "DRAFT",
+      withOrder: opts.withOrder ?? true,
       lines: [{ qty: 2, unitPrice: 50, subtotal: 100 }],
     });
     n += 1;
@@ -152,5 +152,26 @@ describeDb("W-1963 C2: a customer move records an over-limit take - real Postgre
         where: { tenantId: f.s.tenantId, action: "invoice.customer-changed" },
       }),
     ).toBe(1);
+  });
+
+  it("a VOID invoice adds no exposure: moved onto an over-limit customer it records nothing", async () => {
+    const v = await setup("watch", { status: "VOID", withOrder: false, alreadyOwes: 50 });
+    await v.move();
+    expect(
+      (await h.ctx.prisma.invoice.findUniqueOrThrow({ where: { id: v.s.inv.id } })).customerId,
+    ).toBe(v.target.id); // the move landed
+    expect(await v.rows()).toHaveLength(0);
+  });
+
+  it("exposure after the move exactly equal to the limit is not over: nothing recorded", async () => {
+    const e = await setup("watch", { limit: 100 }); // the moved sale is 100
+    await e.move();
+    expect(await e.rows()).toHaveLength(0);
+  });
+
+  it("one cent over the limit records", async () => {
+    const e = await setup("watch", { limit: 99.99 });
+    await e.move();
+    expect(await e.rows()).toHaveLength(1);
   });
 });

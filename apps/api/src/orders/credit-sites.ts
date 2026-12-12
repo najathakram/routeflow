@@ -161,6 +161,22 @@ export async function resolveCreditModeAmbient(deps: CreditModeDeps): Promise<Re
     : { stored: null, applied: true, mode: "unset" };
 }
 
+/**
+ * The mode for a caller whose collaborators are optional (a thin construction in a spec): unwired or unreadable = `undefined`
+ * = not judged, and the write is never affected.
+ */
+export async function resolveCreditModeIfWired(
+  deps: Omit<CreditModeDeps, "entitlements"> & { entitlements?: CreditModeDeps["entitlements"] },
+  tenantId: string,
+): Promise<ResolvedCreditMode | undefined> {
+  if (!deps.policies || !deps.entitlements) return undefined;
+  try {
+    return await resolveCreditMode(deps as CreditModeDeps, tenantId);
+  } catch {
+    return undefined;
+  }
+}
+
 // ─── The one refusal builder ──────────────────────────────────────────────────────────────────────
 
 /** Only office staff see the limit and what is counted toward it. A driver, a buyer and a cron do not. */
@@ -392,6 +408,14 @@ export async function judgeCreditPoint(
 
 const watchLogger = new Logger("CreditWatch");
 
+/** A Prisma `code` or a Postgres SQLSTATE if there is one, else the error's `name`: never its message. */
+function errorKindOf(err: unknown): string {
+  const e = err as { code?: unknown; name?: unknown; cause?: { code?: unknown } } | null;
+  const code = e?.code ?? e?.cause?.code;
+  const kind = typeof code === "string" || typeof code === "number" ? String(code) : e?.name;
+  return typeof kind === "string" && /^[\w.-]{1,64}$/.test(kind) ? kind : "unknown";
+}
+
 /** Where a record is written: the write's own transaction, or a prisma that opens a short one. */
 type RecordPrisma = object;
 type RecordVia = { tx: unknown } | RecordPrisma;
@@ -441,10 +465,11 @@ export async function recordCreditWatch(
     });
   };
   const logFailure = (err: unknown) =>
-    // The one count of a lost record (no metrics counter exists): no figures, no customer names.
+    // The one count of a lost record (no metrics counter exists): ONE string, no figures, no customer names, and never the
+    // error's message or object (a driver message can quote the row): only its code or name.
     watchLogger.error(
-      `credit watch record failed (the write is saved): site=${hit.site} entity=${entity.type}:${entity.id} tenant=${hit.tenantId ?? "-"}`,
-      err,
+      `credit watch record failed (the write is saved): site=${hit.site} entity=${entity.type}:${entity.id} ` +
+        `tenant=${hit.tenantId ?? "-"} error=${errorKindOf(err)}`,
     );
   if ("tx" in via) {
     if (!opts.bestEffort) return write(via.tx);
@@ -452,13 +477,15 @@ export async function recordCreditWatch(
     // insert runs under a SAVEPOINT: only it is rolled back. A conflict (40001/40P01) is the write's own and propagates.
     const db = via.tx as { $executeRaw?: (s: TemplateStringsArray) => Promise<unknown> };
     const hasSavepoint = typeof db.$executeRaw === "function";
-    if (hasSavepoint) await db.$executeRaw!`SAVEPOINT credit_watch_record`;
+    // No savepoint to roll back to (no raw client): swallowing would leave a poisoned transaction, so the insert error stands.
+    if (!hasSavepoint) return write(via.tx);
+    await db.$executeRaw!`SAVEPOINT credit_watch_record`;
     try {
       await write(via.tx);
-      if (hasSavepoint) await db.$executeRaw!`RELEASE SAVEPOINT credit_watch_record`;
+      await db.$executeRaw!`RELEASE SAVEPOINT credit_watch_record`;
     } catch (err) {
       if (txConflictState(err)) throw err;
-      if (hasSavepoint) await db.$executeRaw!`ROLLBACK TO SAVEPOINT credit_watch_record`; // fails: the tx is unusable, so it propagates
+      await db.$executeRaw!`ROLLBACK TO SAVEPOINT credit_watch_record`; // fails: the tx is unusable, so it propagates
       logFailure(err);
     }
     return;
@@ -475,4 +502,33 @@ export async function recordCreditWatch(
 /** What a customer's exposure is right now (a merge reads the secondary's before moving it). */
 export async function creditCountedOf(db: unknown, customerId: string): Promise<number> {
   return roundMoney((await loadCreditExposure(db as never, customerId, {})).counted);
+}
+
+/**
+ * A correction that moves exposure onto a customer (a customer move): the exposure BEFORE the writes, read on the write's own
+ * transaction, or `undefined` when the site does nothing under this mode (nothing is read then).
+ */
+export async function creditBeforeMove(
+  site: CreditSiteName,
+  db: unknown,
+  check: CreditCheck,
+  customerId: string,
+): Promise<number | undefined> {
+  return creditSiteActs(site, check) ? creditCountedOf(db, customerId) : undefined;
+}
+
+/**
+ * Judge a move AFTER its writes: what it really added is the exposure now minus `before`, rounded. Judged (and recorded) only when
+ * that is positive and the customer is over the limit after it; a move that adds nothing (a PAID or VOID invoice) is never judged.
+ */
+export async function judgeCreditMove(
+  site: CreditSiteName,
+  ctx: CreditJudgeCtx,
+  before: number | undefined,
+  facts: Omit<CreditFacts, "projectedTotal" | "moved">,
+): Promise<CreditVerdict> {
+  if (before === undefined) return "allow";
+  const added = roundMoney((await creditCountedOf(ctx.db, facts.customerId)) - before);
+  if (added <= 0) return "allow";
+  return judgeCreditAt(site, ctx, { ...facts, projectedTotal: added, moved: true });
 }

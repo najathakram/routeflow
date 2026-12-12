@@ -21,7 +21,12 @@ import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { EntitlementsService } from "../billing/entitlements.service";
-import { judgeCreditAt, resolveCreditMode, type ResolvedCreditMode } from "../orders/credit-sites";
+import {
+  creditBeforeMove,
+  judgeCreditMove,
+  resolveCreditModeIfWired,
+  type ResolvedCreditMode,
+} from "../orders/credit-sites";
 import { PolicyService } from "../policy/policy.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { assertChangeCustomerOn } from "./change-customer-switch";
@@ -967,20 +972,6 @@ export class InvoiceCustomerMove {
 
   private readonly logger = new Logger(InvoiceCustomerMove.name);
 
-  /** The mode, resolved BEFORE the transaction; unreadable or unwired reads as not judged. */
-  private async creditModeForMove(tenantId: string) {
-    if (!this.policies || !this.entitlements) return undefined;
-    try {
-      const logger = this.logger;
-      return await resolveCreditMode(
-        { prisma: this.prisma, entitlements: this.entitlements, logger, policies: this.policies },
-        tenantId,
-      );
-    } catch {
-      return undefined;
-    }
-  }
-
   async move(id: string, dto: ChangeInvoiceCustomerDto, user: JwtPayload) {
     const tenantId = iGate.tenantId(this.prisma);
     // W-1954 A3: the switch is read first (nothing else is read for a refused request); SUPER_ADMIN and an exact Undo pass.
@@ -1009,7 +1000,15 @@ export class InvoiceCustomerMove {
       }),
       channel: "STAFF",
     });
-    const creditCheck = await this.creditModeForMove(tenantId);
+    const creditCheck = await resolveCreditModeIfWired(
+      {
+        prisma: this.prisma,
+        entitlements: this.entitlements,
+        logger: this.logger,
+        policies: this.policies,
+      },
+      tenantId,
+    );
     const write = (tx: any) =>
       this.writeMove(tx, tenantId, id, dto, user, pre, restriction, creditCheck);
     // W-1913 PR-B: the response carries the id of the move it just wrote (`customerMoveId`), which Undo names as `undoOf`.
@@ -1065,6 +1064,8 @@ export class InvoiceCustomerMove {
         });
       const lockedRefusal = customerMoveRefusal(now.facts);
       if (lockedRefusal) refusalError(lockedRefusal, now.inv.status, now.facts);
+      // W-1963 C2: the new customer's exposure BEFORE any write below (nothing is read when the mode does not act).
+      const creditBefore = await creditBeforeMove("order.rehome", tx, creditCheck, now.targetId);
       // W-1909 PR-3: a sent invoice admitted above is un-issued first, under the same row lock, so the writes below see a
       // DRAFT. One transaction: any later refusal or failure leaves it SENT. Its sync is the single one below.
       if (oneStepAdmits(now.facts)) {
@@ -1110,15 +1111,14 @@ export class InvoiceCustomerMove {
           data: { ...CLEARED_OVERRIDE_STAMP },
         });
       }
-      // W-1963 C2 (a correction: the move always lands): a move that takes the new customer over the limit is recorded.
+      // W-1963 C2 (a correction: the move always lands): recorded only when it really added exposure and the customer is over.
       if (creditCheck)
-        await judgeCreditAt(
+        await judgeCreditMove(
           "order.rehome",
           { db: tx, check: creditCheck, logger: this.logger, tenantId, record: true },
+          creditBefore,
           {
             customerId: now.targetId,
-            projectedTotal: roundMoney(Number(now.inv.total ?? 0)),
-            moved: true,
             ref: now.targetId,
             entity: now.inv.orderId
               ? { type: "Order", id: now.inv.orderId }

@@ -98,7 +98,12 @@ import { PlanCatalogService } from "../billing/plan-catalog.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PolicyService } from "../policy/policy.service";
-import { creditCountedOf, judgeCreditAt, resolveCreditMode } from "../orders/credit-sites";
+import {
+  creditCountedOf,
+  creditSiteActs,
+  judgeCreditAt,
+  resolveCreditModeIfWired,
+} from "../orders/credit-sites";
 import { buildPlanGateBody, PlanGateUpgrade } from "../billing/plan-gate";
 import { EmailService } from "../email/email.service";
 import { addressStateFields } from "./address-state";
@@ -146,24 +151,6 @@ export class CustomersService {
     @Optional() private readonly policies?: PolicyService,
     @Optional() private readonly entitlements?: EntitlementsService,
   ) {}
-
-  /** W-1963 C2: the credit mode, read before the merge's transaction; unwired or unreadable = not judged. */
-  private async mergeCreditMode(tenantId: string) {
-    if (!this.policies || !this.entitlements) return undefined;
-    try {
-      return await resolveCreditMode(
-        {
-          prisma: this.prisma,
-          entitlements: this.entitlements,
-          logger: this.logger,
-          policies: this.policies,
-        },
-        tenantId,
-      );
-    } catch {
-      return undefined;
-    }
-  }
 
   /**
    * MSRP writes are flag-gated INSIDE the service, not on the whole route —
@@ -1731,7 +1718,15 @@ export class CustomersService {
     // B330: rank a licence by the one validity rule (the printed day in THIS business's zone).
     const licenceNow = new Date();
     const zone = await licenceZone(this.prisma, primary.tenantId);
-    const creditCheck = await this.mergeCreditMode(primary.tenantId);
+    const creditCheck = await resolveCreditModeIfWired(
+      {
+        prisma: this.prisma,
+        entitlements: this.entitlements,
+        logger: this.logger,
+        policies: this.policies,
+      },
+      primary.tenantId,
+    );
 
     try {
       return await this.prisma.tenantTransaction(
@@ -1742,7 +1737,10 @@ export class CustomersService {
           // NULL-safe tenant filter (SA-900): a SUPER_ADMIN merge runs with no tenant and must still lock the Returns.
           const tenantId = this.prisma.getTenantId() ?? null;
           await tx.$queryRaw`SELECT id FROM "Return" WHERE "customerId" IN (${primaryId}, ${secondaryId}) AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId}) ORDER BY id FOR UPDATE`;
-          const movedIn = creditCheck ? await creditCountedOf(tx, secondaryId) : 0; // W-1963 C2: before the move
+          const movedIn =
+            creditCheck && creditSiteActs("customer.merge", creditCheck)
+              ? await creditCountedOf(tx, secondaryId)
+              : 0; // W-1963 C2: before the move
           // Move orders FIRST, then invoices (SA-218, house lock order: Order before Invoice).
           // Invoices first was an Invoice → Order edge: 40P01 against any Order → Invoice writer.
           await tx.order.updateMany({
