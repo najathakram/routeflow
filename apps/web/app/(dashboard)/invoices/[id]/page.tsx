@@ -29,7 +29,11 @@ import {
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
-import { InvoiceStatusBadge, invoiceDetailFacts } from "@/lib/invoice-status-display";
+import {
+  InvoiceStatusBadge,
+  invoiceDetailFacts,
+  invoiceTwoFactInput,
+} from "@/lib/invoice-status-display";
 import {
   useInvoice,
   useSendInvoice,
@@ -1051,16 +1055,7 @@ export default function InvoiceDetailPage() {
     payments,
   );
   const status = invoice.status;
-  const twoFact = // W-1470 PR-3: badge + ribbon; a read without the server's two figures keeps the stored word
-    invoice.balanceDue != null && invoice.isOverdue != null
-      ? {
-          ...invoice,
-          balanceDue: invoice.balanceDue,
-          isOverdue: invoice.isOverdue,
-          dueDate: invoice.dueDate,
-          tenantDay,
-        }
-      : undefined;
+  const twoFact = invoiceTwoFactInput(invoice, tenantDay); // W-1470 PR-3: a read without the server's two figures keeps the stored word
   const facts = invoiceDetailFacts(status, isStaff ? twoFact : undefined); // W-1470 PR2: banner state + red due date
   // CQ-26: a counter sale paid at the till has no terms or due date to show (display only; stored values untouched).
   const showTerms = !isPaidAtSale(invoice);

@@ -81,3 +81,15 @@ describe("OverdueInvoicesPanel: the shared status rule (W-1470)", () => {
     expect(screen.getByText("Couldn't load overdue invoices")).toBeInTheDocument();
   });
 });
+
+describe("OverdueInvoicesPanel: narrow screens (W-1470 F1)", () => {
+  it("a row wraps and the name column keeps a minimum width, so the name and View stay visible", () => {
+    render([inv()]);
+    const row = screen.getByRole("listitem");
+    expect(row.className).toContain("flex-wrap");
+    const name = screen.getByText("Acme Foods").parentElement as HTMLElement;
+    expect(name.className).toMatch(/min-w-\[10rem\]/);
+    expect(name.className).not.toContain("min-w-0");
+    expect(screen.getByRole("link", { name: "View" })).toBeInTheDocument();
+  });
+});

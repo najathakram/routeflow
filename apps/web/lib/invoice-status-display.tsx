@@ -317,10 +317,8 @@ export function InvoiceStatusText({
   total?: number | string | null;
   balanceDue?: number | string | null;
 } & InvoiceStatusContext) {
-  const view =
-    total != null && balanceDue != null && isOverdue != null
-      ? invoiceTwoFactView({ status, total, balanceDue, isOverdue, dueDate, tenantDay })
-      : null;
+  const twoFact = invoiceTwoFactInput({ total, balanceDue, isOverdue, dueDate }, tenantDay);
+  const view = twoFact ? invoiceTwoFactView({ ...twoFact, status }) : null;
   const { label, tone } = view ?? invoiceStatusView(status, dueDate, { isOverdue, tenantDay });
   return (
     <span

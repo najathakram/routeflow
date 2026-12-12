@@ -95,8 +95,8 @@ export function OverdueInvoicesPanel({
           {invoices.map((inv) => {
             const balance = Number(inv.balanceDue ?? inv.total ?? 0);
             return (
-              <li key={inv.id} className="flex items-center gap-3 px-5 py-3">
-                <div className="min-w-0 flex-1">
+              <li key={inv.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-3">
+                <div className="min-w-[10rem] flex-1">
                   <p className="truncate text-sm font-semibold text-navy">
                     {inv.customer?.businessName ?? "Unknown"}
                   </p>
