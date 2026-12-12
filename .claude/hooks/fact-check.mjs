@@ -4,10 +4,11 @@
  * (scripts/fact-check.mjs). Before a message goes out it verifies every PR number, sha, branch, HH:MMZ stamp and
  * "gate-complete/ready" claim in it against gh, git and the clock.
  *
- * WARN MODE (FACT_CHECK_MODE = "warn", this diff): never blocks and never sets permissionDecision (an "allow" would
- * skip the normal permission prompt). On a mismatch it returns `additionalContext` naming each bad token and its truth,
- * so the sender can correct with a follow-up message. The enforcing flip ("deny" + `# factcheck:allow <reason>`
- * override) is a separate diff with the owner's OK.
+ * DENY / WARN SPLIT (W-1955, owner OK 2026-12-11): a PR-bound sha mismatch ("#N is at <sha>" while #N's head is another
+ * sha) and a PR-state mismatch (a "#N ready / gate-complete / CI green" claim while its CI is not green) are DENIED
+ * (permissionDecision "deny", the reason names each bad token and its truth). Every other check (PR exists, bare sha,
+ * branch, HH:MMZ stamp) stays WARN: additionalContext only, never a permissionDecision. There is no override: a
+ * sender never grants itself a way past the check (owner rule); fix the message.
  *
  * Every checked send appends one row to <main checkout>/local-assets/fact-check/log.jsonl
  * {ts, sessionId, tool, to, ms, tokens, hits, unverified, mode, decision}: the flip review reads hit rates, false
@@ -28,6 +29,10 @@ const CORE = pathToFileURL(path.join(HERE, "..", "..", "scripts", "fact-check.mj
  * Pure apart from deps: { core, sources(text) -> sources, append(row), now() -> ms, startedAt? }. Returns hook stdout
  * or "". `ms` runs from startedAt (the process start in main) so the log shows what the sender waited.
  */
+/** A hit that denies: a sha bound to a PR that is not at it, or a ready claim whose CI is not green. */
+export const isDenyHit = (h) =>
+  h.kind === "ready" || (h.kind === "sha" && /^#\d+ is at /.test(h.claim));
+
 export function runHook(payload, deps) {
   const message = payload?.tool_input?.message;
   if (typeof message !== "string" || !message.trim()) return "";
@@ -37,6 +42,8 @@ export function runHook(payload, deps) {
   const started = deps.startedAt ?? deps.now();
   const result = deps.core.checkFacts(message, deps.sources(message));
   const mode = deps.core.FACT_CHECK_MODE;
+  const hard = result.hits.filter(isDenyHit);
+  const denied = hard.length > 0;
   deps.append({
     ts: new Date(started).toISOString(),
     sessionId: payload.session_id ?? null,
@@ -47,9 +54,21 @@ export function runHook(payload, deps) {
     hits: result.hits,
     unverified: result.unverified.length,
     mode,
-    decision: result.hits.length ? "warned" : "clean",
+    decision: !result.hits.length ? "clean" : denied ? "denied" : "warned",
   });
   if (!result.hits.length) return "";
+  if (denied) {
+    const reason =
+      `FACT-CHECK (deny): this message to a lane states ${hard.length} PR sha or PR state fact(s) that do not match their source right now. ` +
+      `Not sent. Fix the message:\n${deps.core.formatReport(result)}`;
+    return JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: reason,
+      },
+    });
+  }
   const context =
     `FACT-CHECK (${mode}): this message states ${result.hits.length} fact(s) that do not match their source right now. ` +
     `Send a correction:\n${deps.core.formatReport(result)}`;

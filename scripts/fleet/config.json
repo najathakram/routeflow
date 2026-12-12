@@ -1,5 +1,7 @@
 {
   "repo": "najathakram/routeflow",
+  "docsOnlyOnly": true,
+  "deskDocsGlobs": [".claude/code-map/**", ".claude/lessons/**", "docs/**"],
   "requiredChecks": ["Verify", "Parity"],
   "requiredAlways": [],
   "requiredWhenPresent": ["pr-form", "secrets-scan", "light-check", "tool-tests"],

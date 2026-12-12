@@ -50,6 +50,7 @@ import type {
   RecurringInvoice,
   SendInvoiceEmailResult,
   SetCheckStatusDto,
+  InvoiceMovedFrom,
   StandalonePaymentDto,
   UpdateInvoiceItem,
   VoidSaleRequest,
@@ -213,10 +214,14 @@ export interface InvoicePayment {
 export interface Invoice {
   id: string;
   invoiceNumber: string;
+  /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
+  routed?: boolean;
   /** W-1485: "category" = print headings over the stored line order; frozen at create, null on every older invoice. */
   lineGrouping?: string | null;
   /** SA-1026: STAFF reads only: "To collect" (a check not received yet), derived by the server. Never computed here. */
   toCollect?: ToCollectState;
+  /** W-1949: list reads, staff only: the customer this invoice was last moved in from (shared type); absent/null = none. */
+  movedFrom?: InvoiceMovedFrom | null;
   /** P-4: derived by the API; absent = never revised (no badge). */
   revisedAt?: string | null;
   /** P-4: > 0 only when overpaid; absent = nothing shown. */
@@ -560,7 +565,11 @@ export function useUpdateInvoice() {
  */
 export function useChangeInvoiceCustomer() {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, { id: string } & ChangeInvoiceCustomerRequest>({
+  return useMutation<
+    Invoice & { customerMoveId?: string | null },
+    Error,
+    { id: string } & ChangeInvoiceCustomerRequest
+  >({
     meta: { localErrorToast: true },
     mutationFn: ({ id, ...dto }) =>
       apiClient.post(`/invoices/${id}/change-customer`, dto).then((r) => r.data),

@@ -68,7 +68,9 @@ describe("B1664 invoice void: one toast per refusal, with View return", () => {
       "utf8",
     );
     expect(page).toContain("useVoidInvoice({ localErrorToast: true })");
-    expect(page).toMatch(/toast\(voidFailureToast\(err,/);
+    expect(page).toMatch(/ownedErrorToast\(toast, err, \(\) => voidFailureToast\(err,/);
+    // A bare toast(voidFailureToast(...)) next to the owned one would be a second toast.
+    expect(page).not.toMatch(/\btoast\(voidFailureToast\(/);
   });
 
   it("the one toast says the fixed sentence (never the server text) and carries View return", () => {

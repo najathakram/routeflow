@@ -54,6 +54,7 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
   "StaffRole",
   "SurfaceLayout",
   "stock-count",
+  "route-stop",
 ] as const;
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPE_VALUES)[number];
 
@@ -131,6 +132,10 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.deleted", "optional", "Invoice deleted"],
     ["invoice.written_off", "required", "Invoice written off"],
     ["invoice.terms-changed", "none", "Payment terms changed"],
+  ]),
+  // W-1913 PR-B: a delivered route order moved to another customer marks its stop (the guard reads this row).
+  ...area("INVOICES", "route-stop", FINANCE, [
+    ["route-stop.customer-moved", "required", "Delivery stop moved to another customer"],
   ]),
   // Credit notes: the adopted rows keep SA-442's stored words.
   ...area("CREDIT", "CreditNote", FINANCE, [
@@ -308,6 +313,17 @@ export type AuditHistoryEntry = {
   source: "AUDIT" | "STOCK_LEDGER";
   /** A row written before the v1 envelope: its values come from an adapter and may be partial or absent. */
   legacy: boolean;
+  /** W-1949: only on an `invoice.customer-changed` row. Names come from the customers' rows; null when one cannot be read. */
+  customerMove?: AuditCustomerMove;
+};
+
+/** W-1949: what an invoice's History shows of a customer move. `paidByName` is the customer who paid, else null (no answer asked). */
+export type AuditCustomerMove = {
+  fromName: string | null;
+  toName: string | null;
+  paidByName: string | null;
+  /** The row is an Undo (the invoice went back where it was). */
+  undo: boolean;
 };
 
 export type AuditHistoryPage = { entries: AuditHistoryEntry[]; nextCursor: string | null };

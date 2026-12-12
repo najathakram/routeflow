@@ -9,6 +9,12 @@ import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { basisFromRows, evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
 import { assertNoWrittenOffInvoice } from "./edit-overpay-judge";
+import {
+  moveInvoiceExcessToCreditInTx,
+  newExcessMoves,
+  type ExcessMoves,
+} from "../invoices/excess-to-credit";
+import { resolveZone } from "../common/tenant-time-zone";
 import { projectedHeldForCut, projectedPassHolds } from "./delivered-line-projection";
 import {
   deliveredLineModes,
@@ -140,6 +146,8 @@ export interface DeliveredLineEdit {
     hasCorrectEntry: boolean;
     sale: boolean;
     markRestated: () => void;
+    /** W-1900: this attempt's collector of excess-to-credit moves (see `judgeTail`). */
+    excessToCredit: ExcessMoves;
   };
   applyCorrections(
     tx: any,
@@ -253,6 +261,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let hasCorrectEntry = false;
   let restated = false;
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
+  let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
   let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
@@ -299,10 +308,15 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           tax: roundMoney(Number(inv?.taxAmount ?? 0)),
           total: roundMoney(Number(inv?.total ?? 0)),
           stock: stockLinesOf(saleBefore ?? new Map(), await saleRowsByProduct(db, i.order.id)),
+          ...(excess.created.get(i.sale.invoiceId)
+            ? { creditCreated: excess.created.get(i.sale.invoiceId) }
+            : {}),
         });
       };
       // W-1726 PR1b: a runner's void-and-cut ends every exit the same way (not restated = 409; a dry run rolls back)
       const ended = async (db: any): Promise<void> => {
+        // W-1900: a collected move the restate did not consume refuses the edit with the judge's own answer, on every exit
+        if (excess.pending.length > 0) throw new ConflictException(excess.pending[0].body);
         if (i.correction)
           await endCorrection(db, i.correction, i.order.id, cutLine, restated, saleBefore);
         return dryRunStop(db);
@@ -390,6 +404,20 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       }
       restated = true;
       restatedRows = rebuilt;
+      if (excess.pending.length > 0) {
+        // W-1900: the cut's excess becomes customer credit, after the restate, in this tx (before `ended` reads the collector)
+        const ctx = {
+          user: i.user ?? {},
+          tenantId,
+          timeZone: (await resolveZone(tx, { tenantId: tenantId ?? "" })).zone,
+        };
+        for (const move of excess.pending.splice(0)) {
+          const done = await moveInvoiceExcessToCreditInTx(tx, ctx, move);
+          excess.created.set(move.invoiceId, done.credit);
+          const row = rebuilt.find((r: any) => r.id === move.invoiceId);
+          if (row) Object.assign(row, { status: done.status, creditCreated: done.credit });
+        }
+      }
       await ended(tx);
     },
     flushAfterCommit() {
@@ -438,7 +466,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
     judgeFlags: (held, status, carrier) => {
       restatedByEdit = false; // one answer per attempt: judged before restateInvoices, which resets `restated`
+      excess = newExcessMoves(i.user ?? {});
       return {
+        excessToCredit: excess,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         sale: !!i.sale, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not

@@ -66,7 +66,7 @@ export async function projectedHeldForCut(
  * reader, `creditByLineOf`, L-368), or an applied CREDIT_NOTE / ADVANCE payment row. A cut under credit is B1626's and
  * keeps today's refusal (owner box 4).
  */
-async function creditStands(db: any, orderId: string): Promise<boolean> {
+export async function creditStands(db: any, orderId: string): Promise<boolean> {
   const invoices: Array<{ id: string; items: Array<{ id: string }> }> = await db.invoice.findMany({
     where: { orderId, status: { not: "VOID" } },
     select: { id: true, items: { select: { id: true } } },

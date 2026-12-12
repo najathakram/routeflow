@@ -6,6 +6,7 @@ import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
   INVOICE_CUSTOMER_MOVE_EXTERNAL_PAYMENT_COPY,
+  invoiceCustomerMoveNeedsReason,
   INVOICE_CUSTOMER_MOVE_SENT_PAYMENT_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY,
@@ -15,6 +16,7 @@ import {
   INVOICE_CUSTOMER_MOVE_ADMIN_HINT,
   INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE,
   INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT,
+  INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT,
   INVOICE_CUSTOMER_MOVE_PAID_BY_VALUES,
   INVOICE_CUSTOMER_MOVE_REASON_EXAMPLE,
   INVOICE_CUSTOMER_MOVE_REASON_HINT,
@@ -118,6 +120,7 @@ function refusalOf(
           walkInSale: body.walkInSale === true,
           orderLinked: body.orderLinked === true,
           orderStatus: body.orderStatus,
+          onRoad: body.onRoad === true,
           otherInvoice: body.otherInvoice,
         })
       : undefined;
@@ -159,6 +162,7 @@ export function ChangeCustomerDialog({
   onReopen,
   from,
   canMoveSent = false,
+  routed = false,
   onGiveCredit,
 }: {
   open: boolean;
@@ -169,6 +173,8 @@ export function ChangeCustomerDialog({
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
   canMoveSent?: boolean;
+  /** W-1913 PR-B: the invoice's order sits on a delivery stop; that move records a reason (the server asks for it). */
+  routed?: boolean;
   /** W-1913: opens the Give credit form for this invoice; absent where the tenant cannot issue credit memos. */
   onGiveCredit?: () => void;
   /** "order": opened from the order page, so a refusal never links back to the page the user is on. */
@@ -197,6 +203,8 @@ export function ChangeCustomerDialog({
     note?: string | null;
     /** For Undo: the invoice token after the move, and the customer it left. */
     token?: string;
+    /** The move just written (`customerMoveId`): Move back names it as `undoOf`. */
+    moveId?: string | null;
     backId?: string;
     backName?: string;
     /** One-step: the date the old customer's copy went out (apple-ux P06/P07). */
@@ -213,7 +221,12 @@ export function ChangeCustomerDialog({
   const oneStep =
     canMoveSent && revertable(invoice.status) && (invoice.payments?.length ?? 0) === 0;
   const paidAdmin = canMoveSent && invoice.status === "PAID";
-  const reasonRequired = oneStep || paidAdmin;
+  const reasonRequired = invoiceCustomerMoveNeedsReason({
+    oneStep,
+    paid: paidAdmin,
+    routed,
+    undo: false, // Move back and the toast Undo send no reason; the server records "Undo of move <id>"
+  });
   const canMove = invoice.status === "DRAFT" || isVoid || oneStep || paidAdmin;
   const livePaid = (invoice.payments ?? []).filter((p) => p.status !== "VOID");
   const paidTotal = roundMoney(livePaid.reduce((sum, p) => sum + Number(p.amount), 0));
@@ -268,6 +281,7 @@ export function ChangeCustomerDialog({
               id: target.id,
               name: target.businessName,
               token: moved.updatedAt,
+              moveId: moved.customerMoveId,
               backId: invoice.customer?.id,
               backName: oldName,
               oneStep: true,
@@ -283,6 +297,7 @@ export function ChangeCustomerDialog({
               id: target.id,
               name: target.businessName,
               token: moved.updatedAt,
+              moveId: moved.customerMoveId,
               backId: invoice.customer?.id,
               backName: oldName,
             });
@@ -306,7 +321,7 @@ export function ChangeCustomerDialog({
                         id: invoice.id,
                         customerId: back,
                         expectedUpdatedAt: moved.updatedAt,
-                        ...(paidAdmin ? { reason: `Moved back to ${oldName}` } : {}), // a PAID move always carries a reason
+                        ...(moved.customerMoveId ? { undoOf: moved.customerMoveId } : {}),
                       })
                       .then(() => {
                         onMoved?.(); // the page re-reads the invoice: its token moved again
@@ -315,9 +330,10 @@ export function ChangeCustomerDialog({
                       .catch((e) =>
                         toast({
                           title: "Could not undo",
-                          description: paidAdmin
-                            ? "Something was recorded on this invoice after the move, so it can't move back on its own. Use Change and say who paid."
-                            : refusalOf(e).message,
+                          description:
+                            paidAdmin && e?.response?.data?.reason === "NOT_DRAFT"
+                              ? "Something was recorded on this invoice after the move, so it can't move back on its own. Use Change and say who paid."
+                              : refusalOf(e).message,
                           variant: "error",
                         }),
                       ),
@@ -336,11 +352,16 @@ export function ChangeCustomerDialog({
   /** W-1909: Undo in the moved view puts the invoice back with the customer it left (the fresh token, and still void). */
   const undoMove = () => {
     if (phase?.kind !== "moved" || !phase.backId || !phase.token) return;
-    const { backId, backName, token } = phase;
+    const { backId, backName, token, moveId } = phase;
     setRefusal(null);
     setWorking(true);
     move
-      .mutateAsync({ id: invoice.id, customerId: backId, expectedUpdatedAt: token })
+      .mutateAsync({
+        id: invoice.id,
+        customerId: backId,
+        expectedUpdatedAt: token,
+        ...(moveId ? { undoOf: moveId } : {}),
+      })
       .then(() => {
         onMoved?.();
         onClose();
@@ -605,7 +626,9 @@ export function ChangeCustomerDialog({
           {picked && paidAdmin && (
             <fieldset className="space-y-2">
               <legend id={`${paidId}-q`} className="text-sm font-medium text-navy">
-                {invoiceCustomerMoveWhoPaidQuestion(fmt(paidTotal))}
+                {paidTotal > 0
+                  ? invoiceCustomerMoveWhoPaidQuestion(fmt(paidTotal))
+                  : INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT}
               </legend>
               <div
                 className="flex flex-col gap-2 md:flex-row"
@@ -726,7 +749,15 @@ export function ChangeCustomerAction({
 }: {
   invoice: Pick<
     Invoice,
-    "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments" | "sentAt" | "invoiceNumber"
+    | "id"
+    | "status"
+    | "updatedAt"
+    | "orderId"
+    | "customer"
+    | "payments"
+    | "sentAt"
+    | "invoiceNumber"
+    | "routed"
   >;
   readOnly: boolean;
   /** `after(true)` once the page reverted the invoice, `after(false)` when it was cancelled or refused. */
@@ -742,7 +773,11 @@ export function ChangeCustomerAction({
   const denied = useDeniedGroups().includes("FINANCE");
   const modes = useCreditMemoModes();
   const [giveCredit, setGiveCredit] = React.useState(false);
-  const canMoveSent = useOptionalAuth()?.user?.role === "TENANT_ADMIN"; // fails closed outside an AuthProvider
+  const role = useOptionalAuth()?.user?.role; // fails closed outside an AuthProvider
+  const canMoveSent = role === "TENANT_ADMIN";
+  const routed = invoice.routed === true;
+  // W-1913 PR-B: a delivered route order moves for admins only (the server answers 403 to anyone else).
+  const adminOnly = routed && role !== "TENANT_ADMIN" && role !== "SUPER_ADMIN";
   React.useEffect(() => {
     if (reopen && invoice.status === "DRAFT") {
       setReopen(false);
@@ -751,7 +786,7 @@ export function ChangeCustomerAction({
   }, [reopen, invoice.status]);
   const movable = invoice.status === "DRAFT" || invoice.status === "VOID";
   const holdsPayment = invoice.status === "PAID" || invoice.status === "PARTIAL"; // opens on the payment sentence
-  if (denied || !(movable || holdsPayment || revertable(invoice.status))) return null;
+  if (denied || adminOnly || !(movable || holdsPayment || revertable(invoice.status))) return null;
   return (
     <>
       <button
@@ -774,6 +809,7 @@ export function ChangeCustomerAction({
           onUnvoid={onUnvoid}
           onReopen={onReopen}
           canMoveSent={canMoveSent}
+          routed={routed}
           onGiveCredit={
             invoiceTakesCredit(invoice.status) && (modes.products || modes.amount)
               ? () => setGiveCredit(true)
