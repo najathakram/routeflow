@@ -22,6 +22,8 @@ interface Props {
   /** The business whose mode a setting row can change, and what to do once it did. */
   tenantId?: string;
   onModeChanged?: () => void;
+  /** Takes the person to another setting's row (opens it) so "Set it" lands on the thing to set. */
+  onGoTo?: (key: string) => void;
 }
 
 /** The one row component: name (opens details), status, one control. Staged, it carries its sentence and question. */
@@ -35,6 +37,7 @@ export function FeatureRow({
   onOpenPlan,
   tenantId,
   onModeChanged,
+  onGoTo,
 }: Props) {
   const [open, setOpen] = React.useState(false);
   const on = staged ? staged.to : row.served;
@@ -73,6 +76,23 @@ export function FeatureRow({
               {row.note ? <span className="su-note">{row.note}</span> : null}
             </>
           )}
+          {!staged && row.follow ? (
+            <span className="su-follow" data-ready={row.follow.goTo ? undefined : "true"}>
+              {row.follow.text}
+              {row.follow.goTo && onGoTo ? (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    className="su-lnk"
+                    onClick={() => onGoTo(row.follow!.goTo!)}
+                  >
+                    Set it
+                  </button>
+                </>
+              ) : null}
+            </span>
+          ) : null}
         </div>
         {row.control === "switch" ? (
           <button

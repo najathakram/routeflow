@@ -35,7 +35,13 @@ export interface RowModel {
     options: FeatureModeOption[];
     state: FeatureModeState;
     effectiveKeys: ReadonlySet<string>;
+    /** The mode that means "nobody set it": it reads "Not set: works as today" everywhere. */
+    fallback: string;
+    /** Feature key to label, so a greyed option names what to turn on, never a key. */
+    labels: Readonly<Record<string, string>>;
   } | null;
+  /** What else a person must do for this feature to work as intended, said on the row (null: nothing to say). */
+  follow: { text: string; goTo: string | null } | null;
 }
 
 const GROUPS: Partial<Record<FeatureCategory, string>> = {
@@ -58,9 +64,15 @@ function endedNote(e: SetupSnapshot["recentlyEnded"][number]): string {
   return e.reason ? `${how} · ${quoted(e.reason)}` : how;
 }
 
+/** The one wording for a setting nobody has set, on every mode row and radio. */
+export const NOT_SET = "Not set: works as today";
+
 function statusOf(f: EffectiveFeature, def: FeatureRegistryRow, served: boolean): string {
   // A setting with modes is not on or off: it says the mode that is applied, from the stored value (B1132).
   if (def.config && f.mode) {
+    if (f.mode.source === "REGISTRY_DEFAULT" && f.mode.effective === def.config.fallbackMode) {
+      return NOT_SET;
+    }
     return `${modeLabel(def.config.modes, f.mode.effective)} · ${modeSourceLabel(f.mode)}`;
   }
   const route = f.includedIn?.[0];
@@ -94,11 +106,43 @@ function normallyOf(label: string, f: EffectiveFeature): string | null {
     : `${label} is normally an extra${price}.`;
 }
 
+function followOf(
+  key: string,
+  served: boolean,
+  isException: boolean,
+  waitingOn: ReadonlyMap<string, { key: string; label: string }>,
+  related: ReadonlySet<string>,
+  isSetting: boolean,
+): RowModel["follow"] {
+  if (!served || isSetting) return null;
+  const w = waitingOn.get(key);
+  if (w) return { text: `Uses today's behaviour until ${w.label} is set`, goTo: w.key };
+  return related.has(key) || isException
+    ? { text: "Ready, nothing else to set", goTo: null }
+    : null;
+}
+
 /** The rows Setup shows: plain on/off features only (no allowance, internal or release rows), in registry order. */
 export function buildRows(snapshot: SetupSnapshot): RowModel[] {
   const defs = new Map(snapshot.registry.map((r) => [r.key, r]));
   const ended = new Map(snapshot.recentlyEnded.map((e) => [e.featureKey, e]));
   const effectiveKeys = new Set(snapshot.effective.filter((f) => f.serving).map((f) => f.key));
+  const labels = Object.fromEntries(snapshot.registry.map((r) => [r.key, r.label]));
+  // A setting that still needs setup (the server's call) lists the features its choices need: those rows say so.
+  const waitingOn = new Map<string, { key: string; label: string }>();
+  const related = new Set<string>();
+  for (const f of snapshot.effective) {
+    const d = defs.get(f.key);
+    if (!d?.config) continue;
+    for (const o of d.config.modes) {
+      for (const need of o.requires ?? []) {
+        related.add(need);
+        if (f.state === "needs_setup" && !waitingOn.has(need)) {
+          waitingOn.set(need, { key: f.key, label: d.label });
+        }
+      }
+    }
+  }
   return snapshot.effective.flatMap((f): RowModel[] => {
     const def = defs.get(f.key);
     if (!def || def.kind !== "boolean" || def.internal || def.purpose === "release") return [];
@@ -131,8 +175,15 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
         // gated on the reported mode, not on `serving`: a gate-less setting is still changeable while it reads off
         mode:
           def.config && f.mode && (f.serving || def.gate.via === "none")
-            ? { options: def.config.modes, state: f.mode, effectiveKeys }
+            ? {
+                options: def.config.modes,
+                state: f.mode,
+                effectiveKeys,
+                fallback: def.config.fallbackMode,
+                labels,
+              }
             : null,
+        follow: followOf(f.key, served, live || freeExtra, waitingOn, related, !!def.config),
       },
     ];
   });

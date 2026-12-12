@@ -139,8 +139,62 @@ describe("a setting row after a profile is applied (B1132)", () => {
 
   it("a mode nobody set says so, in the registry's own words", () => {
     const r = find(snap({ value: "unset", effective: "unset", source: "REGISTRY_DEFAULT" }));
-    expect(r.status).toBe(
-      "Not configured (today's behavior) · Default (not set for this business)",
-    );
+    expect(r.status).toBe("Not set: works as today");
+  });
+});
+
+// F06: a feature that works only once a setting is chosen says so on its own row; one that needs nothing says that.
+describe("what else a feature needs, said on its row (W-1954 A2c, F06)", () => {
+  const MODES = [
+    { key: "unset", label: "Not configured (today's behavior)", lifecycle: "ga" },
+    { key: "scheduled", label: "Scheduled", lifecycle: "ga", requires: ["routes"] },
+  ];
+  const snap = (needsSetup: boolean) => ({
+    ...SNAPSHOT,
+    registry: [
+      ...SNAPSHOT.registry,
+      reg("routes_dispatch", "How routes run", {
+        config: { fallbackMode: "unset", modes: MODES },
+        grant: { override: false, plan: false, mode: true },
+      } as never),
+    ],
+    effective: [
+      ...SNAPSHOT.effective,
+      eff("routes_dispatch", {
+        served: true,
+        state: needsSetup ? "needs_setup" : "on",
+        why: "none",
+        actions: [],
+        mode: {
+          value: needsSetup ? "unset" : "scheduled",
+          effective: needsSetup ? "unset" : "scheduled",
+          source: needsSetup ? "REGISTRY_DEFAULT" : "TENANT",
+          allowed: ["scheduled"],
+          blocked: [],
+        },
+      }),
+    ],
+  });
+  const routes = (s: ReturnType<typeof snap>) => buildRows(s).find((r) => r.key === "routes")!;
+
+  it("an on feature whose setting is not set says it uses today's behaviour, and points at the setting", () => {
+    expect(routes(snap(true)).follow).toEqual({
+      text: "Uses today's behaviour until How routes run is set",
+      goTo: "routes_dispatch",
+    });
+  });
+
+  it("once the setting is set, the feature says it is ready", () => {
+    expect(routes(snap(false)).follow).toEqual({
+      text: "Ready, nothing else to set",
+      goTo: null,
+    });
+  });
+
+  it("a setting row itself, an off feature and an unrelated plain feature say nothing", () => {
+    const s = snap(true);
+    expect(buildRows(s).find((r) => r.key === "routes_dispatch")?.follow ?? null).toBeNull();
+    expect(row("commissions").follow).toBeNull();
+    expect(row("forecasting").follow).toBeNull();
   });
 });

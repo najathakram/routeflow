@@ -678,7 +678,7 @@
     align-items: center;
   }
   .su[data-bar="true"] {
-    padding-bottom: 9rem; /* the fixed bar's height, so it never covers the staged sentence */
+    padding-bottom: 11rem; /* the fixed bar's height, so it never covers the staged sentence */
   }
   .su-line {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -745,7 +745,25 @@
   margin: 0 0 12px;
   padding: 0;
 }
+.su-rv-list li > span {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.su-rv-list .su-ends {
+  flex-basis: 100%;
+}
+.su-follow {
+  display: block;
+  color: var(--su-tx);
+}
+.su-follow[data-ready="true"] {
+  color: var(--su-tx-2);
+}
+.su-row {
+  scroll-margin-bottom: 12rem; /* a row scrolled into view stops above the fixed bar */
+}
 .su-rv-list li {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -3,6 +3,7 @@
 import * as React from "react";
 import "./setup.css";
 import { Find } from "./Find";
+import { matchesQuery } from "./find-model";
 import { FindResults, type RowActions } from "./FeaturesSection";
 import { SectionList } from "./SectionList";
 import { SectionPane } from "./SectionPane";
@@ -168,6 +169,14 @@ export function SetupTab({
     if (!row) return;
     setDiscarded(null);
     setToast(null); // staging starts: the toast of the last save gets out of the way
+    // the row stays in view above the bar that appears
+    setTimeout(
+      () =>
+        rootRef.current
+          ?.querySelector<HTMLElement>(`[data-key="${key}"]`)
+          ?.scrollIntoView?.({ block: "nearest" }),
+      0,
+    );
     setStaged((cur) => {
       const next = { ...cur };
       // flipping a staged row back to what it was unstages it
@@ -239,6 +248,31 @@ export function SetupTab({
       });
     }
   };
+  // Enter in Find goes to the first match (its name takes focus); with none the results say so, out loud too.
+  const enterFind = () => {
+    const first = rows.find((r) => matchesQuery(r, query));
+    if (!first) {
+      setSaid(`No setting matches "${query.trim()}".`);
+      return;
+    }
+    setSaid("");
+    rootRef.current?.querySelector<HTMLElement>(`[data-key="${first.key}"] .su-name`)?.focus();
+  };
+  // "Set it" on a feature row: the setting's own row opens and takes focus, wherever it is listed.
+  const goTo = (key: string) => {
+    setQuery("");
+    setFilter("all");
+    setSection("features");
+    setView("sec");
+    setTimeout(() => {
+      const row = rootRef.current?.querySelector<HTMLElement>(`[data-key="${key}"]`);
+      const name = row?.querySelector<HTMLElement>(".su-name");
+      if (!name) return;
+      if (name.getAttribute("aria-expanded") === "false") name.click();
+      row?.scrollIntoView?.({ block: "center" });
+      name.focus();
+    }, 0);
+  };
   const actions: RowActions = {
     staged,
     tenantId,
@@ -254,6 +288,7 @@ export function SetupTab({
     },
     onEnd: setEnd,
     onOpenPlan: openPlan,
+    onGoTo: goTo,
   };
   const clearFind = () => {
     setQuery("");
@@ -292,7 +327,13 @@ export function SetupTab({
       />
       <div className="su-cols">
         <aside className="su-secs" aria-label="Setup sections" ref={navRef}>
-          <Find ref={findRef} value={query} onChange={setQuery} onCancel={clearFind} />
+          <Find
+            ref={findRef}
+            value={query}
+            onChange={setQuery}
+            onCancel={clearFind}
+            onEnter={enterFind}
+          />
           <SectionList
             facts={facts}
             current={section}
@@ -358,6 +399,7 @@ export function SetupTab({
         eachMonth={facts.eachMonth}
         onClose={() => setReviewing(false)}
         onRemove={removeFromReview}
+        onEnd={setEnd}
         onSaved={onSaved}
         onStale={() => void reload()}
         onReturnFocus={returnFocus}
@@ -373,6 +415,9 @@ export function SetupTab({
       <UnsavedBar
         count={stagedKeys.length}
         needAnswer={needAnswer}
+        asks={stagedKeys
+          .filter((k) => needsAnswer(byKey.get(k)!, staged[k]))
+          .map((k) => byKey.get(k)!.label)}
         onDiscard={discard}
         onReview={() => {
           setReviewId((i) => i + 1);

@@ -13,7 +13,14 @@ import {
   tickWords,
   toChanges,
 } from "./review-model";
-import { stagedSentence, type Staged } from "./stage";
+import {
+  END_CHOICES,
+  endDate,
+  needsAnswer,
+  stagedSentence,
+  type EndChoice,
+  type Staged,
+} from "./stage";
 
 interface Props {
   open: boolean;
@@ -30,6 +37,8 @@ interface Props {
   eachMonth: string | null;
   onClose: () => void;
   onRemove: (key: string) => void;
+  /** The unanswered "free until" choice is asked in the sheet itself; the answer goes to the page's staged change. */
+  onEnd: (key: string, end: EndChoice | undefined) => void;
   onSaved: (saved: Saved, count: number) => void;
   /** Another save or an end date changed the business: the page re-reads and sends a new `expected`. */
   onStale: () => void;
@@ -63,12 +72,18 @@ export function ReviewSheet(p: Props) {
   const titleRef = React.useRef<HTMLHeadingElement>(null);
   const reasonRef = React.useRef<HTMLDivElement>(null);
   const reason = reasonOf(chip, more);
+  const unanswered = keys.filter((k) => {
+    const r = rows.get(k);
+    return r ? needsAnswer(r, staged[k]) : false;
+  });
+  const askRef = React.useRef<HTMLDivElement>(null);
 
   // Check the set when it opens, when it changes, and after a re-read: writes nothing.
   const { open, tenantId, expected, onStale } = p;
   const changesKey = JSON.stringify(changes);
   React.useEffect(() => {
-    if (!open || !expected) return;
+    // A grant with no end date is not sent to be checked: the sheet asks for the end date first.
+    if (!open || !expected || unanswered.length > 0) return;
     let live = true;
     setCheck({ s: "checking" });
     dryRun(tenantId, { expected, reason: "Preview", changes }).then(
@@ -117,7 +132,17 @@ export function ReviewSheet(p: Props) {
 
   async function onSave() {
     if (inFlight.current) return;
-    if (check.s === "refused") return setNotice((n) => n);
+    if (unanswered.length > 0) {
+      const names = unanswered.map((k) => rows.get(k)?.label ?? k).join(" and ");
+      setRefusal(`Choose how long ${names} is free, then save.`);
+      askRef.current?.querySelector("button")?.focus();
+      return;
+    }
+    if (check.s === "refused") {
+      // never a silent no-op: the refusal is said again at the button, where the person is looking
+      setRefusal(notice || "The server refused these changes. Remove the one it names, then save.");
+      return;
+    }
     if (missing.length > 0 || check.s !== "ready") {
       setRefusal(
         check.s === "ready"
@@ -191,6 +216,31 @@ export function ReviewSheet(p: Props) {
                 return (
                   <li key={k}>
                     <span>{stagedSentence(row, staged[k], tenantName, now)}</span>
+                    {needsAnswer(row, staged[k]) ? (
+                      <div
+                        ref={k === unanswered[0] ? askRef : undefined}
+                        role="group"
+                        aria-label={`Give ${row.label} free until`}
+                        className="su-ends"
+                      >
+                        {END_CHOICES.map((c) => (
+                          <button
+                            key={String(c)}
+                            type="button"
+                            className="su-end"
+                            aria-pressed={false}
+                            onClick={() => p.onEnd(k, c)}
+                          >
+                            {c === "none" ? "No end date" : `${c} days`}
+                            <small>
+                              {c === "none"
+                                ? "free until someone turns it off"
+                                : `until ${endDate(c, now)}`}
+                            </small>
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
                     <button
                       type="button"
                       className="su-x"
@@ -205,7 +255,11 @@ export function ReviewSheet(p: Props) {
             </ul>
             {/* the notice slot is always here, so a server answer never moves what is below it */}
             <div role="status" className={notice ? "su-notice" : "su-slot"}>
-              {notice ? `${notice}${moved}` : check.s === "checking" ? "Checking…" : ""}
+              {notice
+                ? `${notice}${moved}`
+                : check.s === "checking" && unanswered.length === 0
+                  ? "Checking…"
+                  : ""}
               {check.s === "failed" ? (
                 <>
                   {"Couldn't check these changes. "}

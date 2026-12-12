@@ -311,3 +311,45 @@ describe("leave guard (W-1954 A2c)", () => {
     go.mockRestore();
   });
 });
+
+// Fix round 3 (usability re-run): Save is never a silent no-op, and the unanswered choice is asked in the sheet.
+describe("Review sheet asks the unanswered choice itself (W-1954 A2c, round 3)", () => {
+  it("the free-until choice is inside the sheet; Save says what is missing and focuses it", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("switch", { name: "Repeat invoices" }));
+    const dialog = await review();
+    const ask = within(dialog).getByRole("group", { name: "Give Repeat invoices free until" });
+    expect(within(ask).getAllByRole("button")).toHaveLength(3);
+    expect(mockDry).not.toHaveBeenCalled(); // nothing to check until the end is chosen
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Save 1 Change/ }));
+    expect(
+      await within(dialog).findByText("Choose how long Repeat invoices is free, then save."),
+    ).toBeInTheDocument();
+    expect(within(ask).getAllByRole("button")[0]).toHaveFocus();
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it("choosing in the sheet answers the page's change and the set is checked with its date", async () => {
+    await open();
+    fireEvent.click(screen.getByRole("switch", { name: "Repeat invoices" }));
+    const dialog = await review();
+    fireEvent.click(within(dialog).getByRole("button", { name: /^30 days/ }));
+    await waitFor(() => expect(mockDry).toHaveBeenCalled());
+    expect(within(dialog).queryByRole("group", { name: /free until/ })).toBeNull();
+  });
+
+  it("a refused set, then Save: the refusal is said again at the button, never silence", async () => {
+    mockDry.mockRejectedValue(
+      refused(400, { code: "END_DATE_REQUIRED", key: "recurring_invoices" }),
+    );
+    await open();
+    fireEvent.click(screen.getByRole("switch", { name: "Repeat invoices" }));
+    fireEvent.click(screen.getByRole("button", { name: /^30 days/ }));
+    const dialog = await review();
+    await within(dialog).findByText(/Choose how long Repeat invoices is free/);
+    fireEvent.click(within(dialog).getByRole("button", { name: /^Save 1 Change/ }));
+    const alert = within(dialog).getByRole("alert");
+    expect(alert.textContent).toMatch(/Repeat invoices/);
+    expect(mockSave).not.toHaveBeenCalled();
+  });
+});

@@ -1,14 +1,8 @@
 import * as React from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { writeTenantFeatureConfig } from "@/lib/platform-admin/features";
-import {
-  MIXED_LABEL,
-  blockedReason,
-  isOptionBlocked,
-  modeLabel,
-  selectableOptions,
-} from "../_features/mode-utils";
-import type { RowModel } from "./feature-rows";
+import { MIXED_LABEL, isOptionBlocked, selectableOptions } from "../_features/mode-utils";
+import { NOT_SET, type RowModel } from "./feature-rows";
 
 interface Props {
   tenantId: string;
@@ -30,6 +24,15 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
   const [error, setError] = React.useState("");
   const radios = selectableOptions(mode.options);
   const isMixed = mode.state.effective === "mixed";
+  const nameOf = (o: { key: string; label: string }) =>
+    o.key === mode.fallback ? NOT_SET : o.label;
+  // A greyed choice says what to turn on first, in the feature's own name (never its key).
+  const whyBlocked = (o: { requires?: string[] }) => {
+    const missing = (o.requires ?? []).filter((k) => !mode.effectiveKeys.has(k));
+    return missing.length
+      ? `Turn on ${missing.map((k) => mode.labels[k] ?? "the feature it needs").join(" and ")} first`
+      : "Not available for this business";
+  };
 
   async function confirm() {
     if (!picked || busy) return;
@@ -68,7 +71,7 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
         {radios.map((o) => {
           const blocked = isOptionBlocked(o, mode.state);
           const checked = picked ? picked === o.key : !isMixed && mode.state.effective === o.key;
-          const why = blocked ? blockedReason(o, mode.effectiveKeys) : null;
+          const why = blocked ? whyBlocked(o) : null;
           const whyId = `mode-${featureKey}-${o.key}-why`;
           return (
             <div key={o.key}>
@@ -82,7 +85,7 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
                   aria-describedby={why ? whyId : undefined}
                   onChange={() => setPicked(o.key === mode.state.effective ? null : o.key)}
                 />{" "}
-                {o.label}
+                {nameOf(o)}
               </label>
               {why ? <span id={whyId}>{why}</span> : null}
             </div>
@@ -91,7 +94,7 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
       </div>
       {picked ? (
         <p>
-          {`Change ${label} to ${modeLabel(mode.options, picked)}? `}
+          {`Change ${label} to ${nameOf(mode.options.find((o) => o.key === picked) ?? { key: picked, label: "the new setting" })}? `}
           <button type="button" className="su-btn su-primary" disabled={busy} onClick={confirm}>
             {busy ? "Saving…" : "Confirm"}
           </button>{" "}

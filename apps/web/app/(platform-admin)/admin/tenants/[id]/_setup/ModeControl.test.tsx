@@ -24,6 +24,8 @@ const mode = (over: Record<string, unknown> = {}) =>
       ...over,
     },
     effectiveKeys: new Set<string>(),
+    fallback: "unset",
+    labels: { routes: "Routes and drivers" },
   }) as never;
 
 const view = (m = mode(), onChanged = jest.fn()) => {
@@ -76,7 +78,7 @@ describe("the mode radios inside a setting row (until A5)", () => {
   it("a blocked option is disabled and says what it needs", () => {
     view(mode({ blocked: ["delivery"] }));
     expect(screen.getByRole("radio", { name: "Own delivery" })).toBeDisabled();
-    expect(screen.getByText("Requires routes — not enabled for this tenant.")).toBeInTheDocument();
+    expect(screen.getByText("Turn on Routes and drivers first")).toBeInTheDocument();
   });
 
   it("a refused write says why in plain words and stays", async () => {
@@ -90,5 +92,21 @@ describe("the mode radios inside a setting row (until A5)", () => {
       ),
     ).toBeInTheDocument();
     expect(onChanged).not.toHaveBeenCalled();
+  });
+});
+
+describe("the radios use plain words (W-1954 A2c, round 3)", () => {
+  it("the default option reads 'Not set: works as today' and a greyed option names what to turn on", () => {
+    view(
+      mode({
+        value: "unset",
+        effective: "unset",
+        source: "REGISTRY_DEFAULT",
+        blocked: ["delivery"],
+      }),
+    );
+    expect(screen.getByRole("radio", { name: "Not set: works as today" })).toBeChecked();
+    expect(screen.queryByText(/unset|_/)).toBeNull();
+    expect(screen.getByText("Turn on Routes and drivers first")).toBeInTheDocument();
   });
 });
