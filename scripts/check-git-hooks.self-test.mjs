@@ -786,12 +786,55 @@ try {
       .postprepare;
     ok(
       "W1959h-4 prepare is husky, and postprepare (npm runs it right after) is ensure-git-hooks",
-      prep === "husky" && post === "node scripts/ensure-git-hooks.mjs",
+      prep === "husky" && post === "node scripts/ensure-git-hooks.mjs || exit 0",
       `${prep} / ${post}`,
     );
     ok(
-      "W1959h-5 the tracked .husky/_/h is TREE_H byte for byte",
-      readFileSync(path.join(ROOT, ".husky/_/h"), "utf8") === TREE_H,
+      "W1959h-5 the TRACKED .husky/_/h blob is TREE_H byte for byte (CI's prepare rewrites the working file)",
+      execFileSync("git", ["show", "HEAD:.husky/_/h"], {
+        cwd: ROOT,
+        env: scrubbedGitEnv(),
+        encoding: "utf8",
+      }) === TREE_H,
+    );
+    // W1959i — postprepare must never fail an install: the api/web Dockerfiles run `npm ci` (lifecycle on) in a context
+    // with no scripts/ and no .git. The exact package.json string runs through sh -c.
+    const dockerLike = path.join(tmp, "w1959i-docker");
+    mkdirSync(dockerLike, { recursive: true });
+    writeFileSync(
+      path.join(dockerLike, "package.json"),
+      readFileSync(path.join(ROOT, "package.json")),
+    );
+    const shRun = (cwd) =>
+      spawnSync("sh", ["-c", post], {
+        cwd,
+        encoding: "utf8",
+        env: { ...hEnv, GIT_DIR: undefined },
+      });
+    const dk = shRun(dockerLike);
+    ok(
+      "W1959i: postprepare never fails an install: a Docker-like context with no scripts/ and no .git exits 0",
+      dk.status === 0,
+      `${dk.status} ${dk.stderr}`,
+    );
+    const refused = repo("w1959i-refused");
+    sh(refused, "config", "core.hooksPath", ".husky/_");
+    mkdirSync(path.join(refused, "scripts"), { recursive: true });
+    writeFileSync(
+      path.join(refused, "scripts/ensure-git-hooks.mjs"),
+      readFileSync(path.join(ROOT, "scripts/ensure-git-hooks.mjs")),
+    );
+    mkdirSync(path.join(refused, "scripts/lib"), { recursive: true });
+    for (const f of ["check-git-hooks.mjs", "scrubbed-git-env.cjs"])
+      writeFileSync(
+        path.join(refused, "scripts/lib", f),
+        readFileSync(path.join(ROOT, "scripts/lib", f)),
+      );
+    const rf = shRun(refused);
+    ok(
+      "W1959i-2 ensure refused (main's own hooks dir has no pre-push): postprepare still exits 0, the warning stays on stderr",
+      rf.status === 0 && /ensure-git-hooks:/.test(rf.stderr),
+      `${rf.status} ${rf.stderr}`,
     );
   }
 
