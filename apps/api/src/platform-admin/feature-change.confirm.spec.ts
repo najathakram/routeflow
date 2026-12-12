@@ -21,7 +21,13 @@ const catalog = {
 };
 
 function build(
-  opts: { served?: string[]; stillBilled?: string[]; withCatalog?: boolean; grantOn?: string } = {},
+  opts: {
+    served?: string[];
+    stillBilled?: string[];
+    withCatalog?: boolean;
+    withPreview?: boolean;
+    grantOn?: string;
+  } = {},
 ) {
   const served = new Set(opts.served ?? ["recurring_routes"]);
   const prisma = {
@@ -71,7 +77,7 @@ function build(
     {} as never,
     authority as never,
     (opts.withCatalog === false ? undefined : planCatalog) as never,
-    preview as never,
+    (opts.withPreview === false ? undefined : preview) as never,
   );
   return { svc, preview };
 }
@@ -169,6 +175,13 @@ describe("W-1954 A1c: a DENY on a feature a charged extra serves is refused", ()
       expect.objectContaining({
         overrides: [expect.objectContaining({ featureKey: "ocr", effect: "DENY" })],
       }),
+    );
+  });
+
+  it("a DENY with no preview service wired fails loudly instead of skipping the check", async () => {
+    const { svc } = build({ withPreview: false });
+    await expect(dry(svc, [{ key: "recurring_routes", action: "DENY" }])).rejects.toThrow(
+      "FeaturePreviewService is not provided",
     );
   });
 

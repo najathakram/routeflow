@@ -136,7 +136,10 @@ describeDb("WP11: feature change sets (real Postgres)", () => {
       new FeatureDiffService(prisma as never),
       prisma as never,
     );
-    svc = new FeatureChangeService(prisma as never, overrides, authority);
+    // A DENY needs a preview service (A1c); no fixture here has a charged extra, so it reports none.
+    svc = new FeatureChangeService(prisma as never, overrides, authority, undefined, {
+      preview: async () => ({}),
+    } as never);
   });
 
   afterAll(async () => {

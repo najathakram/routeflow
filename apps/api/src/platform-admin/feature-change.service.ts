@@ -102,8 +102,6 @@ const snap = (r: {
 const STALE_MESSAGE = "Changed by someone else. Nothing was saved. Reload and review again.";
 const EXPIRED_MESSAGE =
   "An exception reached its end date since you opened this page. Nothing was saved. Reload and review again.";
-/** An end date that passes is one of at most this many rows when the 409 looks for its cause; more are not searched. */
-const EXPIRY_SEARCH_CAP = 10;
 const refuse = (code: string, message: string, extra: Record<string, unknown> = {}) =>
   new ConflictException({ statusCode: 409, code, message, ...extra });
 
@@ -232,18 +230,15 @@ export class FeatureChangeService {
     const ended = inputs.rows.filter(
       (r) => !isLiveOverride(r, now) && (r.revokedAt == null || closedByItsEndDate(r)),
     );
-    if (ended.length > 0) {
-      const subsets =
-        ended.length > EXPIRY_SEARCH_CAP
-          ? [ended]
-          : Array.from({ length: 2 ** ended.length - 1 }, (_, i) =>
-              ended.filter((_r, bit) => ((i + 1) >> bit) & 1),
-            );
-      const hit = subsets.find(
-        (s) => this.hashOf(inputs, now, new Set(s.map((r) => r.id))) === expected,
-      );
-      if (hit) {
-        const expiredKeys = [...new Set(hit.map((r) => r.featureKey))].sort();
+    // A page read at time T saw exactly the rows whose end date was after T as live, so what flipped since is a SUFFIX of
+    // the ended rows in end-date order (a late close by the expiry job keeps its end date, so it is the same suffix).
+    // Try each suffix, newest first, with no cap: old ended rows are never part of the answer.
+    const byEnd = [...ended].sort((x, y) => x.expiresAt!.getTime() - y.expiresAt!.getTime());
+    for (let i = byEnd.length - 1; i >= 0; i--) {
+      if (i > 0 && byEnd[i - 1].expiresAt!.getTime() === byEnd[i].expiresAt!.getTime()) continue;
+      const flipped = byEnd.slice(i);
+      if (this.hashOf(inputs, now, new Set(flipped.map((r) => r.id))) === expected) {
+        const expiredKeys = [...new Set(flipped.map((r) => r.featureKey))].sort();
         return refuse(API_ERROR_CODES.FEATURE_INPUTS_CHANGED, EXPIRED_MESSAGE, {
           cause: "EXPIRED",
           expiredKeys,
@@ -385,7 +380,9 @@ export class FeatureChangeService {
    */
   private async assertNoDenyOnBilledExtra(tenantId: string, dto: ApplyFeatureChangesDto) {
     const denies = dto.changes.filter((c) => c.action === "DENY");
-    if (denies.length === 0 || !this.previewer) return;
+    if (denies.length === 0) return;
+    // Never skip this check silently: without the preview service a DENY on a billed extra could not be refused.
+    if (!this.previewer) throw new Error("FeaturePreviewService is not provided");
     const { stillBilled } = await this.previewer.preview(tenantId, {
       overrides: denies.map((c) => ({
         featureKey: c.key,
