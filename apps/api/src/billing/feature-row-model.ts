@@ -42,7 +42,7 @@ export function toFeatureRow(
 
   const actions: FeatureRowAction[] = [];
   if (overridable && !served) actions.push("GRANT");
-  if (overridable && served) actions.push("REVOKE");
+  if (overridable && served && f.source !== "OVERRIDE_DENY") actions.push("DENY");
   if (hasOverride) actions.push("CLEAR");
   if (needsSetup) actions.push("SET_UP");
 

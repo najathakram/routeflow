@@ -147,11 +147,11 @@ export const FEATURE_ROW_STATE_VALUES = ["on", "off", "needs_setup", "not_enforc
 export type FeatureRowState = (typeof FEATURE_ROW_STATE_VALUES)[number];
 
 /**
- * The verbs the server allows on a row. GRANT turns a feature on (a GRANT override), REVOKE turns it off (a
+ * The verbs the server allows on a row. GRANT turns a feature on (a GRANT override), DENY turns it off (a
  * DENY override), CLEAR removes the live override, SET_UP opens the mode step. A row that is already served never
  * lists GRANT, so a courtesy-served feature cannot become a permanent free grant.
  */
-export const FEATURE_ROW_ACTION_VALUES = ["GRANT", "REVOKE", "CLEAR", "SET_UP"] as const;
+export const FEATURE_ROW_ACTION_VALUES = ["GRANT", "DENY", "CLEAR", "SET_UP"] as const;
 export type FeatureRowAction = (typeof FEATURE_ROW_ACTION_VALUES)[number];
 
 export interface EffectiveFeature {

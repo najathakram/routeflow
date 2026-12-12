@@ -131,13 +131,22 @@ describeDb("W-1954 A1: the change-set hash covers config modes (real Postgres)",
     await pool.end();
   });
 
-  it("A and B preview at H; A saves a mode change; B's mode save is refused STALE", async () => {
+  it("A and B preview at H; A saves a mode change; B's override change set at H is refused STALE", async () => {
     const t = await tenant();
     const h = await svc.inputsHash(t); // both admins preview here
     await writeMode(t, "standard"); // A's mode save lands
     expect(await svc.inputsHash(t)).not.toBe(h);
     expect(await codeOf(save(t, h))).toBe(API_ERROR_CODES.FEATURE_INPUTS_CHANGED);
     expect(await prisma.tenantFeatureOverride.count({ where: { tenantId: t } })).toBe(0);
+  });
+
+  it("A and B preview at H; A saves a mode change; B's mode save with a stale hash is refused STALE", async () => {
+    const t = await tenant();
+    const h = await svc.inputsHash(t);
+    await writeMode(t, "standard"); // A's mode save lands
+    expect(await codeOf(svc.assertFresh(t, h))).toBe(API_ERROR_CODES.FEATURE_INPUTS_CHANGED);
+    expect(await codeOf(svc.assertFresh(t, await svc.inputsHash(t)))).toBe("ok");
+    expect(await codeOf(svc.assertFresh(t, undefined))).toBe("ok"); // no expected: unchanged
   });
 
   it("a mode's settings change moves the hash, and a plain read does not", async () => {

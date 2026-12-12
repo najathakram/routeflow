@@ -65,7 +65,7 @@ function controller(fixture: FeatureFixture, getState: jest.Mock = jest.fn()) {
     stub(),
     stub(),
     stub(),
-    { getState } as never,
+    { getState, forgetCachedModes: jest.fn() } as never,
     stub(),
   );
 }
@@ -85,18 +85,18 @@ describe("W-1954 A1: features/effective row model", () => {
     expect(row.actions).not.toContain("GRANT");
   });
 
-  it("an on row's actions exclude GRANT; an off row's exclude REVOKE", async () => {
+  it("an on row's actions exclude GRANT; an off row's exclude DENY", async () => {
     process.env[SWITCH] = "on"; // the courtesy is off: ap_bills is plainly not served
     const all = await rows(controller(V10_PIN_FIXTURE));
     const off = all.get("flag.ap_bills")!;
     expect(off.state).toBe("off");
     expect(off.actions).toContain("GRANT");
-    expect(off.actions).not.toContain("REVOKE");
+    expect(off.actions).not.toContain("DENY");
     const on = all.get("flag.msrp")!; // in the STARTER plan's flags
     expect(on.served).toBe(true);
     expect(on.state).toBe("on");
     expect(on.why).toBe("plan");
-    expect(on.actions).toContain("REVOKE");
+    expect(on.actions).toContain("DENY");
     expect(on.actions).not.toContain("GRANT");
   });
 

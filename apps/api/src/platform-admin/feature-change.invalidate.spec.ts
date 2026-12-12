@@ -59,9 +59,11 @@ describe("W-1954 A1: a feature save invalidates every cache once, after the comm
       reason: "acme fixture",
       changes: [{ key: "ocr", action: "GRANT" }],
     } as never);
-    expect(entitlements.invalidate).toHaveBeenCalledWith(TENANT);
-    expect(resolver.invalidate).toHaveBeenCalledWith(TENANT);
-    expect(overrides.invalidate).toHaveBeenCalledWith(TENANT);
+    // Row 4: each cache is cleared exactly once, for this tenant only.
+    for (const cache of [entitlements, resolver, overrides]) {
+      expect(cache.invalidate).toHaveBeenCalledTimes(1);
+      expect(cache.invalidate).toHaveBeenCalledWith(TENANT);
+    }
   });
 
   it("nothing is cleared when the save is refused (stale hash)", async () => {

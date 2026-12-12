@@ -692,6 +692,7 @@ export class PlatformAdminController {
   async getTenantFeaturesEffective(@Param("id") id: string) {
     // W-1954 A1: an admin read never serves this replica's 30 s caches (the row model must show what was just saved).
     this.authority.invalidate(id);
+    this.featureConfig.forgetCachedModes(id);
     const [resolved, oldPathByKey, mode] = await Promise.all([
       this.authority.resolveAll(id),
       this.authority.computeOldPathAll(id),
@@ -731,6 +732,7 @@ export class PlatformAdminController {
   @ApiOperation({ summary: "One registry key's resolved verdict for one tenant (explain trace)" })
   async getTenantFeatureEffective(@Param("id") id: string, @Param("key") key: string) {
     this.authority.invalidate(id);
+    this.featureConfig.forgetCachedModes(id);
     const [resolved, oldPathByKey, mode] = await Promise.all([
       this.authority.resolveAll(id),
       this.authority.computeOldPathAll(id),
@@ -952,6 +954,8 @@ export class PlatformAdminController {
     return this.businessProfiles.withConfirmLock(id, async () => {
       // BO-04 review: re-plan from the DB, not this replica's 30s mode cache (see forgetCachedModes).
       this.featureConfig.forgetCachedModes(id);
+      // W-1954 A1: optional compare-and-set; absent = unchanged.
+      if (dto.expected != null) await this.requireChanges().assertFresh(id, dto.expected);
       const resolved = await this.businessProfiles.plan(id, dto.profile);
       const done = await this.applyService.applyResolvedLocked(
         id,
@@ -992,6 +996,8 @@ export class PlatformAdminController {
     return this.businessProfiles.withConfirmLock(id, async () => {
       // BO-04 review: re-plan from the DB, not this replica's 30s mode cache (see forgetCachedModes).
       this.featureConfig.forgetCachedModes(id);
+      // W-1954 A1: optional compare-and-set; absent = unchanged.
+      if (dto.expected != null) await this.requireChanges().assertFresh(id, dto.expected);
       const resolved = await this.businessProfiles.planCapabilities(id, dto);
       const done = await this.applyService.applyResolvedLocked(
         id,

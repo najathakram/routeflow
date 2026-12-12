@@ -94,6 +94,7 @@ const snap = (r: {
   expiresAt: r.expiresAt ? r.expiresAt.toISOString() : null,
 });
 
+const STALE_MESSAGE = "Changed by someone else. Nothing was saved. Reload and review again.";
 const refuse = (code: string, message: string, extra: Record<string, unknown> = {}) =>
   new ConflictException({ statusCode: 409, code, message, ...extra });
 
@@ -327,6 +328,17 @@ export class FeatureChangeService {
     return { inputsHash, stale: inputsHash !== dto.expected, changes: rows };
   }
 
+  /**
+   * W-1954 A1: the compare-and-set for the saves that do not go through `apply` (a mode PUT, a profile apply).
+   * No `expected` = no check, so today's callers are unchanged. Present and stale = 409 FEATURE_INPUTS_CHANGED.
+   * The hash is read just before the write (the mode write is its own audited path, so this is not one transaction).
+   */
+  async assertFresh(tenantId: string, expected?: string): Promise<void> {
+    if (expected == null) return;
+    if ((await this.inputsHash(tenantId)) !== expected)
+      throw refuse(API_ERROR_CODES.FEATURE_INPUTS_CHANGED, STALE_MESSAGE);
+  }
+
   /** Save the set. All or nothing. Returns the audit id (the change set's id) and the new hash. */
   async apply(tenantId: string, actorId: string, dto: ApplyFeatureChangesDto) {
     await this.assertTenant(tenantId);
@@ -337,10 +349,7 @@ export class FeatureChangeService {
         await this.lockTenant(tx, tenantId);
         const hashBefore = await this.inputsHash(tenantId, tx);
         if (hashBefore !== dto.expected) {
-          throw refuse(
-            API_ERROR_CODES.FEATURE_INPUTS_CHANGED,
-            "Changed by someone else. Nothing was saved. Reload and review again.",
-          );
+          throw refuse(API_ERROR_CODES.FEATURE_INPUTS_CHANGED, STALE_MESSAGE);
         }
         const records: FeatureChangeRecord[] = [];
         for (const c of dto.changes) {
