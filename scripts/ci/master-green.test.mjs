@@ -6,6 +6,7 @@ import {
   EXIT,
   LOOKBACK,
   REQUIRED,
+  LATE_REQUIRED,
   STALE_RED_AFTER_MIN,
   commitState,
   describe,
@@ -290,6 +291,80 @@ test("masterGreen: a check missing on 3 recent commits over a green one is pendi
     { sha: "bbb222", message: "feat: b (#4702)", date: at(-40), runs: greenAt(-15) },
   ]);
   assert.equal(masterGreen({ repo: "acme/app", gh, now: NOW }).state, "pending");
+});
+
+// W-1972 F6: the replay lane became required when it started running on push, so every older commit has no run.
+const REPLAY = "Replay migrations on a fresh database";
+const withoutReplay = (min) => greenAt(min).filter((r) => r.name !== REPLAY);
+const tenCommits = (headRuns) =>
+  Array.from({ length: LOOKBACK }, (_, i) => ({
+    sha: `d${String(i).padStart(5, "0")}`,
+    message: `feat: n (#${4900 - i})`,
+    date: at(-(i * 20 + 5)),
+    runs: i === 0 ? headRuns : withoutReplay(-(i * 20)),
+  }));
+
+test("masterGreen: the first read after the replay lane became required is not RED (older commits predate it)", () => {
+  // Head: the replay run is in progress; the other 9 commits are green with no replay run at all.
+  const running = [...withoutReplay(-2), run(REPLAY, "in_progress")];
+  const res = masterGreen({ repo: "acme/app", gh: fakeGh(tenCommits(running)).gh, now: NOW });
+  assert.equal(res.state, "pending");
+  assert.deepEqual(res.head.waiting, [`${REPLAY} (in_progress)`]);
+  assert.equal(res.lastSettled.sha, "d00001");
+  // Replay finished green on the head: GREEN. Finished red: RED, naming the replay.
+  const green = masterGreen({
+    repo: "acme/app",
+    gh: fakeGh(tenCommits([...withoutReplay(-2), run(REPLAY)])).gh,
+    now: NOW,
+  });
+  assert.equal(green.state, "green");
+  const red = masterGreen({
+    repo: "acme/app",
+    gh: fakeGh(tenCommits([...withoutReplay(-2), run(REPLAY, "completed", "failure")])).gh,
+    now: NOW,
+  });
+  assert.equal(red.state, "red");
+  assert.deepEqual(red.head.failing, [`${REPLAY} (failure)`]);
+});
+
+test("masterGreen: no commit in the window has a replay run yet is not RED (the check is not required yet)", () => {
+  const res = masterGreen({
+    repo: "acme/app",
+    gh: fakeGh(tenCommits(withoutReplay(-2))).gh,
+    now: NOW,
+  });
+  assert.equal(res.state, "green");
+});
+
+test("masterGreen: a replay run missing on a commit NEWER than one that has it still waits", () => {
+  const { gh } = fakeGh([
+    { sha: "bbb222", message: "feat: b (#4702)", date: at(-5), runs: withoutReplay(-2) },
+    { sha: "aaa111", message: "feat: a (#4701)", date: at(-60), runs: greenAt(-30) },
+  ]);
+  const res = masterGreen({ repo: "acme/app", gh, now: NOW });
+  assert.equal(res.state, "pending");
+  assert.deepEqual(res.head.waiting, [`${REPLAY} (missing)`]);
+});
+
+test("masterGreen: the replay lane has its own stall allowance; other checks keep 60 min", () => {
+  assert.equal(LATE_REQUIRED[REPLAY], 120);
+  const waitingOnReplay = (min) =>
+    fakeGh([
+      {
+        sha: "bbb222",
+        message: "feat: b (#4702)",
+        date: at(-min),
+        runs: [...withoutReplay(-min), run(REPLAY, "in_progress")],
+      },
+      { sha: "aaa111", message: "feat: a (#4701)", date: at(-400), runs: greenAt(-390) },
+    ]).gh;
+  // The head's other checks finished at -min, so only the replay lane is unsettled and the commit is not "settled".
+  assert.equal(
+    masterGreen({ repo: "acme/app", gh: waitingOnReplay(100), now: NOW }).state,
+    "pending",
+  );
+  assert.equal(masterGreen({ repo: "acme/app", gh: waitingOnReplay(121), now: NOW }).state, "red");
+  // A train: a 50 min lane queued behind another one is 100 min after the merge, still not stale.
 });
 
 test("masterGreen: a commit with no readable date is a probe failure, never silently fresh", () => {
