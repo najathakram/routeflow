@@ -19,6 +19,7 @@ function fixtureRegistry(overrides: Partial<FeatureDef> = {}): readonly FeatureD
     area: "platform",
     label: "Fixture",
     description: "Fixture feature for feature-config.spec.ts oracle 1.",
+    ifOff: "Nothing changes, because this is only a test fixture.",
     gate: {
       via: "none",
       state: "none",
