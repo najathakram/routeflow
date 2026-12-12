@@ -24,7 +24,7 @@ const STANDARD_SENTENCE =
 const AVCO_SENTENCE =
   "Switch this product to average cost? From today its stock is valued at average cost. Past sales keep their cost.";
 const LAST_COST_SENTENCE =
-  "Switch this product to last cost? From today its stock is valued at last cost. Past sales keep their cost.";
+  "Switch this product to last cost? From today new sales are costed at the latest purchase price. Stock on hand keeps its average cost. Past sales keep their cost.";
 
 // Distinct value for every price / cost field, so a swapped field cannot pass.
 const product = (over: Record<string, unknown> = {}) => ({
