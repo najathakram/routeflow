@@ -158,8 +158,9 @@ export interface CreditGuardOptions {
   /** What the 409 message calls the thing that would breach the limit. */
   action?: "edit" | "order" | "delivery" | "invoice";
   /**
-   * A correction (W-1963 C2): `projectedOrderTotal` is what a move just ADDED and is already inside what is counted; judged
-   * only when it took the customer over the limit (over now, within it without the moved amount).
+   * A move (W-1963 C2): the amount a move or merge just ADDED, already inside what is counted. Judged like a new order: when it
+   * is positive and the customer is over the limit after it (a customer already over counts: more arrived beyond the limit).
+   * Zero or negative adds nothing and is never judged.
    */
   movedIn?: number;
 }
@@ -190,7 +191,7 @@ export async function assertWithinCreditLimit(
 
   if (movedIn !== undefined) {
     const after = roundMoney(counted);
-    if (after > limit && roundMoney(after - movedIn) <= limit)
+    if (movedIn > 0 && after > limit)
       throw buildCreditRefusal({ action, limit, exposure: after }, true);
     return;
   }

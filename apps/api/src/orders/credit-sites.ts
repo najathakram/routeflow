@@ -5,6 +5,7 @@ import { requestAuditActor } from "../audit/request-actor";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { assertAmbientTenant } from "../common/ambient-tenant";
 import { advisoryXactLock } from "../common/db-locks";
+import { txConflictState } from "../common/tx-retry";
 import { loadCreditExposure } from "../invoices/credit-exposure";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { EntitlementsService } from "../billing/entitlements.service";
@@ -225,6 +226,8 @@ export interface CreditWatchHit {
   entity?: CreditEntity;
   ref?: string;
   actor?: { userId?: string | null; impersonatedBy?: string | null };
+  /** For the one error line a failed record writes. */
+  tenantId?: string | null;
 }
 
 /** What `judgeCreditAt` reads: the client the exposure is read on (an edit's transaction), and the mode resolved BEFORE it. */
@@ -253,7 +256,7 @@ export interface CreditFacts {
   entity?: CreditEntity;
   /** Tells apart two hits at one site on one entity (a move onto customer B is not a move onto customer C). */
   ref?: string;
-  /** A correction: `projectedTotal` is what the move just added; judged only when it took the customer over the limit. */
+  /** A move: `projectedTotal` is what it just ADDED; judged like a new order (adds a positive amount and the customer is over the limit after). */
   moved?: boolean;
   /** Who a record names (the caller knows better than the request context, e.g. a till session). */
   actor?: { userId?: string | null; impersonatedBy?: string | null };
@@ -316,6 +319,7 @@ export async function judgeCreditAt(
         (facts.excludeOrderId ? { type: "Order", id: facts.excludeOrderId } : undefined),
       ref: facts.ref,
       actor: facts.actor,
+      tenantId: ctx.tenantId,
     };
     if (ctx.silent) {
       ctx.onWatch?.(hit);
@@ -331,7 +335,9 @@ export async function judgeCreditAt(
       noteCreditWatch({ state: "over", limit, counted: exposure });
     ctx.onWatch?.(hit);
     if (ctx.record && hit.entity)
-      await recordCreditWatch(ctx.record === true ? { tx: ctx.db } : ctx.record, hit, hit.entity);
+      await recordCreditWatch(ctx.record === true ? { tx: ctx.db } : ctx.record, hit, hit.entity, {
+        bestEffort: creditModeOf(ctx.check) === "watch",
+      });
     return "watch";
   }
 }
@@ -402,6 +408,8 @@ export async function recordCreditWatch(
   via: RecordVia,
   hit: CreditWatchHit | undefined,
   entity: CreditEntity | undefined = hit?.entity,
+  /** `bestEffort` (mode watch): a failed insert on the write's own transaction is rolled back to a savepoint and logged, never thrown. */
+  opts: { bestEffort?: boolean } = {},
 ): Promise<void> {
   if (!hit || !entity) return;
   const key = hit.ref ? `${hit.site}:${hit.ref}` : hit.site;
@@ -432,16 +440,35 @@ export async function recordCreditWatch(
       },
     });
   };
-  if ("tx" in via) return write(via.tx);
+  const logFailure = (err: unknown) =>
+    // The one count of a lost record (no metrics counter exists): no figures, no customer names.
+    watchLogger.error(
+      `credit watch record failed (the write is saved): site=${hit.site} entity=${entity.type}:${entity.id} tenant=${hit.tenantId ?? "-"}`,
+      err,
+    );
+  if ("tx" in via) {
+    if (!opts.bestEffort) return write(via.tx);
+    // Under watch the record never fails the write. A failed statement poisons a Postgres transaction (25P02), so the
+    // insert runs under a SAVEPOINT: only it is rolled back. A conflict (40001/40P01) is the write's own and propagates.
+    const db = via.tx as { $executeRaw?: (s: TemplateStringsArray) => Promise<unknown> };
+    const hasSavepoint = typeof db.$executeRaw === "function";
+    if (hasSavepoint) await db.$executeRaw!`SAVEPOINT credit_watch_record`;
+    try {
+      await write(via.tx);
+      if (hasSavepoint) await db.$executeRaw!`RELEASE SAVEPOINT credit_watch_record`;
+    } catch (err) {
+      if (txConflictState(err)) throw err;
+      if (hasSavepoint) await db.$executeRaw!`ROLLBACK TO SAVEPOINT credit_watch_record`; // fails: the tx is unusable, so it propagates
+      logFailure(err);
+    }
+    return;
+  }
   const door = via as Partial<Pick<PrismaService, "tenantTransaction">>;
   if (!door.tenantTransaction) return; // a caller with no transaction door records nothing (a spec's thin deps)
   try {
     await door.tenantTransaction(write);
   } catch (err) {
-    watchLogger.error(
-      `credit watch record failed (the write is saved): site=${hit.site} entity=${entity.id}`,
-      err,
-    );
+    logFailure(err);
   }
 }
 

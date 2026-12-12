@@ -23,7 +23,10 @@ describeDb("W-1963 C2: a customer move records an over-limit take - real Postgre
   });
   let n = 0;
 
-  const setup = async (mode: "watch" | "block" | null) => {
+  const setup = async (
+    mode: "watch" | "block" | null,
+    opts: { limit?: number; alreadyOwes?: number } = {},
+  ) => {
     const { prisma } = h.ctx;
     const s = await h.seed("mv", {
       status: "DRAFT",
@@ -45,9 +48,20 @@ describeDb("W-1963 C2: a customer move records an over-limit take - real Postgre
         businessName: `acme target ${n}`,
         contactName: "t",
         tenantId: s.tenantId,
-        creditLimit: 10,
+        creditLimit: opts.limit ?? 10,
       },
     });
+    // An open order the target already owes before the move arrives.
+    if (opts.alreadyOwes)
+      await prisma.order.create({
+        data: {
+          customerId: target.id,
+          tenantId: s.tenantId,
+          status: "CONFIRMED",
+          subtotal: String(opts.alreadyOwes),
+          total: String(opts.alreadyOwes),
+        },
+      });
     if (mode)
       await prisma.policyValue.create({
         data: {
@@ -99,5 +113,44 @@ describeDb("W-1963 C2: a customer move records an over-limit take - real Postgre
     const u = await setup(null);
     await u.move();
     expect(await u.rows()).toHaveLength(0);
+  });
+
+  it("a customer already over the limit before the move is judged: more arrived beyond the limit", async () => {
+    const o = await setup("watch", { alreadyOwes: 50 }); // owes 50 > 10 before; 100 more arrives
+    await o.move();
+    expect(await o.rows()).toHaveLength(1);
+  });
+
+  it("a move that keeps the target under the limit records nothing", async () => {
+    const u = await setup("watch", { limit: 1000 });
+    await u.move();
+    expect(await u.rows()).toHaveLength(0);
+  });
+
+  it("under watch a failing audit insert never fails the move: the savepoint keeps the transaction usable", async () => {
+    const f = await setup("watch");
+    const trig = `w1963_fail_${f.s.tenantId.replace(/-/g, "")}`;
+    // A trigger that refuses only this tenant's watch rows, so the insert fails inside real Postgres (25P02 without a savepoint).
+    await h.ctx.prisma.$executeRawUnsafe(
+      `CREATE FUNCTION ${trig}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'w1963 test refusal'; END $$`,
+    );
+    await h.ctx.prisma.$executeRawUnsafe(
+      `CREATE TRIGGER ${trig} BEFORE INSERT ON "AuditLog" FOR EACH ROW WHEN (NEW."action" = 'credit-limit.watch' AND NEW."tenantId" = '${f.s.tenantId}') EXECUTE FUNCTION ${trig}()`,
+    );
+    try {
+      await f.move();
+    } finally {
+      await h.ctx.prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS ${trig} ON "AuditLog"`);
+      await h.ctx.prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS ${trig}()`);
+    }
+    const order = await h.ctx.prisma.order.findUniqueOrThrow({ where: { id: f.s.orderId! } });
+    expect(order.customerId).toBe(f.target.id); // the move committed
+    expect(await f.rows()).toHaveLength(0); // only the record was lost
+    // The move's own audit row is there.
+    expect(
+      await h.ctx.prisma.auditLog.count({
+        where: { tenantId: f.s.tenantId, action: "invoice.customer-changed" },
+      }),
+    ).toBe(1);
   });
 });

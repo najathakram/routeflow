@@ -102,4 +102,24 @@ describeDb("W-1963 C2: a customer merge records an over-limit take - real Postgr
     expect(rows[0]).toMatchObject({ entityType: "Customer", entityId: kept });
     expect(rows[0].meta).toMatchObject({ site: "customer.merge", customerId: kept, limit: 100 });
   }, 60_000);
+
+  it("a kept customer already over the limit before the merge is judged: more arrived beyond the limit", async () => {
+    const kept = await seed("kept-over", 50); // owes 60 > 50 before
+    const gone = await seed("gone-over", null); // 60 more arrives
+    await tenantCtx.run(tenantId, () => customers.mergeCustomers(kept, gone));
+    const rows = await raw.auditLog.findMany({
+      where: { tenantId, action: "credit-limit.watch", entityId: kept },
+    });
+    expect(rows).toHaveLength(1);
+  }, 60_000);
+
+  it("a merge that keeps the kept customer under the limit records nothing", async () => {
+    const kept = await seed("kept-under", 1000);
+    const gone = await seed("gone-under", null);
+    await tenantCtx.run(tenantId, () => customers.mergeCustomers(kept, gone));
+    const rows = await raw.auditLog.findMany({
+      where: { tenantId, action: "credit-limit.watch", entityId: kept },
+    });
+    expect(rows).toHaveLength(0);
+  }, 60_000);
 });
