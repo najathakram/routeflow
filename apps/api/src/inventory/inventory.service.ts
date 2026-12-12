@@ -1220,7 +1220,8 @@ export class InventoryService {
               productId: variant.id,
               type: MovementType.ADJUSTMENT,
               quantity: qtyDecimal,
-              unitCost,
+              // W-2014: no cost known anywhere = no cost on the row (the fold reads a 0 as a real $0 cost).
+              unitCost: resolvedCost == null ? null : unitCost,
               average: updatesAverage ? { receive: unitCost } : "keep",
               reference,
               notes: variantNotes,

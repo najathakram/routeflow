@@ -617,4 +617,48 @@ describeDb("SA-927 parity - inventory stock writers write the same rows", () => 
     expect(Number(after.standardCost)).toBe(5);
     await expectLedgerConsistent(tenantId, [p.id], pool);
   });
+
+  it("W-2014: split into a no-average variant, sell, buy, then an admin recompute lands on the live average", async () => {
+    const parent = await product({ label: "Replay parent", stock: 100, avg: 2 });
+    const v = await product({
+      label: "Replay variant",
+      stock: 0,
+      avg: null,
+      parentProductId: parent.id,
+    });
+    await inTenant(() =>
+      inventory.assignToVariants(
+        { parentProductId: parent.id, assignments: [{ productId: v.id, qty: 100 }] } as any,
+        userId,
+      ),
+    );
+    await inTenant(() =>
+      inventory.recordAdjustment(
+        { productId: v.id, quantity: -10, reason: "DAMAGED" } as any,
+        userId,
+      ),
+    );
+    await inTenant(() =>
+      inventory.recordPurchase(
+        { productId: v.id, quantity: 50, unitCost: 2, reference: "REF-W2014" } as any,
+        userId,
+      ),
+    );
+    const live = await prisma.product.findUniqueOrThrow({ where: { id: v.id } });
+    expect(Number(live.averageCost)).toBe(2);
+    // the replay (run twice: the second is a no-op) must land on the same average, never 0.6667
+    for (let i = 0; i < 2; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await inTenant(() =>
+        inventory.recomputeCosts(
+          { productIds: [v.id], dryRun: false, reason: "W-2014" } as any,
+          userId,
+        ),
+      );
+      // eslint-disable-next-line no-await-in-loop
+      const after = await prisma.product.findUniqueOrThrow({ where: { id: v.id } });
+      expect(Number(after.averageCost)).toBe(2);
+    }
+    await expectLedgerConsistent(tenantId, [parent.id, v.id], pool);
+  });
 });

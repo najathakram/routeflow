@@ -83,6 +83,34 @@ const CASES: Array<
     2, // the average, worked by hand (Opus #3696 MUST 4: a literal, so a fold mutation goes red)
   ],
   [
+    "W-2014: a split variant's first row (ADJUSTMENT +100 @ 2) seeds the average, then a sale and a purchase @ 2 -> 2",
+    [
+      { type: MovementType.ADJUSTMENT, quantity: 100, unitCost: 2 },
+      { type: MovementType.SALE, quantity: -10 },
+      { type: MovementType.PURCHASE, quantity: 50, unitCost: 2 },
+    ],
+    {},
+    2, // worked by hand; before W-2014 the first row was ignored and this folded to 0.6667
+  ],
+  [
+    "W-2014: a split row with no cost (null) leaves the variant's average 3 alone",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 3 },
+      { type: MovementType.ADJUSTMENT, quantity: 40, unitCost: null },
+    ],
+    {},
+    3,
+  ],
+  [
+    "W-2014: an old row stamped unitCost 0 keeps today's result (blends toward 0: 10@3 + 40@0 -> 0.6)",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 3 },
+      { type: MovementType.ADJUSTMENT, quantity: 40, unitCost: 0 },
+    ],
+    {},
+    0.6,
+  ],
+  [
     "a bill revert reverses the average (negative PURCHASE)",
     [
       { type: MovementType.PURCHASE, quantity: 10, unitCost: 2 },

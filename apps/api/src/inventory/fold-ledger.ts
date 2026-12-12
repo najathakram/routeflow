@@ -33,7 +33,7 @@ export interface FoldRow {
  * - COST_BASIS (a manual/owner cost basis, a `B562:REPAIR:` input) ⇒ avg := unitCost; a replay's own `RECOMPUTE:` row
  *   is skipped (isReplayCorrection)
  * - PURCHASE with unitCost ⇒ weighted average update (a negative bill-revert row reverses it)
- * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0) / exact reverse (qty<0)
+ * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0; a positive cost seeds an unknown average, W-2014) / exact reverse (qty<0)
  * - LANDED_COST ⇒ avg := (stock × avg + costValue) / stock; with no stock or an unknown average it cannot be placed:
  *   the fold REPORTS it (`unplaceableAtStock`, the first such row) and folds on with the average unchanged
  * - everything else (SALE / RETURN / WRITE_OFF / quantity-only) ⇒ quantity only
@@ -85,10 +85,14 @@ export function foldLedger(
           }
           break;
         case MovementType.ADJUSTMENT:
-          // Costed adjustments are bill-void compensations: reverse the average
-          if (unitCost != null && avg != null) {
-            if (qty.gt(0)) avg = nextAverageCost(stock, avg, qty, unitCost);
-            else if (qty.lt(0)) avg = reverseAverageCost(stock, avg, qty.neg(), unitCost) ?? avg;
+          // Costed adjustments: a bill-void compensation reverses the average; a variant split's first
+          // row (W-2014) seeds it. The live write blends it through `receive` even from a null average.
+          if (unitCost != null) {
+            if (qty.gt(0) && (avg != null || unitCost.gt(0))) {
+              avg = nextAverageCost(stock, avg, qty, unitCost);
+              hasCostfulHistory = true;
+            } else if (qty.lt(0) && avg != null)
+              avg = reverseAverageCost(stock, avg, qty.neg(), unitCost) ?? avg;
           }
           break;
         case MovementType.LANDED_COST: {

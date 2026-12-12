@@ -541,6 +541,9 @@ describe("InventoryService.assignToVariants", () => {
     // A fabricated 0 would read as a real "$0 cost" in getValuation and drop
     // the variant off the "no cost set" report.
     expect(variantUpdate[0].data.averageCost).toBeUndefined();
+    // W-2014: the movement row carries no cost either: the replay reads a 0 as a real $0 receipt.
+    const row = stockHelper.written().find((d: any) => d.productId === "variant-1")!;
+    expect(row.unitCost).toBeNull();
   });
 
   it("only accepts an ACTIVE child as a target", async () => {
