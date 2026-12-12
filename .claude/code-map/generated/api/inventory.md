@@ -42,6 +42,7 @@
 - `apps/api/src/inventory/low-stock-digest-rules.ts`: `LOW_STOCK_DIGEST_PREF_KEY`, `LOW_STOCK_DIGEST_ROLES`, `lowStockProductWhere(tenantId)`, `isBelowReorderPoint(p)`, `digestRecipientWhere(tenantId)`, `digestOptOutWhere(userIds)`, `dedupeMailboxes(rows)`
 - `apps/api/src/inventory/low-stock-digest.service.ts`: `{LOW_STOCK_DIGEST_PREF_KEY}`, `LowStockDigestService{sendLowStockDigest(now)}`
 - `apps/api/src/inventory/movements-where.ts`: `buildMovementsWhere(query)`
+- `apps/api/src/inventory/open-purchase-orders.ts`: `readOpenPurchaseOrders(db, zone, now)`
 - `apps/api/src/inventory/po-charge-replay.ts`: `poChargeKeyScope(poId)`, `PO_CHARGE_KEY_MAX_LENGTH`, `warnNoChargeKey(poId)`, `interface StoredCharge`, `poChargeBodyHash(body)`, `chargeReplayOf(hit, bodyHash)`, `normalizeChargeKey(raw)`
 - `apps/api/src/inventory/po-charge-writer.ts`: `{ChargeRow}`, `interface CreateChargeInput`, `interface ChargeReplay`, `toChargeRow(r)`, `createEstimateCharge(tx, p)`, `createActualCharge(tx, p)`, `voidEstimateCharge(tx, p)`
 - `apps/api/src/inventory/po-create-guard.ts`: `poCreateFingerprint(body)`, `createPurchaseOrderGuarded(opts)`

@@ -124,6 +124,7 @@
 - `apps/api/src/orders/dto/update-fulfill-path.dto.ts`: `UpdateFulfillPathDto`
 - `apps/api/src/orders/dto/update-order-items.dto.ts`: `UpdateOrderItemsDto`
 - `apps/api/src/orders/dto/update-shipment.dto.ts`: `UpdateShipmentDto`
+- `apps/api/src/orders/due-today.ts`: `readDueToday(db, zone, now)`
 - `apps/api/src/orders/edit-overpay-judge.ts`: `interface OverpayJudgeScope`, `assertEditCannotOverpay(deps, tx, orderId, scope)`, `assertNoWrittenOffInvoice(tx, orderId, namesLockedLine)`, `judgeEditTail(deps, tx, orderId, edit)`, `EditDryRun`, `interface EditInvoiceUpdate`, `invoiceUpdateOf(dto, svc, user?)`, `type EditTailInput`, `assertNoCutBelowCredit(tx, tenantId, orderId, at)`
 - `apps/api/src/orders/edit-window.ts`: `BUYER_EDIT_CLOSED_STATUSES`, `buyerEditClosed(order, lines)`, `computeEditWindow(order, role, lines)`
 - `apps/api/src/orders/edited-line-qty.ts`: `resolveEditedLineQty(tx, li, item, warnSplit)`
@@ -236,6 +237,7 @@
 - `apps/api/src/orders/replay-cart-normalize.ts`: `{isIdempotencyKeyViolation} from ./replay-same-cart`, `normalizeReplayItems(db, customerId, items)`, `replayCartOf(db, customerId, dto)`, `assertReplayOfCart(db, customerId, existing, dto, options?)`
 - `apps/api/src/orders/replay-merge-reconcile.ts`: `replayMergeReconcile(deps, orderId, customerId, appliedCreditNotes)`
 - `apps/api/src/orders/replay-same-cart.ts`: `assertReplaySameCart(existing, dto)`, `isIdempotencyKeyViolation(e)`
+- `apps/api/src/orders/route-fill-rate.ts`: `FILL_RATE_WINDOW_DAYS`, `readRouteFillRate(db, zone, now)`
 - `apps/api/src/orders/route-held-lines.ts`: `interface RouteHeldLine`, `routeHeldLines(tx, orderId)`
 - `apps/api/src/orders/sale-options.ts`: `interface SaleOptions`, `resolveSaleDelivery(dto, user, zone, now, gate)`, `assertDraftNotDelivered(isDraft, deliveredNow)`, `oldestFirst(invoices)`, `saleCreateOptions(sale, idempotencyKey, markReplay)`
 - `apps/api/src/orders/sale-replay-guard.ts`: `type StoredSaleState`, `storedSaleState(orderStatus, invoiceStatuses)`, `saleChangedConflict()`, `saleOrderChangedConflict()`, `saleVoidedConflict()`, `assertSaleReplayable(db, order)`, `sendSale(invoices, inv, orderId, replay, ...opts)`, `keepOrderOnInvoiceFailure(orderId, invoicing)`
