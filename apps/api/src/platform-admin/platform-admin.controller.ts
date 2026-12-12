@@ -69,7 +69,7 @@ import { FeaturePreviewService } from "../billing/feature-preview.service";
 import { TenantConfigSnapshotAdminService } from "../billing/tenant-config-snapshot-admin.service";
 import { toEffectiveFeature } from "../billing/feature-resolver.service";
 import { toFeatureRow } from "../billing/feature-row-model";
-import type { RowCatalogFacts } from "../billing/feature-row-routes";
+import { loadRowCatalogFacts, type RowCatalogFacts } from "../billing/feature-row-routes";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
 import type {
   AppLinks,
@@ -157,12 +157,7 @@ export class PlatformAdminController {
     pinnedId: string,
   ): Promise<RowCatalogFacts | undefined> {
     if (!this.planCatalog) return undefined;
-    const catalog = this.planCatalog;
-    const [published, pinned] = await Promise.all([
-      catalog.getPublishedVersion().catch(() => null),
-      catalog.getVersionForTenant(pinnedId).catch(() => null),
-    ]);
-    return { published, pinned, planKey };
+    return loadRowCatalogFacts(this.planCatalog, planKey, pinnedId);
   }
 
   private requireChanges(): FeatureChangeService {
