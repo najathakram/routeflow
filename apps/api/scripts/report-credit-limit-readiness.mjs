@@ -9,10 +9,10 @@
  *   (b) active `PolicyValue` rows for `credit.approvalThreshold` (policy-registry.ts; `value` is a JSON number
  *       or null; an active row is `supersededAt IS NULL`): count per distinct value.
  *   (c) `Customer.creditLimit` not null: customers, and distinct tenants that have any.
- *   (d) open invoices paid above their total. `Invoice` has no stored paid column, so "amount paid" is the sum
- *       of its `InvoicePayment.amount` rows with `status = 'PAID'` (DRAFT / VOID / PENDING rows are not money
- *       taken), compared with `Invoice.total` as a plain column comparison. Open = InvoiceStatus SENT, VIEWED,
- *       PARTIAL, OVERDUE (the OPEN_INVOICE_STATUS_VALUES set); DRAFT, PAID, VOID and WRITTEN_OFF are excluded.
+ *   (d) open invoices paid above their total. Basis: overpaid = roundMoney(total - sumConfirmed(payments)) < 0,
+ *       via @routeflow/pricing (the classifyInvoiceBalance basis); open = OPEN_INVOICE_STATUSES (SENT, VIEWED,
+ *       PARTIAL, OVERDUE). SQL only selects the open invoices with their payments' (amount, status); the money
+ *       maths runs in JS. The invoice id is used to group rows and is never copied into the report or output.
  *
  * NEVER RUN FROM AN IMPLEMENTATION SESSION. The owner runs it:
  *
@@ -24,6 +24,7 @@
  */
 import { createRequire } from "module";
 import { pathToFileURL } from "node:url";
+import { roundMoney, sumConfirmed } from "@routeflow/pricing";
 import { resolveReportDbUrl } from "./lib/report-db-url.mjs";
 
 export const KEYS = Object.freeze([
@@ -51,18 +52,30 @@ export const QUERIES = Object.freeze({
   customers: `
   SELECT count(*)::int AS customers, count(DISTINCT c."tenantId")::int AS tenants
     FROM "Customer" c WHERE c."creditLimit" IS NOT NULL`,
-  // Open = SENT, VIEWED, PARTIAL, OVERDUE. Paid = the invoice's PAID payment rows summed (no stored paid column).
+  // Open = OPEN_INVOICE_STATUSES (SENT, VIEWED, PARTIAL, OVERDUE). The money maths is JS, not SQL.
   invoices: `
-  SELECT count(*)::int AS n FROM (
-    SELECT i.id FROM "Invoice" i JOIN "InvoicePayment" p ON p."invoiceId" = i.id
-     WHERE i.status::text IN ('SENT', 'VIEWED', 'PARTIAL', 'OVERDUE') AND p.status::text = 'PAID'
-     GROUP BY i.id, i.total HAVING sum(p.amount) > i.total
-  ) over_paid`,
+  SELECT i.id AS invoice, i.total AS total, p.amount AS amount, p.status::text AS "paymentStatus"
+    FROM "Invoice" i LEFT JOIN "InvoicePayment" p ON p."invoiceId" = i.id
+   WHERE i.status::text IN ('SENT', 'VIEWED', 'PARTIAL', 'OVERDUE')`,
 });
 
 const int = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const BUCKETS = ["absent", "dark", "true", "other"];
 const NUMBER_LABEL = /^-?\d+(\.\d+)?$/;
+
+/** Groups invoice x payment rows by invoice (id never leaves here) and counts roundMoney(total - sumConfirmed) < 0. */
+export function countOverpaid(rows) {
+  const byInvoice = new Map();
+  for (const r of rows) {
+    const inv = byInvoice.get(r.invoice) ?? { total: Number(r.total), payments: [] };
+    if (r.paymentStatus != null) inv.payments.push({ amount: r.amount, status: r.paymentStatus });
+    byInvoice.set(r.invoice, inv);
+  }
+  let n = 0;
+  for (const inv of byInvoice.values())
+    if (roundMoney(inv.total - sumConfirmed(inv.payments)) < 0) n++;
+  return n;
+}
 
 /** Runs every query on the injected client (read-only session first) and returns the counts only. */
 export async function runReport(client) {
@@ -96,7 +109,7 @@ export async function runReport(client) {
     systemConfig,
     approvalThreshold,
     creditLimit: { customers: int(cust.customers), tenants: int(cust.tenants) },
-    invoices: { overpaidOpen: int((await rows(QUERIES.invoices))[0]?.n) },
+    invoices: { overpaidOpen: countOverpaid(await rows(QUERIES.invoices)) },
   };
 }
 

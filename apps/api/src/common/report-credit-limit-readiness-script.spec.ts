@@ -74,7 +74,15 @@ const client = {
         { value: "{\\"leak\\":\\"Acme Foods\\"}", n: 1, ...LEAK },
       ] };
     if (s.includes('FROM "Customer"')) return { rows: [{ customers: 41, tenants: 5, ...LEAK }] };
-    if (s.includes('FROM "Invoice"')) return { rows: [{ n: 6, ...LEAK }] };
+    if (s.includes('FROM "Invoice"')) return { rows: [
+        { invoice: "inv-acme-7", total: "100.00", amount: "150.00", paymentStatus: "PAID", ...LEAK },
+        { invoice: "inv-acme-8", total: "100.00", amount: "60.00", paymentStatus: "PAID", ...LEAK },
+        { invoice: "inv-acme-8", total: "100.00", amount: "40.00", paymentStatus: "PAID", ...LEAK },
+        { invoice: "inv-acme-9", total: "100.00", amount: "30.00", paymentStatus: "PAID", ...LEAK },
+        { invoice: "inv-acme-10", total: "100.00", amount: "500.00", paymentStatus: "PENDING", ...LEAK },
+        { invoice: "inv-acme-11", total: "100.00", amount: "500.00", paymentStatus: "VOID", ...LEAK },
+        { invoice: "inv-acme-12", total: "100.00", amount: null, paymentStatus: null, ...LEAK },
+      ] };
     throw new Error("unexpected query: " + s);
   },
 };
@@ -92,6 +100,8 @@ describe("report-credit-limit-readiness (script lane)", () => {
         "Acme Foods",
         "c-acme-9",
         "inv-acme-7",
+        "inv-acme-8",
+        "inv-acme-10",
         "INV-ACME-0007",
         "ZZ-raw-unexpected",
         "leak",
@@ -105,8 +115,8 @@ describe("report-credit-limit-readiness (script lane)", () => {
     expect(out.text).toMatch(/5000.*\b3\b/);
     expect(out.text).toMatch(/customers with a credit limit.*\b41\b/);
     expect(out.text).toMatch(/tenants with a credit limit.*\b5\b/);
-    expect(out.text).toMatch(/overpaid.*\b6\b/);
-    expect(JSON.parse(out.json).invoices.overpaidOpen).toBe(6);
+    expect(out.text).toMatch(/overpaid.*\b1\b/);
+    expect(JSON.parse(out.json).invoices.overpaidOpen).toBe(1);
   });
 
   it("buckets (a) as absent / dark / true / other and never echoes an unexpected raw value", () => {
