@@ -25,6 +25,7 @@ const AREA_LABELS: Record<AuditArea, string> = {
 };
 
 const fieldCls = "h-10 rounded border bg-white px-3 text-sm text-navy";
+const dateCls = "h-10 w-40 rounded border bg-white px-3 text-sm text-navy";
 // A calendar day in the viewer's own zone, as the instants the API takes.
 const dayStart = (d: string) => (d ? new Date(`${d}T00:00:00`).toISOString() : undefined);
 const dayEnd = (d: string) => (d ? new Date(`${d}T23:59:59.999`).toISOString() : undefined);
@@ -132,14 +133,14 @@ export default function ActivityPage() {
         <input
           aria-label="From"
           type="date"
-          className={fieldCls}
+          className={dateCls}
           value={from}
           onChange={(e) => setFrom(e.target.value)}
         />
         <input
           aria-label="To"
           type="date"
-          className={fieldCls}
+          className={dateCls}
           value={to}
           onChange={(e) => setTo(e.target.value)}
         />
