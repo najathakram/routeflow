@@ -100,3 +100,32 @@ describe("FeatureRow (W-1954 A2b)", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("FeatureRow says what else is needed (W-1954 A2c, F06)", () => {
+  it("an on feature waiting on a setting says so with a Set it link; no need to open Details", () => {
+    const onGoTo = jest.fn();
+    show("buyer_portal", {
+      row: {
+        ...get("buyer_portal"),
+        follow: {
+          text: "Uses today's behaviour until How routes run is set",
+          goTo: "routes_dispatch",
+        },
+      },
+      onGoTo,
+    });
+    expect(
+      screen.getByText(/Uses today's behaviour until How routes run is set/),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Set it" }));
+    expect(onGoTo).toHaveBeenCalledWith("routes_dispatch");
+  });
+
+  it("when nothing else is needed it says so, and has no link", () => {
+    show("buyer_portal", {
+      row: { ...get("buyer_portal"), follow: { text: "Ready, nothing else to set", goTo: null } },
+    });
+    expect(screen.getByText("Ready, nothing else to set")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set it" })).toBeNull();
+  });
+});

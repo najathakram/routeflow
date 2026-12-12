@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4224 files in 135 modules.
+4230 files in 135 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -43,7 +43,7 @@
 - api `apps/api/src/orders/`: 248 files, [orders](api/orders.md)
 - api `apps/api/src/payment-requests/`: 8 files, [payment-requests](api/payment-requests.md)
 - api `apps/api/src/payment-review/`: 4 files, [payment-review](api/payment-review.md)
-- api `apps/api/src/platform-admin/`: 49 files, [platform-admin](api/platform-admin.md)
+- api `apps/api/src/platform-admin/`: 51 files, [platform-admin](api/platform-admin.md)
 - api `apps/api/src/policy/`: 5 files, [policy](api/policy.md)
 - api `apps/api/src/prisma/`: 4 files, [prisma](api/prisma.md)
 - api `apps/api/src/product-categories/`: 8 files, [product-categories](api/product-categories.md)
@@ -83,7 +83,7 @@
 - web `apps/web/app/(auth)/`: 15 files, [app-auth](web/app-auth.md)
 - web `apps/web/app/(dashboard)/`: 612 files, [app-dashboard](web/app-dashboard.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
-- web `apps/web/app/(platform-admin)/`: 82 files, [app-platform-admin](web/app-platform-admin.md)
+- web `apps/web/app/(platform-admin)/`: 86 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
 - web `apps/web/app/buyer/`: 49 files, [app-buyer](web/app-buyer.md)
 - web `apps/web/app/change-password/`: 1 files, [app-change-password](web/app-change-password.md)

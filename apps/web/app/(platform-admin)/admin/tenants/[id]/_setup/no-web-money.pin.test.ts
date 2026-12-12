@@ -64,6 +64,9 @@ describe("no web money in _setup/ (guard)", () => {
     "const s = `${f({ a: 1 })} ${unitPrice * qty}`;",
     "const j = <b>{unitPrice * qty}</b>;",
     "const j = <b>Total {amount + tax}</b>;",
+    // R-3196 seat B, word for word: quote marks around a real expression must not hide it
+    "const a = `Don't pay ${price * qty} if it's late`;",
+    'const b = `Was "${price * qty}" before`;',
   ])("the pin catches: %s", (probe) => {
     expect(moneyViolations(probe)).not.toEqual([]);
   });

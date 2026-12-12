@@ -222,10 +222,12 @@ describe("report-credit-limit-readiness (script lane)", () => {
       "limitCustomers",
       "openingAdvance",
       "openingNotes",
+      "invoices", // (d) and (g) share this query
     ])
       expect({ k, ok: /"deletedAt" IS (NOT )?NULL/.test(q[k]) }).toEqual({ k, ok: true });
     expect(q.customers).toContain('c."deletedAt" IS NULL');
     expect(q.invoices).toContain('i."legacyDocumentId" IS NULL');
+    expect(q.invoices).toContain('c."deletedAt" IS NULL');
   });
 
   it("createPrismaPool builds the pool with the read-only config", () => {

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { addonKeyOf } from "../../[id]/_features/FeatureConsole";
+import { addonKeyOf } from "../../[id]/_features/addon-key";
 
 /** One free add-on the form can offer: the registry's own plain label and one-line description. */
 export interface FreeAddon {

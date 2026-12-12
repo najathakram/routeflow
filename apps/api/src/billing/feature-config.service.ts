@@ -260,13 +260,15 @@ export class FeatureConfigService {
     mode: string,
     reason: string,
     byUserId: string | null,
+    /** W-1954 A5-api: the stored mode the admin saw (null = no row). Compared inside the write; absent = no check. */
+    expectedValue?: string | null,
   ): Promise<void> {
     if (isFulfilmentLockedKey(key)) {
       return underFulfilmentLock(tenantId, () =>
-        this.setUnlocked(tenantId, key, mode, reason, byUserId),
+        this.setUnlocked(tenantId, key, mode, reason, byUserId, expectedValue),
       );
     }
-    return this.setUnlocked(tenantId, key, mode, reason, byUserId);
+    return this.setUnlocked(tenantId, key, mode, reason, byUserId, expectedValue);
   }
 
   /**
@@ -290,21 +292,98 @@ export class FeatureConfigService {
     await assertNoCarrierInTransit(this.prisma, tenantId, stored?.mode ?? fallback, to ?? fallback);
   }
 
+  /** W-1954 A5-api: the stored mode straight from the DB (never the cache), or null when no row; for compare-and-set. */
+  async storedMode(tenantId: string, key: string): Promise<string | null> {
+    const row = await this.prisma.tenantFeatureConfig.findUnique({
+      where: { tenantId_featureKey: { tenantId, featureKey: key } },
+      select: { mode: true },
+    });
+    return row?.mode ?? null;
+  }
+
+  /**
+   * W-1954 A5-api: the dry run of `set()`. Runs the same checks (`validate`, the carrier-in-transit rule), reads the
+   * stored mode and writes nothing, takes no lock. `confirm` is the server's: the fulfilment model moves the billing
+   * moment, so it needs a tick; every other mode key needs none.
+   */
+  async previewMode(tenantId: string, key: string, mode: string) {
+    await this.validate(tenantId, key, mode);
+    await this.assertNoCarrierInTransitFor(tenantId, key, mode);
+    const before = (await this.storedMode(tenantId, key)) ?? null;
+    // No stored row reads as the registry fallback ("Not set: works as today"), so setting that same mode changes nothing.
+    const unchanged = (before ?? this.registryRow(key)?.config?.fallbackMode) === mode;
+    return {
+      key,
+      before,
+      after: mode,
+      unchanged,
+      confirm: (isFulfilmentLockedKey(key) && !unchanged ? "tick" : "none") as
+        "none" | "tick" | "typed",
+      lines: [{ key, from: before, to: mode }],
+    };
+  }
+
+  /**
+   * W-1954 A5-api: compare-and-set in ONE statement, so two admins who saw the same mode cannot both win. A stored
+   * `expected` mode is an `updateMany` that matches on it; "no row" (null) is a `create`, whose unique key refuses a
+   * row that appeared meanwhile. Either miss is 409 FEATURE_INPUTS_CHANGED, cause CHANGED, and nothing is audited.
+   */
+  private async writeIfStillAs(
+    tenantId: string,
+    key: string,
+    mode: string,
+    reason: string,
+    byUserId: string | null,
+    expected: string | null,
+  ): Promise<void> {
+    let won: boolean;
+    if (expected === null) {
+      try {
+        await this.prisma.tenantFeatureConfig.create({
+          data: { tenantId, featureKey: key, mode, reason, updatedById: byUserId },
+        });
+        won = true;
+      } catch (e) {
+        if ((e as { code?: string })?.code !== "P2002") throw e;
+        won = false;
+      }
+    } else {
+      const r = await this.prisma.tenantFeatureConfig.updateMany({
+        where: { tenantId, featureKey: key, mode: expected },
+        data: { mode, reason, updatedById: byUserId },
+      });
+      won = r.count === 1;
+    }
+    if (!won) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: API_ERROR_CODES.FEATURE_INPUTS_CHANGED,
+        message: "Changed by someone else. Nothing was saved. Reload and review again.",
+        cause: "CHANGED",
+      });
+    }
+  }
+
   private async setUnlocked(
     tenantId: string,
     key: string,
     mode: string,
     reason: string,
     byUserId: string | null,
+    expectedValue?: string | null,
   ): Promise<void> {
     await this.validate(tenantId, key, mode);
     await this.assertNoCarrierInTransitFor(tenantId, key, mode);
 
-    await this.prisma.tenantFeatureConfig.upsert({
-      where: { tenantId_featureKey: { tenantId, featureKey: key } },
-      create: { tenantId, featureKey: key, mode, reason, updatedById: byUserId },
-      update: { mode, reason, updatedById: byUserId },
-    });
+    if (expectedValue === undefined) {
+      await this.prisma.tenantFeatureConfig.upsert({
+        where: { tenantId_featureKey: { tenantId, featureKey: key } },
+        create: { tenantId, featureKey: key, mode, reason, updatedById: byUserId },
+        update: { mode, reason, updatedById: byUserId },
+      });
+    } else {
+      await this.writeIfStillAs(tenantId, key, mode, reason, byUserId, expectedValue);
+    }
     this.store.invalidate(tenantId, key);
 
     await this.audit.log({
