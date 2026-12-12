@@ -299,9 +299,10 @@ function writeTreeH(fs, dest) {
     `.h.${process.pid}.${Math.random().toString(36).slice(2, 10)}.tmp`,
   );
   try {
-    fs.writeFileSync(tmpFile, TREE_H, { mode: 0o755 });
-    // umask can strip the mode bits above; the real chmod (not the injected fs's, whose log counts hook modes only).
-    nodeFs.chmodSync(tmpFile, 0o755);
+    fs.writeFileSync(tmpFile, TREE_H, { mode: 0o644 });
+    // 644, like husky's own copy: h is SOURCED (`. "$(dirname "$0")/h"`), never executed, and the tracked mode is 100644,
+    // so a 755 h would show as modified. The real chmod (umask), not the injected fs's, whose log counts hook modes only.
+    nodeFs.chmodSync(tmpFile, 0o644);
     fs.renameSync(tmpFile, dest);
   } catch (e) {
     try {

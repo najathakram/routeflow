@@ -613,7 +613,7 @@ try {
   const stockHusky = (dir) => {
     mkdirSync(path.join(dir, ".husky/_"), { recursive: true });
     writeFileSync(path.join(dir, ".husky/_/h"), STOCK_H);
-    chmodSync(path.join(dir, ".husky/_/h"), 0o755);
+    chmodSync(path.join(dir, ".husky/_/h"), 0o644);
     writeFileSync(path.join(dir, ".husky/_/husky.sh"), "# helper\n");
     writeFileSync(
       path.join(dir, ".husky/_/pre-push"),
@@ -648,7 +648,7 @@ try {
     ok(
       "W1959c main's husky h is now TREE_H, no temp file left, other files untouched",
       readFileSync(path.join(absMain, ".husky/_/h"), "utf8") === TREE_H &&
-        statSync(path.join(absMain, ".husky/_/h")).mode & 0o111 &&
+        (statSync(path.join(absMain, ".husky/_/h")).mode & 0o777) === 0o644 &&
         readdirSync(path.join(absMain, ".husky/_")).sort().join(",") === "h,husky.sh,pre-push" &&
         readFileSync(path.join(absMain, ".husky/_/husky.sh"), "utf8") === "# helper\n",
     );
@@ -745,7 +745,7 @@ try {
     const hRepo = repo("w1959h");
     mkdirSync(path.join(hRepo, ".husky/_"), { recursive: true });
     writeFileSync(path.join(hRepo, ".husky/_/h"), TREE_H);
-    chmodSync(path.join(hRepo, ".husky/_/h"), 0o755); // tracked 755: ensure writes 755, so the mode must match
+    chmodSync(path.join(hRepo, ".husky/_/h"), 0o644); // tracked 100644, as in the real repo
     writeFileSync(path.join(hRepo, ".husky/pre-push"), "#!/bin/sh\nexit 0\n");
     sh(hRepo, "add", "-f", ".husky");
     sh(hRepo, "commit", "-q", "-m", "track hooks");
@@ -765,7 +765,7 @@ try {
       env: hEnv,
     });
     ok(
-      "W1959h: prepare (husky then ensure-git-hooks) leaves git status clean",
+      "W1959h: prepare (husky) then postprepare (ensure-git-hooks) leaves git status clean",
       er.status === 0 &&
         readFileSync(hPath, "utf8") === TREE_H &&
         sh(hRepo, "status", "--porcelain").trim() === "",
@@ -782,10 +782,12 @@ try {
       hrCi.stderr,
     );
     const prep = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts.prepare;
+    const post = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")).scripts
+      .postprepare;
     ok(
-      "W1959h-4 package.json prepare runs husky then ensure-git-hooks",
-      prep === "husky && node scripts/ensure-git-hooks.mjs",
-      prep,
+      "W1959h-4 prepare is husky, and postprepare (npm runs it right after) is ensure-git-hooks",
+      prep === "husky" && post === "node scripts/ensure-git-hooks.mjs",
+      `${prep} / ${post}`,
     );
     ok(
       "W1959h-5 the tracked .husky/_/h is TREE_H byte for byte",
