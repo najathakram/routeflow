@@ -297,6 +297,6 @@ list (`E2E_OWNER_ALERT_EMAIL`, default `admin@routeflow.info`). Register allows 
 On a lane-owned stack: `PLAYWRIGHT_BASE_URL=<web> SMOKE_BASE_URL=<api> MAILPIT_URL=<mail> SKIP_E2E_SEED=true` and
 `--project=trial-first-run`.
 
-Mocked-API runs (the `bo-web-console*` specs, which stub every API call) must also set `SKIP_E2E_SEED=true`:
+Mocked-API runs (the `bo-web-*` and `setup-widths` specs, which stub every API call) must also set `SKIP_E2E_SEED=true`:
 global setup otherwise runs `apps/api/scripts/e2e-seed.js` against the default `localhost:5432` database. Use
 `localhost`, not `127.0.0.1`, in `PLAYWRIGHT_BASE_URL` (the admin client's CSP blocks `127.0.0.1:3000`), and `--no-deps`.

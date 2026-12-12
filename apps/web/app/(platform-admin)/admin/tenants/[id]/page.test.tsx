@@ -24,8 +24,9 @@ jest.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(mockSearch),
 }));
 
+const mockLoadSetup = jest.fn();
 jest.mock("./_setup/setup-data", () => ({
-  loadSetup: () => Promise.resolve(require("./_setup/setup.fixtures").SNAPSHOT),
+  loadSetup: (...a: unknown[]) => mockLoadSetup(...a),
 }));
 
 const mockFetchRegistry = jest.fn();
@@ -157,10 +158,12 @@ async function gotoTab(name: string) {
   fireEvent.click(await screen.findByRole("button", { name }));
 }
 
+// The Setup tab, then its Settings section: today's business-profile picker lives there until A5 and A6.
 async function gotoSetupTab() {
   render(<TenantDetailPage />);
-  fireEvent.click(await screen.findByRole("button", { name: "Features" }));
-  await screen.findByText("compliance");
+  fireEvent.click(await screen.findByRole("button", { name: "Setup" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Settings/ }));
+  await screen.findByText("Current setup");
 }
 
 function setSuperAdminToken() {
@@ -173,6 +176,9 @@ beforeEach(() => {
   callOrder.length = 0;
   window.localStorage.clear();
   setSuperAdminToken();
+  mockLoadSetup.mockImplementation(() =>
+    Promise.resolve(require("./_setup/setup.fixtures").SNAPSHOT),
+  );
   mockFetchRegistry.mockResolvedValue(REGISTRY_FIXTURE);
   mockFetchEffective.mockResolvedValue(EFFECTIVE_FIXTURE);
   mockFetchDiffs.mockResolvedValue(diffsFixture(TENANT_ID));
@@ -191,88 +197,6 @@ beforeEach(() => {
   mockAdmin = null;
   mockAuditLogs = [];
   mockFetchPlanCatalog.mockResolvedValue(v11Catalog());
-});
-
-describe("Tenant detail page — Features tab shows the Feature Console and Overrides with no Advanced fold", () => {
-  it("both controls are on the tab, always open, and Set override opens the drawer for that feature", async () => {
-    await gotoSetupTab();
-
-    const list = screen.getByTestId("features-list");
-    expect(screen.queryByRole("button", { name: /^Advanced/ })).toBeNull();
-    expect(screen.queryByTestId("setup-advanced")).toBeNull();
-    const tobaccoRow = list.querySelector('[data-feature-key="tobacco_dealer"]') as HTMLElement;
-    expect(within(tobaccoRow).getByRole("button", { name: /^Set override/ })).toBeInTheDocument();
-    expect(within(list).getByRole("heading", { name: "Overrides" })).toBeInTheDocument();
-    expect(within(list).getByRole("button", { name: "+ New override" })).toBeInTheDocument();
-
-    fireEvent.click(within(tobaccoRow).getByRole("button", { name: /^Set override/ }));
-    expect(((await screen.findByLabelText("Feature key")) as HTMLSelectElement).value).toBe(
-      "tobacco_dealer",
-    );
-  });
-});
-
-describe("Tenant detail page — Feature Console 'Set override' action (brief D test 4)", () => {
-  it("opens #795's drawer prefilled for the clicked feature; submit previews, then Confirm creates — in that order", async () => {
-    mockPreview.mockResolvedValueOnce(
-      previewFixture({
-        overrides: [{ featureKey: "tobacco_dealer", effect: "GRANT", reason: "Pilot waiver" }],
-      }),
-    );
-
-    await gotoSetupTab();
-
-    const tobaccoRow = document.querySelector('[data-feature-key="tobacco_dealer"]') as HTMLElement;
-    fireEvent.click(within(tobaccoRow).getByRole("button", { name: /^Set override/ }));
-
-    // Prefilled: the drawer opens with this feature key already selected.
-    const featureSelect = (await screen.findByLabelText("Feature key")) as HTMLSelectElement;
-    expect(featureSelect.value).toBe("tobacco_dealer");
-
-    fireEvent.change(screen.getByLabelText("Reason"), {
-      target: { value: "Pilot waiver" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Preview override" }));
-
-    await waitFor(() => expect(mockPreview).toHaveBeenCalledTimes(1));
-    expect(mockPreview).toHaveBeenCalledWith(TENANT_ID, {
-      overrides: [
-        {
-          featureKey: "tobacco_dealer",
-          effect: "GRANT",
-          kind: "COMP",
-          reason: "Pilot waiver",
-          // P2: a comp starts at 30 days, never permanent by omission.
-          expiresAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
-        },
-      ],
-    });
-    const previewed = mockPreview.mock.calls[0][1].overrides[0].expiresAt as string;
-    const days = (new Date(previewed).getTime() - Date.now()) / 86_400_000;
-    expect(days).toBeGreaterThan(29.9);
-    expect(days).toBeLessThan(30.1);
-    expect(mockPost).not.toHaveBeenCalled();
-
-    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
-    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-
-    expect(callOrder).toEqual(["preview", "create"]);
-    // B524 prep — this form has no missing-requires warning UI, so there is nothing for an
-    // operator to acknowledge; `acknowledgeUnmetRequires` must be ABSENT, never sent as `false`
-    // (a hardcoded `false` would assert an acknowledgment that never happened).
-    expect(mockPost).toHaveBeenCalledWith(
-      `/platform-admin/tenants/${TENANT_ID}/feature-overrides`,
-      {
-        featureKey: "tobacco_dealer",
-        effect: "GRANT",
-        kind: "COMP",
-        reason: "Pilot waiver",
-        expiresAt: previewed,
-      },
-    );
-    const [, sentPayload] = mockPost.mock.calls[0];
-    expect(sentPayload).not.toHaveProperty("acknowledgeUnmetRequires");
-  });
 });
 
 // v11-shaped published catalog: the public projection never carries invite-only LITE.
@@ -390,15 +314,15 @@ describe("REG-B857: tenant plan controls offer the published catalog, not a hard
   });
 });
 
-describe("Tenant detail page — the Features tab (business profiles)", () => {
-  it("names the tab Features (not 'Setup' or 'Addons & Features')", async () => {
+describe("Tenant detail page — the Setup tab (business profiles in Settings)", () => {
+  it("names the tab Setup: no Features tab, no 'Addons & Features'", async () => {
     render(<TenantDetailPage />);
-    expect(await screen.findByRole("button", { name: "Features" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Setup" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Addons & Features" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Setup" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Features" })).not.toBeInTheDocument();
   });
 
-  it("opens with the plain-English current setup, then What this business does, then the feature console", async () => {
+  it("Settings opens with the plain-English current setup, then What this business does; the console is gone", async () => {
     await gotoSetupTab();
     expect(await screen.findByText("Current setup")).toBeInTheDocument();
     expect(
@@ -411,8 +335,9 @@ describe("Tenant detail page — the Features tab (business profiles)", () => {
     expect(await screen.findByRole("checkbox", { name: "Delivers on own trucks" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Sells at the counter" })).not.toBeChecked();
     expect(screen.queryByRole("radio", { name: /Delivery distributor/ })).toBeNull();
-    // The existing feature console is still there, below.
-    expect(screen.getByText("compliance")).toBeInTheDocument();
+    // FeatureConsole is retired: its rows are Setup's Features section now.
+    expect(screen.queryByText("compliance")).toBeNull();
+    expect(screen.queryByTestId("features-list")).toBeNull();
   });
 
   it("previews the ticks live, then Apply (after the billing dialog) writes once and the setup reloads", async () => {
@@ -435,7 +360,7 @@ describe("Tenant detail page — the Features tab (business profiles)", () => {
     fireEvent.click(stop);
     const dialog = await screen.findByRole("alertdialog", { name: "Stop billing for 2 add-ons?" });
 
-    const registryCalls = mockFetchRegistry.mock.calls.length;
+    const readsBefore = mockLoadSetup.mock.calls.length;
     fulfilmentModeValue = "ship";
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop billing and apply" }));
 
@@ -448,8 +373,8 @@ describe("Tenant detail page — the Features tab (business profiles)", () => {
     expect(
       await screen.findByText("Ship by carrier: orders are shipped, not delivered"),
     ).toBeInTheDocument();
-    // The feature console behind it reloaded too.
-    await waitFor(() => expect(mockFetchRegistry.mock.calls.length).toBeGreaterThan(registryCalls));
+    // The Setup rows behind it were read again too.
+    await waitFor(() => expect(mockLoadSetup.mock.calls.length).toBeGreaterThan(readsBefore));
   });
 });
 
@@ -789,20 +714,24 @@ describe("Tenant detail page — Suspend and Delete ask first (back office P1)",
 describe("SA-1: the tab lives in the URL (?tab=)", () => {
   it("no ?tab= opens Overview", async () => {
     render(<TenantDetailPage />);
-    await screen.findByRole("button", { name: "Features" });
-    expect(screen.queryByText("Current setup")).toBeNull();
+    await screen.findByRole("button", { name: "Setup" });
+    expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
   });
 
-  it("?tab=features opens the Features tab without a click, and writes no redirect", async () => {
+  it("?tab=features (an old link) opens Setup and rewrites the URL to it", async () => {
     mockSearch = "tab=features";
     render(<TenantDetailPage />);
-    expect(await screen.findByText("Current setup")).toBeInTheDocument();
-    expect(mockRouterReplace).not.toHaveBeenCalled();
+    expect(await screen.findByRole("navigation", { name: "Sections" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockRouterReplace).toHaveBeenCalledWith(`/admin/tenants/${TENANT_ID}?tab=setup`, {
+        scroll: false,
+      }),
+    );
   });
 
   // R26: every old tab key opens its new tab, and the address bar is rewritten to it.
   it.each([
-    ["addons", "features", "Current setup"],
+    ["addons", "setup", "See History"],
     ["config", "details", "Business Address & Contact"],
     ["snapshots", "history", "Configuration snapshots"],
     ["audit", "history", "Configuration snapshots"],
@@ -817,13 +746,18 @@ describe("SA-1: the tab lives in the URL (?tab=)", () => {
     );
   });
 
-  it("W-1954: ?tab=setup opens the Setup shell with no redirect, and the tab strip is unchanged", async () => {
+  it("W-1954: ?tab=setup opens the Setup tab with no redirect; Setup is a tab in the strip", async () => {
     mockSearch = "tab=setup";
     render(<TenantDetailPage />);
     expect(await screen.findByRole("navigation", { name: "Sections" })).toBeInTheDocument();
-    expect(screen.queryByText("Current setup")).toBeNull();
     expect(mockRouterReplace).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Setup" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Setup" })).toBeInTheDocument();
+  });
+
+  it("the ?focus=capabilities link opens Setup on Settings, where the profile picker is", async () => {
+    mockSearch = "tab=features&focus=capabilities";
+    render(<TenantDetailPage />);
+    expect(await screen.findByText("Current setup")).toBeInTheDocument();
   });
 
   it("R26: the old ?tab=billing still opens Plan & billing with no rewrite", async () => {
@@ -836,15 +770,15 @@ describe("SA-1: the tab lives in the URL (?tab=)", () => {
   it("an unknown ?tab= falls back to Overview", async () => {
     mockSearch = "tab=nonsense";
     render(<TenantDetailPage />);
-    await screen.findByRole("button", { name: "Features" });
-    expect(screen.queryByText("Current setup")).toBeNull();
+    await screen.findByRole("button", { name: "Setup" });
+    expect(screen.queryByRole("navigation", { name: "Sections" })).toBeNull();
   });
 
   it("clicking a tab shows it AND writes ?tab= with router.replace (never push)", async () => {
     render(<TenantDetailPage />);
-    fireEvent.click(await screen.findByRole("button", { name: "Features" }));
-    expect(await screen.findByText("Current setup")).toBeInTheDocument();
-    expect(mockRouterReplace).toHaveBeenCalledWith(`/admin/tenants/${TENANT_ID}?tab=features`, {
+    fireEvent.click(await screen.findByRole("button", { name: "Setup" }));
+    expect(await screen.findByRole("navigation", { name: "Sections" })).toBeInTheDocument();
+    expect(mockRouterReplace).toHaveBeenCalledWith(`/admin/tenants/${TENANT_ID}?tab=setup`, {
       scroll: false,
     });
     expect(mockRouterPush).not.toHaveBeenCalled();
@@ -1160,14 +1094,14 @@ describe("R33: every row of the owner's list has a home", () => {
       forcePasswordChange: false,
     };
   };
-  const TAB_NAMES = ["Overview", "Features", "Plan & billing", "Business details", "History"];
+  const TAB_NAMES = ["Overview", "Setup", "Plan & billing", "Business details", "History"];
 
   it("row 30: the five tab names, and none of the six old ones", async () => {
     FULL();
     render(<TenantDetailPage />);
     await screen.findByTestId("tenant-header-actions");
     for (const n of TAB_NAMES) expect(screen.getByRole("button", { name: n })).toBeInTheDocument();
-    for (const old of ["Billing & subscription", "Setup", "Configuration", "Audit log"]) {
+    for (const old of ["Billing & subscription", "Features", "Configuration", "Audit log"]) {
       expect(screen.queryByRole("button", { name: old })).toBeNull();
     }
     expect(screen.queryByRole("button", { name: "Configuration snapshots" })).toBeNull();
@@ -1233,13 +1167,14 @@ describe("R33: every row of the owner's list has a home", () => {
     expect(more).toHaveTextContent("cus_123");
   });
 
-  it("rows 21-24: Features has the setup, the profile picker and the console, with no Advanced fold", async () => {
+  it("rows 21-24: Setup has the setup and the profile picker (Settings) and the feature rows with their exceptions (Features), with no Advanced fold", async () => {
     FULL();
     await gotoSetupTab();
     expect(await screen.findByText("Current setup")).toBeInTheDocument(); // 21
     expect(screen.getAllByText("What this business does").length).toBeGreaterThan(0); // 22
-    expect(screen.getByTestId("features-list")).toBeInTheDocument(); // 23
-    expect(screen.getByRole("heading", { name: "Overrides" })).toBeInTheDocument(); // 24
+    fireEvent.click(screen.getByRole("button", { name: /^Features/ })); // 23: the rows, in place of the console
+    expect(await screen.findByRole("switch", { name: "Routes and drivers" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Exceptions/ })).toBeInTheDocument(); // 24: overrides, as a filter
     expect(screen.queryByRole("button", { name: /^Advanced/ })).toBeNull();
   });
 
@@ -1303,7 +1238,7 @@ describe("R33: every row of the owner's list has a home", () => {
     expect(del.className).toContain("text-red-400");
     expect(zone.parentElement!.lastElementChild).toBe(zone); // the last block on the tab
     // And nowhere else.
-    for (const n of ["Overview", "Features", "Plan & billing", "History"]) {
+    for (const n of ["Overview", "Setup", "Plan & billing", "History"]) {
       fireEvent.click(screen.getByRole("button", { name: n }));
       expect(screen.queryByRole("button", { name: "Delete business" })).toBeNull();
     }

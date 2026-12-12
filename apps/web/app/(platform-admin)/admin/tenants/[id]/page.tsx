@@ -38,12 +38,6 @@ import { BillingEventsList } from "./_components/BillingEventsList";
 import { ReadinessCard, type AdminReadState } from "./_components/ReadinessCard";
 import { useFocusTarget } from "./_features/useFocusTarget";
 import { LayoutDashboard, CreditCard, Puzzle, Building2, History } from "lucide-react";
-import { FeatureConsole } from "./_features/FeatureConsole";
-import {
-  FeatureOverridesSection,
-  type FeatureOverridesSectionHandle,
-} from "./_features/FeatureOverridesSection";
-import { SetupSection } from "./_features/SetupSection";
 import { ConfigSnapshotsTab } from "./_features/ConfigSnapshotsTab";
 import { FeatureChangeHistory } from "./_features/FeatureChangeHistory";
 import { SetupTab } from "./_setup/SetupTab";
@@ -129,7 +123,7 @@ interface AuditLogEntry {
 // The owner's five tabs (keep-move-remove list, row 30). The URL key of "Plan & billing" stays `billing`.
 const TABS = [
   { key: "overview", label: "Overview", icon: <LayoutDashboard className="h-4 w-4" /> },
-  { key: "features", label: "Features", icon: <Puzzle className="h-4 w-4" /> },
+  { key: "setup", label: "Setup", icon: <Puzzle className="h-4 w-4" /> },
   { key: "billing", label: "Plan & billing", icon: <CreditCard className="h-4 w-4" /> },
   { key: "details", label: "Business details", icon: <Building2 className="h-4 w-4" /> },
   { key: "history", label: "History", icon: <History className="h-4 w-4" /> },
@@ -137,7 +131,8 @@ const TABS = [
 
 /** R26: the old tab keys, and the one new tab each opens. */
 const LEGACY_TAB_KEYS: Record<string, string> = {
-  addons: "features",
+  addons: "setup",
+  features: "setup",
   config: "details",
   snapshots: "history",
   audit: "history",
@@ -150,8 +145,7 @@ const LEGACY_TAB_KEYS: Record<string, string> = {
 function resolveTab(param: string | null | undefined, focus?: string | null): string {
   if (focus === "admin-account" && (!param || param === "overview")) return "details";
   const key = param ? (LEGACY_TAB_KEYS[param] ?? param) : param;
-  // W-1954: Setup is reached by ?tab=setup only; it has no tab in the strip until the review lands.
-  return key === "setup" || TABS.some((t) => t.key === key) ? (key as string) : "overview";
+  return TABS.some((t) => t.key === key) ? (key as string) : "overview";
 }
 
 // ─── Helper ────────────────────────────────────────────────────────────────────
@@ -945,54 +939,6 @@ function BillingTab({
   );
 }
 
-// ─── Features Tab ──────────────────────────────────────────────────────────────
-// The new home for setup (list rows 21-24): the tenant's current setup in plain English, the business-profile
-// picker, then the feature console as the main list (no "Advanced" fold) with the per-feature overrides under it.
-// WP12 moves each override into its feature's row; until then the table stays here, one section below the list.
-
-function FeaturesTab({
-  tenant,
-  onAction,
-  actionLoading,
-}: {
-  tenant: TenantDetail;
-  onAction: (action: string, payload?: unknown) => Promise<void>;
-  actionLoading: string | null;
-}) {
-  const overridesRef = React.useRef<FeatureOverridesSectionHandle>(null);
-  // Bumped when a business profile changed this tenant's setup: the console and the overrides list remount and reload.
-  const [setupVersion, setSetupVersion] = React.useState(0);
-
-  return (
-    <>
-      <SetupSection
-        tenantId={tenant.id}
-        version={setupVersion}
-        onApplied={() => setSetupVersion((v) => v + 1)}
-      />
-
-      <section className="mt-6" data-testid="features-list">
-        <div id="features">
-          <FeatureConsole
-            key={`console-${setupVersion}`}
-            tenant={tenant}
-            tenantLabel={tenant.businessName ?? tenant.slug}
-            onChangePlan={(plan) => onAction("change-plan", { plan })}
-            changePlanLoading={actionLoading === "change-plan"}
-            onCustomise={(featureKey) => overridesRef.current?.openFor(featureKey)}
-          />
-        </div>
-
-        <FeatureOverridesSection
-          key={`overrides-${setupVersion}`}
-          ref={overridesRef}
-          tenant={tenant}
-        />
-      </section>
-    </>
-  );
-}
-
 // ─── Business details Tab ──────────────────────────────────────────────────────
 // Who the business is (list rows 6, 8, 13, 14, 25-27): name, look, logo picture, address and phone, the main login
 // with its password reset, and, alone at the very bottom, Delete.
@@ -1396,7 +1342,17 @@ export default function AdminTenantDetailPage() {
   const [activeTab, setActiveTab] = React.useState(urlTab);
   // The URL is the source of truth: back/forward, a pasted link and an old ?tab=addons all land here.
   React.useEffect(() => setActiveTab(urlTab), [urlTab]);
+  // Setup holds staged changes in the page: leaving it is refused in place while any are staged (A2c leave guard).
+  const setupDirty = React.useRef(0);
+  const [leaveTry, setLeaveTry] = React.useState(0);
+  const onSetupDirty = React.useCallback((n: number) => {
+    setupDirty.current = n;
+  }, []);
   const changeTab = (key: string) => {
+    if (activeTab === "setup" && key !== "setup" && setupDirty.current > 0) {
+      setLeaveTry((n) => n + 1);
+      return;
+    }
     setActiveTab(key);
     router.replace(`/admin/tenants/${id}?tab=${key}`, { scroll: false });
   };
@@ -1644,10 +1600,10 @@ export default function AdminTenantDetailPage() {
           tenantName={tenantDisplayName(tenant)}
           planKey={tenant.planKey}
           trialEndsAt={tenant.trialEndsAt}
+          initialSection={searchParams?.get("focus") === "capabilities" ? "settings" : "plan"}
+          onDirty={onSetupDirty}
+          leaveTry={leaveTry}
         />
-      )}
-      {activeTab === "features" && (
-        <FeaturesTab tenant={tenant} onAction={handleAction} actionLoading={actionLoading} />
       )}
       {activeTab === "billing" && (
         <BillingTab

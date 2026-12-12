@@ -66,7 +66,9 @@ describe("Find in Setup (W-1954 A2b)", () => {
     expect(screen.getByText("Forecasting")).toBeInTheDocument();
     fireEvent.change(box, { target: { value: "recurring" } });
     fireEvent.click(screen.getByRole("switch", { name: "Repeat invoices" }));
-    expect(screen.getByText("1 change not saved · 1 change needs an answer")).toBeInTheDocument();
+    expect(
+      screen.getByText("1 change not saved · Repeat invoices: choose how long it's free"),
+    ).toBeInTheDocument();
   });
 
   it("Cancel (the phone's way out) empties the field", async () => {
@@ -75,16 +77,44 @@ describe("Find in Setup (W-1954 A2b)", () => {
     fireEvent.change(box, { target: { value: "recurring" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(box).toHaveValue("");
+    // Cancel removes itself; focus goes to the field, never to the page
+    expect(box).toHaveFocus();
   });
 
   it("nothing found says so and offers Clear Search; Ctrl K focuses the field", async () => {
     const box = await open();
     fireEvent.change(box, { target: { value: "zebra" } });
-    expect(screen.getByText('Nothing in Setup matches "zebra".')).toBeInTheDocument();
+    expect(screen.getByText('No setting matches "zebra".')).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear Search" }));
     expect(box).toHaveValue("");
     (document.activeElement as HTMLElement | null)?.blur();
     fireEvent.keyDown(document, { key: "k", ctrlKey: true });
     expect(document.activeElement).toBe(box);
+  });
+});
+
+describe("Find: Enter goes to the match (W-1954 A2c, round 3)", () => {
+  it("Enter on an exact name puts focus on that row's name", async () => {
+    const box = await open();
+    fireEvent.change(box, { target: { value: "Forecasting" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(screen.getByRole("button", { name: "Forecasting" })).toHaveFocus();
+  });
+
+  it("with no match it says No setting matches in the results and out loud", async () => {
+    const box = await open();
+    fireEvent.change(box, { target: { value: "zebra" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(screen.getAllByText('No setting matches "zebra".').length).toBeGreaterThan(0);
+  });
+});
+
+describe("Find at a phone width shows its results (W-1954 A2c, round 4)", () => {
+  it("typing marks the tab as finding, so the results are not hidden behind the home view", async () => {
+    const box = await open();
+    fireEvent.change(box, { target: { value: "zebra" } });
+    expect(screen.getByTestId("setup-tab")).toHaveAttribute("data-find", "true");
+    fireEvent.change(box, { target: { value: "" } });
+    expect(screen.getByTestId("setup-tab")).not.toHaveAttribute("data-find");
   });
 });

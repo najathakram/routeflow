@@ -14,6 +14,10 @@ export interface SetupSnapshot {
   /** Exceptions that ended in the last 30 days (server list, newest first). */
   recentlyEnded: EndedFeatureOverride[];
   pricing: TenantPricingResponse;
+  /** What a save sends back as `expected`; null when the server gave none (the review cannot save then). */
+  inputsHash: string | null;
+  /** The server's ending-soon window in days (G6: one constant, on the server). */
+  endingSoonDays: number | null;
   /** null = the template read failed: the Settings value is left out, never guessed. */
   template: SetupTemplate | null;
 }
