@@ -8,7 +8,12 @@ import {
   Optional,
 } from "@nestjs/common";
 import { numberYear } from "../common/number-year";
-import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
+import {
+  createPaymentRowInTx,
+  releasePaymentRowInTx,
+  type PaymentRecorder,
+} from "../invoices/payment-row-writer";
+import { auditActorOf } from "../audit/request-actor";
 import type {
   ImportFamilyRowInfo,
   ImportFamilySummary,
@@ -1991,9 +1996,17 @@ export class ImportService {
             (await hasOpenReviewBlock(tx, current.orderId, current.tenantId ?? undefined))
           )
             throw new ImportRowRefused(IMPORT_REVIEW_REQUIRED_REASON);
-          await tx.invoicePayment.deleteMany({
+          const replaced = await tx.invoicePayment.findMany({
             where: { invoiceId: invoice.id, reference: "zoho-import" },
           });
+          // W-1503 K3: the placeholder leaves a `payment.released` row, named for the importing user
+          for (const p of replaced)
+            await releasePaymentRowInTx(
+              tx,
+              current?.tenantId ?? this.prisma.getTenantId(),
+              auditActorOf({ sub: by.userId, impersonatedBy: by.impersonatedBy }, by.via),
+              p,
+            );
           await createPaymentRowInTx(
             tx,
             {

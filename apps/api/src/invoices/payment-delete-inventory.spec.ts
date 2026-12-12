@@ -1,8 +1,8 @@
 /**
  * W-1503 H-3 (SA-1549 D2, R13): every `invoicePayment.delete` / `.deleteMany` site in `apps/api/src` and
  * `apps/api/scripts`, with its class. After H-3 a staff Delete is a void (`voidPaymentInTx`), so no site deletes a
- * confirmed payment on a person's say-so: 4 TEARDOWN (the whole parent goes) and 3 UNAPPLY (an applied advance or credit
- * note is taken back, balance restored; LATER H-7).
+ * confirmed payment on a person's say-so. After W-1503 K3 every release goes through the one door (1 RELEASE) and only
+ * the tenant data reset and the demo reseed (2 TEARDOWN) delete a row directly.
  *
  * Shrink-only: a new site fails here. Removing one means lowering its row in the same PR. `advancePayment.delete*`
  * is held at 0. Comment lines, `*.spec.ts`, `*.test.ts` and `testing/` helpers are not counted. The probe at the end
@@ -16,21 +16,13 @@ const API_ROOT = path.resolve(__dirname, "../..");
 
 /** Each site per file, in source order, with its class. */
 const SITES: Record<string, string[]> = {
-  "src/invoices/invoice-void-tx.ts": [
-    "UNAPPLY: advance use removed on an invoice revert, balance restored (LATER H-7)",
+  "src/invoices/payment-row-writer.ts": [
+    "RELEASE: the one door (releasePaymentRowInTx): a payment.released row, then the delete (W-1503 K3). Callers: credit note un-applied (2), invoice revert, order-delete teardown, re-import replace; LATER H-7 turns it into a VOID",
   ],
-  "src/credit-notes/credit-notes.service.ts": [
-    "UNAPPLY: credit note un-applied (LATER H-7)",
-    "UNAPPLY: credit note un-applied, second path (LATER H-7)",
-  ],
-  "src/orders/order-delete-invoices.ts": [
-    "TEARDOWN: order delete, behind assertNoUnspentSourcedCredits (moved verbatim out of orders.service.ts, W-1503 K0)",
-  ],
-  "src/import/import.service.ts": ["TEARDOWN: a re-import replaces its own row"],
   "src/system-config/settings.controller.ts": ["TEARDOWN: tenant data reset"],
   "scripts/demo-seed.js": ["TEARDOWN: demo reseed"],
 };
-const TOTAL = 7;
+const TOTAL = 3;
 
 const stripComments = (src: string) =>
   src
@@ -70,7 +62,7 @@ describe("InvoicePayment delete sites (H-3)", () => {
     expect(found).toEqual(expected);
   });
 
-  it(`the total is ${TOTAL} (4 TEARDOWN + 3 UNAPPLY); a staff delete is not one of them`, () => {
+  it(`the total is ${TOTAL} (1 RELEASE door + 2 TEARDOWN); a staff delete is not one of them`, () => {
     expect(Object.values(found).reduce((a, b) => a + b, 0)).toBe(TOTAL);
   });
 

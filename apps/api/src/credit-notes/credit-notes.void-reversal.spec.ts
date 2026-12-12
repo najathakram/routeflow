@@ -410,7 +410,10 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
 
       await service.voidWithReversal("cn-a", "user-7", "   ");
 
-      const meta = prisma.auditLog.create.mock.calls[0][0].data.meta;
+      // W-1503 K3: the restores write payment.released rows first; the note's own row is the other one
+      const meta = prisma.auditLog.create.mock.calls
+        .map((c: any[]) => c[0].data)
+        .find((d: any) => !String(d.action).startsWith("payment.")).meta;
       expect(meta.v).toBe(1);
       expect(meta.reason).toBeNull();
       expect(meta.extra).toHaveProperty("reversed");
@@ -622,7 +625,12 @@ describe("CreditNotesService — SA-436 PR-2 void-with-reversal", () => {
         BadRequestException,
       );
       expect(ledger.settleRegulatedLedger).not.toHaveBeenCalled();
-      expect(prisma.auditLog.create).not.toHaveBeenCalled();
+      // the note's own row is never written (a mock cannot roll back the payment.released rows; the DB spec does)
+      expect(
+        prisma.auditLog.create.mock.calls.filter(
+          (c: any[]) => !String(c[0].data.action).startsWith("payment."),
+        ),
+      ).toEqual([]);
     });
   });
 });

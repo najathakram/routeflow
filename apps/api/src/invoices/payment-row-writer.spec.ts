@@ -11,6 +11,7 @@ import {
   createPaymentRowInTx,
   lowerPaymentAmountInTx,
   recorderOf,
+  releasePaymentRowInTx,
   type PaymentRecorder,
 } from "./payment-row-writer";
 import { createAdvanceInTx } from "../customers/advance-balance-write";
@@ -258,5 +259,41 @@ describe("lowerPaymentAmountInTx (W-1900)", () => {
     });
     expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
     expect(tx.auditLog.create.mock.calls[0][0].data).toMatchObject({ action: "payment.edited" });
+  });
+});
+
+// W-1503 K3: the release door. One payment.released row, then the delete, on the caller's transaction.
+describe("releasePaymentRowInTx (W-1503 K3)", () => {
+  const actor = { userId: "u-1", impersonatedBy: null, via: "STAFF" } as const;
+  const stored = { ...ROW, paymentGroupId: "grp-1", reference: "r-1" };
+  const releaseTx = () => {
+    const order: string[] = [];
+    return {
+      order,
+      invoicePayment: {
+        delete: jest.fn().mockImplementation(async () => order.push("delete")),
+      },
+      auditLog: { create: jest.fn().mockImplementation(async () => order.push("audit")) },
+    };
+  };
+
+  it("writes one payment.released row (amount, method, status, invoice and group refs, actor), then deletes the row", async () => {
+    const tx = releaseTx();
+    await releasePaymentRowInTx(tx, "t-acme", actor as any, stored);
+    expect(tx.order).toEqual(["audit", "delete"]);
+    expect(tx.invoicePayment.delete).toHaveBeenCalledWith({ where: { id: "pay-1" } });
+    const data = tx.auditLog.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({ action: "payment.released", entityId: "pay-1", userId: "u-1" });
+    const text = JSON.stringify(data.meta);
+    expect(text).toMatch(/"before":\{"amount":10,"method":"CASH","status":"PAID"\}/);
+    expect(text).toContain("inv-1");
+    expect(text).toContain("grp-1");
+  });
+
+  it("an audit refusal deletes nothing", async () => {
+    const tx = releaseTx();
+    tx.auditLog.create.mockRejectedValueOnce(new Error("audit down"));
+    await expect(releasePaymentRowInTx(tx, "t-acme", actor as any, stored)).rejects.toThrow();
+    expect(tx.invoicePayment.delete).not.toHaveBeenCalled();
   });
 });

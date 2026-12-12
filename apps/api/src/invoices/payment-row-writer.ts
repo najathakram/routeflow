@@ -180,3 +180,27 @@ export function lowerPaymentAmountInTx(
     );
   return writeRowInTx(tx, tenantId, stored, { amount: next }, actor);
 }
+
+/**
+ * W-1503 K3: the ONE `invoicePayment.delete` outside the tenant resets: writes one `payment.released` row (what the row
+ * held, who released it), then deletes the row, on the caller's transaction (no lock, no transaction of its own).
+ * `stored` is the row the caller already holds. H-7 (a release becomes a VOID) changes this body only.
+ */
+export async function releasePaymentRowInTx(
+  tx: any,
+  tenantId: string | null,
+  actor: AuditActor,
+  stored: StoredRow,
+): Promise<void> {
+  await auditPaymentEvent(tx, {
+    tenantId,
+    kind: "released",
+    paymentId: stored.id,
+    invoiceId: stored.invoiceId,
+    groupId: stored.paymentGroupId ?? null,
+    actor,
+    before: stored,
+    after: {},
+  });
+  await tx.invoicePayment.delete({ where: { id: stored.id } });
+}
