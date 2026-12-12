@@ -80,3 +80,69 @@ describe("InvoicePayment delete sites (H-3)", () => {
     expect(shapes.map((s) => count(s, "invoicePayment"))).toEqual([1, 1, 1, 0]);
   });
 });
+
+/**
+ * W-1503 K3: the delete lives in one door, so each CALLER of `releasePaymentRowInTx(` is pinned here with the guard that
+ * runs before it (the marker must appear in the file, before the call). An added caller fails until it is listed.
+ */
+describe("callers of releasePaymentRowInTx (W-1503 K3)", () => {
+  const CALLERS: Record<string, { calls: number; guard: string; why: string }> = {
+    "src/credit-notes/credit-notes.service.ts": {
+      calls: 1,
+      guard: "assertRestoreOpen",
+      why: "releaseOrShrinkPaymentInTx, called after assertRestoreOpen by both restore methods (below)",
+    },
+    "src/invoices/invoice-void-tx.ts": {
+      calls: 1,
+      guard: "assertNotWrittenOff",
+      why: "the wallet release of the invoice void, after the early written-off read and before the atomic claim",
+    },
+    "src/orders/order-delete-invoices.ts": {
+      calls: 1,
+      guard: "assertNoUnspentSourcedCredits",
+      why: "order-delete teardown: lockInvoicesForOrderDelete applied the money rule first; assertNoWriteOffHistory runs later in the same transaction (deleteOrderInvoice) and rolls the release back",
+    },
+    "src/import/import.service.ts": {
+      calls: 1,
+      guard: "importPaymentRefusal",
+      why: "the zoho-import placeholder of an invoice that passed importPaymentRefusal, nothing else",
+    },
+  };
+  const callRe = /(?<![\w.])releasePaymentRowInTx\(/g;
+  const callers: Record<string, string> = {};
+  for (const f of files(path.join(API_ROOT, "src"))) {
+    const code = stripComments(fs.readFileSync(f, "utf8"));
+    const rel = path.relative(API_ROOT, f).split(path.sep).join("/");
+    if (rel.endsWith("payment-row-writer.ts")) continue; // the door itself
+    if ((code.match(callRe) ?? []).length) callers[rel] = code;
+  }
+
+  it("every caller is listed, with its call count and a guard before the call", () => {
+    const got = Object.fromEntries(
+      Object.entries(callers).map(([f, c]) => [f, (c.match(callRe) ?? []).length]),
+    );
+    expect(got).toEqual(Object.fromEntries(Object.entries(CALLERS).map(([f, v]) => [f, v.calls])));
+    for (const [f, v] of Object.entries(CALLERS)) {
+      const c = callers[f];
+      expect({
+        f,
+        // credit notes: the helper sits above assertRestoreOpen in the file; its order is pinned per method below
+        guarded:
+          c.indexOf(v.guard) >= 0 &&
+          (f.includes("credit-notes") || c.indexOf(v.guard) < c.search(callRe)),
+      }).toEqual({ f, guarded: true });
+    }
+  });
+
+  it("credit notes: the helper is called exactly twice, after assertRestoreOpen in both restore methods", () => {
+    const c = callers["src/credit-notes/credit-notes.service.ts"];
+    expect(c.match(/this\.releaseOrShrinkPaymentInTx\(/g)).toHaveLength(2);
+    for (const m of ["restoreCreditFromPaymentInTx", "restoreAdvanceFromPaymentInTx"]) {
+      const body = c.slice(c.indexOf(`private async ${m}(`));
+      expect(body.indexOf("this.assertRestoreOpen(")).toBeGreaterThan(-1);
+      expect(body.indexOf("this.assertRestoreOpen(")).toBeLessThan(
+        body.indexOf("this.releaseOrShrinkPaymentInTx("),
+      );
+    }
+  });
+});
