@@ -1,25 +1,30 @@
+import { Logger } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
+import type { CreditEnforcementDeps } from "../orders/credit-limit-guard";
 import {
-  assertCreditAtEnforcementPoint,
-  assertWithinCreditLimit,
-  creditEnforcementMode,
-  isCreditLimitCheckEnabled,
-  type CreditEnforcementDeps,
-  type CreditLimitCheckDeps,
-} from "../orders/credit-limit-guard";
+  creditSiteActs,
+  judgeCreditAt,
+  resolveCreditMode,
+  resolveCreditModeAmbient,
+  type CreditCheck,
+  type CreditModeDeps,
+  type ResolvedCreditMode,
+} from "../orders/credit-sites";
 import { invoiceBalance } from "./credit-exposure";
+
+const logger = new Logger("InvoiceCreditGate");
 
 /**
  * C-2 / B-5a (owner box 1 = A, Lens ruling 12-01): the customer's credit limit on a PLAIN invoice (no order), through the
- * order path's ONE guard (`orders/credit-limit-guard.ts`) and its two entry points as they are. No second formula: the
- * exposure is read only through `loadCreditExposure`.
+ * order path's ONE judge (`orders/credit-sites.ts`). No second formula: the exposure is read only through
+ * `loadCreditExposure`.
  *
- * - Issue (DRAFT -> sent) is the order-CREATE enforcement point (`assertCreditAtEnforcementPoint`), under the same
- *   mode (`credit.limitMode`): unset or off = not judged, watch = log only, block = 409.
- * - A money edit that RAISES an issued plain invoice's total is the order-EDIT guard (`assertWithinCreditLimit`), judged
- *   whenever `isCreditLimitCheckEnabled` says so, like `updateOrderItems`.
+ * - Issue (DRAFT -> sent) is the site `invoice.issue`, under the mode (`credit.limitMode`): unset or off = not judged,
+ *   watch = log only, block = 409.
+ * - A money edit that RAISES an issued plain invoice's total is the site `invoice.raise`: refused when nothing is stored
+ *   (as it always was), saved when the mode is off, saved with a line under watch, refused under block.
  *
  * An order-linked invoice is never judged here: its order was judged at create, edit and delivery (IF-1S PR 3 routes an
  * order-linked raise through the order's edit guard; the max rule makes a raw raise over-judge it).
@@ -40,11 +45,13 @@ export async function assertPlainInvoiceSendCredit(
   if (inv.status !== InvoiceStatus.DRAFT || inv.orderId) return;
   const tenantId = deps.prisma.getTenantId();
   if (!tenantId) return;
+  let check: ResolvedCreditMode;
   try {
-    if ((await creditEnforcementMode(deps, tenantId, "invoice")) === "OFF") return;
+    check = await resolveCreditMode(deps, tenantId);
   } catch {
-    return; // unreadable: the enforcement point below reads it again and logs it as off
+    return; // unreadable: not judged (an unreadable mode is off)
   }
+  if (!creditSiteActs("invoice.issue", check)) return;
   const row: {
     customerId: string;
     total: unknown;
@@ -56,22 +63,37 @@ export async function assertPlainInvoiceSendCredit(
   if (!row) return;
   // The exposure's own balance (total less non-VOID payments), so the draft is judged as it will be counted once sent.
   const projectedTotal = roundMoney(Math.max(0, invoiceBalance(row)));
-  await assertCreditAtEnforcementPoint(deps, {
-    tenantId,
-    customerId: row.customerId,
-    projectedTotal,
-    action: "invoice",
-    principal,
-  });
+  await judgeCreditAt(
+    "invoice.issue",
+    { db: deps.prisma.forTenant(), check, logger: deps.logger, tenantId },
+    { customerId: row.customerId, projectedTotal, principal },
+  );
 }
 
-/** Resolved BEFORE the edit's transaction (pool-starvation rule): does the raise check run for this save. */
+/**
+ * Resolved BEFORE the edit's transaction (pool-starvation rule): the credit mode this save is judged under (the
+ * site `invoice.raise`); `false` = not judged (a DRAFT save).
+ */
 export async function issuedEditCreditCheck(
   /** A thunk: a DRAFT save never builds the deps (nor reads anything). */
-  deps: () => CreditLimitCheckDeps,
+  deps: () => CreditModeDeps,
   mode: string,
-): Promise<boolean> {
-  return mode === "ISSUED" && (await isCreditLimitCheckEnabled(deps()));
+): Promise<ResolvedCreditMode | false> {
+  return mode === "ISSUED" ? resolveCreditModeAmbient(deps()) : false;
+}
+
+/** An issued plain invoice's raise (one or a bulk run's sum) at the site `invoice.raise`, in the edit's transaction. */
+export function judgeInvoiceRaise(
+  db: unknown,
+  check: CreditCheck,
+  customerId: string,
+  raise: number,
+): Promise<unknown> {
+  return judgeCreditAt(
+    "invoice.raise",
+    { db, check, logger },
+    { customerId, projectedTotal: raise },
+  );
 }
 
 /**
@@ -82,11 +104,11 @@ export async function issuedEditCreditCheck(
 export async function assertIssuedRaiseCredit(
   tx: unknown,
   inv: { customerId: string; orderId?: string | null; total: unknown },
-  enabled: boolean | undefined,
+  check: CreditCheck,
   newTotal: number | undefined,
 ): Promise<void> {
-  if (!enabled || inv.orderId || newTotal === undefined) return;
+  if (!check || inv.orderId || newTotal === undefined) return;
   const raise = roundMoney(newTotal - Number(inv.total));
   if (raise <= 0) return;
-  await assertWithinCreditLimit(tx, inv.customerId, null, raise, true, { action: "edit" });
+  await judgeInvoiceRaise(tx, check, inv.customerId, raise);
 }

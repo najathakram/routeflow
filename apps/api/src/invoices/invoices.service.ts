@@ -2653,7 +2653,7 @@ export class InvoicesService {
   /** IF-2p: the read-only "What changes" step of `update()` (no lock, no write; invoice-edit-preview.ts). */
   previewEdit(id: string, dto: UpdateInvoiceDto, actor?: JwtPayload) {
     return previewInvoiceEdit(
-      { prisma: this.prisma, entitlements: this.entitlements, saleEditor: this.saleEditor },
+      { ...this.creditDeps(), saleEditor: this.saleEditor },
       id,
       dto,
       actor,

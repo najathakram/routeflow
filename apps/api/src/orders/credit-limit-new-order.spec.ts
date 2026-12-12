@@ -1,5 +1,10 @@
 import { ConflictException } from "@nestjs/common";
-import { assertCreditAtEnforcementPoint, creditEnforcementMode } from "./credit-limit-guard";
+import { creditEnforcementMode } from "./credit-limit-guard";
+import { judgeCreditPoint } from "./credit-sites";
+
+/** W-1963 C1b: the new-order enforcement point is the site `order.create` of the one judge (it answers nothing on success). */
+const atNewOrder = (d: unknown, p: Parameters<typeof judgeCreditPoint>[2]) =>
+  judgeCreditPoint("order.create", d as never, p).then(() => undefined);
 
 // B585 / W-1963 — the credit check for a NEW order behind the tenant's credit.limitMode (unset|off / watch / block).
 
@@ -83,14 +88,14 @@ describe("creditEnforcementMode (the tenant's credit.limitMode)", () => {
   });
 });
 
-describe("assertCreditAtEnforcementPoint", () => {
+describe("judgeCreditPoint at order.create", () => {
   const run = (
     d: ReturnType<typeof makeDeps>,
     projectedTotal: number,
     tenantId = TENANT as string | null,
     principal: { role: string } | null = { role: "OPERATOR" },
   ) =>
-    assertCreditAtEnforcementPoint(d as never, {
+    atNewOrder(d as never, {
       tenantId,
       customerId: CUSTOMER,
       projectedTotal,
