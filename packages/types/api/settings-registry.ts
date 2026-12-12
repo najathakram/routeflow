@@ -26,7 +26,20 @@ export type SettingStatus =
   // Units program S6: registered dark, no reader or writer until the settings slice (S18) ships.
   | "pending units S18"
   // W-1374 P-61c: the list kit's server column store; no screen reads it until its first screen ships.
-  | "pending W-1374";
+  | "pending W-1374"
+  // W-1962 W1a (F9): the policy store, its reader and PUT /policies/:key are live; only the customer's screen is not built.
+  | "pending screen";
+
+/**
+ * W-1962 Q1: who can change a setting. "tenant" = the customer, and us (we can always change anything through
+ * the back office, so there is no "both"); "platform" = only we change it. The API keeps pinned copies
+ * (`PolicyEntry.editableBy`, `FeatureDef.config.editableBy`, `PLATFORM_ONLY_SETTING_KEYS`).
+ */
+export type SettingEditableBy = "tenant" | "platform";
+/** A risky "tenant" setting may carry an acknowledgement the server checks (a confirm drawn only on the page is advice, L-400). */
+export type SettingConfirm = "tick" | "typed";
+/** The 403 code a customer write of a "platform" setting answers with (W1b enforces it). */
+export const SETTING_PLATFORM_ONLY_CODE = "SETTING_PLATFORM_ONLY";
 
 export interface SettingRow {
   /** Exact key, or a prefix pattern ending in `*` (e.g. `margin.floor.category.*`). */
@@ -39,6 +52,9 @@ export interface SettingRow {
   /** Required instead of `screen` for rows whose surface is not built yet. */
   plannedSurface?: string;
   adminOnly?: boolean;
+  /** Who can change it (W-1962 Q1). Required: a row without it fails the build. */
+  editableBy: SettingEditableBy;
+  confirm?: SettingConfirm;
 }
 
 /**
@@ -72,7 +88,7 @@ export const CREDIT_LIMIT_MOVING_KEYS = [
 
 /** Screens that live outside the settings hub link list, each with why it is still a screen. */
 export const OFF_HUB_SCREENS: Record<string, string> = {
-  "/settings": "Pricing tier names card, rendered on the hub page itself",
+  "/settings": "Pricing tier names and Packing slips cards, rendered on the hub page itself",
   "/compliance/[categoryId]": "Tobacco analytics toggle in the compliance pack panel",
   "app:language-switcher": "Web language switcher (locale)",
   "mobile:settings": "Mobile operator settings (push notifications)",
@@ -95,6 +111,7 @@ export const OFF_HUB_SCREENS: Record<string, string> = {
 const cfg = (key: string, screen: string, extra: Partial<SettingRow> = {}): SettingRow => ({
   key,
   home: "systemConfig",
+  editableBy: "tenant",
   kind: "config",
   status: "live",
   screen,
@@ -154,6 +171,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "invoice.depositCollectAtOrder",
     home: "systemConfig",
+    editableBy: "tenant",
     kind: "behaviour",
     status: "legacy",
     screen: "/settings?tab=invoicing",
@@ -181,6 +199,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   ).map(([key, plannedSurface]): SettingRow => ({
     key,
     home: "systemConfig",
+    editableBy: "platform", // no customer route writes it (units program S18 adds the screen)
     kind: "config",
     status: "pending units S18",
     plannedSurface,
@@ -193,6 +212,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   ].map((key): SettingRow => ({
     key,
     home: "systemConfig",
+    editableBy: "platform", // no editor yet: the defaults apply
     kind: "config",
     status: "pending WS4",
     plannedSurface: "Receipt email limits (no editor yet; the defaults apply until one ships)",
@@ -202,6 +222,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "selling_restrictions.enabled",
     home: "systemConfig",
+    editableBy: "tenant",
     kind: "behaviour",
     status: "legacy",
     screen: "/settings/restrictions",
@@ -210,6 +231,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "selling_restrictions.governing_address",
     home: "systemConfig",
+    editableBy: "tenant",
     kind: "behaviour",
     status: "legacy",
     screen: "/settings/restrictions",
@@ -219,6 +241,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     (key): SettingRow => ({
       key,
       home: "systemConfig",
+      editableBy: "platform", // no route or script writes it (PR-3 adds the Off/Watch card)
       kind: "behaviour",
       status: "moves to policy (PR-3)",
       plannedSurface: "PR-3 credit Off/Watch card",
@@ -230,6 +253,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "notifications.staffCc",
     home: "systemConfig",
+    editableBy: "tenant",
     kind: "config",
     status: "pending WS4",
     plannedSurface: "WS4 staff order email 'Also send to' list (Settings → Notifications tab)",
@@ -244,19 +268,21 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   ).map(([key, plannedSurface]): SettingRow => ({
     key,
     home: "policy",
+    editableBy: "platform", // not a policy-store key yet, so no customer route can write it
     kind: "behaviour",
     status: "pending #1337",
     plannedSurface,
     adminOnly: true,
   })),
-  // W-1474 R3: the payment-method list and default (owner boxes 1 and 2). Read by GET /invoices/payments/methods;
-  // the Settings > Invoicing control and the form picker come with R4w.
+  // W-1474 R3: the payment-method list and default (owner boxes 1 and 2). In the policy store and read by
+  // GET /invoices/payments/methods; the Settings > Invoicing control and the form picker come with R4w (F9: not pending #1337).
   ...(["invoicing.paymentMethods", "invoicing.defaultPaymentMethod"] as const).map(
     (key): SettingRow => ({
       key,
       home: "policy",
+      editableBy: "tenant",
       kind: "behaviour",
-      status: "pending #1337",
+      status: "pending screen",
       plannedSurface: "W-1474 R4w: Settings > Invoicing and the staff payment form picker",
     }),
   ),
@@ -265,6 +291,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "notifications.staffOrderEmail",
     home: "policy",
+    editableBy: "tenant",
     kind: "behaviour",
     status: "live",
     screen: "/settings?tab=notifications",
@@ -275,16 +302,68 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "orders.buyerOversell",
     home: "policy",
+    editableBy: "tenant",
     kind: "behaviour",
     status: "live",
     screen: "#out-of-stock-ordering",
   },
+  // W-1962 W1a: the other policy keys. Each is in the policy store with a reader (or declared, no reader yet) and can be
+  // written by a tenant admin through PUT /policies/:key; the two with a customer card are live, the rest wait for a screen.
+  ...(
+    [
+      ["orders.driverAtDoorEdit", "Declared in the policy store, no reader or screen yet (pilot)"],
+      ["credit.approvalThreshold", "Declared in the policy store, no reader or screen yet (pilot)"],
+      [
+        "invoicing.priceDisclosure",
+        "Declared in the policy store, no reader or screen yet (pilot)",
+      ],
+      [
+        "invoicing.issuedEditBy",
+        "Settings > Invoicing: who edits an issued invoice (no screen yet)",
+      ],
+      [
+        "invoicing.followUpDailyBatch",
+        "Settings > Invoicing: the daily Follow up batch size (no screen yet)",
+      ],
+      [
+        "invoicing.dueAlertOffsets",
+        "Settings > Notifications: the invoices-due digest (no screen yet)",
+      ],
+      [
+        "invoicing.statementGrouping",
+        "Settings > Invoicing: how statements group invoices (no screen yet)",
+      ],
+    ] as const
+  ).map(([key, plannedSurface]): SettingRow => ({
+    key,
+    home: "policy",
+    editableBy: "tenant",
+    kind: "behaviour",
+    status: "pending screen",
+    plannedSurface,
+    adminOnly: true,
+  })),
+  // The out-of-stock card also holds the backorder-visibility switch; the packing slip card holds its scope.
+  ...(
+    [
+      ["orders.buyerBackorderVisibility", "#out-of-stock-ordering"],
+      ["orders.packingSlipAllPaths", "/settings"],
+    ] as const
+  ).map(([key, screen]): SettingRow => ({
+    key,
+    home: "policy",
+    editableBy: "tenant",
+    kind: "behaviour",
+    status: "live",
+    screen,
+  })),
   // ── featureConfig: tenant-admin Fulfillment tab (`/settings/fulfilment`), dark behind
   // FULFILMENT_SELF_SERVE. The key is the feature-registry key; both rows are admin-only (an
   // operator reads the tab but cannot change it).
   ...(["fulfilment_model", "counter_sales"] as const).map((key): SettingRow => ({
     key,
     home: "featureConfig",
+    editableBy: "tenant",
     kind: "behaviour",
     status: "live",
     screen:
@@ -293,11 +372,33 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
         : "/settings?tab=fulfilment#counter-sales",
     adminOnly: true,
   })),
+  // W-1962 W1a: the other seven mode features. Only we change them (the back office Setup panel); no customer route
+  // writes them. Their screens are the Setup panel, not the customer hub, so they carry a plannedSurface.
+  ...(
+    [
+      ["orders_inline_returns", "Back office Setup: how returns work"],
+      ["catalog_varieties", "Back office Setup: product varieties"],
+      ["mixed_packs", "Back office Setup: mixed packs"],
+      ["invoice_edit_moves_stock", "Back office Setup: invoice edits move stock"],
+      ["routes_dispatch", "Back office Setup: how routes run"],
+      ["promotions", "Back office Setup: promotions"],
+      ["import_opening_balances", "Back office Setup: opening balances import"],
+    ] as const
+  ).map(([key, plannedSurface]): SettingRow => ({
+    key,
+    home: "featureConfig",
+    editableBy: "platform",
+    kind: "behaviour",
+    status: "pending screen",
+    plannedSurface,
+    adminOnly: true,
+  })),
   // W1: the first-question marker (`pending` / `answered` / `closed`), written by sign-up and by the first question;
   // the dashboard card reads it. A memo, not a setting anyone edits.
   {
     key: "signup.firstRun",
     home: "systemConfig",
+    editableBy: "tenant",
     kind: "memo",
     status: "live",
     screen: "implicit",
@@ -307,6 +408,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "timezone",
     home: "tenantConfig",
+    editableBy: "tenant",
     kind: "config",
     status: "live",
     screen: "/settings?tab=profile",
@@ -317,6 +419,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "creditAutoApplyOnSend",
     home: "tenantConfig",
+    editableBy: "tenant",
     kind: "config",
     status: "live",
     screen: "/settings?tab=invoicing",
@@ -325,6 +428,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.lowStockDigestEnabled,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "/settings?tab=notifications",
@@ -333,6 +437,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.staffOrderEmail,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "/settings?tab=notifications",
@@ -341,6 +446,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.staffBuyerChangeEmail,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "/settings?tab=notifications",
@@ -349,6 +455,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.invoiceEmailCopy,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "/settings?tab=notifications",
@@ -356,6 +463,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.pushEnabled,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "mobile:settings",
@@ -363,6 +471,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.locale,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "app:language-switcher",
@@ -370,6 +479,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.billLastSupplierId,
     home: "userPref",
+    editableBy: "tenant",
     kind: "memo",
     status: "live",
     screen: "implicit",
@@ -377,6 +487,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.paymentLastMethod,
     home: "userPref",
+    editableBy: "tenant",
     kind: "memo",
     status: "live",
     screen: "implicit",
@@ -384,6 +495,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.ordersPosMode,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "/orders",
@@ -392,6 +504,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.customersPageSize,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "/customers",
@@ -399,6 +512,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.invoicesPageSize,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "/invoices",
@@ -406,6 +520,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.productsPageSize,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "/products",
@@ -413,6 +528,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: PREF.customerInvoicesPageSize,
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "live",
     screen: "/customers/[id]",
@@ -421,6 +537,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "list.creditNotes",
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "pending W-1374",
     plannedSurface: "List kit column picker",
@@ -428,6 +545,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "list.invoices",
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "pending W-1374",
     plannedSurface: "List kit column picker",
@@ -435,6 +553,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   {
     key: "list.customers",
     home: "userPref",
+    editableBy: "tenant",
     kind: "preference",
     status: "pending W-1374",
     plannedSurface: "List kit column picker",
@@ -477,7 +596,12 @@ export function validateSettingsRegistry(
       problems.push(`${r.key}: only the named credit_limit.* keys may be "moves to policy (PR-3)"`);
     if (r.plannedSurface && r.status === "live")
       problems.push(`${r.key}: live rows need a screen, not a plannedSurface`);
-    if (r.home === "policy" && r.status !== "pending #1337" && r.status !== "live")
+    if (
+      r.home === "policy" &&
+      r.status !== "pending #1337" &&
+      r.status !== "pending screen" &&
+      r.status !== "live"
+    )
       problems.push(`${r.key}: policy rows are "pending #1337" until #1337 lands`);
     if (r.home === "policy" && r.kind !== "behaviour")
       problems.push(`${r.key}: the policy store holds behaviour switches only`);

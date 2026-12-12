@@ -10,6 +10,7 @@ const configKeys = FEATURE_REGISTRY.filter((f) => f.config).map((f) => f.key);
 const row = (over: Partial<SettingRow>): SettingRow => ({
   key: "fulfilment_model",
   home: "featureConfig",
+  editableBy: "tenant",
   kind: "behaviour",
   status: "live",
   screen: "/settings?tab=fulfilment#delivery-method",
@@ -20,6 +21,14 @@ const row = (over: Partial<SettingRow>): SettingRow => ({
 describe("settings registry — featureConfig home", () => {
   it("the shipped registry is valid against the real feature registry", () => {
     expect(validateSettingsRegistry(SETTINGS_REGISTRY, configKeys)).toEqual([]);
+  });
+
+  it("every feature with a config block has a row", () => {
+    const rowKeys = new Set(
+      SETTINGS_REGISTRY.filter((r) => r.home === "featureConfig").map((r) => r.key),
+    );
+    expect(configKeys.length).toBeGreaterThan(0);
+    expect(configKeys.filter((k) => !rowKeys.has(k))).toEqual([]);
   });
 
   it("registers the two fulfilment keys as admin-only live behaviour rows", () => {
