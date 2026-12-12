@@ -357,9 +357,10 @@ const B_CASES: B[] = [
     code: "function F() { m.mutateAsync(body).then(() => onMoved()).catch((err) => toast(err.message)); }",
   },
   {
-    name: "4 chain safe (a call receiver is not a read)",
+    name: "4 chain with a call receiver is a read too (any message is, FC)",
     callee: "m.mutateAsync",
     handlers: 1,
+    errors: [READ],
     code: "function F() { m.mutateAsync(body).then(() => onMoved()).catch((e) => toast(refusalOf(e).message)); }",
   },
   {
@@ -637,9 +638,38 @@ const B_CASES: B[] = [
     code: "updatePayment.mutate(b, { onError: (failure) => toast(failure.message) });",
   },
   {
-    name: "W-1942 alias of something else",
+    name: "any receiver: reassigned alias",
+    callee: "u.mutate",
+    handlers: 1,
+    errors: [READ],
+    code: "u.mutate(x, { onError: (q) => { let z; z = q.response.data; toast(z.message); } });",
+  },
+  {
+    name: "any receiver: destructured alias",
+    callee: "u.mutate",
+    handlers: 1,
+    errors: [READ],
+    code: "u.mutate(x, { onError: (q) => { const { data: zz } = q.response; toast(zz.message); } });",
+  },
+  {
+    name: "any receiver: unknown name, plain and template access",
+    callee: "u.mutate",
+    handlers: 1,
+    errors: [READ, READ],
+    code: "u.mutate(x, { onError: (q) => { toast(whatever.message); toast(other[`message`]); } });",
+  },
+  {
+    name: "any receiver: data.detail",
+    callee: "u.mutate",
+    handlers: 1,
+    errors: [READ],
+    code: "u.mutate(x, { onError: (q) => toast(q.response.data.detail) });",
+  },
+  {
+    name: "W-1942 any other receiver is a read too (was: alias of something else)",
     callee: "updatePayment.mutate",
     handlers: 1,
+    errors: [READ],
     code: "updatePayment.mutate(b, { onError: (err) => { const x = other.thing; toast(x.message); } });",
   },
   {

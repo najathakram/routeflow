@@ -25,8 +25,9 @@ import path from "node:path";
  * FAIL CLOSED: a handler is read only when it is certain: an inline function, or an identifier with exactly one definition,
  * never reassigned, that is a function or `useCallback(function, ...)`. Anything else (a factory call, an import, a destructured
  * or member binding, a parameter, a reassigned `let`, a conditional, a spread options object) is an error: write it inline.
- * In a handler the first parameter is the error whatever it is called, a local alias of it (`const b = err.response.data`) is
- * one too, and a `message` pulled out in the parameter list is a read.
+ * In a pinned handler ANY `message` read is an error whatever the receiver is called (`x.message`, `x["message"]`, a `message` key
+ * in any object pattern, the parameter list included), plus `.data.error` / `.data.detail`. KNOWN LIMIT: passing the error on to a
+ * helper (`show(err)`) or `String(err)` is not followed.
  *
  * OUT OF SCOPE by design (never counted, and listed here so nobody re-asks): reads of a message from a SUCCESS body or from
  * AI output, which is product content, not an error string: `refund-toast.ts` (`u.message` of an unbilled-lines list),
@@ -140,19 +141,17 @@ const rule = {
       sc.getTokenBefore(n)?.value === "(" && sc.getTokenAfter(n)?.value === ")";
 
     /** True when `e` holds a server error / body: an alias, a cast, a parenthesised expression or a `.data` / `.response` chain. */
-    function isErrorish(e, extra) {
+    function isErrorish(e) {
       if (CAST.has(e.type) || isParen(e)) return true;
-      if (e.type === "Identifier") return RECEIVERS.has(e.name) || extra.has(e.name);
+      if (e.type === "Identifier") return RECEIVERS.has(e.name);
       if (e.type === "MemberExpression" && !e.computed && e.property.type === "Identifier") {
         const last = e.property.name;
-        return (
-          last === "data" || last === "response" || last === "error" || isErrorish(e.object, extra)
-        );
+        return last === "data" || last === "response" || last === "error" || isErrorish(e.object);
       }
       return false;
     }
 
-    function isRead(n, extra) {
+    function isRead(n, any) {
       if (n.type === "MemberExpression") {
         if (n.computed) {
           const p = n.property;
@@ -165,7 +164,7 @@ const rule = {
         }
         if (n.property.type !== "Identifier") return false;
         const name = n.property.name;
-        if (name === "message") return isErrorish(n.object, extra);
+        if (name === "message") return any || isErrorish(n.object);
         return (
           (name === "error" || name === "detail") &&
           n.object.type === "MemberExpression" &&
@@ -175,14 +174,14 @@ const rule = {
       }
       if (n.type === "Property" && n.parent.type === "ObjectPattern" && keyName(n) === "message") {
         const from = patternSource(n.parent);
-        return !!from && isErrorish(from, extra);
+        return any || (!!from && isErrorish(from));
       }
       return false;
     }
 
-    const readsUnder = (root_, extra) => {
+    const readsUnder = (root_, any) => {
       const hits = [];
-      walk(root_, sc.visitorKeys, (n) => isRead(n, extra) && hits.push(n));
+      walk(root_, sc.visitorKeys, (n) => isRead(n, any) && hits.push(n));
       return hits;
     };
 
@@ -217,29 +216,9 @@ const rule = {
         : null;
     }
 
-    /** Raw reads in one handler: `param` is its error parameter (or null), `body` what it runs. */
+    /** Raw reads in one handler: ANY `message` read, whatever the receiver is called, in its parameter list or body. */
     function handlerReads(param, body) {
-      const extra = new Set();
-      const hits = [];
-      const id = param?.type === "AssignmentPattern" ? param.left : param;
-      if (id?.type === "Identifier") extra.add(id.name);
-      if (id?.type === "ObjectPattern")
-        walk(
-          id,
-          sc.visitorKeys,
-          (n) => n.type === "Property" && keyName(n) === "message" && hits.push(n),
-        );
-      for (let pass = 0; pass < 2; pass++)
-        walk(body, sc.visitorKeys, (n) => {
-          if (
-            n.type === "VariableDeclarator" &&
-            n.id.type === "Identifier" &&
-            n.init &&
-            isErrorish(n.init, extra)
-          )
-            extra.add(n.id.name);
-        });
-      return [...hits, ...readsUnder(body, extra)];
+      return [...(param ? readsUnder(param, true) : []), ...readsUnder(body, true)];
     }
 
     /** Every handler of one pinned call: { param, body } when readable, { bad } when not ({ skip } when it is not known to be a handler: not counted). */
@@ -290,7 +269,7 @@ const rule = {
 
     return {
       "Program:exit"(program) {
-        const reads = readsUnder(program, new Set());
+        const reads = readsUnder(program, false);
         const count = entry?.count ?? 0;
         if (reads.length > count)
           for (const n of reads)
