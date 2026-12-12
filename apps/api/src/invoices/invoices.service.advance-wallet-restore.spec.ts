@@ -425,7 +425,15 @@ describe("InvoicesService: ADVANCE applications give money back only to a live a
 
     it("an advance that is not reversed still takes the money back through the conditional write", async () => {
       prisma.invoicePayment.findMany.mockResolvedValue([
-        { id: "pay-adv", amount: 30, status: "PAID", method: "ADVANCE", advancePaymentId: "ap-1" },
+        {
+          id: "pay-adv",
+          tenantId: "t-acme", // W-1503 K3: the release writes a payment.released row, which names the tenant
+          invoiceId: "inv-1",
+          amount: 30,
+          status: "PAID",
+          method: "ADVANCE",
+          advancePaymentId: "ap-1",
+        },
       ]);
       prisma.advancePayment.updateMany.mockResolvedValue({ count: 1 });
 

@@ -13,6 +13,7 @@
  * Collected only by `jest.db.config.js`. Throwaway `qa-w1897-*` tenant through `assertTestTenant`.
  */
 import { Pool } from "pg";
+import { runWithImpersonation } from "../tenant/impersonation-context";
 import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing/order-stock-world";
@@ -282,6 +283,35 @@ describeDb("W-1897: order delete vs a payment committed by a second client", () 
       await w.prisma.invoice.count({ where: { id: { in: s.invoices.map((i) => i.id) } } }),
     ).toBe(0);
     expect(await w.stockOf(s.product)).toBe(10);
+  }, 60_000);
+
+  it("A8 (W-1503 K3): order delete keeps its teardown and writes one payment.released row per payment row it erases", async () => {
+    const s = await seed(["VOID"]);
+    const inv = s.invoices[0];
+    const mk = (amount: number, status: string) =>
+      w.prisma.invoicePayment.create({
+        data: { tenantId: w.tenantId, invoiceId: inv.id, amount, method: "CASH", status } as any,
+      });
+    const [paid, pending] = [await mk(40, "PAID"), await mk(25.5, "PENDING")];
+
+    await expect(
+      runWithImpersonation(null, () => deleteIt(s.order.id), w.jwt.sub, "OPERATOR"),
+    ).resolves.toEqual({ success: true });
+
+    expect(await rowsOf(inv.id)).toEqual([]); // the teardown is unchanged
+    const rows = await w.prisma.auditLog.findMany({
+      where: {
+        tenantId: w.tenantId,
+        action: "payment.released",
+        entityId: { in: [paid.id, pending.id] },
+      },
+    });
+    expect(rows.map((r) => r.entityId).sort()).toEqual([paid.id, pending.id].sort());
+    const byId = Object.fromEntries(rows.map((r) => [r.entityId, r]));
+    expect(byId[paid.id]).toMatchObject({ userId: w.jwt.sub });
+    expect(JSON.stringify((byId[paid.id].meta as any).before)).toMatch(/"amount":40/);
+    expect(JSON.stringify((byId[pending.id].meta as any).before)).toMatch(/"status":"PENDING"/);
+    expect(JSON.stringify(byId[paid.id].meta)).toContain(inv.id); // the invoice ref
   }, 60_000);
 
   describe("A7: a held Invoice row is a coded retryable 409 at once, single and bulk", () => {

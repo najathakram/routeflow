@@ -64,7 +64,7 @@ const NESTED_RELATIONS = ["payments", "invoicePayments", "applications"];
  */
 const SAFE_UPDATE_KEYS = ["checkDate"];
 /** Shrink-only cap on the number of write sites. Lower it with the row it removes; never raise it. */
-const TOTAL = 29;
+const TOTAL = 24;
 
 const kindOfMethod = (m: string): SiteKind =>
   /^(create|upsert|connect)/.test(m)
@@ -308,7 +308,6 @@ interface Row {
   /** K3 (release is audited), or "kept: <reason>" (K2a rows are kept: the door and the VOID, repair and script writers stamp) */
   removedBy: string;
 }
-const K3 = "K3";
 const A = "apps/api/src";
 const SC = "apps/api/scripts";
 
@@ -331,22 +330,10 @@ const ROWS: Record<string, Row> = {
     kind: "create",
     removedBy: "kept: script, stamps SYSTEM (K2a)",
   },
-  // 10 deletes: wallet-row releases and the order-delete teardown are audited in K3; tenant wipes stay
-  [`${A}/credit-notes/credit-notes.service.ts::restoreCreditFromPaymentInTx::invoicePayment.delete`]:
-    { kind: "delete", removedBy: K3 },
-  [`${A}/credit-notes/credit-notes.service.ts::restoreAdvanceFromPaymentInTx::invoicePayment.delete`]:
-    { kind: "delete", removedBy: K3 },
-  [`${A}/invoices/invoice-void-tx.ts::releaseWalletApplicationsInTx::invoicePayment.delete`]: {
+  // The deletes: every wallet-row release goes through the one door, which writes a payment.released row first (K3).
+  [`${A}/invoices/payment-row-writer.ts::releasePaymentRowInTx::invoicePayment.delete`]: {
     kind: "delete",
-    removedBy: K3,
-  },
-  [`${A}/import/import.service.ts::importPayments::invoicePayment.deleteMany`]: {
-    kind: "delete",
-    removedBy: K3,
-  },
-  [`${A}/orders/order-delete-invoices.ts::teardownOrderInvoicesInTx::invoicePayment.deleteMany`]: {
-    kind: "delete",
-    removedBy: K3,
+    removedBy: "kept: the one release door (K3)",
   },
   [`${A}/system-config/settings.controller.ts::clearFinancialData::invoicePayment.deleteMany`]: {
     kind: "delete",
@@ -370,10 +357,11 @@ const ROWS: Record<string, Row> = {
     removedBy: "kept: repair mirror of releaseWalletPaymentsInTx, run by hand with a dry run",
   },
   // updates that touch status or amount, or whose data is not a plain literal
-  [`${A}/credit-notes/credit-notes.service.ts::restoreCreditFromPaymentInTx::invoicePayment.update`]:
-    { kind: "update", removedBy: K3 },
-  [`${A}/credit-notes/credit-notes.service.ts::restoreAdvanceFromPaymentInTx::invoicePayment.update`]:
-    { kind: "update", removedBy: K3 },
+  [`${A}/credit-notes/credit-notes.service.ts::releaseOrShrinkPaymentInTx::invoicePayment.update`]:
+    {
+      kind: "update",
+      removedBy: "kept: restore shrink, its payment.edited row follows in the same helper (K3)",
+    },
   [`${A}/invoices/payment-void-tx.ts::voidPaymentInTx::invoicePayment.update`]: {
     kind: "update",
     removedBy: "kept: VOID writer, stamps voidedById and voidReason (K2a)",
@@ -445,13 +433,28 @@ describe("W-1503 K0: InvoicePayment write sites", () => {
     }
   });
 
-  it("the order-delete teardown lives in order-delete-invoices.ts, not orders.service.ts", () => {
+  it("outside the release door and the kept resets and cleanups, no src file deletes an InvoicePayment row", () => {
+    const direct = found
+      .filter((f) => f.kind === "delete" && f.key.startsWith(`${A}/`))
+      .map((f) => f.key)
+      .sort();
+    expect(direct).toEqual(
+      [
+        `${A}/invoices/payment-row-writer.ts::releasePaymentRowInTx::invoicePayment.delete`,
+        `${A}/system-config/settings.controller.ts::clearFinancialData::invoicePayment.deleteMany`,
+        `${A}/customers/customers.service.ts::deleteAllCustomers::invoicePayment passed as a value`,
+        `${A}/customers/customers.service.ts::runImportedCustomersCleanup::invoicePayment passed as a value`,
+      ].sort(),
+    );
+  });
+
+  it("the order-delete teardown writes no payment row itself: it releases each through the door", () => {
     const perFile: Record<string, number> = {};
     for (const f of found) {
       const file = f.key.split("::")[0];
       if (file.startsWith(`${A}/orders/`)) perFile[file] = (perFile[file] ?? 0) + 1;
     }
-    expect(perFile).toEqual({ [`${A}/orders/order-delete-invoices.ts`]: 1 });
+    expect(perFile).toEqual({});
   });
 
   it("probe: the scanner flags a spread or non-literal data update, raw SQL, createMany, a nested payments create and a delegate passed as a value", () => {

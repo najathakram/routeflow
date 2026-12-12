@@ -90,6 +90,7 @@ describeDb("#2262 import payments + Invoice row in one transaction (real Postgre
 
   afterAll(async () => {
     for (const tenantId of tenantIds) {
+      await prisma.auditLog.deleteMany({ where: { tenantId } }).catch(() => {});
       await prisma.importExternalRef.deleteMany({ where: { tenantId } }).catch(() => {});
       await prisma.invoicePayment.deleteMany({ where: { invoice: { tenantId } } }).catch(() => {});
       await prisma.invoiceItem.deleteMany({ where: { invoice: { tenantId } } }).catch(() => {});
@@ -210,6 +211,45 @@ describeDb("#2262 import payments + Invoice row in one transaction (real Postgre
     expect((await prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } })).status).toBe(
       InvoiceStatus.PAID,
     );
+  }, 30_000);
+
+  // W-1503 K3: the re-import replaces its own placeholder; the placeholder leaves a payment.released row first.
+  it("K3: the zoho-import placeholder replaced by a real payment writes one payment.released row; a failure after it keeps both", async () => {
+    const { tenantId, customerId } = await seed("k3-release");
+    const inv = await seedInvoice(tenantId, customerId, `INV-${YEAR}-7401`);
+    const ph = await prisma.invoicePayment.create({
+      data: {
+        tenantId,
+        invoiceId: inv.id,
+        amount: 100,
+        method: "CASH",
+        reference: "zoho-import",
+        status: "PAID",
+      },
+    });
+    const csv = `Invoice Number,Amount Applied to Invoice,Mode,Date\nINV-${YEAR}-7401,100,Cash,${YEAR}-01-02\n`;
+    const released = () =>
+      prisma.auditLog.findMany({
+        where: { tenantId, action: "payment.released", entityId: ph.id },
+      });
+
+    breakNextTx("invoice", "update"); // after the release and the create, in the same tx
+    const failed = await tenantCtx.run(tenantId, () =>
+      importService.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER),
+    );
+    expect(failed.imported).toBe(0);
+    expect(await prisma.invoicePayment.count({ where: { id: ph.id } })).toBe(1);
+    expect(await released()).toHaveLength(0);
+
+    const ok = await tenantCtx.run(tenantId, () =>
+      importService.importPayments(Buffer.from(csv), "user-1", TEST_RECORDER),
+    );
+    expect(ok.imported).toBe(1);
+    expect(await prisma.invoicePayment.count({ where: { id: ph.id } })).toBe(0);
+    const [row, ...rest] = await released();
+    expect(rest).toEqual([]);
+    expect(row.userId).toBe(TEST_RECORDER.userId);
+    expect(JSON.stringify(row.meta)).toMatch(/"amount":100/);
   }, 30_000);
 
   // W-1469 H-1: the Zoho-reference dedupe counts only CONFIRMED payments. A VOID row with the same

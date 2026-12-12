@@ -75,10 +75,7 @@ const UNAUDITED: Record<string, [number, string]> = {
   ],
   "src/invoices/kept-invoice-lines.ts": [1, "creditNoteItem.updateMany: kept-line relink"],
   // W-1900: orders.service.ts left this list (shrink-only): it now reaches an audit wrapper through deliveredLineEdit
-  "src/orders/order-delete-invoices.ts": [
-    1,
-    "invoicePayment.deleteMany: order delete teardown (moved verbatim out of orders.service.ts, W-1503 K0)",
-  ],
+  // W-1503 K3: order-delete-invoices.ts left it too: its payment-row release writes a payment.released row
   "src/payment-requests/connect-charge-review.service.ts": [
     1,
     "advancePayment.updateMany: connect charge review",

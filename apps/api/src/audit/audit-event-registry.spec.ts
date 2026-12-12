@@ -135,13 +135,13 @@ describe("audit registry rules (T4)", () => {
     expect(wrong).toEqual([]);
   });
 
-  it("pins the row set: 56 live (W-1913 PR-B's route-stop.customer-moved; stock.adjusted, W-1504 PR2; 32 new + 8 adopted + #4660's 2 nav rows, PR-5b + H-2's 3 payment rows + W-1487's invoice.terms-changed + W-1504 PR-3b's capped row + IF-3c's import.opening-posted + W-1850's invoice.customer-changed + W-1497 PR-A's 2 dashboard-layout rows) + SA-1552 PR1's refund.requested, refund.decided and refund.paid) and 5 reserved for refund.voided and W-1496", () => {
+  it("pins the row set: 57 live (W-1503 K3's payment.released; W-1913 PR-B's route-stop.customer-moved; stock.adjusted, W-1504 PR2; 32 new + 8 adopted + #4660's 2 nav rows, PR-5b + H-2's 3 payment rows + W-1487's invoice.terms-changed + W-1504 PR-3b's capped row + IF-3c's import.opening-posted + W-1850's invoice.customer-changed + W-1497 PR-A's 2 dashboard-layout rows) + SA-1552 PR1's refund.requested, refund.decided and refund.paid) and 5 reserved for refund.voided and W-1496", () => {
     const by = (s: string) =>
       rows
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    expect(by("live")).toHaveLength(59);
+    expect(by("live")).toHaveLength(60);
     expect(by("live")).toContain("invoice.terms-changed");
     expect(by("live")).toContain("invoice.customer-changed");
     expect(by("live")).toContain("credit-note.capped");
@@ -155,7 +155,7 @@ describe("audit registry rules (T4)", () => {
       "staff-role.updated",
       "user.capabilities-changed",
     ]);
-    expect(rows).toHaveLength(64);
+    expect(rows).toHaveLength(65);
   });
 
   it("the write-off keeps its required reason; void and unvoid stay optional until owner Q-B", () => {
