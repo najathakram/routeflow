@@ -1,10 +1,14 @@
 import * as React from "react";
 import Link from "next/link";
 import { AlertTriangle, DollarSign, FileMinus, MapPin, ShoppingCart, Truck } from "lucide-react";
+import { invoiceStatusTone } from "@routeflow/types";
 import { StatCard, cn } from "@routeflow/ui/web";
+import { INVOICE_STATUS_RING_CLASS, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
 import { KPI_TILE, STAT_CARD_MIN_H, StatSkeleton, UNKNOWN_KPI } from "./shared";
 import type { DashboardWidgetCtx } from "./ctx";
 import { ShippingCards } from "./ShippingCards";
+
+const OVERDUE_TONE = invoiceStatusTone("OVERDUE");
 
 export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
   const {
@@ -75,14 +79,19 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
               value={overdueCount ?? UNKNOWN_KPI}
               icon={
                 <FileMinus
-                  className={cn("h-5 w-5", (overdueCount ?? 0) > 0 ? "text-danger" : "")}
+                  className={cn(
+                    "h-5 w-5",
+                    (overdueCount ?? 0) > 0 ? INVOICE_STATUS_TEXT_CLASS[OVERDUE_TONE] : "",
+                  )}
                 />
               }
               className={cn(
                 "cursor-pointer transition-shadow hover:shadow-md",
                 KPI_TILE,
                 STAT_CARD_MIN_H,
-                (overdueCount ?? 0) > 0 ? "ring-1 ring-inset ring-danger/20" : "",
+                (overdueCount ?? 0) > 0
+                  ? cn("ring-1 ring-inset", INVOICE_STATUS_RING_CLASS[OVERDUE_TONE])
+                  : "",
               )}
             />
           </Link>
