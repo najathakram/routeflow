@@ -222,7 +222,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                       </div>
                     ) : (
                       <div className="space-y-1.5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <SearchableProductPicker
                             async
                             value={picks[i] ?? ""}
@@ -236,7 +236,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                                 [i]: product ? displayProductName(product) : "",
                               }));
                             }}
-                            className="flex-1"
+                            className="min-w-[10rem] flex-1"
                             placeholder="Link to a product…"
                           />
                           {!picks[i] && (
