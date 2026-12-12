@@ -44,7 +44,7 @@ describe("SettingsController — PATCH /settings taxRate validation", () => {
 
   it("accepts a taxRate within 0-100 and stores it under settings.taxRate", async () => {
     await controller.updateSettings({ taxRate: "10" });
-    expect(svc.set).toHaveBeenCalledWith("settings.taxRate", "10");
+    expect(svc.set).toHaveBeenCalledWith("settings.taxRate", "10", "customer");
   });
 
   it("rejects a taxRate above 100 with a 400 and does not write it", async () => {
@@ -74,7 +74,7 @@ describe("SettingsController — PATCH /settings taxRate validation", () => {
     "accepts a taxRate with at most 4 decimals of percent (%p)",
     async (v) => {
       await controller.updateSettings({ taxRate: v });
-      expect(svc.set).toHaveBeenCalledWith("settings.taxRate", String(v));
+      expect(svc.set).toHaveBeenCalledWith("settings.taxRate", String(v), "customer");
     },
   );
 
@@ -90,7 +90,7 @@ describe("SettingsController — PATCH /settings taxRate validation", () => {
   it("accepts a taxRate equal to the stored one whatever its decimals (200, written as it was)", async () => {
     svc.get.mockResolvedValue("8.87501");
     await controller.updateSettings({ taxRate: 8.87501 });
-    expect(svc.set).toHaveBeenCalledWith("settings.taxRate", "8.87501");
+    expect(svc.set).toHaveBeenCalledWith("settings.taxRate", "8.87501", "customer");
   });
 
   it("still rejects a CHANGED rate beyond 4 decimals when another is stored", async () => {
@@ -103,7 +103,11 @@ describe("SettingsController — PATCH /settings taxRate validation", () => {
 
   it("leaves a non-taxRate key (logoUrl) writing unchanged", async () => {
     await controller.updateSettings({ logoUrl: "https://example.com/logo.png" });
-    expect(svc.set).toHaveBeenCalledWith("settings.logoUrl", "https://example.com/logo.png");
+    expect(svc.set).toHaveBeenCalledWith(
+      "settings.logoUrl",
+      "https://example.com/logo.png",
+      "customer",
+    );
   });
 });
 
@@ -150,12 +154,12 @@ describe("SettingsController — GET/PATCH /settings/invoice hideOriginalPrice",
 
   it("PATCH {hideOriginalPrice:true} calls svc.set(invoice.hideOriginalPrice, true)", async () => {
     await controller.updateInvoiceSettings({ hideOriginalPrice: true });
-    expect(svc.set).toHaveBeenCalledWith("invoice.hideOriginalPrice", "true");
+    expect(svc.set).toHaveBeenCalledWith("invoice.hideOriginalPrice", "true", "customer");
   });
 
   it("PATCH without hideOriginalPrice does not touch that key", async () => {
     await controller.updateInvoiceSettings({ defaultTerms: "Net 15" });
-    expect(svc.set).toHaveBeenCalledWith("invoice.defaultTerms", "Net 15");
+    expect(svc.set).toHaveBeenCalledWith("invoice.defaultTerms", "Net 15", "customer");
     expect(svc.set).not.toHaveBeenCalledWith("invoice.hideOriginalPrice", expect.anything());
   });
 });
@@ -199,9 +203,9 @@ describe("SettingsController — GET/PATCH /settings/invoice hideBarcodes (SA-10
 
   it("PATCH {hideBarcodes:true} writes invoice.hideBarcodes 'true'; false writes 'false'", async () => {
     await controller.updateInvoiceSettings({ hideBarcodes: true });
-    expect(svc.set).toHaveBeenCalledWith("invoice.hideBarcodes", "true");
+    expect(svc.set).toHaveBeenCalledWith("invoice.hideBarcodes", "true", "customer");
     await controller.updateInvoiceSettings({ hideBarcodes: false });
-    expect(svc.set).toHaveBeenCalledWith("invoice.hideBarcodes", "false");
+    expect(svc.set).toHaveBeenCalledWith("invoice.hideBarcodes", "false", "customer");
   });
 
   it("PATCH without hideBarcodes does not touch that key", async () => {
@@ -275,12 +279,12 @@ describe("SettingsController — GET/PATCH /settings/invoice deposit policy", ()
 
   it('PATCH {depositDefaultPercent:30} calls svc.set(invoice.depositDefaultPercent, "30")', async () => {
     await controller.updateInvoiceSettings({ depositDefaultPercent: 30 });
-    expect(svc.set).toHaveBeenCalledWith("invoice.depositDefaultPercent", "30");
+    expect(svc.set).toHaveBeenCalledWith("invoice.depositDefaultPercent", "30", "customer");
   });
 
   it('PATCH {depositDefaultPercent:0} stores "0" (the clear; Row 652), and GET then returns 0', async () => {
     await controller.updateInvoiceSettings({ depositDefaultPercent: 0 });
-    expect(svc.set).toHaveBeenCalledWith("invoice.depositDefaultPercent", "0");
+    expect(svc.set).toHaveBeenCalledWith("invoice.depositDefaultPercent", "0", "customer");
 
     svc.get.mockImplementation((key: string) =>
       key === "invoice.depositDefaultPercent" ? Promise.resolve("0") : Promise.resolve(null),
@@ -306,7 +310,7 @@ describe("SettingsController — GET/PATCH /settings/invoice deposit policy", ()
 
   it('PATCH {depositCollectAtOrder:true} calls svc.set(invoice.depositCollectAtOrder, "true")', async () => {
     await controller.updateInvoiceSettings({ depositCollectAtOrder: true });
-    expect(svc.set).toHaveBeenCalledWith("invoice.depositCollectAtOrder", "true");
+    expect(svc.set).toHaveBeenCalledWith("invoice.depositCollectAtOrder", "true", "customer");
   });
 
   it("PATCH without either deposit key does not touch them", async () => {
@@ -488,9 +492,9 @@ describe("SettingsController — GET/PATCH /settings/invoice hidePerPiece", () =
 
   it("PATCH {hidePerPiece:true} writes invoice.hidePerPiece 'true'; false writes 'false'", async () => {
     await controller.updateInvoiceSettings({ hidePerPiece: true });
-    expect(svc.set).toHaveBeenCalledWith("invoice.hidePerPiece", "true");
+    expect(svc.set).toHaveBeenCalledWith("invoice.hidePerPiece", "true", "customer");
     await controller.updateInvoiceSettings({ hidePerPiece: false });
-    expect(svc.set).toHaveBeenCalledWith("invoice.hidePerPiece", "false");
+    expect(svc.set).toHaveBeenCalledWith("invoice.hidePerPiece", "false", "customer");
   });
 
   it("PATCH without hidePerPiece does not touch that key", async () => {
@@ -553,9 +557,9 @@ describe.each(["hideAmountPaid", "hideBalanceDue", "showAccountBalance"] as cons
 
     it("PATCH writes the reader's key: true -> 'true', false -> 'false'", async () => {
       await controller.updateInvoiceSettings({ [field]: true });
-      expect(svc.set).toHaveBeenCalledWith(key, "true");
+      expect(svc.set).toHaveBeenCalledWith(key, "true", "customer");
       await controller.updateInvoiceSettings({ [field]: false });
-      expect(svc.set).toHaveBeenCalledWith(key, "false");
+      expect(svc.set).toHaveBeenCalledWith(key, "false", "customer");
     });
 
     it("PATCH without it does not touch the key", async () => {
@@ -644,9 +648,9 @@ describe("SettingsController — GET/PATCH /settings/invoice hideSectionSubtotal
 
   it("PATCH writes invoice.hideSectionSubtotals 'true' / 'false', and an absent field touches nothing", async () => {
     await controller.updateInvoiceSettings({ hideSectionSubtotals: true });
-    expect(svc.set).toHaveBeenCalledWith("invoice.hideSectionSubtotals", "true");
+    expect(svc.set).toHaveBeenCalledWith("invoice.hideSectionSubtotals", "true", "customer");
     await controller.updateInvoiceSettings({ hideSectionSubtotals: false });
-    expect(svc.set).toHaveBeenCalledWith("invoice.hideSectionSubtotals", "false");
+    expect(svc.set).toHaveBeenCalledWith("invoice.hideSectionSubtotals", "false", "customer");
     svc.set.mockClear();
     await controller.updateInvoiceSettings({ hideBarcodes: true });
     expect(svc.set).not.toHaveBeenCalledWith("invoice.hideSectionSubtotals", expect.anything());
@@ -697,9 +701,9 @@ describe("SettingsController — GET/PATCH /settings/invoice showCategorySummary
 
   it("PATCH writes invoice.showCategorySummary 'true' / 'false', and an absent field touches nothing", async () => {
     await controller.updateInvoiceSettings({ showCategorySummary: true });
-    expect(svc.set).toHaveBeenCalledWith("invoice.showCategorySummary", "true");
+    expect(svc.set).toHaveBeenCalledWith("invoice.showCategorySummary", "true", "customer");
     await controller.updateInvoiceSettings({ showCategorySummary: false });
-    expect(svc.set).toHaveBeenCalledWith("invoice.showCategorySummary", "false");
+    expect(svc.set).toHaveBeenCalledWith("invoice.showCategorySummary", "false", "customer");
     svc.set.mockClear();
     await controller.updateInvoiceSettings({ hideBarcodes: true });
     expect(svc.set).not.toHaveBeenCalledWith("invoice.showCategorySummary", expect.anything());

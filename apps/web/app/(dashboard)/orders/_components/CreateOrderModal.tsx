@@ -664,10 +664,11 @@ export function CreateOrderModal({
     data: customersData,
     isFetching: customersFetching,
     heldMatches,
+    hiddenCount,
     pending: customersPending,
   } = useSellableCustomers(
     { search: debouncedCustomerSearch || undefined },
-    { withSuspended: true },
+    { withSuspended: true, withHiddenCount: true },
   );
   // A term that looks like a scanned code goes through the candidate-aware
   // `scanCode` search instead of raw `search` — a suffix-less wedge scanner
@@ -2835,6 +2836,7 @@ export function CreateOrderModal({
                   results={filteredCustomers as SelectedCustomer[]}
                   searched={customersAnswered}
                   held={heldMatches}
+                  hiddenCount={hiddenCount}
                   listOpen={customerListOpen}
                   onListOpenChange={setCustomerListOpen}
                   onPick={pickCustomer}

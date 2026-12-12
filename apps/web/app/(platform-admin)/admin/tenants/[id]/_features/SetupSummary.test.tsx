@@ -108,7 +108,7 @@ describe("SetupSummary — the tenant's current setup in plain English", () => {
   it("an untouched tenant reads 'Not set' and says nothing is different from before", async () => {
     setup({}, { recurring_routes: true });
     render(<SetupSummary tenantId={TENANT_ID} />);
-    expect(await screen.findByText("Not set (the business works as before)")).toBeInTheDocument();
+    expect(await screen.findByText("Not set: works as today")).toBeInTheDocument();
     expect(within(row("Counter sales")).getByText("Off")).toBeInTheDocument();
   });
 

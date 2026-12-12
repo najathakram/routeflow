@@ -86,34 +86,12 @@
 
 ## tooling
 
-### L-433 · 2026-12-03 · tooling · a lock whose hold time differs by holder records its own cap; a reader judges "wedged" by the holder's cap, never its own default (#4924)
-
-- **Symptom:** a full graph build legitimately holds the heavy slot for hours, but other callers of the slot judged it wedged after their own shorter default and reported or cleared it. The refresh's outer budget was also a hand-typed number that drifted from the step and MCP timeouts it wrapped.
-- **Root cause:** the lock entry did not say how long its holder was allowed to hold it, so every reader applied its own default cap. The outer budget was a literal rather than derived from the constants it covered.
-- **Lesson:** **A lease with per-holder hold times writes the holder's cap into the lease, and every reader (wedged check, status, clear) uses that cap, falling back to its own only when the entry has none. A watchdog budget that wraps other timeouts is computed from those timeouts in one shared module, never typed beside them.**
-- **Guard:** `scripts/lib/heavy-slot.mjs` writes `maxHoldMs` into the lock and reads it through `holderCapMs(holder, maxHoldMs)` (self-test I5f to I5i); `scripts/lib/graph-limits.mjs` derives `aroundBuildMs` from `STEP_TIMEOUT_MS` and `MCP_CALL_MS` (`scripts/fleet/graph-job.test.mjs`).
-
-### L-431 · 2026-12-03 · tooling · a test lane that collected zero tests is a failure, not a pass; the runner checks the count it actually ran (#4929, B1614)
-
-- **Symptom:** `scripts/local-db-specs.mjs` and `apps/api/scripts/run-db-tests.mjs` reported green on runs that collected 0 tests: "No tests found", a run from the repo root, and a config that ignores `*.db.spec`. A DB lane could pass without running one DB spec.
-- **Root cause:** both runners judged the run by jest's exit code alone. Jest exits 0 when nothing matches under `--passWithNoTests` and in several cwd and config mistakes, so the exit code could not tell an empty run from a green one.
-- **Lesson:** **A gate that exists to run tests reads how many it ran. Zero collected (0 tests or 0 suites) on a lane that should hold specs fails loud and names the script and the cwd. A wrapper that a caller can bypass leaves a report the outer runner checks, so a run that never went through the wrapper fails too.**
-- **Guard:** `run-db-tests.mjs` reads jest's `--json` summary and exits 1 on 0 tests or 0 suites; `local-db-specs.mjs` requires the `RF_DB_LANE_REPORT` file. Pinned by `apps/api/src/common/local-db-specs.spec.ts` (fake spawn). The unit runner's twin is B1619 (#4941). Cf. archived lessons on Jest matching zero tests.
-- **Recurrence (2026-12-03, #4935):** the plane golden guard printed `PASS golden: SKIP` when its base commit was not in a shallow CI clone, so it went green without comparing. Its expected output now lives in `scripts/campaign/plane-golden.fixture.json` and a run reads no git history. Same rule: a check that could not compare is not a pass.
-
 ### L-430 · 2026-12-02 · tooling · a CI job resolves the tree it tests from the PR state when the run starts, never from github.sha on a reopened event and never by fetching a merge ref by name (#4796)
 
 - **Symptom:** a reopened PR ran its checks on the merge GitHub had built before the close, without a commit that had landed on master since (a run tested a merge missing #4779), and a lane that fetched `refs/pull/N/merge` by name died with exit 128 because closing deletes that ref until GitHub rebuilds it.
 - **Root cause:** on a `pull_request` event `github.sha` is the merge GitHub had when the event fired, which a reopen can carry from before the close, and GitHub rebuilds an idle PR's merge only when asked, so it can lag master. A by-name merge ref exists only while GitHub keeps it.
 - **Lesson:** **A job that tests a PR resolves the exact merge commit once, when the run starts, and every lane checks out that sha: the merge's parents must be a base that contains master's tip as of the run's `created_at` and the run's own head (not the current tip, which fails healthy queued runs). On a conflict, a moved head or a timeout it fails loud naming the shas; it never falls back to `github.sha`, and no step fetches a merge ref by name. Push and dispatch pass `github.sha` through. Cf. [[L-335]].**
 - **Guard:** `scripts/ci/resolve-merge.mjs` and `scripts/ci/resolve-merge.test.mjs` (the parent rule, the event-time base, the fail-loud paths, the step env wiring); the `resolve` job in `.github/workflows/ci.yml`, which lanes, Parity and Verify check out.
-
-### L-428 · 2026-11-30 · tooling · a path-filtered test's inputs are in its workflow's paths, and two PRs green alone can break master together (#4638, #4625)
-
-- **Symptom:** master went red at b3677c7bb7 although #4635 and the path-filter check were each green on their own PR; #4625 had already hit the same shape when a hooks test read `.claude/settings.json`.
-- **Root cause:** a new test read `scripts/verify-chain.txt`, which was outside `tool-tests.yml`'s `paths`, so a change to that file never started the job; the two PRs never ran together before both merged.
-- **Lesson:** **Every file a path-filtered test reads is listed in that workflow's `paths`, in the same PR that adds the read. Treat two PRs that are each green as untested together until a run on the combined master says otherwise.**
-- **Guard:** `scripts/ci/path-filters.test.mjs` and the `scripts/verify-chain.txt` entry in `.github/workflows/tool-tests.yml`. Cf. [[L-264]] (verify the combined master).
 
 ### L-414 · 2026-11-26 · tooling · a hook that dies with exit 127 or 0xC0000374 and prints nothing is a runtime crash, not a missing command; the hook prints a refusal for every exit code it does not expect (#4563)
 
@@ -130,6 +108,13 @@
 - **Guard:** none in the repo (lead tooling); the window script carries the explicit mapping.
 
 ## testing
+
+### L-441 · 2026-12-10 · testing · a pin sweep over spec files matches across lines; an exact assertion whose data object spans several lines escapes a one-line grep (#5428, W-1503)
+
+- **Symptom:** K2a PR-2 added two stamp columns to the bounce compare-and-swap. Its Step 0 sweep for assertions that pin that write's data missed P5-12 in `invoices.service.spec.ts`, an exact `toHaveBeenCalledWith` whose data object spans several lines. It was found only later and needed its own GO.
+- **Root cause:** the sweep was a line-based `rg`; the call and the keys it pins sat on different lines, so no single line matched.
+- **Lesson:** **A brief that changes what a door or stamp writes runs its pin sweep over spec files with `rg -U --multiline-dotall` (for example `rg -U --multiline-dotall -g '*.spec.ts' 'toHaveBeenCalledWith\(.{0,400}?checkStatus'`) and lists every exact-data assertion it finds before the build starts.**
+- **Guard:** none automatic; the sweep command goes in the brief. Cf. [[L-364]].
 
 ### L-353 · 2026-10-29 · testing · a spec with literal fixture dates, over code that reads the real clock, turns master red on a calendar date with no commit
 
@@ -198,6 +183,20 @@
 
 ## domain
 
+### L-439 · 2026-12-10 · domain · a rule that guards a payment group counts every leg of the group, VOID ones included, because the reader it protects sees the group at any status (#5429, W-1915)
+
+- **Symptom:** one check paid invoices X and Y of one customer. Voiding X's leg, then voiding X (or reverting it to draft), let X move to another customer. The group then spanned two customers, and the later bounce of Y's leg failed 400 ("rows belong to more than one customer"), so the bounce could not be recorded and Y's payment refused every void door.
+- **Root cause:** the move rule counted only live payments; the bounce and kept-credit reader (`kept-credit-undo.ts`) reads the whole group at any status. The rule and the reader filtered the same rows differently.
+- **Lesson:** **A rule that protects an invariant another path reads counts rows with that reader's filter, not its own: for a shared payment group, every leg on other invoices, VOID included, judged on the pre-read and again on the locked row. Data split before the fix gets its own probe-and-repair item; closing the fix item does not cover it.**
+- **Guard:** the `PAYMENT_GROUP` move rule over `sharedReceiptRows`; `apps/api/src/invoices/invoice-customer-move.db.spec.ts` (T1-T5, T2 bounces through the real writer) and `invoice-customer-move.parity.spec.ts`. Groups already split: W-1931. Cf. [[L-301]].
+
+### L-440 · 2026-12-10 · domain · a write path called unreachable is reachable through a race until the locked row says otherwise; re-judge the state under the lock and refuse before any write (#5428, W-1929)
+
+- **Symptom:** a PATCH that set a payment to VOID first called an opener that read the row outside the transaction. If that read saw VOID while a reopen was committing, the opener stepped aside and `updatePayment` wrote VOID unstamped, skipping the kept-credit undo and the wallet return. The path had been treated as one a plain PATCH never reaches (R-3118(b)).
+- **Root cause:** "this row is already VOID, nothing to undo" was decided on a read made before the row lock, and the transaction trusted it.
+- **Lesson:** **A claim that a write path cannot be reached holds only when it is checked on the row the transaction locked. Re-read the state under the lock, refuse with the concurrency code (409 `INVOICE_CHANGED_CONCURRENTLY`) before any write or side call, and prove it with a race test that is red on the old code.**
+- **Guard:** the refusal under the lock in `updatePayment` (`invoice-payments.ts`); the #5428 race test (red and green race logs) and the plant that removes the opener call and turns the PATCH pin red. Cf. [[L-301]], [[L-400]].
+
 ### L-072 · 2026-09-03 · domain · wave E `imp-10b`
 
 - **Symptom:** 4 hand-typed client mirrors of Prisma enums drifted from the schema (invented,
@@ -224,13 +223,6 @@
 - **Root cause:** the web dropped a blank field from the body (`notes.trim() || undefined`), and the server filled a missing key from the default (`dto.notes ?? tenantDefaults.notes`). A missing key meant both "never touched" and "cleared", so clearing could not be said. The first server fix then stored a sent `null` as "no text", which broke the recurring generator: it sent a template's `null` terms meaning "none of its own", and every template invoice lost the default (R-1300).
 - **Lesson:** **A field with a default has three states on the wire: absent (apply the default), explicit blank (the person cleared it; store null), and text. The client sends `""` for a field that was seeded or edited and is now blank, and omits the key only when it was never touched. Before changing what a value means to a shared writer, grep every caller for how it sends that value today; an internal caller that sends `null` for "none of its own" sends the key absent instead.**
 - **Guard:** `@routeflow/types` `clearableTextField` and web `useClearableText`; api `newInvoiceText` (`invoices/default-terms.ts`); `invoices.create-text-defaults.spec.ts`, `invoices/new/page.cleared-text.test.tsx`, `invoices/[id]/edit/page.clear-text.test.tsx`, `recurring-invoices.text-defaults-b1579.spec.ts`.
-
-### L-432 · 2026-12-03 · domain · a file the app exports must import back as-is; pin every export header as an import alias or a named read-only column (#4865, B1567)
-
-- **Symptom:** a products export, re-imported unchanged, listed its own columns as unrecognized (Stock, Active, Avg cost, sales figures), ignored `Price per unit` and `Units per case`, and could create a second product where the SKU differed only in case.
-- **Root cause:** the export header list and the import alias list were kept by hand in different files with no test tying them together, and the import matched rows by its own rules instead of the shared resolver.
-- **Lesson:** **Every column an export writes is either an import alias or a declared read-only column with a named home, and a spec pins the two sets equal. A value whose meaning depends on another column (a per-unit price on a pack) applies only when that column still matches the stored record; otherwise skip that value with a warning, never the row. A new record with no price is refused, never created at 0.**
-- **Guard:** `products-export-import-symmetry.spec.ts` (export headers set-equal to aliases plus `PRODUCT_EXPORT_READ_ONLY_HEADERS`); `import/product-export-round-trip.ts` (`isPackAnchoredPrice`, read-only warning); `import/products-import-match.ts` on the one resolver; Migration Hub stages a priceless new product SKIPPED (`missing-price`).
 
 ### L-429 · 2026-12-01 · domain · a scoped reader takes its business id as a required argument and refuses an empty one before any query (#4751)
 
@@ -346,6 +338,13 @@
 - **Guard:** none yet; propose a lint/review checklist item flagging `token`/`code`/`secret`-named query params on any new route. Restored 2026-11-01 (it was archived on 2026-10-31 for room): this is a rule about RouteFlow's own routes, and the agent privacy rules cover what an agent does with URLs, not what the app puts in them.
 
 ## web
+
+### L-442 · 2026-12-10 · web · a web change that moves or adds a raw server-message read runs `raw-message-scan.test.ts` by name before the push; a chunked web lane does not stand in for it (#5421, W-1909)
+
+- **Symptom:** a fix round on #5421 moved the unvoid page's raw `data.message` fallback into a new helper file. The local gate ran other web chunks and passed; CI's web 2/2 lane then failed on the raw-message ratchet at ae60748ced, and the read had to go back to `page.tsx` in another round.
+- **Root cause:** `apps/web/lib/raw-message-scan.test.ts` counts raw server-message reads per file against an allowlist, so a read moved into a file with no allowance is a new read. The local gate did not include the ratchet.
+- **Lesson:** **Any web diff that touches error or toast copy runs `raw-message-scan.test.ts` by name and says so in the PR body. A moved raw read stays where the ratchet counts it, or is replaced by owned copy; an allowlist change is its own named line in the PR, never a side effect of a move.**
+- **Guard:** the ratchet itself (CI web 2/2); #5430 ran it by name. W-1933 tracks a raw read the scan does not see (the payment edit save's 409).
 
 ### L-437 · 2026-12-09 · web · a focus fix needs a check in a real browser; jsdom has no exit animation, so a Radix close handler that passes in jest can fire late in Chromium (#5359, W-1497)
 

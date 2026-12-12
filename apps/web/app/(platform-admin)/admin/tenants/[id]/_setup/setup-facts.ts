@@ -1,8 +1,6 @@
 import { planLabel } from "../../../../_components/AdminBadge";
 import type { SetupFacts, SetupSnapshot, SetupTenant } from "./types";
 
-/** The ending-soon window the strip counts (G6: one constant). */
-export const ENDING_SOON_DAYS = 7;
 const DAY_MS = 86_400_000;
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -21,12 +19,18 @@ export function formatDate(iso: string): string {
   });
 }
 
-function endsThisWeek(expiresAt: string | null | undefined, now: Date): boolean {
-  if (!expiresAt) return false;
+/** Ends inside the server's ending-soon window (it sends the number of days; the web holds no constant of its own). */
+function endsThisWeek(
+  expiresAt: string | null | undefined,
+  now: Date,
+  days: number | null,
+): boolean {
+  // the server did not say how long "soon" is: print no "ends this week" rather than guess a number
+  if (!expiresAt || days === null) return false;
   const end = Date.parse(expiresAt);
   if (Number.isNaN(end)) return false;
   const wait = end - now.getTime();
-  return wait >= 0 && wait <= ENDING_SOON_DAYS * DAY_MS;
+  return wait >= 0 && wait <= days * DAY_MS;
 }
 
 /** What Setup shows, read off the server's rows. Every figure is a server answer printed as is. */
@@ -68,7 +72,9 @@ export function buildFacts(
     featuresTotal: rows.length,
     exceptions: {
       count: exceptions.length,
-      endingThisWeek: overridden.filter((r) => endsThisWeek(r.detail.expiresAt, now)).length,
+      endingThisWeek: overridden.filter((r) =>
+        endsThisWeek(r.detail.expiresAt, now, snapshot.endingSoonDays),
+      ).length,
     },
     nextStep: needsSetup ? `${label(needsSetup.key)} needs setup.` : null,
     planValue: eachMonth ? `${planName} · ${eachMonth}` : planName,

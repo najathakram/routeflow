@@ -19,6 +19,7 @@ import {
   SYSTEM_CONFIG_GOVERNING_ADDRESS,
   SellingRestrictionsService,
 } from "../selling-restrictions/selling-restrictions.service";
+import { assertTenantWritable } from "../system-config/setting-editable-by";
 import { UpdateRestrictionsSettingsDto } from "./update-restrictions-settings.dto";
 
 /** `BadRequestException` code for "turn enforcement ON and change the address policy in one request". */
@@ -108,6 +109,7 @@ export class RestrictionsSettingsService {
     key: string,
     value: string,
   ) {
+    assertTenantWritable([key], "customer");
     const existing = await tx.systemConfig.findFirst({
       where: { tenantId, key },
       select: { id: true },

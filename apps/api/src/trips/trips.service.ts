@@ -623,8 +623,8 @@ export class TripsService {
     );
     if (!coords) return null;
 
-    await this.systemConfigService.set("route.defaultDepotLat", String(coords.lat));
-    await this.systemConfigService.set("route.defaultDepotLng", String(coords.lng));
+    await this.systemConfigService.set("route.defaultDepotLat", String(coords.lat), "customer");
+    await this.systemConfigService.set("route.defaultDepotLng", String(coords.lng), "customer");
 
     return {
       depotLat: coords.lat,

@@ -183,6 +183,19 @@ test("light-check, tool-tests and ci.yml run on every master push, unfiltered (r
   }
 });
 
+test("db-migrations.yml runs on every master push, unfiltered, and a master run is never cancelled (W-1972)", () => {
+  const text = workflows.find((w) => w.file === "db-migrations.yml").text;
+  const push = /^ {2}push:\n((?: {4}.*\n|\s*#.*\n)*)/m.exec(text);
+  assert.ok(push, "db-migrations.yml: no push trigger");
+  assert.match(push[1], /^ {4}branches: \[master\]$/m, "push to master");
+  assert.doesNotMatch(push[1], /paths(-ignore)?:/, "the master push must not be path-filtered");
+  // A 25 min lane under cancel-in-progress:true would be cancelled by the next merge and never give a verdict.
+  assert.match(
+    text,
+    /^concurrency:\n {2}group: migrations-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}\n(?: {2}#.*\n)* {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
+  );
+});
+
 test("light-check and tool-tests set up Node 24 with the same setup-node pin as ci.yml", () => {
   const pin = /uses: (actions\/setup-node@[0-9a-f]{40}) # v[\d.]+/;
   const ciPin = pin.exec(workflows.find((w) => w.file === "ci.yml").text)?.[1];

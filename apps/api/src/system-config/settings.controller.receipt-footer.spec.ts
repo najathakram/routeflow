@@ -50,6 +50,7 @@ describe("SettingsController: receiptFooter (SA-762r F6)", () => {
     expect(svc.set).toHaveBeenCalledWith(
       "settings.receiptFooter",
       "Thank you!\nReturns within 7 days",
+      "customer",
     );
     expect(res.receiptFooter).toBe("Thank you!\nReturns within 7 days");
     expect((await controller.getSettings()).receiptFooter).toBe(
@@ -64,7 +65,7 @@ describe("SettingsController: receiptFooter (SA-762r F6)", () => {
   it("an empty footer clears it (stored as the empty string)", async () => {
     await controller.updateSettings({ receiptFooter: "x" });
     await controller.updateSettings({ receiptFooter: "" });
-    expect(svc.set).toHaveBeenLastCalledWith("settings.receiptFooter", "");
+    expect(svc.set).toHaveBeenLastCalledWith("settings.receiptFooter", "", "customer");
   });
 
   it("no tenant context is 403 and nothing is written (not even the other fields in the body)", async () => {

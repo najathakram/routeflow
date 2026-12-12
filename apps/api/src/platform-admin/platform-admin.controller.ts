@@ -29,7 +29,11 @@ import {
   PROFILE_APPLY_SOURCE,
   type AddonDisableSource,
 } from "../billing/addon.service";
-import { FeatureOverrideService } from "../billing/feature-override.service";
+import {
+  ENDING_SOON_DAYS,
+  FeatureOverrideService,
+  RECENTLY_ENDED_DAYS,
+} from "../billing/feature-override.service";
 import { UpdateTenantStatusDto } from "./dto/update-tenant-status.dto";
 import { UpdateAiConfigDto } from "./dto/update-ai-config.dto";
 import { SetTenantAiCapDto } from "./dto/set-tenant-ai-cap.dto";
@@ -65,6 +69,8 @@ import { FeaturePreviewService } from "../billing/feature-preview.service";
 import { TenantConfigSnapshotAdminService } from "../billing/tenant-config-snapshot-admin.service";
 import { toEffectiveFeature } from "../billing/feature-resolver.service";
 import { toFeatureRow } from "../billing/feature-row-model";
+import { loadRowCatalogFacts, type RowCatalogFacts } from "../billing/feature-row-routes";
+import { PlanCatalogService } from "../billing/plan-catalog.service";
 import type {
   AppLinks,
   AppLinksPatch,
@@ -104,8 +110,12 @@ import { assertListLimit, parseBucketParam } from "./tenant-bucket-list";
  * Attach a config key's applied mode to its explain-trace row (B1132) and decide the row's Setup fields
  * (W-1954 A1: `served`, `state`, `why`, `actions`) in the one place that does, `toFeatureRow`.
  */
-function withConfigMode(feature: EffectiveFeature, mode?: FeatureModeState): EffectiveFeature {
-  return toFeatureRow(mode ? { ...feature, mode } : feature, mode);
+function withConfigMode(
+  feature: EffectiveFeature,
+  mode?: FeatureModeState,
+  facts?: RowCatalogFacts,
+): EffectiveFeature {
+  return toFeatureRow(mode ? { ...feature, mode } : feature, mode, facts);
 }
 
 @ApiTags("platform-admin")
@@ -134,7 +144,21 @@ export class PlatformAdminController {
     // WP11: the reviewed change-set writer. Last and optional, like the sweep, so the specs that build this
     // controller by position stay valid; the module always provides it.
     @Optional() private readonly featureChanges?: FeatureChangeService,
+    // W-1954 A1b: the live and pinned catalogs for a row's `includedIn` and `planGives`. Last and optional, like the two above.
+    @Optional() private readonly planCatalog?: PlanCatalogService,
   ) {}
+
+  /**
+   * W-1954 A1b: the two catalog reads a Setup page needs, once per page. A read that fails leaves the facts empty
+   * (rows then carry [] and null), so the page still loads while the catalog is down.
+   */
+  private async rowCatalogFacts(
+    planKey: string,
+    pinnedId: string,
+  ): Promise<RowCatalogFacts | undefined> {
+    if (!this.planCatalog) return undefined;
+    return loadRowCatalogFacts(this.planCatalog, planKey, pinnedId);
+  }
 
   private requireChanges(): FeatureChangeService {
     if (!this.featureChanges) throw new Error("FeatureChangeService is not provided");
@@ -702,9 +726,15 @@ export class PlatformAdminController {
       return { effective: [], computedAt: new Date().toISOString(), unavailable: true };
     }
     const modes = await this.configModesByKey(id);
+    const [facts, recentlyEnded] = await Promise.all([
+      this.rowCatalogFacts(resolved.planKey, resolved.catalogVersionId),
+      this.featureOverrides.recentlyEnded(id, new Date()),
+    ]);
     return {
       // WP11: the hash a save sends back as `expected` (compare-and-set against a concurrent change).
       inputsHash: this.featureChanges ? await this.featureChanges.inputsHash(id) : undefined,
+      recentlyEnded,
+      windows: { recentlyEndedDays: RECENTLY_ENDED_DAYS, endingSoonDays: ENDING_SOON_DAYS },
       effective: FEATURE_REGISTRY.map((f) => {
         const entry = resolved.byKey.get(f.key)!;
         // Opus review of 9923b87c, item 5: `serving` is the OLD PATH's verdict (what's
@@ -722,6 +752,7 @@ export class PlatformAdminController {
             mode === "live",
           ),
           modes.get(f.key),
+          facts,
         );
       }),
       computedAt: resolved.computedAt,
@@ -743,6 +774,7 @@ export class PlatformAdminController {
     if (!entry) throw new NotFoundException(`"${key}" is not a registered feature key.`);
     const serving = oldPathByKey.get(key) ?? entry.effective;
     const modes = await this.configModesByKey(id, key);
+    const facts = await this.rowCatalogFacts(resolved.planKey, resolved.catalogVersionId);
     return withConfigMode(
       toEffectiveFeature(
         entry,
@@ -752,6 +784,7 @@ export class PlatformAdminController {
         mode === "live",
       ),
       modes.get(key),
+      facts,
     );
   }
 

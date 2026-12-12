@@ -8,7 +8,7 @@ const facts = (trialEndsAt: string | null = null) =>
   buildFacts(SNAPSHOT, { planKey: "GROWTH", trialEndsAt }, NOW);
 
 describe("Setup summary strip (W-1954 A2a)", () => {
-  it("never calls the resolved figure the plan price: a special price shows as Each month and Special price only", () => {
+  it("the resolved figure is labelled Each month and the override Special price, with no third label for either", () => {
     render(<SetupStrip tenantId="tenant-1" tenantName="Acme Supply" facts={facts()} />);
     expect(screen.queryByText(/plan price/i)).toBeNull();
     expect(screen.getByRole("group", { name: "Each month" })).toHaveTextContent("$99.00");
@@ -26,7 +26,7 @@ describe("Setup summary strip (W-1954 A2a)", () => {
     expect(screen.queryByText(/plan price/i)).toBeNull();
   });
 
-  it("shows plan, plan price, special price and exceptions as four cells", () => {
+  it("shows Plan, Each month, Special price and Exceptions as four cells", () => {
     render(<SetupStrip tenantId="tenant-1" tenantName="Acme Supply" facts={facts()} />);
     const strip = screen.getByRole("region", { name: "Acme Supply at a glance" });
     const cells = within(strip).getAllByRole("group");
@@ -36,6 +36,18 @@ describe("Setup summary strip (W-1954 A2a)", () => {
     expect(cells[2]).toHaveTextContent("Special price$99.00");
     expect(cells[3]).toHaveTextContent("Exceptions2 exceptions");
     expect(cells[3]).toHaveTextContent("1 ends this week");
+  });
+
+  it("two ending this week read 'end', one reads 'ends'", () => {
+    const f = facts();
+    render(
+      <SetupStrip
+        tenantId="tenant-1"
+        tenantName="Acme Supply"
+        facts={{ ...f, exceptions: { count: 3, endingThisWeek: 2 } }}
+      />,
+    );
+    expect(screen.getByRole("group", { name: "Exceptions" })).toHaveTextContent("2 end this week");
   });
 
   it("a trial puts its end date in the Plan cell", () => {

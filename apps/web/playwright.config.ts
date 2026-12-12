@@ -99,7 +99,7 @@ const config = defineConfig({
     // ── Backoffice web cards (BO-01 …): super-admin, approved test tenants only ──
     {
       name: "bo-web",
-      testMatch: /bo-web-.*\.spec\.ts/,
+      testMatch: /(bo-web-.*|setup-widths)\.spec\.ts/,
       dependencies: ["setup"],
       use: {
         ...devices["Desktop Chrome"],
@@ -987,19 +987,6 @@ const config = defineConfig({
       },
     },
 
-    // Feature grants PR-1 (2026-09-16) — every endpoint the spec touches is mocked, AND auth
-    // is faked client-side (SuperAdminGuard only decodes+checks the JWT payload locally, never
-    // a server round-trip — see the spec's fakeSuperAdminToken()), so this project needs no
-    // "setup" dependency and no storageState: it runs against a bare `npm run dev -w apps/web`
-    // with no live API/DB at all. Viewport is set per test.describe (1440/768/390) in the spec.
-    {
-      name: "feature-overrides",
-      testMatch: /48-feature-overrides\.spec\.ts/,
-      use: {
-        ...devices["Desktop Chrome"],
-      },
-    },
-
     // ── Deliveries/new mobile bottom sheet (owner UX request, spec 49) ────────
     // Below `lg` (1024px) the fixed two-column desktop layout swaps for a
     // map-canvas + draggable bottom-sheet layout. Read-only /
@@ -1015,18 +1002,6 @@ const config = defineConfig({
       testMatch: /49-deliveries-new-responsive\.spec\.ts/,
       dependencies: ["setup"],
       use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
-    },
-
-    // Feature grants v2 PR-2 (2026-09-17) — the data-driven Feature Console. Same reasoning as
-    // "feature-overrides" above: every endpoint mocked, auth faked client-side, so no "setup"
-    // dependency and no storageState needed. Runs mocked now (brief B/C's real services aren't
-    // wired yet); becomes a real-backend regression pass once they land.
-    {
-      name: "feature-console",
-      testMatch: /49-feature-console\.spec\.ts/,
-      use: {
-        ...devices["Desktop Chrome"],
-      },
     },
 
     // Vendor-bill web line entry allows negative cost (B469, spec 51) — mirrors

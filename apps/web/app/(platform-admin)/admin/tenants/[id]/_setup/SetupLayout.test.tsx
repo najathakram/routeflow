@@ -77,9 +77,9 @@ describe("Setup layout (W-1954 A2a)", () => {
     expect(root).toHaveAttribute("data-view", "home");
   });
 
-  it("Features and Settings carry no rows or switches in this release", async () => {
+  it("Settings carries no rows or switches in this release; Features has its own rows", async () => {
     const nav = await open();
-    for (const name of [/Features/, /Settings/]) {
+    for (const name of [/Settings/]) {
       fireEvent.click(within(nav).getByRole("button", { name }));
       expect(screen.queryAllByRole("switch")).toHaveLength(0);
       expect(screen.queryAllByRole("checkbox")).toHaveLength(0);

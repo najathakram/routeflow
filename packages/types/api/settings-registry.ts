@@ -38,8 +38,6 @@ export type SettingStatus =
 export type SettingEditableBy = "tenant" | "platform";
 /** A risky "tenant" setting may carry an acknowledgement the server checks (a confirm drawn only on the page is advice, L-400). */
 export type SettingConfirm = "tick" | "typed";
-/** The 403 code a customer write of a "platform" setting answers with (W1b enforces it). */
-export const SETTING_PLATFORM_ONLY_CODE = "SETTING_PLATFORM_ONLY";
 
 export interface SettingRow {
   /** Exact key, or a prefix pattern ending in `*` (e.g. `margin.floor.category.*`). */
@@ -372,7 +370,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
         : "/settings?tab=fulfilment#counter-sales",
     adminOnly: true,
   })),
-  // W-1962 W1a: the other seven mode features. Only we change them (the back office Setup panel); no customer route
+  // W-1962 W1a: the other seven mode features (W-1954 A3 adds the two client switches). Only we change them (the back office Setup panel); no customer route
   // writes them. Their screens are the Setup panel, not the customer hub, so they carry a plannedSurface.
   ...(
     [
@@ -383,6 +381,8 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
       ["routes_dispatch", "Back office Setup: how routes run"],
       ["promotions", "Back office Setup: promotions"],
       ["import_opening_balances", "Back office Setup: opening balances import"],
+      ["invoice_change_customer", "Back office Setup: client switches"],
+      ["sale_active_customers_only", "Back office Setup: client switches"],
     ] as const
   ).map(([key, plannedSurface]): SettingRow => ({
     key,
@@ -602,7 +602,7 @@ export function validateSettingsRegistry(
       r.status !== "pending screen" &&
       r.status !== "live"
     )
-      problems.push(`${r.key}: policy rows are "pending #1337" until #1337 lands`);
+      problems.push(`${r.key}: policy rows are "pending #1337", "pending screen" or "live"`);
     if (r.home === "policy" && r.kind !== "behaviour")
       problems.push(`${r.key}: the policy store holds behaviour switches only`);
     if (r.home === "featureConfig") {

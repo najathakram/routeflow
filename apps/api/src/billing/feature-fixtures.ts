@@ -198,6 +198,8 @@ export function mockCollaborators(fixture: FeatureFixture, flagsOverride?: strin
       return m;
     }),
     allActive: jest.fn().mockResolvedValue(overrideMap),
+    // W-1954 A1b: no override ended recently unless a spec says so.
+    recentlyEnded: jest.fn().mockResolvedValue([]),
     activeDetail: jest
       .fn()
       .mockResolvedValue(

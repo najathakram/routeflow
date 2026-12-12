@@ -6,6 +6,7 @@ import type {
   FeatureRowWhy,
 } from "@routeflow/types";
 import { featureDefByKey } from "./feature-registry";
+import { includedInFor, planGivesFor, type RowCatalogFacts } from "./feature-row-routes";
 
 /**
  * W-1954 A1: the ONE place a Setup row's `served`, `state`, `why` and `actions` are decided, from an
@@ -15,11 +16,14 @@ import { featureDefByKey } from "./feature-registry";
  *   never the resolver's strict answer, which leaves out the dark-gate courtesy (entitlement-authority.service.ts).
  * - `state`: off (not served), not_enforced (served only by the dark-gate courtesy), needs_setup (served, but a
  *   config feature that still has no saved mode and falls back to "unset"), else on.
+ * - A1b: `keywords` are the registry's Find synonyms; `includedIn` and `planGives` come from the catalog facts the
+ *   caller read once per page (`feature-row-routes.ts`); without facts they are [] and null, never a guess.
  * - `actions` exclude GRANT whenever the row is served, so no click can turn a courtesy into a permanent grant.
  */
 export function toFeatureRow(
   f: EffectiveFeature,
   mode: FeatureModeState | undefined,
+  facts?: RowCatalogFacts,
 ): EffectiveFeature {
   const served = f.serving;
   const def = featureDefByKey(f.key);
@@ -46,5 +50,14 @@ export function toFeatureRow(
   if (hasOverride) actions.push("CLEAR");
   if (needsSetup) actions.push("SET_UP");
 
-  return { ...f, served, state, why, actions };
+  return {
+    ...f,
+    served,
+    state,
+    why,
+    actions,
+    keywords: [...(def?.keywords ?? [])],
+    includedIn: def && facts ? includedInFor(def, facts.published) : [],
+    planGives: def && facts ? planGivesFor(def, facts) : null,
+  };
 }

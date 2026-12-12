@@ -17,6 +17,8 @@ export function moveFailureCopy(err: unknown, targetName?: string): string | nul
     return `${targetName ?? "This customer"} can't be sold some items on this invoice. Pick a different customer, or create a new invoice without those items.`;
   if (code === API_ERROR_CODES.RESTRICTION_OVERRIDE_REASON_INVALID)
     return "The reason for selling anyway wasn't accepted. Move the invoice again and give a reason of 3 to 200 characters.";
+  if (code === API_ERROR_CODES.CHANGE_CUSTOMER_OFF)
+    return "Changing the customer is turned off for this business. Ask support to make the change.";
   if (res?.status === 403) return "You can't change an invoice's customer. Ask an admin to do it.";
   if (res?.status === 404)
     return "That customer or invoice is no longer there. Close this, reload the invoice and try again.";
