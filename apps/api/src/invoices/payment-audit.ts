@@ -21,8 +21,12 @@ export const PAYMENT_VOID_REASON_VALUES = [
 ] as const;
 export type PaymentVoidReason = (typeof PAYMENT_VOID_REASON_VALUES)[number];
 
-/** What a void writer is told: the reason (required) and who did it. */
-export type PaymentVoidWhy = { reason: PaymentVoidReason; actor: AuditActor };
+/** What a void writer is told: the reason to store (required), who did it, and the reason asked for when it is not the stored one. */
+export type PaymentVoidWhy = {
+  reason: PaymentVoidReason;
+  actor: AuditActor;
+  requestedReason?: PaymentVoidReason;
+};
 
 export type PaymentAuditKind = "edited" | "voided" | "bounced" | "recorded-by-support";
 
@@ -90,6 +94,8 @@ export async function auditPaymentEvent(
     groupId?: string | null;
     actor: AuditActor;
     reason?: PaymentVoidReason | null;
+    /** W-1503 K2b: kept in the row beside the stored reason when the two differ. */
+    requestedReason?: PaymentVoidReason;
     before: Record<string, unknown>;
     after: Record<string, unknown>;
   },
@@ -118,6 +124,7 @@ export async function auditPaymentEvent(
       { type: "Invoice", id: input.invoiceId },
       ...(input.groupId ? [{ type: "PaymentGroup", id: input.groupId }] : []),
     ],
+    ...(input.requestedReason && { extra: { requestedReason: input.requestedReason } }),
   });
   return true;
 }

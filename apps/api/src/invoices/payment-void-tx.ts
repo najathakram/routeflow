@@ -118,6 +118,7 @@ export async function voidPaymentInTx(
     groupId: payment.paymentGroupId ?? null,
     actor: why.actor,
     reason: why.reason,
+    requestedReason: why.requestedReason,
     before: payment,
     after: { ...payment, status: "VOID", voidedAt },
   });
