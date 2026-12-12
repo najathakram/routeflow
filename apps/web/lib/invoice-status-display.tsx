@@ -91,6 +91,37 @@ export const INVOICE_STATUS_RIBBON_CLASS: Record<InvoiceStatusTone, string> = {
   stone: "bg-stone-500 text-white",
 };
 
+/** Tone to a ring colour (a tile that carries a status tone). */
+export const INVOICE_STATUS_RING_CLASS: Record<InvoiceStatusTone, string> = {
+  neutral: "ring-navy/20",
+  info: "ring-brand-600/20",
+  warning: "ring-warning/20",
+  danger: "ring-danger/20",
+  success: "ring-success/20",
+  muted: "ring-navy/10",
+  stone: "ring-stone-500/20",
+};
+
+/** The server's two figures for `invoiceTwoFactView`; undefined when the read lacks either (keeps the stored word). */
+export function invoiceTwoFactInput(
+  inv: {
+    total?: number | string | null;
+    balanceDue?: number | string | null;
+    isOverdue?: boolean | null;
+    dueDate?: string | null;
+  },
+  tenantDay?: string | null,
+): Omit<InvoiceTwoFactInput, "status"> | undefined {
+  if (inv.total == null || inv.balanceDue == null || inv.isOverdue == null) return undefined;
+  return {
+    total: inv.total,
+    balanceDue: inv.balanceDue,
+    isOverdue: inv.isOverdue,
+    dueDate: inv.dueDate,
+    tenantDay,
+  };
+}
+
 /**
  * The invoice status Badge (detail header, payment detail, the order's invoice card). Staff read the shared tone and the
  * shared staff word; a customer keeps master's `<Badge status>` (STATUS_MAP), per ruling 7210882888.
