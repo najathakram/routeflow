@@ -52,6 +52,20 @@ const marks = () => [
   { context: "review/pass-2", state: "success", description: desc("R-2", "rev-bbb2") },
 ];
 
+/** The `gh pr` --json fields the desk asks for (a subset of gh's real list; authorAssociation is not one). */
+const GH_PR_FIELDS = [
+  "number",
+  "headRefOid",
+  "headRefName",
+  "isDraft",
+  "changedFiles",
+  "mergeable",
+  "state",
+  "baseRefName",
+  "isCrossRepository",
+  "mergeCommit",
+];
+
 /** A fake gh over one planted PR. The first `pr view` sees `head`; later ones see `headAfter`. */
 function world(o = {}) {
   const w = {
@@ -99,6 +113,16 @@ function world(o = {}) {
           w.deploy ?? config.deployStatusContexts.map((context) => ({ context, state: "success" })),
       });
     }
+    // gh rejects a --json field it does not have ("Unknown JSON field"); mirror its list for the fields the desk uses.
+    if (args[0] === "pr" && args.includes("--json")) {
+      const known = new Set(GH_PR_FIELDS);
+      const bad = args[args.indexOf("--json") + 1].split(",").filter((f) => !known.has(f));
+      if (bad.length)
+        throw Object.assign(new Error("x"), { stderr: `Unknown JSON field: "${bad[0]}"` });
+    }
+    // the PR author's role: the REST field, since `gh pr view` has no authorAssociation
+    if (args[0] === "api" && /^repos\/[^/]+\/[^/]+\/pulls\/\d+$/.test(args[1]) && args[2] === "-q")
+      return `${w.author ?? "OWNER"}\n`;
     if (args[0] === "pr" && args[1] === "view") {
       views++;
       return JSON.stringify({
@@ -109,12 +133,19 @@ function world(o = {}) {
         state: w.mergedNow ? "MERGED" : "OPEN",
         mergeCommit: w.mergedNow ? { oid: "c".repeat(40) } : null,
         baseRefName: "master",
+        isCrossRepository: w.fork ?? false,
       });
     }
     if (/\/pulls\/\d+\/files/.test(a))
       return w.files
         .map((f) =>
-          JSON.stringify([f.filename, f.previous ?? "", f.previous ? "renamed" : "modified", 5, 1]),
+          JSON.stringify([
+            f.filename,
+            f.previous ?? "",
+            f.previous ? "renamed" : "modified",
+            f.additions ?? 5,
+            f.deletions ?? 1,
+          ]),
         )
         .join("\n");
     // compare/master...<head> = branch lag; compare/<tested base>...master = how far master moved on since.
@@ -203,6 +234,8 @@ async function desk(w, extra = {}, tier = 1, argv = ["--apply"], dir = tmp(), op
     log: { log: (s) => lines.push(s) },
     now: opts.now ?? (() => new Date(T0)),
     machine: "pc",
+    // W-1956: the docs check runs git and node; the desk tests plant its verdict (docs-check.test.mjs judges it)
+    docsCheck: opts.docsCheck ?? (async () => ({ ok: true, reasons: [] })),
     // file text at the PR head / on master for the overlap import scan; none = every file reads empty
     overlapSources: opts.sources ?? { readPr: () => "", readMaster: () => "", commits: () => [] },
   });
@@ -2004,4 +2037,161 @@ test("docs-only-desk: a green docs-only PR merges; a green code PR is refused by
   assert.match(r.lines, /deskDocsGlobs/);
   // the same code PR merges when the option is off (the old behaviour is one line of config away)
   assert.ok((await desk(world(), { docsOnlyOnly: false })).merged);
+});
+
+// ---- W-1956: a desk docs PR needs no lead mark when the scripted docs check passes at its head.
+const REG = registrySource().prefix;
+/** A docs PR with no review marks and no builder status: the shape of a bot or bookkeeping PR. */
+function docsWorld(files, extraRuns = []) {
+  const w = world({ files });
+  w.at(SHA).runs = [green(1, "pr-form"), ...extraRuns];
+  w.at(SHA).statuses = [];
+  w.at(SHA).message = "docs: bookkeeping";
+  return w;
+}
+const docsCfg = { docsOnlyOnly: true };
+const spyCheck = (verdict) => {
+  const calls = [];
+  const fn = async (a) => (calls.push(a), verdict);
+  fn.calls = calls;
+  return fn;
+};
+test("W-1956: #5461's shape (generated code-map refresh, 13k lines, no marks) merges on a passing docs check", async () => {
+  const w = docsWorld([
+    { filename: ".claude/code-map/generated/a.json", additions: 9000, deletions: 4000 },
+    { filename: ".claude/code-map/_meta.json" },
+  ]);
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(d.merged, d.lines);
+  assert.equal(check.calls.length, 1);
+  assert.equal(check.calls[0].sha, SHA);
+});
+test("W-1956: #5455's shape (bug and status files, light-check green, no marks) merges", async () => {
+  const w = docsWorld(
+    [{ filename: `${REG}/bugs/B1579.md` }, { filename: `${REG}/status/B1579.json` }],
+    [green(3, "light-check")],
+  );
+  const d = await desk(w, docsCfg, 2);
+  assert.ok(d.merged, d.lines);
+});
+test("W-1956: a campaign PR with no light-check run is refused (campaign-check's CI lane must have run)", async () => {
+  const w = docsWorld([{ filename: `${REG}/bugs/B1579.md` }]);
+  const r = await refusedBy(w, "required-checks-present", docsCfg, 2);
+  assert.match(r.lines, /light-check/);
+});
+test("W-1956: the ledger and the board are never desk docs", async () => {
+  for (const f of ["bugs.jsonl", "board.json"]) {
+    const w = docsWorld([{ filename: `${REG}/${f}` }], [green(3, "light-check")]);
+    await refusedBy(w, "docs-only-desk", docsCfg, 2);
+  }
+});
+test("W-1956: a code path mixed into a docs PR is refused by docs-only-desk, and the check never runs", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }, { filename: "scripts/x.mjs" }]);
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged);
+  assert.match(d.lines, /REFUSED docs-only-desk/);
+  assert.equal(check.calls.length, 0);
+});
+test("W-1956: a failing docs check refuses, and a lead mark does not rescue it", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.at(SHA).statuses = [builderStatus, ...marks()];
+  const bad = spyCheck({ ok: false, reasons: ["leak: 1 hit in docs/x.md"] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: bad });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED docs-check: leak: 1 hit in docs\/x\.md/);
+});
+test("W-1956: a code PR keeps every gate: no marks refuses it, the docs check is never asked", async () => {
+  const w = world();
+  w.at(SHA).statuses = [builderStatus];
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, { docsOnlyOnly: false }, 1, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED marks-on-this-sha/);
+  assert.equal(check.calls.length, 0);
+  // with docsOnlyOnly on, the same code PR is refused by docs-only-desk and the check is still not asked
+  const d2 = await desk(w, docsCfg, 1, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d2.merged);
+  assert.equal(check.calls.length, 0);
+});
+test("W-1956: a failed review still blocks a docs PR the check passed", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.at(SHA).statuses = [
+    { context: "review/pass-1", state: "failure", description: desc("R-1", "s1") },
+  ];
+  const d = await desk(w, docsCfg, 2);
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED no-failed-review/);
+});
+
+// ---- W-1956 fix round 1 (R-3174)
+test("R-3174 row 2: a head that moves between the read and the merge is refused", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.headAfter = "f".repeat(40);
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /head moved/);
+});
+test("R-3174 row 3: no check runs at all is refused before the docs check is called", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.at(SHA).runs = [];
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED some-check-passed/);
+  assert.equal(check.calls.length, 0);
+});
+test("R-3174 row 3: red CI is refused before the docs check is called", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.at(SHA).runs = [{ ...green(1, "pr-form"), conclusion: "failure" }];
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED checks-green/);
+  assert.equal(check.calls.length, 0);
+});
+test("R-3174 row 4: zero marks needs tier 2; tier 1 keeps its marks and never asks the check", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 1, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED marks-on-this-sha/);
+  assert.equal(check.calls.length, 0);
+});
+test("R-3174 row 4: a classifier error (tier 1 fallback) keeps its marks", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  const check = spyCheck({ ok: true, reasons: [] });
+  const dir = tmp();
+  fs.writeFileSync(path.join(dir, "desk-apply.on"), "");
+  const d = await desk(w, docsCfg, 9, ["--apply"], dir, { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.equal(check.calls.length, 0);
+});
+test("R-3174 row 4: a fork PR keeps its marks", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  w.fork = true;
+  const check = spyCheck({ ok: true, reasons: [] });
+  const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+  assert.ok(!d.merged, d.lines);
+  assert.match(d.lines, /REFUSED marks-on-this-sha/);
+  assert.equal(check.calls.length, 0);
+});
+test("R-3174 row 4: a non-member author keeps its marks", async () => {
+  for (const author of ["CONTRIBUTOR", "NONE", "FIRST_TIME_CONTRIBUTOR", undefined]) {
+    const w = docsWorld([{ filename: "docs/x.md" }]);
+    w.author = author ?? "";
+    const check = spyCheck({ ok: true, reasons: [] });
+    const d = await desk(w, docsCfg, 2, ["--apply"], tmp(), { docsCheck: check });
+    assert.ok(!d.merged, d.lines);
+    assert.equal(check.calls.length, 0);
+  }
+});
+test("R-3174 row 8: the author's role comes from the REST pull, never an unknown gh pr view field", async () => {
+  const w = docsWorld([{ filename: "docs/x.md" }]);
+  const d = await desk(w, docsCfg, 2);
+  assert.ok(d.merged, d.lines);
+  assert.ok(w.calls.some((c) => /^api repos\/\S+\/pulls\/9000 -q \.author_association$/.test(c)));
+  assert.ok(!w.calls.some((c) => c.includes("authorAssociation")));
 });
