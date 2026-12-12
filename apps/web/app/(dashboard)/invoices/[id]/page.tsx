@@ -105,7 +105,7 @@ import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowAc
 import { BANK_DATE_HELP, BANK_DATE_LABEL, type PaymentFormState } from "./_components/payment-form";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
-import { CategorySummary } from "./CategorySummary";
+import { CategorySummary, UngroupedInvoiceNote } from "./CategorySummary";
 import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
@@ -190,7 +190,6 @@ import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 import { LineNote } from "@/components/LineNote";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
-import { UngroupedInvoiceNote } from "./UngroupedInvoiceNote"; // W-1485 PR-4
 
 // ─── Credit-note relation on a payment row ─────────────────────────────────────
 // WP2 (invoices.service.ts findOne) includes `creditNote: {id, creditNoteNumber,
@@ -1992,9 +1991,7 @@ export default function InvoiceDetailPage() {
         </p>
       ) : null}
 
-      {/* W-1485 PR-4: staff, while grouping is on, on an invoice created before it was. */}
-      {isStaff && !invoice.lineGrouping ? <UngroupedInvoiceNote /> : null}
-
+      <UngroupedInvoiceNote staff={isStaff} lineGrouping={invoice.lineGrouping} />
       {/* Pending mirror: explain that the invoice tracks the order until delivery. */}
       {isPendingMirror && (
         <div className="flex items-start gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3">
