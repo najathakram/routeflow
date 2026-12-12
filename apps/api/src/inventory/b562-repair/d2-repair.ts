@@ -65,6 +65,7 @@ export type D2SkipReason =
   | "ALREADY_REPAIRED"
   | "DRIFT"
   | "NO_COST_HISTORY"
+  | "LANDED_COST_UNPLACEABLE"
   | "ALREADY_CORRECT";
 export interface D2Plan {
   entries: D2Entry[];
@@ -279,11 +280,17 @@ export async function planD2(
       approx.push(...r.approx);
     }
     const r = reconstruct({ ledger, events, approx });
+    const liveFold = foldLedger(ledger, { isStandard: false, averageCost: null });
+    // W-1483: a landed-cost charge with no stock or cost to sit on is this product's own skip, never a plan abort.
+    if (r.landedCostUnplaceable || liveFold.unplaceableAtStock != null) {
+      skip("LANDED_COST_UNPLACEABLE");
+      continue;
+    }
     if (r.xC == null || r.xNow == null) {
       skip("NO_COST_HISTORY");
       continue;
     }
-    const live = foldLedger(ledger, { isStandard: false, averageCost: null }).avg;
+    const live = liveFold.avg;
     const same = (x: Prisma.Decimal | null) => x != null && r.xNow!.sub(x).abs().lt(EPSILON);
     if (same(live) && same(p.averageCost)) {
       skip("ALREADY_CORRECT", r.xNow.toString());

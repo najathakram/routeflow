@@ -135,8 +135,8 @@ describe("capitaliseIntoAverage (W-1483, SA-1540 §3.3)", () => {
     expect(capitaliseIntoAverage(D(3), D(1), D(10))!.toString()).toBe("4.3333");
   });
 
-  it("treats a null average as 0", () => {
-    expect(capitaliseIntoAverage(D(4), null, D(10))!.toString()).toBe("2.5");
+  it("has no answer for an unknown (null) average: null is never 0", () => {
+    expect(capitaliseIntoAverage(D(4), null, D(10))).toBeNull();
   });
 
   it("has no answer with no stock to carry the value (zero and negative): the caller refuses", () => {

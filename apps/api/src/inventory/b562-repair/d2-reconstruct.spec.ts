@@ -2,6 +2,7 @@ import { MovementType, Prisma } from "@prisma/client";
 import { interposeOrder, type LegacyOrder } from "./d2-interpose";
 import { reconstruct, type LedgerRow } from "./d2-reconstruct";
 import { foldLedger } from "../fold-ledger";
+import { planD2 } from "./d2-repair";
 
 /**
  * Row 635 PR B (SA-136 §5 D2, SA-373, SA-902 MUSTs 3-5): the pure half of the AVCO average repair.
@@ -554,5 +555,78 @@ describe("D2 reconstruction (SA-902 MUSTs 3 and 5)", () => {
       approx: [],
     });
     expect(r.xC).toBeNull();
+  });
+});
+
+describe("W-1483: a landed-cost charge with nothing to sit on (D2)", () => {
+  const landedAt = (at: string, v = 48) =>
+    row(MovementType.LANDED_COST, 0, at, { costValue: D(v) });
+
+  it("reconstruct reports it, and the placeable case reports none", () => {
+    const bad = reconstruct({
+      ledger: [
+        landedAt("2026-08-01T00:00:00.000Z"),
+        buy(10, 3, "2026-08-02T00:00:00.000Z"),
+        anchor(-2),
+      ],
+      events: [],
+      approx: [],
+    });
+    expect(bad.landedCostUnplaceable).toBe(true);
+    const ok = reconstruct({
+      ledger: [
+        buy(10, 3, "2026-08-01T00:00:00.000Z"),
+        landedAt("2026-08-02T00:00:00.000Z"),
+        anchor(-2),
+      ],
+      events: [],
+      approx: [],
+    });
+    expect(ok.landedCostUnplaceable).toBe(false);
+  });
+
+  it("planD2 skips that product per row and plans the others", async () => {
+    const ledgers: Record<string, LedgerRow[]> = {
+      p1: [
+        buy(10, 1, "2026-08-01T00:00:00.000Z"),
+        landedAt("2026-08-02T00:00:00.000Z", 5),
+        buy(10, 3, "2026-09-01T00:00:00.000Z"),
+        anchor(-8),
+      ],
+      p2: [
+        landedAt("2026-08-01T00:00:00.000Z"),
+        buy(10, 3, "2026-08-02T00:00:00.000Z"),
+        anchor(-2),
+      ],
+    };
+    const db = {
+      stockMovement: {
+        findMany: jest.fn(async (args: any) =>
+          args.where.reference ? [] : ledgers[args.where.productId],
+        ),
+      },
+      product: {
+        findMany: jest.fn(async () =>
+          [
+            ["p1", 12],
+            ["p2", 8],
+          ].map(([id, stock]) => ({
+            id,
+            currentStock: D(stock as number),
+            averageCost: null,
+            costingMethod: "AVCO",
+            unitsPerBox: null,
+          })),
+        ),
+      },
+      orderItem: { findMany: jest.fn(async () => []) },
+      order: { findMany: jest.fn(async () => []) },
+      $queryRaw: jest.fn(async () => []),
+    };
+    const plan = await planD2(db, { tenantId: "t1", productIds: ["p1", "p2"] });
+    expect(plan.skipped).toEqual([
+      expect.objectContaining({ productId: "p2", reason: "LANDED_COST_UNPLACEABLE" }),
+    ]);
+    expect(plan.entries.map((e) => e.productId)).toEqual(["p1"]);
   });
 });

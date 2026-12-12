@@ -25,6 +25,8 @@ export interface Reconstruction {
   stockAtCutover: Prisma.Decimal;
   confidence: Confidence;
   reasons: string[];
+  /** W-1483: a LANDED_COST row had no stock or known cost to sit on at its place in the ledger. */
+  landedCostUnplaceable: boolean;
 }
 
 const accounting = (a: LedgerRow, b: LedgerRow) =>
@@ -105,6 +107,7 @@ export function reconstruct(input: {
   const atCut = foldLedger(upTo, { isStandard: false, averageCost: null });
   const xC = atCut.avg != null ? costDecimal(atCut.avg) : null;
   let xNow: Prisma.Decimal | null = null;
+  let landedCostUnplaceable = atCut.unplaceableAtStock != null;
   if (xC != null) {
     const pin: FoldRow = {
       type: MovementType.COST_BASIS,
@@ -114,6 +117,7 @@ export function reconstruct(input: {
     };
     const now = foldLedger([...upTo, pin, ...after], { isStandard: false, averageCost: null });
     xNow = now.avg != null ? costDecimal(now.avg) : null;
+    landedCostUnplaceable ||= now.unplaceableAtStock != null;
   }
   return {
     xC,
@@ -122,5 +126,6 @@ export function reconstruct(input: {
     stockAtCutover: atCut.stock,
     confidence: reasons.length === 0 ? "EXACT" : "APPROX",
     reasons: [...new Set(reasons)], // SA-923 LOW: one line per reason, not one per event
+    landedCostUnplaceable,
   };
 }

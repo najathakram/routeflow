@@ -28,6 +28,7 @@ import { InventoryService } from "./inventory.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
+import { AuditService } from "../audit/audit.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { decrementStockForSale } from "../orders/order-stock";
 import { applyStockMovements } from "./stock-movements";
@@ -55,6 +56,7 @@ describeDb("B562 PR-3 history-preserving replay — real Postgres", () => {
   let tenantCtx: TenantContextService;
   let inventory: InventoryService;
   const createdTenantIds: string[] = [];
+  const auditLog = jest.fn().mockResolvedValue(undefined);
 
   beforeAll(async () => {
     requireLocalDatabaseUrl();
@@ -65,6 +67,7 @@ describeDb("B562 PR-3 history-preserving replay — real Postgres", () => {
       providers: [
         InventoryService,
         { provide: PrismaService, useValue: prisma },
+        { provide: AuditService, useValue: { log: auditLog } },
         {
           provide: StockAlertService,
           useValue: { fireForProducts: jest.fn().mockResolvedValue({ notified: 0 }) },
@@ -290,7 +293,7 @@ describeDb("B562 PR-3 history-preserving replay — real Postgres", () => {
 
   describe("W-1483 P3: LANDED_COST rows (SA-1540 §3.3)", () => {
     /** 10 @ $50 three days ago, an order sale of 6: counter 4, average 50. */
-    async function seedFour(label: string): Promise<World> {
+    async function seedFour(label: string, productNames?: string[]): Promise<World> {
       const slug = freshTenantSlug(label);
       const tenant = await prisma.tenant.create({ data: { slug, name: `B562 RP ${slug}` } });
       createdTenantIds.push(tenant.id);
@@ -302,28 +305,35 @@ describeDb("B562 PR-3 history-preserving replay — real Postgres", () => {
           tenantId: tenant.id,
         },
       });
+      const w: World = { tenantId: tenant.id, operatorId: operator.id, productId: "" };
+      const names = productNames ?? [`Widget ${slug}`];
+      w.productId = await addFour(w, names[0]);
+      for (const n of names.slice(1)) await addFour(w, n);
+      return w;
+    }
+    async function addFour(w: World, name: string): Promise<string> {
       const product = await prisma.product.create({
         data: {
-          name: `Widget ${slug}`,
+          name,
           unit: "ea",
           pricePerUnit: 5,
           currentStock: 0,
           costingMethod: "AVCO",
-          tenantId: tenant.id,
+          tenantId: w.tenantId,
         },
       });
-      const w: World = { tenantId: tenant.id, operatorId: operator.id, productId: product.id };
-      await purchase(w, 10, 50, daysAgo(3));
-      await inTx(w, (tx) =>
+      const wp: World = { ...w, productId: product.id };
+      await purchase(wp, 10, 50, daysAgo(3));
+      await inTx(wp, (tx) =>
         decrementStockForSale(
           { logger: new Logger("b562-replay"), tenantId: w.tenantId },
           tx,
-          [{ productId: w.productId, qty: 6 }],
+          [{ productId: product.id, qty: 6 }],
           true,
           { orderId: randomUUID(), notes: "CREATE", performedById: w.operatorId },
         ),
       );
-      return w;
+      return product.id;
     }
     const capitalise = (w: World, value: number) =>
       inTx(w, (tx) =>
@@ -333,7 +343,6 @@ describeDb("B562 PR-3 history-preserving replay — real Postgres", () => {
             type: MovementType.LANDED_COST,
             quantity: 0,
             costValue: new Prisma.Decimal(value),
-            average: { capitalise: new Prisma.Decimal(value) },
           },
         ]),
       );
@@ -395,6 +404,61 @@ describeDb("B562 PR-3 history-preserving replay — real Postgres", () => {
       expect(n((await productRow(a)).averageCost)).toBe(50);
       expect(n((await productRow(b)).averageCost)).toBe(62);
       expect((await ledger(a)).some((m) => m.type === "LANDED_COST")).toBe(false);
+    });
+    it("recompute apply over 3 products with the middle one unplaceable commits 1 and 3, lists 2, writes the audit row", async () => {
+      const w = await seedFour("recompute3", ["Widget A", "Widget B", "Widget C"]);
+      const products = await prisma.product.findMany({
+        where: { tenantId: w.tenantId },
+        orderBy: { name: "asc" },
+      });
+      const [bad] = products.filter((p) => p.name === "Widget B");
+      const others = products.filter((p) => p.name !== "Widget B");
+      expect(others).toHaveLength(2);
+      const asW = (productId: string): World => ({ ...w, productId });
+      await capitalise(asW(bad.id), 48);
+      await inTx(w, (tx) =>
+        applyStockMovements(tx, w.tenantId, [
+          {
+            productId: bad.id,
+            type: MovementType.SALE,
+            quantity: -4,
+            effectiveAt: new Date(daysAgo(1)),
+          },
+        ]),
+      );
+      // The other two carry a stale average the replay must correct.
+      await prisma.product.updateMany({
+        where: { id: { in: others.map((p) => p.id) } },
+        data: { averageCost: 99 },
+      });
+      const badBefore = await snapshots(asW(bad.id));
+      auditLog.mockClear();
+
+      const dry = await tenantCtx.run(w.tenantId, () => inventory.recomputeCosts({}, w.operatorId));
+      expect(dry.landedCostUnplaceable).toEqual([{ productId: bad.id, name: "Widget B" }]);
+      expect(dry.results.map((r) => r.name)).toEqual(
+        ["Widget A", "Widget C"].filter((nm) => others.some((o) => o.name === nm)),
+      );
+      expect(auditLog).not.toHaveBeenCalled();
+
+      const res = await tenantCtx.run(w.tenantId, () =>
+        inventory.recomputeCosts({ dryRun: false }, w.operatorId),
+      );
+      expect(res.landedCostUnplaceable).toEqual([{ productId: bad.id, name: "Widget B" }]);
+      expect(res.updated).toBe(2);
+      for (const o of others) {
+        expect(n((await productRow(asW(o.id))).averageCost)).toBe(50);
+        expect(await corrections(asW(o.id))).toHaveLength(1);
+      }
+      // The refused product: no write at all.
+      expect(await corrections(asW(bad.id))).toHaveLength(0);
+      expect(await snapshots(asW(bad.id))).toEqual(badBefore);
+      expect(n((await productRow(asW(bad.id))).averageCost)).toBe(62);
+      expect(auditLog).toHaveBeenCalledTimes(1);
+      expect(auditLog.mock.calls[0][0]).toMatchObject({
+        action: "INVENTORY_RECOMPUTE_COSTS_APPLY",
+        meta: { landedCostUnplaceable: [bad.id] },
+      });
     });
   });
 });
