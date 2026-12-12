@@ -85,9 +85,9 @@ describeDb(
 
     it("T23: a registry key records before and after; a re-save of the same value records nothing", async () => {
       const t = await tenant("reg");
-      await inRequest(t, () => svc.set("invoice.defaultTerms", "Net 15"));
-      await inRequest(t, () => svc.set("invoice.defaultTerms", "Net 30"));
-      await inRequest(t, () => svc.set("invoice.defaultTerms", "Net 30"));
+      await inRequest(t, () => svc.set("invoice.defaultTerms", "Net 15", "customer"));
+      await inRequest(t, () => svc.set("invoice.defaultTerms", "Net 30", "customer"));
+      await inRequest(t, () => svc.set("invoice.defaultTerms", "Net 30", "customer"));
       const rows = await settingRows(t);
       expect(rows).toHaveLength(2);
       for (const r of rows)
@@ -111,8 +111,8 @@ describeDb(
 
     it("T23: a key the registry does not list, and a secret, record the key only", async () => {
       const t = await tenant("key");
-      await inRequest(t, () => svc.set("qa.unlisted.flag", "on"));
-      await inRequest(t, () => svc.set("email.smtpPassword", "qa-not-a-real-password"));
+      await inRequest(t, () => svc.set("qa.unlisted.flag", "on", "customer"));
+      await inRequest(t, () => svc.set("email.smtpPassword", "qa-not-a-real-password", "customer"));
       const rows = await settingRows(t);
       expect(rows.map((r) => [r.entityId, r.meta])).toEqual([
         [
@@ -169,7 +169,11 @@ describeDb(
     it("T23: a key whose own writer records it (the sidebar layout) gets no second row", async () => {
       const t = await tenant("nav");
       await inRequest(t, () =>
-        svc.set("settings.navLayout", JSON.stringify({ pinned: [], order: [], hidden: [] })),
+        svc.set(
+          "settings.navLayout",
+          JSON.stringify({ pinned: [], order: [], hidden: [] }),
+          "customer",
+        ),
       );
       expect(await settingRows(t)).toEqual([]);
     });

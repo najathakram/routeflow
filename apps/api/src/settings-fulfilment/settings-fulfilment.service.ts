@@ -38,6 +38,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { requireTenantContext } from "../settings-inventory/require-tenant-context";
 import { SHIPPING_FULFILMENT_MODES } from "../orders/shipping-fulfilment-modes";
 import { assertNoCarrierInTransit } from "../orders/carrier-in-transit-guard";
+import { assertTenantWritable } from "../system-config/setting-editable-by";
 import { canEditFulfilment } from "./fulfilment-edit";
 import { resolveFulfilmentSelfServe } from "./fulfilment-self-serve";
 import { TERMINAL_ORDER_STATUSES } from "../common/terminal-order-statuses";
@@ -542,6 +543,12 @@ export class SettingsFulfilmentService {
         reason: FULFILMENT_SETTINGS_REASON,
       };
 
+      // W-1962 W1b: a customer never writes a way marked only-we; refused before the transaction opens.
+      assertTenantWritable(
+        changes.map((c) => (c.key === "fulfilmentModel" ? MODEL_KEY : COUNTER_KEY)),
+        "customer",
+        (k) => FEATURE_REGISTRY.find((f) => f.key === k)?.config?.editableBy === "platform",
+      );
       await this.prisma.tenantTransaction(async (tx) => {
         // M1 interim rule, evaluated here, inside the write, under the lock (shared guard).
         if (model) await assertNoCarrierInTransit(tx, ctx.tenantId, model.from, model.to);

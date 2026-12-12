@@ -31,7 +31,7 @@ describe("SystemConfigService (F5-004 secret encryption)", () => {
 
   it("encrypts a secret key on write", async () => {
     prisma.systemConfig.findFirst.mockResolvedValue(null);
-    await service.set("anthropic.apiKey", "sk-secret");
+    await service.set("anthropic.apiKey", "sk-secret", "customer");
 
     expect(encryption.encrypt).toHaveBeenCalledWith("sk-secret");
     expect(prisma.systemConfig.create).toHaveBeenCalledWith({
@@ -41,7 +41,7 @@ describe("SystemConfigService (F5-004 secret encryption)", () => {
 
   it("stores a non-secret key as plaintext", async () => {
     prisma.systemConfig.findFirst.mockResolvedValue(null);
-    await service.set("email.smtpHost", "smtp.example.com");
+    await service.set("email.smtpHost", "smtp.example.com", "customer");
 
     expect(encryption.encrypt).not.toHaveBeenCalled();
     expect(prisma.systemConfig.create).toHaveBeenCalledWith({
@@ -51,7 +51,7 @@ describe("SystemConfigService (F5-004 secret encryption)", () => {
 
   it("does not encrypt an empty (cleared) secret", async () => {
     prisma.systemConfig.findFirst.mockResolvedValue(null);
-    await service.set("anthropic.apiKey", "");
+    await service.set("anthropic.apiKey", "", "customer");
 
     expect(encryption.encrypt).not.toHaveBeenCalled();
     expect(prisma.systemConfig.create).toHaveBeenCalledWith({
@@ -65,7 +65,7 @@ describe("SystemConfigService (F5-004 secret encryption)", () => {
       key: "email.smtpPassword",
       value: enc("qa-same"),
     });
-    await service.set("email.smtpPassword", "qa-same");
+    await service.set("email.smtpPassword", "qa-same", "customer");
     expect(encryption.decrypt).not.toHaveBeenCalled();
     expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
     expect(prisma.auditLog.create.mock.calls[0][0].data.meta).toMatchObject({

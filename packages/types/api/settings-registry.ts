@@ -38,8 +38,6 @@ export type SettingStatus =
 export type SettingEditableBy = "tenant" | "platform";
 /** A risky "tenant" setting may carry an acknowledgement the server checks (a confirm drawn only on the page is advice, L-400). */
 export type SettingConfirm = "tick" | "typed";
-/** The 403 code a customer write of a "platform" setting answers with (W1b enforces it). */
-export const SETTING_PLATFORM_ONLY_CODE = "SETTING_PLATFORM_ONLY";
 
 export interface SettingRow {
   /** Exact key, or a prefix pattern ending in `*` (e.g. `margin.floor.category.*`). */
@@ -604,7 +602,7 @@ export function validateSettingsRegistry(
       r.status !== "pending screen" &&
       r.status !== "live"
     )
-      problems.push(`${r.key}: policy rows are "pending #1337" until #1337 lands`);
+      problems.push(`${r.key}: policy rows are "pending #1337", "pending screen" or "live"`);
     if (r.home === "policy" && r.kind !== "behaviour")
       problems.push(`${r.key}: the policy store holds behaviour switches only`);
     if (r.home === "featureConfig") {

@@ -2,10 +2,11 @@
  * W-1962 W1a: the server's copies of "who can change it" equal the shared rows (L-151: the API owns its
  * copies, the shared list is the page's; this spec pins them equal so neither can drift).
  */
-import { SETTINGS_REGISTRY, SETTING_PLATFORM_ONLY_CODE as SHARED_CODE } from "@routeflow/types";
+import { API_ERROR_CODES as SHARED_CODES, SETTINGS_REGISTRY } from "@routeflow/types";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { FEATURE_REGISTRY } from "../billing/feature-registry";
 import { POLICY_REGISTRY } from "../policy/policy-registry";
-import { PLATFORM_ONLY_SETTING_KEYS, SETTING_PLATFORM_ONLY_CODE } from "./setting-editable-by";
+import { PLATFORM_ONLY_SETTING_KEYS } from "./setting-editable-by";
 
 const rowFor = (key: string) => SETTINGS_REGISTRY.find((r) => r.key === key);
 
@@ -49,6 +50,6 @@ describe("setting editableBy: the server copies equal the shared rows", () => {
   });
 
   it("the refusal code is the shared one", () => {
-    expect(SETTING_PLATFORM_ONLY_CODE).toBe(SHARED_CODE);
+    expect(API_ERROR_CODES.SETTING_PLATFORM_ONLY).toBe(SHARED_CODES.SETTING_PLATFORM_ONLY);
   });
 });
