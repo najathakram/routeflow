@@ -70,7 +70,7 @@ describeDb("W-1954 A1: the change-set hash covers config modes (real Postgres)",
     svc.apply(t, actor, {
       expected,
       reason: `${SPEC} fixture`,
-      changes: [{ key: OVERRIDE_KEY, action: "GRANT" }],
+      changes: [{ key: OVERRIDE_KEY, action: "GRANT", expiresAt: null }],
     } as never);
   const codeOf = async (p: Promise<unknown>) => {
     try {
@@ -79,6 +79,14 @@ describeDb("W-1954 A1: the change-set hash covers config modes (real Postgres)",
     } catch (e) {
       const body = (e as { getResponse?: () => unknown }).getResponse?.() as { code?: string };
       return body?.code ?? String((e as Error).message);
+    }
+  };
+  const bodyOf = async (p: Promise<unknown>) => {
+    try {
+      await p;
+      return null;
+    } catch (e) {
+      return (e as { getResponse: () => Record<string, unknown> }).getResponse();
     }
   };
   const writeMode = (t: string, mode: string, settings?: object) =>
@@ -138,6 +146,38 @@ describeDb("W-1954 A1: the change-set hash covers config modes (real Postgres)",
     expect(await svc.inputsHash(t)).not.toBe(h);
     expect(await codeOf(save(t, h))).toBe(API_ERROR_CODES.FEATURE_INPUTS_CHANGED);
     expect(await prisma.tenantFeatureOverride.count({ where: { tenantId: t } })).toBe(0);
+  });
+
+  it("a 409 caused by an expiry names the expiry, not a person", async () => {
+    const t = await tenant();
+    const dated = await svc.apply(t, actor, {
+      expected: await svc.inputsHash(t),
+      reason: `${SPEC} fixture`,
+      changes: [
+        {
+          key: OVERRIDE_KEY,
+          action: "GRANT",
+          expiresAt: new Date(Date.now() + 1200).toISOString(),
+        },
+      ],
+    } as never);
+    const h = dated.hashAfter; // the page reads here, the grant is live
+    await new Promise((r) => setTimeout(r, 1600)); // its end date passes while the page is open; no row is written
+    const body = await bodyOf(save(t, h));
+    expect(body).toMatchObject({
+      code: API_ERROR_CODES.FEATURE_INPUTS_CHANGED,
+      cause: "EXPIRED",
+      expiredKeys: [OVERRIDE_KEY],
+    });
+  });
+
+  it("a 409 caused by another save does not claim an expiry", async () => {
+    const t = await tenant();
+    const h = await svc.inputsHash(t);
+    await writeMode(t, "standard");
+    const body = await bodyOf(save(t, h));
+    expect(body).toMatchObject({ code: API_ERROR_CODES.FEATURE_INPUTS_CHANGED, cause: "CHANGED" });
+    expect(body).not.toHaveProperty("expiredKeys");
   });
 
   it("A and B preview at H; A saves a mode change; B's mode save with a stale hash is refused STALE", async () => {

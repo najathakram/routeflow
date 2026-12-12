@@ -184,6 +184,24 @@ export interface EndedFeatureOverride {
   how: "expired" | "cleared";
 }
 
+/**
+ * W-1954 A1c: how much the admin must confirm before a change set saves. The dry run decides; no client does.
+ * `tick` = the bill changes, a paid feature is given free, or the business loses something. `typed` = the business name
+ * is typed (a move to a smaller plan only; a feature change set never returns it).
+ */
+export const FEATURE_CHANGE_CONFIRM_VALUES = ["none", "tick", "typed"] as const;
+export type FeatureChangeConfirm = (typeof FEATURE_CHANGE_CONFIRM_VALUES)[number];
+
+/** W-1954 A1c: one thing the business stops having if the set saves. `denied` = turned off, `grant_removed` = a free grant cleared. */
+export interface FeatureChangeLost {
+  key: string;
+  why: "denied" | "grant_removed";
+}
+
+/** W-1954 A1c: what moved since the page was read. `EXPIRED` = an exception reached its end date (nobody saved); `CHANGED` = a save. */
+export const FEATURE_INPUTS_CHANGED_CAUSE_VALUES = ["EXPIRED", "CHANGED"] as const;
+export type FeatureInputsChangedCause = (typeof FEATURE_INPUTS_CHANGED_CAUSE_VALUES)[number];
+
 export interface EffectiveFeature {
   key: string;
   area: string;

@@ -382,6 +382,10 @@ export const API_ERROR_CODES = {
   FEATURE_NOT_OVERRIDABLE: "FEATURE_NOT_OVERRIDABLE",
   FEATURE_MODE_REQUIRES: "FEATURE_MODE_REQUIRES",
   FEATURE_REQUIRES_UNMET: "FEATURE_REQUIRES_UNMET",
+  // W-1954 A1c: a free grant of a feature the plan lacks needs an end choice (a date, or null for no end).
+  END_DATE_REQUIRED: "END_DATE_REQUIRED",
+  // W-1954 A1c: a DENY on a feature a charged extra serves would leave the extra billed.
+  EXTRA_STILL_BILLED: "EXTRA_STILL_BILLED",
   // WP11: the saved set was read against an older state (another change landed since the page loaded).
   FEATURE_INPUTS_CHANGED: "FEATURE_INPUTS_CHANGED",
   // WP11: a change set cannot be undone (something changed since, already undone, or not an undoable row).

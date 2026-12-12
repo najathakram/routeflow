@@ -57,7 +57,7 @@ describe("W-1954 A1: a feature save invalidates every cache once, after the comm
     await svc.apply(TENANT, "admin-1", {
       expected,
       reason: "acme fixture",
-      changes: [{ key: "ocr", action: "GRANT" }],
+      changes: [{ key: "ocr", action: "GRANT", expiresAt: null }],
     } as never);
     // Row 4: each cache is cleared exactly once, for this tenant only.
     for (const cache of [entitlements, resolver, overrides]) {
@@ -72,7 +72,7 @@ describe("W-1954 A1: a feature save invalidates every cache once, after the comm
       svc.apply(TENANT, "admin-1", {
         expected: "not-the-hash",
         reason: "acme fixture",
-        changes: [{ key: "ocr", action: "GRANT" }],
+        changes: [{ key: "ocr", action: "GRANT", expiresAt: null }],
       } as never),
     ).rejects.toMatchObject({ status: 409 });
     expect(entitlements.invalidate).not.toHaveBeenCalled();
