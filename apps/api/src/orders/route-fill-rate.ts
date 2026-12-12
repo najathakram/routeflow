@@ -1,7 +1,10 @@
 import { toPieces } from "@routeflow/pricing";
-import { FILL_RATE_WINDOW_DAYS, type RouteFillRateFigure } from "@routeflow/types";
+import type { RouteFillRateFigure } from "@routeflow/types";
 import { addCalendarDays, tenantPeriod, tenantTodayDay } from "../common/calendar-date";
 import type { PrismaService } from "../prisma/prisma.service";
+
+// A runtime import from @routeflow/types would die at boot (no-runtime-types-import.spec); pinned to the shared const in the spec.
+export const FILL_RATE_WINDOW_DAYS = 30;
 
 type Db = ReturnType<PrismaService["forTenant"]>;
 

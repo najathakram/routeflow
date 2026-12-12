@@ -1,4 +1,5 @@
-import { readRouteFillRate } from "./route-fill-rate";
+import { FILL_RATE_WINDOW_DAYS as SHARED } from "@routeflow/types";
+import { FILL_RATE_WINDOW_DAYS, readRouteFillRate } from "./route-fill-rate";
 
 const line = (qty: number, deliveredQty: number, extra: Record<string, unknown> = {}) => ({
   qty,
@@ -19,6 +20,9 @@ function fake(orders: unknown[], refused = 0) {
 const NOW = new Date("2026-03-08T07:30:00Z");
 
 describe("readRouteFillRate", () => {
+  it("the local window equals the shared constant", () => {
+    expect(FILL_RATE_WINDOW_DAYS).toBe(SHARED);
+  });
   it("boxed line counts in pieces", async () => {
     const { db } = fake([{ lineItems: [line(2, 1), line(6, 6, { unitLabel: "Piece" })] }]);
     const r = await readRouteFillRate(db, null, NOW);
