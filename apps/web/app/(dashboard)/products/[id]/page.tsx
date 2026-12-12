@@ -34,6 +34,7 @@ import {
   type ApiProduct,
 } from "@/lib/api/products";
 import { CostHistoryCard } from "./CostHistoryCard";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import {
   useTrackedCategories,
   useRegulatedTemplates,
@@ -2335,6 +2336,9 @@ export default function ProductDetailPage() {
 
                 {/* Purchase cost history — real data from PURCHASE / COST_BASIS movements */}
                 <CostHistoryCard productId={product.id} />
+
+                {/* W-1504 PR-8b: this product's History (stock movements merged by the reader). 403 renders nothing. */}
+                {isStaff && <AuditHistoryPanel entityType="Product" entityId={product.id} />}
 
                 {/* Variants section — only for non-variant (parent) products */}
                 {!product.parentProductId && product.kind !== "FAMILY" && (

@@ -43,7 +43,7 @@ function valueLines(entry: AuditHistoryEntry): string[] {
   );
 }
 
-function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
+export function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
   return (
     <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm last:border-b-0">
       <p className="font-medium text-navy" data-testid="audit-history-label">

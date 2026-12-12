@@ -1,5 +1,5 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import type { AuditEntityType, AuditHistoryPage } from "@routeflow/types";
+import type { AuditArea, AuditEntityType, AuditHistoryPage } from "@routeflow/types";
 import { apiClient } from "../api-client";
 
 /**
@@ -27,6 +27,30 @@ export function useAuditHistory(entityType: AuditEntityType, entityId: string) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (p) => p.nextCursor ?? undefined,
     enabled: !!entityId,
+    retry: false,
+  });
+}
+
+export type AuditActivityFilters = {
+  area?: AuditArea;
+  actorId?: string;
+  from?: string;
+  to?: string;
+};
+
+/** W-1504 R13/T38: the admin feed from `GET /audit/activity`. Every filter is a server param and each change is a new
+ * query; a loaded page is never filtered here. Never retried (a 403 must not loop). */
+export function useAuditActivity(f: AuditActivityFilters) {
+  return useInfiniteQuery<AuditHistoryPage>({
+    queryKey: ["audit-activity", f] as const,
+    queryFn: ({ pageParam }) =>
+      apiClient
+        .get("/audit/activity", {
+          params: { ...f, ...(pageParam ? { cursor: pageParam as string } : {}) },
+        })
+        .then((r) => r.data),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (p) => p.nextCursor ?? undefined,
     retry: false,
   });
 }
