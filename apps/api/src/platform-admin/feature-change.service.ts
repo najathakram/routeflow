@@ -230,10 +230,7 @@ export class FeatureChangeService {
     const inputs = await this.readInputs(tenantId, db);
     const now = Date.now();
     const ended = inputs.rows.filter(
-      (r) =>
-        r.expiresAt != null &&
-        r.expiresAt.getTime() <= now &&
-        (r.revokedAt == null || closedByItsEndDate(r)),
+      (r) => !isLiveOverride(r, now) && (r.revokedAt == null || closedByItsEndDate(r)),
     );
     if (ended.length > 0) {
       const subsets =
