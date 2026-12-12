@@ -1035,6 +1035,7 @@ async function clearTransactions() {
 
   const counts = {};
   counts.ledger = (await prisma.regulatedSalesLedger.deleteMany({ where })).count;
+  counts.refunds = (await prisma.customerRefund.deleteMany({ where })).count; // RESTRICT FKs to the rows below
   counts.payments = (await prisma.invoicePayment.deleteMany({ where: orVia("invoice") })).count;
   counts.creditNotes = (await prisma.creditNote.deleteMany({ where: orVia("customer") })).count;
   counts.invoiceItems = (await prisma.invoiceItem.deleteMany({ where: orVia("invoice") })).count;

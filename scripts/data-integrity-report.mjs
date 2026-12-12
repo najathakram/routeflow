@@ -501,16 +501,20 @@ const CHECKS = [
     name: "creditnote-used-drift",
     severity: "high",
     explain:
-      "amountUsed disagrees with Σ live CREDIT_NOTE payments referencing the note (B68/B81/B85 footprint)",
+      "amountUsed disagrees with Σ live CREDIT_NOTE payments + paid refunds of the note (B68/B81/B85 footprint)",
     sql: (t) => `
       SELECT x.id, x."amountUsed"::float8 AS used, COALESCE(p.applied, 0)::float8 AS applied
       FROM "CreditNote" x
       LEFT JOIN (
         SELECT "creditNoteId", SUM(amount) AS applied
-        FROM "InvoicePayment"
-        -- not VOID on purpose (W-1505): the wallet is drawn when the application row is written
-        -- and a DRAFT application has already drawn it, so every live row counts against it.
-        WHERE status <> 'VOID' AND "creditNoteId" IS NOT NULL
+        FROM (
+          -- not VOID on purpose (W-1505): the wallet is drawn when the application row is written
+          -- and a DRAFT application has already drawn it, so every live row counts against it.
+          SELECT "creditNoteId", amount FROM "InvoicePayment" WHERE status <> 'VOID'
+          UNION ALL
+          SELECT "creditNoteId", amount FROM "CustomerRefund" WHERE status = 'PAID' -- only a paid refund drew the wallet
+        ) d
+        WHERE "creditNoteId" IS NOT NULL
         GROUP BY 1
       ) p ON p."creditNoteId" = x.id
       WHERE abs(x."amountUsed" - COALESCE(p.applied, 0)) > 0.01 ${t}`,
@@ -519,17 +523,21 @@ const CHECKS = [
     name: "advance-balance-drift",
     severity: "critical",
     explain:
-      "AdvancePayment.balance ≠ amount − Σ live applications (customer wallet corrupted — B81)",
+      "AdvancePayment.balance ≠ amount − Σ live applications − paid refunds (customer wallet corrupted — B81)",
     sql: (t) => `
       SELECT x.id, x.amount::float8, x.balance::float8,
              (x.amount - COALESCE(p.applied, 0))::float8 AS computed
       FROM "AdvancePayment" x
       LEFT JOIN (
         SELECT "advancePaymentId", SUM(amount) AS applied
-        FROM "InvoicePayment"
-        -- not VOID on purpose (W-1505): the wallet is drawn when the application row is written
-        -- and a DRAFT application has already drawn it, so every live row counts against it.
-        WHERE status <> 'VOID' AND "advancePaymentId" IS NOT NULL
+        FROM (
+          -- not VOID on purpose (W-1505): the wallet is drawn when the application row is written
+          -- and a DRAFT application has already drawn it, so every live row counts against it.
+          SELECT "advancePaymentId", amount FROM "InvoicePayment" WHERE status <> 'VOID'
+          UNION ALL
+          SELECT "advancePaymentId", amount FROM "CustomerRefund" WHERE status = 'PAID' -- only a paid refund drew the wallet
+        ) d
+        WHERE "advancePaymentId" IS NOT NULL
         GROUP BY 1
       ) p ON p."advancePaymentId" = x.id
       WHERE abs(x.balance - (x.amount - COALESCE(p.applied, 0))) > 0.01 ${t}`,
