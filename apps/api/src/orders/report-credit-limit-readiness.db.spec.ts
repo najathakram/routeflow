@@ -7,8 +7,9 @@
  * Fixture (a / b):
  *   SystemConfig credit_limit.enforce_new_orders  "dark" / "weird-value";  credit_limit.enforce_delivery "true" / none
  *   PolicyValue  credit.approvalThreshold  500 / JSON null (both active)
- *   Customer     with a creditLimit (a; plus X and Y below, so +3 customers, still 1 tenant) / without (b)
+ *   Customer     with a creditLimit (a; plus X, Y and Z below, so +4 customers, still 1 tenant) / without (b)
  *   Invoice (a, SENT): overpaid by one PAID payment above total / exactly paid / only a PENDING payment
+ *   (c) Z: limit 0.00 (counts as a customer with a limit, zeroLimit +1; no credit, so e is unchanged).
  *   (e) X: limit 100, an open SENT invoice of 500 (over its limit) and a 50 advance sourced from a PAID payment
  *       (spendable); Y: limit 100 and an OPENING advance (marker set, balance 25), no exposure. The first (a)
  *       customer ALSO holds credit: the (g) advance (30, sourced from the overpaid invoice's PAID payment).
@@ -172,6 +173,8 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
     );
     await advance(x, "50.00", { sourcePaymentId: src!.id });
     // (f) Y: an OPENING advance (marker set), balance > 0, no exposure
+    // (c) Z: a limit of 0 is still a limit: counted in customers-with-a-limit AND in zeroLimit; holds no credit
+    await mk("z", "0.00");
     const y = await mk("y", "100.00");
     await advance(y, "25.00", { legacyDocumentId: `clr-open-${RUN}` });
     seededIds.push(...tenantIds, ...customers);
@@ -209,7 +212,8 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
         }).toEqual({ key, bucket, n: delta[bucket] });
     expect(d(r.approvalThreshold["500"], b.approvalThreshold["500"])).toBe(1);
     expect(d(r.approvalThreshold["null"], b.approvalThreshold["null"])).toBe(1);
-    expect(d(r.creditLimit.customers, b.creditLimit.customers)).toBe(3);
+    expect(d(r.creditLimit.customers, b.creditLimit.customers)).toBe(4); // (a) customer, X, Y, Z
+    expect(d(r.creditLimit.zeroLimit, b.creditLimit.zeroLimit)).toBe(1); // Z only
     expect(d(r.creditLimit.tenants, b.creditLimit.tenants)).toBe(1);
     // (d): only the overpaid invoice counts: exactly paid is not over, a PENDING payment is not money taken
     expect(d(r.invoices.overpaidOpen, b.invoices.overpaidOpen)).toBe(1);

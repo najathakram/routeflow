@@ -92,7 +92,7 @@ const client = {
     if (s.includes('count(DISTINCT a."customerId")')) return { rows: [{ n: 7, ...LEAK }] };
     if (s.includes('AS "creditLimit"'))
       return { rows: ["c-L1", "c-L2", "c-L3", "c-L4"].map((customer) => ({ customer, creditLimit: "100.00", ...LEAK })) };
-    if (s.includes('count(DISTINCT c."tenantId")')) return { rows: [{ customers: 41, tenants: 5, ...LEAK }] };
+    if (s.includes('count(DISTINCT c."tenantId")')) return { rows: [{ customers: 41, tenants: 5, zeroLimit: 4, ...LEAK }] };
     if (s.includes('FROM "Invoice"')) return { rows: [
         { invoice: "inv-acme-7", total: "100.00", amount: "150.00", paymentStatus: "PAID", hasAdvance: true, ...LEAK },
         { invoice: "inv-acme-13", total: "100.00", amount: "120.00", paymentStatus: "PAID", hasAdvance: false, ...LEAK },
@@ -135,6 +135,8 @@ describe("report-credit-limit-readiness (script lane)", () => {
     expect(out.text).toMatch(/enforce_delivery.*absent.*\b6\b/);
     expect(out.text).toMatch(/5000.*\b3\b/);
     expect(out.text).toMatch(/customers with a credit limit.*\b41\b/);
+    expect(out.text).toMatch(/credit limit of 0.*\b4\b/);
+    expect(JSON.parse(out.json).creditLimit.zeroLimit).toBe(4);
     expect(out.text).toMatch(/tenants with a credit limit.*\b5\b/);
     expect(out.text).toMatch(/overpaid.*\b2\b/);
     const parsed = JSON.parse(out.json);
@@ -195,6 +197,29 @@ describe("report-credit-limit-readiness (script lane)", () => {
   it("the Prisma pool is read-only and capped, set on the pool config", () => {
     const cfg = probe(`console.log(JSON.stringify(m.readOnlyPoolConfig("postgresql://x")));`);
     expect(cfg.options).toBe("-c default_transaction_read_only=on -c statement_timeout=45s");
+  });
+
+  it("createPrismaPool builds the pool with the read-only config", () => {
+    const got = probe(`
+      class P { constructor(cfg) { this.cfg = cfg; } }
+      console.log(JSON.stringify(m.createPrismaPool("postgresql://x", P).cfg));`);
+    expect(got).toEqual({
+      connectionString: "postgresql://x",
+      options: "-c default_transaction_read_only=on -c statement_timeout=45s",
+    });
+    const c = code(fs.readFileSync(SCRIPT, "utf8"));
+    expect(c).toMatch(/pool = createPrismaPool\(databaseUrl, Pool\)/);
+  });
+
+  it("an error prints its class and code only, never its message", () => {
+    const line = probe(`
+      const e = Object.assign(new Error("acme-secret-row"), { code: "22P02" });
+      console.log(JSON.stringify(m.failureLine(e)));`);
+    expect(line).toBe("Error (code 22P02)");
+    expect(line).not.toContain("acme-secret-row");
+    const c = code(fs.readFileSync(SCRIPT, "utf8"));
+    expect(c).toMatch(/failureLine\(e\)/);
+    expect(c).not.toMatch(/failed:", e\.message|\$\{e\.message\}.*failed/);
   });
 
   it("refuses with exit 2 when the compiled dist is missing, before any connection", () => {

@@ -102,7 +102,8 @@ export const QUERIES = Object.freeze({
    WHERE p.key = 'credit.approvalThreshold' AND p."supersededAt" IS NULL
    GROUP BY 1`,
   customers: `
-  SELECT count(*)::int AS customers, count(DISTINCT c."tenantId")::int AS tenants
+  SELECT count(*)::int AS customers, count(DISTINCT c."tenantId")::int AS tenants,
+         count(*) FILTER (WHERE c."creditLimit" = 0)::int AS "zeroLimit"
     FROM "Customer" c WHERE c."creditLimit" IS NOT NULL`,
   // Open = OPEN_INVOICE_STATUSES (SENT, VIEWED, PARTIAL, OVERDUE). The money maths is JS, not SQL.
   invoices: `
@@ -150,6 +151,12 @@ export function countOverpaid(rows) {
 }
 
 const BATCH = 500;
+
+/** The Prisma pool: always the read-only config (session options set by the server on every connection). */
+export const createPrismaPool = (url, PoolCtor) => new PoolCtor(readOnlyPoolConfig(url));
+
+/** An error as printed: class and code only. The message can carry a row value, so it is never printed. */
+export const failureLine = (e) => `${e?.name ?? "Error"}${e?.code ? ` (code ${e.code})` : ""}`;
 
 /** (e): limit customers holding spendable credit, and how many of those are over their limit today. */
 export async function countCreditHolders(rows, prisma, loaders) {
@@ -206,7 +213,11 @@ export async function runReport(client, { prisma, loaders } = {}) {
     tenants,
     systemConfig,
     approvalThreshold,
-    creditLimit: { customers: int(cust.customers), tenants: int(cust.tenants) },
+    creditLimit: {
+      customers: int(cust.customers),
+      tenants: int(cust.tenants),
+      zeroLimit: int(cust.zeroLimit),
+    },
     creditOnAccount: { ...credit, openingAdvance },
     invoices: { overpaidOpen: inv.overpaid, overpaidWithAdvance: inv.withAdvance },
   };
@@ -221,6 +232,9 @@ export function formatReport(report) {
     lines.push(`credit.approvalThreshold  ${value}: ${n}`);
   lines.push(`customers with a credit limit: ${report.creditLimit.customers}`);
   lines.push(`tenants with a credit limit: ${report.creditLimit.tenants}`);
+  lines.push(
+    `customers with a credit limit of 0 (still enforced): ${report.creditLimit.zeroLimit}`,
+  );
   lines.push(`open invoices overpaid (paid above total): ${report.invoices.overpaidOpen}`);
   const e = report.creditOnAccount;
   lines.push(`limit customers holding credit on account: ${e.withCredit ?? "skipped"}`);
@@ -256,7 +270,7 @@ async function main() {
   try {
     const { PrismaClient } = await import("@prisma/client");
     const { PrismaPg } = await import("@prisma/adapter-pg");
-    pool = new Pool(readOnlyPoolConfig(databaseUrl));
+    pool = createPrismaPool(databaseUrl, Pool);
     prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
     await client.connect();
     const report = await runReport(client, { prisma, loaders });
@@ -266,7 +280,7 @@ async function main() {
       for (const line of formatReport(report)) console.log(line);
     }
   } catch (e) {
-    console.error("credit-limit readiness report failed:", e.message);
+    console.error(`credit-limit readiness report failed: ${failureLine(e)}`);
     process.exitCode = 1;
   } finally {
     await prisma?.$disconnect().catch(() => {});
