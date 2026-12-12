@@ -576,11 +576,11 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
       const dto = money(s);
       const p = await asRequestRole(null, () => preview(s, dto));
       const saved = await asRequestRole(null, () => saveReason(s, dto));
-      expect(saved.reason).toBe(API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
+      expect(saved.reason).toBe(API_ERROR_CODES.CREDIT_LIMIT_REFUSED);
       expect(saved.body.limit).toBeUndefined();
       expect(saved.body.exposure).toBeUndefined();
-      expect(p.wouldRefuse).toBe(API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
-      expect(p.refusal).toEqual({ reason: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED });
+      expect(p.wouldRefuse).toBe(API_ERROR_CODES.CREDIT_LIMIT_REFUSED);
+      expect(p.refusal).toEqual({ reason: API_ERROR_CODES.CREDIT_LIMIT_REFUSED });
       expect(p.refusal).not.toHaveProperty("limit");
       expect(p.refusal).not.toHaveProperty("exposure");
     });
