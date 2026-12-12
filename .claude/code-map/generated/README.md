@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4238 files in 135 modules.
+4244 files in 136 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -30,7 +30,7 @@
 - api `apps/api/src/estimates/`: 7 files, [estimates](api/estimates.md)
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 44 files, [import](api/import.md)
-- api `apps/api/src/inventory/`: 67 files, [inventory](api/inventory.md)
+- api `apps/api/src/inventory/`: 68 files, [inventory](api/inventory.md)
 - api `apps/api/src/invoices/`: 201 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 61 files, [legacy-import](api/legacy-import.md)
@@ -38,9 +38,10 @@
 - api `apps/api/src/messaging/`: 21 files, [messaging](api/messaging.md)
 - api `apps/api/src/notifications/`: 3 files, [notifications](api/notifications.md)
 - api `apps/api/src/onboarding/`: 14 files, [onboarding](api/onboarding.md)
+- api `apps/api/src/ops-dashboard/`: 2 files, [ops-dashboard](api/ops-dashboard.md)
 - api `apps/api/src/order-corrections/`: 5 files, [order-corrections](api/order-corrections.md)
 - api `apps/api/src/order-templates/`: 14 files, [order-templates](api/order-templates.md)
-- api `apps/api/src/orders/`: 250 files, [orders](api/orders.md)
+- api `apps/api/src/orders/`: 252 files, [orders](api/orders.md)
 - api `apps/api/src/payment-requests/`: 8 files, [payment-requests](api/payment-requests.md)
 - api `apps/api/src/payment-review/`: 4 files, [payment-review](api/payment-review.md)
 - api `apps/api/src/platform-admin/`: 51 files, [platform-admin](api/platform-admin.md)
@@ -139,5 +140,5 @@
 - packages `packages/pricing/`: 106 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
-- packages `packages/types/`: 152 files, [types](packages/types.md)
+- packages `packages/types/`: 153 files, [types](packages/types.md)
 - packages `packages/ui/`: 42 files, [ui](packages/ui.md)

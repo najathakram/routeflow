@@ -12,6 +12,7 @@
 - api `apps/api/src/documents/` (9 files)
 - api `apps/api/src/layouts/` (4 files)
 - api `apps/api/src/notifications/` (3 files)
+- api `apps/api/src/ops-dashboard/` (2 files)
 - api `apps/api/src/order-corrections/` (5 files)
 - api `apps/api/src/order-templates/` (14 files)
 - api `apps/api/src/payment-requests/` (8 files)
