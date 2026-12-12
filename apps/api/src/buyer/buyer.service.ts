@@ -17,7 +17,7 @@ import { excludeWalkIn } from "../customers/walk-in-protected";
 import { escapeHtml } from "../common/html-escape";
 import { sellerAcceptsBuyerWrite, sellerUnavailableException } from "./seller-status-gate";
 import { sellerDisplayName } from "../common/seller-display-name";
-import { applyLinkChange, changeLinkIf } from "./link-state";
+import { applyLinkChange, approvePending, changeLinkIf, disconnectBySeller } from "./link-state";
 
 @Injectable()
 export class BuyerService {
@@ -447,24 +447,10 @@ export class BuyerService {
   // ─── Operator: disconnect customer from buyer portal ──────────────────────────
 
   async disconnectPortal(customerId: string, tenantId: string) {
-    const { applied, exhausted } = await applyLinkChange(
-      this.prisma,
-      { customerId, tenantId },
-      (l) =>
-        l.status === "DISCONNECTED"
-          ? null
-          : {
-              status: "DISCONNECTED",
-              disconnectedBy: "SELLER",
-              disconnectedAt: new Date(),
-              // Disconnecting revokes the link — burn any outstanding invite token with it,
-              // so it can never be redeemed or revived by a later connect request.
-              inviteToken: null,
-              inviteExpiresAt: null,
-            },
-    );
-    if (exhausted) throw new ConflictException("This link just changed. Please try again.");
-    if (!applied) return { message: "Customer is not connected to the buyer portal" };
+    const done = await disconnectBySeller(this.prisma, { customerId, tenantId });
+    if (done === "not-connected") {
+      return { message: "Customer is not connected to the buyer portal" };
+    }
 
     this.logger.log(`Operator disconnected customer ${customerId} from buyer portal`);
     return { message: "Customer disconnected from buyer portal. All business data preserved." };
@@ -502,14 +488,7 @@ export class BuyerService {
     if (!link) throw new NotFoundException("No pending buyer request found");
 
     // Approving consumes the slot — any invite token the pending row inherited is spent.
-    const approved = await changeLinkIf(this.prisma, link, {
-      status: "ACTIVE",
-      linkedAt: new Date(),
-      inviteToken: null,
-      inviteExpiresAt: null,
-      disconnectedBy: null,
-      disconnectedAt: null,
-    });
+    const approved = await approvePending(this.prisma, link);
     if (!approved) throw new ConflictException("This request is no longer pending");
 
     return { message: "Buyer connection approved" };

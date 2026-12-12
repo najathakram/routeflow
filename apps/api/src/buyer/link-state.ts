@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 import type { CustomerLink, Prisma } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
 
@@ -40,3 +41,35 @@ export async function applyLinkChange(
   }
   return { applied: false, link, exhausted: true };
 }
+
+/** The seller ends a link: any live row that is not already disconnected. */
+export async function disconnectBySeller(
+  db: LinkDb,
+  where: Prisma.CustomerLinkWhereInput,
+): Promise<"disconnected" | "not-connected"> {
+  const { applied, exhausted } = await applyLinkChange(db, where, (l) =>
+    l.status === "DISCONNECTED"
+      ? null
+      : {
+          status: "DISCONNECTED",
+          disconnectedBy: "SELLER",
+          disconnectedAt: new Date(),
+          // Revokes an outstanding invite with it, so it can never be redeemed or revived.
+          inviteToken: null,
+          inviteExpiresAt: null,
+        },
+  );
+  if (exhausted) throw new ConflictException("This link just changed. Please try again.");
+  return applied ? "disconnected" : "not-connected";
+}
+
+/** The seller approves a pending request: the slot is consumed and the marker is cleared. */
+export const approvePending = (db: LinkDb, link: CustomerLink) =>
+  changeLinkIf(db, link, {
+    status: "ACTIVE",
+    linkedAt: new Date(),
+    inviteToken: null,
+    inviteExpiresAt: null,
+    disconnectedBy: null,
+    disconnectedAt: null,
+  });

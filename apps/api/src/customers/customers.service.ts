@@ -1,7 +1,12 @@
 import { assertNotWalkIn, assertWalkInLoginUntouched, excludeWalkIn } from "./walk-in-protected";
 import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import { sellerDisplayName } from "../common/seller-display-name";
-import { applyLinkChange, changeLinkIf, linkStateWhere } from "../buyer/link-state";
+import {
+  approvePending,
+  changeLinkIf,
+  disconnectBySeller,
+  linkStateWhere,
+} from "../buyer/link-state";
 import { restoredUsernameFor } from "./restore-username";
 import { resumeSchedulesOnRestore } from "../recurring-invoices/recurring-schedule";
 import { buildAccountStatement } from "./account-statement";
@@ -2819,25 +2824,10 @@ export class CustomersService {
   }
 
   async disconnectPortal(customerId: string, tenantId: string) {
-    const { applied, exhausted } = await applyLinkChange(
-      this.prisma,
-      { customerId, tenantId },
-      (l) =>
-        l.status === "DISCONNECTED"
-          ? null
-          : {
-              status: "DISCONNECTED",
-              disconnectedBy: "SELLER",
-              disconnectedAt: new Date(),
-              // Disconnecting revokes the link (this button also cancels an outstanding INVITED
-              // invite) — burn the token with it so it can never be redeemed, or revived by a
-              // later buyer connect request flipping the row to PENDING_SELLER_APPROVAL.
-              inviteToken: null,
-              inviteExpiresAt: null,
-            },
-    );
-    if (exhausted) throw new ConflictException("This link just changed. Please try again.");
-    if (!applied) return { message: "Customer is not connected to the buyer portal" };
+    const done = await disconnectBySeller(this.prisma, { customerId, tenantId });
+    if (done === "not-connected") {
+      return { message: "Customer is not connected to the buyer portal" };
+    }
     return { message: "Customer disconnected from buyer portal. All business data preserved." };
   }
 
@@ -2874,14 +2864,7 @@ export class CustomersService {
     }
     assertNotWalkIn(link.customer);
     // Approving consumes the link slot: an inherited INVITED invite token is spent with it.
-    const approved = await changeLinkIf(this.prisma, link, {
-      status: "ACTIVE",
-      linkedAt: new Date(),
-      inviteToken: null,
-      inviteExpiresAt: null,
-      disconnectedBy: null,
-      disconnectedAt: null,
-    });
+    const approved = await approvePending(this.prisma, link);
     if (!approved) throw new ConflictException("This request is no longer pending");
     return { message: "Buyer connection approved" };
   }
