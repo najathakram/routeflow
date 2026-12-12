@@ -1,4 +1,8 @@
-import type { FeatureChangeRecord, FeatureChangePreviewRow } from "@routeflow/types";
+import type {
+  FeatureChangeRecord,
+  FeatureChangePreviewRow,
+  FeatureInputsChangedCause,
+} from "@routeflow/types";
 import { superAdminClient } from "@/lib/admin-api";
 import type { Confirm, Lost, SetupChange } from "./review-model";
 
@@ -40,7 +44,7 @@ export interface Refused {
   status?: number;
   code?: string;
   key?: string;
-  cause?: string;
+  cause?: FeatureInputsChangedCause;
   expiredKeys?: string[];
 }
 export function refusedBy(e: unknown): Refused {

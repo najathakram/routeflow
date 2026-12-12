@@ -1,13 +1,16 @@
-import type { FeatureChangeInput } from "@routeflow/types";
+import {
+  API_ERROR_CODES,
+  type FeatureChangeConfirm,
+  type FeatureChangeInput,
+  type FeatureChangeLost,
+  type FeatureInputsChangedCause,
+} from "@routeflow/types";
 import type { RowModel } from "./feature-rows";
 import { DAY_MS, endDate, type Staged } from "./stage";
 
 /** What the server's dry run says about confirming. The web only prints it; it never decides it (A1c). */
-export type Confirm = "none" | "tick" | "typed";
-export interface Lost {
-  key: string;
-  why: "denied" | "grant_removed";
-}
+export type Confirm = FeatureChangeConfirm;
+export type Lost = FeatureChangeLost;
 /** A staged change as the server takes it. `expiresAt: null` is an explicit "no end date" (A1c). */
 export type SetupChange = Omit<FeatureChangeInput, "expiresAt"> & { expiresAt?: string | null };
 
@@ -91,10 +94,10 @@ export function tickWords(a: {
 /** A refusal the server sent for a set that can never save as it stands, in a sentence with its next step. */
 export function refusalSentence(body: { code?: string; key?: string }, rows: Rows): string | null {
   const label = body.key ? (rows.get(body.key)?.label ?? "This feature") : "This feature";
-  if (body.code === "END_DATE_REQUIRED") {
+  if (body.code === API_ERROR_CODES.END_DATE_REQUIRED) {
     return `Choose how long ${label} is free before you save. Nothing was saved.`;
   }
-  if (body.code === "EXTRA_STILL_BILLED") {
+  if (body.code === API_ERROR_CODES.EXTRA_STILL_BILLED) {
     return `${label} is an extra this business pays for, so turning it off would not stop the charge. End the extra in Plan and price. Nothing was saved.`;
   }
   return null;
@@ -102,7 +105,7 @@ export function refusalSentence(body: { code?: string; key?: string }, rows: Row
 
 /** The 409's cause: an exception ended, or somebody saved. Never a person's name. */
 export function conflictSentence(
-  body: { cause?: string; expiredKeys?: string[] },
+  body: { cause?: FeatureInputsChangedCause; expiredKeys?: string[] },
   rows: Rows,
 ): string {
   if (body.cause === "EXPIRED") {
