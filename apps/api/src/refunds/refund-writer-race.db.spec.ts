@@ -16,7 +16,8 @@ import { waitUntilBlocked } from "../common/testing/blocked-wait";
 import { debitAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
-import { recordRefund, type RecordRefundInput } from "./refund-writer";
+import { counterCloseKeyOf } from "../returns/counter-close-lock";
+import { decideRefund, recordRefund, type RecordRefundInput } from "./refund-writer";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -158,6 +159,38 @@ describeDb(
           any[]
         >`SELECT id FROM "CustomerRefund" WHERE "advancePaymentId" = ${ap.id}`,
       ).toHaveLength(0);
+    }, 60_000);
+
+    it("a till being closed holds back a payout from that drawer, and then its approval, until the close commits", async () => {
+      const ap = await advance(100);
+      const closing = async () => {
+        await holder.query("BEGIN");
+        await holder.query(
+          "SELECT pg_advisory_xact_lock(hashtext('counter-close'), hashtext($1))",
+          [counterCloseKeyOf(tenantId, "till-1")],
+        );
+      };
+      await closing();
+      const asked = go({ ...ask("ADVANCE", ap.id, 60), registerKey: "till-1", selfApprove: false });
+      await waitUntilBlocked(obs, { atLeast: 1, timeoutMs: 20_000 });
+      await holder.query("COMMIT");
+      const { id: refundId } = await asked;
+
+      await closing();
+      const approved = ctx.run(tenantId, () =>
+        decideRefund(svc, {
+          tenantId,
+          refundId,
+          decision: "APPROVE",
+          decidedById: "user-boss",
+          reason: "ok",
+        }),
+      );
+      await waitUntilBlocked(obs, { atLeast: 1, timeoutMs: 20_000 });
+      expect(await bal(ap.id)).toBe("100");
+      await holder.query("COMMIT");
+      expect(await approved).toMatchObject({ status: "PAID" });
+      expect(await bal(ap.id)).toBe("40");
     }, 60_000);
 
     it("a refund that commits first: the credit apply's conditional debit matches nothing (ADVANCE_BALANCE_CHANGED)", async () => {

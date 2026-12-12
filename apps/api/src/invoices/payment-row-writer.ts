@@ -105,6 +105,15 @@ export function recorderData(by: PaymentRecorder): {
   return { recordedById: by.userId, recordedVia: by.via };
 }
 
+/** Who an audit row names for this recorder: a platform admin acting directly is the support admin, not also a tenant user. */
+export function recorderActor(by: PaymentRecorder): AuditActor {
+  return {
+    userId: by.impersonatedBy && by.userId === by.impersonatedBy ? null : by.userId,
+    impersonatedBy: by.impersonatedBy ?? null,
+    via: by.via,
+  };
+}
+
 /**
  * Creates the row, stamped. Under a support actor (`by.impersonatedBy`) it also writes one `payment.recorded-by-support`
  * audit row in the same transaction, so the platform admin is findable without a column.
@@ -119,11 +128,7 @@ export async function createPaymentRowInTx(tx: any, data: any, by: PaymentRecord
       paymentId: row.id,
       invoiceId: row.invoiceId,
       groupId: row.paymentGroupId,
-      actor: {
-        userId: by.userId === by.impersonatedBy ? null : by.userId,
-        impersonatedBy: by.impersonatedBy,
-        via: by.via,
-      },
+      actor: recorderActor(by),
       before: {},
       after: row,
     });
@@ -179,4 +184,28 @@ export function lowerPaymentAmountInTx(
       `PAYMENT_LOWER_REFUSED: only a PAID row's amount goes down, to 0.01 or more (got status=${String(stored.status)}, ${String(stored.amount)} to ${String(newAmount)})`,
     );
   return writeRowInTx(tx, tenantId, stored, { amount: next }, actor);
+}
+
+/**
+ * W-1503 K3: the ONE `invoicePayment.delete` outside the tenant resets: writes one `payment.released` row (what the row
+ * held, who released it), then deletes the row, on the caller's transaction (no lock, no transaction of its own).
+ * `stored` is the row the caller already holds. H-7 (a release becomes a VOID) changes this body only.
+ */
+export async function releasePaymentRowInTx(
+  tx: any,
+  tenantId: string | null,
+  actor: AuditActor,
+  stored: StoredRow,
+): Promise<void> {
+  await auditPaymentEvent(tx, {
+    tenantId,
+    kind: "released",
+    paymentId: stored.id,
+    invoiceId: stored.invoiceId,
+    groupId: stored.paymentGroupId ?? null,
+    actor,
+    before: stored,
+    after: {},
+  });
+  await tx.invoicePayment.delete({ where: { id: stored.id } });
 }

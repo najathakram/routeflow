@@ -85,7 +85,7 @@ const TABLE: Row[] = [
     // W-1900: census follows the writer move: updatePayment's one update (its guards stay in invoice-payments.ts, run first)
     // and the order cut's amount-only door share this one write.
     file: "invoices/payment-row-writer.ts",
-    count: 1,
+    count: 2,
     guardedBy: [{ file: "invoices/invoice-payments.ts", marker: "counterPay.assertEditDated" }],
     mutators: [
       {
@@ -95,19 +95,12 @@ const TABLE: Row[] = [
         reason:
           "updatePayment takes counterPay.lock + assertEditDated before it; the cut (lowerPaymentAmountInTx) lowers a PAID non-tender row's amount only, and its judge refuses any counter tender row (H4(b) isCounterTenderRow) first",
       },
-    ],
-  },
-  {
-    // W-1504 PR-2: the void core moved out of invoices.service.ts, this writer unchanged.
-    file: "invoices/invoice-void-tx.ts",
-    count: 1,
-    mutators: [
       {
         where:
-          "releaseWalletApplicationsInTx (delete of ADVANCE application rows on an invoice void / order delete)",
+          "releasePaymentRowInTx (delete; W-1503 K3), the one release door: credit-note and advance restores, the invoice revert, the order-delete teardown, the re-import placeholder",
         class: "non-till",
         reason:
-          "the select is method: ADVANCE with an advancePaymentId, never a till method (the cash was banked when the advance was taken)",
+          "its callers release wallet rows (CREDIT_NOTE, ADVANCE: never a till method), the zoho-import placeholder (method OTHER, imported invoices have no counter sale), or the VOID-invoice rows an order delete is left with after cancelImpact refused any live external payment",
       },
     ],
   },
@@ -160,53 +153,15 @@ const TABLE: Row[] = [
     ],
   },
   {
-    file: "orders/order-delete-invoices.ts",
+    file: "credit-notes/credit-notes.service.ts",
     count: 1,
     mutators: [
       {
         where:
-          "deleteOrder cascade, moved verbatim to teardownOrderInvoicesInTx (W-1503 K0) (deleteMany of every payment row of the order's invoices)",
+          "releaseOrShrinkPaymentInTx (update: amount reduced on a partial restore; a full restore goes through the release door)",
         class: "non-till",
         reason:
-          "runs only after cancelImpact: a live external payment (PAID / PENDING / DRAFT) on a non-VOID invoice refuses the delete, and voidInvoice refuses live external payments, so what is left to delete is VOID-status rows (not tender: isCounterTenderRow needs PAID / PENDING; the close fold drops a VOID invoice's payments) and ADVANCE / CREDIT_NOTE rows",
-      },
-    ],
-  },
-  {
-    file: "import/import.service.ts",
-    count: 1,
-    mutators: [
-      {
-        where: "payment import (deleteMany of the synthetic reference 'zoho-import' placeholder)",
-        class: "non-till",
-        reason:
-          "deletes only the synthetic zoho-import row (method OTHER) of an imported invoice; imported invoices have no counter-sale or pickup order, so no close window contains them",
-      },
-    ],
-  },
-  {
-    file: "credit-notes/credit-notes.service.ts",
-    count: 4,
-    mutators: [
-      {
-        where: "restoreCreditFromPaymentInTx (delete of a fully restored CREDIT_NOTE application)",
-        class: "non-till",
-        reason: "the row has a creditNoteId: method CREDIT_NOTE, never a till method",
-      },
-      {
-        where: "restoreCreditFromPaymentInTx (update: amount reduced on a partial restore)",
-        class: "non-till",
-        reason: "the row has a creditNoteId: method CREDIT_NOTE, never a till method",
-      },
-      {
-        where: "restoreAdvanceFromPaymentInTx (delete of a fully restored ADVANCE application)",
-        class: "non-till",
-        reason: "the row has an advancePaymentId: method ADVANCE, never a till method",
-      },
-      {
-        where: "restoreAdvanceFromPaymentInTx (update: amount reduced on a partial restore)",
-        class: "non-till",
-        reason: "the row has an advancePaymentId: method ADVANCE, never a till method",
+          "the row has a creditNoteId or an advancePaymentId: method CREDIT_NOTE or ADVANCE, never a till method",
       },
     ],
   },

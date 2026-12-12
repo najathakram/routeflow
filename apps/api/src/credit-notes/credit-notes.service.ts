@@ -77,6 +77,9 @@ import { bumpInvoiceRowVersions, ledgerDocumentTargets } from "../regulated/ledg
 import type { AuditRef } from "@routeflow/types";
 import { withAdvisoryLock, LockTimeoutError } from "../common/db-locks";
 import * as cnAudit from "./credit-audit"; // W-1504 PR-3b: the note's own audit rows
+import { requestAuditActor } from "../audit/request-actor";
+import { auditPaymentEdit } from "../invoices/payment-audit";
+import { releasePaymentRowInTx } from "../invoices/payment-row-writer";
 import { IdempotencyService } from "../common/idempotency.service";
 import { assertInvoiceCurrent } from "../invoices/invoice-current";
 import {
@@ -1889,6 +1892,16 @@ export class CreditNotesService {
    * recomputes the invoice's status from its remaining non-VOID payments.
    * Returns the dollars actually restored.
    */
+  /** W-1503 K3: a restore deletes the wallet row (a `payment.released` row first) or only shrinks it (a `payment.edited` row). */
+  private async releaseOrShrinkPaymentInTx(tx: any, payment: any, restore: number, payAmt: number) {
+    const actor = requestAuditActor();
+    const tenantId = payment.tenantId ?? this.prisma.getTenantId(); // the row's own tenant first
+    if (restore >= payAmt - 0.001) return releasePaymentRowInTx(tx, tenantId, actor, payment);
+    const data = { amount: roundMoney(payAmt - restore) };
+    await tx.invoicePayment.update({ where: { id: payment.id }, data });
+    await auditPaymentEdit(tx, tenantId, actor, payment, data);
+  }
+
   /** W-1797: a restore hands money back off an invoice; a WRITTEN_OFF one keeps what it holds (coded 409, tx rolls back). */
   private async assertRestoreOpen(tx: any, invoiceId: string, door: WrittenOffDoor) {
     const inv = await tx.invoice.findUnique({
@@ -1923,14 +1936,7 @@ export class CreditNotesService {
     // credit with no provenance; every path that restores refuses, before it writes any RESTORE (an operation such as an order cancel may already have written its own claim in the same transaction; the refusal rolls the whole transaction back).
     if (payment.creditNoteId !== opts.voidingNoteId) await assertNoSourceGoneRestore(tx, [payment]);
 
-    if (restore >= payAmt - 0.001) {
-      await tx.invoicePayment.delete({ where: { id: payment.id } });
-    } else {
-      await tx.invoicePayment.update({
-        where: { id: payment.id },
-        data: { amount: roundMoney(payAmt - restore) },
-      });
-    }
+    await this.releaseOrShrinkPaymentInTx(tx, payment, restore, payAmt);
 
     // B1052: lock the note before reading its balance (the write below takes this lock anyway, so
     // the lock order is unchanged); a concurrent apply can no longer overwrite the restore.
@@ -2023,14 +2029,7 @@ export class CreditNotesService {
     if (!(restore > 0.001)) return 0;
     await this.assertRestoreOpen(tx, payment.invoiceId, door); // W-1797: before the payment delete or update
 
-    if (restore >= payAmt - 0.001) {
-      await tx.invoicePayment.delete({ where: { id: payment.id } });
-    } else {
-      await tx.invoicePayment.update({
-        where: { id: payment.id },
-        data: { amount: roundMoney(payAmt - restore) },
-      });
-    }
+    await this.releaseOrShrinkPaymentInTx(tx, payment, restore, payAmt);
 
     // Opus review (F39): a read-then-write (`findUnique` balance, compute, `update`) on this
     // SAME column is the exact lost-update class B310 just closed on the apply side — a

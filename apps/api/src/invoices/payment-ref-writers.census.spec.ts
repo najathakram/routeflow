@@ -268,8 +268,10 @@ const EDITS: Record<string, Array<{ kind: EditKind; why: string }>> = {
     { kind: "TO_VOID", why: "a bounced check's payment moves OUT of the set (to VOID)." },
   ],
   "credit-notes/credit-notes.service.ts": [
-    { kind: "SYSTEM_METHOD", why: "shrinks a CREDIT_NOTE row (system method, system reference)." },
-    { kind: "SYSTEM_METHOD", why: "shrinks a CREDIT_NOTE row (system method, system reference)." },
+    {
+      kind: "SYSTEM_METHOD",
+      why: "releaseOrShrinkPaymentInTx shrinks a CREDIT_NOTE or ADVANCE row (system method, system reference), both restore paths (W-1503 K3).",
+    },
   ],
   "invoices/payment-void-tx.ts": [
     { kind: "TO_VOID", why: "voidPayment: moves the row OUT of the set." },

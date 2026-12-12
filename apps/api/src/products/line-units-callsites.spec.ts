@@ -179,6 +179,9 @@ const NON_WRITERS = new Set([
   // W-1477 S3a: the PO PDF model reads the live pack ONLY as the `linePack` fallback for a line with no own pack.
   // Display only: it builds no line and writes nothing.
   "inventory/purchase-order-pdf-model.ts",
+  // W-1980: the route fill rate reads the live pack ONLY as the `toPieces` fallback for a LEGACY boxed line with no own split.
+  // Read-only figure: no line, no write.
+  "orders/route-fill-rate.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
