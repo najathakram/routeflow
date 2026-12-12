@@ -2196,6 +2196,7 @@ export class ImportService {
     }
 
     // ── Step 4: Import expense rows ──────────────────────────────────────────
+    const consumedExpenseIds = new Set<string>();
     for (const row of rows) {
       const catName = row["Expense Category"];
       // Resolve category — fall back to "Other" instead of silently dropping the row
@@ -2233,17 +2234,27 @@ export class ImportService {
       dayStart.setHours(0, 0, 0, 0);
       const dayEnd = new Date(date);
       dayEnd.setHours(23, 59, 59, 999);
-      const duplicate = await this.prisma.forTenant().expense.findFirst({
+      // W-2015: history only (not this run's own rows; NULL batch ids are manual expenses and
+      // still count), each history expense absorbs at most ONE row, and two different
+      // non-empty references are different expenses.
+      const candidates = await this.prisma.forTenant().expense.findMany({
         where: {
           deletedAt: null,
           date: { gte: dayStart, lte: dayEnd },
           amount,
           categoryId,
           ...(supplierId ? { supplierId } : { supplierId: null }),
+          id: { notIn: [...consumedExpenseIds] },
+          OR: [{ importBatchId: null }, { importBatchId: { not: importBatchId } }],
         },
-        select: { id: true },
+        select: { id: true, referenceNumber: true },
       });
+      const noRef = candidates.find((c) => !c.referenceNumber);
+      const duplicate = referenceNumber
+        ? (candidates.find((c) => c.referenceNumber === referenceNumber) ?? noRef)
+        : (noRef ?? candidates[0]);
       if (duplicate) {
+        consumedExpenseIds.add(duplicate.id);
         skipped++;
         continue;
       }
