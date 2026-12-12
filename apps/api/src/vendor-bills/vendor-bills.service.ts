@@ -1544,6 +1544,8 @@ export class VendorBillsService {
       // replay/backfill is skipped for it, and it's reported here — same
       // shape as recomputeCosts's `gapsDetected` — so the caller can flag it.
       const gapsDetected: { productId: string; name: string; stockDrift: number }[] = [];
+      // W-1483: lines whose landed-cost charge has no stock or cost to sit on; not a ledger gap.
+      const landedCostUnplaceable: { productId: string; name: string }[] = [];
       for (const { item, receiveQty } of plan) {
         if (!item.productId || !item.product) continue;
         // Guard (e): a bill linked to a purchase order NEVER touches stock — the
@@ -1621,6 +1623,8 @@ export class VendorBillsService {
               name: item.product.name,
               stockDrift: replay.stockDrift,
             });
+          } else if (replay?.landedCostUnplaceable) {
+            landedCostUnplaceable.push({ productId: item.productId, name: item.product.name });
           }
         }
 
@@ -1653,7 +1657,7 @@ export class VendorBillsService {
         },
       });
 
-      return { updatedBill, restockedIds, gapsDetected };
+      return { updatedBill, restockedIds, gapsDetected, landedCostUnplaceable };
     };
     const updated = await retryStockTx("vendorBills.receive", () =>
       this.prisma.tenantTransaction(runBody, STOCK_TX_OPTIONS),
@@ -1667,7 +1671,11 @@ export class VendorBillsService {
 
     // gapsDetected is additive — every line was still received; these are
     // just the ones whose cost history couldn't be safely recomputed (B562).
-    return { ...updated.updatedBill, gapsDetected: updated.gapsDetected };
+    return {
+      ...updated.updatedBill,
+      gapsDetected: updated.gapsDetected,
+      landedCostUnplaceable: updated.landedCostUnplaceable,
+    };
   }
 
   /**
@@ -1812,6 +1820,7 @@ export class VendorBillsService {
       /** SA-808b (void): pieces still on bill lots the void could not identify and left standing. */
       lotsLeft?: number;
     }[] = [];
+    const landedCostUnplaceable: { productId: string; name: string }[] = [];
     // SA-808b (void only): products with a shortfall, and their plan lines (the lot shapes).
     const shortfalls = new Map<string, { name: string; lines: typeof plan; intros: BoxIntro[] }>();
     // One filed-period decision per (product, distinct date), not one per row.
@@ -1985,6 +1994,9 @@ export class VendorBillsService {
         if (replay?.gapDetected) {
           const name = plan.find((p) => p.item.productId === productId)?.name ?? productId;
           gapsDetected.push({ productId, name, stockDrift: replay.stockDrift });
+        } else if (replay?.landedCostUnplaceable) {
+          const name = plan.find((p) => p.item.productId === productId)?.name ?? productId;
+          landedCostUnplaceable.push({ productId, name });
         }
       }
     }
@@ -2056,7 +2068,7 @@ export class VendorBillsService {
         },
       });
     }
-    return gapsDetected;
+    return { gapsDetected, landedCostUnplaceable };
   }
 
   async revertToDraft(id: string, performedById?: string) {
@@ -2090,12 +2102,7 @@ export class VendorBillsService {
       await this.lockBillAndAssertReceiptState(tx, bill, true);
       // B285: the reversal below read-modify-writes the product's average — lock it first.
       await this.inventory.lockProducts(tx, this.productIdsOf(bill.items));
-      const gapsDetected = await this.appendBillReversals(
-        tx,
-        bill,
-        performedById,
-        "reverted to draft",
-      );
+      const rev = await this.appendBillReversals(tx, bill, performedById, "reverted to draft");
 
       // Revert bill status to DRAFT and clear per-line receipt progress — the
       // bill is back to never-received. Nested updateMany, not a direct
@@ -2125,13 +2132,17 @@ export class VendorBillsService {
         before: bill,
         after: updatedBill,
       });
-      return { updatedBill, gapsDetected };
+      return { updatedBill, ...rev };
     };
     const out = await retryStockTx("vendorBills.revertToDraft", () =>
       this.prisma.tenantTransaction(runBody, STOCK_TX_OPTIONS),
     ).catch((err: unknown) => this.flagLedgerExcess(err, bill, "reverted to draft", performedById));
     // gapsDetected is additive (as in receive): lines whose cost history could not be recomputed.
-    return { ...out.updatedBill, gapsDetected: out.gapsDetected };
+    return {
+      ...out.updatedBill,
+      gapsDetected: out.gapsDetected,
+      landedCostUnplaceable: out.landedCostUnplaceable,
+    };
   }
 
   /**
@@ -2367,7 +2378,7 @@ export class VendorBillsService {
         // B846 sibling (SA-808 §5): the same append-only reversal revertToDraft writes — one signed
         // PURCHASE row per live receipt row, dated by documentStockDate (the tobacco filing sums
         // PURCHASE rows, so an ADJUSTMENT left the voided purchase counted), lots by full tuple.
-        const gapsDetected = await this.appendBillReversals(tx, bill, performedById, "voided");
+        const rev = await this.appendBillReversals(tx, bill, performedById, "voided");
 
         const refunded = await this.refundDrawnSupplierCredits(tx, id, actor);
         const voided = await tx.vendorBill.update({
@@ -2379,14 +2390,18 @@ export class VendorBillsService {
           },
         });
         await auditVoid(tx, voided);
-        return { voided, gapsDetected };
+        return { voided, ...rev };
       };
       const out = await retryStockTx("vendorBills.voidBill", () =>
         this.prisma.tenantTransaction(runBody, STOCK_TX_OPTIONS),
       ).catch((err: unknown) => this.flagLedgerExcess(err, bill, "voided", performedById));
       // gapsDetected is additive (as in receive / revert): products whose cost history could not be
       // recomputed after a backdated reversal.
-      return { ...out.voided, gapsDetected: out.gapsDetected };
+      return {
+        ...out.voided,
+        gapsDetected: out.gapsDetected,
+        landedCostUnplaceable: out.landedCostUnplaceable,
+      };
     }
 
     // Transactional (it used to be a bare update) so the credit refund and the

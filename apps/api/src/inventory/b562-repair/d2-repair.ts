@@ -65,7 +65,7 @@ export type D2SkipReason =
   | "ALREADY_REPAIRED"
   | "DRIFT"
   | "NO_COST_HISTORY"
-  | "LANDED_COST_UNPLACEABLE"
+  | "CHARGE_UNPLACEABLE"
   | "ALREADY_CORRECT";
 export interface D2Plan {
   entries: D2Entry[];
@@ -283,7 +283,7 @@ export async function planD2(
     const liveFold = foldLedger(ledger, { isStandard: false, averageCost: null });
     // W-1483: a landed-cost charge with no stock or cost to sit on is this product's own skip, never a plan abort.
     if (r.landedCostUnplaceable || liveFold.unplaceableAtStock != null) {
-      skip("LANDED_COST_UNPLACEABLE");
+      skip("CHARGE_UNPLACEABLE");
       continue;
     }
     if (r.xC == null || r.xNow == null) {

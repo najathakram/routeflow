@@ -216,7 +216,7 @@ describe("foldLedger (row 635, SA-902 MUST 3): one fold, the replay's own", () =
   ];
 
   it.each(unplaceable)(
-    "%s: the fold reports it and keeps the average; the replay lists it like a gap and writes nothing; the in-tx caller gets the 409",
+    "%s: the fold reports it and keeps the average; the replay flags it as landedCostUnplaceable (never a gap) and writes nothing; the in-tx caller gets the 409",
     async (_n, r) => {
       const folded = foldLedger(rows(...r), { isStandard: false, averageCost: null });
       expect(folded.unplaceableAtStock).not.toBeNull();
@@ -228,7 +228,8 @@ describe("foldLedger (row 635, SA-902 MUST 3): one fold, the replay's own", () =
       const live = await liveReplay(rows(...r));
       expect(live).toMatchObject({
         landedCostUnplaceable: true,
-        gapDetected: true,
+        gapDetected: false,
+        stockDrift: 0,
         correctionId: null,
       });
       await expect(liveReplay(rows(...r), { throwOnGap: true })).rejects.toMatchObject({

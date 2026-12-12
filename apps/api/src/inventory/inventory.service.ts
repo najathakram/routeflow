@@ -2698,9 +2698,17 @@ export class InventoryService {
 
       if (!editsLines) {
         if (Object.keys(header).length === 0)
-          return { po: await this.loadPoForResponse(tx, id), gapsDetected: [] };
+          return {
+            po: await this.loadPoForResponse(tx, id),
+            gapsDetected: [],
+            landedCostUnplaceable: [],
+          };
         await tx.purchaseOrder.update({ where: { id }, data: header });
-        return { po: await this.loadPoForResponse(tx, id), gapsDetected: [] };
+        return {
+          po: await this.loadPoForResponse(tx, id),
+          gapsDetected: [],
+          landedCostUnplaceable: [],
+        };
       }
 
       // ── Resolve the edited line set ──
@@ -2801,6 +2809,7 @@ export class InventoryService {
       // Ids of every movement THIS edit wrote: the replay below never counts them as "newer".
       const ownRowIds: string[] = [];
       const gapsDetected: { productId: string; name: string; stockDrift: number }[] = [];
+      const landedCostUnplaceable: { productId: string; name: string }[] = [];
       // Strictly increasing movement timestamps: compensation(s) first, then the re-post.
       const clockBase = Date.now();
       let tick = 0;
@@ -2956,23 +2965,26 @@ export class InventoryService {
             trigger: `PO:${id}`,
             performedById: userId,
           });
+          const replayName = products.find((p) => p.id === productId)?.name ?? productId;
           if (replay?.gapDetected) {
-            gapsDetected.push({
-              productId,
-              name: products.find((p) => p.id === productId)?.name ?? productId,
-              stockDrift: replay.stockDrift,
-            });
+            gapsDetected.push({ productId, name: replayName, stockDrift: replay.stockDrift });
+          } else if (replay?.landedCostUnplaceable) {
+            landedCostUnplaceable.push({ productId, name: replayName });
           }
         }
       }
 
-      return { po: await this.loadPoForResponse(tx, id), gapsDetected };
+      return { po: await this.loadPoForResponse(tx, id), gapsDetected, landedCostUnplaceable };
     };
     const result = await retryStockTx("inventory.updatePurchaseOrder", () => this.stockTx(runBody));
 
     this.fireStockAlerts([...new Set(restockedProductIds)]);
     // gapsDetected is additive (as in a bill receive): products whose cost history could not be replayed.
-    return { ...result.po, gapsDetected: result.gapsDetected };
+    return {
+      ...result.po,
+      gapsDetected: result.gapsDetected,
+      landedCostUnplaceable: result.landedCostUnplaceable,
+    };
   }
 
   private loadPoForResponse(tx: Prisma.TransactionClient, id: string) {
@@ -4563,14 +4575,15 @@ export class InventoryService {
 
     // W-1483 (SA-1540 §3.3): a LANDED_COST row with no stock or no known cost to sit on. The gap check
     // above wins (an untrusted fold is a gap, not a charge problem). Nothing is written. A caller that
-    // aborts on a gap (`throwOnGap`) gets the 409; the rest get it reported like a gap.
+    // aborts on a gap (`throwOnGap`) gets the 409; the rest get `landedCostUnplaceable: true` (never `gapDetected`: the stock records do explain the quantity).
     if (unplaceableAtStock != null) {
       if (opts.throwOnGap) {
         throw new ConflictException({
           code: API_ERROR_CODES.LANDED_COST_UNPLACEABLE,
           message:
-            `A charge added to "${product.name}" has no stock or cost to sit on after this change. ` +
-            "Nothing was saved. Count or receive the stock first, then try again.",
+            `This change would leave "${product.name}" with no stock, or no known cost, under a landed ` +
+            "cost charge that is already recorded, so nothing was saved. The change must be dated after " +
+            "that charge and after every later stock record.",
           productId: product.id,
           name: product.name,
         });
@@ -4580,7 +4593,7 @@ export class InventoryService {
         oldAvgCost,
         newAvgCost: null,
         stockDrift: 0,
-        gapDetected: true,
+        gapDetected: false,
         landedCostUnplaceable: true,
         correctionId: null,
       };

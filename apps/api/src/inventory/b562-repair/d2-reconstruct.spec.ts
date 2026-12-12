@@ -625,7 +625,7 @@ describe("W-1483: a landed-cost charge with nothing to sit on (D2)", () => {
     };
     const plan = await planD2(db, { tenantId: "t1", productIds: ["p1", "p2"] });
     expect(plan.skipped).toEqual([
-      expect.objectContaining({ productId: "p2", reason: "LANDED_COST_UNPLACEABLE" }),
+      expect.objectContaining({ productId: "p2", reason: "CHARGE_UNPLACEABLE" }),
     ]);
     expect(plan.entries.map((e) => e.productId)).toEqual(["p1"]);
   });

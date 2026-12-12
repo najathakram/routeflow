@@ -390,7 +390,10 @@ describeDb("B562 PR-3 history-preserving replay — real Postgres", () => {
       const before = await snapshots(w);
       await expect(replay(w)).rejects.toMatchObject({
         status: 409,
-        response: { code: "LANDED_COST_UNPLACEABLE" },
+        response: {
+          code: "LANDED_COST_UNPLACEABLE",
+          message: `This change would leave "${(await productRow(w)).name}" with no stock, or no known cost, under a landed cost charge that is already recorded, so nothing was saved. The change must be dated after that charge and after every later stock record.`,
+        },
       });
       expect(await corrections(w)).toHaveLength(0);
       expect(await snapshots(w)).toEqual(before);
