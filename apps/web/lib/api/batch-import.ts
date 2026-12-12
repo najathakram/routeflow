@@ -149,7 +149,14 @@ export function usePostBatch() {
   // pushed back to DUPLICATE. Both were returned by the server all along —
   // dropping them made an all-adopted run report "Posted 0 bills".
   return useMutation<
-    { posted: number; adopted: number; duplicates: number; batchStatus: string },
+    {
+      posted: number;
+      adopted: number;
+      duplicates: number;
+      /** CLEAN items that still held an unconfirmed product guess and went back to review. */
+      backToReview: number;
+      batchStatus: string;
+    },
     Error,
     { id: string }
   >({
@@ -159,4 +166,23 @@ export function usePostBatch() {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
     },
   });
+}
+
+/** The post-result toast. Reads well when nothing posted (every item went back to review). */
+export function postBatchToast(r: {
+  posted: number;
+  adopted: number;
+  duplicates: number;
+  backToReview: number;
+}) {
+  const parts = [
+    r.posted > 0 ? "Stock and costs updated" : "",
+    r.backToReview > 0 ? `${r.backToReview} sent back to review (product not confirmed)` : "",
+    r.adopted > 0 ? `${r.adopted} linked to existing bills` : "",
+    r.duplicates > 0 ? `${r.duplicates} held as duplicates` : "",
+  ].filter(Boolean);
+  return {
+    title: r.posted > 0 ? `Posted ${r.posted} bill${r.posted === 1 ? "" : "s"}` : "No bills posted",
+    description: parts.join(" \u00b7 "),
+  };
 }

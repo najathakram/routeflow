@@ -233,7 +233,15 @@ describe("BatchImportService", () => {
           total: "100.00",
           extractedPayload: {
             invoiceDate: "2026-06-15",
-            items: [{ matchedProductId: "p1", extractedName: "Widget", qty: 2, unitCost: 5 }],
+            items: [
+              {
+                matchedProductId: "p1",
+                confidence: "high",
+                extractedName: "Widget",
+                qty: 2,
+                unitCost: 5,
+              },
+            ],
           },
         },
       ]);
@@ -272,7 +280,14 @@ describe("BatchImportService", () => {
             invoiceNumber: "VB-1",
             total: "240.00",
             extractedPayload: {
-              items: [{ matchedProductId: "p1", extractedName: "Cola 12x330ml", ...line }],
+              items: [
+                {
+                  matchedProductId: "p1",
+                  confidence: "high",
+                  extractedName: "Cola 12x330ml",
+                  ...line,
+                },
+              ],
             },
           },
         ]);
@@ -314,7 +329,9 @@ describe("BatchImportService", () => {
           supplierMatchId: "s1",
           invoiceNumber: "VB-1",
           total: "100.00",
-          extractedPayload: { items: [{ matchedProductId: "p1", qty: 1, unitCost: 100 }] },
+          extractedPayload: {
+            items: [{ matchedProductId: "p1", confidence: "high", qty: 1, unitCost: 100 }],
+          },
         },
       ]);
       await service.postBatch("b1", "user-1");
@@ -331,7 +348,9 @@ describe("BatchImportService", () => {
           supplierMatchId: null,
           invoiceNumber: null,
           total: "10.00",
-          extractedPayload: { items: [{ matchedProductId: "p1", qty: 1, unitCost: 10 }] },
+          extractedPayload: {
+            items: [{ matchedProductId: "p1", confidence: "high", qty: 1, unitCost: 10 }],
+          },
         },
       ]);
       await service.postBatch("b1", "user-1");
@@ -361,7 +380,9 @@ describe("BatchImportService", () => {
             supplierMatchId: "s1",
             invoiceNumber: `VB-${n + 1}`,
             total: "10.00",
-            extractedPayload: { items: [{ matchedProductId: "p1", qty: 1, unitCost: 10 }] },
+            extractedPayload: {
+              items: [{ matchedProductId: "p1", confidence: "high", qty: 1, unitCost: 10 }],
+            },
           })),
         );
 
@@ -566,7 +587,10 @@ describe("BatchImportService", () => {
         status: "NEEDS_REVIEW",
         supplierMatchId: null,
         duplicateOfInvoiceId: null,
-        extractedPayload: { supplier: "Some Vendor", items: [{ matchedProductId: "p1" }] },
+        extractedPayload: {
+          supplier: "Some Vendor",
+          items: [{ matchedProductId: "p1", confidence: "high" }],
+        },
       });
       prisma.supplier.findFirst.mockResolvedValue({ id: "sup-9", name: "Some Vendor Inc" });
 
@@ -599,6 +623,60 @@ describe("BatchImportService", () => {
       await expect(
         service.updateItemLines("i1", { lines: [{ index: 0, keepCustom: true }] }),
       ).rejects.toThrow("Item already posted.");
+    });
+  });
+
+  describe("W-2016: a guessed product waits for the operator", () => {
+    const guess = { extractedName: "Cola", matchedProductId: "p1", confidence: "low" };
+    const item = (items: object[], extra: object = {}) => ({
+      id: "i1",
+      batchId: "b1",
+      status: "NEEDS_REVIEW",
+      supplierMatchId: null,
+      duplicateOfInvoiceId: null,
+      extractedPayload: { supplier: "Acme", items },
+      ...extra,
+    });
+
+    it("saving the supplier does not turn a low-confidence line CLEAN", async () => {
+      prisma.importQueueItem.findFirst.mockResolvedValue(item([guess]));
+      prisma.supplier.findFirst.mockResolvedValue({ id: "sup-9" });
+      const result = await service.updateItemLines("i1", { supplierId: "sup-9" });
+      expect(prisma.importQueueItem.update.mock.calls[0][0].data.status).toBe("NEEDS_REVIEW");
+      expect(result.unreviewedLines).toBe(1);
+    });
+
+    it("accepting the guess (the existing productId patch) lets the item become CLEAN", async () => {
+      prisma.importQueueItem.findFirst.mockResolvedValue(item([guess], { supplierMatchId: "s1" }));
+      prisma.product.findMany.mockResolvedValue([{ id: "p1", name: "Cola" }]);
+      await service.updateItemLines("i1", { lines: [{ index: 0, productId: "p1" }] });
+      expect(prisma.importQueueItem.update.mock.calls[0][0].data.status).toBe("CLEAN");
+    });
+
+    it("a line with no confidence field needs review unless reviewed", async () => {
+      prisma.importQueueItem.findFirst.mockResolvedValue(
+        item([{ extractedName: "Cola", matchedProductId: "p1" }], { supplierMatchId: "s1" }),
+      );
+      await expect(service.resolveItem("i1")).rejects.toThrow(/1 line still needs review/);
+    });
+
+    it("resolveItem refuses an unconfirmed guess with the existing text", async () => {
+      prisma.importQueueItem.findFirst.mockResolvedValue(item([guess], { supplierMatchId: "s1" }));
+      await expect(service.resolveItem("i1")).rejects.toThrow(/1 line still needs review/);
+      expect(prisma.importQueueItem.update).not.toHaveBeenCalled();
+    });
+
+    it("postBatch sends an old CLEAN item with a guess back: no bill, no stock, counted", async () => {
+      prisma.importQueueItem.findMany.mockResolvedValue([
+        { ...item([guess], { supplierMatchId: "s1" }), status: "CLEAN", invoiceNumber: "V1" },
+      ]);
+      const res = await service.postBatch("b1", "user-1");
+      expect(vendorBills.create).not.toHaveBeenCalled();
+      expect(vendorBills.receive).not.toHaveBeenCalled();
+      expect(prisma.importQueueItem.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: "NEEDS_REVIEW" } }),
+      );
+      expect(res).toMatchObject({ posted: 0, backToReview: 1 });
     });
   });
 

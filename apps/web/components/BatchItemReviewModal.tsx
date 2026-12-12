@@ -55,7 +55,8 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
   const lines = payload?.items ?? [];
   const pendingIndexes = lines
     .map((l, i) => ({ l, i }))
-    .filter(({ l }) => !l.matchedProductId && !l.reviewed)
+    // Same rule as the API (batch-import.service lineNeedsReview): a guess is not a decision.
+    .filter(({ l }) => !l.reviewed && (!l.matchedProductId || l.confidence !== "high"))
     .map(({ i }) => i);
 
   const dirtyLines: UpdateBatchItemLinePatch[] = pendingIndexes
@@ -189,6 +190,23 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                         {line.qty} × {fmt(line.unitCost)}
                       </span>
                     </p>
+                    {line.matchedProductId && !picks[i] && !customized[i] && (
+                      <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                        <span className="min-w-0 break-words text-xs text-navy/70">
+                          Looks like {line.matchedProductName ?? "a product"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPicks((p) => ({ ...p, [i]: line.matchedProductId! }));
+                            setPickLabels((l) => ({ ...l, [i]: line.matchedProductName ?? "" }));
+                          }}
+                          className="rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1 text-left text-xs font-medium text-brand-700 transition-colors hover:bg-brand-100"
+                        >
+                          Use {line.matchedProductName ?? "this product"}
+                        </button>
+                      </div>
+                    )}
                     {customized[i] ? (
                       <div className="flex items-center justify-between gap-2 rounded-lg border border-surface-border bg-white px-2.5 py-1.5">
                         <span className="text-xs text-navy/70">
