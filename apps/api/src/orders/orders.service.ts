@@ -4301,7 +4301,12 @@ export class OrdersService implements OnApplicationBootstrap {
         await judgeCreditAt(
           "order.atDoorChange",
           { db: tx, check: creditMode, logger: this.logger },
-          { customerId: order.customerId, excludeOrderId: order.id, projectedTotal: total },
+          {
+            customerId: order.customerId,
+            excludeOrderId: order.id,
+            projectedTotal: total,
+            principal: resolver,
+          },
         );
 
         // NO status revert here — post-dispatch orders must NOT flip to PENDING

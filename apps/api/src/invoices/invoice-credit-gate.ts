@@ -88,11 +88,12 @@ export function judgeInvoiceRaise(
   check: CreditCheck,
   customerId: string,
   raise: number,
+  preview = false,
 ): Promise<unknown> {
   return judgeCreditAt(
     "invoice.raise",
     { db, check, logger },
-    { customerId, projectedTotal: raise },
+    { customerId, projectedTotal: raise, preview },
   );
 }
 
@@ -106,9 +107,11 @@ export async function assertIssuedRaiseCredit(
   inv: { customerId: string; orderId?: string | null; total: unknown },
   check: CreditCheck,
   newTotal: number | undefined,
+  /** The What changes preview: a read-only look (nothing logged, nothing to record under watch). */
+  preview = false,
 ): Promise<void> {
   if (!check || inv.orderId || newTotal === undefined) return;
   const raise = roundMoney(newTotal - Number(inv.total));
   if (raise <= 0) return;
-  await judgeInvoiceRaise(tx, check, inv.customerId, raise);
+  await judgeInvoiceRaise(tx, check, inv.customerId, raise, preview);
 }

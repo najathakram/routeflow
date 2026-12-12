@@ -420,6 +420,7 @@ const KNOWN_REFUSAL_CODES: ReadonlySet<string> = new Set([
   API_ERROR_CODES.FILED_PERIOD_LOCKED, // B297 PR5: the lock's own refusal, echoed as such
   API_ERROR_CODES.LEDGER_PERIOD_LOCKED,
   API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED, // C-2b: the in-tx credit backstop (a race past the pre-flight sum)
+  API_ERROR_CODES.CREDIT_LIMIT_REFUSED, // the same backstop told to a reader who may not see the figures
 ]);
 const reportedCode = (e: BulkRefusal): string => {
   const code = codeOf(e);

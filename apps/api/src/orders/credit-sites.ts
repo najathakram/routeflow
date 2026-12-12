@@ -178,7 +178,7 @@ export function buildCreditRefusal(
 ): ConflictException {
   if (!figures)
     return new ConflictException({
-      code: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
+      code: API_ERROR_CODES.CREDIT_LIMIT_REFUSED,
       message: over.action === "edit" ? CREDIT_REFUSED_EDIT_COPY : CREDIT_REFUSED_PLACE_COPY,
     });
   return new ConflictException({
@@ -211,6 +211,8 @@ export interface CreditFacts {
   /** The edited order's issued invoices survive the edit untouched (a delivered, partially invoiced order). */
   invoicesSurviveEdit?: boolean;
   principal?: ChannelPrincipal | null;
+  /** A read-only look (the What changes preview): nothing is logged, and a later watch record skips it. */
+  preview?: boolean;
 }
 
 /**
@@ -253,6 +255,7 @@ export async function judgeCreditAt(
         { action: row.action, limit, exposure },
         creditFiguresVisible(facts.principal),
       );
+    if (facts.preview) return "watch";
     ctx.logger.warn(
       `credit limit would DENY a ${ACTION_LABEL[row.action]} (dark): tenant=${ctx.tenantId ?? "-"} ` +
         `customer=${facts.customerId} exposure=${exposure} limit=${limit} site=${site}`,

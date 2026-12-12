@@ -417,7 +417,7 @@ describe("OrdersService.create — B587 order-number generation", () => {
         .catch((e: { getResponse(): unknown }) => e);
 
       expect(err.getResponse()).toEqual({
-        code: "CREDIT_LIMIT_EXCEEDED",
+        code: "CREDIT_LIMIT_REFUSED",
         message: expect.stringContaining("can't be placed right now"),
       });
       expect(prisma.order.create).not.toHaveBeenCalled();
