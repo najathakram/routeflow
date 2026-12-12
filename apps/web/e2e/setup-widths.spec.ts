@@ -273,6 +273,50 @@ test("at 390 an exception's end date is not cut and nothing scrolls sideways", a
   expect(q!.y + q!.height).toBeLessThanOrEqual(bar!.y);
 });
 
+/** A2c: the review sheet at 1440 and 390 with two changes: reason, tick and Save are in view. The dry run is stubbed. */
+for (const [name, width, height] of [
+  ["1440", 1440, 900],
+  ["390", 390, 844],
+] as const) {
+  test(`at ${name} the review shows the reason, the tick and Save in view`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.route(/\/features\/changes$/, (route) =>
+      json(route, {
+        inputsHash: "hash-before-0001",
+        stale: false,
+        changes: [],
+        confirm: "tick",
+        lost: [],
+      }),
+    );
+    await openSetup(page);
+    await page.getByRole("switch", { name: "Routes and drivers" }).click();
+    await stageGrant(page);
+    await page
+      .getByRole("group", { name: "Give free until" })
+      .getByRole("button", { name: /^30 days/ })
+      .click();
+    await page.locator("[data-review]").click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet).toBeVisible();
+    await page.getByRole("button", { name: "Free trial" }).click();
+    await shot(page, `${name}-07-review`);
+    const vh = height;
+    for (const target of [
+      page.getByRole("group", { name: "Why are you making this change?" }),
+      page.getByRole("checkbox"),
+      page.getByRole("button", { name: /^Save/ }),
+    ]) {
+      const box = await target.first().boundingBox();
+      expect(box!.y).toBeGreaterThanOrEqual(0);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(vh);
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+  });
+}
+
 /** Stages the grant, brings its row to the top and checks the end question is open with nothing preselected. */
 async function stageGrant(page: Page) {
   await page.getByRole("switch", { name: "Repeat invoices" }).click();

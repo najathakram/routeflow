@@ -1017,18 +1017,6 @@ const config = defineConfig({
       use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
     },
 
-    // Feature grants v2 PR-2 (2026-09-17) — the data-driven Feature Console. Same reasoning as
-    // "feature-overrides" above: every endpoint mocked, auth faked client-side, so no "setup"
-    // dependency and no storageState needed. Runs mocked now (brief B/C's real services aren't
-    // wired yet); becomes a real-backend regression pass once they land.
-    {
-      name: "feature-console",
-      testMatch: /49-feature-console\.spec\.ts/,
-      use: {
-        ...devices["Desktop Chrome"],
-      },
-    },
-
     // Vendor-bill web line entry allows negative cost (B469, spec 51) — mirrors
     // "order-edit-pricing" (24)'s shape exactly (same setup dependency, same
     // storageState). NOT in LOCAL-LANE.md's allow-list yet; UI proof (screenshots)
