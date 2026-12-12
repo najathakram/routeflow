@@ -336,6 +336,8 @@ export const API_ERROR_CODES = {
    */
   PO_DRAFT_GONE: "PO_DRAFT_GONE",
   INVENTORY_LEDGER_GAP: "INVENTORY_LEDGER_GAP",
+  /** W-1483 P3 (SA-1540 §3.3): a replay reached a LANDED_COST row at stock <= 0; refused, nothing written. */
+  LANDED_COST_UNPLACEABLE: "LANDED_COST_UNPLACEABLE",
   /** B297 PR5: a money-bearing edit to a line whose regulated SALE rows sit in a LOCKED filing period. */
   FILED_PERIOD_LOCKED: "FILED_PERIOD_LOCKED",
   /** B297 PR5: the last-line ledger guard: a row would be booked into a LOCKED filing's period. */

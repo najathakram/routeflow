@@ -34,10 +34,11 @@ const accounting = (a: LedgerRow, b: LedgerRow) =>
 
 /** A row that moves the average when folded: what an uncertainty window must not contain for EXACT (SA-373 c). */
 const isCostful = (r: LedgerRow) =>
-  r.unitCost != null &&
-  (r.type === MovementType.PURCHASE ||
-    r.type === MovementType.ADJUSTMENT ||
-    (r.type === MovementType.COST_BASIS && !isReplayCorrection(r)));
+  (r.type === MovementType.LANDED_COST && r.costValue != null) ||
+  (r.unitCost != null &&
+    (r.type === MovementType.PURCHASE ||
+      r.type === MovementType.ADJUSTMENT ||
+      (r.type === MovementType.COST_BASIS && !isReplayCorrection(r))));
 
 /**
  * Row 635 PR B (SA-136 §5 D2, SA-902 MUSTs 3 and 5): the product's true AVCO average, through THE fold (`foldLedger`).

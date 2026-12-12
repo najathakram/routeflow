@@ -90,7 +90,12 @@ import { auditIdentity } from "../audit/request-actor";
 import { currentRequestRole } from "../tenant/impersonation-context";
 import { assertUniqueCostBasisProducts } from "./cost-basis-duplicates";
 import { costDecimal, planLotConsumption } from "./costing";
-import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
+import {
+  LandedCostUnplaceableError,
+  REPLAY_CORRECTION_PREFIX,
+  foldLedger,
+  isReplayCorrection,
+} from "./fold-ledger";
 import { resolveSaleCost, saleMovementRow } from "./sale-movement";
 import { readStockPositions } from "./stock-position";
 import { applyStockMovements, type LockedStock, type StockMovementRow } from "./stock-movements";
@@ -4503,6 +4508,7 @@ export class InventoryService {
         type: true,
         quantity: true,
         unitCost: true,
+        costValue: true,
         reference: true,
         avgCostAfter: true,
       },
@@ -4516,10 +4522,23 @@ export class InventoryService {
     // carry the existing average forward untouched and never correct it.
     const isStandard = product.costingMethod === CostingMethod.STANDARD;
     // Row 635 (SA-902 MUST 3): the ONE fold, shared with the B562 D2 repair.
-    const { stock, avg, hasCostfulHistory } = foldLedger(movements, {
-      isStandard,
-      averageCost: product.averageCost,
-    });
+    let folded: ReturnType<typeof foldLedger>;
+    try {
+      folded = foldLedger(movements, { isStandard, averageCost: product.averageCost });
+    } catch (e) {
+      // W-1483 (SA-1540 §3.3): a LANDED_COST row with no stock to carry it (a later back-dated write
+      // emptied the stock before it). Refused before anything is written; cents are never dropped.
+      if (!(e instanceof LandedCostUnplaceableError)) throw e;
+      throw new ConflictException({
+        code: API_ERROR_CODES.LANDED_COST_UNPLACEABLE,
+        message:
+          `"${product.name}" can't be updated this way: a charge already added to its stock value ` +
+          "would have no stock to carry it. Ask an admin to look into this product.",
+        productId: product.id,
+        name: product.name,
+      });
+    }
+    const { stock, avg, hasCostfulHistory } = folded;
 
     const stockDrift = new Prisma.Decimal(product.currentStock).sub(stock);
     const gapDetected = !stockDrift.isZero();

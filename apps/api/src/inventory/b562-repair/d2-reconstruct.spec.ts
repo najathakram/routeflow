@@ -25,6 +25,7 @@ const row = (
     type,
     quantity: D(qty),
     unitCost: extra.unitCost ?? null,
+    costValue: extra.costValue ?? null,
     reference: extra.reference ?? null,
     effectiveAt: T(at),
     createdAt: extra.createdAt ?? T(at),
@@ -495,6 +496,25 @@ describe("D2 reconstruction (SA-902 MUSTs 3 and 5)", () => {
       approx: [],
     });
     expect(outside.confidence).toBe("EXACT");
+  });
+
+  it("W-1483: a LANDED_COST row inside a window is costful (APPROX), and one with no value is not", () => {
+    const o = order({
+      createdAt: T("2026-09-01T00:00:00.000Z"),
+      updatedAt: T("2026-09-06T00:00:00.000Z"),
+      lines: [line(8)],
+      revisions: [{ createdAt: T("2026-09-03T00:00:00.000Z"), lineItems: [line(8)] }],
+    });
+    const ev = interposeOrder(o, "p1", null, CUT).events;
+    const landed = (costValue: Prisma.Decimal | null) =>
+      row(MovementType.LANDED_COST, 0, "2026-09-03T00:00:00.000Z", { costValue });
+    const withRow = (l: LedgerRow) => [buy(10, 1, "2026-08-01T00:00:00.000Z"), l, anchor(-8)];
+    expect(reconstruct({ ledger: withRow(landed(D(48))), events: ev, approx: [] }).confidence).toBe(
+      "APPROX",
+    );
+    expect(reconstruct({ ledger: withRow(landed(null)), events: ev, approx: [] }).confidence).toBe(
+      "EXACT",
+    );
   });
 
   it("parity (MUST 3): no interposed events → the residual IS the anchor row, and X_now equals the live replay's average", () => {

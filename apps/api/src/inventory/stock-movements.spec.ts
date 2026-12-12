@@ -1,5 +1,5 @@
 import { CostingMethod, MovementType, Prisma } from "@prisma/client";
-import { NotFoundException } from "@nestjs/common";
+import { ConflictException, NotFoundException } from "@nestjs/common";
 import { applyStockMovements, type StockMovementRow } from "./stock-movements";
 import { lockProductsForStock } from "../common/product-locks";
 
@@ -362,5 +362,75 @@ describe("applyStockMovements", () => {
     expect(out.map((o) => o.productId)).toEqual(["a", "b", "a"]);
     expect(out.map((o) => o.stockAfter!.toString())).toEqual(["19", "9", "17"]);
     expect(tx.product.update.mock.calls.map((c: any[]) => c[0].where.id)).toEqual(["b", "a"]);
+  });
+
+  describe("LANDED_COST (W-1483, SA-1540 §3.3)", () => {
+    const landed = (over: Partial<QuantityRow> = {}) =>
+      row({
+        productId: "a",
+        type: MovementType.LANDED_COST,
+        quantity: 0,
+        costValue: D(48),
+        average: { capitalise: D(48) },
+        ...over,
+      });
+
+    it("keeps the quantity-0 row and writes costValue, stockAfter 4, avgCostAfter 62", async () => {
+      const { tx } = makeTx([{ id: "a", stock: 4, avg: 50 }]);
+      await applyStockMovements(tx, "t1", [landed()]);
+      const data = tx.stockMovement.createManyAndReturn.mock.calls[0][0].data;
+      expect(data).toHaveLength(1);
+      expect(data[0]).toMatchObject({ type: "LANDED_COST", quantity: D(0) });
+      expect(data[0].costValue.toString()).toBe("48");
+      expect(data[0].stockAfter.toString()).toBe("4");
+      expect(data[0].avgCostAfter.toString()).toBe("62");
+      expect(tx.product.update.mock.calls[0][0].data.averageCost.toString()).toBe("62");
+    });
+
+    it("equals the replay of the same events: PURCHASE 10 @ 50, SALE -6, LANDED_COST 48 -> 62", async () => {
+      const { tx } = makeTx([{ id: "a", stock: 0, avg: null }]);
+      await applyStockMovements(tx, "t1", [
+        row({
+          productId: "a",
+          type: MovementType.PURCHASE,
+          quantity: 10,
+          unitCost: D(50),
+          average: { receive: D(50) },
+        }),
+        row({ productId: "a", type: MovementType.SALE, quantity: -6 }),
+        landed(),
+      ]);
+      const data = tx.stockMovement.createManyAndReturn.mock.calls[0][0].data;
+      expect(data.map((d: any) => d.avgCostAfter.toString())).toEqual(["50", "50", "62"]);
+    });
+
+    it("STANDARD product: no row and no average change", async () => {
+      const { tx } = makeTx([{ id: "a", stock: 4, avg: 50, method: CostingMethod.STANDARD }]);
+      const out = await applyStockMovements(tx, "t1", [landed()]);
+      expect(out).toEqual([]);
+      expect(tx.stockMovement.createManyAndReturn).not.toHaveBeenCalled();
+      expect(tx.product.update).not.toHaveBeenCalled();
+    });
+
+    it.each([null, 0, -1])("costValue %s writes no row (share > 0 rule)", async (v) => {
+      const { tx } = makeTx([{ id: "a", stock: 4, avg: 50 }]);
+      const out = await applyStockMovements(tx, "t1", [
+        landed({ costValue: v == null ? null : D(v), average: { capitalise: D(v ?? 0) } }),
+      ]);
+      expect(out).toEqual([]);
+      expect(tx.stockMovement.createManyAndReturn).not.toHaveBeenCalled();
+    });
+
+    it.each([0, -3])("stock %s: 409 LANDED_COST_UNPLACEABLE, nothing written", async (stock) => {
+      const { tx } = makeTx([{ id: "a", stock, avg: 50 }]);
+      await expect(applyStockMovements(tx, "t1", [landed()])).rejects.toMatchObject({
+        response: { code: "LANDED_COST_UNPLACEABLE" },
+      });
+      await expect(applyStockMovements(tx, "t1", [landed()])).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+      expect(tx.stockMovement.createManyAndReturn).not.toHaveBeenCalled();
+      expect(tx.product.update).not.toHaveBeenCalled();
+    });
   });
 });

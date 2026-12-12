@@ -1,5 +1,5 @@
 import { MovementType, Prisma } from "@prisma/client";
-import { costDecimal, nextAverageCost, reverseAverageCost } from "./costing";
+import { capitaliseIntoAverage, costDecimal, nextAverageCost, reverseAverageCost } from "./costing";
 
 /** B562 PR-3 (SA-136 §4): the reference prefix of a replay's own COST_BASIS correction. */
 export const REPLAY_CORRECTION_PREFIX = "RECOMPUTE:";
@@ -17,11 +17,20 @@ export const isReplayCorrection = (m: {
   new Prisma.Decimal(m.quantity).isZero() &&
   (m.reference?.startsWith(REPLAY_CORRECTION_PREFIX) ?? false);
 
+/** W-1483 P3: a replay reached a LANDED_COST row with no stock to carry it; the caller maps it to a 409. */
+export class LandedCostUnplaceableError extends Error {
+  constructor(readonly stock: Prisma.Decimal) {
+    super("LANDED_COST row reached at stock <= 0");
+  }
+}
+
 /** One ledger row as the fold reads it. */
 export interface FoldRow {
   type: string;
   quantity: Prisma.Decimal | number | string;
   unitCost: Prisma.Decimal | number | string | null;
+  /** W-1483: the dollar value a LANDED_COST row capitalises (null on every other type). */
+  costValue?: Prisma.Decimal | number | string | null;
   reference: string | null;
 }
 
@@ -32,6 +41,7 @@ export interface FoldRow {
  *   is skipped (isReplayCorrection)
  * - PURCHASE with unitCost ⇒ weighted average update (a negative bill-revert row reverses it)
  * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0) / exact reverse (qty<0)
+ * - LANDED_COST ⇒ avg := (stock × avg + costValue) / stock; at stock <= 0 it throws LandedCostUnplaceableError
  * - everything else (SALE / RETURN / WRITE_OFF / quantity-only) ⇒ quantity only
  * STANDARD products carry `averageCost` frozen: quantities only (the live recordPurchase never moves it).
  * `replayProduct` and the D2 average repair both call this; the parity spec pins them equal.
@@ -81,6 +91,16 @@ export function foldLedger(
             else if (qty.lt(0)) avg = reverseAverageCost(stock, avg, qty.neg(), unitCost) ?? avg;
           }
           break;
+        case MovementType.LANDED_COST: {
+          const value = m.costValue != null ? new Prisma.Decimal(m.costValue) : null;
+          if (value != null && value.gt(0)) {
+            const next = capitaliseIntoAverage(stock, avg, value);
+            if (next == null) throw new LandedCostUnplaceableError(stock);
+            avg = next;
+            hasCostfulHistory = true;
+          }
+          break;
+        }
         default:
           // SALE / RETURN / WRITE_OFF: quantity only, average carries forward
           break;

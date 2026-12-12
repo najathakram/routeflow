@@ -1,8 +1,9 @@
 import { randomUUID } from "crypto";
 import { AdjustmentReason, CostingMethod, MovementType, Prisma } from "@prisma/client";
-import { NotFoundException } from "@nestjs/common";
+import { ConflictException, NotFoundException } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockProductsForStock, PRODUCT_LOCK_RANK_SQL } from "../common/product-locks";
-import { nextAverageCost, reverseAverageCost } from "./costing";
+import { capitaliseIntoAverage, nextAverageCost, reverseAverageCost } from "./costing";
 
 /**
  * SA-927 §1: the ONE StockMovement writer. Every write to `Product.currentStock` (and the average it
@@ -16,7 +17,7 @@ import { nextAverageCost, reverseAverageCost } from "./costing";
  *     requested id missing from that read is a 404 before any write (the cross-tenant refusal);
  *  3. `rows` may be a function of that read (policy checks such as oversell throw from it);
  *  4. resolve a `target` row to `quantity = target - the running counter` (an absolute count is an
- *     input form, never a counter write of its own), drop zero-quantity rows (except COST_BASIS),
+ *     input form, never a counter write of its own), drop zero-quantity rows (except COST_BASIS and a LANDED_COST row with a value > 0 on a non-STANDARD product),
  *     order by the locked read, fold the running {stock, average} per product (Decimal math,
  *     `costing.ts` for every average);
  *  5. ONE `createManyAndReturn`, every row with `tenantId` set;
@@ -37,12 +38,16 @@ export type StockAverage =
   | "keep"
   | { receive: Prisma.Decimal | null }
   | { reverse: Prisma.Decimal | null }
-  | { set: Prisma.Decimal; standard?: boolean };
+  | { set: Prisma.Decimal; standard?: boolean }
+  /** W-1483: capitalise a dollar value into the stock on hand (LANDED_COST rows; quantity 0). */
+  | { capitalise: Prisma.Decimal };
 
 interface StockMovementRowFields {
   productId: string;
   type: MovementType;
   unitCost?: Prisma.Decimal | null;
+  /** W-1483: the capitalised dollar value of a LANDED_COST row (cents). */
+  costValue?: Prisma.Decimal | null;
   average?: StockAverage;
   reference?: string | null;
   notes?: string | null;
@@ -95,6 +100,7 @@ interface ReadRow {
 
 const OPTIONAL_KEYS = [
   "unitCost",
+  "costValue",
   "reference",
   "notes",
   "performedById",
@@ -166,7 +172,15 @@ export async function applyStockMovements(
       sim.set(row.productId, before.add(qty));
       return { row, index, qty };
     })
-    .filter((k) => !k.qty.isZero() || k.row.type === MovementType.COST_BASIS)
+    .filter((k) => {
+      // W-1483 (SA-1540 §3.3): a LANDED_COST row exists only for a share > 0 on a non-STANDARD product;
+      // an expensed or STANDARD charge writes no ledger row.
+      if (k.row.type === MovementType.LANDED_COST) {
+        const lk = locked.get(k.row.productId) as LockedStock;
+        return lk.costingMethod !== CostingMethod.STANDARD && !!k.row.costValue?.gt(0);
+      }
+      return !k.qty.isZero() || k.row.type === MovementType.COST_BASIS;
+    })
     .sort((a, b) => {
       const d = (order.get(a.row.productId) as number) - (order.get(b.row.productId) as number);
       return d !== 0 ? d : a.index - b.index;
@@ -208,6 +222,16 @@ export async function applyStockMovements(
         const before = reverseAverageCost(stockBefore, st.avg, qty.negated(), mode.reverse);
         if (before !== null) st.avg = before;
       }
+    } else if (mode !== "keep" && "capitalise" in mode) {
+      const next = capitaliseIntoAverage(stockBefore, st.avg, mode.capitalise);
+      if (next == null) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.LANDED_COST_UNPLACEABLE,
+          message:
+            "This charge can't be added to stock value because there is no stock on hand to carry it.",
+        });
+      }
+      st.avg = next;
     } else if (mode !== "keep" && "set" in mode) {
       st.avg = mode.set;
       if (mode.standard && standard) st.standardSet = mode.set;

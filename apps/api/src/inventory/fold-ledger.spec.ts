@@ -1,5 +1,5 @@
 import { CostingMethod, MovementType, Prisma } from "@prisma/client";
-import { foldLedger, isReplayCorrection } from "./fold-ledger";
+import { LandedCostUnplaceableError, foldLedger, isReplayCorrection } from "./fold-ledger";
 import { InventoryService } from "./inventory.service";
 
 /**
@@ -12,6 +12,7 @@ type Row = {
   type: MovementType;
   quantity: number;
   unitCost?: number | null;
+  costValue?: number | null;
   reference?: string | null;
 };
 const rows = (...r: Row[]) =>
@@ -20,6 +21,7 @@ const rows = (...r: Row[]) =>
     type: x.type,
     quantity: D(x.quantity),
     unitCost: x.unitCost == null ? null : D(x.unitCost),
+    costValue: x.costValue == null ? null : D(x.costValue),
     reference: x.reference ?? null,
     avgCostAfter: null,
   }));
@@ -95,6 +97,34 @@ const CASES: Array<
     2.25, // the average, worked by hand (Opus #3696 MUST 4: a literal, so a fold mutation goes red)
   ],
   [
+    "W-1483: LANDED_COST 48 after PURCHASE 10@50, SALE -6 capitalises into the 4 on hand -> 62",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+      { type: MovementType.SALE, quantity: -6 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+    ],
+    {},
+    62, // the live writer's avg for the same events (stock-movements.spec), worked by hand
+  ],
+  [
+    "a LANDED_COST row with value 0 moves nothing",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: 0 },
+    ],
+    {},
+    50,
+  ],
+  [
+    "a STANDARD product ignores a LANDED_COST row (its average is frozen)",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+    ],
+    { costingMethod: CostingMethod.STANDARD, averageCost: 40 },
+    40,
+  ],
+  [
     "a manual cost basis and a REPAIR row are inputs; a RECOMPUTE row is not",
     [
       { type: MovementType.PURCHASE, quantity: 10, unitCost: 2 },
@@ -151,4 +181,35 @@ describe("foldLedger (row 635, SA-902 MUST 3): one fold, the replay's own", () =
     );
     expect(isReplayCorrection({ type: "SALE", quantity: 0, reference: "RECOMPUTE:X" })).toBe(false);
   });
+
+  it.each([
+    ["no stock yet", [{ type: MovementType.LANDED_COST, quantity: 0, costValue: 48 }]],
+    [
+      "stock exactly 0",
+      [
+        { type: MovementType.PURCHASE, quantity: 6, unitCost: 50 },
+        { type: MovementType.SALE, quantity: -6 },
+        { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+      ],
+    ],
+    [
+      "negative stock",
+      [
+        { type: MovementType.PURCHASE, quantity: 6, unitCost: 50 },
+        { type: MovementType.SALE, quantity: -8 },
+        { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+      ],
+    ],
+  ] as Array<[string, Row[]]>)(
+    "refuses a LANDED_COST row at %s: the fold throws and the live replay is a 409, nothing written",
+    async (_n, r) => {
+      expect(() => foldLedger(rows(...r), { isStandard: false, averageCost: null })).toThrow(
+        LandedCostUnplaceableError,
+      );
+      await expect(liveReplay(rows(...r))).rejects.toMatchObject({
+        status: 409,
+        response: { code: "LANDED_COST_UNPLACEABLE" },
+      });
+    },
+  );
 });

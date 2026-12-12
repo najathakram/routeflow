@@ -210,6 +210,7 @@ export async function planD2(
         type: true,
         quantity: true,
         unitCost: true,
+        costValue: true,
         reference: true,
         notes: true, // PR-2's order event kind (CREATE | EDIT | … | PROMOTE) on an ORDER:<id> row
         effectiveAt: true,
