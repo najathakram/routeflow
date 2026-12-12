@@ -32,8 +32,13 @@ const AREA_LABELS: Record<AuditArea, string> = {
 const fieldCls = "h-10 rounded border bg-white px-3 text-sm text-navy";
 const dateCls = "h-10 w-40 rounded border bg-white px-3 text-sm text-navy";
 // A calendar day in the viewer's own zone, as the instants the API takes.
-const dayStart = (d: string) => (d ? new Date(`${d}T00:00:00`).toISOString() : undefined);
-const dayEnd = (d: string) => (d ? new Date(`${d}T23:59:59.999`).toISOString() : undefined);
+// An unusable date (a 5-digit year) gives undefined here and a range problem below; it never throws.
+const instant = (d: string, time: string) => {
+  const t = d ? new Date(`${d}T${time}`) : null;
+  return t && !Number.isNaN(t.getTime()) ? t.toISOString() : undefined;
+};
+const dayStart = (d: string) => instant(d, "00:00:00");
+const dayEnd = (d: string) => instant(d, "23:59:59.999");
 const isForbidden = (err: unknown) =>
   (err as { response?: { status?: number } } | null)?.response?.status === 403;
 
@@ -53,7 +58,9 @@ const refusedRange = (err: unknown) => {
   if (r?.status !== 400) return null;
   return genericToastCopy(
     err,
-    r.data?.code === API_ERROR_CODES.AUDIT_RANGE_TOO_WIDE ? RANGE_TOO_WIDE : undefined,
+    r.data?.code === API_ERROR_CODES.AUDIT_RANGE_TOO_WIDE
+      ? RANGE_TOO_WIDE
+      : "Check the From and To dates.",
   );
 };
 
@@ -71,12 +78,21 @@ export default function ActivityPage() {
     from: dayStart(from),
     to: dayEnd(to),
   };
-  const problem = rangeProblem(filters.from, filters.to);
+  const badDate = (from && !filters.from) || (to && !filters.to);
+  const problem = badDate ? "Enter a valid date." : rangeProblem(filters.from, filters.to);
   const q = useAuditActivity(filters, !problem);
   if (q.isError && isForbidden(q.error)) return null;
 
   const entries = q.data?.pages.flatMap((p) => p.entries ?? []) ?? [];
   const refused = problem ?? (q.isError ? refusedRange(q.error) : null);
+  // With no From the API reads only the window before To (or now), so the line must say so.
+  const older = "To see older changes, pick an earlier To date.";
+  const filtered = !!(area || actorId || from || to);
+  const emptyLine = from
+    ? "No changes match these filters."
+    : to
+      ? `No matching changes in the ${AUDIT_ACTIVITY_DEFAULT_DAYS} days up to your To date. ${older}`
+      : `${filtered ? "No matching changes" : "No changes"} in the last ${AUDIT_ACTIVITY_DEFAULT_DAYS} days. ${older}`;
   let body: React.ReactNode;
   if (refused) {
     body = (
@@ -100,13 +116,7 @@ export default function ActivityPage() {
       </div>
     );
   } else if (entries.length === 0) {
-    body = (
-      <p className="text-sm text-navy/60">
-        {area || actorId || from || to
-          ? "No changes match these filters."
-          : `No changes in the last ${AUDIT_ACTIVITY_DEFAULT_DAYS} days.`}
-      </p>
-    );
+    body = <p className="text-sm text-navy/60">{emptyLine}</p>;
   } else {
     body = (
       <>

@@ -1,7 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import type { AuditHistoryEntry } from "@routeflow/types";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import ActivityPage from "./page";
 
 /** W-1504 PR-8b (T38): the admin Activity feed sends area, person and dates as server params and never filters a page. */
@@ -73,14 +73,38 @@ describe("Settings > Activity (W-1504 PR-8b)", () => {
     expect(mockGet).toHaveBeenCalledTimes(1);
   });
 
-  it("empty feed: a sentence that is always true, unfiltered and filtered", async () => {
+  it("empty feed: every line names the window it read", async () => {
     mockGet.mockImplementation(() => reply([]));
     renderWithProviders(<ActivityPage />);
-    expect(await screen.findByText("No changes in the last 30 days.")).toBeInTheDocument();
+    expect(await screen.findByText(/^No changes in the last 30 days\./)).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByLabelText("Area"), "COST");
+    expect(
+      await screen.findByText(/^No matching changes in the last 30 days\./),
+    ).toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText("Area"), "");
+    await userEvent.type(screen.getByLabelText("To"), "2026-11-01");
+    expect(
+      await screen.findByText(/^No matching changes in the 30 days up to your To date\./),
+    ).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("From"), "2026-10-20");
     expect(await screen.findByText("No changes match these filters.")).toBeInTheDocument();
     expect(screen.queryByText(/since/)).toBeNull();
   });
+
+  it.each(["From", "To"])(
+    "a 5-digit year in %s: a sentence, no request, no crash",
+    async (label) => {
+      mockGet.mockImplementation(() => reply([]));
+      renderWithProviders(<ActivityPage />);
+      await screen.findByText(/^No changes in the last 30 days\./);
+      mockGet.mockClear();
+      fireEvent.change(screen.getByLabelText(label), { target: { value: "20266-12-05" } });
+      expect(await screen.findByRole("alert")).toHaveTextContent("Enter a valid date.");
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(mockGet).not.toHaveBeenCalled();
+    },
+  );
 
   it("the person list holds every account, more than one page of /users", () => {
     const many = Array.from({ length: 45 }, (_, i) => ({ id: `id-${i}`, username: `user${i}` }));
@@ -106,7 +130,7 @@ describe("Settings > Activity (W-1504 PR-8b)", () => {
   ])("%s: says why, sends nothing, no Retry", async (_n, from, to, msg) => {
     mockGet.mockImplementation(() => reply([]));
     renderWithProviders(<ActivityPage />);
-    await screen.findByText("No changes in the last 30 days.");
+    await screen.findByText(/^No changes in the last 30 days\./);
     mockGet.mockClear();
     await userEvent.type(screen.getByLabelText("From"), from);
     if (to) await userEvent.type(screen.getByLabelText("To"), to);
@@ -120,7 +144,7 @@ describe("Settings > Activity (W-1504 PR-8b)", () => {
     expect(mockGet).not.toHaveBeenCalled();
   });
 
-  it("a server 400 shows its own message with no Retry", async () => {
+  it("a coded 400 shows fixed range words, never the server text, with no Retry", async () => {
     mockGet.mockImplementation(() =>
       Promise.reject({
         response: {
@@ -131,6 +155,13 @@ describe("Settings > Activity (W-1504 PR-8b)", () => {
     );
     renderWithProviders(<ActivityPage />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Pick a range of 30 days or less.");
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("an uncoded 400 says to check the dates, no Retry", async () => {
+    mockGet.mockImplementation(() => Promise.reject({ response: { status: 400, data: {} } }));
+    renderWithProviders(<ActivityPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Check the From and To dates.");
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
