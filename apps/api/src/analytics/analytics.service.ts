@@ -1,7 +1,8 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { roundMoney } from "@routeflow/pricing";
+import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import { endOfCalendarDay } from "../common/calendar-date";
+import { landedCostTrueUp } from "../common/landed-cost-true-up";
 import { resolveZone, tenantTimeZone } from "../common/tenant-time-zone";
 import {
   ACCRUAL_REVENUE_STATUSES,
@@ -762,11 +763,20 @@ export class AnalyticsService {
       fetchCostIndex(this.prisma.forTenant(), productIds, toDate),
       fetchProductCostFacts(this.prisma.forTenant(), productIds),
     ]);
-    const cogs = roundMoney(estimateCogs(cogsLines, costIndex, costFacts, { excludeTobacco }));
+    const trueUp = await landedCostTrueUp(this.prisma.forTenant(), {
+      from: fromDate,
+      to: toDate,
+      excludeTobacco,
+    });
+    const cogs = sumSignedMoney([
+      roundMoney(estimateCogs(cogsLines, costIndex, costFacts, { excludeTobacco })),
+      trueUp,
+    ]);
     const grossProfit = roundMoney(revenue - cogs);
     return {
       revenue,
       cogs,
+      landedCostTrueUp: trueUp,
       grossProfit,
       grossMarginPct: revenue > 0 ? (grossProfit / revenue) * 100 : 0,
       period: { from: fromDate, to: toDate },
