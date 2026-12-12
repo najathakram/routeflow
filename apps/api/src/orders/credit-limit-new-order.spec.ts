@@ -1,12 +1,7 @@
 import { ConflictException } from "@nestjs/common";
-import {
-  assertCreditAtEnforcementPoint,
-  CREDIT_LIMIT_DELIVERY_ENFORCE_KEY,
-  CREDIT_LIMIT_ENFORCE_KEY,
-  creditEnforcementMode,
-} from "./credit-limit-guard";
+import { assertCreditAtEnforcementPoint, creditEnforcementMode } from "./credit-limit-guard";
 
-// B585 — the credit check for a NEW order behind the per-tenant OFF / DARK / ENFORCED switch.
+// B585 / W-1963 — the credit check for a NEW order behind the tenant's credit.limitMode (unset|off / watch / block).
 
 const TENANT = "tenant-1";
 const CUSTOMER = "cust-1";
@@ -14,10 +9,10 @@ const CUSTOMER = "cust-1";
 const makeDeps = (
   over: {
     creditLimit?: number | null;
-    switchValue?: string | null;
+    mode?: "off" | "watch" | "block" | null;
     invoices?: unknown[];
     orders?: unknown[];
-    switchError?: Error;
+    modeError?: Error;
   } = {},
 ) => {
   const db = {
@@ -28,21 +23,17 @@ const makeDeps = (
     },
     invoice: { findMany: jest.fn().mockResolvedValue(over.invoices ?? []) },
     order: { findMany: jest.fn().mockResolvedValue(over.orders ?? []) },
-    systemConfig: {
-      findFirst: over.switchError
-        ? jest.fn().mockRejectedValue(over.switchError)
-        : jest
-            .fn()
-            .mockResolvedValue(
-              over.switchValue === undefined || over.switchValue === null
-                ? null
-                : { value: over.switchValue },
-            ),
-    },
+    // The retired SystemConfig switches: nothing may read them any more.
+    systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "true" }) },
   };
   return {
     db,
     prisma: { getTenantId: jest.fn().mockReturnValue(TENANT), forTenant: jest.fn(() => db) },
+    policies: {
+      resolve: over.modeError
+        ? jest.fn().mockRejectedValue(over.modeError)
+        : jest.fn().mockResolvedValue(over.mode ?? null),
+    },
     entitlements: { hasFlag: jest.fn().mockResolvedValue(true) },
     logger: { error: jest.fn(), warn: jest.fn() },
   };
@@ -55,76 +46,40 @@ const sent = (total: number) => ({
   payments: [],
 });
 
-describe("creditEnforcementMode (the per-tenant switch)", () => {
-  it("absent = OFF; exactly 'dark' OBSERVES and exactly 'true' ENFORCES — never TRUE / ' true ' / Dark", async () => {
-    const values = [
-      null,
-      "true",
-      "dark",
-      " TRUE ",
-      "True",
-      " true ",
-      "Dark",
-      "DARK",
-      "false",
-      "1",
-      "",
-    ];
+describe("creditEnforcementMode (the tenant's credit.limitMode)", () => {
+  it("unset and off = OFF; watch OBSERVES; block ENFORCES", async () => {
+    const values = [null, "off", "watch", "block"] as const;
     const modes = await Promise.all(
-      values.map((v) =>
-        creditEnforcementMode(makeDeps({ switchValue: v }).prisma as never, TENANT),
-      ),
+      values.map((v) => creditEnforcementMode(makeDeps({ mode: v }) as never, TENANT)),
     );
-    expect(modes).toEqual([
-      "OFF",
-      "ENFORCED",
-      "DARK",
-      "OFF",
-      "OFF",
-      "OFF",
-      "OFF",
-      "OFF",
-      "OFF",
-      "OFF",
-      "OFF",
-    ]);
+    expect(modes).toEqual(["OFF", "OFF", "DARK", "ENFORCED"]);
   });
 
   it("the read carries an EXPLICIT tenantId and the key (L-124: cron has no ambient tenant)", async () => {
     const d = makeDeps();
-    await creditEnforcementMode(d.prisma as never, TENANT);
-    expect(d.db.systemConfig.findFirst).toHaveBeenCalledWith({
-      where: { tenantId: TENANT, key: CREDIT_LIMIT_ENFORCE_KEY },
-      select: { value: true },
-    });
+    await creditEnforcementMode(d as never, TENANT);
+    expect(d.policies.resolve).toHaveBeenCalledWith(TENANT, "credit.limitMode");
   });
 
-  it("each point reads ITS OWN key and there is no fallback: create ignores enforce_delivery, delivery ignores enforce_new_orders", async () => {
-    const onlyKey = (key: string) => {
-      const d = makeDeps();
-      d.db.systemConfig.findFirst.mockImplementation(
-        async ({ where }: { where: { key: string } }) =>
-          where.key === key ? { value: "true" } : null,
-      );
-      return d.prisma as never;
-    };
-    const mode = (key: string, action?: "order" | "delivery") =>
-      creditEnforcementMode(onlyKey(key), TENANT, action);
-    expect(await mode(CREDIT_LIMIT_ENFORCE_KEY)).toBe("ENFORCED");
-    expect(await mode(CREDIT_LIMIT_ENFORCE_KEY, "delivery")).toBe("OFF");
-    expect(await mode(CREDIT_LIMIT_DELIVERY_ENFORCE_KEY, "delivery")).toBe("ENFORCED");
-    expect(await mode(CREDIT_LIMIT_DELIVERY_ENFORCE_KEY)).toBe("OFF");
+  it("the old switches are not read: a stored 'true' changes nothing, and a delivery is never held (always OFF, no read)", async () => {
+    const d = makeDeps({ mode: "block" });
+    expect(await creditEnforcementMode(d as never, TENANT)).toBe("ENFORCED");
+    expect(await creditEnforcementMode(d as never, TENANT, "invoice")).toBe("ENFORCED");
+    d.policies.resolve.mockClear();
+    expect(await creditEnforcementMode(d as never, TENANT, "delivery")).toBe("OFF");
+    expect(d.policies.resolve).not.toHaveBeenCalled();
+    expect(d.db.systemConfig.findFirst).not.toHaveBeenCalled();
   });
 
   it("refuses a tenant that disagrees with the ambient one (the explicit id is not spread-overridden)", async () => {
     const d = makeDeps();
-    await expect(creditEnforcementMode(d.prisma as never, "other-tenant")).rejects.toThrow();
-    expect(d.db.systemConfig.findFirst).not.toHaveBeenCalled();
+    await expect(creditEnforcementMode(d as never, "other-tenant")).rejects.toThrow();
+    expect(d.policies.resolve).not.toHaveBeenCalled();
   });
 
   it("a DB error propagates from the read itself (the enforcement point decides what it means)", async () => {
-    const d = makeDeps({ switchError: new Error("db down") });
-    await expect(creditEnforcementMode(d.prisma as never, TENANT)).rejects.toThrow("db down");
+    const d = makeDeps({ modeError: new Error("db down") });
+    await expect(creditEnforcementMode(d as never, TENANT)).rejects.toThrow("db down");
   });
 });
 
@@ -142,10 +97,10 @@ describe("assertCreditAtEnforcementPoint", () => {
       principal,
     });
 
-  it("OFF (switch absent) is FREE: one switch read and NOTHING else — no entitlement, customer or exposure read", async () => {
+  it("OFF (mode unset) is FREE: one mode read and NOTHING else — no entitlement, customer or exposure read", async () => {
     const d = makeDeps({ creditLimit: 100, invoices: [sent(60)] });
     await expect(run(d, 1_000_000)).resolves.toBeUndefined();
-    expect(d.db.systemConfig.findFirst).toHaveBeenCalledTimes(1);
+    expect(d.policies.resolve).toHaveBeenCalledTimes(1);
     expect(d.entitlements.hasFlag).not.toHaveBeenCalled();
     expect(d.db.customer.findFirst).not.toHaveBeenCalled();
     expect(d.db.invoice.findMany).not.toHaveBeenCalled();
@@ -154,19 +109,19 @@ describe("assertCreditAtEnforcementPoint", () => {
   });
 
   it("within the limit (observing): resolves, nothing logged", async () => {
-    const d = makeDeps({ creditLimit: 100, invoices: [sent(60)], switchValue: "dark" });
+    const d = makeDeps({ creditLimit: 100, invoices: [sent(60)], mode: "watch" });
     await expect(run(d, 40)).resolves.toBeUndefined(); // 100 = limit, not over
     expect(d.logger.warn).not.toHaveBeenCalled();
   });
 
   it("no credit limit configured: resolves without reading exposure", async () => {
-    const d = makeDeps({ creditLimit: null, switchValue: "dark" });
+    const d = makeDeps({ creditLimit: null, mode: "watch" });
     await expect(run(d, 1_000_000)).resolves.toBeUndefined();
     expect(d.db.invoice.findMany).not.toHaveBeenCalled();
   });
 
-  it("DARK ('dark'): an over-limit order is ALLOWED and exactly one would-deny line is logged (ids + figures only)", async () => {
-    const d = makeDeps({ creditLimit: 100, invoices: [sent(60)], switchValue: "dark" });
+  it("DARK (watch): an over-limit order is ALLOWED and exactly one would-deny line is logged (ids + figures only)", async () => {
+    const d = makeDeps({ creditLimit: 100, invoices: [sent(60)], mode: "watch" });
     await expect(run(d, 40.01)).resolves.toBeUndefined();
 
     expect(d.logger.warn).toHaveBeenCalledTimes(1);
@@ -178,8 +133,8 @@ describe("assertCreditAtEnforcementPoint", () => {
     expect(line).toContain("limit=100");
   });
 
-  it("ENFORCED ('true'), STAFF: the same order is refused with the full 409 body — and nothing is logged as dark", async () => {
-    const d = makeDeps({ creditLimit: 100, invoices: [sent(60)], switchValue: "true" });
+  it("ENFORCED (block), STAFF: the same order is refused with the full 409 body — and nothing is logged as dark", async () => {
+    const d = makeDeps({ creditLimit: 100, invoices: [sent(60)], mode: "block" });
     const attempt = run(d, 40.01);
 
     await expect(attempt).rejects.toBeInstanceOf(ConflictException);
@@ -202,7 +157,7 @@ describe("assertCreditAtEnforcementPoint", () => {
   ])(
     "ENFORCED, %s: refused with the code but NO limit and NO exposure (a buyer never sees the figures)",
     async (_who, principal) => {
-      const d = makeDeps({ creditLimit: 100, invoices: [sent(60)], switchValue: "true" });
+      const d = makeDeps({ creditLimit: 100, invoices: [sent(60)], mode: "block" });
       const error = (await run(d, 40.01, TENANT, principal).catch(
         (e: unknown) => e,
       )) as ConflictException;
@@ -215,9 +170,9 @@ describe("assertCreditAtEnforcementPoint", () => {
   );
 
   it("no tenant on the caller: OFF, and neither the switch nor anything else is read", async () => {
-    const d = makeDeps({ creditLimit: 10, switchValue: "true" });
+    const d = makeDeps({ creditLimit: 10, mode: "block" });
     await expect(run(d, 11, null)).resolves.toBeUndefined();
-    expect(d.db.systemConfig.findFirst).not.toHaveBeenCalled();
+    expect(d.policies.resolve).not.toHaveBeenCalled();
     expect(d.db.customer.findFirst).not.toHaveBeenCalled();
     expect(d.logger.warn).not.toHaveBeenCalled();
   });
@@ -225,7 +180,7 @@ describe("assertCreditAtEnforcementPoint", () => {
   it("a new order excludes NOTHING: every existing invoice counts, including one that carries an order id", async () => {
     const d = makeDeps({
       creditLimit: 100,
-      switchValue: "dark",
+      mode: "watch",
       invoices: [
         { ...sent(90), orderId: "o-1", order: { id: "o-1", status: "CONFIRMED", total: 90 } },
       ],
@@ -239,7 +194,7 @@ describe("assertCreditAtEnforcementPoint", () => {
     const original = process.env.PLAN_FLAG_ENFORCEMENT;
     process.env.PLAN_FLAG_ENFORCEMENT = "on";
     try {
-      const d = makeDeps({ creditLimit: 1, switchValue: "true" });
+      const d = makeDeps({ creditLimit: 1, mode: "block" });
       d.entitlements.hasFlag.mockResolvedValue(false);
       await expect(run(d, 1_000_000)).resolves.toBeUndefined();
       expect(d.db.customer.findFirst).not.toHaveBeenCalled();
@@ -249,8 +204,8 @@ describe("assertCreditAtEnforcementPoint", () => {
     }
   });
 
-  it("DARK never breaks a create: a failure to reach a verdict logs ERROR and ALLOWS; an unreadable switch is OFF with an ERROR", async () => {
-    const noVerdict = makeDeps({ creditLimit: 100, switchValue: "dark" });
+  it("DARK never breaks a create: a failure to reach a verdict logs ERROR and ALLOWS; an unreadable mode is OFF with an ERROR", async () => {
+    const noVerdict = makeDeps({ creditLimit: 100, mode: "watch" });
     noVerdict.db.invoice.findMany.mockRejectedValue(new Error("invoice read failed"));
     await expect(run(noVerdict, 1)).resolves.toBeUndefined();
     expect(noVerdict.logger.error).toHaveBeenCalledWith(
@@ -258,7 +213,7 @@ describe("assertCreditAtEnforcementPoint", () => {
       expect.any(Error),
     );
 
-    const noSwitch = makeDeps({ creditLimit: 10, switchError: new Error("config down") });
+    const noSwitch = makeDeps({ creditLimit: 10, modeError: new Error("config down") });
     await expect(run(noSwitch, 11)).resolves.toBeUndefined();
     expect(noSwitch.logger.error).toHaveBeenCalledWith(
       expect.stringContaining("switch unreadable (treated as off)"),
@@ -268,7 +223,7 @@ describe("assertCreditAtEnforcementPoint", () => {
   });
 
   it("ENFORCED: a failure to reach a verdict propagates (a tenant that opted in never gets a silent allow)", async () => {
-    const d = makeDeps({ creditLimit: 100, switchValue: "true" });
+    const d = makeDeps({ creditLimit: 100, mode: "block" });
     d.db.invoice.findMany.mockRejectedValue(new Error("invoice read failed"));
     await expect(run(d, 1)).rejects.toThrow("invoice read failed");
     expect(d.logger.error).not.toHaveBeenCalled();

@@ -53,6 +53,7 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
 import { OrdersService } from "./orders.service";
+import { PolicyService } from "../policy/policy.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -62,6 +63,7 @@ describeDb("#2094 — a return inside POST /orders through create(), real Postgr
   let pool: Pool;
   let raw: PrismaClient; // superuser fixture client, deliberately unscoped
   let prisma: PrismaService;
+  let policies: PolicyService;
   let tenantCtx: TenantContextService;
   let orders: any;
   let inlineSvc: any;
@@ -152,6 +154,7 @@ describeDb("#2094 — a return inside POST /orders through create(), real Postgr
     tenantCtx = new TenantContextService();
     prisma = new PrismaService(tenantCtx);
     await prisma.$connect();
+    policies = new PolicyService(prisma);
     const idempotency = new IdempotencyService();
     const numbering = new NumberingService(prisma);
     const ledger = new RegulatedLedgerService(prisma);
@@ -197,6 +200,7 @@ describeDb("#2094 — a return inside POST /orders through create(), real Postgr
       tenantCtx,
       logger: new Logger(OrdersService.name),
       inlineReturns: inlineSvc,
+      policies,
     });
     tenantId = (await raw.tenant.create({ data: { slug, name: `2094 Create ${slug}` } })).id;
     const op = await raw.user.create({
@@ -250,10 +254,17 @@ describeDb("#2094 — a return inside POST /orders through create(), real Postgr
   }, 60_000);
 
   it("exposure: a create refused by the credit-limit gate leaves no order, no Return and no credit note; an accepted one does not net the credit note into exposure", async () => {
-    // The gate is OFF by default: switch it on for THIS spec's tenant only (owner-only key in prod).
-    await raw.systemConfig.create({
-      data: { tenantId, key: "credit_limit.enforce_new_orders", value: "true" },
+    // The gate is OFF by default: set the mode to block for THIS spec's tenant only (W-1963: policy credit.limitMode).
+    await raw.policyValue.create({
+      data: {
+        tenantId,
+        key: "credit.limitMode",
+        scopeType: "TENANT",
+        value: "block",
+        reason: "orders-inline-return-create.db.spec",
+      },
     });
+    policies.invalidate(tenantId);
     const tight = await seedCustomer("gate-tight", 5); // limit $5, order $10
     await expect(
       create(tight, 1, ret(tight.productId, 3, `k-gate-a-${run}`)),

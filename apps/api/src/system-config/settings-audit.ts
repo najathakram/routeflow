@@ -57,8 +57,6 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "tobacco.excludeFromMainAnalytics",
   "selling_restrictions.enabled",
   "selling_restrictions.governing_address",
-  "credit_limit.enforce_new_orders",
-  "credit_limit.enforce_delivery",
   "notifications.staffCc",
   "signup.firstRun",
 ];

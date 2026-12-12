@@ -39,6 +39,7 @@ import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-l
 import { InvoicesService } from "../invoices/invoices.service";
 import { OrdersService } from "../orders/orders.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { PolicyService } from "../policy/policy.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { EntitlementsService } from "../billing/entitlements.service";
@@ -88,6 +89,7 @@ interface TemplateOpts {
 describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
   let recurring: RecurringInvoicesService;
+  let policies: PolicyService;
   const createdTenantIds: string[] = [];
 
   async function cleanupTenant(tenantId: string): Promise<void> {
@@ -117,6 +119,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     await p.product.deleteMany(w);
     await p.trackedCategory.deleteMany(w);
     await p.systemConfig.deleteMany(w);
+    await p.policyValue.deleteMany(w);
     await p.tenantConfig.deleteMany(w);
     await p.user.deleteMany(w);
     await p.tenant.delete({ where: { id: tenantId } });
@@ -124,6 +127,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
 
   beforeAll(async () => {
     h = await buildInvoiceLedHarness();
+    policies = new PolicyService(h.prisma as never);
     // The harness stubs the config reads with null; the recurring sale reads the tax rate, the deposit defaults and the
     // collect-at-order switch, so both services read the tenant's real rows (the way SystemConfigService does).
     const reader = {
@@ -133,6 +137,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
       set: async () => undefined,
     };
     (h.orders as any).systemConfig = reader;
+    (h.orders as any).policies = policies;
     (h.invoicesService as any).systemConfig = reader;
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -219,7 +224,19 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     if (o.taxPct) await cfg("settings.taxRate", o.taxPct);
     if (o.collectAtOrder) await cfg("invoice.depositCollectAtOrder", "true");
     if (o.defaultTerms) await cfg("invoice.defaultTerms", o.defaultTerms);
-    if (o.creditLimit != null) await cfg("credit_limit.enforce_new_orders", "true");
+    if (o.creditLimit != null) {
+      // W-1963: the gate is the policy credit.limitMode = block (the old SystemConfig switch is retired).
+      await prisma.policyValue.create({
+        data: {
+          tenantId,
+          key: "credit.limitMode",
+          scopeType: "TENANT",
+          value: "block",
+          reason: "recurring-sale.db.spec",
+        },
+      });
+      policies.invalidate(tenantId);
+    }
     if (o.tenantNotes)
       await prisma.tenantConfig.create({ data: { tenantId, invoiceNotes: o.tenantNotes } });
     const staff = {
