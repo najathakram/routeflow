@@ -159,7 +159,7 @@
 - `apps/web/app/(dashboard)/inventory/stock-counts/[id]/page.tsx`: `StockCountDetailPage()`
 - `apps/web/app/(dashboard)/inventory/stock-counts/page.tsx`: `StockCountsHistoryPage()`
 - `apps/web/app/(dashboard)/invoices/[id]/AdjustPricesPanel.tsx`: `ADJUST_PANEL_ID`, `AdjustPricesPanel({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/CategorySummary.tsx`: `CategorySummary({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/CategorySummary.tsx`: `CategorySummary({…})`, `UngroupedInvoiceNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/EditTermsModal.tsx`: `interface EditTermsFields`, `EditTermsModal({…})`, `editTermsErrorCopy(err)`
 - `apps/web/app/(dashboard)/invoices/[id]/GiveCreditAction.tsx`: `GiveCreditAction({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLineAmount.tsx`: `InvoiceLineAmount({…})`
