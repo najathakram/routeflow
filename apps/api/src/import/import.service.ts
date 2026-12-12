@@ -60,7 +60,8 @@ import {
 } from "./import-payment-status";
 import { parseImportMoney, parseImportNumber } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
-import { ImportEntityType, InvoiceStatus, UserRole } from "@prisma/client";
+import { ImportEntityType, InvoiceStatus, Prisma, UserRole } from "@prisma/client";
+import { pairExpenseDuplicates, type PlannedExpense } from "./expense-duplicate-pairing";
 import { importInventory, type InventoryImportOptions } from "./inventory-import";
 import {
   PRICE_PACK_CHANGED_WARNING,
@@ -2209,6 +2210,8 @@ export class ImportService {
     }
 
     // ── Step 4: Import expense rows ──────────────────────────────────────────
+    // W-2015: plan the whole file before writing, so row order cannot change which rows are kept.
+    const planned: PlannedExpense[] = [];
     for (const row of rows) {
       const catName = row["Expense Category"];
       // Resolve category — fall back to "Other" instead of silently dropping the row
@@ -2239,27 +2242,56 @@ export class ImportService {
       const vendorName = this.getVendorName(row);
       const supplierId = vendorName ? (vendorMap[vendorName.toLowerCase()] ?? null) : null;
 
-      // ── Deduplication: skip if an identical expense already exists ──────────
-      // Match on same calendar day + amount + category + supplier to avoid
-      // double-importing if the same CSV is uploaded more than once.
       const dayStart = new Date(date);
       dayStart.setHours(0, 0, 0, 0);
-      const dayEnd = new Date(date);
+      planned.push({
+        key: `${dayStart.getTime()}|${amount}|${categoryId}|${supplierId}`,
+        categoryId,
+        amount,
+        date,
+        dayStart,
+        referenceNumber,
+        description,
+        notes,
+        supplierId,
+      });
+    }
+    // One history lookup per day + amount + category + supplier (Decimal: a JS number misses 8.46).
+    const groups = new Map<string, number[]>();
+    planned.forEach((p, i) => groups.set(p.key, [...(groups.get(p.key) ?? []), i]));
+    const duplicateRows = new Set<number>();
+    const historyCount = new Map<string, number>();
+    for (const [key, idx] of groups) {
+      const p = planned[idx[0]];
+      const dayEnd = new Date(p.dayStart.getTime());
       dayEnd.setHours(23, 59, 59, 999);
-      const duplicate = await this.prisma.forTenant().expense.findFirst({
+      const history = await this.prisma.forTenant().expense.findMany({
         where: {
           deletedAt: null,
-          date: { gte: dayStart, lte: dayEnd },
-          amount,
-          categoryId,
-          ...(supplierId ? { supplierId } : { supplierId: null }),
+          date: { gte: p.dayStart, lte: dayEnd },
+          amount: new Prisma.Decimal(p.amount),
+          categoryId: p.categoryId,
+          supplierId: p.supplierId,
         },
-        select: { id: true },
+        select: { referenceNumber: true },
       });
-      if (duplicate) {
+      const dup = pairExpenseDuplicates(
+        idx.map((i) => planned[i].referenceNumber ?? ""),
+        history.map((h) => h.referenceNumber ?? ""),
+      );
+      idx.forEach((i, n) => dup[n] && duplicateRows.add(i));
+      historyCount.set(key, history.length);
+    }
+
+    const keptInGroup = new Map<string, number>();
+    for (const [i, p] of planned.entries()) {
+      if (duplicateRows.has(i)) {
         skipped++;
         continue;
       }
+      const { categoryId, amount, date, referenceNumber, supplierId } = p;
+      // A kept row with a lookalike (history or this run) is a separate bill too.
+      const separate = (historyCount.get(p.key) ?? 0) + (keptInGroup.get(p.key) ?? 0) > 0;
 
       try {
         const expense = await this.prisma.forTenant().expense.create({
@@ -2268,14 +2300,15 @@ export class ImportService {
             importBatchId,
             amount,
             date,
-            description,
+            description: p.description,
             paymentMethod: "CASH",
-            notes,
+            notes: p.notes,
             referenceNumber,
             performedById: userId,
             ...(supplierId ? { supplierId } : {}),
           },
         });
+        keptInGroup.set(p.key, (keptInGroup.get(p.key) ?? 0) + 1);
 
         // If this is an inventory purchase, create a vendor bill so it appears
         // in the Inventory Purchases tab rather than the Other Expenses tab.
@@ -2286,17 +2319,17 @@ export class ImportService {
               supplierId: supplierId ?? undefined,
               totalOwed: amount,
               billDate: date.toISOString(),
-              notes: description ?? undefined,
+              notes: p.description ?? undefined,
               items: [],
+              ...(separate ? { allowDuplicate: true } : {}),
             });
             await this.prisma.forTenant().expense.update({
               where: { id: expense.id },
               data: { vendorBillId: bill.id },
             });
           } catch (billErr: any) {
-            this.logger.warn(
-              `Could not create vendor bill for imported expense ${expense.id}: ${billErr.message}`,
-            );
+            // The expense stays and counts; staff must see that its bill is missing.
+            this.pushRowError(errors, "Vendor bill", billErr);
           }
         }
 
