@@ -236,13 +236,14 @@ import {
   buildReplaceAllPairing,
   type ReplaceAllLineBuildCtx,
 } from "./replace-all-line-build";
+import { creditProjectedTotal, type CreditPointParams } from "./credit-limit-guard";
 import {
-  assertCreditAtEnforcementPoint,
-  assertWithinCreditLimit,
-  creditProjectedTotal,
-  isCreditLimitCheckEnabled,
-  type CreditPointParams,
-} from "./credit-limit-guard";
+  judgeCreditAt,
+  judgeCreditPoint,
+  resolveCreditModeAmbient,
+  type CreditSiteName,
+  type ResolvedCreditMode,
+} from "./credit-sites";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { InventoryService } from "../inventory/inventory.service";
 import { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
@@ -1191,7 +1192,9 @@ export class OrdersService implements OnApplicationBootstrap {
         ? await inlineReturn.previewInlineReturnCredit(inlineRet, customerId, user)
         : 0;
       const projectedTotal = creditProjectedTotal(total, options, returnCredit);
-      await off.gate(() => this.creditGate({ customerId, projectedTotal, principal: user })); // B585: NEW order
+      await off.gate(() =>
+        this.creditGate("order.create", { customerId, projectedTotal, principal: user }),
+      ); // B585: NEW order
     }
     isDraft ||= off.blocked; // SA-1124: an offline order a gate refused is saved as a DRAFT with flags
     if (isDraft) restriction = undefined; // a draft is never stamped: judged at its promotion
@@ -1579,7 +1582,7 @@ export class OrdersService implements OnApplicationBootstrap {
         },
         { order, user, tenantId: rGate.tenantId(this.prisma, user, order.tenantId), ack: dto },
       );
-      await flags.assertPromotionCredit(order, (p) => this.creditGate(p), user); // SA-1345 Q2: every draft
+      await flags.assertPromotionCredit(order, (p) => this.creditGate("order.promote", p), user); // SA-1345 Q2: every draft
     }
 
     // B585: goods leaving is the enforcement moment (operators only, by the role gates above; before
@@ -1594,7 +1597,7 @@ export class OrdersService implements OnApplicationBootstrap {
       (dto.status === OrderStatus.OUT_FOR_DELIVERY &&
         order.status !== OrderStatus.PARTIALLY_DELIVERED) ||
       (dto.status === OrderStatus.DELIVERED && !alreadyOut);
-    if (goodsLeaving) await this.assertDeliveryCreditGate(order, user, opts);
+    if (goodsLeaving) await this.assertDeliveryCreditGate(order, user, opts, "order.dispatch");
 
     // Refuse the cancel BEFORE writing the status — a rejection must leave the order exactly as it
     // was. A DRAFT demotion is refused the same way (#3207 D1): it credits all the stock back and a
@@ -2154,7 +2157,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // WP3: resolved on its own pooled connection BEFORE the tx opens, like the
     // reference reads above — the credit guard runs inside the transaction and
     // must not issue a non-transactional query from in there.
-    const creditCheckEnabled = await this.isCreditLimitCheckEnabled();
+    const creditMode = await this.resolveCreditMode();
 
     // WS9: resolved ONCE, before the tx opens (so before any FOR UPDATE); only the boolean enters
     // the locked settleStockForEdit. A DRAFT edit never settles stock, so it reads no policy.
@@ -3306,7 +3309,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // increase there means more goods physically went out, symmetric with
         // create()'s decrement at order time.
         const corrected = await dl.applyCorrections(tx, modes, heldItems); // SA-1506: after the line writes, before the settle
-        let creditGate: (() => Promise<void>) | null = null; // re-run after an inline return (SA-221)
+        let creditGate: (() => Promise<unknown>) | null = null; // re-run after an inline return (SA-221)
         if (order.status !== "DRAFT") {
           const settleHeld = heldFloored; // SA-763r: input only; the same read as the per-line floor (SA-1149 F1)
           await this.settleStockForEdit(tx, order, settleHeld, activeItems, user, undefined, {
@@ -3317,20 +3320,21 @@ export class OrdersService implements OnApplicationBootstrap {
             correctedDelivered: corrected,
           });
           creditGate = () =>
-            assertWithinCreditLimit(
-              tx,
-              order.customerId,
-              orderId,
-              // The exact total the order.update below writes — Σ of stored
-              // computeLineSubtotal results + regular tax + category tax, cents-
-              // rounded, less the order's discount (W-762).
-              total,
-              creditCheckEnabled,
-              // B577: do the issued invoices survive this edit? Only a delivered, partially invoiced
-              // order (re-sync skipped) is SURE to; pre-delivery a deposit mirror is rewritten.
+            judgeCreditAt(
+              "order.edit",
+              { db: tx, check: creditMode, logger: this.logger },
               {
+                customerId: order.customerId,
+                excludeOrderId: orderId,
+                // The exact total the order.update below writes — Σ of stored
+                // computeLineSubtotal results + regular tax + category tax, cents-
+                // rounded, less the order's discount (W-762).
+                projectedTotal: total,
+                // B577: do the issued invoices survive this edit? Only a delivered, partially invoiced
+                // order (re-sync skipped) is SURE to; pre-delivery a deposit mirror is rewritten.
                 invoicesSurviveEdit:
                   postDeliveryEdit && shouldSkipInPlaceResync(order.lineItems ?? []),
+                principal: user,
               },
             );
           await creditGate();
@@ -3622,14 +3626,15 @@ export class OrdersService implements OnApplicationBootstrap {
   }
 
   /**
-   * WP3: whether the credit-limit check applies to this tenant — see `credit-limit-guard.ts`
-   * (B585 prefactor). MUST be called BEFORE opening an interactive transaction (pool starvation).
+   * WP3 / W-1963: how the credit limit applies to this tenant (`credit.limitMode` and the plan rule) — see
+   * `credit-sites.ts`. MUST be called BEFORE opening an interactive transaction (pool starvation).
    */
-  private isCreditLimitCheckEnabled(): Promise<boolean> {
-    return isCreditLimitCheckEnabled({
+  private resolveCreditMode(): Promise<ResolvedCreditMode> {
+    return resolveCreditModeAmbient({
       prisma: this.prisma,
       entitlements: this.entitlements,
       logger: this.logger,
+      policies: this.policies,
     });
   }
 
@@ -3640,16 +3645,18 @@ export class OrdersService implements OnApplicationBootstrap {
   assertDeliveryCreditGate(
     order: { id: string; customerId: string; total: unknown },
     user: JwtPayload,
-    opts: ChangeStatusOpts = {},
+    opts: ChangeStatusOpts,
+    site: "order.dispatch" | "counter.handover",
   ): Promise<void> {
     const projectedTotal = creditProjectedTotal(Number(order.total), opts);
     const p = { customerId: order.customerId, projectedTotal, excludeOrderId: order.id };
-    return this.creditGate({ ...p, action: "delivery", principal: user });
+    return this.creditGate(site, { ...p, principal: user });
   }
 
-  /** B585: the credit check at an enforcement point; MUST run before any write / stock tx. */
-  private creditGate(p: CreditPointParams): Promise<void> {
-    return assertCreditAtEnforcementPoint(
+  /** B585: the credit check at a named site; MUST run before any write / stock tx. */
+  private async creditGate(site: CreditSiteName, p: CreditPointParams): Promise<void> {
+    await judgeCreditPoint(
+      site,
       {
         prisma: this.prisma,
         entitlements: this.entitlements,
@@ -3670,12 +3677,10 @@ export class OrdersService implements OnApplicationBootstrap {
     excludeOrderId: string,
     projectedTotal: number,
   ): Promise<void> {
-    await assertWithinCreditLimit(
-      this.prisma.forTenant(),
-      customerId,
-      excludeOrderId,
-      projectedTotal,
-      await this.isCreditLimitCheckEnabled(),
+    await judgeCreditAt(
+      "order.atDoorChange",
+      { db: this.prisma.forTenant(), check: await this.resolveCreditMode(), logger: this.logger },
+      { customerId, excludeOrderId, projectedTotal },
     );
   }
 
@@ -3814,7 +3819,7 @@ export class OrdersService implements OnApplicationBootstrap {
         ? await this.getCustomerPriceHistory(order.customerId)
         : {};
     // WP3: hoisted for the same reason — the credit guard below runs inside the tx.
-    const creditCheckEnabled = await this.isCreditLimitCheckEnabled();
+    const creditMode = await this.resolveCreditMode();
     const carrier = await carrierGuard.carrierEditGuard(this, order); // SA-696, read off the tx's connection
 
     const { subtotal, tax, total, shippingFee } = await this.stockTx(
@@ -4293,7 +4298,16 @@ export class OrdersService implements OnApplicationBootstrap {
         await this.settleStockForEdit(tx, order, heldItems, activeItems, resolver, undefined, {
           blockCredits,
         });
-        await assertWithinCreditLimit(tx, order.customerId, order.id, total, creditCheckEnabled);
+        await judgeCreditAt(
+          "order.atDoorChange",
+          { db: tx, check: creditMode, logger: this.logger },
+          {
+            customerId: order.customerId,
+            excludeOrderId: order.id,
+            projectedTotal: total,
+            principal: resolver,
+          },
+        );
 
         // NO status revert here — post-dispatch orders must NOT flip to PENDING
         // (the shouldRevert logic in updateOrderItems is pre-dispatch-only).

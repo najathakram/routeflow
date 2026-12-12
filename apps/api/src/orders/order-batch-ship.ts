@@ -225,7 +225,11 @@ export class OrderBatchShipService {
   /** changeStatus threw: map by error code; any other 409 is judged by whether the status committed. */
   private async mapStatusError(orderId: string, err: unknown): Promise<BatchShipOutcome> {
     const code = codeOf(err);
-    if (code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED) return "CREDIT_HOLD";
+    if (
+      code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED ||
+      code === API_ERROR_CODES.CREDIT_LIMIT_REFUSED
+    )
+      return "CREDIT_HOLD";
     if (code === API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT) return "ORDER_CHANGED";
     // A 400 from changeStatus is a status/transition refusal, not bad tracking (tracking was validated
     // by updateShipment above), so it falls through to FAILED.

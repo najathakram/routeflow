@@ -18,6 +18,7 @@ import {
 } from "./invoice-edit-policy";
 import { issuedEditVerdict, lineChangesOf } from "./issued-edit-verdict";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
+import type { CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 import { sumConfirmed } from "./payment-predicates";
 import { intakeMoney } from "./invoice-edit-figures";
@@ -273,8 +274,8 @@ export interface IssuedEditCtx {
   consented?: boolean;
   /** Read before the transaction by the items branch (A1-M1); absent on a header-only save, which changes no row. */
   display?: IssuedDisplayInputs;
-  /** C-2: `isCreditLimitCheckEnabled`, resolved before the transaction; false/absent = the raise is not judged. */
-  creditCheck?: boolean;
+  /** C-2: the credit mode (`issuedEditCreditCheck`), resolved before the transaction; false/absent = the raise is not judged. */
+  creditCheck?: CreditCheck;
 }
 
 /** The 409 of a refused issued edit; defined with its messages in `invoice-edit-policy.ts` (writer-free, IF-2p). */

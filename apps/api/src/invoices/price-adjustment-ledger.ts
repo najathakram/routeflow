@@ -36,8 +36,8 @@ import {
   type TaxStateVerdict,
 } from "./stored-tax-state";
 import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
-import { assertWithinCreditLimit } from "../orders/credit-limit-guard";
-import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
+import type { CreditCheck } from "../orders/credit-sites";
+import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
 
 const logger = new Logger("PriceAdjustment");
 
@@ -420,6 +420,7 @@ const KNOWN_REFUSAL_CODES: ReadonlySet<string> = new Set([
   API_ERROR_CODES.FILED_PERIOD_LOCKED, // B297 PR5: the lock's own refusal, echoed as such
   API_ERROR_CODES.LEDGER_PERIOD_LOCKED,
   API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED, // C-2b: the in-tx credit backstop (a race past the pre-flight sum)
+  API_ERROR_CODES.CREDIT_LIMIT_REFUSED, // the same backstop told to a reader who may not see the figures
 ]);
 const reportedCode = (e: BulkRefusal): string => {
   const code = codeOf(e);
@@ -501,7 +502,7 @@ export async function preflightBulkPriceAdjustment(
   /** SA-814e: non-VOID invoices per order (`countOrdersInvoices`), the guard's allocation tolerance. */
   orderInvoiceCounts?: ReadonlyMap<string, number>,
   /** C-2b: the credit check, resolved once off-tx by the caller (`assertBulkRaiseCredit`). */
-  creditCheck?: boolean,
+  creditCheck?: CreditCheck,
 ): Promise<ReadonlyMap<string, number>> {
   // SA-816d: each target commits in its own transaction, so a stored non-finite amount on a LATER target's order
   // would refuse after the earlier ones had committed. Judge every target's order (each target invoice as stored,
@@ -570,7 +571,7 @@ export async function assertBulkRaiseCredit(
     };
   }>,
   projected: ReadonlyMap<string, number>,
-  creditCheck: boolean | undefined,
+  creditCheck: CreditCheck,
 ): Promise<void> {
   if (!creditCheck) return;
   let raise = 0;
@@ -582,8 +583,7 @@ export async function assertBulkRaiseCredit(
     customerId ??= inv.customerId;
   }
   raise = roundMoney(raise);
-  if (raise > 0 && customerId)
-    await assertWithinCreditLimit(db, customerId, null, raise, true, { action: "edit" });
+  if (raise > 0 && customerId) await judgeInvoiceRaise(db, creditCheck, customerId, raise);
 }
 
 /** SA-683: what a bulk run that stopped after >= 1 commit leaves in the log (ids only, no money, no names). */
@@ -839,7 +839,7 @@ export async function commitPriceAdjustment(args: {
   ledger: Pick<RegulatedLedgerService, "correctSaleForPriceChange">;
   resync: (invoiceId: string, orderId: string | null, items: any[], db: any) => Promise<void>;
   /** C-2b: the credit check, resolved once off-tx; judges this invoice's raise under its lock (not a DRAFT's). */
-  creditCheck?: boolean;
+  creditCheck?: CreditCheck;
 }): Promise<void> {
   const { inv, itemUpdates, auditLine, tx, recomputeStatus, isTaxExempt } = args;
   const updatedItems: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: inv.id } });

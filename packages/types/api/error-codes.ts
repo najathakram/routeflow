@@ -538,6 +538,8 @@ export const API_ERROR_CODES = {
   WALK_IN_SALE_PAID: "WALK_IN_SALE_PAID",
   ORDER_BELOW_RETURN_CREDIT: "ORDER_BELOW_RETURN_CREDIT",
   CREDIT_LIMIT_EXCEEDED: "CREDIT_LIMIT_EXCEEDED",
+  /** W-1963: the same credit refusal told to a reader who may not see the figures (no limit, no exposure; 409). */
+  CREDIT_LIMIT_REFUSED: "CREDIT_LIMIT_REFUSED",
   /** W-1963: a write of the credit limit mode `block` is refused until every place that extends credit is judged (409). */
   CREDIT_BLOCK_NOT_READY: "CREDIT_BLOCK_NOT_READY",
   MERGE_CHOICE_REQUIRED: "MERGE_CHOICE_REQUIRED",
