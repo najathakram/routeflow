@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Search, X } from "lucide-react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
@@ -41,6 +42,7 @@ import {
 import { roundMoney } from "@routeflow/pricing";
 import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
 import { useChangeCustomerOn } from "@/lib/client-switches";
+import { getTenantCookie } from "@/lib/tenant-cookie";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
@@ -191,6 +193,7 @@ export function ChangeCustomerDialog({
 }) {
   const { toast } = useToast();
   const move = useChangeInvoiceCustomer();
+  const qc = React.useContext(QueryClientContext); // optional: a bare render has no provider
   const rw = useRestrictionWarningRetry(); // the new customer's selling restrictions: warn, acknowledge, resend
   const [picked, setPicked] = React.useState<PickedCustomer | null>(null);
   const [term, setTerm] = React.useState("");
@@ -344,6 +347,9 @@ export function ChangeCustomerDialog({
         },
         onError: (e) => {
           if (rw.handle(e, submit)) return;
+          // W-1954: the switch was turned off since this screen loaded: re-read it so the control goes away.
+          if ((e as any)?.response?.data?.code === API_ERROR_CODES.CHANGE_CUSTOMER_OFF)
+            void qc?.invalidateQueries({ queryKey: ["tenant", getTenantCookie(), "features"] });
           setRefusal(refusalOf(e, invoice.status, target.businessName, from, oldName));
         },
       },
