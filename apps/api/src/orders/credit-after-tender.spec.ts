@@ -71,7 +71,7 @@ function deps(mode: Mode, opts: { limit?: number | null; audited?: boolean } = {
       prisma: { getTenantId: () => "t-1", forTenant: () => db, tenantTransaction } as any,
       entitlements: { hasFlag: async () => true } as any,
       logger: { warn: jest.fn(), error: jest.fn() },
-      policies: { resolve: jest.fn(async () => mode) },
+      policies: { resolve: jest.fn(async () => mode) } as any, // the generic resolve() is not mockable literally
     },
   };
 }

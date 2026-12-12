@@ -1,7 +1,7 @@
 import type { Logger } from "@nestjs/common";
 import { assertAmbientTenant } from "../common/ambient-tenant";
 import type { EntitlementsService } from "../billing/entitlements.service";
-import type { CreditLimitMode } from "../policy/policy-registry";
+import { CREDIT_LIMIT_MODE_VALUES, type CreditLimitMode } from "../policy/policy-registry";
 import type { PolicyService } from "../policy/policy.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import { isCreditLimitCheckEnabled } from "./credit-limit-guard";
@@ -35,6 +35,11 @@ export interface ResolvedCreditMode {
   mode: CreditModeVerdict;
 }
 
+/** A stored value that is not one of the three modes reads as unset (null), never as a mode. */
+function asCreditMode(value: unknown): CreditLimitMode | null {
+  return CREDIT_LIMIT_MODE_VALUES.find((m) => m === value) ?? null;
+}
+
 /**
  * The tenant's credit limit mode. Runs BEFORE any transaction opens (the plan rule may read the tenant on its own pooled
  * connection) and carries an EXPLICIT `tenantId` (L-124: with no ambient tenant the cron relies on it), refusing one that
@@ -46,7 +51,9 @@ export async function resolveCreditMode(
 ): Promise<ResolvedCreditMode> {
   assertAmbientTenant(deps.prisma, tenantId, "resolveCreditMode");
   const { policies } = deps;
-  const stored = policies ? ((await policies.resolve(tenantId, "credit.limitMode")) ?? null) : null;
+  const stored = policies
+    ? asCreditMode(await policies.resolve(tenantId, "credit.limitMode"))
+    : null;
   const applied = await isCreditLimitCheckEnabled(deps, tenantId);
   return { stored, applied, mode: applied ? (stored ?? "unset") : "off" };
 }
