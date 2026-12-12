@@ -30,8 +30,8 @@ const TOUCH_ALLOWED = [
   "testing/prisma-mock.ts", // the shared unit-test mock lists every model
   "invoices/invoice-customer-move.ts", // SA-1552 PR0: counts refund rows on an invoice before a move (a read)
 ];
-/** The reader's importers: the kept-credit set reader lists an advance's paid refunds (W-1899). */
-const READER_IMPORTERS = ["invoices/kept-credit-undo.ts"];
+/** The reader's importers: the frozen figure (W-2034) and the kept-credit set reader (W-1899) need paid refunds. */
+const READER_IMPORTERS = ["customers/available-credit.ts", "invoices/kept-credit-undo.ts"];
 /** What a file outside `refunds/` may take from the writer: the two carry helpers. */
 const WRITER_CARRIES = ["repointCustomerRefundsInTx", "deleteTenantRefundsInTx"];
 

@@ -165,7 +165,14 @@ const keepNotVoid = [
   ["advance-balance-drift", /SUM\(amount\) AS applied[\s\S]*?"advancePaymentId" IS NOT NULL/],
 ];
 for (const [name, marker] of keepNotVoid) {
-  const s = sqls.find((q) => marker.test(q)) ?? "";
+  // W-2034: a refund draws the wallet only once PAID; the payment part keeps not-VOID
+  const refundPart = /FROM "CustomerRefund" WHERE status = 'PAID'/;
+  const found = sqls.find((q) => marker.test(q)) ?? "";
+  const s = found.replace(refundPart, "");
+  check(
+    `D3 ${name} reads paid refunds ${name.endsWith("-drift") ? "exactly once" : "never"}`,
+    found.split(refundPart).length - 1 === (name.endsWith("-drift") ? 1 : 0),
+  );
   check(
     `D3 ${name} keeps status <> 'VOID'`,
     /status <> 'VOID'/.test(s) && !/status = 'PAID'/.test(s),
