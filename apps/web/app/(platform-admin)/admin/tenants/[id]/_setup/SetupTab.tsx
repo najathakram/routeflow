@@ -30,6 +30,8 @@ export function SetupTab({ tenantId, tenantName, planKey, trialEndsAt }: SetupTe
   const navRef = React.useRef<HTMLDivElement>(null);
   const moved = React.useRef(false);
   const findRef = React.useRef<HTMLInputElement>(null);
+  const putBackRef = React.useRef<HTMLButtonElement>(null);
+  const rootRef = React.useRef<HTMLDivElement>(null);
   const [query, setQuery] = React.useState("");
   const [filter, setFilter] = React.useState<RowFilter>("all");
   const [staged, setStaged] = React.useState<Record<string, Staged>>({});
@@ -37,6 +39,17 @@ export function SetupTab({ tenantId, tenantName, planKey, trialEndsAt }: SetupTe
   const [said, setSaid] = React.useState("");
   const [now, setNow] = React.useState(() => new Date());
   const rows = React.useMemo(() => (snapshot ? buildRows(snapshot) : []), [snapshot]);
+
+  // Discard removes the bar the keyboard was on: focus lands on Put Back, and after Put Back on the first staged switch.
+  const hasDiscarded = discarded !== null;
+  const hadDiscarded = React.useRef(false);
+  React.useEffect(() => {
+    if (hasDiscarded) putBackRef.current?.focus();
+    else if (hadDiscarded.current) {
+      rootRef.current?.querySelector<HTMLElement>("[data-staged] [role=switch]")?.focus();
+    }
+    hadDiscarded.current = hasDiscarded;
+  }, [hasDiscarded]);
 
   // Ctrl K (or Cmd K) focuses Find from anywhere in the tab.
   React.useEffect(() => {
@@ -137,7 +150,13 @@ export function SetupTab({ tenantId, tenantName, planKey, trialEndsAt }: SetupTe
   };
 
   return (
-    <div className="su" data-view={view} data-testid="setup-tab">
+    <div
+      className="su"
+      data-view={view}
+      data-bar={stagedKeys.length > 0 ? "true" : undefined}
+      data-testid="setup-tab"
+      ref={rootRef}
+    >
       <SetupStrip tenantId={tenantId} tenantName={tenantName} facts={facts} />
       <div className="su-cols">
         <aside className="su-secs" aria-label="Setup sections" ref={navRef}>
@@ -173,7 +192,7 @@ export function SetupTab({ tenantId, tenantName, planKey, trialEndsAt }: SetupTe
       <div role="status" className={discarded ? "su-discard" : "su-sr"}>
         {said}
         {discarded ? (
-          <button type="button" className="su-lnk" onClick={putBack}>
+          <button ref={putBackRef} type="button" className="su-lnk" onClick={putBack}>
             Put Back
           </button>
         ) : null}

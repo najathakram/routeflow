@@ -229,7 +229,7 @@ for (const width of [1280, 1366, 1440, 1920]) {
     ).toBe(true);
     if (width === 1440) {
       await shot(page, "1440-02-features");
-      await page.getByRole("switch", { name: "Repeat invoices" }).click();
+      await stageGrant(page);
       await shot(page, "1440-06-grant-staged");
     }
   });
@@ -241,6 +241,9 @@ test("at 1024 the sections sit above the rows and nothing scrolls sideways", asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
+  const sections = await page.getByRole("navigation", { name: "Sections" }).boundingBox();
+  const firstRow = await page.locator(".su-row").first().boundingBox();
+  expect(sections!.y + sections!.height).toBeLessThanOrEqual(firstRow!.y);
   await shot(page, "1024-02-features");
 });
 
@@ -260,9 +263,24 @@ test("at 390 an exception's end date is not cut and nothing scrolls sideways", a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );
-  await page.getByRole("switch", { name: "Repeat invoices" }).click();
+  await stageGrant(page);
   await shot(page, "390-06-grant-staged");
   const bar = await page.getByRole("region", { name: "Unsaved changes" }).boundingBox();
   expect(bar!.x).toBeGreaterThanOrEqual(0);
   expect(bar!.x + bar!.width).toBeLessThanOrEqual(390);
+  // the bar never covers the staged sentence or the unanswered end question
+  const q = await page.getByRole("group", { name: "Give free until" }).boundingBox();
+  expect(q!.y + q!.height).toBeLessThanOrEqual(bar!.y);
 });
+
+/** Stages the grant, brings its row to the top and checks the end question is open with nothing preselected. */
+async function stageGrant(page: Page) {
+  await page.getByRole("switch", { name: "Repeat invoices" }).click();
+  await page
+    .locator('[data-key="recurring_invoices"]')
+    .evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const group = page.getByRole("group", { name: "Give free until" });
+  await expect(group).toBeVisible();
+  await expect(group.locator('[aria-pressed="true"]')).toHaveCount(0);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+}

@@ -12,7 +12,9 @@ interface Props {
 export function UnsavedBar({ count, needAnswer, onDiscard, onReview }: Props) {
   if (count === 0) return null;
   const text = `${count} ${count === 1 ? "change" : "changes"} not saved${
-    needAnswer ? ` · ${needAnswer} needs an answer` : ""
+    needAnswer
+      ? ` · ${needAnswer} ${needAnswer === 1 ? "change needs" : "changes need"} an answer`
+      : ""
   }`;
   return (
     <div className="su-bar" role="region" aria-label="Unsaved changes">

@@ -27,6 +27,16 @@ export function FeatureRow({ row, staged, tenantName, now, onFlip, onEnd, onOpen
   const detailsId = `su-d-${row.key}`;
   const question = needsEnd(row, staged);
   const chosen = staged?.end;
+  // Keyboard focus never falls to the page: choosing an end moves it to Change; Change moves it back to the first choice.
+  const changeRef = React.useRef<HTMLButtonElement>(null);
+  const firstEndRef = React.useRef<HTMLButtonElement>(null);
+  const was = React.useRef(chosen);
+  React.useEffect(() => {
+    if (was.current === undefined && chosen !== undefined) changeRef.current?.focus();
+    else if (was.current !== undefined && chosen === undefined && staged)
+      firstEndRef.current?.focus();
+    was.current = chosen;
+  }, [chosen, staged]);
   return (
     <li className="su-row" data-staged={staged ? "true" : undefined} data-key={row.key}>
       <div className="su-line">
@@ -77,9 +87,10 @@ export function FeatureRow({ row, staged, tenantName, now, onFlip, onEnd, onOpen
               </span>
               {row.normally ? <p className="su-q-h">{row.normally}</p> : null}
               <div className="su-ends">
-                {END_CHOICES.map((c) => (
+                {END_CHOICES.map((c, i) => (
                   <button
                     key={String(c)}
+                    ref={i === 0 ? firstEndRef : undefined}
                     type="button"
                     className="su-end"
                     aria-pressed={false}
@@ -97,7 +108,12 @@ export function FeatureRow({ row, staged, tenantName, now, onFlip, onEnd, onOpen
             </div>
           ) : null}
           {question && chosen !== undefined ? (
-            <button type="button" className="su-lnk" onClick={() => onEnd(row.key, undefined)}>
+            <button
+              ref={changeRef}
+              type="button"
+              className="su-lnk"
+              onClick={() => onEnd(row.key, undefined)}
+            >
               Change
             </button>
           ) : null}

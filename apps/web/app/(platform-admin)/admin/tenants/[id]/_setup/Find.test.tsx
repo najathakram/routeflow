@@ -66,7 +66,15 @@ describe("Find in Setup (W-1954 A2b)", () => {
     expect(screen.getByText("Forecasting")).toBeInTheDocument();
     fireEvent.change(box, { target: { value: "recurring" } });
     fireEvent.click(screen.getByRole("switch", { name: "Repeat invoices" }));
-    expect(screen.getByText("1 change not saved · 1 needs an answer")).toBeInTheDocument();
+    expect(screen.getByText("1 change not saved · 1 change needs an answer")).toBeInTheDocument();
+  });
+
+  it("Cancel (the phone's way out) empties the field", async () => {
+    const box = await open();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    fireEvent.change(box, { target: { value: "recurring" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(box).toHaveValue("");
   });
 
   it("nothing found says so and offers Clear Search; Ctrl K focuses the field", async () => {

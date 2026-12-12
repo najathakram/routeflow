@@ -63,7 +63,7 @@ describe("Features section (W-1954 A2b)", () => {
   it("a grant outside the plan needs an answer, and the bar counts it", async () => {
     await features();
     fireEvent.click(screen.getByRole("switch", { name: "Repeat invoices" }));
-    expect(screen.getByText("1 change not saved · 1 needs an answer")).toBeInTheDocument();
+    expect(screen.getByText("1 change not saved · 1 change needs an answer")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^30 days/ }));
     expect(screen.getByText("1 change not saved")).toBeInTheDocument();
   });
@@ -76,6 +76,21 @@ describe("Features section (W-1954 A2b)", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Discarded 1 change.");
     fireEvent.click(screen.getByRole("button", { name: "Put Back" }));
     expect(screen.getByText("1 change not saved")).toBeInTheDocument();
+  });
+
+  it("keyboard focus lands on a stable target after Discard, an end choice, and Change", async () => {
+    await features();
+    fireEvent.click(screen.getByRole("switch", { name: "Buyer portal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Put Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Put Back" }));
+    expect(document.activeElement).toBe(screen.getByRole("switch", { name: "Buyer portal" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Buyer portal" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Repeat invoices" }));
+    fireEvent.click(screen.getByRole("button", { name: /^30 days/ }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Change" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /^14 days/ }));
   });
 
   it("the live region says the staged sentence", async () => {

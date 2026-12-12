@@ -105,7 +105,8 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
         served,
         status: statusOf(f, def, served),
         note: e ? endedNote(e) : live ? quoted(f.detail.reason) : null,
-        control: f.billing.charged ? "link" : canFlip ? "switch" : "none",
+        control:
+          f.billing.charged || f.source === "ADDON_SKU" ? "link" : canFlip ? "switch" : "none",
         inPlan: f.planGives?.on === true,
         normally: normallyOf(def.label, f),
         isException: live || freeExtra,

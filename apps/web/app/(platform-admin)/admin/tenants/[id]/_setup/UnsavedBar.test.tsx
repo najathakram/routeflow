@@ -11,9 +11,11 @@ describe("UnsavedBar (W-1954 A2b)", () => {
 
   it("says how many are unsaved and how many need an answer", () => {
     render(<UnsavedBar count={2} needAnswer={1} onDiscard={jest.fn()} />);
-    expect(screen.getByText("2 changes not saved · 1 needs an answer")).toBeInTheDocument();
+    expect(screen.getByText("2 changes not saved · 1 change needs an answer")).toBeInTheDocument();
     render(<UnsavedBar count={1} needAnswer={0} onDiscard={jest.fn()} />);
     expect(screen.getByText("1 change not saved")).toBeInTheDocument();
+    render(<UnsavedBar count={3} needAnswer={2} onDiscard={jest.fn()} />);
+    expect(screen.getByText("3 changes not saved · 2 changes need an answer")).toBeInTheDocument();
   });
 
   it("Discard asks the parent; Review and Save is only there when review exists", () => {

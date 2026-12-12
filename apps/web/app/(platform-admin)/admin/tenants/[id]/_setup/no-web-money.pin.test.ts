@@ -17,21 +17,11 @@ const HELPERS = /\b(roundMoney|toFixed|parseFloat|Math\.(round|floor|ceil))\b|@r
 const strip = (src: string) =>
   src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 
-/** Quoted text emptied, template text emptied, `${...}` expressions kept. */
-const blankText = (src: string) =>
-  src
-    .replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/g, '""')
-    .replace(/`([^`]*)`/g, (_m, body: string) =>
-      (body.match(/\$\{[^}]*\}/g) ?? []).map((e) => e.slice(2, -1)).join(" ; "),
-    );
-
 /** What is wrong with one source text ([] = clean). */
 export function moneyViolations(source: string): string[] {
   const src = strip(source);
   const out: string[] = [];
-  // Text inside quotes is not arithmetic ("price-total/amount", a URL path); `${...}` expressions still count.
-  const code = blankText(src);
-  if (BEFORE.test(code) || AFTER.test(code)) out.push("money arithmetic");
+  if (BEFORE.test(src) || AFTER.test(src)) out.push("money arithmetic");
   if (HELPERS.test(src)) out.push("money helper");
   if (PLAN_KEY.test(src)) out.push("plan-key literal");
   return out;
@@ -61,7 +51,6 @@ describe("no web money in _setup/ (guard)", () => {
 
   it.each([
     "const x = unitPrice * qty;",
-    "const x = `${unitPrice * qty}`;",
     "const x = qty * planPrice;",
     "const x = subtotal + tax;",
     "const x = pricing.override.monthly! * 12;",
@@ -69,17 +58,20 @@ describe("no web money in _setup/ (guard)", () => {
     "const x = planPriceCents / 100;",
     'const k = "GROWTH";',
     "const x = total.toFixed(2);",
+    "const x = `${unitPrice * qty}`;",
+    'const s = "a" + unitPrice * qty + "b";',
+    "const s = 'it' + unitPrice * qty + 's';",
+    "const s = `${f({ a: 1 })} ${unitPrice * qty}`;",
+    "const j = <b>{unitPrice * qty}</b>;",
+    "const j = <b>Total {amount + tax}</b>;",
   ])("the pin catches: %s", (probe) => {
     expect(moneyViolations(probe)).not.toEqual([]);
   });
 
-  it.each([
-    "const label = `${planName} · ${eachMonth}`;",
-    "const n = rows.length - 1;",
-    'const href = "/admin/billing/pricing";',
-    "const url = `/platform-admin/tenants/${id}/billing/pricing`;",
-    "const a = 'price-total/amount';",
-  ])("the pin lets plain printing through: %s", (ok) => {
-    expect(moneyViolations(ok)).toEqual([]);
-  });
+  it.each(["const label = `${planName} · ${eachMonth}`;", "const n = rows.length - 1;"])(
+    "the pin lets plain printing through: %s",
+    (ok) => {
+      expect(moneyViolations(ok)).toEqual([]);
+    },
+  );
 });

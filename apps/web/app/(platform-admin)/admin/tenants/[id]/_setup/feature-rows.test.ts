@@ -76,6 +76,17 @@ describe("feature rows (W-1954 A2b)", () => {
     expect(locked.control).toBe("none");
   });
 
+  it("a free extra is read-only like a charged one: a link to Plan and price, no switch", () => {
+    const free = buildRows({
+      ...SNAPSHOT,
+      effective: SNAPSHOT.effective.map((r) =>
+        r.key === "forecasting" ? { ...r, billing: { charged: false } } : r,
+      ),
+    }).find((r) => r.key === "forecasting")!;
+    expect(free.control).toBe("link");
+    expect(free.isException).toBe(true);
+  });
+
   it("Exceptions lists current exceptions and, apart, the ones that ended; counts match the strip", () => {
     const f = filterRows(rows, "exceptions");
     expect(f.current.map((r) => r.key).sort()).toEqual(["buyer_portal", "commissions"]);

@@ -25,6 +25,11 @@ export const Find = React.forwardRef<
           }
         }}
       />
+      {value ? (
+        <button type="button" className="su-cancel" onClick={() => onChange("")}>
+          Cancel
+        </button>
+      ) : null}
     </div>
   );
 });
