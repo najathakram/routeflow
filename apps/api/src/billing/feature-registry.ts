@@ -23,7 +23,12 @@
 // Feature grants v2 brief C: `import type` only — never a value import — @routeflow/types'
 // entry point is raw TS with no build step; a value import would crash `node dist/main.js`
 // (see no-runtime-workspace-imports.spec.ts). FeatureLifecycle is brief A's shared contract type.
-import type { FeatureIncomplete, FeatureLifecycle, FeatureNature } from "@routeflow/types";
+import type {
+  FeatureIncomplete,
+  FeatureLifecycle,
+  FeatureNature,
+  SettingEditableBy,
+} from "@routeflow/types";
 
 export type FeatureKind = "boolean" | "limit" | "metered";
 export type FeatureArea =
@@ -128,7 +133,12 @@ export interface FeatureDef {
   requires?: { allOf?: readonly string[]; anyOf?: readonly string[] };
   conflicts?: readonly string[];
   meter?: string;
-  config?: { fallbackMode: "unset" | "off"; modes: Record<string, FeatureConfigMode> };
+  config?: {
+    fallbackMode: "unset" | "off";
+    /** Who can change the way (W-1962 Q1); pinned equal to the shared settings row by setting-editable-by.parity.spec.ts. */
+    editableBy: SettingEditableBy;
+    modes: Record<string, FeatureConfigMode>;
+  };
 }
 
 /** Shared text for the seven `RequirePlanFlag` rows that ship dark under the 2026-08-23 rollout. */
@@ -478,6 +488,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     requires: { allOf: ["flag.returns"] },
     config: {
       fallbackMode: "unset",
+      editableBy: "platform",
       modes: {
         unset: { label: "Not configured (feature ungranted)", available: true, settings: [] },
         standard: {
@@ -1289,6 +1300,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     defaultGranted: true,
     config: {
       fallbackMode: "unset",
+      editableBy: "platform",
       modes: {
         unset: { label: "Not configured (today's behavior)", available: true, settings: [] },
         child_skus: {
@@ -1359,6 +1371,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // write-through and the recipe routes on for the tenant; the owner flips it per tenant.
     config: {
       fallbackMode: "off",
+      editableBy: "platform",
       modes: {
         off: { label: "Off (today's behavior)", available: true, settings: [] },
         on: { label: "On", available: true, settings: [] },
@@ -1394,6 +1407,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // IF-1S switch: read only by isInvoiceLed (invoices/invoice-led.ts); the mode is never a tenant setting.
     config: {
       fallbackMode: "off",
+      editableBy: "platform",
       modes: {
         off: { label: "Off (today's behavior)", available: true, settings: [] },
         on: { label: "On", available: true, settings: [] },
@@ -1431,6 +1445,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // TenantFeatureConfig's `@@unique([tenantId, featureKey])`, not an OR of requirements).
     config: {
       fallbackMode: "unset",
+      editableBy: "platform",
       modes: {
         unset: {
           label: "Not configured (today's behavior)",
@@ -1500,6 +1515,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // otherwise; the registry's mode schema stays allOf-only); the ship and in-store modes need none.
     config: {
       fallbackMode: "unset",
+      editableBy: "tenant",
       modes: {
         unset: {
           label: "Not configured (today's behavior)",
@@ -1561,6 +1577,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // only, never this value.
     config: {
       fallbackMode: "unset",
+      editableBy: "tenant",
       modes: {
         unset: {
           label: "Not configured (today's behavior)",
@@ -1599,6 +1616,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // SA-1032: no row (or "on") keeps today's behavior; "off" stops new pricing and edits only.
     config: {
       fallbackMode: "unset",
+      editableBy: "platform",
       modes: {
         unset: {
           label: "Not configured (today's behavior)",
@@ -1639,6 +1657,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     // until the tenant's mode is "on" AND LEGACY_IMPORT_ENABLED is "true" (OpeningItemsService.requireOn).
     config: {
       fallbackMode: "unset",
+      editableBy: "platform",
       modes: {
         unset: {
           label: "Not configured (off)",

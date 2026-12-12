@@ -9,8 +9,6 @@
  *    any of these handlers is a red spec until it gets a row);
  *  - the userPref rows are the preference allow-list.
  */
-import { Test } from "@nestjs/testing";
-import { ConfigService } from "@nestjs/config";
 import * as fs from "fs";
 import * as path from "path";
 import {
@@ -23,14 +21,8 @@ import {
   validateSettingsRegistry,
   type SettingRow,
 } from "@routeflow/types";
-import { SettingsController } from "./settings.controller";
-import { SystemConfigService } from "./system-config.service";
-import { QuickKeysSettingsService } from "./quick-keys-settings.service";
-import { QuickKeysRankCache } from "./quick-keys-rank.cache";
-import { PrismaService } from "../prisma/prisma.service";
-import { EmailService } from "../email/email.service";
-import { EncryptionService } from "../common/encryption.service";
-import { createMockPrisma } from "../testing/prisma-mock";
+import { POLICY_REGISTRY } from "../policy/policy-registry";
+import { driveSettingsWriters } from "../testing/drive-settings-writers";
 import { PREFERENCE_KEYS } from "../users/dto/update-preferences.dto";
 import { NAV_LAYOUT_CONFIG_KEY } from "./nav-layout-settings";
 import { INVOICE_CC_AUTOMATIC_CONFIG_KEY, INVOICE_CC_RECIPIENTS_CONFIG_KEY } from "./invoice-cc";
@@ -55,6 +47,7 @@ import { INVOICE_START_MODE_CONFIG_KEY } from "./invoice-start-mode";
 const row = (over: Partial<SettingRow>): SettingRow => ({
   key: "x.y",
   home: "systemConfig",
+  editableBy: "tenant",
   kind: "config",
   status: "live",
   screen: "/settings?tab=profile",
@@ -173,26 +166,29 @@ describe("settings registry — rules", () => {
     }
   });
 
-  it("seeds the policy rows by the SA's camelCase names; only the credit and payment-method rows are still pending #1337", () => {
+  it("seeds a row for every policy key plus the two credit rows; only the credit rows still wait on #1337, the rest without a screen wait on their screen (F9)", () => {
     const policy = SETTINGS_REGISTRY.filter((r) => r.home === "policy");
-    expect(policy.map((r) => r.key).sort()).toEqual([
-      "credit.enforceDelivery",
-      "credit.enforceNewOrders",
-      "invoicing.defaultPaymentMethod",
-      "invoicing.paymentMethods",
+    expect(policy.map((r) => r.key).sort()).toEqual(
+      [
+        "credit.enforceDelivery",
+        "credit.enforceNewOrders",
+        ...POLICY_REGISTRY.map((e) => e.key),
+      ].sort(),
+    );
+    // The policy store has landed. Rows with a customer screen are live; the credit rows have no store key yet.
+    const live = [
       "notifications.staffOrderEmail",
       "orders.buyerOversell",
-    ]);
-    // W-1474 R3: the two payment-method keys wait for their Settings screen (R4w), like the credit rows.
-    const pending = (k: string) =>
-      k.startsWith("credit.") ||
-      k === "invoicing.paymentMethods" ||
-      k === "invoicing.defaultPaymentMethod";
+      "orders.buyerBackorderVisibility",
+      "orders.packingSlipAllPaths",
+    ];
     for (const r of policy) {
-      expect(r).toMatchObject({
-        status: pending(r.key) ? "pending #1337" : "live",
-        kind: "behaviour",
-      });
+      const want = r.key.startsWith("credit.enforce")
+        ? "pending #1337"
+        : live.includes(r.key)
+          ? "live"
+          : "pending screen";
+      expect(r).toMatchObject({ status: want, kind: "behaviour" });
     }
   });
 
@@ -227,89 +223,20 @@ describe("settings registry — rules", () => {
   });
 });
 
+describe("settings registry — who can change it (W-1962 W1a)", () => {
+  it("every row says who can change it", () => {
+    const bad = SETTINGS_REGISTRY.filter(
+      (r) => r.editableBy !== "tenant" && r.editableBy !== "platform",
+    ).map((r) => r.key);
+    expect(bad).toEqual([]);
+  });
+});
+
 describe("settings registry — every SystemConfig key the settings writers write is registered", () => {
-  let controller: SettingsController;
-  const written = new Set<string>();
+  let written: Set<string>;
 
   beforeAll(async () => {
-    const prisma = createMockPrisma();
-    const sc = prisma.forTenant().systemConfig as any;
-    sc.findFirst.mockResolvedValue(null);
-    sc.findMany.mockResolvedValue([]);
-    sc.create.mockImplementation(async ({ data }: any) => {
-      written.add(data.key);
-    });
-    const mod = await Test.createTestingModule({
-      controllers: [SettingsController],
-      providers: [
-        SystemConfigService,
-        {
-          provide: EncryptionService,
-          useValue: { encrypt: (v: string) => v, decrypt: (v: string) => v },
-        },
-        { provide: ConfigService, useValue: { get: jest.fn() } },
-        { provide: PrismaService, useValue: prisma },
-        { provide: EmailService, useValue: { isEmailConfigured: jest.fn(async () => true) } },
-        QuickKeysSettingsService,
-        QuickKeysRankCache,
-      ],
-    }).compile();
-    controller = mod.get(SettingsController);
-
-    await controller.updateSettings({
-      taxRate: 5,
-      logoUrl: "u",
-      receiptFooter: "Thank you",
-      listDefaultPageSize: 100, // IF-9b
-      // Every other field the handler accepts is NOT tenant-editable: none may reach SystemConfig.
-      // businessName and email are refused outright since B1231 (settings.controller.spec pins that).
-      ownerName: "o",
-      street: "s",
-      city: "c",
-      state: "st",
-      zip: "z",
-      phone: "p",
-    });
-    await controller.updateEmailSettings({
-      fromName: "a",
-      fromEmail: "a@example.com",
-      smtpHost: "h",
-      smtpPort: 587,
-      smtpUser: "u",
-      smtpPassword: "p",
-      smtpSecure: true,
-    });
-    await controller.updateAnthropicSettings({ apiKey: "k" });
-    await controller.updateRouteSettings({
-      serviceTimeMinutes: 10,
-      defaultStartTime: "08:00",
-      averageSpeedKmh: 40,
-      depotLat: 1,
-      depotLng: 2,
-    });
-    await controller.updateInvoiceSettings({
-      defaultTerms: "Net 30",
-      hideOriginalPrice: true,
-      hideBarcodes: true,
-      hidePerPiece: true,
-      hideAmountPaid: true,
-      hideBalanceDue: true,
-      showAccountBalance: true,
-      hideSectionSubtotals: true,
-      showCategorySummary: true,
-      hideDueTerms: true,
-      showPaymentInstructions: true,
-      footerText: "Thank you",
-      depositDefaultPercent: 10,
-      depositCollectAtOrder: true,
-    } as any);
-    await controller.updateMarginConfig({
-      costingMethod: "LAST_COST",
-      defaultMarginFloor: 10,
-      categoryFloors: { SNACKS: 20 },
-    });
-    await controller.updateRemittanceConfig({ payToName: "x" } as any);
-    await controller.updatePricingTierLabels({ tier1: "Retail" } as any);
+    written = await driveSettingsWriters();
   });
 
   it("writes EVERY invoice layout key and the footer text (a key the controller loop misses fails here)", () => {
