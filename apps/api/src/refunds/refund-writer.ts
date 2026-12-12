@@ -1,5 +1,10 @@
 import { randomUUID, createHash } from "crypto";
-import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  NotFoundException,
+} from "@nestjs/common";
 import type { AuditRef, CustomerRefundStatus } from "@routeflow/types";
 import { isWholeCents, roundMoney } from "@routeflow/pricing";
 import { requestAuditActor } from "../audit/request-actor";
@@ -351,10 +356,13 @@ export async function decideRefundInTx(
   } as RecordRefundInput;
   const source = await lockSource(tx, i);
   await assertRefundEligible(tx, { source, amount, now: await dbClockNow(tx) }).catch((e) => {
-    // Section 1: at approval, a credit that was spent, frozen, voided or expired is one answer.
-    const code =
-      e instanceof ConflictException ? (e.getResponse() as { code?: string }).code : null;
-    throw code === API_ERROR_CODES.REFUND_NOT_AVAILABLE ? refundCreditChanged() : e;
+    // Section 1: at approval, a credit that was spent, frozen, voided, expired or capped is one answer.
+    const code = e instanceof HttpException ? (e.getResponse() as { code?: string }).code : null;
+    const changed: unknown[] = [
+      API_ERROR_CODES.REFUND_NOT_AVAILABLE,
+      API_ERROR_CODES.REFUND_REQUEST_INVALID, // its amount was valid when asked for
+    ];
+    throw changed.includes(code) ? refundCreditChanged() : e;
   });
   return payOutInTx(tx, row, {
     paidById: input.decidedById,

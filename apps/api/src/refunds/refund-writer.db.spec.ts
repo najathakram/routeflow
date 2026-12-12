@@ -389,6 +389,44 @@ describeDb("SA-1552 PR1: the one refund writer (real Postgres)", () => {
     expect(rows.map((r) => r.status)).toEqual(["REQUESTED", "REQUESTED", "REQUESTED"]);
   });
 
+  it("approving more than a note is worth now (it was capped since) is the same 409 and stays REQUESTED", async () => {
+    const w = await world();
+    const n = await note(w, 50, { invoiceId: null });
+    const r = await pay(w, ask(w, "CREDIT_NOTE", n.id, { amount: 40, selfApprove: false }));
+    await raw.creditNote.update({ where: { id: n.id }, data: { amount: 10 } });
+    const approve = { decision: "APPROVE", decidedById: "user-boss", reason: "ok" } as const;
+    await refused(
+      run(w, () => decideRefund(svc, { tenantId: w.tenantId, refundId: r.id, ...approve })),
+      ConflictException,
+      API_ERROR_CODES.REFUND_CREDIT_CHANGED,
+    );
+    expect((await refundRows(w.tenantId)).map((x) => x.status)).toEqual(["REQUESTED"]);
+  });
+
+  it("a decision made for another drawer than the request's is a 409 and nothing moves", async () => {
+    const w = await world();
+    const ap = await advance(w);
+    const r = await pay(w, ask(w, "ADVANCE", ap.id, { registerKey: "t1", selfApprove: false }));
+    await refused(
+      run(w, () =>
+        svc.tenantTransaction((tx: any) =>
+          decideRefundInTx(tx, {
+            tenantId: w.tenantId,
+            customerId: w.customerId,
+            refundId: r.id,
+            registerKey: "t2",
+            decision: "APPROVE",
+            decidedById: "user-boss",
+            reason: "ok",
+          }),
+        ),
+      ),
+      ConflictException,
+      API_ERROR_CODES.REFUND_NOT_AVAILABLE,
+    );
+    expect(await balanceOf(ap.id)).toBe("100");
+  });
+
   it("the audit rows name the support admin and the role of an impersonating request, and SYSTEM when there is no request", async () => {
     const w = await world();
     const ap = await advance(w);
