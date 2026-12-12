@@ -55,13 +55,18 @@ function setup() {
   );
   return { invalidate, onClose };
 }
+// W-2012: Apply stays off until a price is changed.
+const change = () => fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "40" } });
 const applyBulk = () => {
+  change();
   fireEvent.click(screen.getByLabelText(/All invoices for/));
   fireEvent.click(screen.getByRole("button", { name: /Apply price changes/ }));
 };
 /** SINGLE is the panel's default scope: no radio click, straight to Apply. */
-const applySingle = () =>
+const applySingle = () => {
+  change();
   fireEvent.click(screen.getByRole("button", { name: /Apply price changes/ }));
+};
 const invalidatedInvoices = (spy: jest.SpyInstance) =>
   spy.mock.calls.some(
     ([f]) => JSON.stringify((f as any)?.queryKey) === JSON.stringify(["invoices"]),

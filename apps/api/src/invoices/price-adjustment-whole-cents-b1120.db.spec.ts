@@ -362,7 +362,8 @@ describeDb("price adjustments keep whole-cent unit prices and exact line totals 
     expect(b.lines[0]).toMatchObject({ unitPrice: "8.36", subtotal: "25.08" });
     expect([a.invoice.total, b.invoice.total]).toEqual(["50.16", "25.08"]);
 
-    await bulk(s, 8.355);
+    // W-2012: the source already holds 8.36, so the repeat refuses and changes nothing
+    await expect(bulk(s, 8.355)).rejects.toThrow("No price was changed");
     expect(await Promise.all(s.rows.map((r) => stored(r.invoiceId)))).toEqual([a, b]);
   });
 

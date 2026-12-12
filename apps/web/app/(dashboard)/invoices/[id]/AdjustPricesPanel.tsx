@@ -105,16 +105,21 @@ export function AdjustPricesPanel({
   const [failure, setFailure] = React.useState<PriceAdjustmentFailure | null>(null);
   const hasSubCentPrice = items.some((it) => subCentPrice(prices[it.id]) != null);
 
+  // W-2012: send only the lines staff changed (whole cents); a blank box keeps the old price, a typed 0 is 0.
+  const changed = items.flatMap((it) => {
+    const typed = prices[it.id]?.trim();
+    const n = typed ? parseFloat(typed) : NaN;
+    return Number.isNaN(n) || roundMoney(n) === roundMoney(Number(it.unitPrice))
+      ? []
+      : [{ itemId: it.id, newUnitPrice: n }];
+  });
+
   function handleSave() {
-    if (hasSubCentPrice) return; // B1120: the button is disabled too; never send a sub-cent price
+    if (hasSubCentPrice || changed.length === 0) return; // B1120: the button is disabled too; never send a sub-cent price
     setFailure(null);
     const dto = {
       id: invoice.id,
-      items: items.map((it) => ({
-        itemId: it.id,
-        newUnitPrice:
-          parseFloat(prices[it.id] ?? String(Number(it.unitPrice))) || Number(it.unitPrice),
-      })),
+      items: changed,
       scope,
       ...(scope === "ALL_CUSTOMER_SINCE" ? { sinceDate } : {}),
     };
@@ -262,7 +267,7 @@ export function AdjustPricesPanel({
         <Button
           size="sm"
           onClick={handleSave}
-          disabled={hasSubCentPrice}
+          disabled={hasSubCentPrice || changed.length === 0}
           loading={adjust.isPending}
           leftIcon={<SlidersHorizontal className="h-3.5 w-3.5" />}
         >

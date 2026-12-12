@@ -98,8 +98,7 @@ describe("AdjustPricesPanel: whole-cent unit prices only (B1120)", () => {
     ["8.36", 8.36],
     ["9.99", 9.99],
     ["19.9", 19.9],
-    ["0", 10], // an unchanged-or-zero field falls back to the current price, exactly as before
-    ["", 10], // blank: the current price
+    ["0", 0], // W-2012 (W-2023): a typed 0 is sent as 0
   ])("the whole-cent entry %p is sent as %p", async (typed, sent) => {
     setup();
     type(0, typed);
@@ -110,15 +109,18 @@ describe("AdjustPricesPanel: whole-cent unit prices only (B1120)", () => {
     expect(post.mock.calls[0][1].items[0]).toEqual({ itemId: "l1", newUnitPrice: sent });
   });
 
-  it("the untouched panel (every line prefilled with its current price) saves as before", async () => {
+  it("blank keeps the old price: nothing is sent for it, and Apply stays off with no change", () => {
     setup();
-    expect(apply()).toBeEnabled();
-    fireEvent.click(apply());
+    expect(apply()).toBeDisabled(); // W-2012: nothing changed
+    type(0, "");
+    expect(apply()).toBeDisabled();
+  });
 
+  it("W-2012: only the lines staff changed are sent", async () => {
+    setup();
+    type(1, "17.34");
+    fireEvent.click(apply());
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
-    expect(post.mock.calls[0][1].items).toEqual([
-      { itemId: "l1", newUnitPrice: 10 },
-      { itemId: "l2", newUnitPrice: 20 },
-    ]);
+    expect(post.mock.calls[0][1].items).toEqual([{ itemId: "l2", newUnitPrice: 17.34 }]);
   });
 });

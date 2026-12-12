@@ -595,6 +595,42 @@ function logPartial(what: string, applied: string[], failingId: string, error: u
 }
 
 /**
+ * W-2012: a bulk price change copies only the lines staff CHANGED (whole cents vs the stored price).
+ * `byLine` prices the source invoice by line id (a second line of the same product keeps its price);
+ * `byProduct` is what other invoices get. Refuses before any write: nothing changed, or one product
+ * given two different new prices.
+ */
+export function bulkChangedPrices(
+  items: ReadonlyArray<{
+    id: string;
+    productId: string | null;
+    unitPrice: unknown;
+    description?: string | null;
+  }>,
+  requested: ReadonlyMap<string, number>,
+): { byLine: Map<string, number>; byProduct: Map<string, number> } {
+  const byLine = new Map<string, number>();
+  const byProduct = new Map<string, number>();
+  for (const li of items) {
+    const asked = requested.get(li.id);
+    if (asked === undefined || roundMoney(asked) === roundMoney(Number(li.unitPrice))) continue;
+    byLine.set(li.id, asked);
+    if (!li.productId) continue;
+    const had = byProduct.get(li.productId);
+    if (had !== undefined && roundMoney(had) !== roundMoney(asked)) {
+      throw new BadRequestException(
+        `${li.description || "A product"} has two different new prices on this invoice. Use one price per product, then try again.`,
+      );
+    }
+    byProduct.set(li.productId, asked);
+  }
+  if (byLine.size === 0) {
+    throw new BadRequestException("No price was changed. Change a price first, then apply it.");
+  }
+  return { byLine, byProduct };
+}
+
+/**
  * SA-651 MED-1 (b): the bulk run itself, one invoice at a time after the pre-flight passed. `apply` re-prices
  * ONE invoice and calls `onCommitted` the moment its transaction has committed (before the post-commit
  * commission and order syncs), so only a refusal from the tx re-judge or the Invoice lock is treated as one.
