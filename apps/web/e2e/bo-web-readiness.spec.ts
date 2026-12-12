@@ -209,7 +209,7 @@ for (const vp of VIEWPORTS) {
           .getByRole("button", { name: /details/i }),
       ).toHaveCount(0);
       const link = page.getByRole("link", { name: /^Choose how .* sells$/ });
-      await expect(link).toHaveAttribute("href", /tab=features&focus=capabilities/);
+      await expect(link).toHaveAttribute("href", /tab=setup&focus=capabilities/);
       const height = (await link.boundingBox())?.height ?? 0;
       expect(height).toBeGreaterThanOrEqual(vp.width < 768 ? 44 : 24);
       // no amber text anywhere on the card
@@ -224,19 +224,17 @@ for (const vp of VIEWPORTS) {
       expect(requested.filter((u) => /business-capabilities/.test(u)).length).toBeGreaterThan(0);
     });
 
-    test("Choose opens the Features tab and lands on the capabilities control", async ({
-      page,
-    }) => {
+    test("Choose opens the Setup tab and lands on the capabilities control", async ({ page }) => {
       await gotoOverview(page, { caps: CAPS_UNSET, hasAdmin: false });
       await page.getByRole("link", { name: /^Choose how .* sells$/ }).click();
-      await expect(page).toHaveURL(/tab=features/);
+      await expect(page).toHaveURL(/tab=setup/);
       const target = page.locator('[data-focus-target="capabilities"]');
       await expect(target).toHaveCount(1);
       await expect(target).toBeFocused();
       await landsInMain(page, '[data-focus-target="capabilities"]').toBe(true);
       // the one-shot param is gone, the tab stays
       await expect(page).not.toHaveURL(/focus=/);
-      await expect(page).toHaveURL(/tab=features/);
+      await expect(page).toHaveURL(/tab=setup/);
     });
 
     test("Create admin scrolls main to the Admin Account card and focuses it, with no reload", async ({

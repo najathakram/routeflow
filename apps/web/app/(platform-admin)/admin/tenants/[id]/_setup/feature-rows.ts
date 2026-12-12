@@ -1,4 +1,5 @@
 import type { EffectiveFeature, FeatureCategory, FeatureRegistryRow } from "@routeflow/types";
+import { modeLabel, modeSourceLabel } from "../_features/mode-utils";
 import { formatDate } from "./setup-facts";
 import type { SetupSnapshot } from "./types";
 
@@ -26,6 +27,8 @@ export interface RowModel {
   normally: string | null;
   isException: boolean;
   ended: boolean;
+  /** The live exception on this row, if any: what a save would clear. */
+  override: "GRANT" | "DENY" | null;
 }
 
 const GROUPS: Partial<Record<FeatureCategory, string>> = {
@@ -49,6 +52,10 @@ function endedNote(e: SetupSnapshot["recentlyEnded"][number]): string {
 }
 
 function statusOf(f: EffectiveFeature, def: FeatureRegistryRow, served: boolean): string {
+  // A setting with modes is not on or off: it says the mode that is applied, from the stored value (B1132).
+  if (def.config && f.mode) {
+    return `${modeLabel(def.config.modes, f.mode.effective)} · ${modeSourceLabel(f.mode)}`;
+  }
   const route = f.includedIn?.[0];
   if (f.state === "needs_setup") {
     return def.setupSetting ? `On · needs setup: ${def.setupSetting}` : "On · needs setup";
@@ -111,6 +118,8 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
         normally: normallyOf(def.label, f),
         isException: live || freeExtra,
         ended: !!e,
+        override:
+          f.source === "OVERRIDE_GRANT" ? "GRANT" : f.source === "OVERRIDE_DENY" ? "DENY" : null,
       },
     ];
   });

@@ -24,7 +24,7 @@ const WIDTHS = [
 ] as const;
 const TABS = [
   ["overview", "Overview"],
-  ["features", "Features"],
+  ["setup", "Setup"],
   ["billing", "Plan & billing"],
   ["details", "Business details"],
   ["history", "History"],
@@ -79,7 +79,7 @@ test("WP10 old tab links open the new tab and the URL is rewritten", async ({ pa
   await gotoTestTenant(page, "overview", SLUG);
   const base = page.url().split("?")[0];
   for (const [old, next] of [
-    ["setup", "features"],
+    ["addons", "setup"],
     ["config", "details"],
     ["snapshots", "history"],
     ["audit", "history"],

@@ -75,6 +75,8 @@ describe("Find in Setup (W-1954 A2b)", () => {
     fireEvent.change(box, { target: { value: "recurring" } });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(box).toHaveValue("");
+    // Cancel removes itself; focus goes to the field, never to the page
+    expect(box).toHaveFocus();
   });
 
   it("nothing found says so and offers Clear Search; Ctrl K focuses the field", async () => {

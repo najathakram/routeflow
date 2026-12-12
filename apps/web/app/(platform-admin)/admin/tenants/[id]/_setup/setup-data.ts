@@ -32,6 +32,8 @@ export async function loadSetup(tenantId: string): Promise<SetupSnapshot> {
   return {
     effective: read.effective,
     recentlyEnded: read.recentlyEnded ?? [],
+    inputsHash: read.inputsHash ?? null,
+    endingSoonDays: read.windows?.endingSoonDays ?? 7,
     registry,
     pricing,
     template,

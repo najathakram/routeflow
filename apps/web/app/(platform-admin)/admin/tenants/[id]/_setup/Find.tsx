@@ -4,8 +4,8 @@ import { Search } from "lucide-react";
 /** Find in Setup: a field on top of the section list. Escape and Clear empty it and keep focus in it; Ctrl K focuses it. */
 export const Find = React.forwardRef<
   HTMLInputElement,
-  { value: string; onChange: (v: string) => void }
->(function Find({ value, onChange }, ref) {
+  { value: string; onChange: (v: string) => void; onCancel: () => void }
+>(function Find({ value, onChange, onCancel }, ref) {
   return (
     <div className="su-find">
       <Search className="su-ic" aria-hidden />
@@ -26,7 +26,7 @@ export const Find = React.forwardRef<
         }}
       />
       {value ? (
-        <button type="button" className="su-cancel" onClick={() => onChange("")}>
+        <button type="button" className="su-cancel" onClick={onCancel}>
           Cancel
         </button>
       ) : null}

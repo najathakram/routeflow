@@ -4,7 +4,6 @@ interface Props {
   count: number;
   needAnswer: number;
   onDiscard: () => void;
-  /** The review comes with A2c; until then the bar has no Review and Save (no dead button). */
   onReview?: () => void;
 }
 
@@ -23,7 +22,7 @@ export function UnsavedBar({ count, needAnswer, onDiscard, onReview }: Props) {
         Discard
       </button>
       {onReview ? (
-        <button type="button" className="su-btn su-primary" onClick={onReview}>
+        <button type="button" data-review className="su-btn su-primary" onClick={onReview}>
           Review and Save
         </button>
       ) : null}

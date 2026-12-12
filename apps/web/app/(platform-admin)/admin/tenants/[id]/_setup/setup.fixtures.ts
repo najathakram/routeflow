@@ -169,6 +169,8 @@ export const ENDED: EndedFeatureOverride[] = [
 export const SNAPSHOT: SetupSnapshot = {
   effective: EFFECTIVE,
   recentlyEnded: ENDED,
+  inputsHash: "hash-before-0001",
+  endingSoonDays: 7,
   registry: REGISTRY,
   pricing: PRICING,
   template: { label: "Wholesale distributor", configured: true },

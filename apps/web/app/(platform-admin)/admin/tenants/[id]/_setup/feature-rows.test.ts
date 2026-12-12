@@ -1,5 +1,5 @@
 import { buildRows, filterRows } from "./feature-rows";
-import { SNAPSHOT } from "./setup.fixtures";
+import { eff, reg, SNAPSHOT } from "./setup.fixtures";
 
 const rows = buildRows(SNAPSHOT);
 const row = (key: string) => rows.find((r) => r.key === key)!;
@@ -93,5 +93,54 @@ describe("feature rows (W-1954 A2b)", () => {
     expect(f.ended.map((r) => r.key)).toEqual(["recurring_invoices"]);
     expect(filterRows(rows, "on").current.map((r) => r.key)).toHaveLength(3);
     expect(filterRows(rows, "off").current.map((r) => r.key)).toHaveLength(2);
+  });
+});
+
+// B1132 (bundled): after a business profile is applied, the "Where orders go" row says the mode that was applied,
+// from the stored mode, not "Off" and not the plan default.
+describe("a setting row after a profile is applied (B1132)", () => {
+  const MODES = [
+    { key: "unset", label: "Not configured (today's behavior)", lifecycle: "ga" },
+    { key: "delivery", label: "Own delivery", lifecycle: "ga" },
+    { key: "ship", label: "Ship by carrier", lifecycle: "ga" },
+  ];
+  const snap = (mode: {
+    value: string;
+    effective: string;
+    source: "TENANT" | "REGISTRY_DEFAULT";
+  }) => ({
+    ...SNAPSHOT,
+    registry: [
+      ...SNAPSHOT.registry,
+      reg("fulfilment_model", "Where orders go", {
+        config: { fallbackMode: "unset", modes: MODES },
+        grant: { override: false, plan: false, mode: true },
+      } as never),
+    ],
+    effective: [
+      ...SNAPSHOT.effective,
+      eff("fulfilment_model", {
+        served: false,
+        state: "off",
+        why: "none",
+        actions: [],
+        mode: { ...mode, allowed: ["delivery", "ship"], blocked: [] },
+      }),
+    ],
+  });
+  const find = (s: ReturnType<typeof snap>) =>
+    buildRows(s).find((r) => r.key === "fulfilment_model")!;
+
+  it("says the applied mode and where it came from; no switch", () => {
+    const r = find(snap({ value: "ship", effective: "ship", source: "TENANT" }));
+    expect(r.status).toBe("Ship by carrier · Set for this business");
+    expect(r.control).toBe("none");
+  });
+
+  it("a mode nobody set says so, in the registry's own words", () => {
+    const r = find(snap({ value: "unset", effective: "unset", source: "REGISTRY_DEFAULT" }));
+    expect(r.status).toBe(
+      "Not configured (today's behavior) · Default (not set for this business)",
+    );
   });
 });

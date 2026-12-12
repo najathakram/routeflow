@@ -40,6 +40,15 @@ describe("buildFacts (W-1954 A2a)", () => {
     expect(at(null)).toBe(0);
   });
 
+  it("the window is the server's number, not a web constant", () => {
+    const within = (endingSoonDays: number) =>
+      buildFacts({ ...SNAPSHOT, endingSoonDays }, { planKey: "GROWTH", trialEndsAt: null }, NOW)
+        .exceptions.endingThisWeek;
+    expect(within(2)).toBe(0); // the fixture's exception ends in 3 days
+    expect(within(3)).toBe(1);
+    expect(within(30)).toBe(1);
+  });
+
   it("prints server prices only: the special price is the override, none when null", () => {
     expect(facts.planName).toBe("Growth");
     expect(facts.eachMonth).toBe("$99.00");
