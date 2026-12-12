@@ -5,7 +5,7 @@ import { safeTextBodyCopy } from "./safe-text-error-copy";
 import { markReadOnlyRefused } from "./read-only-gate";
 import { markReadOnlyToasted } from "./read-only-refusal";
 import type { SubscriptionView } from "@routeflow/types";
-import { readOnlyCopyForView } from "./read-only-copy";
+import { readOnlyCopy, readOnlyCopyForView } from "./read-only-copy";
 import { ownsBillingBanner, payNowOffer } from "./subscription-banner-state";
 
 const onBillingPage = (): boolean =>
@@ -18,6 +18,18 @@ const onBillingPage = (): boolean =>
  * code/status, B980) on top of the page's own sentence.
  */
 type ToastFn = (opts: Omit<ToastData, "id">) => unknown;
+
+/** W-1960: the owner's read-only sentence, used only if the composed copy cannot be built (never the 403's text). */
+const READ_ONLY_FALLBACK_TITLE =
+  "This workspace is currently in read-only mode. You can view records, but changes and new transactions are temporarily unavailable.";
+
+const readOnlyFallbackTitle = (): string => {
+  try {
+    return readOnlyCopy({}).sentence || READ_ONLY_FALLBACK_TITLE;
+  } catch {
+    return READ_ONLY_FALLBACK_TITLE;
+  }
+};
 
 export function handleMutationError(
   error: unknown,
@@ -83,40 +95,54 @@ export function handleMutationError(
     const isAdmin = readOnlyState?.isAdmin?.() ?? true;
     readOnlyState?.refresh();
     markReadOnlyRefused(typeof data?.reason === "string" ? data.reason : null);
-    // W-1942b: stamp the error NOW (sync, before any await) so an owning page's later onError stays quiet.
-    markReadOnlyToasted(error);
-    // SA-776: the owner's sentence + the mapped reason (+ the contact line for a non-admin), composed from the
-    // subscription view in ONE helper - never from the 403's text. The reason in the 403 body is the fallback when
-    // no subscription read is cached yet.
-    const copy = readOnlyCopyForView(
-      view ?? ({ readOnlyReason: data?.reason ?? null } as SubscriptionView),
-      isAdmin,
-    );
-    if (ownsBillingBanner(view)) {
-      // never "Choose a plan" while a payment is owed (the server answers a plan change with 409 PAYMENT_OVERDUE)
-      toast({ title: copy.text, variant: "warning" });
-      return;
+    try {
+      // SA-776: the owner's sentence + the mapped reason (+ the contact line for a non-admin), composed from the
+      // subscription view in ONE helper - never from the 403's text. The reason in the 403 body is the fallback when
+      // no subscription read is cached yet.
+      const copy = readOnlyCopyForView(
+        view ?? ({ readOnlyReason: data?.reason ?? null } as SubscriptionView),
+        isAdmin,
+      );
+      if (ownsBillingBanner(view)) {
+        // never "Choose a plan" while a payment is owed (the server answers a plan change with 409 PAYMENT_OVERDUE)
+        toast({ title: copy.text, variant: "warning" });
+      } else {
+        toast({
+          title: copy.sentence,
+          description: [copy.reasonLine, copy.contactLine].filter(Boolean).join(" ") || undefined,
+          variant: "warning",
+          // billing-ux section 4: choosing a plan is the way out of an expired trial only; every other reason
+          // (cancelled, set by an administrator) gets the Billing page. The reason is the cached view's, else the
+          // 403 body's. AUTOPAY-1 W1: the server offers Pay now (selfPay.eligible): the Billing page's Pay now,
+          // whatever the reason. fix 1 S9: on the Billing page itself, no action (its own Pay now is on screen;
+          // never "Choose a plan" beside it).
+          ...(isAdmin
+            ? payNowOffer(view, true) === "pay-now"
+              ? onBillingPage()
+                ? {}
+                : { action: { label: "Pay now", onClick: () => router.push("/settings/billing") } }
+              : (view?.readOnlyReason ?? data?.reason) === "trial_expired"
+                ? { action: { label: "Choose a plan", onClick: () => router.push("/choose-plan") } }
+                : onBillingPage()
+                  ? {} // already on the Billing page: an action to it would do nothing
+                  : {
+                      action: { label: "Billing", onClick: () => router.push("/settings/billing") },
+                    }
+            : {}),
+        });
+      }
+    } catch {
+      // W-1960: the copy (or the toast) threw. Say the fixed owner sentence instead; if even that throws, swallow it:
+      // the error stays unstamped below, so the owning page toasts (loud, never silent).
+      try {
+        toast({ title: readOnlyFallbackTitle(), variant: "warning" });
+      } catch {
+        return;
+      }
     }
-    toast({
-      title: copy.sentence,
-      description: [copy.reasonLine, copy.contactLine].filter(Boolean).join(" ") || undefined,
-      variant: "warning",
-      // billing-ux section 4: choosing a plan is the way out of an expired trial only; every other reason (cancelled,
-      // set by an administrator) gets the Billing page. The reason is the cached view's, else the 403 body's.
-      // AUTOPAY-1 W1: the server offers Pay now (selfPay.eligible): the Billing page's Pay now, whatever the reason.
-      // fix 1 S9: on the Billing page itself, no action (its own Pay now is on screen; never "Choose a plan" beside it).
-      ...(isAdmin
-        ? payNowOffer(view, true) === "pay-now"
-          ? onBillingPage()
-            ? {}
-            : { action: { label: "Pay now", onClick: () => router.push("/settings/billing") } }
-          : (view?.readOnlyReason ?? data?.reason) === "trial_expired"
-            ? { action: { label: "Choose a plan", onClick: () => router.push("/choose-plan") } }
-            : onBillingPage()
-              ? {} // already on the Billing page: an action to it would do nothing
-              : { action: { label: "Billing", onClick: () => router.push("/settings/billing") } }
-        : {}),
-    });
+    // W-1942b: stamp the error only AFTER a toast call returned (sync, before any await) so an owning page's later
+    // onError stays quiet exactly when the user was told. A throw before this point leaves it unstamped.
+    markReadOnlyToasted(error);
     return;
   }
   // The mutation renders its own (fixed-sentence) error UI. Checked AFTER the read-only branch so a
