@@ -44,14 +44,79 @@ describe("BatchItemReviewModal guessed lines", () => {
     expect(mutate.mock.calls[0][0]).toMatchObject({ lines: [{ index: 0, productId: "p1" }] });
   });
 
-  it("a high-confidence or reviewed line is not pending", () => {
+  const cola = { matchedProductId: "p1", matchedProductName: "Cola 330ml" };
+
+  it("a medium line with candidates (guess first) shows one accept button, not a second chip", () => {
     render(
       <BatchItemReviewModal
         batchId="b1"
         onClose={jest.fn()}
-        item={item({ matchedProductId: "p1", matchedProductName: "Cola", confidence: "high" })}
+        item={item({
+          ...cola,
+          confidence: "medium",
+          candidates: [
+            { productId: "p1", name: "Cola 330ml", sku: null, score: 0.72 },
+            { productId: "p2", name: "Cola 500ml", sku: null, score: 0.6 },
+          ],
+        })}
+      />,
+    );
+    expect(screen.getAllByRole("button", { name: /Cola 330ml/ })).toHaveLength(1);
+    expect(screen.queryByText(/Did you mean Cola 330ml/)).not.toBeInTheDocument();
+    expect(screen.getByText(/Did you mean Cola 500ml/)).toBeInTheDocument();
+  });
+
+  it("a line with no confidence field is pending, and a reviewed one is not", () => {
+    const { unmount } = render(
+      <BatchItemReviewModal batchId="b1" onClose={jest.fn()} item={item({ ...cola })} />,
+    );
+    expect(screen.getByText("1 need review")).toBeInTheDocument();
+    unmount();
+    render(
+      <BatchItemReviewModal
+        batchId="b1"
+        onClose={jest.fn()}
+        item={item({ ...cola, confidence: "low", reviewed: true })}
       />,
     );
     expect(screen.queryByText(/need review/)).not.toBeInTheDocument();
+  });
+
+  it("a high-confidence line is not pending", () => {
+    render(
+      <BatchItemReviewModal
+        batchId="b1"
+        onClose={jest.fn()}
+        item={item({ ...cola, confidence: "high" })}
+      />,
+    );
+    expect(screen.queryByText(/need review/)).not.toBeInTheDocument();
+  });
+
+  it("Keep custom then Undo on a guess brings the guess and its Use button back", () => {
+    render(
+      <BatchItemReviewModal
+        batchId="b1"
+        onClose={jest.fn()}
+        item={item({ ...cola, confidence: "low" })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Keep custom" }));
+    expect(screen.getByText(/Kept as a custom line/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Use Cola 330ml" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByRole("button", { name: "Use Cola 330ml" })).toBeInTheDocument();
+  });
+
+  it("after Use, keyboard focus lands on Save, not the page body", () => {
+    render(
+      <BatchItemReviewModal
+        batchId="b1"
+        onClose={jest.fn()}
+        item={item({ ...cola, confidence: "low" })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Use Cola 330ml" }));
+    expect(screen.getByRole("button", { name: "Save" })).toHaveFocus();
   });
 });

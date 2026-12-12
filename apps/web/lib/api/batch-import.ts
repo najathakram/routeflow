@@ -175,8 +175,9 @@ export function postBatchToast(r: {
   duplicates: number;
   backToReview: number;
 }) {
+  // A retry that adopts an unfinished bill receives it, so stock moves there too.
   const parts = [
-    r.posted > 0 ? "Stock and costs updated" : "",
+    r.posted > 0 || r.adopted > 0 ? "Stock and costs updated" : "",
     r.backToReview > 0 ? `${r.backToReview} sent back to review (product not confirmed)` : "",
     r.adopted > 0 ? `${r.adopted} linked to existing bills` : "",
     r.duplicates > 0 ? `${r.duplicates} held as duplicates` : "",
@@ -184,5 +185,8 @@ export function postBatchToast(r: {
   return {
     title: r.posted > 0 ? `Posted ${r.posted} bill${r.posted === 1 ? "" : "s"}` : "No bills posted",
     description: parts.join(" \u00b7 "),
+    // Nothing went through and something was held back: not a success.
+    variant: (r.posted === 0 && r.adopted === 0 && r.backToReview > 0 ? "warning" : "success") as
+      "warning" | "success",
   };
 }

@@ -440,11 +440,12 @@ export class BatchImportService {
       const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
       // W-2016: items made CLEAN before this rule (or by any path that skipped it) are re-checked here.
       if ((payload.items ?? []).some(lineNeedsReview)) {
-        await this.prisma.forTenant().importQueueItem.update({
-          where: { id: item.id },
+        // Conditional on CLEAN: a row another run just POSTED stays POSTED and is not counted.
+        const { count } = await this.prisma.forTenant().importQueueItem.updateMany({
+          where: { id: item.id, tenantId, status: "CLEAN" },
           data: { status: "NEEDS_REVIEW" },
         });
-        backToReview++;
+        backToReview += count;
         continue;
       }
       // Map scan lines to the vendor-bill item shape: the scanner emits the

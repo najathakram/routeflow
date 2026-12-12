@@ -670,13 +670,25 @@ describe("BatchImportService", () => {
       prisma.importQueueItem.findMany.mockResolvedValue([
         { ...item([guess], { supplierMatchId: "s1" }), status: "CLEAN", invoiceNumber: "V1" },
       ]);
+      prisma.importQueueItem.updateMany.mockResolvedValue({ count: 1 });
       const res = await service.postBatch("b1", "user-1");
       expect(vendorBills.create).not.toHaveBeenCalled();
       expect(vendorBills.receive).not.toHaveBeenCalled();
-      expect(prisma.importQueueItem.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: { status: "NEEDS_REVIEW" } }),
-      );
+      expect(prisma.importQueueItem.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: "i1", status: "CLEAN" }),
+        data: { status: "NEEDS_REVIEW" },
+      });
       expect(res).toMatchObject({ posted: 0, backToReview: 1 });
+    });
+
+    it("a row another run just POSTED stays POSTED and is not counted as sent back", async () => {
+      prisma.importQueueItem.findMany.mockResolvedValue([
+        { ...item([guess], { supplierMatchId: "s1" }), status: "CLEAN", invoiceNumber: "V1" },
+      ]);
+      prisma.importQueueItem.updateMany.mockResolvedValue({ count: 0 }); // no longer CLEAN
+      const res = await service.postBatch("b1", "user-1");
+      expect(res).toMatchObject({ backToReview: 0, posted: 0 });
+      expect(prisma.importQueueItem.update).not.toHaveBeenCalled();
     });
   });
 

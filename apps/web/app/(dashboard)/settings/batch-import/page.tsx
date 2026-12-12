@@ -134,7 +134,7 @@ export default function BatchImportPage() {
     postBatch.mutate(
       { id: batchId },
       {
-        onSuccess: (r) => toast({ ...postBatchToast(r), variant: "success" }),
+        onSuccess: (r) => toast(postBatchToast(r)),
         onError: (e: any) =>
           toast({
             title: "Post failed",
