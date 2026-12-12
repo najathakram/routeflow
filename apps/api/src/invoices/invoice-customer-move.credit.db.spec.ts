@@ -6,6 +6,7 @@ jest.mock("./invoice-pdf.service", () => ({
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 
 import { describeDb } from "../common/testing/db-spec";
+import { creditCountedOf } from "../orders/credit-sites";
 import { PolicyService } from "../policy/policy.service";
 import { InvoiceCustomerMove } from "./invoice-customer-move";
 import { issuedEditDbHarness } from "./testing/issued-edit-db-harness";
@@ -25,7 +26,14 @@ describeDb("W-1963 C2: a customer move records an over-limit take - real Postgre
 
   const setup = async (
     mode: "watch" | "block" | null,
-    opts: { limit?: number; alreadyOwes?: number; status?: string; withOrder?: boolean } = {},
+    opts: {
+      limit?: number;
+      alreadyOwes?: number;
+      status?: string;
+      withOrder?: boolean;
+      paid?: boolean;
+      extraDto?: Record<string, unknown>;
+    } = {},
   ) => {
     const { prisma } = h.ctx;
     const s = await h.seed("mv", {
@@ -62,6 +70,17 @@ describeDb("W-1963 C2: a customer move records an over-limit take - real Postgre
           total: String(opts.alreadyOwes),
         },
       });
+    // A PAID invoice carries its one cash payment (the paid-move spec's recipe).
+    if (opts.paid)
+      await prisma.invoicePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.inv.id,
+          amount: 100,
+          method: "CASH",
+          status: "PAID",
+        } as never,
+      });
     if (mode)
       await prisma.policyValue.create({
         data: {
@@ -85,13 +104,19 @@ describeDb("W-1963 C2: a customer move records an over-limit take - real Postgre
       h.run(s.tenantId, async () =>
         mover.move(
           s.inv.id,
-          { customerId: target.id, expectedUpdatedAt: await h.token(s.inv.id) } as never,
+          {
+            customerId: target.id,
+            expectedUpdatedAt: await h.token(s.inv.id),
+            ...opts.extraDto,
+          } as never,
           s.actor("TENANT_ADMIN"),
         ),
       );
     const rows = () =>
       prisma.auditLog.findMany({ where: { tenantId: s.tenantId, action: "credit-limit.watch" } });
-    return { s, target, move, rows };
+    // The target's counted exposure, through the same helper the judge reads.
+    const counted = () => h.run(s.tenantId, () => creditCountedOf(prisma.forTenant(), target.id));
+    return { s, target, move, rows, counted };
   };
 
   it("moving an order onto a customer it takes over the limit records one row for that customer", async () => {
@@ -173,5 +198,49 @@ describeDb("W-1963 C2: a customer move records an over-limit take - real Postgre
     const e = await setup("watch", { limit: 99.99 });
     await e.move();
     expect(await e.rows()).toHaveLength(1);
+  });
+
+  /** A move that adds no exposure onto an ALREADY-OVER target: it lands, counted is the same before and after, and 0 rows. */
+  const addsNothing = async (o: Awaited<ReturnType<typeof setup>>, invoiceId: string) => {
+    const before = await o.counted();
+    expect(before).toBeGreaterThan(10); // already over the limit of 10
+    await o.move();
+    expect(
+      (await h.ctx.prisma.invoice.findUniqueOrThrow({ where: { id: invoiceId } })).customerId,
+    ).toBe(o.target.id); // the move landed
+    expect(await o.counted()).toBe(before); // added = 0: the zero is not a skipped judge
+    expect(await o.rows()).toHaveLength(0);
+  };
+
+  it("an invoice-only DRAFT (no order) moved onto an over-limit customer adds nothing and records nothing", async () => {
+    const o = await setup("watch", { withOrder: false, alreadyOwes: 50 });
+    await addsNothing(o, o.s.inv.id);
+  });
+
+  it("a SENT invoice the one-step move turns back to DRAFT adds nothing and records nothing", async () => {
+    const o = await setup("watch", {
+      status: "SENT",
+      withOrder: false,
+      alreadyOwes: 50,
+      extraDto: { reason: "wrong account" },
+    });
+    await addsNothing(o, o.s.inv.id);
+    expect(
+      (await h.ctx.prisma.invoice.findUniqueOrThrow({ where: { id: o.s.inv.id } })).status,
+    ).toBe("DRAFT"); // reopened by the move
+  });
+
+  it("a PAID invoice (the new customer paid) adds nothing and records nothing", async () => {
+    const o = await setup("watch", {
+      status: "PAID",
+      withOrder: false,
+      paid: true,
+      alreadyOwes: 50,
+      extraDto: { reason: "wrong account", paidBy: "NEW_CUSTOMER" },
+    });
+    await addsNothing(o, o.s.inv.id);
+    expect(
+      (await h.ctx.prisma.invoice.findUniqueOrThrow({ where: { id: o.s.inv.id } })).status,
+    ).toBe("PAID");
   });
 });
