@@ -5,7 +5,7 @@ import { safeTextBodyCopy } from "./safe-text-error-copy";
 import { markReadOnlyRefused } from "./read-only-gate";
 import { markReadOnlyToasted } from "./read-only-refusal";
 import type { SubscriptionView } from "@routeflow/types";
-import { readOnlyCopy, readOnlyCopyForView } from "./read-only-copy";
+import { READ_ONLY_SENTENCE, readOnlyCopyForView } from "./read-only-copy";
 import { ownsBillingBanner, payNowOffer } from "./subscription-banner-state";
 
 const onBillingPage = (): boolean =>
@@ -18,18 +18,6 @@ const onBillingPage = (): boolean =>
  * code/status, B980) on top of the page's own sentence.
  */
 type ToastFn = (opts: Omit<ToastData, "id">) => unknown;
-
-/** W-1960: the owner's read-only sentence, used only if the composed copy cannot be built (never the 403's text). */
-const READ_ONLY_FALLBACK_TITLE =
-  "This workspace is currently in read-only mode. You can view records, but changes and new transactions are temporarily unavailable.";
-
-const readOnlyFallbackTitle = (): string => {
-  try {
-    return readOnlyCopy({}).sentence || READ_ONLY_FALLBACK_TITLE;
-  } catch {
-    return READ_ONLY_FALLBACK_TITLE;
-  }
-};
 
 export function handleMutationError(
   error: unknown,
@@ -135,7 +123,7 @@ export function handleMutationError(
       // W-1960: the copy (or the toast) threw. Say the fixed owner sentence instead; if even that throws, swallow it:
       // the error stays unstamped below, so the owning page toasts (loud, never silent).
       try {
-        toast({ title: readOnlyFallbackTitle(), variant: "warning" });
+        toast({ title: READ_ONLY_SENTENCE, variant: "warning" });
       } catch {
         return;
       }

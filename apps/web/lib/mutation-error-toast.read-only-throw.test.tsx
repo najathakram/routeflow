@@ -4,6 +4,7 @@ import { QueryClientProvider, useMutation } from "@tanstack/react-query";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { handleMutationError } from "./mutation-error-toast";
+import { READ_ONLY_SENTENCE } from "./read-only-copy";
 import { ownedErrorToast, readOnlyToastShown } from "./read-only-refusal";
 import { resetReadOnlyRefusedForTests } from "./read-only-gate";
 
@@ -39,8 +40,7 @@ describe("a READ_ONLY toast whose copy cannot be built (W-1960)", () => {
     expect(toast).toHaveBeenCalledTimes(1);
     const opts = toast.mock.calls[0][0];
     expect(opts.variant).toBe("warning");
-    expect(typeof opts.title).toBe("string");
-    expect(opts.title.length).toBeGreaterThan(0);
+    expect(opts.title).toBe(READ_ONLY_SENTENCE);
     expect(JSON.stringify(opts)).not.toContain("RAW 403 TEXT");
     expect(readOnlyToastShown(err)).toBe(true);
   });
