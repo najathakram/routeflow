@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { markReadOnlyToasted } from "@/lib/read-only-refusal";
 import { CostingMethodCard } from "./CostingMethodCard";
 
 /**
@@ -150,6 +151,34 @@ describe("CostingMethodCard (W-1964)", () => {
     await choose("LAST_COST");
     await waitFor(() => expect(toast).toHaveBeenCalled());
     expect(toast.mock.calls[0][0]).toMatchObject({ variant: "error" });
+    expect(toast.mock.calls[0][0].description).toBeTruthy();
     expect(picker().value).toBe("AVCO");
+  });
+
+  const failWith = async (err: unknown) => {
+    mutate.mockImplementation((_vars: unknown, opts: any) => opts?.onError?.(err));
+    setup({ hasStock: false, costingMethod: "AVCO" });
+    await choose("LAST_COST");
+  };
+
+  it("g. a network failure still gives the user a clear reason", async () => {
+    await failWith(Object.assign(new Error("Network Error"), { code: "ERR_NETWORK" }));
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    expect(toast.mock.calls[0][0]).toMatchObject({ variant: "error" });
+    expect(toast.mock.calls[0][0].description).toBeTruthy();
+  });
+
+  it("h. a READ_ONLY refusal the global handler already toasted does not toast again", async () => {
+    const err = { response: { status: 403, data: { code: "READ_ONLY" } } };
+    markReadOnlyToasted(err);
+    await failWith(err);
+    await waitFor(() => expect(picker().value).toBe("AVCO"));
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("i. an unstamped READ_ONLY refusal toasts the shared read-only line once", async () => {
+    await failWith({ response: { status: 403, data: { code: "READ_ONLY" } } });
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    expect(toast.mock.calls[0][0]).toMatchObject({ variant: "warning" });
   });
 });

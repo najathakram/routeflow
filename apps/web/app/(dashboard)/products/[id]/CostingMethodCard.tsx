@@ -6,7 +6,8 @@ import type { SelectableCostingMethod } from "@routeflow/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { COSTING_METHOD_OPTIONS } from "@/lib/costing-method-options";
 import { useUpdateProduct, type ApiProduct } from "@/lib/api/products";
-import { codedToastCopy } from "@/lib/generic-toast-copy";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import {
   COSTING_SWITCH_SENTENCE,
   NEEDS_STANDARD_COST_HINT,
@@ -45,13 +46,11 @@ export function CostingMethodCard({
         onSuccess: () => setChoice(null),
         onError: (e: any) => {
           setChoice(null);
-          toast({
+          ownedErrorToast(toast, e, () => ({
             title: "Failed to change costing method",
-            description:
-              codedToastCopy(e) ??
-              String(e?.response?.data?.message ?? "Check the method and try again."),
+            description: genericToastCopy(e),
             variant: "error",
-          });
+          }));
         },
       },
     );
