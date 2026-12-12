@@ -40,7 +40,7 @@ import {
   memberMachineWarning,
   whoIsHere,
 } from "../lib/identity.mjs";
-import { fold } from "../lib/fold.mjs";
+import { fold, listedAnomalies } from "../lib/fold.mjs";
 import { freedItems, laneNow, rankCandidates } from "../lib/next.mjs";
 import { linkMatches, readPrTitle } from "../lib/link-check.mjs";
 import { registerModeOf, runSync } from "../lib/sync.mjs";
@@ -809,13 +809,11 @@ async function cmdAnomaly(positional, flags, env) {
   const { names: clientNames, error: namesError } = loadClientNames({ env, home: c.home });
   const showText = (t) =>
     namesError ? "[hidden: client-names.json unreadable]" : maskText(t ?? "", clientNames);
-  const rows = stateOf(c)
-    .anomalies.filter((a) => a.kind !== "claim-conflict" && (flags.all || !a.acked))
-    .map((a) => ({
-      ...a,
-      detail: showText(a.detail),
-      acked: a.acked ? { ...a.acked, note: showText(a.acked.note) } : null,
-    }));
+  const rows = listedAnomalies(stateOf(c), { all: Boolean(flags.all) }).map((a) => ({
+    ...a,
+    detail: showText(a.detail),
+    acked: a.acked ? { ...a.acked, note: showText(a.acked.note) } : null,
+  }));
   const when = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 16) + "Z" : "-");
   const text = rows.length
     ? rows

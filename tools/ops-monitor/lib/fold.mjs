@@ -119,6 +119,11 @@ export function holdsClaim(it, lane, member) {
 /** "qa (alex)" for a member's claim, "qa" for a lane session's. */
 export const holderLabel = (lane, member) => (member ? `${lane} (${member})` : lane);
 
+/** The anomalies `rf anomaly ls` lists: no claim conflicts, and no acknowledged ones unless `all`. */
+export function listedAnomalies(state, { all = false } = {}) {
+  return state.anomalies.filter((a) => a.kind !== "claim-conflict" && (all || !a.acked));
+}
+
 export function fold(events, { bugs = new Map() } = {}) {
   const state = {
     items: new Map(),
