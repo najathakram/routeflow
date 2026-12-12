@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Search, X } from "lucide-react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { Button, Card, Modal, useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
@@ -40,6 +41,8 @@ import {
 } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
 import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
+import { useChangeCustomerOn } from "@/lib/client-switches";
+import { getTenantCookie } from "@/lib/tenant-cookie";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
@@ -154,7 +157,7 @@ const STEP_LABEL: Record<InvoiceCustomerMoveNextStep, string> = {
 
 export function ChangeCustomerDialog({
   open,
-  onClose,
+  onClose: onCloseProp,
   invoice,
   onNextStep,
   onMoved,
@@ -190,6 +193,17 @@ export function ChangeCustomerDialog({
 }) {
   const { toast } = useToast();
   const move = useChangeInvoiceCustomer();
+  const qc = React.useContext(QueryClientContext); // optional: a bare render has no provider
+  // W-1954: after "turned off" the switch is re-read only once the user closes the dialog, so the sentence stays readable
+  // (the parents hide the control when the switch reads off).
+  const switchedOff = React.useRef(false);
+  const onClose = () => {
+    if (switchedOff.current) {
+      switchedOff.current = false;
+      void qc?.invalidateQueries({ queryKey: ["tenant", getTenantCookie(), "features"] });
+    }
+    onCloseProp();
+  };
   const rw = useRestrictionWarningRetry(); // the new customer's selling restrictions: warn, acknowledge, resend
   const [picked, setPicked] = React.useState<PickedCustomer | null>(null);
   const [term, setTerm] = React.useState("");
@@ -249,7 +263,7 @@ export function ChangeCustomerDialog({
   // An inactive customer cannot be billed (W-1909): the one sellable-customers rule, shared with every picker.
   const { data, inactiveMatches, inactiveFirst, pending } = useSellableCustomers(
     { search: debounced || undefined, limit: 50 },
-    { enabled: open && canMove },
+    { enabled: open && canMove, scope: "active" },
   );
   const shown: PickedCustomer[] = (data?.data ?? []).filter(
     (c: PickedCustomer) => c.id !== invoice.customer?.id,
@@ -343,6 +357,9 @@ export function ChangeCustomerDialog({
         },
         onError: (e) => {
           if (rw.handle(e, submit)) return;
+          // W-1954: re-read the switch on close (see onClose), not now.
+          if ((e as any)?.response?.data?.code === API_ERROR_CODES.CHANGE_CUSTOMER_OFF)
+            switchedOff.current = true;
           setRefusal(refusalOf(e, invoice.status, target.businessName, from, oldName));
         },
       },
@@ -771,6 +788,7 @@ export function ChangeCustomerAction({
   /** Revert to draft was chosen from this dialog: reopen it once the invoice reads DRAFT, so it is one flow. */
   const [reopen, setReopen] = React.useState(false);
   const denied = useDeniedGroups().includes("FINANCE");
+  const changeOn = useChangeCustomerOn();
   const modes = useCreditMemoModes();
   const [giveCredit, setGiveCredit] = React.useState(false);
   const role = useOptionalAuth()?.user?.role; // fails closed outside an AuthProvider
@@ -786,7 +804,14 @@ export function ChangeCustomerAction({
   }, [reopen, invoice.status]);
   const movable = invoice.status === "DRAFT" || invoice.status === "VOID";
   const holdsPayment = invoice.status === "PAID" || invoice.status === "PARTIAL"; // opens on the payment sentence
-  if (denied || adminOnly || !(movable || holdsPayment || revertable(invoice.status))) return null;
+  // W-1954 A4: "Let staff move an invoice to another customer" off hides Change; support (SUPER_ADMIN) keeps it.
+  if (
+    denied ||
+    adminOnly ||
+    (!changeOn && role !== "SUPER_ADMIN") ||
+    !(movable || holdsPayment || revertable(invoice.status))
+  )
+    return null;
   return (
     <>
       <button
@@ -849,7 +874,9 @@ export function ChangeCustomerCard({
 }) {
   const [open, setOpen] = React.useState(false);
   const denied = useDeniedGroups().includes("FINANCE");
-  if (denied || invoice.status !== "DRAFT") return null;
+  const changeOn = useChangeCustomerOn();
+  const role = useOptionalAuth()?.user?.role;
+  if (denied || (!changeOn && role !== "SUPER_ADMIN") || invoice.status !== "DRAFT") return null;
   return (
     <Card title="Customer">
       <div className="flex items-center justify-between gap-3 text-sm text-navy">

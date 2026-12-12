@@ -201,6 +201,7 @@ describe("PolicyService.set / clear validation (400s never reach the lock)", () 
     value: "replace",
     reason: "office wants it",
     actor,
+    actorKind: "customer" as const,
   };
 
   it.each([
@@ -300,7 +301,14 @@ describe("PolicyService.set / clear validation (400s never reach the lock)", () 
   it("clear 404s when nothing is set at that scope", async () => {
     const { svc } = build([]);
     const err = await svc
-      .clear({ tenantId: T, key: base.key, scopeType: "TENANT", reason: "revert", actor })
+      .clear({
+        tenantId: T,
+        key: base.key,
+        scopeType: "TENANT",
+        reason: "revert",
+        actor,
+        actorKind: "customer",
+      })
       .catch((e) => e);
     expect(err.getResponse().code).toBe("POLICY_NOT_SET");
   });
@@ -315,6 +323,7 @@ describe("credit.limitMode writes (W-1963 C1a)", () => {
     value,
     reason: "set by us",
     actor,
+    actorKind: "platform" as const, // only we write this key (W-1962 W1b)
   });
 
   it("a write of block is refused until the writable list includes it", async () => {

@@ -194,7 +194,7 @@ describe("SettingsController: quickKeys", () => {
     it("a PATCH without quickKeys never touches it (other behaviour unchanged)", async () => {
       await controller.updateSettings({ taxRate: 7 });
       expect(svc.set).toHaveBeenCalledTimes(1);
-      expect(svc.set).toHaveBeenCalledWith("settings.taxRate", "7");
+      expect(svc.set).toHaveBeenCalledWith("settings.taxRate", "7", "customer");
     });
 
     it("refuses a session with no tenant", async () => {

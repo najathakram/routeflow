@@ -4,11 +4,16 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { FeatureOverrideKind, Prisma } from "@prisma/client";
+import type { FeatureChangeConfirm, FeatureChangeLost } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { FeatureOverrideService, FeatureOverrideEffect } from "../billing/feature-override.service";
+import { FeaturePreviewService } from "../billing/feature-preview.service";
+import { PlanCatalogService } from "../billing/plan-catalog.service";
+import { loadRowCatalogFacts, planGivesFor } from "../billing/feature-row-routes";
 import {
   checkFeatureRequires,
   describeUnmetFeatureRequirement,
@@ -95,6 +100,8 @@ const snap = (r: {
 });
 
 const STALE_MESSAGE = "Changed by someone else. Nothing was saved. Reload and review again.";
+const EXPIRED_MESSAGE =
+  "An exception reached its end date since you opened this page. Nothing was saved. Reload and review again.";
 const refuse = (code: string, message: string, extra: Record<string, unknown> = {}) =>
   new ConflictException({ statusCode: 409, code, message, ...extra });
 
@@ -116,6 +123,10 @@ export class FeatureChangeService {
     private readonly prisma: PrismaService,
     private readonly overrides: FeatureOverrideService,
     private readonly authority: EntitlementAuthority,
+    // W-1954 A1c: last and optional (the specs that build this by position stay valid; the module always provides both).
+    // Without the catalog every grant counts as one the plan lacks; without the preview a DENY is not checked for a charge.
+    @Optional() private readonly planCatalog?: PlanCatalogService,
+    @Optional() private readonly previewer?: FeaturePreviewService,
   ) {}
 
   /**
@@ -172,20 +183,69 @@ export class FeatureChangeService {
     tenantId: string,
     db: Prisma.TransactionClient | PrismaService = this.prisma,
   ): Promise<string> {
-    const now = Date.now();
-    const { plan, version, addonRows, rows, modeRows } = await this.readInputs(tenantId, db);
+    return this.hashOf(await this.readInputs(tenantId, db), Date.now());
+  }
+
+  /**
+   * The hash of one read. `asLive` names override rows to count as still live and still open: the 409 cause search uses
+   * it to rebuild the hash a page read BEFORE a row's end date passed. Empty = the hash `inputsHash` returns.
+   */
+  private hashOf(
+    {
+      plan,
+      version,
+      addonRows,
+      rows,
+      modeRows,
+    }: Awaited<ReturnType<FeatureChangeService["readInputs"]>>,
+    now: number,
+    asLive: ReadonlySet<string> = new Set(),
+  ): string {
     return digest({
       plan,
       version,
       addonRows,
       modeRows,
       overrideRows: rows
-        .filter((r) => r.revokedAt == null)
+        .filter((r) => r.revokedAt == null || asLive.has(r.id))
         .map(({ revokedAt: _revokedAt, ...r }) => ({
           ...r,
-          live: r.expiresAt == null || r.expiresAt.getTime() > now,
+          live: asLive.has(r.id) || r.expiresAt == null || r.expiresAt.getTime() > now,
         })),
     });
+  }
+
+  /**
+   * W-1954 A1c: why a stale `expected` no longer matches. If some override rows whose end date has passed (still open, or
+   * closed by the expiry job at its date), counted as still live, rebuild `expected`, then time did it: `EXPIRED`, naming
+   * those keys. Otherwise someone saved: `CHANGED`. Reads one snapshot, writes nothing.
+   */
+  private async staleError(
+    tenantId: string,
+    expected: string,
+    db: Prisma.TransactionClient | PrismaService,
+  ) {
+    const inputs = await this.readInputs(tenantId, db);
+    const now = Date.now();
+    const ended = inputs.rows.filter(
+      (r) => !isLiveOverride(r, now) && (r.revokedAt == null || closedByItsEndDate(r)),
+    );
+    // A page read at time T saw exactly the rows whose end date was after T as live, so what flipped since is a SUFFIX of
+    // the ended rows in end-date order (a late close by the expiry job keeps its end date, so it is the same suffix).
+    // Try each suffix, newest first, with no cap: old ended rows are never part of the answer.
+    const byEnd = [...ended].sort((x, y) => x.expiresAt!.getTime() - y.expiresAt!.getTime());
+    for (let i = byEnd.length - 1; i >= 0; i--) {
+      if (i > 0 && byEnd[i - 1].expiresAt!.getTime() === byEnd[i].expiresAt!.getTime()) continue;
+      const flipped = byEnd.slice(i);
+      if (this.hashOf(inputs, now, new Set(flipped.map((r) => r.id))) === expected) {
+        const expiredKeys = [...new Set(flipped.map((r) => r.featureKey))].sort();
+        return refuse(API_ERROR_CODES.FEATURE_INPUTS_CHANGED, EXPIRED_MESSAGE, {
+          cause: "EXPIRED",
+          expiredKeys,
+        });
+      }
+    }
+    return refuse(API_ERROR_CODES.FEATURE_INPUTS_CHANGED, STALE_MESSAGE, { cause: "CHANGED" });
   }
 
   /**
@@ -248,6 +308,8 @@ export class FeatureChangeService {
         });
       }
     }
+    await this.assertGrantsHaveAnEndChoice(tenantId, dto);
+    await this.assertNoDenyOnBilledExtra(tenantId, dto);
     // `requires` is counted across the set: granting a feature and the one it needs in one save is fine.
     const grants = dto.changes.filter((c) => c.action === "GRANT");
     if (grants.some((c) => featureDefByKey(c.key)?.requires)) {
@@ -276,6 +338,102 @@ export class FeatureChangeService {
         }
       }
     }
+  }
+
+  /** What `planGivesFor` says about each key (the ONE rule for "the plan has it"); a plan that cannot be read has none. */
+  private async planHolds(tenantId: string): Promise<(key: string) => boolean> {
+    const resolved = this.planCatalog ? await this.authority.resolveAll(tenantId) : null;
+    if (!this.planCatalog || !resolved) return () => false;
+    const facts = await loadRowCatalogFacts(
+      this.planCatalog,
+      resolved.planKey,
+      resolved.catalogVersionId,
+    );
+    return (key) => {
+      const def = featureDefByKey(key);
+      return def ? planGivesFor(def, facts)?.on === true : false;
+    };
+  }
+
+  /**
+   * W-1954 A1c (owner 02:00Z, "Yes, with an end date"): a GRANT on a key the plan lacks is a free paid feature, so the
+   * change must say how it ends: a date, or `expiresAt: null` for no end. Absent is refused, naming the key.
+   */
+  private async assertGrantsHaveAnEndChoice(tenantId: string, dto: ApplyFeatureChangesDto) {
+    const open = dto.changes.filter((c) => c.action === "GRANT" && c.expiresAt === undefined);
+    if (open.length === 0) return;
+    const planHas = await this.planHolds(tenantId);
+    const missing = open.find((c) => !planHas(c.key));
+    if (missing) {
+      throw new BadRequestException({
+        statusCode: 400,
+        code: API_ERROR_CODES.END_DATE_REQUIRED,
+        key: missing.key,
+        message: `"${missing.key}" is not in this business's plan, so giving it free needs an end date or an explicit "no end date". Nothing was saved.`,
+      });
+    }
+  }
+
+  /**
+   * W-1954 A1c: a DENY never stops a charge (FG-1 WP4), so turning off a feature a charged extra serves is refused
+   * until the extra is ended. The answer is `FeaturePreviewService`'s `stillBilled`, the one "which keys does a row bill".
+   */
+  private async assertNoDenyOnBilledExtra(tenantId: string, dto: ApplyFeatureChangesDto) {
+    const denies = dto.changes.filter((c) => c.action === "DENY");
+    if (denies.length === 0) return;
+    // Never skip this check silently: without the preview service a DENY on a billed extra could not be refused.
+    if (!this.previewer) throw new Error("FeaturePreviewService is not provided");
+    const { stillBilled } = await this.previewer.preview(tenantId, {
+      overrides: denies.map((c) => ({
+        featureKey: c.key,
+        effect: "DENY" as const,
+        kind: c.kind,
+        reason: dto.reason,
+        expiresAt: c.expiresAt ?? null,
+      })),
+    });
+    const key = stillBilled?.[0];
+    if (key) {
+      throw refuse(
+        API_ERROR_CODES.EXTRA_STILL_BILLED,
+        `"${key}" is served by an extra the business pays for, so turning it off would not stop the charge. Nothing was saved.`,
+        { key },
+      );
+    }
+  }
+
+  /**
+   * W-1954 A1c (Q5): "if it changes the bill or takes something away, you tick". A feature change set moves no price
+   * (a DENY on a charged extra is refused above), so the tick is for a free grant of what the plan lacks, or for a loss:
+   * a DENY of a feature the business is served, or a cleared free grant nothing else still serves. `typed` is a plan move's.
+   */
+  private async confirmFor(
+    tenantId: string,
+    dto: ApplyFeatureChangesDto,
+    rows: FeatureChangePreviewRow[],
+  ): Promise<{ confirm: FeatureChangeConfirm; lost: FeatureChangeLost[] }> {
+    const [resolved, planHas, inputs] = await Promise.all([
+      this.authority.resolveAll(tenantId),
+      this.planHolds(tenantId),
+      this.readInputs(tenantId, this.prisma),
+    ]);
+    const lost: FeatureChangeLost[] = [];
+    let freeGrant = false;
+    rows.forEach((row, i) => {
+      const c = dto.changes[i];
+      const now = resolved?.byKey.get(c.key);
+      if (c.action === "GRANT") {
+        if (!row.unchanged && !planHas(c.key)) freeGrant = true;
+      } else if (c.action === "DENY") {
+        if (now?.effective) lost.push({ key: c.key, why: "denied" });
+      } else if (row.before?.effect === "GRANT") {
+        // CLEAR: the business keeps the feature only if its plan, a charged extra or a held add-on row still serves it.
+        const held = inputs.addonRows.some((a) => a.active && a.addonKey === c.key);
+        if (!planHas(c.key) && !now?.charged && !held)
+          lost.push({ key: c.key, why: "grant_removed" });
+      }
+    });
+    return { confirm: lost.length > 0 || freeGrant ? "tick" : "none", lost };
   }
 
   private async liveRows(
@@ -325,7 +483,12 @@ export class FeatureChangeService {
       });
     }
     const inputsHash = await this.inputsHash(tenantId);
-    return { inputsHash, stale: inputsHash !== dto.expected, changes: rows };
+    return {
+      inputsHash,
+      stale: inputsHash !== dto.expected,
+      changes: rows,
+      ...(await this.confirmFor(tenantId, dto, rows)),
+    };
   }
 
   /**
@@ -336,7 +499,7 @@ export class FeatureChangeService {
   async assertFresh(tenantId: string, expected?: string): Promise<void> {
     if (expected == null) return;
     if ((await this.inputsHash(tenantId)) !== expected)
-      throw refuse(API_ERROR_CODES.FEATURE_INPUTS_CHANGED, STALE_MESSAGE);
+      throw await this.staleError(tenantId, expected, this.prisma);
   }
 
   /** Save the set. All or nothing. Returns the audit id (the change set's id) and the new hash. */
@@ -349,7 +512,7 @@ export class FeatureChangeService {
         await this.lockTenant(tx, tenantId);
         const hashBefore = await this.inputsHash(tenantId, tx);
         if (hashBefore !== dto.expected) {
-          throw refuse(API_ERROR_CODES.FEATURE_INPUTS_CHANGED, STALE_MESSAGE);
+          throw await this.staleError(tenantId, dto.expected, tx);
         }
         const records: FeatureChangeRecord[] = [];
         for (const c of dto.changes) {

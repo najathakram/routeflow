@@ -140,6 +140,10 @@ export const CATALOG_READS: Readonly<Record<string, string>> = {
     "RESOLVER: reads ent.planVersionId, which the entitlement resolver already resolved",
   "billing/feature-resolver.service.ts#compute.getPublishedVersion":
     "FLAGS: flags gain forward from the published plan",
+  "billing/feature-row-routes.ts#loadRowCatalogFacts.getPublishedVersion":
+    "LIST: W-1954 A1b/A1c, the live list prices a Setup row prints for the normal route to a feature; display only, no inclusion verdict",
+  "billing/feature-row-routes.ts#loadRowCatalogFacts.getVersionForTenant":
+    "RESOLVER: W-1954 A1b/A1c, reads the pinned id the resolver already resolved, for what the business's own plan gives (display and the end-date check, no inclusion verdict)",
   "billing/plan-transition-config.service.ts#planAllowsFor.getVersionForTenant":
     "PIN: whether a plan allows a transition, on the transition's own target version id",
   "billing/plan-version-pin.ts#inclusionCatalogFor.getVersionForTenant":
@@ -191,10 +195,6 @@ export const CATALOG_READS: Readonly<Record<string, string>> = {
     "RESOLVER: reads ent.planVersionId, which the entitlement resolver already resolved",
   "billing/subscription.service.ts#getRecommendation.getPublishedCatalog":
     "TARGET: the recommended plan's price",
-  "platform-admin/platform-admin.controller.ts#rowCatalogFacts.getPublishedVersion":
-    "LIST: W-1954 A1b, the live list prices a Setup row prints for the normal route to a feature; display only, no inclusion verdict",
-  "platform-admin/platform-admin.controller.ts#rowCatalogFacts.getVersionForTenant":
-    "RESOLVER: W-1954 A1b, reads the pinned id the resolver already resolved, for what the business's own plan gives (display only)",
   "platform-admin/platform-admin.service.ts#resolvePublishedPlan.getPublishedVersion":
     "TARGET: the published plan an admin move lands on (every pin writer pairs it with pinPlanVersionTx)",
   "platform-admin/platform-admin.service.ts#resolveCatalogPlan.getPublishedVersion":

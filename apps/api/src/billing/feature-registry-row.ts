@@ -23,6 +23,8 @@ export function toFeatureRegistryRow(f: FeatureDef): FeatureRegistryRow {
       ? { release: { stage: nature.release.stage } }
       : { category: nature.category }),
     keywords: [...f.keywords],
+    ifOff: f.ifOff,
+    ...(f.setupSetting ? { setupSetting: f.setupSetting } : {}),
     ...(f.incomplete ? { incomplete: { missing: f.incomplete.missing } } : {}),
     // Opus review of 8130b204, item 2: `via` lets the web warn before creating an override
     // that has no wired consultation point. "none" is a verified-no-gate key by definition

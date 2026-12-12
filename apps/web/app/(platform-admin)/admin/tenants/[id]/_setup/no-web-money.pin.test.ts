@@ -58,6 +58,12 @@ describe("no web money in _setup/ (guard)", () => {
     "const x = planPriceCents / 100;",
     'const k = "GROWTH";',
     "const x = total.toFixed(2);",
+    "const x = `${unitPrice * qty}`;",
+    'const s = "a" + unitPrice * qty + "b";',
+    "const s = 'it' + unitPrice * qty + 's';",
+    "const s = `${f({ a: 1 })} ${unitPrice * qty}`;",
+    "const j = <b>{unitPrice * qty}</b>;",
+    "const j = <b>Total {amount + tax}</b>;",
   ])("the pin catches: %s", (probe) => {
     expect(moneyViolations(probe)).not.toEqual([]);
   });

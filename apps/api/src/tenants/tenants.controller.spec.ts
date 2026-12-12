@@ -121,6 +121,8 @@ describe("TenantsController.getMyFeatures — SA-138 policy modes carrier", () =
       fulfilment_model: "unset",
       counter_sales: "unset",
       promotions: "unset",
+      invoice_change_customer: "on",
+      sale_active_customers_only: "on",
     });
     expect(policies.effectiveForClient).toHaveBeenCalledWith("t1");
   });
@@ -185,6 +187,8 @@ describe("TenantsController.getMyFeatures: fulfilment modes + capabilities.fulfi
       fulfilment_model: "unset",
       counter_sales: "unset",
       promotions: "unset",
+      invoice_change_customer: "on",
+      sale_active_customers_only: "on",
     });
     expect(r.served).toEqual(["flag.x"]);
     expect(r.capabilities.fulfilment).toEqual({
@@ -240,6 +244,31 @@ describe("TenantsController.getMyFeatures: fulfilment modes + capabilities.fulfi
     const r = await controller.getMyFeatures({ tenantId: "t9" } as unknown as JwtPayload);
     expect((r.modes as Record<string, string>).promotions).toBe("off");
     expect(featureConfig.getEffectiveMode).toHaveBeenCalledWith("t9", "promotions");
+  });
+
+  it("me/features modes carry both switches, on by default", async () => {
+    const { controller } = build({});
+    const r = await controller.getMyFeatures(caller);
+    expect(r.modes.invoice_change_customer).toBe("on");
+    expect(r.modes.sale_active_customers_only).toBe("on");
+  });
+
+  it("me/features modes: an explicit off reads off, per switch, and unset never leaks", async () => {
+    const { controller, featureConfig } = build({});
+    featureConfig.getEffectiveMode.mockImplementation((_t: string, key: string) =>
+      Promise.resolve(
+        key === "invoice_change_customer"
+          ? "off"
+          : key === "sale_active_customers_only"
+            ? "on"
+            : "unset",
+      ),
+    );
+    const r = await controller.getMyFeatures({ tenantId: "t9" } as unknown as JwtPayload);
+    expect(r.modes.invoice_change_customer).toBe("off");
+    expect(r.modes.sale_active_customers_only).toBe("on");
+    expect(featureConfig.getEffectiveMode).toHaveBeenCalledWith("t9", "invoice_change_customer");
+    expect(featureConfig.getEffectiveMode).toHaveBeenCalledWith("t9", "sale_active_customers_only");
   });
 
   it("reads ONLY the caller's tenant (cross-tenant)", async () => {
