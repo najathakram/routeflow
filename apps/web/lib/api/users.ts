@@ -29,6 +29,24 @@ export function useUsers(params?: { search?: string; status?: string }) {
   });
 }
 
+/** Every staff account for a picker: `GET /users` has no page-size cap, so one big page, then any remaining pages. */
+export function useAllUsers() {
+  return useQuery<AppUser[]>({
+    queryKey: ["users", "all"],
+    queryFn: async () => {
+      const get = (page: number) =>
+        apiClient
+          .get<PaginatedResponse<AppUser>>("/users", { params: { page, limit: 200 } })
+          .then((r) => r.data);
+      const first = await get(1);
+      const rest = await Promise.all(
+        Array.from({ length: Math.max(0, first.meta.totalPages - 1) }, (_, i) => get(i + 2)),
+      );
+      return [first, ...rest].flatMap((p) => p.data);
+    },
+  });
+}
+
 export function useCreateOperator() {
   const qc = useQueryClient();
   return useMutation<
