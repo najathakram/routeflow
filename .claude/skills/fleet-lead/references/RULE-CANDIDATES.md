@@ -973,3 +973,51 @@ promoted: report an action only after its result is read (2026-11-19, 3x)
 - candidate: grep master's log for the item id before dispatching
   key: grep master s log for the item id before dispatching
   first: 2026-12-09
+- candidate: an alive claim for the watchdog or train is a tasklist read with its time, never a carried line
+  key: an alive claim for the watchdog or train is a tasklist read with its time never a carried line
+  first: 2026-12-10
+- candidate: a train row's tier comes from review-tier.mjs, never from a neighbour row
+  key: a train row s tier comes from review tier mjs never from a neighbour row
+  first: 2026-12-10
+- candidate: never pipe git push; write its output to a file and read the file
+  key: never pipe git push write its output to a file and read the file
+  first: 2026-12-10
+- candidate: the lead-log writer runs the repo pins on a new entry before it writes
+  key: the lead log writer runs the repo pins on a new entry before it writes
+  first: 2026-12-10
+- candidate: builder gate runs every source-scanning spec under the whole touched app, never a folder subset
+  key: builder gate runs every source scanning spec under the whole touched app never a folder subset
+  first: 2026-12-10
+- candidate: verdicts are posted through the helper that re-reads the gate count, never as a hand-written header
+  key: verdicts are posted through the helper that re reads the gate count never as a hand written header
+  first: 2026-12-10
+- candidate: a time stamp is written by the command that reads date -u, never typed
+  key: a time stamp is written by the command that reads date u never typed
+  first: 2026-12-10
+- candidate: A builder brief that edits a registry names the census pins it may bump, by path:line
+  key: a builder brief that edits a registry names the census pins it may bump by path line
+  first: 2026-12-10
+- candidate: An owner-approved automation is verified by reading the job's own log within one cycle, not assumed on
+  key: an owner approved automation is verified by reading the job s own log within one cycle not assumed on
+  first: 2026-12-11
+- candidate: Every owner question goes in an AskUserQuestion box, recommended option first
+  key: every owner question goes in an askuserquestion box recommended option first
+  first: 2026-12-11
+- candidate: A new Nest dependency is proven through the real module, never through new()
+  key: a new nest dependency is proven through the real module never through new
+  first: 2026-12-12
+- candidate: A PR whose last commit is a merge carries the bookkeeping trailer on that merge
+  key: a pr whose last commit is a merge carries the bookkeeping trailer on that merge
+  first: 2026-12-12
+- candidate: money-label fixtures use distinct values per field
+  key: money label fixtures use distinct values per field
+  first: 2026-12-12
+- candidate: start the next slice on the unmerged base branch; never wait for a merge to start building
+  key: start the next slice on the unmerged base branch never wait for a merge to start building
+  first: 2026-12-12
+- candidate: readers never run the api type check; it holds a machine-wide lock
+  key: readers never run the api type check it holds a machine wide lock
+  first: 2026-12-12
+- candidate: owner decisions only in AskUserQuestion boxes, never a closing prose question
+  key: owner decisions only in askuserquestion boxes never a closing prose question
+  first: 2026-12-12
