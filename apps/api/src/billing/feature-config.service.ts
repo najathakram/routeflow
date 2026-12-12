@@ -290,6 +290,37 @@ export class FeatureConfigService {
     await assertNoCarrierInTransit(this.prisma, tenantId, stored?.mode ?? fallback, to ?? fallback);
   }
 
+  /** W-1954 A5-api: the stored mode straight from the DB (never the cache), or null when no row; for compare-and-set. */
+  async storedMode(tenantId: string, key: string): Promise<string | null> {
+    const row = await this.prisma.tenantFeatureConfig.findUnique({
+      where: { tenantId_featureKey: { tenantId, featureKey: key } },
+      select: { mode: true },
+    });
+    return row?.mode ?? null;
+  }
+
+  /**
+   * W-1954 A5-api: the dry run of `set()`. Runs the same checks (`validate`, the carrier-in-transit rule), reads the
+   * stored mode and writes nothing, takes no lock. `confirm` is the server's: the fulfilment model moves the billing
+   * moment, so it needs a tick; every other mode key needs none.
+   */
+  async previewMode(tenantId: string, key: string, mode: string) {
+    await this.validate(tenantId, key, mode);
+    await this.assertNoCarrierInTransitFor(tenantId, key, mode);
+    const before = (await this.storedMode(tenantId, key)) ?? null;
+    // No stored row reads as the registry fallback ("Not set: works as today"), so setting that same mode changes nothing.
+    const unchanged = (before ?? this.registryRow(key)?.config?.fallbackMode) === mode;
+    return {
+      key,
+      before,
+      after: mode,
+      unchanged,
+      confirm: (isFulfilmentLockedKey(key) && !unchanged ? "tick" : "none") as
+        "none" | "tick" | "typed",
+      lines: [{ key, from: before, to: mode }],
+    };
+  }
+
   private async setUnlocked(
     tenantId: string,
     key: string,
