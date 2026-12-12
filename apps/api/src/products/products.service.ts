@@ -666,6 +666,9 @@ export class ProductsService {
       barcodes,
       images,
       packTenantUnitId,
+      // W-1964: the server says whether the product holds stock (a deficit counts: it is re-valued too), so the
+      // costing-method picker can warn before a switch. The web only prints it.
+      hasStock: !new Prisma.Decimal(product.currentStock ?? 0).isZero(),
     };
   }
 
