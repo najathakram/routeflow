@@ -134,9 +134,10 @@ export const previewFamilyMove = (
 ): Promise<FamilyMovePreviewDto> =>
   apiClient.post(`/products/${familyId}/family-moves/preview`, prices).then((r) => r.data);
 
-export function useUpdateProduct() {
+export function useUpdateProduct(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { localErrorToast: options?.localErrorToast },
     mutationFn: ({ id, ...data }: { id: string; [k: string]: unknown }) =>
       apiClient.patch(`/products/${id}`, data).then((r) => r.data),
     // Returned, so mutateAsync waits for the refetch (P0 2026-10-14 stale-window MUST).
@@ -249,6 +250,11 @@ export interface ApiProduct {
   thumbnailUrl?: string | null;
   costingMethod?: CostingMethod;
   standardCost?: string | number;
+  /**
+   * W-1964: said by the server on the single-product read (`GET /products/:id`): the product holds stock (a deficit
+   * counts). The web prints it and never works it out from `currentStock`. Absent on list reads.
+   */
+  hasStock?: boolean;
   unitsPerBox?: number | null;
   /**
    * Regulatory reporting config (template-agnostic; vocabulary comes from the

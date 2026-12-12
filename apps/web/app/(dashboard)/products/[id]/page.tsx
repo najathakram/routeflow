@@ -74,6 +74,7 @@ import { CropModal } from "./CropModal";
 import { ProductImagesEmpty } from "./ProductImagesEmpty";
 import { ProductImageActions } from "./ProductImageActions";
 import { ProductStockCostCard } from "./ProductStockCostCard";
+import { CostingMethodCard } from "./CostingMethodCard";
 import { CountAdjustModal } from "./CountAdjustModal";
 import { FamilyVariantsEditor } from "@/components/family/FamilyVariantsEditor";
 import { useReactivateFlow } from "./useReactivateFlow";
@@ -2086,6 +2087,7 @@ export default function ProductDetailPage() {
                 pricesV2={v2}
               />
             )}
+            {product.kind !== "FAMILY" && <CostingMethodCard product={product} canEdit={isStaff} />}
           </div>
 
           <ProductLowerColumns
