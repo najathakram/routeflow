@@ -65,6 +65,11 @@ const DEPS = {
       const total = { "c-L1": 50, "c-L2": 20, "c-L3": 0, "c-L4": 10 };
       return new Map(ids.map((id) => [id, { total: total[id] }]));
     },
+    creditNoteRemaining(n, now) {
+      if (n.status === "VOID") return 0;
+      if (n.expiresAt && new Date(n.expiresAt) <= now) return 0;
+      return Math.max(0, Number(n.amount) - Number(n.amountUsed));
+    },
     async loadCreditExposure(db, id) {
       exposureCalls.push(id);
       return { counted: { "c-L1": 150, "c-L2": 100, "c-L4": 90.01 }[id] };
@@ -76,7 +81,7 @@ const client = {
     seen.push(String(sql));
     const s = String(sql);
     if (/^\\s*SET /i.test(s)) return { rows: [] };
-    if (s.includes('FROM "Tenant"')) return { rows: [{ n: 10, ...LEAK }] };
+    if (s.includes('FROM "Tenant" t WHERE')) return { rows: [{ n: 10, ...LEAK }] };
     if (s.includes('FROM "SystemConfig"'))
       return { rows: [
         { key: "credit_limit.enforce_new_orders", bucket: "dark", n: 2, ...LEAK },
@@ -89,7 +94,15 @@ const client = {
         { value: "5000", n: 3, ...LEAK }, { value: "null", n: 2, ...LEAK },
         { value: "{\\"leak\\":\\"Acme Foods\\"}", n: 1, ...LEAK },
       ] };
-    if (s.includes('count(DISTINCT a."customerId")')) return { rows: [{ n: 7, ...LEAK }] };
+    if (s.includes('FROM "CreditNote"'))
+      return { rows: [
+        { customer: "c-L1", amount: "40.00", amountUsed: "0.00", status: "ISSUED", expiresAt: null, ...LEAK },
+        { customer: "c-L2", amount: "40.00", amountUsed: "0.00", status: "ISSUED", expiresAt: null, ...LEAK },
+        { customer: "c-L3", amount: "40.00", amountUsed: "40.00", status: "APPLIED", expiresAt: null, ...LEAK },
+        { customer: "c-L4", amount: "40.00", amountUsed: "0.00", status: "ISSUED", expiresAt: "2001-01-01T00:00:00Z", ...LEAK },
+      ] };
+    if (s.includes('a."legacyDocumentId" IS NOT NULL'))
+      return { rows: [{ customer: "c-L1", ...LEAK }, { customer: "c-L5", ...LEAK }] };
     if (s.includes('AS "creditLimit"'))
       return { rows: ["c-L1", "c-L2", "c-L3", "c-L4"].map((customer) => ({ customer, creditLimit: "100.00", ...LEAK })) };
     if (s.includes('count(DISTINCT c."tenantId")')) return { rows: [{ customers: 41, tenants: 5, zeroLimit: 4, ...LEAK }] };
@@ -144,10 +157,11 @@ describe("report-credit-limit-readiness (script lane)", () => {
     // (g) only the overpaid invoice with an advance from its payment; the exactly-paid one with an advance is not
     expect(parsed.invoices.overpaidWithAdvance).toBe(1);
     // (e) three limit customers hold credit (L3 holds none); exactly at the limit (L2) is not over
-    expect(parsed.creditOnAccount).toEqual({ withCredit: 3, overLimit: 1, openingAdvance: 7 });
-    expect(out.text).toMatch(/holding credit on account: 3/);
+    expect(parsed.creditOnAccount).toEqual({ withCredit: 3, overLimit: 1, openingAdvance: 3 });
+    // (f): advances c-L1 and c-L5; notes c-L1 (again: counts once), c-L2; c-L3 used up and c-L4 expired add nothing
+    expect(out.text).toMatch(/holding credit on account \(includes opening credit[^)]*\): 3/);
     expect(out.text).toMatch(/over their limit today: 1/);
-    expect(out.text).toMatch(/opening credit: 7/);
+    expect(out.text).toMatch(/opening credit: 3/);
     expect(out.text).toMatch(/with an advance from their payment: 1/);
     expect(out.text).not.toMatch(/c-L\d/);
   });
@@ -197,6 +211,21 @@ describe("report-credit-limit-readiness (script lane)", () => {
   it("the Prisma pool is read-only and capped, set on the pool config", () => {
     const cfg = probe(`console.log(JSON.stringify(m.readOnlyPoolConfig("postgresql://x")));`);
     expect(cfg.options).toBe("-c default_transaction_read_only=on -c statement_timeout=45s");
+  });
+
+  it("soft-deleted customers and tenants are excluded from every count query, opening invoices from (d)/(g)", () => {
+    const q: Record<string, string> = probe(`console.log(JSON.stringify(m.QUERIES));`);
+    for (const k of [
+      "tenants",
+      "systemConfig",
+      "customers",
+      "limitCustomers",
+      "openingAdvance",
+      "openingNotes",
+    ])
+      expect({ k, ok: /"deletedAt" IS (NOT )?NULL/.test(q[k]) }).toEqual({ k, ok: true });
+    expect(q.customers).toContain('c."deletedAt" IS NULL');
+    expect(q.invoices).toContain('i."legacyDocumentId" IS NULL');
   });
 
   it("createPrismaPool builds the pool with the read-only config", () => {

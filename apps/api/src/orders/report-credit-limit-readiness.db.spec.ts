@@ -1,21 +1,26 @@
 /**
  * W-1963 C0, real Postgres: scripts/report-credit-limit-readiness.mjs driven as the real CLI (child process, --json)
- * against two throwaway approved test tenants (`qa-clr-<run>-a` / `-b`, assertTestTenant before any write).
+ * against three throwaway approved test tenants (`qa-clr-<run>-a` / `-b` / `-c`, the last soft-deleted, assertTestTenant before any write).
  * The report is cross-tenant and the local database may hold other tenants, so the spec runs it once BEFORE seeding
  * and once AFTER and asserts the DELTAS of the counts.
  *
  * Fixture (a / b):
  *   SystemConfig credit_limit.enforce_new_orders  "dark" / "weird-value";  credit_limit.enforce_delivery "true" / none
  *   PolicyValue  credit.approvalThreshold  500 / JSON null (both active)
- *   Customer     with a creditLimit (a; plus X, Y and Z below, so +4 customers, still 1 tenant) / without (b)
+ *   Customer     with a creditLimit (a; plus X, Y and Z below, so +5 customers with W, still 1 tenant) / without (b)
  *   Invoice (a, SENT): overpaid by one PAID payment above total / exactly paid / only a PENDING payment
  *   (c) Z: limit 0.00 (counts as a customer with a limit, zeroLimit +1; no credit, so e is unchanged).
  *   (e) X: limit 100, an open SENT invoice of 500 (over its limit) and a 50 advance sourced from a PAID payment
  *       (spendable); Y: limit 100 and an OPENING advance (marker set, balance 25), no exposure. The first (a)
  *       customer ALSO holds credit: the (g) advance (30, sourced from the overpaid invoice's PAID payment).
- *       So e.credit = +3 (X, Y, the (a) customer), e.overLimit = +1 (X only), f = +1 (Y only: the other two
+ *       Before W and F1 below: e.credit +3 (X, Y, the (a) customer), e.overLimit +1 (X only), f +1 (Y only: the other two
  *       advances carry no marker), g = +1 (the overpaid invoice with an advance from its payment; the exactly-paid
  *       and PENDING ones have none).
+ *   (f) W: limit 100, ONLY a non-VOID note (20) against an opening invoice: f +1 and e +1 (the wallet counts the
+ *       note). That opening invoice is overpaid but excluded from (d)/(g) (opening invoices are outside the gate).
+ *   F1: a soft-deleted limit customer with an advance and an opening advance, and a limit customer in a
+ *       soft-deleted tenant (`qa-clr-<run>-c`): no count moves. Totals: customers with a limit +5 (a-customer, X, Y,
+ *       Z, W), zeroLimit +1, tenants with a limit +1, tenant total +2, e.withCredit +4, e.overLimit +1, f +2.
  * Runs only under `npm run local:test:db`. FIRST run `npm run build -w apps/api` (the script imports the two
  * credit loaders from dist/ and refuses with exit 2 without it).
  */
@@ -41,7 +46,7 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
   let prisma: PrismaClient;
   let url: string;
   const tenantIds: string[] = [];
-  const slugs = [`qa-clr-${RUN}-a`, `qa-clr-${RUN}-b`];
+  const slugs = [`qa-clr-${RUN}-a`, `qa-clr-${RUN}-b`, `qa-clr-${RUN}-c`]; // c is soft-deleted
   const seededIds: string[] = [];
 
   const report = () => {
@@ -63,10 +68,16 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
     slugs.forEach((s) => assertTestTenant(s, SPEC)); // before ANY write
     before = report();
     for (const s of slugs) {
-      const t = await prisma.tenant.create({ data: { slug: s, name: `Acme CLR ${s}` } });
+      const t = await prisma.tenant.create({
+        data: {
+          slug: s,
+          name: `Acme CLR ${s}`,
+          ...(s.endsWith("-c") ? { deletedAt: new Date() } : {}),
+        },
+      });
       tenantIds.push(t.id);
     }
-    const [a, b] = tenantIds;
+    const [a, b, deletedTenant] = tenantIds;
     await prisma.systemConfig.createMany({
       data: [
         { tenantId: a, key: NEW, value: "dark" },
@@ -85,7 +96,7 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
     await prisma.policyValue.create({ data: policy(b, null) });
 
     const customers: string[] = [];
-    for (const [i, tenantId] of tenantIds.entries()) {
+    for (const [i, tenantId] of [a, b].entries()) {
       const user = await prisma.user.create({
         data: {
           email: `clr-${i}-${RUN}@example.test`,
@@ -143,26 +154,31 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
     await advance(customers[0], "30.00", { sourcePaymentId: over!.id });
 
     // (e) X: confirmed (PAID-sourced) advance, plus an open invoice far above its limit of 100
-    const mk = async (tag: string, creditLimit: string) => {
+    const mk = async (
+      tag: string,
+      creditLimit: string,
+      o: { tenantId?: string; deleted?: boolean } = {},
+    ) => {
       const user = await prisma.user.create({
         data: {
           email: `clr-${tag}-${RUN}@example.test`,
           username: `clr-${tag}-${RUN}`,
           role: "CUSTOMER",
-          tenantId: a,
+          tenantId: o.tenantId ?? a,
         },
       });
-      const c = await prisma.customer.create({
+      const cust = await prisma.customer.create({
         data: {
           userId: user.id,
           businessName: `Acme CLR ${tag}`,
           contactName: "T",
-          tenantId: a,
+          tenantId: o.tenantId ?? a,
           creditLimit,
+          ...(o.deleted ? { deletedAt: new Date() } : {}),
         },
       });
-      seededIds.push(c.id);
-      return c.id;
+      seededIds.push(cust.id);
+      return cust.id;
     };
     const x = await mk("x", "100.00");
     await invoice("x-open", null, { customerId: x, total: "500.00" });
@@ -177,12 +193,54 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
     await mk("z", "0.00");
     const y = await mk("y", "100.00");
     await advance(y, "25.00", { legacyDocumentId: `clr-open-${RUN}` });
+
+    // F2 (f): W's ONLY opening credit is a non-VOID note against an OPENING invoice. That invoice (marker set) is
+    // also paid above its total: it is outside the invoice gate (IF-3c D6), so (d) and (g) must NOT count it.
+    const w = await mk("w", "100.00");
+    const openInv = await prisma.invoice.create({
+      data: {
+        tenantId: a,
+        customerId: w,
+        invoiceNumber: `CLR-${RUN}-open`,
+        legacyDocumentId: `clr-openinv-${RUN}`,
+        status: "SENT",
+        subtotal: "100.00",
+        total: "100.00",
+      },
+    });
+    const openPay = await prisma.invoicePayment.create({
+      data: {
+        invoiceId: openInv.id,
+        tenantId: a,
+        method: "CASH",
+        amount: "130.00",
+        status: "PAID",
+      },
+    });
+    const note = await prisma.creditNote.create({
+      data: {
+        tenantId: a,
+        customerId: w,
+        invoiceId: openInv.id,
+        creditNoteNumber: `CLR-CN-${RUN}`,
+        amount: "20.00",
+      },
+    });
+    seededIds.push(openInv.id, `CLR-${RUN}-open`, openPay.id, note.id, `CLR-CN-${RUN}`);
+
+    // F1: a SOFT-DELETED limit customer in a live tenant that holds spendable credit AND an opening advance, and a
+    // live-looking limit customer in a SOFT-DELETED tenant: none of them may move any count.
+    const gone = await mk("gone", "100.00", { deleted: true });
+    await advance(gone, "40.00", {});
+    await advance(gone, "10.00", { legacyDocumentId: `clr-open-gone-${RUN}` });
+    await mk("ghost", "100.00", { tenantId: deletedTenant });
     seededIds.push(...tenantIds, ...customers);
   }, 120_000);
 
   afterAll(async () => {
     const t = { in: tenantIds };
     await prisma?.advancePayment.deleteMany({ where: { tenantId: t } });
+    await prisma?.creditNote.deleteMany({ where: { tenantId: t } });
     await prisma?.invoicePayment.deleteMany({ where: { tenantId: t } });
     await prisma?.invoice.deleteMany({ where: { tenantId: t } });
     await prisma?.customer.deleteMany({ where: { tenantId: t } });
@@ -212,16 +270,16 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
         }).toEqual({ key, bucket, n: delta[bucket] });
     expect(d(r.approvalThreshold["500"], b.approvalThreshold["500"])).toBe(1);
     expect(d(r.approvalThreshold["null"], b.approvalThreshold["null"])).toBe(1);
-    expect(d(r.creditLimit.customers, b.creditLimit.customers)).toBe(4); // (a) customer, X, Y, Z
+    expect(d(r.creditLimit.customers, b.creditLimit.customers)).toBe(5); // (a) customer, X, Y, Z, W (not the soft-deleted customer, not the deleted tenant's)
     expect(d(r.creditLimit.zeroLimit, b.creditLimit.zeroLimit)).toBe(1); // Z only
     expect(d(r.creditLimit.tenants, b.creditLimit.tenants)).toBe(1);
     // (d): only the overpaid invoice counts: exactly paid is not over, a PENDING payment is not money taken
     expect(d(r.invoices.overpaidOpen, b.invoices.overpaidOpen)).toBe(1);
     const c = (x: { creditOnAccount: Record<string, number> }, k: string) =>
       x.creditOnAccount[k] ?? 0;
-    expect(c(r, "withCredit") - c(b, "withCredit")).toBe(3); // X, Y, and the (a) customer with the (g) advance
+    expect(c(r, "withCredit") - c(b, "withCredit")).toBe(4); // X, Y, W (note), and the (a) customer with the (g) advance; not the soft-deleted holder
     expect(c(r, "overLimit") - c(b, "overLimit")).toBe(1); // X only
-    expect(c(r, "openingAdvance") - c(b, "openingAdvance")).toBe(1); // Y only
+    expect(c(r, "openingAdvance") - c(b, "openingAdvance")).toBe(2); // Y (opening advance) and W (opening note only); not the soft-deleted customer's advance
     expect(d(r.invoices.overpaidWithAdvance, b.invoices.overpaidWithAdvance)).toBe(1); // (g)
   });
 

@@ -20,9 +20,15 @@
  *       are imported from the compiled dist, never mirrored. The wallet loader is called in batches over the ids
  *       of customers with a limit; the exposure loader is per customer, so it runs ONLY for customers with a
  *       limit AND credit > 0, one after another. Customer ids stay inside JS for those lookups.
- *   (f) customers with a limit holding OPENING credit: an AdvancePayment with its opening marker
+ *   (f) DISTINCT customers with a limit holding OPENING credit: an AdvancePayment with its opening marker
  *       (`legacyDocumentId` not null, finance.prisma "IF-3b PR1", the AdvancePayment twin of isOpeningInvoice in
- *       common/invoiced-sales.ts) and balance > 0. Plain SELECT count.
+ *       common/invoiced-sales.ts) and balance > 0, UNION a non-VOID CreditNote raised against an opening invoice
+ *       (`Invoice.legacyDocumentId` not null) whose remaining is > 0. The remaining is the wallet's own
+ *       `creditNoteRemaining` (customers/available-credit.ts:55, from dist, expiry included), never SQL maths.
+ *       A customer with both kinds counts once.
+ *   Soft-deleted customers and customers/policies/configs of soft-deleted tenants are excluded everywhere
+ *       (`deletedAt IS NULL`, the house pattern), including the tenant total (a)'s "absent" is worked out from.
+ *   (d)/(g) also skip opening invoices (`Invoice.legacyDocumentId IS NULL`): the invoice gate excludes them (IF-3c D6).
  *   (g) (d)'s overpaid open invoices that ALSO have an AdvancePayment whose `sourcePaymentId` is one of the
  *       invoice's payments (a per-payment EXISTS in SQL, counted in JS on the same (d) basis).
  *
@@ -76,8 +82,13 @@ export async function loadDist(distDir = process.env.CLR_DIST_DIR || resolve(HER
   return {
     loadAvailableCreditByCustomer: await pick(files.credit, "loadAvailableCreditByCustomer"),
     loadCreditExposure: await pick(files.exposure, "loadCreditExposure"),
+    creditNoteRemaining: await pick(files.credit, "creditNoteRemaining"),
   };
 }
+
+/** Live rows only: not soft-deleted themselves, and not in a soft-deleted tenant (house pattern: t."deletedAt" IS NULL). */
+const LIVE_CUSTOMER = (c) => `${c}."deletedAt" IS NULL AND NOT EXISTS (
+    SELECT 1 FROM "Tenant" dt WHERE dt.id = ${c}."tenantId" AND dt."deletedAt" IS NOT NULL)`;
 
 export const KEYS = Object.freeze([
   "credit_limit.enforce_new_orders",
@@ -86,38 +97,48 @@ export const KEYS = Object.freeze([
 
 /** SELECT only. Buckets and value labels are decided in SQL; runReport re-checks them before anything prints. */
 export const QUERIES = Object.freeze({
-  tenants: `SELECT count(*)::int AS n FROM "Tenant"`,
+  tenants: `SELECT count(*)::int AS n FROM "Tenant" t WHERE t."deletedAt" IS NULL`,
   systemConfig: `
   SELECT c.key AS key,
          CASE WHEN c.value = 'dark' THEN 'dark' WHEN c.value = 'true' THEN 'true' ELSE 'other' END AS bucket,
          count(*)::int AS n
-    FROM "SystemConfig" c
-   WHERE c.key IN ('credit_limit.enforce_new_orders', 'credit_limit.enforce_delivery')
+    FROM "SystemConfig" c JOIN "Tenant" t ON t.id = c."tenantId"
+   WHERE t."deletedAt" IS NULL AND c.key IN ('credit_limit.enforce_new_orders', 'credit_limit.enforce_delivery')
    GROUP BY 1, 2`,
   approvalThreshold: `
   SELECT CASE WHEN jsonb_typeof(p.value::jsonb) = 'number' THEN (p.value::jsonb)::text
               WHEN jsonb_typeof(p.value::jsonb) = 'null' THEN 'null' ELSE 'other' END AS value,
          count(*)::int AS n
-    FROM "PolicyValue" p
-   WHERE p.key = 'credit.approvalThreshold' AND p."supersededAt" IS NULL
+    FROM "PolicyValue" p JOIN "Tenant" t ON t.id = p."tenantId"
+   WHERE t."deletedAt" IS NULL AND p.key = 'credit.approvalThreshold' AND p."supersededAt" IS NULL
    GROUP BY 1`,
   customers: `
   SELECT count(*)::int AS customers, count(DISTINCT c."tenantId")::int AS tenants,
          count(*) FILTER (WHERE c."creditLimit" = 0)::int AS "zeroLimit"
-    FROM "Customer" c WHERE c."creditLimit" IS NOT NULL`,
+    FROM "Customer" c WHERE c."creditLimit" IS NOT NULL AND ${LIVE_CUSTOMER("c")}`,
   // Open = OPEN_INVOICE_STATUSES (SENT, VIEWED, PARTIAL, OVERDUE). The money maths is JS, not SQL.
   invoices: `
   SELECT i.id AS invoice, i.total AS total, p.amount AS amount, p.status::text AS "paymentStatus",
          EXISTS (SELECT 1 FROM "AdvancePayment" a WHERE a."sourcePaymentId" = p.id) AS "hasAdvance"
     FROM "Invoice" i LEFT JOIN "InvoicePayment" p ON p."invoiceId" = i.id
-   WHERE i.status::text IN ('SENT', 'VIEWED', 'PARTIAL', 'OVERDUE')`,
+   WHERE i.status::text IN ('SENT', 'VIEWED', 'PARTIAL', 'OVERDUE')
+     AND i."legacyDocumentId" IS NULL`, // opening invoices are outside the credit limit (IF-3c D6)
   // (e): ids and limits stay inside JS for the loader lookups; never printed.
-  limitCustomers: `SELECT c.id AS customer, c."creditLimit" AS "creditLimit" FROM "Customer" c WHERE c."creditLimit" IS NOT NULL`,
+  limitCustomers: `SELECT c.id AS customer, c."creditLimit" AS "creditLimit" FROM "Customer" c WHERE c."creditLimit" IS NOT NULL AND ${LIVE_CUSTOMER("c")}`,
   // (f): opening marker = legacyDocumentId not null (AdvancePayment, finance.prisma IF-3b PR1).
   openingAdvance: `
-  SELECT count(DISTINCT a."customerId")::int AS n
+  SELECT DISTINCT a."customerId" AS customer
     FROM "AdvancePayment" a JOIN "Customer" c ON c.id = a."customerId"
-   WHERE c."creditLimit" IS NOT NULL AND a."legacyDocumentId" IS NOT NULL AND a.balance > 0`,
+   WHERE c."creditLimit" IS NOT NULL AND ${LIVE_CUSTOMER("c")}
+     AND a."legacyDocumentId" IS NOT NULL AND a.balance > 0`,
+  // (f): a non-VOID credit note raised against an OPENING invoice. Its remaining is decided in JS by the wallet's own
+  // creditNoteRemaining (dist), which also applies expiry; SQL only narrows the rows.
+  openingNotes: `
+  SELECT n."customerId" AS customer, n.amount AS amount, n."amountUsed" AS "amountUsed",
+         n.status::text AS status, n."expiresAt" AS "expiresAt"
+    FROM "CreditNote" n JOIN "Invoice" oi ON oi.id = n."invoiceId" JOIN "Customer" c ON c.id = n."customerId"
+   WHERE n.status::text <> 'VOID' AND oi."legacyDocumentId" IS NOT NULL
+     AND c."creditLimit" IS NOT NULL AND ${LIVE_CUSTOMER("c")}`,
 });
 
 const int = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -204,7 +225,15 @@ export async function runReport(client, { prisma, loaders } = {}) {
 
   const cust = (await rows(QUERIES.customers))[0] ?? {};
   const inv = countOverpaid(await rows(QUERIES.invoices));
-  const openingAdvance = int((await rows(QUERIES.openingAdvance))[0]?.n);
+  // (f): distinct limit customers holding an opening advance, UNION a note against an opening invoice with
+  // creditNoteRemaining (customers/available-credit.ts:55: non-VOID, unexpired, amount - amountUsed > epsilon) > 0.
+  const openingHolders = new Set((await rows(QUERIES.openingAdvance)).map((r) => r.customer));
+  if (loaders?.creditNoteRemaining) {
+    const now = new Date();
+    for (const n of await rows(QUERIES.openingNotes))
+      if (loaders.creditNoteRemaining(n, now) > 0) openingHolders.add(n.customer);
+  }
+  const openingAdvance = openingHolders.size;
   const limitRows = await rows(QUERIES.limitCustomers);
   const credit = loaders
     ? await countCreditHolders(limitRows, prisma, loaders)
@@ -237,7 +266,9 @@ export function formatReport(report) {
   );
   lines.push(`open invoices overpaid (paid above total): ${report.invoices.overpaidOpen}`);
   const e = report.creditOnAccount;
-  lines.push(`limit customers holding credit on account: ${e.withCredit ?? "skipped"}`);
+  lines.push(
+    `limit customers holding credit on account (includes opening credit; read with the opening line below): ${e.withCredit ?? "skipped"}`,
+  );
   lines.push(`  of those over their limit today: ${e.overLimit ?? "skipped"}`);
   lines.push(`limit customers holding opening credit: ${e.openingAdvance}`);
   lines.push(
