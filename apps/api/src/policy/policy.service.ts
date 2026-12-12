@@ -212,16 +212,13 @@ export class PolicyService {
 
     const row = await this.underWriteLock(tenantId, entry.key, () =>
       this.prisma.tenantTransaction(async (tx) => {
-        const previous: PolicyValue[] = await tx.policyValue.findMany({
-          where: {
-            tenantId,
-            key: entry.key,
-            scopeType: params.scopeType,
-            scopeId,
-            supersededAt: null,
-          },
-          orderBy: { createdAt: "desc" },
-        });
+        const previous: PolicyValue[] = await this.activeAt(
+          tx,
+          tenantId,
+          entry.key,
+          params.scopeType,
+          scopeId,
+        );
         // W-1954 A5-api: compare-and-set under the write lock, so two admins cannot both win.
         if (params.expected != null && hashOfRows(previous) !== params.expected) {
           throw new ConflictException({
@@ -274,13 +271,26 @@ export class PolicyService {
     return row;
   }
 
-  /** The same checks `set` makes, in the same order, reading nothing it will write. Shared with the dry run. */
-  private async checkSet(params: Omit<SetPolicyParams, "expected">) {
+  /** The first checks of every write, in order: actor kind, tenant, key, scope, reason. */
+  private checkWrite(params: {
+    tenantId: string;
+    key: string;
+    scopeType: PolicyScopeType;
+    scopeId?: string | null;
+    reason: string;
+    actorKind: SettingActorKind;
+  }) {
     this.requireWritable(params.key, params.actorKind);
     this.requireMatchingContext(params.tenantId);
     const entry = this.requireEntry(params.key);
     const scopeId = this.requireScope(entry, params.scopeType, params.scopeId);
     const reason = this.requireReason(params.reason);
+    return { entry, scopeId, reason };
+  }
+
+  /** The same checks `set` makes, in the same order, reading nothing it will write. Shared with the dry run. */
+  private async checkSet(params: Omit<SetPolicyParams, "expected">) {
+    const { entry, scopeId, reason } = this.checkWrite(params);
     const parsed = entry.schema.safeParse(params.value);
     if (!parsed.success) {
       throw new BadRequestException({
@@ -295,12 +305,13 @@ export class PolicyService {
   }
 
   private async activeAt(
+    db: Pick<Prisma.TransactionClient, "policyValue">,
     tenantId: string,
     key: string,
     scopeType: PolicyScopeType,
     scopeId: string | null,
   ) {
-    return this.prisma.policyValue.findMany({
+    return db.policyValue.findMany({
       where: { tenantId, key, scopeType, scopeId, supersededAt: null },
       orderBy: { createdAt: "desc" },
     });
@@ -313,7 +324,13 @@ export class PolicyService {
    */
   async previewSet(params: Omit<SetPolicyParams, "expected">) {
     const { entry, scopeId, value } = await this.checkSet(params);
-    const active = await this.activeAt(params.tenantId, entry.key, params.scopeType, scopeId);
+    const active = await this.activeAt(
+      this.prisma,
+      params.tenantId,
+      entry.key,
+      params.scopeType,
+      scopeId,
+    );
     const before = (active[0]?.value ?? null) as unknown;
     const unchanged = active.length > 0 && JSON.stringify(before) === JSON.stringify(value);
     return {
@@ -336,7 +353,7 @@ export class PolicyService {
   ): Promise<string> {
     const entry = this.requireEntry(key);
     const id = this.requireScope(entry, scopeType, scopeId);
-    return hashOfRows(await this.activeAt(tenantId, entry.key, scopeType, id));
+    return hashOfRows(await this.activeAt(this.prisma, tenantId, entry.key, scopeType, id));
   }
 
   /**
@@ -345,25 +362,18 @@ export class PolicyService {
    * when nothing is set there. Returns the superseded row.
    */
   async clear(params: ClearPolicyParams): Promise<PolicyValue> {
-    this.requireWritable(params.key, params.actorKind);
-    this.requireMatchingContext(params.tenantId);
-    const entry = this.requireEntry(params.key);
-    const scopeId = this.requireScope(entry, params.scopeType, params.scopeId);
-    const reason = this.requireReason(params.reason);
+    const { entry, scopeId, reason } = this.checkWrite(params);
     const { tenantId, actor } = params;
 
     const row = await this.underWriteLock(tenantId, entry.key, () =>
       this.prisma.tenantTransaction(async (tx) => {
-        const active: PolicyValue[] = await tx.policyValue.findMany({
-          where: {
-            tenantId,
-            key: entry.key,
-            scopeType: params.scopeType,
-            scopeId,
-            supersededAt: null,
-          },
-          orderBy: { createdAt: "desc" },
-        });
+        const active: PolicyValue[] = await this.activeAt(
+          tx,
+          tenantId,
+          entry.key,
+          params.scopeType,
+          scopeId,
+        );
         if (active.length === 0) {
           throw new NotFoundException({
             statusCode: 404,

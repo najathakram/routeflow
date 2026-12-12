@@ -1,6 +1,7 @@
 import { Body, Controller, HttpCode, HttpStatus, Param, Put, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { IsBoolean, IsDefined, IsOptional, IsString, Matches, MaxLength } from "class-validator";
+import { IsDefined } from "class-validator";
+import { ReviewedWriteDto } from "./dto/reviewed-write.dto";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { SuperAdminGuard } from "../tenant/super-admin.guard";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
@@ -8,18 +9,9 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlatformScoped } from "../tenant/platform-scoped.decorator";
 import { PolicyService } from "../policy/policy.service";
 
-export class SetPlatformSettingDto {
+export class SetPlatformSettingDto extends ReviewedWriteDto {
   /** The new value, validated by the policy registry's own schema (400 POLICY_VALUE_INVALID). */
   @IsDefined() value: unknown;
-  /** Required, shown in History: a blank one is a 400. */
-  @IsString()
-  @MaxLength(500)
-  @Matches(/\S/, { message: "reason must not be blank" })
-  reason: string;
-  /** The `expectedHash` the page read (a dry run returns it); present and stale = 409 FEATURE_INPUTS_CHANGED, cause CHANGED. */
-  @IsOptional() @IsString() expected?: string;
-  /** Check and return what would change with the server's `confirm`; writes nothing. */
-  @IsOptional() @IsBoolean() dryRun?: boolean;
 }
 
 /**

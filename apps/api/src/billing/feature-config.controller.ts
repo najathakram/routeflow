@@ -10,7 +10,8 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
-import { IsBoolean, IsOptional, IsString, Matches, MinLength } from "class-validator";
+import { IsOptional, IsString, MinLength } from "class-validator";
+import { ReviewedWriteDto } from "../platform-admin/dto/reviewed-write.dto";
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -21,16 +22,10 @@ import { FeatureConfigService, type FeatureConfigModeState } from "./feature-con
 import { FeatureChangeService } from "../platform-admin/feature-change.service";
 import { PlatformScoped } from "../tenant/platform-scoped.decorator";
 
-export class SetFeatureConfigDto {
+export class SetFeatureConfigDto extends ReviewedWriteDto {
   @IsString() @MinLength(1) mode: string;
-  /** A reason is required and is shown in History: a blank one is a 400. */
-  @IsString() @MinLength(1) @Matches(/\S/, { message: "reason must not be blank" }) reason: string;
-  /** W-1954 A1: the Setup tab's change-set hash; present and stale = 409 FEATURE_INPUTS_CHANGED. */
-  @IsOptional() @IsString() expected?: string;
   /** W-1954 A5-api: the mode the admin saw (null = not set); a different stored mode = 409 CHANGED. Absent = no check. */
   @IsOptional() @IsString() expectedValue?: string | null;
-  /** W-1954 A5-api: check and return what would change, with the server's `confirm`; writes nothing. */
-  @IsOptional() @IsBoolean() dryRun?: boolean;
 }
 
 /**
