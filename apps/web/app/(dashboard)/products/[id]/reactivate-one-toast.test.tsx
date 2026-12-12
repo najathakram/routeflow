@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { Providers } from "@/app/providers";
 import { useDeleteProduct, useBulkDeleteProducts } from "@/lib/api/products";
 import { deactivateFailureToast } from "@/lib/product-reactivation-refusal";
@@ -140,6 +140,12 @@ describe("one failed write = exactly one toast (real Providers)", () => {
     mount(<Flow />);
     fireEvent.click(screen.getByText("reactivate"));
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    // settled: the flow's own onError has run (a tick after the app-wide handler), then count again
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(toast).toHaveBeenCalledTimes(1);
     expect(toasts()[0]).toMatchObject({
       title:
         "This workspace is currently in read-only mode. You can view records, but changes and new transactions are temporarily unavailable.",

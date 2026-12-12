@@ -73,6 +73,23 @@ describe("B1664 invoice void: one toast per refusal, with View return", () => {
     expect(page).not.toMatch(/\btoast\(voidFailureToast\(/);
   });
 
+  it("the page source has exactly ONE voidFailureToast( call, inside ownedErrorToast (multi-line and spread forms caught)", () => {
+    const oneOwnedCall = (src: string): boolean =>
+      (src.match(/\bvoidFailureToast\(/g) ?? []).length === 1 &&
+      /ownedErrorToast\(toast, err, \(\) => voidFailureToast\(err,/.test(src);
+    // the regex itself: a second toast across several lines, or spread into an object, must fail it
+    const owned = "ownedErrorToast(toast, err, () => voidFailureToast(err, go));";
+    expect(oneOwnedCall(`import { voidFailureToast } from "x";\n${owned}`)).toBe(true);
+    expect(oneOwnedCall(`${owned}\ntoast(\n  voidFailureToast(err, go),\n);`)).toBe(false);
+    expect(oneOwnedCall(`${owned}\ntoast({ ...voidFailureToast(err, go), x: 1 });`)).toBe(false);
+    expect(oneOwnedCall(`toast(\n  voidFailureToast(err, go),\n);`)).toBe(false);
+    const page = fs.readFileSync(
+      path.resolve(__dirname, "..", "app/(dashboard)/invoices/[id]/page.tsx"),
+      "utf8",
+    );
+    expect(oneOwnedCall(page)).toBe(true);
+  });
+
   it("the one toast says the fixed sentence (never the server text) and carries View return", () => {
     const open = jest.fn();
     const props = voidFailureToast(LIVE_RETURN_409(), open);
