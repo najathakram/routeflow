@@ -1,12 +1,16 @@
+import * as React from "react";
+import { useSaleActiveCustomersOnly } from "../client-switches";
 import { useCustomers } from "./customers";
 
 type SellableParams = Parameters<typeof useCustomers>[0];
 type SellableOptions = NonNullable<Parameters<typeof useCustomers>[1]> & {
   /** "all" lists every customer (no status filter, no inactive count): for a flow that starts no sale, such as billing a
    *  delivered order that already exists. Default: active customers only. */
-  scope?: "all";
+  scope?: "all" | "active";
   /** W-1918: also learn of a SUSPENDED match (one more query, same endpoint), for a picker that draws the held-customer row. */
   withSuspended?: boolean;
+  /** W-1954 A4: also count the INACTIVE matches hidden from a non-empty list (one more query, `limit: 1`), for the picker's hint. */
+  withHiddenCount?: boolean;
 };
 
 /** A customer the pickers hide (they list only ACTIVE ones), named so a picker can say so instead of "No customers found." */
@@ -42,21 +46,39 @@ const HELD_PROBE_ROWS = 5;
  * picker draws no "No customers found." (and no Add) while it is true.
  */
 export function useSellableCustomers(params?: SellableParams, options?: SellableOptions) {
-  const { scope, withSuspended, ...queryOptions } = options ?? {};
+  const { scope, withSuspended, withHiddenCount, ...queryOptions } = options ?? {};
   const all = scope === "all";
+  // W-1954 A4: "New sales show active customers only" off lists INACTIVE customers too (never SUSPENDED); the list then holds
+  // nothing hidden, so no inactive probe runs. The change-customer dialog passes scope "active": its target must be billable.
+  const activeOnlySwitch = useSaleActiveCustomersOnly();
+  const listInactive = !activeOnlySwitch && !all && scope !== "active";
   // W-1934: the term is trimmed ONCE; every probe and the held gate read this one value.
   const search = params?.search?.trim() || undefined;
   const sellParams = params && "search" in params ? { ...params, search } : params;
-  const active = useCustomers(all ? sellParams : { ...sellParams, status: "ACTIVE" }, queryOptions);
+  const listed = useCustomers(
+    all || listInactive ? sellParams : { ...sellParams, status: "ACTIVE" },
+    queryOptions,
+  );
+  // A SUSPENDED customer is never offered for a sale, whatever the switch says.
+  const active = React.useMemo(() => {
+    const rows = listed.data?.data as Array<{ user?: { status?: string } }> | undefined;
+    if (!listInactive || !rows) return listed;
+    return {
+      ...listed,
+      data: { ...listed.data, data: rows.filter((c) => c.user?.status !== "SUSPENDED") },
+    };
+  }, [listed, listInactive]) as typeof listed;
   const activeAnswered = active.data !== undefined && !active.isFetching;
   const activeEmpty = activeAnswered && (active.data?.data?.length ?? 0) === 0;
-  const askInactive = !all && queryOptions.enabled !== false && !!search && activeEmpty;
+  // A typed search that lists nobody: ask what is held back (inactive ones, unless they are listed; suspended ones for a picker that draws them).
+  const askHeld = !all && queryOptions.enabled !== false && !!search && activeEmpty;
+  const askInactive = askHeld && !listInactive;
   const inactive = useCustomers(
     { search, status: "INACTIVE", limit: HELD_PROBE_ROWS },
     { enabled: askInactive },
   );
   // A picker that does not ask for suspended keeps the call shape it always had (a disabled INACTIVE probe).
-  const askSuspended = askInactive && !!withSuspended;
+  const askSuspended = askHeld && !!withSuspended;
   const suspended = useCustomers(
     { search, status: withSuspended ? "SUSPENDED" : "INACTIVE", limit: HELD_PROBE_ROWS },
     { enabled: askSuspended },
@@ -68,12 +90,27 @@ export function useSellableCustomers(params?: SellableParams, options?: Sellable
     askInactive || (!all && queryOptions.enabled !== false && !!search && !!withSuspended);
   const exactInactive = useCustomers(
     { exactName: search, status: "INACTIVE", limit: HELD_PROBE_ROWS },
-    { enabled: askExact },
+    { enabled: askExact && !listInactive },
   );
   const exactSuspended = useCustomers(
     { exactName: search, status: withSuspended ? "SUSPENDED" : "INACTIVE", limit: HELD_PROBE_ROWS },
     { enabled: askExact && !!withSuspended },
   );
+  // W-1954 A4: a non-empty list may still hide inactive matches; the picker's hint says how many (one row is enough to count).
+  const askHidden =
+    !!withHiddenCount &&
+    !all &&
+    !listInactive &&
+    scope !== "active" &&
+    queryOptions.enabled !== false &&
+    !!search &&
+    activeAnswered &&
+    !activeEmpty;
+  const hiddenProbe = useCustomers(
+    { search, status: "INACTIVE", limit: 1 },
+    { enabled: askHidden },
+  );
+  const hiddenCount: number = askHidden ? (hiddenProbe.data?.meta?.total ?? 0) : 0;
   const inactiveMatches: number = askInactive ? (inactive.data?.meta?.total ?? 0) : 0;
   const pending =
     (!activeAnswered && !active.isError) ||
@@ -99,7 +136,7 @@ export function useSellableCustomers(params?: SellableParams, options?: Sellable
       .map((r) => ({ status, r }));
   // held rows named exactly as typed, from the server's exact-name lookups
   const exactHeld = [
-    ...named("INACTIVE", askExact ? exactInactive.data?.data : undefined),
+    ...named("INACTIVE", askExact && !listInactive ? exactInactive.data?.data : undefined),
     ...named("SUSPENDED", askExact && withSuspended ? exactSuspended.data?.data : undefined),
   ];
   const count = Math.max(heldCount, exactHeld.length);
@@ -150,7 +187,7 @@ export function useSellableCustomers(params?: SellableParams, options?: Sellable
         : {}),
     };
   }
-  return { ...active, inactiveMatches, inactiveFirst, heldMatches, pending };
+  return { ...active, inactiveMatches, inactiveFirst, heldMatches, pending, hiddenCount };
 }
 
 /** The shared empty-state sentence, or null when no inactive customer matches. */
@@ -159,4 +196,12 @@ export function sellableEmptyText(inactiveMatches: number): string | null {
   return inactiveMatches === 1
     ? "1 inactive customer matches. Reactivate it in Customers to use it."
     : `${inactiveMatches} inactive customers match. Reactivate one in Customers to use it.`;
+}
+
+/** W-1954 A4: the hint under a non-empty list, when `n` inactive customers match the search and are not listed. */
+export function sellableHiddenText(n: number): string | null {
+  if (!n || n < 1) return null;
+  return n === 1
+    ? "1 inactive customer also matches and is not listed. Reactivate it in Customers to use it."
+    : `${n} inactive customers also match and are not listed. Reactivate one in Customers to use it.`;
 }

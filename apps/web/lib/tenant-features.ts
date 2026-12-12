@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import * as React from "react";
+import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 import type { TenantFeaturesResponse } from "@routeflow/types";
 import { apiClient } from "./api-client";
 import { getTenantCookie } from "./tenant-cookie";
@@ -13,11 +14,21 @@ import { getTenantCookie } from "./tenant-cookie";
  * leak into a session that has since switched tenants, mirroring mobile's
  * `lib/tenant-features.ts`.
  */
+/** Never mounted: the client used when no provider exists, with the one query disabled. */
+const NO_PROVIDER_CLIENT = new QueryClient();
+
 export function useTenantFeatures(options?: { staleTime?: number; enabled?: boolean }) {
-  return useQuery<TenantFeaturesResponse>({
-    queryKey: ["tenant", getTenantCookie(), "features"],
-    queryFn: () => apiClient.get("/tenants/me/features").then((r) => r.data),
-    staleTime: 60_000,
-    ...options,
-  });
+  // W-1954: where no QueryClientProvider is mounted (a unit render of a picker) the query is disabled and `data` stays
+  // undefined, instead of throwing; under the app's provider nothing differs.
+  const provided = React.useContext(QueryClientContext);
+  return useQuery<TenantFeaturesResponse>(
+    {
+      queryKey: ["tenant", getTenantCookie(), "features"],
+      queryFn: () => apiClient.get("/tenants/me/features").then((r) => r.data),
+      staleTime: 60_000,
+      ...options,
+      enabled: !!provided && options?.enabled !== false,
+    },
+    provided ?? NO_PROVIDER_CLIENT,
+  );
 }

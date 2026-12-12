@@ -110,6 +110,8 @@ const FEATURE_REGISTRY_MIRROR = [
   ["counter_sales", "none", "none", true, []],
   ["promotions", "none", "none", true, []],
   ["import_opening_balances", "none", "none", true, []],
+  ["invoice_change_customer", "none", "none", true, []],
+  ["sale_active_customers_only", "none", "none", true, []],
 ].map(([key, via, state, defaultGranted, billingSkus]) => ({
   key,
   via,
@@ -140,6 +142,8 @@ const OVERRIDE_REFUSED_KEYS = new Set([
   "counter_sales",
   "promotions",
   "import_opening_balances",
+  "invoice_change_customer",
+  "sale_active_customers_only",
 ]);
 
 // ─── plan-flag-policy.ts mirror ────────────────────────────────────────────────────────────────

@@ -59,16 +59,23 @@
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/types.ts`: `{FEATURE_SOURCE_VALUES, ENTITLEMENTS_MODE_VALUES} from @routeflow/types`, `{FeatureSource, EntitlementsMode, FeatureLifecycle, FeatureModeOption, FeatureRegistryRow, FeatureModeState, EffectiveFeature, TenantEffectiveFeaturesResponse, TenantFeaturesResponse, FeatureDiffRow, FeaturePreviewRequest, FeaturePreviewResponse} from @routeflow/types`, `type FeatureBadge`, `interface FeatureConfigWriteRequest`, `type FeatureConfigWriteResponse`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/useFeatureStage.ts`: `interface FeatureStage`, `EMPTY_STAGE`, `stageChange(stage, change)`, `unstageChange(stage, key)`, `stagedAction(stage, key)`, `changeCountLabel(n)`, `interface FeatureStageApi`, `useFeatureStage()`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/useFocusTarget.ts`: `useFocusTarget(key, ref?)`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/FeatureRow.tsx`: `FeatureRow({…})`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/FeaturesSection.tsx`: `interface RowActions`, `FeaturesSection({…})`, `FindResults({…})`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/Find.tsx`: `Find`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/PlanFacts.tsx`: `PlanFacts({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SectionList.tsx`: `SectionList({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SectionPane.tsx`: `SectionPane`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SetupStates.tsx`: `SetupLoading()`, `SetupFailed({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SetupStrip.tsx`: `SetupStrip({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SetupTab.tsx`: `SetupTab({…})`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/UnsavedBar.tsx`: `UnsavedBar({…})`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/feature-rows.ts`: `type RowControl`, `type RowFilter`, `interface RowModel`, `GROUP_ORDER`, `buildRows(snapshot)`, `filterRows(rows, filter)`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/find-model.ts`: `matchesQuery(row, query)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/section-model.ts`: `interface SectionDef`, `SECTIONS`, `sectionSentence(key, name)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/setup-data.ts`: `loadSetup(tenantId)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/setup-facts.ts`: `ENDING_SOON_DAYS`, `formatUsd(value)`, `formatDate(iso)`, `buildFacts(snapshot, tenant, now)`
-- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/setup.fixtures.ts`: `NOW`, `reg(key, label, over)`, `eff(key, over)`, `REGISTRY`, `EFFECTIVE`, `PRICING`, `CATALOG_PRICING`, `SNAPSHOT`, `TENANT`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/setup.fixtures.ts`: `NOW`, `reg(key, label, over)`, `eff(key, over)`, `REGISTRY`, `EFFECTIVE`, `PRICING`, `CATALOG_PRICING`, `ENDED`, `SNAPSHOT`, `TENANT`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/stage.ts`: `type EndChoice`, `interface Staged`, `END_CHOICES`, `endDate(days, now)`, `needsEnd(row, s)`, `needsAnswer(row, s)`, `stagedSentence(row, s, tenantName, now)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/types.ts`: `interface SetupTemplate`, `interface SetupSnapshot`, `interface SetupTenant`, `interface SetupFacts`, `type SetupSectionKey`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/page.tsx`: `AdminTenantDetailPage()`
 - `apps/web/app/(platform-admin)/admin/tenants/new/_components/FreeAddonsSection.tsx`: `interface FreeAddon`, `freeAddonsFromRegistry(rows)`, `FreeAddonsSection({…})`

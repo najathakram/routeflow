@@ -116,7 +116,15 @@ describeDb("WS9 buyer oversell policy: real Postgres", () => {
     scope: { scopeType: "TENANT" | "CUSTOMER"; scopeId?: string } = { scopeType: "TENANT" },
   ) =>
     tenantCtx.run(tenantId, () =>
-      policies.set({ tenantId, key: KEY, reason: "qa", actor, value, ...scope }),
+      policies.set({
+        actorKind: "customer",
+        tenantId,
+        key: KEY,
+        reason: "qa",
+        actor,
+        value,
+        ...scope,
+      }),
     );
 
   /** One buyer order: resolve the policy BEFORE the transaction, then lock + decrement. */

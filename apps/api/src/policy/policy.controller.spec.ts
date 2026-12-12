@@ -31,6 +31,13 @@ describe("PolicyController roles", () => {
 describe("PolicyController behaviour", () => {
   const user = { sub: "u1", username: "admin", tenantId: "t1" } as unknown as JwtPayload;
 
+  it("GET /policies carries editableBy per key", async () => {
+    const svc = { listActive: jest.fn().mockResolvedValue([]) } as any;
+    const res = await new PolicyController(svc).list(user);
+    expect(res.policies).toHaveLength(13);
+    expect(res.policies.map((p) => p.editableBy)).toEqual(res.policies.map(() => "tenant"));
+  });
+
   it("GET lists every registry key with its JSON-schema and only this key's active rows", async () => {
     const svc = {
       listActive: jest.fn().mockResolvedValue([
@@ -106,6 +113,7 @@ describe("PolicyController behaviour", () => {
       value: "replace",
       reason: "why",
       actor: { id: "u1", name: "admin", impersonatedBy: "sa-1" },
+      actorKind: "customer",
     });
   });
 

@@ -31,6 +31,15 @@ export function promotionsOn(mode?: string | null): boolean {
   return mode !== "off";
 }
 
+// W-1954 A3: the two client switches (default-on mode rows, gate none). `GET /tenants/me/features` serves each in `modes` as
+// "on" or "off"; anything but an explicit "off" (a missing key, "unset", an old server) is on, so a business that never touched a
+// switch sees no change. The API's own copy of the keys is pinned equal by billing/client-switch.census.spec.ts.
+export const INVOICE_CHANGE_CUSTOMER_MODE_KEY = "invoice_change_customer";
+export const SALE_ACTIVE_CUSTOMERS_ONLY_MODE_KEY = "sale_active_customers_only";
+export function clientSwitchOn(mode?: string | null): boolean {
+  return mode !== "off";
+}
+
 export type FeatureLifecycle = "proposed" | "beta" | "ga" | "deprecated" | "sunset";
 
 // ─── Back office for business nature (SA-950 piece A) ──────────────────────────────────────
@@ -105,6 +114,10 @@ export interface FeatureRegistryRow {
   category?: FeatureCategory;
   /** Lower-case search terms beyond the label and description ("till", "walk-in"). */
   keywords: string[];
+  /** W-1954 A1d on the wire: one plain sentence on what stops working if this is turned off. */
+  ifOff?: string;
+  /** W-1954 A1d on the wire: the setting a "needs setup" row points to. */
+  setupSetting?: string;
   /** Present only when the feature does not work end to end yet. */
   incomplete?: FeatureIncomplete;
   /** Present only on a `release` row. */
@@ -183,6 +196,24 @@ export interface EndedFeatureOverride {
   endedAt: string;
   how: "expired" | "cleared";
 }
+
+/**
+ * W-1954 A1c: how much the admin must confirm before a change set saves. The dry run decides; no client does.
+ * `tick` = the bill changes, a paid feature is given free, or the business loses something. `typed` = the business name
+ * is typed (a move to a smaller plan only; a feature change set never returns it).
+ */
+export const FEATURE_CHANGE_CONFIRM_VALUES = ["none", "tick", "typed"] as const;
+export type FeatureChangeConfirm = (typeof FEATURE_CHANGE_CONFIRM_VALUES)[number];
+
+/** W-1954 A1c: one thing the business stops having if the set saves. `denied` = turned off, `grant_removed` = a free grant cleared. */
+export interface FeatureChangeLost {
+  key: string;
+  why: "denied" | "grant_removed";
+}
+
+/** W-1954 A1c: what moved since the page was read. `EXPIRED` = an exception reached its end date (nobody saved); `CHANGED` = a save. */
+export const FEATURE_INPUTS_CHANGED_CAUSE_VALUES = ["EXPIRED", "CHANGED"] as const;
+export type FeatureInputsChangedCause = (typeof FEATURE_INPUTS_CHANGED_CAUSE_VALUES)[number];
 
 export interface EffectiveFeature {
   key: string;

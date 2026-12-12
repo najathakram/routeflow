@@ -176,7 +176,7 @@ async function writeNavLayoutLocked(
   }
   const before = parseNavLayoutSettings(await deps.svc.get(NAV_LAYOUT_CONFIG_KEY));
   const stored = JSON.stringify(layout);
-  await deps.svc.set(NAV_LAYOUT_CONFIG_KEY, stored);
+  await deps.svc.set(NAV_LAYOUT_CONFIG_KEY, stored, "customer");
   const after = parseNavLayoutSettings(stored);
   const reset = after.pinned.length === 0 && after.order.length === 0 && after.hidden.length === 0;
   try {

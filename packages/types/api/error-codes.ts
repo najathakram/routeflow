@@ -117,6 +117,8 @@
 //                    by anything other than whole boxes or a price (#2717 M3).
 //   INVENTORY_SETTING_INVALID — `body.code` of the 400 when PATCH /settings/inventory gets a
 //                    `buyerOversell` that is not exactly "off" or "backorder"; `details.field` names it.
+//   SETTING_PLATFORM_ONLY — `body.code` of the 403 a customer write of a setting marked `editableBy: "platform"` ("Only we change")
+//                    or a setting write that names no actor kind answers with (W-1962 W1b); nothing is written.
 //   TENANT_CONTEXT_REQUIRED — `body.code` of the 403 the messaging delivery-log / health / staff-email-settings
 //                    endpoints answer when the caller has no tenant context (SUPER_ADMIN without an
 //                    impersonated tenant): their unscoped client would read or write another tenant's rows.
@@ -347,6 +349,7 @@ export const API_ERROR_CODES = {
   INVENTORY_SETTING_INVALID: "INVENTORY_SETTING_INVALID",
   STAFF_CC_INVALID: "STAFF_CC_INVALID",
   TENANT_CONTEXT_REQUIRED: "TENANT_CONTEXT_REQUIRED",
+  SETTING_PLATFORM_ONLY: "SETTING_PLATFORM_ONLY",
   CREDIT_NOTE_VOID_NOT_EDITABLE: "CREDIT_NOTE_VOID_NOT_EDITABLE",
   CREDIT_NOTE_RETURN_BACKED: "CREDIT_NOTE_RETURN_BACKED",
   CREDIT_NOTE_CREDIT_CONSUMED: "CREDIT_NOTE_CREDIT_CONSUMED",
@@ -647,6 +650,10 @@ export const API_ERROR_CODES = {
   FEATURE_NOT_OVERRIDABLE: "FEATURE_NOT_OVERRIDABLE",
   FEATURE_MODE_REQUIRES: "FEATURE_MODE_REQUIRES",
   FEATURE_REQUIRES_UNMET: "FEATURE_REQUIRES_UNMET",
+  // W-1954 A1c: a free grant of a feature the plan lacks needs an end choice (a date, or null for no end).
+  END_DATE_REQUIRED: "END_DATE_REQUIRED",
+  // W-1954 A1c: a DENY on a feature a charged extra serves would leave the extra billed.
+  EXTRA_STILL_BILLED: "EXTRA_STILL_BILLED",
   // WP11: the saved set was read against an older state (another change landed since the page loaded).
   FEATURE_INPUTS_CHANGED: "FEATURE_INPUTS_CHANGED",
   // WP11: a change set cannot be undone (something changed since, already undone, or not an undoable row).
@@ -738,6 +745,8 @@ export const API_ERROR_CODES = {
   INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT: "INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT",
   /** W-1850: POST /invoices/:id/change-customer refused the move; `body.reason` is an `InvoiceCustomerMoveRefusal`, `body.message` one sentence, `body.nextStep` the step to offer. 409 (400 for TARGET_INVALID). Nothing was written (invoices). */
   INVOICE_CUSTOMER_MOVE_REFUSED: "INVOICE_CUSTOMER_MOVE_REFUSED",
+  /** W-1954 A3: POST /invoices/:id/change-customer by a tenant user while the business's `invoice_change_customer` switch is off (invoices). 409. SUPER_ADMIN and an exact Undo are exempt. Nothing was written. */
+  CHANGE_CUSTOMER_OFF: "CHANGE_CUSTOMER_OFF",
   /** W-1854: a return was started on an order whose customer moved (change-customer) before the return took the order lock. 409. No Return row was written (returns). */
   ORDER_CUSTOMER_CHANGED: "ORDER_CUSTOMER_CHANGED",
   PROMOTION_ZERO_PRICE: "PROMOTION_ZERO_PRICE",
