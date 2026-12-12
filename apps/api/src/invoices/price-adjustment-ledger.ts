@@ -853,7 +853,7 @@ export async function commitPriceAdjustment(args: {
   assertNotOverpaidByPriceChange(confirmedPaid, total, inv); // B1051: before ANY invoice or ledger write
   // C-2b: the raise of an issued plain invoice, before any invoice or ledger write (the line writes roll back with it).
   if (inv.status !== InvoiceStatus.DRAFT)
-    await assertIssuedRaiseCredit(tx, inv, args.creditCheck, total);
+    await assertIssuedRaiseCredit(tx, inv, args.creditCheck, total, true);
   const newStatus = recomputeStatus(confirmedPaid, total, inv.dueDate ?? null, inv.status);
   await tx.invoice.update({
     where: { id: inv.id },

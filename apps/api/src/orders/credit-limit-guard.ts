@@ -6,7 +6,15 @@ import { editedOrderContribution, loadCreditExposure } from "../invoices/credit-
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 import type { PolicyService } from "../policy/policy.service";
 import type { PrismaService } from "../prisma/prisma.service";
-import { buildCreditRefusal, resolveCreditMode, type CreditModeDeps } from "./credit-sites";
+import {
+  buildCreditRefusal,
+  creditSiteActs,
+  judgeCreditAt,
+  recordCreditWatch,
+  resolveCreditMode,
+  type CreditModeDeps,
+  type CreditWatchHit,
+} from "./credit-sites";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { advisoryXactLock } from "../common/db-locks";
 
@@ -149,6 +157,11 @@ export interface CreditGuardOptions {
   invoicesSurviveEdit?: boolean;
   /** What the 409 message calls the thing that would breach the limit. */
   action?: "edit" | "order" | "delivery" | "invoice";
+  /**
+   * A correction (W-1963 C2): `projectedOrderTotal` is what a move just ADDED and is already inside what is counted; judged
+   * only when it took the customer over the limit (over now, within it without the moved amount).
+   */
+  movedIn?: number;
 }
 
 export async function assertWithinCreditLimit(
@@ -161,7 +174,7 @@ export async function assertWithinCreditLimit(
   opts: CreditGuardOptions = {},
 ): Promise<void> {
   if (!creditCheckEnabled) return;
-  const { invoicesSurviveEdit = false, action = "edit" } = opts;
+  const { invoicesSurviveEdit = false, action = "edit", movedIn } = opts;
 
   const customer = await db.customer.findFirst({
     where: { id: customerId },
@@ -174,6 +187,13 @@ export async function assertWithinCreditLimit(
   // every bucket and represented by projectedOrderTotal below.
   const { counted, excludedOrderPaid, excludedOrderUnsettledOutstanding } =
     await loadCreditExposure(db, customerId, { excludeOrderId: currentOrderId });
+
+  if (movedIn !== undefined) {
+    const after = roundMoney(counted);
+    if (after > limit && roundMoney(after - movedIn) <= limit)
+      throw buildCreditRefusal({ action, limit, exposure: after }, true);
+    return;
+  }
 
   // The edited order counts its still-UNPAID projected total, floored by its unsettled invoices.
   const contribution = roundMoney(
@@ -296,32 +316,50 @@ export async function creditAfterTender(
     impersonatedBy?: string | null;
     readOnly?: boolean;
     /** The gate this tender was netted at: the SAME mode and label (SA-849 rule 1). "order" = the counter sale (create);
-     *  "delivery" = the pickup hand-over / Complete at counter (DELIVERED; never held in v1, so it reads OFF). */
+     *  "delivery" = the pickup hand-over / Complete at counter (DELIVERED; its own site, `handover.afterTender`). */
     action: "order" | "delivery";
   },
 ): Promise<{ limit: number; exposure: number } | null> {
   if (!(p.netted > 0) || !p.tenantId || !p.customerId) return null;
   try {
-    const mode = await creditEnforcementMode(deps, p.tenantId, p.action);
-    if (mode === "OFF") return null;
-    const enabled = await isCreditLimitCheckEnabled(deps);
-    const db = deps.prisma.forTenant();
-    try {
-      await assertWithinCreditLimit(db, p.customerId, p.orderId, p.total, enabled, {
+    // W-1963 C2: routed through the site table and the one judge. Unset and off read nothing more; a hand-over (action
+    // "delivery") is a site of its own again (C1a had forced it off). Watch records the hit; Block records and flags.
+    const site = p.action === "delivery" ? "handover.afterTender" : "order.afterTender";
+    const check = await resolveCreditMode(deps, p.tenantId);
+    if (!creditSiteActs(site, check)) return null;
+    const enforced = check.mode === "block";
+    let hit: CreditWatchHit | undefined;
+    await judgeCreditAt(
+      site,
+      {
+        db: deps.prisma.forTenant(),
+        check,
+        logger: deps.logger,
+        tenantId: p.tenantId,
+        silent: true,
+        onWatch: (h) => (hit = h),
+      },
+      {
+        customerId: p.customerId,
+        projectedTotal: p.total,
+        excludeOrderId: p.orderId,
         invoicesSurviveEdit: true,
-        action: p.action,
-      });
-      return null;
-    } catch (e) {
-      if (!isCreditLimitExceeded(e)) throw e;
-      const { limit, exposure } = e.getResponse() as { limit: number; exposure: number };
-      if (p.readOnly) return mode === "ENFORCED" ? { limit, exposure } : null;
+      },
+    );
+    if (!hit) return null;
+    {
+      const { limit, counted: exposure } = hit;
+      if (p.readOnly) return enforced ? { limit, exposure } : null;
       deps.logger.warn(
-        `credit limit would DENY a ${ACTION_LABEL[p.action]} (after-tender, ${mode === "ENFORCED" ? "enforced" : "dark"}): ` +
+        `credit limit would DENY a ${ACTION_LABEL[p.action]} (after-tender, ${enforced ? "enforced" : "dark"}): ` +
           `tenant=${p.tenantId} customer=${p.customerId} order=${p.orderId} exposure=${exposure} limit=${limit} ` +
           `netted=${p.netted} planError=${p.planError}`,
       );
-      if (mode !== "ENFORCED") return null;
+      const actor = { userId: p.actor ?? null, impersonatedBy: p.impersonatedBy ?? null };
+      if (!enforced) {
+        await recordCreditWatch(deps.prisma, { ...hit, actor }, { type: "Order", id: p.orderId });
+        return null;
+      }
       const where = {
         tenantId: p.tenantId,
         entityType: "Order",

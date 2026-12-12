@@ -87,7 +87,7 @@ describe("credit.limitMode reader (W-1963 C1a)", () => {
     const watch = build({ stored: "watch" });
     await expect(newOrder(watch, 40.01)).resolves.toBeUndefined(); // 60 + 40.01 > 100, allowed
     expect(watch.logger.warn).toHaveBeenCalledTimes(1);
-    expect(watch.logger.warn.mock.calls[0][0]).toContain("would DENY a new order (dark)");
+    expect(watch.logger.warn.mock.calls[0][0]).toContain("over the limit at order.create");
 
     const block = build({ stored: "block" });
     const refusal = (await newOrder(block, 40.01).catch((e: unknown) => e)) as ConflictException;

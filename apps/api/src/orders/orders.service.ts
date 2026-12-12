@@ -240,8 +240,10 @@ import { creditProjectedTotal, type CreditPointParams } from "./credit-limit-gua
 import {
   judgeCreditAt,
   judgeCreditPoint,
+  recordCreditWatch,
   resolveCreditModeAmbient,
   type CreditSiteName,
+  type CreditWatchHit,
   type ResolvedCreditMode,
 } from "./credit-sites";
 import { SystemConfigService } from "../system-config/system-config.service";
@@ -1169,6 +1171,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // Tobacco (requiresLicense=false) is never gated — its warn-only flow is intact.
     let restriction: rGate.Decision | undefined; // row 510: the staff override, stamped in the create tx
     let returnCredit = 0; // W-863: the credit the B585 gate netted (a counter sale's server-priced preview)
+    let creditHit: CreditWatchHit | undefined; // W-1963 C2: recorded once the order exists
     off.judgeDrift(items, lineItemsData, total);
     if (!isDraft) {
       await off.gate(() =>
@@ -1193,7 +1196,9 @@ export class OrdersService implements OnApplicationBootstrap {
         : 0;
       const projectedTotal = creditProjectedTotal(total, options, returnCredit);
       await off.gate(() =>
-        this.creditGate("order.create", { customerId, projectedTotal, principal: user }),
+        this.creditGate("order.create", { customerId, projectedTotal, principal: user }, (h) => {
+          creditHit = h;
+        }),
       ); // B585: NEW order
     }
     isDraft ||= off.blocked; // SA-1124: an offline order a gate refused is saved as a DRAFT with flags
@@ -1410,7 +1415,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // Credit-note intents: store the selection against the FINAL order id, then settle (a no-op
     // until an invoice exists). Short Serializable tx - NOT inside the create transaction above.
     await this.syncCreateCredits(order.id, customerId, appliedCreditNotes);
-
+    await recordCreditWatch(this.prisma, creditHit, { type: "Order", id: order.id });
     return order;
   }
 
@@ -1585,11 +1590,9 @@ export class OrdersService implements OnApplicationBootstrap {
       await flags.assertPromotionCredit(order, (p) => this.creditGate("order.promote", p), user); // SA-1345 Q2: every draft
     }
 
-    // B585: goods leaving is the enforcement moment (operators only, by the role gates above; before
-    // any write): OUT_FOR_DELIVERY, or a counter hand-over straight to DELIVERED (the van-sale flow never
-    // sets OUT_FOR_DELIVERY). An order whose goods already left (PARTIALLY_DELIVERED, or OUT_FOR_DELIVERY
-    // going on to DELIVERED) was gated on its way out. A driver's stop completion is not gated. Nothing
-    // runs: a delivery is never held in v1 (the delivery mode reads OFF).
+    // B585: goods leaving (OUT_FOR_DELIVERY, or a counter hand-over straight to DELIVERED; operators only, before any
+    // write) is judged once; an order already out was judged on its way. A driver's stop completion is not gated. A
+    // delivery is never held: Watch and Block record it (C2).
     const alreadyOut =
       order.status === OrderStatus.OUT_FOR_DELIVERY ||
       order.status === OrderStatus.PARTIALLY_DELIVERED;
@@ -3322,7 +3325,7 @@ export class OrdersService implements OnApplicationBootstrap {
           creditGate = () =>
             judgeCreditAt(
               "order.edit",
-              { db: tx, check: creditMode, logger: this.logger },
+              { db: tx, check: creditMode, logger: this.logger, record: true },
               {
                 customerId: order.customerId,
                 excludeOrderId: orderId,
@@ -3654,7 +3657,11 @@ export class OrdersService implements OnApplicationBootstrap {
   }
 
   /** B585: the credit check at a named site; MUST run before any write / stock tx. */
-  private async creditGate(site: CreditSiteName, p: CreditPointParams): Promise<void> {
+  private async creditGate(
+    site: CreditSiteName,
+    p: CreditPointParams,
+    onWatch?: (h: CreditWatchHit) => void,
+  ): Promise<void> {
     await judgeCreditPoint(
       site,
       {
@@ -3664,6 +3671,7 @@ export class OrdersService implements OnApplicationBootstrap {
         policies: this.policies,
       },
       { ...p, tenantId: this.prisma.getTenantId() },
+      onWatch,
     );
   }
 
@@ -4300,7 +4308,7 @@ export class OrdersService implements OnApplicationBootstrap {
         });
         await judgeCreditAt(
           "order.atDoorChange",
-          { db: tx, check: creditMode, logger: this.logger },
+          { db: tx, check: creditMode, logger: this.logger, record: true },
           { customerId: order.customerId, excludeOrderId: order.id, projectedTotal: total },
         );
 

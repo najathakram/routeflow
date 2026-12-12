@@ -3,7 +3,9 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { InvoiceStatus, Prisma, UserRole } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
@@ -18,6 +20,9 @@ import { writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
+import { EntitlementsService } from "../billing/entitlements.service";
+import { judgeCreditAt, resolveCreditMode, type ResolvedCreditMode } from "../orders/credit-sites";
+import { PolicyService } from "../policy/policy.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { CLEARED_OVERRIDE_STAMP } from "../common/restriction-override-columns";
 import { withAdvisoryLocks } from "../common/db-locks";
@@ -951,7 +956,26 @@ export class InvoiceCustomerMove {
     private readonly commissionEngine: CommissionEngineService,
     private readonly sellingRestrictions: SellingRestrictionsService,
     private readonly authority: EntitlementAuthority,
+    /** W-1963 C2: read the credit mode so a move that takes the new customer over the limit is recorded (never refused). */
+    @Optional() private readonly policies?: PolicyService,
+    @Optional() private readonly entitlements?: EntitlementsService,
   ) {}
+
+  /** The mode, resolved BEFORE the transaction; unreadable or unwired reads as not judged. */
+  private readonly logger = new Logger(InvoiceCustomerMove.name);
+
+  private async creditModeForMove(tenantId: string) {
+    if (!this.policies || !this.entitlements) return undefined;
+    try {
+      const logger = this.logger;
+      return await resolveCreditMode(
+        { prisma: this.prisma, entitlements: this.entitlements, logger, policies: this.policies },
+        tenantId,
+      );
+    } catch {
+      return undefined;
+    }
+  }
 
   async move(id: string, dto: ChangeInvoiceCustomerDto, user: JwtPayload) {
     const tenantId = iGate.tenantId(this.prisma);
@@ -976,7 +1000,9 @@ export class InvoiceCustomerMove {
       }),
       channel: "STAFF",
     });
-    const write = (tx: any) => this.writeMove(tx, tenantId, id, dto, user, pre, restriction);
+    const creditCheck = await this.creditModeForMove(tenantId);
+    const write = (tx: any) =>
+      this.writeMove(tx, tenantId, id, dto, user, pre, restriction, creditCheck);
     // W-1913 PR-B: the response carries the id of the move it just wrote (`customerMoveId`), which Undo names as `undoOf`.
     const withMoveId = async <T extends object>(moved: T) => ({
       ...moved,
@@ -1011,6 +1037,7 @@ export class InvoiceCustomerMove {
     user: JwtPayload,
     pre: Awaited<ReturnType<typeof readMoveFacts>>,
     restriction: { stamp: (tx: any, id: string) => Promise<unknown> } | undefined,
+    creditCheck?: ResolvedCreditMode,
   ) {
     {
       // The row lock comes first among the row locks (the Order, then the Invoice, when the invoice has an order).
@@ -1074,6 +1101,22 @@ export class InvoiceCustomerMove {
           data: { ...CLEARED_OVERRIDE_STAMP },
         });
       }
+      // W-1963 C2 (a correction: the move always lands): a move that takes the new customer over the limit is recorded.
+      if (creditCheck)
+        await judgeCreditAt(
+          "order.rehome",
+          { db: tx, check: creditCheck, logger: this.logger, tenantId, record: true },
+          {
+            customerId: now.targetId,
+            projectedTotal: roundMoney(Number(now.inv.total ?? 0)),
+            moved: true,
+            ref: now.targetId,
+            entity: now.inv.orderId
+              ? { type: "Order", id: now.inv.orderId }
+              : { type: "Invoice", id },
+            principal: user,
+          },
+        );
       await restriction?.stamp(tx, id); // row 510: the staff override of a restricted line, as a duplicate stamps its copy
       await this.restampMsrp(tx, now.targetId, now.inv.items);
       // An unclaimed accrual row keeps the customer it was stamped with (the sync only re-targets its money), so the

@@ -9,6 +9,7 @@ import {
   resolveCreditMode,
   resolveCreditModeAmbient,
   type CreditCheck,
+  type CreditEntity,
   type CreditModeDeps,
   type ResolvedCreditMode,
 } from "../orders/credit-sites";
@@ -65,8 +66,13 @@ export async function assertPlainInvoiceSendCredit(
   const projectedTotal = roundMoney(Math.max(0, invoiceBalance(row)));
   await judgeCreditAt(
     "invoice.issue",
-    { db: deps.prisma.forTenant(), check, logger: deps.logger, tenantId },
-    { customerId: row.customerId, projectedTotal, principal },
+    { db: deps.prisma.forTenant(), check, logger: deps.logger, tenantId, record: deps.prisma },
+    {
+      customerId: row.customerId,
+      projectedTotal,
+      principal,
+      entity: { type: "Invoice", id: inv.id },
+    },
   );
 }
 
@@ -88,11 +94,13 @@ export function judgeInvoiceRaise(
   check: CreditCheck,
   customerId: string,
   raise: number,
+  /** Given only by a real write (in its transaction): a Watch hit is recorded against it. A preview or pre-flight omits it. */
+  entity?: CreditEntity,
 ): Promise<unknown> {
   return judgeCreditAt(
     "invoice.raise",
-    { db, check, logger },
-    { customerId, projectedTotal: raise },
+    { db, check, logger, record: entity ? true : undefined },
+    { customerId, projectedTotal: raise, entity },
   );
 }
 
@@ -103,12 +111,20 @@ export function judgeInvoiceRaise(
  */
 export async function assertIssuedRaiseCredit(
   tx: unknown,
-  inv: { customerId: string; orderId?: string | null; total: unknown },
+  inv: { id?: string; customerId: string; orderId?: string | null; total: unknown },
   check: CreditCheck,
   newTotal: number | undefined,
+  /** A real write (not the preview): a Watch hit is recorded against the invoice, in the same transaction. */
+  record = false,
 ): Promise<void> {
   if (!check || inv.orderId || newTotal === undefined) return;
   const raise = roundMoney(newTotal - Number(inv.total));
   if (raise <= 0) return;
-  await judgeInvoiceRaise(tx, check, inv.customerId, raise);
+  await judgeInvoiceRaise(
+    tx,
+    check,
+    inv.customerId,
+    raise,
+    record && inv.id ? { type: "Invoice", id: inv.id } : undefined,
+  );
 }

@@ -107,7 +107,7 @@ describe("C-2 send: a plain invoice's issue is the order-create enforcement poin
     const { deps } = db({ mode: "watch", limit: 1000, invoice: row(200) });
     await expect(assertPlainInvoiceSendCredit(deps, draft, STAFF)).resolves.toBeUndefined();
     expect(deps.logger.warn).toHaveBeenCalledTimes(1);
-    expect(deps.logger.warn.mock.calls[0][0]).toMatch(/would DENY a plain invoice \(dark\)/);
+    expect(deps.logger.warn.mock.calls[0][0]).toMatch(/over the limit at invoice\.issue/);
   });
 
   it("OFF (mode unset): the mode read only; no invoice or exposure read", async () => {

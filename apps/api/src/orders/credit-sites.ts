@@ -1,7 +1,11 @@
-import { ConflictException, type Logger } from "@nestjs/common";
+import { ConflictException, Logger } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
+import { requestAuditActor } from "../audit/request-actor";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { assertAmbientTenant } from "../common/ambient-tenant";
+import { advisoryXactLock } from "../common/db-locks";
+import { loadCreditExposure } from "../invoices/credit-exposure";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { EntitlementsService } from "../billing/entitlements.service";
 import { CREDIT_LIMIT_MODE_VALUES, type CreditLimitMode } from "../policy/policy-registry";
@@ -9,6 +13,7 @@ import type { PolicyService } from "../policy/policy.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 import { currentRequestRole } from "../tenant/impersonation-context";
+import { noteCreditWatch } from "./credit-watch-response";
 import {
   ACTION_LABEL,
   assertWithinCreditLimit,
@@ -77,8 +82,11 @@ export async function resolveCreditMode(
 export type CreditAct = "allow" | "watch" | "refuse";
 
 export interface CreditSiteRow {
-  /** "take" extends credit; "leave" lets accepted goods go out (never held in v1). */
-  kind: "take" | "leave";
+  /**
+   * "take" extends credit; "leave" lets accepted goods go out; "correction" moves an order or its invoices onto another
+   * customer; "after" is the re-check after a tender that did not record. Only "take" ever refuses.
+   */
+  kind: "take" | "leave" | "correction" | "after";
   /** What the refusal calls the thing (`ACTION_LABEL`). */
   action: keyof typeof ACTION_LABEL;
   /** Nothing stored: exactly today. */
@@ -92,14 +100,17 @@ export interface CreditSiteRow {
 const NEW_CREDIT = { unset: "allow", off: "allow", watch: "watch", block: "refuse" } as const;
 /** An edit refuses today (nothing stored); "off" means off and saves; "watch" saves with a line; "block" refuses. */
 const EDIT_CREDIT = { unset: "refuse", off: "allow", watch: "watch", block: "refuse" } as const;
-/** Goods already accepted are never held in v1: nothing refuses under any mode. */
-const GOODS_OUT = { unset: "allow", off: "allow", watch: "allow", block: "allow" } as const;
+/**
+ * Goods out, a correction and an after-tender re-check never refuse: Watch records, and so does Block (Q3: the goods still
+ * go out, the move still lands; the record is the flag). Unset and off are today: nothing is read.
+ */
+const RECORD_ONLY = { unset: "allow", off: "allow", watch: "watch", block: "watch" } as const;
 
 const CREDIT_MODES = ["unset", "off", "watch", "block"] as const;
 
 /**
  * One row per credit-taking or credit-leaving site that exists at this slice (a new site is a new row, never a new
- * guard call). Standing orders, reopen and Deliver again join in C4; the Watch record in C2.
+ * guard call). Standing orders, reopen and Deliver again join in C4.
  */
 export const CREDIT_SITES = {
   "order.create": { kind: "take", action: "order", ...NEW_CREDIT },
@@ -108,8 +119,12 @@ export const CREDIT_SITES = {
   "order.edit": { kind: "take", action: "edit", ...EDIT_CREDIT },
   "order.atDoorChange": { kind: "take", action: "edit", ...EDIT_CREDIT },
   "invoice.raise": { kind: "take", action: "edit", ...EDIT_CREDIT },
-  "order.dispatch": { kind: "leave", action: "delivery", ...GOODS_OUT },
-  "counter.handover": { kind: "leave", action: "delivery", ...GOODS_OUT },
+  "order.dispatch": { kind: "leave", action: "delivery", ...RECORD_ONLY },
+  "counter.handover": { kind: "leave", action: "delivery", ...RECORD_ONLY },
+  "order.rehome": { kind: "correction", action: "edit", ...RECORD_ONLY },
+  "customer.merge": { kind: "correction", action: "edit", ...RECORD_ONLY },
+  "order.afterTender": { kind: "after", action: "order", ...RECORD_ONLY },
+  "handover.afterTender": { kind: "after", action: "delivery", ...RECORD_ONLY },
 } as const satisfies Record<string, CreditSiteRow>;
 
 export type CreditSiteName = keyof typeof CREDIT_SITES;
@@ -195,12 +210,35 @@ export function buildCreditRefusal(
 
 export type CreditVerdict = "allow" | "watch";
 
+/** What a Watch record is filed against. */
+export interface CreditEntity {
+  type: "Order" | "Invoice" | "Customer";
+  id: string;
+}
+
+/** An over-limit write the mode saved anyway: the figures, and where it happened. */
+export interface CreditWatchHit {
+  site: CreditSiteName;
+  customerId: string;
+  limit: number;
+  counted: number;
+  entity?: CreditEntity;
+  ref?: string;
+  actor?: { userId?: string | null; impersonatedBy?: string | null };
+}
+
 /** What `judgeCreditAt` reads: the client the exposure is read on (an edit's transaction), and the mode resolved BEFORE it. */
 export interface CreditJudgeCtx {
   db: unknown;
   check: CreditCheck;
   logger: Pick<Logger, "warn" | "error">;
   tenantId?: string | null;
+  /** Called with the over-limit figures when the verdict is "watch" (the create path records once the order exists). */
+  onWatch?: (hit: CreditWatchHit) => void;
+  /** Record the hit before returning: `true` = `db` is the write's own transaction; a prisma = open a short one. */
+  record?: true | RecordPrisma;
+  /** A read only (a preview, a re-check that records on its own): no response block, no record. */
+  silent?: boolean;
 }
 
 /** The write's facts. `excludeOrderId` = the order being edited or sent out (absent = a NEW order). */
@@ -211,6 +249,14 @@ export interface CreditFacts {
   /** The edited order's issued invoices survive the edit untouched (a delivered, partially invoiced order). */
   invoicesSurviveEdit?: boolean;
   principal?: ChannelPrincipal | null;
+  /** What a record is filed against. Absent: the order being edited or sent out (`excludeOrderId`), else nothing is filed. */
+  entity?: CreditEntity;
+  /** Tells apart two hits at one site on one entity (a move onto customer B is not a move onto customer C). */
+  ref?: string;
+  /** A correction: `projectedTotal` is what the move just added; judged only when it took the customer over the limit. */
+  moved?: boolean;
+  /** Who a record names (the caller knows better than the request context, e.g. a till session). */
+  actor?: { userId?: string | null; impersonatedBy?: string | null };
 }
 
 /**
@@ -235,7 +281,11 @@ export async function judgeCreditAt(
       facts.excludeOrderId ?? null,
       facts.projectedTotal,
       true,
-      { action: row.action, invoicesSurviveEdit: facts.invoicesSurviveEdit },
+      {
+        action: row.action,
+        invoicesSurviveEdit: facts.invoicesSurviveEdit,
+        movedIn: facts.moved ? facts.projectedTotal : undefined,
+      },
     );
     return "allow";
   } catch (e) {
@@ -253,10 +303,32 @@ export async function judgeCreditAt(
         { action: row.action, limit, exposure },
         creditFiguresVisible(facts.principal),
       );
+    const hit: CreditWatchHit = {
+      site,
+      customerId: facts.customerId,
+      limit,
+      counted: exposure,
+      entity:
+        facts.entity ??
+        (facts.excludeOrderId ? { type: "Order", id: facts.excludeOrderId } : undefined),
+      ref: facts.ref,
+      actor: facts.actor,
+    };
+    if (ctx.silent) {
+      ctx.onWatch?.(hit);
+      return "watch";
+    }
     ctx.logger.warn(
-      `credit limit would DENY a ${ACTION_LABEL[row.action]} (dark): tenant=${ctx.tenantId ?? "-"} ` +
-        `customer=${facts.customerId} exposure=${exposure} limit=${limit} site=${site}`,
+      `credit limit watch: over the limit at ${site}, saved: tenant=${ctx.tenantId ?? "-"} ` +
+        `customer=${facts.customerId} counted=${exposure} limit=${limit}`,
     );
+    // Figures to office staff only: the block rides the response only when the one visibility rule says so.
+    // Only a real write (one that records or hands its hit on) answers with it: the read-only What-changes preview passes neither.
+    if ((ctx.record || ctx.onWatch) && creditFiguresVisible(facts.principal))
+      noteCreditWatch({ state: "over", limit, counted: exposure });
+    ctx.onWatch?.(hit);
+    if (ctx.record && hit.entity)
+      await recordCreditWatch(ctx.record === true ? { tx: ctx.db } : ctx.record, hit, hit.entity);
     return "watch";
   }
 }
@@ -276,6 +348,8 @@ export async function judgeCreditPoint(
   site: CreditSiteName,
   deps: CreditEnforcementDeps,
   p: CreditPointParams & { tenantId: string | null | undefined },
+  /** The caller records the hit itself (a create: the order does not exist yet). Absent: recorded here against `excludeOrderId`. */
+  onWatch?: (hit: CreditWatchHit) => void,
 ): Promise<CreditVerdict> {
   const row = siteRow(site);
   const tenantId = p.tenantId;
@@ -294,7 +368,82 @@ export async function judgeCreditPoint(
   if (!creditSiteActs(site, check)) return "allow";
   return judgeCreditAt(
     site,
-    { db: deps.prisma.forTenant(), check, logger: deps.logger, tenantId },
+    {
+      db: deps.prisma.forTenant(),
+      check,
+      logger: deps.logger,
+      tenantId,
+      onWatch,
+      record: onWatch ? undefined : deps.prisma,
+    },
     p,
   );
+}
+
+// ─── The Watch record ─────────────────────────────────────────────────────────────────────────────
+
+const watchLogger = new Logger("CreditWatch");
+
+/** Where a record is written: the write's own transaction, or a prisma that opens a short one. */
+type RecordPrisma = object;
+type RecordVia = { tx: unknown } | RecordPrisma;
+
+/**
+ * ONE `CREDIT_LIMIT_WATCH` audit row per entity per site (and per `ref`): lock -> findFirst -> create, a pure leaf under a
+ * `counter-tender` family key (the after-tender row's precedent, SA-877), so a retried write leaves one row. AuditLog has no
+ * unique key to catch a duplicate on. Figures live in the row's meta; no screen reads them in C2, and the row is not in the
+ * audit event registry, so neither audit read route returns it. Never throws on its own transaction (an alert never fails
+ * the save); on the write's own transaction a failed insert is the write's failure, as for every row it writes.
+ * An absent hit is a no-op, so a caller can record unconditionally.
+ */
+export async function recordCreditWatch(
+  via: RecordVia,
+  hit: CreditWatchHit | undefined,
+  entity: CreditEntity | undefined = hit?.entity,
+): Promise<void> {
+  if (!hit || !entity) return;
+  const key = hit.ref ? `${hit.site}:${hit.ref}` : hit.site;
+  const write = async (tx: any): Promise<void> => {
+    await advisoryXactLock(tx, "counter-tender", `watch:${key}:${entity.id}`);
+    const where = {
+      action: AUDIT_ACTIONS.CREDIT_LIMIT_WATCH,
+      entityType: entity.type,
+      entityId: entity.id,
+      meta: { path: ["key"], equals: key },
+    };
+    if (await tx.auditLog.findFirst({ where, select: { id: true } })) return;
+    const actor = hit.actor ?? requestAuditActor();
+    await tx.auditLog.create({
+      data: {
+        action: AUDIT_ACTIONS.CREDIT_LIMIT_WATCH,
+        entityType: entity.type,
+        entityId: entity.id,
+        userId: actor.userId ?? null,
+        impersonatedBy: actor.impersonatedBy ?? null,
+        meta: {
+          site: hit.site,
+          key,
+          customerId: hit.customerId,
+          limit: hit.limit,
+          counted: hit.counted,
+        },
+      },
+    });
+  };
+  if ("tx" in via) return write(via.tx);
+  const door = via as Partial<Pick<PrismaService, "tenantTransaction">>;
+  if (!door.tenantTransaction) return; // a caller with no transaction door records nothing (a spec's thin deps)
+  try {
+    await door.tenantTransaction(write);
+  } catch (err) {
+    watchLogger.error(
+      `credit watch record failed (the write is saved): site=${hit.site} entity=${entity.id}`,
+      err,
+    );
+  }
+}
+
+/** What a customer's exposure is right now (a merge reads the secondary's before moving it). */
+export async function creditCountedOf(db: unknown, customerId: string): Promise<number> {
+  return roundMoney((await loadCreditExposure(db as never, customerId, {})).counted);
 }

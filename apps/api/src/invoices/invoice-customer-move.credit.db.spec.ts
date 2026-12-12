@@ -1,0 +1,102 @@
+jest.mock("./invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({
+    getOrGenerate: jest.fn().mockResolvedValue("https://example.com/invoice.pdf"),
+  })),
+}));
+jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+
+import { describeDb } from "../common/testing/db-spec";
+import { PolicyService } from "../policy/policy.service";
+import { InvoiceCustomerMove } from "./invoice-customer-move";
+import { issuedEditDbHarness } from "./testing/issued-edit-db-harness";
+
+/**
+ * W-1963 C2, real Postgres: a customer move (a correction site: the move always lands) that takes the new customer over their
+ * credit limit records one CREDIT_LIMIT_WATCH row under Watch and Block, none when unset or off. Throwaway `qa-w1963mv-*`
+ * tenants (assertTestTenant in the harness), dummy data.
+ */
+describeDb("W-1963 C2: a customer move records an over-limit take - real Postgres", () => {
+  const h = issuedEditDbHarness("w1963mv", "invoice-customer-move.credit.db.spec.ts", {
+    extraCleanup: async (p, tenantId) => {
+      await p.policyValue.deleteMany({ where: { tenantId } });
+    },
+  });
+  let n = 0;
+
+  const setup = async (mode: "watch" | "block" | null) => {
+    const { prisma } = h.ctx;
+    const s = await h.seed("mv", {
+      status: "DRAFT",
+      withOrder: true,
+      lines: [{ qty: 2, unitPrice: 50, subtotal: 100 }],
+    });
+    n += 1;
+    const user = await prisma.user.create({
+      data: {
+        email: `w1963mv-${n}-${s.tenantId}@example.invalid`,
+        username: `w1963mv-${n}-${s.tenantId}`,
+        role: "CUSTOMER",
+        tenantId: s.tenantId,
+      },
+    });
+    const target = await prisma.customer.create({
+      data: {
+        userId: user.id,
+        businessName: `acme target ${n}`,
+        contactName: "t",
+        tenantId: s.tenantId,
+        creditLimit: 10,
+      },
+    });
+    if (mode)
+      await prisma.policyValue.create({
+        data: {
+          tenantId: s.tenantId,
+          key: "credit.limitMode",
+          scopeType: "TENANT",
+          value: mode,
+          reason: "W-1963 C2 spec",
+        },
+      });
+    const mover = new InvoiceCustomerMove(
+      prisma,
+      h.ctx.commission as never,
+      { assertLinesSellable: jest.fn().mockResolvedValue(undefined) } as never,
+      { can: async () => false } as never,
+      new PolicyService(prisma as never),
+      { hasFlag: async () => true } as never,
+    );
+    const move = async () =>
+      h.run(s.tenantId, async () =>
+        mover.move(
+          s.inv.id,
+          { customerId: target.id, expectedUpdatedAt: await h.token(s.inv.id) } as never,
+          s.actor("TENANT_ADMIN"),
+        ),
+      );
+    const rows = () =>
+      prisma.auditLog.findMany({ where: { tenantId: s.tenantId, action: "credit-limit.watch" } });
+    return { s, target, move, rows };
+  };
+
+  it("moving an order onto a customer it takes over the limit records one row for that customer", async () => {
+    const { s, target, move, rows } = await setup("watch");
+    await move();
+    expect(
+      (await h.ctx.prisma.order.findUniqueOrThrow({ where: { id: s.orderId! } })).customerId,
+    ).toBe(target.id);
+    const got = await rows();
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ entityType: "Order", entityId: s.orderId });
+    expect(got[0].meta).toMatchObject({ site: "order.rehome", customerId: target.id, limit: 10 });
+  });
+
+  it("under block the move still lands and records; unset records nothing", async () => {
+    const b = await setup("block");
+    await b.move();
+    expect(await b.rows()).toHaveLength(1);
+    const u = await setup(null);
+    await u.move();
+    expect(await u.rows()).toHaveLength(0);
+  });
+});
