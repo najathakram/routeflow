@@ -32,6 +32,7 @@ const DEFAULT_ORDER = [
   "route-runs",
   "driver-status",
   "low-stock",
+  "ops-figures",
   "recent-orders",
 ] as const;
 const ALWAYS = ["Today's revenue", "Overdue invoices", "Active orders", "Low stock items"];

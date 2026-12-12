@@ -58,6 +58,9 @@ jest.mock("@/lib/api/invoices", () => ({ useInvoices: () => q(list) }));
 jest.mock("@/lib/api/routes", () => ({ useRouteRuns: () => q(list) }));
 jest.mock("@/lib/api/drivers", () => ({ useDrivers: () => q(list) }));
 jest.mock("@/lib/api/products", () => ({ useProducts: () => q(list) }));
+jest.mock("@/lib/api/ops-dashboard", () => ({
+  useOpsFigure: () => ({ data: undefined, isLoading: false, isError: true }),
+}));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
   apiClient: { get: jest.fn().mockResolvedValue({ data: {} }) },
@@ -72,6 +75,7 @@ const FIND: Record<string, () => HTMLElement> = {
   "route-runs": () => screen.getByRole("heading", { name: "Scheduled route runs" }),
   "driver-status": () => screen.getByText("Driver status"),
   "low-stock": () => screen.getByRole("heading", { name: "Low stock" }),
+  "ops-figures": () => screen.getByTestId("dashboard-ops"),
   "recent-orders": () => screen.getByRole("heading", { name: "Recent orders" }),
 };
 
@@ -237,8 +241,8 @@ describe("gated tiles on the page as an OPERATOR (W-1497 PR2 fix)", () => {
   it("when the groups read fails, each gated slot says so in one line, never nothing", () => {
     mockGate = { ...knownGate([]), permsKnown: false, permsFailed: true };
     renderWithProviders(<DashboardPage />);
-    // The three W-1497 PR2 tiles plus the five order, dispatch and driver tiles (B1).
-    expect(screen.getAllByTestId("tile-access-unknown")).toHaveLength(8);
+    // The three W-1497 PR2 tiles, the five order, dispatch and driver tiles (B1) and Operations (W-1980).
+    expect(screen.getAllByTestId("tile-access-unknown")).toHaveLength(9);
     expect(screen.getByText(/Couldn.t load AR aging/)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "AR aging" })).toBeNull();
   });

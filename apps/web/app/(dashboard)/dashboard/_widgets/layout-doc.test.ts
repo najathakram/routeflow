@@ -42,6 +42,7 @@ describe("resolveLayoutDoc", () => {
     );
     expect(doc.widgets).toEqual([
       "low-stock",
+      "ops-figures",
       "recent-orders",
       "stat-cards",
       "pipeline",
@@ -99,6 +100,7 @@ describe("W-1497 B1 role defaults and the merge rule", () => {
     "route-runs",
     "driver-status",
     "low-stock",
+    "ops-figures",
     "recent-orders",
   ];
   it("a widget added to the role default appears after its nearest kept predecessor for a personalised doc", () => {
@@ -110,6 +112,7 @@ describe("W-1497 B1 role defaults and the merge rule", () => {
       "stat-cards",
       "pipeline",
       "low-stock",
+      "ops-figures",
       "recent-orders",
       "ar-aging",
       "overdue-invoices",
