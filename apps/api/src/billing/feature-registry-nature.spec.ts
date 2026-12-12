@@ -272,6 +272,8 @@ describe("GET features/registry wire row (SA-950 A3)", () => {
         purpose: _purpose,
         category: _category,
         keywords: _keywords,
+        ifOff: _ifOff,
+        setupSetting: _setupSetting,
         incomplete: _incomplete,
         release: _release,
         grant: _grant,
