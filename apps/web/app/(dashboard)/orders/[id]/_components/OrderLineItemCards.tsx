@@ -35,6 +35,7 @@ export function lineRowProps(
   fulfillPath?: string | null,
 ): LineItemRowReadOnlyProps {
   return {
+    lineId: li.id, // W-671: the row's handle for the scroll after Save
     displayName: orderLineName(li) ?? "Custom item",
     sku: li.product?.sku ?? null,
     unitPrice: li.unitPrice,

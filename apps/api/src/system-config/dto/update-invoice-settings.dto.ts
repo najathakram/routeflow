@@ -45,6 +45,12 @@ export class UpdateInvoiceSettingsDto {
   @IsBoolean()
   hideSectionSubtotals?: boolean;
 
+  // W-1485 PR-4: SystemConfig `invoice.showCategorySections`. The mode a NEW invoice is created with (frozen on it, never
+  // re-grouped later). Absent = off.
+  @IsOptional()
+  @IsBoolean()
+  showCategorySections?: boolean;
+
   // W-1367 PR-3: SystemConfig `invoice.showCategorySummary`. When true a category-grouped invoice prints a "Summary by
   // category" block (invoice page, PDF, email, reminder). Absent = off, so no document changes until an admin turns it on.
   @IsOptional()
