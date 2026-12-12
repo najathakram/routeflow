@@ -36,6 +36,20 @@ export interface CreateFeatureOverrideParams {
 
 const CACHE_TTL_MS = 30_000;
 
+/** W-1954 A1b: how long an ended override stays listed on the Setup panel, and the "ending soon" strip window. One constant each. */
+export const RECENTLY_ENDED_DAYS = 30;
+export const ENDING_SOON_DAYS = 7;
+
+/** An override that stopped applying: by its own end date (`expired`) or because a person cleared it first (`cleared`). */
+export interface EndedOverride {
+  featureKey: string;
+  effect: FeatureOverrideEffect;
+  kind: string;
+  reason: string;
+  endedAt: string;
+  how: "expired" | "cleared";
+}
+
 /** `revokeExpired` scans expired overrides this many rows at a time, for review-flagged ones. */
 const SCAN_PAGE_SIZE = 500;
 const MAX_SCAN_PAGES = 20;
@@ -175,6 +189,55 @@ export class FeatureOverrideService {
     } catch (err) {
       this.logger.error(`Override lookup failed for tenant ${tenantId}`, err as Error);
       return new Map();
+    }
+  }
+
+  /**
+   * W-1954 A1b: this tenant's overrides that ended within the last RECENTLY_ENDED_DAYS, newest first. An override ends
+   * at the earlier of its end date and the moment it was cleared, so the expiry sweep's later `revokedAt` never moves
+   * it. Display data only, read fresh (never cached), fails open to an empty list like the other reads here.
+   */
+  async recentlyEnded(tenantId: string, now: Date): Promise<EndedOverride[]> {
+    const since = now.getTime() - RECENTLY_ENDED_DAYS * 86_400_000;
+    try {
+      const rows = await this.prisma.tenantFeatureOverride.findMany({
+        where: {
+          tenantId,
+          OR: [
+            { revokedAt: { gte: new Date(since) } },
+            { expiresAt: { gte: new Date(since), lte: now } },
+          ],
+        },
+        select: {
+          featureKey: true,
+          effect: true,
+          kind: true,
+          reason: true,
+          expiresAt: true,
+          revokedAt: true,
+        },
+      });
+      const nowMs = now.getTime();
+      const ended: EndedOverride[] = [];
+      for (const r of rows) {
+        // Its own end date counts only once it has passed; it ends at the earlier of that and the clearing.
+        const dateMs = r.expiresAt?.getTime() ?? Infinity;
+        const clearedMs = r.revokedAt?.getTime() ?? Infinity;
+        const endMs = Math.min(dateMs <= nowMs ? dateMs : Infinity, clearedMs);
+        if (endMs < since || endMs > nowMs) continue;
+        ended.push({
+          featureKey: r.featureKey,
+          effect: r.effect,
+          kind: r.kind,
+          reason: r.reason,
+          endedAt: new Date(endMs).toISOString(),
+          how: endMs === dateMs ? "expired" : "cleared",
+        });
+      }
+      return ended.sort((a, b) => b.endedAt.localeCompare(a.endedAt));
+    } catch (err) {
+      this.logger.error(`Ended-override lookup failed for tenant ${tenantId}`, err as Error);
+      return [];
     }
   }
 

@@ -105,6 +105,10 @@ export interface FeatureRegistryRow {
   category?: FeatureCategory;
   /** Lower-case search terms beyond the label and description ("till", "walk-in"). */
   keywords: string[];
+  /** W-1954 A1d on the wire: one plain sentence on what stops working if this is turned off. */
+  ifOff?: string;
+  /** W-1954 A1d on the wire: the setting a "needs setup" row points to. */
+  setupSetting?: string;
   /** Present only when the feature does not work end to end yet. */
   incomplete?: FeatureIncomplete;
   /** Present only on a `release` row. */
@@ -154,6 +158,36 @@ export type FeatureRowState = (typeof FEATURE_ROW_STATE_VALUES)[number];
 export const FEATURE_ROW_ACTION_VALUES = ["GRANT", "DENY", "CLEAR", "SET_UP"] as const;
 export type FeatureRowAction = (typeof FEATURE_ROW_ACTION_VALUES)[number];
 
+/**
+ * W-1954 A1b: one normal way to get a feature the business does not have, from the LIVE published catalog: a plan that
+ * includes it, or an extra that grants it. `monthlyPrice` is a 2-decimal string, or null when the catalog gives none.
+ */
+export interface FeatureRoute {
+  kind: "plan" | "extra";
+  /** The plan key, or the extra's SKU code. */
+  key: string;
+  name: string;
+  monthlyPrice: string | null;
+}
+
+/** W-1954 A1b: what the business's own plan gives for a key, ignoring exceptions and extras ("goes back to what Essentials gives (off)"). */
+export interface FeaturePlanGives {
+  planKey: string;
+  planName: string;
+  on: boolean;
+}
+
+/** W-1954 A1b: an exception that stopped applying in the last `windows.recentlyEndedDays` days. */
+export interface EndedFeatureOverride {
+  featureKey: string;
+  effect: "GRANT" | "DENY";
+  kind: string;
+  reason: string;
+  /** ISO time it ended: its end date, or the moment it was cleared if that came first. */
+  endedAt: string;
+  how: "expired" | "cleared";
+}
+
 export interface EffectiveFeature {
   key: string;
   area: string;
@@ -180,12 +214,22 @@ export interface EffectiveFeature {
   state?: FeatureRowState;
   why?: FeatureRowWhy;
   actions?: FeatureRowAction[];
+  /** W-1954 A1b: the registry's Find synonyms (lower-case). */
+  keywords?: string[];
+  /** W-1954 A1b: the normal routes to this feature, cheapest paid first; empty when no catalog is published. */
+  includedIn?: FeatureRoute[];
+  /** W-1954 A1b: null when the plan or catalog cannot be read. */
+  planGives?: FeaturePlanGives | null;
 }
 
 /** `GET /platform-admin/tenants/:id/features/effective` response shape (brief A) — a wrapper
  *  object, not a bare array. */
 export interface TenantEffectiveFeaturesResponse {
   effective: EffectiveFeature[];
+  /** W-1954 A1b: exceptions that ended within `windows.recentlyEndedDays`, newest first. */
+  recentlyEnded?: EndedFeatureOverride[];
+  /** W-1954 A1b: the two windows the screen counts in days; one constant each on the server. */
+  windows?: { recentlyEndedDays: number; endingSoonDays: number };
 }
 
 export interface TenantFeaturesResponse {
