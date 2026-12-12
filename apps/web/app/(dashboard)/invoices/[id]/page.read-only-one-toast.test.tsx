@@ -151,7 +151,7 @@ const clientWithPayNow = () =>
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
 
-/** The mutation has settled AND the observer's per-call onError (notified a tick later) has run. */
+/** The mutation has settled AND the observer's per-call onError (run microtasks later) has run. */
 const settled = async (queryClient: QueryClient) => {
   await waitFor(() => expect(queryClient.isMutating()).toBe(0));
   await act(async () => {

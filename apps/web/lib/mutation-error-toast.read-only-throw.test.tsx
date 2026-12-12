@@ -1,6 +1,6 @@
 import * as React from "react";
-import { act, renderHook } from "@testing-library/react";
-import { QueryClientProvider, useMutation } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClientProvider, useMutation, type QueryClient } from "@tanstack/react-query";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { handleMutationError } from "./mutation-error-toast";
@@ -26,6 +26,14 @@ const READ_ONLY = () =>
     reason: "trial_expired",
     message: "RAW 403 TEXT",
   });
+
+/** The mutation has settled AND the observer's per-call onError (run microtasks later) has run. */
+const settled = async (queryClient: QueryClient) => {
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+};
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -72,6 +80,8 @@ describe("a READ_ONLY toast whose copy cannot be built (W-1960)", () => {
     await act(async () => {
       result.current.mutate();
     });
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    await settled(qc);
     expect(global.mock.calls.length + page.mock.calls.length).toBe(1);
     const all = [...global.mock.calls, ...page.mock.calls].map((c) => c[0]);
     expect(all[0]).toMatchObject({ variant: "warning" });

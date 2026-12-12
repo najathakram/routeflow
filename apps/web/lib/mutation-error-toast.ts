@@ -119,12 +119,18 @@ export function handleMutationError(
             : {}),
         });
       }
-    } catch {
+    } catch (e) {
+      if (process.env.NODE_ENV !== "production") {
+        console.warn("[mutation-error-toast] read-only toast fell back:", e);
+      }
       // W-1960: the copy (or the toast) threw. Say the fixed owner sentence instead; if even that throws, swallow it:
       // the error stays unstamped below, so the owning page toasts (loud, never silent).
       try {
         toast({ title: READ_ONLY_SENTENCE, variant: "warning" });
-      } catch {
+      } catch (e2) {
+        if (process.env.NODE_ENV !== "production") {
+          console.warn("[mutation-error-toast] fallback toast threw:", e2);
+        }
         return;
       }
     }
