@@ -120,9 +120,10 @@ export const QUERIES = Object.freeze({
   invoices: `
   SELECT i.id AS invoice, i.total AS total, p.amount AS amount, p.status::text AS "paymentStatus",
          EXISTS (SELECT 1 FROM "AdvancePayment" a WHERE a."sourcePaymentId" = p.id) AS "hasAdvance"
-    FROM "Invoice" i LEFT JOIN "InvoicePayment" p ON p."invoiceId" = i.id
+    FROM "Invoice" i JOIN "Customer" c ON c.id = i."customerId" -- Invoice.customerId is NOT NULL
+    LEFT JOIN "InvoicePayment" p ON p."invoiceId" = i.id
    WHERE i.status::text IN ('SENT', 'VIEWED', 'PARTIAL', 'OVERDUE')
-     AND i."legacyDocumentId" IS NULL`, // opening invoices are outside the credit limit (IF-3c D6)
+     AND i."legacyDocumentId" IS NULL AND ${LIVE_CUSTOMER("c")}`, // opening invoices are outside the credit limit (IF-3c D6)
   // (e): ids and limits stay inside JS for the loader lookups; never printed.
   limitCustomers: `SELECT c.id AS customer, c."creditLimit" AS "creditLimit" FROM "Customer" c WHERE c."creditLimit" IS NOT NULL AND ${LIVE_CUSTOMER("c")}`,
   // (f): opening marker = legacyDocumentId not null (AdvancePayment, finance.prisma IF-3b PR1).

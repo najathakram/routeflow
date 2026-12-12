@@ -76,6 +76,10 @@ describe("record kit pins", () => {
   const UNGUARDED_ALLOW: Record<string, string> = {
     "app/(dashboard)/orders/[id]/page.tsx":
       "guarded by its own useOrderEditLeaveGuard (edit-leave-guard.tsx), not the kit",
+    "app/(platform-admin)/admin/tenants/[id]/page.tsx":
+      "guarded by its own Setup leave guard: changeTab refuses to leave Setup while changes are staged (W-1954 A2c), not the kit",
+    "app/(platform-admin)/admin/tenants/[id]/_setup/SetupTab.tsx":
+      "guarded by its own Setup leave guard: beforeunload while changes are staged, and the tab strip and See History refuse in place (W-1954 A2c), not the kit",
     "components/invoices/ChangeCustomerDialog.tsx":
       "the Customer card only reads the edit page's dirty flag (that page holds the useRecordLeaveGuard) to disable Change; it keeps no unsaved state",
     "app/(dashboard)/settings/_components/InvoiceCcCard.tsx": UNGUARDED(

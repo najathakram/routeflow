@@ -4,6 +4,8 @@ import { ConfigModule, ConfigService } from "@nestjs/config";
 import { PlatformAdminController } from "./platform-admin.controller";
 import { PlatformAdminService } from "./platform-admin.service";
 import { FeatureConfigController } from "../billing/feature-config.controller";
+import { PlatformSettingsController } from "./platform-settings.controller";
+import { PolicyModule } from "../policy/policy.module";
 import { FeatureChangeService } from "./feature-change.service";
 import { PlatformConfigService } from "./platform-config.service";
 import { TenantMirrorService } from "./tenant-mirror.service";
@@ -37,6 +39,7 @@ import { BillingModule } from "../billing/billing.module";
     }),
     EmailModule,
     BillingModule,
+    PolicyModule,
   ],
   controllers: [
     PlatformAdminController,
@@ -47,6 +50,7 @@ import { BillingModule } from "../billing/billing.module";
     AiUsageAdminController,
     EntitlementSweepController,
     StaffRefundController,
+    PlatformSettingsController, // W-1954 A5-api: the reviewable platform settings write
     FeatureConfigController, // W-1954 A1: moved here so the mode PUT can use FeatureChangeService
   ],
   providers: [

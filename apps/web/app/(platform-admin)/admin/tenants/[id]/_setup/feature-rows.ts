@@ -1,4 +1,6 @@
 import type { EffectiveFeature, FeatureCategory, FeatureRegistryRow } from "@routeflow/types";
+import type { FeatureModeOption, FeatureModeState } from "../_features/types";
+import { modeLabel, modeSourceLabel } from "../_features/mode-utils";
 import { formatDate } from "./setup-facts";
 import type { SetupSnapshot } from "./types";
 
@@ -26,6 +28,20 @@ export interface RowModel {
   normally: string | null;
   isException: boolean;
   ended: boolean;
+  /** The live exception on this row, if any: what a save would clear. */
+  override: "GRANT" | "DENY" | null;
+  /** A setting with modes (a gate-less configuration row): its choices, the applied one, and the keys that are on. */
+  mode: {
+    options: FeatureModeOption[];
+    state: FeatureModeState;
+    effectiveKeys: ReadonlySet<string>;
+    /** The mode that means "nobody set it": it reads "Not set: works as today" everywhere. */
+    fallback: string;
+    /** Feature key to label, so a greyed option names what to turn on, never a key. */
+    labels: Readonly<Record<string, string>>;
+  } | null;
+  /** What else a person must do for this feature to work as intended, said on the row (null: nothing to say). */
+  follow: { text: string; goTo: string | null } | null;
 }
 
 const GROUPS: Partial<Record<FeatureCategory, string>> = {
@@ -48,7 +64,17 @@ function endedNote(e: SetupSnapshot["recentlyEnded"][number]): string {
   return e.reason ? `${how} · ${quoted(e.reason)}` : how;
 }
 
+/** The one wording for a setting nobody has set, on every mode row and radio. */
+export const NOT_SET = "Not set: works as today";
+
 function statusOf(f: EffectiveFeature, def: FeatureRegistryRow, served: boolean): string {
+  // A setting with modes is not on or off: it says the mode that is applied, from the stored value (B1132).
+  if (def.config && f.mode) {
+    if (f.mode.source === "REGISTRY_DEFAULT" && f.mode.effective === def.config.fallbackMode) {
+      return NOT_SET;
+    }
+    return `${modeLabel(def.config.modes, f.mode.effective)} · ${modeSourceLabel(f.mode)}`;
+  }
   const route = f.includedIn?.[0];
   if (f.state === "needs_setup") {
     return def.setupSetting ? `On · needs setup: ${def.setupSetting}` : "On · needs setup";
@@ -80,10 +106,62 @@ function normallyOf(label: string, f: EffectiveFeature): string | null {
     : `${label} is normally an extra${price}.`;
 }
 
+/** A setting nobody chose: it reads its fallback by default, so the business works as before. */
+const isUnset = (
+  f: SetupSnapshot["effective"][number],
+  def: SetupSnapshot["registry"][number] | undefined,
+): boolean =>
+  // the mode control's own condition: a setting whose gate is closed has no control, so nothing points at it
+  (f.serving || def?.gate.via === "none") &&
+  def?.config?.fallbackMode === "unset" &&
+  f.mode?.source === "REGISTRY_DEFAULT" &&
+  f.mode.effective === "unset";
+
+function followOf(
+  key: string,
+  label: string,
+  served: boolean,
+  isException: boolean,
+  waitingOn: ReadonlyMap<string, { key: string; label: string }>,
+  related: ReadonlySet<string>,
+  isSetting: boolean,
+  ownUnset: boolean,
+  needsSetup: boolean,
+): RowModel["follow"] {
+  // a setting that is on with its own choice unset says so on its own row, with a way to the choice
+  if (isSetting && ownUnset) {
+    return { text: `Uses today's behaviour until ${label} is set`, goTo: key };
+  }
+  // a row that itself still needs setup already says what to do; "Ready" beside it would contradict it
+  if (!served || isSetting || needsSetup) return null;
+  const w = waitingOn.get(key);
+  if (w) return { text: `Uses today's behaviour until ${w.label} is set`, goTo: w.key };
+  return related.has(key) || isException
+    ? { text: "Ready, nothing else to set", goTo: null }
+    : null;
+}
+
 /** The rows Setup shows: plain on/off features only (no allowance, internal or release rows), in registry order. */
 export function buildRows(snapshot: SetupSnapshot): RowModel[] {
   const defs = new Map(snapshot.registry.map((r) => [r.key, r]));
   const ended = new Map(snapshot.recentlyEnded.map((e) => [e.featureKey, e]));
+  const effectiveKeys = new Set(snapshot.effective.filter((f) => f.serving).map((f) => f.key));
+  const labels = Object.fromEntries(snapshot.registry.map((r) => [r.key, r.label]));
+  // A setting that still needs setup (the server's call) lists the features its choices need: those rows say so.
+  const waitingOn = new Map<string, { key: string; label: string }>();
+  const related = new Set<string>();
+  for (const f of snapshot.effective) {
+    const d = defs.get(f.key);
+    if (!d?.config) continue;
+    for (const o of d.config.modes) {
+      for (const need of o.requires ?? []) {
+        related.add(need);
+        if ((f.state === "needs_setup" || isUnset(f, d)) && !waitingOn.has(need)) {
+          waitingOn.set(need, { key: f.key, label: d.label });
+        }
+      }
+    }
+  }
   return snapshot.effective.flatMap((f): RowModel[] => {
     const def = defs.get(f.key);
     if (!def || def.kind !== "boolean" || def.internal || def.purpose === "release") return [];
@@ -111,6 +189,30 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
         normally: normallyOf(def.label, f),
         isException: live || freeExtra,
         ended: !!e,
+        override:
+          f.source === "OVERRIDE_GRANT" ? "GRANT" : f.source === "OVERRIDE_DENY" ? "DENY" : null,
+        // gated on the reported mode, not on `serving`: a gate-less setting is still changeable while it reads off
+        mode:
+          def.config && f.mode && (f.serving || def.gate.via === "none")
+            ? {
+                options: def.config.modes,
+                state: f.mode,
+                effectiveKeys,
+                fallback: def.config.fallbackMode,
+                labels,
+              }
+            : null,
+        follow: followOf(
+          f.key,
+          def.label,
+          served || (!!def.config && def.gate.via === "none"),
+          live || freeExtra,
+          waitingOn,
+          related,
+          !!def.config,
+          isUnset(f, def),
+          f.state === "needs_setup",
+        ),
       },
     ];
   });

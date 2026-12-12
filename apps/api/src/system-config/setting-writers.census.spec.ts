@@ -37,8 +37,8 @@ const E = (writes: number, why: string): Row => ({ kind: "EXEMPT", writes, why }
 
 const TABLE: Record<string, Row> = {
   "billing/feature-config.service.ts": E(
-    3,
-    "set / clear are the platform admin's (FeatureConfigController is platform-guarded; the profile apply is reached from the back office, and from the customer first-run route, listed in CALLERS); setAuditedInTx is the customer mode writer whose only caller, settings-fulfilment.service.ts, is GUARDED below",
+    5,
+    "set / clear (and the compare-and-set create and updateMany of `writeIfStillAs`) are the platform admin's (FeatureConfigController is platform-guarded; the profile apply is reached from the back office, and from the customer first-run route, listed in CALLERS); setAuditedInTx is the customer mode writer whose only caller, settings-fulfilment.service.ts, is GUARDED below",
   ),
   "billing/first-run-marker.ts": E(
     2,
@@ -85,19 +85,19 @@ const TABLE: Record<string, Row> = {
 };
 
 /**
- * The callers of the mode writers that sit behind the store writes: `featureConfig.set` and `applyResolvedLocked` (the
+ * The callers of the mode writers that sit behind the store writes: `featureConfig.set`, `featureConfig.clear` and `applyResolvedLocked` (the
  * profile apply). A direct store write is counted above; these are the paths that reach `TenantFeatureConfig` through
  * another service, so a new caller without an actor kind or a reason fails here.
  */
-const CALLER = /\bfeatureConfig\.set\(|\.applyResolvedLocked\(/g;
+const CALLER = /\bfeatureConfig\.(?:set|clear)\(|\.applyResolvedLocked\(/g;
 const CALLERS: Record<string, Row> = {
   "billing/business-profile-apply.service.ts": E(
     1,
     "the apply sequence itself: its callers are listed here and each is GUARDED or a platform-admin route",
   ),
   "billing/feature-config.controller.ts": E(
-    1,
-    "the Feature Console PUT: a platform-admin route (kind platform), never a customer",
+    2,
+    "the Feature Console PUT and DELETE: a platform-admin route (kind platform), never a customer",
   ),
   "platform-admin/platform-admin.controller.ts": E(
     2,
@@ -200,7 +200,7 @@ describe("setting-store writer census (W-1962 W1b)", () => {
     expect(bare).toEqual([]);
   });
 
-  it("every caller of featureConfig.set and applyResolvedLocked is listed, and a customer one is guarded", () => {
+  it("every caller of featureConfig.set, featureConfig.clear and applyResolvedLocked is listed, and a customer one is guarded", () => {
     const files = new Map<string, string>();
     for (const f of walk(SRC)) files.set(rel(f), fs.readFileSync(f, "utf8"));
     expect(callerProblems(files, CALLERS)).toEqual([]);
@@ -209,6 +209,7 @@ describe("setting-store writer census (W-1962 W1b)", () => {
   it("a planted caller with no listing, or a listed one that lost its guard, is caught", () => {
     const planted = new Map<string, string>([
       ["planted/new-caller.ts", "await this.featureConfig.set(id, key, mode, reason, user.sub);"],
+      ["planted/new-clearer.ts", "await this.featureConfig.clear(id, key, reason, user.sub);"],
       [
         "settings-fulfilment/first-run.service.ts",
         "await this.applyService.applyResolvedLocked(a);",
@@ -220,6 +221,7 @@ describe("setting-store writer census (W-1962 W1b)", () => {
     };
     expect(callerProblems(planted, table)).toEqual([
       "planted/new-caller.ts: unlisted caller",
+      "planted/new-clearer.ts: unlisted caller",
       "settings-fulfilment/first-run.service.ts: guarded caller without assertTenantWritable",
     ]);
   });

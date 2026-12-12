@@ -34,6 +34,7 @@ import {
   type ApiProduct,
 } from "@/lib/api/products";
 import { CostHistoryCard } from "./CostHistoryCard";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import {
   useTrackedCategories,
   useRegulatedTemplates,
@@ -74,6 +75,7 @@ import { CropModal } from "./CropModal";
 import { ProductImagesEmpty } from "./ProductImagesEmpty";
 import { ProductImageActions } from "./ProductImageActions";
 import { ProductStockCostCard } from "./ProductStockCostCard";
+import { CostingMethodCard } from "./CostingMethodCard";
 import { CountAdjustModal } from "./CountAdjustModal";
 import { FamilyVariantsEditor } from "@/components/family/FamilyVariantsEditor";
 import { useReactivateFlow } from "./useReactivateFlow";
@@ -2086,6 +2088,7 @@ export default function ProductDetailPage() {
                 pricesV2={v2}
               />
             )}
+            {product.kind !== "FAMILY" && <CostingMethodCard product={product} canEdit={isStaff} />}
           </div>
 
           <ProductLowerColumns
@@ -2495,6 +2498,11 @@ export default function ProductDetailPage() {
                       </div>
                     )}
                   </div>
+                )}
+
+                {/* W-1504 PR-8b: this product's History, last card and 5 rows first (the reader merges stock movements). 403 renders nothing. */}
+                {isStaff && (
+                  <AuditHistoryPanel entityType="Product" entityId={product.id} pageSize={5} />
                 )}
               </>
             }

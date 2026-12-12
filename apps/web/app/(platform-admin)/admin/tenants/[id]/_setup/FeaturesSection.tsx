@@ -11,6 +11,9 @@ export interface RowActions {
   onFlip: (key: string) => void;
   onEnd: (key: string, end: EndChoice | undefined) => void;
   onOpenPlan: () => void;
+  tenantId?: string;
+  onModeChanged?: () => void;
+  onGoTo?: (key: string) => void;
 }
 
 const FILTERS: { key: RowFilter; label: string }[] = [
@@ -33,6 +36,9 @@ function Rows({ rows, a }: { rows: RowModel[]; a: RowActions }) {
           onFlip={a.onFlip}
           onEnd={a.onEnd}
           onOpenPlan={a.onOpenPlan}
+          tenantId={a.tenantId}
+          onModeChanged={a.onModeChanged}
+          onGoTo={a.onGoTo}
         />
       ))}
     </ul>
@@ -120,7 +126,7 @@ export function FindResults({
       {found.length ? <Rows rows={found} a={actions} /> : null}
       {found.length === 0 ? (
         <div className="su-none">
-          <p>{`Nothing in Setup matches "${query.trim()}".`}</p>
+          <p role="status">{`No setting matches "${query.trim()}".`}</p>
           <button type="button" className="su-lnk" onClick={onClear}>
             Clear Search
           </button>

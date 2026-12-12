@@ -30,3 +30,18 @@ describe("UnsavedBar (W-1954 A2b)", () => {
     expect(onReview).toHaveBeenCalled();
   });
 });
+
+describe("UnsavedBar names the change and the answer (W-1954 A2c)", () => {
+  it("says which change needs what, not only how many", () => {
+    render(
+      <UnsavedBar count={1} needAnswer={1} asks={["Recurring routes"]} onDiscard={jest.fn()} />,
+    );
+    expect(
+      screen.getByText("1 change not saved · Recurring routes: choose how long it's free"),
+    ).toBeInTheDocument();
+    render(<UnsavedBar count={2} needAnswer={2} asks={["A", "B"]} onDiscard={jest.fn()} />);
+    expect(
+      screen.getByText("2 changes not saved · A, B: choose how long each is free"),
+    ).toBeInTheDocument();
+  });
+});

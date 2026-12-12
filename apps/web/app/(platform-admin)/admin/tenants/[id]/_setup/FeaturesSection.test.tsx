@@ -63,7 +63,9 @@ describe("Features section (W-1954 A2b)", () => {
   it("a grant outside the plan needs an answer, and the bar counts it", async () => {
     await features();
     fireEvent.click(screen.getByRole("switch", { name: "Repeat invoices" }));
-    expect(screen.getByText("1 change not saved · 1 change needs an answer")).toBeInTheDocument();
+    expect(
+      screen.getByText("1 change not saved · Repeat invoices: choose how long it's free"),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^30 days/ }));
     expect(screen.getByText("1 change not saved")).toBeInTheDocument();
   });

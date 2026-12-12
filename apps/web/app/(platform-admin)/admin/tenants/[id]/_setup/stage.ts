@@ -8,7 +8,7 @@ export interface Staged {
   end?: EndChoice;
 }
 export const END_CHOICES: readonly EndChoice[] = [14, 30, "none"];
-const DAY_MS = 86_400_000;
+export const DAY_MS = 86_400_000;
 
 export const endDate = (days: number, now: Date) =>
   formatDate(new Date(now.getTime() + days * DAY_MS).toISOString());

@@ -197,6 +197,17 @@ const ENTRIES: IndexEntry[] = [
     show: "admin",
     keywords: ["menu", "sidebar", "navigation", "nav", "pin", "hide", "reorder", "layout"],
   },
+  {
+    // W-1504 PR-8b: the admin feed of who changed what (GET /audit/activity is TENANT_ADMIN only).
+    id: "activity",
+    kind: "item",
+    label: "Activity",
+    desc: "Who changed what, across payments, stock and settings",
+    href: "/settings/activity",
+    groupKey: "business",
+    show: "admin",
+    keywords: ["audit", "history", "log", "changes", "who", "activity"],
+  },
   // ── Invoicing & payments · Selling & pricing ─────────────────────────────────────────────
   {
     id: "invoicing",
@@ -960,7 +971,7 @@ export function searchIndex(q: string, entries: IndexEntry[]): IndexEntry[] {
 
 /** Row order inside each hub/rail group (direction 2b); ids not listed sort last. */
 export const GROUP_ROWS: Record<string, string[]> = {
-  business: ["business-profile", "plan-billing", "user-management", "sidebar"],
+  business: ["business-profile", "plan-billing", "user-management", "sidebar", "activity"],
   fulfilment: ["fulfillment", "out-of-stock-ordering", "packing-slips", "route-defaults"],
   counter: ["counter-sales", "counter-quick-keys", "day-close"],
   selling: ["tier-names", "costing", "units", "product-labels"],

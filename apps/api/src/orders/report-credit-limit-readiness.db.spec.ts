@@ -21,6 +21,8 @@
  *   F1: a soft-deleted limit customer with an advance and an opening advance, and a limit customer in a
  *       soft-deleted tenant (`qa-clr-<run>-c`): no count moves. Totals: customers with a limit +5 (a-customer, X, Y,
  *       Z, W), zeroLimit +1, tenants with a limit +1, tenant total +2, e.withCredit +4, e.overLimit +1, f +2.
+ *   The soft-deleted customer also has an overpaid open invoice with an advance from its payment: (d) and (g) stay
+ *   at +1 each (the first (a) customer's overpaid invoice only).
  * Runs only under `npm run local:test:db`. FIRST run `npm run build -w apps/api` (the script imports the two
  * credit loaders from dist/ and refuses with exit 2 without it).
  */
@@ -231,6 +233,13 @@ describeDb("credit-limit readiness report (W-1963 C0), real Postgres, through th
     // F1: a SOFT-DELETED limit customer in a live tenant that holds spendable credit AND an opening advance, and a
     // live-looking limit customer in a SOFT-DELETED tenant: none of them may move any count.
     const gone = await mk("gone", "100.00", { deleted: true });
+    // (d)/(g): an open invoice of the soft-deleted customer, overpaid by a PAID payment that sourced an advance
+    const goneInv = await invoice(
+      "gone-over",
+      { amount: "130.00", status: "PAID" },
+      { customerId: gone },
+    );
+    await advance(gone, "5.00", { sourcePaymentId: goneInv!.id });
     await advance(gone, "40.00", {});
     await advance(gone, "10.00", { legacyDocumentId: `clr-open-gone-${RUN}` });
     await mk("ghost", "100.00", { tenantId: deletedTenant });

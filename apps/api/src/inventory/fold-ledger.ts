@@ -1,5 +1,5 @@
 import { MovementType, Prisma } from "@prisma/client";
-import { costDecimal, nextAverageCost, reverseAverageCost } from "./costing";
+import { capitaliseIntoAverage, costDecimal, nextAverageCost, reverseAverageCost } from "./costing";
 
 /** B562 PR-3 (SA-136 §4): the reference prefix of a replay's own COST_BASIS correction. */
 export const REPLAY_CORRECTION_PREFIX = "RECOMPUTE:";
@@ -22,6 +22,8 @@ export interface FoldRow {
   type: string;
   quantity: Prisma.Decimal | number | string;
   unitCost: Prisma.Decimal | number | string | null;
+  /** W-1483: the dollar value a LANDED_COST row capitalises (null on every other type). */
+  costValue?: Prisma.Decimal | number | string | null;
   reference: string | null;
 }
 
@@ -32,6 +34,8 @@ export interface FoldRow {
  *   is skipped (isReplayCorrection)
  * - PURCHASE with unitCost ⇒ weighted average update (a negative bill-revert row reverses it)
  * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0) / exact reverse (qty<0)
+ * - LANDED_COST ⇒ avg := (stock × avg + costValue) / stock; with no stock or an unknown average it cannot be placed:
+ *   the fold REPORTS it (`unplaceableAtStock`, the first such row) and folds on with the average unchanged
  * - everything else (SALE / RETURN / WRITE_OFF / quantity-only) ⇒ quantity only
  * STANDARD products carry `averageCost` frozen: quantities only (the live recordPurchase never moves it).
  * `replayProduct` and the D2 average repair both call this; the parity spec pins them equal.
@@ -39,12 +43,18 @@ export interface FoldRow {
 export function foldLedger(
   rows: Iterable<FoldRow>,
   opts: { isStandard: boolean; averageCost: Prisma.Decimal | number | string | null },
-): { stock: Prisma.Decimal; avg: Prisma.Decimal | null; hasCostfulHistory: boolean } {
+): {
+  stock: Prisma.Decimal;
+  avg: Prisma.Decimal | null;
+  hasCostfulHistory: boolean;
+  unplaceableAtStock: Prisma.Decimal | null;
+} {
   const { isStandard } = opts;
   let stock = new Prisma.Decimal(0);
   let avg: Prisma.Decimal | null =
     isStandard && opts.averageCost != null ? costDecimal(opts.averageCost) : null;
   let hasCostfulHistory = isStandard && avg != null;
+  let unplaceableAtStock: Prisma.Decimal | null = null;
 
   for (const m of rows) {
     const qty = new Prisma.Decimal(m.quantity);
@@ -81,6 +91,18 @@ export function foldLedger(
             else if (qty.lt(0)) avg = reverseAverageCost(stock, avg, qty.neg(), unitCost) ?? avg;
           }
           break;
+        case MovementType.LANDED_COST: {
+          const value = m.costValue != null ? new Prisma.Decimal(m.costValue) : null;
+          if (value != null && value.gt(0)) {
+            const next = capitaliseIntoAverage(stock, avg, value);
+            if (next == null) unplaceableAtStock ??= stock;
+            else {
+              avg = next;
+              hasCostfulHistory = true;
+            }
+          }
+          break;
+        }
         default:
           // SALE / RETURN / WRITE_OFF: quantity only, average carries forward
           break;
@@ -89,5 +111,5 @@ export function foldLedger(
 
     stock = stock.add(qty);
   }
-  return { stock, avg, hasCostfulHistory };
+  return { stock, avg, hasCostfulHistory, unplaceableAtStock };
 }

@@ -20,10 +20,13 @@ export function SetupStrip({
   tenantId,
   tenantName,
   facts,
+  onLeave,
 }: {
   tenantId: string;
   tenantName: string;
   facts: SetupFacts;
+  /** Set while changes are staged: History is refused in place instead of leaving them behind. */
+  onLeave?: () => void;
 }) {
   const { exceptions } = facts;
   return (
@@ -42,14 +45,24 @@ export function SetupStrip({
             ? "None"
             : `${exceptions.count} ${exceptions.count === 1 ? "exception" : "exceptions"}`
         }
-        sub={exceptions.endingThisWeek > 0 ? `${exceptions.endingThisWeek} ends this week` : null}
+        sub={
+          exceptions.endingThisWeek > 0
+            ? `${exceptions.endingThisWeek} ${exceptions.endingThisWeek === 1 ? "ends" : "end"} this week`
+            : null
+        }
       />
       <div className="su-meta">
         {facts.nextStep ? <span className="su-next">{facts.nextStep}</span> : null}
         <span className="su-sp">
-          <Link className="su-lnk admin-tap-text" href={`/admin/tenants/${tenantId}?tab=history`}>
-            See History
-          </Link>
+          {onLeave ? (
+            <button type="button" className="su-lnk" onClick={onLeave}>
+              See History
+            </button>
+          ) : (
+            <Link className="su-lnk admin-tap-text" href={`/admin/tenants/${tenantId}?tab=history`}>
+              See History
+            </Link>
+          )}
         </span>
       </div>
     </section>
