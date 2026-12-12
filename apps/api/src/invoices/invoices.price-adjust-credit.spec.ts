@@ -241,22 +241,44 @@ describe("C-2b: a price adjustment that raises an issued plain invoice is judged
     });
   });
 
-  it("P4 bulk: the pre-flight passes, the exposure rises before the second target's tx -> it refuses with CREDIT_LIMIT_EXCEEDED, reported as PARTIAL (applied [1], skipped [3])", async () => {
+  // W-2012: the source invoice (inv-1, the one the request comes from) commits LAST, so the order is 2, 3, 1.
+  it("P4 bulk: the pre-flight passes, the exposure rises before the second target's tx -> it refuses with CREDIT_LIMIT_EXCEEDED, reported as PARTIAL (applied [2], skipped [the source])", async () => {
     arrange([invoiceOf(1, 50), invoiceOf(2, 50), invoiceOf(3, 50)]); // re-priced to 60: +10 each
-    // pre-flight: 960 + 30 = 990 passes; inv-1's tx: 960 + 10 = 970 passes; inv-2's tx: 995 + 10 = 1005 refuses.
+    // pre-flight: 960 + 30 = 990 passes; inv-2's tx: 960 + 10 = 970 passes; inv-3's tx: 995 + 10 = 1005 refuses.
     counted(960, 960, 995);
     const err = await caught(bulk(60));
     expect(err).toBeInstanceOf(ConflictException);
     const body = err.getResponse();
     expect(body.code).toBe(API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL);
-    expect(body.applied).toEqual(["inv-1"]);
+    expect(body.applied).toEqual(["inv-2"]);
     expect(body.refused).toMatchObject({
-      invoiceId: "inv-2",
-      invoiceNumber: "INV-2",
+      invoiceId: "inv-3",
+      invoiceNumber: "INV-3",
       code: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
     });
-    expect(body.skipped).toEqual(["inv-3"]);
-    expect(totalWritten("inv-1")).toBe(60);
-    expect(totalWritten("inv-2")).toBeUndefined();
+    expect(body.skipped).toEqual(["inv-1"]); // the source is still unpriced, so a repeat can finish it
+    expect(body.canRepeat).toBe(true);
+    expect(totalWritten("inv-2")).toBe(60);
+    expect(totalWritten("inv-3")).toBeUndefined();
+    expect(totalWritten("inv-1")).toBeUndefined();
+  });
+
+  it("P4 bulk: the credit refusal lands on the SOURCE (its tx is last): PARTIAL names it, canRepeat is false, nothing skipped", async () => {
+    arrange([invoiceOf(1, 50), invoiceOf(2, 50), invoiceOf(3, 50)]);
+    // pre-flight 990 passes; inv-2 and inv-3 pass (970, 980); the source's tx: 995 + 10 = 1005 refuses.
+    counted(960, 960, 970, 995);
+    const err = await caught(bulk(60));
+    expect(err).toBeInstanceOf(ConflictException);
+    const body = err.getResponse();
+    expect(body.code).toBe(API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL);
+    expect(body.applied).toEqual(["inv-2", "inv-3"]);
+    expect(body.refused).toMatchObject({
+      invoiceId: "inv-1",
+      invoiceNumber: "INV-1",
+      code: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
+    });
+    expect(body.skipped).toEqual([]);
+    expect(body.canRepeat).toBe(false);
+    expect(totalWritten("inv-1")).toBeUndefined();
   });
 });
