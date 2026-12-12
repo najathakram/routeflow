@@ -249,6 +249,11 @@ export interface ApiProduct {
   thumbnailUrl?: string | null;
   costingMethod?: CostingMethod;
   standardCost?: string | number;
+  /**
+   * W-1964: said by the server on the single-product read (`GET /products/:id`): the product holds stock (a deficit
+   * counts). The web prints it and never works it out from `currentStock`. Absent on list reads.
+   */
+  hasStock?: boolean;
   unitsPerBox?: number | null;
   /**
    * Regulatory reporting config (template-agnostic; vocabulary comes from the

@@ -31,6 +31,7 @@ import {
   useRegulatedTemplates,
   type ReportTemplateDef,
 } from "@/lib/api/tracked-categories";
+import { COSTING_METHOD_OPTIONS } from "@/lib/costing-method-options";
 import { sectionPickerOptions } from "@/lib/regulated-format";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import { localToastForSafeTextRefusal } from "@/lib/local-error-toast";
@@ -1080,9 +1081,11 @@ export function ProductCreateModal({
                 onChange={(e) => set("costingMethod", e.target.value)}
                 className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
               >
-                <option value="AVCO">AVCO — weighted average cost</option>
-                <option value="LAST_COST">Last cost — most recent purchase price</option>
-                <option value="STANDARD">Standard cost</option>
+                {COSTING_METHOD_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
               </select>
             </div>
 
