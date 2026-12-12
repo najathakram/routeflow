@@ -6,6 +6,7 @@ import { Button } from "@routeflow/ui/web";
 import { useInvoice } from "@/lib/api/invoices";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { useChangeCustomerOn } from "@/lib/client-switches";
 import { ChangeCustomerDialog } from "./ChangeCustomerDialog";
 
 interface OrderForMove {
@@ -33,10 +34,12 @@ export function OrderChangeCustomer({ order }: { order: OrderForMove }) {
   const [open, setOpen] = React.useState(false);
   const denied = useDeniedGroups().includes("FINANCE");
   const role = useOptionalAuth()?.user?.role; // fails closed outside an AuthProvider
+  const changeOn = useChangeCustomerOn(); // W-1954 A4: off hides the button; support (SUPER_ADMIN) keeps it
   const routed = !!order.routeRunStopId;
   // W-1913 PR-B: moving a delivered route order is for admins only (the server says 403 otherwise).
   const adminOnly = routed && role !== "TENANT_ADMIN" && role !== "SUPER_ADMIN";
-  const invoiceId = denied || adminOnly ? null : movableDraftOf(order);
+  const invoiceId =
+    denied || adminOnly || (!changeOn && role !== "SUPER_ADMIN") ? null : movableDraftOf(order);
   const { data: invoice } = useInvoice(invoiceId ?? "");
   if (!invoiceId || !invoice) return null;
   return (

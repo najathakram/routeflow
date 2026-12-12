@@ -736,6 +736,8 @@ export const API_ERROR_CODES = {
   INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT: "INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT",
   /** W-1850: POST /invoices/:id/change-customer refused the move; `body.reason` is an `InvoiceCustomerMoveRefusal`, `body.message` one sentence, `body.nextStep` the step to offer. 409 (400 for TARGET_INVALID). Nothing was written (invoices). */
   INVOICE_CUSTOMER_MOVE_REFUSED: "INVOICE_CUSTOMER_MOVE_REFUSED",
+  /** W-1954 A3: POST /invoices/:id/change-customer by a tenant user while the business's `invoice_change_customer` switch is off (invoices). 409. SUPER_ADMIN and an exact Undo are exempt. Nothing was written. */
+  CHANGE_CUSTOMER_OFF: "CHANGE_CUSTOMER_OFF",
   /** W-1854: a return was started on an order whose customer moved (change-customer) before the return took the order lock. 409. No Return row was written (returns). */
   ORDER_CUSTOMER_CHANGED: "ORDER_CUSTOMER_CHANGED",
   PROMOTION_ZERO_PRICE: "PROMOTION_ZERO_PRICE",

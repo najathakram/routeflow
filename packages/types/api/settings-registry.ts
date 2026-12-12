@@ -372,7 +372,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
         : "/settings?tab=fulfilment#counter-sales",
     adminOnly: true,
   })),
-  // W-1962 W1a: the other seven mode features. Only we change them (the back office Setup panel); no customer route
+  // W-1962 W1a: the other seven mode features (W-1954 A3 adds the two client switches). Only we change them (the back office Setup panel); no customer route
   // writes them. Their screens are the Setup panel, not the customer hub, so they carry a plannedSurface.
   ...(
     [
@@ -383,6 +383,8 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
       ["routes_dispatch", "Back office Setup: how routes run"],
       ["promotions", "Back office Setup: promotions"],
       ["import_opening_balances", "Back office Setup: opening balances import"],
+      ["invoice_change_customer", "Back office Setup: client switches"],
+      ["sale_active_customers_only", "Back office Setup: client switches"],
     ] as const
   ).map(([key, plannedSurface]): SettingRow => ({
     key,

@@ -3,7 +3,7 @@ import { cn } from "@routeflow/ui/web";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import { WriteButton } from "@/lib/read-only-gate";
 import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
-import type { HeldMatches } from "@/lib/api/sellable-customers";
+import { sellableHiddenText, type HeldMatches } from "@/lib/api/sellable-customers";
 import { addNewCustomerLabel, noCustomersText } from "@/lib/customer-search-copy";
 
 interface PickerCustomer {
@@ -20,6 +20,8 @@ interface Props<C extends PickerCustomer> {
   searched: boolean;
   /** W-1918: the search matched only inactive or suspended customers: ONE row names them; the Add is hidden only when the typed term is exactly that business name. */
   held?: HeldMatches | null;
+  /** W-1954 A4: inactive customers that match the search but are not listed (the list is not empty): one hint line says so. */
+  hiddenCount?: number;
   /** Escape closes the list but keeps the text (K3). */
   listOpen: boolean;
   onListOpenChange: (open: boolean) => void;
@@ -41,6 +43,7 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
   results,
   searched,
   held,
+  hiddenCount,
   listOpen,
   onListOpenChange,
   onPick,
@@ -133,6 +136,15 @@ export function CustomerSearchPicker<C extends PickerCustomer>({
               </button>
             </li>
           ))}
+          {results.length > 0 && sellableHiddenText(hiddenCount ?? 0) && (
+            <li
+              role="status"
+              data-testid="hidden-customers-hint"
+              className="break-words border-t border-surface-border px-3 py-2 text-xs text-navy/70"
+            >
+              {sellableHiddenText(hiddenCount ?? 0)}
+            </li>
+          )}
         </ul>
       )}
     </div>
