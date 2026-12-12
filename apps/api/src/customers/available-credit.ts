@@ -203,6 +203,9 @@ export type AvailableCreditBatchDb = Omit<AvailableCreditDb, "return">;
  */
 const GROUP_STATUS_RANK: Record<PaymentStatus, number> = { VOID: 0, PENDING: 1, DRAFT: 2, PAID: 3 };
 const rankOf = (status: string) => GROUP_STATUS_RANK[status as PaymentStatus] ?? -1; // an unknown status is never PAID
+/** W-1503 K2b: a leg voided as MISAPPLIED reads PAID here: its money arrived, on the wrong invoice. A bounce or a staff void stays VOID. */
+const moneyStatus = (r: { status: string; voidReason?: string | null }): string =>
+  r.status === "VOID" && r.voidReason === "MISAPPLIED" ? "PAID" : r.status;
 
 /**
  * B839 + W-1473 C1: the status that decides whether each source payment's excess is credit, keyed by source payment id.
@@ -220,30 +223,38 @@ export async function loadAdvanceSourceStatuses(
   const ids = [...new Set(advances.map((a) => a.sourcePaymentId).filter(Boolean))] as string[];
   const out = new Map<string, string>();
   if (ids.length === 0) return out;
-  const rows: Array<{ id: string; status: string; paymentGroupId?: string | null }> =
-    await db.invoicePayment.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, status: true, paymentGroupId: true },
-    });
-  for (const r of rows) out.set(r.id, r.status);
+  const rows: Array<{
+    id: string;
+    status: string;
+    voidReason?: string | null;
+    paymentGroupId?: string | null;
+  }> = await db.invoicePayment.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, status: true, voidReason: true, paymentGroupId: true },
+  });
+  for (const r of rows) out.set(r.id, moneyStatus(r));
 
   const groupIds = [...new Set(rows.map((r) => r.paymentGroupId).filter(Boolean))] as string[];
   if (groupIds.length === 0) return out;
-  const members: Array<{ status: string; paymentGroupId: string | null }> =
-    await db.invoicePayment.findMany({
-      where: { paymentGroupId: { in: groupIds } },
-      select: { status: true, paymentGroupId: true },
-    });
+  const members: Array<{
+    status: string;
+    voidReason?: string | null;
+    paymentGroupId: string | null;
+  }> = await db.invoicePayment.findMany({
+    where: { paymentGroupId: { in: groupIds } },
+    select: { status: true, voidReason: true, paymentGroupId: true },
+  });
   const groupStatus = new Map<string, string>();
   for (const m of members) {
     if (!m.paymentGroupId) continue;
     const seen = groupStatus.get(m.paymentGroupId);
-    if (seen === undefined || rankOf(m.status) < rankOf(seen))
-      groupStatus.set(m.paymentGroupId, m.status);
+    const status = moneyStatus(m);
+    if (seen === undefined || rankOf(status) < rankOf(seen))
+      groupStatus.set(m.paymentGroupId, status);
   }
   for (const r of rows) {
     const g = r.paymentGroupId ? groupStatus.get(r.paymentGroupId) : undefined;
-    if (g !== undefined && rankOf(g) < rankOf(r.status)) out.set(r.id, g);
+    if (g !== undefined && rankOf(g) < rankOf(moneyStatus(r))) out.set(r.id, g);
   }
   return out;
 }

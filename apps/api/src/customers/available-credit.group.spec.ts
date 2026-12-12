@@ -4,7 +4,12 @@
  */
 import { loadAdvanceSourceStatuses } from "./available-credit";
 
-type Row = { id: string; status: string; paymentGroupId: string | null };
+type Row = {
+  id: string;
+  status: string;
+  paymentGroupId: string | null;
+  voidReason?: string | null;
+};
 
 function fakeDb(rows: Row[]) {
   const findMany = jest.fn(async (args: any) => {
@@ -30,6 +35,38 @@ describe("W-1473 C1: a grouped source reads as its group's status", () => {
     const rows = statuses.map((status, i) => ({ id: `p${i}`, status, paymentGroupId: "g1" }));
     const out = await loadAdvanceSourceStatuses(fakeDb(rows) as any, [adv("p0")]);
     expect(out.get("p0")).toBe(expected);
+  });
+
+  // W-1503 K2b: "VOID:<reason>" is a void row with that reason. MISAPPLIED money did arrive, on the wrong invoice.
+  it.each([
+    [["PAID", "VOID:MISAPPLIED"], "PAID"],
+    [["VOID:MISAPPLIED", "PAID"], "PAID"],
+    [["VOID:MISAPPLIED"], "PAID"],
+    [["PAID", "VOID:MISAPPLIED", "VOID:BOUNCED"], "VOID"],
+    [["VOID:MISAPPLIED", "VOID:STAFF_VOID"], "VOID"],
+    [["VOID:MISAPPLIED", "PENDING"], "PENDING"],
+    [["PAID", "VOID:STAFF_VOID"], "VOID"],
+    [["PAID", "VOID:BOUNCED"], "VOID"],
+  ])("K2b: group %j reads %s", async (legs, expected) => {
+    const rows = legs.map((leg, i) => {
+      const [status, voidReason = null] = leg.split(":");
+      return { id: `p${i}`, status, voidReason, paymentGroupId: "g1" };
+    });
+    const db = fakeDb(rows);
+    const out = await loadAdvanceSourceStatuses(db as any, [adv("p0")]);
+    expect(out.get("p0")).toBe(expected);
+    for (const [args] of db.invoicePayment.findMany.mock.calls)
+      expect(args.select.voidReason).toBe(true);
+  });
+
+  it("K2b: an ungrouped source voided as MISAPPLIED reads PAID; a plain void and a null reason read VOID", async () => {
+    const read = async (voidReason: string | null) => {
+      const row = { id: "p0", status: "VOID", voidReason, paymentGroupId: null };
+      return (await loadAdvanceSourceStatuses(fakeDb([row]) as any, [adv("p0")])).get("p0");
+    };
+    expect(await read("MISAPPLIED")).toBe("PAID");
+    expect(await read("STAFF_VOID")).toBe("VOID");
+    expect(await read(null)).toBe("VOID");
   });
 
   it("an ungrouped source reads as itself and costs one read", async () => {

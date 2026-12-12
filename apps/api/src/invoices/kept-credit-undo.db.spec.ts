@@ -144,6 +144,37 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     expect(await s.owes()).toBe(50);
   }, 60_000);
 
+  it.each(["source leg", "other leg", "single row"])(
+    "W-1503 K2b: the %s voided as MISAPPLIED keeps the credit spendable",
+    async (leg) => {
+      const single = leg === "single row";
+      const s = await seed(
+        `mis-${leg.slice(0, 2)}`,
+        single ? {} : { receipt: 180, extraLeg: { total: 30, amount: 30 } },
+      );
+      const [inv, row] = leg === "other leg" ? [s.invC!, s.rowC!] : [s.invA, s.rowA];
+      await s.voidRow(inv, row, "MISAPPLIED");
+      expect((await s.pay(row.id)).voidReason).toBe("MISAPPLIED");
+      await s.applyCredit(s.invB.id, 50);
+      expect((await s.inv(s.invB.id)).status).toBe("PAID");
+      expect(n((await s.ap()).balance)).toBe(0);
+    },
+    60_000,
+  );
+
+  it("W-1503 K2b: a payment that never cleared, voided with MISAPPLIED sent, is a plain void and its credit stays frozen", async () => {
+    const s = await seed("mis-pending");
+    await prisma.invoicePayment.update({ where: { id: s.rowA.id }, data: { status: "PENDING" } });
+    await s.voidRow(s.invA, s.rowA, "MISAPPLIED");
+    expect((await s.pay(s.rowA.id)).voidReason).toBe("STAFF_VOID");
+    expect(await voidReason(s, s.rowA.id)).toEqual(["STAFF_VOID"]);
+    expect(await s.refused(() => s.applyCredit(s.invB.id, 50))).toMatchObject({
+      status: 400,
+      response: { code: "ADVANCE_NOT_AVAILABLE" },
+    });
+    expect(n((await s.ap()).balance)).toBe(50);
+  }, 60_000);
+
   it("a confirmed row whose receipt kept credit, voided with no reason, is refused", async () => {
     const s = await seed("noreason");
     await s.applyCredit(s.invB.id, 50);

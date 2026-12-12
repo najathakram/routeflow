@@ -699,13 +699,15 @@ export async function runStaffVoid<T>(
               };
             }
           }
+          // W-1503 K2b: MISAPPLIED says the money arrived, so a row that never cleared is never stamped with it
+          const storedReason = (payment.status === "PAID" && reason) || "STAFF_VOID";
           await deps.svc.voidPaymentInTx(
             tx,
             after,
             invoiceId,
             paymentId,
             tz,
-            { ...payAudit.staffVoid(user), reason: reason ?? "STAFF_VOID" },
+            { ...payAudit.staffVoid(user), reason: storedReason },
             opts.door,
             opts.body,
           );
