@@ -140,7 +140,7 @@ describe("one failed write = exactly one toast (real Providers)", () => {
     mount(<Flow />);
     fireEvent.click(screen.getByText("reactivate"));
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
-    // settled: the flow's own onError has run (a tick after the app-wide handler), then count again
+    // settled: the flow's own onError has run (run microtasks later, after the app-wide handler), then count again
     await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));

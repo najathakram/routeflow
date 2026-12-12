@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import type { QueryClient } from "@tanstack/react-query";
 import { seedSession } from "@/test-utils/session";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { API_ERROR_CODES } from "@routeflow/types";
@@ -14,6 +15,13 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 const mockToast = jest.fn();
 const mockGlobalToast = jest.fn();
 const mockPost = jest.fn();
+/** The mutation has settled AND the observer's per-call onError (run microtasks later) has run. */
+const settled = async (queryClient: QueryClient) => {
+  await waitFor(() => expect(queryClient.isMutating()).toBe(0));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+};
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: mockToast }),
@@ -143,14 +151,14 @@ describe("invoices/[id]: Apply advance failure shows one fixed-copy toast (W-194
       refusal(403, { code: API_ERROR_CODES.READ_ONLY, reason: "set_by_admin", message: RAW }),
     );
     const user = userEvent.setup({ pointerEventsCheck: 0 });
-    renderWithProviders(<InvoiceDetailPage />, {
-      queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
-    });
+    const queryClient = queryClientWithGlobalErrorToast(mockGlobalToast);
+    renderWithProviders(<InvoiceDetailPage />, { queryClient });
     await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(await screen.findByRole("menuitem", { name: "Apply advance" }));
     await user.click(await screen.findByRole("button", { name: /Wallet A/ }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    await settled(queryClient);
     expect(mockGlobalToast.mock.calls[0][0]).toMatchObject({ variant: "warning" });
     const pageErrors = mockToast.mock.calls.filter(
       (c) => c[0]?.title === "Could not apply advance",
