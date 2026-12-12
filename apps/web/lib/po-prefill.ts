@@ -62,7 +62,13 @@ function toRow(item: POItem, line: BillLineFromPO): PoPrefillRow {
 export function prefillBillFromPO(po: PoForPrefill): PoBillPrefill {
   const items = po.items ?? [];
   // A line with no stored total cannot be filled from: it is listed for hand entry (NaN is "not a number").
-  const plan = billPlanFromPO(items.map((i) => ({ ...i, totalCost: i.totalCost ?? Number.NaN })));
+  const plan = billPlanFromPO(
+    items.map((i) => ({
+      ...i,
+      unitCost: i.unitCost ?? Number.NaN,
+      totalCost: i.totalCost ?? Number.NaN,
+    })),
+  );
   return {
     poId: po.id,
     poNumber: po.poNumber,

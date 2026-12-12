@@ -57,6 +57,7 @@ import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { poTotal, type PORow } from "./po-ledger-total";
+import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat, sellableOnly } from "@/lib/product-search-groups";
@@ -1856,6 +1857,7 @@ function PurchaseOrdersTab() {
               </tr>
             ) : (
               orders.map((po) => {
+                const total = poTotal(po);
                 return (
                   <tr key={po.id} className="transition-colors hover:bg-surface-raised">
                     <td className="px-4 py-3 font-mono text-xs font-semibold text-navy">
@@ -1867,7 +1869,7 @@ function PurchaseOrdersTab() {
                     </td>
                     <td className="px-4 py-3">{poStatusBadge(po.status as POStatus)}</td>
                     <td className="px-4 py-3 text-right font-medium text-navy">
-                      {fmt(poTotal(po))}
+                      {total == null ? <HiddenCost /> : fmt(total)}
                     </td>
                   </tr>
                 );

@@ -335,6 +335,7 @@ function EditModalBody({
                   Already received: a received line can&apos;t go below what arrived, change product
                   or be removed.
                   {!billed && " Extra quantity and new lines stay outstanding."}
+                  {hidden && " The supplier can't be changed without cost permission."}
                 </p>
               )}
               {billed && (

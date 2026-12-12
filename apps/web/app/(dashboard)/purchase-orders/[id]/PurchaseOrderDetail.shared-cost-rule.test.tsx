@@ -135,10 +135,28 @@ describe("purchase order screens follow the shared cost rule", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
+  it("a boxed line with a part quantity: a header change still saves without items", () => {
+    show(
+      visible("DRAFT", {
+        costVisible: false,
+        totalAmount: null,
+        items: [{ ...item, qtyOrdered: "24.5", packSize: 12, unitCost: null, totalCost: null }],
+      }),
+    );
+    startEdit();
+    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Dock 4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate.mock.calls[0][0]).toEqual({ id: "po1", notes: "Dock 4" });
+  });
+
   it("a received order's supplier cannot be changed without cost rights (it would re-post stock)", () => {
     show(hiddenPo("RECEIVED"));
     startEdit();
     expect(screen.getByLabelText("Supplier")).toBeDisabled();
+    expect(
+      screen.getByText(/supplier can't be changed without cost permission/),
+    ).toBeInTheDocument();
   });
 
   it.each([

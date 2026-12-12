@@ -57,10 +57,9 @@ export interface POItem {
   } | null;
   qtyOrdered: number | string;
   qtyReceived: number | string;
-  /** Both arrive as null when the order says `costVisible: false`; read them only after `costHidden(po)` is false
-   *  (typed non-null so the pricing helpers keep their shapes). */
-  unitCost: number | string;
-  totalCost?: number | string;
+  /** Both arrive as null when the order says `costVisible: false`: show a dash first (`costHidden(po)`), never read them as 0. */
+  unitCost: number | string | null;
+  totalCost?: number | string | null;
   /** The supplier's own SKU / pieces-per-supplier-unit — null on lines that never carried them. */
   sku?: string | null;
   packSize?: number | null;
