@@ -158,6 +158,7 @@ export * from "./api/invoice-template"; // W-1486: the one list of invoice templ
 export * from "./api/payment-receipt"; // SA-1208 D1: the read-only receipt view (types and one pure label helper)
 export * from "./api/product-count";
 export * from "./api/billing";
+export * from "./api/payables"; // W-2005: the A/P aging report shape
 export * from "./api/billing-status";
 export * from "./api/tenant-bucket";
 export * from "./api/platform-admin-activation";

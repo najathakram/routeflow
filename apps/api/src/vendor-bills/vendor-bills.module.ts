@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
 import { VendorBillsController } from "./vendor-bills.controller";
+import { PayablesController } from "./payables.controller";
 import { VendorBillsService } from "./vendor-bills.service";
 import { PrismaModule } from "../prisma/prisma.module";
 import { SystemConfigModule } from "../system-config/system-config.module";
@@ -29,7 +30,7 @@ import { BillingModule } from "../billing/billing.module";
     PlatformAdminModule,
     BillingModule,
   ],
-  controllers: [VendorBillsController],
+  controllers: [VendorBillsController, PayablesController],
   providers: [VendorBillsService],
   exports: [VendorBillsService],
 })
