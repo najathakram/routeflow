@@ -17,6 +17,7 @@ import {
   mockCollaborators,
   type FeatureFixture,
 } from "../billing/feature-fixtures";
+import { featureDefByKey } from "../billing/feature-registry";
 import type { EffectiveFeature, FeatureModeState } from "@routeflow/types";
 
 const SWITCH = "PLAN_FLAG_ENFORCEMENT";
@@ -35,8 +36,15 @@ const UNSET_MODE: FeatureModeState = {
   blocked: [],
 };
 
-function controller(fixture: FeatureFixture, getState: jest.Mock = jest.fn()) {
+function controller(
+  fixture: FeatureFixture,
+  getState: jest.Mock = jest.fn(),
+  opts: { published?: unknown; ended?: unknown[] } = {},
+) {
   const { entitlements, featureOverrides, catalog, prisma } = mockCollaborators(fixture);
+  if ("published" in opts) catalog.getPublishedVersion.mockResolvedValue(opts.published as never);
+  const ended = opts.ended ?? [];
+  (featureOverrides as Record<string, unknown>).recentlyEnded = jest.fn(async () => ended);
   const resolver = new FeatureResolverService(
     entitlements as never,
     featureOverrides as never,
@@ -67,7 +75,18 @@ function controller(fixture: FeatureFixture, getState: jest.Mock = jest.fn()) {
     stub(),
     { getState, forgetCachedModes: jest.fn() } as never,
     stub(),
+    undefined,
+    undefined,
+    catalog as never,
   );
+}
+
+async function wire(c: PlatformAdminController) {
+  return (await c.getTenantFeaturesEffective("t1")) as {
+    effective: EffectiveFeature[];
+    recentlyEnded?: unknown[];
+    windows?: { recentlyEndedDays: number; endingSoonDays: number };
+  };
 }
 
 async function rows(c: PlatformAdminController): Promise<Map<string, EffectiveFeature>> {
@@ -111,5 +130,99 @@ describe("W-1954 A1: features/effective row model", () => {
     expect(row.state).toBe("needs_setup");
     expect(row.why).toBe("override");
     expect(row.actions).toEqual(expect.arrayContaining(["SET_UP", "CLEAR"]));
+  });
+
+  describe("W-1954 A1b: row fields", () => {
+    // The live catalog: STARTER $99 holds msrp; GROWTH $599 holds sales_agents; the SALES_AGENTS extra is $19.
+    const published = {
+      id: "fixture-live",
+      status: "PUBLISHED",
+      definitions: [
+        { planKey: "STARTER", name: "Essentials", monthlyPrice: "99", featureFlags: ["flag.msrp"] },
+        {
+          planKey: "GROWTH",
+          name: "Growth",
+          monthlyPrice: "599",
+          featureFlags: ["flag.msrp", "flag.sales_agents"],
+        },
+      ],
+      addonSkus: [
+        {
+          sku: "SALES_AGENTS",
+          name: "Sales agents",
+          monthlyPrice: "19",
+          grantsFlags: ["flag.sales_agents"],
+          includedAtPlan: null,
+        },
+      ],
+    };
+
+    it("keywords: every row carries the registry's Find synonyms", async () => {
+      const row = (await rows(controller(V10_PIN_FIXTURE))).get("flag.forecasting")!;
+      expect(row.keywords).toEqual(featureDefByKey("flag.forecasting")!.keywords);
+      expect(row.keywords).toContain("forcast");
+    });
+
+    it("a not-served key sold as an extra returns includedIn with the extra first", async () => {
+      process.env[SWITCH] = "on";
+      const row = (await rows(controller(V10_PIN_FIXTURE, jest.fn(), { published }))).get(
+        "flag.sales_agents",
+      )!;
+      expect(row.served).toBe(false);
+      expect(row.includedIn).toEqual([
+        { kind: "extra", key: "SALES_AGENTS", name: "Sales agents", monthlyPrice: "19.00" },
+        { kind: "plan", key: "GROWTH", name: "Growth", monthlyPrice: "599.00" },
+      ]);
+    });
+
+    it("includedIn carries no price when the live catalog has none", async () => {
+      const unpriced = {
+        ...published,
+        definitions: [{ ...published.definitions[1], monthlyPrice: null }],
+        addonSkus: [],
+      };
+      const row = (await rows(controller(V10_PIN_FIXTURE, jest.fn(), { published: unpriced }))).get(
+        "flag.sales_agents",
+      )!;
+      expect(row.includedIn).toEqual([
+        { kind: "plan", key: "GROWTH", name: "Growth", monthlyPrice: null },
+      ]);
+    });
+
+    it("includedIn is empty, never a thrown read, when no catalog is published", async () => {
+      const row = (await rows(controller(V10_PIN_FIXTURE, jest.fn(), { published: null }))).get(
+        "flag.sales_agents",
+      )!;
+      expect(row.includedIn).toEqual([]);
+    });
+
+    it("planGives names the tenant's own plan and what it gives for the key", async () => {
+      const all = await rows(controller(V10_PIN_FIXTURE, jest.fn(), { published }));
+      expect(all.get("flag.msrp")!.planGives).toEqual({
+        planKey: "STARTER",
+        planName: "STARTER",
+        on: true,
+      });
+      expect(all.get("flag.sales_agents")!.planGives).toMatchObject({
+        planKey: "STARTER",
+        on: false,
+      });
+    });
+
+    it("recentlyEnded: the response lists the overrides that ended, with the window constants", async () => {
+      const ended = [
+        {
+          featureKey: "flag.reports",
+          effect: "GRANT",
+          kind: "COMP",
+          reason: "trial",
+          endedAt: "2026-12-01T00:00:00.000Z",
+          how: "expired",
+        },
+      ];
+      const out = await wire(controller(V10_PIN_FIXTURE, jest.fn(), { ended }));
+      expect(out.recentlyEnded).toEqual(ended);
+      expect(out.windows).toEqual({ recentlyEndedDays: 30, endingSoonDays: 7 });
+    });
   });
 });
