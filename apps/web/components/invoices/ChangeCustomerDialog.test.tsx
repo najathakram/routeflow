@@ -639,7 +639,7 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
     ["invoice", undefined],
     ["order", "order"],
   ] as const)(
-    "W-1954: with the switch turned off a move says so, has no retry, and re-reads the switch (%s dialog)",
+    "W-1954: with the switch turned off a move says so, has no retry, and re-reads the switch on close (%s dialog)",
     async (_name, from) => {
       const spy = jest.spyOn(QueryClient.prototype, "invalidateQueries");
       mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
@@ -659,9 +659,11 @@ describe("W-1909 PR-2: refusal sentences with a next step", () => {
       await submitMove();
       const alert = screen.getByRole("alert");
       expect(alert).toHaveTextContent(
-        "Changing an invoice's customer is turned off for this business.",
+        "Changing the customer is turned off for this business. Ask support to make the change.",
       );
       expect(alert).not.toHaveTextContent(/try again|RAW/i);
+      expect(spy).not.toHaveBeenCalled(); // re-read only when the user closes, so the sentence stays readable
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(spy).toHaveBeenCalledWith({ queryKey: expect.arrayContaining(["features"]) });
       spy.mockRestore();
     },

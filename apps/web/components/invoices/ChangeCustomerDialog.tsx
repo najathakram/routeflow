@@ -157,7 +157,7 @@ const STEP_LABEL: Record<InvoiceCustomerMoveNextStep, string> = {
 
 export function ChangeCustomerDialog({
   open,
-  onClose,
+  onClose: onCloseProp,
   invoice,
   onNextStep,
   onMoved,
@@ -194,6 +194,16 @@ export function ChangeCustomerDialog({
   const { toast } = useToast();
   const move = useChangeInvoiceCustomer();
   const qc = React.useContext(QueryClientContext); // optional: a bare render has no provider
+  // W-1954: after "turned off" the switch is re-read only once the user closes the dialog, so the sentence stays readable
+  // (the parents hide the control when the switch reads off).
+  const switchedOff = React.useRef(false);
+  const onClose = () => {
+    if (switchedOff.current) {
+      switchedOff.current = false;
+      void qc?.invalidateQueries({ queryKey: ["tenant", getTenantCookie(), "features"] });
+    }
+    onCloseProp();
+  };
   const rw = useRestrictionWarningRetry(); // the new customer's selling restrictions: warn, acknowledge, resend
   const [picked, setPicked] = React.useState<PickedCustomer | null>(null);
   const [term, setTerm] = React.useState("");
@@ -347,9 +357,9 @@ export function ChangeCustomerDialog({
         },
         onError: (e) => {
           if (rw.handle(e, submit)) return;
-          // W-1954: the switch was turned off since this screen loaded: re-read it so the control goes away.
+          // W-1954: re-read the switch on close (see onClose), not now.
           if ((e as any)?.response?.data?.code === API_ERROR_CODES.CHANGE_CUSTOMER_OFF)
-            void qc?.invalidateQueries({ queryKey: ["tenant", getTenantCookie(), "features"] });
+            switchedOff.current = true;
           setRefusal(refusalOf(e, invoice.status, target.businessName, from, oldName));
         },
       },
