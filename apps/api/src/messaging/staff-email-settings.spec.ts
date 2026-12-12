@@ -146,6 +146,7 @@ describe("StaffEmailSettingsService", () => {
         value: "on",
         reason: expect.stringContaining("on"),
         actor: { id: "u1", name: "boss", impersonatedBy: "sa-1" },
+        actorKind: "customer",
       });
     });
     it("PUT mode alone leaves the Also-send-to list untouched", async () => {

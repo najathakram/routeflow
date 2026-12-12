@@ -4,6 +4,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { TENANT_ZONE_SELECT, canonicalWritableTimeZone } from "../common/tenant-time-zone";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { PrismaService } from "../prisma/prisma.service";
+import { assertTenantWritable, type SettingActorKind } from "./setting-editable-by";
 
 /** The audit action of a tenant time-zone change (SA-738, R16-4). */
 export const TENANT_TIMEZONE_CHANGED_ACTION = "TENANT_TIMEZONE_CHANGED";
@@ -61,8 +62,11 @@ export async function changeTenantTimeZone(
     user: JwtPayload | undefined;
     zone: string;
     configUpdate?: Record<string, unknown>;
+    /** Who is writing (W-1962 W1b): required, never defaulted. */
+    actorKind: SettingActorKind;
   },
 ): Promise<{ changed: boolean }> {
+  assertTenantWritable(["timezone"], args.actorKind);
   const { tenantId, user, zone } = args;
   const configUpdate = args.configUpdate ?? {};
   return prisma.tenantTransaction(async (tx) => {
