@@ -1,5 +1,5 @@
 import * as React from "react";
-import { asOfText } from "@routeflow/pricing";
+import { asOfText, OTHER_ITEMS_TITLE } from "@routeflow/pricing";
 import { INVOICE_ACCOUNT_LABELS } from "@routeflow/types";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 
@@ -10,6 +10,8 @@ export interface InvoiceLayoutFlags {
   hideOriginalPrice?: boolean;
   hideBarcodes?: boolean;
   hidePerPiece?: boolean;
+  hideSectionSubtotals?: boolean; // W-1485
+  showCategorySections?: boolean; // W-1485
   hideAmountPaid?: boolean;
   hideBalanceDue?: boolean;
   showAccountBalance?: boolean;
@@ -108,6 +110,26 @@ export function InvoiceLayoutPreview({ layout }: { layout: InvoiceLayoutFlags })
             ) : null}
           </div>
         </div>
+        {layout.showCategorySections ? (
+          <div data-testid="preview-sections" className="space-y-1 text-xs">
+            <p className="font-semibold uppercase tracking-wide text-navy/70">
+              {OTHER_ITEMS_TITLE}
+            </p>
+            <div className="flex justify-between">
+              <span>Delivery fee</span>
+              <span className="money">$5.00</span>
+            </div>
+            {layout.hideSectionSubtotals ? null : (
+              <div
+                data-testid="preview-section-total"
+                className="flex justify-between font-semibold"
+              >
+                <span>{OTHER_ITEMS_TITLE} subtotal</span>
+                <span className="money">$5.00</span>
+              </div>
+            )}
+          </div>
+        ) : null}
         {layout.hideDueTerms ? null : (
           <p data-testid="preview-due-terms" className="text-xs text-navy/70">
             Due Date: Dec 21, 2026 · Terms: Net 30

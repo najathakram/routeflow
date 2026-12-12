@@ -190,6 +190,7 @@ import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 import { LineNote } from "@/components/LineNote";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
+import { UngroupedInvoiceNote } from "./UngroupedInvoiceNote"; // W-1485 PR-4
 
 // ─── Credit-note relation on a payment row ─────────────────────────────────────
 // WP2 (invoices.service.ts findOne) includes `creditNote: {id, creditNoteNumber,
@@ -1990,6 +1991,9 @@ export default function InvoiceDetailPage() {
           {customerDueLine}
         </p>
       ) : null}
+
+      {/* W-1485 PR-4: staff, while grouping is on, on an invoice created before it was. */}
+      {isStaff && !invoice.lineGrouping ? <UngroupedInvoiceNote /> : null}
 
       {/* Pending mirror: explain that the invoice tracks the order until delivery. */}
       {isPendingMirror && (

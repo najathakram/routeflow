@@ -40,6 +40,7 @@ import {
   ACCOUNT_BALANCE_MODE_KEY,
   INVOICE_LAYOUT_KEYS,
   INVOICE_TEXT_KEYS,
+  LINE_GROUPING_SEED_KEY,
 } from "../invoices/invoice-layout";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY } from "./list-page-size";
 import { INVOICE_START_MODE_CONFIG_KEY } from "./invoice-start-mode";
@@ -245,6 +246,8 @@ describe("settings registry — every SystemConfig key the settings writers writ
       expect(written).toContain(k);
     }
     expect(written).toContain(INVOICE_TEXT_KEYS.footerText);
+    expect(isRegisteredSettingKey(LINE_GROUPING_SEED_KEY)).toBe(true); // W-1485 PR-4
+    expect(written).toContain(LINE_GROUPING_SEED_KEY);
   });
 
   it("drove the writers (guard against a silent no-op harness)", () => {
@@ -454,6 +457,8 @@ describe("settings registry — structural source scan of every SystemConfig wri
       INVOICE_CC_RECIPIENTS_CONFIG_KEY: [INVOICE_CC_RECIPIENTS_CONFIG_KEY],
       INVOICE_CC_AUTOMATIC_CONFIG_KEY: [INVOICE_CC_AUTOMATIC_CONFIG_KEY],
       "INVOICE_TEXT_KEYS.footerText": [INVOICE_TEXT_KEYS.footerText],
+      // W-1485 PR-4: the seed switch, frozen on each new invoice
+      LINE_GROUPING_SEED_KEY: [LINE_GROUPING_SEED_KEY],
       // IF-4b: how the account block reads
       ACCOUNT_BALANCE_MODE_KEY: [ACCOUNT_BALANCE_MODE_KEY],
       // IF-9b: the business default rows per page

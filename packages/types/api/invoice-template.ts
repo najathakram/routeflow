@@ -144,8 +144,8 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     id: "lineGrouping",
     group: "lines",
     label: "Group lines by category",
-    help: "",
-    control: { kind: "pending", owner: "W-1485" },
+    help: "New invoices list their lines under a heading for each product category, with an Other items section last. Invoices already created stay as they were.",
+    control: { kind: "seed", field: "showCategorySections" },
   },
   // Totals
   {
@@ -282,6 +282,8 @@ export interface InvoiceSettingsDto {
   hidePerPiece?: boolean;
   /** W-1485 PR2c: true = a grouped invoice PDF prints no per-section subtotal row. Absent/false = shown. */
   hideSectionSubtotals?: boolean;
+  /** W-1485 PR-4: true = each NEW invoice is created grouped by category (frozen on it). Not a layout switch. Absent/false = off. */
+  showCategorySections?: boolean;
   /** W-1367 PR-3: true = a category-grouped invoice prints a Summary by category block. Absent/false = off. */
   showCategorySummary?: boolean;
   /** true = no Amount Paid line or payments list on printed invoices. Absent/false = shown. */
