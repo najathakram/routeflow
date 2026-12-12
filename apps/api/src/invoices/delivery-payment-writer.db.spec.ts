@@ -411,11 +411,16 @@ describeDb("W-1503 A4: the driver's stop payment on the one planner", () => {
     expect(view.applications.map((a) => a.paymentId).sort()).toEqual([...r.paymentIds].sort());
     expect(view.tenders).toHaveLength(1);
     // W-1896 (merged from master) adds what of the kept amount can still be spent: all 50, nothing held back.
+    // W-1900 adds `since`, the kept credit's own createdAt; read it from the row so the check stays exact.
+    const kept = await prisma.advancePayment.findUniqueOrThrow({
+      where: { id: r.advancePaymentId! },
+    });
     expect(view.unapplied).toEqual({
       amount: 50,
       advancePaymentId: r.advancePaymentId,
       spendable: 50,
       unavailable: null,
+      since: kept.createdAt.toISOString(),
     });
   });
 
