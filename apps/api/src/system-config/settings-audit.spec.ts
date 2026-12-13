@@ -11,7 +11,7 @@ import {
   auditSettingChange,
   settingKeyRegistered,
 } from "./settings-audit";
-import { SECRET_KEYS } from "./system-config.service";
+import { SECRET_KEYS } from "./secret-keys";
 
 const actor = { userId: "u-1", impersonatedBy: null, via: "STAFF" as const };
 

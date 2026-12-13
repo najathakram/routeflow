@@ -2,7 +2,7 @@ import { Injectable, Logger, OnApplicationBootstrap } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { ENCRYPTED_FORMAT } from "../common/secret-at-rest";
 import { PLATFORM_SECRET_KEYS } from "../platform-admin/platform-config.service";
-import { SECRET_KEYS } from "./system-config.service";
+import { SECRET_KEYS } from "./secret-keys";
 
 export interface PlaintextSecretCounts {
   systemConfig: Record<string, number>;
