@@ -222,6 +222,63 @@ export function linesChanged(
   return false;
 }
 
+/** A bulk action's result: the new lines, and one plain sentence per reason lines were left alone. */
+export interface BulkResult {
+  lines: EditLine[];
+  skipped: string[];
+}
+const skippedSentence = (n: number, why: string) =>
+  `${n} line${n === 1 ? "" : "s"} skipped: ${why}.`;
+
+/** W-1991: one quantity on the picked lines (a boxed line takes it as boxes). Refused lines stay and are counted. */
+export function bulkSetQuantity(
+  lines: EditLine[],
+  picked: ReadonlySet<number>,
+  qty: number,
+  unitsPerBoxFor: (productId: string) => number,
+): BulkResult {
+  let whole = 0;
+  let below = 0;
+  const next = lines.map((l, i) => {
+    if (!picked.has(i)) return l;
+    const upb = linePack(l, unitsPerBoxFor(l.productId));
+    if (upb > 1 && !Number.isInteger(qty)) {
+      whole++;
+      return l;
+    }
+    if (l.id && qty * Math.max(upb, 1) < l.received) {
+      below++;
+      return l;
+    }
+    return upb > 1 ? { ...l, boxes: String(qty), pieces: "0" } : { ...l, qty: String(qty) };
+  });
+  const skipped = [
+    ...(whole ? [skippedSentence(whole, "a boxed line takes a whole number of boxes")] : []),
+    ...(below ? [skippedSentence(below, "the quantity is below what already arrived")] : []),
+  ];
+  return { lines: next, skipped };
+}
+
+/** W-1991: take the picked lines out; an arrived line stays, and the order keeps at least one line. */
+export function bulkRemove(lines: EditLine[], picked: ReadonlySet<number>): BulkResult {
+  let arrived = 0;
+  const gone = new Set<number>();
+  lines.forEach((l, i) => {
+    if (!picked.has(i)) return;
+    if (l.received > 0) arrived++;
+    else gone.add(i);
+  });
+  const lastOne = gone.size > 0 && gone.size === lines.length;
+  if (lastOne) gone.delete(Math.min(...gone));
+  return {
+    lines: lines.filter((_, i) => !gone.has(i)),
+    skipped: [
+      ...(arrived ? [skippedSentence(arrived, "it has already arrived and can't be removed")] : []),
+      ...(lastOne ? [skippedSentence(1, "an order needs at least one line")] : []),
+    ],
+  };
+}
+
 /** A PO whose stock was already touched — edits to its lines need the operator's say on inventory. */
 export const isReceived = (po: Pick<PurchaseOrder, "status">) =>
   po.status === "PARTIAL" || po.status === "RECEIVED";
