@@ -25,6 +25,13 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { InventoryService } from "./inventory.service";
+import {
+  costNeededForDocument,
+  redactMovementsPage,
+  redactPoCharge,
+  redactPurchaseOrder,
+  redactPurchaseOrderPage,
+} from "../common/cost-fields";
 import { InventoryMovementsExportService } from "./inventory-movements-export.service";
 import { streamCsv } from "../products/products-export.stream";
 import { ExportMovementsDto } from "./dto/export-movements.dto";
@@ -91,8 +98,9 @@ export class InventoryController {
 
   @Get("movements")
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
-  listMovements(@Query() query: ListMovementsDto) {
-    return this.inventoryService.listMovements(query);
+  async listMovements(@Query() query: ListMovementsDto, @CurrentUser() user: JwtPayload) {
+    const costVisible = await this.inventoryService.costVisibleFor(user);
+    return redactMovementsPage(await this.inventoryService.listMovements(query), costVisible);
   }
 
   // The movements list's own filters as a streamed CSV (never paged, capped, audit-logged). OPERATOR
@@ -109,6 +117,7 @@ export class InventoryController {
     const { csv, filename } = await this.movementsExporter.prepare(query, {
       userId: user?.sub ?? user?.id ?? null,
       ip: req?.ip ?? null,
+      costVisible: await this.inventoryService.costVisibleFor(user as JwtPayload),
     });
     await streamCsv(res, filename, csv);
   }
@@ -211,8 +220,9 @@ export class InventoryController {
   // ── Cost basis & valuation ──
   @RequirePermission("PRICING", "REPORTS")
   @Get("valuation")
-  getValuation() {
-    return this.inventoryService.getValuation();
+  getValuation(@CurrentUser() user: JwtPayload) {
+    // W-2044: the pinned words are enforced in the service, whatever the permissions mode.
+    return this.inventoryService.getValuationFor(user);
   }
 
   @RequirePermission("PRICING")
@@ -262,24 +272,27 @@ export class InventoryController {
 
   // ── Purchase Orders ──
   @Post("purchase-orders")
-  createPO(
+  async createPO(
     @Body() dto: CreatePurchaseOrderDto,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: JwtPayload & { id: string },
     @Headers("idempotency-key") idempotencyKey?: string,
   ) {
-    return this.inventoryService.createPurchaseOrder(dto, user.id, idempotencyKey);
+    const created = await this.inventoryService.createPurchaseOrder(dto, user.id, idempotencyKey);
+    return redactPurchaseOrder(created, await this.inventoryService.costVisibleFor(user));
   }
 
   @Get("purchase-orders")
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
-  listPOs(@Query() query: ListPurchaseOrdersDto) {
-    return this.inventoryService.listPurchaseOrders(query);
+  async listPOs(@Query() query: ListPurchaseOrdersDto, @CurrentUser() user: JwtPayload) {
+    const page = await this.inventoryService.listPurchaseOrders(query);
+    return redactPurchaseOrderPage(page, await this.inventoryService.costVisibleFor(user));
   }
 
   @Get("purchase-orders/:id")
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
-  getPO(@Param("id") id: string) {
-    return this.inventoryService.getPurchaseOrder(id);
+  async getPO(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    const po = await this.inventoryService.getPurchaseOrder(id);
+    return redactPurchaseOrder(po, await this.inventoryService.costVisibleFor(user));
   }
 
   /**
@@ -288,76 +301,97 @@ export class InventoryController {
    * see InventoryService.updatePurchaseOrder. Operator-only like the other PO writes.
    */
   @Patch("purchase-orders/:id")
-  updatePO(
+  async updatePO(
     @Param("id") id: string,
     @Body() dto: UpdatePurchaseOrderDto,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: JwtPayload & { id: string },
   ) {
-    return this.inventoryService.updatePurchaseOrder(id, dto, user.id);
+    const costVisible = await this.inventoryService.costVisibleFor(user);
+    const updated = await this.inventoryService.updatePurchaseOrder(id, dto, user.id, costVisible);
+    return redactPurchaseOrder(updated, costVisible);
   }
 
   // W-1477 S3a: no body marks the PO sent; `email: true` emails it to the supplier first (PDF attached) and marks it
   // sent only when the email is delivered.
   @Post("purchase-orders/:id/send")
-  sendPO(@Param("id") id: string, @Body() dto: SendPurchaseOrderDto = {}) {
-    return dto?.email
-      ? this.poSendEmail.send(id, dto.to)
-      : this.inventoryService.sendPurchaseOrder(id);
+  async sendPO(
+    @Param("id") id: string,
+    @CurrentUser() user: JwtPayload & { id: string },
+    @Body() dto: SendPurchaseOrderDto = {},
+  ) {
+    const costVisible = await this.inventoryService.costVisibleFor(user);
+    // W-2044: the email carries the PDF with its amounts and the recipient can be typed: refused without cost rights.
+    if (dto?.email) {
+      if (!costVisible) throw costNeededForDocument();
+      return this.poSendEmail.send(id, dto.to);
+    }
+    return redactPurchaseOrder(await this.inventoryService.sendPurchaseOrder(id), costVisible);
   }
 
   // W-1477 S3a: the PO as a PDF (any status), a signed URL that downloads without a JWT.
   @Get("purchase-orders/:id/pdf")
-  async getPOPdf(@Param("id") id: string) {
+  async getPOPdf(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    if (!(await this.inventoryService.costVisibleFor(user))) throw costNeededForDocument();
     const url = await this.poPdf.generate(id);
     return { url };
   }
 
   @Post("purchase-orders/:id/receive")
-  receivePO(
+  async receivePO(
     @Param("id") id: string,
     @Body() dto: ReceivePurchaseOrderDto,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: JwtPayload & { id: string },
     @Headers("Idempotency-Key") rawIdempotencyKey?: string,
   ) {
-    return this.inventoryService.receivePurchaseOrder(
+    const received = await this.inventoryService.receivePurchaseOrder(
       id,
       dto,
       user.id,
       normalizeReceiptKey(rawIdempotencyKey),
     );
+    return redactPurchaseOrder(received, await this.inventoryService.costVisibleFor(user));
   }
 
   /** W-1482 PR C (C2): operators add an expected charge; the Idempotency-Key header makes a retry safe. */
   @Post("purchase-orders/:id/charges")
-  createPoCharge(
+  async createPoCharge(
     @Param("id") id: string,
     @Body() dto: CreatePoChargeDto,
     @Headers("Idempotency-Key") rawKey: string | undefined,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: JwtPayload & { id: string },
   ) {
-    return this.inventoryService.createPoCharge(id, dto, user.id, normalizeChargeKey(rawKey));
+    const charge = await this.inventoryService.createPoCharge(
+      id,
+      dto,
+      user.id,
+      normalizeChargeKey(rawKey),
+    );
+    return redactPoCharge(charge, await this.inventoryService.costVisibleFor(user));
   }
 
   /** W-1482 PR C (C2): voiding a charge needs an admin. */
   @Post("purchase-orders/:id/charges/:chargeId/void")
   @Roles(UserRole.TENANT_ADMIN)
-  voidPoCharge(
+  async voidPoCharge(
     @Param("id") id: string,
     @Param("chargeId") chargeId: string,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: JwtPayload & { id: string },
   ) {
-    return this.inventoryService.voidPoCharge(id, chargeId, user.id);
+    const voided = await this.inventoryService.voidPoCharge(id, chargeId, user.id);
+    return redactPoCharge(voided, await this.inventoryService.costVisibleFor(user));
   }
 
   @Post("purchase-orders/:id/close")
-  closePO(@Param("id") id: string) {
-    return this.inventoryService.closePurchaseOrder(id);
+  async closePO(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    const closed = await this.inventoryService.closePurchaseOrder(id);
+    return redactPurchaseOrder(closed, await this.inventoryService.costVisibleFor(user));
   }
 
   /** W-1477 S2b: cancel a DRAFT or SENT PO with nothing received and no live bill (400 otherwise). */
   @Post("purchase-orders/:id/cancel")
-  cancelPO(@Param("id") id: string) {
-    return this.inventoryService.cancelPurchaseOrder(id);
+  async cancelPO(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    const cancelled = await this.inventoryService.cancelPurchaseOrder(id);
+    return redactPurchaseOrder(cancelled, await this.inventoryService.costVisibleFor(user));
   }
 
   // ── Forecasting ── gated on flag.forecasting; everything else on this controller is core inventory.

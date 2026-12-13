@@ -57,7 +57,7 @@ export class InventoryMovementsExportService {
   /** Validates the window BEFORE any byte is streamed (a refused request stays a JSON 400). */
   async prepare(
     query: ExportMovementsDto,
-    actor: { userId: string | null; ip?: string | null },
+    actor: { userId: string | null; ip?: string | null; costVisible?: boolean },
   ): Promise<{ csv: AsyncIterable<string>; filename: string }> {
     if (query.from && query.to && new Date(query.from) > new Date(query.to)) {
       throw new BadRequestException("from must be on or before to");
@@ -70,7 +70,7 @@ export class InventoryMovementsExportService {
 
   private async *stream(
     query: ExportMovementsDto,
-    actor: { userId: string | null; ip?: string | null },
+    actor: { userId: string | null; ip?: string | null; costVisible?: boolean },
   ): AsyncGenerator<string> {
     const tenantId = this.prisma.getTenantId();
     const base = buildMovementsWhere(query);
@@ -127,7 +127,8 @@ export class InventoryMovementsExportService {
               m.product?.sku ?? null,
               m.product?.unit ?? null,
               roundQty(Number(m.quantity)),
-              m.unitCost == null ? null : round4(Number(m.unitCost)),
+              // W-2044: the cost cell is blank unless the caller may see cost (an absent flag is a refusal).
+              m.unitCost == null || actor.costVisible !== true ? null : round4(Number(m.unitCost)),
               m.stockAfter == null ? null : roundQty(Number(num(m.stockAfter))),
               m.supplier?.name ?? null,
               m.reference,

@@ -45,8 +45,9 @@ import {
   type StockMovement,
 } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { maySeeCost } from "../common/cost-fields";
+import { costNeededForItems, maySeeCost } from "../common/cost-fields";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import {
@@ -2630,7 +2631,14 @@ export class InventoryService {
    *    was already sold, B583), or movements that don't add up to the lines.
    *  - `items` is a full replacement: a line left out of the payload is removed.
    */
-  async updatePurchaseOrder(id: string, dto: UpdatePurchaseOrderDto, userId: string) {
+  async updatePurchaseOrder(
+    id: string,
+    dto: UpdatePurchaseOrderDto,
+    userId: string,
+    /** W-2044: `false` = the caller may not see cost: no item change, nothing that re-applies stock. Absent = a trusted internal caller. */
+    costVisible?: boolean,
+  ) {
+    if (costVisible === false && dto.items !== undefined) throw costNeededForItems();
     const restockedProductIds: string[] = [];
 
     // SA-767 Nit 5 / Nit 6: a stock writer (the re-apply leg reverses and re-posts the receipts), so
@@ -2674,6 +2682,8 @@ export class InventoryService {
         }
       }
       const touchesStock = wasReceived && (editsLines || supplierChanged);
+      // W-2044: a header change that would re-apply stock needs the items' costs; refused before anything is written.
+      if (costVisible === false && touchesStock) throw costNeededForItems();
       if (touchesStock && dto.reapplyInventory === undefined) {
         throw new BadRequestException(
           "This purchase order has already been received — say whether to re-apply the edit to " +
@@ -3185,6 +3195,35 @@ export class InventoryService {
   }
 
   // ─── Cost basis & valuation ─────────────────────────────────────────────────
+
+  /**
+   * W-2044: may this caller see cost figures (`maySeeCost`, the one rule)? Asked here, in the service, so it holds
+   * whatever PERMISSIONS_MODE is. A deny list that cannot be read is a refusal (fail closed).
+   */
+  async costVisibleFor(viewer: PermissionPrincipal): Promise<boolean> {
+    try {
+      return maySeeCost({
+        role: viewer.role,
+        deniedGroups: await operatorDeniedGroups(this.prisma, viewer),
+      });
+    } catch (err) {
+      this.logger.warn(
+        `costVisibleFor: deny list not read, cost hidden (${(err as Error)?.message})`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * W-2044: the valuation route's own pinned words (PRICING or REPORTS), enforced here whatever the permissions mode:
+   * an operator holding either group reads it; one holding neither is refused. Admins always read.
+   */
+  async getValuationFor(viewer: PermissionPrincipal) {
+    const denied = await operatorDeniedGroups(this.prisma, viewer);
+    if (denied.includes("PRICING") && denied.includes("REPORTS"))
+      throw permissionDeniedException(["PRICING", "REPORTS"]);
+    return this.getValuation();
+  }
 
   /** Total inventory value at effective cost, plus which products have no cost set. */
   async getValuation() {

@@ -1,4 +1,6 @@
+import { ForbiddenException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
+import { API_ERROR_CODES } from "./api-error-codes";
 
 /**
  * W-1498 / SA-1548 s8: who may see a product's cost-derived figures (cost of sale, margin).
@@ -24,3 +26,84 @@ export function maySeeCost(p: CostViewerPrincipal): boolean {
   }
   return false;
 }
+
+/**
+ * W-2044: purchase order and stock movement reads follow the shared cost rule. A caller `maySeeCost` refuses gets
+ * `null` amounts and `costVisible: false`; never 0, never a missing key. Quantities, pack size, supplier, status
+ * and dates stay. One redactor per record kind; every PO or movement response path goes through them
+ * (`inventory.controller.cost-rule.spec.ts` pins the controller).
+ */
+type Row = Record<string, unknown>;
+const nullKeys = (row: Row, keys: readonly string[]): Row => {
+  const out: Row = { ...row };
+  for (const k of keys) if (k in out) out[k] = null;
+  return out;
+};
+const mapRows = (rows: unknown, keys: readonly string[]): unknown =>
+  Array.isArray(rows)
+    ? rows.map((r) => (r && typeof r === "object" ? nullKeys(r as Row, keys) : r))
+    : rows;
+
+/** A charge row (expected extra cost): amount and tax are cost figures. */
+export function redactPoCharge<T extends object>(charge: T, costVisible: boolean): T {
+  return costVisible ? charge : (nullKeys(charge as Row, ["amount", "taxAmount"]) as T);
+}
+
+/** A purchase order in any shape the PO routes return (row, detail, patch result): amounts out, `costVisible` in. */
+export function redactPurchaseOrder<T extends object>(
+  po: T,
+  costVisible: boolean,
+): T & { costVisible: boolean } {
+  if (costVisible) return { ...po, costVisible: true };
+  const row = nullKeys(po as Row, ["totalAmount"]);
+  if ("items" in row) row.items = mapRows(row.items, ["unitCost", "totalCost"]);
+  if ("charges" in row) row.charges = mapRows(row.charges, ["amount", "taxAmount"]);
+  if ("receipts" in row) row.receipts = mapRows(row.receipts, ["unitCost"]);
+  return { ...row, costVisible: false } as T & { costVisible: boolean };
+}
+
+/** The PO list page: every row redacted, `costVisible` beside `data` and `meta`. */
+export function redactPurchaseOrderPage<T extends { data: object[] }>(
+  page: T,
+  costVisible: boolean,
+): T & { costVisible: boolean } {
+  return {
+    ...page,
+    data: page.data.map((po) => redactPurchaseOrder(po, costVisible)),
+    costVisible,
+  } as T & { costVisible: boolean };
+}
+
+/** The movements list page: cost columns out of every row, `costVisible` beside `data` and `meta` (not on the rows). */
+export function redactMovementsPage<T extends { data: object[] }>(
+  page: T,
+  costVisible: boolean,
+): T & { costVisible: boolean } {
+  return {
+    ...page,
+    data: costVisible
+      ? page.data
+      : page.data.map((m) => nullKeys(m as Row, ["unitCost", "avgCostAfter", "costValue"])),
+    costVisible,
+  } as T & { costVisible: boolean };
+}
+
+/** 403 for a purchase order write that needs the items' costs from a caller who may not see cost. Nothing is written. */
+export const COST_NEEDED_FOR_ITEMS =
+  "You need cost permission to change the items on this purchase order. Ask an admin.";
+export const costNeededForItems = (): ForbiddenException =>
+  new ForbiddenException({
+    statusCode: 403,
+    code: API_ERROR_CODES.PERMISSION_DENIED,
+    message: COST_NEEDED_FOR_ITEMS,
+    groups: ["PRICING"],
+  });
+
+/** 403 for a document that prints cost (the PO PDF and email) asked for by a caller who may not see cost. */
+export const costNeededForDocument = (): ForbiddenException =>
+  new ForbiddenException({
+    statusCode: 403,
+    code: API_ERROR_CODES.PERMISSION_DENIED,
+    message: "You need cost permission to print or email this purchase order. Ask an admin.",
+    groups: ["PRICING"],
+  });
