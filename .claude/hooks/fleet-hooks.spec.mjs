@@ -826,3 +826,34 @@ test("start-gate: the builder card, placeholders and one-line sections do not sa
     false,
   );
 });
+
+// W-2075: an item not in ranked.json still starts when the board says it is a P0/P1 bug or the child of a ranked item.
+test("start-gate: a P0/P1 bug or a child of a ranked item starts without a ranked.json row (W-2075)", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", { items: ["W-100"] });
+  mkdirSync(join(c.home, "ops"), { recursive: true });
+  jf(join(c.home, "ops"), "last-snapshot.json", {
+    items: [
+      { id: "B1700", type: "bug", priority: "P1", parent: null },
+      { id: "B1701", type: "bug", priority: "P0", parent: null },
+      { id: "B1702", type: "bug", priority: "P2", parent: null },
+      { id: "W-101", type: "feature", priority: "P2", parent: "W-100" },
+      { id: "W-102", type: "feature", priority: "P2", parent: "W-999" },
+      { id: "B1703", type: "bug", priority: "P1", parent: null, tags: ["money"] },
+    ],
+  });
+  const start = (id) => session({ prompt: `role: builder\nfix ${id}` });
+  for (const id of ["B1700", "B1701", "W-101"]) assert.equal(gate.run(start(id), c), "", id);
+  for (const id of ["B1702", "W-102"]) {
+    const out = hookOut(gate.run(start(id), c));
+    assert.equal(out.permissionDecision, "deny", id);
+    assert.match(out.permissionDecisionReason, /no item id from the ranked list/);
+  }
+  const risky = hookOut(gate.run(start("B1703"), c));
+  assert.equal(risky.permissionDecision, "deny");
+  assert.match(risky.permissionDecisionReason, /B1703 has risk class money and no architect-panel/);
+  // An unreadable board keeps today's behaviour.
+  writeFileSync(join(c.home, "ops", "last-snapshot.json"), "{not json");
+  assert.equal(hookOut(gate.run(start("B1700"), c)).permissionDecision, "deny");
+});
