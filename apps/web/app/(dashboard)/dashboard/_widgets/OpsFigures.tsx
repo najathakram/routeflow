@@ -44,14 +44,8 @@ function Figure({
       <StatCard
         label={label}
         icon={icon}
-        value={
-          <>
-            <span>{value}</span>
-            <span className="mt-1 block text-xs font-normal tracking-normal text-navy/70">
-              {note}
-            </span>
-          </>
-        }
+        value={value}
+        note={note}
         className={cn("cursor-pointer transition-shadow hover:shadow-md", KPI_TILE, OPS_CARD_MIN_H)}
       />
     </Link>
@@ -125,9 +119,7 @@ export function OpsFiguresSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready:
             href="/inventory"
             label="Stock value"
             icon={<Warehouse className="h-5 w-5" />}
-            value={
-              s ? <span className="whitespace-nowrap">{money(s.totalValue)}</span> : UNKNOWN_KPI
-            }
+            value={s ? money(s.totalValue) : UNKNOWN_KPI}
             note={
               !s
                 ? "Couldn't load"
