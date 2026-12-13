@@ -118,6 +118,7 @@ describe("fetchInvoicedSaleLines", () => {
       {
         productId: "p1",
         qty: 27,
+        pieces: 27,
         subtotal: 43.75,
         productName: "Water",
         isTobacco: false,
@@ -127,6 +128,7 @@ describe("fetchInvoicedSaleLines", () => {
       {
         productId: null,
         qty: 1,
+        pieces: 1,
         subtotal: 9.99,
         productName: null,
         isTobacco: false,
