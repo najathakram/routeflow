@@ -1,30 +1,35 @@
 "use client";
 
 import * as React from "react";
+import { MIN_QTY } from "./purchase-orders-edit";
 
 const btn =
-  "rounded px-2 py-1 text-[12.5px] font-semibold text-white/80 hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-white";
+  "min-h-6 rounded px-2 py-1 text-[12.5px] font-semibold text-white/80 hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-white";
 
 /** W-1991: the bar over the PO lines while editing. The table owns the lines; nothing saves here. */
 export function PurchaseOrderBulkBar({
   count,
+  boxed,
   onSetQuantity,
   onRemove,
   onClear,
 }: {
   count: number;
+  /** A picked line is boxed: say what the number means for it. */
+  boxed: boolean;
   onSetQuantity: (qty: number) => void;
   onRemove: () => void;
   onClear: () => void;
 }) {
   const [asking, setAsking] = React.useState(false);
   const [value, setValue] = React.useState("");
-  const [problem, setProblem] = React.useState<string | null>(null);
+  const [problem, setProblem] = React.useState("");
 
   const apply = () => {
     const qty = Number(value);
-    setProblem(qty > 0 ? null : "Enter a quantity above zero.");
-    if (!(qty > 0)) return;
+    const ok = qty >= MIN_QTY; // the line editor's own minimum
+    setProblem(ok ? "" : `Enter a quantity of at least ${MIN_QTY}.`);
+    if (!ok) return;
     setAsking(false);
     onSetQuantity(qty);
   };
@@ -46,29 +51,34 @@ export function PurchaseOrderBulkBar({
       >
         Set quantity
       </button>
-      <button type="button" onClick={onRemove} className={btn}>
-        Remove
-      </button>
-      <button type="button" onClick={onClear} className={btn}>
-        Clear
-      </button>
+      {(["Remove", "Clear"] as const).map((name) => (
+        <button
+          key={name}
+          type="button"
+          onClick={name === "Remove" ? onRemove : onClear}
+          className={btn}
+        >
+          {name}
+        </button>
+      ))}
       {asking && (
         <span className="flex basis-full flex-wrap items-center gap-2">
-          <input
-            type="number"
-            step={0.001}
-            autoFocus
-            aria-label="Quantity for the selected lines"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") apply();
-            }}
-            className="w-28 rounded border border-white/30 bg-white px-2 py-1 text-sm text-navy"
-          />
+          <label className="flex items-center gap-1 text-xs">
+            Quantity
+            <input
+              type="number"
+              step={0.001}
+              autoFocus
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && apply()}
+              className="w-28 rounded border border-white/30 bg-white px-2 py-1 text-sm text-navy"
+            />
+          </label>
           <button type="button" onClick={apply} className={btn}>
             Apply
           </button>
+          {boxed && <span className="text-xs">Boxed lines take this as whole boxes.</span>}
           {problem && (
             <span role="alert" className="text-xs text-amber-200">
               {problem}

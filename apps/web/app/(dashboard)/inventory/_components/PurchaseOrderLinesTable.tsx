@@ -113,15 +113,17 @@ export function PurchaseOrderLinesTable({
   return (
     <fieldset disabled={frozen} className="m-0 min-w-0 border-0 p-0">
       <div className="mb-2 flex items-center justify-between">
-        <label className="flex items-center gap-2 text-sm font-semibold text-navy">
-          <input
-            type="checkbox"
-            aria-label="Select all lines"
-            checked={allPicked}
-            onChange={() => choose(allPicked ? new Set() : new Set(lines.map((_, i) => i)))}
-          />
-          Line Items
-        </label>
+        <div className="flex items-center gap-3">
+          <span className="text-sm font-semibold text-navy">Line Items</span>
+          <label className="flex min-h-6 items-center gap-1.5 text-xs text-navy/70">
+            <input
+              type="checkbox"
+              checked={allPicked}
+              onChange={() => choose(allPicked ? new Set() : new Set(lines.map((_, i) => i)))}
+            />
+            Select all
+          </label>
+        </div>
         <button
           type="button"
           onClick={() => setLines((l) => [...l, emptyEditLine()])}
@@ -133,6 +135,9 @@ export function PurchaseOrderLinesTable({
       {pickedNow.size > 0 && (
         <PurchaseOrderBulkBar
           count={pickedNow.size}
+          boxed={lines.some(
+            (l, i) => pickedNow.has(i) && linePack(l, unitsPerBoxFor(l.productId)) > 1,
+          )}
           onSetQuantity={(q) => bulk(bulkSetQuantity(lines, pickedNow, q, unitsPerBoxFor), true)}
           onRemove={() => bulk(bulkRemove(lines, pickedNow), false)}
           onClear={() => choose(new Set())}
@@ -189,12 +194,14 @@ export function PurchaseOrderLinesTable({
                 className={`${ROW_COLS} grid gap-3 p-3 md:items-start`}
               >
                 <div role="cell" className="min-w-0">
-                  <input
-                    type="checkbox"
-                    aria-label={`Select line ${i + 1}`}
-                    checked={pickedNow.has(i)}
-                    onChange={() => toggle(i)}
-                  />
+                  <label className="flex h-6 w-6 items-center justify-center">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select line ${i + 1}`}
+                      checked={pickedNow.has(i)}
+                      onChange={() => toggle(i)}
+                    />
+                  </label>
                 </div>
                 <div role="cell" className="min-w-0">
                   <select

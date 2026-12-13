@@ -29,8 +29,8 @@ import {
 // UpdatePurchaseOrderDto's bounds (apps/api/src/inventory/dto/update-purchase-order.dto.ts):
 // the form mirrors them so a value the API would reject is explained here, not as a 400.
 const MAX_LINES = 200;
-const MIN_QTY = 0.001;
-const MAX_QTY = 9_999_999;
+export const MIN_QTY = 0.001;
+export const MAX_QTY = 9_999_999;
 const MAX_COST = 999_999;
 /** qtyOrdered is Decimal(10,3) — the DTO refuses more than 3 decimals. */
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -237,25 +237,29 @@ export function bulkSetQuantity(
   qty: number,
   unitsPerBoxFor: (productId: string) => number,
 ): BulkResult {
-  let whole = 0;
-  let below = 0;
+  const why = {
+    whole: "a boxed line takes a whole number of boxes",
+    big: "the quantity is more than a line can hold",
+    below: "the quantity is below what already arrived",
+  };
+  const hit = { whole: 0, big: 0, below: 0 };
   const next = lines.map((l, i) => {
     if (!picked.has(i)) return l;
     const upb = linePack(l, unitsPerBoxFor(l.productId));
-    if (upb > 1 && !Number.isInteger(qty)) {
-      whole++;
-      return l;
-    }
-    if (l.id && qty * Math.max(upb, 1) < l.received) {
-      below++;
+    const pieces = qty * Math.max(upb, 1);
+    const refuse: keyof typeof hit | false =
+      (upb > 1 && !Number.isInteger(qty) && "whole") ||
+      (pieces > MAX_QTY && "big") ||
+      (!!l.id && pieces < l.received && "below");
+    if (refuse) {
+      hit[refuse]++;
       return l;
     }
     return upb > 1 ? { ...l, boxes: String(qty), pieces: "0" } : { ...l, qty: String(qty) };
   });
-  const skipped = [
-    ...(whole ? [skippedSentence(whole, "a boxed line takes a whole number of boxes")] : []),
-    ...(below ? [skippedSentence(below, "the quantity is below what already arrived")] : []),
-  ];
+  const skipped = (Object.keys(hit) as (keyof typeof hit)[])
+    .filter((k) => hit[k])
+    .map((k) => skippedSentence(hit[k], why[k]));
   return { lines: next, skipped };
 }
 
@@ -273,7 +277,7 @@ export function bulkRemove(lines: EditLine[], picked: ReadonlySet<number>): Bulk
   return {
     lines: lines.filter((_, i) => !gone.has(i)),
     skipped: [
-      ...(arrived ? [skippedSentence(arrived, "it has already arrived and can't be removed")] : []),
+      ...(arrived ? [skippedSentence(arrived, "a line that has arrived can't be removed")] : []),
       ...(lastOne ? [skippedSentence(1, "an order needs at least one line")] : []),
     ],
   };

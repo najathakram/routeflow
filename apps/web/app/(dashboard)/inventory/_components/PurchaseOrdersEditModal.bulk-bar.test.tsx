@@ -84,7 +84,10 @@ const open = (p: PurchaseOrder, onClose = jest.fn()) => {
 };
 const pick = (n: number) => fireEvent.click(screen.getByLabelText(`Select line ${n}`));
 const quantities = () =>
-  screen.getAllByLabelText("Quantity").map((q) => Number((q as HTMLInputElement).value));
+  screen
+    .getAllByLabelText("Quantity")
+    .filter((q) => !q.closest('[role="region"]')) // the bar's own box is not a line
+    .map((q) => Number((q as HTMLInputElement).value));
 const bar = () => screen.getByRole("region", { name: "Bulk actions" });
 const setQuantity = (n: string) => {
   fireEvent.click(within(bar()).getByRole("button", { name: "Set quantity" }));
@@ -131,7 +134,7 @@ describe("bulk bar on the purchase order lines", () => {
   it("refuses a quantity under the editor minimum and changes nothing", () => {
     open(make());
     pick(1);
-    setQuantity("0");
+    setQuantity("0.0001");
     expect(quantities()).toEqual([10, 10, 10]);
     expect(screen.getByText("Enter a quantity of at least 0.001.")).toBeInTheDocument();
   });
@@ -250,14 +253,10 @@ describe("bulk bar on the purchase order lines", () => {
     expect(screen.getByLabelText(UW.pack.other)).toHaveValue(3);
   });
 
-  it("the bar refuses a non-finite number, and a result over the editor maximum is skipped", () => {
+  it("a result over the editor maximum is skipped, and so is a non-finite number", () => {
     open(withItems([item("i1"), boxedItem("b1")]));
     pick(1);
-    setQuantity("1e400");
-    expect(screen.getByText("Enter a quantity of at least 0.001.")).toBeInTheDocument();
-    expect(quantities()).toEqual([10]);
-    fireEvent.change(within(bar()).getByLabelText("Quantity"), { target: { value: "10000000" } });
-    fireEvent.click(within(bar()).getByRole("button", { name: "Apply" }));
+    setQuantity("10000000");
     expect(quantities()).toEqual([10]);
     expect(
       screen.getByText("1 line skipped: the quantity is more than a line can hold."),
@@ -352,6 +351,12 @@ describe("the four skip sentences read right at 1 and at 2", () => {
       "a line that has arrived can't be removed",
     ],
   ];
+  it("an infinite quantity is skipped as too big, never stored", () => {
+    const done = bulkSetQuantity([line()], all(1), Infinity, pack);
+    expect(done.lines[0].qty).toBe("10");
+    expect(done.skipped).toEqual(["1 line skipped: the quantity is more than a line can hold."]);
+  });
+
   it.each(cases)("%s", (_n, run, why) => {
     expect(run(1).skipped).toEqual([`1 line skipped: ${why}.`]);
     expect(run(2).skipped).toEqual([`2 lines skipped: ${why}.`]);
