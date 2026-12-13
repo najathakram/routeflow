@@ -49,8 +49,10 @@ export const LIST_VIEW_MAX = 20;
 export const LIST_VIEW_NAME_MAX = 40;
 /** The built-in view: never stored, always offered, reserved in any case. */
 export const LIST_VIEW_DEFAULT_NAME = "Default";
-const LIST_VIEW_MAX_PARAMS = 12;
-const LIST_VIEW_MAX_VALUE = 200;
+/** Caps inside one view: filter params, and the length of a search or a param value. */
+export const LIST_VIEW_MAX_PARAMS = 12;
+export const LIST_VIEW_MAX_VALUE = 200;
+const PARAM_KEY = /^[A-Za-z0-9_.-]+$/;
 
 export type ListViewDir = "asc" | "desc";
 
@@ -117,6 +119,7 @@ function isGoodView(v: unknown): v is ListView {
     hidden.length <= LIST_PREF_MAX_HIDDEN &&
     hidden.every(isGoodId) &&
     isPlainObject(sort) &&
+    Object.keys(sort).length === 2 &&
     isGoodId(sort.key) &&
     (sort.dir === "asc" || sort.dir === "desc") &&
     typeof search === "string" &&
@@ -124,7 +127,11 @@ function isGoodView(v: unknown): v is ListView {
     entries !== null &&
     entries.length <= LIST_VIEW_MAX_PARAMS &&
     entries.every(
-      ([k, x]) => isGoodId(k) && typeof x === "string" && x.length <= LIST_VIEW_MAX_VALUE,
+      ([k, x]) =>
+        isGoodId(k) &&
+        PARAM_KEY.test(k) &&
+        typeof x === "string" &&
+        x.length <= LIST_VIEW_MAX_VALUE,
     )
   );
 }
@@ -235,13 +242,18 @@ export function readListPrefViews(raw: unknown, scope: ListViewScope): ListView[
       hidden: cleanHidden(v.hidden, scope.columns),
       sort: goodSort
         ? { key: sort.key as string, dir: sort.dir as ListViewDir }
-        : scope.defaultSort,
+        : { ...scope.defaultSort },
       search: typeof v.search === "string" ? v.search.slice(0, LIST_VIEW_MAX_VALUE) : "",
       params: Object.fromEntries(
-        Object.entries(isPlainObject(params) ? params : {}).filter(
-          ([k, x]) =>
-            scope.paramKeys.includes(k) && typeof x === "string" && x.length <= LIST_VIEW_MAX_VALUE,
-        ),
+        Object.entries(isPlainObject(params) ? params : {})
+          .filter(
+            ([k, x]) =>
+              scope.paramKeys.includes(k) &&
+              PARAM_KEY.test(k) &&
+              typeof x === "string" &&
+              x.length <= LIST_VIEW_MAX_VALUE,
+          )
+          .slice(0, LIST_VIEW_MAX_PARAMS),
       ) as Record<string, string>,
     });
   }

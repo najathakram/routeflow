@@ -53,13 +53,20 @@ function isGoodView(v: unknown): boolean {
     hidden.length <= MAX_HIDDEN &&
     hidden.every(isGoodId) &&
     isObj(sort) &&
+    Object.keys(sort).length === 2 &&
     isGoodId(sort.key) &&
     (sort.dir === "asc" || sort.dir === "desc") &&
     typeof search === "string" &&
     search.length <= VIEW_MAX_VALUE &&
     entries !== null &&
     entries.length <= VIEW_MAX_PARAMS &&
-    entries.every(([k, x]) => isGoodId(k) && typeof x === "string" && x.length <= VIEW_MAX_VALUE)
+    entries.every(
+      ([k, x]) =>
+        isGoodId(k) &&
+        /^[A-Za-z0-9_.-]+$/.test(k) &&
+        typeof x === "string" &&
+        x.length <= VIEW_MAX_VALUE,
+    )
   );
 }
 
