@@ -1,3 +1,4 @@
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { creditAfterTender } from "./credit-limit-guard";
 
 /**
@@ -6,7 +7,7 @@ import { creditAfterTender } from "./credit-limit-guard";
  * mocked here) and, on a breach, warns (DARK) or warns + writes ONE idempotent audit row + answers the figures (ENFORCED).
  * Red on master: `creditAfterTender` does not exist.
  */
-type Mode = "block" | "watch" | null; // W-1963: the tenant's credit.limitMode
+type Mode = "block" | "watch" | "off" | null; // W-1963: the tenant's credit.limitMode
 function deps(mode: Mode, opts: { limit?: number | null; audited?: boolean } = {}) {
   const audits: any[] = opts.audited ? [{ id: "a-1" }] : [];
   const db = {
@@ -88,12 +89,42 @@ const sale = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("creditAfterTender (SA-849)", () => {
-  // #3678 review MUST (SA-849 rule 1), W-1963: a hand-over is netted at the delivery point, which is never held in v1.
-  it("a hand-over (action delivery) never alerts, whatever the mode: the delivery point reads OFF (P3a/P3c)", async () => {
-    const { d, audits } = deps("block");
+  // #3678 review MUST (SA-849 rule 1): a hand-over is netted at the delivery point, so it re-checks at the delivery point.
+  // W-1963 C1a forced this OFF (the delivery switch was retired); C2 restores it, routed through the site table
+  // (`handover.afterTender`) and `judgeCreditAt`: unset and off stay silent, watch records, block records + flags.
+  it.each([null, "off"] as const)(
+    "a hand-over (action delivery) stays silent when the mode is %s: nothing is read",
+    async (mode) => {
+      const { d, audits, db, tenantTransaction } = deps(mode);
+      expect(await creditAfterTender(d, sale({ action: "delivery" }))).toBeNull();
+      expect(audits).toHaveLength(0);
+      expect(db.customer.findFirst).not.toHaveBeenCalled();
+      expect(tenantTransaction).not.toHaveBeenCalled();
+      expect(d.logger.warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a hand-over under watch records one CREDIT_LIMIT_WATCH row for the order and answers nothing", async () => {
+    const { d, audits } = deps("watch");
     expect(await creditAfterTender(d, sale({ action: "delivery" }))).toBeNull();
-    expect(audits).toHaveLength(0);
-    expect(d.logger.warn).not.toHaveBeenCalled();
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      action: AUDIT_ACTIONS.CREDIT_LIMIT_WATCH,
+      entityType: "Order",
+      entityId: "ord-1",
+      userId: "op-1",
+      meta: { site: "handover.afterTender", customerId: "cust-1", limit: 50, counted: 100 },
+    });
+  });
+
+  it("a hand-over under block records the existing after-tender row and flags it (the figures answered)", async () => {
+    const { d, audits } = deps("block");
+    expect(await creditAfterTender(d, sale({ action: "delivery" }))).toEqual({
+      limit: 50,
+      exposure: 100,
+    });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ action: AUDIT_ACTIONS.CREDIT_LIMIT_OVER_AFTER_TENDER });
   });
 
   it("R1 ENFORCED, a breach once the tender failed: one warn, ONE audit row, the figures answered", async () => {
@@ -185,13 +216,19 @@ describe("creditAfterTender (SA-849)", () => {
     expect(d.logger.warn).not.toHaveBeenCalled();
   });
 
-  it("R3 DARK: one warn line, no audit row, nothing answered", async () => {
+  // FLIPPED (W-1963 C2, Q3): the after-the-fact row under Watch is "record", not "warn only".
+  it("R3 DARK (watch): one warn line and ONE CREDIT_LIMIT_WATCH row, nothing answered", async () => {
     const { d, audits, tenantTransaction } = deps("watch");
     expect(await creditAfterTender(d, sale())).toBeNull();
     expect(d.logger.warn).toHaveBeenCalledTimes(1);
     expect(String(d.logger.warn.mock.calls[0][0])).toContain("after-tender");
-    expect(audits).toHaveLength(0);
-    expect(tenantTransaction).not.toHaveBeenCalled(); // no transaction opened for a log-only breach
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({
+      action: AUDIT_ACTIONS.CREDIT_LIMIT_WATCH,
+      entityId: "ord-1",
+      meta: { site: "order.afterTender", limit: 50, counted: 100 },
+    });
+    expect(tenantTransaction).toHaveBeenCalledTimes(1);
   });
 
   it("R4 OFF: returns before any other read (the exposure derivation never runs)", async () => {
