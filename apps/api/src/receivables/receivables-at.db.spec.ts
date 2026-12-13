@@ -78,6 +78,7 @@ interface InvoiceSeed {
   orderStatus?: OrderStatus | null;
   /** Link the invoice to an order of ANOTHER tenant (the R1 order-join guard). */
   foreignOrderId?: string;
+  sentAt?: Date | null;
   payments?: PaymentSeed[];
 }
 
@@ -141,6 +142,7 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
         issueDate: s.issueDate,
         dueDate: s.dueDate ?? null,
         writtenOffAt: s.writtenOffAt ?? null,
+        sentAt: s.sentAt ?? null,
       },
     });
     ids.set(s.number, inv.id);
@@ -334,6 +336,15 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
         issueDate: day("2026-10-20"),
         foreignOrderId: foreignDeliveredOrder,
       },
+      // W-1552: a no-order invoice issued, paid 100, then reopened and raised to 120 (sentAt kept) is a receivable draft.
+      {
+        number: "INV-DRAFT-REOPENED-NOORDER",
+        status: InvoiceStatus.DRAFT,
+        total: 120,
+        issueDate: day("2026-10-20"),
+        sentAt: inst("2026-10-20"),
+        payments: [{ amount: 100, status: "PAID", paidAt: inst("2026-10-21") }],
+      },
       // Issued after AT: out. Paid in full before AT: out.
       {
         number: "INV-LATER",
@@ -464,6 +475,19 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
             payments,
           });
         }
+    // W-1552: issued no-order drafts (reopened or unvoided, sentAt kept), so T12 exercises that branch too
+    for (const payments of PAYMENT_SETS) {
+      n += 1;
+      await seedInvoice(tenantP, p.customerId, {
+        number: `P-${n}`,
+        status: InvoiceStatus.DRAFT,
+        total: 100,
+        issueDate: day("2026-09-01"),
+        dueDate: day("2026-10-15"),
+        sentAt: inst("2026-09-01"),
+        payments,
+      });
+    }
   }, 180_000);
 
   afterAll(async () => {
@@ -505,6 +529,7 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
       ["INV-5", "OWED", 80, 61, "b3"], // T5: written off 11-10, after AT
       ["INV-DEP", "OWED", 70, 0, "current"], // B7: the deposit counts (dated 10-20 < AT)
       ["INV-DRAFT-DEL", "DELIVERED_NOT_INVOICED", 50, 0, null],
+      ["INV-DRAFT-REOPENED-NOORDER", "DELIVERED_NOT_INVOICED", 20, 0, null], // W-1552
       ["INV-R1", "OWED", 50, 0, "current"], // red 1: 30 + 20 counted; no-date VOID, PENDING, DRAFT never
       ["INV-T7", "OWED", 100, 0, "current"], // T7: settled 11-02, after AT, not counted
     ]);
@@ -523,8 +548,8 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
     // T6: overdue on the statement day = INV-1 (due 10-10) + INV-5 (due 08-31); INV-2 (due 10-31) has its day of grace.
     expect(summary.overdue).toBe(120);
     expect(summary.owed).toBe(445);
-    expect(summary.deliveredNotInvoiced).toBe(50);
-    expect(summary.openBalance).toBe(495);
+    expect(summary.deliveredNotInvoiced).toBe(70); // 50 delivered + 20 reopened no-order (W-1552)
+    expect(summary.openBalance).toBe(515);
   });
 
   it("T7: one tenant day earlier, the bounced cheque is still counted and the 10-31 payment is not", async () => {
@@ -618,6 +643,8 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
       id: string;
       status: string;
       orderStatus: string | null;
+      orderId: string | null;
+      sentAt: Date | null;
       total: string;
       confirmedPaid: string;
     };
@@ -630,9 +657,12 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
     });
     const postDelivery: readonly string[] = POST_DELIVERY_ORDER_STATUSES;
     const today = ((await prisma.$queryRaw(receivablesSql(tenantP))) as Raw[])
-      // the historical body reads only delivered drafts (OTHER_DRAFT never was a receivable)
+      // the historical body reads only delivered or issued no-order drafts (OTHER_DRAFT never was a receivable)
       .filter(
-        (r) => r.status !== "DRAFT" || (r.orderStatus && postDelivery.includes(r.orderStatus)),
+        (r) =>
+          r.status !== "DRAFT" ||
+          (r.orderStatus && postDelivery.includes(r.orderStatus)) ||
+          (r.orderId === null && r.sentAt !== null),
       )
       .map(shape)
       .sort((x, y) => x.id.localeCompare(y.id));

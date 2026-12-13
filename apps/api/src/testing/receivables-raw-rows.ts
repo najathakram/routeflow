@@ -23,6 +23,8 @@ export interface ReceivableFixture {
   depositPercent?: number | string | null;
   depositDueDate?: Date | null;
   expectedPaymentMethod?: string | null;
+  /** The linked order's id; defaults to a placeholder when an order status is given, else none. */
+  orderId?: string | null;
   /** The linked order's status (only a DRAFT reads it). */
   orderStatus?: string | null;
   order?: { status: string } | null;
@@ -46,6 +48,7 @@ export function receivablesRawRows(fixtures: readonly ReceivableFixture[]) {
       customerId: inv.customerId ?? "c1",
       status: inv.status,
       orderStatus: inv.status === "DRAFT" ? (inv.orderStatus ?? inv.order?.status ?? null) : null,
+      orderId: inv.orderId ?? (inv.orderStatus || inv.order ? `order-${inv.id}` : null),
       total: String(inv.total),
       confirmedPaid: String(paid),
       dueDate: inv.dueDate ?? null,
