@@ -1,6 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import { SECRET_KEYS } from "./system-config.service";
+import { SECRET_KEYS } from "./secret-keys";
 import { PLATFORM_SECRET_KEYS } from "../platform-admin/platform-config.service";
 import { ENCRYPTED_FORMAT } from "../common/secret-at-rest";
 

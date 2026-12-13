@@ -12,7 +12,7 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PLATFORM_SECRET_KEYS } from "../platform-admin/platform-config.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
-import { SECRET_KEYS } from "./system-config.service";
+import { SECRET_KEYS } from "./secret-keys";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
