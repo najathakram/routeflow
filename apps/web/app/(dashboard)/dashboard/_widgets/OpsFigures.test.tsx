@@ -45,8 +45,9 @@ describe("OpsFigures", () => {
     expect(screen.getByText("$48,210.50")).toBeTruthy();
     expect(screen.getByText("What your stock cost you · 3 products have no cost")).toBeTruthy();
     expect(screen.getByText("46 of 50")).toBeTruthy();
-    expect(screen.getByText("96% of items")).toBeTruthy();
-    expect(screen.getByText("Delivered on a route, last 30 days · 1 refused")).toBeTruthy();
+    expect(
+      screen.getByText("96% of items · Delivered on a route, last 30 days · 1 refused"),
+    ).toBeTruthy();
     expect(screen.getByText("8 done · 1 refused · 3 to go")).toBeTruthy();
   });
 
@@ -58,16 +59,41 @@ describe("OpsFigures", () => {
     expect(screen.getByText("Due out today")).toBeTruthy();
   });
 
-  it("a refused stock value read is not drawn, never $0.00", () => {
-    reads({ "ops.stock-value": undefined });
+  const failStock = (error: unknown, data?: unknown) =>
     mockFigure.mockImplementation((id: string) =>
-      id === "ops.stock-value"
-        ? { data: undefined, isLoading: false, isError: true }
-        : ok(DATA[id]),
+      id === "ops.stock-value" ? { data, isLoading: false, isError: !!error, error } : ok(DATA[id]),
     );
+
+  it("a 403 on stock value hides the card, never $0.00", () => {
+    failStock({ response: { status: 403 } });
     draw(ctx());
     expect(screen.queryByText("Stock value")).toBeNull();
     expect(screen.queryByText("$0.00")).toBeNull();
+  });
+
+  it("a 500 or a network drop on stock value keeps the card with a dash", () => {
+    for (const error of [{ response: { status: 500 } }, new Error("Network Error")]) {
+      failStock(error);
+      const { unmount } = draw(ctx());
+      expect(screen.getByText("Stock value")).toBeTruthy();
+      expect(screen.getByText("Couldn't load")).toBeTruthy();
+      expect(screen.queryByText("$0.00")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("a stock value answer without totalValue shows a dash, never $0.00", () => {
+    failStock(null, {});
+    draw(ctx());
+    expect(screen.getByText("Stock value")).toBeTruthy();
+    expect(screen.getByText("Couldn't load")).toBeTruthy();
+    expect(screen.queryByText("$0.00")).toBeNull();
+  });
+
+  it("says drafts in the plural", () => {
+    reads({ "ops.open-pos": { open: 3, late: 0, drafts: 2 } });
+    draw(ctx());
+    expect(screen.getByText("Waiting on suppliers · 2 drafts not sent")).toBeTruthy();
   });
 
   it("fill rate is not drawn without routes", () => {

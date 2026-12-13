@@ -19,7 +19,7 @@ import { apiBase, operatorAccessToken } from "./helpers/api";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3001";
 const DELAYED =
-  /\/api\/v1\/(orders|invoices|bookkeeping\/finance-dashboard|route-runs|drivers|products|tenants\/me\/(addons|features)|onboarding|settings)/;
+  /\/api\/v1\/(orders|invoices|bookkeeping\/finance-dashboard|route-runs|drivers|products|tenants\/me\/(addons|features)|onboarding|settings|ops-dashboard)/;
 const EMPTY_COPY =
   /No overdue invoices|No runs scheduled|No drivers found|All stock levels healthy/;
 /** The built-in staff order (packages/types dashboard-layout). */
@@ -70,14 +70,14 @@ const LEGS = [
     slug: TENANT_SLUG,
     login: false,
     routes: true,
-    maxApiCalls: 22,
+    maxApiCalls: 26,
   },
   {
     name: "qa-lite (no routes)",
     slug: LITE_TENANT_SLUG,
     login: true,
     routes: false,
-    maxApiCalls: 19,
+    maxApiCalls: 22,
   },
 ] as const;
 
@@ -137,8 +137,10 @@ for (const leg of LEGS) {
             `CLS ${leg.slug} ${width} run${run} = ${cls.toFixed(4)} (api calls ${apiCalls})\n  ${shifts.join("\n  ")}`,
           );
           expect(cls).toBeLessThan(0.1);
-          // This PR adds no fetch; the ceiling is the count measured on this branch (19 / 16) plus headroom.
+          // W-1980 PR B adds the Operations reads (4, or 3 without routes) to the previous ceiling (22 / 19).
           expect(apiCalls).toBeLessThanOrEqual(leg.maxApiCalls);
+          // The Operations row holds its reserved height, so it is on screen at every width without a jump.
+          await expect(page.getByTestId("dashboard-ops")).toBeVisible();
           const stats = page.getByTestId("dashboard-stats");
           for (const label of ALWAYS) await expect(stats.getByText(label)).toBeVisible();
           for (const label of ["Scheduled routes", "Active drivers"]) {

@@ -5,7 +5,7 @@ import { tileMayUse, type SurfacePrincipal } from "@routeflow/types";
 import { StatCard, cn } from "@routeflow/ui/web";
 import { useOpsFigure } from "@/lib/api/ops-dashboard";
 import type { DashboardWidgetCtx } from "./ctx";
-import { KPI_TILE, STAT_CARD_MIN_H, StatSkeleton, UNKNOWN_KPI } from "./shared";
+import { KPI_TILE, StatSkeleton, UNKNOWN_KPI } from "./shared";
 
 /** The four figure ids, each a row of DASHBOARD_TILE_SOURCES. The widget shows when at least one is allowed. */
 export const OPS_FIGURE_IDS = [
@@ -19,6 +19,8 @@ export type OpsFigureAccess = Record<(typeof OPS_FIGURE_IDS)[number], boolean>;
 export const opsFigureAccess = (p: SurfacePrincipal): OpsFigureAccess =>
   Object.fromEntries(OPS_FIGURE_IDS.map((id) => [id, tileMayUse(p, id)])) as OpsFigureAccess;
 
+/** Loaded card and skeleton share it: labels wrap to three lines at 390 px (129 px), one line at 1440 (106 px). */
+const OPS_CARD_MIN_H = "min-h-[132px] lg:min-h-[108px]";
 const money = (n: number) =>
   `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const join = (parts: Array<string | false>) => parts.filter(Boolean).join(" · ");
@@ -34,31 +36,25 @@ function Figure({
   label: string;
   icon: React.ReactNode;
   value: React.ReactNode;
-  note: string | string[];
+  note: string;
 }) {
   return (
-    <Link href={href} className="block">
+    <Link href={href} className="block h-full">
       <StatCard
         label={label}
         icon={icon}
         value={
           <>
             <span>{value}</span>
-            {[note].flat().map((line) => (
-              <span
-                key={line}
-                className="mt-1 block text-xs font-normal tracking-normal text-navy/70"
-              >
-                {line}
-              </span>
-            ))}
+            <span
+              title={note}
+              className="mt-1 block truncate text-xs font-normal tracking-normal text-navy/70"
+            >
+              {note}
+            </span>
           </>
         }
-        className={cn(
-          "cursor-pointer transition-shadow hover:shadow-md",
-          KPI_TILE,
-          STAT_CARD_MIN_H,
-        )}
+        className={cn("cursor-pointer transition-shadow hover:shadow-md", KPI_TILE, OPS_CARD_MIN_H)}
       />
     </Link>
   );
@@ -67,8 +63,8 @@ function Figure({
 /**
  * W-1980: Operations. Open purchase orders, stock value, route orders in full and due out today. Each figure reads its own
  * endpoint, only when its source row allows it and the groups are known (`ready`), and follows its own gate: stock value
- * is for cost viewers only (the server refuses everyone else), fill rate needs Routes. A failed read shows "—", never 0;
- * a refused stock value is not drawn.
+ * is for cost viewers only (the server refuses everyone else with a 403), fill rate needs Routes. A failed read shows "—"
+ * and "Couldn't load", never 0; only a 403 on stock value hides that card.
  */
 export function OpsFiguresSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
   const a = ctx.opsFigures;
@@ -83,6 +79,8 @@ export function OpsFiguresSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready:
   const fill = useOpsFigure("ops.fill-rate", ready && show.fill);
   const due = useOpsFigure("ops.due-today", ready && show.due);
   if (!show.pos && !show.stock && !show.fill && !show.due) return null;
+  const refused =
+    (stock.error as { response?: { status?: number } } | null)?.response?.status === 403;
   const wait = (q: { isLoading: boolean }) => !ready || q.isLoading;
   const grid = "grid grid-cols-2 gap-4 lg:grid-cols-4";
   // An answer without its number is an unknown figure ("—"), never a zero.
@@ -96,7 +94,7 @@ export function OpsFiguresSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready:
     <div data-testid="dashboard-ops" className={grid}>
       {show.pos &&
         (wait(pos) ? (
-          <StatSkeleton testId="ops-skeleton" />
+          <StatSkeleton testId="ops-skeleton" minH={OPS_CARD_MIN_H} />
         ) : (
           <Figure
             href="/purchase-orders"
@@ -111,37 +109,39 @@ export function OpsFiguresSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready:
                   : join([
                       "Waiting on suppliers",
                       p.late > 0 && `${p.late} late`,
-                      p.drafts > 0 && `${p.drafts} draft not sent`,
+                      p.drafts > 0 && `${p.drafts} ${p.drafts === 1 ? "draft" : "drafts"} not sent`,
                     ])
             }
           />
         ))}
       {show.stock &&
-        !(stock.isError && !s) &&
+        !refused &&
         (wait(stock) ? (
-          <StatSkeleton testId="ops-skeleton" />
+          <StatSkeleton testId="ops-skeleton" minH={OPS_CARD_MIN_H} />
         ) : (
-          s && (
-            <Figure
-              href="/inventory"
-              label="Stock value"
-              icon={<Warehouse className="h-5 w-5" />}
-              value={<span className="whitespace-nowrap">{money(s.totalValue)}</span>}
-              note={
-                s.productCount === 0
+          <Figure
+            href="/inventory"
+            label="Stock value"
+            icon={<Warehouse className="h-5 w-5" />}
+            value={
+              s ? <span className="whitespace-nowrap">{money(s.totalValue)}</span> : UNKNOWN_KPI
+            }
+            note={
+              !s
+                ? "Couldn't load"
+                : s.productCount === 0
                   ? "No stock on hand yet"
                   : join([
                       "What your stock cost you",
                       s.missingCostCount > 0 &&
                         `${s.missingCostCount} ${s.missingCostCount === 1 ? "product has" : "products have"} no cost`,
                     ])
-              }
-            />
-          )
+            }
+          />
         ))}
       {show.fill &&
         (wait(fill) ? (
-          <StatSkeleton testId="ops-skeleton" />
+          <StatSkeleton testId="ops-skeleton" minH={OPS_CARD_MIN_H} />
         ) : (
           <Figure
             href="/orders"
@@ -159,19 +159,17 @@ export function OpsFiguresSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready:
                 ? "Couldn't load"
                 : f.ordersCounted === 0
                   ? "No route deliveries in the last 30 days"
-                  : [
-                      f.itemsPercent !== null ? `${f.itemsPercent}% of items` : "",
-                      join([
-                        "Delivered on a route, last 30 days",
-                        f.refused > 0 && `${f.refused} refused`,
-                      ]),
-                    ].filter(Boolean)
+                  : join([
+                      f.itemsPercent !== null && `${f.itemsPercent}% of items`,
+                      "Delivered on a route, last 30 days",
+                      f.refused > 0 && `${f.refused} refused`,
+                    ])
             }
           />
         ))}
       {show.due &&
         (wait(due) ? (
-          <StatSkeleton testId="ops-skeleton" />
+          <StatSkeleton testId="ops-skeleton" minH={OPS_CARD_MIN_H} />
         ) : (
           <Figure
             href="/orders"
