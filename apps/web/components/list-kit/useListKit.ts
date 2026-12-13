@@ -4,10 +4,18 @@ import * as React from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { OnChangeFn, SortingState, VisibilityState } from "@tanstack/react-table";
 import {
+  LIST_VIEW_DEFAULT_NAME,
+  LIST_VIEW_MAX,
+  LIST_VIEW_MAX_PARAMS,
+  LIST_VIEW_MAX_VALUE,
+  LIST_VIEW_NAME_MAX,
+  listPrefFits,
   listPrefKey,
   readListPrefHidden,
+  readListPrefViews,
   type ListColumnRule,
   type ListScreenId,
+  type ListView,
 } from "@routeflow/types";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
@@ -35,12 +43,26 @@ export interface ListSort {
 export interface ColumnStore {
   /** The stored value as read, in any shape; the kit reads it tolerantly. */
   value: unknown;
-  save: (hidden: string[]) => void;
+  /** Views are kept as given; a caller that omits them stores none. */
+  save: (hidden: string[], views?: ListView[]) => void;
+  /** True after the server refused a save; the value has gone back to what the server holds. */
+  saveError?: boolean;
+  clearSaveError?: () => void;
 }
 
 export function useMemoryColumnStore(initialHidden: string[] = []): ColumnStore {
   const [hidden, setHidden] = React.useState<string[]>(initialHidden);
-  return React.useMemo(() => ({ value: { v: 1, hidden, views: [] }, save: setHidden }), [hidden]);
+  const [views, setViews] = React.useState<ListView[]>([]);
+  return React.useMemo(
+    () => ({
+      value: { v: 1, hidden, views },
+      save: (h: string[], v: ListView[] = []) => {
+        setHidden(h);
+        setViews(v);
+      },
+    }),
+    [hidden, views],
+  );
 }
 
 /**
@@ -52,12 +74,22 @@ export function useServerColumnStore(screenId: ListScreenId): ColumnStore {
   const prefs = usePreferences();
   const { mutate } = useSavePreferences();
   const key = listPrefKey(screenId);
-  const [picked, setPicked] = React.useState<string[] | null>(null);
+  const [picked, setPicked] = React.useState<{ hidden: string[]; views: ListView[] } | null>(null);
+  const [failed, setFailed] = React.useState(false);
   const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pending = React.useRef<string[] | null>(null);
+  const pending = React.useRef<{ hidden: string[]; views: ListView[] } | null>(null);
   const write = React.useCallback(
-    (hidden: string[]) => {
-      mutate({ [key]: JSON.stringify({ v: 1, hidden, views: [] }) }, { onError: () => {} });
+    (next: { hidden: string[]; views: ListView[] }) => {
+      mutate(
+        { [key]: JSON.stringify({ v: 1, ...next }) },
+        {
+          // Back to the last value the server kept, unless a newer choice is already waiting.
+          onError: () => {
+            if (!pending.current) setPicked(null);
+            setFailed(true);
+          },
+        },
+      );
     },
     [key, mutate],
   );
@@ -66,23 +98,29 @@ export function useServerColumnStore(screenId: ListScreenId): ColumnStore {
   flush.current = () => {
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
-    const hidden = pending.current;
+    const next = pending.current;
     pending.current = null;
-    if (hidden) write(hidden);
+    if (next) write(next);
   };
   React.useEffect(() => () => flush.current(), []);
-  // Shows at once; the write waits 400 ms so a run of toggles is one PATCH. A failed write keeps the
-  // local choice for this visit (the next read of the preferences shows what the server holds).
-  const save = React.useCallback((hidden: string[]) => {
-    setPicked(hidden);
-    pending.current = hidden;
+  // Shows at once; the write waits 400 ms so a run of toggles is one PATCH. A refused write goes
+  // back to the server's value and sets saveError.
+  const save = React.useCallback((hidden: string[], views: ListView[] = []) => {
+    setFailed(false);
+    setPicked({ hidden, views });
+    pending.current = { hidden, views };
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => flush.current(), 400);
   }, []);
   const stored = prefs.data?.[key];
   return React.useMemo(
-    () => ({ value: picked ? { v: 1, hidden: picked, views: [] } : stored, save }),
-    [picked, stored, save],
+    () => ({
+      value: picked ? { v: 1, ...picked } : stored,
+      save,
+      saveError: failed,
+      clearSaveError: () => setFailed(false),
+    }),
+    [picked, stored, save, failed],
   );
 }
 
@@ -100,9 +138,30 @@ export interface UseListKitOptions {
    * beside it; see useUrlSort). Without it the kit writes with `router.replace` itself.
    */
   write?: UrlParamsWriter;
+  /** The screen's own URL filter params (a module-level constant): what a saved view keeps and restores. */
+  paramKeys?: readonly string[];
 }
 
-export function useListKit({ columns, store, defaultSort, searchKey, write }: UseListKitOptions) {
+export type SaveViewResult =
+  | { ok: true; view: ListView }
+  | { ok: false; error: "empty" | "too-long" | "reserved" | "duplicate" | "full" };
+
+/** What `restoreView` needs to put a deleted view back where it was (the Undo). */
+export interface RemovedView {
+  view: ListView;
+  index: number;
+}
+
+const NO_PARAMS: readonly string[] = [];
+
+export function useListKit({
+  columns,
+  store,
+  defaultSort,
+  searchKey,
+  write,
+  paramKeys = NO_PARAMS,
+}: UseListKitOptions) {
   const router = useRouter();
   const pathname = usePathname();
   const [search, setSearch, debouncedSearch] = useUrlSearch(searchKey);
@@ -117,32 +176,41 @@ export function useListKit({ columns, store, defaultSort, searchKey, write }: Us
   const [sortKey, sortDir] = useUrlSort(allowed, defaultSort.key, defaultSort.dir);
   const sort = React.useMemo<ListSort>(() => ({ key: sortKey, dir: sortDir }), [sortKey, sortDir]);
 
-  const setSort = React.useCallback(
-    (key: string, dir: SortDir) => {
-      const isDefault =
-        !allowed.includes(key) || (key === defaultSort.key && dir === defaultSort.dir);
-      const apply = (params: URLSearchParams) => {
-        if (isDefault) {
-          for (const k of SORT_PARAM_KEYS) params.delete(k);
-        } else {
-          params.set("sort", key);
-          params.set("dir", dir);
-        }
-      };
+  // One URL write that also starts again at page 1. The screen's writer drops `page` itself.
+  const commit = React.useCallback(
+    (mutate: (params: URLSearchParams) => void) => {
       if (write) {
-        // No keepPage: the screen's writer drops `page` in this same write.
-        write(apply);
+        write(mutate);
         return;
       }
       const params = new URLSearchParams(window.location.search);
       const before = params.toString();
-      apply(params);
+      mutate(params);
       params.delete("page");
       const qs = params.toString();
       if (qs === before) return;
       router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
     },
-    [allowed, defaultSort.key, defaultSort.dir, write, router, pathname],
+    [write, router, pathname],
+  );
+
+  const setSortParams = React.useCallback(
+    (params: URLSearchParams, key: string, dir: SortDir) => {
+      const isDefault =
+        !allowed.includes(key) || (key === defaultSort.key && dir === defaultSort.dir);
+      if (isDefault) {
+        for (const k of SORT_PARAM_KEYS) params.delete(k);
+      } else {
+        params.set("sort", key);
+        params.set("dir", dir);
+      }
+    },
+    [allowed, defaultSort.key, defaultSort.dir],
+  );
+
+  const setSort = React.useCallback(
+    (key: string, dir: SortDir) => commit((params) => setSortParams(params, key, dir)),
+    [commit, setSortParams],
   );
 
   const hidden = React.useMemo(
@@ -155,15 +223,127 @@ export function useListKit({ columns, store, defaultSort, searchKey, write }: Us
     [hidden],
   );
 
+  const views = React.useMemo(
+    () =>
+      readListPrefViews(store.value, {
+        columns,
+        sortKeys: allowed,
+        paramKeys,
+        defaultSort: { key: defaultSort.key, dir: defaultSort.dir },
+      }),
+    [store.value, columns, allowed, paramKeys, defaultSort.key, defaultSort.dir],
+  );
+  // Callbacks read the latest values, so an Undo kept in a toast never writes an old list back.
+  const latest = React.useRef({ hidden, views });
+  latest.current = { hidden, views };
+
+  // The one write path: a value over the stored byte cap is never sent (the server would refuse it),
+  // so the kit says "full" and keeps what it shows.
+  const [full, setFull] = React.useState(false);
+  const persist = React.useCallback(
+    (h: string[], v: ListView[]): boolean => {
+      const fits = listPrefFits({ v: 1, hidden: h, views: v });
+      setFull(!fits);
+      if (fits) store.save(h, v);
+      return fits;
+    },
+    [store],
+  );
+  const saveError: "full" | "failed" | null = full ? "full" : store.saveError ? "failed" : null;
+  const clearSaveError = React.useCallback(() => {
+    setFull(false);
+    store.clearSaveError?.();
+  }, [store]);
+
   const toggleColumn = React.useCallback(
     (id: string) => {
       if (!columns.some((c) => c.id === id && c.hideable)) return;
-      store.save(hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id]);
+      const { hidden: h, views: v } = latest.current;
+      persist(h.includes(id) ? h.filter((x) => x !== id) : [...h, id], v);
     },
-    [columns, hidden, store],
+    [columns, persist],
   );
 
-  const resetColumns = React.useCallback(() => store.save([]), [store]);
+  const resetColumns = React.useCallback(() => void persist([], latest.current.views), [persist]);
+
+  // Saved views (W-1993): hidden columns, sort, search and the screen's own filter params.
+  const saveView = React.useCallback(
+    (name: string): SaveViewResult => {
+      const { hidden: h, views: v } = latest.current;
+      const clean = name.trim();
+      const lower = clean.toLowerCase();
+      const error = !clean
+        ? "empty"
+        : clean.length > LIST_VIEW_NAME_MAX
+          ? "too-long"
+          : lower === LIST_VIEW_DEFAULT_NAME.toLowerCase()
+            ? "reserved"
+            : v.some((x) => x.name.toLowerCase() === lower)
+              ? "duplicate"
+              : v.length >= LIST_VIEW_MAX
+                ? "full"
+                : null;
+      if (error) return { ok: false, error };
+      const query = new URLSearchParams(window.location.search);
+      const view: ListView = {
+        id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+        name: clean,
+        hidden: h,
+        sort,
+        search: debouncedSearch.slice(0, LIST_VIEW_MAX_VALUE),
+        params: Object.fromEntries(
+          paramKeys
+            .flatMap((k) => {
+              const x = query.get(k);
+              return x !== null && x.length <= LIST_VIEW_MAX_VALUE ? [[k, x]] : [];
+            })
+            .slice(0, LIST_VIEW_MAX_PARAMS),
+        ),
+      };
+      return persist(h, [...v, view]) ? { ok: true, view } : { ok: false, error: "full" };
+    },
+    [sort, debouncedSearch, paramKeys, persist],
+  );
+
+  /** A view, or null for the built-in Default (nothing hidden, the default sort, no search, no params). */
+  const applyView = React.useCallback(
+    (view: ListView | null) => {
+      const next = view ?? { hidden: [], sort: defaultSort, search: "", params: {} };
+      if (!persist(next.hidden, latest.current.views)) return;
+      const searchParam = searchKey ?? "search";
+      commit((params) => {
+        for (const k of [...paramKeys, searchParam]) params.delete(k);
+        for (const [k, x] of Object.entries(next.params)) params.set(k, x);
+        if (next.search) params.set(searchParam, next.search);
+        setSortParams(params, next.sort.key, next.sort.dir);
+      });
+    },
+    [defaultSort, persist, searchKey, commit, paramKeys, setSortParams],
+  );
+
+  const deleteView = React.useCallback(
+    (id: string): RemovedView | null => {
+      const { hidden: h, views: v } = latest.current;
+      const index = v.findIndex((x) => x.id === id);
+      if (index < 0) return null;
+      return persist(
+        h,
+        v.filter((x) => x.id !== id),
+      )
+        ? { view: v[index], index }
+        : null;
+    },
+    [persist],
+  );
+
+  const restoreView = React.useCallback(
+    ({ view, index }: RemovedView) => {
+      const { hidden: h, views: v } = latest.current;
+      if (v.some((x) => x.id === view.id)) return;
+      persist(h, [...v.slice(0, index), view, ...v.slice(index)]);
+    },
+    [persist],
+  );
 
   // The table speaks in column ids, the server in sort keys. Only a column with a declared sort key
   // can sort, so a header never shows an order the server will not perform.
@@ -210,6 +390,13 @@ export function useListKit({ columns, store, defaultSort, searchKey, write }: Us
     columnVisibility,
     toggleColumn,
     resetColumns,
+    views,
+    saveView,
+    applyView,
+    deleteView,
+    restoreView,
+    saveError,
+    clearSaveError,
   };
 }
 
