@@ -1,13 +1,14 @@
 import * as fs from "fs";
-import { rawMessageReads } from "./raw-message-scan";
 import * as path from "path";
 import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
+import ALLOWLIST from "./raw-message-allowlist.json";
 
 /**
  * B986-7 (orders + customers): the surfaces below render fixed copy chosen by code/status and say what to try for an
- * uncoded refusal; none reads the server message. The mutation surfaces that toast or banner themselves opt out of the
+ * uncoded refusal; none reads the server message (rf/no-raw-server-message holds a file with no allowlist entry at zero reads, and
+ * the first test keeps these files out of the allowlist). The mutation surfaces that toast or banner themselves opt out of the
  * global toast so a failure shows once.
  */
 const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, "..", rel), "utf8");
@@ -25,8 +26,9 @@ describe("no raw server message on the orders + customers surfaces", () => {
     `${D}/customers/[id]/StandingOrderModal.tsx`,
     "lib/api/credit-limit.ts",
     "lib/api/selling-restricted.ts",
-  ])("%s", (f) => {
-    expect(rawMessageReads(read(f))).toEqual([]);
+  ])("%s stays at zero raw reads: it may never get an allowlist entry", (f) => {
+    expect(fs.existsSync(path.resolve(__dirname, "..", f))).toBe(true);
+    expect(Object.keys(ALLOWLIST)).not.toContain(f);
   });
 
   it("each surface passes its OWN actionable sentence for an uncoded refusal", () => {
