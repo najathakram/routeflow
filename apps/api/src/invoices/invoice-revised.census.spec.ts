@@ -65,15 +65,6 @@ describe("IF-2b census 1: no non-test file deletes or updates AuditLog rows", ()
       4,
       "updates the meta of ONE hand-over claim row (PICKUP_COMPLETE_CLAIM) by id and tenant; never another action",
     ],
-    "apps/api/scripts/nuke-tenant-data.js": [
-      1,
-      "the whole-tenant wipe (destructive, CLAUDE_SESSION_PREAMBLE.md): a wiped tenant has no invoice left to revise",
-    ],
-    "apps/api/scripts/ux-audit-cleanup.js": [1, "deletes the ux-audit-* test tenants' rows only"],
-    "apps/api/scripts/wipe-tenant-fresh-start.js": [
-      1,
-      "the whole-tenant fresh-start wipe (destructive list): deletes through its delegate list, which names auditLog",
-    ],
   };
 
   it("the deleters and updaters found are exactly the allowed list, at their counts", () => {
@@ -97,12 +88,52 @@ describe("IF-2b census 1: no non-test file deletes or updates AuditLog rows", ()
       sample(`const MODELS = ["order", "auditLog"]; for (const m of MODELS) tx[m].deleteMany({});`),
     ).toBe(1);
     expect(sample(`type C = Pick<PrismaService, "auditLog">;`)).toBe(0); // a type position, not a list
-    expect(listed(parse(path.join(REPO, "apps/api/scripts/wipe-tenant-fresh-start.js")))).toBe(1);
+    expect(listed(parse(path.join(REPO, "apps/api/scripts/wipe-tenant-fresh-start.js")))).toBe(0); // the fresh start keeps the audit history (W-2006)
   });
 
   it("the scan reads the trees it claims (not a vacuous pass)", () => {
     expect(FILES.length).toBeGreaterThan(500);
     expect(FILES.map(rel)).toContain("apps/api/src/invoices/invoice-audit.ts");
+  });
+});
+
+describe("W-2006 census: the pickup work row's action is spelled once and created in one place", () => {
+  const ACTION = "PICKUP_COMPLETE_CLAIM";
+  /** Code (not comments): string literals with the stored action text, and identifier uses of the constant. */
+  const literalFiles = FILES.filter((f) => {
+    let hit = false;
+    const visit = (n: ts.Node) => {
+      if (ts.isStringLiteralLike(n) && n.text === ACTION) hit = true;
+      ts.forEachChild(n, visit);
+    };
+    visit(parse(f));
+    return hit;
+  }).map(rel);
+  const creators = FILES.filter((f) => {
+    let hit = false;
+    const visit = (n: ts.Node) => {
+      if (
+        ts.isPropertyAssignment(n) &&
+        n.name.getText() === "action" &&
+        ts.isIdentifier(n.initializer) &&
+        n.initializer.text === "PICKUP_CLAIM_ACTION" &&
+        n.parent.parent &&
+        ts.isPropertyAssignment(n.parent.parent) &&
+        n.parent.parent.name.getText() === "data"
+      )
+        hit = true;
+      ts.forEachChild(n, visit);
+    };
+    visit(parse(f));
+    return hit;
+  }).map(rel);
+
+  it("the stored text is a literal in the one constant file only", () => {
+    expect(literalFiles).toEqual(["apps/api/src/audit/audit-actions.constant.ts"]);
+  });
+
+  it("exactly one place creates the work row", () => {
+    expect(creators).toEqual(["apps/api/src/orders/counter-sale/pickup-complete.service.ts"]);
   });
 });
 
