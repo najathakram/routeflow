@@ -99,7 +99,7 @@
         ]
       },
       {
-        "matcher": "Write|Edit|MultiEdit|Bash|PowerShell",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",

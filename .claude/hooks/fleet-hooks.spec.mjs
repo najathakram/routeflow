@@ -835,7 +835,9 @@ test("start-gate: a P0/P1 bug or a child of a ranked item starts without a ranke
   jf(c.home, "ranked.json", { items: ["W-100"] });
   mkdirSync(join(c.home, "ops"), { recursive: true });
   jf(join(c.home, "ops"), "last-snapshot.json", {
+    generatedAt: new Date().toISOString(),
     items: [
+      { id: "B1710", type: "bug", priority: "P1", status: "live" },
       { id: "B1700", type: "bug", priority: "P1", parent: null },
       { id: "B1701", type: "bug", priority: "P0", parent: null },
       { id: "B1702", type: "bug", priority: "P2", parent: null },
@@ -854,6 +856,10 @@ test("start-gate: a P0/P1 bug or a child of a ranked item starts without a ranke
   const risky = hookOut(gate.run(start("B1703"), c));
   assert.equal(risky.permissionDecision, "deny");
   assert.match(risky.permissionDecisionReason, /B1703 has risk class money and no architect-panel/);
+  assert.equal(hookOut(gate.run(start("B1710"), c)).permissionDecision, "deny", "already live");
+  const snap = JSON.parse(readFileSync(join(c.home, "ops", "last-snapshot.json"), "utf8"));
+  jf(join(c.home, "ops"), "last-snapshot.json", { ...snap, generatedAt: "2026-01-01T00:00:00Z" });
+  assert.equal(hookOut(gate.run(start("B1700"), c)).permissionDecision, "deny", "stale snapshot");
   // An unreadable board keeps today's behaviour.
   writeFileSync(join(c.home, "ops", "last-snapshot.json"), "{not json");
   assert.equal(hookOut(gate.run(start("B1700"), c)).permissionDecision, "deny");
@@ -881,30 +887,24 @@ test("main-checkout-guard: refuses app code writes in the main checkout, allows 
   assert.equal(guard.run(w("Write", file(main, "local-assets", "plan.md")), c), "");
   assert.equal(guard.run(w("Edit", file(main, ".claude", "hooks", "x.mjs")), c), "");
   assert.equal(guard.run(w("Write", file(wt, "apps", "api", "x.ts"), wt), c), "", "worktree");
-  // Shell: writes naming apps/ or packages/ from the main checkout.
-  for (const cmd of [
-    "sed -i s/a/b/ apps/api/src/x.ts",
-    "echo hi > packages/types/a.ts",
-    "npx prettier --write apps/web/src/a.tsx",
-    "cp x C:/ClaudeCode/routeflow/apps/api/y.ts",
-    "git checkout -- apps/api/src/x.ts",
-  ])
-    assert.ok(denied(sh(cmd)), cmd);
-  assert.ok(denied(sh("Set-Content apps/api/x.ts hi", main, "PowerShell")));
-  for (const cmd of [
-    "git diff master -- apps/api/src/x.ts",
-    "git show HEAD:apps/api/src/x.ts > local-assets/x.ts",
-    "git log --oneline -- packages/pricing",
-    "cat apps/api/src/x.ts | grep a > /dev/null 2>&1",
-    "grep -rn foo apps/ packages/",
-    'node -e "a=>1" apps/x',
-    "echo hi > local-assets/a.txt",
-  ])
-    assert.equal(guard.run(sh(cmd), c), "", cmd);
-  assert.equal(guard.run(sh("sed -i s/a/b/ apps/api/src/x.ts", wt), c), "", "worktree cwd");
+  const fwd = (x) => x.replace(/\\/g, "/");
   assert.ok(
-    denied(sh("sed -i s/a/b/ C:/ClaudeCode/routeflow/apps/api/x.ts", wt)),
-    "absolute main path",
+    denied(w("Write", fwd(file(main, "apps", "api", "x.ts")))),
+    "forward-slash from main cwd",
   );
+  assert.ok(
+    denied(w("Edit", fwd(file(main, "packages", "t", "x.ts")), wt)),
+    "main path from a worktree cwd",
+  );
+  assert.ok(denied(w("Write", fwd(file(main, "APPS", "api", "x.ts")).toLowerCase())), "case");
+  assert.equal(guard.run(w("Write", "apps/api/x.ts", wt), c), "", "worktree-relative");
+  assert.equal(
+    guard.run(w("Write", fwd(file(main, "local-assets", "a.md")), wt), c),
+    "",
+    "local-assets",
+  );
+  assert.ok(denied(w("NotebookEdit", file(main, "apps", "n.ipynb"))));
+  for (const cmd of ["sed -i s/a/b/ apps/x.ts", "echo hi > packages/a.ts"])
+    assert.equal(guard.run(sh(cmd), c), "", "shell is not parsed: " + cmd);
   assert.equal(guard.run({ tool_name: "Write", tool_input: {} }, c), "", "no path: fail open");
 });

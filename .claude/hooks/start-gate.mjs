@@ -206,11 +206,15 @@ const norm = (id) =>
  * decision path. An unreadable board gives [] (today's behaviour).
  */
 export function boardEligible(home, brief, ranked) {
-  const board = readJson(join(home, "ops", "last-snapshot.json"))?.items;
-  if (!Array.isArray(board)) return [];
+  const snap = readJson(join(home, "ops", "last-snapshot.json"));
+  const board = snap?.items;
+  // A snapshot older than 24 h is not trusted: today's behaviour.
+  if (!Array.isArray(board) || !(Date.now() - Date.parse(snap.generatedAt) < 24 * 3600_000))
+    return [];
   const rankedKeys = new Set(ranked.map((x) => norm(x.id)));
   return board
     .filter((b) => b && typeof b.id === "string" && names(b.id, brief))
+    .filter((b) => !["live", "verified", "parked", "dropped"].includes(b.status))
     .filter(
       (b) =>
         (b.type === "bug" && (b.priority === "P0" || b.priority === "P1")) ||
