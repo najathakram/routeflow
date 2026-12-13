@@ -85,7 +85,7 @@ import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ReportPicker } from "./_components/ReportPicker";
 import { CustomerCreditHeldReport } from "./_components/CustomerCreditHeldReport";
 import { ApAgingReport } from "./_components/ApAgingReport";
-import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 
 const CHART_COLORS = [
   "#3b82f6",
@@ -2281,7 +2281,7 @@ function FinanceReportsContent() {
   // Fleet-off (no routes / delivery addon): there are no drivers, so no "Sales by Driver" report.
   const { fleet } = useFleetAccess();
   // W-2005: supplier money opens with Finance or Pricing (the route's rule), not Reports. Admins are never denied.
-  const denied = useDeniedGroups();
+  const { denied } = useDeniedGroupsState();
   const apAgingOk = !(denied.includes("FINANCE") && denied.includes("PRICING"));
   const reportGroups = React.useMemo(
     () =>

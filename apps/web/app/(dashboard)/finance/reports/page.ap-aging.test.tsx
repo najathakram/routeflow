@@ -9,6 +9,7 @@ import FinanceReportsPage from "./page";
  */
 let mockQuery: Record<string, unknown> = {};
 let mockDenied: string[] = [];
+let mockPending = false;
 let search = "report=ap-aging";
 const useApAging = jest.fn(() => mockQuery);
 jest.mock("next/navigation", () => ({
@@ -21,7 +22,9 @@ jest.mock("@/lib/api/addons", () => ({
   ...jest.requireActual("@/lib/api/addons"),
   useFleetAccess: () => ({ fleet: true, loading: false }),
 }));
-jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => mockDenied }));
+jest.mock("@/lib/api/my-permissions", () => ({
+  useDeniedGroupsState: () => ({ denied: mockDenied, pending: mockPending }),
+}));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
   apiClient: { get: jest.fn().mockResolvedValue({ data: [] }), post: jest.fn() },
@@ -119,6 +122,7 @@ describe("W-2005 PR-2: What you owe suppliers report", () => {
   beforeEach(() => {
     ok(REPORT);
     mockDenied = [];
+    mockPending = false;
     search = "report=ap-aging";
     useApAging.mockClear();
   });
@@ -228,12 +232,51 @@ describe("W-2005 PR-2: What you owe suppliers report", () => {
     expect(within(table).getByText("Unknown supplier").closest("a")).toBeNull();
   });
 
-  it("19b (ruling B): without Finance, the supplier name is plain text, not a link that would refuse them", () => {
+  it("19b (ruling B): without Finance, a supplier with money owed is plain text; one with none still links", () => {
     mockDenied = ["FINANCE"];
     renderWithProviders(<FinanceReportsPage />);
     const table = screen.getByRole("table");
     expect(within(table).getByText("Acme Supply")).toBeInTheDocument();
     expect(within(table).getByText("Acme Supply").closest("a")).toBeNull();
+    expect(within(table).getByText("Cargo Foods").closest("a")).toHaveAttribute(
+      "href",
+      "/suppliers/s-cargo",
+    );
+  });
+
+  it("19c (ruling C): without Catalog, the supplier-page link is plain text; the bills link stays", () => {
+    mockDenied = ["CATALOG"];
+    renderWithProviders(<FinanceReportsPage />);
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Cargo Foods")).toBeInTheDocument();
+    expect(within(table).getByText("Cargo Foods").closest("a")).toBeNull();
+    expect(within(table).getByText("Acme Supply").closest("a")).toHaveAttribute(
+      "href",
+      "/vendor-bills?search=Acme%20Supply",
+    );
+  });
+
+  it("the Total row prints the business day, not the read time: asOf Dec 13 03:00Z, day Dec 12", () => {
+    ok({ ...REPORT, asOf: "2026-12-13T03:00:00.000Z", day: "2026-12-12" });
+    renderWithProviders(<FinanceReportsPage />);
+    expect(within(screen.getByRole("table")).getByText(/^Total as of/)).toHaveTextContent(
+      "Total as of Dec 12, 2026",
+    );
+  });
+
+  it("the table scrolls inside a named, keyboard-reachable region; the Supplier column stays pinned", () => {
+    renderWithProviders(<FinanceReportsPage />);
+    const region = screen.getByRole("region", { name: "What you owe suppliers" });
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(region).toHaveClass("overflow-x-auto");
+    const table = within(region).getByRole("table", { name: /supplier/i });
+    expect(within(table).getByRole("columnheader", { name: "Supplier" })).toHaveClass("sticky");
+    expect(within(table).getByText("Acme Supply").closest("td")).toHaveClass("sticky");
+    expect(
+      within(table)
+        .getByText(/^Total as of/)
+        .closest("td"),
+    ).toHaveClass("sticky");
   });
 
   it("phone card: name and Owed first, then only the non-zero extras", () => {
@@ -248,9 +291,18 @@ describe("W-2005 PR-2: What you owe suppliers report", () => {
   });
 
   it("20: no date range; the empty state; the error state with Try again; the first load", () => {
-    const { unmount } = renderWithProviders(<FinanceReportsPage />);
-    expect(screen.queryByLabelText(/^from$/i)).not.toBeInTheDocument();
-    unmount();
+    const dated = renderWithProviders(<FinanceReportsPage />);
+    expect(document.querySelector('input[type="date"]')).toBeNull();
+    expect(screen.queryByRole("button", { name: "This Month" })).not.toBeInTheDocument();
+    dated.unmount();
+
+    // The same query finds the toolbar on a dated report, so it can go red.
+    search = "report=expense-details";
+    const other = renderWithProviders(<FinanceReportsPage />);
+    expect(document.querySelector('input[type="date"]')).not.toBeNull();
+    expect(screen.getByRole("button", { name: "This Month" })).toBeInTheDocument();
+    other.unmount();
+    search = "report=ap-aging";
 
     ok({ ...REPORT, rows: [], totals: { ...ZERO } });
     const empty = renderWithProviders(<FinanceReportsPage />);
@@ -306,6 +358,22 @@ describe("W-2005 PR-2: What you owe suppliers report", () => {
       renderWithProviders(<FinanceReportsPage />);
       expect(screen.getAllByText("What you owe suppliers").length).toBeGreaterThan(0);
       expect(useApAging).toHaveBeenCalled();
+    });
+
+    it("waits for the permission read: skeleton, no request, no report; then shows with Finance", () => {
+      mockPending = true;
+      mockDenied = [];
+      const { unmount } = renderWithProviders(<FinanceReportsPage />);
+      expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+      expect(useApAging).not.toHaveBeenCalled();
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+      unmount();
+
+      mockPending = false;
+      mockDenied = ["PRICING"];
+      renderWithProviders(<FinanceReportsPage />);
+      expect(useApAging).toHaveBeenCalled();
+      expect(screen.getByRole("table")).toBeInTheDocument();
     });
 
     it("is shown to an admin (nothing denied)", () => {

@@ -1,22 +1,14 @@
 "use client";
 
+import * as React from "react";
 import Link from "next/link";
 import type { ApAgingAmounts, ApAgingRow } from "@routeflow/types";
 import { useApAging } from "@/lib/api/finance";
-import { useDeniedGroups } from "@/lib/api/my-permissions";
-import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { useDeniedGroupsState } from "@/lib/api/my-permissions";
+import { asOfLabel, fmt, fmtCalendarDate } from "@/lib/formatting";
+import { ReportSkeleton } from "./ReportSkeleton";
 
-/** The time the figures were read, in the viewer's locale ("Dec 12, 2026, 3:40 PM"). */
-function asOfLabel(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
+const BUCKETS = ["current", "b1", "b2", "b3", "b4"] as const;
 const TH = "px-4 py-3 text-right text-xs font-semibold uppercase";
 const TD = "px-4 py-2.5 text-right text-navy";
 
@@ -25,9 +17,14 @@ const TD = "px-4 py-2.5 text-right text-navy";
  * only shows them, adds nothing up and ages nothing. Today only: the ages are judged on the business day it was read.
  */
 export function ApAgingReport() {
+  // Hold until an operator's permission read settles, so no request goes out that the server would refuse.
+  const { denied, pending } = useDeniedGroupsState();
+  return pending ? <ReportSkeleton /> : <ApAgingBody denied={denied} />;
+}
+
+function ApAgingBody({ denied }: { denied: string[] }) {
   const { data, isLoading, isError, refetch } = useApAging();
   // The bills page needs Finance and the supplier page needs Catalog: show plain text where the link would refuse.
-  const denied = useDeniedGroups();
 
   if (isError && !data) {
     return (
@@ -43,15 +40,7 @@ export function ApAgingReport() {
     );
   }
 
-  if (isLoading || !data) {
-    return (
-      <div className="space-y-2 p-4" aria-busy="true">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="h-5 animate-pulse rounded bg-surface-raised" />
-        ))}
-      </div>
-    );
-  }
+  if (isLoading || !data) return <ReportSkeleton />;
 
   const { rows, totals } = data;
   const showNoDue = totals.noDueDate !== 0;
@@ -75,17 +64,16 @@ export function ApAgingReport() {
 
   const cells = (a: ApAgingAmounts, bold: boolean) => {
     const cls = bold ? `${TD} font-semibold` : TD;
+    const money = (k: keyof ApAgingAmounts, c = cls) => <td className={c}>{fmt(a[k])}</td>;
     return (
       <>
-        <td className={cls}>{fmt(a.current)}</td>
-        <td className={cls}>{fmt(a.b1)}</td>
-        <td className={cls}>{fmt(a.b2)}</td>
-        <td className={cls}>{fmt(a.b3)}</td>
-        <td className={cls}>{fmt(a.b4)}</td>
-        {showNoDue && <td className={cls}>{fmt(a.noDueDate)}</td>}
-        <td className={`${TD} font-semibold`}>{fmt(a.owed)}</td>
-        {showExp && <td className={cls}>{fmt(a.fromExpenses)}</td>}
-        <td className={cls}>{fmt(a.unusedCredit)}</td>
+        {BUCKETS.map((k) => (
+          <React.Fragment key={k}>{money(k)}</React.Fragment>
+        ))}
+        {showNoDue && money("noDueDate")}
+        {money("owed", `${TD} font-semibold`)}
+        {showExp && money("fromExpenses")}
+        {money("unusedCredit")}
       </>
     );
   };
@@ -129,11 +117,18 @@ export function ApAgingReport() {
         </p>
       ) : (
         <>
-          <div className="hidden overflow-x-auto sm:block">
-            <table className="w-full text-sm">
+          <div
+            className="hidden overflow-x-auto sm:block"
+            role="region"
+            aria-label="What you owe suppliers"
+            tabIndex={0}
+          >
+            <table className="w-full text-sm" aria-label="Unpaid supplier bills by supplier">
               <thead>
                 <tr className="border-b border-surface-border bg-gray-50 text-navy/70">
-                  <th className="px-4 py-3 text-left text-xs font-semibold uppercase">Supplier</th>
+                  <th className="sticky left-0 bg-gray-50 px-4 py-3 text-left text-xs font-semibold uppercase">
+                    Supplier
+                  </th>
                   <th className={TH}>Not late</th>
                   <th className={TH}>1-30 days late</th>
                   <th className={TH}>31-60 days late</th>
@@ -148,13 +143,17 @@ export function ApAgingReport() {
               <tbody className="divide-y divide-surface-border">
                 {rows.map((r) => (
                   <tr key={r.supplierId ?? "none"} className="hover:bg-surface-raised/50">
-                    <td className="px-4 py-2.5 text-navy">{nameOf(r)}</td>
+                    <td className="sticky left-0 whitespace-nowrap bg-white px-4 py-2.5 text-navy">
+                      {nameOf(r)}
+                    </td>
                     {cells(r, false)}
                   </tr>
                 ))}
                 {/* In tbody, not tfoot: the page's CSV export reads body rows only. */}
                 <tr className="border-t-2 border-navy bg-surface-raised">
-                  <td className="px-4 py-2.5 font-semibold text-navy">{totalLabel}</td>
+                  <td className="sticky left-0 whitespace-nowrap bg-surface-raised px-4 py-2.5 font-semibold text-navy">
+                    {totalLabel}
+                  </td>
                   {cells(totals, true)}
                 </tr>
               </tbody>
