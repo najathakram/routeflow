@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { formatMoney } from "@/lib/format";
+import { HiddenCost } from "@/components/HiddenCost";
 import { unitsLabel } from "@/lib/stock-label";
 import {
   resolveStoredPOLineAmounts,
@@ -21,10 +22,13 @@ export function PurchaseOrderReadOnlyLines({
   items,
   catalogById,
   status,
+  costHidden = false,
 }: {
   items: POItem[];
   /** On PARTIAL each line also says what is still to come. */
   status?: string;
+  /** The order says `costVisible: false`: cost and subtotal read "—" (never $0.00). */
+  costHidden?: boolean;
   catalogById: Map<
     string,
     {
@@ -65,7 +69,7 @@ export function PurchaseOrderReadOnlyLines({
             );
             // MONEY: the stored exact total through the shared resolver — never `qtyOrdered x unitCost`,
             // which re-multiplies a boxed line's rounded per-piece cost (#1199: $11,000.40 for $11,000.00).
-            const subtotal = resolveStoredPOLineAmounts(item, upb).totalCost;
+            const subtotal = costHidden ? 0 : resolveStoredPOLineAmounts(item, upb).totalCost;
             // Every quantity carries its unit: boxed lines print pieces plus the box split, an unboxed
             // line keeps its own noun ("48 can"), never a bare number.
             const unitNoun = item.unitLabel?.trim() || item.product?.unit;
@@ -79,8 +83,14 @@ export function PurchaseOrderReadOnlyLines({
                 </td>
                 <td className="px-3 py-2 text-right text-navy/70">{qtyText(ordered)}</td>
                 <td className="px-3 py-2 text-right text-navy/70">
-                  ${Number(item.unitCost).toFixed(isBoxed ? 4 : 2)}
-                  {isBoxed && <span className="text-navy/30"> /{UW.base.short.one}</span>}
+                  {costHidden ? (
+                    <HiddenCost />
+                  ) : (
+                    <>
+                      ${Number(item.unitCost).toFixed(isBoxed ? 4 : 2)}
+                      {isBoxed && <span className="text-navy/30"> /{UW.base.short.one}</span>}
+                    </>
+                  )}
                 </td>
                 <td className="px-3 py-2 text-right text-navy/70">
                   {item.qtyReceived != null ? (
@@ -97,7 +107,9 @@ export function PurchaseOrderReadOnlyLines({
                 <td data-testid="po-line-on-hand" className="px-3 py-2 text-right text-navy/70">
                   {onHandText}
                 </td>
-                <td className="px-3 py-2 text-right text-navy/70">{formatMoney(subtotal)}</td>
+                <td className="px-3 py-2 text-right text-navy/70">
+                  {costHidden ? <HiddenCost /> : formatMoney(subtotal)}
+                </td>
               </tr>
             );
           })}

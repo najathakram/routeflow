@@ -52,7 +52,12 @@ function partial(data: Record<string, any>): PriceAdjustmentFailure {
   }
   const skipped = countOf(data.skipped);
   if (skipped > 0) lines.push(`${invoices(skipped, "not attempted")}.`);
-  lines.push("Review them, then apply the change again to finish the rest.");
+  // W-2012: a stop on the invoice you are on leaves nothing for a repeat to change.
+  lines.push(
+    data.canRepeat === false
+      ? "Review it. Applying the change again will not finish it."
+      : "Review them, then apply the change again to finish the rest.",
+  );
   return { title: "Prices partly updated", lines, committed: true };
 }
 

@@ -24,6 +24,11 @@ export interface FoldRow {
   unitCost: Prisma.Decimal | number | string | null;
   /** W-1483: the dollar value a LANDED_COST row capitalises (null on every other type). */
   costValue?: Prisma.Decimal | number | string | null;
+  /**
+   * W-2014: the average the live write stamped on this row (write-once). A positive costed ADJUSTMENT reads it as
+   * evidence of what the live path did (seed or keep); absent or null means "unknown", never 0.
+   */
+  avgCostAfter?: Prisma.Decimal | number | string | null;
   reference: string | null;
 }
 
@@ -33,7 +38,7 @@ export interface FoldRow {
  * - COST_BASIS (a manual/owner cost basis, a `B562:REPAIR:` input) ⇒ avg := unitCost; a replay's own `RECOMPUTE:` row
  *   is skipped (isReplayCorrection)
  * - PURCHASE with unitCost ⇒ weighted average update (a negative bill-revert row reverses it)
- * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0) / exact reverse (qty<0)
+ * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0; with an unknown average the row's own avgCostAfter seeds it, W-2014) / exact reverse (qty<0)
  * - LANDED_COST ⇒ avg := (stock × avg + costValue) / stock; with no stock or an unknown average it cannot be placed:
  *   the fold REPORTS it (`unplaceableAtStock`, the first such row) and folds on with the average unchanged
  * - everything else (SALE / RETURN / WRITE_OFF / quantity-only) ⇒ quantity only
@@ -55,10 +60,12 @@ export function foldLedger(
     isStandard && opts.averageCost != null ? costDecimal(opts.averageCost) : null;
   let hasCostfulHistory = isStandard && avg != null;
   let unplaceableAtStock: Prisma.Decimal | null = null;
+  let prevSnap: Prisma.Decimal | null = null;
 
   for (const m of rows) {
     const qty = new Prisma.Decimal(m.quantity);
     const unitCost = m.unitCost != null ? new Prisma.Decimal(m.unitCost) : null;
+    const snap = m.avgCostAfter != null ? new Prisma.Decimal(m.avgCostAfter) : null;
 
     if (!isStandard) {
       switch (m.type) {
@@ -85,10 +92,20 @@ export function foldLedger(
           }
           break;
         case MovementType.ADJUSTMENT:
-          // Costed adjustments are bill-void compensations: reverse the average
-          if (unitCost != null && avg != null) {
-            if (qty.gt(0)) avg = nextAverageCost(stock, avg, qty, unitCost);
-            else if (qty.lt(0)) avg = reverseAverageCost(stock, avg, qty.neg(), unitCost) ?? avg;
+          // Costed adjustments: a bill-void compensation reverses the average. A variant split's row (W-2014) is
+          // read through the average the live write stamped on it: with no known average a positive cost seeds
+          // it from that snapshot (none: ignored, as before); a cost of 0 whose snapshot equals the previous
+          // row's was a "keep" (no cost known at split), not a real $0, so it moves nothing.
+          if (unitCost != null) {
+            if (qty.gt(0)) {
+              const kept =
+                unitCost.isZero() && snap != null && prevSnap != null && snap.eq(prevSnap);
+              if (avg == null && unitCost.gt(0) && snap != null) {
+                avg = costDecimal(snap);
+                hasCostfulHistory = true;
+              } else if (avg != null && !kept) avg = nextAverageCost(stock, avg, qty, unitCost);
+            } else if (qty.lt(0) && avg != null)
+              avg = reverseAverageCost(stock, avg, qty.neg(), unitCost) ?? avg;
           }
           break;
         case MovementType.LANDED_COST: {
@@ -110,6 +127,7 @@ export function foldLedger(
     }
 
     stock = stock.add(qty);
+    prevSnap = snap;
   }
   return { stock, avg, hasCostfulHistory, unplaceableAtStock };
 }

@@ -1220,7 +1220,8 @@ export class InventoryService {
               productId: variant.id,
               type: MovementType.ADJUSTMENT,
               quantity: qtyDecimal,
-              unitCost,
+              // W-2014: no cost known anywhere = no cost on the row (the fold reads a 0 as a real $0 cost).
+              unitCost: resolvedCost == null ? null : unitCost,
               average: updatesAverage ? { receive: unitCost } : "keep",
               reference,
               notes: variantNotes,
@@ -4482,7 +4483,7 @@ export class InventoryService {
    * (effectiveAt, createdAt, id) folded with a running (stock, avg):
    * - COST_BASIS (a manual/owner cost basis) ⇒ avg := unitCost
    * - PURCHASE with unitCost ⇒ weighted average update
-   * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0) / exact reverse (qty<0)
+   * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0; an unknown average is seeded from the row's own avgCostAfter, W-2014) / exact reverse (qty<0)
    * - everything else (SALE / RETURN / WRITE_OFF / quantity-only) ⇒ quantity only
    *
    * Snapshots are WRITE-ONCE: this never updates an existing row's `avgCostAfter`/`stockAfter` — a

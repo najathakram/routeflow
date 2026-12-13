@@ -1,24 +1,16 @@
 import * as fs from "fs";
 import * as path from "path";
-import { rawMessageReads } from "./raw-message-scan";
 
 /**
  * B980 static scan: the GLOBAL toast path (the mutation-error handler and its copy module) never
- * renders the server message or an error's own `.message`. A per-surface onError that does is B980b.
+ * renders the server message or an error's own `.message`. A per-surface onError that does is B980b. The raw-read half moved to
+ * the ESLint rule rf/no-raw-server-message (W-1952): mutation-error-toast.ts has no allowlist entry and generic-toast-copy.ts is
+ * pinned at its ONE permanent read in raw-message-scan.test.ts.
  */
 const LIB = __dirname;
 const FILES = ["mutation-error-toast.ts", "generic-toast-copy.ts"];
 
 describe("global toast path never renders the raw message (B980)", () => {
-  it.each(FILES)("%s", (f) => {
-    const src = fs.readFileSync(path.join(LIB, f), "utf8");
-    // The only allowed read is the closed allow-list lookup in generic-toast-copy (`data.message` typed-checked and looked up, never rendered).
-    const hits = rawMessageReads(src).filter(
-      (h) => !(f === "generic-toast-copy.ts" && h === "data.message"),
-    );
-    expect(hits).toEqual([]);
-  });
-
   /** `src` without comments and without the ONE allow-listed lookup (`sentenceForMessage`). */
   const codeOnly = (src: string) =>
     src
@@ -45,10 +37,5 @@ describe("global toast path never renders the raw message (B980)", () => {
       "function ok(){}\nconst m = x.message;\nfunction sentenceForMessage(d){\n  return d.message;\n}\n";
     ("function ok(){}\nconst m = x.message;\nfunction sentenceForMessage(d){ return d.message; }\n");
     expect(codeOnly(planted).match(/\bmessage\b/g)).toHaveLength(1);
-  });
-
-  it("mutation-proof: the scan goes red on a planted raw-message toast", () => {
-    expect(rawMessageReads("toast({ title: data?.message || error.message });")).toHaveLength(2);
-    expect(rawMessageReads("const m = (e as any)?.response?.data?.message;")).toHaveLength(1);
   });
 });

@@ -8,7 +8,7 @@
     "prebuild": "node scripts/copy-pdfjs-fallbacks.mjs",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "lint": "next lint --dir app --dir components --dir lib --dir hooks --dir test-utils --file jest.setup.ts --file middleware.ts --file pdfjs-dist.d.ts --file tailwind.config.ts --file playwright.config.ts --file playwright.control.config.ts --file playwright.native-parity.config.ts",
     "check-types": "tsc --noEmit",
     "test": "jest",
     "test:repo-truth": "node ../../scripts/run-cross-workspace-specs.mjs",

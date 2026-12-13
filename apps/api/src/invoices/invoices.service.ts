@@ -140,6 +140,7 @@ import {
 } from "../regulated/regulated-ledger.service";
 import {
   applyBulkPriceAdjustment,
+  bulkChangedPrices,
   assertAdjustedTotalsSane,
   buildPriceAdjustmentUpdates,
   commitPriceAdjustment,
@@ -4057,9 +4058,6 @@ export class InvoicesService {
     // Build a map of itemId → newUnitPrice for quick lookup
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
 
-    // Build a map of itemId → productId from this invoice's items (used for bulk scope)
-    const productIdMap = new Map(invoice.items.map((li) => [li.id, li.productId]));
-
     // Helper: update items on a single invoice and recalculate totals
     const applyToInvoice = async (
       inv: typeof invoice,
@@ -4099,6 +4097,7 @@ export class InvoicesService {
           invoiceStatus: live.status,
           warn: (m) => this.logger.warn(m),
         });
+        if (itemUpdates.length === 0 && onCommitted) return; // W-2012: a bulk repeat finds it already priced: no audit row
         assertAdjustedTotalsSane(live, itemUpdates, isTaxExempt); // B1031: totals stay sane, before any write
         if (restampRate != null) {
           await tx.invoiceItem.updateMany({
@@ -4131,6 +4130,7 @@ export class InvoicesService {
       if ((inv as any).orderId) await this.recomputeOrderFromInvoices((inv as any).orderId);
     };
 
+    let sourceInScope = true;
     if (dto.scope === "SINGLE") {
       // SA-816: a NaN on the order's invoices (A included, its un-repriced lines persist) refuses BEFORE any write.
       // Read without the lock (before the price-adjust tx): the in-tx order sync stays the backstop.
@@ -4140,12 +4140,8 @@ export class InvoicesService {
       // ALL_CUSTOMER_SINCE: find all invoices for the same customer on or after sinceDate
       if (!dto.sinceDate) throw new BadRequestException("sinceDate is required for bulk scope");
 
-      // Build productId → newUnitPrice map from this invoice (to apply same price to same product elsewhere)
-      const productPriceMap = new Map<string, number>();
-      for (const [itemId, newPrice] of priceMap.entries()) {
-        const productId = productIdMap.get(itemId);
-        if (productId) productPriceMap.set(productId, newPrice);
-      }
+      // W-2012: only the lines staff changed travel; the source is priced by line id.
+      const { byLine, byProduct: productPriceMap } = bulkChangedPrices(invoice.items, priceMap);
 
       const targetInvoices = await this.prisma.forTenant().invoice.findMany({
         where: {
@@ -4163,14 +4159,27 @@ export class InvoicesService {
       const plans: Array<{ inv: typeof invoice; localMap: Map<string, number> }> = [];
       for (const inv of targetInvoices) {
         // Build itemId → newUnitPrice for items whose productId matches
-        const localMap = new Map<string, number>();
+        const localMap = new Map<string, number>(inv.id === invoice.id ? byLine : []);
         for (const item of inv.items) {
-          if (item.productId && !item.unitLabel && productPriceMap.has(item.productId)) {
+          if (
+            inv.id !== invoice.id &&
+            item.productId &&
+            !item.unitLabel &&
+            productPriceMap.has(item.productId)
+          ) {
             localMap.set(item.id, productPriceMap.get(item.productId)!);
           }
         }
         if (localMap.size > 0) plans.push({ inv, localMap });
       }
+      // W-2012: the source commits LAST, so a stop earlier leaves its price "changed" and a repeat finishes the rest.
+      plans.sort((a, b) => Number(a.inv.id === invoice.id) - Number(b.inv.id === invoice.id));
+      if (plans.length === 0) {
+        throw new BadRequestException(
+          `No invoices match from ${dto.sinceDate!.slice(0, 10)}. Nothing was changed.`,
+        );
+      }
+      sourceInScope = plans.some((p) => p.inv.id === invoice.id);
       // B1031/B1058: judge every target (bad line, totals, overpayment) BEFORE writing any.
       const orderCounts = await countOrdersInvoices(
         this.prisma.forTenant(),
@@ -4185,12 +4194,14 @@ export class InvoicesService {
         creditOn,
       );
       // SA-651 MED-1: each tx re-judges under its own lock; a race refusal is named, and a partial batch is reported.
-      await applyBulkPriceAdjustment(plans, applyToInvoice);
+      await applyBulkPriceAdjustment(plans, applyToInvoice, invoice.id);
     }
 
-    return this.prisma.forTenant().invoice.findUnique({
+    const result = await this.prisma.forTenant().invoice.findUnique({
       where: { id }, // discount-source: exempt (a response read; no mode is derived from it)
       include: { items: true, customer: { select: { id: true, businessName: true } } },
     });
+    // W-2012: the "from" date left this invoice out while others matched; the panel says so.
+    return sourceInScope ? result : { ...result, bulkSourceNotChanged: true };
   }
 }
