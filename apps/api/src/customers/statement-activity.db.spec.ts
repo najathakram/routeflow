@@ -331,15 +331,21 @@ describeDb("activity statement (W-1989), real Postgres", () => {
       expect(past.ledger.closing).toBe((await asOf("2026-11-30", t2)).totalDue);
     });
 
-    it("a deposit collected before the issue date of an invoice later voided leaves no line (R-614)", async () => {
+    it("a deposit collected and voided before the invoice's issue date lands its three lines on the issue day (R-614)", async () => {
       await clear();
       await seed(
         {
           n: "V",
           total: 100,
           issue: "2026-11-05",
-          status: InvoiceStatus.VOID,
-          pays: [{ amount: 50, paidAt: inst("2026-10-20") }],
+          pays: [
+            {
+              amount: 50,
+              status: "VOID",
+              paidAt: inst("2026-10-20"),
+              bouncedAt: inst("2026-10-25"),
+            },
+          ],
         },
         t2,
       );
@@ -348,9 +354,20 @@ describeDb("activity statement (W-1989), real Postgres", () => {
         "status",
         t2,
       );
-      expect(v.ledger.lines).toEqual([]);
-      expect(v.ledger).toMatchObject({ opening: 0, closing: 0 });
-      expect((await asOf("2026-11-30", t2)).totalDue).toBe(0);
+      expect(foots(v.ledger)).toBe(true);
+      expect(v.ledger.opening).toBe(0);
+      expect(v.ledger.opening).toBe((await asOf("2026-10-31", t2)).totalDue);
+      expect(
+        lineOf(v, "V")
+          .map((l: any) => [l.kind, l.amount, l.day])
+          .sort(),
+      ).toEqual([
+        ["invoice", 100, "2026-11-05"],
+        ["payment", 50, "2026-11-05"],
+        ["returned_payment", 50, "2026-11-05"],
+      ]);
+      expect(v.ledger.closing).toBe(100);
+      expect(v.ledger.closing).toBe((await asOf("2026-11-30", t2)).totalDue);
     });
 
     it("a payment voided exactly at the local midnight that starts the period is returned on that first day (S1b)", async () => {
@@ -365,7 +382,7 @@ describeDb("activity statement (W-1989), real Postgres", () => {
               amount: 100,
               status: "VOID",
               paidAt: inst("2026-10-20"),
-              bouncedAt: new Date("2026-11-01T06:00:00.000Z"), // Chicago midnight, UTC-6
+              bouncedAt: new Date("2026-11-01T05:00:00.000Z"), // Chicago midnight: DST ends at 02:00 local that day, so UTC-5
             },
           ],
         },
