@@ -1,8 +1,13 @@
 import { ConflictException } from "@nestjs/common";
 import fs from "node:fs";
 import path from "node:path";
-import { assertCreditAtEnforcementPoint, creditProjectedTotal } from "./credit-limit-guard";
+import { creditProjectedTotal } from "./credit-limit-guard";
+import { judgeCreditPoint } from "./credit-sites";
 import { counterCreditPaidNow } from "./counter-sale/counter-sale-payment";
+
+/** W-1963 C1b: the new-order enforcement point is the site `order.create` of the one judge (it answers nothing on success). */
+const atNewOrder = (d: unknown, p: Parameters<typeof judgeCreditPoint>[2]) =>
+  judgeCreditPoint("order.create", d as never, p).then(() => undefined);
 
 /** A relative path with "/" separators, so the repo-wide scan's keys match on Windows as well as on Linux CI. */
 function toPosixRel(rel: string, sep: string = path.sep): string {
@@ -44,7 +49,7 @@ type Pay = {
 
 /** What create() does for a counter sale: the gate judges creditProjectedTotal(total, options). */
 const gate = (d: ReturnType<typeof deps>, payment: Pay, total = 50, today = "2026-10-22") =>
-  assertCreditAtEnforcementPoint(
+  atNewOrder(
     d as never,
     {
       tenantId: TENANT,
@@ -196,7 +201,7 @@ describe("S1 wiring pins", () => {
   const src = (f: string) => fs.readFileSync(path.join(__dirname, f), "utf8");
   it("create() hands the B585 gate creditProjectedTotal(total, options, returnCredit), not the bare total", () => {
     expect(src("orders.service.ts")).toMatch(
-      /const projectedTotal = creditProjectedTotal\(total,\s*options,\s*returnCredit\);[^\n]*\n\s*await (?:off\.gate\(\(\) => )?this\.creditGate\(\{ customerId, projectedTotal,/,
+      /const projectedTotal = creditProjectedTotal\(total,\s*options,\s*returnCredit\);[^\n]*\n\s*await (?:off\.gate\(\(\) =>\s*)?this\.creditGate\(\s*"order\.create",\s*\{ customerId, projectedTotal,/,
     );
   });
   it("only the COUNTER sale nets a return credit at the gate (Create Order keeps SA-194)", () => {

@@ -302,7 +302,11 @@ export interface RecurringSaleDeps {
 /** The record's key for a refused finalize, by the code the refusal carries (never its text, #1965). */
 const refusalKey = (err: any): RecurringSaleRunKey => {
   const code = err?.response?.code;
-  if (code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED) return "RECURRING_SALE_CREDIT";
+  if (
+    code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED ||
+    code === API_ERROR_CODES.CREDIT_LIMIT_REFUSED
+  )
+    return "RECURRING_SALE_CREDIT";
   if (code === API_ERROR_CODES.SELLING_RESTRICTED || isRestrictionWarning(err))
     return "RECURRING_SALE_RESTRICTED";
   return "RECURRING_SALE_FAILED";

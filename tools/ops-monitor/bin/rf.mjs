@@ -481,7 +481,10 @@ async function cmdEvent(positional, flags, env) {
   if (NEEDS_ITEM.has(kind) && !item) throw new UsageError(`rf event ${kind} needs an item id`);
   // A link reads the item's title, and a comment may answer one written on another machine, so
   // both need the items as they stand now.
-  const c = await prepare(ctxFor(env), flags, { sync: kind === "link" || kind === "comment" });
+  const goesLive = kind === "status" && flags.status === "live";
+  const c = await prepare(ctxFor(env), flags, {
+    sync: kind === "link" || kind === "comment" || goesLive,
+  });
   const lane = resolveLane(flags.lane, c, { required: kind === "claim" || kind === "release" });
   const data = buildEventData(kind, flags);
   if (kind === "comment") {
@@ -492,6 +495,18 @@ async function cmdEvent(positional, flags, env) {
     const { names, error } = loadClientNames({ env, home: c.home });
     if (error) throw new UsageError(`${BRIEF_DISABLED_NOTE}; fix it before commenting`);
     data.text = scrubCommentText(data.text, names);
+  }
+  if (goesLive) {
+    const { items } = stateOf(c);
+    const open = (items.get(item)?.children ?? []).filter(
+      (id) => items.get(id) && !DONE_STATUSES.includes(items.get(id).status),
+    );
+    if (open.length) {
+      process.stderr.write(
+        `refused: ${item} has open child items (${open.join(", ")}); finish or drop them first\n`,
+      );
+      return 1;
+    }
   }
   const events = [makeEvent(c, kind, item, data, lane)];
   if (kind !== "link") return writeCmd(c, flags, events);

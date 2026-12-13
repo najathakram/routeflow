@@ -540,6 +540,8 @@ export const API_ERROR_CODES = {
   WALK_IN_SALE_PAID: "WALK_IN_SALE_PAID",
   ORDER_BELOW_RETURN_CREDIT: "ORDER_BELOW_RETURN_CREDIT",
   CREDIT_LIMIT_EXCEEDED: "CREDIT_LIMIT_EXCEEDED",
+  /** W-1963: the same credit refusal told to a reader who may not see the figures (no limit, no exposure; 409). */
+  CREDIT_LIMIT_REFUSED: "CREDIT_LIMIT_REFUSED",
   /** W-1963: a write of the credit limit mode `block` is refused until every place that extends credit is judged (409). */
   CREDIT_BLOCK_NOT_READY: "CREDIT_BLOCK_NOT_READY",
   MERGE_CHOICE_REQUIRED: "MERGE_CHOICE_REQUIRED",
@@ -791,10 +793,10 @@ export const API_ERROR_CODES = {
   STATEMENT_RANGE_TOO_LONG: "STATEMENT_RANGE_TOO_LONG",
   /** 400 from the customer statement routes (W-1475): a period (`from`/`to`) on an OPEN statement, or `asOf` on an ACTIVITY one. Nothing was read. */
   STATEMENT_OPTION_MISMATCH: "STATEMENT_OPTION_MISMATCH",
-  /** 400 from the customer statement routes (W-1475): an option whose statement is not built yet (activity period, PDF or email options). Nothing was read. */
-  STATEMENT_OPTION_NOT_AVAILABLE: "STATEMENT_OPTION_NOT_AVAILABLE",
   /** 500 from the customer statement routes (W-1475): an activity ledger whose restated opening plus its lines is not the closing balance read for the period end. A code bug, never a customer state; nothing is printed. */
   STATEMENT_LEDGER_MISMATCH: "STATEMENT_LEDGER_MISMATCH",
+  /** 500 from the customer statement routes (W-1989): the activity ledger's rebuilt opening is not the reader's own balance at the period start. A code bug, never a customer state; nothing is printed. */
+  STATEMENT_LEDGER_OPENING_MISMATCH: "STATEMENT_LEDGER_OPENING_MISMATCH",
   /** 500 from the customer statement routes (W-1475): the events before an activity period net below zero, which the statement basis never does. A code bug; nothing is printed. */
   STATEMENT_LEDGER_NEGATIVE_OPENING: "STATEMENT_LEDGER_NEGATIVE_OPENING",
   /** 500 from the customer statement routes (W-1475): an activity ledger event with a bad amount or day (or an inverted period) reached the ledger. A code bug; nothing is printed. */

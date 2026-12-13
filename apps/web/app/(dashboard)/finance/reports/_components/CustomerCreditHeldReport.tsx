@@ -2,18 +2,8 @@
 
 import Link from "next/link";
 import { useCustomerCreditHeld } from "@/lib/api/finance";
-import { fmt } from "@/lib/formatting";
-
-/** The time the balances were read, in the viewer's locale ("Dec 2, 2026, 12:00 PM"). */
-function asOfLabel(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
+import { asOfLabel, fmt } from "@/lib/formatting";
+import { ReportSkeleton } from "./ReportSkeleton";
 
 /**
  * W-1473 C7: "Customer credit held". Money customers have paid in and not yet used: unapplied advance balances plus
@@ -39,13 +29,7 @@ export function CustomerCreditHeldReport() {
   }
 
   if (isLoading || isFetching || !data) {
-    return (
-      <div className="space-y-2 p-4" aria-busy="true">
-        {[0, 1, 2].map((i) => (
-          <div key={i} className="h-5 animate-pulse rounded bg-surface-raised" />
-        ))}
-      </div>
-    );
+    return <ReportSkeleton />;
   }
 
   const { rows, totals } = data;

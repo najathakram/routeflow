@@ -15,6 +15,7 @@ export const DASHBOARD_WIDGET_ID_VALUES = [
   "route-runs",
   "driver-status",
   "low-stock",
+  "ops-figures",
   "recent-orders",
 ] as const;
 export type DashboardLayoutWidgetId = (typeof DASHBOARD_WIDGET_ID_VALUES)[number];

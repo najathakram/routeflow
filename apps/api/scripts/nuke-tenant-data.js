@@ -82,7 +82,6 @@ async function main() {
   //    This handles all FK dependencies automatically.
   await prisma.$executeRawUnsafe(`
     TRUNCATE TABLE
-      "AuditLog",
       "Message",
       "ReturnItem", "Return",
       "InvoicePayment", "InvoiceItem",

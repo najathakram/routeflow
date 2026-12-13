@@ -139,7 +139,7 @@ describe("OrdersService.create: an explicit PICKUP needs the till (BO-07)", () =
         skipAutoMerge: true,
         ...options,
       });
-      const arg = spy.mock.calls[0][0] as { projectedTotal: number };
+      const arg = spy.mock.calls[0][1] as { projectedTotal: number };
       spy.mockRestore();
       return arg.projectedTotal;
     };

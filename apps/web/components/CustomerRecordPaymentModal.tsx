@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { roundMoney } from "@routeflow/pricing";
 import { useRouter } from "next/navigation";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
@@ -152,7 +153,7 @@ export function CustomerRecordPaymentModal({
     // X1: bind TMethod to web's enterable subset at the use site.
     const dto: StandalonePaymentDto<SelectablePaymentMethod> = {
       customerId,
-      totalAmount: total,
+      totalAmount: roundMoney(total),
       method,
       paidAt,
       settledAt: settledAt || undefined,
@@ -233,7 +234,7 @@ export function CustomerRecordPaymentModal({
           </button>
         </div>
         <div className="overflow-y-auto px-6 py-4 space-y-4">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy">
                 Amount Received *
@@ -298,7 +299,7 @@ export function CustomerRecordPaymentModal({
                 />
               </div>
             )}
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="mb-1.5 block text-sm font-medium text-navy">Notes (internal)</label>
               <textarea
                 value={notes}
@@ -308,7 +309,7 @@ export function CustomerRecordPaymentModal({
                 placeholder="Internal notes…"
               />
             </div>
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="mb-1.5 block text-sm font-medium text-navy">
                 Attach image (optional)
               </label>

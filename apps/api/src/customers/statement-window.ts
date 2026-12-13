@@ -36,7 +36,7 @@ const dayOf = (y: number, m: number, d: number) => `${y}-${pad2(m)}-${pad2(d)}`;
 const daysIn = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
 
 /** The day after `day` ("YYYY-MM-DD"), as a calendar day. */
-function nextDay(day: string): string {
+export function nextDay(day: string): string {
   const d = new Date(`${day}T00:00:00.000Z`);
   d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);

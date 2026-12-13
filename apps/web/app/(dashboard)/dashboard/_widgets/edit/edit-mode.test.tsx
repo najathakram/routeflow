@@ -148,7 +148,7 @@ describe("edit mode", () => {
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
     expect(mockPut).toHaveBeenCalledWith("/layouts/dashboard/me", {
       doc: {
-        widgets: [...WIDGETS, "route-runs", "driver-status", "recent-orders"],
+        widgets: [...WIDGETS, "route-runs", "driver-status", "ops-figures", "recent-orders"],
         hidden: ["low-stock"],
       },
       expectedVersion: 3,

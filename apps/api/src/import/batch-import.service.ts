@@ -52,6 +52,15 @@ export function packSizeOf(raw: unknown): { packSize?: number } {
   return raw != null && Number.isInteger(n) && n > 1 ? { packSize: n } : {};
 }
 
+/**
+ * W-2016: the one rule for "this line still waits for a person": not reviewed AND (no product, or the
+ * product is only the scanner's guess, i.e. confidence is not "high" or missing). An operator pick
+ * sets high + reviewed; Keep custom sets reviewed.
+ */
+function lineNeedsReview(l: ScanLine): boolean {
+  return !l.reviewed && (!l.matchedProductId || l.confidence !== "high");
+}
+
 /** Numeric confidence per line, to store a representative (worst-case) value. */
 const CONF_SCORE: Record<ScanConfidence, number> = { high: 1, medium: 0.66, low: 0.33, none: 0 };
 
@@ -182,10 +191,8 @@ export class BatchImportService {
 
     // A line is unmatched if the scanner found no product for it (confidence "none").
     const unmatched = lines.filter((l) => !l.matchedProductId).length;
-    // Only auto-CLEAN when every matched line is a HIGH-confidence match; any
-    // weaker (medium/low) match on a line is a "low-confidence" flag for review.
     const matched = lines.filter((l) => l.matchedProductId);
-    const lowConfidence = matched.some((l) => (l.confidence ?? "none") !== "high");
+    const lowConfidence = lines.some(lineNeedsReview);
     const overallConfidence = matched.length
       ? Math.min(...matched.map((l) => CONF_SCORE[l.confidence ?? "none"]))
       : null;
@@ -251,7 +258,7 @@ export class BatchImportService {
   ) {
     const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
     const lines = payload.items ?? [];
-    const unreviewedLines = lines.filter((l) => !l.matchedProductId && !l.reviewed).length;
+    const unreviewedLines = lines.filter(lineNeedsReview).length;
     const supplierUnresolved = !!payload.supplier && !item.supplierMatchId;
     return { ...item, unreviewedLines, supplierUnresolved };
   }
@@ -350,6 +357,7 @@ export class BatchImportService {
     const status = this.deriveStatus({
       unmatchedLines,
       supplierUnresolved,
+      lowConfidence: lines.some(lineNeedsReview),
       dupId: item.duplicateOfInvoiceId,
     });
 
@@ -388,7 +396,7 @@ export class BatchImportService {
 
     const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
     const lines = payload.items ?? [];
-    const unreviewed = lines.filter((l) => !l.matchedProductId && !l.reviewed).length;
+    const unreviewed = lines.filter(lineNeedsReview).length;
     if (unreviewed > 0) {
       throw new BadRequestException(
         `${unreviewed} line${unreviewed === 1 ? "" : "s"} still need${unreviewed === 1 ? "s" : ""} review — open Review to map or dismiss them.`,
@@ -427,8 +435,19 @@ export class BatchImportService {
     let posted = 0;
     let adopted = 0;
     let duplicates = 0;
+    let backToReview = 0;
     for (const item of clean) {
       const payload = (item.extractedPayload ?? {}) as ExtractedInvoice;
+      // W-2016: items made CLEAN before this rule (or by any path that skipped it) are re-checked here.
+      if ((payload.items ?? []).some(lineNeedsReview)) {
+        // Conditional on CLEAN: a row another run just POSTED stays POSTED and is not counted.
+        const { count } = await this.prisma.forTenant().importQueueItem.updateMany({
+          where: { id: item.id, tenantId, status: "CLEAN" },
+          data: { status: "NEEDS_REVIEW" },
+        });
+        backToReview += count;
+        continue;
+      }
       // Map scan lines to the vendor-bill item shape: the scanner emits the
       // resolved product under `matchedProductId`, which create() expects as
       // `productId` (so receive() updates stock + costing).
@@ -518,7 +537,7 @@ export class BatchImportService {
     }
 
     const batch = await this.recomputeBatch(id);
-    return { posted, adopted, duplicates, batchStatus: batch.status };
+    return { posted, adopted, duplicates, backToReview, batchStatus: batch.status };
   }
 
   // ── internals ──────────────────────────────────────────────────────────────

@@ -733,10 +733,11 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       added: "2026-08-23",
       reviewBy: "2027-01-31",
       routes: [
-        "GET /bookkeeping/reports/* (18 handlers: pl, aging, cashflow, ar-aging-invoices, " +
+        "GET /bookkeeping/reports/* (21 handlers: pl, aging, cashflow, ar-aging-invoices, " +
           "sales-by-customer, sales-by-item, customer-balance, invoice-details, bad-debts, " +
           "payments-received, time-to-get-paid, expense-details, expenses-by-category, " +
-          "expenses-by-customer, sales-by-driver, ar-aging-details, estimate-details, refund-history)",
+          "expenses-by-customer, sales-by-driver, ar-aging-details, estimate-details, refund-history, " +
+          "customer-credit-held, receivable-summary, ap-aging)",
       ],
       grantPath: DARK_PLAN_FLAG_GRANT_PATH,
       backfill: DARK_PLAN_FLAG_BACKFILL,

@@ -25,7 +25,11 @@ const request = require("supertest");
  */
 describe("a reserved stock reference over HTTP (B640)", () => {
   let app: INestApplication;
-  const inventory = { recordAdjustment: jest.fn(), recordPurchase: jest.fn() };
+  const inventory = {
+    recordAdjustment: jest.fn(),
+    recordPurchase: jest.fn(),
+    costVisibleFor: jest.fn().mockResolvedValue(true),
+  };
 
   const allow: CanActivate = {
     canActivate(ctx: ExecutionContext) {

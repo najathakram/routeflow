@@ -182,6 +182,9 @@ const NON_WRITERS = new Set([
   // W-1980: the route fill rate reads the live pack ONLY as the `toPieces` fallback for a LEGACY boxed line with no own split.
   // Read-only figure: no line, no write.
   "orders/route-fill-rate.ts",
+  // W-1998: the invoiced-sales reader reads the live pack ONLY as the `toPieces` fallback for a LEGACY boxed invoice
+  // line with no own snapshot. Read-only figure (`pieces`): no line, no write.
+  "common/invoiced-sales.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");

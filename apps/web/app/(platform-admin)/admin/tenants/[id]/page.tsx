@@ -480,6 +480,9 @@ function OverviewTab({
         }
         noPadding
       >
+        <p className="px-5 pt-3 text-xs text-slate-400">
+          Internal counter pickup records are not listed here.
+        </p>
         {recentLogs.length === 0 ? (
           <p className="px-5 py-6 text-sm text-slate-400">No audit log entries for this tenant.</p>
         ) : (
@@ -1236,6 +1239,9 @@ function AuditLogTab({ tenantId }: { tenantId: string }) {
 
   return (
     <div>
+      <p className="mb-2 text-xs text-slate-400">
+        Internal counter pickup records are not listed here.
+      </p>
       <div className="rounded-xl bg-slate-800 ring-1 ring-white/5 overflow-hidden">
         <div className="overflow-x-auto" role="region" aria-label="Audit log entries" tabIndex={0}>
           <table className="w-full text-xs">

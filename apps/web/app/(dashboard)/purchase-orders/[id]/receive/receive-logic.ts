@@ -10,8 +10,8 @@ export interface ReceiveLine {
   id: string;
   qtyOrdered: number | string;
   qtyReceived: number | string;
-  unitCost: number | string;
-  totalCost?: number | string;
+  unitCost: number | string | null;
+  totalCost?: number | string | null;
   packSize?: number | null;
   unitsPerBox: number;
 }

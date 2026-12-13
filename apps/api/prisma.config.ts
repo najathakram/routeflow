@@ -12,7 +12,7 @@ export default defineConfig({
     // derived from the schema location, and leaving it implicit is how a folder split
     // silently relocates the migration history.
     path: path.join("prisma", "migrations"),
-    seed: "npx tsx ./prisma/seed.ts",
+    seed: "node -r ts-node/register/transpile-only ./prisma/seed.ts",
   },
   datasource: {
     url: process.env.DATABASE_URL!,

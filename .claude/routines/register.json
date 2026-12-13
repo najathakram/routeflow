@@ -184,6 +184,15 @@
       "modeKey": "assign-guard"
     },
     {
+      "id": "R16c",
+      "routine": "No app code written in the main checkout (worktree only)",
+      "binds": "all",
+      "kind": "hook",
+      "ref": ".claude/hooks/main-checkout-guard.mjs",
+      "event": "PreToolUse",
+      "modeKey": "main-checkout-guard"
+    },
+    {
       "id": "R17",
       "routine": "Skills drift check",
       "binds": "every session",

@@ -26,6 +26,10 @@ jest.mock("../notifications/notifications.service", () => ({
   })),
 }));
 
+jest.mock("../tenant/impersonation-context", () => ({
+  ...jest.requireActual("../tenant/impersonation-context"),
+  currentRequestRole: () => "OPERATOR", // W-1963 C1b: the change-request path's 409 shows its figures to the office staff who approve it
+}));
 import { oversellReaderOffProvider } from "./testing/policy-reader-provider";
 import { Test, TestingModule } from "@nestjs/testing";
 import { getQueueToken } from "@nestjs/bull";

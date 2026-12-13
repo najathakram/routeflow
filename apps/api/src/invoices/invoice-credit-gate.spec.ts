@@ -7,6 +7,11 @@ jest.mock("./credit-exposure", () => ({
   loadCreditExposure: jest.fn(),
 }));
 
+jest.mock("../tenant/impersonation-context", () => ({
+  ...jest.requireActual("../tenant/impersonation-context"),
+  currentRequestRole: () => "OPERATOR", // W-1963 C1b: a raise's 409 shows its figures to the office staff who made the request
+}));
+
 import { ConflictException } from "@nestjs/common";
 import { loadCreditExposure } from "./credit-exposure";
 import {
@@ -94,7 +99,7 @@ describe("C-2 send: a plain invoice's issue is the order-create enforcement poin
   it("no principal (an automatic send): the generic denial, no figures", async () => {
     const { deps } = db({ mode: "block", limit: 1000, invoice: row(200) });
     const body = await refusal(assertPlainInvoiceSendCredit(deps, draft, null));
-    expect(body.code).toBe("CREDIT_LIMIT_EXCEEDED");
+    expect(body.code).toBe("CREDIT_LIMIT_REFUSED");
     expect(body.limit).toBeUndefined();
   });
 
@@ -135,9 +140,13 @@ describe("C-2 send: a plain invoice's issue is the order-create enforcement poin
 describe("C-2 raise: an issued plain invoice's raise is the order-edit guard", () => {
   const plain = { customerId: "cust-1", orderId: null, total: 100 };
 
-  it("an issued edit resolves the check (flag rule, switch off = always): true; a DRAFT edit: false", async () => {
+  it("an issued edit resolves the check (flag rule, switch off = always; mode unset = today's refusal); a DRAFT edit: false", async () => {
     const { deps } = db({});
-    await expect(issuedEditCreditCheck(() => deps, "ISSUED")).resolves.toBe(true);
+    await expect(issuedEditCreditCheck(() => deps, "ISSUED")).resolves.toEqual({
+      stored: null,
+      applied: true,
+      mode: "unset",
+    });
     await expect(issuedEditCreditCheck(() => deps, "DRAFT")).resolves.toBe(false);
   });
 

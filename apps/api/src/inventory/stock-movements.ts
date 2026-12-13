@@ -50,6 +50,8 @@ interface StockMovementRowFields {
    * row (quantity 0, non-STANDARD product) may carry it; it moves the average through `capitaliseIntoAverage`.
    */
   costValue?: Prisma.Decimal | null;
+  /** SA-1540 A3 D3: lets a LANDED_COST row carry a negative costValue. Set only by the charge reversal; never stored. */
+  landedReversal?: true;
   average?: StockAverage;
   reference?: string | null;
   notes?: string | null;
@@ -119,7 +121,8 @@ const landedValue = (r: StockMovementRow) =>
   r.costValue == null ? null : new Prisma.Decimal(roundMoney(Number(r.costValue)));
 
 /**
- * W-1483 (SA-1540 §3.3): the only shape of a LANDED_COST row is quantity 0, a rounded costValue > 0, a
+ * W-1483 (SA-1540 §3.3): the only shape of a LANDED_COST row is quantity 0, a rounded costValue > 0 (< 0 only
+ * behind `landedReversal`, A3 D3), a
  * non-STANDARD product, no `average` mode. `costValue` on any other type is refused too. A 400 before
  * anything is written; live and replay then read the same number.
  */
@@ -137,7 +140,7 @@ function assertLandedCostShape(r: StockMovementRow, lk: LockedStock): void {
   ) {
     throw new BadRequestException("A landed-cost movement moves no pieces");
   }
-  if (value == null || !value.gt(0)) {
+  if (value == null || value.isZero() || (value.lt(0) && !r.landedReversal)) {
     throw new BadRequestException("A landed-cost movement needs an amount above zero");
   }
   if (r.average !== undefined && r.average !== "keep") {
