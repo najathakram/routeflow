@@ -2212,7 +2212,7 @@ export class ImportService {
     // ── Step 4: Import expense rows ──────────────────────────────────────────
     // W-2015: plan the whole file before writing, so row order cannot change which rows are kept.
     const planned: PlannedExpense[] = [];
-    for (const row of rows) {
+    for (const [rowIdx, row] of rows.entries()) {
       const catName = row["Expense Category"];
       // Resolve category — fall back to "Other" instead of silently dropping the row
       const categoryId = (catName && catMap[catName]) || otherCategoryId;
@@ -2245,6 +2245,7 @@ export class ImportService {
       const dayStart = new Date(date);
       dayStart.setHours(0, 0, 0, 0);
       planned.push({
+        rowNumber: rowIdx + 1,
         key: `${dayStart.getTime()}|${amount}|${categoryId}|${supplierId}`,
         categoryId,
         amount,
@@ -2329,13 +2330,13 @@ export class ImportService {
             });
           } catch (billErr: any) {
             // The expense stays and counts; staff must see that its bill is missing.
-            this.pushRowError(errors, "Vendor bill", billErr);
+            this.pushRowError(errors, `Row ${p.rowNumber} (vendor bill)`, billErr);
           }
         }
 
         imported++;
       } catch (e: any) {
-        this.pushRowError(errors, "Row", e);
+        this.pushRowError(errors, `Row ${p.rowNumber}`, e);
         skipped++;
       }
     }
