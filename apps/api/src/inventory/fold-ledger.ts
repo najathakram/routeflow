@@ -39,7 +39,8 @@ export interface FoldRow {
  *   is skipped (isReplayCorrection)
  * - PURCHASE with unitCost ⇒ weighted average update (a negative bill-revert row reverses it)
  * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0; with an unknown average the row's own avgCostAfter seeds it, W-2014) / exact reverse (qty<0)
- * - LANDED_COST ⇒ avg := (stock × avg + costValue) / stock; with no stock or an unknown average it cannot be placed:
+ * - LANDED_COST ⇒ avg := (stock × avg + costValue) / stock (a reversal is negative); with no stock, an unknown
+ *   average or a result below 0 it cannot be placed:
  *   the fold REPORTS it (`unplaceableAtStock`, the first such row) and folds on with the average unchanged
  * - everything else (SALE / RETURN / WRITE_OFF / quantity-only) ⇒ quantity only
  * STANDARD products carry `averageCost` frozen: quantities only (the live recordPurchase never moves it).
@@ -110,7 +111,8 @@ export function foldLedger(
           break;
         case MovementType.LANDED_COST: {
           const value = m.costValue != null ? new Prisma.Decimal(m.costValue) : null;
-          if (value != null && value.gt(0)) {
+          // SA-1540 A3 D3: a reversal (negative) folds through the same rule; below 0 is unplaceable, never floored here.
+          if (value != null && !value.isZero()) {
             const next = capitaliseIntoAverage(stock, avg, value);
             if (next == null) unplaceableAtStock ??= stock;
             else {

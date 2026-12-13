@@ -466,6 +466,57 @@ describe("applyStockMovements", () => {
       await refused({ id: "a", stock: 4, avg: null }, landed(), 409, "LANDED_COST_UNPLACEABLE");
     });
 
+    it("T4 (SA-1540 A3 D3): a reversal -48 behind landedReversal writes and lowers 4 @ 62 to 50; live = fold (wrong: 400)", async () => {
+      const { tx } = makeTx([{ id: "a", stock: 0, avg: null }]);
+      await applyStockMovements(tx, "t1", [
+        row({
+          productId: "a",
+          type: MovementType.PURCHASE,
+          quantity: 10,
+          unitCost: D(50),
+          average: { receive: D(50) },
+        }),
+        row({ productId: "a", type: MovementType.SALE, quantity: -6 }),
+        landed(),
+        landed({ costValue: D(-48), landedReversal: true }),
+      ]);
+      const data = written(tx);
+      expect(data[3].costValue.toString()).toBe("-48");
+      expect(data[3]).not.toHaveProperty("landedReversal");
+      expect(data.map((d: any) => d.avgCostAfter.toString())).toEqual(["50", "50", "62", "50"]);
+      expect(foldLedger(data, { isStandard: false, averageCost: null }).avg!.toString()).toBe("50");
+    });
+
+    it("T5 (SA-1540 A3 D3): the floored reversal -80 on 4 @ 20 takes the average to 0, never below", async () => {
+      const { tx } = makeTx([{ id: "a", stock: 4, avg: 20 }]);
+      await applyStockMovements(tx, "t1", [landed({ costValue: D(-80), landedReversal: true })]);
+      expect(written(tx)[0].avgCostAfter.toString()).toBe("0");
+      expect(tx.product.update.mock.calls[0][0].data.averageCost.toString()).toBe("0");
+    });
+
+    it("T5: an unfloored reversal past the stock value (-120 on 4 @ 20) is 409 LANDED_COST_UNPLACEABLE, nothing written (wrong: average -10)", async () => {
+      await refused(
+        { id: "a", stock: 4, avg: 20 },
+        landed({ costValue: D(-120), landedReversal: true }),
+        409,
+        "LANDED_COST_UNPLACEABLE",
+      );
+    });
+
+    it("a reversal on a product with no stock is 409 LANDED_COST_UNPLACEABLE, nothing written", async () => {
+      await refused(
+        { id: "a", stock: 0, avg: 50 },
+        landed({ costValue: D(-48), landedReversal: true }),
+        409,
+        "LANDED_COST_UNPLACEABLE",
+      );
+    });
+
+    it("a negative value without landedReversal stays a 400; landedReversal never makes 0 valid", async () => {
+      await refused(AVCO4, landed({ costValue: D(-48) }), 400);
+      await refused(AVCO4, landed({ costValue: D(0), landedReversal: true }), 400);
+    });
+
     it("a refused row in a batch writes none of the batch's rows", async () => {
       const { tx } = makeTx([{ id: "a", stock: 4, avg: 50 }]);
       await expect(

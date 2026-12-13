@@ -129,9 +129,15 @@ describeDb("W-1483 P5: landedCostTrueUp (real Postgres)", () => {
     from: string,
     to: string,
     excludeTobacco?: boolean,
+    productId?: string,
   ): Promise<number> =>
     ctx.run(tenantId, () =>
-      landedCostTrueUp(prisma.forTenant(), { from: day(from), to: day(to), excludeTobacco }),
+      landedCostTrueUp(prisma.forTenant(), {
+        from: day(from),
+        to: day(to),
+        excludeTobacco,
+        productId,
+      }),
     );
 
   it("sums a posting and a reversal signed: 72.00 and -10.00 give 62.00", async () => {
@@ -169,5 +175,21 @@ describeDb("W-1483 P5: landedCostTrueUp (real Postgres)", () => {
     await post(b, b.plain, 99, "2026-06-10");
     expect(await read(a.tenantId, "2026-06-01", "2026-06-30")).toBe(0);
     expect(await read(b.tenantId, "2026-06-01", "2026-06-30")).toBe(99);
+  }, 60_000);
+
+  it("W-2036 T21: one product's true-up never reads another product's rows (wrong: 80.00)", async () => {
+    const s = await seed("prod");
+    await post(s, s.plain, 72, "2026-06-10");
+    await post(s, s.tobacco, 8, "2026-06-10");
+    expect(await read(s.tenantId, "2026-06-01", "2026-06-30", false, s.plain)).toBe(72);
+    expect(await read(s.tenantId, "2026-06-01", "2026-06-30", false, s.tobacco)).toBe(8);
+  }, 60_000);
+
+  it("W-2036 T21: a product id from another tenant reads 0 there, never that tenant's money (L-305)", async () => {
+    const a = await seed("prod-iso-a");
+    const b = await seed("prod-iso-b");
+    await post(b, b.plain, 99, "2026-06-10");
+    expect(await read(a.tenantId, "2026-06-01", "2026-06-30", false, b.plain)).toBe(0);
+    expect(await read(b.tenantId, "2026-06-01", "2026-06-30", false, b.plain)).toBe(99);
   }, 60_000);
 });

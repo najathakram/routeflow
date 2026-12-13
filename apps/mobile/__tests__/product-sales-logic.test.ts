@@ -112,6 +112,7 @@ describe("productSalesMarginText (T12)", () => {
     margin: 13,
     marginFraction: 0.52,
     uncostedLines: 0,
+    landedCostTrueUp: 0,
     ...o,
   });
   it("is null when the margin key is absent", () => {

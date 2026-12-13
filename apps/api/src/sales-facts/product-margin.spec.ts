@@ -62,29 +62,44 @@ describe("windowMarginOf (W-1498 T5)", () => {
       issueDate: new Date("2026-06-11T00:00:00Z"),
     });
     const lookup = (d: Date) => (d.getTime() === costed.issueDate.getTime() ? 1.2 : null);
-    expect(windowMarginOf([costed, uncosted], null, lookup)).toEqual({
+    expect(windowMarginOf([costed, uncosted], null, lookup, 0)).toEqual({
       costedGross: 25,
       costOfSale: 12,
       margin: 13,
       marginFraction: 0.52,
       uncostedLines: 1,
+      landedCostTrueUp: 0,
     });
   });
 
   it("no costed lines -> zeros, null fraction", () => {
-    expect(windowMarginOf([fact()], null, () => null)).toEqual({
+    expect(windowMarginOf([fact()], null, () => null, 0)).toEqual({
       costedGross: 0,
       costOfSale: 0,
       margin: 0,
       marginFraction: null,
       uncostedLines: 1,
+      landedCostTrueUp: 0,
     });
-    expect(windowMarginOf([], null, () => 1)).toEqual({
+    expect(windowMarginOf([], null, () => 1, 0)).toEqual({
       costedGross: 0,
       costOfSale: 0,
       margin: 0,
       marginFraction: null,
       uncostedLines: 0,
+      landedCostTrueUp: 0,
+    });
+  });
+
+  it("W-2036 T21: the product's landed-cost true-up is in costOfSale and the margin, and on its own field (wrong: 12.00)", () => {
+    const costed = fact({ lineId: "a" });
+    expect(windowMarginOf([costed], null, () => 1.2, 72)).toEqual({
+      costedGross: 25,
+      costOfSale: 84,
+      margin: -59,
+      marginFraction: -2.36,
+      uncostedLines: 0,
+      landedCostTrueUp: 72,
     });
   });
 });
