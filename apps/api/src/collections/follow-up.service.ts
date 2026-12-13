@@ -1,15 +1,17 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
-import {
-  CONTACT_CHANNEL_VALUES,
-  type CollectionOutcomeValue,
-  type ContactChannelValue,
-} from "@routeflow/types";
+import type { CollectionOutcomeValue, ContactChannelValue } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 
 /** Matches the raw CHECK "CollectionEntry_note_length". */
 export const COLLECTION_NOTE_MAX = 1000;
-export const CONTACT_CHANNELS = CONTACT_CHANNEL_VALUES;
+// A type-only import: the API never value-imports @routeflow/types (compiled-API boot guard). Parity is pinned in the spec.
+export const CONTACT_CHANNELS = [
+  "CALL",
+  "EMAIL",
+  "SMS",
+  "VISIT",
+] as const satisfies readonly ContactChannelValue[];
 /** The outcomes a contact can carry; the payment answers (RECEIVED...) belong to W-1490. */
 export const CONTACT_OUTCOMES = [
   "NO_ANSWER",
