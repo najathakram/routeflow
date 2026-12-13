@@ -105,9 +105,13 @@ export interface POLineItem {
   pieces: string;
   /** W-1756: an edited line's stored row (with its product), so the preview is what the server saves. */
   stored?: (StoredPOLineRow & { productId: string }) | null;
+  /** W-2080: a stable id for a row of the Create form, so per-row state survives a removed row above it. */
+  uid?: string;
 }
 
+let lineUid = 0;
 export const emptyPOLine = (): POLineItem => ({
+  uid: `po-line-${++lineUid}`,
   productId: "",
   qty: "",
   unitCost: "",

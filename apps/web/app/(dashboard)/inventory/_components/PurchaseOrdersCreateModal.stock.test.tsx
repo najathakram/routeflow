@@ -54,7 +54,12 @@ function mount() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <CreatePOModal suppliers={suppliers} products={products} onClose={() => {}} />
+      <CreatePOModal
+        suppliers={suppliers}
+        products={products}
+        onClose={() => {}}
+        defaultSupplierId="s1"
+      />
     </QueryClientProvider>,
   );
 }
