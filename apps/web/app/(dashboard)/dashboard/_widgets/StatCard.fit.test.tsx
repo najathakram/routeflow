@@ -28,12 +28,21 @@ describe.each([
   ["stacked", true],
 ])("StatCard %s layout: a long money figure", (_name, stacked) => {
   it("is kept on one line and shrunk to its column, not truncated", () => {
-    fakeWidths(100, 200);
+    fakeWidths(100, 150);
     render(<StatCard stacked={stacked} label="Total" value="$12,345,678.90" />);
     const figure = screen.getByText("$12,345,678.90");
     expect(figure.style.whiteSpace).toBe("nowrap");
-    expect(figure.style.fontSize).toBe("12px");
+    expect(figure.style.fontSize).toBe("16px");
     expect(figure.className).not.toMatch(/truncate|ellipsis|overflow-hidden/);
+  });
+
+  it("never goes below 14px: past that it wraps inside the card instead", () => {
+    fakeWidths(100, 200);
+    render(<StatCard stacked={stacked} label="Total" value="$12,345,678.90" />);
+    const figure = screen.getByText("$12,345,678.90");
+    expect(figure.style.fontSize).toBe("14px");
+    expect(figure.style.whiteSpace).toBe("");
+    expect(figure.style.overflowWrap).toBe("anywhere");
   });
 
   it("keeps its normal size when it already fits", () => {
@@ -49,4 +58,36 @@ it("leaves a multi-word value to wrap as before", () => {
   const figure = screen.getByText("Acme Foods Wholesale");
   expect(figure.style.whiteSpace).toBe("");
   expect(figure.style.fontSize).toBe("");
+});
+
+it("clears the fit when the value turns into several words", () => {
+  fakeWidths(100, 150);
+  const { rerender } = render(<StatCard label="Next stop" value="Bobsmarketplace" />);
+  expect(screen.getByText("Bobsmarketplace").style.fontSize).toBe("16px");
+  rerender(<StatCard label="Next stop" value="Acme Foods Wholesale" />);
+  const figure = screen.getByText("Acme Foods Wholesale");
+  expect(figure.style.whiteSpace).toBe("");
+  expect(figure.style.fontSize).toBe("");
+});
+
+describe.each([
+  ["default", false],
+  ["stacked", true],
+])("StatCard %s layout: a note", (_name, stacked) => {
+  it("sits below the figure, outside the fitted figure, so its words never stop the fit", () => {
+    fakeWidths(100, 150);
+    render(
+      <StatCard
+        stacked={stacked}
+        label="Stock"
+        value="$12,345,678.90"
+        note="What your stock cost"
+      />,
+    );
+    const figure = screen.getByText("$12,345,678.90");
+    const note = screen.getByText("What your stock cost");
+    expect(figure.style.fontSize).toBe("16px");
+    expect(figure.contains(note)).toBe(false);
+    expect(figure.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
 });
