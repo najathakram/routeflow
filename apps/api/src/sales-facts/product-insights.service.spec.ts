@@ -697,7 +697,48 @@ describe("ProductInsightsService (#2118)", () => {
         margin: 13,
         marginFraction: 0.52,
         uncostedLines: 1,
+        landedCostTrueUp: 0,
       });
+    });
+
+    it("W-2036 T21: 6 invoiced at 50 and 72.00 posted to COGS: costOfSale 372.00, landedCostTrueUp 72.00, read for THIS product on the issueDate window (wrong: 300.00)", async () => {
+      prisma.invoice.findMany.mockResolvedValueOnce([
+        inv(2, { items: [tenPieces("l1", 600, { qty: D(6), pieces: 6 })] }),
+      ]);
+      prisma.stockMovement.findMany.mockResolvedValue([
+        { productId: "p1", effectiveAt: new Date("2026-07-01T00:00:00Z"), avgCostAfter: D(50) },
+      ]);
+      prisma.product.findMany.mockResolvedValue([]);
+      prisma.purchaseOrderChargePosting.findMany.mockResolvedValue([{ toCogs: D("72.00") }]);
+
+      const res = await service.getProductInsights(
+        "p1",
+        { from: "2026-07-01", to: "2026-07-31" },
+        { costVisible: true },
+      );
+
+      expect(res.totals.margin).toMatchObject({
+        costOfSale: 372,
+        landedCostTrueUp: 72,
+        margin: 228,
+      });
+      expect(prisma.purchaseOrderChargePosting.findMany).toHaveBeenCalledTimes(1);
+      const where = prisma.purchaseOrderChargePosting.findMany.mock.calls[0][0].where;
+      expect(where.productId).toBe("p1"); // never another product's rows
+      expect(where.effectiveAt).toEqual({
+        gte: new Date("2026-07-01T00:00:00Z"),
+        lte: new Date("2026-07-31T23:59:59.999Z"),
+      });
+    });
+
+    it("W-2036: a viewer without cost makes no true-up read", async () => {
+      prisma.invoice.findMany.mockResolvedValueOnce([inv(2, { items: [tenPieces("l1", 25)] })]);
+      await service.getProductInsights(
+        "p1",
+        { from: "2026-07-01", to: "2026-07-31" },
+        { costVisible: false },
+      );
+      expect(prisma.purchaseOrderChargePosting.findMany).not.toHaveBeenCalled();
     });
 
     it("T5: without cost there is no margin key on totals and no cost read", async () => {

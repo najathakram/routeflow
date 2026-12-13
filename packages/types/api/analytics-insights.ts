@@ -136,6 +136,8 @@ export interface ProductInsightsMargin {
   marginFraction: number | null;
   /** Lines in the window with no known piece cost or no known piece count. */
   uncostedLines: number;
+  /** W-2036: landed-cost true-up (freight, duty and fees on goods already sold) in the window; inside costOfSale. */
+  landedCostTrueUp: number;
 }
 
 export interface ProductInsightsLastSale {

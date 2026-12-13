@@ -8,6 +8,8 @@ import type {
   ProductInsightsResponse,
   ProductSalesPage,
 } from "@routeflow/types";
+import { landedCostTrueUp } from "../common/landed-cost-true-up";
+import { PrismaService } from "../prisma/prisma.service";
 import { roundQty } from "../common/invoiced-sales";
 import { CSV_BOM, csvRow } from "../common/csv";
 import {
@@ -166,7 +168,10 @@ const fileToken = (s: string) => s.replace(/[^A-Za-z0-9_-]+/g, "-").slice(0, 40)
  */
 @Injectable()
 export class ProductInsightsService {
-  constructor(private readonly facts: SalesFactsService) {}
+  constructor(
+    private readonly facts: SalesFactsService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   /** Tenant, product (404 when missing) and zone — the first round trip of every endpoint. */
   private async context(productId: string) {
@@ -245,10 +250,21 @@ export class ProductInsightsService {
     // window equals it today; the filter keeps that true if bucket alignment ever widens it).
     const inside = this.facts.issueWindow(range.fromDay, range.toDay);
     const windowLines = lines.filter((f) => f.issueDate >= inside.gte && f.issueDate < inside.lt);
-    const lookup = await this.facts.pieceCostLookup(tenantId, product.id, inside.gte, inside.lt);
+    const [lookup, trueUp] = await Promise.all([
+      this.facts.pieceCostLookup(tenantId, product.id, inside.gte, inside.lt),
+      // W-2036: the true-up takes an inclusive end; the issueDate window's is exclusive.
+      landedCostTrueUp(this.prisma.forTenant(), {
+        from: inside.gte,
+        to: new Date(inside.lt.getTime() - 1),
+        productId: product.id,
+      }),
+    ]);
     return {
       ...res,
-      totals: { ...res.totals, margin: windowMarginOf(windowLines, productPackNow, lookup) },
+      totals: {
+        ...res.totals,
+        margin: windowMarginOf(windowLines, productPackNow, lookup, trueUp),
+      },
     };
   }
 
