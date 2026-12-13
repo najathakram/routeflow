@@ -7,6 +7,10 @@ import { render, screen, fireEvent, within } from "@testing-library/react";
 import { PurchaseOrdersEditModal } from "./PurchaseOrdersEditModal";
 import { PurchaseOrderReadOnlyLines } from "./PurchaseOrderReadOnlyLines";
 import type { PurchaseOrder } from "./purchase-orders-shared";
+import { bulkRemove, bulkSetQuantity, type EditLine } from "./purchase-orders-edit";
+import { unitWords } from "@routeflow/pricing";
+
+const UW = unitWords();
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -29,7 +33,10 @@ jest.mock("@/lib/api/products", () => ({
 }));
 
 const suppliers = [{ id: "s1", name: "Acme Supply", isActive: true }];
-const products = [{ id: "p1", name: "Widget", sku: "W-1", unitsPerBox: null }];
+const products = [
+  { id: "p1", name: "Widget", sku: "W-1", unitsPerBox: null },
+  { id: "p2", name: "Cola 24", sku: "C-24", unitsPerBox: 24 },
+];
 const item = (id: string, received = "0") => ({
   id,
   productId: "p1",
@@ -51,6 +58,17 @@ const make = (status = "SENT", received = "0"): PurchaseOrder =>
     vendorBill: null,
     items: [item("i1"), item("i2"), item("i3", received)],
   }) as unknown as PurchaseOrder;
+const boxedItem = (id: string, extra: Record<string, unknown> = {}) => ({
+  id,
+  productId: "p2",
+  qtyOrdered: "48",
+  qtyReceived: "0",
+  unitCost: "0.5",
+  sku: null,
+  ...extra,
+});
+const withItems = (items: unknown[], status = "SENT") =>
+  ({ ...make(status), items }) as unknown as PurchaseOrder;
 const open = (p: PurchaseOrder, onClose = jest.fn()) => {
   mockDetail = p;
   render(
@@ -70,7 +88,7 @@ const quantities = () =>
 const bar = () => screen.getByRole("region", { name: "Bulk actions" });
 const setQuantity = (n: string) => {
   fireEvent.click(within(bar()).getByRole("button", { name: "Set quantity" }));
-  fireEvent.change(screen.getByLabelText("Quantity for the selected lines"), {
+  fireEvent.change(within(bar()).getByLabelText("Quantity"), {
     target: { value: n },
   });
   fireEvent.click(within(bar()).getByRole("button", { name: "Apply" }));
@@ -110,12 +128,12 @@ describe("bulk bar on the purchase order lines", () => {
     ).toBeInTheDocument();
   });
 
-  it("refuses a quantity that is not above zero and changes nothing", () => {
+  it("refuses a quantity under the editor minimum and changes nothing", () => {
     open(make());
     pick(1);
     setQuantity("0");
     expect(quantities()).toEqual([10, 10, 10]);
-    expect(screen.getByText("Enter a quantity above zero.")).toBeInTheDocument();
+    expect(screen.getByText("Enter a quantity of at least 0.001.")).toBeInTheDocument();
   });
 
   it("Remove takes the selected lines out, and Cancel then Discard saves nothing", () => {
@@ -133,7 +151,7 @@ describe("bulk bar on the purchase order lines", () => {
 
   it("Remove never empties the order: the last line stays and is counted", () => {
     open(make());
-    fireEvent.click(screen.getByLabelText("Select all lines"));
+    fireEvent.click(screen.getByLabelText("Select all"));
     fireEvent.click(within(bar()).getByRole("button", { name: "Remove" }));
     expect(quantities()).toEqual([10]);
     expect(
@@ -143,7 +161,7 @@ describe("bulk bar on the purchase order lines", () => {
 
   it("select all selects every line; Clear empties the selection and hides the bar", () => {
     open(make());
-    fireEvent.click(screen.getByLabelText("Select all lines"));
+    fireEvent.click(screen.getByLabelText("Select all"));
     expect(within(bar()).getByText("3 selected")).toBeInTheDocument();
     fireEvent.click(within(bar()).getByRole("button", { name: "Clear" }));
     expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
@@ -174,6 +192,95 @@ describe("bulk bar on the purchase order lines", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("boxed Set quantity: boxes set, pieces cleared, Save sends boxes with the cost per box unchanged", () => {
+    open(withItems([item("i1"), boxedItem("b1", { qtyOrdered: "51" })]));
+    pick(2);
+    setQuantity("5");
+    expect(screen.getByLabelText(UW.pack.other)).toHaveValue(5);
+    expect(screen.getByLabelText(`Extra ${UW.base.lowerOther}`)).toHaveValue(0);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const boxed = mockMutate.mock.calls[0][0].items[1];
+    expect(boxed).toMatchObject({ packSize: 24, caseCost: 12, cases: 5, loosePieces: 0 });
+    expect(boxed.cases * boxed.packSize).toBe(120);
+  });
+
+  it("2.5 is skipped and counted on a boxed line and applied on a per-piece line", () => {
+    open(withItems([item("i1"), boxedItem("b1")]));
+    pick(1);
+    pick(2);
+    setQuantity("2.5");
+    expect(screen.getByLabelText("Quantity")).toHaveValue(2.5);
+    expect(screen.getByLabelText(UW.pack.other)).toHaveValue(2);
+    expect(
+      screen.getByText("1 line skipped: a boxed line takes a whole number of boxes."),
+    ).toBeInTheDocument();
+  });
+
+  it("Remove keeps arrived lines and counts them, one and many", () => {
+    open(withItems([item("i1"), item("i2", "8"), item("i3", "8")], "PARTIAL"));
+    pick(1);
+    pick(2);
+    fireEvent.click(within(bar()).getByRole("button", { name: "Remove" }));
+    expect(quantities()).toEqual([10, 10]);
+    expect(
+      screen.getByText("1 line skipped: a line that has arrived can't be removed."),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Select all"));
+    fireEvent.click(within(bar()).getByRole("button", { name: "Remove" }));
+    expect(quantities()).toEqual([10, 10]);
+    expect(
+      screen.getByText("2 lines skipped: a line that has arrived can't be removed."),
+    ).toBeInTheDocument();
+  });
+
+  it("the stored pack wins over the product's current pack", () => {
+    open(
+      withItems(
+        [boxedItem("b1", { packSize: 12, qtyOrdered: "48", qtyReceived: "30" })],
+        "PARTIAL",
+      ),
+    );
+    pick(1);
+    setQuantity("2"); // 2 x 12 = 24 pieces is under the 30 that arrived (2 x 24 would not be)
+    expect(screen.getByLabelText(UW.pack.other)).toHaveValue(4);
+    expect(
+      screen.getByText("1 line skipped: the quantity is below what already arrived."),
+    ).toBeInTheDocument();
+    setQuantity("3"); // 36 pieces
+    expect(screen.getByLabelText(UW.pack.other)).toHaveValue(3);
+  });
+
+  it("the bar refuses a non-finite number, and a result over the editor maximum is skipped", () => {
+    open(withItems([item("i1"), boxedItem("b1")]));
+    pick(1);
+    setQuantity("1e400");
+    expect(screen.getByText("Enter a quantity of at least 0.001.")).toBeInTheDocument();
+    expect(quantities()).toEqual([10]);
+    fireEvent.change(within(bar()).getByLabelText("Quantity"), { target: { value: "10000000" } });
+    fireEvent.click(within(bar()).getByRole("button", { name: "Apply" }));
+    expect(quantities()).toEqual([10]);
+    expect(
+      screen.getByText("1 line skipped: the quantity is more than a line can hold."),
+    ).toBeInTheDocument();
+  });
+
+  it("the bar's Quantity box is labelled, and says boxed lines take whole boxes", () => {
+    open(withItems([item("i1"), boxedItem("b1")]));
+    pick(1);
+    fireEvent.click(within(bar()).getByRole("button", { name: "Set quantity" }));
+    expect(within(bar()).getByText("Quantity")).toBeInTheDocument();
+    expect(screen.queryByText("Boxed lines take this as whole boxes.")).toBeNull();
+    pick(2);
+    expect(screen.getByText("Boxed lines take this as whole boxes.")).toBeInTheDocument();
+  });
+
+  it("select all has its own visible text, and the Line Items title is not a tick box", () => {
+    open(make());
+    expect(screen.getByText("Select all")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Line Items"));
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+  });
+
   it("not editing (the read-only lines): no checkboxes and no bar", () => {
     render(
       <PurchaseOrderReadOnlyLines
@@ -185,5 +292,68 @@ describe("bulk bar on the purchase order lines", () => {
     );
     expect(screen.queryByRole("checkbox")).toBeNull();
     expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+  });
+});
+
+describe("the four skip sentences read right at 1 and at 2", () => {
+  const line = (over: Partial<EditLine> = {}): EditLine => ({
+    id: "x",
+    productId: "p1",
+    qty: "10",
+    unitCost: "3",
+    boxes: "",
+    pieces: "",
+    received: 0,
+    ...over,
+  });
+  const all = (n: number) => new Set(Array.from({ length: n }, (_, i) => i));
+  const pack = (id: string) => (id === "p2" ? 24 : 0);
+  const cases: [string, (n: number) => { skipped: string[] }, string][] = [
+    [
+      "whole boxes",
+      (n) =>
+        bulkSetQuantity(
+          Array.from({ length: n }, () => line({ productId: "p2" })),
+          all(n),
+          2.5,
+          pack,
+        ),
+      "a boxed line takes a whole number of boxes",
+    ],
+    [
+      "below arrived",
+      (n) =>
+        bulkSetQuantity(
+          Array.from({ length: n }, () => line({ received: 8 })),
+          all(n),
+          5,
+          pack,
+        ),
+      "the quantity is below what already arrived",
+    ],
+    [
+      "too big",
+      (n) =>
+        bulkSetQuantity(
+          Array.from({ length: n }, () => line()),
+          all(n),
+          10_000_000,
+          pack,
+        ),
+      "the quantity is more than a line can hold",
+    ],
+    [
+      "arrived on remove",
+      (n) =>
+        bulkRemove(
+          Array.from({ length: n }, () => line({ received: 8 })),
+          all(n),
+        ),
+      "a line that has arrived can't be removed",
+    ],
+  ];
+  it.each(cases)("%s", (_n, run, why) => {
+    expect(run(1).skipped).toEqual([`1 line skipped: ${why}.`]);
+    expect(run(2).skipped).toEqual([`2 lines skipped: ${why}.`]);
   });
 });
