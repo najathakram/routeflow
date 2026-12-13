@@ -88,22 +88,19 @@ export function redactMovementsPage<T extends { data: object[] }>(
   } as T & { costVisible: boolean };
 }
 
-/** 403 for a purchase order write that needs the items' costs from a caller who may not see cost. Nothing is written. */
-export const COST_NEEDED_FOR_ITEMS =
-  "You need cost permission to change the items on this purchase order. Ask an admin.";
-export const costNeededForItems = (): ForbiddenException =>
+const costNeeded = (message: string): ForbiddenException =>
   new ForbiddenException({
     statusCode: 403,
     code: API_ERROR_CODES.PERMISSION_DENIED,
-    message: COST_NEEDED_FOR_ITEMS,
+    message,
     groups: ["PRICING"],
   });
 
+/** 403 for a purchase order write that needs the items' costs from a caller who may not see cost. Nothing is written. */
+export const COST_NEEDED_FOR_ITEMS =
+  "You need cost permission to change the items on this purchase order. Ask an admin.";
+export const costNeededForItems = (): ForbiddenException => costNeeded(COST_NEEDED_FOR_ITEMS);
+
 /** 403 for a document that prints cost (the PO PDF and email) asked for by a caller who may not see cost. */
 export const costNeededForDocument = (): ForbiddenException =>
-  new ForbiddenException({
-    statusCode: 403,
-    code: API_ERROR_CODES.PERMISSION_DENIED,
-    message: "You need cost permission to print or email this purchase order. Ask an admin.",
-    groups: ["PRICING"],
-  });
+  costNeeded("You need cost permission to print or email this purchase order. Ask an admin.");
