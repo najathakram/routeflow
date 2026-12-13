@@ -328,9 +328,14 @@ describeDb(
       // Month M: move that notice to the previous month, as if it had been written then.
       const [first] = await noticesFor(ret.id);
       const prevPeriod = prevMid.toISOString().slice(0, 7);
-      await raw.auditLog.update({
-        where: { id: first.id },
-        data: { createdAt: prevMid, meta: { ...(first.meta as object), period: prevPeriod } },
+      // The audit table is append-only (W-2006): re-create the row with the same id, moved to last month.
+      await raw.auditLog.delete({ where: { id: first.id } });
+      await raw.auditLog.create({
+        data: {
+          ...first,
+          createdAt: prevMid,
+          meta: { ...(first.meta as object), period: prevPeriod },
+        },
       });
       const countIn = (from: Date, toExclusive: Date) =>
         tenantCtx.run(tenantId, () =>

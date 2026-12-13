@@ -1252,5 +1252,8 @@ describe("R33: every row of the owner's list has a home", () => {
       await screen.findByRole("heading", { name: "Configuration snapshots" }),
     ).toBeInTheDocument(); // 28
     expect(screen.getByRole("heading", { name: "Audit log" })).toBeInTheDocument(); // 29
+    expect(
+      await screen.findByText("Internal counter pickup records are not listed here."),
+    ).toBeInTheDocument(); // W-2006
   });
 });

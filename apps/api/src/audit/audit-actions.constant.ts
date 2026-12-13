@@ -5,6 +5,13 @@
  * The values are dotted lowercase, like the existing `counter-sale.price-edited`, and deliberately NOT the same
  * word as an API error code: api-error-codes-parity.spec.ts fails on a bare error-code literal anywhere else.
  */
+/**
+ * The counter pickup's work row: an AuditLog row that holds the hand-over's working details, not a history entry.
+ * Kept out of AUDIT_ACTIONS on purpose (never an Activity action; hidden from the back office lists). The one
+ * writer is pickup-complete.service.ts; the database lets only its `meta` change (W-2006).
+ */
+export const PICKUP_CLAIM_ACTION = "PICKUP_COMPLETE_CLAIM";
+
 export const AUDIT_ACTIONS = {
   /** W-965 (SA-1137): a regulated SALE whose inherited date fell in a LOCKED month booked into the current one; meta {invoiceId, categoryId, originalPeriod, bookedPeriod, rows}. One row per routed (invoice, category), in the writer's own transaction. */
   REGULATED_SALE_BOOKED_LATE: "regulated.sale_booked_late",

@@ -15,6 +15,7 @@ import { mayCompleteAtCounter, roundMoney, confirmedRemaining } from "@routeflow
 import type { PickupCompleteResponse, PickupEmailOutcome } from "@routeflow/types";
 import { OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { PICKUP_CLAIM_ACTION } from "../../audit/audit-actions.constant";
 import { assertOrderReviewed } from "../offline/order-review-gate";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../../common/db-locks";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -520,7 +521,7 @@ export class PickupCompleteService {
       return undefined;
     const tenantId = user.tenantId;
     const claim = await this.prisma.forTenant().auditLog.findFirst({
-      where: { tenantId, entityType: "Order", entityId: orderId, action: "PICKUP_COMPLETE_CLAIM" },
+      where: { tenantId, entityType: "Order", entityId: orderId, action: PICKUP_CLAIM_ACTION },
       orderBy: { createdAt: "asc" },
       select: { id: true, meta: true },
     });
@@ -593,7 +594,7 @@ export class PickupCompleteService {
             tenantId: user.tenantId,
             entityType: "Order",
             entityId: orderId,
-            action: "PICKUP_COMPLETE_CLAIM",
+            action: PICKUP_CLAIM_ACTION,
           },
           orderBy: { createdAt: "asc" },
         });
@@ -602,7 +603,7 @@ export class PickupCompleteService {
             data: {
               tenantId: user.tenantId,
               userId: user.sub,
-              action: "PICKUP_COMPLETE_CLAIM",
+              action: PICKUP_CLAIM_ACTION,
               entityType: "Order",
               entityId: orderId,
               meta: { idempotencyKey: key, bodyHash },
@@ -671,7 +672,7 @@ export class PickupCompleteService {
   /** The `completionAt` on this order's claim row (a replay judged before its claim), or null. */
   private async claimCompletionAt(orderId: string): Promise<Date | null> {
     const claim = await this.prisma.forTenant().auditLog.findFirst({
-      where: { entityType: "Order", entityId: orderId, action: "PICKUP_COMPLETE_CLAIM" },
+      where: { entityType: "Order", entityId: orderId, action: PICKUP_CLAIM_ACTION },
       orderBy: { createdAt: "asc" },
       select: { meta: true },
     });

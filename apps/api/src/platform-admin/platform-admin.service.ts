@@ -132,6 +132,7 @@ import { UpdateTenantClassDto } from "./dto/update-tenant-class.dto";
 import { classifyRows, listTenantsByBucket, tenantBucketWire } from "./tenant-bucket-list";
 import type { TenantBucketResult } from "../billing/tenant-bucket";
 import { AuditService } from "../audit/audit.service";
+import { PICKUP_CLAIM_ACTION } from "../audit/audit-actions.constant";
 import {
   AdminAuditAction,
   ADMIN_AUDIT_ENTITY,
@@ -3042,7 +3043,8 @@ export class PlatformAdminService {
     limit = 50,
   ) {
     const skip = (page - 1) * limit;
-    const where: Record<string, unknown> = {};
+    // The counter pickup's work row is not an audit entry: never listed or counted, even when asked for by name.
+    const where: Record<string, unknown> = { NOT: { action: PICKUP_CLAIM_ACTION } };
     if (filters.tenantId) where.tenantId = filters.tenantId;
     if (filters.action) where.action = filters.action;
     if (filters.entityType) where.entityType = filters.entityType;

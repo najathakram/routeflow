@@ -425,9 +425,12 @@ describeDb("SA-727 counter refund: a return resolution, real Postgres", () => {
     expect(codeOf(await fail(refund(s, r.id, "CARD", 30)))).toBe("RETURN_ALREADY_RESOLVED");
     expect(await auditRows(s)).toHaveLength(1);
     // SA-740r: the COLUMN is the tender of record, so a replay trusts it even when the audit meta lost its tender
-    await prisma.auditLog.updateMany({
-      where: { tenantId: s.tenantId, action: "inline_return.refund" },
-      data: { meta: { amount: 40 } },
+    // The audit table is append-only (W-2006): re-create the rows with the same ids and a meta that lost its tender.
+    const refundRows = { tenantId: s.tenantId, action: "inline_return.refund" };
+    const refunded = await prisma.auditLog.findMany({ where: refundRows });
+    await prisma.auditLog.deleteMany({ where: refundRows });
+    await prisma.auditLog.createMany({
+      data: refunded.map((r) => ({ ...r, meta: { amount: 40 } })),
     });
     await expect(refund(s, r.id, "CARD", 40)).resolves.toMatchObject({ refundTender: "CARD" });
     expect(codeOf(await fail(refund(s, r.id, "CASH", 40)))).toBe("RETURN_ALREADY_RESOLVED");

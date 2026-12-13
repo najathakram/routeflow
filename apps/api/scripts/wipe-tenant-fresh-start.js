@@ -5,13 +5,14 @@
 //        TenantAddon, SystemConfig, User (operator login), UserPreference,
 //        StaffRole + SurfaceLayout (W-1496 T3a: roles and saved layouts survive a wipe; not in NUKE_MODELS),
 //        Driver, MileageRate, BuyerAccount + BuyerRefreshToken (platform-shared,
-//        only the link to this tenant's customers is severed via CustomerLink).
+//        only the link to this tenant's customers is severed via CustomerLink),
+//        audit logs (append-only since W-2006: AUDIT_KEPT_NOTICE below says what that means).
 //
 // DELETES: every transactional + master-data row scoped to the tenant —
 //          customers, products, orders, routes, runs, deliveries, invoices,
 //          payments, credit notes, returns, expenses, suppliers, purchases,
 //          vendor bills, estimates, recurring invoices, buyer favorites,
-//          buyer merge requests, customer links, audit logs, messages,
+//          buyer merge requests, customer links, messages,
 //          payment counters, device tokens, refresh tokens, password reset
 //          tokens, driver locations.
 //
@@ -102,7 +103,6 @@ const NUKE_MODELS = [
   "customerComment",
   "customerDocument",
   "customerAddress",
-  "auditLog",
   "message",
   "customerLink",
   "buyerFavorite",
@@ -195,6 +195,9 @@ function printCounts(rows) {
   console.log(`  TOTAL ROWS TO DELETE: ${total}`);
   return total;
 }
+
+const AUDIT_KEPT_NOTICE =
+  "Audit history is kept. Old entries stay in Activity and can name customers, orders and invoices that are gone. The stock reset screen may still show the last reset. This does not complete a request to delete personal data: follow docs/runbooks/audit-log-guard.md.";
 
 async function confirm(slugToType, what = "the tenant slug") {
   return new Promise((resolve) => {
@@ -412,6 +415,7 @@ async function nuke(tenantId) {
   console.log("Row counts in nuke scope:");
   const rows = await countAll(tenant.id);
   const total = printCounts(rows);
+  console.log(`\n${AUDIT_KEPT_NOTICE}`);
 
   if (!execute) {
     console.log("\nDry-run complete. Re-run with --execute to actually delete.");
@@ -425,6 +429,7 @@ async function nuke(tenantId) {
     return;
   }
 
+  console.log(`\n${AUDIT_KEPT_NOTICE}`);
   const ok = await confirm(slug);
   if (!ok) {
     console.log("\nAborted.");

@@ -1,6 +1,7 @@
 import { auditReadableActions, isInterceptorAction, toHistoryFields } from "./audit-history-fields";
 import { LEGACY_AUDIT_ADAPTERS } from "./audit-legacy-adapters";
 import { AUDIT_EVENT_REGISTRY } from "./audit-event-registry";
+import { PICKUP_CLAIM_ACTION } from "./audit-actions.constant";
 
 /**
  * W-1504 PR-7a (R12; T31 without the adapter table, which is PR-7b): a v1 row is returned as stored; a row written
@@ -98,6 +99,10 @@ describe("toHistoryFields (T31, v1 and unknown rows)", () => {
 });
 
 describe("interceptor rows and the feed's action list", () => {
+  it("the pickup work row is never an Activity action", () => {
+    expect(auditReadableActions()).not.toContain(PICKUP_CLAIM_ACTION);
+  });
+
   it.each(["POST /api/v1/invoices/x/void", "PUT /a", "PATCH /a", "DELETE /a"])(
     "%s is an interceptor row",
     (a) => expect(isInterceptorAction(a)).toBe(true),

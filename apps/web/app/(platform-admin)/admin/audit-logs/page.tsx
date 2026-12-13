@@ -151,6 +151,9 @@ export default function AuditLogsPage() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-white">Audit logs</h1>
         <p className="mt-1 text-sm text-slate-400">Platform-wide activity log</p>
+        <p className="mt-1 text-sm text-slate-400">
+          Internal counter pickup records are not listed here.
+        </p>
       </div>
 
       {/* Filters */}

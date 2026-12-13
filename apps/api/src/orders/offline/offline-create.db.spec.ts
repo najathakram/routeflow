@@ -1225,9 +1225,12 @@ describeDb("SA-1124 PR-1a: offline create mode - real Postgres", () => {
         offline(quoteOf(22, [line(0, 10)])),
       );
       await cancel(first.id);
-      await raw.auditLog.updateMany({
-        where: { entityType: "Order", entityId: first.id, action: "order.cancelled" },
-        data: { meta: { fromStatus: "CONFIRMED" } },
+      // The audit table is append-only (W-2006): re-create the row with the same id and the old meta.
+      const cancelled = { entityType: "Order", entityId: first.id, action: "order.cancelled" };
+      const rows = await raw.auditLog.findMany({ where: cancelled });
+      await raw.auditLog.deleteMany({ where: cancelled });
+      await raw.auditLog.createMany({
+        data: rows.map((r) => ({ ...r, meta: { fromStatus: "CONFIRMED" } })),
       });
       const logged = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
       const stockBefore = await stockOf(w.clean);

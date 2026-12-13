@@ -277,4 +277,24 @@ describe("wipe-tenant-fresh-start.js (#2500), real script, no database", () => {
     expect(at("recipeComponent")).toBeLessThan(at("recipe"));
     expect(at("recipe")).toBeLessThan(at("product"));
   });
+
+  it("W-2006: keeps the audit history and says so in the dry run and before the slug is typed", () => {
+    const code = readFileSync(SCRIPT, "utf8");
+    const body = /const NUKE_MODELS = \[([\s\S]*?)\n\];/.exec(code)?.[1] ?? "";
+    expect(body).not.toContain('"auditLog"');
+    const header = code.slice(0, code.indexOf("// Usage"));
+    expect(/KEEPS:[\s\S]*audit logs[\s\S]*DELETES:/.test(header)).toBe(true);
+    expect(/DELETES:[\s\S]*audit logs/.test(header)).toBe(false);
+    expect(code).toContain(
+      'const AUDIT_KEPT_NOTICE =\n  "Audit history is kept. Old entries stay in Activity and can name customers, orders and invoices that are gone. The stock reset screen may still show the last reset. This does not complete a request to delete personal data: follow docs/runbooks/audit-log-guard.md.";',
+    );
+    const printed = [...code.matchAll(/console\.log\(`\\n\$\{AUDIT_KEPT_NOTICE\}`\)/g)].map(
+      (m) => m.index!,
+    );
+    const dryRun = code.indexOf("Dry-run complete");
+    expect(printed).toHaveLength(2);
+    expect(printed[0]).toBeLessThan(dryRun);
+    expect(printed[1]).toBeGreaterThan(dryRun);
+    expect(printed[1]).toBeLessThan(code.indexOf("await confirm(slug)"));
+  });
 });
