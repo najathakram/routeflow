@@ -206,4 +206,27 @@ describeDb("SA-1551 R2: bookkeeping readers on the one receivables reader (real 
     const { data } = (await as(() => service.getCustomerBalanceSummary())) as any;
     expect(data[0]).toMatchObject({ balance: 20, deliveredNotInvoiced: 20, overdue: 0 });
   });
+
+  it("getCustomerBalanceSummary lists a customer whose only invoice is a reopened no-order DRAFT 120 paid 100 (W-1552)", async () => {
+    const id = await invoice(120, {
+      status: "DRAFT",
+      dueDate: dayStamp(-90), // long past: never aged
+      sentAt: dayStamp(-100),
+      paid: 100,
+    });
+    const report: any = await as(() => service.getArAgingInvoices());
+    expect(report.deliveredNotInvoiced).toBe(20);
+    expect(report.deliveredInvoices).toEqual([expect.objectContaining({ id, balance: 20 })]);
+    expect(report.totals.total).toBe(0);
+    const { data } = (await as(() => service.getCustomerBalanceSummary())) as any;
+    expect(data).toEqual([
+      expect.objectContaining({
+        balance: 20,
+        deliveredNotInvoiced: 20,
+        overdue: 0,
+        invoicedAmount: 120,
+        receivedAmount: 100,
+      }),
+    ]);
+  });
 });

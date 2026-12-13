@@ -146,7 +146,8 @@ describe("SA-1078 account statement (PR-1)", () => {
       expect.arrayContaining(["DRAFT", "PAID", "VOID", "WRITTEN_OFF"]),
     );
     expect(where.OR[1].status).toBe("DRAFT");
-    expect([...where.OR[1].order.status.in].sort()).toEqual(["DELIVERED", "REFUSED"]);
+    expect([...where.OR[1].OR[0].order.status.in].sort()).toEqual(["DELIVERED", "REFUSED"]);
+    expect(where.OR[1].OR[1]).toEqual({ orderId: null, sentAt: { not: null } }); // W-1552: issued no-order draft
   });
 
   it("S6b: a DRAFT the where lets through (its order is delivered) is a row and part of the open balance, at its clamped balance", async () => {

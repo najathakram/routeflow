@@ -185,6 +185,98 @@ describeDb("readReceivables (SA-1551 R1), real Postgres", () => {
     expect(summary.owed).toBe(0);
   });
 
+  it("T6b: a no-order PAID invoice reopened to DRAFT (sentAt kept), raised 100 to 120, is 20.00 delivered-not-invoiced", async () => {
+    const t = await tenant("t6b");
+    const c = await customer(t);
+    const id = await invoice(t, c, 120, {
+      status: "DRAFT",
+      dueDate: day("2026-09-01"), // long past: a DNI row is still never aged
+      sentAt: new Date("2026-11-01T15:00:00.000Z"),
+    });
+    await pay(t, id, 100);
+    const { rows, summary } = await read(t);
+    expect(rows).toEqual([
+      expect.objectContaining({
+        invoiceId: id,
+        kind: "DELIVERED_NOT_INVOICED",
+        balance: 20,
+        bucket: null,
+        depositOverdue: false,
+      }),
+    ]);
+    expect(summary).toEqual(
+      expect.objectContaining({ owed: 0, overdue: 0, deliveredNotInvoiced: 20, openBalance: 20 }),
+    );
+    expect(summary.otherDrafts).toEqual({ count: 0, total: 0 });
+    expect(summary.byBucket).toEqual({ current: 0, b1: 0, b2: 0, b3: 0, b4: 0 });
+    // a second tenant never sees the row
+    const other = await tenant("t6b-other");
+    await customer(other);
+    expect((await read(other)).rows).toEqual([]);
+  });
+
+  it("T6c: a sent no-order invoice voided then unvoided (sentAt kept), 50.00 unpaid, is 50.00 delivered-not-invoiced", async () => {
+    const t = await tenant("t6c");
+    const c = await customer(t);
+    const id = await invoice(t, c, 50, {
+      status: "DRAFT",
+      sentAt: new Date("2026-10-20T15:00:00.000Z"),
+    });
+    const { rows, summary } = await read(t);
+    expect(rows).toEqual([
+      expect.objectContaining({ invoiceId: id, kind: "DELIVERED_NOT_INVOICED", balance: 50 }),
+    ]);
+    expect(summary).toEqual(
+      expect.objectContaining({ owed: 0, deliveredNotInvoiced: 50, openBalance: 50 }),
+    );
+  });
+
+  it("T14b (guard): a no-order DRAFT with sentAt null (never sent, or reverted from SENT) stays OTHER_DRAFT 15", async () => {
+    const t = await tenant("t14b");
+    const c = await customer(t);
+    await invoice(t, c, 15, { status: "DRAFT" });
+    const { rows, summary } = await read(t);
+    expect(rows.map((r) => [r.kind, r.balance])).toEqual([["OTHER_DRAFT", 15]]);
+    expect(summary).toEqual(
+      expect.objectContaining({ owed: 0, deliveredNotInvoiced: 0, openBalance: 0 }),
+    );
+  });
+
+  it("T14c (guard): a DRAFT with sentAt on a CONFIRMED order and one on a PARTIALLY_DELIVERED order stay OTHER_DRAFT", async () => {
+    const t = await tenant("t14c");
+    const c = await customer(t);
+    const sentAt = new Date("2026-11-01T15:00:00.000Z");
+    await invoice(t, c, 30, { status: "DRAFT", orderId: await order(t, c, "CONFIRMED"), sentAt });
+    await invoice(t, c, 40, {
+      status: "DRAFT",
+      orderId: await order(t, c, "PARTIALLY_DELIVERED"),
+      sentAt,
+    });
+    const { rows, summary } = await read(t);
+    expect(rows.map((r) => r.kind)).toEqual(["OTHER_DRAFT", "OTHER_DRAFT"]);
+    expect(summary).toEqual(
+      expect.objectContaining({ owed: 0, deliveredNotInvoiced: 0, openBalance: 0 }),
+    );
+  });
+
+  it("T8c (guard): a tenant-A DRAFT with sentAt whose orderId names tenant B's DELIVERED order stays OTHER_DRAFT", async () => {
+    const a = await tenant("t8ca");
+    const b = await tenant("t8cb");
+    const ca = await customer(a);
+    const cb = await customer(b);
+    const foreignOrder = await order(b, cb, "DELIVERED");
+    const id = await invoice(a, ca, 45, {
+      status: "DRAFT",
+      orderId: foreignOrder,
+      sentAt: new Date("2026-11-01T15:00:00.000Z"),
+    });
+    const { rows, summary } = await read(a);
+    expect(rows).toEqual([expect.objectContaining({ invoiceId: id, kind: "OTHER_DRAFT" })]);
+    expect(summary).toEqual(
+      expect.objectContaining({ owed: 0, deliveredNotInvoiced: 0, openBalance: 0 }),
+    );
+  });
+
   it("T8: reading tenant A never returns tenant B's rows; a customer filter narrows inside the tenant", async () => {
     const a = await tenant("t8a");
     const b = await tenant("t8b");
