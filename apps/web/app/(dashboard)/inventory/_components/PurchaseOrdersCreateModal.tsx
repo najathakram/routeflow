@@ -20,7 +20,7 @@ import {
   type POLineItem,
   type Supplier,
 } from "./purchase-orders-shared";
-import { unitWords } from "@routeflow/pricing";
+import { derivedCaseCost, unitWords } from "@routeflow/pricing";
 
 // U-3a: a PO line carries no per-product label yet, so this prints the default words.
 const UW = unitWords();
@@ -42,6 +42,7 @@ export function CreatePOModal({
   const createPO = useCreatePurchaseOrder();
   const { toast } = useToast();
   const [supplierId, setSupplierId] = React.useState(defaultSupplierId ?? "");
+  const [supplierError, setSupplierError] = React.useState(false);
   const [expectedDate, setExpectedDate] = React.useState("");
   const [notes, setNotes] = React.useState("");
   const [lines, setLines] = React.useState<POLineItem[]>([emptyPOLine()]);
@@ -63,8 +64,39 @@ export function CreatePOModal({
 
   const addLine = () => setLines((l) => [...l, emptyPOLine()]);
   const removeLine = (i: number) => setLines((l) => l.filter((_, idx) => idx !== i));
-  const updateLine = (i: number, field: keyof POLineItem, val: string) =>
-    setLines((l) => l.map((line, idx) => (idx === i ? { ...line, [field]: val } : line)));
+  // W-2080: a row's cost is "filled" from the product's stored average, or "typed" (a typed or cleared cost is final).
+  // A filled cost goes with its product: switching the product clears it, and the effect fills the new one.
+  const costSource = React.useRef(new Map<string, "filled" | "typed">());
+  const updateLine = (i: number, field: keyof POLineItem, val: string) => {
+    const uid = lines[i]?.uid ?? "";
+    const resetFilled =
+      field === "productId" &&
+      costSource.current.get(uid) === "filled" &&
+      val !== lines[i]?.productId;
+    if (field === "unitCost") costSource.current.set(uid, "typed");
+    if (resetFilled) costSource.current.delete(uid);
+    setLines((l) =>
+      l.map((line, idx) =>
+        idx === i ? { ...line, [field]: val, ...(resetFilled ? { unitCost: "" } : {}) } : line,
+      ),
+    );
+  };
+  React.useEffect(() => {
+    if (!stock.data?.size) return;
+    setLines((cur) => {
+      let changed = false;
+      const next = cur.map((line) => {
+        const uid = line.uid ?? "";
+        const avg = stock.data?.get(line.productId)?.averageCost;
+        if (line.unitCost !== "" || costSource.current.has(uid) || !avg || avg <= 0) return line;
+        costSource.current.set(uid, "filled");
+        changed = true;
+        const upb = Number(productById.get(line.productId)?.unitsPerBox ?? 0);
+        return { ...line, unitCost: String(derivedCaseCost(avg, upb)) };
+      });
+      return changed ? next : cur;
+    });
+  }, [stock.data, productById, lines]);
 
   const total = lines.reduce(
     (sum, l) => sum + resolvePOLineAmounts(l, unitsPerBoxFor(l.productId)).totalCost,
@@ -73,6 +105,11 @@ export function CreatePOModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    // W-2080: the API refuses an order with no supplier, so say so on the field and send nothing.
+    if (!supplierId) {
+      setSupplierError(true);
+      return;
+    }
     const costless = costlessLineIndexes(lines, (l) => unitsPerBoxFor(l.productId));
     setMissingCost(costless);
     if (costless.length > 0) {
@@ -102,7 +139,7 @@ export function CreatePOModal({
 
     createPO.mutate(
       {
-        supplierId: supplierId || undefined,
+        supplierId,
         expectedDate: expectedDate || undefined,
         items,
         notes: notes || undefined,
@@ -140,13 +177,21 @@ export function CreatePOModal({
           <div className={MODAL_BODY}>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <label className="mb-1 block text-xs text-navy">Supplier</label>
+                <label htmlFor="po-supplier" className="mb-1 block text-xs text-navy">
+                  Supplier <span aria-hidden="true">*</span>
+                </label>
                 <select
+                  id="po-supplier"
+                  aria-required="true"
+                  aria-invalid={supplierError || undefined}
                   value={supplierId}
-                  onChange={(e) => setSupplierId(e.target.value)}
+                  onChange={(e) => {
+                    setSupplierId(e.target.value);
+                    setSupplierError(false);
+                  }}
                   className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                 >
-                  <option value="">No supplier</option>
+                  <option value="">Choose a supplier…</option>
                   {suppliers
                     .filter((s) => s.isActive)
                     .map((s) => (
@@ -155,6 +200,11 @@ export function CreatePOModal({
                       </option>
                     ))}
                 </select>
+                {supplierError && (
+                  <p role="alert" className="mt-0.5 text-[11px] text-red-600">
+                    Choose a supplier
+                  </p>
+                )}
               </div>
               <div>
                 <label className="mb-1 block text-xs text-navy">Expected date</label>

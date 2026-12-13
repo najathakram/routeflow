@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { roundMoney } from "@routeflow/pricing";
 import { useRouter } from "next/navigation";
 import { Paperclip, ArrowUp, ArrowDown } from "lucide-react";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
@@ -160,7 +161,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
     // to force here.
     const dto: StandalonePaymentDto<SelectablePaymentMethod> = {
       customerId,
-      totalAmount: total,
+      totalAmount: roundMoney(total),
       method,
       paidAt,
       settledAt: settledAt || undefined,

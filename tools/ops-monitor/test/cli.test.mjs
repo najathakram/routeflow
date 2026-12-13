@@ -614,3 +614,30 @@ test("event link prints the title and refuses a PR that shares no word with it",
     delete env.RF_GH_CMD;
   }
 });
+
+test(
+  "status live: refused while a child is open, named; 0 or finished children pass (W-2074)",
+  T,
+  async () => {
+    const mk = async (title, ...more) => {
+      const r = await rf("item", "new", "--title", title, "--type", "chore", "--json", ...more);
+      assert.equal(r.code, 0, r.stderr);
+      return JSON.parse(r.stdout).events[0].item;
+    };
+    const parent = await mk("Parent with children", "--status", "building");
+    const open = await mk("Open child", "--parent", parent, "--status", "planned");
+    const done = await mk("Done child", "--parent", parent, "--status", "building");
+    assert.equal((await rf("status", done, "live")).code, 0);
+
+    const refused = await rf("status", parent, "live");
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, new RegExp(`open child.*${open}`));
+    assert.doesNotMatch(refused.stderr, new RegExp(done));
+
+    assert.equal((await rf("status", open, "dropped")).code, 0);
+    assert.equal((await rf("status", parent, "live")).code, 0);
+
+    const lone = await mk("No children", "--status", "building");
+    assert.equal((await rf("status", lone, "live")).code, 0);
+  },
+);

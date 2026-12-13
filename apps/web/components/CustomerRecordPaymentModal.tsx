@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { roundMoney } from "@routeflow/pricing";
 import { useRouter } from "next/navigation";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
@@ -139,7 +140,6 @@ export function CustomerRecordPaymentModal({
 
   const { total } = form;
   const blocked = planBlocked(form) || statusCheck.unknown;
-  const noAmount = total <= 0; // W-1987: nothing to save until the amount is above 0
 
   const handleSave = async (status: "DRAFT" | "PAID", recordAnyway = false) => {
     if (paymentKey.hasUnknown()) return; // SA-824: the status check comes before any new attempt
@@ -153,7 +153,7 @@ export function CustomerRecordPaymentModal({
     // X1: bind TMethod to web's enterable subset at the use site.
     const dto: StandalonePaymentDto<SelectablePaymentMethod> = {
       customerId,
-      totalAmount: total,
+      totalAmount: roundMoney(total),
       method,
       paidAt,
       settledAt: settledAt || undefined,
@@ -364,7 +364,7 @@ export function CustomerRecordPaymentModal({
             onClick={() => void handleSave("DRAFT")}
             loading={record.isPending}
             // B1385: a draft cannot carry a leftover (it would become spendable credit)
-            disabled={blocked || noAmount || excess > 0.001}
+            disabled={blocked || excess > 0.001}
             title={excess > 0.001 ? "Allocate the full amount to save as a draft" : undefined}
           >
             Save as draft
@@ -372,7 +372,7 @@ export function CustomerRecordPaymentModal({
           <Button
             onClick={() => void handleSave("PAID")}
             loading={record.isPending}
-            disabled={blocked || noAmount}
+            disabled={blocked}
           >
             Save as paid
           </Button>

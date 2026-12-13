@@ -14,6 +14,7 @@ import * as orders from "./orders-expiry.mjs";
 import * as qc from "./question-count.mjs";
 import * as reprint from "./state-reprint.mjs";
 import * as stale from "./stale-checkout.mjs";
+import * as guard from "./main-checkout-guard.mjs";
 import * as gate from "./start-gate.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -825,4 +826,85 @@ test("start-gate: the builder card, placeholders and one-line sections do not sa
     gate.hasSection("- `## Step 0 (KNOW)`: a\nb\nc", /^#{1,6}[ \t]+Step 0 \(KNOW\)[ \t]*$/i),
     false,
   );
+});
+
+// W-2075: an item not in ranked.json still starts when the board says it is a P0/P1 bug or the child of a ranked item.
+test("start-gate: a P0/P1 bug or a child of a ranked item starts without a ranked.json row (W-2075)", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", { items: ["W-100"] });
+  mkdirSync(join(c.home, "ops"), { recursive: true });
+  jf(join(c.home, "ops"), "last-snapshot.json", {
+    generatedAt: new Date().toISOString(),
+    items: [
+      { id: "B1710", type: "bug", priority: "P1", status: "live" },
+      { id: "B1700", type: "bug", priority: "P1", parent: null },
+      { id: "B1701", type: "bug", priority: "P0", parent: null },
+      { id: "B1702", type: "bug", priority: "P2", parent: null },
+      { id: "W-101", type: "feature", priority: "P2", parent: "W-100" },
+      { id: "W-102", type: "feature", priority: "P2", parent: "W-999" },
+      { id: "B1703", type: "bug", priority: "P1", parent: null, tags: ["money"] },
+    ],
+  });
+  const start = (id) => session({ prompt: `role: builder\nfix ${id}` });
+  for (const id of ["B1700", "B1701", "W-101"]) assert.equal(gate.run(start(id), c), "", id);
+  for (const id of ["B1702", "W-102"]) {
+    const out = hookOut(gate.run(start(id), c));
+    assert.equal(out.permissionDecision, "deny", id);
+    assert.match(out.permissionDecisionReason, /no item id from the ranked list/);
+  }
+  const risky = hookOut(gate.run(start("B1703"), c));
+  assert.equal(risky.permissionDecision, "deny");
+  assert.match(risky.permissionDecisionReason, /B1703 has risk class money and no architect-panel/);
+  assert.equal(hookOut(gate.run(start("B1710"), c)).permissionDecision, "deny", "already live");
+  const snap = JSON.parse(readFileSync(join(c.home, "ops", "last-snapshot.json"), "utf8"));
+  jf(join(c.home, "ops"), "last-snapshot.json", { ...snap, generatedAt: "2026-01-01T00:00:00Z" });
+  assert.equal(hookOut(gate.run(start("B1700"), c)).permissionDecision, "deny", "stale snapshot");
+  // An unreadable board keeps today's behaviour.
+  writeFileSync(join(c.home, "ops", "last-snapshot.json"), "{not json");
+  assert.equal(hookOut(gate.run(start("B1700"), c)).permissionDecision, "deny");
+});
+
+// W-2076a: no file under apps/ or packages/ is created or changed in the MAIN checkout; worktrees and local-assets are fine.
+test("main-checkout-guard: refuses app code writes in the main checkout, allows worktrees and reads (W-2076)", () => {
+  const c = mk({ modes: { "main-checkout-guard": "enforce" } });
+  const main = mkdtempSync(join(tmpdir(), "rf-main-"));
+  mkdirSync(join(main, ".git"));
+  const wt = mkdtempSync(join(tmpdir(), "rf-wt-"));
+  writeFileSync(join(wt, ".git"), "gitdir: elsewhere");
+  const file = (root, ...p) => join(root, ...p);
+  const w = (tool_name, fp, cwd = main) => ({ tool_name, cwd, tool_input: { file_path: fp } });
+  const sh = (command, cwd = main, tool_name = "Bash") => ({
+    tool_name,
+    cwd,
+    tool_input: { command },
+  });
+  const denied = (p) => hookOut(guard.run(p, c)).permissionDecision === "deny";
+  for (const t of ["Write", "Edit", "MultiEdit"]) {
+    assert.ok(denied(w(t, file(main, "apps", "api", "src", "x.ts"))), t);
+    assert.ok(denied(w(t, file(main, "packages", "pricing", "i.ts"))), t);
+  }
+  assert.equal(guard.run(w("Write", file(main, "local-assets", "plan.md")), c), "");
+  assert.equal(guard.run(w("Edit", file(main, ".claude", "hooks", "x.mjs")), c), "");
+  assert.equal(guard.run(w("Write", file(wt, "apps", "api", "x.ts"), wt), c), "", "worktree");
+  const fwd = (x) => x.replace(/\\/g, "/");
+  assert.ok(
+    denied(w("Write", fwd(file(main, "apps", "api", "x.ts")))),
+    "forward-slash from main cwd",
+  );
+  assert.ok(
+    denied(w("Edit", fwd(file(main, "packages", "t", "x.ts")), wt)),
+    "main path from a worktree cwd",
+  );
+  assert.ok(denied(w("Write", fwd(file(main, "APPS", "api", "x.ts")).toLowerCase())), "case");
+  assert.equal(guard.run(w("Write", "apps/api/x.ts", wt), c), "", "worktree-relative");
+  assert.equal(
+    guard.run(w("Write", fwd(file(main, "local-assets", "a.md")), wt), c),
+    "",
+    "local-assets",
+  );
+  assert.ok(denied(w("NotebookEdit", file(main, "apps", "n.ipynb"))));
+  for (const cmd of ["sed -i s/a/b/ apps/x.ts", "echo hi > packages/a.ts"])
+    assert.equal(guard.run(sh(cmd), c), "", "shell is not parsed: " + cmd);
+  assert.equal(guard.run({ tool_name: "Write", tool_input: {} }, c), "", "no path: fail open");
 });

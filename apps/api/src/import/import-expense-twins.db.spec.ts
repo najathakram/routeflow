@@ -279,7 +279,7 @@ describeDb("W-2015 expense import keeps lookalike expenses (real Postgres)", () 
       );
       const r = await run(t, HEAD + inv("-"));
       expect(counts(r)).toEqual([1, 0]);
-      expect(r.errors).toEqual(["Vendor bill: import failed"]);
+      expect(r.errors).toEqual(["Row 1 (vendor bill): import failed"]);
       expect(await billCount(t)).toBe(1);
     }, 60_000);
   });
