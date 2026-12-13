@@ -14,6 +14,7 @@ import * as orders from "./orders-expiry.mjs";
 import * as qc from "./question-count.mjs";
 import * as reprint from "./state-reprint.mjs";
 import * as stale from "./stale-checkout.mjs";
+import * as guard from "./main-checkout-guard.mjs";
 import * as gate from "./start-gate.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -856,4 +857,54 @@ test("start-gate: a P0/P1 bug or a child of a ranked item starts without a ranke
   // An unreadable board keeps today's behaviour.
   writeFileSync(join(c.home, "ops", "last-snapshot.json"), "{not json");
   assert.equal(hookOut(gate.run(start("B1700"), c)).permissionDecision, "deny");
+});
+
+// W-2076a: no file under apps/ or packages/ is created or changed in the MAIN checkout; worktrees and local-assets are fine.
+test("main-checkout-guard: refuses app code writes in the main checkout, allows worktrees and reads (W-2076)", () => {
+  const c = mk({ modes: { "main-checkout-guard": "enforce" } });
+  const main = mkdtempSync(join(tmpdir(), "rf-main-"));
+  mkdirSync(join(main, ".git"));
+  const wt = mkdtempSync(join(tmpdir(), "rf-wt-"));
+  writeFileSync(join(wt, ".git"), "gitdir: elsewhere");
+  const file = (root, ...p) => join(root, ...p);
+  const w = (tool_name, fp, cwd = main) => ({ tool_name, cwd, tool_input: { file_path: fp } });
+  const sh = (command, cwd = main, tool_name = "Bash") => ({
+    tool_name,
+    cwd,
+    tool_input: { command },
+  });
+  const denied = (p) => hookOut(guard.run(p, c)).permissionDecision === "deny";
+  for (const t of ["Write", "Edit", "MultiEdit"]) {
+    assert.ok(denied(w(t, file(main, "apps", "api", "src", "x.ts"))), t);
+    assert.ok(denied(w(t, file(main, "packages", "pricing", "i.ts"))), t);
+  }
+  assert.equal(guard.run(w("Write", file(main, "local-assets", "plan.md")), c), "");
+  assert.equal(guard.run(w("Edit", file(main, ".claude", "hooks", "x.mjs")), c), "");
+  assert.equal(guard.run(w("Write", file(wt, "apps", "api", "x.ts"), wt), c), "", "worktree");
+  // Shell: writes naming apps/ or packages/ from the main checkout.
+  for (const cmd of [
+    "sed -i s/a/b/ apps/api/src/x.ts",
+    "echo hi > packages/types/a.ts",
+    "npx prettier --write apps/web/src/a.tsx",
+    "cp x C:/ClaudeCode/routeflow/apps/api/y.ts",
+    "git checkout -- apps/api/src/x.ts",
+  ])
+    assert.ok(denied(sh(cmd)), cmd);
+  assert.ok(denied(sh("Set-Content apps/api/x.ts hi", main, "PowerShell")));
+  for (const cmd of [
+    "git diff master -- apps/api/src/x.ts",
+    "git show HEAD:apps/api/src/x.ts > local-assets/x.ts",
+    "git log --oneline -- packages/pricing",
+    "cat apps/api/src/x.ts | grep a > /dev/null 2>&1",
+    "grep -rn foo apps/ packages/",
+    'node -e "a=>1" apps/x',
+    "echo hi > local-assets/a.txt",
+  ])
+    assert.equal(guard.run(sh(cmd), c), "", cmd);
+  assert.equal(guard.run(sh("sed -i s/a/b/ apps/api/src/x.ts", wt), c), "", "worktree cwd");
+  assert.ok(
+    denied(sh("sed -i s/a/b/ C:/ClaudeCode/routeflow/apps/api/x.ts", wt)),
+    "absolute main path",
+  );
+  assert.equal(guard.run({ tool_name: "Write", tool_input: {} }, c), "", "no path: fail open");
 });

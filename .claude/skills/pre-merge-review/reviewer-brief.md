@@ -42,6 +42,8 @@ H. Seams — for any computed amount with two halves, are both fed from the same
 I. Reinvention: for each new exported function or component, name the existing one it duplicates or
    write 'none: <grep>'. (The `new-clones` job blocks a new clone unless a `Reuse-Waiver:` reason of 15+ characters is in a commit or the PR body (the PR body line is the lasting record): judge whether that reason is true.)
 
+Report once, through your hand-back only (no SendMessage to main as well). Read diffs with `gh pr diff` / `git show`; run specs only when a probe needs them.
+
 Ignore style, formatting, bookkeeping-follow-up items. Report only what would hold the merge or
 that an approver must know. Hard cap ~12 tool calls; work from the diff and the files it touches.
 
