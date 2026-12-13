@@ -44,15 +44,31 @@ export function listPrefKey(screenId: ListScreenId): string {
 export const LIST_PREF_MAX_HIDDEN = 40;
 export const LIST_PREF_MAX_ID_LENGTH = 64;
 export const LIST_PREF_MAX_BYTES = 8192;
-/** Reserved for saved views (P-64); `views` must be empty in v1. */
+/** Saved views (W-1993): at most 20 per screen, named 1 to 40 characters, unique ignoring case. */
 export const LIST_VIEW_MAX = 20;
 export const LIST_VIEW_NAME_MAX = 40;
+/** The built-in view: never stored, always offered, reserved in any case. */
+export const LIST_VIEW_DEFAULT_NAME = "Default";
+const LIST_VIEW_MAX_PARAMS = 12;
+const LIST_VIEW_MAX_VALUE = 200;
+
+export type ListViewDir = "asc" | "desc";
+
+/** One saved view: the hidden columns, the sort, the search and the screen's own URL filter params. */
+export interface ListView {
+  id: string;
+  name: string;
+  hidden: string[];
+  sort: { key: string; dir: ListViewDir };
+  search: string;
+  params: Record<string, string>;
+}
 
 /** Hidden ids, not visible ids, so a column added later shows by default. */
 export interface ListPrefV1 {
   v: 1;
   hidden: string[];
-  views: [];
+  views: ListView[];
 }
 
 export const EMPTY_LIST_PREF: ListPrefV1 = { v: 1, hidden: [], views: [] };
@@ -85,6 +101,51 @@ function isGoodId(id: unknown): id is string {
   return typeof id === "string" && id.length > 0 && id.length <= LIST_PREF_MAX_ID_LENGTH;
 }
 
+const VIEW_FIELDS = ["id", "name", "hidden", "sort", "search", "params"];
+
+function isGoodView(v: unknown): v is ListView {
+  if (!isPlainObject(v) || Object.keys(v).length !== VIEW_FIELDS.length) return false;
+  const { id, name, hidden, sort, search, params } = v;
+  const entries = isPlainObject(params) ? Object.entries(params) : null;
+  return (
+    isGoodId(id) &&
+    typeof name === "string" &&
+    name === name.trim() &&
+    name.length >= 1 &&
+    name.length <= LIST_VIEW_NAME_MAX &&
+    Array.isArray(hidden) &&
+    hidden.length <= LIST_PREF_MAX_HIDDEN &&
+    hidden.every(isGoodId) &&
+    isPlainObject(sort) &&
+    isGoodId(sort.key) &&
+    (sort.dir === "asc" || sort.dir === "desc") &&
+    typeof search === "string" &&
+    search.length <= LIST_VIEW_MAX_VALUE &&
+    entries !== null &&
+    entries.length <= LIST_VIEW_MAX_PARAMS &&
+    entries.every(
+      ([k, x]) => isGoodId(k) && typeof x === "string" && x.length <= LIST_VIEW_MAX_VALUE,
+    )
+  );
+}
+
+function areGoodViews(views: unknown): boolean {
+  if (!Array.isArray(views) || views.length > LIST_VIEW_MAX || !views.every(isGoodView))
+    return false;
+  const names = views.map((v) => v.name.toLowerCase());
+  const ids = views.map((v) => v.id);
+  return (
+    new Set(names).size === names.length &&
+    new Set(ids).size === ids.length &&
+    !names.includes(LIST_VIEW_DEFAULT_NAME.toLowerCase())
+  );
+}
+
+/** True when the whole value still fits the stored byte cap (the kit checks this before a save). */
+export function listPrefFits(pref: ListPrefV1): boolean {
+  return utf8Bytes(JSON.stringify(pref)) <= LIST_PREF_MAX_BYTES;
+}
+
 /** The writer is strict: returns null when the value may be stored, else the first refusal. */
 export function checkListPrefWrite(screenId: unknown, value: unknown): ListPrefWriteError | null {
   if (!isListScreenId(screenId)) return "unknown-screen";
@@ -95,7 +156,7 @@ export function checkListPrefWrite(screenId: unknown, value: unknown): ListPrefW
   const { hidden, views } = value;
   if (!Array.isArray(hidden) || hidden.length > LIST_PREF_MAX_HIDDEN) return "bad-hidden";
   if (!hidden.every(isGoodId)) return "bad-hidden";
-  if (!Array.isArray(views) || views.length > 0) return "bad-views";
+  if (!areGoodViews(views)) return "bad-views";
   return null;
 }
 
@@ -105,27 +166,84 @@ export interface ListColumnRule {
   hideable: boolean;
 }
 
+function parsePref(raw: unknown): Record<string, unknown> | null {
+  let value: unknown = raw;
+  if (typeof raw === "string") {
+    if (utf8Bytes(raw) > LIST_PREF_MAX_BYTES) return null;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  return isPlainObject(value) && value.v === 1 ? value : null;
+}
+
+function cleanHidden(ids: unknown, columns: readonly ListColumnRule[]): string[] {
+  if (!Array.isArray(ids)) return [];
+  const hideable = new Set(columns.filter((c) => c.hideable).map((c) => c.id));
+  const out: string[] = [];
+  for (const id of ids) {
+    if (typeof id !== "string" || !hideable.has(id) || out.includes(id)) continue;
+    out.push(id);
+    if (out.length === LIST_PREF_MAX_HIDDEN) break;
+  }
+  return out;
+}
+
 /**
  * The reader is tolerant and never throws: a bad, old or oversize value gives the screen's default
  * columns (nothing hidden); an unknown or removed id is dropped; a not-hideable column stays shown.
  */
 export function readListPrefHidden(raw: unknown, columns: readonly ListColumnRule[]): string[] {
-  let value: unknown = raw;
-  if (typeof raw === "string") {
-    if (utf8Bytes(raw) > LIST_PREF_MAX_BYTES) return [];
-    try {
-      value = JSON.parse(raw);
-    } catch {
-      return [];
-    }
-  }
-  if (!isPlainObject(value) || value.v !== 1 || !Array.isArray(value.hidden)) return [];
-  const hideable = new Set(columns.filter((c) => c.hideable).map((c) => c.id));
-  const out: string[] = [];
-  for (const id of value.hidden) {
-    if (typeof id !== "string" || !hideable.has(id) || out.includes(id)) continue;
-    out.push(id);
-    if (out.length === LIST_PREF_MAX_HIDDEN) break;
+  return cleanHidden(parsePref(raw)?.hidden, columns);
+}
+
+export interface ListViewScope {
+  columns: readonly ListColumnRule[];
+  /** The sort keys the screen allows. */
+  sortKeys: readonly string[];
+  /** The screen's own URL filter params. */
+  paramKeys: readonly string[];
+  defaultSort: { key: string; dir: ListViewDir };
+}
+
+/**
+ * The saved views, read tolerantly: a view that is broken, reserved or a repeat is skipped; an
+ * unknown column, sort key (back to the default sort) or param is dropped. Never an error.
+ */
+export function readListPrefViews(raw: unknown, scope: ListViewScope): ListView[] {
+  const views = parsePref(raw)?.views;
+  if (!Array.isArray(views)) return [];
+  const out: ListView[] = [];
+  const seen = new Set([LIST_VIEW_DEFAULT_NAME.toLowerCase()]);
+  for (const v of views.slice(0, LIST_VIEW_MAX)) {
+    if (!isPlainObject(v) || !isGoodId(v.id) || typeof v.name !== "string") continue;
+    const name = v.name.trim();
+    if (!name || name.length > LIST_VIEW_NAME_MAX || seen.has(name.toLowerCase())) continue;
+    if (out.some((o) => o.id === v.id)) continue;
+    seen.add(name.toLowerCase());
+    const { sort, params } = v;
+    const goodSort =
+      isPlainObject(sort) &&
+      typeof sort.key === "string" &&
+      scope.sortKeys.includes(sort.key) &&
+      (sort.dir === "asc" || sort.dir === "desc");
+    out.push({
+      id: v.id,
+      name,
+      hidden: cleanHidden(v.hidden, scope.columns),
+      sort: goodSort
+        ? { key: sort.key as string, dir: sort.dir as ListViewDir }
+        : scope.defaultSort,
+      search: typeof v.search === "string" ? v.search.slice(0, LIST_VIEW_MAX_VALUE) : "",
+      params: Object.fromEntries(
+        Object.entries(isPlainObject(params) ? params : {}).filter(
+          ([k, x]) =>
+            scope.paramKeys.includes(k) && typeof x === "string" && x.length <= LIST_VIEW_MAX_VALUE,
+        ),
+      ) as Record<string, string>,
+    });
   }
   return out;
 }
