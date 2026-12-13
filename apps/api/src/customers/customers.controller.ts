@@ -240,8 +240,7 @@ export class CustomersController {
   @Get(":id/account-statement/pdf")
   @Roles(UserRole.OPERATOR)
   async getAccountStatementPdf(@Param("id") id: string, @Query() query: StatementQueryDto = {}) {
-    // W-1475 PR-B: the PDF prints the OPEN options and the grouped sections; an option it does not print is a coded 400.
-    this.statementView.refuseUntilRendered(query);
+    // W-1475 PR-B / W-1989: the PDF prints the open statement (as of a day) or the activity period, with the grouped sections.
     const now = new Date(); // one clock for the view and the page
     const view = await this.statementView.forCustomer(id, query, now);
     const url = await this.statementPdfService.generateCurrent(id, view, now);
@@ -254,7 +253,7 @@ export class CustomersController {
   @HttpCode(200)
   @Roles(UserRole.OPERATOR)
   sendAccountStatementEmail(@Param("id") id: string, @Body() dto: SendStatementEmailDto) {
-    return this.statementEmail.send(id, dto?.email);
+    return this.statementEmail.send(id, dto?.email, dto);
   }
 
   // Operator twins of the buyer statement-PDF endpoints (P5-15) — same

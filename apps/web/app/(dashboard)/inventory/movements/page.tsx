@@ -8,6 +8,8 @@ import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { Badge, Button, cn, badgeStatusLabel } from "@routeflow/ui/web";
 import type { MovementType } from "@routeflow/types";
 import { usePageTitle } from "@/lib/page-title-context";
+import { costHidden } from "@routeflow/types";
+import { HiddenCost } from "@/components/HiddenCost";
 import { useStockMovements } from "@/lib/api/inventory";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
@@ -299,7 +301,13 @@ export default function MovementsPage() {
                       {qty.toFixed(3)} {m.product?.unit}
                     </td>
                     <td className="px-4 py-3 text-navy/70">
-                      {m.unitCost != null ? `$${Number(m.unitCost).toFixed(4)}` : "—"}
+                      {m.unitCost != null ? (
+                        `$${Number(m.unitCost).toFixed(4)}`
+                      ) : costHidden(data) ? (
+                        <HiddenCost />
+                      ) : (
+                        "—"
+                      )}
                     </td>
                     <td className="px-4 py-3 text-navy/70">
                       {m.supplier?.id ? (

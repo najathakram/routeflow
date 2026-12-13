@@ -120,8 +120,16 @@ function build(opts: { movements: M[]; cap?: number; batch?: number; failOnCall?
   return { exporter, prisma, scoped, findMany, audit };
 }
 
-async function run(exporter: InventoryMovementsExportService, query: any = {}) {
-  const { csv, filename } = await exporter.prepare(query, { userId: "u1", ip: "1.2.3.4" });
+async function run(
+  exporter: InventoryMovementsExportService,
+  query: any = {},
+  costVisible: boolean | undefined = true,
+) {
+  const { csv, filename } = await exporter.prepare(query, {
+    userId: "u1",
+    ip: "1.2.3.4",
+    costVisible,
+  });
   let out = "";
   for await (const chunk of csv) out += chunk;
   return { out, filename };
@@ -136,6 +144,20 @@ const ids = (out: string) =>
     .slice(1)
     .filter((r) => !r.startsWith("#"))
     .map((r) => r.split(",")[0]);
+
+describe("movements export.csv follows the shared cost rule", () => {
+  const costed = () => build({ movements: [mv({ id: "a", unitCost: 2.5 })], cap: 100, batch: 10 });
+
+  it("the Unit cost cell is filled for a cost viewer and blank otherwise (an absent answer is a refusal)", async () => {
+    const withCost = await run(costed().exporter, {}, true);
+    expect(rows(withCost.out)[1]).toContain(",2.5,");
+    for (const answer of [false, null as never]) {
+      const hidden = await run(costed().exporter, {}, answer);
+      expect(rows(hidden.out)[1]).not.toContain("2.5");
+      expect(rows(hidden.out)[1].split(",")[6]).toBe("");
+    }
+  });
+});
 
 describe("movements export.csv", () => {
   it("BOM first, then the header; one row per movement, newest first (effectiveAt, createdAt, id desc)", async () => {

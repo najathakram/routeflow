@@ -1,6 +1,12 @@
 import { assertNotWalkIn, assertWalkInLoginUntouched, excludeWalkIn } from "./walk-in-protected";
 import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import { sellerDisplayName } from "../common/seller-display-name";
+import {
+  approvePending,
+  changeLinkIf,
+  disconnectBySeller,
+  linkStateWhere,
+} from "../buyer/link-state";
 import { restoredUsernameFor } from "./restore-username";
 import { resumeSchedulesOnRestore } from "../recurring-invoices/recurring-schedule";
 import { buildAccountStatement } from "./account-statement";
@@ -96,6 +102,14 @@ import { UserRole } from "@prisma/client";
 import { MeterService, MeterReading } from "../billing/meter.service";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
+import { EntitlementsService } from "../billing/entitlements.service";
+import { PolicyService } from "../policy/policy.service";
+import {
+  creditCountedOf,
+  creditSiteActs,
+  judgeCreditAt,
+  resolveCreditModeIfWired,
+} from "../orders/credit-sites";
 import { buildPlanGateBody, PlanGateUpgrade } from "../billing/plan-gate";
 import { EmailService } from "../email/email.service";
 import { addressStateFields } from "./address-state";
@@ -140,6 +154,9 @@ export class CustomersService {
     private readonly ledger: RegulatedLedgerService,
     private readonly email: EmailService,
     @Optional() private readonly audit?: AuditService,
+    /** W-1963 C2: the credit mode, so a merge that takes the kept customer over the limit is recorded (never refused). */
+    @Optional() private readonly policies?: PolicyService,
+    @Optional() private readonly entitlements?: EntitlementsService,
   ) {}
 
   /**
@@ -1708,6 +1725,15 @@ export class CustomersService {
     // B330: rank a licence by the one validity rule (the printed day in THIS business's zone).
     const licenceNow = new Date();
     const zone = await licenceZone(this.prisma, primary.tenantId);
+    const creditCheck = await resolveCreditModeIfWired(
+      {
+        prisma: this.prisma,
+        entitlements: this.entitlements,
+        logger: this.logger,
+        policies: this.policies,
+      },
+      primary.tenantId,
+    );
 
     try {
       return await this.prisma.tenantTransaction(
@@ -1718,6 +1744,10 @@ export class CustomersService {
           // NULL-safe tenant filter (SA-900): a SUPER_ADMIN merge runs with no tenant and must still lock the Returns.
           const tenantId = this.prisma.getTenantId() ?? null;
           await tx.$queryRaw`SELECT id FROM "Return" WHERE "customerId" IN (${primaryId}, ${secondaryId}) AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId}) ORDER BY id FOR UPDATE`;
+          const movedIn =
+            creditCheck && creditSiteActs("customer.merge", creditCheck)
+              ? await creditCountedOf(tx, secondaryId)
+              : 0; // W-1963 C2: before the move
           // Move orders FIRST, then invoices (SA-218, house lock order: Order before Invoice).
           // Invoices first was an Invoice → Order edge: 40P01 against any Order → Invoice writer.
           await tx.order.updateMany({
@@ -1732,6 +1762,20 @@ export class CustomersService {
             where: { customerId: secondaryId },
             data: { customerId: primaryId },
           });
+
+          if (creditCheck) {
+            await judgeCreditAt(
+              "customer.merge",
+              { db: tx, check: creditCheck, logger: this.logger, tenantId, record: true },
+              {
+                customerId: primaryId,
+                projectedTotal: movedIn,
+                moved: true,
+                ref: secondaryId,
+                entity: { type: "Customer", id: primaryId },
+              },
+            );
+          }
 
           // Move estimates
           await tx.estimate.updateMany({
@@ -2821,23 +2865,10 @@ export class CustomersService {
   }
 
   async disconnectPortal(customerId: string, tenantId: string) {
-    const link = await this.prisma.customerLink.findFirst({ where: { customerId, tenantId } });
-    if (!link || link.status === "DISCONNECTED") {
+    const done = await disconnectBySeller(this.prisma, { customerId, tenantId });
+    if (done === "not-connected") {
       return { message: "Customer is not connected to the buyer portal" };
     }
-    await this.prisma.customerLink.update({
-      where: { id: link.id },
-      data: {
-        status: "DISCONNECTED",
-        disconnectedBy: "SELLER",
-        disconnectedAt: new Date(),
-        // Disconnecting revokes the link (this button also cancels an outstanding INVITED
-        // invite) — burn the token with it so it can never be redeemed, or revived by a
-        // later buyer connect request flipping the row to PENDING_SELLER_APPROVAL.
-        inviteToken: null,
-        inviteExpiresAt: null,
-      },
-    });
     return { message: "Customer disconnected from buyer portal. All business data preserved." };
   }
 
@@ -2873,11 +2904,9 @@ export class CustomersService {
       throw new ConflictException("This request is no longer pending");
     }
     assertNotWalkIn(link.customer);
-    await this.prisma.customerLink.update({
-      where: { id: link.id },
-      // Approving consumes the link slot: an inherited INVITED invite token is spent with it.
-      data: { status: "ACTIVE", linkedAt: new Date(), inviteToken: null, inviteExpiresAt: null },
-    });
+    // Approving consumes the link slot: an inherited INVITED invite token is spent with it.
+    const approved = await approvePending(this.prisma, link);
+    if (!approved) throw new ConflictException("This request is no longer pending");
     return { message: "Buyer connection approved" };
   }
 
@@ -2887,21 +2916,34 @@ export class CustomersService {
     if (link.status !== "PENDING_SELLER_APPROVAL") {
       throw new ConflictException("This request is no longer pending");
     }
+    const declined = (done: boolean) => {
+      if (!done) throw new ConflictException("This request is no longer pending");
+      return { declined: true };
+    };
+    // A row the seller disconnected goes back to the seller's decision: kept, DISCONNECTED, no buyer.
+    if (link.disconnectedBy === "SELLER") {
+      return declined(
+        await changeLinkIf(this.prisma, link, {
+          status: "DISCONNECTED",
+          buyerAccountId: null,
+          inviteToken: null,
+          inviteExpiresAt: null,
+        }),
+      );
+    }
     // A row with a LIVE invite token was an INVITED link a buyer requested against (the request keeps the token
     // so the invitee's emailed link works): revert it to INVITED and drop the requester. An expired token falls through to the delete.
     const inviteStillLive =
       !!link.inviteToken && (!link.inviteExpiresAt || link.inviteExpiresAt > new Date());
     if (inviteStillLive) {
-      await this.prisma.customerLink.update({
-        where: { id: link.id },
-        data: { status: "INVITED", buyerAccountId: null },
-      });
-      return { declined: true };
+      return declined(
+        await changeLinkIf(this.prisma, link, { status: "INVITED", buyerAccountId: null }),
+      );
     }
     // customerId is @unique on CustomerLink: a declined stranger must not occupy that one slot, so decline DELETES
     // the row (DISCONNECTED stays reserved for severing an ACTIVE link); a re-request creates a fresh pending row.
-    await this.prisma.customerLink.delete({ where: { id: link.id } });
-    return { declined: true };
+    const { count } = await this.prisma.customerLink.deleteMany({ where: linkStateWhere(link) });
+    return declined(count === 1);
   }
 
   async listPendingPortalApprovals(tenantId: string) {

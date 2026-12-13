@@ -594,7 +594,8 @@ describe("InvoicesService.applyPriceAdjustment: stored rows and totals after rea
     expect(invoices["inv-2"].total).toBe(25.08); // 3 x 8.36
     expect(stored("inv-2", "a2")).toMatchObject({ unitPrice: 8.36, subtotal: 25.08 });
 
-    await bulk("inv-1", { a1: 8.355 });
+    // W-2012: the source line already holds 8.36, so the repeat has nothing changed and refuses
+    await expect(bulk("inv-1", { a1: 8.355 })).rejects.toThrow("No price was changed");
     expect([invoices["inv-1"].total, invoices["inv-2"].total]).toEqual([50.16, 25.08]);
   });
 

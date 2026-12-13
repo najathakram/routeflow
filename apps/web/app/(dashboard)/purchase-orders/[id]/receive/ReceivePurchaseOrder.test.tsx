@@ -105,6 +105,38 @@ beforeEach(() => {
 });
 
 describe("ReceivePurchaseOrder", () => {
+  it("follows the shared cost rule: no damaged value and no extra-cost form without cost rights", () => {
+    po = {
+      ...plainPo,
+      costVisible: false,
+      totalAmount: null,
+      items: [{ ...plainPo.items[0], unitCost: null, totalCost: null }],
+      charges: [
+        {
+          id: "c1",
+          poId: "po1",
+          kind: "ESTIMATE",
+          basis: "VALUE",
+          label: "Freight",
+          amount: null,
+          taxAmount: null,
+        },
+      ],
+    };
+    show();
+    fireEvent.change(screen.getByLabelText("Damaged Widget"), { target: { value: "2" } });
+    expect(screen.getByTestId("accepted-i1")).toHaveTextContent("8");
+    expect(document.body.textContent).not.toMatch(/Damaged value|\$|Expected extra costs/);
+    expect(screen.queryByRole("button", { name: "Add cost" })).toBeNull();
+  });
+
+  it("with costs visible the damaged value and the extra-cost form are unchanged", () => {
+    show();
+    fireEvent.change(screen.getByLabelText("Damaged Widget"), { target: { value: "2" } });
+    expect(document.body.textContent).toMatch(/Damaged value \$4\.00/);
+    expect(screen.getByRole("button", { name: "Add cost" })).toBeInTheDocument();
+  });
+
   it("posts notes, supplier ref, damaged and one Idempotency-Key per page open", async () => {
     post.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ data: {} });
     show();

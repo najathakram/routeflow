@@ -91,7 +91,14 @@ beforeEach(() => {
   });
 });
 const open = () =>
-  render(<CreatePOModal suppliers={suppliers} products={products} onClose={jest.fn()} />);
+  render(
+    <CreatePOModal
+      suppliers={suppliers}
+      products={products}
+      onClose={jest.fn()}
+      defaultSupplierId="s1"
+    />,
+  );
 
 describe("product select", () => {
   it("sorts by FULL name, shows a variant as '<Family> - <Variant>' and never lists a family", () => {

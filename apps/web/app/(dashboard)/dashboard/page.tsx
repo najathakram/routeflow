@@ -35,6 +35,7 @@ import { useTenantOnboarding } from "@/lib/api/onboarding";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import type { DashboardGateCtx, DashboardWidgetCtx } from "./_widgets/ctx";
 import { MODE_STORAGE_KEY, ModeSwitcher, type ViewMode } from "./_widgets/ModeSwitcher";
+import { opsFigureAccess } from "./_widgets/OpsFigures";
 import { tileState, widgetDrawn, type PermsState } from "./_widgets/registry";
 import { EditChrome } from "./_widgets/edit/EditChrome";
 import { useLayoutEdit } from "./_widgets/use-layout";
@@ -219,6 +220,7 @@ export default function DashboardPage() {
     capsLoading,
     shippingAccount,
     reserveShipSlots,
+    opsFigures: opsFigureAccess(principal),
     ...data,
   };
 

@@ -7819,7 +7819,7 @@ describe("OrdersService", () => {
           { items: [{ productId: "prod-1", qty: 3 }] },
           customerPayload,
         ),
-      ).rejects.toMatchObject({ response: { code: "CREDIT_LIMIT_EXCEEDED" } });
+      ).rejects.toMatchObject({ response: { code: "CREDIT_LIMIT_REFUSED" } });
       expect(prisma.order.update).not.toHaveBeenCalled();
     });
 

@@ -9,6 +9,7 @@ import type { DashboardGateCtx, DashboardWidgetCtx } from "./ctx";
 import { ArAgingSlot } from "./ArAgingWidget";
 import { DriverStatusSlot } from "./DriverStatus";
 import { LowStockSlot } from "./LowStockPanel";
+import { OPS_FIGURE_IDS, OpsFiguresSlot } from "./OpsFigures";
 import { OrderPipelineSlot } from "./OrderPipeline";
 import { OverdueInvoicesSlot } from "./OverdueInvoicesPanel";
 import { RecentOrdersSlot } from "./RecentOrders";
@@ -167,6 +168,18 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
     minH: LOW_STOCK_MIN_H,
   },
   {
+    id: "ops-figures",
+    title: "Operations",
+    description:
+      "Open purchase orders, stock value, route orders in full and what is due out today",
+    band: "full",
+    component: OpsFiguresSlot,
+    // Shown when at least one of its four figures is allowed; each figure checks its own gate (OpsFigures.tsx).
+    mayUse: (p) => OPS_FIGURE_IDS.some((id) => tileMayUse(p, id)),
+    drawnFor: (g) => g.isOperator,
+    queryKeys: () => [["ops-dashboard"]],
+  },
+  {
     id: "recent-orders",
     title: "Recent orders",
     description: "The latest orders",
@@ -191,7 +204,10 @@ export function tileState(
 ): TileState {
   const widget = DASHBOARD_WIDGETS.find((w) => w.id === id);
   if (!widget) return "hide";
-  if (!(id in DASHBOARD_TILE_SOURCES)) return widget.mayUse(principal) ? "show" : "hide";
+  // The Operations widget has no source row of its own: its four figures do, so it waits on the groups like a gated tile.
+  if (!(id in DASHBOARD_TILE_SOURCES) && id !== "ops-figures") {
+    return widget.mayUse(principal) ? "show" : "hide";
+  }
   if (permsState === "loading") return "loading";
   if (permsState === "failed") return "failed";
   return widget.mayUse(principal) ? "show" : "hide";

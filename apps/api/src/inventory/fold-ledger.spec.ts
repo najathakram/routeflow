@@ -13,6 +13,7 @@ type Row = {
   quantity: number;
   unitCost?: number | null;
   costValue?: number | null;
+  avgCostAfter?: number | null;
   reference?: string | null;
 };
 const rows = (...r: Row[]) =>
@@ -23,7 +24,7 @@ const rows = (...r: Row[]) =>
     unitCost: x.unitCost == null ? null : D(x.unitCost),
     costValue: x.costValue == null ? null : D(x.costValue),
     reference: x.reference ?? null,
-    avgCostAfter: null,
+    avgCostAfter: x.avgCostAfter == null ? null : D(x.avgCostAfter),
   }));
 
 /** The live replay over `movements`, through the public in-tx entry, writing nothing (no drift → no correction read). */
@@ -83,6 +84,102 @@ const CASES: Array<
     2, // the average, worked by hand (Opus #3696 MUST 4: a literal, so a fold mutation goes red)
   ],
   [
+    "W-2014: a split variant's first row (ADJ +100 @ 2, snapshot 2) seeds the average; sale, then PURCHASE +50 @ 2 -> 2",
+    [
+      { type: MovementType.ADJUSTMENT, quantity: 100, unitCost: 2, avgCostAfter: 2 },
+      { type: MovementType.SALE, quantity: -10, avgCostAfter: 2 },
+      { type: MovementType.PURCHASE, quantity: 50, unitCost: 2, avgCostAfter: 2 },
+    ],
+    {},
+    2, // worked by hand; on master this folded to 0.7143 (0.6667 without the sale)
+  ],
+  [
+    "W-2014 R-3256 shape 1: ADJ +100 @ 2 then a split with no cost stored as 0 (snapshot kept 2) -> 2",
+    [
+      { type: MovementType.ADJUSTMENT, quantity: 100, unitCost: 2, avgCostAfter: 2 },
+      { type: MovementType.ADJUSTMENT, quantity: 50, unitCost: 0, avgCostAfter: 2 },
+    ],
+    {},
+    2, // live kept 2; the amendment must not blend the made-up 0 (1.3333)
+  ],
+  [
+    "W-2014 R-3256 shape 2: average 3 set outside the ledger, count +50, split +50 @ 2 (snapshot 2.5) -> 2.5",
+    [
+      { type: MovementType.ADJUSTMENT, quantity: 50, avgCostAfter: 3 },
+      { type: MovementType.ADJUSTMENT, quantity: 50, unitCost: 2, avgCostAfter: 2.5 },
+    ],
+    {},
+    2.5, // live: (50 * 3 + 50 * 2) / 100
+  ],
+  [
+    "W-2014 R-3256 shape 3: older stock with no row, split +50 @ 2 (snapshot 2.5), then a backfill row +50 -> 2.5",
+    [
+      { type: MovementType.ADJUSTMENT, quantity: 50, unitCost: 2, avgCostAfter: 2.5 },
+      {
+        type: MovementType.ADJUSTMENT,
+        quantity: 50,
+        avgCostAfter: 2.5,
+        reference: "B562:BACKFILL:h",
+      },
+    ],
+    {},
+    2.5,
+  ],
+  [
+    "W-2014: 10 @ 3 then a split row stored as 0 whose snapshot kept 3 -> 3",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 3, avgCostAfter: 3 },
+      { type: MovementType.ADJUSTMENT, quantity: 40, unitCost: 0, avgCostAfter: 3 },
+    ],
+    {},
+    3,
+  ],
+  [
+    "W-2014: 10 @ 3 then a real $0 receipt (snapshot 0.6) -> 0.6",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 3, avgCostAfter: 3 },
+      { type: MovementType.ADJUSTMENT, quantity: 40, unitCost: 0, avgCostAfter: 0.6 },
+    ],
+    {},
+    0.6,
+  ],
+  [
+    "W-2014: a row with no snapshot keeps the pre-W-2014 result (10 @ 3 + 40 @ 0 -> 0.6; a first row alone is ignored)",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 3 },
+      { type: MovementType.ADJUSTMENT, quantity: 40, unitCost: 0 },
+    ],
+    {},
+    0.6,
+  ],
+  [
+    "W-2014: a first split row with no snapshot is ignored as before (purchase 50 @ 2 on 100 -> 0.6667)",
+    [
+      { type: MovementType.ADJUSTMENT, quantity: 100, unitCost: 2 },
+      { type: MovementType.PURCHASE, quantity: 50, unitCost: 2 },
+    ],
+    {},
+    0.6667,
+  ],
+  [
+    "W-2014: a split row written while STANDARD (average kept, snapshot null) is ignored; PURCHASE 50 @ 3 on 100 -> 1 (live 1, old head 2.3333)",
+    [
+      { type: MovementType.ADJUSTMENT, quantity: 100, unitCost: 2, avgCostAfter: null },
+      { type: MovementType.PURCHASE, quantity: 50, unitCost: 3, avgCostAfter: 1 },
+    ],
+    {},
+    1, // live: stock 100 with no average, then (100 * 0 + 50 * 3) / 150
+  ],
+  [
+    "W-2014: a backdated PURCHASE before the split blends into it (PURCHASE 50 @ 4, split +50 @ 2 snapshot 3 -> 3)",
+    [
+      { type: MovementType.PURCHASE, quantity: 50, unitCost: 4, avgCostAfter: 4 },
+      { type: MovementType.ADJUSTMENT, quantity: 50, unitCost: 2, avgCostAfter: 3 },
+    ],
+    {},
+    3,
+  ],
+  [
     "a bill revert reverses the average (negative PURCHASE)",
     [
       { type: MovementType.PURCHASE, quantity: 10, unitCost: 2 },
@@ -111,6 +208,29 @@ const CASES: Array<
     ],
     {},
     62, // the live writer's avg for the same events (stock-movements.spec), worked by hand
+  ],
+  [
+    "T4 (SA-1540 A3 D3): a reversal LANDED_COST -48 folds back to 50 (wrong: the negative row skipped, 62)",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+      { type: MovementType.SALE, quantity: -6 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: -48 },
+    ],
+    {},
+    50,
+  ],
+  [
+    "T5 (SA-1540 A3 D3): a floored reversal -80 on 4 @ 20 (after a COST_BASIS reset) folds to 0",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+      { type: MovementType.SALE, quantity: -6 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: 120 },
+      { type: MovementType.COST_BASIS, quantity: 0, unitCost: 20, reference: null },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: -80 },
+    ],
+    {},
+    0,
   ],
   [
     "a LANDED_COST row with value 0 moves nothing",
@@ -168,6 +288,15 @@ describe("foldLedger (row 635, SA-902 MUST 3): one fold, the replay's own", () =
     expect(folded.hasCostfulHistory).toBe(live?.hasCostfulHistory);
   });
 
+  it("W-2014: a costed split row with a stored snapshot marks the history costful (hasCostfulHistory)", () => {
+    const r = foldLedger(
+      rows({ type: MovementType.ADJUSTMENT, quantity: 100, unitCost: 2, avgCostAfter: 2 }),
+      { isStandard: false, averageCost: null },
+    );
+    expect(r.hasCostfulHistory).toBe(true);
+    expect(Number(r.avg)).toBe(2);
+  });
+
   it("the §0 pair folds to the true average; sales-blind folds to 2.0", () => {
     const fold = (r: Row[]) =>
       Number(foldLedger(rows(...r), { isStandard: false, averageCost: null }).avg);
@@ -211,6 +340,17 @@ describe("foldLedger (row 635, SA-902 MUST 3): one fold, the replay's own", () =
       [
         { type: MovementType.ADJUSTMENT, quantity: 4 },
         { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+      ],
+    ],
+    [
+      // T5 (SA-1540 A3 D3): the reversal was floored live at 4 @ 20 = 80.00; a back-dated cost basis of 15 now
+      // sits before it, so -80 would take 60.00 below 0. Never floored on replay (cents dropped): the 409.
+      "a back-dated replay that would take a reversal below 0",
+      [
+        { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+        { type: MovementType.SALE, quantity: -6 },
+        { type: MovementType.COST_BASIS, quantity: 0, unitCost: 15, reference: null },
+        { type: MovementType.LANDED_COST, quantity: 0, costValue: -80 },
       ],
     ],
   ];

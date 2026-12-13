@@ -1,6 +1,7 @@
 import type { Invoice } from "@/lib/api/invoices";
 import type { AgingData } from "./ArAgingWidget";
 import type { Product } from "./LowStockPanel";
+import type { OpsFigureAccess } from "./OpsFigures";
 
 /**
  * What the dashboard widgets are handed. The role and add-on fields come from the page; the figures that several
@@ -27,6 +28,8 @@ export interface DashboardWidgetCtx {
   showLowStockFigure: boolean;
   /** The Active orders figure reads GET /orders: the same ORDERS gate as the order widgets. */
   showOrdersFigure: boolean;
+  /** W-1980: which Operations figures this person may see (each a DASHBOARD_TILE_SOURCES row). */
+  opsFigures: OpsFigureAccess;
   // stat cards
   ordersLoading: boolean;
   activeOrders: number | null;

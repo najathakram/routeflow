@@ -464,19 +464,29 @@ export class BuyerAuthService {
         },
       });
       await revokeBuyerLinkTokens(tx, buyerAccountId);
-    });
-
-    // Disconnect all active/pending links
-    await this.prisma.customerLink.updateMany({
-      where: {
-        buyerAccountId,
-        status: { notIn: ["DISCONNECTED"] },
-      },
-      data: {
-        status: "DISCONNECTED",
-        disconnectedBy: "BUYER",
-        disconnectedAt: new Date(),
-      },
+      // A pending request on a link the seller ended keeps the seller's marker.
+      await tx.customerLink.updateMany({
+        where: { buyerAccountId, status: "PENDING_SELLER_APPROVAL", disconnectedBy: "SELLER" },
+        data: { status: "DISCONNECTED", disconnectedAt: new Date() },
+      });
+      // Disconnect all other active/pending links
+      await tx.customerLink.updateMany({
+        where: {
+          buyerAccountId,
+          status: { notIn: ["DISCONNECTED"] },
+          // A NULL marker never matches `not`, so it is named on its own.
+          OR: [
+            { status: { not: "PENDING_SELLER_APPROVAL" } },
+            { disconnectedBy: null },
+            { disconnectedBy: { not: "SELLER" } },
+          ],
+        },
+        data: {
+          status: "DISCONNECTED",
+          disconnectedBy: "BUYER",
+          disconnectedAt: new Date(),
+        },
+      });
     });
 
     // Revoke all refresh tokens

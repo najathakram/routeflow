@@ -257,11 +257,11 @@ describe("buyer account-level link writes follow the seller's workspace status",
         process.env.SELLER_READ_ONLY_BUYER_GATE = "enforced";
         prisma.tenant.findUnique.mockResolvedValue({ id: "tn-1", slug: "acme", status: s } as any);
         prisma.customerLink.findFirst.mockResolvedValue({ id: "link-1", status: "ACTIVE" } as any);
-        prisma.customerLink.update.mockResolvedValue({} as any);
+        prisma.customerLink.updateMany.mockResolvedValue({ count: 1 } as any);
         await service.disconnectSelf("buyer-1", "acme");
-        expect(prisma.customerLink.update).toHaveBeenCalledWith(
+        expect(prisma.customerLink.updateMany).toHaveBeenCalledWith(
           expect.objectContaining({
-            where: { id: "link-1" },
+            where: expect.objectContaining({ id: "link-1", status: "ACTIVE" }),
             data: expect.objectContaining({ status: "DISCONNECTED" }),
           }),
         );

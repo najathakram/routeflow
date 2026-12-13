@@ -64,6 +64,7 @@
 - `apps/web/app/(dashboard)/dashboard/_widgets/DriverStatus.tsx`: `DriverStatusSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/LowStockPanel.tsx`: `interface Product`, `LowStockPanel({…})`, `LowStockSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/ModeSwitcher.tsx`: `type ViewMode`, `MODE_STORAGE_KEY`, `ModeSwitcher({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/OpsFigures.tsx`: `OPS_FIGURE_IDS`, `type OpsFigureAccess`, `opsFigureAccess(p)`, `OpsFiguresSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/OrderPipeline.tsx`: `OrderPipelineSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/OverdueInvoicesPanel.tsx`: `OverdueInvoicesPanel({…})`, `OverdueInvoicesSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/RecentOrders.tsx`: `RecentOrdersSlot({…})`
@@ -120,9 +121,11 @@
 - `apps/web/app/(dashboard)/finance/payment-requests/page.tsx`: `PaymentRequestsPage()`
 - `apps/web/app/(dashboard)/finance/payments/[id]/page.tsx`: `PaymentDetailPage()`
 - `apps/web/app/(dashboard)/finance/payments/page.tsx`: `FinancePaymentsPage()`
+- `apps/web/app/(dashboard)/finance/reports/_components/ApAgingReport.tsx`: `ApAgingReport()`
 - `apps/web/app/(dashboard)/finance/reports/_components/BadDebtsReport.tsx`: `UNDATED_NOTE`, `BadDebtsReport({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/CustomerCreditHeldReport.tsx`: `CustomerCreditHeldReport()`
 - `apps/web/app/(dashboard)/finance/reports/_components/ReportPicker.tsx`: `ReportPicker({…})`
+- `apps/web/app/(dashboard)/finance/reports/_components/ReportSkeleton.tsx`: `ReportSkeleton()`
 - `apps/web/app/(dashboard)/finance/reports/page.tsx`: `FinanceReportsPage()`
 - `apps/web/app/(dashboard)/finance/statements/page.tsx`: `StatementsPage()`
 - `apps/web/app/(dashboard)/get-the-app/GetTheAppView.tsx`: `interface GetTheAppViewProps`, `GetTheAppView({…})`

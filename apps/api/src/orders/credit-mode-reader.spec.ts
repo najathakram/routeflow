@@ -1,11 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { PolicyService } from "../policy/policy.service";
-import {
-  assertCreditAtEnforcementPoint,
-  assertWithinCreditLimit,
-  creditEnforcementMode,
-} from "./credit-limit-guard";
-import { resolveCreditMode } from "./credit-sites";
+import { assertWithinCreditLimit, creditEnforcementMode } from "./credit-limit-guard";
+import { judgeCreditPoint, resolveCreditMode } from "./credit-sites";
 
 /**
  * W-1963 C1a: the ONE reader of how a business's credit limit is applied (`credit.limitMode`). A real PolicyService
@@ -64,12 +60,12 @@ function build(over: { stored?: unknown; oldKeyValue?: string } = {}) {
 }
 
 const newOrder = (d: ReturnType<typeof build>, total: number) =>
-  assertCreditAtEnforcementPoint(d as never, {
+  judgeCreditPoint("order.create", d as never, {
     tenantId: TENANT,
     customerId: CUSTOMER,
     projectedTotal: total,
     principal: { role: "OPERATOR" },
-  });
+  }).then(() => undefined);
 
 describe("credit.limitMode reader (W-1963 C1a)", () => {
   it("unset: an over-limit edit is refused and a new order is not judged", async () => {
@@ -91,7 +87,7 @@ describe("credit.limitMode reader (W-1963 C1a)", () => {
     const watch = build({ stored: "watch" });
     await expect(newOrder(watch, 40.01)).resolves.toBeUndefined(); // 60 + 40.01 > 100, allowed
     expect(watch.logger.warn).toHaveBeenCalledTimes(1);
-    expect(watch.logger.warn.mock.calls[0][0]).toContain("would DENY a new order (dark)");
+    expect(watch.logger.warn.mock.calls[0][0]).toContain("over the limit at order.create");
 
     const block = build({ stored: "block" });
     const refusal = (await newOrder(block, 40.01).catch((e: unknown) => e)) as ConflictException;

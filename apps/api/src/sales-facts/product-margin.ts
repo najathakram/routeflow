@@ -1,4 +1,4 @@
-import { lineMarginAtCost, roundMoney, type LineMargin } from "@routeflow/pricing";
+import { lineMarginAtCost, roundMoney, sumSignedMoney, type LineMargin } from "@routeflow/pricing";
 import type { ProductInsightsMargin } from "@routeflow/types";
 import { salePiecesOf } from "./sales-facts.rules";
 import type { ProductSaleFact } from "./sales-facts.types";
@@ -22,11 +22,15 @@ export function lineMarginOf(
   });
 }
 
-/** W-1498: the window's margin over its costed lines; uncosted lines are counted, never guessed. */
+/**
+ * W-1498: the window's margin over its costed lines; uncosted lines are counted, never guessed. W-2036: the
+ * product's landed-cost true-up (`landedCostTrueUp`, same window) is part of the cost of sale, as on the P&L.
+ */
 export function windowMarginOf(
   facts: ProductSaleFact[],
   productPackNow: number | null,
   pieceCostAt: PieceCostLookup,
+  landedCostTrueUp: number,
 ): ProductInsightsMargin {
   let costedGross = 0;
   let costOfSale = 0;
@@ -41,7 +45,7 @@ export function windowMarginOf(
     costOfSale += m.costOfSale;
   }
   const gross = roundMoney(costedGross);
-  const cost = roundMoney(costOfSale);
+  const cost = sumSignedMoney([roundMoney(costOfSale), landedCostTrueUp]);
   const margin = roundMoney(gross - cost);
   return {
     costedGross: gross,
@@ -49,5 +53,6 @@ export function windowMarginOf(
     margin,
     marginFraction: gross > 0 ? Math.round((margin / gross) * 10000) / 10000 : null,
     uncostedLines,
+    landedCostTrueUp,
   };
 }

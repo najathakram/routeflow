@@ -15,6 +15,11 @@ export const LIST_PREF_MAX_BYTES = 8192;
 const MAX_HIDDEN = 40;
 const MAX_ID_LENGTH = 64;
 const FIELDS = new Set(["v", "hidden", "views"]);
+const VIEW_MAX = 20;
+const VIEW_NAME_MAX = 40;
+const VIEW_MAX_PARAMS = 12;
+const VIEW_MAX_VALUE = 200;
+const VIEW_FIELDS = 6; // id, name, hidden, sort, search, params
 
 export function listPrefKeys(): string[] {
   return LIST_SCREEN_IDS.map((id) => `list.${id}`);
@@ -28,6 +33,54 @@ type ListPrefError =
   | "unknown-field"
   | "bad-hidden"
   | "bad-views";
+
+const isGoodId = (id: unknown): id is string =>
+  typeof id === "string" && id.length > 0 && id.length <= MAX_ID_LENGTH;
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function isGoodView(v: unknown): boolean {
+  if (!isObj(v) || Object.keys(v).length !== VIEW_FIELDS) return false;
+  const { id, name, hidden, sort, search, params } = v;
+  const entries = isObj(params) ? Object.entries(params) : null;
+  return (
+    isGoodId(id) &&
+    typeof name === "string" &&
+    name === name.trim() &&
+    name.length >= 1 &&
+    name.length <= VIEW_NAME_MAX &&
+    Array.isArray(hidden) &&
+    hidden.length <= MAX_HIDDEN &&
+    hidden.every(isGoodId) &&
+    isObj(sort) &&
+    Object.keys(sort).length === 2 &&
+    isGoodId(sort.key) &&
+    (sort.dir === "asc" || sort.dir === "desc") &&
+    typeof search === "string" &&
+    search.length <= VIEW_MAX_VALUE &&
+    entries !== null &&
+    entries.length <= VIEW_MAX_PARAMS &&
+    entries.every(
+      ([k, x]) =>
+        isGoodId(k) &&
+        /^[A-Za-z0-9_.-]+$/.test(k) &&
+        typeof x === "string" &&
+        x.length <= VIEW_MAX_VALUE,
+    )
+  );
+}
+
+function areGoodViews(views: unknown): boolean {
+  if (!Array.isArray(views) || views.length > VIEW_MAX || !views.every(isGoodView)) return false;
+  const list = views as Array<{ id: string; name: string }>;
+  const names = list.map((v) => v.name.toLowerCase());
+  const ids = list.map((v) => v.id);
+  return (
+    new Set(names).size === names.length &&
+    new Set(ids).size === ids.length &&
+    !names.includes("default")
+  );
+}
 
 /** null when the JSON string may be stored, else the first refusal (same order as the shared check). */
 export function checkListPrefValue(screenId: string, raw: unknown): ListPrefError | null {
@@ -52,7 +105,7 @@ export function checkListPrefValue(screenId: string, raw: unknown): ListPrefErro
   ) {
     return "bad-hidden";
   }
-  if (!Array.isArray(views) || views.length > 0) return "bad-views";
+  if (!areGoodViews(views)) return "bad-views";
   return null;
 }
 

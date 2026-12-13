@@ -100,9 +100,12 @@ export function usePaymentPlanForm({
 
 export type PaymentPlanForm = ReturnType<typeof usePaymentPlanForm>;
 
-/** Nothing can be saved: no current plan of what is typed, a refusal, or more rows than one payment can list. */
+/**
+ * Nothing can be saved: no amount that rounds to at least 0.01 (W-1987, W-2077, W-2078), no current plan of what is
+ * typed, a refusal, or more rows than one payment can list.
+ */
 export const planBlocked = (form: PaymentPlanForm) =>
-  !form.ready || !form.plan || !!form.refusal || form.needsTwo;
+  roundMoney(form.total) <= 0 || !form.ready || !form.plan || !!form.refusal || form.needsTwo;
 
 /** The save sends the current answer itself (ready: nothing newer is loading), never a plan from an earlier render. */
 export const shownPlan = (form: PaymentPlanForm) =>

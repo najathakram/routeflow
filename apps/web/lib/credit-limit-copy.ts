@@ -1,3 +1,14 @@
+/** The fixed sentences a CREDIT_LIMIT_REFUSED is told with (no figures); they mirror the api's two copies. */
+export const CREDIT_REFUSED_PLACE_COPY =
+  "This order can't be placed right now. Please contact your account manager.";
+export const CREDIT_REFUSED_EDIT_COPY =
+  "This order can't be changed right now. Please contact your account manager.";
+
+/** The sentence for a CREDIT_LIMIT_REFUSED body, picked by its structured `action`; the server's message is never read. */
+export function creditRefusedSentence(action: unknown): string {
+  return action === "edit" ? CREDIT_REFUSED_EDIT_COPY : CREDIT_REFUSED_PLACE_COPY;
+}
+
 const usd = (n: unknown): string | null =>
   typeof n === "number" && Number.isFinite(n) && n >= 0 ? `$${n.toFixed(2)}` : null;
 

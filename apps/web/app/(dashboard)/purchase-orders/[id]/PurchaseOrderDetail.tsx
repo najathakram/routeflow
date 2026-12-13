@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Download, FileText, PackageCheck, Pencil, Send, X } from "lucide-react";
 import { Button, EmptyState, PageHeader, Skeleton, useToast } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
-import { PO_SEND_WORDS, poSendTo } from "@routeflow/types";
+import { costHidden, PO_SEND_WORDS, poSendTo } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
@@ -17,6 +17,7 @@ import { useProducts, useProductsByIds } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableOnly } from "@/lib/product-search-groups";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { HiddenCost } from "@/components/HiddenCost";
 import {
   useCancelPurchaseOrder,
   useClosePurchaseOrder,
@@ -143,6 +144,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
   }
 
   const actions = poActions(po.status);
+  const hidden = costHidden(po);
   const sendTo = poSendTo(po);
   const noEmailId = `po-no-email-${po.id}`;
   const markSent = () =>
@@ -227,7 +229,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 Edit
               </Button>
             )}
-            {actions.send && !editing && (
+            {actions.send && !editing && !hidden && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -274,20 +276,22 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                 Cancel PO
               </Button>
             )}
-            <Button
-              size="sm"
-              variant="secondary"
-              leftIcon={<Download className="h-4 w-4" />}
-              loading={pdf.isPending}
-              onClick={downloadPdf}
-            >
-              {PO_SEND_WORDS.downloadPdf}
-            </Button>
+            {!hidden && (
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<Download className="h-4 w-4" />}
+                loading={pdf.isPending}
+                onClick={downloadPdf}
+              >
+                {PO_SEND_WORDS.downloadPdf}
+              </Button>
+            )}
           </div>
         }
       />
 
-      {actions.send && !sendTo && (
+      {actions.send && !hidden && !sendTo && (
         <p id={noEmailId} className="text-sm text-navy/70">
           {PO_SEND_WORDS.noEmail}
         </p>
@@ -305,7 +309,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         <div>
           <dt className="text-xs font-medium text-navy/70">Total</dt>
           <dd className="font-medium text-navy" data-testid="po-total">
-            {formatMoney(poDisplayTotal(po))}
+            {hidden ? <HiddenCost /> : formatMoney(poDisplayTotal(po))}
           </dd>
         </div>
         <div>
@@ -385,6 +389,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
             items={po.items ?? []}
             catalogById={catalogById}
             status={po.status}
+            costHidden={hidden}
           />
         )}
         {editing && (
@@ -429,9 +434,13 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
                     </td>
                     <td className="px-3 py-2 text-right text-navy/70">{r.quantity}</td>
                     <td className="px-3 py-2 text-right text-navy/70">
-                      {r.unitCost == null
-                        ? "—"
-                        : `$${r.unitCost.toFixed(boxedProductIds.has(r.productId) ? 4 : 2)}`}
+                      {hidden ? (
+                        <HiddenCost />
+                      ) : r.unitCost == null ? (
+                        "—"
+                      ) : (
+                        `$${r.unitCost.toFixed(boxedProductIds.has(r.productId) ? 4 : 2)}`
+                      )}
                     </td>
                     <td className="px-3 py-2 text-navy/70">{r.receivedBy?.username ?? "—"}</td>
                   </tr>
@@ -470,7 +479,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         loading={cancelPO.isPending}
       />
 
-      {sending && (
+      {sending && !hidden && (
         <SendPurchaseOrderDialog po={po} open={sending} onClose={() => setSending(false)} />
       )}
     </div>

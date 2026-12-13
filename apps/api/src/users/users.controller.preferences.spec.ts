@@ -36,6 +36,42 @@ import {
 } from "./list-pref";
 import { LOW_STOCK_DIGEST_PREF_KEY } from "../inventory/low-stock-digest.service";
 
+const VIEW = {
+  id: "a",
+  name: "Mine",
+  hidden: ["email"],
+  sort: { key: "amount", dir: "desc" },
+  search: "acme",
+  params: { status: "OPEN" },
+};
+
+const manyParams = (n: number) =>
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [`p${i}`, "x"]));
+// One rule each, at its edge and just over it, so a change to either copy alone breaks parity.
+const PARITY_VIEW_SAMPLES: object[] = [
+  { params: manyParams(12) },
+  { params: manyParams(13) },
+  { search: "s".repeat(200) },
+  { search: "s".repeat(201) },
+  { params: { a: "v".repeat(200) } },
+  { params: { a: "v".repeat(201) } },
+  { hidden: [""] },
+  { hidden: ["x".repeat(65)] },
+  { hidden: Array.from({ length: 40 }, (_, i) => `c${i}`) },
+  { hidden: Array.from({ length: 41 }, (_, i) => `c${i}`) },
+  { sort: { key: "", dir: "asc" } },
+  { sort: { key: "k".repeat(64), dir: "asc" } },
+  { sort: { key: "k".repeat(65), dir: "asc" } },
+  { sort: { key: "k", dir: "asc", x: 1 } },
+  { params: [] },
+  { params: { ["k".repeat(65)]: "x" } },
+  { params: { "a b": "x" } },
+  { params: { "a/b": "x" } },
+  { params: { "a.b_c-1": "x" } },
+  { id: "" },
+  { id: "i".repeat(65) },
+];
+
 describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () => {
   let app: INestApplication;
   let prisma: ReturnType<typeof createMockPrisma>;
@@ -154,6 +190,28 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
       { v: 1, hidden: ["x".repeat(65)], views: [] },
       { v: 1, hidden: Array.from({ length: 41 }, (_, i) => `c${i}`), views: [] },
       { v: 1, hidden: [], views: [{}] },
+      { v: 1, hidden: [], views: [VIEW] },
+      { v: 1, hidden: [], views: [VIEW, { ...VIEW, id: "b", name: "mine" }] },
+      { v: 1, hidden: [], views: [VIEW, { ...VIEW, id: "c" }] },
+      { v: 1, hidden: [], views: [{ ...VIEW, name: "Default" }] },
+      { v: 1, hidden: [], views: [{ ...VIEW, name: "" }] },
+      { v: 1, hidden: [], views: [{ ...VIEW, name: "x".repeat(41) }] },
+      { v: 1, hidden: [], views: [{ ...VIEW, name: " Mine" }] },
+      { v: 1, hidden: [], views: [{ ...VIEW, sort: { key: "a", dir: "up" } }] },
+      { v: 1, hidden: [], views: [{ ...VIEW, params: { status: 3 } }] },
+      { v: 1, hidden: [], views: [{ ...VIEW, extra: 1 }] },
+      ...PARITY_VIEW_SAMPLES.map((over) => ({ v: 1, hidden: [], views: [{ ...VIEW, ...over }] })),
+      { v: 1, hidden: [], views: [VIEW, { ...VIEW, name: "Other" }] },
+      {
+        v: 1,
+        hidden: [],
+        views: Array.from({ length: 20 }, (_, i) => ({ ...VIEW, id: `i${i}`, name: `v${i}` })),
+      },
+      {
+        v: 1,
+        hidden: [],
+        views: Array.from({ length: 21 }, (_, i) => ({ ...VIEW, id: `i${i}`, name: `v${i}` })),
+      },
       { v: 1, hidden: [], views: [], extra: 1 },
       { v: 1, hidden: ["é".repeat(60)], views: [], pad: "x".repeat(9000) },
       [],
@@ -192,7 +250,7 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
   });
 
   it("list.<screen>: stores the JSON string per user, reads it back, refuses a bad shape", async () => {
-    const good = '{"v":1,"hidden":["email"],"views":[]}';
+    const good = JSON.stringify({ v: 1, hidden: ["email"], views: [VIEW] });
     const res = await request(app.getHttpServer())
       .patch("/users/me/preferences")
       .send({ "list.creditNotes": good })
@@ -203,6 +261,7 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
       "not json",
       '{"v":2,"hidden":[],"views":[]}',
       '{"v":1,"hidden":[],"views":[{"name":"x"}]}',
+      JSON.stringify({ v: 1, hidden: [], views: [{ ...VIEW, name: "default" }] }),
       '{"v":1,"hidden":[],"views":[],"x":1}',
       JSON.stringify({ v: 1, hidden: [], views: [], pad: "x".repeat(9000) }),
       5,

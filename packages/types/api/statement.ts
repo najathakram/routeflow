@@ -95,8 +95,8 @@ export interface AccountStatement {
   credits: AccountStatementCredit[];
 }
 
-/** `POST /customers/:id/account-statement/email` body. Omit `email` to use the address on file. */
-export interface SendAccountStatementEmailRequest {
+/** `POST /customers/:id/account-statement/email` body. Omit `email` to use the address on file; the statement options pick the kind and period or day. */
+export interface SendAccountStatementEmailRequest extends StatementOptions {
   email?: string;
 }
 

@@ -76,7 +76,7 @@
 - `apps/web/lib/counter-void-copy.ts`: `COUNTER_VOID_ERROR_CODES`, `type CounterVoidErrorCode`, `COUNTER_VOID_ERROR_COPY`, `VOID_REASON_MIN`, `VOID_REASON_MAX`, `VOID_REASON_REQUIRED_COPY`, `cleanVoidReason(raw)`, `voidReasonProblem(raw)`, `handBackLines(handBack)`
 - `apps/web/lib/counter-void-error.ts`: `voidErrorCode(err)`, `counterVoidErrorCopy(err)`
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
-- `apps/web/lib/credit-limit-copy.ts`: `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
+- `apps/web/lib/credit-limit-copy.ts`: `CREDIT_REFUSED_PLACE_COPY`, `CREDIT_REFUSED_EDIT_COPY`, `creditRefusedSentence(action)`, `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
 - `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
 - `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
 - `apps/web/lib/customer-credit-limit.ts`: `isCreditLimitInput(raw)`, `creditLimitForSubmit(raw, mode, hadLimit)`
@@ -117,7 +117,7 @@
 - `apps/web/lib/fetch-pdf-blob.ts`: `fetchPdfBlob(url, authClient)`
 - `apps/web/lib/form-errors.ts`: `countFieldErrors(errors)`, `fixFieldsTitle(n)`, `onInvalidFocus(errors, toast)`, `useInvalidFocus()`
 - `apps/web/lib/format.ts`: `formatMoney(value)`, `formatQty(value)`, `formatDate(value)`, `formatDateTime(value)`, `humanizeEnum(value)`
-- `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
+- `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `asOfLabel(iso)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
 - `apps/web/lib/fulfilment-caps.ts`: `useFulfilmentCaps()`, `type FormFulfilPath`, `useStaffFulfilment()`, `useOrderStatusLabel()`, `isUnsetCapabilities(c)`
@@ -226,7 +226,6 @@
 - `apps/web/lib/product-unit-label.ts`: `{priceUnitWord}`, `isPackUnit`, `priceRowLabel(unit, tierName, pack?)`, `priceFieldLabel(unitWord)`, `priceFieldUnitWord(line)`
 - `apps/web/lib/quick-edit-pack.ts`: `PACK_SIZE_INVALID_MESSAGE`, `quickPackEdit(row, raw)`
 - `apps/web/lib/raise-po.ts`: `raisePoBlocker(supplierId, items)`, `poIntentRefusal(intent, raisePo, blocker, createMode)`, `RAISED_PO_NOTE`
-- `apps/web/lib/raw-message-scan.ts`: `rawMessageReads(src, kind)`, `rawMessageReadsInOnError(src, callee, kind)`, `onErrorHandlerCount(src, callee, kind)`, `walkSources(dir, out)`, `scanTree(root)`
 - `apps/web/lib/read-only-copy.ts`: `{READ_ONLY_SENTENCE, readOnlyContactLine, readOnlyReasonLine} from @routeflow/types/read-only-copy`, `{ReadOnlyCopy, ReadOnlyCopyInput} from @routeflow/types/read-only-copy`, `readOnlyCopy(input)`, `readOnlyCopyText(input)`, `readOnlyCopyForView(view, isAdmin)`
 - `apps/web/lib/read-only-gate.tsx`: `isReadOnlyRefused()`, `readOnlyRefusedReason()`, `markReadOnlyRefused(reason?)`, `resetReadOnlyRefusedForTests()`, `ReadOnlyGateProvider({…})`, `useReadOnlyRefusal()`, `useReadOnlyGate()`, `WriteButton({…})`, `WriteLink({…})`, `ReadOnlyHint({…})`
 - `apps/web/lib/read-only-refusal.ts`: `isReadOnlyRefusal(err)`, `readOnlyRefusalCopy(view?, isAdmin)`, `showReadOnlyRefusal(err, toast)`, `markReadOnlyToasted(err)`, `readOnlyToastShown(err)`, `ownedErrorToast(toast, err, build)`, `ownedErrorLine(err, build)`

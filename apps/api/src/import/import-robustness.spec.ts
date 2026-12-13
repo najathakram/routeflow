@@ -90,6 +90,7 @@ describe("ImportService — import robustness (F17)", () => {
   let numbering: { reserveNext: jest.Mock };
   let externalRefs: { findLocalId: jest.Mock; record: jest.Mock };
   let productsService: { create: jest.Mock; update: jest.Mock };
+  let vendorBills: { create: jest.Mock };
 
   beforeEach(async () => {
     prisma = createMockPrisma();
@@ -147,6 +148,7 @@ describe("ImportService — import robustness (F17)", () => {
     }).compile();
     service = mod.get(ImportService);
     productsService = mod.get(ProductsService);
+    vendorBills = mod.get(VendorBillsService);
   });
 
   describe("REG-B98 — comma-thousands and currency-symbol money parsing", () => {
@@ -224,6 +226,35 @@ describe("ImportService — import robustness (F17)", () => {
       const data = (prisma.expense.create.mock.calls[0][0] as any).data;
       expect(data.amount).toBe(3456.78);
       expect(result.imported).toBe(1);
+    });
+
+    // W-2067: a write error names its file row; a row skipped while planning must not shift the numbers.
+    it("W-2067: importExpenses names the file row on an expense or vendor-bill failure, after a skipped row", async () => {
+      prisma.expenseCategory.create.mockImplementation(async ({ data }: any) => ({
+        id: data.code,
+      }));
+      prisma.expense.create
+        .mockResolvedValueOnce({ id: "exp-1" })
+        .mockRejectedValueOnce(new Error("db down"))
+        .mockResolvedValueOnce({ id: "exp-4" })
+        .mockResolvedValueOnce({ id: "exp-5" });
+      vendorBills.create.mockRejectedValue(new Error("bill down"));
+
+      const csv =
+        "Expense Category,Expense Date,Total\n" +
+        "Fuel,2026-01-05,10\n" + // row 1: written
+        "Fuel,2026-01-06,0\n" + // row 2: dropped while planning
+        "Fuel,2026-01-07,30\n" + // row 3: expense write fails
+        "Inventory Purchase,2026-01-08,40\n" + // row 4: bill fails
+        "Inventory Purchase,2026-01-09,50\n"; // row 5 (last): bill fails
+
+      const result = await service.importExpenses(Buffer.from(csv), "user-1");
+
+      expect(result.errors).toEqual([
+        "Row 3: import failed",
+        "Row 4 (vendor bill): import failed",
+        "Row 5 (vendor bill): import failed",
+      ]);
     });
 
     it("REG-B98 (T-B98): importProducts stores a comma-thousands rate cent-exact", async () => {

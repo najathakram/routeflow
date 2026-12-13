@@ -101,6 +101,33 @@ describe("AnalyticsService — invoiced-sales readers", () => {
       expect(where.product).toBeUndefined();
     });
 
+    it("T1 (R-3231): a non-zero estimate plus the true-up: 6 invoiced at 50 and toCogs 72 -> COGS 372.00, true-up 72.00 (wrong: 300.00 or 72.00)", async () => {
+      prisma.invoice.findMany.mockResolvedValue([
+        {
+          total: D(600),
+          issueDate: new Date("2026-06-05"),
+          items: [
+            {
+              productId: "p1",
+              qty: D(6),
+              subtotal: D(600),
+              taxRate: D(0),
+              product: { isTobacco: false },
+            },
+          ],
+        },
+      ]);
+      prisma.stockMovement.findMany.mockResolvedValue([
+        { productId: "p1", effectiveAt: new Date("2026-06-01"), avgCostAfter: D(50) },
+      ]);
+      prisma.purchaseOrderChargePosting.findMany.mockResolvedValue([{ toCogs: D("72.00") }]);
+
+      const result = await service.getGrossMarginTrend("2026-06-01", "2026-06-30");
+
+      expect(result.landedCostTrueUp).toBe(72);
+      expect(result.cogs).toBe(372);
+    });
+
     it("W-1483 P5: with no postings the true-up is 0 and COGS is the estimate alone", async () => {
       prisma.invoice.findMany.mockResolvedValue([]);
       const result = await service.getGrossMarginTrend("2026-06-01", "2026-06-30");

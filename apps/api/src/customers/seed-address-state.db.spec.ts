@@ -29,14 +29,17 @@ describeDb("prisma/seed.ts addresses carry a derived stateCode (row 434)", () =>
       if (key.startsWith("RAILWAY_") || key.startsWith("POSTGRES_")) delete env[key];
     }
     env.DATABASE_URL = url;
-    const res = spawnSync("npx", ["tsx", "./prisma/seed.ts"], {
-      cwd: API_DIR,
-      env,
-      encoding: "utf8",
-      timeout: 300_000,
-      // On Windows `npx` is npx.cmd, which spawnSync cannot start without a shell (status null, no output).
-      shell: process.platform === "win32",
-    });
+    // The repo-local ts-node, as local-guards-bypass.spec.ts does (npx would fetch an uninstalled tsx).
+    const res = spawnSync(
+      process.execPath,
+      ["-r", "ts-node/register/transpile-only", "prisma/seed.ts"],
+      {
+        cwd: API_DIR,
+        env,
+        encoding: "utf8",
+        timeout: 300_000,
+      },
+    );
     if (res.status !== 0)
       throw new Error(`seed exited ${res.status}\n${res.stdout}\n${res.stderr}`);
     pool = new Pool({ connectionString: url });
