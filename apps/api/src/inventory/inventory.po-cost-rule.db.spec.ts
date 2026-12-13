@@ -9,6 +9,9 @@
 import { Test, TestingModule } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { InventoryService } from "./inventory.service";
+import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
+import { InventoryController } from "./inventory.controller";
+import { InventoryMovementsExportService } from "./inventory-movements-export.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
@@ -247,5 +250,68 @@ describeDb("PO writes follow the shared cost rule — real Postgres", () => {
     );
     const stored2 = await prisma.purchaseOrderItem.findFirstOrThrow({ where: { poId: po2.id } });
     expect(stored2.unitCost.toString()).toBe("9");
+  });
+  describe("reads: every surface follows the one rule, whatever the permissions mode", () => {
+    const viewerOf = (w: World, role: string) =>
+      ({ sub: w.userId, id: w.userId, tenantId: w.tenantId, role }) as never;
+    const controllerOf = () =>
+      new InventoryController(
+        service,
+        new InventoryMovementsExportService(prisma, { log: jest.fn() } as never),
+        {} as never,
+        {} as never,
+      );
+    const cases: [string, string, string[], boolean, boolean][] = [
+      // label, role, denied groups, deny list unreadable, cost visible
+      ["admin", "TENANT_ADMIN", [], false, true],
+      ["operator with PRICING", "OPERATOR", ["FINANCE"], false, true],
+      ["operator without PRICING", "OPERATOR", ["PRICING"], false, false],
+      ["operator whose deny list cannot be read", "OPERATOR", [], true, false],
+      ["driver", "DRIVER", [], false, false],
+    ];
+
+    it.each(cases)("%s", async (label, role, denied, unreadable, visible) => {
+      const w = await seedWorld(`read${label.replace(/\W/g, "").slice(0, 8).toLowerCase()}`);
+      const po = await order(w, true);
+      await prisma.user.update({
+        where: { id: w.userId },
+        data: { deniedPermissionGroups: denied as never },
+      });
+      const viewer = viewerOf(w, role);
+      const c = controllerOf();
+      const spy = unreadable
+        ? jest
+            .spyOn(OperatorPermissionsService.prototype, "effective")
+            .mockRejectedValue(new Error("db down"))
+        : null;
+      try {
+        const detail: any = await inTenant(w, () => c.getPO(po.id, viewer));
+        const list: any = await inTenant(w, () => c.listPOs({} as never, viewer));
+        const moves: any = await inTenant(w, () => c.listMovements({} as never, viewer));
+        const hide = (v: unknown) => (visible ? v !== null : v === null);
+        expect(detail.costVisible).toBe(visible);
+        expect(hide(detail.totalAmount)).toBe(true);
+        expect(hide(detail.items[0].unitCost)).toBe(true);
+        expect(detail.items[0].qtyOrdered).toBeDefined();
+        expect(list.costVisible).toBe(visible);
+        expect(hide(list.data[0].totalAmount)).toBe(true);
+        expect(moves.costVisible).toBe(visible);
+        const costed = moves.data.filter((m: any) => m.type === "PURCHASE");
+        expect(costed.length).toBeGreaterThan(0);
+        for (const m of costed) expect(hide(m.unitCost)).toBe(true);
+        const csv = await inTenant(w, async () => {
+          const { csv: rows } = await new InventoryMovementsExportService(prisma, {
+            log: jest.fn(),
+          } as never).prepare({}, { userId: w.userId, ip: "127.0.0.1", costVisible: visible });
+          let out = "";
+          for await (const chunk of rows) out += chunk;
+          return out;
+        });
+        const line = csv.split("\r\n").filter((r) => r.includes("PURCHASE"))[0];
+        expect(line.split(",")[6] === "").toBe(!visible);
+      } finally {
+        spy?.mockRestore();
+      }
+    });
   });
 });

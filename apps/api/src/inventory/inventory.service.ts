@@ -46,6 +46,8 @@ import {
 } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { costNeededForItems, maySeeCost } from "../common/cost-fields";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { mayReadCostRows } from "../audit/audit.controller";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
@@ -3202,10 +3204,7 @@ export class InventoryService {
    */
   async costVisibleFor(viewer: PermissionPrincipal): Promise<boolean> {
     try {
-      return maySeeCost({
-        role: viewer.role,
-        deniedGroups: await operatorDeniedGroups(this.prisma, viewer),
-      });
+      return await mayReadCostRows(this.prisma, viewer as JwtPayload);
     } catch (err) {
       this.logger.warn(
         `costVisibleFor: deny list not read, cost hidden (${(err as Error)?.message})`,
@@ -3219,7 +3218,13 @@ export class InventoryService {
    * an operator holding either group reads it; one holding neither is refused. Admins always read.
    */
   async getValuationFor(viewer: PermissionPrincipal) {
-    const denied = await operatorDeniedGroups(this.prisma, viewer);
+    let denied: string[];
+    try {
+      denied = await operatorDeniedGroups(this.prisma, viewer);
+    } catch (err) {
+      this.logger.warn(`getValuationFor: deny list not read, refused (${(err as Error)?.message})`);
+      throw permissionDeniedException(["PRICING", "REPORTS"]);
+    }
     if (denied.includes("PRICING") && denied.includes("REPORTS"))
       throw permissionDeniedException(["PRICING", "REPORTS"]);
     return this.getValuation();

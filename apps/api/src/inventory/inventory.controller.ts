@@ -27,6 +27,7 @@ import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { InventoryService } from "./inventory.service";
 import {
   costNeededForDocument,
+  redactMovement,
   redactMovementsPage,
   redactPoCharge,
   redactPurchaseOrder,
@@ -124,18 +125,23 @@ export class InventoryController {
 
   // B168: writes inherit the class-level OPERATOR gate; DRIVER reads below are deliberate.
   @Post("movements/purchase")
-  recordPurchase(@Body() dto: RecordPurchaseDto, @CurrentUser() user: { id: string }) {
-    return this.inventoryService.recordPurchase(dto, user.id);
+  async recordPurchase(
+    @Body() dto: RecordPurchaseDto,
+    @CurrentUser() user: JwtPayload & { id: string },
+  ) {
+    const movement = await this.inventoryService.recordPurchase(dto, user.id);
+    return redactMovement(movement, await this.inventoryService.costVisibleFor(user));
   }
 
   @Post("movements/adjustment")
-  recordAdjustment(
+  async recordAdjustment(
     @Body() dto: RecordAdjustmentDto,
-    @CurrentUser() user: { id: string },
+    @CurrentUser() user: JwtPayload & { id: string },
     @Headers("idempotency-key") idempotencyKey?: string,
   ) {
     // B1415 M1b: a retried adjustment with the same key applies once (see adjustment-idempotency.ts).
-    return this.inventoryService.recordAdjustment(dto, user.id, idempotencyKey);
+    const movement = await this.inventoryService.recordAdjustment(dto, user.id, idempotencyKey);
+    return redactMovement(movement, await this.inventoryService.costVisibleFor(user));
   }
 
   // SA-828 (row 657): set a product's stock to a count, or adjust it, in one of its units.

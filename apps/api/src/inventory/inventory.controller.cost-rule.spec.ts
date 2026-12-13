@@ -43,6 +43,20 @@ function build(costVisible: boolean) {
     voidPoCharge: jest.fn().mockResolvedValue({ id: "c1", amount: 25, taxAmount: 0 }),
     closePurchaseOrder: jest.fn().mockResolvedValue(po()),
     cancelPurchaseOrder: jest.fn().mockResolvedValue(po()),
+    recordPurchase: jest.fn().mockResolvedValue({
+      id: "m9",
+      quantity: "5",
+      unitCost: "2.5",
+      avgCostAfter: "2.4",
+      costValue: null,
+    }),
+    recordAdjustment: jest.fn().mockResolvedValue({
+      id: "m8",
+      quantity: "-1",
+      unitCost: null,
+      avgCostAfter: "2.4",
+      costValue: "2.4",
+    }),
     listMovements: jest.fn().mockResolvedValue({
       data: [{ id: "m1", quantity: "5", unitCost: "2.5", avgCostAfter: "2.4", costValue: null }],
       meta: { total: 1 },
@@ -91,6 +105,18 @@ describe.each([
     const made: any = await c.createPoCharge("po1", {} as never, undefined, admin);
     const voided: any = await c.voidPoCharge("po1", "c1", admin);
     for (const r of [made, voided]) expect(r.amount).toBe(visible ? 25 : null);
+  });
+
+  it("the movement POSTs return the stored row with the server's cost columns nulled when hidden", async () => {
+    const { c } = build(visible);
+    const bought: any = await c.recordPurchase({} as never, admin);
+    const adjusted: any = await c.recordAdjustment({} as never, admin, "key-1");
+    expect(bought.unitCost).toBe(visible ? "2.5" : null);
+    expect(bought.avgCostAfter).toBe(visible ? "2.4" : null);
+    expect(adjusted.avgCostAfter).toBe(visible ? "2.4" : null);
+    expect(adjusted.costValue).toBe(visible ? "2.4" : null);
+    expect(bought.quantity).toBe("5");
+    expect(adjusted).not.toHaveProperty("costVisible");
   });
 
   it("movements: costVisible beside data and meta, not on the rows", async () => {
@@ -176,6 +202,14 @@ describe("InventoryService.getValuationFor (PRICING or REPORTS)", () => {
     const { result } = run(["PRICING"]);
     await expect(result).resolves.toEqual({ totalValue: 1 });
   });
+  it("an unreadable deny list is a 403, not a 500", async () => {
+    mockDenied.mockRejectedValue(new Error("db down"));
+    const self = { prisma: {}, logger, getValuation: jest.fn() };
+    await expect(
+      InventoryService.prototype.getValuationFor.call(self as never, operator as never),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(self.getValuation).not.toHaveBeenCalled();
+  });
   it("neither is a 403 and nothing is read", async () => {
     const { self, result } = run(["PRICING", "REPORTS"]);
     await expect(result).rejects.toMatchObject({ status: 403 });
@@ -213,8 +247,8 @@ describe("sweep pin: every PO and movement route goes through a redactor or a re
   const costRoutes = blocks.filter((b) =>
     /@(?:Get|Post|Patch)\("(?:purchase-orders|movements)/.test(b),
   );
-  // movements writes return the row the caller just typed in; the CSV export blanks its cell in the exporter.
-  const allowed = ['"movements/purchase"', '"movements/adjustment"', '"movements/export.csv"'];
+  // the CSV export blanks its cell in the exporter.
+  const allowed = ['"movements/export.csv"'];
 
   it("finds the routes", () => expect(costRoutes.length).toBeGreaterThanOrEqual(11));
 
@@ -222,7 +256,7 @@ describe("sweep pin: every PO and movement route goes through a redactor or a re
     "%s",
     (route, block) => {
       if (allowed.includes(route as string)) return;
-      expect(block as string).toMatch(/redact(?:Purchase|Po|Movements)|costNeededForDocument/);
+      expect(block as string).toMatch(/redact(?:Purchase|Po|Movement)|costNeededForDocument/);
     },
   );
 

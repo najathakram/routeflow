@@ -76,11 +76,13 @@ export const redactPurchaseOrderPage = <T extends { data: object[] }>(
   costVisible: boolean,
 ) => redactPage(page, costVisible, (po) => redactPurchaseOrder(po, costVisible));
 
+/** One stock movement row: the server-computed cost columns out when the caller may not see cost. */
+export const redactMovement = <T extends object>(m: T, costVisible: boolean): T =>
+  costVisible ? m : (nullKeys(m as Row, ["unitCost", "avgCostAfter", "costValue"]) as T);
+
 /** The movements list page: cost columns out of every row. */
 export const redactMovementsPage = <T extends { data: object[] }>(page: T, costVisible: boolean) =>
-  redactPage(page, costVisible, (m) =>
-    costVisible ? m : nullKeys(m as Row, ["unitCost", "avgCostAfter", "costValue"]),
-  );
+  redactPage(page, costVisible, (m) => redactMovement(m, costVisible));
 
 const costNeeded = (message: string): ForbiddenException =>
   new ForbiddenException({
