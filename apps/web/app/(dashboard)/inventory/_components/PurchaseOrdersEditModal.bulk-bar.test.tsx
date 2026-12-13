@@ -253,7 +253,7 @@ describe("bulk bar on the purchase order lines", () => {
     expect(screen.getByLabelText(UW.pack.other)).toHaveValue(3);
   });
 
-  it("a result over the editor maximum is skipped, and so is a non-finite number", () => {
+  it("a result over the editor maximum is skipped on a per-piece line", () => {
     open(withItems([item("i1"), boxedItem("b1")]));
     pick(1);
     setQuantity("10000000");
@@ -261,6 +261,18 @@ describe("bulk bar on the purchase order lines", () => {
     expect(
       screen.getByText("1 line skipped: the quantity is more than a line can hold."),
     ).toBeInTheDocument();
+  });
+
+  it("the editor maximum counts a boxed line in pieces (boxes x pack), not boxes", () => {
+    open(withItems([item("i1"), boxedItem("b1")]));
+    pick(2);
+    setQuantity("416667"); // x 24 = 10,000,008 pieces, over 9,999,999
+    expect(screen.getByLabelText(UW.pack.other)).toHaveValue(2);
+    expect(
+      screen.getByText("1 line skipped: the quantity is more than a line can hold."),
+    ).toBeInTheDocument();
+    setQuantity("416666"); // x 24 = 9,999,984 pieces
+    expect(screen.getByLabelText(UW.pack.other)).toHaveValue(416666);
   });
 
   it("the bar's Quantity box is labelled, and says boxed lines take whole boxes", () => {
@@ -271,6 +283,15 @@ describe("bulk bar on the purchase order lines", () => {
     expect(screen.queryByText("Boxed lines take this as whole boxes.")).toBeNull();
     pick(2);
     expect(screen.getByText("Boxed lines take this as whole boxes.")).toBeInTheDocument();
+  });
+
+  it("the boxed hint is the Quantity box's description, for screen readers", () => {
+    open(withItems([item("i1"), boxedItem("b1")]));
+    pick(2);
+    fireEvent.click(within(bar()).getByRole("button", { name: "Set quantity" }));
+    expect(within(bar()).getByLabelText("Quantity")).toHaveAccessibleDescription(
+      "Boxed lines take this as whole boxes.",
+    );
   });
 
   it("select all has its own visible text, and the Line Items title is not a tick box", () => {

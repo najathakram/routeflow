@@ -24,6 +24,7 @@ export function PurchaseOrderBulkBar({
   const [asking, setAsking] = React.useState(false);
   const [value, setValue] = React.useState("");
   const [problem, setProblem] = React.useState("");
+  const hintId = React.useId();
 
   const apply = () => {
     const qty = Number(value);
@@ -69,6 +70,7 @@ export function PurchaseOrderBulkBar({
               type="number"
               step={0.001}
               autoFocus
+              aria-describedby={boxed ? hintId : undefined}
               value={value}
               onChange={(e) => setValue(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && apply()}
@@ -78,7 +80,11 @@ export function PurchaseOrderBulkBar({
           <button type="button" onClick={apply} className={btn}>
             Apply
           </button>
-          {boxed && <span className="text-xs">Boxed lines take this as whole boxes.</span>}
+          {boxed && (
+            <span id={hintId} className="text-xs">
+              Boxed lines take this as whole boxes.
+            </span>
+          )}
           {problem && (
             <span role="alert" className="text-xs text-amber-200">
               {problem}
