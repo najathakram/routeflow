@@ -2875,11 +2875,11 @@ export class CustomersService {
     if (link.status !== "PENDING_SELLER_APPROVAL") {
       throw new ConflictException("This request is no longer pending");
     }
-    // A row the seller severed goes back to the seller's decision: kept, DISCONNECTED, no buyer.
     const declined = (done: boolean) => {
       if (!done) throw new ConflictException("This request is no longer pending");
       return { declined: true };
     };
+    // A row the seller disconnected goes back to the seller's decision: kept, DISCONNECTED, no buyer.
     if (link.disconnectedBy === "SELLER") {
       return declined(
         await changeLinkIf(this.prisma, link, {

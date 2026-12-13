@@ -7,6 +7,7 @@ type LinkDb = Pick<PrismaService, "customerLink">;
 /** The where of a status change: the row, and the status and marker the caller read. */
 export const linkStateWhere = (link: CustomerLink): Prisma.CustomerLinkWhereInput => ({
   id: link.id,
+  buyerAccountId: link.buyerAccountId,
   status: link.status,
   disconnectedBy: link.disconnectedBy,
 });

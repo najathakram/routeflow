@@ -63,7 +63,7 @@ describe("BuyerService: the seller's decision on a portal link is kept", () => {
     prisma.customerLink.updateMany.mockImplementation((async ({ where, data }: any) => {
       const hit =
         row !== null &&
-        ["id", "status", "disconnectedBy"].every(
+        ["id", "status", "disconnectedBy", "buyerAccountId"].every(
           (k) => where[k] === undefined || row![k] === where[k],
         );
       if (hit) row = { ...row, ...data };
@@ -195,6 +195,19 @@ describe("BuyerService: the seller's decision on a portal link is kept", () => {
       ConflictException,
     );
     expect(row).toMatchObject({ status: "DISCONNECTED", disconnectedBy: "SELLER" });
+  });
+
+  it("approve answers 409 when the link now belongs to another buyer", async () => {
+    seed("PENDING_SELLER_APPROVAL", "SELLER");
+    prisma.customerLink.findFirst.mockImplementationOnce((async () => {
+      const read = { ...row };
+      row = { ...row, buyerAccountId: "buyer-2" };
+      return read;
+    }) as any);
+    await expect(service.approveBuyerRequest("cust-1", "tenant-1")).rejects.toBeInstanceOf(
+      ConflictException,
+    );
+    expect(row).toMatchObject({ status: "PENDING_SELLER_APPROVAL", buyerAccountId: "buyer-2" });
   });
 
   it("an auto-connect whose write is lost twice answers 409 and emits nothing", async () => {
