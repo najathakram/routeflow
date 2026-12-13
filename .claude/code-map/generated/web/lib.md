@@ -226,7 +226,6 @@
 - `apps/web/lib/product-unit-label.ts`: `{priceUnitWord}`, `isPackUnit`, `priceRowLabel(unit, tierName, pack?)`, `priceFieldLabel(unitWord)`, `priceFieldUnitWord(line)`
 - `apps/web/lib/quick-edit-pack.ts`: `PACK_SIZE_INVALID_MESSAGE`, `quickPackEdit(row, raw)`
 - `apps/web/lib/raise-po.ts`: `raisePoBlocker(supplierId, items)`, `poIntentRefusal(intent, raisePo, blocker, createMode)`, `RAISED_PO_NOTE`
-- `apps/web/lib/raw-message-scan.ts`: `rawMessageReads(src, kind)`, `rawMessageReadsInOnError(src, callee, kind)`, `onErrorHandlerCount(src, callee, kind)`, `walkSources(dir, out)`, `scanTree(root)`
 - `apps/web/lib/read-only-copy.ts`: `{READ_ONLY_SENTENCE, readOnlyContactLine, readOnlyReasonLine} from @routeflow/types/read-only-copy`, `{ReadOnlyCopy, ReadOnlyCopyInput} from @routeflow/types/read-only-copy`, `readOnlyCopy(input)`, `readOnlyCopyText(input)`, `readOnlyCopyForView(view, isAdmin)`
 - `apps/web/lib/read-only-gate.tsx`: `isReadOnlyRefused()`, `readOnlyRefusedReason()`, `markReadOnlyRefused(reason?)`, `resetReadOnlyRefusedForTests()`, `ReadOnlyGateProvider({…})`, `useReadOnlyRefusal()`, `useReadOnlyGate()`, `WriteButton({…})`, `WriteLink({…})`, `ReadOnlyHint({…})`
 - `apps/web/lib/read-only-refusal.ts`: `isReadOnlyRefusal(err)`, `readOnlyRefusalCopy(view?, isAdmin)`, `showReadOnlyRefusal(err, toast)`, `markReadOnlyToasted(err)`, `readOnlyToastShown(err)`, `ownedErrorToast(toast, err, build)`, `ownedErrorLine(err, build)`
