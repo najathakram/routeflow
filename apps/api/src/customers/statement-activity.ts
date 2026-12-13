@@ -90,8 +90,12 @@ export function activityEvents(
 
   for (const inv of invoices) {
     if (inv.status === WRITTEN_OFF && !inv.writtenOffAt) continue; // A3: out at every date
-    const issueDay = calendarDateFromIso(inv.issueDate);
-    if (issueDay > toDay) continue;
+    let issueDay = calendarDateFromIso(inv.issueDate);
+    if (issueDay > toDay) {
+      // Dated after today on a period that ends today: the reader's today body owes it (no issue cut), so it lands on the last day.
+      if (!current) continue;
+      issueDay = toDay;
+    }
     const base = { invoiceId: inv.id, invoiceNumber: inv.invoiceNumber };
 
     const steps: Step[] = [{ day: issueDay, rank: 0 }];
@@ -173,6 +177,13 @@ export function activityEvents(
         balance = 0;
         out = true;
       }
+    }
+    // The reader's today body never reads a PAID invoice (its status says settled, whatever its payments add to), while its
+    // historical body does. On a period that ends today the shortfall therefore leaves the balance on the last day, as a
+    // write-off line (the closest kind; the reader is the truth and a gap is never plugged).
+    if (current && inv.status === "PAID" && balance > 0) {
+      events.push({ ...base, kind: "written_off", amount: fromCents(balance), day: toDay });
+      balance = 0;
     }
     ends.push({ invoiceId: inv.id, balance: fromCents(balance), paid: fromCents(net), out });
   }

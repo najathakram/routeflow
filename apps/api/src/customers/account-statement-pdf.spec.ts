@@ -774,6 +774,21 @@ describe("W-1989: the activity page", () => {
     expect(m.payments).toEqual([]);
   });
 
+  it("C1: the settled section of a period reads 'Paid in this period' under the aging grouping, 'Paid' under status", () => {
+    const paidSec = {
+      key: "paid",
+      rows: [vrow({ balance: 0 })],
+      totals: { original: 50, paid: 50, remaining: 0 },
+    };
+    const titles = (grouping: string) =>
+      buildAccountStatementPdfModel(
+        statement(),
+        activity({ grouping, sections: [paidSec] }),
+      ).sections!.map((s) => s.title);
+    expect(titles("aging")).toEqual(["Paid in this period"]);
+    expect(titles("status")).toEqual(["Paid"]);
+  });
+
   it("a period that ended before today carries the footnote; one that ends today does not", () => {
     const before = buildAccountStatementPdfModel(statement({ asOf: "2026-12-01" }), activity());
     expect(before.pastNote).toBe("Amounts show invoices as they are today.");

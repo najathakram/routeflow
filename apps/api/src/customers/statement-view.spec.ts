@@ -130,11 +130,22 @@ describe("buildStatementView", () => {
     ];
     const owed = row({ total: 100, confirmedPaid: 40, balance: 60, daysPastDue: 0 });
     const period = { kind: "ACTIVITY" as const, from: "2026-11-01", to: "2026-11-30" };
-    const run = (opts: any, rows: any[] = [owed], closing = 60, source = invoices) => {
-      read.mockResolvedValue({
+    // the reader answers the period's start (R-613's third check) with `opening`, every other read with `closing`
+    const run = (
+      opts: any,
+      rows: any[] = [owed],
+      closing = 60,
+      source = invoices,
+      opening = 100,
+    ) => {
+      read.mockImplementation(async (_db: unknown, o: { at?: Date }) => ({
         rows,
-        summary: { ...summarizeReceivables(rows as any), openBalance: closing },
-      });
+        summary: {
+          ...summarizeReceivables(rows as any),
+          openBalance:
+            o.at && o.at.toISOString() === `${opts.from}T00:00:00.000Z` ? opening : closing,
+        },
+      }));
       return buildStatementView(
         {
           db: {} as any,
@@ -168,22 +179,32 @@ describe("buildStatementView", () => {
     });
 
     it("an empty window: no lines, the opening is the closing, nothing invented", async () => {
-      const v = await run({ ...period, from: "2026-12-01", to: "2026-12-05" }, [owed], 60, [
-        invoice("inv-1", 100, "2026-10-05", [paid(40, "2026-11-10T15:00:00Z")]),
-      ]);
+      const v = await run(
+        { ...period, from: "2026-12-01", to: "2026-12-05" },
+        [owed],
+        60,
+        [invoice("inv-1", 100, "2026-10-05", [paid(40, "2026-11-10T15:00:00Z")])],
+        60,
+      );
       expect(v.ledger.lines).toEqual([]);
       expect(v.ledger).toMatchObject({ opening: 60, closing: 60 });
       expect(v.sections.map((s: any) => s.key)).toEqual(["open_before"]);
     });
 
     it("a period that ends today reads today's body, never a historical one", async () => {
-      await run({ kind: "ACTIVITY", from: "2026-12-01" });
+      await run({ kind: "ACTIVITY", from: "2026-12-01" }, [owed], 60, invoices, 60);
       expect(read.mock.calls[0][1].at).toBeUndefined();
     });
 
     it("a gap between the events and the reader's balance is a coded 500, never a plug line", async () => {
       await expect(run(period, [owed], 60.01)).rejects.toMatchObject({
         response: { code: "STATEMENT_LEDGER_MISMATCH", expected: 60.01, computed: 60 },
+      });
+    });
+
+    it("a rebuilt opening that is not the reader's own balance at the period's start is a coded 500 (R-613)", async () => {
+      await expect(run(period, [owed], 60, invoices, 100.01)).rejects.toMatchObject({
+        response: { code: "STATEMENT_LEDGER_OPENING_MISMATCH", expected: 100.01, computed: 100 },
       });
     });
 

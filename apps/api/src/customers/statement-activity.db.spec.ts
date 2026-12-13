@@ -13,7 +13,8 @@ import { InvoiceStatus, OrderStatus, type PaymentMethod, type PaymentStatus } fr
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
-import { buildStatementView, loadActivityInvoices, type StatementView } from "./statement-view";
+import { buildStatementView, type StatementView } from "./statement-view";
+import { loadActivityInvoices } from "./customer-statement";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -36,6 +37,10 @@ interface Pay {
   settledAt?: Date;
   bouncedAt?: Date;
 }
+interface Who {
+  tenantId: string;
+  customerId: string;
+}
 interface Seed {
   n: string;
   total: number;
@@ -53,8 +58,26 @@ describeDb("activity statement (W-1989), real Postgres", () => {
   let tenantId = "";
   let customerId = "";
   const num = (n: string) => `${n}-${RUN}`;
+  const allTenants = () => [tenantId, t2.tenantId].filter(Boolean);
 
-  async function seed(s: Seed) {
+  /** a second throwaway tenant for the cases that would move F1's figures */
+  let t2: Who = { tenantId: "", customerId: "" };
+  const t1 = (): Who => ({ tenantId, customerId });
+
+  async function newTenant(label: string): Promise<Who> {
+    const slug = assertTestTenant(`qa-w1989-${label}-${RUN}`, FILE) as string;
+    const tid = (await prisma.tenant.create({ data: { slug, name: `W1989 ${slug}` } })).id;
+    const user = await prisma.user.create({
+      data: { email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER", tenantId: tid },
+    });
+    const c = await prisma.customer.create({
+      data: { userId: user.id, businessName: "Acme Foods", contactName: "acme", tenantId: tid },
+    });
+    return { tenantId: tid, customerId: c.id };
+  }
+
+  async function seed(s: Seed, who: Who = t1()) {
+    const { tenantId, customerId } = who;
     const orderId = s.order
       ? (
           await prisma.order.create({
@@ -112,6 +135,7 @@ describeDb("activity statement (W-1989), real Postgres", () => {
         data: { userId: user.id, businessName: "Acme Foods", contactName: "acme", tenantId },
       })
     ).id;
+    t2 = await newTenant("b");
     await seed({
       n: "INV-1",
       total: 100,
@@ -160,7 +184,7 @@ describeDb("activity statement (W-1989), real Postgres", () => {
   });
 
   afterAll(async () => {
-    if (tenantId) {
+    for (const tenantId of allTenants()) {
       await prisma.invoicePayment.deleteMany({ where: { tenantId } }).catch(() => undefined);
       await prisma.invoice.deleteMany({ where: { tenantId } }).catch(() => undefined);
       await prisma.order.deleteMany({ where: { tenantId } }).catch(() => undefined);
@@ -171,18 +195,24 @@ describeDb("activity statement (W-1989), real Postgres", () => {
     await prisma?.$disconnect();
   });
 
-  const view = (opts: Record<string, string>, grouping: "status" | "aging" = "status") =>
-    ctx.run(tenantId, () =>
+  const view = (
+    opts: Record<string, string>,
+    grouping: "status" | "aging" = "status",
+    who: Who = t1(),
+  ) =>
+    ctx.run(who.tenantId, () =>
       buildStatementView(
         {
           db: prisma,
-          tenantContext: { getOrNull: () => tenantId },
-          activityInvoices: (id, toDay) => loadActivityInvoices(prisma, id, toDay),
+          tenantContext: { getOrNull: () => who.tenantId },
+          activityInvoices: (id, toDay, current) =>
+            loadActivityInvoices(prisma, id, toDay, current),
         },
-        { tenantId, customerId, zone: ZONE, opts, grouping, now: NOW },
+        { ...who, zone: ZONE, opts, grouping, now: NOW },
       ),
     ) as Promise<StatementView & { kind: "ACTIVITY"; ledger: any }>;
-  const asOf = (d: string) => view({ asOf: d }) as unknown as Promise<{ totalDue: number }>;
+  const asOf = (d: string, who: Who = t1()) =>
+    view({ asOf: d }, "status", who) as unknown as Promise<{ totalDue: number }>;
 
   const foots = (l: any) =>
     cents(l.opening) +
@@ -267,5 +297,122 @@ describeDb("activity statement (W-1989), real Postgres", () => {
     expect(v.to).toBe("2026-12-01");
     expect(foots(v.ledger)).toBe(true);
     expect(v.ledger.closing).toBe((await asOf("2026-12-01")).totalDue);
+  });
+
+  // ---- fix round 1 (R-3291, R-3290): cases that would move F1's figures run on the second tenant ----
+  describe("on a fresh customer", () => {
+    // the statement is a read: each case clears its own invoices first
+    const clear = async () => {
+      await prisma.invoicePayment.deleteMany({ where: { tenantId: t2.tenantId } });
+      await prisma.invoice.deleteMany({ where: { tenantId: t2.tenantId } });
+    };
+    const lineOf = (v: { ledger: any }, n: string) =>
+      v.ledger.lines.filter((l: any) => l.invoiceNumber === num(n));
+
+    it("an open invoice dated after today is placed on the last day of a period that ends today (R-3291)", async () => {
+      await clear();
+      await seed({ n: "A", total: 100, issue: "2026-11-10" }, t2);
+      await seed({ n: "FUT", total: 40, issue: "2026-12-05" }, t2);
+      const v = await view({ kind: "ACTIVITY", from: "2026-11-01" }, "status", t2);
+      expect(v.to).toBe("2026-12-01");
+      expect(foots(v.ledger)).toBe(true);
+      expect(v.ledger.closing).toBe(140);
+      expect(v.ledger.closing).toBe((await asOf("2026-12-01", t2)).totalDue);
+      expect(lineOf(v, "FUT")).toEqual([
+        expect.objectContaining({ kind: "invoice", amount: 40, day: "2026-12-01" }),
+      ]);
+      // a period that ended earlier never sees it
+      const past = await view(
+        { kind: "ACTIVITY", from: "2026-11-01", to: "2026-11-30" },
+        "status",
+        t2,
+      );
+      expect(lineOf(past, "FUT")).toEqual([]);
+      expect(past.ledger.closing).toBe((await asOf("2026-11-30", t2)).totalDue);
+    });
+
+    it("a deposit collected before the issue date of an invoice later voided leaves no line (R-614)", async () => {
+      await clear();
+      await seed(
+        {
+          n: "V",
+          total: 100,
+          issue: "2026-11-05",
+          status: InvoiceStatus.VOID,
+          pays: [{ amount: 50, paidAt: inst("2026-10-20") }],
+        },
+        t2,
+      );
+      const v = await view(
+        { kind: "ACTIVITY", from: "2026-11-01", to: "2026-11-30" },
+        "status",
+        t2,
+      );
+      expect(v.ledger.lines).toEqual([]);
+      expect(v.ledger).toMatchObject({ opening: 0, closing: 0 });
+      expect((await asOf("2026-11-30", t2)).totalDue).toBe(0);
+    });
+
+    it("a payment voided exactly at the local midnight that starts the period is returned on that first day (S1b)", async () => {
+      await clear();
+      await seed(
+        {
+          n: "M",
+          total: 100,
+          issue: "2026-10-10",
+          pays: [
+            {
+              amount: 100,
+              status: "VOID",
+              paidAt: inst("2026-10-20"),
+              bouncedAt: new Date("2026-11-01T06:00:00.000Z"), // Chicago midnight, UTC-6
+            },
+          ],
+        },
+        t2,
+      );
+      const v = await view(
+        { kind: "ACTIVITY", from: "2026-11-01", to: "2026-11-30" },
+        "status",
+        t2,
+      );
+      expect(foots(v.ledger)).toBe(true);
+      expect(v.ledger.opening).toBe((await asOf("2026-10-31", t2)).totalDue);
+      expect(v.ledger.opening).toBe(0);
+      expect(lineOf(v, "M")).toEqual([
+        expect.objectContaining({ kind: "returned_payment", amount: 100, day: "2026-11-01" }),
+      ]);
+      expect(v.ledger.closing).toBe(100);
+    });
+
+    it("an invoice marked PAID whose confirmed payments fall short: a period ending today answers, as the reader does", async () => {
+      await clear();
+      await seed(
+        {
+          n: "P",
+          total: 100,
+          issue: "2026-10-10",
+          status: InvoiceStatus.PAID,
+          pays: [{ amount: 60, paidAt: inst("2026-10-20") }],
+        },
+        t2,
+      );
+      for (const from of ["2026-10-01", "2026-11-01", "2026-12-01"]) {
+        const v = await view({ kind: "ACTIVITY", from }, "status", t2);
+        expect(foots(v.ledger)).toBe(true);
+        expect(v.ledger.closing).toBe((await asOf("2026-12-01", t2)).totalDue);
+      }
+    });
+
+    it("the rebuilt opening must equal the reader's own balance at the period's start, else a coded 500", async () => {
+      await clear();
+      await seed({ n: "O", total: 100, issue: "2026-10-10" }, t2);
+      const v = await view(
+        { kind: "ACTIVITY", from: "2026-11-01", to: "2026-11-30" },
+        "status",
+        t2,
+      );
+      expect(v.ledger.opening).toBe((await asOf("2026-10-31", t2)).totalDue);
+    });
   });
 });

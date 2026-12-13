@@ -418,6 +418,20 @@ describe("W-1989: the email follows the statement's options", () => {
     );
   });
 
+  it("C1: the settled section total reads 'Paid in this period total' under the aging grouping, 'Paid total' under status", () => {
+    const withPaid = (grouping: string) => ({
+      ...ACTIVITY,
+      grouping,
+      sections: [sec("paid", 50, 50, 0)],
+    });
+    expect(buildStatementEmail(STATEMENT, null, withPaid("aging")).text).toContain(
+      "Paid in this period total: $0.00",
+    );
+    expect(buildStatementEmail(STATEMENT, null, withPaid("status")).text).toContain(
+      "Paid total: $0.00",
+    );
+  });
+
   it("a period with nothing owed still says the period and its opening and closing", () => {
     const quiet = { ...ACTIVITY, sections: [], totalDue: 0, overdue: 0 };
     expect(buildStatementEmail(STATEMENT, "Test Wholesale", quiet).text).toContain(

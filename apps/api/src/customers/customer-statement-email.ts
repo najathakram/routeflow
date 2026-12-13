@@ -72,7 +72,13 @@ export function buildStatementEmail(
             : []),
           ...view.sections.map(
             (sec) =>
-              `${sectionTotalWords(sectionTitle(sec.key, view.kind === "ACTIVITY" ? view.from : undefined))}: ${fmtMoney(sec.totals.remaining)}`,
+              `${sectionTotalWords(
+                sectionTitle(
+                  sec.key,
+                  view.kind === "ACTIVITY" ? view.from : undefined,
+                  view.kind === "ACTIVITY" ? view.grouping : undefined,
+                ),
+              )}: ${fmtMoney(sec.totals.remaining)}`,
           ),
         ]
       : [heading, `You have no open balance as of ${date}.`];

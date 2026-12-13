@@ -290,4 +290,39 @@ describe("activityEvents: the tie-out opening + activity = closing", () => {
         );
       }
   });
+
+  it("R-3291: an invoice dated after today lands on the last day of a period that ends today, and is dropped from any other", () => {
+    const invoices = [
+      inv("a", 100, "2026-11-10"),
+      inv("fut", 40, "2026-12-05", [pay({ amount: 15, paidAt: at("2026-12-02T15:00:00Z") })]),
+    ];
+    const today = statement(invoices, "2026-11-01", "2026-12-01", { current: true });
+    expect(footed(today.ledger)).toBe(true);
+    expect(today.ledger.closing).toBe(125);
+    expect(
+      today.events.filter((e) => e.invoiceId === "fut").map((e) => [e.kind, e.amount, e.day]),
+    ).toEqual([
+      ["invoice", 40, "2026-12-01"],
+      ["payment", 15, "2026-12-01"],
+    ]);
+    const past = activityEvents(invoices, { zone: "UTC", toDay: "2026-12-01", current: false });
+    expect(past.events.some((e) => e.invoiceId === "fut")).toBe(false);
+    expect(past.ends.some((e) => e.invoiceId === "fut")).toBe(false);
+  });
+
+  it("a PAID invoice paid short leaves today's balance on the last day, as the reader's today body has it", () => {
+    const invoices = [
+      inv("p", 100, "2026-10-10", [pay({ amount: 60, paidAt: at("2026-10-20T15:00:00Z") })], {
+        status: "PAID",
+      }),
+    ];
+    const today = statement(invoices, "2026-11-01", "2026-12-01", { current: true });
+    expect(footed(today.ledger)).toBe(true);
+    expect(today.ledger).toMatchObject({ opening: 40, closing: 0 });
+    expect(today.events.filter((e) => e.kind === "written_off")).toEqual([
+      expect.objectContaining({ amount: 40, day: "2026-12-01" }),
+    ]);
+    // a past period reads it as the historical body does: still owed
+    expect(statement(invoices, "2026-11-01", "2026-11-30").ledger.closing).toBe(40);
+  });
 });

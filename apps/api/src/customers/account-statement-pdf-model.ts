@@ -45,10 +45,17 @@ const SECTION_WORDS: Record<Exclude<StatementSectionKey, "open_before">, string>
   b3: "61-90 days",
   b4: "Over 90 days",
 };
-export const sectionTitle = (key: StatementSectionKey, fromDay?: string): string =>
+/** SA-C C1: on a period (`fromDay` given) with the "how late" grouping the settled section is "Paid in this period". */
+export const sectionTitle = (
+  key: StatementSectionKey,
+  fromDay?: string,
+  grouping?: "status" | "aging",
+): string =>
   key === "open_before"
     ? `Open from before ${fromDay ? dayOf(fromDay) : "the period"}`
-    : SECTION_WORDS[key];
+    : key === "paid" && fromDay && grouping === "aging"
+      ? "Paid in this period"
+      : SECTION_WORDS[key];
 /** "{Section} total" (C1), bold at the end of each section. */
 export const sectionTotalWords = (title: string): string => `${title} total`;
 
@@ -202,7 +209,7 @@ export function buildAccountStatementPdfModel(
     showCreditColumn: s.openInvoices.some((i) => i.credit > 0),
     sections: view
       ? view.sections.map((sec) => {
-          const title = sectionTitle(sec.key, activity?.from);
+          const title = sectionTitle(sec.key, activity?.from, activity?.grouping);
           return {
             key: sec.key,
             title,

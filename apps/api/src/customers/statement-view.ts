@@ -1,5 +1,9 @@
-import { ForbiddenException, Injectable } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
+import {
+  ForbiddenException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+} from "@nestjs/common";
 import {
   roundMoney,
   STATEMENT_GROUPINGS,
@@ -9,6 +13,7 @@ import {
   type StatementSection,
 } from "@routeflow/pricing";
 import type { StatementGrouping, StatementOptions } from "@routeflow/types";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { calendarDateFromIso } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { PolicyService } from "../policy/policy.service";
@@ -19,9 +24,8 @@ import {
   type ReceivablesScope,
 } from "../receivables/receivables-reader";
 import type { RawSqlDb } from "../invoices/invoice-balance-sql";
-import { nextDay, resolveStatementWindow } from "./statement-window";
-import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
-import { RECEIVABLE_DRAFT_WHERE } from "./open-balance-basis";
+import { resolveStatementWindow } from "./statement-window";
+import { loadActivityInvoices } from "./customer-statement";
 import { buildStatementLedger } from "./statement-ledger";
 import {
   activityEvents,
@@ -41,6 +45,8 @@ import {
  * `activityEvents` through `buildStatementLedger`, which refuses (a coded 500) unless opening + lines = closing to the
  * cent. Nothing is written.
  */
+
+const logger = new Logger("StatementView");
 
 /** A statement row as the sections carry it: pricing's fields plus what a screen prints. */
 export interface StatementViewRow extends StatementRow {
@@ -108,6 +114,7 @@ function viewRow(r: ReceivableRow): StatementViewRow {
 export type ActivityInvoiceSource = (
   customerId: string,
   toDay: string,
+  current: boolean,
 ) => Promise<ActivityInvoiceInput[]>;
 
 export async function buildStatementView(
@@ -140,7 +147,7 @@ export async function buildStatementView(
   const listed = rows.filter((r) => r.kind === "OWED" || r.kind === "DELIVERED_NOT_INVOICED");
   if (win.kind === "ACTIVITY") {
     if (!deps.activityInvoices) throw new Error("an activity statement needs its invoice source");
-    const invoices = await deps.activityInvoices(customerId, win.to);
+    const invoices = await deps.activityInvoices(customerId, win.to, win.current);
     const { events, ends } = activityEvents(invoices, {
       zone,
       toDay: win.to,
@@ -153,6 +160,31 @@ export async function buildStatementView(
       closing: summary.openBalance,
       events,
     });
+    // R-613's third reason: the rebuilt opening must equal the reader's own balance at the period's start, to the cent
+    if (win.start.getTime() < now.getTime()) {
+      const readerOpening = (
+        await readReceivables(deps.db, {
+          tenantId,
+          now,
+          zone,
+          customerIds: [customerId],
+          tenantContext: deps.tenantContext,
+          at: win.start,
+        })
+      ).summary.openBalance;
+      if (Math.round(readerOpening * 100) !== Math.round(ledger.opening * 100)) {
+        logger.error(
+          `statement opening mismatch for customer ${customerId}: reader ${readerOpening}, rebuilt ${ledger.opening}`,
+        );
+        throw new InternalServerErrorException({
+          code: API_ERROR_CODES.STATEMENT_LEDGER_OPENING_MISMATCH,
+          message:
+            "This statement could not be balanced. Nothing was sent; support has the details.",
+          expected: readerOpening,
+          computed: ledger.opening,
+        });
+      }
+    }
     // every open row (older ones too) plus the invoices issued in the period that are settled by its end
     const open = new Set(listed.map((r) => r.invoiceId));
     const byId = new Map(invoices.map((i) => [i.id, i] as const));
@@ -161,6 +193,8 @@ export async function buildStatementView(
       const inv = byId.get(e.invoiceId)!;
       const issueDay = calendarDateFromIso(inv.issueDate);
       if (e.out || e.balance > 0 || open.has(e.invoiceId)) continue;
+      // PAID by status but paid short (its shortfall is a ledger line): no Paid row, the columns would not foot
+      if (roundMoney(e.paid) < roundMoney(inv.total)) continue;
       if (issueDay < win.from) continue;
       settledRows.push({
         invoiceId: inv.id,
@@ -202,55 +236,6 @@ export async function buildStatementView(
   };
 }
 
-/** The ACTIVITY ledger's source: the receivable basis (the reader's), issued on or before `toDay`, tenant-scoped. */
-export async function loadActivityInvoices(
-  prisma: Pick<PrismaService, "forTenant">,
-  customerId: string,
-  toDay: string,
-): Promise<ActivityInvoiceInput[]> {
-  const rows = await prisma.forTenant().invoice.findMany({
-    where: {
-      customerId,
-      issueDate: { lt: new Date(`${nextDay(toDay)}T00:00:00.000Z`) },
-      OR: [
-        {
-          status: {
-            in: [...OPEN_INVOICE_STATUSES, InvoiceStatus.PAID, InvoiceStatus.WRITTEN_OFF],
-          },
-        },
-        RECEIVABLE_DRAFT_WHERE,
-      ],
-    },
-    orderBy: [{ issueDate: "asc" }, { invoiceNumber: "asc" }, { id: "asc" }],
-    select: {
-      id: true,
-      invoiceNumber: true,
-      status: true,
-      total: true,
-      issueDate: true,
-      dueDate: true,
-      writtenOffAt: true,
-      payments: {
-        select: {
-          amount: true,
-          status: true,
-          method: true,
-          reference: true,
-          paidAt: true,
-          settledAt: true,
-          voidedAt: true,
-          bouncedAt: true,
-        },
-      },
-    },
-  });
-  return rows.map((r) => ({
-    ...r,
-    total: Number(r.total),
-    payments: r.payments.map((p) => ({ ...p, amount: Number(p.amount) })),
-  }));
-}
-
 @Injectable()
 export class StatementViewService {
   constructor(
@@ -270,7 +255,8 @@ export class StatementViewService {
       {
         db: this.prisma,
         tenantContext: { getOrNull: () => this.prisma.getTenantId() ?? null },
-        activityInvoices: (id, toDay) => loadActivityInvoices(this.prisma, id, toDay),
+        activityInvoices: (id, toDay, current) =>
+          loadActivityInvoices(this.prisma, id, toDay, current),
       },
       {
         tenantId,

@@ -526,6 +526,8 @@ export const API_ERROR_CODES = {
   STATEMENT_OPTION_MISMATCH: "STATEMENT_OPTION_MISMATCH",
   /** 500 from the customer statement routes (W-1475): an activity ledger whose restated opening plus its lines is not the closing balance read for the period end. A code bug, never a customer state; nothing is printed. */
   STATEMENT_LEDGER_MISMATCH: "STATEMENT_LEDGER_MISMATCH",
+  /** 500 from the customer statement routes (W-1989): the activity ledger's rebuilt opening is not the reader's own balance at the period start. A code bug, never a customer state; nothing is printed. */
+  STATEMENT_LEDGER_OPENING_MISMATCH: "STATEMENT_LEDGER_OPENING_MISMATCH",
   /** 500 from the customer statement routes (W-1475): the events before an activity period net below zero, which the statement basis never does. A code bug; nothing is printed. */
   STATEMENT_LEDGER_NEGATIVE_OPENING: "STATEMENT_LEDGER_NEGATIVE_OPENING",
   /** 500 from the customer statement routes (W-1475): an activity ledger event with a bad amount or day (or an inverted period) reached the ledger. A code bug; nothing is printed. */
