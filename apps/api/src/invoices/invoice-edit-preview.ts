@@ -8,6 +8,7 @@ import type {
 } from "@routeflow/types";
 import type { SalePreview } from "./correction/invoice-line-to-order-edit";
 import type { EntitlementsService } from "../billing/entitlements.service";
+import type { PolicyService } from "../policy/policy.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { DISCOUNT_SOURCE_SELECT } from "../common/discount-tax-mode";
@@ -68,7 +69,12 @@ import {
  * filed-month answer is the route (`dated_note`). A consent ask is never a refusal.
  */
 export async function previewInvoiceEdit(
-  deps: { prisma: PrismaService; entitlements?: EntitlementsService; saleEditor?: SaleEditPort },
+  deps: {
+    prisma: PrismaService;
+    entitlements?: EntitlementsService;
+    saleEditor?: SaleEditPort;
+    policies?: PolicyService;
+  },
   id: string,
   dto: UpdateInvoiceDto,
   actor: { sub?: string; role?: string | null; tenantId?: string | null } | undefined,
@@ -372,7 +378,7 @@ function saleEditPreview(
  * through `issuedEditCreditCheck` and `assertIssuedRaiseCredit` on the plain client (reads only).
  */
 async function wouldRefuseOf(
-  deps: { prisma: PrismaService; entitlements?: EntitlementsService },
+  deps: { prisma: PrismaService; entitlements?: EntitlementsService; policies?: PolicyService },
   db: any,
   a: {
     locked: Parameters<typeof issuedEditVerdict>[1];
@@ -390,18 +396,24 @@ async function wouldRefuseOf(
     prisma: deps.prisma,
     entitlements: deps.entitlements ?? { hasFlag: async () => false },
     logger: new Logger("InvoiceEditPreview"),
+    policies: deps.policies,
   });
   try {
     const enabled = await issuedEditCreditCheck(creditDeps as any, "ISSUED");
-    await assertIssuedRaiseCredit(db, a.locked.invoice, enabled, a.change.newTotal);
+    await assertIssuedRaiseCredit(db, a.locked.invoice, enabled, a.change.newTotal, true);
     return null;
   } catch (e) {
     const body = e instanceof ConflictException ? (e.getResponse() as any) : null;
-    if (body?.code !== API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED) throw e;
+    if (
+      body?.code !== API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED &&
+      body?.code !== API_ERROR_CODES.CREDIT_LIMIT_REFUSED
+    )
+      throw e;
+    // The figures are the refusal's own: a hidden figure stays absent (never coerced to NaN).
     return {
       reason: String(body.code),
-      limit: Number(body.limit),
-      exposure: Number(body.exposure),
+      ...(typeof body.limit === "number" ? { limit: body.limit } : {}),
+      ...(typeof body.exposure === "number" ? { exposure: body.exposure } : {}),
     };
   }
 }

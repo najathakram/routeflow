@@ -16,6 +16,7 @@ import {
   type LineSeed,
 } from "./testing/issued-edit-db-harness";
 import { previewInvoiceEdit } from "./invoice-edit-preview";
+import { runWithImpersonation } from "../tenant/impersonation-context";
 
 /**
  * IF-2p (invoice-first PR 18): the read-only "What changes" preview. World: IF-2a's (order-less, untaxed, one line of 10
@@ -548,19 +549,40 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
       expect(p.wouldRefuse).toBe("CREDIT");
     });
 
-    it("a raise past the credit limit: the save's credit code, with its limit and exposure", async () => {
+    /** Runs `fn` as a request carrying this token role (the figures in a credit refusal follow the request's role); null = no role. */
+    const asRequestRole = <T>(role: string | null, fn: () => Promise<T>): Promise<T> =>
+      role ? runWithImpersonation(null, fn, null, role) : fn();
+
+    it("a raise past the credit limit, office staff: the save's credit code, with its limit and exposure", async () => {
       const s = await seed("pw-limit", { lines: [TEN] });
       await prisma.customer.update({ where: { id: s.customerId }, data: { creditLimit: 110 } });
       const dto = money(s);
-      const p = await preview(s, dto);
-      const saved = await saveReason(s, dto);
+      const p = await asRequestRole("OPERATOR", () => preview(s, dto));
+      const saved = await asRequestRole("OPERATOR", () => saveReason(s, dto));
       expect(saved.reason).toBe(API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
+      expect(saved.body.limit).toEqual(expect.any(Number));
+      expect(saved.body.exposure).toEqual(expect.any(Number));
       expect(p.wouldRefuse).toBe(API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
       expect(p.refusal).toEqual({
         reason: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
         limit: saved.body.limit,
         exposure: saved.body.exposure,
       });
+    });
+
+    it("a raise past the credit limit, no request role: the save and the preview both carry no figures", async () => {
+      const s = await seed("pw-limit-nofig", { lines: [TEN] });
+      await prisma.customer.update({ where: { id: s.customerId }, data: { creditLimit: 110 } });
+      const dto = money(s);
+      const p = await asRequestRole(null, () => preview(s, dto));
+      const saved = await asRequestRole(null, () => saveReason(s, dto));
+      expect(saved.reason).toBe(API_ERROR_CODES.CREDIT_LIMIT_REFUSED);
+      expect(saved.body.limit).toBeUndefined();
+      expect(saved.body.exposure).toBeUndefined();
+      expect(p.wouldRefuse).toBe(API_ERROR_CODES.CREDIT_LIMIT_REFUSED);
+      expect(p.refusal).toEqual({ reason: API_ERROR_CODES.CREDIT_LIMIT_REFUSED });
+      expect(p.refusal).not.toHaveProperty("limit");
+      expect(p.refusal).not.toHaveProperty("exposure");
     });
 
     it("F1: a total-not-from-lines answer is a consent ask, wouldRefuse null, while the PATCH 409 carries storedTotal", async () => {

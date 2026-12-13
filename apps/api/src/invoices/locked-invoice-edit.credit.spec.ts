@@ -13,6 +13,10 @@ jest.mock("./credit-exposure", () => ({
   ...jest.requireActual("./credit-exposure"),
   loadCreditExposure: jest.fn(),
 }));
+jest.mock("../tenant/impersonation-context", () => ({
+  ...jest.requireActual("../tenant/impersonation-context"),
+  currentRequestRole: () => "OPERATOR", // W-1963 C1b: a raise's 409 shows its figures to the office staff who made the request
+}));
 
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";

@@ -219,7 +219,7 @@ export class PickupCompleteService {
       const creditPaidNow = await this.tenderCreditPaidNow(sent);
       if (order.customerId) {
         const at = { id: order.id, customerId: order.customerId, total: order.total };
-        await this.orders.assertDeliveryCreditGate(at, user, { creditPaidNow });
+        await this.orders.assertDeliveryCreditGate(at, user, { creditPaidNow }, "counter.handover");
       }
     }
     // W-774 (SA-922): the switch's #3455 restriction judgement at the store's state, READ-ONLY before the claim (the credit

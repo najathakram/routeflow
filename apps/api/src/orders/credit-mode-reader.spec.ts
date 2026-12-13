@@ -1,11 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { PolicyService } from "../policy/policy.service";
-import {
-  assertCreditAtEnforcementPoint,
-  assertWithinCreditLimit,
-  creditEnforcementMode,
-} from "./credit-limit-guard";
-import { resolveCreditMode } from "./credit-sites";
+import { assertWithinCreditLimit, creditEnforcementMode } from "./credit-limit-guard";
+import { judgeCreditPoint, resolveCreditMode } from "./credit-sites";
 
 /**
  * W-1963 C1a: the ONE reader of how a business's credit limit is applied (`credit.limitMode`). A real PolicyService
@@ -64,12 +60,12 @@ function build(over: { stored?: unknown; oldKeyValue?: string } = {}) {
 }
 
 const newOrder = (d: ReturnType<typeof build>, total: number) =>
-  assertCreditAtEnforcementPoint(d as never, {
+  judgeCreditPoint("order.create", d as never, {
     tenantId: TENANT,
     customerId: CUSTOMER,
     projectedTotal: total,
     principal: { role: "OPERATOR" },
-  });
+  }).then(() => undefined);
 
 describe("credit.limitMode reader (W-1963 C1a)", () => {
   it("unset: an over-limit edit is refused and a new order is not judged", async () => {
