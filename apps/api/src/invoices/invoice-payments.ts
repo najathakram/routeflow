@@ -656,6 +656,16 @@ export async function runStaffVoid<T>(
           // scan-ok: draft-payment-not-void — a same-row already-VOID no-op of a delete, never a sibling sum/capacity check.
           if (opts.door === "payment-delete" && payment.status === "VOID") return finish(tx, null);
           await counterPay.assertPaymentOpen(tx, till, invoiceId, paymentId);
+          // W-1503 K2b: a check is PAID when recorded, so MISAPPLIED waits for the bank to clear it
+          if (
+            reason === "MISAPPLIED" &&
+            payment.status !== "VOID" &&
+            payment.method === "CHECK" &&
+            payment.checkStatus !== CheckStatus.CLEARED
+          )
+            throw new ConflictException(
+              "This check hasn't cleared yet. Mark it cleared, or void it as a staff void.",
+            );
           const impact = keptCreditImpact(await readKeptCreditFacts(tx, plan.set), payment.status);
           let undone: PaymentVoidUndoResult | null = null;
           if (impact.reasonRequired) {

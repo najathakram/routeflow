@@ -53,21 +53,53 @@ describeDb("report-k2b-kept-credit-voids — real Postgres", () => {
     return JSON.parse(res.stdout).test;
   };
 
+  const voidLog = (s: { tenantId: string; rowA: { id: string } }, before: string, at: Date) =>
+    prisma.auditLog.create({
+      data: {
+        tenantId: s.tenantId,
+        action: "payment.voided",
+        entityType: "payment",
+        entityId: s.rowA.id,
+        createdAt: at,
+        meta: { reason: "MISAPPLIED", before: { status: before }, after: { status: "VOID" } },
+      },
+    });
+  const counts = (noReason: number, opens: number, opensUnproven: number, opensUncleared = 0) => ({
+    noReason,
+    opens,
+    opensUnproven,
+    opensUncleared,
+  });
+
   it.each([
-    ["nothing voided", null, {}, { noReason: 0, opens: 0, opensUnproven: 0 }],
-    ["a void with no stored reason", "none", {}, { noReason: 1, opens: 0, opensUnproven: 0 }],
-    ["a bounce with no stored reason", "bounce", {}, { noReason: 0, opens: 0, opensUnproven: 0 }],
-    ["MISAPPLIED on a paid row", "misapplied", {}, { noReason: 0, opens: 1, opensUnproven: 0 }],
+    ["nothing voided", null, {}, counts(0, 0, 0)],
+    ["a void with no stored reason", "none", {}, counts(1, 0, 0)],
+    ["a bounce with no stored reason", "bounce", {}, counts(0, 0, 0)],
+    ["MISAPPLIED on a paid row", "misapplied", {}, counts(0, 1, 0)],
+    ["MISAPPLIED, one leg", "misapplied", { leg: true }, counts(0, 1, 0)],
+    ["MISAPPLIED, never cleared", "unproven", {}, counts(0, 1, 1)],
     [
-      "MISAPPLIED, one leg",
-      "misapplied",
-      { leg: true },
-      { noReason: 0, opens: 1, opensUnproven: 0 },
+      "MISAPPLIED when paid, then reopened and voided again unpaid",
+      "revoided",
+      {},
+      counts(0, 1, 1),
     ],
-    ["MISAPPLIED, never cleared", "unproven", {}, { noReason: 0, opens: 1, opensUnproven: 1 }],
+    ["MISAPPLIED, never cleared, credit all spent", "unproven", { spent: true }, counts(0, 0, 1)],
+    [
+      "MISAPPLIED on a check that never cleared",
+      "unproven",
+      { check: "RECORDED" },
+      counts(0, 1, 1, 1),
+    ],
+    ["MISAPPLIED on a cleared check", "misapplied", { check: "CLEARED" }, counts(0, 1, 0)],
   ] as const)(
     "%s",
-    async (_label, how, opts: { leg?: boolean }, expected) => {
+    async (
+      _label,
+      how,
+      opts: { leg?: boolean; spent?: boolean; check?: "RECORDED" | "CLEARED" },
+      expected,
+    ) => {
       const s = await seedKeptCredit(
         { prisma, tenantCtx, invoices, tenantIds },
         `rep${tenantIds.length}`,
@@ -78,24 +110,29 @@ describeDb("report-k2b-kept-credit-voids — real Postgres", () => {
           where: { id: s.rowA.id },
           data: { status: "VOID", ...data },
         });
+      if (opts.check)
+        await prisma.invoicePayment.update({
+          where: { id: s.rowA.id },
+          data: { method: "CHECK", checkStatus: opts.check },
+        });
       if (how === "none") await set({});
       if (how === "bounce") await set({ checkStatus: "BOUNCED" });
       if (how === "misapplied") await s.voidRow(s.invA, s.rowA, "MISAPPLIED");
       if (how === "unproven") {
         await set({ voidReason: "MISAPPLIED" });
-        await prisma.auditLog.create({
-          data: {
-            tenantId: s.tenantId,
-            action: "payment.voided",
-            entityType: "payment",
-            entityId: s.rowA.id,
-            meta: {
-              reason: "MISAPPLIED",
-              before: { status: "PENDING" },
-              after: { status: "VOID" },
-            },
-          },
+        await voidLog(s, opts.check ? "PAID" : "PENDING", new Date());
+      }
+      if (how === "revoided") {
+        await set({ voidReason: "MISAPPLIED" });
+        await voidLog(s, "PAID", new Date(Date.now() - 60_000));
+        await voidLog(s, "PENDING", new Date());
+      }
+      if (opts.spent) {
+        const spent = await prisma.advancePayment.updateMany({
+          where: { tenantId: s.tenantId },
+          data: { balance: 0 },
         });
+        expect(spent.count).toBeGreaterThan(0);
       }
       expect(count(s.tenantId)).toEqual(expected);
     },
