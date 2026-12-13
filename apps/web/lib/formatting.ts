@@ -61,6 +61,17 @@ export function fmtCalendarDate(d?: string | null): string {
   });
 }
 
+/** The time a report was read, in the viewer's locale ("Dec 12, 2026, 3:40 PM"). */
+export function asOfLabel(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 /**
  * Format a CALENDAR date with its weekday, e.g. "Mon, Jun 10" (short) or
  * "Wednesday, June 10" (long). Returns "—" for null/invalid — same
