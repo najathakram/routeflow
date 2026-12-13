@@ -640,9 +640,10 @@ export function bulkChangedPrices(
  * them, so the premise of the rest of the batch is gone; nothing further is written. Re-running the same bulk
  * request later finishes the skipped invoices: an invoice already at the new price is a no-op (W-2012: no second
  * audit row, no ledger row), and the SOURCE invoice (`sourceId`, ordered last by the caller) still holds its old
- * price until every other invoice has committed, so the repeat still sees a change. When the stop lands ON the
- * source (refused, or its follow-up sync failed) nothing is left to repeat from it: the body says `canRepeat:
- * false` and the copy names the source instead of promising a repeat.
+ * price until every other invoice has committed, so the repeat still sees a change. A source that was REFUSED
+ * rolled back, so it is still at its old price and a repeat can write it. Only when the source COMMITTED and its
+ * follow-up sync failed is nothing left to repeat: that body says `canRepeat: false` and the copy does not
+ * promise a repeat.
  *   - nothing committed yet: the refusal is rethrown as is, named "Invoice X:" (the batch is still
  *     all-or-nothing);
  *   - 1..N-1 committed: a 409 `PRICE_ADJUSTMENT_PARTIAL` whose body lists `applied` (invoice ids),
@@ -668,7 +669,7 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
       code: API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL,
       applied,
       skipped: plans.slice(index + 1).map((p) => p.inv.id),
-      canRepeat: inv.id !== sourceId, // W-2012: the source is last; a stop on it leaves nothing a repeat can change
+      canRepeat: true,
     };
     const invoiceNumber = inv.invoiceNumber ?? null;
     try {
@@ -679,9 +680,11 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
     } catch (e) {
       if (committed) {
         logPartial("post-commit sync failed", applied, inv.id, e);
+        const repeatable = inv.id !== sourceId; // the source is last: once it committed a repeat changes nothing
         throw new ConflictException({
           ...base,
-          message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} was updated, but its follow-up sync (order totals and commissions) did not finish. ${base.canRepeat ? "Review it, then run the change again." : "Check its order; running the change again will not repeat the sync."}`,
+          canRepeat: repeatable,
+          message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} was updated, but its follow-up sync (order totals and commissions) did not finish. ${repeatable ? "Review it, then run the change again." : "Check its order; running the change again will not repeat the sync."}`,
           syncFailed: { invoiceId: inv.id, invoiceNumber },
         });
       }
@@ -694,7 +697,7 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
       logPartial("refused", applied, inv.id, e);
       throw new ConflictException({
         ...base,
-        message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} changed while saving — review it${base.canRepeat ? "" : ". It is the invoice you are on"}`,
+        message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} changed while saving — review it`,
         refused: {
           invoiceId: inv.id,
           invoiceNumber,

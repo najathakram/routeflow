@@ -4166,7 +4166,9 @@ export class InvoicesService {
       // W-2012: the source commits LAST, so a stop earlier leaves its price "changed" and a repeat finishes the rest.
       plans.sort((a, b) => Number(a.inv.id === invoice.id) - Number(b.inv.id === invoice.id));
       if (plans.length === 0) {
-        throw new BadRequestException("No invoices match. Nothing was changed.");
+        throw new BadRequestException(
+          `No invoices match from ${dto.sinceDate!.slice(0, 10)}. Nothing was changed.`,
+        );
       }
       sourceInScope = plans.some((p) => p.inv.id === invoice.id);
       // B1031/B1058: judge every target (bad line, totals, overpayment) BEFORE writing any.

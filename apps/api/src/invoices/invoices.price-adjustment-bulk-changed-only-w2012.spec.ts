@@ -178,7 +178,7 @@ describe("bulk re-price copies only changed lines (W-2012)", () => {
     prisma.invoice.findMany.mockResolvedValue([]);
     const err: any = await run([{ itemId: "a1", newUnitPrice: 9 }]).catch((e) => e);
     expect(err).toBeInstanceOf(BadRequestException);
-    expect(err.message).toBe("No invoices match. Nothing was changed.");
+    expect(err.message).toBe("No invoices match from 2026-01-01. Nothing was changed.");
     noWrites();
   });
 

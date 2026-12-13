@@ -787,7 +787,7 @@ describeDb("price adjustments keep whole-cent unit prices and exact line totals 
       expect([await audits(src), await audits(two), await audits(three_)]).toEqual([1, 1, 1]);
     });
 
-    it("the source itself goes PAID mid-run: others done, the source is named, and no repeat is promised", async () => {
+    it("the source itself goes PAID mid-run: others done, the source is named; it rolled back, so once it can take the change a repeat writes it", async () => {
       const s = await three("w2012-b");
       const [src, , three_] = s.rows.map((r) => r.invoiceId);
       syncSpy().mockImplementation(async (id: string) => {
@@ -797,9 +797,12 @@ describeDb("price adjustments keep whole-cent unit prices and exact line totals 
       const body = await caughtBody(bulk(s, 9));
       expect(body.code).toBe("PRICE_ADJUSTMENT_PARTIAL");
       expect(body.refused.invoiceId).toBe(src);
-      expect(body.canRepeat).toBe(false);
-      expect(body.message).not.toMatch(/run the change again|apply the change again/);
+      expect(body.canRepeat).toBe(true);
       expect(await totals(s)).toEqual(["100.00", "90.00", "90.00"]);
+      syncSpy().mockReset().mockResolvedValue(undefined);
+      await prisma.invoice.update({ where: { id: src }, data: { status: "SENT" } });
+      await bulk(s, 9);
+      expect(await totals(s)).toEqual(["90.00", "90.00", "90.00"]);
     });
 
     it("the source's own follow-up sync fails after it committed: the message does not say to run it again, and a repeat is refused plainly", async () => {

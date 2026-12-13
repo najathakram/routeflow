@@ -263,7 +263,7 @@ describe("C-2b: a price adjustment that raises an issued plain invoice is judged
     expect(totalWritten("inv-1")).toBeUndefined();
   });
 
-  it("P4 bulk: the credit refusal lands on the SOURCE (its tx is last): PARTIAL names it, canRepeat is false, nothing skipped", async () => {
+  it("P4 bulk: the credit refusal lands on the SOURCE (its tx is last): PARTIAL names it, canRepeat is true (it rolled back), nothing skipped; a repeat under the limit writes it", async () => {
     arrange([invoiceOf(1, 50), invoiceOf(2, 50), invoiceOf(3, 50)]);
     // pre-flight 990 passes; inv-2 and inv-3 pass (970, 980); the source's tx: 995 + 10 = 1005 refuses.
     counted(960, 960, 970, 995);
@@ -278,7 +278,10 @@ describe("C-2b: a price adjustment that raises an issued plain invoice is judged
       code: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
     });
     expect(body.skipped).toEqual([]);
-    expect(body.canRepeat).toBe(false);
+    expect(body.canRepeat).toBe(true);
     expect(totalWritten("inv-1")).toBeUndefined();
+    counted(960); // exposure is back under the limit: the repeat writes the source
+    await bulk(60);
+    expect(totalWritten("inv-1")).toBe(60);
   });
 });
