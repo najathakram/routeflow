@@ -379,15 +379,23 @@ describe("useListKit saved views, unpinned behaviour (c1b fix round 1)", () => {
     expect(result.current.views.map((v) => v.name)).toEqual(["A"]);
   });
 
-  it("cuts a saved search to 200 characters", () => {
-    const { result } = setup(`/credit-notes?search=${"a".repeat(201)}`);
+  it("sends a search cut to 200 characters", () => {
+    window.history.replaceState(null, "", `/credit-notes?search=${"a".repeat(201)}`);
+    const { store, save } = fakeStore(undefined);
+    const { result } = kitWith(store);
     act(() => void result.current.saveView("Long"));
-    expect(result.current.views[0].search).toHaveLength(200);
+    expect((save.mock.calls[0][1][0] as ListView).search).toHaveLength(200);
   });
 
-  it("leaves out a param value over 200 characters", () => {
-    const { result } = setup(`/credit-notes?status=${"a".repeat(201)}&from=2026-01-01`);
+  it("sends no param value over 200 characters", () => {
+    window.history.replaceState(
+      null,
+      "",
+      `/credit-notes?status=${"a".repeat(201)}&from=2026-01-01`,
+    );
+    const { store, save } = fakeStore(undefined);
+    const { result } = kitWith(store);
     act(() => void result.current.saveView("Long"));
-    expect(result.current.views[0].params).toEqual({ from: "2026-01-01" });
+    expect((save.mock.calls[0][1][0] as ListView).params).toEqual({ from: "2026-01-01" });
   });
 });

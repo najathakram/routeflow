@@ -83,9 +83,10 @@ export function useServerColumnStore(screenId: ListScreenId): ColumnStore {
       mutate(
         { [key]: JSON.stringify({ v: 1, ...next }) },
         {
-          // Back to the last value the server kept, unless a newer choice is already waiting.
+          // Back to the last value the server kept; a newer waiting choice is left to its own write.
           onError: () => {
-            if (!pending.current) setPicked(null);
+            if (pending.current) return; // the newer write reports its own outcome
+            setPicked(null);
             setFailed(true);
           },
         },
@@ -145,6 +146,8 @@ export interface UseListKitOptions {
 export type SaveViewResult =
   | { ok: true; view: ListView }
   | { ok: false; error: "empty" | "too-long" | "reserved" | "duplicate" | "full" };
+
+export type RestoreViewResult = { ok: true } | { ok: false; error: "duplicate" | "full" };
 
 /** What `restoreView` needs to put a deleted view back where it was (the Undo). */
 export interface RemovedView {
@@ -337,10 +340,15 @@ export function useListKit({
   );
 
   const restoreView = React.useCallback(
-    ({ view, index }: RemovedView) => {
+    ({ view, index }: RemovedView): RestoreViewResult => {
       const { hidden: h, views: v } = latest.current;
-      if (v.some((x) => x.id === view.id)) return;
-      persist(h, [...v.slice(0, index), view, ...v.slice(index)]);
+      const name = view.name.toLowerCase();
+      if (v.some((x) => x.id === view.id || x.name.toLowerCase() === name))
+        return { ok: false, error: "duplicate" };
+      if (v.length >= LIST_VIEW_MAX) return { ok: false, error: "full" };
+      return persist(h, [...v.slice(0, index), view, ...v.slice(index)])
+        ? { ok: true }
+        : { ok: false, error: "full" };
     },
     [persist],
   );
