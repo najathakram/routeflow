@@ -3,6 +3,8 @@ import { validate } from "class-validator";
 import { plainToInstance } from "class-transformer";
 import * as fs from "fs";
 import * as path from "path";
+import { CollectionOutcome } from "@prisma/client";
+import { CONTACT_OUTCOMES } from "./follow-up.service";
 import { ContactLogController } from "./contact-log.controller";
 import { ContactListDto, LogContactDto } from "./dto/contact-log.dto";
 
@@ -37,6 +39,11 @@ describe("ContactLogController", () => {
 });
 
 describe("contact log DTOs", () => {
+  it("every listed contact outcome is a real CollectionOutcome", () => {
+    expect(CONTACT_OUTCOMES).toHaveLength(6);
+    for (const o of CONTACT_OUTCOMES) expect(Object.values(CollectionOutcome)).toContain(o);
+  });
+
   const errs = async (cls: new () => object, plain: object) =>
     (await validate(plainToInstance(cls, plain))).map((e) => e.property);
 

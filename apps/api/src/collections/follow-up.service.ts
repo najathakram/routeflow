@@ -5,17 +5,15 @@ import { PrismaService } from "../prisma/prisma.service";
 /** Matches the raw CHECK "CollectionEntry_note_length". */
 export const COLLECTION_NOTE_MAX = 1000;
 export const CONTACT_CHANNELS = Object.values(ContactChannel);
-/** The payment answers (RECEIVED...) belong to W-1490, so a contact carries only the contact outcomes. */
-const ANSWER_ONLY_OUTCOMES: readonly CollectionOutcome[] = [
-  CollectionOutcome.RECEIVED,
-  CollectionOutcome.PARTIALLY_RECEIVED,
-  CollectionOutcome.NOT_RECEIVED,
-  CollectionOutcome.ALREADY_RECORDED,
-  CollectionOutcome.REVIEW_LATER,
+/** An allow-list: a value W-1490 or a later slice adds to CollectionOutcome is not a contact outcome until it is listed here. */
+export const CONTACT_OUTCOMES: readonly CollectionOutcome[] = [
+  CollectionOutcome.NO_ANSWER,
+  CollectionOutcome.LEFT_MESSAGE,
+  CollectionOutcome.WILL_PAY,
+  CollectionOutcome.PAID_ALREADY,
+  CollectionOutcome.DISPUTED,
+  CollectionOutcome.OTHER,
 ];
-export const CONTACT_OUTCOMES = Object.values(CollectionOutcome).filter(
-  (o) => !ANSWER_ONLY_OUTCOMES.includes(o),
-);
 export const DEFAULT_CONTACT_PAGE = 25;
 
 export interface LogContactInput {
