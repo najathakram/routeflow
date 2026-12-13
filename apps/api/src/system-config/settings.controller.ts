@@ -66,6 +66,7 @@ import {
   readStoredCcRecipients,
   validateCcRecipients,
 } from "./invoice-cc";
+import { deleteTenantRefundsInTx } from "../refunds/refund-writer";
 // RF-213: serve under both /settings and /tenant/settings so the frontend
 // calling the latter doesn't get a 404 while the operator app uses /settings.
 @Controller(["settings", "tenant/settings"])
@@ -666,6 +667,8 @@ export class SettingsController {
       // 683 (SA-896): the same refusal as the tx's first read, so a regulated record written meanwhile still stops the wipe.
       await assertNoRegulatedRecords(tx, tenantId);
 
+      // SA-1552: refund rows FK the invoices and notes deleted below (RESTRICT), so they go first. Advances are kept.
+      deleted.customerRefunds = await deleteTenantRefundsInTx(tx, tenantId);
       deleted.invoicePayments = await count(
         tx.invoicePayment.deleteMany({ where: { invoice: { tenantId } } }),
       );

@@ -17,6 +17,7 @@ jest.mock("./invoice-pdf.service", () => ({
 jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: jest.fn() }));
 
+import { recordRefund } from "../refunds/refund-writer";
 import { Test } from "@nestjs/testing";
 import { TEST_RECORDER } from "../common/testing/test-recorder";
 import { randomUUID } from "crypto";
@@ -328,6 +329,33 @@ describeDb("W-1473 C3 a check bounce freezes its kept credit — real Postgres",
       filterAvailableAdvances(prisma.forTenant(), [await s.ap()]),
     );
     expect(offered.filter((a) => n(a.balance) > 0)).toHaveLength(0);
+  }, 60_000);
+
+  it("SA-1552: a bounce after its kept credit was paid out in cash still goes through (reported, never refused)", async () => {
+    const s = await seed("refunded");
+    try {
+      await s.asTenant(() =>
+        recordRefund(prisma, {
+          tenantId: s.tenantId,
+          customerId: s.customer.id,
+          sourceKind: "ADVANCE",
+          sourceId: s.advance!.id,
+          amount: 30,
+          tender: "CASH",
+          reason: "Customer asked for the kept credit back",
+          registerKey: null,
+          idempotencyKey: randomUUID(),
+          requestedById: "user-admin",
+          threshold: 0,
+          selfApprove: true,
+        }),
+      );
+      await s.bounce(s.invA, s.rowA);
+      expect((await s.pay(s.rowA.id)).status).toBe("VOID");
+      expect(n((await s.ap()).balance)).toBe(0);
+    } finally {
+      await prisma.$executeRaw`DELETE FROM "CustomerRefund" WHERE "tenantId" = ${s.tenantId}`;
+    }
   }, 60_000);
 
   it("T2 undo: the $60 use is voided (SOURCE_BOUNCED), C reopens, the advance 40 -> 100 -> 0", async () => {

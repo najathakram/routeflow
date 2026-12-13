@@ -19,6 +19,7 @@ import { InvoicesService } from "./invoices.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { _resetLockPoolForTests } from "../common/db-locks";
+import { recordRefund } from "../refunds/refund-writer";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { TILL_ADMIN } from "../testing/till-user";
 import { KEPT_CREDIT_UNDO_MAX_USES } from "./kept-credit-undo";
@@ -194,6 +195,39 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     expect(message).toMatch(/Nothing was changed\. Check the customer's credit and refunds/);
     expect((await s.pay(s.rowA.id)).status).toBe("PAID");
     expect(await s.owes()).toBe(50);
+  }, 60_000);
+
+  it("SA-1552 / W-1899 ruling 1b: a kept credit paid out in cash refuses a STAFF_VOID, nothing written", async () => {
+    const s = await seed("refunded");
+    try {
+      await tenantCtx.run(s.tenantId, () =>
+        recordRefund(prisma, {
+          tenantId: s.tenantId,
+          customerId: s.customer.id,
+          sourceKind: "ADVANCE",
+          sourceId: s.advance!.id,
+          amount: 20,
+          tender: "CASH",
+          reason: "Customer asked for the kept credit back",
+          registerKey: null,
+          idempotencyKey: randomUUID(),
+          requestedById: "user-admin",
+          threshold: 0,
+          selfApprove: true,
+        }),
+      );
+      expect(n((await s.ap()).balance)).toBe(30);
+      const refused = await s.refused(() => s.voidRow(s.invA, s.rowA, "STAFF_VOID"));
+      expect(refused).toMatchObject({
+        status: 409,
+        response: { code: "KEPT_CREDIT_UNRECONCILED" },
+      });
+      expect((await s.pay(s.rowA.id)).status).toBe("PAID");
+      expect(n((await s.ap()).balance)).toBe(30);
+      expect((await s.ap()).reference ?? "").not.toMatch(/:REVERSED$/);
+    } finally {
+      await prisma.$executeRaw`DELETE FROM "CustomerRefund" WHERE "tenantId" = ${s.tenantId}`;
+    }
   }, 60_000);
 
   it("a refusal raised after the undo voided uses rolls everything back (door advance already spent)", async () => {
