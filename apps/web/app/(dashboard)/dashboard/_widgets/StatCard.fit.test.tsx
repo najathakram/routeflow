@@ -114,6 +114,21 @@ it("leaves a multi-word value to wrap as before", () => {
   expect(figure.style.fontSize).toBe("");
 });
 
+it("never adds a break point inside a number in a multi-word value", () => {
+  fake({ col: 100, need: 200 });
+  render(<StatCard label="Net sold" value="12,400 pcs (1,033 boxes + 4 pcs)" />);
+  const figure = screen.getByText("12,400 pcs (1,033 boxes + 4 pcs)");
+  expect(figure.querySelectorAll("wbr")).toHaveLength(0);
+});
+
+it("goes back beside the label when a moved card loses its icon", () => {
+  fake({ col: 300, need: (450 / 14) * FONT });
+  const { rerender } = render(<StatCard label="Total" value="$123,456.78" icon={<svg />} />);
+  expect(screen.getByText("$123,456.78").parentElement?.hasAttribute("data-stat-card")).toBe(true);
+  rerender(<StatCard label="Total" value="$123,456.78" />);
+  expect(screen.getByText("$123,456.78").parentElement?.hasAttribute("data-stat-card")).toBe(false);
+});
+
 it("clears the fit when the value turns into several words", () => {
   fake({ col: 100, need: 150 });
   const { rerender } = render(<StatCard label="Next stop" value="Bobsmarketplace" />);
