@@ -223,20 +223,42 @@ describe("useListKit saved views, caps and refusals (c1b)", () => {
     expect(result.current.saveError).toBeNull();
   });
 
-  it("apply and Default are refused the same way when the value would not fit", () => {
+  it("a refused apply sends nothing and does not touch the URL", () => {
+    window.history.replaceState(null, "", "/credit-notes?status=PAID");
     const { store, save } = fakeStore(nearCapValue(LIST_PREF_MAX_BYTES - 4));
     const { result } = kitWith(store);
-    const view = { ...result.current.views[0], hidden: ["customer", "amount"] };
+    const view = {
+      ...result.current.views[0],
+      hidden: ["customer", "amount"],
+      params: { status: "OPEN" },
+    };
+    replace.mockClear();
     act(() => result.current.applyView(view));
     expect(save).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(query().get("status")).toBe("PAID");
     expect(result.current.saveError).toBe("full");
+  });
+
+  it("Default is tried too: it only shrinks the value, so it is sent and applied", () => {
+    window.history.replaceState(null, "", "/credit-notes?status=PAID");
+    const raw = JSON.parse(nearCapValue(LIST_PREF_MAX_BYTES - 4));
+    const { store, save } = fakeStore(JSON.stringify({ ...raw, hidden: ["customer"] }));
+    const { result } = kitWith(store);
+    act(() => result.current.applyView(null));
+    expect(save).toHaveBeenCalledWith([], expect.any(Array));
+    expect(query().get("status")).toBeNull();
   });
 
   it("a restore that would not fit is refused and reported", () => {
     const { store, save } = fakeStore(nearCapValue(LIST_PREF_MAX_BYTES - 4));
     const { result } = kitWith(store);
     const big: ListView = { ...result.current.views[0], id: "extra", name: "Extra" };
-    act(() => result.current.restoreView({ view: big, index: 0 }));
+    let r: ReturnType<typeof result.current.restoreView> | undefined;
+    act(() => {
+      r = result.current.restoreView({ view: big, index: 0 });
+    });
+    expect(r).toEqual({ ok: false, error: "full" });
     expect(save).not.toHaveBeenCalled();
     expect(result.current.saveError).toBe("full");
   });
@@ -257,5 +279,115 @@ describe("useListKit saved views, caps and refusals (c1b)", () => {
     expect(result.current.saveError).toBe("failed");
     act(() => result.current.clearSaveError());
     expect(clear).toHaveBeenCalled();
+  });
+});
+
+// Fix round 1: restore refuses what the writer would refuse, and says why.
+function useSpyHarness(spy: jest.Mock) {
+  const base = useMemoryColumnStore();
+  const store: ColumnStore = {
+    ...base,
+    save: (h, v) => {
+      spy(h, v);
+      base.save(h, v);
+    },
+  };
+  return useListKit({ columns: COLUMNS, store, defaultSort: DEFAULT_SORT, paramKeys: PARAM_KEYS });
+}
+const spied = () => {
+  const spy = jest.fn();
+  return { spy, ...renderHook(() => useSpyHarness(spy)) };
+};
+type Removed = ReturnType<ReturnType<typeof spied>["result"]["current"]["deleteView"]>;
+
+describe("useListKit restore refusals (c1b fix round 1)", () => {
+  it("with 20 views stored again after a delete, Undo is refused and nothing is sent", () => {
+    const { result, spy } = spied();
+    for (let i = 0; i < 20; i += 1) act(() => void result.current.saveView(`v${i}`));
+    let removed: Removed = null;
+    act(() => {
+      removed = result.current.deleteView(result.current.views[5].id);
+    });
+    act(() => void result.current.saveView("new"));
+    spy.mockClear();
+    let r: ReturnType<typeof result.current.restoreView> | undefined;
+    act(() => {
+      r = removed && result.current.restoreView(removed);
+    });
+    expect(r).toEqual({ ok: false, error: "full" });
+    expect(spy).not.toHaveBeenCalled();
+    expect(result.current.views).toHaveLength(20);
+  });
+
+  it("Undo is refused when a view with the same name (any case) was saved meanwhile", () => {
+    const { result, spy } = spied();
+    act(() => void result.current.saveView("Open"));
+    let removed: Removed = null;
+    act(() => {
+      removed = result.current.deleteView(result.current.views[0].id);
+    });
+    act(() => void result.current.saveView("OPEN"));
+    spy.mockClear();
+    let r: ReturnType<typeof result.current.restoreView> | undefined;
+    act(() => {
+      r = removed && result.current.restoreView(removed);
+    });
+    expect(r).toEqual({ ok: false, error: "duplicate" });
+    expect(spy).not.toHaveBeenCalled();
+    expect(result.current.views.map((v) => v.name)).toEqual(["OPEN"]);
+  });
+
+  it("restoring the same deleted view twice leaves one copy and sends once", () => {
+    const { result, spy } = spied();
+    act(() => void result.current.saveView("A"));
+    let removed: Removed = null;
+    act(() => {
+      removed = result.current.deleteView(result.current.views[0].id);
+    });
+    spy.mockClear();
+    const results: unknown[] = [];
+    for (let i = 0; i < 2; i += 1) {
+      act(() => {
+        results.push(removed && result.current.restoreView(removed));
+      });
+    }
+    expect(results).toEqual([{ ok: true }, { ok: false, error: "duplicate" }]);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(result.current.views).toHaveLength(1);
+  });
+
+  it("a view whose id is already stored under another name is refused", () => {
+    const { result, spy } = spied();
+    act(() => void result.current.saveView("A"));
+    const other = { ...result.current.views[0], name: "Renamed" };
+    spy.mockClear();
+    let r: ReturnType<typeof result.current.restoreView> | undefined;
+    act(() => {
+      r = result.current.restoreView({ view: other, index: 0 });
+    });
+    expect(r).toEqual({ ok: false, error: "duplicate" });
+    expect(spy).not.toHaveBeenCalled();
+  });
+});
+
+describe("useListKit saved views, unpinned behaviour (c1b fix round 1)", () => {
+  it("reset columns keeps the saved views", () => {
+    const { result } = setup("/credit-notes");
+    act(() => void result.current.saveView("A"));
+    act(() => result.current.resetColumns());
+    expect(result.current.hidden).toEqual([]);
+    expect(result.current.views.map((v) => v.name)).toEqual(["A"]);
+  });
+
+  it("cuts a saved search to 200 characters", () => {
+    const { result } = setup(`/credit-notes?search=${"a".repeat(201)}`);
+    act(() => void result.current.saveView("Long"));
+    expect(result.current.views[0].search).toHaveLength(200);
+  });
+
+  it("leaves out a param value over 200 characters", () => {
+    const { result } = setup(`/credit-notes?status=${"a".repeat(201)}&from=2026-01-01`);
+    act(() => void result.current.saveView("Long"));
+    expect(result.current.views[0].params).toEqual({ from: "2026-01-01" });
   });
 });

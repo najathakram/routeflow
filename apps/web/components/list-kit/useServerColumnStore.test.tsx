@@ -85,6 +85,20 @@ describe("useServerColumnStore (W-1374 P-61c)", () => {
     act(() => mutate.mock.calls[0][1].onError());
     jest.useRealTimers();
     expect(result.current.value).toEqual({ v: 1, hidden: ["email"], views: [] });
+    expect(result.current.saveError).toBe(false);
+  });
+
+  it("a new save clears an earlier failure", () => {
+    const { result } = renderHook(() => useServerColumnStore("invoices"));
+    jest.useFakeTimers();
+    act(() => result.current.save(["phone"]));
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    act(() => mutate.mock.calls[0][1].onError());
     expect(result.current.saveError).toBe(true);
+    act(() => result.current.save(["email"]));
+    jest.useRealTimers();
+    expect(result.current.saveError).toBe(false);
   });
 });
