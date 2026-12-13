@@ -454,7 +454,12 @@ describe("CreatePOModal", () => {
   it("submits a boxed line as piece qty + per-piece cost", () => {
     const onClose = jest.fn();
     const { container } = render(
-      <CreatePOModal suppliers={[supplier]} products={products} onClose={onClose} />,
+      <CreatePOModal
+        suppliers={[supplier]}
+        products={products}
+        onClose={onClose}
+        defaultSupplierId="s1"
+      />,
     );
     const selects = container.querySelectorAll("select");
     fireEvent.change(selects[1], { target: { value: "p2" } });
@@ -464,7 +469,7 @@ describe("CreatePOModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create PO" }));
     expect(createMutate).toHaveBeenCalledWith(
       {
-        supplierId: undefined,
+        supplierId: "s1",
         expectedDate: undefined,
         items: [{ productId: "p2", packSize: 12, caseCost: 24, cases: 2, loosePieces: 3 }],
         notes: undefined,
@@ -474,7 +479,14 @@ describe("CreatePOModal", () => {
   });
 
   it("warns and does not submit with no valid line", () => {
-    render(<CreatePOModal suppliers={[supplier]} products={products} onClose={jest.fn()} />);
+    render(
+      <CreatePOModal
+        suppliers={[supplier]}
+        products={products}
+        onClose={jest.fn()}
+        defaultSupplierId="s1"
+      />,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Create PO" }));
     expect(createMutate).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Validation" }));

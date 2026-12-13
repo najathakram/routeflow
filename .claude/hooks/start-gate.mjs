@@ -196,6 +196,38 @@ export function machineOf(p, seats) {
   return seats.caps && Object.hasOwn(seats.caps, raw) ? raw : null;
 }
 
+const norm = (id) =>
+  str(id)
+    .toLowerCase()
+    .replace(/^([wb])-/, "$1");
+/**
+ * W-2075: items the brief names that are not ranked but the board (ops/last-snapshot.json) says may start: a P0/P1 bug,
+ * or a child of a ranked item. Risk words come from the board item's tags and area, so a risky one still needs its
+ * decision path. An unreadable board gives [] (today's behaviour).
+ */
+export function boardEligible(home, brief, ranked) {
+  const snap = readJson(join(home, "ops", "last-snapshot.json"));
+  const board = snap?.items;
+  // A snapshot older than 24 h is not trusted: today's behaviour.
+  if (!Array.isArray(board) || !(Date.now() - Date.parse(snap.generatedAt) < 24 * 3600_000))
+    return [];
+  const rankedKeys = new Set(ranked.map((x) => norm(x.id)));
+  return board
+    .filter((b) => b && typeof b.id === "string" && names(b.id, brief))
+    .filter((b) => !["live", "verified", "parked", "dropped"].includes(b.status))
+    .filter(
+      (b) =>
+        (b.type === "bug" && (b.priority === "P0" || b.priority === "P1")) ||
+        rankedKeys.has(norm(b.parent)),
+    )
+    .map((b) => ({
+      id: b.id,
+      risk: [...(Array.isArray(b.tags) ? b.tags : []), str(b.area).split(":").pop()].filter(
+        (w) => riskOf(w).risk,
+      ),
+    }));
+}
+
 export function problems(p, home, bases = []) {
   const out = [];
   const notes = [];
@@ -216,7 +248,8 @@ export function problems(p, home, bases = []) {
   }
   const items = rankedItems(home);
   const brief = briefOf(p);
-  const named = items.filter((x) => names(x.id, brief));
+  let named = items.filter((x) => names(x.id, brief));
+  if (!named.length) named = boardEligible(home, brief, items);
   if (!items.length) notes.push("no ranked.json, item id not checked");
   else if (!named.length) out.push("the brief names no item id from the ranked list");
   for (const item of named) {
