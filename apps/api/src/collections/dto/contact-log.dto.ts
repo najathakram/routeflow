@@ -1,3 +1,4 @@
+import { CollectionOutcome, ContactChannel } from "@prisma/client";
 import { Type } from "class-transformer";
 import {
   IsIn,
@@ -24,11 +25,11 @@ export class LogContactDto {
   invoiceId?: string;
 
   @IsIn(CONTACT_CHANNELS)
-  channel!: (typeof CONTACT_CHANNELS)[number];
+  channel!: ContactChannel;
 
   @IsOptional()
   @IsIn(CONTACT_OUTCOMES)
-  outcome?: (typeof CONTACT_OUTCOMES)[number];
+  outcome?: CollectionOutcome;
 
   @IsOptional()
   @IsString()

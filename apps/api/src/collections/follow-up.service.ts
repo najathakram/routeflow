@@ -1,33 +1,28 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
-import type { CollectionOutcomeValue, ContactChannelValue } from "@routeflow/types";
+import { CollectionOutcome, ContactChannel, InvoiceStatus } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 
 /** Matches the raw CHECK "CollectionEntry_note_length". */
 export const COLLECTION_NOTE_MAX = 1000;
-// A type-only import: the API never value-imports @routeflow/types (compiled-API boot guard). Parity is pinned in the spec.
-export const CONTACT_CHANNELS = [
-  "CALL",
-  "EMAIL",
-  "SMS",
-  "VISIT",
-] as const satisfies readonly ContactChannelValue[];
-/** The outcomes a contact can carry; the payment answers (RECEIVED...) belong to W-1490. */
-export const CONTACT_OUTCOMES = [
-  "NO_ANSWER",
-  "LEFT_MESSAGE",
-  "WILL_PAY",
-  "PAID_ALREADY",
-  "DISPUTED",
-  "OTHER",
-] as const satisfies readonly CollectionOutcomeValue[];
+export const CONTACT_CHANNELS = Object.values(ContactChannel);
+/** The payment answers (RECEIVED...) belong to W-1490, so a contact carries only the contact outcomes. */
+const ANSWER_ONLY_OUTCOMES: readonly CollectionOutcome[] = [
+  CollectionOutcome.RECEIVED,
+  CollectionOutcome.PARTIALLY_RECEIVED,
+  CollectionOutcome.NOT_RECEIVED,
+  CollectionOutcome.ALREADY_RECORDED,
+  CollectionOutcome.REVIEW_LATER,
+];
+export const CONTACT_OUTCOMES = Object.values(CollectionOutcome).filter(
+  (o) => !ANSWER_ONLY_OUTCOMES.includes(o),
+);
 export const DEFAULT_CONTACT_PAGE = 25;
 
 export interface LogContactInput {
   customerId: string;
   invoiceId?: string;
-  channel: ContactChannelValue;
-  outcome?: (typeof CONTACT_OUTCOMES)[number];
+  channel: ContactChannel;
+  outcome?: CollectionOutcome;
   note?: string;
 }
 export interface ContactListInput {
@@ -85,17 +80,18 @@ export class FollowUpService {
           userId,
         },
       });
-      // The customer's last-contact projection (the later duplicate-outreach guard reads it). Insert if missing, then
+      // The customer's last-contact projection (the later duplicate-outreach guard reads it). Insert if missing (ON CONFLICT DO NOTHING, tenant in the row), then
       // move it forward only: a slower, older write never rolls back the time or the user.
-      await tx.customerCollectionState.upsert({
-        where: { customerId: customer.id },
-        create: {
-          tenantId,
-          customerId: customer.id,
-          lastContactAt: row.createdAt,
-          lastContactById: userId,
-        },
-        update: {},
+      await tx.customerCollectionState.createMany({
+        data: [
+          {
+            tenantId,
+            customerId: customer.id,
+            lastContactAt: row.createdAt,
+            lastContactById: userId,
+          },
+        ],
+        skipDuplicates: true,
       });
       await tx.customerCollectionState.updateMany({
         where: {
