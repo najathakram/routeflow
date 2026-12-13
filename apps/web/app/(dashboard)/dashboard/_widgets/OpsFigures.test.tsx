@@ -138,6 +138,13 @@ describe("OpsFigures", () => {
     expect(screen.queryByText("0")).toBeNull();
   });
 
+  it("an operator whose groups are not known yet still holds the whole row", () => {
+    const unknown = opsFigureAccess({ role: "OPERATOR", deniedGroups: undefined });
+    draw(ctx({ opsFigures: unknown }), false);
+    expect(screen.getByTestId("dashboard-ops")).toBeTruthy();
+    expect(screen.getAllByTestId("ops-skeleton").length).toBe(4);
+  });
+
   it("reads nothing until the groups are known", () => {
     draw(ctx(), false);
     for (const c of mockFigure.mock.calls) expect(c[1]).toBe(false);

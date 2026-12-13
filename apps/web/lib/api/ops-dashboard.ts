@@ -30,6 +30,8 @@ export function useOpsFigure<K extends OpsFigureId>(id: K, enabled: boolean) {
     queryKey: opsFigureKey(id),
     queryFn: () => apiClient.get(`/ops-dashboard/${OPS_FIGURE_PATHS[id]}`).then((r) => r.data),
     enabled,
+    // A refused read (403) will not change by asking again: no retry, so the card never shows a placeholder first.
+    retry: (n, e) => (e as { response?: { status?: number } }).response?.status !== 403 && n < 3,
     staleTime: 60_000,
     refetchInterval: 5 * 60_000,
   });

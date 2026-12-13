@@ -19,8 +19,9 @@ export type OpsFigureAccess = Record<(typeof OPS_FIGURE_IDS)[number], boolean>;
 export const opsFigureAccess = (p: SurfacePrincipal): OpsFigureAccess =>
   Object.fromEntries(OPS_FIGURE_IDS.map((id) => [id, tileMayUse(p, id)])) as OpsFigureAccess;
 
-/** Loaded card and skeleton share it: labels wrap to three lines at 390 px (129 px), one line at 1440 (106 px). */
-const OPS_CARD_MIN_H = "min-h-[132px] lg:min-h-[108px]";
+/** Loaded card and skeleton share it. Notes wrap, so each width reserves the measured worst-case height (two-digit counts). */
+const OPS_CARD_MIN_H =
+  "min-h-[224px] sm:min-h-[124px] lg:min-h-[232px] min-[1150px]:min-h-[170px] xl:min-h-[140px] min-[1400px]:min-h-[124px]";
 const money = (n: number) =>
   `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const join = (parts: Array<string | false>) => parts.filter(Boolean).join(" · ");
@@ -46,10 +47,7 @@ function Figure({
         value={
           <>
             <span>{value}</span>
-            <span
-              title={note}
-              className="mt-1 block truncate text-xs font-normal tracking-normal text-navy/70"
-            >
+            <span className="mt-1 block text-xs font-normal tracking-normal text-navy/70">
               {note}
             </span>
           </>
@@ -68,12 +66,16 @@ function Figure({
  */
 export function OpsFiguresSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
   const a = ctx.opsFigures;
-  const show = {
-    pos: a["ops.open-pos"],
-    stock: a["ops.stock-value"],
-    fill: a["ops.fill-rate"] && ctx.routesAccess,
-    due: a["ops.due-today"],
-  };
+  // Until the groups are known, hold the whole row (the frame must not be 0 px, then jump): every figure but a routes one
+  // without Routes draws a placeholder, and a known "no" removes it later.
+  const show = ready
+    ? {
+        pos: a["ops.open-pos"],
+        stock: a["ops.stock-value"],
+        fill: a["ops.fill-rate"] && ctx.routesAccess,
+        due: a["ops.due-today"],
+      }
+    : { pos: true, stock: true, fill: ctx.routesAccess, due: true };
   const pos = useOpsFigure("ops.open-pos", ready && show.pos);
   const stock = useOpsFigure("ops.stock-value", ready && show.stock);
   const fill = useOpsFigure("ops.fill-rate", ready && show.fill);
