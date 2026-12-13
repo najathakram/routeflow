@@ -20,14 +20,17 @@ export const OVERDUE_PANEL_MIN_H = "min-h-[176px]";
 export const AR_AGING_MIN_H = "min-h-[226px]";
 export const LOW_STOCK_MIN_H = "min-h-[127px]";
 
-export function StatSkeleton({ testId = "stat-skeleton" }: { testId?: string }) {
+export function StatSkeleton({
+  testId = "stat-skeleton",
+  minH = STAT_CARD_MIN_H,
+}: {
+  testId?: string;
+  minH?: string;
+}) {
   return (
     <div
       data-testid={testId}
-      className={cn(
-        "animate-pulse rounded-card border border-line bg-paper p-4 shadow-card",
-        STAT_CARD_MIN_H,
-      )}
+      className={cn("animate-pulse rounded-card border border-line bg-paper p-4 shadow-card", minH)}
     >
       <div className="mb-3 h-4 w-24 rounded bg-navy/10" />
       <div className="h-8 w-16 rounded bg-navy/10" />
