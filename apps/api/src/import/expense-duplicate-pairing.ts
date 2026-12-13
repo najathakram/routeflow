@@ -40,6 +40,8 @@ export function pairExpenseDuplicates(fileRefs: string[], historyRefs: string[])
 
 /** One valid row of an expenses file, ready to write. `key` groups rows that can duplicate each other. */
 export type PlannedExpense = {
+  /** 1-based data row in the file, kept so a write error names the right row after skips. */
+  rowNumber: number;
   key: string;
   categoryId: string;
   amount: number;
