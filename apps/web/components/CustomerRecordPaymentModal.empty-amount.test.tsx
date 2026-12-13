@@ -15,6 +15,11 @@ jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: { id: "u1", role: "OPERATOR" } }),
 }));
+const mockRecord = jest.fn(async (_dto: unknown) => ({ id: "p1" }));
+jest.mock("@/lib/api/invoices", () => ({
+  ...jest.requireActual("@/lib/api/invoices"),
+  useRecordPaymentStandalone: () => ({ mutateAsync: mockRecord, isPending: false }),
+}));
 const mockPost = jest.fn(
   previewRoute(() => [
     { id: "a", invoiceNumber: "INV-A", issueDate: "2026-08-01T00:00:00.000Z", balanceDue: 100 },
@@ -97,6 +102,16 @@ describe("CustomerRecordPaymentModal: amount that rounds to cents (W-2077)", () 
       expect(buttons().paid).toBeEnabled();
     },
   );
+
+  it("saving 0.005 sends the rounded 0.01, never the raw amount", async () => {
+    renderWithProviders(<CustomerRecordPaymentModal customerId="c1" onClose={jest.fn()} />);
+    await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(1));
+    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "0.005" } });
+    await planReady();
+    fireEvent.click(buttons().paid);
+    await waitFor(() => expect(mockRecord).toHaveBeenCalled());
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({ totalAmount: 0.01 });
+  });
 
   it("a credit overpay (150 on a 100 invoice) still saves as paid", async () => {
     renderWithProviders(<CustomerRecordPaymentModal customerId="c1" onClose={jest.fn()} />);

@@ -5,6 +5,7 @@ import FinancePaymentsPage from "./page";
 
 // W-2078 / W-2077: Save as paid and Save as draft need an amount that rounds to at least 0.01.
 
+const mockRecord = jest.fn(async (_dto: unknown) => ({ id: "p1" }));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/finance/payments",
@@ -18,7 +19,7 @@ jest.mock("@/lib/api/invoices", () => ({
   }),
   useVoidPayment: () => ({ mutateAsync: jest.fn(), isPending: false }),
   useExportPayments: () => ({ mutateAsync: jest.fn(), isPending: false }),
-  useRecordPaymentStandalone: () => ({ mutateAsync: jest.fn(), isPending: false }),
+  useRecordPaymentStandalone: () => ({ mutateAsync: mockRecord, isPending: false }),
   useUploadPaymentImage: () => ({ mutateAsync: jest.fn(), isPending: false }),
 }));
 const mockPreview = jest.fn(
@@ -71,6 +72,14 @@ describe("finance/payments modal: amount guard (W-2078)", () => {
     await open(value);
     await planReady();
     expect(buttons().paid).toBeEnabled();
+  });
+
+  it("saving 0.005 sends the rounded 0.01, never the raw amount", async () => {
+    await open("0.005");
+    await planReady();
+    fireEvent.click(buttons().paid);
+    await waitFor(() => expect(mockRecord).toHaveBeenCalled());
+    expect(mockRecord.mock.calls[0][0]).toMatchObject({ totalAmount: 0.01 });
   });
 
   it("a credit overpay (150 on a 100 invoice) still saves as paid", async () => {

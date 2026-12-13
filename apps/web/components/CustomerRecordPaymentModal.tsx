@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { roundMoney } from "@routeflow/pricing";
 import { useRouter } from "next/navigation";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
@@ -152,7 +153,7 @@ export function CustomerRecordPaymentModal({
     // X1: bind TMethod to web's enterable subset at the use site.
     const dto: StandalonePaymentDto<SelectablePaymentMethod> = {
       customerId,
-      totalAmount: total,
+      totalAmount: roundMoney(total),
       method,
       paidAt,
       settledAt: settledAt || undefined,
