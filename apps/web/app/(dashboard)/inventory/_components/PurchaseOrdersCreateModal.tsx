@@ -64,28 +64,39 @@ export function CreatePOModal({
 
   const addLine = () => setLines((l) => [...l, emptyPOLine()]);
   const removeLine = (i: number) => setLines((l) => l.filter((_, idx) => idx !== i));
-  // W-2080: a line's cost is pre-filled once from the product's stored average; a typed (or cleared) cost is final.
-  const costSettled = React.useRef(new Set<string>());
+  // W-2080: a row's cost is "filled" from the product's stored average, or "typed" (a typed or cleared cost is final).
+  // A filled cost goes with its product: switching the product clears it, and the effect fills the new one.
+  const costSource = React.useRef(new Map<string, "filled" | "typed">());
   const updateLine = (i: number, field: keyof POLineItem, val: string) => {
-    if (field === "unitCost") costSettled.current.add(`${i}:${lines[i]?.productId}`);
-    setLines((l) => l.map((line, idx) => (idx === i ? { ...line, [field]: val } : line)));
+    const uid = lines[i]?.uid ?? "";
+    const resetFilled =
+      field === "productId" &&
+      costSource.current.get(uid) === "filled" &&
+      val !== lines[i]?.productId;
+    if (field === "unitCost") costSource.current.set(uid, "typed");
+    if (resetFilled) costSource.current.delete(uid);
+    setLines((l) =>
+      l.map((line, idx) =>
+        idx === i ? { ...line, [field]: val, ...(resetFilled ? { unitCost: "" } : {}) } : line,
+      ),
+    );
   };
   React.useEffect(() => {
     if (!stock.data?.size) return;
     setLines((cur) => {
       let changed = false;
-      const next = cur.map((line, i) => {
-        const key = `${i}:${line.productId}`;
+      const next = cur.map((line) => {
+        const uid = line.uid ?? "";
         const avg = stock.data?.get(line.productId)?.averageCost;
-        if (line.unitCost !== "" || costSettled.current.has(key) || !avg || avg <= 0) return line;
-        costSettled.current.add(key);
+        if (line.unitCost !== "" || costSource.current.has(uid) || !avg || avg <= 0) return line;
+        costSource.current.set(uid, "filled");
         changed = true;
         const upb = Number(productById.get(line.productId)?.unitsPerBox ?? 0);
         return { ...line, unitCost: String(derivedCaseCost(avg, upb)) };
       });
       return changed ? next : cur;
     });
-  }, [stock.data, productById]);
+  }, [stock.data, productById, lines]);
 
   const total = lines.reduce(
     (sum, l) => sum + resolvePOLineAmounts(l, unitsPerBoxFor(l.productId)).totalCost,

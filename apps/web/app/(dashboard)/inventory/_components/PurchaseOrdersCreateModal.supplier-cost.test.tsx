@@ -161,4 +161,45 @@ describe("Create PO line cost pre-fills from the average (W-2080)", () => {
     await settle();
     expect(cost().value).toBe("");
   });
+
+  it("a pre-filled cost follows a product switch: Alpha's box cost gives way to Bravo's", async () => {
+    mockGet.mockResolvedValue({
+      data: { items: [row("pa", { averageCost: 2.2 }), row("pb", { averageCost: 2.2 })] },
+    });
+    mount("s1");
+    pick(1, "pa");
+    await settle();
+    await waitFor(() => expect(cost().value).toBe("26.4"));
+    pick(1, "pb");
+    await settle();
+    await waitFor(() => expect(cost().value).toBe("2.2"));
+  });
+
+  it("a typed cost survives a product switch", async () => {
+    mockGet.mockResolvedValue({
+      data: { items: [row("pa", { averageCost: 2.2 }), row("pb", { averageCost: 2.2 })] },
+    });
+    mount("s1");
+    pick(1, "pa");
+    await settle();
+    await waitFor(() => expect(cost().value).toBe("26.4"));
+    fireEvent.change(cost(), { target: { value: "30" } });
+    pick(1, "pb");
+    await settle();
+    expect(cost().value).toBe("30");
+  });
+
+  it("a cleared cost stays cleared after an earlier row is removed", async () => {
+    mockGet.mockResolvedValue({ data: { items: [row("pb", { averageCost: 2.2 })] } });
+    mount("s1");
+    pick(1, "pb");
+    fireEvent.click(screen.getByRole("button", { name: /Add Row/ }));
+    pick(2, "pb");
+    await settle();
+    await waitFor(() => expect(cost(1).value).toBe("2.2"));
+    fireEvent.change(cost(1), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove line 1" }));
+    await settle();
+    expect(cost(0).value).toBe("");
+  });
 });
