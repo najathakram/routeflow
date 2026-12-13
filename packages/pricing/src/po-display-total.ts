@@ -12,7 +12,8 @@ import { roundMoney } from "./pricing";
 /** A stored purchase-order line as the API returns it (Decimal columns arrive as strings). */
 export interface StoredPOLine {
   qtyOrdered: number | string;
-  unitCost: number | string;
+  /** Null when the caller has no cost rights; read as 0 here, so callers show a dash first (`costHidden`). */
+  unitCost: number | string | null;
   /** The exact document total the server stored for the line (B698), when present. */
   totalCost?: number | string | null;
 }

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Button, EmptyState, Skeleton, useToast } from "@routeflow/ui/web";
 import { linePack, normalizeBoxesPieces, type SellLevel } from "@routeflow/pricing";
+import { costHidden } from "@routeflow/types";
 import { usePurchaseOrder, useReceivePurchaseOrder } from "@/lib/api/inventory";
 import { useProductsByIds } from "@/lib/api/products";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -444,7 +445,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                     {st.accepted}
                   </span>{" "}
                   pcs
-                  {en.damaged > 0 && !st.hold
+                  {en.damaged > 0 && !st.hold && !costHidden(po)
                     ? `. Damaged value ${formatMoney(st.damagedValue)}`
                     : ""}
                 </p>
@@ -480,13 +481,15 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
         </div>
       </fieldset>
 
-      <ExpectedCharges
-        poId={po.id}
-        charges={po.charges ?? []}
-        canVoid={isAccountAdmin(getStoredUser())}
-        locked={locked}
-        onDraftChange={setCostDraft}
-      />
+      {!costHidden(po) && (
+        <ExpectedCharges
+          poId={po.id}
+          charges={po.charges ?? []}
+          canVoid={isAccountAdmin(getStoredUser())}
+          locked={locked}
+          onDraftChange={setCostDraft}
+        />
+      )}
 
       {costDraft && !locked && (
         <p role="status" className="text-right text-xs font-medium text-navy">
