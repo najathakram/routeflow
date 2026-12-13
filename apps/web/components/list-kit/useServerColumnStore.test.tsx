@@ -55,4 +55,36 @@ describe("useServerColumnStore (W-1374 P-61c)", () => {
       "list.invoices": '{"v":1,"hidden":["phone"],"views":[]}',
     });
   });
+
+  it("a refused save goes back to what the server holds and reports the error", () => {
+    const held = '{"v":1,"hidden":["email"],"views":[]}';
+    prefs = { data: { "list.invoices": held }, isPending: false };
+    const { result } = renderHook(() => useServerColumnStore("invoices"));
+    jest.useFakeTimers();
+    act(() => result.current.save(["phone"]));
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    jest.useRealTimers();
+    expect(result.current.value).toEqual({ v: 1, hidden: ["phone"], views: [] });
+    act(() => mutate.mock.calls[0][1].onError());
+    expect(result.current.value).toBe(held);
+    expect(result.current.saveError).toBe(true);
+    act(() => result.current.clearSaveError?.());
+    expect(result.current.saveError).toBe(false);
+  });
+
+  it("a refusal of an old write does not undo a newer pending choice", () => {
+    const { result } = renderHook(() => useServerColumnStore("invoices"));
+    jest.useFakeTimers();
+    act(() => result.current.save(["phone"]));
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    act(() => result.current.save(["email"]));
+    act(() => mutate.mock.calls[0][1].onError());
+    jest.useRealTimers();
+    expect(result.current.value).toEqual({ v: 1, hidden: ["email"], views: [] });
+    expect(result.current.saveError).toBe(true);
+  });
 });
