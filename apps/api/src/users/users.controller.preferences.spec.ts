@@ -45,6 +45,33 @@ const VIEW = {
   params: { status: "OPEN" },
 };
 
+const manyParams = (n: number) =>
+  Object.fromEntries(Array.from({ length: n }, (_, i) => [`p${i}`, "x"]));
+// One rule each, at its edge and just over it, so a change to either copy alone breaks parity.
+const PARITY_VIEW_SAMPLES: object[] = [
+  { params: manyParams(12) },
+  { params: manyParams(13) },
+  { search: "s".repeat(200) },
+  { search: "s".repeat(201) },
+  { params: { a: "v".repeat(200) } },
+  { params: { a: "v".repeat(201) } },
+  { hidden: [""] },
+  { hidden: ["x".repeat(65)] },
+  { hidden: Array.from({ length: 40 }, (_, i) => `c${i}`) },
+  { hidden: Array.from({ length: 41 }, (_, i) => `c${i}`) },
+  { sort: { key: "", dir: "asc" } },
+  { sort: { key: "k".repeat(64), dir: "asc" } },
+  { sort: { key: "k".repeat(65), dir: "asc" } },
+  { sort: { key: "k", dir: "asc", x: 1 } },
+  { params: [] },
+  { params: { ["k".repeat(65)]: "x" } },
+  { params: { "a b": "x" } },
+  { params: { "a/b": "x" } },
+  { params: { "a.b_c-1": "x" } },
+  { id: "" },
+  { id: "i".repeat(65) },
+];
+
 describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () => {
   let app: INestApplication;
   let prisma: ReturnType<typeof createMockPrisma>;
@@ -173,6 +200,8 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
       { v: 1, hidden: [], views: [{ ...VIEW, sort: { key: "a", dir: "up" } }] },
       { v: 1, hidden: [], views: [{ ...VIEW, params: { status: 3 } }] },
       { v: 1, hidden: [], views: [{ ...VIEW, extra: 1 }] },
+      ...PARITY_VIEW_SAMPLES.map((over) => ({ v: 1, hidden: [], views: [{ ...VIEW, ...over }] })),
+      { v: 1, hidden: [], views: [VIEW, { ...VIEW, name: "Other" }] },
       {
         v: 1,
         hidden: [],
