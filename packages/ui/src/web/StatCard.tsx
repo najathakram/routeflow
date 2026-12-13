@@ -58,7 +58,7 @@ function useFitFigure(canMove: boolean) {
             0,
           );
         setWide((need / natural) * MIN_FIGURE_PX > inner - ICON_COLUMN_PX);
-      }
+      } else setWide(false);
       const room = el.getBoundingClientRect().width;
       if (need <= room) return;
       const px = Math.floor((room / (need / natural)) * 10) / 10;
@@ -92,7 +92,7 @@ function useFitFigure(canMove: boolean) {
 
 /** Money breaks only after a comma: a <wbr> there, and no other break point inside the figure. */
 const breakAfterCommas = (v: React.ReactNode) =>
-  typeof v === "string"
+  typeof v === "string" && !/\s/.test(v)
     ? v.split(/(?<=,)/).map((part, i) => (
         <React.Fragment key={i}>
           {i > 0 && <wbr />}
