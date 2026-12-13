@@ -312,7 +312,7 @@ describe("useListKit restore refusals (c1b fix round 1)", () => {
     spy.mockClear();
     let r: ReturnType<typeof result.current.restoreView> | undefined;
     act(() => {
-      r = removed && result.current.restoreView(removed);
+      r = removed ? result.current.restoreView(removed) : undefined;
     });
     expect(r).toEqual({ ok: false, error: "full" });
     expect(spy).not.toHaveBeenCalled();
@@ -330,7 +330,7 @@ describe("useListKit restore refusals (c1b fix round 1)", () => {
     spy.mockClear();
     let r: ReturnType<typeof result.current.restoreView> | undefined;
     act(() => {
-      r = removed && result.current.restoreView(removed);
+      r = removed ? result.current.restoreView(removed) : undefined;
     });
     expect(r).toEqual({ ok: false, error: "duplicate" });
     expect(spy).not.toHaveBeenCalled();
