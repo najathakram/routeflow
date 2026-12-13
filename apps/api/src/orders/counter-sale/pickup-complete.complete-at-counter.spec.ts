@@ -460,6 +460,70 @@ describe("PickupCompleteService.complete: Complete at counter (I-120, SA-861)", 
     });
   });
 
+  // W-2060: by the email step the goods are out and the money is stored, so nothing in that step may fail the answer.
+  describe("a database error in the email step (W-2060)", () => {
+    const { pickupClaimMock } = require("../../testing/pickup-claim-mock");
+    const dbDown = () => new Error("connection lost");
+    const readsClaimThen = (fail: () => never) =>
+      prisma.auditLog.findFirst.mockImplementation(async () =>
+        calls.includes("recordPayment") ? fail() : (claims[0] ?? null),
+      );
+
+    it.each([
+      [
+        "reading the claim",
+        () =>
+          readsClaimThen(() => {
+            throw dbDown();
+          }),
+      ],
+      [
+        "reading the send record",
+        () =>
+          jest.spyOn(pickupClaimMock, "completionAlreadyRecorded").mockRejectedValueOnce(dbDown()),
+      ],
+      [
+        "reserving the send",
+        () => jest.spyOn(pickupClaimMock, "reserveCompletionEmail").mockRejectedValueOnce(dbDown()),
+      ],
+    ])(
+      "T30 %s fails: the hand-over answers with the payment and NOT_SENT; a retry sends the one email and takes no money",
+      async (_step, breakIt) => {
+        breakIt();
+        const res: any = await run();
+        expect(order.status).toBe("DELIVERED");
+        expect(res.paymentRecorded).toBe(true);
+        expect(res.emailOutcome).toBe("NOT_SENT");
+        expect(res.emailed).toBeUndefined();
+        expect(calls).not.toContain("completionEmail");
+
+        prisma.auditLog.findFirst.mockImplementation(async () => claims[0] ?? null);
+        const again: any = await run();
+        expect(again.emailOutcome).toBe("EMAILED");
+        expect(calls.filter((c) => c === "completionEmail")).toHaveLength(1);
+        expect(calls.filter((c) => c === "recordPayment")).toHaveLength(1);
+      },
+    );
+
+    it("T31 the email went and only saving the flag failed: EMAILED, never NOT_SENT", async () => {
+      jest.spyOn(pickupClaimMock, "finishCompletionEmail").mockRejectedValueOnce(dbDown());
+      const res: any = await run();
+      expect(res.emailOutcome).toBe("EMAILED");
+      expect(res.emailed).toBe(true);
+      expect(res.paymentRecorded).toBe(true);
+      expect(calls.filter((c) => c === "completionEmail")).toHaveLength(1);
+    });
+
+    it("T32 the email went on an earlier call and saving the flag fails again: success, nothing sent, no outcome", async () => {
+      require("../../testing/pickup-claim-mock").mockClaimStore.recorded = true;
+      jest.spyOn(pickupClaimMock, "finishCompletionEmail").mockRejectedValueOnce(dbDown());
+      const res: any = await run();
+      expect(res.paymentRecorded).toBe(true);
+      expect("emailOutcome" in res).toBe(false);
+      expect(calls).not.toContain("completionEmail");
+    });
+  });
+
   // SA-913 R8 WITH the confirm (the locked take-off, its CAS, the skipped stop, the resume): R8b-d in
   // pickup-complete.complete-at-counter.db.spec.ts, on real Postgres.
 });

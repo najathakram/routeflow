@@ -434,6 +434,8 @@ export class PickupCompleteService {
         ? await this.creditRecheck(order, gateNetted, planError, user).catch(() => null)
         : null;
 
+    // W-2060: the goods are out and the money is stored, so a database error in the email step is an unsent email, never a
+    // failed hand-over. The same-key retry sends it.
     const emailOutcome = await this.completionEmail(
       id,
       invoices,
@@ -441,7 +443,10 @@ export class PickupCompleteService {
       planError,
       user,
       handedOverAt,
-    );
+    ).catch((e: unknown): PickupEmailOutcome => {
+      this.logger.warn(`pickup complete ${id}: email step failed (${(e as Error)?.message ?? e})`);
+      return "NOT_SENT";
+    });
     return {
       ...this.respond(order, invoices, shown, handedOverAt, planError, alreadyPickedUp, duplicate),
       ...(emailOutcome === "EMAILED" ? { emailed: true } : {}),
@@ -531,9 +536,16 @@ export class PickupCompleteService {
       completionFor
     )
       return undefined;
+    // W-2060: best effort. The email went; a lost flag must not say it did not (the send record answers the next call).
+    const flagEmailed = () =>
+      finishCompletionEmail(this.prisma, tenantId, claim.id, completionFor).catch((e: unknown) =>
+        this.logger.warn(
+          `pickup complete ${orderId}: email flag not saved (${(e as Error)?.message ?? e})`,
+        ),
+      );
     // SA-909 item 4: the email went but the flag was never written (markSent threw): record it, send nothing.
     if (await completionAlreadyRecorded(this.prisma, tenantId, invoices[0].id, handedOverAt)) {
-      await finishCompletionEmail(this.prisma, tenantId, claim.id, completionFor);
+      await flagEmailed();
       return undefined;
     }
     const at = await reserveCompletionEmail(this.prisma, tenantId, claim.id, completionFor);
@@ -548,7 +560,7 @@ export class PickupCompleteService {
         await releaseCompletionEmail(this.prisma, tenantId, claim.id, completionFor, at);
         return "NOT_SENT";
       }
-      await finishCompletionEmail(this.prisma, tenantId, claim.id, completionFor);
+      await flagEmailed();
       return "EMAILED";
     } catch (e) {
       this.logger.warn(
