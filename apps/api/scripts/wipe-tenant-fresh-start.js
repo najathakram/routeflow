@@ -6,7 +6,7 @@
 //        StaffRole + SurfaceLayout (W-1496 T3a: roles and saved layouts survive a wipe; not in NUKE_MODELS),
 //        Driver, MileageRate, BuyerAccount + BuyerRefreshToken (platform-shared,
 //        only the link to this tenant's customers is severed via CustomerLink),
-//        audit logs (append-only since W-2006: AUDIT_KEPT_NOTICE below says what that means).
+//        audit logs (kept since W-2006: AUDIT_KEPT_NOTICE below says what that means).
 //
 // DELETES: every transactional + master-data row scoped to the tenant —
 //          customers, products, orders, routes, runs, deliveries, invoices,

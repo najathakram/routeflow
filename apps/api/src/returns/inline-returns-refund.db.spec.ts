@@ -430,7 +430,7 @@ describeDb("SA-727 counter refund: a return resolution, real Postgres", () => {
     const refunded = await prisma.auditLog.findMany({ where: refundRows });
     await prisma.auditLog.deleteMany({ where: refundRows });
     await prisma.auditLog.createMany({
-      data: refunded.map((r) => ({ ...r, meta: { amount: 40 } })),
+      data: refunded.map((row) => ({ ...row, meta: { amount: 40 } })),
     });
     await expect(refund(s, r.id, "CARD", 40)).resolves.toMatchObject({ refundTender: "CARD" });
     expect(codeOf(await fail(refund(s, r.id, "CASH", 40)))).toBe("RETURN_ALREADY_RESOLVED");
