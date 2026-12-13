@@ -353,14 +353,78 @@ describe("InvoiceLayoutPreview: the sample's zone once /settings has answered", 
   });
 });
 
-// W-1485 PR2c: the section subtotal switch exists in the api but grouping is not on yet, so the card hides the row.
-// Grouping PR-4 un-hides it in the same diff that turns grouping on.
-describe("InvoiceLayoutCard section subtotals switch", () => {
-  it("is not rendered until grouping ships", () => {
+// W-1485 PR-4: "Group lines by category" is a seed switch (writes invoice.showCategorySections), and the section
+// subtotal switch beside it is shown now that grouping can be turned on.
+describe("InvoiceLayoutCard group lines by category (W-1485 PR-4)", () => {
+  const GROUP = "Group lines by category";
+
+  it("renders a real switch, not the pending placeholder, with its help, off when never written", () => {
     renderWithProviders(<Harness />);
+    expect(screen.getByRole("checkbox", { name: GROUP })).not.toBeChecked();
+    expect(screen.getByText(/Other items section last/)).toBeInTheDocument();
     expect(
-      screen.queryByRole("checkbox", { name: "Show a subtotal under each category section" }),
-    ).toBeNull();
-    expect(screen.getByRole("checkbox", { name: "Show barcodes on invoices" })).toBeInTheDocument();
+      screen.getByRole("checkbox", { name: "Show a subtotal under each category section" }),
+    ).toBeInTheDocument();
+  });
+
+  it("toggling sends exactly the one key", async () => {
+    renderWithProviders(<Harness />);
+    await userEvent.click(screen.getByRole("checkbox", { name: GROUP }));
+    await save();
+    await waitFor(() =>
+      expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { showCategorySections: true }),
+    );
+  });
+
+  it("shows the stored value and sends false when turned back off", async () => {
+    renderWithProviders(<Harness stored={{ ...ON, showCategorySections: true } as typeof ON} />);
+    expect(screen.getByRole("checkbox", { name: GROUP })).toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: GROUP }));
+    await save();
+    await waitFor(() =>
+      expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { showCategorySections: false }),
+    );
+  });
+
+  it("shows Saving while the PATCH is in flight and an error toast when it fails", async () => {
+    let reject: (e: Error) => void = () => undefined;
+    mockPatch.mockReturnValue(new Promise((_, r) => (reject = r)));
+    renderWithProviders(<Harness />);
+    await userEvent.click(screen.getByRole("checkbox", { name: GROUP }));
+    await save();
+    expect(await screen.findByRole("button", { name: "Saving…" })).toBeDisabled();
+    reject(new Error("boom"));
+    expect(await screen.findByText("Failed to save")).toBeInTheDocument();
+  });
+
+  it("the preview groups every line under a heading, Other items last, and the lines sum to the Total", async () => {
+    const money = (el: HTMLElement) => Number(el.textContent!.replace(/[^0-9.]/g, ""));
+    renderWithProviders(<Harness />);
+    const sum = () =>
+      40 +
+      money(within(preview()).getByTestId("preview-extra-line").lastElementChild as HTMLElement);
+    const total = () =>
+      money(
+        within(preview()).getAllByTestId("preview-total-label")[0]
+          .nextElementSibling as HTMLElement,
+      );
+    expect(within(preview()).queryByTestId("preview-section-heading")).toBeNull();
+    expect(sum()).toBe(total());
+    await userEvent.click(screen.getByRole("checkbox", { name: GROUP }));
+    const heads = within(preview())
+      .getAllByTestId("preview-section-heading")
+      .map((h) => h.textContent);
+    expect(heads).toEqual(["Sample category", "Other items"]);
+    const subs = within(preview())
+      .getAllByTestId("preview-section-total")
+      .map((e) => e.textContent);
+    expect(subs).toEqual(["Sample category subtotal$40.00", "Other items subtotal$5.00"]);
+    expect(sum()).toBe(total());
+    expect(within(preview()).queryByText("Delivery fee")).toBeNull();
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Show a subtotal under each category section" }),
+    );
+    expect(within(preview()).queryByTestId("preview-section-total")).toBeNull();
+    expect(sum()).toBe(total());
   });
 });

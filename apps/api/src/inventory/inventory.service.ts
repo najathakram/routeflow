@@ -45,8 +45,11 @@ import {
   type StockMovement,
 } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
-import { maySeeCost } from "../common/cost-fields";
+import { costNeededForItems, maySeeCost } from "../common/cost-fields";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { mayReadCostRows } from "../audit/audit.controller";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import {
@@ -1220,7 +1223,8 @@ export class InventoryService {
               productId: variant.id,
               type: MovementType.ADJUSTMENT,
               quantity: qtyDecimal,
-              unitCost,
+              // W-2014: no cost known anywhere = no cost on the row (the fold reads a 0 as a real $0 cost).
+              unitCost: resolvedCost == null ? null : unitCost,
               average: updatesAverage ? { receive: unitCost } : "keep",
               reference,
               notes: variantNotes,
@@ -2629,7 +2633,14 @@ export class InventoryService {
    *    was already sold, B583), or movements that don't add up to the lines.
    *  - `items` is a full replacement: a line left out of the payload is removed.
    */
-  async updatePurchaseOrder(id: string, dto: UpdatePurchaseOrderDto, userId: string) {
+  async updatePurchaseOrder(
+    id: string,
+    dto: UpdatePurchaseOrderDto,
+    userId: string,
+    /** W-2044: `false` = the caller may not see cost: no item change, nothing that re-applies stock. Absent = a trusted internal caller. */
+    costVisible?: boolean,
+  ) {
+    if (costVisible === false && dto.items !== undefined) throw costNeededForItems();
     const restockedProductIds: string[] = [];
 
     // SA-767 Nit 5 / Nit 6: a stock writer (the re-apply leg reverses and re-posts the receipts), so
@@ -2673,6 +2684,8 @@ export class InventoryService {
         }
       }
       const touchesStock = wasReceived && (editsLines || supplierChanged);
+      // W-2044: a header change that would re-apply stock needs the items' costs; refused before anything is written.
+      if (costVisible === false && touchesStock) throw costNeededForItems();
       if (touchesStock && dto.reapplyInventory === undefined) {
         throw new BadRequestException(
           "This purchase order has already been received — say whether to re-apply the edit to " +
@@ -2698,9 +2711,17 @@ export class InventoryService {
 
       if (!editsLines) {
         if (Object.keys(header).length === 0)
-          return { po: await this.loadPoForResponse(tx, id), gapsDetected: [] };
+          return {
+            po: await this.loadPoForResponse(tx, id),
+            gapsDetected: [],
+            landedCostUnplaceable: [],
+          };
         await tx.purchaseOrder.update({ where: { id }, data: header });
-        return { po: await this.loadPoForResponse(tx, id), gapsDetected: [] };
+        return {
+          po: await this.loadPoForResponse(tx, id),
+          gapsDetected: [],
+          landedCostUnplaceable: [],
+        };
       }
 
       // ── Resolve the edited line set ──
@@ -2801,6 +2822,7 @@ export class InventoryService {
       // Ids of every movement THIS edit wrote: the replay below never counts them as "newer".
       const ownRowIds: string[] = [];
       const gapsDetected: { productId: string; name: string; stockDrift: number }[] = [];
+      const landedCostUnplaceable: { productId: string; name: string }[] = [];
       // Strictly increasing movement timestamps: compensation(s) first, then the re-post.
       const clockBase = Date.now();
       let tick = 0;
@@ -2956,23 +2978,26 @@ export class InventoryService {
             trigger: `PO:${id}`,
             performedById: userId,
           });
+          const replayName = products.find((p) => p.id === productId)?.name ?? productId;
           if (replay?.gapDetected) {
-            gapsDetected.push({
-              productId,
-              name: products.find((p) => p.id === productId)?.name ?? productId,
-              stockDrift: replay.stockDrift,
-            });
+            gapsDetected.push({ productId, name: replayName, stockDrift: replay.stockDrift });
+          } else if (replay?.landedCostUnplaceable) {
+            landedCostUnplaceable.push({ productId, name: replayName });
           }
         }
       }
 
-      return { po: await this.loadPoForResponse(tx, id), gapsDetected };
+      return { po: await this.loadPoForResponse(tx, id), gapsDetected, landedCostUnplaceable };
     };
     const result = await retryStockTx("inventory.updatePurchaseOrder", () => this.stockTx(runBody));
 
     this.fireStockAlerts([...new Set(restockedProductIds)]);
     // gapsDetected is additive (as in a bill receive): products whose cost history could not be replayed.
-    return { ...result.po, gapsDetected: result.gapsDetected };
+    return {
+      ...result.po,
+      gapsDetected: result.gapsDetected,
+      landedCostUnplaceable: result.landedCostUnplaceable,
+    };
   }
 
   private loadPoForResponse(tx: Prisma.TransactionClient, id: string) {
@@ -3117,9 +3142,9 @@ export class InventoryService {
    * 30-day demand per product, from invoiced sales windowed on
    * Invoice.issueDate. `StockMovement type:"SALE"` is not viable: SALE rows
    * only exist since B562 PR-2 (order stock events), so history before it reads
-   * as zero demand, and they move at order time, not sale. Line `qty` is the
-   * same denomination order-create decrements `currentStock` by, so
-   * `daysRemaining = currentStock / avgDaily` stays unit-consistent. See
+   * as zero demand, and they move at order time, not sale. Line `pieces` (W-1998: `qty` is boxes
+   * on a box-unaware boxed line) is the denomination order-create decrements
+   * `currentStock` by, so `daysRemaining = currentStock / avgDaily` stays unit-consistent. See
    * common/invoiced-sales.ts for the through-Invoice rule.
    */
   async getForecasting() {
@@ -3135,7 +3160,7 @@ export class InventoryService {
     const usageMap = new Map<string, number>();
     for (const line of lines) {
       if (!line.productId) continue;
-      usageMap.set(line.productId, (usageMap.get(line.productId) ?? 0) + line.qty);
+      usageMap.set(line.productId, (usageMap.get(line.productId) ?? 0) + line.pieces);
     }
 
     return products.map((p) => {
@@ -3172,6 +3197,38 @@ export class InventoryService {
   }
 
   // ─── Cost basis & valuation ─────────────────────────────────────────────────
+
+  /**
+   * W-2044: may this caller see cost figures (`maySeeCost`, the one rule)? Asked here, in the service, so it holds
+   * whatever PERMISSIONS_MODE is. A deny list that cannot be read is a refusal (fail closed).
+   */
+  async costVisibleFor(viewer: PermissionPrincipal): Promise<boolean> {
+    try {
+      return await mayReadCostRows(this.prisma, viewer as JwtPayload);
+    } catch (err) {
+      this.logger.warn(
+        `costVisibleFor: deny list not read, cost hidden (${(err as Error)?.message})`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * W-2044: the valuation route's own pinned words (PRICING or REPORTS), enforced here whatever the permissions mode:
+   * an operator holding either group reads it; one holding neither is refused. Admins always read.
+   */
+  async getValuationFor(viewer: PermissionPrincipal) {
+    let denied: string[];
+    try {
+      denied = await operatorDeniedGroups(this.prisma, viewer);
+    } catch (err) {
+      this.logger.warn(`getValuationFor: deny list not read, refused (${(err as Error)?.message})`);
+      throw permissionDeniedException(["PRICING", "REPORTS"]);
+    }
+    if (denied.includes("PRICING") && denied.includes("REPORTS"))
+      throw permissionDeniedException(["PRICING", "REPORTS"]);
+    return this.getValuation();
+  }
 
   /** Total inventory value at effective cost, plus which products have no cost set. */
   async getValuation() {
@@ -4374,6 +4431,8 @@ export class InventoryService {
     }[] = [];
     const noHistory: { productId: string; name: string }[] = [];
     const gapsDetected: { productId: string; name: string; stockDrift: number }[] = [];
+    // W-1483: products with a landed-cost charge that has no stock or cost to sit on; listed, never written.
+    const landedCostUnplaceable: { productId: string; name: string }[] = [];
 
     for (const product of products) {
       // One transaction per product to bound lock time on big tenants.
@@ -4383,7 +4442,9 @@ export class InventoryService {
             this.replayProduct(product, tx, { trigger: "ENDPOINT", performedById }),
           );
 
-      if (replay.gapDetected) {
+      if (replay.landedCostUnplaceable) {
+        landedCostUnplaceable.push({ productId: product.id, name: product.name });
+      } else if (replay.gapDetected) {
         gapsDetected.push({
           productId: product.id,
           name: product.name,
@@ -4420,6 +4481,7 @@ export class InventoryService {
             correctionId,
           })),
           gapsDetected: gapsDetected.map((g) => g.productId),
+          landedCostUnplaceable: landedCostUnplaceable.map((g) => g.productId),
         },
       });
     }
@@ -4432,6 +4494,7 @@ export class InventoryService {
       updated: corrected.length,
       noHistory,
       gapsDetected,
+      landedCostUnplaceable,
       results,
     };
   }
@@ -4464,7 +4527,7 @@ export class InventoryService {
    * (effectiveAt, createdAt, id) folded with a running (stock, avg):
    * - COST_BASIS (a manual/owner cost basis) ⇒ avg := unitCost
    * - PURCHASE with unitCost ⇒ weighted average update
-   * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0) / exact reverse (qty<0)
+   * - ADJUSTMENT with unitCost ⇒ weighted forward (qty>0; an unknown average is seeded from the row's own avgCostAfter, W-2014) / exact reverse (qty<0)
    * - everything else (SALE / RETURN / WRITE_OFF / quantity-only) ⇒ quantity only
    *
    * Snapshots are WRITE-ONCE: this never updates an existing row's `avgCostAfter`/`stockAfter` — a
@@ -4503,6 +4566,7 @@ export class InventoryService {
         type: true,
         quantity: true,
         unitCost: true,
+        costValue: true,
         reference: true,
         avgCostAfter: true,
       },
@@ -4516,7 +4580,7 @@ export class InventoryService {
     // carry the existing average forward untouched and never correct it.
     const isStandard = product.costingMethod === CostingMethod.STANDARD;
     // Row 635 (SA-902 MUST 3): the ONE fold, shared with the B562 D2 repair.
-    const { stock, avg, hasCostfulHistory } = foldLedger(movements, {
+    const { stock, avg, hasCostfulHistory, unplaceableAtStock } = foldLedger(movements, {
       isStandard,
       averageCost: product.averageCost,
     });
@@ -4549,6 +4613,33 @@ export class InventoryService {
         newAvgCost: null,
         stockDrift: Number(stockDrift),
         gapDetected: true,
+        landedCostUnplaceable: false,
+        correctionId: null,
+      };
+    }
+
+    // W-1483 (SA-1540 §3.3): a LANDED_COST row with no stock or no known cost to sit on. The gap check
+    // above wins (an untrusted fold is a gap, not a charge problem). Nothing is written. A caller that
+    // aborts on a gap (`throwOnGap`) gets the 409; the rest get `landedCostUnplaceable: true` (never `gapDetected`: the stock records do explain the quantity).
+    if (unplaceableAtStock != null) {
+      if (opts.throwOnGap) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.LANDED_COST_UNPLACEABLE,
+          message:
+            `This change would leave "${product.name}" with no stock, or no known cost, under a landed ` +
+            "cost charge that is already recorded, so nothing was saved. The change must be dated after " +
+            "that charge and after every later stock record.",
+          productId: product.id,
+          name: product.name,
+        });
+      }
+      return {
+        hasCostfulHistory,
+        oldAvgCost,
+        newAvgCost: null,
+        stockDrift: 0,
+        gapDetected: false,
+        landedCostUnplaceable: true,
         correctionId: null,
       };
     }
@@ -4596,6 +4687,7 @@ export class InventoryService {
       newAvgCost: avg != null ? Number(avg) : null,
       stockDrift: Number(stockDrift),
       gapDetected: false,
+      landedCostUnplaceable: false,
       correctionId,
     };
   }

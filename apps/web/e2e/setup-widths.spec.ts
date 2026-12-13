@@ -165,6 +165,7 @@ async function openSetup(page: Page) {
   await page.route(at("/features/effective"), (route) =>
     json(route, {
       effective: EFFECTIVE,
+      inputsHash: "hash-before-0001",
       recentlyEnded: [],
       windows: { recentlyEndedDays: 30, endingSoonDays: 7 },
     }),
@@ -272,6 +273,57 @@ test("at 390 an exception's end date is not cut and nothing scrolls sideways", a
   const q = await page.getByRole("group", { name: "Give free until" }).boundingBox();
   expect(q!.y + q!.height).toBeLessThanOrEqual(bar!.y);
 });
+
+/** A2c: the review sheet at 1440 and 390 with two changes, one capture per confirm level; the dry run is stubbed and resolved. */
+for (const [name, width, height] of [
+  ["1440", 1440, 900],
+  ["390", 390, 844],
+] as const) {
+  for (const confirm of ["none", "tick", "typed"] as const) {
+    test(`at ${name} the review (confirm ${confirm}) shows the reason, the confirm and Save in view`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await openSetup(page);
+      // registered after openSetup: the catch-all there would otherwise answer first
+      await page.route(/\/features\/changes$/, (route) =>
+        json(route, {
+          inputsHash: "hash-before-0001",
+          stale: false,
+          changes: [],
+          confirm,
+          lost: [],
+        }),
+      );
+      await page.getByRole("switch", { name: "Routes and drivers" }).click();
+      await stageGrant(page);
+      await page
+        .getByRole("group", { name: "Give free until" })
+        .getByRole("button", { name: /^30 days/ })
+        .click();
+      await page.locator("[data-review]").click();
+      await expect(page.getByRole("dialog")).toBeVisible();
+      await expect(page.getByText("Checking…")).toHaveCount(0);
+      await page.getByRole("button", { name: "Free trial" }).click();
+      await shot(page, `${name}-07-review-${confirm}`);
+      const targets = [
+        page.getByRole("group", { name: "Why are you making this change?" }),
+        page.getByRole("button", { name: /^Save/ }),
+      ];
+      if (confirm === "tick") targets.push(page.getByRole("checkbox"));
+      if (confirm === "typed")
+        targets.push(page.getByRole("dialog").locator('input[type="text"]').last());
+      for (const target of targets) {
+        const box = await target.first().boundingBox();
+        expect(box!.y).toBeGreaterThanOrEqual(0);
+        expect(box!.y + box!.height).toBeLessThanOrEqual(height);
+      }
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+    });
+  }
+}
 
 /** Stages the grant, brings its row to the top and checks the end question is open with nothing preselected. */
 async function stageGrant(page: Page) {

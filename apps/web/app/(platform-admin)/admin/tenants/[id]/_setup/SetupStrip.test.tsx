@@ -38,6 +38,18 @@ describe("Setup summary strip (W-1954 A2a)", () => {
     expect(cells[3]).toHaveTextContent("1 ends this week");
   });
 
+  it("two ending this week read 'end', one reads 'ends'", () => {
+    const f = facts();
+    render(
+      <SetupStrip
+        tenantId="tenant-1"
+        tenantName="Acme Supply"
+        facts={{ ...f, exceptions: { count: 3, endingThisWeek: 2 } }}
+      />,
+    );
+    expect(screen.getByRole("group", { name: "Exceptions" })).toHaveTextContent("2 end this week");
+  });
+
   it("a trial puts its end date in the Plan cell", () => {
     render(
       <SetupStrip

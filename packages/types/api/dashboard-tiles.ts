@@ -24,6 +24,11 @@ export const DASHBOARD_TILE_SOURCES = {
   "recent-orders": { endpoint: "OrdersController.findAll", access: "ORDERS" },
   "route-runs": { endpoint: "RouteRunsController.findAll", access: "DISPATCH" },
   "driver-status": { endpoint: "DriversController.findAll", access: "BASE" },
+  // W-1980: the Operations figures; each reads its own ops-dashboard endpoint.
+  "ops.open-pos": { endpoint: "OpsDashboardController.openPurchaseOrders", access: "CATALOG" },
+  "ops.stock-value": { endpoint: "OpsDashboardController.stockValue", access: "PRICING" },
+  "ops.fill-rate": { endpoint: "OpsDashboardController.routeFillRate", access: "ORDERS" },
+  "ops.due-today": { endpoint: "OpsDashboardController.dueToday", access: "ORDERS" },
 } as const satisfies Record<string, DashboardTileSource>;
 
 export type DashboardGatedTileId = keyof typeof DASHBOARD_TILE_SOURCES;

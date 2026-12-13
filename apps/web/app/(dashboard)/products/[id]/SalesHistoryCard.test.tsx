@@ -31,6 +31,7 @@ beforeEach(() => {
           margin: -12.34,
           marginFraction: -0.2468,
           uncostedLines: 0,
+          landedCostTrueUp: 0,
         },
       },
       undefined,

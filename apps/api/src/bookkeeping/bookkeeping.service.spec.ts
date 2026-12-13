@@ -2149,6 +2149,55 @@ describe("BookkeepingService", () => {
       expect(prisma.invoiceItem.findMany).not.toHaveBeenCalled();
     });
 
+    it("W-1483 P5: COGS = estimate + the signed landed-cost true-up, reported on its own field; window = invoice issueDate window", async () => {
+      prisma.invoice.findMany.mockResolvedValue([]);
+      prisma.purchaseOrderChargePosting.findMany.mockResolvedValue([
+        { toCogs: D("72.00") },
+        { toCogs: D("-10.00") },
+      ]);
+
+      const result = await service.getProfitAndLoss("2026-06-01", "2026-06-30");
+
+      expect(result.landedCostTrueUp).toBe(62);
+      expect(result.cogs).toBe(62);
+      expect(result.grossProfit).toBe(result.revenue - 62);
+      const where = prisma.purchaseOrderChargePosting.findMany.mock.calls[0][0].where;
+      expect(where.effectiveAt).toEqual({ gte: result.period.from, lte: result.period.to });
+      expect(where.product).toBeUndefined(); // accounting reads: no tobacco exclusion
+    });
+
+    it("T1 (R-3231): a non-zero estimate plus the true-up: 6 invoiced at 50 and toCogs 72 -> COGS 372.00, true-up 72.00 (wrong: 300.00 or 72.00)", async () => {
+      prisma.invoice.findMany.mockResolvedValue([
+        {
+          issueDate: new Date("2026-06-05"),
+          items: [
+            {
+              productId: "p1",
+              qty: D(6),
+              subtotal: D(600),
+              product: { name: "Flour", isTobacco: false },
+            },
+          ],
+        },
+      ]);
+      prisma.stockMovement.findMany.mockResolvedValue([
+        { productId: "p1", effectiveAt: new Date("2026-06-01"), avgCostAfter: D(50) },
+      ]);
+      prisma.purchaseOrderChargePosting.findMany.mockResolvedValue([{ toCogs: D("72.00") }]);
+
+      const result = await service.getProfitAndLoss("2026-06-01", "2026-06-30");
+
+      expect(result.landedCostTrueUp).toBe(72);
+      expect(result.cogs).toBe(372);
+    });
+
+    it("W-1483 P5: with no postings the true-up is 0 and cogs is unchanged", async () => {
+      prisma.invoice.findMany.mockResolvedValue([]);
+      const result = await service.getProfitAndLoss("2026-06-01", "2026-06-30");
+      expect(result.landedCostTrueUp).toBe(0);
+      expect(result.cogs).toBe(0);
+    });
+
     it("REG-B456-baddebt: netProfit subtracts badDebtExpense (a WRITTEN_OFF invoice's unpaid balance at write-off); revenue is unaffected by it", async () => {
       prisma.invoice.aggregate.mockResolvedValue({ _sum: { total: 500, taxAmount: 0 } });
       prisma.creditNote.aggregate.mockResolvedValue({ _sum: { amount: 200 } });

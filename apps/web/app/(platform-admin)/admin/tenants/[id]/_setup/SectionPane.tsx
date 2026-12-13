@@ -1,5 +1,4 @@
 import * as React from "react";
-import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
 import { FeaturesSection, type RowActions } from "./FeaturesSection";
 import { PlanFacts } from "./PlanFacts";
@@ -21,9 +20,23 @@ export const SectionPane = React.forwardRef<
     filter: RowFilter;
     onFilter: (f: RowFilter) => void;
     actions: RowActions;
+    /** Settings holds today's business-profile picker until Settings gets its own rows (A5, A6). */
+    settings: React.ReactNode;
   }
 >(function SectionPane(
-  { section, tenantId, tenantName, facts, stagedCount, onBack, rows, filter, onFilter, actions },
+  {
+    section,
+    tenantId,
+    tenantName,
+    facts,
+    stagedCount,
+    onBack,
+    rows,
+    filter,
+    onFilter,
+    actions,
+    settings,
+  },
   titleRef,
 ) {
   const title = SECTIONS.find((s) => s.key === section)?.title ?? "";
@@ -50,9 +63,7 @@ export const SectionPane = React.forwardRef<
       ) : section === "features" ? (
         <FeaturesSection rows={rows} filter={filter} onFilter={onFilter} actions={actions} />
       ) : (
-        <Link className="su-lnk admin-tap-text" href={`/admin/tenants/${tenantId}?tab=features`}>
-          Open the Features tab to change this
-        </Link>
+        settings
       )}
     </section>
   );

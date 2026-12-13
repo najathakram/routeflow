@@ -37,15 +37,13 @@
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/CapabilityReviewModal.tsx`: `CapabilityReviewModal({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/ConfigSnapshotsTab.tsx`: `ConfigSnapshotsTab({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/EnableAddonModal.tsx`: `interface EnableAddonModalProps`, `EnableAddonModal({…})`
-- `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/FeatureChangeBar.tsx`: `FeatureChangeBar({…})`, `UNDO_WINDOW_MS`, `SavedToast({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/FeatureChangeHistory.tsx`: `FeatureChangeHistory({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/FeatureChangeSheet.tsx`: `CHANGED_BY_SOMEONE_ELSE`, `NOT_CHECKED`, `stateWords(s)`, `afterDetail(s)`, `changeSentence(label, row, planOn?)`, `endOfDayIso(day)`, `interface FeatureChangeSheetProps`, `FeatureChangeSheet({…})`
-- `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/FeatureConsole.tsx`: `addonKeyOf(row)`, `interface FeatureConsoleProps`, `FeatureConsole({…})`
-- `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/FeatureOverridesSection.tsx`: `interface FeatureOverridesSectionHandle`, `FeatureOverridesSection`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/PreviewDrawer.tsx`: `PreviewDrawer({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/SetupSection.tsx`: `SetupSection({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/SetupSummary.tsx`: `SetupSummary({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/TierChangeControl.tsx`: `TierChangeControl({…})`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/addon-key.ts`: `addonKeyOf(row)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/badge.ts`: `deriveBadge(feature)`, `BADGE_LABELS`, `BADGE_COLORS`, `type ReadoutKind`, `interface StateReadout`, `endDateText(iso)`, `READOUT_CHIPS`, `OVERRIDE_KIND_WORDS`, `overrideKindWords(kind)`, `deriveReadout(gate, feature)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/capability-ticks.ts`: `type CapabilityTicks`, `type CapabilityBox`, `NO_TICKS`, `CAPABILITY_LABELS`, `ticksFromPreset(p)`, `nothingTicked(t)`, `ticksFromCapabilities(c)`, `ticksKey(t)`, `toggleCapability(t, box, on, keepOpensAs?)`, `setDoorPayments(t, on)`, `setOpensAs(t, value)`, `ticksToRequest(t)`, `tickedNames(t)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/feature-change-history.ts`: `whoDid(row)`, `notRestoredCopy(skipped, labelOf)`, `describeChangeSet(row, labelOf)`, `restorePlan(row, nowMs)`, `restoreInputs(row, nowMs?)`, `undoableId(rows)`
@@ -62,20 +60,26 @@
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/FeatureRow.tsx`: `FeatureRow({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/FeaturesSection.tsx`: `interface RowActions`, `FeaturesSection({…})`, `FindResults({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/Find.tsx`: `Find`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/ModeControl.tsx`: `ModeControl({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/PlanFacts.tsx`: `PlanFacts({…})`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/ReviewSheet.tsx`: `ReviewSheet(p)`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SavedToast.tsx`: `UNDO_WINDOW_MS`, `SavedToast({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SectionList.tsx`: `SectionList({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SectionPane.tsx`: `SectionPane`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SetupStates.tsx`: `SetupLoading()`, `SetupFailed({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SetupStrip.tsx`: `SetupStrip({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/SetupTab.tsx`: `SetupTab({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/UnsavedBar.tsx`: `UnsavedBar({…})`
-- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/feature-rows.ts`: `type RowControl`, `type RowFilter`, `interface RowModel`, `GROUP_ORDER`, `buildRows(snapshot)`, `filterRows(rows, filter)`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/feature-rows.ts`: `type RowControl`, `type RowFilter`, `interface RowModel`, `GROUP_ORDER`, `NOT_SET`, `buildRows(snapshot)`, `filterRows(rows, filter)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/find-model.ts`: `matchesQuery(row, query)`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/leave-guard.ts`: `useLeaveGuard(active, onBlocked)`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/review-api.ts`: `interface DryRun`, `interface Saved`, `dryRun(tenantId, body)`, `save(tenantId, body)`, `interface Refused`, `refusedBy(e)`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/review-model.ts`: `type Confirm`, `type Lost`, `type SetupChange`, `REASON_CHIPS`, `reasonOf(chip, typed)`, `toChanges(rows, staged, now)`, `missingFor(a)`, `tickWords(a)`, `refusalSentence(body, rows)`, `conflictSentence(body, rows)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/section-model.ts`: `interface SectionDef`, `SECTIONS`, `sectionSentence(key, name)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/setup-data.ts`: `loadSetup(tenantId)`
-- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/setup-facts.ts`: `ENDING_SOON_DAYS`, `formatUsd(value)`, `formatDate(iso)`, `buildFacts(snapshot, tenant, now)`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/setup-facts.ts`: `formatUsd(value)`, `formatDate(iso)`, `buildFacts(snapshot, tenant, now)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/setup.fixtures.ts`: `NOW`, `reg(key, label, over)`, `eff(key, over)`, `REGISTRY`, `EFFECTIVE`, `PRICING`, `CATALOG_PRICING`, `ENDED`, `SNAPSHOT`, `TENANT`
-- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/stage.ts`: `type EndChoice`, `interface Staged`, `END_CHOICES`, `endDate(days, now)`, `needsEnd(row, s)`, `needsAnswer(row, s)`, `stagedSentence(row, s, tenantName, now)`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/stage.ts`: `type EndChoice`, `interface Staged`, `END_CHOICES`, `DAY_MS`, `endDate(days, now)`, `needsEnd(row, s)`, `needsAnswer(row, s)`, `stagedSentence(row, s, tenantName, now)`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_setup/types.ts`: `interface SetupTemplate`, `interface SetupSnapshot`, `interface SetupTenant`, `interface SetupFacts`, `type SetupSectionKey`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/page.tsx`: `AdminTenantDetailPage()`
 - `apps/web/app/(platform-admin)/admin/tenants/new/_components/FreeAddonsSection.tsx`: `interface FreeAddon`, `freeAddonsFromRegistry(rows)`, `FreeAddonsSection({…})`

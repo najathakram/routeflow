@@ -1,6 +1,10 @@
 import { writeAuditEvent, type AuditTx } from "../audit/audit-event";
 import type { AuditActor } from "../audit/request-actor";
-import { ACCOUNT_BALANCE_MODE_KEY, INVOICE_LAYOUT_KEYS } from "../invoices/invoice-layout";
+import {
+  ACCOUNT_BALANCE_MODE_KEY,
+  INVOICE_LAYOUT_KEYS,
+  LINE_GROUPING_SEED_KEY,
+} from "../invoices/invoice-layout";
 
 /**
  * W-1504 PR-5b (R11, SA-Q5 default): the `settings.changed` row `SystemConfig.set` writes, one per changed key, in the
@@ -41,6 +45,7 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "invoice.footerText", // W-1486
   ...Object.values(INVOICE_LAYOUT_KEYS),
   ACCOUNT_BALANCE_MODE_KEY, // IF-4b
+  LINE_GROUPING_SEED_KEY, // W-1485 PR-4
   "invoice.depositDefaultPercent",
   "invoice.depositCollectAtOrder",
   "costing.method",

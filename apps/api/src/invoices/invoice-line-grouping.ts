@@ -27,7 +27,14 @@ export type LineGrouping = (typeof LINE_GROUPING_VALUES)[number];
 export async function seedLineGrouping(systemConfig: {
   get(key: string): Promise<string | null | undefined>;
 }): Promise<LineGrouping | null> {
-  return (await systemConfig.get(LINE_GROUPING_SEED_KEY)) === "true" ? "category" : null;
+  return (await readLineGroupingSeed(systemConfig)) ? "category" : null;
+}
+
+/** The business switch as the settings screen shows it (W-1485 PR-4): true only for the exact stored string "true". */
+export async function readLineGroupingSeed(systemConfig: {
+  get(key: string): Promise<string | null | undefined>;
+}): Promise<boolean> {
+  return (await systemConfig.get(LINE_GROUPING_SEED_KEY)) === "true";
 }
 
 /**

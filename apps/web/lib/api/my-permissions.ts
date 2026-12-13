@@ -33,9 +33,22 @@ export function deniedGroupsOf(perms: Pick<MyPermissions, "groups"> | null | und
  * operator whose read is pending or failed, gets [] (the server is the authority and refuses what the screen offered).
  */
 export function useDeniedGroups(): string[] {
+  return useDeniedGroupsState().denied;
+}
+
+/**
+ * `useDeniedGroups()` plus whether an operator's read is still pending. A screen that must not ask the server for
+ * something the operator may not see (the A/P report) holds until `pending` is false; a FAILED read is not pending,
+ * so it hides nothing (the server still refuses).
+ */
+export function useDeniedGroupsState(): { denied: string[]; pending: boolean } {
   const user = useOptionalAuth()?.user;
-  const perms = useMyPermissions(user?.id, { enabled: user?.role === "OPERATOR" });
-  return user?.role === "OPERATOR" ? deniedGroupsOf(perms.data) : [];
+  const isOperator = user?.role === "OPERATOR";
+  const perms = useMyPermissions(user?.id, { enabled: isOperator });
+  return {
+    denied: isOperator ? deniedGroupsOf(perms.data) : [],
+    pending: isOperator && perms.isLoading,
+  };
 }
 
 /**

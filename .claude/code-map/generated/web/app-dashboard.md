@@ -64,6 +64,7 @@
 - `apps/web/app/(dashboard)/dashboard/_widgets/DriverStatus.tsx`: `DriverStatusSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/LowStockPanel.tsx`: `interface Product`, `LowStockPanel({…})`, `LowStockSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/ModeSwitcher.tsx`: `type ViewMode`, `MODE_STORAGE_KEY`, `ModeSwitcher({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/OpsFigures.tsx`: `OPS_FIGURE_IDS`, `type OpsFigureAccess`, `opsFigureAccess(p)`, `OpsFiguresSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/OrderPipeline.tsx`: `OrderPipelineSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/OverdueInvoicesPanel.tsx`: `OverdueInvoicesPanel({…})`, `OverdueInvoicesSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/RecentOrders.tsx`: `RecentOrdersSlot({…})`
@@ -120,9 +121,11 @@
 - `apps/web/app/(dashboard)/finance/payment-requests/page.tsx`: `PaymentRequestsPage()`
 - `apps/web/app/(dashboard)/finance/payments/[id]/page.tsx`: `PaymentDetailPage()`
 - `apps/web/app/(dashboard)/finance/payments/page.tsx`: `FinancePaymentsPage()`
+- `apps/web/app/(dashboard)/finance/reports/_components/ApAgingReport.tsx`: `ApAgingReport()`
 - `apps/web/app/(dashboard)/finance/reports/_components/BadDebtsReport.tsx`: `UNDATED_NOTE`, `BadDebtsReport({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/CustomerCreditHeldReport.tsx`: `CustomerCreditHeldReport()`
 - `apps/web/app/(dashboard)/finance/reports/_components/ReportPicker.tsx`: `ReportPicker({…})`
+- `apps/web/app/(dashboard)/finance/reports/_components/ReportSkeleton.tsx`: `ReportSkeleton()`
 - `apps/web/app/(dashboard)/finance/reports/page.tsx`: `FinanceReportsPage()`
 - `apps/web/app/(dashboard)/finance/statements/page.tsx`: `StatementsPage()`
 - `apps/web/app/(dashboard)/get-the-app/GetTheAppView.tsx`: `interface GetTheAppViewProps`, `GetTheAppView({…})`
@@ -159,7 +162,7 @@
 - `apps/web/app/(dashboard)/inventory/stock-counts/[id]/page.tsx`: `StockCountDetailPage()`
 - `apps/web/app/(dashboard)/inventory/stock-counts/page.tsx`: `StockCountsHistoryPage()`
 - `apps/web/app/(dashboard)/invoices/[id]/AdjustPricesPanel.tsx`: `ADJUST_PANEL_ID`, `AdjustPricesPanel({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/CategorySummary.tsx`: `CategorySummary({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/CategorySummary.tsx`: `CategorySummary({…})`, `UngroupedInvoiceNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/EditTermsModal.tsx`: `interface EditTermsFields`, `EditTermsModal({…})`, `editTermsErrorCopy(err)`
 - `apps/web/app/(dashboard)/invoices/[id]/GiveCreditAction.tsx`: `GiveCreditAction({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLineAmount.tsx`: `InvoiceLineAmount({…})`
@@ -392,6 +395,7 @@
 - `apps/web/app/(dashboard)/orders/new/page.tsx`: `OrdersNewPage({…})`
 - `apps/web/app/(dashboard)/orders/page.tsx`: `OrdersPage()`
 - `apps/web/app/(dashboard)/products/[id]/CostHistoryCard.tsx`: `CostHistoryCard({…})`
+- `apps/web/app/(dashboard)/products/[id]/CostingMethodCard.tsx`: `CostingMethodCard({…})`
 - `apps/web/app/(dashboard)/products/[id]/CountAdjustModal.tsx`: `interface CountTarget`, `CountAdjustModal({…})`
 - `apps/web/app/(dashboard)/products/[id]/CropModal.tsx`: `interface CropModalProps`, `CropModal({…})`
 - `apps/web/app/(dashboard)/products/[id]/DeleteProductConfirm.tsx`: `DeleteProductConfirm({…})`
@@ -426,6 +430,7 @@
 - `apps/web/app/(dashboard)/products/[id]/ReactivateConflictDialog.tsx`: `type NewCodes`, `ReactivateConflictDialog({…})`
 - `apps/web/app/(dashboard)/products/[id]/SalesHistoryCard.tsx`: `SalesHistoryCard({…})`
 - `apps/web/app/(dashboard)/products/[id]/SalesPeriodRow.tsx`: `SalesPeriodRow({…})`
+- `apps/web/app/(dashboard)/products/[id]/costing-switch-copy.ts`: `COSTING_SWITCH_SENTENCE`, `NEEDS_STANDARD_COST_HINT`, `effectiveCostingMethod(stored)`, `hasStandardCost(standardCost)`
 - `apps/web/app/(dashboard)/products/[id]/page.tsx`: `ProductDetailPage()`
 - `apps/web/app/(dashboard)/products/[id]/tier-order.ts`: `tiersBreakOrder(retail, tiers, idx, skipAuto, rules?)`, `tierWarns(idx, draft, product, priceNumber, skipAuto, rules?)`
 - `apps/web/app/(dashboard)/products/[id]/units-v2-testids.ts`: `UNITS_V2_TESTIDS`
@@ -577,6 +582,7 @@
 - `apps/web/app/(dashboard)/settings/_components/use-hash-scroll.ts`: `useLocationHash()`, `hashId(hash)`, `useHashScroll(key)`
 - `apps/web/app/(dashboard)/settings/_components/use-settings-nav.ts`: `useSettingsNav({…})`, `type SettingsNav`
 - `apps/web/app/(dashboard)/settings/_components/useEmailSender.ts`: `type EmailSender`, `resolveEmailSender(input)`, `useEmailSender(enabled)`
+- `apps/web/app/(dashboard)/settings/activity/page.tsx`: `ActivityPage()`
 - `apps/web/app/(dashboard)/settings/batch-import/page.tsx`: `BatchImportPage()`
 - `apps/web/app/(dashboard)/settings/billing/AddonQuantityStepper.tsx`: `ADDON_QTY_MAX`, `AddonQuantityStepper({…})`
 - `apps/web/app/(dashboard)/settings/billing/BillingExportButton.tsx`: `BillingExportButton()`

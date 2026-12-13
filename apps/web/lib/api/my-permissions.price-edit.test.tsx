@@ -1,7 +1,12 @@
 import * as React from "react";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useMyPermissions, usePriceEditAllowed, usePriceGridEditAllowed } from "./my-permissions";
+import {
+  useDeniedGroupsState,
+  useMyPermissions,
+  usePriceEditAllowed,
+  usePriceGridEditAllowed,
+} from "./my-permissions";
 
 const get = jest.fn();
 jest.mock("../api-client", () => ({ apiClient: { get: (...a: unknown[]) => get(...a) } }));
@@ -119,6 +124,37 @@ describe("usePriceGridEditAllowed", () => {
   it("an admin is allowed and asks nothing", () => {
     authUser = { id: "a1", role: "TENANT_ADMIN" };
     expect(renderHook(() => usePriceGridEditAllowed(), { wrapper }).result.current).toBe(true);
+    expect(get).not.toHaveBeenCalled();
+  });
+});
+
+/** W-2005 PR-2: a screen can hold until an operator's read settles; a failed read is not "pending". */
+describe("useDeniedGroupsState", () => {
+  beforeEach(() => {
+    get.mockReset();
+    authUser = { id: "u1", role: "OPERATOR" };
+  });
+
+  it("an operator is pending until the read answers, then the denied groups show", async () => {
+    get.mockResolvedValue({ data: { groups: ["FINANCE"], version: 1, mode: "live" } });
+    const { result } = renderHook(() => useDeniedGroupsState(), { wrapper });
+    expect(result.current).toEqual({ denied: [], pending: true });
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.denied).not.toContain("FINANCE");
+    expect(result.current.denied.length).toBeGreaterThan(0);
+  });
+
+  it("a failed read stops waiting and hides nothing", async () => {
+    get.mockRejectedValue(new Error("boom"));
+    const { result } = renderHook(() => useDeniedGroupsState(), { wrapper });
+    await waitFor(() => expect(result.current.pending).toBe(false));
+    expect(result.current.denied).toEqual([]);
+  });
+
+  it("an admin is never pending and asks nothing", () => {
+    authUser = { id: "a1", role: "TENANT_ADMIN" };
+    const { result } = renderHook(() => useDeniedGroupsState(), { wrapper });
+    expect(result.current).toEqual({ denied: [], pending: false });
     expect(get).not.toHaveBeenCalled();
   });
 });

@@ -253,6 +253,8 @@ export interface EffectiveFeature {
  *  object, not a bare array. */
 export interface TenantEffectiveFeaturesResponse {
   effective: EffectiveFeature[];
+  /** The hash a save sends back as `expected` (W-1954 A2c reads it with the rows). */
+  inputsHash?: string;
   /** W-1954 A1b: exceptions that ended within `windows.recentlyEndedDays`, newest first. */
   recentlyEnded?: EndedFeatureOverride[];
   /** W-1954 A1b: the two windows the screen counts in days; one constant each on the server. */

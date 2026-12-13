@@ -57,8 +57,9 @@ export interface POItem {
   } | null;
   qtyOrdered: number | string;
   qtyReceived: number | string;
-  unitCost: number | string;
-  totalCost?: number | string;
+  /** Both arrive as null when the order says `costVisible: false`: show a dash first (`costHidden(po)`), never read them as 0. */
+  unitCost: number | string | null;
+  totalCost?: number | string | null;
   /** The supplier's own SKU / pieces-per-supplier-unit — null on lines that never carried them. */
   sku?: string | null;
   packSize?: number | null;
@@ -78,6 +79,8 @@ export interface PurchaseOrder {
    * Total column read `undefined` and showed $0.00 on every row. Read it through `poDisplayTotal` (@routeflow/pricing).
    */
   totalAmount?: number | string | null;
+  /** False: every amount on this order is null (the shared cost rule). Absent = visible. */
+  costVisible?: boolean;
   expectedDate: string;
   notes?: string;
   createdAt: string;
@@ -102,9 +105,13 @@ export interface POLineItem {
   pieces: string;
   /** W-1756: an edited line's stored row (with its product), so the preview is what the server saves. */
   stored?: (StoredPOLineRow & { productId: string }) | null;
+  /** W-2080: a stable id for a row of the Create form, so per-row state survives a removed row above it. */
+  uid?: string;
 }
 
+let lineUid = 0;
 export const emptyPOLine = (): POLineItem => ({
+  uid: `po-line-${++lineUid}`,
   productId: "",
   qty: "",
   unitCost: "",

@@ -154,7 +154,9 @@ describe("read-only gate inventory (B4)", () => {
     const offenders = [...walk(path.join(WEB, "app")), ...walk(path.join(WEB, "components"))]
       .filter((f) => /@radix-ui\/react-(alert-)?dialog/.test(fs.readFileSync(f, "utf8")))
       .map(rel)
-      .filter((f) => !f.startsWith("app/(marketing)/"));
+      .filter((f) => !f.startsWith("app/(marketing)/"))
+      // the super-admin Setup review sheet: a bottom/right sheet on the platform-admin side, which has no read-only workspace
+      .filter((f) => f !== "app/(platform-admin)/admin/tenants/[id]/_setup/ReviewSheet.tsx");
     expect(offenders).toEqual([]);
   });
 });

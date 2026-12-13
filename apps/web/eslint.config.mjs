@@ -1,6 +1,9 @@
+import { readFileSync } from "fs";
 import { dirname } from "path";
 import { fileURLToPath } from "url";
 import { FlatCompat } from "@eslint/eslintrc";
+
+import noRawServerMessage, { PINNED_HANDLERS } from "./eslint-rules/no-raw-server-message.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -18,6 +21,24 @@ const config = [
   // @typescript-eslint errors and is a separate piece of work, not part of the
   // Next 15 upgrade.
   ...compat.extends("next/core-web-vitals"),
+  // W-1952: the raw server message ratchet (replaces lib/raw-message-scan.ts). Test files are exempt, as the scanner exempted them.
+  {
+    files: ["**/*.{ts,tsx}"],
+    ignores: ["**/*.{test,spec}.{ts,tsx}", "e2e/**"],
+    plugins: { rf: { rules: { "no-raw-server-message": noRawServerMessage } } },
+    rules: {
+      "rf/no-raw-server-message": [
+        "error",
+        {
+          root: __dirname,
+          allowlist: JSON.parse(
+            readFileSync(`${__dirname}/lib/raw-message-allowlist.json`, "utf8"),
+          ),
+          pins: PINNED_HANDLERS,
+        },
+      ],
+    },
+  },
   {
     rules: {
       // Enforce consistent import order

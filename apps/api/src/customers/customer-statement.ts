@@ -1,5 +1,8 @@
 import { NotFoundException } from "@nestjs/common";
+import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
+import type { ActivityInvoiceInput } from "./statement-activity";
+import { nextDay } from "./statement-window";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { PrismaService } from "../prisma/prisma.service";
 import {
@@ -7,8 +10,8 @@ import {
   RECEIVED_METHOD_FILTER,
   sumConfirmed,
 } from "../invoices/payment-predicates";
-import { LIFETIME_INVOICED_EXCLUDED } from "../invoices/invoice-status-sets";
-import { OPEN_BALANCE_INVOICE_WHERE } from "./open-balance-basis";
+import { LIFETIME_INVOICED_EXCLUDED, OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
+import { OPEN_BALANCE_INVOICE_WHERE, RECEIVABLE_DRAFT_WHERE } from "./open-balance-basis";
 import { sweepableCredits } from "../credit-notes/auto-apply-candidates";
 import { loadCreditExposure, OPEN_ORDER_STATUSES } from "../invoices/credit-exposure";
 import {
@@ -517,4 +520,55 @@ export async function buildOperatorStatement(
       ? { dueSoon: statementDueSoon(openInvoicesWithPaid, statementZone, now) }
       : {}),
   };
+}
+
+/** The ACTIVITY ledger's source: the receivable basis (the reader's), issued on or before `toDay`, tenant-scoped. */
+export async function loadActivityInvoices(
+  prisma: Pick<PrismaService, "forTenant">,
+  customerId: string,
+  toDay: string,
+  current = false,
+): Promise<ActivityInvoiceInput[]> {
+  const rows = await prisma.forTenant().invoice.findMany({
+    where: {
+      customerId,
+      // A period that ends today has no issue cut: the reader's today body owes an invoice dated later, so the events must too.
+      ...(current ? {} : { issueDate: { lt: new Date(`${nextDay(toDay)}T00:00:00.000Z`) } }),
+      OR: [
+        {
+          status: {
+            in: [...OPEN_INVOICE_STATUSES, InvoiceStatus.PAID, InvoiceStatus.WRITTEN_OFF],
+          },
+        },
+        RECEIVABLE_DRAFT_WHERE,
+      ],
+    },
+    orderBy: [{ issueDate: "asc" }, { invoiceNumber: "asc" }, { id: "asc" }],
+    select: {
+      id: true,
+      invoiceNumber: true,
+      status: true,
+      total: true,
+      issueDate: true,
+      dueDate: true,
+      writtenOffAt: true,
+      payments: {
+        select: {
+          amount: true,
+          status: true,
+          method: true,
+          reference: true,
+          paidAt: true,
+          settledAt: true,
+          voidedAt: true,
+          bouncedAt: true,
+        },
+      },
+    },
+  });
+  return rows.map((r) => ({
+    ...r,
+    total: Number(r.total),
+    payments: r.payments.map((p) => ({ ...p, amount: Number(p.amount) })),
+  }));
 }

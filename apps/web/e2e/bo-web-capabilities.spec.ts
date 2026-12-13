@@ -3,7 +3,7 @@
  * and 390.
  *
  * NOT RUN by the author (no stack in the build worktree). Every API call is mocked (the same pattern as
- * bo-web-console.spec.ts and bo-web-readiness.spec.ts): the `business-capabilities` endpoints do not exist on the
+ * bo-web-readiness.spec.ts and bo-web-readiness.spec.ts): the `business-capabilities` endpoints do not exist on the
  * server until fix/mb-bo-api lands, the tenant is a throwaway `qa-*` slug, and no live tenant is ever contacted. Auth
  * is a locally faked super-admin token the page only decodes client-side. The spec only PREVIEWS: a real write is
  * answered with a 500 and counted, and every test asserts the count stays at zero.
@@ -244,7 +244,7 @@ async function gotoSetup(page: Page): Promise<{ writes: string[] }> {
     fulfillJson(route, PREVIEW),
   );
 
-  await page.goto(`/admin/tenants/${TENANT_ID}?tab=features`);
+  await page.goto(`/admin/tenants/${TENANT_ID}?tab=setup&focus=capabilities`);
   await expect(page.getByRole("group", { name: "What this business does" })).toBeVisible({
     timeout: 15_000,
   });

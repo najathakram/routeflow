@@ -86,6 +86,7 @@ import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
 import { resolveOversellAllowed } from "../orders/oversell-policy";
 import { assertBuyerQtySplit } from "./buyer-qty-split";
+import { feeInvoiceStatuses, shownNsfFee } from "../invoices/nsf-fee-invoice";
 import { PolicyOversellReader } from "../orders/policy-oversell-reader";
 import { toBuyerStatement } from "./buyer-statement-view";
 import {
@@ -412,6 +413,7 @@ export class BuyerController {
       db.invoicePayment.count({ where }),
     ]);
 
+    const feeStatus = await feeInvoiceStatuses(db, rows); // W-1903: one read by ids for the page
     return {
       // Stored money only — amounts read back, never computed here.
       data: rows.map((p) => ({
@@ -422,7 +424,7 @@ export class BuyerController {
         method: p.method,
         status: p.status,
         checkStatus: p.checkStatus ?? null,
-        nsfFeeAmount: p.nsfFeeAmount != null ? Number(p.nsfFeeAmount) : null,
+        nsfFeeAmount: shownNsfFee(p, feeStatus.get(p.nsfFeeInvoiceId ?? "")), // W-1903: a waived fee is never shown as owed
         paidAt: p.paidAt.toISOString(),
       })),
       meta: {

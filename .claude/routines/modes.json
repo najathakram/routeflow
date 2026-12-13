@@ -1,5 +1,6 @@
 {
   "start-gate": "enforce",
   "assign-guard": "warn",
-  "npm-ci-guard": "warn"
+  "npm-ci-guard": "warn",
+  "main-checkout-guard": "enforce"
 }

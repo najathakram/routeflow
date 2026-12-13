@@ -35,6 +35,7 @@ import { RouteOptimizationModule } from "./route-optimization/route-optimization
 import { GatewaysModule } from "./gateways/gateways.module";
 import { OrderTemplatesModule } from "./order-templates/order-templates.module";
 import { InventoryModule } from "./inventory/inventory.module";
+import { OpsDashboardModule } from "./ops-dashboard/ops-dashboard.module";
 import { InvoicesModule } from "./invoices/invoices.module";
 import { CollectionsModule } from "./collections/collections.module";
 import { PaymentReviewModule } from "./payment-review/payment-review.module";
@@ -163,6 +164,7 @@ import { AppService } from "./app.service";
     GatewaysModule,
     OrderTemplatesModule,
     InventoryModule,
+    OpsDashboardModule,
     // ─── Zoho-parity new modules ──────────────────────────────────────────────
     InvoicesModule,
     CollectionsModule,

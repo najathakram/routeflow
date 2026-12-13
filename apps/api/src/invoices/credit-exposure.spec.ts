@@ -79,6 +79,18 @@ describe("computeCreditExposure (pure)", () => {
   });
 
   describe("issued invoices (payment basis unchanged)", () => {
+    it("an open invoice of 100.00 paid 150.00 beside an open 200.00 invoice counts 200.00", () => {
+      // C0b: an overpaid invoice counts 0.00, never -50.00; the extra never pays down another invoice.
+      const r = computeCreditExposure({
+        invoices: [
+          invoice({ total: 100, status: "PARTIAL", payments: [{ amount: 150, status: "PAID" }] }),
+          invoice({ total: 200 }),
+        ],
+        openOrders: [],
+      });
+      expect(r).toMatchObject({ invoiceExposure: 200, counted: 200 });
+    });
+
     it("an issued invoice counts its full total when unpaid", () => {
       const r = computeCreditExposure({
         invoices: [invoice({ total: 100 })],

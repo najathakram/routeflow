@@ -24,7 +24,7 @@ export type PaymentVoidReason = (typeof PAYMENT_VOID_REASON_VALUES)[number];
 /** What a void writer is told: the reason (required) and who did it. */
 export type PaymentVoidWhy = { reason: PaymentVoidReason; actor: AuditActor };
 
-export type PaymentAuditKind = "edited" | "voided" | "bounced" | "recorded-by-support";
+export type PaymentAuditKind = "edited" | "voided" | "bounced" | "recorded-by-support" | "released";
 
 /** The audited columns. No image key, no customer field: what moved money or its state. */
 export const PAYMENT_AUDIT_FIELDS = [
@@ -67,12 +67,17 @@ export const paymentAuditActor = auditActorOf;
 
 const ACTION: Record<
   PaymentAuditKind,
-  "payment.edited" | "payment.voided" | "payment.bounced" | "payment.recorded-by-support"
+  | "payment.edited"
+  | "payment.voided"
+  | "payment.bounced"
+  | "payment.recorded-by-support"
+  | "payment.released"
 > = {
   edited: "payment.edited",
   voided: "payment.voided",
   bounced: "payment.bounced",
   "recorded-by-support": "payment.recorded-by-support", // W-1503 K2a: the payment row door, under a support actor
+  released: "payment.released", // W-1503 K3: the row is about to be deleted (releasePaymentRowInTx)
 };
 
 /**
@@ -104,7 +109,13 @@ export async function auditPaymentEvent(
   const keep: Field[] =
     input.kind === "edited"
       ? changed
-      : PAYMENT_AUDIT_FIELDS.filter((f) => f === "amount" || f === "method" || changed.includes(f));
+      : PAYMENT_AUDIT_FIELDS.filter(
+          (f) =>
+            f === "amount" ||
+            f === "method" ||
+            (input.kind === "released" && f === "status") ||
+            changed.includes(f),
+        );
   const pick = (s: Snapshot) => Object.fromEntries(keep.map((f) => [f, s[f] ?? null]));
   await writeAuditEvent(tx, {
     tenantId: input.tenantId as string,
@@ -112,7 +123,7 @@ export async function auditPaymentEvent(
     entity: { type: "payment", id: input.paymentId },
     actor: input.actor,
     before: input.kind === "recorded-by-support" ? null : pick(b), // a recording has no before
-    after: pick(a),
+    after: input.kind === "released" ? null : pick(a), // a released row has no after
     reason: input.reason ?? null,
     refs: [
       { type: "Invoice", id: input.invoiceId },

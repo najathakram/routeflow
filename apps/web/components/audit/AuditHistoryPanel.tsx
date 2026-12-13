@@ -43,7 +43,7 @@ function valueLines(entry: AuditHistoryEntry): string[] {
   );
 }
 
-function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
+export function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
   return (
     <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm last:border-b-0">
       <p className="font-medium text-navy" data-testid="audit-history-label">
@@ -72,8 +72,13 @@ function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
   );
 }
 
-export function AuditHistoryPanel(props: { entityType: AuditEntityType; entityId: string }) {
-  const q = useAuditHistory(props.entityType, props.entityId);
+export function AuditHistoryPanel(props: {
+  entityType: AuditEntityType;
+  entityId: string;
+  /** A short first page for a crowded screen; "Show more" still pages by the same size. */
+  pageSize?: number;
+}) {
+  const q = useAuditHistory(props.entityType, props.entityId, props.pageSize);
   if (q.isError && isForbidden(q.error)) return null;
 
   let body: React.ReactNode;

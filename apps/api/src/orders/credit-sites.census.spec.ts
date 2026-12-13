@@ -37,6 +37,8 @@ const EXEMPT: Record<string, string> = {
   "estimates/estimates.service.ts invoice.create":
     "a DRAFT invoice from a quote; judged at its send",
   "import/import.service.ts invoice.create": "an imported historical invoice, not new credit",
+  "invoices/nsf-fee-invoice.ts invoice.create":
+    "a bounced-check fee billed to the payer after a write-off (W-1903), not a sale: needs a lead ruling before it joins the table",
   "legacy-import/post/opening-poster.ts invoice.create":
     "an opening-balance invoice, outside the limit's figure by rule",
 };

@@ -246,6 +246,8 @@ export const API_ERROR_CODES = {
   INVOICE_ALREADY_WRITTEN_OFF: "INVOICE_ALREADY_WRITTEN_OFF",
   /** 409 (W-1797): a money or status writer met a WRITTEN_OFF invoice. Body `{ code, message, door, invoiceNumber }` (+ `amount` where the staff may confirm with `ackWriteOffGrow: true`); `message` is the door's sentence. Nothing was written. */
   INVOICE_WRITTEN_OFF_LOCKED: "INVOICE_WRITTEN_OFF_LOCKED",
+  /** 409 (W-1903): DELETE /invoices/:id on an invoice that bills a returned-check fee. The fee invoice is voided, never deleted: its payment links to it. Nothing written. */
+  NSF_FEE_INVOICE_LINKED: "NSF_FEE_INVOICE_LINKED",
   INVOICE_HAS_CASH_REFUND: "INVOICE_HAS_CASH_REFUND",
   // Order cancel refused: part of the order was refunded in cash (the invoice void keeps INVOICE_HAS_CASH_REFUND).
   ORDER_HAS_CASH_REFUND: "ORDER_HAS_CASH_REFUND",
@@ -338,6 +340,8 @@ export const API_ERROR_CODES = {
    */
   PO_DRAFT_GONE: "PO_DRAFT_GONE",
   INVENTORY_LEDGER_GAP: "INVENTORY_LEDGER_GAP",
+  /** W-1483 P3 (SA-1540 §3.3): a replay reached a LANDED_COST row at stock <= 0; refused, nothing written. */
+  LANDED_COST_UNPLACEABLE: "LANDED_COST_UNPLACEABLE",
   /** B297 PR5: a money-bearing edit to a line whose regulated SALE rows sit in a LOCKED filing period. */
   FILED_PERIOD_LOCKED: "FILED_PERIOD_LOCKED",
   /** B297 PR5: the last-line ledger guard: a row would be booked into a LOCKED filing's period. */
@@ -520,10 +524,10 @@ export const API_ERROR_CODES = {
   STATEMENT_RANGE_TOO_LONG: "STATEMENT_RANGE_TOO_LONG",
   /** 400 from the customer statement routes (W-1475): a period (`from`/`to`) on an OPEN statement, or `asOf` on an ACTIVITY one. Nothing was read. */
   STATEMENT_OPTION_MISMATCH: "STATEMENT_OPTION_MISMATCH",
-  /** 400 from the customer statement routes (W-1475): an option whose statement is not built yet (activity period, PDF or email options). Nothing was read. */
-  STATEMENT_OPTION_NOT_AVAILABLE: "STATEMENT_OPTION_NOT_AVAILABLE",
   /** 500 from the customer statement routes (W-1475): an activity ledger whose restated opening plus its lines is not the closing balance read for the period end. A code bug, never a customer state; nothing is printed. */
   STATEMENT_LEDGER_MISMATCH: "STATEMENT_LEDGER_MISMATCH",
+  /** 500 from the customer statement routes (W-1989): the activity ledger's rebuilt opening is not the reader's own balance at the period start. A code bug, never a customer state; nothing is printed. */
+  STATEMENT_LEDGER_OPENING_MISMATCH: "STATEMENT_LEDGER_OPENING_MISMATCH",
   /** 500 from the customer statement routes (W-1475): the events before an activity period net below zero, which the statement basis never does. A code bug; nothing is printed. */
   STATEMENT_LEDGER_NEGATIVE_OPENING: "STATEMENT_LEDGER_NEGATIVE_OPENING",
   /** 500 from the customer statement routes (W-1475): an activity ledger event with a bad amount or day (or an inverted period) reached the ledger. A code bug; nothing is printed. */

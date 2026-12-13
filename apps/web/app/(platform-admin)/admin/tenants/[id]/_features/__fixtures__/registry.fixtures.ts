@@ -2,7 +2,7 @@ import type { FeatureRegistryRow } from "../types";
 
 // 3 areas × 2 keys = 6 rows. One key (`route_optimization`) carries `config` (mode selector);
 // one key (`developer_mode`) is `internal: true` (hidden behind the "show internal" toggle).
-// Mirrors real registry-row shapes from apps/web/e2e/48-feature-overrides.spec.ts's
+// Mirrors real registry-row shapes from the retired 48-feature-overrides e2e spec's
 // REGISTRY_FIXTURE, extended with area/lifecycle/gate/billing/config per brief A's contract.
 export const REGISTRY_FIXTURE: FeatureRegistryRow[] = [
   {

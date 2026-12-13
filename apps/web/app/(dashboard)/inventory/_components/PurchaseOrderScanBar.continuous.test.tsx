@@ -51,7 +51,14 @@ const scan = (code: string) => {
   fireEvent.keyDown(bar(), { key: "Enter" });
 };
 const open = () =>
-  render(<CreatePOModal suppliers={suppliers} products={products} onClose={jest.fn()} />);
+  render(
+    <CreatePOModal
+      suppliers={suppliers}
+      products={products}
+      onClose={jest.fn()}
+      defaultSupplierId="s1"
+    />,
+  );
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -157,7 +164,14 @@ describe("T16: scans that arrive while a lookup is pending", () => {
     { id: "c", name: "Gadget", unitsPerBox: null, kind: "STANDARD" },
   ];
   const open3 = () =>
-    render(<CreatePOModal suppliers={suppliers} products={products3} onClose={jest.fn()} />);
+    render(
+      <CreatePOModal
+        suppliers={suppliers}
+        products={products3}
+        onClose={jest.fn()}
+        defaultSupplierId="s1"
+      />,
+    );
   const productSelects = () =>
     Array.from(document.querySelectorAll("select"))
       .slice(1)

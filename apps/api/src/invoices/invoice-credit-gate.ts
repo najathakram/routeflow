@@ -94,10 +94,10 @@ export function judgeInvoiceRaise(
   check: CreditCheck,
   customerId: string,
   raise: number,
-  /** Given only by a real write (in its transaction): a Watch hit is recorded against it. A preview or pre-flight omits it. */
-  entity?: CreditEntity,
   /** The What changes preview: a read-only look (nothing logged, nothing recorded). */
   preview = false,
+  /** Given only by a real write (in its transaction): a Watch hit is recorded against it. A preview or pre-flight omits it. */
+  entity?: CreditEntity,
 ): Promise<unknown> {
   return judgeCreditAt(
     "invoice.raise",
@@ -129,7 +129,7 @@ export async function assertIssuedRaiseCredit(
     check,
     inv.customerId,
     raise,
-    record && inv.id ? { type: "Invoice", id: inv.id } : undefined,
     preview,
+    record && inv.id ? { type: "Invoice", id: inv.id } : undefined,
   );
 }

@@ -65,6 +65,7 @@ export type D2SkipReason =
   | "ALREADY_REPAIRED"
   | "DRIFT"
   | "NO_COST_HISTORY"
+  | "CHARGE_UNPLACEABLE"
   | "ALREADY_CORRECT";
 export interface D2Plan {
   entries: D2Entry[];
@@ -210,6 +211,9 @@ export async function planD2(
         type: true,
         quantity: true,
         unitCost: true,
+        costValue: true,
+        // no avgCostAfter on purpose (W-2014): the D2 reconstruction rewrites the ledger, so the stored snapshots are
+        // the thing under repair; a split row folds here as it did before W-2014.
         reference: true,
         notes: true, // PR-2's order event kind (CREATE | EDIT | … | PROMOTE) on an ORDER:<id> row
         effectiveAt: true,
@@ -278,11 +282,17 @@ export async function planD2(
       approx.push(...r.approx);
     }
     const r = reconstruct({ ledger, events, approx });
+    const liveFold = foldLedger(ledger, { isStandard: false, averageCost: null });
+    // W-1483: a landed-cost charge with no stock or cost to sit on is this product's own skip, never a plan abort.
+    if (r.landedCostUnplaceable || liveFold.unplaceableAtStock != null) {
+      skip("CHARGE_UNPLACEABLE");
+      continue;
+    }
     if (r.xC == null || r.xNow == null) {
       skip("NO_COST_HISTORY");
       continue;
     }
-    const live = foldLedger(ledger, { isStandard: false, averageCost: null }).avg;
+    const live = liveFold.avg;
     const same = (x: Prisma.Decimal | null) => x != null && r.xNow!.sub(x).abs().lt(EPSILON);
     if (same(live) && same(p.averageCost)) {
       skip("ALREADY_CORRECT", r.xNow.toString());

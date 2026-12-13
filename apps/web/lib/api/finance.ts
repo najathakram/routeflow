@@ -1,4 +1,9 @@
-import type { ArAgingColumnWire, ArAgingCustomerRowWire, ToCollectState } from "@routeflow/types";
+import type {
+  ApAgingReport,
+  ArAgingColumnWire,
+  ArAgingCustomerRowWire,
+  ToCollectState,
+} from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
@@ -286,6 +291,13 @@ export function useCustomerCreditHeld() {
   return useQuery<CustomerCreditHeldReport>({
     queryKey: ["reports", "customer-credit-held"],
     queryFn: () => apiClient.get("/bookkeeping/reports/customer-credit-held").then((r) => r.data),
+  });
+}
+
+export function useApAging() {
+  return useQuery<ApAgingReport>({
+    queryKey: ["reports", "ap-aging"],
+    queryFn: () => apiClient.get("/bookkeeping/reports/ap-aging").then((r) => r.data),
   });
 }
 

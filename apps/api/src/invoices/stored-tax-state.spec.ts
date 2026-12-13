@@ -323,6 +323,8 @@ describe("no sumInvoiceTotals* over stored rows outside the guard's callers", ()
     "manual-invoice-context.ts": "foldCategoryTax: the levy of lines being built",
     "price-adjustment-ledger.ts":
       "totalsFromLines: the re-priced lines' totals with the exemption, behind priceAdjustmentTaxState",
+    "nsf-fee-invoice.ts":
+      "billNsfFeeInvoiceInTx: sums the ONE untaxed fee line it builds for a new invoice, never a stored row",
     "partial-price-follow.ts":
       "re-prices a draft at the order-derived rate; it never reuses a stored rate",
   };

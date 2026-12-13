@@ -72,6 +72,7 @@ import {
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { useInvoiceSettings, useUpdateInvoiceSettings } from "@/lib/api/invoices";
 import { useTenant } from "@/components/tenant-provider";
 import { BRAND_MARK_SRC } from "@/components/brand";
@@ -964,6 +965,9 @@ function EditUserModal({
           )}
         </div>
       )}
+
+      {/* W-1504 PR-8b: this person's History (admin only, like GET /audit/history for a User). */}
+      {isAdmin && user && <AuditHistoryPanel entityType="User" entityId={user.id} />}
     </Modal>
   );
 }

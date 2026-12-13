@@ -453,6 +453,15 @@ describe("InventoryService.updatePurchaseOrder — reversal is a PURCHASE row (S
       const res: any = await edit();
       expect(res.gapsDetected).toEqual([{ productId: "prod-1", name: "Cigars", stockDrift: 3 }]);
     });
+    it("W-1483: an unplaceable charge is no gap; it is listed under landedCostUnplaceable", async () => {
+      prisma.stockMovement.count.mockResolvedValue(1);
+      jest
+        .spyOn(service, "recomputeProductInTx")
+        .mockResolvedValue({ gapDetected: false, landedCostUnplaceable: true } as any);
+      const res: any = await edit();
+      expect(res.gapsDetected).toEqual([]);
+      expect(res.landedCostUnplaceable).toEqual([{ productId: "prod-1", name: "Cigars" }]);
+    });
     it("is an empty list when nothing was replayed or no gap was found", async () => {
       const res: any = await edit();
       expect(res.gapsDetected).toEqual([]);

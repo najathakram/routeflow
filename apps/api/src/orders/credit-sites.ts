@@ -203,15 +203,19 @@ export function creditFiguresVisible(principal?: ChannelPrincipal | null): boole
   return !!who && who.type !== "BUYER" && who.role != null && OFFICE_ROLES.has(who.role);
 }
 
+/** What a figure-less refusal tells the client it refused (a closed set, never a figure): picks its fixed sentence. */
+export type CreditRefusedAction = keyof typeof ACTION_LABEL;
+
 /** EVERY credit refusal is built here: the figures for office staff, one generic sentence for anyone else. */
 export function buildCreditRefusal(
-  over: { action: keyof typeof ACTION_LABEL; limit: number; exposure: number },
+  over: { action: CreditRefusedAction; limit: number; exposure: number },
   figures: boolean,
 ): ConflictException {
   if (!figures)
     return new ConflictException({
       code: API_ERROR_CODES.CREDIT_LIMIT_REFUSED,
       message: over.action === "edit" ? CREDIT_REFUSED_EDIT_COPY : CREDIT_REFUSED_PLACE_COPY,
+      action: over.action,
     });
   return new ConflictException({
     code: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
@@ -268,6 +272,8 @@ export interface CreditFacts {
   /** The edited order's issued invoices survive the edit untouched (a delivered, partially invoiced order). */
   invoicesSurviveEdit?: boolean;
   principal?: ChannelPrincipal | null;
+  /** A read-only look (the What changes preview): nothing is logged, and a later watch record skips it. */
+  preview?: boolean;
   /** What a record is filed against. Absent: the order being edited or sent out (`excludeOrderId`), else nothing is filed. */
   entity?: CreditEntity;
   /** Tells apart two hits at one site on one entity (a move onto customer B is not a move onto customer C). */
@@ -276,8 +282,6 @@ export interface CreditFacts {
   moved?: boolean;
   /** Who a record names (the caller knows better than the request context, e.g. a till session). */
   actor?: { userId?: string | null; impersonatedBy?: string | null };
-  /** A read-only look (the What changes preview): nothing is logged, and a later watch record skips it. */
-  preview?: boolean;
 }
 
 /**

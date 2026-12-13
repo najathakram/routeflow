@@ -98,7 +98,7 @@ async function main() {
   const prisma = new PrismaService(tenantCtx);
   await prisma.$connect();
   const facts = new SalesFactsService(prisma);
-  const insights = new ProductInsightsService(facts);
+  const insights = new ProductInsightsService(facts, prisma);
 
   const created = {
     tenant: false,

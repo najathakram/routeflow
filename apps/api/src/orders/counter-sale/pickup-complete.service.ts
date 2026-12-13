@@ -15,6 +15,7 @@ import { mayCompleteAtCounter, roundMoney, confirmedRemaining } from "@routeflow
 import type { PickupCompleteResponse, PickupEmailOutcome } from "@routeflow/types";
 import { OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { PICKUP_CLAIM_ACTION } from "../../audit/audit-actions.constant";
 import { assertOrderReviewed } from "../offline/order-review-gate";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../../common/db-locks";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -434,6 +435,8 @@ export class PickupCompleteService {
         ? await this.creditRecheck(order, gateNetted, planError, user).catch(() => null)
         : null;
 
+    // W-2060: the goods are out and the money is stored, so a database error in the email step is an unsent email, never a
+    // failed hand-over. The same-key retry sends it.
     const emailOutcome = await this.completionEmail(
       id,
       invoices,
@@ -441,7 +444,10 @@ export class PickupCompleteService {
       planError,
       user,
       handedOverAt,
-    );
+    ).catch((e: unknown): PickupEmailOutcome => {
+      this.logger.warn(`pickup complete ${id}: email step failed (${(e as Error)?.message ?? e})`);
+      return "NOT_SENT";
+    });
     return {
       ...this.respond(order, invoices, shown, handedOverAt, planError, alreadyPickedUp, duplicate),
       ...(emailOutcome === "EMAILED" ? { emailed: true } : {}),
@@ -520,7 +526,7 @@ export class PickupCompleteService {
       return undefined;
     const tenantId = user.tenantId;
     const claim = await this.prisma.forTenant().auditLog.findFirst({
-      where: { tenantId, entityType: "Order", entityId: orderId, action: "PICKUP_COMPLETE_CLAIM" },
+      where: { tenantId, entityType: "Order", entityId: orderId, action: PICKUP_CLAIM_ACTION },
       orderBy: { createdAt: "asc" },
       select: { id: true, meta: true },
     });
@@ -531,9 +537,16 @@ export class PickupCompleteService {
       completionFor
     )
       return undefined;
+    // W-2060: best effort. The email went; a lost flag must not say it did not (the send record answers the next call).
+    const flagEmailed = () =>
+      finishCompletionEmail(this.prisma, tenantId, claim.id, completionFor).catch((e: unknown) =>
+        this.logger.warn(
+          `pickup complete ${orderId}: email flag not saved (${(e as Error)?.message ?? e})`,
+        ),
+      );
     // SA-909 item 4: the email went but the flag was never written (markSent threw): record it, send nothing.
     if (await completionAlreadyRecorded(this.prisma, tenantId, invoices[0].id, handedOverAt)) {
-      await finishCompletionEmail(this.prisma, tenantId, claim.id, completionFor);
+      await flagEmailed();
       return undefined;
     }
     const at = await reserveCompletionEmail(this.prisma, tenantId, claim.id, completionFor);
@@ -548,7 +561,7 @@ export class PickupCompleteService {
         await releaseCompletionEmail(this.prisma, tenantId, claim.id, completionFor, at);
         return "NOT_SENT";
       }
-      await finishCompletionEmail(this.prisma, tenantId, claim.id, completionFor);
+      await flagEmailed();
       return "EMAILED";
     } catch (e) {
       this.logger.warn(
@@ -593,7 +606,7 @@ export class PickupCompleteService {
             tenantId: user.tenantId,
             entityType: "Order",
             entityId: orderId,
-            action: "PICKUP_COMPLETE_CLAIM",
+            action: PICKUP_CLAIM_ACTION,
           },
           orderBy: { createdAt: "asc" },
         });
@@ -602,7 +615,7 @@ export class PickupCompleteService {
             data: {
               tenantId: user.tenantId,
               userId: user.sub,
-              action: "PICKUP_COMPLETE_CLAIM",
+              action: PICKUP_CLAIM_ACTION,
               entityType: "Order",
               entityId: orderId,
               meta: { idempotencyKey: key, bodyHash },
@@ -671,7 +684,7 @@ export class PickupCompleteService {
   /** The `completionAt` on this order's claim row (a replay judged before its claim), or null. */
   private async claimCompletionAt(orderId: string): Promise<Date | null> {
     const claim = await this.prisma.forTenant().auditLog.findFirst({
-      where: { entityType: "Order", entityId: orderId, action: "PICKUP_COMPLETE_CLAIM" },
+      where: { entityType: "Order", entityId: orderId, action: PICKUP_CLAIM_ACTION },
       orderBy: { createdAt: "asc" },
       select: { meta: true },
     });

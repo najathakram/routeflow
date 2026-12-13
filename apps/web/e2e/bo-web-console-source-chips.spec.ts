@@ -1,13 +1,13 @@
 /**
- * SA-963 A-1 (F13), the REAL API: the Feature Console's source chip and Details panel read the override's kind, reason and end date
- * off the live resolver. 49-feature-console.spec.ts and bo-web-console.spec.ts mock every endpoint, so they could not see that the
- * real `/features/effective` answer carried none of it (the chips "Free until <date>" and "On, kept from an earlier plan" never
- * rendered). This spec writes three real overrides on the approved `test` tenant through the platform-admin API, opens the Features tab
- * and reads the chips and the panel words; it revokes its rows afterwards. Nothing is mocked.
+ * SA-963 A-1 (F13), the REAL API, ported to the Setup tab (W-1954 A2c): a row's status ("free until <date>"), its
+ * reason and the turned-off wording come off the live resolver. The mocked specs (setup-widths, bo-web-readiness) answer
+ * every read themselves, so they cannot see a real `/features/effective` that drops the end date or the reason. This spec
+ * writes three real exceptions on the approved `test` tenant through the reviewed change-set endpoint, opens `?tab=setup`
+ * and reads the rows; it clears its rows afterwards. Nothing is mocked.
  *
  * Needs a super admin (PLAYWRIGHT_SA_USERNAME / PLAYWRIGHT_SA_PASSWORD, `npm run local:sa`) and the `test` tenant (`npm run local:seed`).
  */
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import fs from "fs";
 import path from "path";
 import { HAS_SUPER_ADMIN_CREDS } from "./helpers/constants";
@@ -21,135 +21,105 @@ const PROOF_DIR = path.join(__dirname, "../../../local-assets/proofs/2026-11-02/
 fs.mkdirSync(PROOF_DIR, { recursive: true });
 
 const DAY = 24 * 3600 * 1000;
-// Enforced-gate keys, so a chip is never replaced by "On, not enforced yet".
+// Enforced-gate keys, so a row never reads "not enforced yet".
 const DATED_GRANT = "flag.msrp";
 const KEPT_GRANT = "flag.sales_agents";
 const DATED_DENY = "tobacco_dealer";
+const KEYS = [DATED_GRANT, KEPT_GRANT, DATED_DENY];
 
-/** "Nov 30, 2026" in UTC: the same text the console's own helper prints. */
-function utcDate(d: Date): string {
-  return d.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+/** "Nov 30, 2026": the text Setup's own date helper prints (the browser's own day, same machine). */
+function dateText(d: Date): string {
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 async function adminToken(page: Page): Promise<string> {
   return page.evaluate(() => window.localStorage.getItem("superAdminToken") ?? "");
 }
 
-test.describe("Feature Console source chips on the real API (SA-963 A-1)", () => {
-  const created: string[] = [];
-  let tenantId = "";
+async function readHash(request: APIRequestContext, api: string, headers: Record<string, string>) {
+  const res = await request.get(`${api}/features/effective`, { headers });
+  expect(res.status()).toBe(200);
+  return ((await res.json()) as { inputsHash: string }).inputsHash;
+}
+
+test.describe("Setup rows on the real API (SA-963 A-1, ported)", () => {
+  let api = "";
+  let headers: Record<string, string> = {};
+
+  const save = async (page: Page, changes: Array<Record<string, unknown>>, reason: string) => {
+    const expected = await readHash(page.request, api, headers);
+    const res = await page.request.post(`${api}/features/changes`, {
+      headers,
+      data: { expected, reason, changes },
+    });
+    expect(res.status(), await res.text()).toBeLessThan(300);
+  };
+  const clear = (page: Page) =>
+    save(
+      page,
+      KEYS.map((key) => ({ type: "override", key, action: "CLEAR" })),
+      "e2e sa963 cleanup",
+    );
 
   test.afterEach(async ({ page }) => {
-    const token = await adminToken(page).catch(() => "");
-    for (const id of created.splice(0)) {
-      await page.request.post(
-        `${apiBase(page.url())}/api/v1/platform-admin/tenants/${tenantId}/feature-overrides/${id}/revoke`,
-        { headers: { Authorization: `Bearer ${token}` } },
-      );
-    }
+    if (!api) return;
+    await clear(page).catch(() => undefined);
   });
 
   for (const vp of [
     { width: 1440, height: 900 },
     { width: 390, height: 844 },
   ]) {
-    test(`the chips and the panel words render from the live resolver at ${vp.width}px`, async ({
+    test(`the status, the reason and the end date render from the live resolver at ${vp.width}px`, async ({
       page,
     }) => {
       await page.setViewportSize(vp);
       await freshSuperAdminSession(page);
-      tenantId = await testTenantId(page);
-      const token = await adminToken(page);
-      const api = `${apiBase(page.url())}/api/v1/platform-admin/tenants/${tenantId}`;
-      const headers = { Authorization: `Bearer ${token}` };
+      const tenantId = await testTenantId(page);
+      headers = { Authorization: `Bearer ${await adminToken(page)}` };
+      api = `${apiBase(page.url())}/api/v1/platform-admin/tenants/${tenantId}`;
 
-      // Clear any leftover row of ours on these keys (a failed earlier run), so the create cannot 409.
-      const existing = await page.request.get(`${api}/feature-overrides`, { headers });
-      for (const row of (await existing.json()) as Array<{
-        id: string;
-        featureKey: string;
-        revokedAt: string | null;
-        reason: string;
-      }>) {
-        if (
-          !row.revokedAt &&
-          [DATED_GRANT, KEPT_GRANT, DATED_DENY].includes(row.featureKey) &&
-          row.reason.startsWith("e2e sa963")
-        ) {
-          await page.request.post(`${api}/feature-overrides/${row.id}/revoke`, { headers });
-        }
-      }
+      // Clear any leftover of ours from a failed earlier run, so the grant cannot refuse.
+      await clear(page).catch(() => undefined);
 
       const grantEnds = new Date(Date.now() + 30 * DAY);
       const denyEnds = new Date(Date.now() + 14 * DAY);
-      const make = async (body: Record<string, unknown>) => {
-        const res = await page.request.post(`${api}/feature-overrides`, {
-          headers,
-          data: { acknowledgeUnmetRequires: true, ...body },
-        });
-        expect(res.status(), await res.text()).toBe(201);
-        created.push(((await res.json()) as { id: string }).id);
-      };
-      await make({
-        featureKey: DATED_GRANT,
-        effect: "GRANT",
-        kind: "COMP",
-        reason: "e2e sa963 pilot month",
-        expiresAt: grantEnds.toISOString(),
-      });
-      await make({
-        featureKey: KEPT_GRANT,
-        effect: "GRANT",
-        kind: "GRANDFATHER",
-        reason: "e2e sa963 kept",
-      });
-      await make({
-        featureKey: DATED_DENY,
-        effect: "DENY",
-        kind: "SUPPORT",
-        reason: "e2e sa963 abuse review",
-        expiresAt: denyEnds.toISOString(),
-      });
+      await save(
+        page,
+        [
+          {
+            type: "override",
+            key: DATED_GRANT,
+            action: "GRANT",
+            expiresAt: grantEnds.toISOString(),
+          },
+          { type: "override", key: KEPT_GRANT, action: "GRANT", expiresAt: null },
+          {
+            type: "override",
+            key: DATED_DENY,
+            action: "DENY",
+            expiresAt: denyEnds.toISOString(),
+          },
+        ],
+        "e2e sa963 source chips",
+      );
 
-      await page.goto(`/admin/tenants/${tenantId}`);
-      await page.getByRole("button", { name: "Features", exact: true }).click();
-      const row = (key: string) => page.locator(`[data-feature-key="${key}"]`);
-      const open = async (key: string) => {
-        await row(key)
-          .getByRole("button", { name: /^Details for / })
-          .click();
-        return page.locator(`[id="why-panel-${key}"]`);
-      };
+      await page.goto(`/admin/tenants/${tenantId}?tab=setup`);
+      await page
+        .getByRole("navigation", { name: "Sections" })
+        .getByRole("button", { name: /^Features/ })
+        .click();
+      const row = (key: string) => page.locator(`[data-key="${key}"]`);
 
-      // Chips (the live resolver's detail, not a mock).
-      await expect(row(DATED_GRANT).getByTestId("readout")).toHaveText(
-        `Free until ${utcDate(grantEnds)}`,
-      );
-      await expect(row(KEPT_GRANT).getByTestId("readout")).toHaveText(
-        "On, kept from an earlier plan",
-      );
-      await expect(row(DATED_DENY).getByTestId("readout")).toHaveText("Off for this business");
-
-      // Panel words: kind in words, the reason, the end date; never a raw enum.
-      const grantPanel = await open(DATED_GRANT);
-      await expect(grantPanel).toContainText(
-        `added it (at no charge) — "e2e sa963 pilot month". Expires ${utcDate(grantEnds)}.`,
-      );
-      const keptPanel = await open(KEPT_GRANT);
-      await expect(keptPanel).toContainText(
-        'added it (kept from an earlier plan) — "e2e sa963 kept".',
-      );
-      const denyPanel = await open(DATED_DENY);
-      await expect(denyPanel).toContainText(
-        `removed it — "e2e sa963 abuse review". Expires ${utcDate(denyEnds)}.`,
-      );
-      for (const panel of [grantPanel, keptPanel, denyPanel]) {
-        await expect(panel).not.toContainText(/\b(COMP|GRANDFATHER|SUPPORT|PILOT|TRIAL)\b/);
+      // Status and reason, read off the live resolver (not a mock).
+      await expect(row(DATED_GRANT)).toContainText(`On · free until ${dateText(grantEnds)}`);
+      await expect(row(DATED_GRANT)).toContainText("e2e sa963 source chips");
+      await expect(row(KEPT_GRANT)).toContainText("On · free with no end date");
+      await expect(row(DATED_DENY)).toContainText("Off · turned off for this business");
+      await expect(row(DATED_DENY)).toContainText("e2e sa963 source chips");
+      // Never a raw enum.
+      for (const key of KEYS) {
+        await expect(row(key)).not.toContainText(/\b(COMP|GRANDFATHER|SUPPORT|PILOT|TRIAL)\b/);
       }
       // Proof shot in the gitignored machine-local home (Heavy files policy), never in the repo.
       await page.screenshot({

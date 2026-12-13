@@ -1,5 +1,5 @@
 import { CostingMethod, CreditNoteStatus, InvoiceStatus, Prisma } from "@prisma/client";
-import { badDebtPreTax, roundMoney } from "@routeflow/pricing";
+import { badDebtPreTax, roundMoney, toPieces } from "@routeflow/pricing";
 import { effectiveUnitCost, standardUnitCost } from "../inventory/effective-unit-cost";
 import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
 import { attributeCreditNote, attributeExternalRefund } from "../sales-facts/sales-facts.rules";
@@ -148,6 +148,12 @@ export interface InvoicedSaleLine {
   productId: string | null;
   /** `Number(item.qty)` as-is — normalized base units for box-split lines. */
   qty: number;
+  /**
+   * W-1998: `qty` in PIECES (the unit `Product.currentStock` counts), via the one
+   * `toPieces` conversion. `qty` is BOXES on a box-unaware boxed line, so stock math
+   * (forecasting) reads this, never `qty`.
+   */
+  pieces: number;
   /** `Number(item.subtotal)` — authoritative, never qty × unitPrice. */
   subtotal: number;
   productName: string | null;
@@ -185,7 +191,11 @@ export async function fetchInvoicedSaleLines(
           productId: true,
           qty: true,
           subtotal: true,
-          product: { select: { name: true, isTobacco: true } },
+          boxes: true,
+          pieces: true,
+          unitsPerBox: true,
+          unitLabel: true,
+          product: { select: { name: true, isTobacco: true, unitsPerBox: true } },
         },
       },
     },
@@ -197,6 +207,7 @@ export async function fetchInvoicedSaleLines(
       lines.push({
         productId: item.productId ?? null,
         qty: Number(item.qty),
+        pieces: toPieces(item, item.qty, item.product?.unitsPerBox),
         subtotal: Number(item.subtotal),
         productName: item.product?.name ?? null,
         isTobacco: item.product?.isTobacco ?? false,

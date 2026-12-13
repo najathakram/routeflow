@@ -327,9 +327,6 @@ async function main() {
       await pg
         .query(`DELETE FROM "TenantConfig"       WHERE "tenantId" = $1`, [m.tenantId])
         .catch(() => {});
-      await pg
-        .query(`DELETE FROM "AuditLog"           WHERE "tenantId" = $1`, [m.tenantId])
-        .catch(() => {});
       const t = await pg.query(`DELETE FROM "Tenant" WHERE id = $1 RETURNING id`, [m.tenantId]);
       total += t.rowCount;
       ok(`Deleted tenant ${m.tenantSlug} (${t.rowCount} row)`);

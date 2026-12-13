@@ -47,7 +47,7 @@ const TABLE: Record<string, Row> = {
   [ord("updateOrderItems")]: G,
   [ord("approveChangeRequestAtStop")]: G,
   // F1(i): the DRAFT promotion check moved out of changeStatus (size ratchet); it judges each line at its author's channel too.
-  "orders/draft-promotion-judgement.ts::judgeDraftPromotion": G,
+  "orders/order-sale-judgement.ts::judgeOrderSale": G, // W-1981: the core judgeDraftPromotion calls
   [ord("reopenOrder")]: G,
   // Row 510: the path switch moves WHICH state judges the sale (PICKUP = the store's, ROUTE / SHIP = the customer's), so
   // it re-judges the order at the path it switches TO. The class method passes the choke point down to the lifecycle
@@ -401,7 +401,7 @@ const files = new Map(
 const FREE_WRITER_FILES = [
   "orders/order-cancel-tx.ts",
   "orders/delivered-stamp.ts",
-  "orders/draft-promotion-judgement.ts",
+  "orders/order-sale-judgement.ts",
   "orders/order-merge-fold.ts", // SA-1162: the customer merge pair, moved out of the class
   "invoices/draft-order-restrictions.ts",
   "invoices/invoice-restriction-lines.ts",

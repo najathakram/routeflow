@@ -657,8 +657,8 @@ export function codedToastCopy(err: unknown): string | null {
   }
   if (code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED)
     return creditLimitSentence(data.limit, data.exposure);
-  // W-1963: the same refusal told to a reader who may not see the figures: the api's fixed sentence, no number.
-  if (code === API_ERROR_CODES.CREDIT_LIMIT_REFUSED) return creditRefusedSentence(data.message);
+  // W-1963: the same refusal told to a reader who may not see the figures: a fixed sentence by `action`, no number.
+  if (code === API_ERROR_CODES.CREDIT_LIMIT_REFUSED) return creditRefusedSentence(data.action);
   if (code === API_ERROR_CODES.ACTIVATION_PERIOD_ALREADY_ENDED) return activationEndedCopy(err);
   if (code === API_ERROR_CODES.ACTIVATION_OVERLAPS_PAID_PERIOD)
     return activationOverlapsPaidCopy(err);

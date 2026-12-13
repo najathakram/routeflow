@@ -80,6 +80,7 @@ export async function driveSettingsWriters(): Promise<Set<string>> {
     showAccountBalance: true,
     hideSectionSubtotals: true,
     showCategorySummary: true,
+    showCategorySections: true,
     hideDueTerms: true,
     showPaymentInstructions: true,
     footerText: "Thank you",

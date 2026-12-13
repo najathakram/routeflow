@@ -222,6 +222,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["payment.voided", "none", "Payment voided"],
     ["payment.bounced", "none", "Payment bounced"],
     ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support"],
+    ["payment.released", "none", "Payment released"],
   ]),
   ...area("REFUNDS", "CustomerRefund", FINANCE, [
     ["refund.requested", "optional", "Refund requested", RESERVED],

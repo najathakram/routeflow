@@ -98,6 +98,10 @@ const ALLOWED: Record<string, { sites: number; why: string }> = {
     sites: 1,
     why: "setCheckStatus's bounced-check NSF fee line: product-less (no productId), so it can never carry a FAMILY",
   },
+  "invoices/nsf-fee-invoice.ts": {
+    sites: 1,
+    why: "W-1903: the bounced-check fee invoice's one line, product-less (no productId, so the sellable-lines guard has nothing to judge), so it can never carry a FAMILY",
+  },
   "legacy-import/post/opening-poster.ts": {
     sites: 1,
     why: "IF-3c PR 24a: one 'Balance brought forward' line per opening invoice, with no product at all (a FAMILY can never reach it)",
