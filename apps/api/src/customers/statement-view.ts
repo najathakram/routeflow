@@ -7,6 +7,7 @@ import {
 import {
   roundMoney,
   STATEMENT_GROUPINGS,
+  toCents,
   statementSections,
   type StatementLedger,
   type StatementRow,
@@ -172,7 +173,7 @@ export async function buildStatementView(
           at: win.start,
         })
       ).summary.openBalance;
-      if (Math.round(readerOpening * 100) !== Math.round(ledger.opening * 100)) {
+      if (toCents(readerOpening) !== toCents(ledger.opening)) {
         logger.error(
           `statement opening mismatch for customer ${customerId}: reader ${readerOpening}, rebuilt ${ledger.opening}`,
         );
