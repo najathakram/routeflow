@@ -62,31 +62,25 @@ export function redactPurchaseOrder<T extends object>(
   return { ...row, costVisible: false } as T & { costVisible: boolean };
 }
 
-/** The PO list page: every row redacted, `costVisible` beside `data` and `meta`. */
-export function redactPurchaseOrderPage<T extends { data: object[] }>(
+/** A list page: `costVisible` beside `data` and `meta`, never added to the rows by the page itself. */
+const redactPage = <T extends { data: object[] }>(
   page: T,
   costVisible: boolean,
-): T & { costVisible: boolean } {
-  return {
-    ...page,
-    data: page.data.map((po) => redactPurchaseOrder(po, costVisible)),
-    costVisible,
-  } as T & { costVisible: boolean };
-}
+  row: (r: object) => object,
+): T & { costVisible: boolean } =>
+  ({ ...page, data: page.data.map(row), costVisible }) as T & { costVisible: boolean };
 
-/** The movements list page: cost columns out of every row, `costVisible` beside `data` and `meta` (not on the rows). */
-export function redactMovementsPage<T extends { data: object[] }>(
+/** The PO list page: every row redacted (each row also says `costVisible`). */
+export const redactPurchaseOrderPage = <T extends { data: object[] }>(
   page: T,
   costVisible: boolean,
-): T & { costVisible: boolean } {
-  return {
-    ...page,
-    data: costVisible
-      ? page.data
-      : page.data.map((m) => nullKeys(m as Row, ["unitCost", "avgCostAfter", "costValue"])),
-    costVisible,
-  } as T & { costVisible: boolean };
-}
+) => redactPage(page, costVisible, (po) => redactPurchaseOrder(po, costVisible));
+
+/** The movements list page: cost columns out of every row. */
+export const redactMovementsPage = <T extends { data: object[] }>(page: T, costVisible: boolean) =>
+  redactPage(page, costVisible, (m) =>
+    costVisible ? m : nullKeys(m as Row, ["unitCost", "avgCostAfter", "costValue"]),
+  );
 
 const costNeeded = (message: string): ForbiddenException =>
   new ForbiddenException({
