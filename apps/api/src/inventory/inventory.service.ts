@@ -3142,9 +3142,9 @@ export class InventoryService {
    * 30-day demand per product, from invoiced sales windowed on
    * Invoice.issueDate. `StockMovement type:"SALE"` is not viable: SALE rows
    * only exist since B562 PR-2 (order stock events), so history before it reads
-   * as zero demand, and they move at order time, not sale. Line `qty` is the
-   * same denomination order-create decrements `currentStock` by, so
-   * `daysRemaining = currentStock / avgDaily` stays unit-consistent. See
+   * as zero demand, and they move at order time, not sale. Line `pieces` (W-1998: `qty` is boxes
+   * on a box-unaware boxed line) is the denomination order-create decrements
+   * `currentStock` by, so `daysRemaining = currentStock / avgDaily` stays unit-consistent. See
    * common/invoiced-sales.ts for the through-Invoice rule.
    */
   async getForecasting() {
@@ -3160,7 +3160,7 @@ export class InventoryService {
     const usageMap = new Map<string, number>();
     for (const line of lines) {
       if (!line.productId) continue;
-      usageMap.set(line.productId, (usageMap.get(line.productId) ?? 0) + line.qty);
+      usageMap.set(line.productId, (usageMap.get(line.productId) ?? 0) + line.pieces);
     }
 
     return products.map((p) => {
