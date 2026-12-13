@@ -15,37 +15,57 @@ export interface StatCardProps extends React.HTMLAttributes<HTMLDivElement> {
    * the figure sits on its own line below, one text step smaller, so a narrow card never runs it under the icon.
    */
   stacked?: boolean;
+  /** Small text under the figure. It sits outside the fitted figure, so its spaces never stop the fit. */
+  note?: React.ReactNode;
 }
+
+const MIN_FIGURE_PX = 14;
 
 /**
  * A one-word figure (money) never wraps at its commas and never runs under the icon or past the card:
- * it stays on one line and shrinks to its column only when it is wider than it. Short figures keep
- * their size; a multi-word value wraps as before.
+ * it stays on one line and shrinks to its column only when it is wider than it, down to 14px. Past that
+ * it wraps inside the card at 14px. Short figures keep their size; a multi-word value wraps as before.
  */
 function useFitFigure() {
   const ref = React.useRef<HTMLParagraphElement>(null);
   React.useLayoutEffect(() => {
     const el = ref.current;
     const box = el?.parentElement;
-    if (!el || !box || /\s/.test(el.textContent ?? "")) return;
+    if (!el || !box) return;
+    el.style.whiteSpace = "";
+    el.style.fontSize = "";
+    el.style.overflowWrap = "";
+    if (/\s/.test(el.textContent ?? "")) return;
     const fit = () => {
       el.style.whiteSpace = "nowrap";
       el.style.fontSize = "";
+      el.style.overflowWrap = "";
       if (el.scrollWidth <= el.clientWidth) return;
-      const px = (parseFloat(getComputedStyle(el).fontSize) * el.clientWidth) / el.scrollWidth;
-      el.style.fontSize = `${Math.floor(px * 10) / 10}px`;
+      const natural = parseFloat(getComputedStyle(el).fontSize);
+      const px = Math.floor(((natural * el.clientWidth) / el.scrollWidth) * 10) / 10;
+      if (px >= MIN_FIGURE_PX) {
+        el.style.fontSize = `${px}px`;
+        return;
+      }
+      el.style.whiteSpace = "";
+      el.style.overflowWrap = "anywhere";
+      if (natural > MIN_FIGURE_PX) el.style.fontSize = `${MIN_FIGURE_PX}px`;
     };
     fit();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(fit);
-    ro.observe(box);
-    return () => ro.disconnect();
+    let live = true;
+    document.fonts?.ready.then(() => live && fit());
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fit);
+    ro?.observe(box);
+    return () => {
+      live = false;
+      ro?.disconnect();
+    };
   });
   return ref;
 }
 
 export const StatCard = React.forwardRef<HTMLDivElement, StatCardProps>(
-  ({ className, label, value, icon, trend, trendLabel, stacked, ...props }, ref) => {
+  ({ className, label, value, icon, trend, trendLabel, stacked, note, ...props }, ref) => {
     const figureRef = useFitFigure();
     const isPositive = trend !== undefined && trend > 0;
     const isNeutral = trend === 0;
@@ -73,6 +93,11 @@ export const StatCard = React.forwardRef<HTMLDivElement, StatCardProps>(
           >
             {value}
           </p>
+          {note != null && (
+            <span className="mt-1 block text-xs font-normal tracking-normal text-navy/70">
+              {note}
+            </span>
+          )}
         </div>
       );
     }
@@ -94,6 +119,11 @@ export const StatCard = React.forwardRef<HTMLDivElement, StatCardProps>(
             >
               {value}
             </p>
+            {note != null && (
+              <span className="mt-1 block text-xs font-normal tracking-normal text-navy/70">
+                {note}
+              </span>
+            )}
             {trend !== undefined && (
               <div
                 className={cn(
