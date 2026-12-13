@@ -126,6 +126,27 @@ describeDb("contact log (W-1982), real Postgres", () => {
     expect(state?.lastContactAt).toBeInstanceOf(Date);
   });
 
+  it("never moves the customer's last contact backwards", async () => {
+    const s = await seedTenant("noregress");
+    const future = new Date(Date.now() + 3_600_000);
+    await prisma.customerCollectionState.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        lastContactAt: future,
+        lastContactById: "newer-user",
+      },
+    });
+    await as(s.tenantId, () =>
+      svc.logContact("older-user", { customerId: s.customerId, channel: "CALL" }),
+    );
+    const state = await prisma.customerCollectionState.findUnique({
+      where: { customerId: s.customerId },
+    });
+    expect(state?.lastContactAt?.getTime()).toBe(future.getTime());
+    expect(state?.lastContactById).toBe("newer-user");
+  });
+
   it("logs account-level contact for a customer with no invoices", async () => {
     const s = await seedTenant("noinv");
     const row = await as(s.tenantId, () =>

@@ -1,10 +1,15 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
+import {
+  CONTACT_CHANNEL_VALUES,
+  type CollectionOutcomeValue,
+  type ContactChannelValue,
+} from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 
 /** Matches the raw CHECK "CollectionEntry_note_length". */
 export const COLLECTION_NOTE_MAX = 1000;
-export const CONTACT_CHANNELS = ["CALL", "EMAIL", "SMS", "VISIT"] as const;
+export const CONTACT_CHANNELS = CONTACT_CHANNEL_VALUES;
 /** The outcomes a contact can carry; the payment answers (RECEIVED...) belong to W-1490. */
 export const CONTACT_OUTCOMES = [
   "NO_ANSWER",
@@ -13,13 +18,13 @@ export const CONTACT_OUTCOMES = [
   "PAID_ALREADY",
   "DISPUTED",
   "OTHER",
-] as const;
+] as const satisfies readonly CollectionOutcomeValue[];
 export const DEFAULT_CONTACT_PAGE = 25;
 
 export interface LogContactInput {
   customerId: string;
   invoiceId?: string;
-  channel: (typeof CONTACT_CHANNELS)[number];
+  channel: ContactChannelValue;
   outcome?: (typeof CONTACT_OUTCOMES)[number];
   note?: string;
 }
@@ -78,7 +83,8 @@ export class FollowUpService {
           userId,
         },
       });
-      // The customer's last-contact projection, written with the entry (the later duplicate-outreach guard reads it).
+      // The customer's last-contact projection (the later duplicate-outreach guard reads it). Insert if missing, then
+      // move it forward only: a slower, older write never rolls back the time or the user.
       await tx.customerCollectionState.upsert({
         where: { customerId: customer.id },
         create: {
@@ -87,7 +93,15 @@ export class FollowUpService {
           lastContactAt: row.createdAt,
           lastContactById: userId,
         },
-        update: { lastContactAt: row.createdAt, lastContactById: userId },
+        update: {},
+      });
+      await tx.customerCollectionState.updateMany({
+        where: {
+          customerId: customer.id,
+          tenantId,
+          OR: [{ lastContactAt: null }, { lastContactAt: { lt: row.createdAt } }],
+        },
+        data: { lastContactAt: row.createdAt, lastContactById: userId },
       });
       return row;
     });
