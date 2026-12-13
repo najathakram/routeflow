@@ -210,6 +210,29 @@ const CASES: Array<
     62, // the live writer's avg for the same events (stock-movements.spec), worked by hand
   ],
   [
+    "T4 (SA-1540 A3 D3): a reversal LANDED_COST -48 folds back to 50 (wrong: the negative row skipped, 62)",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+      { type: MovementType.SALE, quantity: -6 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: -48 },
+    ],
+    {},
+    50,
+  ],
+  [
+    "T5 (SA-1540 A3 D3): a floored reversal -80 on 4 @ 20 (after a COST_BASIS reset) folds to 0",
+    [
+      { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+      { type: MovementType.SALE, quantity: -6 },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: 120 },
+      { type: MovementType.COST_BASIS, quantity: 0, unitCost: 20, reference: null },
+      { type: MovementType.LANDED_COST, quantity: 0, costValue: -80 },
+    ],
+    {},
+    0,
+  ],
+  [
     "a LANDED_COST row with value 0 moves nothing",
     [
       { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
@@ -317,6 +340,17 @@ describe("foldLedger (row 635, SA-902 MUST 3): one fold, the replay's own", () =
       [
         { type: MovementType.ADJUSTMENT, quantity: 4 },
         { type: MovementType.LANDED_COST, quantity: 0, costValue: 48 },
+      ],
+    ],
+    [
+      // T5 (SA-1540 A3 D3): the reversal was floored live at 4 @ 20 = 80.00; a back-dated cost basis of 15 now
+      // sits before it, so -80 would take 60.00 below 0. Never floored on replay (cents dropped): the 409.
+      "a back-dated replay that would take a reversal below 0",
+      [
+        { type: MovementType.PURCHASE, quantity: 10, unitCost: 50 },
+        { type: MovementType.SALE, quantity: -6 },
+        { type: MovementType.COST_BASIS, quantity: 0, unitCost: 15, reference: null },
+        { type: MovementType.LANDED_COST, quantity: 0, costValue: -80 },
       ],
     ],
   ];

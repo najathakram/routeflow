@@ -143,4 +143,14 @@ describe("capitaliseIntoAverage (W-1483, SA-1540 §3.3)", () => {
     expect(capitaliseIntoAverage(D(0), D(50), D(48))).toBeNull();
     expect(capitaliseIntoAverage(D(-2), D(50), D(48))).toBeNull();
   });
+
+  it("SA-1540 A3 D3: a negative value lowers the average and may reach exactly 0 (4 @ 62 - 48 -> 50; 4 @ 20 - 80 -> 0)", () => {
+    expect(capitaliseIntoAverage(D(4), D(62), D(-48))!.toString()).toBe("50");
+    expect(capitaliseIntoAverage(D(4), D(20), D(-80))!.toString()).toBe("0");
+  });
+
+  it("SA-1540 A3 D3: null, never a negative average, when the value would take it below 0 (4 @ 20 - 120: wrong -10)", () => {
+    expect(capitaliseIntoAverage(D(4), D(20), D(-120))).toBeNull();
+    expect(capitaliseIntoAverage(D(4), D(20), D("-80.01"))).toBeNull();
+  });
 });

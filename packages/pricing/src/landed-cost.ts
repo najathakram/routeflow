@@ -261,3 +261,39 @@ export function splitLandedShare(input: SplitLandedShareInput): LandedShareSplit
   }
   return out;
 }
+
+export interface FloorLandedReversalInput {
+  /** The ledger row's value, whole-cents dollars. Negative = a reversal. */
+  value: number;
+  /** Stock of the product when the row is written (under the product lock). */
+  productInStock: number;
+  /** Its average cost (4dp); null = unknown. */
+  averageCost: number | null;
+}
+
+/**
+ * SA-1540 A3 D3: a reversal never takes the stock value below 0. The floor is -(stock x average) in cents,
+ * toward zero; the part of the value beyond it goes to cost of goods sold. No stock or an unknown average:
+ * nothing comes off stock. A value >= 0 passes unchanged. ledger + toCogs === value, always.
+ */
+export function floorLandedReversal(input: FloorLandedReversalInput): {
+  ledger: number;
+  toCogs: number;
+} {
+  const { value, productInStock, averageCost } = input;
+  if (!Number.isFinite(value) || !isWholeCents(value)) {
+    throw new MoneyInvariantError(`value must be whole cents (got ${value})`);
+  }
+  if (!Number.isInteger(productInStock)) {
+    throw new MoneyInvariantError(`productInStock must be an integer (got ${productInStock})`);
+  }
+  const valueCents = toCents(value);
+  if (valueCents >= 0) return { ledger: clean(value), toCogs: 0 };
+  // stock x average in 1/10,000 dollars is an integer; /100 then toward zero gives whole cents.
+  const stockValueCents =
+    productInStock <= 0 || averageCost == null
+      ? 0
+      : Math.max(0, Math.trunc((productInStock * Math.round(averageCost * 10_000)) / 100));
+  const ledgerCents = Math.max(valueCents, -stockValueCents);
+  return { ledger: ledgerCents / 100 + 0, toCogs: (valueCents - ledgerCents) / 100 + 0 };
+}
