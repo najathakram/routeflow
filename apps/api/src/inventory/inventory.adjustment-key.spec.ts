@@ -282,13 +282,16 @@ describe("InventoryController POST movements/adjustment: the Idempotency-Key hea
   it("passes the header to the service (undefined when absent)", async () => {
     const recordAdjustment = jest.fn().mockResolvedValue({ id: "mv-1" });
     const ctrl = new InventoryController(
-      { recordAdjustment } as unknown as InventoryService,
+      {
+        recordAdjustment,
+        costVisibleFor: jest.fn().mockResolvedValue(true),
+      } as unknown as InventoryService,
       {} as unknown as InventoryMovementsExportService,
       {} as unknown as PurchaseOrderPdfService,
       {} as unknown as PurchaseOrderSendEmailService,
     );
-    await ctrl.recordAdjustment(body, { id: "user-1" }, "key-1");
-    await ctrl.recordAdjustment(body, { id: "user-1" });
+    await ctrl.recordAdjustment(body, { id: "user-1" } as never, "key-1");
+    await ctrl.recordAdjustment(body, { id: "user-1" } as never);
     expect(recordAdjustment).toHaveBeenNthCalledWith(1, body, "user-1", "key-1");
     expect(recordAdjustment).toHaveBeenNthCalledWith(2, body, "user-1", undefined);
     // the header is what is read: `idempotency-key`, third param of the route
