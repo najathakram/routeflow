@@ -5,9 +5,9 @@ import { usePlanFlag } from "./plan-flags";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 /**
- * A CustomerLink stuck in PENDING_SELLER_APPROVAL — the buyer's sign-in email
- * didn't match the customer record (or its linked user), so `requestSeller`
- * created a request instead of auto-connecting. Drives both the header bell's
+ * A CustomerLink waiting in PENDING_SELLER_APPROVAL: `requestSeller` created a request
+ * instead of auto-connecting (the sign-in email did not match the customer record, was not
+ * verified, or the seller had disconnected the link). Drives both the header bell's
  * pinned "Action needed" section (apps/web/app/(dashboard)/layout.tsx) and the
  * banner on the customers list; rows disappear exactly when the seller
  * approves or declines.
@@ -84,8 +84,9 @@ export function useApprovePortalRequest() {
   });
 }
 
-/** Decline a pending buyer-connect request — deletes the link row, freeing the
- *  customer's one link slot for a future invite. */
+/** Decline a pending buyer-connect request. The request is removed and the customer's
+ *  link slot is free for a future invite; a link the seller had disconnected stays on
+ *  file as disconnected. */
 export function useDeclinePortalRequest() {
   const qc = useQueryClient();
   return useMutation<unknown, Error, string>({

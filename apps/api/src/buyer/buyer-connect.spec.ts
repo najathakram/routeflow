@@ -317,14 +317,14 @@ describe("BuyerService.requestSeller — identity-gated auto-connect (security)"
       status: "PENDING_SELLER_APPROVAL",
       buyerAccountId: "buyer-6",
     } as any);
-    prisma.customerLink.upsert.mockResolvedValue({ id: "link-6" } as any);
+    prisma.customerLink.updateMany.mockResolvedValue({ count: 1 } as any);
 
     const result = await service.requestSeller("buyer-6", DTO);
 
-    expect(prisma.customerLink.upsert).toHaveBeenCalledWith(
+    expect(prisma.customerLink.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { customerId: "cust-1" },
-        update: expect.objectContaining({ status: "ACTIVE", buyerAccountId: "buyer-6" }),
+        where: expect.objectContaining({ id: "link-6", status: "PENDING_SELLER_APPROVAL" }),
+        data: expect.objectContaining({ status: "ACTIVE", buyerAccountId: "buyer-6" }),
       }),
     );
     expect(prisma.customerLink.create).not.toHaveBeenCalled();
@@ -472,13 +472,13 @@ describe("BuyerService.requestSeller — identity-gated auto-connect (security)"
       status: "PENDING_SELLER_APPROVAL",
       buyerAccountId: "some-other-buyer",
     } as any);
-    prisma.customerLink.upsert.mockResolvedValue({ id: "link-8b" } as any);
+    prisma.customerLink.updateMany.mockResolvedValue({ count: 1 } as any);
 
     const result = await service.requestSeller("buyer-8b", DTO);
 
-    expect(prisma.customerLink.upsert).toHaveBeenCalledWith(
+    expect(prisma.customerLink.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        update: expect.objectContaining({ status: "ACTIVE", buyerAccountId: "buyer-8b" }),
+        data: expect.objectContaining({ status: "ACTIVE", buyerAccountId: "buyer-8b" }),
       }),
     );
     expect(result.message).toContain("Connected!");

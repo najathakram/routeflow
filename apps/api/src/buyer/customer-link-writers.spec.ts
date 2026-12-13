@@ -23,6 +23,13 @@ const VERBS = new Set([
 /** Nested forms inside another model's data (`customerLink: { connect: ... }`): the writes plus relation edits. */
 const NESTED_VERBS = new Set([...VERBS, "connect", "connectOrCreate", "set", "disconnect"]);
 const GATE_FN = "sellerAcceptsBuyerWrite";
+/** The link-state.ts helpers write a link for their caller, so a call to one counts as a write at the call site. */
+const WRITE_HELPERS = new Set([
+  "changeLinkIf",
+  "applyLinkChange",
+  "approvePending",
+  "disconnectBySeller",
+]);
 
 type Write = {
   key: string;
@@ -64,13 +71,26 @@ export function customerLinkWrites(source: string, file = "x.ts"): Write[] {
   const seen = new Map<string, number>();
   const out: Write[] = [];
   const visit = (n: ts.Node) => {
-    if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
-      const verb = n.expression.name.text;
-      const target = n.expression.expression;
+    const helperCall =
+      ts.isCallExpression(n) &&
+      ts.isIdentifier(n.expression) &&
+      WRITE_HELPERS.has(n.expression.text);
+    if (
+      ts.isCallExpression(n) &&
+      (helperCall || ts.isPropertyAccessExpression(n.expression)) &&
+      !(helperCall && file === "buyer/link-state.ts")
+    ) {
+      const callee = n.expression;
+      const verb = ts.isIdentifier(callee)
+        ? callee.text
+        : (callee as ts.PropertyAccessExpression).name.text;
+      const target = ts.isPropertyAccessExpression(callee) ? callee.expression : undefined;
       const onDelegate =
-        (ts.isPropertyAccessExpression(target) && target.name.text === "customerLink") ||
-        (ts.isIdentifier(target) && (target.text === "customerLink" || aliases.has(target.text)));
-      if (VERBS.has(verb) && onDelegate) {
+        !!target &&
+        ((ts.isPropertyAccessExpression(target) && target.name.text === "customerLink") ||
+          (ts.isIdentifier(target) &&
+            (target.text === "customerLink" || aliases.has(target.text))));
+      if (helperCall || (VERBS.has(verb) && onDelegate)) {
         let method = "<module>";
         let scope: ts.Node = sf;
         for (let c: ts.Node | undefined = n.parent; c; c = c.parent) {
@@ -164,20 +184,27 @@ const TABLE: Record<string, Row> = {
   "buyer/buyer.service.ts::requestSeller::update#0": G,
   "buyer/buyer.service.ts::requestSeller::upsert#1": G,
   // ALLOWED: the buyer leaves / merges their own accounts.
-  "buyer/buyer.service.ts::disconnectSelf::update#0": LEAVES,
   "buyer/buyer-auth.service.ts::deleteAccount::updateMany#0": LEAVES,
+  "buyer/buyer-auth.service.ts::deleteAccount::updateMany#1": LEAVES,
   "buyer/buyer-merge.service.ts::executeMerge::updateMany#0": A(
     "re-points the buyer's EXISTING links from a merged secondary account to the primary (same person; no new seller access)",
   ),
   "buyer/buyer-merge.service.ts::executeMerge::updateMany#1": LEAVES,
   // ALLOWED: the seller's own staff.
-  "buyer/buyer.service.ts::disconnectPortal::update#0": STAFF,
-  "buyer/buyer.service.ts::approveBuyerRequest::update#0": STAFF,
   "customers/customers.service.ts::sendPortalInvite::upsert#0": STAFF,
-  "customers/customers.service.ts::disconnectPortal::update#0": STAFF,
-  "customers/customers.service.ts::approveBuyerRequest::update#0": STAFF,
-  "customers/customers.service.ts::declineBuyerRequest::update#0": STAFF,
-  "customers/customers.service.ts::declineBuyerRequest::delete#0": STAFF,
+  "customers/customers.service.ts::declineBuyerRequest::deleteMany#0": STAFF,
+  // The helpers' own write (changeLinkIf), then each call to a helper counts as a write at its call site.
+  "buyer/buyer.service.ts::requestSeller::changeLinkIf#0": G,
+  "buyer/buyer.service.ts::approveBuyerRequest::approvePending#0": STAFF,
+  "buyer/buyer.service.ts::disconnectPortal::disconnectBySeller#0": STAFF,
+  "buyer/buyer.service.ts::disconnectSelf::applyLinkChange#0": LEAVES,
+  "customers/customers.service.ts::approveBuyerRequest::approvePending#0": STAFF,
+  "customers/customers.service.ts::disconnectPortal::disconnectBySeller#0": STAFF,
+  "customers/customers.service.ts::declineBuyerRequest::changeLinkIf#0": STAFF,
+  "customers/customers.service.ts::declineBuyerRequest::changeLinkIf#1": STAFF,
+  "buyer/link-state.ts::changeLinkIf::updateMany#0": A(
+    "the shared status write conditional on the state it read; each caller is gated or classified at its own call site",
+  ),
   "customers/customers.service.ts::mergeCustomers::updateMany#0": STAFF,
   "customers/customers.service.ts::mergeCustomers::deleteMany#0": STAFF,
   "customers/customers.service.ts::runImportedCustomersCleanup::deleteMany#0": A(
@@ -266,6 +293,17 @@ describe("every CustomerLink write is gated by the shared seller-status rule or 
 
   describe("the detector itself can fail", () => {
     const src = (body: string) => `class A { m(dto) { ${body} } }`;
+
+    it("counts a call to a link-state helper as a write at the call site, except inside link-state.ts", () => {
+      const body =
+        "changeLinkIf(this.prisma, l, {}); disconnectBySeller(db, w); approvePending(db, l);";
+      expect(customerLinkWrites(src(body)).map((w) => w.key)).toEqual([
+        "x.ts::m::changeLinkIf#0",
+        "x.ts::m::disconnectBySeller#0",
+        "x.ts::m::approvePending#0",
+      ]);
+      expect(customerLinkWrites(src(body), "buyer/link-state.ts")).toEqual([]);
+    });
 
     it("finds direct, tx and forTenant() writes, numbers repeats, and ignores reads and other models", () => {
       const found = customerLinkWrites(
