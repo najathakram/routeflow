@@ -99,27 +99,16 @@ describe("IF-2b census 1: no non-test file deletes or updates AuditLog rows", ()
 
 describe("W-2006 census: the pickup work row's action is spelled once and created in one place", () => {
   const ACTION = "PICKUP_COMPLETE_CLAIM";
-  /** Code (not comments): string literals with the stored action text, and identifier uses of the constant. */
+  /** Code (not comments): any string or template part holding the stored text, e.g. raw SQL. */
   const literalFiles = FILES.filter((f) => {
     let hit = false;
     const visit = (n: ts.Node) => {
-      if (ts.isStringLiteralLike(n) && n.text === ACTION) hit = true;
-      ts.forEachChild(n, visit);
-    };
-    visit(parse(f));
-    return hit;
-  }).map(rel);
-  const creators = FILES.filter((f) => {
-    let hit = false;
-    const visit = (n: ts.Node) => {
       if (
-        ts.isPropertyAssignment(n) &&
-        n.name.getText() === "action" &&
-        ts.isIdentifier(n.initializer) &&
-        n.initializer.text === "PICKUP_CLAIM_ACTION" &&
-        n.parent.parent &&
-        ts.isPropertyAssignment(n.parent.parent) &&
-        n.parent.parent.name.getText() === "data"
+        (ts.isStringLiteralLike(n) ||
+          ts.isTemplateHead(n) ||
+          ts.isTemplateMiddle(n) ||
+          ts.isTemplateTail(n)) &&
+        n.text.includes(ACTION)
       )
         hit = true;
       ts.forEachChild(n, visit);
@@ -127,13 +116,28 @@ describe("W-2006 census: the pickup work row's action is spelled once and create
     visit(parse(f));
     return hit;
   }).map(rel);
+  /** Every identifier use of the constant, imports included, per file. A new writer of any shape adds one. */
+  const uses: Record<string, number> = {};
+  for (const f of FILES) {
+    let n = 0;
+    const visit = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && node.text === "PICKUP_CLAIM_ACTION") n++;
+      ts.forEachChild(node, visit);
+    };
+    visit(parse(f));
+    if (n) uses[rel(f)] = n;
+  }
 
-  it("the stored text is a literal in the one constant file only", () => {
+  it("the stored text is in a string in the one constant file only", () => {
     expect(literalFiles).toEqual(["apps/api/src/audit/audit-actions.constant.ts"]);
   });
 
-  it("exactly one place creates the work row", () => {
-    expect(creators).toEqual(["apps/api/src/orders/counter-sale/pickup-complete.service.ts"]);
+  it("every use of the action is pinned: one definition, one reader filter, the claim's four (one create)", () => {
+    expect(uses).toEqual({
+      "apps/api/src/audit/audit-actions.constant.ts": 1,
+      "apps/api/src/orders/counter-sale/pickup-complete.service.ts": 5,
+      "apps/api/src/platform-admin/platform-admin.service.ts": 2,
+    });
   });
 });
 

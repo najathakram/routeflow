@@ -1,10 +1,13 @@
 # AuditLog guard (W-2006)
 
-The database refuses every change, delete and truncate on `AuditLog`, with one exception: the working
+Not in force yet. From the PR-2 database sitting on, the database refuses every change, delete and truncate
+on `AuditLog`, with one exception: the working
 details (`meta`) of the counter pickup's work row (action `PICKUP_COMPLETE_CLAIM`, in code
 `PICKUP_CLAIM_ACTION`). Everything else on that row (business, person, order, action, IP, time) is locked,
 and the row cannot be deleted. The rule lives in one function, `audit_log_append_only`, in the migration
-`20261213120000_audit_log_append_only` (PR-2). Decision record: `local-assets/architect-panel/2026-12-12-w2006-audit-append-only/decision.md`.
+`20261213120000_audit_log_append_only` (PR-2). Until that sitting nothing is locked: PR-1 only stops the wipe
+tools from deleting audit rows and keeps the pickup work rows off the back office lists. The decision record is
+the W-2006 architect-panel ruling of 2026-12-12, kept by the PC lead outside the repo.
 
 This page is for the PC lead. It covers the database sitting, the way back, and the steps for a request to
 delete personal data. Nothing here may be run against production by anyone else.

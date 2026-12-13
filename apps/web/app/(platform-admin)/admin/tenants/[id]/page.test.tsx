@@ -936,6 +936,16 @@ describe("BO-08: the Overview and Billing grids fit a narrow screen", () => {
     expect(cardOf("Recent audit logs")).toContainElement(region);
   });
 
+  it("W-2006: the Recent audit logs card says internal pickup records are not listed", async () => {
+    render(<TenantDetailPage />);
+    await screen.findByRole("heading", { name: "Recent audit logs" });
+    expect(
+      within(cardOf("Recent audit logs")).getByText(
+        "Internal counter pickup records are not listed here.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("Billing: one column by default, two from lg, items can shrink", async () => {
     render(<TenantDetailPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Plan & billing" }));
