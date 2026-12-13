@@ -395,12 +395,16 @@ describe("cost actions on the bulk bar (W-1991 PR3b)", () => {
   const costs = () =>
     screen.getAllByLabelText(/^Cost per /).map((c) => (c as HTMLInputElement).value);
   const act = (button: string, label: string, value: string, apply = true) => {
-    fireEvent.click(within(bar()).getByRole("button", { name: button }));
+    const opener = within(bar()).getByRole("button", { name: button });
+    if (opener.getAttribute("aria-expanded") !== "true") fireEvent.click(opener);
     fireEvent.change(within(bar()).getByLabelText(label), { target: { value } });
     if (apply) fireEvent.click(within(bar()).getByRole("button", { name: "Apply" }));
   };
   const setCostTo = (v: string, apply = true) => act("Set cost", "Cost", v, apply);
   const byPercent = (v: string, apply = true) => act("Change cost by %", "Percent", v, apply);
+  // a stored line always reads back a cost (a blank one is 0), so a line with NO cost is one the operator cleared
+  const clearCost = (n: number) =>
+    fireEvent.change(screen.getAllByLabelText(/^Cost per /)[n - 1], { target: { value: "" } });
   const priced = (id: string, unitCost: string) => ({ ...item(id), unitCost });
   const line = (over: Partial<EditLine> = {}): EditLine => ({
     id: "x",
@@ -474,7 +478,8 @@ describe("cost actions on the bulk bar (W-1991 PR3b)", () => {
 
   it("a line with no cost is skipped and counted, at 1 and at 2", () => {
     const why = "a line with no cost can't be changed by a percent";
-    open(withItems([priced("i1", ""), priced("i2", "3")]));
+    open(withItems([priced("i1", "5"), priced("i2", "3")]));
+    clearCost(1);
     pick(1);
     pick(2);
     byPercent("10");
@@ -526,11 +531,14 @@ describe("cost actions on the bulk bar (W-1991 PR3b)", () => {
     expect(bulkSetCost([line()], all(1), MAX_COST + 1).lines[0].unitCost).toBe("3");
     expect(bulkSetCost([line()], all(1), NaN).lines[0].unitCost).toBe("3");
     expect(bulkChangeCost([line()], all(1), -101).lines[0].unitCost).toBe("3");
+    // a below -100 percent would turn a negative cost positive: the helper leaves it alone
+    expect(bulkChangeCost([line({ unitCost: "-5" })], all(1), -101).lines[0].unitCost).toBe("-5");
     expect(bulkChangeCost([line(), line()], new Set([1]), 10).lines[0].unitCost).toBe("3");
   });
 
   it("shows each picked line's cost now and after, before Apply, and changes nothing yet", () => {
-    open(withItems([priced("i1", "3"), boxedItem("b1", { unitCost: "0.5" }), priced("i3", "")]));
+    open(withItems([priced("i1", "3"), boxedItem("b1", { unitCost: "0.5" }), priced("i3", "5")]));
+    clearCost(3);
     fireEvent.click(screen.getByLabelText("Select all"));
     byPercent("10", false);
     expect(within(bar()).getByText("Line 1: now 3, after 3.3")).toBeInTheDocument();
