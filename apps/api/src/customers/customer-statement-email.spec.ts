@@ -386,3 +386,84 @@ describe("POST /customers/:id/account-statement/email (SA-1078 PR-4)", () => {
     expect(await validate(none)).toHaveLength(0);
   });
 });
+
+describe("W-1989: the email follows the statement's options", () => {
+  const ACTIVITY: any = {
+    kind: "ACTIVITY",
+    from: "2026-10-01",
+    to: "2026-10-31",
+    grouping: "status",
+    sections: [sec("open_before", 350, 0, 350)],
+    totalDue: 350,
+    overdue: 100,
+    overpaid: 0,
+    ledger: { opening: 300, closing: 350, lines: [] },
+  };
+
+  it("an activity statement: the period in the subject, the first line and the file name (SA-C C5)", () => {
+    const m = buildStatementEmail(STATEMENT, "Test Wholesale", ACTIVITY);
+    expect(m.subject).toBe("Test Wholesale: statement for Oct 1, 2026 to Oct 31, 2026");
+    expect(m.pdfFilename).toBe("statement-2026-10-01-to-2026-10-31.pdf");
+    expect(m.text.split("\n")).toEqual([
+      "Statement for Oct 1, 2026 to Oct 31, 2026",
+      "Balance due: $350.00",
+      "Overdue: $100.00",
+      "Opening balance on Oct 1, 2026: $300.00",
+      "Closing balance on Oct 31, 2026: $350.00",
+      "Open from before Oct 1, 2026 total: $350.00",
+      "The PDF is attached. Reply to this email with any questions.",
+    ]);
+    expect(buildStatementEmail(STATEMENT, null, ACTIVITY).subject).toBe(
+      "Statement for Oct 1, 2026 to Oct 31, 2026",
+    );
+  });
+
+  it("a period with nothing owed still says the period and its opening and closing", () => {
+    const quiet = { ...ACTIVITY, sections: [], totalDue: 0, overdue: 0 };
+    expect(buildStatementEmail(STATEMENT, "Test Wholesale", quiet).text).toContain(
+      "Closing balance on Oct 31, 2026: $350.00",
+    );
+  });
+
+  it("the send hands the body's options (and only them) to the view; the view's own refusal stops the send", async () => {
+    const a = arrange();
+    a.forCustomer.mockResolvedValue(ACTIVITY);
+    await sendCustomerStatementEmail(a.deps, "cust-1", undefined, {
+      email: "x@acme.example",
+      kind: "ACTIVITY",
+      from: "2026-10-01",
+      to: "2026-10-31",
+    } as any);
+    expect(a.forCustomer.mock.calls[0][1]).toEqual({
+      kind: "ACTIVITY",
+      from: "2026-10-01",
+      to: "2026-10-31",
+    });
+    expect(a.send.mock.calls[0][0].attachments[0].filename).toBe(
+      "statement-2026-10-01-to-2026-10-31.pdf",
+    );
+    const bad = arrange();
+    bad.forCustomer.mockRejectedValue(
+      new BadRequestException({ code: "STATEMENT_RANGE_INVERTED" }),
+    );
+    await expect(
+      sendCustomerStatementEmail(bad.deps, "cust-1", undefined, {
+        kind: "ACTIVITY",
+        from: "2026-10-31",
+        to: "2026-10-01",
+      }),
+    ).rejects.toMatchObject({ response: { code: "STATEMENT_RANGE_INVERTED" } });
+    expect(bad.send).not.toHaveBeenCalled();
+  });
+
+  it("the body DTO takes the four options and validates them like the query", async () => {
+    const ok = plainToInstance(SendStatementEmailDto, {
+      kind: "ACTIVITY",
+      from: "2026-10-01",
+      to: "2026-10-31",
+    });
+    expect(await validate(ok)).toEqual([]);
+    const bad = plainToInstance(SendStatementEmailDto, { from: "10/01/2026" });
+    expect((await validate(bad)).map((e) => e.property)).toEqual(["from"]);
+  });
+});

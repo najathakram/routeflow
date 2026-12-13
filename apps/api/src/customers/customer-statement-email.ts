@@ -4,7 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import type { AccountStatement } from "@routeflow/types";
+import type { AccountStatement, StatementOptions } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
 import { emailParagraph, type EmailLayoutSpec } from "../email/email-layout";
@@ -51,24 +51,34 @@ export function buildStatementEmail(
   businessName: string | null | undefined,
   view: StatementView,
 ): StatementEmail {
-  const date = dayOf(view.asOf);
+  const activity = view.kind === "ACTIVITY";
+  const date = activity ? "" : dayOf(view.asOf);
   const name = businessName?.trim();
-  const heading = `Statement as of ${date}`;
+  // SA-C C5: the period's words when it is a period, the day's when it is a day
+  const heading = activity
+    ? `Statement for ${dayOf(view.from)} to ${dayOf(view.to)}`
+    : `Statement as of ${date}`;
   const lines =
-    view.totalDue > 0 || view.sections.length > 0
+    view.totalDue > 0 || view.sections.length > 0 || activity
       ? [
           heading,
           `Balance due: ${fmtMoney(view.totalDue)}`,
           ...(view.overdue > 0 ? [`Overdue: ${fmtMoney(view.overdue)}`] : []),
+          ...(view.kind === "ACTIVITY"
+            ? [
+                `Opening balance on ${dayOf(view.from)}: ${fmtMoney(view.ledger.opening)}`,
+                `Closing balance on ${dayOf(view.to)}: ${fmtMoney(view.ledger.closing)}`,
+              ]
+            : []),
           ...view.sections.map(
             (sec) =>
-              `${sectionTotalWords(sectionTitle(sec.key))}: ${fmtMoney(sec.totals.remaining)}`,
+              `${sectionTotalWords(sectionTitle(sec.key, view.kind === "ACTIVITY" ? view.from : undefined))}: ${fmtMoney(sec.totals.remaining)}`,
           ),
         ]
       : [heading, `You have no open balance as of ${date}.`];
   lines.push("The PDF is attached. Reply to this email with any questions.");
   return {
-    subject: name ? `${name}: statement as of ${date}` : heading,
+    subject: name ? `${name}: ${heading.charAt(0).toLowerCase()}${heading.slice(1)}` : heading,
     text: lines.join("\n"),
     html: lines.map((l) => emailParagraph(escapeHtml(l))).join(""),
     layout: {
@@ -77,14 +87,26 @@ export function buildStatementEmail(
         ? `You are getting this because ${name} sent you your account statement.`
         : "You are getting this because your supplier sent you your account statement.",
     },
-    pdfFilename: `statement-as-of-${view.asOf}.pdf`,
+    pdfFilename:
+      view.kind === "ACTIVITY"
+        ? `statement-${view.from}-to-${view.to}.pdf`
+        : `statement-as-of-${view.asOf}.pdf`,
   };
 }
+
+/** The body also carries `email`; only the statement's four options go to the view. */
+const pickOptions = (o: StatementOptions): StatementOptions =>
+  Object.fromEntries(
+    (["kind", "asOf", "from", "to"] as const)
+      .filter((k) => o?.[k] !== undefined)
+      .map((k) => [k, o[k]]),
+  );
 
 export async function sendCustomerStatementEmail(
   deps: StatementEmailDeps,
   customerId: string,
   overrideEmail?: string,
+  opts: StatementOptions = {},
 ) {
   const customer = await deps.prisma.forTenant().customer.findFirst({
     where: { id: customerId },
@@ -111,7 +133,8 @@ export async function sendCustomerStatementEmail(
   const statement = await buildAccountStatement(deps.prisma, customer, { staff: false, now });
   const tenant = await deps.statementPdf.loadTenant();
   // A render that throws is a 500: nothing is sent, because the body says the PDF is attached (and no delivery row is written).
-  const view = await deps.statementView.forCustomer(customer.id, {}, now);
+  // The options are read and refused (a coded 400) here, before anything is sent.
+  const view = await deps.statementView.forCustomer(customer.id, pickOptions(opts), now);
   const pdf = await deps.statementPdf.renderCurrent(statement, tenant, now, view);
   const mail = buildStatementEmail(statement, tenant?.businessName, view);
 
@@ -161,7 +184,7 @@ export class CustomerStatementEmailService {
     private readonly statementView: StatementViewService,
   ) {}
 
-  send(customerId: string, overrideEmail?: string) {
+  send(customerId: string, overrideEmail?: string, opts?: StatementOptions) {
     return sendCustomerStatementEmail(
       {
         prisma: this.prisma,
@@ -171,6 +194,7 @@ export class CustomerStatementEmailService {
       },
       customerId,
       overrideEmail,
+      opts,
     );
   }
 }

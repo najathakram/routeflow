@@ -444,7 +444,7 @@ describe("service: PD2 letterhead fallback, the current key, PD5 the monthly key
 
 // ─── W-1475 PR-B: the sections the statement prints (OPEN statement; ACTIVITY and the ledger are PR-A2) ──────────────
 import { STATEMENT_SECTION_KEYS } from "@routeflow/pricing";
-import type { StatementView, StatementViewRow } from "./statement-view";
+import type { StatementOpenView, StatementView, StatementViewRow } from "./statement-view";
 import { sectionTitle } from "./account-statement-pdf-model";
 import { resolveStatementWindow } from "./statement-window";
 import { receivablesAtCut } from "../receivables/receivables-reader";
@@ -471,8 +471,8 @@ const vrow = (
 const viewOf = (
   grouping: "status" | "aging",
   sections: Array<[string, ReturnType<typeof vrow>[]]>,
-  over: Partial<StatementView> = {},
-): StatementView => ({
+  over: Partial<StatementOpenView> = {},
+): StatementOpenView => ({
   kind: "OPEN",
   asOf: "2026-10-31",
   grouping,
@@ -627,7 +627,8 @@ describe("PB2: the model prints the view's sections, never its own sums", () => 
     const v = viewOf("status", [["unpaid", [vrow()]]], { asOf: "2026-10-15" });
     const m = buildAccountStatementPdfModel(statement(), v);
     expect(m.payments).toEqual([]);
-    expect(m.credits).toEqual([]);
+    // SA-C (deferred from PR-B): the credit detail rows stay on a past page, today's, never netted from any figure
+    expect(m.credits.map((c) => c.what)).toEqual(["Credit note · CN-7 · Damaged goods"]);
     expect(m.pastNote).toBe(
       "Payments are counted through Oct 15, 2026. Invoice totals are shown as they are today.",
     );
@@ -652,5 +653,131 @@ describe("PB3: the template prints the sections (layout pinned from source)", ()
     expect(summary).toBeGreaterThan(-1);
     expect(note).toBeGreaterThan(summary);
     expect(first).toBeGreaterThan(note);
+  });
+});
+
+// ─── W-1989 (PR-A2): the activity statement's page, and the deferred SA-C credit words ───────────────────────────────
+describe("W-1989: SA-C credit words on a sectioned page", () => {
+  it("today's page says 'Credit on account on {today}' and 'Not taken off the balance due.' under the credit block", () => {
+    const v = viewOf("status", [["unpaid", [vrow()]]]);
+    const m = buildAccountStatementPdfModel(statement({ creditAvailable: 30 }), v);
+    expect(m.summary[1]).toEqual({
+      label: "Credit on account on Oct 31, 2026",
+      value: "$30.00",
+      tone: "success",
+    });
+    expect(m.creditNote).toBe("Not taken off the balance due.");
+    expect(m.summary[0].value).toBe("$100.00"); // never netted
+  });
+  it("no credit: no credit line and no note; the old page (no view) keeps 'Credit available' and no note", () => {
+    const v = viewOf("status", [["unpaid", [vrow()]]]);
+    expect(
+      buildAccountStatementPdfModel(statement({ creditAvailable: 0 }), v).creditNote,
+    ).toBeNull();
+    const old = buildAccountStatementPdfModel(statement({ creditAvailable: 30 }));
+    expect(old.creditNote).toBeNull();
+    expect(old.summary.map((l) => l.label)).toContain("Credit available");
+  });
+});
+
+describe("W-1989: the activity page", () => {
+  const line = (over: Record<string, unknown>) => ({
+    invoiceId: "i1",
+    invoiceNumber: "INV-1001",
+    kind: "invoice",
+    amount: 50,
+    day: "2026-10-05",
+    signed: 50,
+    balance: 150,
+    ...over,
+  });
+  const activity = (over: Record<string, unknown> = {}): StatementView =>
+    ({
+      kind: "ACTIVITY",
+      from: "2026-10-01",
+      to: "2026-10-31",
+      grouping: "status",
+      sections: [
+        {
+          key: "open_before",
+          rows: [vrow({ balance: 100 })],
+          totals: { original: 100, paid: 0, remaining: 100 },
+        },
+      ],
+      totalDue: 100,
+      overdue: 0,
+      overpaid: 0,
+      ledger: {
+        opening: 100,
+        charges: 50,
+        payments: 50,
+        credits: 0,
+        adjustments: { returnedPayments: 0, writtenOff: 0, overpaid: 0 },
+        closing: 100,
+        lines: [
+          line({}),
+          line({
+            kind: "payment",
+            method: "CHECK",
+            reference: "1042",
+            day: "2026-10-20",
+            amount: 50,
+            signed: -50,
+            balance: 100,
+          }),
+        ],
+      },
+      ...over,
+    }) as StatementView;
+
+  it("prints the period, the opening and closing lines and every dated line with its running balance", () => {
+    const m = buildAccountStatementPdfModel(statement(), activity());
+    expect(m.asOfLabel).toBe("Statement period: Oct 1, 2026 to Oct 31, 2026");
+    expect(m.title).toContain("Statement for Oct 1, 2026 to Oct 31, 2026");
+    expect(m.ledger).toEqual({
+      opening: { label: "Opening balance on Oct 1, 2026", value: "$100.00" },
+      rows: [
+        expect.objectContaining({
+          date: "Oct 5, 2026",
+          what: "Invoice INV-1001",
+          amount: "$50.00",
+          balance: "$150.00",
+        }),
+        expect.objectContaining({
+          date: "Oct 20, 2026",
+          what: "Payment · Check · 1042 · INV-1001",
+          amount: "-$50.00",
+          balance: "$100.00",
+        }),
+      ],
+      closing: { label: "Closing balance on Oct 31, 2026", value: "$100.00" },
+    });
+    expect(m.foot).toEqual({ label: "Balance due", value: "$100.00" });
+    expect(m.sections![0].title).toBe("Open from before Oct 1, 2026");
+  });
+
+  it("SA-C words for the other lines, and no 'Paid in the last 30 days' list on a period", () => {
+    const v = activity();
+    (v as any).ledger.lines = [
+      line({ kind: "credit", method: "CREDIT_NOTE", signed: -10 }),
+      line({ kind: "returned_payment", signed: 10 }),
+      line({ kind: "written_off", signed: -5 }),
+      line({ kind: "overpaid", signed: 3 }),
+    ];
+    const m = buildAccountStatementPdfModel(statement(), v);
+    expect(m.ledger!.rows.map((r) => r.what)).toEqual([
+      "Credit applied · INV-1001",
+      "Returned payment · INV-1001",
+      "Written off · INV-1001",
+      "Overpaid on INV-1001",
+    ]);
+    expect(m.payments).toEqual([]);
+  });
+
+  it("a period that ended before today carries the footnote; one that ends today does not", () => {
+    const before = buildAccountStatementPdfModel(statement({ asOf: "2026-12-01" }), activity());
+    expect(before.pastNote).toBe("Amounts show invoices as they are today.");
+    const today = buildAccountStatementPdfModel(statement({ asOf: "2026-10-31" }), activity());
+    expect(today.pastNote).toBeNull();
   });
 });

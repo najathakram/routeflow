@@ -1,0 +1,271 @@
+/**
+ * W-1989 (W-1475 PR-A2): the activity statement on a real Postgres, through the real reader.
+ *
+ * The closing balance is the reader's own figure for the period's end (the one the as-of statement prints); the ledger's
+ * events come from the invoices and their payments. The proof is that the two independent reads meet to the cent in every
+ * window of fixture F1 (spec section 6, a Chicago tenant): opening + activity = closing = the as-of Balance due at the
+ * window's end. A voided invoice and a payment with an undated void never appear. Nothing is written by the statement.
+ *
+ * Every tenant is a throwaway `qa-w1989-*` slug approved by `assertTestTenant`, deleted in `afterAll`. Dummy `acme` data.
+ */
+import { randomUUID } from "crypto";
+import { InvoiceStatus, OrderStatus, type PaymentMethod, type PaymentStatus } from "@prisma/client";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { buildStatementView, loadActivityInvoices, type StatementView } from "./statement-view";
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const FILE = "statement-activity.db.spec.ts";
+const RUN = randomUUID().slice(0, 8);
+const ZONE = "America/Chicago";
+/** Pinned (L-353): the tenant's day is 2026-12-01 in Chicago. */
+const NOW = new Date("2026-12-01T18:00:00.000Z");
+const day = (d: string) => new Date(`${d}T00:00:00.000Z`);
+/** mid-afternoon Chicago on day `d` */
+const inst = (d: string) => new Date(`${d}T20:00:00.000Z`);
+const cents = (n: number) => Math.round(n * 100);
+
+interface Pay {
+  amount: number;
+  status?: PaymentStatus;
+  method?: PaymentMethod;
+  paidAt: Date;
+  settledAt?: Date;
+  bouncedAt?: Date;
+}
+interface Seed {
+  n: string;
+  total: number;
+  issue: string;
+  status?: InvoiceStatus;
+  due?: string;
+  writtenOffAt?: Date;
+  order?: OrderStatus;
+  pays?: Pay[];
+}
+
+describeDb("activity statement (W-1989), real Postgres", () => {
+  let prisma: PrismaService;
+  let ctx: TenantContextService;
+  let tenantId = "";
+  let customerId = "";
+  const num = (n: string) => `${n}-${RUN}`;
+
+  async function seed(s: Seed) {
+    const orderId = s.order
+      ? (
+          await prisma.order.create({
+            data: {
+              tenantId,
+              customerId,
+              status: s.order,
+              total: 0,
+              orderNumber: `ORD-${num(s.n)}`,
+            },
+          })
+        ).id
+      : undefined;
+    const inv = await prisma.invoice.create({
+      data: {
+        tenantId,
+        customerId,
+        orderId,
+        invoiceNumber: num(s.n),
+        status: s.status ?? InvoiceStatus.SENT,
+        subtotal: s.total,
+        total: s.total,
+        issueDate: day(s.issue),
+        dueDate: day(s.due ?? "2026-12-31"),
+        writtenOffAt: s.writtenOffAt ?? null,
+      },
+    });
+    for (const p of s.pays ?? [])
+      await prisma.invoicePayment.create({
+        data: {
+          tenantId,
+          invoiceId: inv.id,
+          amount: p.amount,
+          method: p.method ?? "CHECK",
+          status: p.status ?? "PAID",
+          paidAt: p.paidAt,
+          settledAt: p.settledAt ?? null,
+          bouncedAt: p.bouncedAt ?? null,
+        },
+      });
+  }
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    ctx = new TenantContextService();
+    prisma = new PrismaService(ctx);
+    await prisma.$connect();
+    const slug = assertTestTenant(`qa-w1989-${RUN}`, FILE) as string;
+    tenantId = (await prisma.tenant.create({ data: { slug, name: `W1989 ${slug}` } })).id;
+    const user = await prisma.user.create({
+      data: { email: `${slug}@example.invalid`, username: slug, role: "CUSTOMER", tenantId },
+    });
+    customerId = (
+      await prisma.customer.create({
+        data: { userId: user.id, businessName: "Acme Foods", contactName: "acme", tenantId },
+      })
+    ).id;
+    await seed({
+      n: "INV-1",
+      total: 100,
+      issue: "2026-09-10",
+      status: InvoiceStatus.PAID,
+      pays: [
+        { amount: 60, paidAt: inst("2026-10-20"), settledAt: inst("2026-10-22") },
+        { amount: 40, paidAt: inst("2026-11-05") },
+      ],
+    });
+    await seed({
+      n: "INV-2",
+      total: 200,
+      issue: "2026-10-01",
+      pays: [
+        { amount: 25, method: "CREDIT_NOTE", paidAt: inst("2026-10-15") },
+        { amount: 70, status: "VOID", paidAt: inst("2026-10-28"), bouncedAt: inst("2026-11-02") },
+        // a void nobody dated: it never counted
+        { amount: 33, status: "VOID", paidAt: inst("2026-10-29") },
+      ],
+    });
+    await seed({ n: "INV-3", total: 0.1, issue: "2026-10-25" });
+    await seed({ n: "INV-4", total: 0.2, issue: "2026-10-26" });
+    await seed({
+      n: "INV-5",
+      total: 80,
+      issue: "2026-08-01",
+      status: InvoiceStatus.WRITTEN_OFF,
+      writtenOffAt: inst("2026-11-10"),
+    });
+    await seed({ n: "INV-6", total: 50, issue: "2026-10-05", status: InvoiceStatus.VOID });
+    await seed({
+      n: "INV-7",
+      total: 50,
+      issue: "2026-11-20",
+      status: InvoiceStatus.DRAFT,
+      order: OrderStatus.DELIVERED,
+    });
+    await seed({
+      n: "INV-8",
+      total: 30,
+      issue: "2026-10-03",
+      status: InvoiceStatus.PAID,
+      pays: [{ amount: 45, paidAt: inst("2026-10-04") }],
+    });
+  });
+
+  afterAll(async () => {
+    if (tenantId) {
+      await prisma.invoicePayment.deleteMany({ where: { tenantId } }).catch(() => undefined);
+      await prisma.invoice.deleteMany({ where: { tenantId } }).catch(() => undefined);
+      await prisma.order.deleteMany({ where: { tenantId } }).catch(() => undefined);
+      await prisma.customer.deleteMany({ where: { tenantId } }).catch(() => undefined);
+      await prisma.user.deleteMany({ where: { tenantId } }).catch(() => undefined);
+      await prisma.tenant.delete({ where: { id: tenantId } }).catch(() => undefined);
+    }
+    await prisma?.$disconnect();
+  });
+
+  const view = (opts: Record<string, string>, grouping: "status" | "aging" = "status") =>
+    ctx.run(tenantId, () =>
+      buildStatementView(
+        {
+          db: prisma,
+          tenantContext: { getOrNull: () => tenantId },
+          activityInvoices: (id, toDay) => loadActivityInvoices(prisma, id, toDay),
+        },
+        { tenantId, customerId, zone: ZONE, opts, grouping, now: NOW },
+      ),
+    ) as Promise<StatementView & { kind: "ACTIVITY"; ledger: any }>;
+  const asOf = (d: string) => view({ asOf: d }) as unknown as Promise<{ totalDue: number }>;
+
+  const foots = (l: any) =>
+    cents(l.opening) +
+      cents(l.charges) -
+      cents(l.payments) -
+      cents(l.credits) +
+      cents(l.adjustments.returnedPayments) -
+      cents(l.adjustments.writtenOff) +
+      cents(l.adjustments.overpaid) ===
+    cents(l.closing);
+
+  it("October: opening + activity = closing = the as-of Balance due on 10-31, to the cent", async () => {
+    const v = await view({ kind: "ACTIVITY", from: "2026-10-01", to: "2026-10-31" });
+    expect(foots(v.ledger)).toBe(true);
+    expect(v.ledger.closing).toBe(225.3);
+    expect(v.ledger.closing).toBe((await asOf("2026-10-31")).totalDue);
+    expect(v.totalDue).toBe(225.3);
+    // 45.00 paid on a 30.00 invoice: the 15.00 excess is its own line, so the clamped invoice reconciles
+    expect(v.ledger.adjustments.overpaid).toBe(15);
+    // the bounce is in November, the 70.00 still counts on 10-31
+    expect(v.ledger.adjustments.returnedPayments).toBe(0);
+    expect(v.ledger.credits).toBe(25);
+  });
+
+  it("November: the returned payment and the write-off are named lines, and the window ties out", async () => {
+    const v = await view({ kind: "ACTIVITY", from: "2026-11-01", to: "2026-11-30" });
+    expect(foots(v.ledger)).toBe(true);
+    expect(v.ledger.opening).toBe(225.3);
+    expect(v.ledger).toMatchObject({ payments: 40, closing: 225.3 });
+    expect(v.ledger.adjustments).toMatchObject({ returnedPayments: 70, writtenOff: 80 });
+    expect(v.ledger.closing).toBe((await asOf("2026-11-30")).totalDue);
+  });
+
+  it("a voided invoice and an undated void payment appear on no line", async () => {
+    const v = await view({ kind: "ACTIVITY", from: "2026-08-01", to: "2026-11-30" });
+    expect(v.ledger.lines.some((l: any) => l.invoiceNumber === num("INV-6"))).toBe(false);
+    expect(foots(v.ledger)).toBe(true);
+    // 33.00 was never counted: no 33.00 payment line
+    expect(v.ledger.lines.some((l: any) => l.kind === "payment" && l.amount === 33)).toBe(false);
+  });
+
+  it("a window spanning the whole history ties out, and settled invoices of the period form the Paid section", async () => {
+    const v = await view({ kind: "ACTIVITY", from: "2026-09-01", to: "2026-11-30" });
+    expect(foots(v.ledger)).toBe(true);
+    expect(v.ledger.closing).toBe(v.totalDue);
+    const paid = v.sections.find((s) => s.key === "paid");
+    expect(paid?.rows.map((r) => r.invoiceNumber)).toEqual(
+      expect.arrayContaining([num("INV-1"), num("INV-8")]),
+    );
+    expect(paid?.totals.remaining).toBe(0);
+  });
+
+  it("an empty window (no activity) keeps the opening as the closing", async () => {
+    const v = await view({ kind: "ACTIVITY", from: "2026-11-30", to: "2026-11-30" });
+    expect(v.ledger.lines).toEqual([]);
+    expect(v.ledger.opening).toBe(v.ledger.closing);
+    expect(v.ledger.closing).toBe(225.3);
+  });
+
+  it("every window of F1 foots and meets the as-of statement at its end (status and aging groupings)", async () => {
+    const days = [
+      "2026-08-15",
+      "2026-10-03",
+      "2026-10-22",
+      "2026-11-02",
+      "2026-11-10",
+      "2026-11-30",
+    ];
+    for (const from of days)
+      for (const to of days.filter((d) => d >= from)) {
+        const v = await view(
+          { kind: "ACTIVITY", from, to },
+          from < "2026-10-22" ? "status" : "aging",
+        );
+        expect(foots(v.ledger)).toBe(true);
+        expect(v.ledger.closing).toBe((await asOf(to)).totalDue);
+      }
+  });
+
+  it("a window that ends today reads today's body and still ties out", async () => {
+    const v = await view({ kind: "ACTIVITY", from: "2026-11-01" });
+    expect(v.to).toBe("2026-12-01");
+    expect(foots(v.ledger)).toBe(true);
+    expect(v.ledger.closing).toBe((await asOf("2026-12-01")).totalDue);
+  });
+});

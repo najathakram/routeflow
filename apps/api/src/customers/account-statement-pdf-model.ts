@@ -2,7 +2,7 @@ import { fmtPdfMoney } from "../common/pdf-money";
 import type { AccountStatement, PaymentMethod } from "@routeflow/types";
 import { fmtPdfDate } from "../common/pdf-date";
 import type { StatementSectionKey } from "@routeflow/types";
-import type { StatementView } from "./statement-view";
+import type { StatementActivityView, StatementView } from "./statement-view";
 
 /**
  * SA-1078 (W-1096) PR-3: everything the printable "Open balance" statement says, as plain strings, built from the
@@ -91,6 +91,21 @@ export interface PdfSection {
   totalLabel: string;
   total: { original: string; paid: string; remaining: string };
 }
+/** One line of an activity statement's ledger: a dated event and the running balance after it. */
+export interface PdfLedgerRow {
+  key: string;
+  date: string;
+  what: string;
+  /** signed: a charge as "$12.00", a payment or credit as "-$12.00" */
+  amount: string;
+  balance: string;
+}
+/** W-1989: the activity statement's ledger, opening line to closing line. */
+export interface PdfLedger {
+  opening: { label: string; value: string };
+  rows: PdfLedgerRow[];
+  closing: { label: string; value: string };
+}
 export interface AccountStatementPdfModel {
   title: string;
   asOfLabel: string;
@@ -107,7 +122,31 @@ export interface AccountStatementPdfModel {
   sections: PdfSection[] | null;
   /** C7: printed when the figures are as of a day before today. */
   pastNote: string | null;
+  /** W-1989: the credit block's reminder that credit never lowers the balance due; null without credit */
+  creditNote: string | null;
+  /** W-1989: the dated ledger of an activity statement, else null */
+  ledger: PdfLedger | null;
 }
+
+const LEDGER_WORDS = {
+  payment: (e: LedgerEvent) =>
+    ["Payment", methodWords(e.method ?? ""), e.reference].filter(Boolean).join(" · "),
+  credit: () => "Credit applied",
+  returned_payment: () => "Returned payment",
+  written_off: () => "Written off",
+} as const;
+type LedgerEvent = StatementActivityView["ledger"]["lines"][number];
+const ledgerWords = (e: LedgerEvent): string => {
+  switch (e.kind) {
+    case "invoice":
+      return `Invoice ${e.invoiceNumber}`;
+    case "overpaid":
+      return `Overpaid on ${e.invoiceNumber}`;
+    default:
+      return `${LEDGER_WORDS[e.kind](e)} · ${e.invoiceNumber}`;
+  }
+};
+const signedMoney = (n: number): string => (n < 0 ? `-${fmtMoney(n)}` : fmtMoney(n));
 
 export function buildAccountStatementPdfModel(
   s: AccountStatement,
@@ -115,8 +154,9 @@ export function buildAccountStatementPdfModel(
 ): AccountStatementPdfModel {
   // The view's day, when a view is handed in; a day before the document's own is a past statement (its today-based
   // payments and credits are not that day's, so they stay off the page).
-  const day = view?.asOf ?? s.asOf;
-  const past = view ? view.asOf < s.asOf : false;
+  const activity = view?.kind === "ACTIVITY" ? view : null;
+  const day = activity ? activity.to : ((view as { asOf?: string } | undefined)?.asOf ?? s.asOf);
+  const past = view ? day < s.asOf : false;
   const summary: PdfSummaryLine[] = view
     ? [
         {
@@ -138,7 +178,8 @@ export function buildAccountStatementPdfModel(
   // date; it is never netted from any figure, so a sectioned page has no "After credit" (B6).
   if (s.creditAvailable > 0) {
     summary.push({
-      label: past ? `Credit on account on ${dayOf(s.asOf)}` : "Credit available",
+      // SA-C: a sectioned page always says the credit is today's: "Credit on account on {date}"
+      label: view ? `Credit on account on ${dayOf(s.asOf)}` : "Credit available",
       value: fmtMoney(s.creditAvailable),
       tone: "success",
     });
@@ -150,14 +191,18 @@ export function buildAccountStatementPdfModel(
   }
 
   return {
-    title: `Statement as of ${dayOf(day)} — ${s.customer.businessName}`,
-    asOfLabel: `As of ${dayOf(day)}`,
+    title: activity
+      ? `Statement for ${dayOf(activity.from)} to ${dayOf(activity.to)} — ${s.customer.businessName}`
+      : `Statement as of ${dayOf(day)} — ${s.customer.businessName}`,
+    asOfLabel: activity
+      ? `Statement period: ${dayOf(activity.from)} to ${dayOf(activity.to)}`
+      : `As of ${dayOf(day)}`,
     customerName: s.customer.businessName,
     summary,
     showCreditColumn: s.openInvoices.some((i) => i.credit > 0),
     sections: view
       ? view.sections.map((sec) => {
-          const title = sectionTitle(sec.key);
+          const title = sectionTitle(sec.key, activity?.from);
           return {
             key: sec.key,
             title,
@@ -186,7 +231,29 @@ export function buildAccountStatementPdfModel(
         })
       : null,
     pastNote: past
-      ? `Payments are counted through ${dayOf(day)}. Invoice totals are shown as they are today.`
+      ? activity
+        ? "Amounts show invoices as they are today."
+        : `Payments are counted through ${dayOf(day)}. Invoice totals are shown as they are today.`
+      : null,
+    creditNote: view && s.creditAvailable > 0 ? "Not taken off the balance due." : null,
+    ledger: activity
+      ? {
+          opening: {
+            label: `Opening balance on ${dayOf(activity.from)}`,
+            value: fmtMoney(activity.ledger.opening),
+          },
+          rows: activity.ledger.lines.map((e, idx) => ({
+            key: `${e.day}-${e.kind}-${e.invoiceId}-${idx}`,
+            date: dayOf(e.day),
+            what: ledgerWords(e),
+            amount: signedMoney(e.signed),
+            balance: fmtMoney(e.balance),
+          })),
+          closing: {
+            label: `Closing balance on ${dayOf(activity.to)}`,
+            value: fmtMoney(activity.ledger.closing),
+          },
+        }
       : null,
     invoices: s.openInvoices.map((i) => ({
       key: i.id,
@@ -200,7 +267,7 @@ export function buildAccountStatementPdfModel(
       credit: fmtMoney(i.credit),
       unpaid: fmtMoney(i.unpaid),
     })),
-    payments: (past ? [] : s.recentPayments).map((p, idx) => ({
+    payments: (past || activity ? [] : s.recentPayments).map((p, idx) => ({
       key: `${p.date}-${p.invoiceNumber}-${idx}`,
       date: fmtPdfDate(p.date),
       what: [methodWords(p.method), p.reference, `Invoice ${p.invoiceNumber}`]
@@ -209,10 +276,11 @@ export function buildAccountStatementPdfModel(
       amount: fmtMoney(p.amount),
     })),
     paymentsNote:
-      !past && s.recentPaymentsTruncated
+      !past && !activity && s.recentPaymentsTruncated
         ? `The latest ${s.recentPayments.length} payments are shown.`
         : null,
-    credits: (past ? [] : s.credits).map((c) => ({
+    // the credit rows are today's, read at the request's one clock; a past-dated page keeps them, never netted
+    credits: s.credits.map((c) => ({
       key: c.id,
       date: fmtPdfDate(c.date),
       what: c.label
