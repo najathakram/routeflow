@@ -20,7 +20,7 @@
 - `apps/api/src/common/check-transitions.ts`: `{CheckStatus}`, `CHECK_TRANSITIONS`
 - `apps/api/src/common/claude-api-key.ts`: `CLAUDE_API_KEY_MESSAGE`, `ClaudeApiKey()`, `type AiKeyAuditEntity`, `auditAiKeyChange(prisma, evt)`
 - `apps/api/src/common/common.module.ts`: `CommonModule`
-- `apps/api/src/common/cost-fields.ts`: `interface CostViewerPrincipal`, `maySeeCost(p)`
+- `apps/api/src/common/cost-fields.ts`: `interface CostViewerPrincipal`, `maySeeCost(p)`, `redactPoCharge(charge, costVisible)`, `redactPurchaseOrder(po, costVisible)`, `redactPurchaseOrderPage(page, costVisible)`, `redactMovement(m, costVisible)`, `redactMovementsPage(page, costVisible)`, `COST_NEEDED_FOR_ITEMS`, `costNeededForItems()`, `costNeededForDocument()`
 - `apps/api/src/common/credit-words.ts`: `CREDIT_WORDS_API`
 - `apps/api/src/common/cron-lock.ts`: `CRON_LOCK_FAMILY`, `type LeaderCronOptions`, `LeaderCron(cronTime, name, options)`
 - `apps/api/src/common/csv.ts`: `CSV_BOM`, `FORMULA_LEAD`, `PLAIN_DECIMAL`, `interface CsvCellOptions`, `csvCell(value, options)`, `csvRow(cells)`
