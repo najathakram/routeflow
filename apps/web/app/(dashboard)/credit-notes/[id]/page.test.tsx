@@ -120,7 +120,7 @@ describe("Credit memo page, refund history (SA-1552 PR5)", () => {
     const summary = (await screen.findByText("Summary")).closest("div")!.parentElement!;
     const row = (label: string) => within(summary).getByText(label).parentElement!;
     expect(row("Applied")).toHaveTextContent("$30.00");
-    expect(row("Paid out")).toHaveTextContent("$40.00");
+    expect(row("Refunded")).toHaveTextContent("$40.00");
     expect(row("Remaining")).toHaveTextContent("$30.00");
     expect(within(summary).getAllByRole("listitem")).toHaveLength(1);
     expect(within(summary).getByRole("listitem")).toHaveTextContent(
@@ -132,9 +132,40 @@ describe("Credit memo page, refund history (SA-1552 PR5)", () => {
     mockCn = { ...baseCn, amountUsed: 25 };
     renderWithProviders(<CreditNoteDetailPage />);
     await screen.findByText("Summary");
-    expect(screen.queryByText("Paid out")).toBeNull();
+    expect(screen.queryByText("Refunded")).toBeNull();
     expect(screen.queryByRole("list", { name: "Refunds" })).toBeNull();
     expect(screen.getByText("Applied").parentElement).toHaveTextContent("$25.00");
+  });
+
+  it("partly applied and partly refunded says both; fully refunded has its own badge word", async () => {
+    mockCn = {
+      ...baseCn,
+      status: "APPLIED",
+      amount: 100,
+      amountUsed: 100,
+      amountApplied: 60,
+      paidOut: 40,
+      refunds: [],
+    };
+    const view = renderWithProviders(<CreditNoteDetailPage />);
+    expect(
+      await screen.findByText("This credit memo has been used: $60.00 applied, $40.00 refunded."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Refunded", { selector: "span" })).toBeNull();
+    view.unmount();
+    mockCn = {
+      ...baseCn,
+      status: "APPLIED",
+      amount: 40,
+      amountUsed: 40,
+      amountApplied: 0,
+      paidOut: 40,
+      refunds: [],
+    };
+    renderWithProviders(<CreditNoteDetailPage />);
+    expect(await screen.findByText("This credit memo has been refunded.")).toBeInTheDocument();
+    expect(screen.getAllByText("Refunded").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Applied", { selector: "span" })).toBeNull();
   });
 
   it("a memo paid out in full says so, not 'applied'", async () => {
@@ -148,7 +179,7 @@ describe("Credit memo page, refund history (SA-1552 PR5)", () => {
       refunds: [],
     };
     renderWithProviders(<CreditNoteDetailPage />);
-    expect(await screen.findByText("This credit memo has been paid out.")).toBeInTheDocument();
+    expect(await screen.findByText("This credit memo has been refunded.")).toBeInTheDocument();
   });
 });
 

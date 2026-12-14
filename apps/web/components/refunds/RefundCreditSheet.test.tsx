@@ -100,14 +100,14 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
     expect(screen.queryByLabelText(/reference/i)).toBeNull();
     pick("CASH");
     expect(
-      screen.getByText("Paid from office cash. This does not change a till drawer."),
+      screen.getByText("Refunded from office cash. This does not change a till drawer."),
     ).toBeTruthy();
     expect(screen.queryByLabelText(/reference/i)).toBeNull();
     pick("CHECK");
     expect((payButton() as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/Enter the check number/)).toBeTruthy();
     expect(
-      screen.getByText(/RouteFlow records this payout\. Write and send the check yourself\./),
+      screen.getByText(/RouteFlow records this refund\. Write and send the check yourself\./),
     ).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Check number (required)"), {
       target: { value: "1042" },
@@ -118,12 +118,12 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
   });
 
   it.each([
-    ["CASH", "Paid from office cash. This does not change a till drawer."],
-    ["CHECK", "RouteFlow records this payout. Write and send the check yourself."],
-    ["ACH", "RouteFlow records this payout. Send the transfer yourself."],
-    ["ZELLE", "RouteFlow records this payout. Send the transfer yourself."],
-    ["CREDIT_CARD", "RouteFlow records this payout. Refund the card on your card terminal."],
-    ["OTHER", "RouteFlow records this payout. Pay the customer yourself."],
+    ["CASH", "Refunded from office cash. This does not change a till drawer."],
+    ["CHECK", "RouteFlow records this refund. Write and send the check yourself."],
+    ["ACH", "RouteFlow records this refund. Send the transfer yourself."],
+    ["ZELLE", "RouteFlow records this refund. Send the transfer yourself."],
+    ["CREDIT_CARD", "RouteFlow records this refund. Refund the card on your card terminal."],
+    ["OTHER", "RouteFlow records this refund. Pay the customer yourself."],
   ])("under Pay by, %s says what RouteFlow does and what you do", (tender, line) => {
     show();
     fireEvent.change(screen.getByLabelText("Pay by"), { target: { value: tender } });
@@ -199,36 +199,36 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
     [
       "REFUND_CREDIT_CHANGED",
       409,
-      /This credit changed while you were looking.*Nothing was paid out/,
+      /This credit changed while you were looking.*Nothing was refunded/,
     ],
     [
       "REFUND_NOT_AVAILABLE",
       409,
-      /frozen, waiting for its payment to clear, void or expired\. Nothing was paid out\. The page now shows/,
+      /frozen, waiting for its payment to clear, void or expired\. Nothing was refunded\. The page now shows/,
     ],
     [
       "IDEMPOTENCY_KEY_CONFLICT",
       409,
-      /This payout was already recorded\. Nothing more was paid out\./,
+      /This refund was already recorded\. Nothing more was refunded\./,
     ],
     [
       "REFUND_NEEDS_PAID_INVOICE",
       409,
-      /can't be paid out until its invoice is paid in full\. Nothing was paid out\. Apply it/,
+      /can't be refunded until its invoice is paid in full\. Nothing was refunded\. Apply it/,
     ],
     [
       "REFUND_PAID_WITH_STORE_CREDIT",
       409,
-      /invoice was paid with credit, so it can't be paid out in money\. Nothing was paid out\. Apply it to an invoice instead/,
+      /invoice was paid with credit, so it can't be refunded in money\. Nothing was refunded\. Apply it to an invoice instead/,
     ],
     [
       "WALK_IN_STORE_CREDIT_REFUSED",
       409,
-      /A walk-in sale's credit can't be paid out in money\. Nothing was paid out\./,
+      /A walk-in sale's credit can't be refunded in money\. Nothing was refunded\./,
     ],
     ["REFUND_REQUEST_INVALID", 400, /Check the amount and the reference/],
     ["REFUND_NOT_PERMITTED", 403, /Ask an admin\./],
-    ["COUNTER_SALE_DAY_CLOSED", 409, /This day is closed, so the money can't be paid out/],
+    ["COUNTER_SALE_DAY_CLOSED", 409, /This day is closed, so this can't be refunded/],
   ])("%s says a plain sentence, never the server text", async (code, status, copy) => {
     mockPost.mockRejectedValue(serverError(status, code));
     show();
@@ -277,5 +277,19 @@ describe("useMayRefundMoney", () => {
     mockDenied = denied as string[];
     renderWithProviders(<Probe />);
     expect(screen.getByText(expected)).toBeTruthy();
+  });
+});
+
+describe("RefundCreditSheet: why Refund is off (R-3329 B6)", () => {
+  it("says what to do under Pay by, and the disabled Refund button points at it", () => {
+    renderWithProviders(<RefundCreditSheet open onClose={jest.fn()} source={source} />);
+    const note = screen.getByText("Choose how you'll pay the customer to continue.");
+    const button = screen.getByRole("button", { name: /^Refund/ });
+    expect(button.getAttribute("aria-describedby")).toBe(note.id);
+    fireEvent.change(screen.getByLabelText("Pay by"), { target: { value: "CASH" } });
+    expect(screen.queryByText("Choose how you'll pay the customer to continue.")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /^Refund/ }).getAttribute("aria-describedby"),
+    ).toBeNull();
   });
 });

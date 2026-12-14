@@ -39,10 +39,34 @@ export function useMayRefundMoney(): boolean {
   return staffMay(role, "REFUND_MONEY", useDeniedGroups());
 }
 
-/** The advance a Money-tab Refund can open the sheet on: the only one that is available with a balance, else null. */
-export function soleRefundableAdvance(
-  advances: readonly AdvancePaymentHistoryRow[] | undefined,
-): AdvancePaymentHistoryRow | null {
-  const open = (advances ?? []).filter((a) => a.available !== false && Number(a.balance) > 0);
-  return open.length === 1 ? open[0] : null;
+/** What the Money tab's Refund does (the sheet is mounted at page level, outside the tabs) (R-3328 / R-3329): one advance and no open credit memo opens the sheet at once. */
+export function useMoneyTabRefund(a: {
+  may: boolean;
+  advances: readonly AdvancePaymentHistoryRow[] | undefined;
+  noteCredit: number;
+  openSheet: (row: AdvancePaymentHistoryRow) => void;
+  toBilling: () => void;
+}) {
+  const open = (a.advances ?? []).filter((x) => x.available !== false && Number(x.balance) > 0);
+  const direct = open.length === 1 && a.noteCredit <= 0 ? open[0] : null;
+  return {
+    label: direct ? "Refund" : "Refund a credit\u2026",
+    // Memos are refunded from each memo's page; the button is only for advances.
+    onClick:
+      !a.may || open.length === 0
+        ? undefined
+        : () => {
+            if (direct) return a.openSheet(direct);
+            a.toBilling();
+            // the Billing tab mounts on the next commit: land on the list the person chooses from
+            setTimeout(() => {
+              const h = [...document.querySelectorAll("h1,h2,h3,h4")].find(
+                (e) => e.textContent?.trim() === "Advance payments",
+              ) as HTMLElement | undefined;
+              h?.setAttribute("tabindex", "-1");
+              h?.focus();
+            }, 0);
+          },
+    memoNote: a.may && a.noteCredit > 0,
+  };
 }

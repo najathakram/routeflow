@@ -1,5 +1,6 @@
 // ─── Buyer portal (wave E / imp-10b) ────────────────────────────────────────────
 
+import type { AccountStatementRefund } from "./statement";
 import type {
   AuthorizationSource,
   AuthorizationStatus,
@@ -132,6 +133,8 @@ export interface BuyerStatement {
    *  Their `remaining` sums to `availableCredit` unless `creditItemsTruncated`. Absent on older servers. */
   creditItems?: BuyerCreditItem[];
   creditItemsTruncated?: boolean;
+  /** PR5 (owner Q4): refunds paid in the last 30 days, one line each, no staff name. Absent on older servers. */
+  recentRefunds?: AccountStatementRefund[];
   pendingOrdersAmount: number;
   /** Lifetime billed total (every non-DRAFT, non-VOID invoice), summed by the
    *  DATABASE over the whole history — never a reduce over the capped

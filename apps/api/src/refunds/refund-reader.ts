@@ -69,7 +69,7 @@ const WITH_CUSTOMER = { customer: { select: { id: true, businessName: true } } }
 export async function paidPayoutsInWindow(
   db: any,
   tenantId: string,
-  w: { from: Date; to: Date; registerKey?: string },
+  w: { from: Date; to: Date; registerKey?: string; customerId?: string },
 ): Promise<PaidPayout[]> {
   return db.customerRefund.findMany({
     where: {
@@ -78,6 +78,7 @@ export async function paidPayoutsInWindow(
       sourceKind: { in: ["ADVANCE", "CREDIT_NOTE"] },
       refundedAt: { gte: w.from, lt: w.to },
       ...(w.registerKey ? { registerKey: w.registerKey } : {}),
+      ...(w.customerId ? { customerId: w.customerId } : {}),
     },
     include: WITH_CUSTOMER,
     orderBy: [{ refundedAt: "desc" }, { id: "asc" }],

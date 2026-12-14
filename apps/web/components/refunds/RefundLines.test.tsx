@@ -2,8 +2,9 @@ import * as React from "react";
 import { render, screen } from "@testing-library/react";
 import type { RefundHistoryLine } from "@routeflow/types";
 import { RefundLines } from "./RefundLines";
-import { soleRefundableAdvance } from "@/lib/api/refunds";
-import { refundHow, refundLineText } from "@/lib/refund-line";
+import { useMoneyTabRefund } from "@/lib/api/refunds";
+import { refundHow } from "@routeflow/types";
+import { refundLineText } from "@/lib/refund-line";
 
 // A tenant west of UTC: 03:30Z on Dec 15 is still the evening of Dec 14 for the business.
 jest.mock("@/lib/tenant-timezone", () => ({
@@ -64,13 +65,63 @@ describe("SA-1552 PR5: one line per refund", () => {
   });
 });
 
-describe("soleRefundableAdvance (the Money tab's Refund)", () => {
+describe("useMoneyTabRefund (R-3328 / R-3329)", () => {
   const adv = (id: string, balance: number, available = true) =>
     ({ id, balance, available }) as never;
-  it("opens only when exactly one advance is available with a balance", () => {
-    expect(soleRefundableAdvance([adv("a", 5), adv("b", 0), adv("c", 9, false)])?.id).toBe("a");
-    expect(soleRefundableAdvance([adv("a", 5), adv("b", 6)])).toBeNull();
-    expect(soleRefundableAdvance([])).toBeNull();
-    expect(soleRefundableAdvance(undefined)).toBeNull();
+  const run = (advances: unknown[], noteCredit: number, may = true) => {
+    const openSheet = jest.fn();
+    const toBilling = jest.fn();
+    let out: ReturnType<typeof useMoneyTabRefund> | undefined;
+    const Probe = () => {
+      out = useMoneyTabRefund({
+        may,
+        advances: advances as never,
+        noteCredit,
+        openSheet,
+        toBilling,
+      });
+      return null;
+    };
+    render(<Probe />);
+    return { out: out!, openSheet, toBilling };
+  };
+
+  it("one advance and no open credit memo opens the sheet on it", () => {
+    const r = run([adv("a", 5), adv("b", 0), adv("c", 9, false)], 0);
+    expect(r.out.label).toBe("Refund");
+    r.out.onClick?.();
+    expect(r.openSheet).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }));
+    expect(r.toBilling).not.toHaveBeenCalled();
+    expect(r.out.memoNote).toBe(false);
+  });
+
+  it("one advance plus an open credit memo goes to Billing, says so, and points at the memos", () => {
+    jest.useFakeTimers();
+    document.body.innerHTML = "<h3>Advance payments</h3>";
+    const r = run([adv("a", 5)], 50);
+    expect(r.out.label).toBe("Refund a credit\u2026");
+    r.out.onClick?.();
+    jest.runAllTimers();
+    expect(r.toBilling).toHaveBeenCalledTimes(1);
+    expect(r.openSheet).not.toHaveBeenCalled();
+    expect(document.activeElement?.textContent).toBe("Advance payments");
+    expect(r.out.memoNote).toBe(true);
+    jest.useRealTimers();
+  });
+
+  it("several advances go to Billing", () => {
+    const r = run([adv("a", 5), adv("b", 6)], 0);
+    expect(r.out.label).toBe("Refund a credit\u2026");
+    r.out.onClick?.();
+    expect(r.toBilling).toHaveBeenCalledTimes(1);
+  });
+
+  it("memos only: no button, only the pointer; no advance, or no right to refund: nothing", () => {
+    const memos = run([], 50);
+    expect(memos.out.onClick).toBeUndefined();
+    expect(memos.out.memoNote).toBe(true);
+    const none = run([adv("a", 5)], 50, false);
+    expect(none.out.onClick).toBeUndefined();
+    expect(none.out.memoNote).toBe(false);
   });
 });

@@ -16,7 +16,7 @@ import {
   statementShape,
 } from "@/lib/account-statement-display";
 import { useBackToClose } from "@/lib/use-back-to-close";
-import { refundHow } from "@/lib/refund-line";
+import { refundHow } from "@routeflow/types";
 import { StatementPrintButton } from "./StatementPrintButton";
 import { StatementEmailButton } from "./StatementEmailButton";
 import {

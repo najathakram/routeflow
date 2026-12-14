@@ -36,6 +36,7 @@ import { EditCreditNoteModal } from "./_components/EditCreditNoteModal";
 import { VoidCreditNoteDialog } from "./_components/VoidCreditNoteDialog";
 import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
 import { RefundLines } from "@/components/refunds/RefundLines";
+import { appliedMemoWords } from "@/lib/refund-line";
 import { useMayRefundMoney } from "@/lib/api/refunds";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 
@@ -233,6 +234,10 @@ export default function CreditNoteDetailPage() {
   }
 
   const status = cn.status;
+  const words =
+    status === "APPLIED"
+      ? appliedMemoWords(cn.paidOut, cn.amountApplied)
+      : { badge: null, sentence: "" };
 
   // P5-13: remaining balance + expiry — canonical predicate mirrors the API's
   // `amount - amountUsed` / computed-expiry filter. Applying is gated on !isExpired
@@ -283,7 +288,7 @@ export default function CreditNoteDetailPage() {
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-2xl font-bold text-navy">{cn.creditNoteNumber}</h2>
-          <Badge status={status} />
+          <Badge status={status} label={words.badge ?? undefined} />
           {cn.autoApplied && (
             <span className="inline-flex items-center gap-1 rounded-full bg-brand-500/10 px-2 py-0.5 text-[11px] font-medium text-brand-600">
               <Zap className="h-3 w-3" /> Auto-applied
@@ -364,11 +369,7 @@ export default function CreditNoteDetailPage() {
 
           {(status === "APPLIED" || status === "VOID") && (
             <span className="text-sm italic text-navy/70">
-              {status === "APPLIED"
-                ? (cn.paidOut ?? 0) > 0 && (cn.amountApplied ?? 0) <= 0.001
-                  ? "This credit memo has been paid out."
-                  : "This credit memo has been applied."
-                : "This credit memo is void."}
+              {status === "APPLIED" ? words.sentence : "This credit memo is void."}
             </span>
           )}
         </div>
@@ -474,7 +475,7 @@ export default function CreditNoteDetailPage() {
               <div className="flex justify-between">
                 <dt className="text-navy/70">Status</dt>
                 <dd>
-                  <Badge status={status} />
+                  <Badge status={status} label={words.badge ?? undefined} />
                 </dd>
               </div>
               <div className="flex justify-between">
@@ -487,7 +488,7 @@ export default function CreditNoteDetailPage() {
               </div>
               {(cn.paidOut ?? 0) > 0 && (
                 <div className="flex justify-between">
-                  <dt className="text-navy/70">Paid out</dt>
+                  <dt className="text-navy/70">Refunded</dt>
                   <dd className="text-navy">{fmt(cn.paidOut ?? 0)}</dd>
                 </div>
               )}

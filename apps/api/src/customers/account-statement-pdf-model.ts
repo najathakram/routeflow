@@ -1,5 +1,5 @@
 import { fmtPdfMoney } from "../common/pdf-money";
-import type { AccountStatement, PaymentMethod } from "@routeflow/types";
+import { refundHow, type AccountStatement, type PaymentMethod } from "@routeflow/types";
 import { fmtPdfDate } from "../common/pdf-date";
 import type { StatementSectionKey } from "@routeflow/types";
 import type { StatementActivityView, StatementView } from "./statement-view";
@@ -288,14 +288,7 @@ export function buildAccountStatementPdfModel(
     refunds: (past || activity ? [] : (s.recentRefunds ?? [])).map((r, idx) => ({
       key: `${r.date}-${idx}`,
       date: fmtPdfDate(r.date),
-      what: [
-        r.tender === "CASH"
-          ? "Refunded in cash"
-          : `Refunded by ${methodWords(r.tender ?? "").toLowerCase()}`,
-        r.reference,
-      ]
-        .filter(Boolean)
-        .join(" "),
+      what: `Refunded ${refundHow(r.tender, r.reference)}`,
       amount: fmtMoney(r.amount),
     })),
     paymentsNote:

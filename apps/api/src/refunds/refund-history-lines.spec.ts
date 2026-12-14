@@ -12,6 +12,8 @@ import { loadAdvanceHistory } from "../customers/advance-history";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { paidOutOf, refundHistoryOf } from "./refund-reader";
+import { refundHow } from "@routeflow/types";
+import { buildAccountStatementPdfModel } from "../customers/account-statement-pdf-model";
 
 const T = "t-acme";
 const row = (o: Record<string, unknown>) => ({
@@ -176,7 +178,6 @@ describe("account statement refund lines (staff and portal share the read)", () 
         ...row({ refundedAt: new Date("2026-12-15T03:30:00Z") }),
         customer: { id: "cust-1", businessName: "Acme" },
       },
-      { ...row({ id: "r-other" }), customer: { id: "cust-2", businessName: "Other" } },
     ]);
     const s = await buildAccountStatement(
       prisma as any,
@@ -187,6 +188,8 @@ describe("account statement refund lines (staff and portal share the read)", () 
     expect(s.recentRefunds).toEqual([
       { date: "2026-12-14", amount: 40, tender: "CHECK", reference: "1042" },
     ]);
+    // the customer filter is in the query, not in code
+    expect(prisma.customerRefund.findMany.mock.calls[0][0].where.customerId).toBe("cust-1");
     expect(JSON.stringify(s.recentRefunds)).not.toMatch(/Pat|paidById/);
     expect(s.openBalance).toBe(0);
   });
@@ -204,5 +207,32 @@ describe("account statement refund lines (staff and portal share the read)", () 
       { staff: true },
     );
     expect(s.recentRefunds).toEqual([]);
+  });
+});
+
+describe("PDF and web say a refund in the same words (R-3329 B3)", () => {
+  it.each([
+    ["CHECK", "1042", "by check 1042"],
+    ["CASH", null, "in cash"],
+    ["CREDIT_CARD", "x9", "by card x9"],
+    ["OTHER", null, "by other payment"],
+    [null, null, "by other payment"],
+  ])("%s %s -> %s", (tender, reference, how) => {
+    expect(refundHow(tender, reference)).toBe(how);
+    const model = buildAccountStatementPdfModel({
+      asOf: "2026-12-14",
+      customer: { id: "c", businessName: "Acme" },
+      openBalance: 0,
+      overdue: 0,
+      creditAvailable: 0,
+      afterCredit: 0,
+      waitingToClear: 0,
+      openInvoices: [],
+      recentPayments: [],
+      recentPaymentsTruncated: false,
+      recentRefunds: [{ date: "2026-12-14", amount: 40, tender, reference }],
+      credits: [],
+    });
+    expect(model.refunds[0].what).toBe(`Refunded ${how}`);
   });
 });

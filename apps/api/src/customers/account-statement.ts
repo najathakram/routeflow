@@ -54,6 +54,42 @@ export const STATEMENT_RECENT_DAYS = 30;
 /** The payments list is cut here, newest first; `recentPaymentsTruncated` says when rows were left out. */
 export const STATEMENT_RECENT_PAYMENTS = 50;
 
+/** The customer a statement reads. `tenantId` is required so a caller that forgets it fails the type check (R-3328). */
+export type StatementCustomer = {
+  id: string;
+  businessName: string;
+  tenantId: string | null;
+  email?: string | null;
+};
+
+/** Local midnight of the tenant's day 30 back, as a real instant, so the window holds across a clock change. */
+const statementSince = (now: Date, zone: string | null): Date =>
+  startOfLocalDay(
+    calendarDateFromIso(addCalendarDays(startOfCalendarDay(now, zone), -STATEMENT_RECENT_DAYS)),
+    zone,
+  );
+
+/** PR5 (owner Q4): one line per PAID refund of this customer in the 30-day window, in the tenant's day, no staff name. */
+export async function recentRefundsOf(
+  prisma: PrismaService,
+  customer: StatementCustomer,
+  now: Date,
+  zone: string | null,
+): Promise<AccountStatementRefund[]> {
+  if (!customer.tenantId) return [];
+  const rows = await paidPayoutsInWindow(prisma.forTenant(), customer.tenantId, {
+    from: statementSince(now, zone),
+    to: new Date(now.getTime() + 1),
+    customerId: customer.id,
+  });
+  return rows.map((r) => ({
+    date: tenantTodayDay(zone, r.refundedAt),
+    amount: roundMoney(Number(r.amount)),
+    tender: r.tender,
+    reference: r.reference,
+  }));
+}
+
 const isoOf = (d: Date | string): string => (d instanceof Date ? d : new Date(d)).toISOString();
 
 /**
@@ -62,18 +98,14 @@ const isoOf = (d: Date | string): string => (d instanceof Date ? d : new Date(d)
  */
 export async function buildAccountStatement(
   prisma: PrismaService,
-  customer: { id: string; businessName: string; email?: string | null; tenantId?: string | null },
+  customer: StatementCustomer,
   opts: { staff: boolean; now?: Date },
 ): Promise<AccountStatement> {
   // One clock per statement: asOf, daysLate, overdue, openBalance and the window all read this instant (A-3).
   const now = opts.now ?? new Date();
   const zone = await tenantTimeZone(prisma);
   const tenantDay = tenantTodayDay(zone, now);
-  // Local midnight of the tenant's day 30 back, as a real instant, so the window holds across a clock change.
-  const since = startOfLocalDay(
-    calendarDateFromIso(addCalendarDays(startOfCalendarDay(now, zone), -STATEMENT_RECENT_DAYS)),
-    zone,
-  );
+  const since = statementSince(now, zone);
 
   const [invoices, creditNotes, advances, payments] = await Promise.all([
     prisma.forTenant().invoice.findMany({
@@ -132,20 +164,7 @@ export async function buildAccountStatement(
 
   // PR5 (owner Q4): one line per PAID refund in the same 30-day window, dated in the tenant zone. A payout leaves the credit
   // (creditAvailable above already nets it) and never the receivable, so no balance figure moves.
-  const refundRows = customer.tenantId
-    ? (
-        await paidPayoutsInWindow(prisma.forTenant(), customer.tenantId, {
-          from: since,
-          to: new Date(now.getTime() + 1),
-        })
-      ).filter((r) => r.customer.id === customer.id)
-    : [];
-  const recentRefunds: AccountStatementRefund[] = refundRows.map((r) => ({
-    date: tenantTodayDay(zone, r.refundedAt),
-    amount: roundMoney(Number(r.amount)),
-    tender: r.tender,
-    reference: r.reference,
-  }));
+  const recentRefunds = await recentRefundsOf(prisma, customer, now, zone);
 
   const cutoff = overdueCutoff(now, zone);
   const openBalance = statementOutstandingAmount(invoices, zone, now);

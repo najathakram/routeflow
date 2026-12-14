@@ -70,7 +70,7 @@ describe("CustomerMoneyOverview: Refund next to Total credit (SA-1552 PR5)", () 
         statementFailed={false}
         onViewInvoices={jest.fn()}
         onViewBilling={jest.fn()}
-        onRefund={onRefund}
+        refund={onRefund ? { label: "Refund", onClick: onRefund, memoNote: false } : undefined}
       />,
     );
 

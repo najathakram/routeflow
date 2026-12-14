@@ -20,23 +20,25 @@ const LABEL = "mb-1.5 block text-sm font-medium text-navy/80";
 
 /** The till is closed for the day: a payout has no "record it with today's date" way out, so it says its own sentence. */
 const PAYOUT_DAY_CLOSED_COPY =
-  "This day is closed, so the money can't be paid out now. Try again tomorrow.";
+  "This day is closed, so this can't be refunded now. Try again tomorrow.";
 /** The same key came back: an earlier send of this payout already landed (IDEMPOTENCY_KEY_CONFLICT is shared, so this copy stays here). */
-const PAYOUT_ALREADY_RECORDED_COPY = "This payout was already recorded. Nothing more was paid out.";
+const PAYOUT_ALREADY_RECORDED_COPY = "This refund was already recorded. Nothing more was refunded.";
 const SHEET_CODE_COPY: Record<string, string> = {
   COUNTER_SALE_DAY_CLOSED: PAYOUT_DAY_CLOSED_COPY,
   IDEMPOTENCY_KEY_CONFLICT: PAYOUT_ALREADY_RECORDED_COPY,
   [API_ERROR_CODES.REFUND_NEEDS_PAID_INVOICE]:
-    "This credit memo can't be paid out until its invoice is paid in full. Nothing was paid out. Apply it to an invoice instead.",
+    "This credit memo can't be refunded until its invoice is paid in full. Nothing was refunded. Apply it to an invoice instead.",
   [API_ERROR_CODES.REFUND_PAID_WITH_STORE_CREDIT]:
-    "This credit memo's invoice was paid with credit, so it can't be paid out in money. Nothing was paid out. Apply it to an invoice instead.",
+    "This credit memo's invoice was paid with credit, so it can't be refunded in money. Nothing was refunded. Apply it to an invoice instead.",
   [API_ERROR_CODES.WALK_IN_STORE_CREDIT_REFUSED]:
-    "A walk-in sale's credit can't be paid out in money. Nothing was paid out.",
+    "A walk-in sale's credit can't be refunded in money. Nothing was refunded.",
 };
 
-const RECORDS = "RouteFlow records this payout.";
+/** Why Refund is off while nothing is picked; the Refund button points at it too (screen readers). */
+const PICK_TENDER_COPY = "Choose how you'll pay the customer to continue.";
+const RECORDS = "RouteFlow records this refund.";
 const TENDER_NOTE: Record<SelectablePaymentMethod, string> = {
-  CASH: "Paid from office cash. This does not change a till drawer.",
+  CASH: "Refunded from office cash. This does not change a till drawer.",
   CHECK: `${RECORDS} Write and send the check yourself.`,
   ACH: `${RECORDS} Send the transfer yourself.`,
   ZELLE: `${RECORDS} Send the transfer yourself.`,
@@ -153,7 +155,12 @@ export function RefundCreditSheet({
           <Button variant="secondary" onClick={onClose} disabled={pay.isPending}>
             Cancel
           </Button>
-          <Button onClick={submit} loading={pay.isPending} disabled={!ready}>
+          <Button
+            onClick={submit}
+            loading={pay.isPending}
+            disabled={!ready}
+            aria-describedby={tender === "" ? "refund-tender-note" : undefined}
+          >
             {validAmount ? `Refund ${fmt(value)}` : "Refund"}
           </Button>
         </div>
@@ -208,7 +215,7 @@ export function RefundCreditSheet({
             ))}
           </select>
           <p id="refund-tender-note" className="mt-1 text-xs text-navy/70">
-            {tender ? TENDER_NOTE[tender] : ""}
+            {tender ? TENDER_NOTE[tender] : PICK_TENDER_COPY}
           </p>
         </div>
         {needsReference && (
@@ -227,7 +234,7 @@ export function RefundCreditSheet({
             />
             {referenceMissing && (
               <p id="refund-reference-hint" className="mt-1 text-xs text-navy/70">
-                Enter the {refLabel.toLowerCase()} so this payout can be traced.
+                Enter the {refLabel.toLowerCase()} so this refund can be traced.
               </p>
             )}
           </div>
