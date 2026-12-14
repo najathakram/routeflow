@@ -630,6 +630,21 @@ describe("FollowUpView collector (W-1985)", () => {
     expect(mockToast).toHaveBeenLastCalledWith({ title: "Collector removed.", variant: "success" });
   });
 
+  it("a lost race (409) shows the screen sentence, not the generic conflict text", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    fireEvent.change(screen.getAllByLabelText("Collector for Customer c1")[0], {
+      target: { value: "s2" },
+    });
+    mockSetCollector.mock.calls
+      .at(-1)?.[1]
+      .onError(Object.assign(new Error("x"), { response: { status: 409, data: {} } }));
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Someone else just changed this collector. The list is updated: pick again.",
+      variant: "error",
+    });
+  });
+
   it("a collector no longer on the staff list reads Former staff", () => {
     mockWorklist = {
       rows: [wl("a", "c1", { collectorUserId: "gone" })],

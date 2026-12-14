@@ -73,7 +73,10 @@ export function useSetCollector() {
       apiClient
         .put(`/collections/customers/${customerId}/collector`, { collectorUserId })
         .then((r) => r.data),
-    onSuccess: () => {
+    // The screen shows its own sentence for a lost race (the picker's onError), not the app-wide toast.
+    meta: { localErrorToast: true },
+    // Success or error (a 409 means the row is stale): reload both lists.
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["collections", "follow-up"] });
       void qc.invalidateQueries({ queryKey: ["invoices"] });
     },

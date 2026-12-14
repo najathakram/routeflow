@@ -319,7 +319,7 @@ export class FollowUpService {
       });
       if (swapped.count === 0)
         throw new ConflictException(
-          "Someone else just changed this collector. Refresh and try again.",
+          "Someone else just changed this collector. The list is updated: pick again.",
         );
       await tx.collectionEntry.create({
         data: {

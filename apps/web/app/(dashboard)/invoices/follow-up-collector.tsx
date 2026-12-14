@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useSetCollector } from "@/lib/api/follow-up";
 import { useAllUsers, type AppUser } from "@/lib/api/users";
 import { useReadOnlyRefusal } from "@/lib/read-only-gate";
@@ -89,6 +90,14 @@ export function CollectorPicker({
                 toast({
                   title: next ? `Collector set to ${nameOf(next)}.` : "Collector removed.",
                   variant: "success",
+                }),
+              onError: (err) =>
+                toast({
+                  title: genericToastCopy(
+                    err,
+                    "Someone else just changed this collector. The list is updated: pick again.",
+                  ),
+                  variant: "error",
                 }),
             },
           );
