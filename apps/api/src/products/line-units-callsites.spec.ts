@@ -185,6 +185,9 @@ const NON_WRITERS = new Set([
   // W-1998: the invoiced-sales reader reads the live pack ONLY as the `toPieces` fallback for a LEGACY boxed invoice
   // line with no own snapshot. Read-only figure (`pieces`): no line, no write.
   "common/invoiced-sales.ts",
+  // W-1483 P4b-2: the landed-cost k read takes the live pack only as the same `toPieces` fallback for a legacy boxed
+  // invoice line. Read-only piece count: no line, no write.
+  "inventory/landed-cost-posting.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");

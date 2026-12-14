@@ -90,6 +90,10 @@ const UNAUDITED: Record<string, [number, string]> = {
     "applyStockMovements itself: the shared stock-movement writer (createManyAndReturn)",
   ],
   "src/inventory/b562-repair/d2-runner.ts": [1, "calls applyD2InTx (d2-repair cost-basis writer)"],
+  "src/inventory/landed-cost-posting.ts": [
+    1,
+    "landed-cost posting core (W-1483 P4b-2): the LANDED_COST row via applyStockMovements; no route yet, the P4b-3 Post and void routes write the audit row once per charge",
+  ],
   "src/orders/order-stock.ts": [
     2,
     "order stock settle/decrement: stock movements via applyStockMovements",

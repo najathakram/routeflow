@@ -2383,6 +2383,14 @@ export class VendorBillsService {
         await setStockLockTimeout(tx); // SA-767 R6: bound the bill row lock wait too
         await this.lockBillAndAssertReceiptState(tx, bill, true);
         await assertBillHasNoLiveCharges(tx, this.prisma.getTenantId() as string, id); // W-1483 P4a-2
+        if (bill.purchaseOrderId) {
+          // SA-1540 A3 D4: this branch is PO-less today (needsReversal); the guard keeps it so if that changes.
+          await assertPoHasNoPostedCharges(
+            tx,
+            this.prisma.getTenantId() as string,
+            bill.purchaseOrderId,
+          );
+        }
         await this.inventory.lockProducts(tx, this.productIdsOf(bill.items));
         // B846 sibling (SA-808 §5): the same append-only reversal revertToDraft writes — one signed
         // PURCHASE row per live receipt row, dated by documentStockDate (the tobacco filing sums

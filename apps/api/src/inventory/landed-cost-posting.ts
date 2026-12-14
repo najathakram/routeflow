@@ -2,7 +2,7 @@ import { randomUUID } from "crypto";
 import { ConflictException } from "@nestjs/common";
 import { MovementType, Prisma, type PurchaseOrderChargePostingMode } from "@prisma/client";
 import {
-  allocateCentsLargestRemainder,
+  MoneyInvariantError,
   floorLandedReversal,
   splitLandedShare,
   roundMoney,
@@ -24,7 +24,7 @@ import { documentStockDate } from "./stock-write-date";
  * Pieces are 3-dp numbers; the integer-weight helpers take them x1000 (same ratios, so the same cents).
  */
 type Tx = Prisma.TransactionClient;
-const ORDER_REF = orderStockReference("");
+// orderStockReference is called at use, never at module load: order-stock imports back into inventory (a cycle).
 const w = (pieces: number): number => Math.round(pieces * 1000);
 const p3 = (n: number): number => Math.round(n * 1000) / 1000;
 const dollars = (cents: number): number => cents / 100 + 0;
@@ -96,14 +96,19 @@ export async function assertLandedPeriodOpen(
   }
 }
 
+/** The PurchaseOrder row lock (re-entrant in one tx); always before any product lock. */
+async function lockPo(tx: Tx, tenantId: string, poId: string): Promise<void> {
+  await setStockLockTimeout(tx);
+  await tx.$executeRaw`SELECT id FROM "PurchaseOrder" WHERE id = ${poId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+}
+
 /** A3 D4: under the PO lock, a PO with a live (forward, unreversed) posting refuses edits that move its stock. */
 export async function assertPoHasNoPostedCharges(
   tx: Tx,
   tenantId: string,
   poId: string,
 ): Promise<void> {
-  await setStockLockTimeout(tx);
-  await tx.$executeRaw`SELECT id FROM "PurchaseOrder" WHERE id = ${poId} AND "tenantId" = ${tenantId} FOR UPDATE`;
+  await lockPo(tx, tenantId, poId);
   const live = await tx.purchaseOrderChargePosting.count({
     where: {
       tenantId,
@@ -132,7 +137,7 @@ export interface PlanFacts {
 }
 export interface PlanLine {
   allocationId: string;
-  /** Signed whole cents: negative = a reversal. */
+  /** Signed whole-cent dollars: negative = a reversal. */
   allocated: number;
   qtyReceived: number;
   /** D5: arriving minus damaged. */
@@ -146,8 +151,6 @@ export interface PlannedLine {
   toStock: number;
   toOpenOrders: number;
   toCogs: number;
-  /** D1: the part of toCogs for the k pieces; it also rides the ledger value. */
-  kShare: number;
   mode: PurchaseOrderChargePostingMode;
   received: number;
   alreadyInvoiced: number;
@@ -156,7 +159,8 @@ export interface PlannedLine {
 /**
  * §3.5 with A3 D1 and D5, pure. `lines` are one product's lines, NEWEST receipt first. A waterfall hands the
  * not-yet-costed pieces (stock − k + open orders) to lines newest first, each capped by its accepted pieces after the
- * later receipts; the k pieces come next in the same order. Damaged pieces stay in the line's costed weight (toCogs).
+ * later receipts. Damaged pieces stay in the line's costed weight (toCogs). D1 ledger value, once per product (R-3310
+ * M1): every piece in stock at E rises by p = toStock / (stock − k), so the row carries toStock × stock / (stock − k).
  */
 export function planLandedProduct(
   f: PlanFacts,
@@ -164,16 +168,11 @@ export function planLandedProduct(
 ): { lines: PlannedLine[]; costValue: number } {
   const stock = Math.max(0, f.inStock);
   const nycTotal = Math.max(0, stock - f.k) + f.openOrderPieces;
-  const heldTotal = stock + f.openOrderPieces;
   let nycTaken = 0;
-  let heldTaken = 0;
-  let valueCents = 0;
+  let toStockCents = 0;
   const planned = lines.map((l) => {
     const nyc = p3(Math.min(Math.max(nycTotal - l.laterPieces - nycTaken, 0), l.accepted));
-    const held = p3(Math.min(Math.max(heldTotal - l.laterPieces - heldTaken, 0), l.accepted));
     nycTaken += nyc;
-    heldTaken += held;
-    const kLine = Math.max(0, held - nyc);
     const split = splitLandedShare({
       allocated: l.allocated,
       notYetCostedPieces: w(nyc),
@@ -183,23 +182,19 @@ export function planLandedProduct(
       standard: f.standard,
       ledgerGap: f.ledgerGap,
     });
-    const rest = Math.max(0, l.qtyReceived - nyc - kLine);
-    const kAbs =
-      split.mode === "CAPITALISED" && kLine > 0
-        ? allocateCentsLargestRemainder(Math.abs(split.toCogs), [w(kLine), w(rest)])[0]
-        : 0;
-    const kShare = split.toCogs < 0 ? -kAbs : kAbs;
-    valueCents += cents(split.toStock) + cents(kShare);
+    toStockCents += cents(split.toStock);
     return {
       allocationId: l.allocationId,
       allocated: l.allocated,
       ...split,
-      kShare: kShare + 0,
       received: l.accepted,
       alreadyInvoiced: p3(Math.max(0, l.accepted - nyc)),
     };
   });
-  return { lines: planned, costValue: dollars(valueCents) };
+  const free = Math.max(0, stock - f.k);
+  const toStock = dollars(toStockCents);
+  const costValue = free > 0 && f.k > 0 ? roundMoney((toStock * stock) / free) : toStock;
+  return { lines: planned, costValue: costValue + 0 };
 }
 
 /**
@@ -234,7 +229,7 @@ async function readAt(
     Number(
       (
         await tx.stockMovement.aggregate({
-          where: { productId, ...where },
+          where: { tenantId, productId, ...where },
           _sum: { quantity: true },
         })
       )._sum.quantity ?? 0,
@@ -242,20 +237,28 @@ async function readAt(
   const inStock = await sum({ effectiveAt: { lte: at } });
   const ledgerGap = !new Prisma.Decimal(product.currentStock).eq(await sum({}));
 
-  // One grouped read of the product's order SALE rows up to `at`: pieces out per order.
-  const sales = await tx.stockMovement.groupBy({
-    by: ["reference"],
-    where: {
-      productId,
-      type: MovementType.SALE,
-      reference: { startsWith: ORDER_REF },
-      effectiveAt: { lte: at },
-    },
-    _sum: { quantity: true },
-  });
+  // The product's order SALE rows, grouped per order: pieces out up to `at`, and (any time) which orders have any.
+  // R-3311 M1: an order with no ORDER: row (before B562) never moved stock on the ledger, so it is never k.
+  const saleGroups = (effectiveAt?: { lte: Date }) =>
+    tx.stockMovement.groupBy({
+      by: ["reference"],
+      where: {
+        tenantId,
+        productId,
+        type: MovementType.SALE,
+        reference: { startsWith: orderStockReference("") },
+        ...(effectiveAt ? { effectiveAt } : {}),
+      },
+      _sum: { quantity: true },
+    });
+  const orderOf = (ref: string | null) => String(ref).slice(orderStockReference("").length);
   const outByOrder = new Map(
-    sales.map((s) => [String(s.reference).slice(ORDER_REF.length), -Number(s._sum.quantity ?? 0)]),
+    (await saleGroups({ lte: at })).map((s) => [
+      orderOf(s.reference),
+      Math.max(0, -Number(s._sum.quantity ?? 0)),
+    ]),
   );
+  const ledgerOrders = new Set((await saleGroups()).map((s) => orderOf(s.reference)));
   // census: N/A (pieces of the product on live invoices before E; reads qty, no money)
   const invoices = await tx.invoice.findMany({
     where: {
@@ -263,6 +266,7 @@ async function readAt(
       status: REAL_INVOICE_STATUSES,
       issueDate: { lt: at },
       orderId: { not: null },
+      items: { some: { productId } },
     },
     select: {
       orderId: true,
@@ -287,10 +291,11 @@ async function readAt(
   }
   let k = 0;
   for (const [orderId, pcs] of invoiced)
-    k += Math.max(0, pcs - Math.max(0, outByOrder.get(orderId) ?? 0));
+    if (ledgerOrders.has(orderId)) k += Math.max(0, pcs - (outByOrder.get(orderId) ?? 0));
+  // R-3310 S3: an order's pieces out but not invoiced before E are open, once, whether or not part is invoiced.
   let openOrderPieces = 0;
   for (const [orderId, out] of outByOrder)
-    if (!invoiced.has(orderId)) openOrderPieces += Math.max(0, out);
+    openOrderPieces += Math.max(0, out - (invoiced.get(orderId) ?? 0));
 
   const items = await tx.purchaseOrderItem.findMany({
     where: { poId: po.id, productId },
@@ -302,6 +307,24 @@ async function readAt(
       },
     },
   });
+  if (!items.length)
+    throw new Error("postLandedProduct: the product has no line on this purchase order");
+  // R-3311 M2: a line received before PO receipts existed (2026-11-24, no backfill) dates from this PO's own PURCHASE rows.
+  const ownLast = items.some((i) => !i.receiptLines.length)
+    ? (
+        await tx.stockMovement.aggregate({
+          where: {
+            tenantId,
+            productId,
+            type: MovementType.PURCHASE,
+            reference: po.poNumber,
+            quantity: { gt: 0 },
+            effectiveAt: { lte: at },
+          },
+          _max: { effectiveAt: true },
+        })
+      )._max.effectiveAt
+    : null;
   const lines = items.map((i) => {
     const rl = i.receiptLines;
     const last = rl
@@ -313,11 +336,12 @@ async function readAt(
       accepted: rl.length
         ? p3(rl.reduce((a, r) => a + Number(r.qtyArriving) - Number(r.qtyDamaged), 0))
         : Number(i.qtyReceived),
-      lastAt: last.length ? Math.max(...last) : 0,
+      lastAt: last.length ? Math.max(...last) : (ownLast?.getTime() ?? 0),
     };
   });
   const others = await tx.stockMovement.findMany({
     where: {
+      tenantId,
       productId,
       type: MovementType.PURCHASE,
       effectiveAt: { lte: at, gt: new Date(Math.min(...lines.map((l) => l.lastAt))) },
@@ -345,6 +369,9 @@ async function readAt(
  * The ONE write per product, in the caller's tx after VendorBill -> PurchaseOrder locks: product lock, reads as of `at`,
  * the split, at most one LANDED_COST row (through `applyStockMovements`), one posting row per allocation, then the
  * caller's back-dated replay. `reverses` maps an allocation to the posting it reverses (amounts then negative).
+ * Locks: the PO row (re-entrant, R-3311 S1), then the chunk's products in rank order in ONE statement (S2: P4b-3 passes
+ * `chunkProductIds`, so a chunk never locks product by product). A forward value that stock on hand cannot take (no
+ * stock now, or no known average; R-3310 M2) writes no ledger row: its toStock goes to toCogs in the same posting.
  * An allocation that already has its posting (or its reversal) is skipped, so a second call writes nothing.
  */
 export async function postLandedProduct(
@@ -358,11 +385,13 @@ export async function postLandedProduct(
     calendarDay: Date;
     userId: string | null;
     reverses?: Map<string, string>;
+    chunkProductIds?: string[];
     replay: (tx: Tx, productId: string) => Promise<unknown>;
   },
 ) {
   const { tenantId, productId, at } = p;
-  await lockProductsForStock(tx, tenantId, [productId]);
+  await lockPo(tx, tenantId, p.po.id);
+  await lockProductsForStock(tx, tenantId, [productId, ...(p.chunkProductIds ?? [])]);
   const done = await tx.purchaseOrderChargePosting.findMany({
     where: p.reverses
       ? { tenantId, reversesPostingId: { in: [...p.reverses.values()] } }
@@ -397,7 +426,9 @@ export async function postLandedProduct(
       const v =
         plan.costValue === 0 || !lk
           ? { ledger: 0, toCogs: 0 }
-          : landedLedgerValue(plan.costValue, lk.currentStock, lk.averageCost);
+          : plan.costValue > 0 && (lk.currentStock.lte(0) || lk.averageCost == null)
+            ? { ledger: 0, toCogs: plan.costValue }
+            : landedLedgerValue(plan.costValue, lk.currentStock, lk.averageCost);
       excess = v.toCogs;
       if (v.ledger === 0) return [];
       return [
@@ -416,10 +447,14 @@ export async function postLandedProduct(
     { productIds: [productId] },
   );
 
-  // A floored reversal moves its excess from toStock to toCogs, line by line; each line still sums to allocated.
-  let left = cents(excess);
+  // The ledger part not placed (a floored reversal, or M2) moves its toStock share, toStock x excess / value, to toCogs,
+  // line by line. The rest of the excess is the k gross-up, not money. Each line still sums to allocated.
+  const totalToStock = plan.lines.reduce((a, l) => a + cents(l.toStock), 0);
+  let left =
+    excess === 0 ? 0 : cents(roundMoney((dollars(totalToStock) * excess) / plan.costValue));
   const data = plan.lines.map((l) => {
-    const moved = Math.max(left, Math.min(0, cents(l.toStock)));
+    const own = cents(l.toStock);
+    const moved = left < 0 ? Math.max(left, Math.min(0, own)) : Math.min(left, Math.max(0, own));
     left -= moved;
     return {
       id: randomUUID(),
@@ -434,13 +469,14 @@ export async function postLandedProduct(
       inStock: facts.inStock,
       openOrderPieces: facts.openOrderPieces,
       alreadyInvoiced: l.alreadyInvoiced,
-      mode: l.mode,
+      mode: !row && l.mode === "CAPITALISED" ? ("EXPENSED_NO_STOCK" as const) : l.mode,
       stockMovementId: row && l.mode === "CAPITALISED" ? row.id : null,
       reversesPostingId: p.reverses?.get(l.allocationId) ?? null,
       effectiveAt: p.calendarDay,
       createdById: p.userId,
     };
   });
+  if (left !== 0) throw new MoneyInvariantError(`landed posting left ${left} cents unplaced`);
   await tx.purchaseOrderChargePosting.createMany({ data });
   if (row) await p.replay(tx, productId);
   return data;
