@@ -210,13 +210,13 @@ describe("statement controls: the Activity summary adds up", () => {
           { key: "open_before", rows: [], totals: { original: 0, paid: 0, remaining: 0 } },
         ],
       },
-      { creditAvailable: 200 },
+      { creditAvailable: 20 },
     );
     const view = await go();
     expect(within(view).getByText("Overdue").parentElement).toHaveTextContent("$25.00");
-    expect(within(view).getByText("Overpaid, shown as credit").parentElement).toHaveTextContent(
-      "$20.00",
-    );
+    // a $20 overpay is already in the credit on account: it reads once, never as $40
+    expect(within(view).queryByText("Overpaid, shown as credit")).toBeNull();
+    expect(within(view).getByText("Overpaid").parentElement).toHaveTextContent("$20.00");
     expect(within(view).getByText(/Credit on account on/).parentElement).toHaveTextContent(
       "$200.00",
     );

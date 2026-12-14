@@ -196,10 +196,9 @@ export function StatementViewBody({
           </dd>
         </div>
       </dl>
-      {(view.overdue > 0 || view.overpaid > 0 || creditAvailable > 0) && (
+      {(view.overdue > 0 || creditAvailable > 0) && (
         <dl className="space-y-1.5 rounded-lg border border-surface-border px-4 py-3">
           {view.overdue > 0 && <Line label="Overdue" value={view.overdue} danger />}
-          {view.overpaid > 0 && <Line label="Overpaid, shown as credit" value={view.overpaid} />}
           {creditAvailable > 0 && (
             <Line
               label={`Credit on account on ${fmtCalendarDate(today)}`}
