@@ -1,17 +1,21 @@
-import type { RefundHistoryLine } from "@routeflow/types";
+import type { PaymentMethod, RefundHistoryLine } from "@routeflow/types";
 import { fmt } from "@/lib/formatting";
 
-const HOW: Record<string, string> = {
+const HOW: Record<PaymentMethod, string> = {
+  CASH: "cash",
   CHECK: "check",
-  CREDIT_CARD: "card",
-  ACH: "bank transfer",
   ZELLE: "Zelle",
+  ACH: "bank transfer",
+  CREDIT_CARD: "card",
+  OTHER: "other payment",
+  CREDIT_NOTE: "other payment", // never a payout tender; kept so the map is complete
+  ADVANCE: "other payment",
 };
 
 /** "in cash", or "by check 1042" (SA-1552 PR5, owner Q4): the way the money left, then its reference. */
 export function refundHow(tender: string | null, reference: string | null): string {
   if (tender === "CASH") return "in cash";
-  return `by ${HOW[tender ?? ""] ?? "other payment"}${reference ? ` ${reference}` : ""}`;
+  return `by ${HOW[tender as PaymentMethod] ?? "other payment"}${reference ? ` ${reference}` : ""}`;
 }
 
 /**

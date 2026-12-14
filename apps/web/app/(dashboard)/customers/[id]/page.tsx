@@ -135,7 +135,7 @@ import {
 } from "@/lib/api/customers";
 import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
 import { RefundLines } from "@/components/refunds/RefundLines";
-import { useMayRefundMoney } from "@/lib/api/refunds";
+import { soleRefundableAdvance, useMayRefundMoney } from "@/lib/api/refunds";
 import { useUndo } from "@/lib/undo";
 import { useProduct } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
@@ -1939,12 +1939,10 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const createAdvance = useCreateAdvancePayment();
   const mayRefund = useMayRefundMoney();
   const [refundAdvance, setRefundAdvance] = React.useState<AdvancePaymentHistoryRow | null>(null);
-  // The Money tab's Refund: one refundable advance opens the sheet on it; several (or credit memos only) go to Billing, where each has its own Refund.
+  // The Money tab's Refund: the one refundable advance opens the sheet; otherwise Billing, where each credit has its own Refund.
   const refundFromMoneyTab = () => {
-    const open = (advancePayments ?? []).filter(
-      (a: AdvancePaymentHistoryRow) => a.available !== false && Number(a.balance) > 0,
-    );
-    if (open.length === 1) setRefundAdvance(open[0]);
+    const one = soleRefundableAdvance(advancePayments);
+    if (one) setRefundAdvance(one);
     else setActiveTab("billing");
   };
   const queryClient = useQueryClient();

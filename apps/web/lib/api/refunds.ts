@@ -3,6 +3,7 @@ import { staffMay, type PaymentMethod, type SelectablePaymentMethod } from "@rou
 import { apiClient } from "../api-client";
 import { useOptionalAuth } from "../auth-context";
 import { useDeniedGroups } from "./my-permissions";
+import type { AdvancePaymentHistoryRow } from "./customers";
 
 /** SA-1552 PR3b: pay a customer's advance or credit memo out as money, at once (POST /refunds, no approval step). */
 export interface PayOutBody {
@@ -36,4 +37,12 @@ export function usePayOutRefund() {
 export function useMayRefundMoney(): boolean {
   const role = useOptionalAuth()?.user?.role;
   return staffMay(role, "REFUND_MONEY", useDeniedGroups());
+}
+
+/** The advance a Money-tab Refund can open the sheet on: the only one that is available with a balance, else null. */
+export function soleRefundableAdvance(
+  advances: readonly AdvancePaymentHistoryRow[] | undefined,
+): AdvancePaymentHistoryRow | null {
+  const open = (advances ?? []).filter((a) => a.available !== false && Number(a.balance) > 0);
+  return open.length === 1 ? open[0] : null;
 }
