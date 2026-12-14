@@ -9,6 +9,7 @@
 import { randomUUID } from "crypto";
 import { TEST_RECORDER } from "../common/testing/test-recorder";
 import {
+  body,
   buildInvoicesService,
   cleanupTenant,
   n,
@@ -143,6 +144,136 @@ describeDb("W-1899 a staff void of a receipt that kept credit — real Postgres"
     expect((await s.ap()).reference ?? "").not.toMatch(/:REVERSED$/);
     // B still owes its 20 and C owes its 30; the 30 of credit stays spent on B.
     expect(await s.owes()).toBe(50);
+  }, 60_000);
+
+  it.each(["source leg", "other leg", "single row"])(
+    "W-1503 K2b: the %s voided as MISAPPLIED keeps the credit spendable",
+    async (leg) => {
+      const single = leg === "single row";
+      const s = await seed(
+        `mis-${leg.slice(0, 2)}`,
+        single ? {} : { receipt: 180, extraLeg: { total: 30, amount: 30 } },
+      );
+      const [inv, row] = leg === "other leg" ? [s.invC!, s.rowC!] : [s.invA, s.rowA];
+      expect(await s.voidRow(inv, row, "MISAPPLIED")).toMatchObject({ reason: "MISAPPLIED" });
+      expect((await s.pay(row.id)).voidReason).toBe("MISAPPLIED");
+      await s.applyCredit(s.invB.id, 50);
+      expect((await s.inv(s.invB.id)).status).toBe("PAID");
+      expect(n((await s.ap()).balance)).toBe(0);
+    },
+    60_000,
+  );
+
+  it("W-1503 K2b: a cleared check voided as MISAPPLIED keeps the credit spendable", async () => {
+    const s = await seed("mis-cleared");
+    await prisma.invoicePayment.update({
+      where: { id: s.rowA.id },
+      data: { method: "CHECK", checkStatus: "CLEARED" },
+    });
+    expect(await s.voidRow(s.invA, s.rowA, "MISAPPLIED")).toMatchObject({ reason: "MISAPPLIED" });
+    await s.applyCredit(s.invB.id, 50);
+    expect((await s.inv(s.invB.id)).status).toBe("PAID");
+  }, 60_000);
+
+  // PaymentStatus has no failed or refunded value: DRAFT and PENDING are every live state that is not confirmed.
+  // A check is PAID as soon as it is recorded, so MISAPPLIED on one the bank has not cleared is refused and nothing is written.
+  it.each([
+    ["recorded", "RECORDED"],
+    ["deposited", "DEPOSITED"],
+    ["stateless", null],
+  ] as const)(
+    "W-1503 K2b: a %s check voided as MISAPPLIED is refused with 409 and nothing changes",
+    async (label, checkStatus) => {
+      const s = await seed(`mis-uncleared-${label}`);
+      await prisma.invoicePayment.update({
+        where: { id: s.rowA.id },
+        data: { method: "CHECK", checkStatus },
+      });
+      expect(await s.refused(() => s.voidRow(s.invA, s.rowA, "MISAPPLIED"))).toMatchObject({
+        status: 409,
+        response: {
+          message: "This check hasn't cleared yet. Mark it cleared, or void it as a staff void.",
+        },
+      });
+      const row = await s.pay(s.rowA.id);
+      expect(row.status).toBe("PAID");
+      expect(row.voidReason).toBeNull();
+      expect(
+        await prisma.auditLog.count({
+          where: { tenantId: s.tenantId, action: "payment.voided", entityId: s.rowA.id },
+        }),
+      ).toBe(0);
+      expect(n((await s.ap()).balance)).toBe(50);
+    },
+    60_000,
+  );
+
+  it.each([
+    ["PENDING payment", { status: "PENDING" }],
+    ["DRAFT payment", { status: "DRAFT" }],
+  ] as const)(
+    "W-1503 K2b: a %s voided with MISAPPLIED sent is stored as a plain void, says so, and its credit stays frozen",
+    async (label, data) => {
+      const s = await seed(`mis-${label.replace(/ /g, "-").toLowerCase()}`);
+      await prisma.invoicePayment.update({ where: { id: s.rowA.id }, data });
+      expect(await s.voidRow(s.invA, s.rowA, "MISAPPLIED")).toMatchObject({ reason: "STAFF_VOID" });
+      expect((await s.pay(s.rowA.id)).voidReason).toBe("STAFF_VOID");
+      const log = await prisma.auditLog.findFirstOrThrow({
+        where: { tenantId: s.tenantId, action: "payment.voided", entityId: s.rowA.id },
+      });
+      expect(log.meta).toMatchObject({
+        reason: "STAFF_VOID",
+        extra: { requestedReason: "MISAPPLIED" },
+      });
+      expect(await s.refused(() => s.applyCredit(s.invB.id, 50))).toMatchObject({
+        status: 400,
+        response: { code: "ADVANCE_NOT_AVAILABLE" },
+      });
+      expect(n((await s.ap()).balance)).toBe(50);
+    },
+    60_000,
+  );
+
+  it.each([
+    ["PAID", "MISAPPLIED"],
+    ["PENDING", "STAFF_VOID"],
+  ] as const)(
+    "W-1503 K2b: deleting a %s payment as MISAPPLIED stores %s, by the same rule as a void",
+    async (status, stored) => {
+      const s = await seed(`mis-delete-${status.toLowerCase()}`);
+      if (status !== "PAID")
+        await prisma.invoicePayment.update({ where: { id: s.rowA.id }, data: { status } });
+      await s.asTenant(() =>
+        invoices.deletePayment(s.invA.id, s.rowA.id, TILL_ADMIN as any, body("MISAPPLIED")),
+      );
+      expect((await s.pay(s.rowA.id)).voidReason).toBe(stored);
+    },
+    60_000,
+  );
+
+  it("W-1503 K2b: a check that cleared and then bounced cannot be voided as MISAPPLIED; its credit stays frozen", async () => {
+    const s = await seed("mis-bounced");
+    await prisma.invoicePayment.update({
+      where: { id: s.rowA.id },
+      data: { method: "CHECK", checkStatus: "CLEARED" },
+    });
+    const at = { where: { id: s.rowA.id } };
+    await prisma.invoicePayment.update({
+      ...at,
+      data: {
+        status: "VOID",
+        checkStatus: "BOUNCED",
+        voidReason: "BOUNCED",
+        bouncedAt: new Date(),
+      },
+    });
+    expect(await s.refused(() => s.voidRow(s.invA, s.rowA, "MISAPPLIED"))).toMatchObject({
+      status: 400,
+    });
+    expect((await s.pay(s.rowA.id)).voidReason).toBe("BOUNCED");
+    expect(await s.refused(() => s.applyCredit(s.invB.id, 50))).toMatchObject({
+      response: { code: "ADVANCE_NOT_AVAILABLE" },
+    });
   }, 60_000);
 
   it("a confirmed row whose receipt kept credit, voided with no reason, is refused", async () => {
