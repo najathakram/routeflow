@@ -244,6 +244,6 @@ describe("promise range and the Promised list", () => {
   it("the promise read is one query bound to the invoices in hand", async () => {
     const { $queryRaw } = await run(false);
     const sql = $queryRaw.mock.calls[1][0];
-    expect(sql.values).toEqual(expect.arrayContaining(["t1", "live", "none"]));
+    expect(sql.values).toEqual(["t1", ["live", "none"]]);
   });
 });

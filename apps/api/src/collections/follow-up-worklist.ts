@@ -92,7 +92,7 @@ export async function followUpWorklist(
   const promises = new Map<string, { amount: number; date: string }>();
   if (candidates.length) {
     const promised = (await deps.db.$queryRaw(
-      Prisma.sql`SELECT "invoiceId", "promiseAmount", "promiseDate" FROM "InvoiceFollowUpState" WHERE "tenantId" = ${tenantId} AND "promiseDate" IS NOT NULL AND "invoiceId" IN (${Prisma.join(candidates.map((r) => r.invoiceId))})`,
+      Prisma.sql`SELECT "invoiceId", "promiseAmount", "promiseDate" FROM "InvoiceFollowUpState" WHERE "tenantId" = ${tenantId} AND "promiseDate" IS NOT NULL AND "invoiceId" = ANY(${candidates.map((r) => r.invoiceId)}::text[])`,
     )) as Array<{ invoiceId?: string; promiseAmount?: unknown; promiseDate?: Date }>;
     for (const p of promised)
       if (p.invoiceId && p.promiseDate)
