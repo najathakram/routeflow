@@ -60,6 +60,7 @@
 - `apps/web/lib/api/packing-slip-setting.ts`: `PACKING_SLIP_POLICY_KEY`, `type PackingSlipMode`, `PACKING_SLIP_REASON`, `packingSlipMode(res)`, `usePackingSlipMode()`, `useSetPackingSlipMode()`
 - `apps/web/lib/api/payment-by-key.ts`: `resolvePaymentByKey(key)`
 - `apps/web/lib/api/payment-due.ts`: `paymentDuePollMs(view, search)`, `usePaymentDue(options?)`, `isCheckoutAlreadyOpen(err)`, `safeCheckoutUrl(url)`, `usePayPaymentDue()`
+- `apps/web/lib/api/payment-methods-setting.ts`: `PAYMENT_METHODS_POLICY_KEY`, `DEFAULT_PAYMENT_METHOD_POLICY_KEY`, `PAYMENT_METHODS_REASON`, `paymentMethodsSetting(res)`, `usePaymentMethodsSetting()`, `type PaymentMethodsChange`, `useSetPaymentMethodsSetting()`
 - `apps/web/lib/api/payment-methods.ts`: `PAYMENT_METHODS_QUERY_KEY`, `usePaymentMethods()`
 - `apps/web/lib/api/payment-preview.ts`: `interface PaymentPreviewRequest`, `paymentPreviewKey(req)`, `usePaymentPreview(req, opts)`, `isPlanConflict(err)`, `useRedrawFromConflict()`, `allocationsOfPlan(plan)`
 - `apps/web/lib/api/payment-requests.ts`: `type PaymentRequestKind`, `type PaymentRequestStatus`, `interface AllocationPreviewLine`, `interface PaymentRequest`, `interface ApprovePaymentRequestResult`, `usePaymentRequests(status?)`, `useApprovePaymentRequest()`, `useRejectPaymentRequest()`
