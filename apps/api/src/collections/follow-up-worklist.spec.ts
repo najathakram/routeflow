@@ -54,6 +54,7 @@ describe("followUpWorklist", () => {
     h.$queryRaw.mockReset();
     h.$queryRaw
       .mockResolvedValueOnce([sqlRow()])
+      .mockResolvedValueOnce([]) // the promises on file
       .mockResolvedValueOnce([{ id: "c1", businessName: "Acme Market" }])
       .mockResolvedValueOnce([
         { invoiceId: "i1", amount: "25.50", status: "PENDING" },

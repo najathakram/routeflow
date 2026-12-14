@@ -12,6 +12,8 @@ export interface FollowUpRow {
   pendingAmount: number;
   /** Whole tenant calendar days past the due day (always >= 1 here), computed on the server. */
   daysOverdue: number;
+  /** W-1983: the promise to pay on the invoice: live (`missed` false, listed under Promised) or past its date (missed); else null. */
+  promise: { amount: number; date: string; missed: boolean } | null;
 }
 
 export interface FollowUpPage {

@@ -9,9 +9,11 @@ import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useAuth } from "@/lib/auth-context";
 import { useFollowUpWorklist } from "@/lib/api/follow-up";
+import type { FollowUpRow } from "@routeflow/types/api/follow-up";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
+import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { DUE_SOON_DAYS } from "@/lib/customer-invoice-history";
 
@@ -36,6 +38,7 @@ interface Row {
   dueDate: string | undefined;
   balanceDue: number;
   pendingAmount: number;
+  promise: FollowUpRow["promise"];
   overdue: { label: string; className: string } | null;
 }
 
@@ -43,6 +46,7 @@ const LENSES = [
   { key: "due-soon", label: "Due soon", params: { dueWithinDays: DUE_SOON_DAYS } },
   { key: "overdue", label: "Overdue", params: { isOverdue: true } },
   { key: "to-collect", label: "To collect", params: { toCollect: true } },
+  { key: "promised", label: "Promised", params: {} },
 ] as const;
 type LensKey = (typeof LENSES)[number]["key"];
 
@@ -77,7 +81,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   const { toast } = useToast();
   const [filters, setFilter] = useUrlFilters({ lens: "" });
   const lens = LENSES.find((l) => l.key === filters.lens) ?? LENSES[1];
-  const isOverdueLens = lens.key === "overdue";
+  // The Overdue and Promised lenses both read the worklist (Promised = the invoices a live promise holds off Overdue).
+  const isPromisedLens = lens.key === "promised";
+  const isOverdueLens = lens.key === "overdue" || isPromisedLens;
   const { user } = useAuth();
   const userId = user?.id ?? "anon";
   const tenantDay = useTenantToday();
@@ -91,7 +97,10 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
 
   // The batch is today's per-device chooser (the tenant setting waits on an owner decision).
   const worklist = useFollowUpWorklist(
-    showAll ? { limit: WORKLIST_PAGE, offset } : { limit: batch },
+    {
+      ...(showAll ? { limit: WORKLIST_PAGE, offset } : { limit: batch }),
+      ...(isPromisedLens ? { promised: true } : {}),
+    },
     isOverdueLens,
   );
   const listed = useInvoices(
@@ -120,6 +129,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           dueDate: r.dueDate,
           balanceDue: r.balanceDue,
           pendingAmount: r.pendingAmount,
+          promise: r.promise ?? null,
           overdue: { label: view.label, className: INVOICE_STATUS_TEXT_CLASS[view.tone] },
         };
       })
@@ -136,6 +146,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           dueDate: inv.dueDate,
           balanceDue: Number(inv.balanceDue ?? 0),
           pendingAmount: Number(inv.pendingAmount ?? 0),
+          promise: null,
           overdue:
             view.tone === "danger"
               ? { label: view.label, className: INVOICE_STATUS_TEXT_CLASS.danger }
@@ -169,7 +180,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   return (
     <div className="space-y-4 p-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-2xl font-bold text-navy">Follow up</h2>
+        <h2 id="follow-up-heading" tabIndex={-1} className="text-2xl font-bold text-navy">
+          Follow up
+        </h2>
         <Button variant="secondary" size="sm" onClick={onExit}>
           All invoices
         </Button>
@@ -297,6 +310,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     {row.pendingAmount > 0 && (
                       <div className="text-xs text-navy/70">{`${fmt(row.pendingAmount)} pending`}</div>
                     )}
+                    <PromiseLine promise={row.promise} />
                   </td>
                   <td className="space-x-2 text-right">
                     <ReminderButton invoice={row} />
@@ -308,6 +322,15 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                           customerId: row.customerId,
                           customerName: row.customerName,
                         }}
+                      />
+                    )}
+                    {isOverdueLens && (
+                      <FollowUpPromise
+                        tenantDay={tenantDay}
+                        invoiceId={row.id}
+                        invoiceNumber={row.invoiceNumber}
+                        promise={row.promise}
+                        balanceDue={row.balanceDue}
                       />
                     )}
                   </td>
@@ -340,6 +363,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     {row.pendingAmount > 0 && (
                       <div className="text-xs text-navy/70">{`${fmt(row.pendingAmount)} pending`}</div>
                     )}
+                    <PromiseLine promise={row.promise} />
                   </div>
                 </div>
                 <div className={cn("mt-1", row.overdue?.className)}>
@@ -355,6 +379,15 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                         customerId: row.customerId,
                         customerName: row.customerName,
                       }}
+                    />
+                  )}
+                  {isOverdueLens && (
+                    <FollowUpPromise
+                      tenantDay={tenantDay}
+                      invoiceId={row.id}
+                      invoiceNumber={row.invoiceNumber}
+                      promise={row.promise}
+                      balanceDue={row.balanceDue}
                     />
                   )}
                 </div>

@@ -1,5 +1,19 @@
-import { Controller, ForbiddenException, Get, Query, UseGuards } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+  UseGuards,
+} from "@nestjs/common";
 import { UserRole } from "@prisma/client";
+import { CurrentUser } from "../auth/decorators/current-user.decorator";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { tenantTodayDay } from "../common/calendar-date";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -8,6 +22,8 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { FollowUpListDto } from "./dto/follow-up-list.dto";
+import { RecordPromiseDto } from "./dto/promise.dto";
+import { FollowUpService } from "./follow-up.service";
 import { followUpWorklist, type FollowUpPage } from "./follow-up-worklist";
 
 /**
@@ -24,6 +40,7 @@ export class FollowUpController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly policies: PolicyService,
+    private readonly followUp: FollowUpService,
   ) {}
 
   @Get("follow-up")
@@ -41,7 +58,25 @@ export class FollowUpController {
         timeZone: await tenantTimeZone(this.prisma),
         limit: query.limit,
         offset: query.offset,
+        promised: query.promised,
       },
     );
+  }
+
+  /** W-1983: record a promise to pay (a second one replaces the first); moves no money. */
+  @Post("promises")
+  @HttpCode(201)
+  async recordPromise(@Body() dto: RecordPromiseDto, @CurrentUser() user: JwtPayload) {
+    if (!this.prisma.getTenantId()) throw new ForbiddenException("promises need a tenant context");
+    const today = tenantTodayDay(await tenantTimeZone(this.prisma));
+    return this.followUp.recordPromise(user.sub, dto, today);
+  }
+
+  /** W-1983: clear the live promise; nothing live is a no-op. */
+  @Delete("promises/:invoiceId")
+  @HttpCode(200)
+  async clearPromise(@Param("invoiceId") invoiceId: string, @CurrentUser() user: JwtPayload) {
+    if (!this.prisma.getTenantId()) throw new ForbiddenException("promises need a tenant context");
+    return this.followUp.clearPromise(user.sub, invoiceId);
   }
 }
