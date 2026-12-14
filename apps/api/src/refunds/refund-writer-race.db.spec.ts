@@ -171,11 +171,11 @@ describeDb(
         await holder.query("BEGIN");
         await holder.query(
           "SELECT pg_advisory_xact_lock(hashtext('counter-close'), hashtext($1))",
-          [counterCloseKeyOf(tenantId, "till-1")],
+          [counterCloseKeyOf(tenantId, "main")],
         );
       };
       await closing();
-      const till = { ...ask("ADVANCE", ap.id, 30), registerKey: "till-1" };
+      const till = { ...ask("ADVANCE", ap.id, 30), registerKey: "main" };
       const paid = go(till);
       await inFlight(1);
       expect(await bal(ap.id)).toBe("100");

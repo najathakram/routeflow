@@ -764,6 +764,8 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "RecurringInvoicesController.findOne": "FINANCE",
   "RecurringInvoicesController.runNow": "FINANCE",
   "RecurringInvoicesController.update": "FINANCE",
+  "RefundsController.cancel": "FINANCE",
+  "RefundsController.payOut": "FINANCE",
   "RegulatedController.downloadCsv": "REGULATED",
   "RegulatedController.downloadPdf": "REGULATED",
   "RegulatedController.downloadReportCsv": "REGULATED",

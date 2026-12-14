@@ -41,6 +41,7 @@ import { CollectionsModule } from "./collections/collections.module";
 import { PaymentReviewModule } from "./payment-review/payment-review.module";
 import { AnalyticsModule } from "./analytics/analytics.module";
 import { CreditNotesModule } from "./credit-notes/credit-notes.module";
+import { RefundsModule } from "./refunds/refunds.module";
 import { EstimatesModule } from "./estimates/estimates.module";
 import { VendorBillsModule } from "./vendor-bills/vendor-bills.module";
 import { SupplierStatementsModule } from "./supplier-statements/supplier-statements.module";
@@ -171,6 +172,7 @@ import { AppService } from "./app.service";
     PaymentReviewModule,
     AnalyticsModule,
     CreditNotesModule,
+    RefundsModule,
     EstimatesModule,
     VendorBillsModule,
     SupplierStatementsModule,

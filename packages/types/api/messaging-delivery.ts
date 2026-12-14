@@ -37,6 +37,7 @@ export const EMAIL_KIND_VALUES = [
   "PURCHASE_ORDER_SENT",
   "INVOICE_CC",
   "INVOICE_DUE_DIGEST",
+  "REFUND_PAID_NOTICE",
 ] as const;
 export type EmailKind = (typeof EMAIL_KIND_VALUES)[number];
 

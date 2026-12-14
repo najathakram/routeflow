@@ -148,6 +148,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["customer-credit.released", "none", "Customer credit released"],
     ["customer-credit.reversed", "none", "Customer credit reversed"],
     ["customer-credit.recredited", "none", "Customer credit given back"],
+    ["customer-credit.refunded", "none", "Customer credit paid out"],
   ]),
   ...area("SUPPLIER_BILLS", "VendorBill", FINANCE, [
     ["supplier-bill.voided", "optional", "Supplier bill voided"],
@@ -230,6 +231,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["refund.requested", "optional", "Refund requested"],
     ["refund.decided", "optional", "Refund decided"],
     ["refund.paid", "optional", "Refund paid"],
+    ["refund.cancelled", "optional", "Refund cancelled"],
     ["refund.voided", "optional", "Refund voided", RESERVED],
   ]),
   ...area("PEOPLE", "StaffRole", TENANT_ADMIN, [
