@@ -2,11 +2,12 @@ import { randomUUID, createHash } from "crypto";
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   NotFoundException,
 } from "@nestjs/common";
 import type { AuditRef, CustomerRefundStatus } from "@routeflow/types";
-import { isWholeCents, roundMoney } from "@routeflow/pricing";
+import { COUNTER_DEFAULT_REGISTER, isWholeCents, roundMoney } from "@routeflow/pricing";
 import { requestAuditActor } from "../audit/request-actor";
 import { writeAuditEvent } from "../audit/audit-event";
 import { API_ERROR_CODES, IDEMPOTENCY_KEY_CONFLICT } from "../common/api-error-codes";
@@ -15,6 +16,7 @@ import { lockCreditNotes } from "../credit-notes/credit-note-locks";
 import { debitAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import type { PrismaService } from "../prisma/prisma.service";
 import { dbClockNow, lockCounterClose } from "../returns/counter-close-lock";
+import { assertCounterWindowOpen } from "../returns/counter-close-window";
 import {
   REFUND_CREDIT_TENDERS,
   refundCreditChanged,
@@ -141,6 +143,22 @@ async function lockSource(tx: any, i: RecordRefundInput): Promise<RefundSource> 
   return source;
 }
 
+/** A register has no table: it is known to a business when its till has a close or a counter sale (or is the default one). */
+async function assertRegisterOfTenant(tx: any, tenantId: string, key: string): Promise<void> {
+  if (key === COUNTER_DEFAULT_REGISTER) return;
+  const known =
+    (await tx.counterDayClose.findFirst({
+      where: { tenantId, registerKey: key },
+      select: { id: true },
+    })) ||
+    (await tx.order.findFirst({ where: { tenantId, registerKey: key }, select: { id: true } }));
+  if (!known)
+    throw new BadRequestException({
+      code: API_ERROR_CODES.REFUND_REGISTER_UNKNOWN,
+      message: "That register is not one of this business's.",
+    });
+}
+
 const sourceRef = (kind: string, id: string): AuditRef => ({
   type: kind === "ADVANCE" ? "AdvancePayment" : "CreditNote",
   id,
@@ -182,6 +200,7 @@ async function payOutInTx(
     await debitAdvanceBalanceInTx(tx, row.advancePaymentId, amount, {
       refs: [{ type: "CustomerRefund", id: row.id }],
       actor,
+      action: "customer-credit.refunded",
     });
   else await raiseNoteUsed(tx, row.tenantId, row.creditNoteId as string, amount);
   const done = await tx.customerRefund.updateMany({
@@ -220,7 +239,11 @@ async function payOutInTx(
  */
 export async function recordRefundInTx(tx: any, input: RecordRefundInput): Promise<RefundResult> {
   validate(input);
-  if (input.registerKey) await lockCounterClose(tx, input.tenantId, input.registerKey);
+  if (input.registerKey) {
+    await lockCounterClose(tx, input.tenantId, input.registerKey);
+    await assertRegisterOfTenant(tx, input.tenantId, input.registerKey);
+    await assertCounterWindowOpen(tx, input.tenantId, input.registerKey, await dbClockNow(tx));
+  }
   const first = await loadSource(tx, input);
   const now = await dbClockNow(tx);
   const amount = roundMoney(input.amount);
@@ -309,7 +332,11 @@ export async function decideRefundInTx(
 ): Promise<RefundResult> {
   if (!input.reason?.trim())
     throw invalid("REASON", "Say why you are approving or declining this payout.");
-  if (input.registerKey) await lockCounterClose(tx, input.tenantId, input.registerKey);
+  if (input.registerKey) {
+    await lockCounterClose(tx, input.tenantId, input.registerKey);
+    if (input.decision === "APPROVE")
+      await assertCounterWindowOpen(tx, input.tenantId, input.registerKey, await dbClockNow(tx));
+  }
   await tx.$queryRaw`SELECT id FROM "CustomerRefund" WHERE id = ${input.refundId} AND "tenantId" = ${input.tenantId} FOR UPDATE`;
   const row = await readRefundById(tx, input.tenantId, input.refundId);
   if (!row) throw new NotFoundException("Refund not found");
@@ -370,6 +397,48 @@ export async function decideRefundInTx(
     decisionReason: reason,
     reason,
   });
+}
+
+/**
+ * Cancel a REQUESTED refund (the requester, or an admin). Moves no money. Counter-close is not taken: a cancel never dates
+ * a till event. A refund that is not REQUESTED (paid, rejected, already cancelled) is a 409 and nothing changes.
+ */
+export async function cancelRefundInTx(
+  tx: any,
+  input: { tenantId: string; refundId: string; cancelledById: string; isAdmin: boolean },
+): Promise<RefundResult> {
+  await tx.$queryRaw`SELECT id FROM "CustomerRefund" WHERE id = ${input.refundId} AND "tenantId" = ${input.tenantId} FOR UPDATE`;
+  const row = await readRefundById(tx, input.tenantId, input.refundId);
+  if (!row) throw new NotFoundException("Refund not found");
+  if (row.status !== "REQUESTED")
+    throw notAvailable("This refund was already decided. Nothing was changed.");
+  if (!input.isAdmin && row.requestedById !== input.cancelledById)
+    throw new ForbiddenException({
+      code: API_ERROR_CODES.REFUND_NOT_PERMITTED,
+      message: "Only the person who asked, or an admin, can cancel this.",
+    });
+  const amount = roundMoney(Number(row.amount));
+  await tx.customerRefund.updateMany({
+    where: { id: row.id, tenantId: row.tenantId, status: "REQUESTED" },
+    data: {
+      status: "CANCELLED",
+      decidedById: input.cancelledById,
+      decidedAt: await dbClockNow(tx),
+    },
+  });
+  await writeAuditEvent(tx, {
+    tenantId: row.tenantId,
+    action: "refund.cancelled",
+    entity: { type: "CustomerRefund", id: row.id },
+    actor: requestAuditActor(),
+    before: { status: "REQUESTED", amount },
+    after: { status: "CANCELLED", amount },
+    refs: [
+      sourceRef(row.sourceKind, row.advancePaymentId ?? row.creditNoteId),
+      { type: "Customer", id: row.customerId },
+    ],
+  });
+  return { id: row.id, status: "CANCELLED", amount, replayed: false };
 }
 
 export async function recordRefund(

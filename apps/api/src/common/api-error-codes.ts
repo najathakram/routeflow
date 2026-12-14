@@ -677,6 +677,10 @@ export const API_ERROR_CODES = {
    * approval the row stays REQUESTED. Nothing written.
    */
   REFUND_CREDIT_CHANGED: "REFUND_CREDIT_CHANGED",
+  /** SA-1552 PR3a: 400, the register named for a cash payout is not one of this business's. Nothing written. */
+  REFUND_REGISTER_UNKNOWN: "REFUND_REGISTER_UNKNOWN",
+  /** SA-1552 PR3a: 403, this person may not pay out a customer's credit (capability REFUND_MONEY) or cancel another person's request. */
+  REFUND_NOT_PERMITTED: "REFUND_NOT_PERMITTED",
   /**
    * W-1899: PATCH /invoices/:id/payments/:paymentId, 409: status VOID was sent together with a changed amount, method
    * or any other edit field. Void and edit are separate. Nothing written.

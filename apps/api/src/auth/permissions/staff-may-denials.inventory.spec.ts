@@ -196,6 +196,7 @@ describe("staffMay call inventory: every call passes deniedGroups (W-870)", () =
         "invoices/payment-allocation.service.ts": 1, // W-1503 A3: mayHandSplit, the SPLIT_PAYMENT_BY_HAND answer
         "orders/counter-sale/till-permission.guard.ts": 2,
         "orders/fulfil-path-resolver.ts": 1,
+        "refunds/refunds.controller.ts": 1, // SA-1552 PR3a: REFUND_MONEY, read with the live denials
         "orders/order-date.ts": 1, // W-1188: SET_ORDER_DATE, the one order-date gate (deniedGroups required)
         "selling-restrictions/restriction-warning.ts": 1,
       },

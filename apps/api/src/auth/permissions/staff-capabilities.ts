@@ -13,6 +13,7 @@ export const STAFF_CAPABILITY_VALUES = [
   "OVERRIDE_SELLING_RESTRICTION",
   "SET_ORDER_DATE",
   "SPLIT_PAYMENT_BY_HAND",
+  "REFUND_MONEY",
 ] as const;
 export type StaffCapability = (typeof STAFF_CAPABILITY_VALUES)[number];
 
@@ -42,6 +43,8 @@ export const STAFF_CAPABILITY_RULES: Record<StaffCapability, StaffCapabilityRule
   SET_ORDER_DATE: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "ORDERS" },
   // W-1503 A3: save a payment split that is not the oldest-first plan. Default on; an admin always holds it.
   SPLIT_PAYMENT_BY_HAND: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "FINANCE" },
+  // SA-1552 PR3a: pay a customer's credit out as money, at once (owner 12-14: no approval step). Admins are told by email.
+  REFUND_MONEY: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "FINANCE" },
 };
 
 /**
