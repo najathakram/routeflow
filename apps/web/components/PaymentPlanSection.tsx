@@ -45,10 +45,13 @@ export function usePaymentPlanForm({
   const request: PaymentPreviewRequest = {
     customerId: settledInput.customerId,
     totalAmount: roundMoney(Math.max(0, parseFloat(settledInput.totalAmount) || 0)),
-    pinned: Object.entries(settledInput.pins).map(([invoiceId, v]) => ({
-      invoiceId,
-      amount: roundMoney(parseFloat(v) || 0),
-    })),
+    // W-2134: an empty or half-typed field ("", "-", "1e") is not a pin; only "0" pins zero.
+    pinned: Object.entries(settledInput.pins)
+      .filter(([, v]) => !Number.isNaN(parseFloat(v)))
+      .map(([invoiceId, v]) => ({
+        invoiceId,
+        amount: roundMoney(parseFloat(v) || 0),
+      })),
     fillRest: mayHand ? fillRest : true,
     scopeInvoiceIds,
   };
@@ -76,16 +79,20 @@ export function usePaymentPlanForm({
   const ready =
     !!preview.data && !preview.isFetching && !preview.isPlaceholderData && settledInput === typed;
   const total = parseFloat(totalAmount) || 0;
-  // W-2134: an emptied field hands its row back to the automatic spread (a blank pin would pin zero and leave it empty).
   const pin = (invoiceId: string, value: string) =>
+    setPins((prev) => ({ ...prev, [invoiceId]: value }));
+  // W-2134: a field left empty (blur) hands its row back to the automatic spread.
+  const release = (invoiceId: string) =>
     setPins((prev) => {
+      if (prev[invoiceId] !== "") return prev;
       const { [invoiceId]: _gone, ...rest } = prev;
-      return value === "" ? rest : { ...rest, [invoiceId]: value };
+      return rest;
     });
   return {
     pins,
     setPins,
     pin,
+    release,
     fillRest,
     setFillRest,
     mayHand,
@@ -167,6 +174,11 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
       ) : (
         <p className="mb-2 text-xs text-navy/70">{NO_HAND_SPLIT_COPY}</p>
       )}
+      {mayHand && (
+        <p className="mb-2 text-xs text-navy/70">
+          Clear a field to let it fill automatically. Type 0 to leave an invoice unpaid.
+        </p>
+      )}
       {preview.isError && !plan ? (
         <p className="text-sm text-danger">
           Could not load the open invoices.{" "}
@@ -184,6 +196,7 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
           pins={pins}
           mayHand={mayHand}
           onPin={form.pin}
+          onRelease={form.release}
           refusedInvoiceId={refusal?.code === "PIN_OVER_BALANCE" ? refusal.invoiceId : undefined}
         />
       )}

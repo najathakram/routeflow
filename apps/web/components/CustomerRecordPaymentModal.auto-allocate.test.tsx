@@ -20,6 +20,7 @@ jest.mock("@/lib/api/my-permissions", () => ({
   useDeniedGroups: () => [],
 }));
 const mockPost = jest.fn();
+const mockPreview = jest.fn();
 const open = (id: string, n: string, issued: string, balanceDue: number) => ({
   id,
   invoiceNumber: n,
@@ -37,7 +38,7 @@ jest.mock("@/lib/api-client", () => ({
     get: jest.fn(async () => ({ data: { data: [], meta: {} } })),
     post: (url: string, ...a: unknown[]) =>
       url === "/invoices/payments/preview"
-        ? previewRoute(() => mockOpen)(url, ...a)
+        ? (mockPreview(url, ...a), previewRoute(() => mockOpen)(url, ...a))
         : mockPost(url, ...a),
   },
 }));
@@ -114,15 +115,55 @@ describe("W-2134 auto allocate oldest first", () => {
     await waitFor(() => expect(screen.getByText(/2,890\.00/)).toBeInTheDocument());
   });
 
-  it("emptying a hand edit hands the row back to auto", async () => {
+  it("clearing a field and typing 500 key by key keeps what is typed; the rest spreads oldest first", async () => {
+    renderWithProviders(ui());
+    typeTotal("5000");
+    await waitFor(() => expect(applyOf("INV-1")).toBe("1110"));
+    const field = () => screen.getByRole("spinbutton", { name: "Apply to INV-1" });
+    fireEvent.change(field(), { target: { value: "" } });
+    await new Promise((r) => setTimeout(r, 400)); // past the preview debounce: the field must stay empty
+    expect(applyOf("INV-1")).toBe("");
+    for (const v of ["5", "50", "500"]) fireEvent.change(field(), { target: { value: v } });
+    await waitFor(() => expect(applyOf("INV-2")).toBe("4500"));
+    expect(applyOf("INV-1")).toBe("500");
+    expect(mockPreview.mock.calls.every((c) => c[1].pinned.every((p: any) => p.amount !== 0))).toBe(
+      true,
+    );
+  });
+
+  it("a half-typed value or an empty field is never sent as a zero pin", async () => {
     renderWithProviders(ui());
     typeTotal("1110");
     await waitFor(() => expect(applyOf("INV-1")).toBe("1110"));
     fireEvent.change(screen.getByRole("spinbutton", { name: "Apply to INV-1" }), {
       target: { value: "" },
     });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(mockPreview.mock.calls.at(-1)?.[1].pinned).toEqual([]);
+  });
+
+  it("leaving a field empty hands the row back to auto and drops Set by you", async () => {
+    renderWithProviders(ui());
+    typeTotal("1110");
+    await waitFor(() => expect(applyOf("INV-1")).toBe("1110"));
+    const field = screen.getByRole("spinbutton", { name: "Apply to INV-1" });
+    fireEvent.change(field, { target: { value: "300" } });
+    await waitFor(() => expect(screen.getByText(/set by you/i)).toBeInTheDocument());
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.blur(field);
     await waitFor(() => expect(screen.queryByText(/set by you/i)).toBeNull());
     await waitFor(() => expect(applyOf("INV-1")).toBe("1110"));
+  });
+
+  it("0 still pins an invoice at zero", async () => {
+    renderWithProviders(ui());
+    typeTotal("5000");
+    await waitFor(() => expect(applyOf("INV-1")).toBe("1110"));
+    const field = screen.getByRole("spinbutton", { name: "Apply to INV-1" });
+    fireEvent.change(field, { target: { value: "0" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(applyOf("INV-2")).toBe("5000"));
+    expect(applyOf("INV-1")).toBe("0");
   });
 
   it("auto off keeps the money as credit; on again spreads it", async () => {
@@ -137,11 +178,19 @@ describe("W-2134 auto allocate oldest first", () => {
     await waitFor(() => expect(applyOf("INV-1")).toBe("1110"));
   });
 
-  it("a partly paid invoice spreads by its open balance; no open invoices is credit only", async () => {
+  it("a partly paid invoice spreads by its open balance", async () => {
     mockOpen = [open("old", "INV-1", "2026-08-01", 400), open("new", "INV-2", "2026-09-01", 25080)];
     renderWithProviders(ui());
     typeTotal("1000");
     await waitFor(() => expect(applyOf("INV-1")).toBe("400"));
     expect(applyOf("INV-2")).toBe("600");
+  });
+
+  it("no open invoices: nothing to apply, all of it kept as credit", async () => {
+    mockOpen = [];
+    renderWithProviders(ui());
+    typeTotal("500");
+    expect(await screen.findByText(/no unpaid invoices/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("$500.00").length).toBeGreaterThan(0));
   });
 });
