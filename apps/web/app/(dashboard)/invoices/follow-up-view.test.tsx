@@ -53,6 +53,8 @@ jest.mock("@/lib/api/follow-up", () => ({
     mockUseWorklist(...args);
     return { data: mockWorklist, isLoading: false };
   },
+  useRecordPromise: () => ({ mutate: jest.fn(), isPending: false }),
+  useClearPromise: () => ({ mutate: jest.fn(), isPending: false }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
@@ -108,6 +110,7 @@ const wl = (id: string, customerId: string, extra: Record<string, unknown> = {})
   balanceDue: 60,
   pendingAmount: 0,
   daysOverdue: 10,
+  promise: null,
   ...extra,
 });
 afterEach(() => seedSession(null));
@@ -211,6 +214,21 @@ describe("FollowUpView pending hint on the Overdue lens", () => {
     const r = screen.getByRole("row", { name: /INV-a/ });
     expect(within(r).getByText("$60.00")).toBeTruthy();
     expect(within(r).getByText("$25.50 pending")).toBeTruthy();
+  });
+});
+
+describe("FollowUpView missed promise (W-1983)", () => {
+  it("shows the missed promise on the row with a way to clear it", () => {
+    mockWorklist = {
+      rows: [wl("a", "c1", { promise: { amount: 40, date: "2026-12-04", missed: true } })],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(r).getByText("Promise missed: $40.00 for Dec 4, 2026")).toBeTruthy();
+    expect(within(r).getByRole("button", { name: "Clear promise for INV-a" })).toBeTruthy();
+    expect(within(r).getByRole("button", { name: "Promise to pay for INV-a" })).toBeTruthy();
   });
 });
 

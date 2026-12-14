@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { AgingBucket } from "@routeflow/pricing";
 import type { FollowUpPage, FollowUpRow } from "@routeflow/types/api/follow-up";
+import { tenantTodayDay } from "../common/calendar-date";
 import { pendingAmountOf } from "../invoices/invoice-pending-amount";
 import type { RawSqlDb } from "../invoices/invoice-balance-sql";
 import {
@@ -76,7 +77,23 @@ export async function followUpWorklist(
     zone: opts.timeZone ?? null,
     tenantContext: deps.tenantContext,
   });
-  const ordered = followUpOrder(read);
+
+  // W-1983: a live promise (its date today or later, the tenant's day) holds the invoice off the list; once the date
+  // has passed the invoice is back, flagged missed. One tenant-scoped read of the few promises on file.
+  const today = tenantTodayDay(opts.timeZone ?? null, opts.now);
+  const promises = new Map<string, { amount: number; date: string }>();
+  const promised = (await deps.db.$queryRaw(
+    Prisma.sql`SELECT "invoiceId", "promiseAmount", "promiseDate" FROM "InvoiceFollowUpState" WHERE "tenantId" = ${tenantId} AND "promiseDate" IS NOT NULL`,
+  )) as Array<{ invoiceId?: string; promiseAmount?: unknown; promiseDate?: Date }>;
+  for (const p of promised)
+    if (p.invoiceId && p.promiseDate)
+      promises.set(p.invoiceId, {
+        amount: roundMoney(Number(p.promiseAmount)),
+        date: p.promiseDate.toISOString().slice(0, 10),
+      });
+  const ordered = followUpOrder(read).filter(
+    (r) => (promises.get(r.invoiceId)?.date ?? "") < today,
+  );
   const page = ordered.slice(offset, offset + limit);
 
   // One read of the page's customer names (never per row).
@@ -109,6 +126,9 @@ export async function followUpWorklist(
       balanceDue: roundMoney(r.balance),
       pendingAmount: pendingAmountOf(pending.get(r.invoiceId)),
       daysOverdue: r.daysPastDue,
+      promise: promises.has(r.invoiceId)
+        ? { ...(promises.get(r.invoiceId) as { amount: number; date: string }), missed: true }
+        : null,
     })),
     batch,
     hasMore: ordered.length > offset + limit,

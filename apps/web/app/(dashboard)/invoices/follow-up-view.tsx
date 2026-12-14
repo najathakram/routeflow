@@ -9,9 +9,11 @@ import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useAuth } from "@/lib/auth-context";
 import { useFollowUpWorklist } from "@/lib/api/follow-up";
+import type { FollowUpRow } from "@routeflow/types/api/follow-up";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
+import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { DUE_SOON_DAYS } from "@/lib/customer-invoice-history";
 
@@ -36,6 +38,7 @@ interface Row {
   dueDate: string | undefined;
   balanceDue: number;
   pendingAmount: number;
+  promise: FollowUpRow["promise"];
   overdue: { label: string; className: string } | null;
 }
 
@@ -120,6 +123,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           dueDate: r.dueDate,
           balanceDue: r.balanceDue,
           pendingAmount: r.pendingAmount,
+          promise: r.promise ?? null,
           overdue: { label: view.label, className: INVOICE_STATUS_TEXT_CLASS[view.tone] },
         };
       })
@@ -136,6 +140,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           dueDate: inv.dueDate,
           balanceDue: Number(inv.balanceDue ?? 0),
           pendingAmount: Number(inv.pendingAmount ?? 0),
+          promise: null,
           overdue:
             view.tone === "danger"
               ? { label: view.label, className: INVOICE_STATUS_TEXT_CLASS.danger }
@@ -297,6 +302,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     {row.pendingAmount > 0 && (
                       <div className="text-xs text-navy/70">{`${fmt(row.pendingAmount)} pending`}</div>
                     )}
+                    <PromiseLine promise={row.promise} />
                   </td>
                   <td className="space-x-2 text-right">
                     <ReminderButton invoice={row} />
@@ -308,6 +314,14 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                           customerId: row.customerId,
                           customerName: row.customerName,
                         }}
+                      />
+                    )}
+                    {isOverdueLens && (
+                      <FollowUpPromise
+                        invoiceId={row.id}
+                        invoiceNumber={row.invoiceNumber}
+                        promise={row.promise}
+                        balanceDue={row.balanceDue}
                       />
                     )}
                   </td>
@@ -340,6 +354,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     {row.pendingAmount > 0 && (
                       <div className="text-xs text-navy/70">{`${fmt(row.pendingAmount)} pending`}</div>
                     )}
+                    <PromiseLine promise={row.promise} />
                   </div>
                 </div>
                 <div className={cn("mt-1", row.overdue?.className)}>
@@ -355,6 +370,14 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                         customerId: row.customerId,
                         customerName: row.customerName,
                       }}
+                    />
+                  )}
+                  {isOverdueLens && (
+                    <FollowUpPromise
+                      invoiceId={row.id}
+                      invoiceNumber={row.invoiceNumber}
+                      promise={row.promise}
+                      balanceDue={row.balanceDue}
                     />
                   )}
                 </div>
