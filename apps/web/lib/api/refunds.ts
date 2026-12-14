@@ -1,3 +1,4 @@
+import * as React from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { staffMay, type PaymentMethod, type SelectablePaymentMethod } from "@routeflow/types";
 import { apiClient } from "../api-client";
@@ -69,4 +70,19 @@ export function useMoneyTabRefund(a: {
           },
     memoNote: a.may && a.noteCredit > 0,
   };
+}
+
+/** The refund sheet's open row, and focus back on the button that opened it when it closes (Escape and Cancel included). */
+export function useRefundSheetState() {
+  const [row, setRow] = React.useState<AdvancePaymentHistoryRow | null>(null);
+  const opener = React.useRef<Element | null>(null);
+  const open = React.useCallback((r: AdvancePaymentHistoryRow) => {
+    opener.current = document.activeElement;
+    setRow(r);
+  }, []);
+  const close = React.useCallback(() => {
+    setRow(null);
+    setTimeout(() => (opener.current as HTMLElement | null)?.focus?.(), 0);
+  }, []);
+  return [row, open, close] as const;
 }

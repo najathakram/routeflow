@@ -523,7 +523,11 @@ export default function CreditNoteDetailPage() {
               )}
             </dl>
 
-            <RefundLines lines={cn.refunds} />
+            {(cn.refunds ?? []).length > 0 && (
+              <div className="mt-3 border-t border-surface-border pt-3">
+                <RefundLines lines={cn.refunds} />
+              </div>
+            )}
 
             {status === "ISSUED" && (
               <div className="mt-4 space-y-2">

@@ -89,11 +89,17 @@ describe("customer page: Refund on the Money tab", () => {
   it("one advance and no credit memo: Refund opens the sheet, and Billing later does not pop it", async () => {
     advances = [advance("adv-1", 40)];
     await open();
-    fireEvent.click(await screen.findByRole("button", { name: "Refund" }));
+    const opener = await screen.findByRole("button", { name: "Refund" });
+    opener.focus();
+    fireEvent.click(opener);
     const dialog = await screen.findByRole("dialog", { name: "Refund to Acme Foods" });
     expect(dialog).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // focus goes back to the button that opened the sheet, not to the page body
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Refund" })),
+    );
     fireEvent.mouseDown(screen.getByRole("tab", { name: /Billing/ }));
     fireEvent.click(screen.getByRole("tab", { name: /Billing/ }));
     await screen.findByText("Advance payments");

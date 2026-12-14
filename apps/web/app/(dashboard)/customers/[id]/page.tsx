@@ -135,7 +135,7 @@ import {
 } from "@/lib/api/customers";
 import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
 import { RefundLines } from "@/components/refunds/RefundLines";
-import { useMayRefundMoney, useMoneyTabRefund } from "@/lib/api/refunds";
+import { useMayRefundMoney, useMoneyTabRefund, useRefundSheetState } from "@/lib/api/refunds";
 import { useUndo } from "@/lib/undo";
 import { useProduct } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
@@ -1938,7 +1938,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const { data: advancePayments } = useCustomerAdvanceHistory(id);
   const createAdvance = useCreateAdvancePayment();
   const mayRefund = useMayRefundMoney();
-  const [refundAdvance, setRefundAdvance] = React.useState<AdvancePaymentHistoryRow | null>(null);
+  const [refundAdvance, setRefundAdvance, closeRefund] = useRefundSheetState();
   const queryClient = useQueryClient();
 
   // The Invoices tab owns its list (CustomerInvoiceHistory); this one-row read only feeds the tab trigger count.
@@ -3752,7 +3752,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
       {refundAdvance && (
         <RefundCreditSheet
           open
-          onClose={() => setRefundAdvance(null)}
+          onClose={closeRefund}
           source={{
             sourceKind: "ADVANCE",
             sourceId: refundAdvance.id,
