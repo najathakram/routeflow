@@ -138,6 +138,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/InventoryCards.tsx`: `{stockState, StockState}`, `interface InventoryCardItem`, `STOCK_TEXT_CLASS`, `InventoryCards({…})`, `InventorySortControl({…})`
 - `apps/web/app/(dashboard)/inventory/_components/InventoryPhoneActions.tsx`: `InventoryPhoneActions({…})`
 - `apps/web/app/(dashboard)/inventory/_components/POLineStock.tsx`: `POLineStock({…})`
+- `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderBulkBar.tsx`: `PurchaseOrderBulkBar({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderLinesTable.tsx`: `type CatalogProduct`, `PurchaseOrderLinesTable({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderReadOnlyLines.tsx`: `PurchaseOrderReadOnlyLines({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderScanBar.tsx`: `PurchaseOrderScanBar({…})`
@@ -151,7 +152,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/inventory-tabs.ts`: `type InventoryTab`, `PURCHASE_ORDERS_HREF`, `INVENTORY_TABS`, `resolveInventoryTab(params)`, `inventoryTabHref(value)`
 - `apps/web/app/(dashboard)/inventory/_components/modal-panel.ts`: `MODAL_PANEL`, `MODAL_FORM`, `MODAL_BODY`, `MODAL_FOOTER`
 - `apps/web/app/(dashboard)/inventory/_components/po-scan-lines.ts`: `interface CatalogMeta`, `catalogMetaById(rows)`, `interface POProductRow`, `rowsCarryCatalogMeta(rows)`, `rowMetaById(rows)`, `interface POSelectProduct`, `poSelectOptions(products, meta)`, `addEntryUnit(lines, product, unitsPerBox, level?, makeLine)`, `poScanCue(r)`
-- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-edit.ts`: `interface EditLine`, `emptyEditLine()`, `toEditLine(item, livePack)`, `validateEditLines(lines, unitsPerBoxFor)`, `buildUpdateItems(lines, unitsPerBoxFor)`, `linesChanged(po, items)`, `isReceived(po)`, `isEditable(po)`, `explainEditError(err)`
+- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-edit.ts`: `MIN_QTY`, `MAX_QTY`, `interface EditLine`, `emptyEditLine()`, `toEditLine(item, livePack)`, `validateEditLines(lines, unitsPerBoxFor)`, `buildUpdateItems(lines, unitsPerBoxFor)`, `linesChanged(po, items)`, `interface BulkResult`, `bulkSetQuantity(lines, picked, qty, unitsPerBoxFor)`, `bulkRemove(lines, picked)`, `isReceived(po)`, `isEditable(po)`, `explainEditError(err)`
 - `apps/web/app/(dashboard)/inventory/_components/purchase-orders-shared.ts`: `interface Supplier`, `type POStatus`, `interface POItem`, `interface PurchaseOrder`, `interface POLineItem`, `emptyPOLine()`, `interface POLineResolved`, `resolvePOLineAmounts(line, unitsPerBox)`, `{linePack}`, `resolveStoredPOLineAmounts(item, livePack)`, `resolvePOLine(line, unitsPerBox)`, `toCreateItem(line, unitsPerBox)`, `onHandOf(v)`, `onHandLabel(raw, livePack)`, `poLineName(item, catalogName?)`, `costlessLineIndexes(lines, packFor)`, `costlessLineMessage(index)`, `outstandingQty(item)`, `sayQty(n, unitsPerBox)`, `overReceiptMessage(qty, item, unitsPerBox)`
 - `apps/web/app/(dashboard)/inventory/_components/stock-kpis.ts`: `stockKpis(rows)`, `visibleStockRows(rows, showInactive)`
 - `apps/web/app/(dashboard)/inventory/_components/use-inventory-tab.ts`: `useInventoryTab()`
