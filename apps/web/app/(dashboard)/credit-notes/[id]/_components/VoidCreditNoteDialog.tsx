@@ -10,7 +10,7 @@ import { API_ERROR_CODES, undoAmendedPeriodNote } from "@routeflow/types";
 import { ReturnBackedNotice } from "./ReturnBackedNotice";
 
 /**
- * #2418 U1 / SA-436 PR-2: void a credit note AFTER un-applying it everywhere. It shows what the
+ * #2418 U1 / SA-436 PR-2: void a credit memo AFTER un-applying it everywhere. It shows what the
  * void reopens (from void-preview), takes an optional reason for the audit (#2540), and posts
  * void-with-reversal. Every refusal is FIXED copy chosen by code; a server message is never shown.
  */
@@ -47,9 +47,9 @@ export function VoidCreditNoteDialog({
         onSuccess: (res) => {
           onClose();
           // SA-839 §3: one more line when the note's reversal sat in an already-filed month.
-          const note = undoAmendedPeriodNote(res?.amendedPeriod, "credit note");
+          const note = undoAmendedPeriodNote(res?.amendedPeriod, "credit memo");
           toast({
-            title: "Credit note voided",
+            title: "Credit memo voided",
             description: note
               ? `${noteNumber} has been voided. ${note}`
               : `${noteNumber} has been voided.`,
@@ -64,7 +64,7 @@ export function VoidCreditNoteDialog({
             return;
           }
           toast({
-            title: "Couldn't void the credit note",
+            title: "Couldn't void the credit memo",
             description: creditNoteErrorCopy(err, "Nothing was changed. Please try again."),
             variant: "error",
           });
@@ -78,7 +78,7 @@ export function VoidCreditNoteDialog({
       <Modal
         open={open}
         onClose={onClose}
-        title="Void credit note?"
+        title="Void credit memo?"
         footer={
           <Button variant="secondary" onClick={onClose}>
             Close
@@ -93,7 +93,7 @@ export function VoidCreditNoteDialog({
     <Modal
       open={open}
       onClose={voidIt.isPending ? () => undefined : onClose}
-      title="Void credit note?"
+      title="Void credit memo?"
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={voidIt.isPending}>
@@ -105,7 +105,7 @@ export function VoidCreditNoteDialog({
             loading={voidIt.isPending}
             disabled={preview.isLoading || preview.isError || refused}
           >
-            Void credit note
+            Void credit memo
           </Button>
         </>
       }

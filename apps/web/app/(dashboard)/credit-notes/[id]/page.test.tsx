@@ -167,6 +167,51 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
     expect(screen.getByRole("button", { name: "Void" })).toBeInTheDocument();
   });
 
+  describe("SA-1552 PR3b: Refund", () => {
+    beforeEach(() => {
+      mockPreview = {
+        refusal: null,
+        refusalCode: null,
+        restoresTotal: 0,
+        invoices: [],
+        backingReturn: null,
+      };
+    });
+    it("opens one sheet at the open balance, in credit memo words", async () => {
+      mockCn = { ...baseCn, amount: 20, amountUsed: 5 };
+      renderWithProviders(<CreditNoteDetailPage />);
+      await userEvent.click(await screen.findByRole("button", { name: "Refund" }));
+      expect(screen.getByLabelText("Amount ($)")).toHaveValue(15);
+      expect(screen.getByRole("button", { name: /^Pay \$15.00/ })).toBeInTheDocument();
+      expect(screen.queryByText(/credit note/i)).not.toBeInTheDocument();
+    });
+    it.each(["DRIVER", "CUSTOMER"] as const)("%s never sees Refund", async (role) => {
+      seedSession(role);
+      renderWithProviders(<CreditNoteDetailPage />);
+      await screen.findByRole("button", { name: "Edit" });
+      expect(screen.queryByRole("button", { name: "Refund" })).not.toBeInTheDocument();
+    });
+    it.each([
+      ["fully used", { amountUsed: 708 }],
+      ["voided", { status: "VOID" }],
+      ["applied", { status: "APPLIED", amountUsed: 708 }],
+      ["expired", { expiresAt: "2020-01-01T00:00:00.000Z" }],
+    ])("a %s memo shows no Refund", async (_n, over) => {
+      mockCn = { ...baseCn, ...over };
+      renderWithProviders(<CreditNoteDetailPage />);
+      await screen.findByText("Credit memo");
+      expect(screen.queryByRole("button", { name: "Refund" })).not.toBeInTheDocument();
+    });
+    it("Refund sits beside Apply to invoice, before Void", async () => {
+      renderWithProviders(<CreditNoteDetailPage />);
+      const texts = (await screen.findAllByRole("button")).map((b) => b.textContent);
+      const at = (t: string) => texts.indexOf(t);
+      expect(at("Apply to invoice")).toBeGreaterThan(-1);
+      expect(at("Refund")).toBe(at("Apply to invoice") + 1);
+      expect(at("Void")).toBe(at("Refund") + 1);
+    });
+  });
+
   it("a memo with no return keeps Edit and Void (control)", async () => {
     mockPreview = {
       refusal: null,

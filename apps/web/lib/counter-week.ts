@@ -58,6 +58,9 @@ export function sumWeek(summaries: readonly TodaysSalesSummary[]): TodaysSalesSu
         count: t.storeCreditIssued.count + s.storeCreditIssued.count,
         amount: add(t.storeCreditIssued.amount, s.storeCreditIssued.amount),
       },
+      ...(t.creditPaidOutCash || s.creditPaidOutCash
+        ? { creditPaidOutCash: add(t.creditPaidOutCash ?? 0, s.creditPaidOutCash ?? 0) }
+        : {}),
       cashExpectedInDrawer: add(t.cashExpectedInDrawer, s.cashExpectedInDrawer),
       netCollected: add(t.netCollected, s.netCollected),
     }),

@@ -34,6 +34,8 @@ import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { DocumentLetterhead } from "@/components/DocumentLetterhead";
 import { EditCreditNoteModal } from "./_components/EditCreditNoteModal";
 import { VoidCreditNoteDialog } from "./_components/VoidCreditNoteDialog";
+import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
+import { useMayRefundMoney } from "@/lib/api/refunds";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 
 // ─── Apply to Invoice modal ───────────────────────────────────────────────────
@@ -94,7 +96,7 @@ function ApplyToInvoiceModal({
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedInvoiceId) {
-      setError("Select an invoice to apply this credit note to.");
+      setError("Select an invoice to apply this credit memo to.");
       return;
     }
     setError("");
@@ -106,7 +108,7 @@ function ApplyToInvoiceModal({
       open={isOpen}
       onClose={onClose}
       title="Apply to invoice"
-      description="Select an open invoice to apply this credit note against."
+      description="Select an open invoice to apply this credit memo against."
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
@@ -119,7 +121,7 @@ function ApplyToInvoiceModal({
             loading={isPending}
             disabled={invoicesLoading || invoices.length === 0}
           >
-            Apply credit note
+            Apply credit memo
           </Button>
         </>
       }
@@ -132,7 +134,7 @@ function ApplyToInvoiceModal({
           ) : invoices.length === 0 ? (
             <div className="space-y-2">
               <p className="text-sm text-navy/70">
-                This customer has no open invoices, so there is nothing to apply this credit note
+                This customer has no open invoices, so there is nothing to apply this credit memo
                 against yet. It stays available and will be applied automatically to their next
                 invoice.
               </p>
@@ -185,6 +187,8 @@ export default function CreditNoteDetailPage() {
   const applyTo = useSearchParams()?.get("applyTo") ?? undefined;
 
   const [isVoidOpen, setIsVoidOpen] = React.useState(false);
+  const [isRefundOpen, setIsRefundOpen] = React.useState(false);
+  const mayRefund = useMayRefundMoney();
   const [isApplyOpen, setIsApplyOpen] = React.useState(false);
   const autoOpened = React.useRef(false);
   React.useEffect(() => {
@@ -219,9 +223,9 @@ export default function CreditNoteDetailPage() {
   if (isError || !cn) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">Credit note not found.</p>
+        <p className="text-base font-medium text-navy">Credit memo not found.</p>
         <Button variant="secondary" href="/credit-notes">
-          Back to credit notes
+          Back to credit memos
         </Button>
       </div>
     );
@@ -245,7 +249,7 @@ export default function CreditNoteDetailPage() {
         onSuccess: () => {
           setIsApplyOpen(false);
           toast({
-            title: "Credit note applied",
+            title: "Credit memo applied",
             description: `${cn.creditNoteNumber} has been applied to the invoice.`,
             variant: "success",
           });
@@ -254,7 +258,7 @@ export default function CreditNoteDetailPage() {
           // B921 (owner rule: no raw server strings): the apply refusals carry a CREDIT_NOTE_* `body.code`;
           // the toast shows its FIXED copy (the same map mobile uses), never the server message.
           toast({
-            title: "Failed to apply credit note",
+            title: "Failed to apply credit memo",
             description: creditNoteErrorCopy(err, "Please try again."),
             variant: "error",
           });
@@ -271,7 +275,7 @@ export default function CreditNoteDetailPage() {
         className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
       >
         <ArrowLeft className="h-4 w-4" />
-        Credit notes
+        Credit memos
       </Link>
 
       {/* Header */}
@@ -333,12 +337,17 @@ export default function CreditNoteDetailPage() {
                 disabled={!canApply}
                 title={
                   isExpired
-                    ? "This credit note has expired and can no longer be applied."
+                    ? "This credit memo has expired and can no longer be applied."
                     : undefined
                 }
               >
                 Apply to invoice
               </Button>
+              {mayRefund && !isExpired && remaining > 0.001 && (
+                <Button size="sm" variant="secondary" onClick={() => setIsRefundOpen(true)}>
+                  Refund
+                </Button>
+              )}
               {!backingReturn && previewSettled && (
                 <Button
                   size="sm"
@@ -355,8 +364,8 @@ export default function CreditNoteDetailPage() {
           {(status === "APPLIED" || status === "VOID") && (
             <span className="text-sm italic text-navy/70">
               {status === "APPLIED"
-                ? "This credit note has been applied."
-                : "This credit note is void."}
+                ? "This credit memo has been applied."
+                : "This credit memo is void."}
             </span>
           )}
         </div>
@@ -372,7 +381,7 @@ export default function CreditNoteDetailPage() {
                 <DocumentLetterhead />
               </div>
               <div className="text-right">
-                <p className="font-display text-2xl text-navy">Credit note</p>
+                <p className="font-display text-2xl text-navy">Credit memo</p>
                 <p className="mt-1 font-mono text-sm text-navy/70">{cn.creditNoteNumber}</p>
               </div>
             </div>
@@ -517,7 +526,7 @@ export default function CreditNoteDetailPage() {
                 </Button>
                 {isExpired && (
                   <p className="text-xs text-danger">
-                    This credit note expired and can no longer be applied.
+                    This credit memo expired and can no longer be applied.
                   </p>
                 )}
               </div>
@@ -548,6 +557,19 @@ export default function CreditNoteDetailPage() {
         noteNumber={cn.creditNoteNumber}
       />
 
+      {mayRefund && (
+        <RefundCreditSheet
+          open={isRefundOpen}
+          onClose={() => setIsRefundOpen(false)}
+          source={{
+            sourceKind: "CREDIT_NOTE",
+            sourceId: cn.id,
+            customerId: cn.customerId,
+            customerName: cn.customer?.businessName ?? "the customer",
+            available: remaining,
+          }}
+        />
+      )}
       {status !== "VOID" && (
         <EditCreditNoteModal open={isEditOpen} onClose={() => setIsEditOpen(false)} note={cn} />
       )}

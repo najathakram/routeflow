@@ -133,6 +133,8 @@ import {
   type PortalStatus,
   type CustomerComment,
 } from "@/lib/api/customers";
+import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
+import { useMayRefundMoney } from "@/lib/api/refunds";
 import { useUndo } from "@/lib/undo";
 import { useProduct } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
@@ -1934,6 +1936,8 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const { data: statement, isError: statementFailed } = useCustomerStatement(id);
   const { data: advancePayments } = useCustomerAdvanceHistory(id);
   const createAdvance = useCreateAdvancePayment();
+  const mayRefund = useMayRefundMoney();
+  const [refundAdvance, setRefundAdvance] = React.useState<AdvancePaymentHistoryRow | null>(null);
   const queryClient = useQueryClient();
 
   // The Invoices tab owns its list (CustomerInvoiceHistory); this one-row read only feeds the tab trigger count.
@@ -3582,6 +3586,17 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                           </p>
                         )}
                         <ReviewFlagNotice notes={ap.notes} role={user?.role} compact />
+                        {mayRefund && ap.available !== false && Number(ap.balance) > 0 && (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className="mt-2"
+                            aria-label={`Refund ${fmt(Number(ap.balance))} left on the advance of ${fmtDate(ap.createdAt)}`}
+                            onClick={() => setRefundAdvance(ap)}
+                          >
+                            Refund
+                          </Button>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -3595,6 +3610,20 @@ function CustomerDetailPageInner({ id }: { id: string }) {
               statementFailed={statementFailed}
             />
           </div>
+
+          {refundAdvance && (
+            <RefundCreditSheet
+              open
+              onClose={() => setRefundAdvance(null)}
+              source={{
+                sourceKind: "ADVANCE",
+                sourceId: refundAdvance.id,
+                customerId: id,
+                customerName: customer?.businessName ?? "the customer",
+                available: Number(refundAdvance.balance),
+              }}
+            />
+          )}
 
           <Modal
             open={isAdvanceOpen}

@@ -1163,6 +1163,7 @@ export function foldSummary(input: {
     ),
     refunds,
     storeCreditIssued: { count: creditCount, amount: creditAmount },
+    ...((input.cashPayouts ?? 0) > 0 ? { creditPaidOutCash: input.cashPayouts } : {}),
     cashExpectedInDrawer: roundMoney(moneyIn.cash - refunds.cash - (input.cashPayouts ?? 0)),
     netCollected: roundMoney(moneyIn.total - refunds.total),
   };
