@@ -39,7 +39,7 @@ describe("FollowUpController", () => {
     expect(mocked).not.toHaveBeenCalled();
   });
 
-  it("is guarded: staff with FINANCE only, and its only writes are the promise routes (W-1983)", () => {
+  it("is guarded: staff with FINANCE only, and its only writes are the promise and dispute routes (W-1983, W-1984)", () => {
     const src = fs.readFileSync(path.join(__dirname, "follow-up.controller.ts"), "utf8");
     expect(src).toContain('@RequirePermission("FINANCE")');
     expect(src).toContain("@UseGuards(JwtAuthGuard, RolesGuard)");
@@ -47,6 +47,8 @@ describe("FollowUpController", () => {
     expect(src.match(/@(Post|Put|Patch|Delete)\([^)]*\)/g)).toEqual([
       '@Post("promises")',
       '@Delete("promises/:invoiceId")',
+      '@Post("disputes")',
+      '@Post("disputes/:invoiceId/resolve")',
     ]);
   });
 });

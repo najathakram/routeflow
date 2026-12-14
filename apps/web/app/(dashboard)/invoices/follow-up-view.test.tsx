@@ -20,6 +20,8 @@ const modalProps = jest.fn();
 const mockUseWorklist = jest.fn();
 const mockRecord = jest.fn();
 const mockClearPromise = jest.fn();
+const mockOpenDispute = jest.fn();
+const mockResolveDispute = jest.fn();
 let mockWorklist: { rows: unknown[]; batch: number; hasMore: boolean } = {
   rows: [],
   batch: 10,
@@ -57,6 +59,8 @@ jest.mock("@/lib/api/follow-up", () => ({
   },
   useRecordPromise: () => ({ mutate: mockRecord, isPending: false }),
   useClearPromise: () => ({ mutate: mockClearPromise, isPending: false }),
+  useOpenDispute: () => ({ mutate: mockOpenDispute, isPending: false }),
+  useResolveDispute: () => ({ mutate: mockResolveDispute, isPending: false }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
@@ -115,6 +119,7 @@ const wl = (id: string, customerId: string, extra: Record<string, unknown> = {})
   pendingAmount: 0,
   daysOverdue: 10,
   promise: null,
+  dispute: null,
   ...extra,
 });
 afterEach(() => seedSession(null));
@@ -291,6 +296,92 @@ describe("FollowUpView promise to pay (W-1983)", () => {
     expect(within(r).getByRole("button", { name: "Clear promise for INV-a" })).toBeTruthy();
     expect(within(r).getByRole("button", { name: "Promise to pay for INV-a" }).textContent).toBe(
       "Change",
+    );
+  });
+});
+
+describe("FollowUpView disputes (W-1984)", () => {
+  const dispute = { reason: "Short shipped", openedAt: "2026-12-01T10:00:00.000Z", by: "pat" };
+
+  it("Dispute on an Overdue row asks for a reason and sends it", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    fireEvent.click(within(r).getByRole("button", { name: "Dispute INV-a" }));
+    expect(within(r).getByRole("button", { name: "Save dispute" }).hasAttribute("disabled")).toBe(
+      true,
+    );
+    fireEvent.change(within(r).getByLabelText("Reason"), { target: { value: " Short shipped " } });
+    fireEvent.click(within(r).getByRole("button", { name: "Save dispute" }));
+    expect(mockOpenDispute).toHaveBeenCalledWith(
+      { invoiceId: "a", reason: "Short shipped" },
+      expect.anything(),
+    );
+  });
+
+  it("a long reason is capped at a fixed width so the table does not widen", () => {
+    mockQuery = "lens=disputed";
+    mockWorklist = {
+      rows: [wl("a", "c1", { dispute: { ...dispute, reason: "x".repeat(100) } })],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const line = within(screen.getByRole("row", { name: /INV-a/ })).getByText(/^Disputed: x+/);
+    expect(line.className).toContain("max-w-[16rem]");
+    expect(line.className).toContain("truncate");
+    expect(line.getAttribute("title")).toContain("x".repeat(100));
+  });
+
+  it("the Disputed lens says so when it is empty", () => {
+    mockQuery = "lens=disputed";
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(screen.getByText("No open disputes.")).toBeTruthy();
+  });
+
+  it("the To collect lens shows a disputed invoice's line and offers no reminder for it", () => {
+    mockQuery = "lens=to-collect";
+    mockRows = [row("a", "c1", { dispute }), row("b", "c1")];
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const a = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(a).getByText("Disputed: Short shipped (pat, Dec 1, 2026)")).toBeTruthy();
+    expect(within(a).queryByRole("button", { name: /Send reminder/ })).toBeNull();
+    const b = screen.getByRole("row", { name: /INV-b/ });
+    expect(within(b).getByRole("button", { name: /Send reminder/ })).toBeTruthy();
+  });
+
+  it("Resolve says so plainly when it was already resolved", () => {
+    mockQuery = "lens=disputed";
+    mockWorklist = { rows: [wl("a", "c1", { dispute })], batch: 10, hasMore: false };
+    mockResolveDispute.mockImplementation((_v, opts) => opts.onSuccess({ resolved: false }));
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    fireEvent.click(within(r).getByRole("button", { name: "Resolve dispute for INV-a" }));
+    fireEvent.change(within(r).getByLabelText("Resolution note"), { target: { value: "ok" } });
+    fireEvent.click(within(r).getByRole("button", { name: "Save resolution" }));
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "This dispute was already resolved. Nothing changed.",
+    });
+    mockResolveDispute.mockReset();
+  });
+
+  it("the Disputed lens asks for disputed rows, shows the line and Resolve, and no reminder or chase", () => {
+    mockQuery = "lens=disputed";
+    mockWorklist = { rows: [wl("a", "c1", { dispute })], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 10, disputed: true }, true);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(r).getByText("Disputed: Short shipped (pat, Dec 1, 2026)")).toBeTruthy();
+    expect(within(r).queryByRole("button", { name: /Send reminder/ })).toBeNull();
+    expect(within(r).queryByRole("button", { name: "Dispute INV-a" })).toBeNull();
+    fireEvent.click(within(r).getByRole("button", { name: "Resolve dispute for INV-a" }));
+    fireEvent.change(within(r).getByLabelText("Resolution note"), {
+      target: { value: "Credit sent" },
+    });
+    fireEvent.click(within(r).getByRole("button", { name: "Save resolution" }));
+    expect(mockResolveDispute).toHaveBeenCalledWith(
+      { invoiceId: "a", note: "Credit sent" },
+      expect.anything(),
     );
   });
 });

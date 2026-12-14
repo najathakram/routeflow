@@ -22,4 +22,10 @@ export class FollowUpListDto {
   @Transform(({ value }) => value === true || value === "true")
   @IsBoolean()
   promised?: boolean;
+
+  /** W-1984: true lists the invoices an open dispute holds off the list (oldest dispute first). */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === "true")
+  @IsBoolean()
+  disputed?: boolean;
 }

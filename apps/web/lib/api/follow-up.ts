@@ -4,7 +4,7 @@ import { apiClient } from "../api-client";
 
 /** W-1490: the Follow up worklist (read only). Omit `limit` to get the tenant's daily batch. */
 export function useFollowUpWorklist(
-  params: { limit?: number; offset?: number; promised?: boolean } = {},
+  params: { limit?: number; offset?: number; promised?: boolean; disputed?: boolean } = {},
   enabled = true,
 ) {
   return useQuery<FollowUpPage>({
@@ -14,6 +14,7 @@ export function useFollowUpWorklist(
       params.limit ?? null,
       params.offset ?? 0,
       params.promised ?? false,
+      params.disputed ?? false,
     ],
     enabled,
     queryFn: () => apiClient.get("/collections/follow-up", { params }).then((r) => r.data),
@@ -37,3 +38,22 @@ export function useClearPromise() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
   });
 }
+
+/** W-1984: open a dispute (a flag only) or resolve it. Both refresh the worklist. */
+function useDisputeWrite<V>(send: (v: V) => Promise<{ data: unknown }>) {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, V>({
+    mutationFn: (v) => send(v).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
+  });
+}
+
+export const useOpenDispute = () =>
+  useDisputeWrite((b: { invoiceId: string; reason: string }) =>
+    apiClient.post("/collections/disputes", b),
+  );
+
+export const useResolveDispute = () =>
+  useDisputeWrite(({ invoiceId, note }: { invoiceId: string; note: string }) =>
+    apiClient.post(`/collections/disputes/${invoiceId}/resolve`, { note }),
+  );
