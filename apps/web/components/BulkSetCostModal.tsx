@@ -57,43 +57,50 @@ export function BulkSetCostModal({
       open
       onClose={onClose}
       title="Set missing cost bases"
-      description="These products have no purchase history and no cost — enter what a unit costs you. Leave rows blank to skip them."
+      description="These products have no purchase history and no cost. Enter what a box costs you (or one piece, for products sold singly). Leave rows blank to skip them."
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
-          {products.map((p) => (
-            <div key={p.id} className="flex items-center justify-between gap-3 pb-3">
-              <span
-                className="min-w-0 flex-1 truncate text-sm text-navy"
-                title={fullName(p.id, p.name)}
+          {products.map((p) => {
+            const boxed = Number(p.unitsPerBox ?? 0) > 1;
+            const typed = (costs[p.id] ?? "").trim() !== "";
+            return (
+              <div
+                key={p.id}
+                className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1"
               >
-                {fullName(p.id, p.name)}
-              </span>
-              <div className="relative w-32 shrink-0">
-                <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-navy/50">
-                  $
+                <span className="min-w-0 flex-1 basis-40 break-words text-sm text-navy">
+                  {fullName(p.id, p.name)}
                 </span>
-                <input
-                  type="number"
-                  min={0}
-                  step={0.0001}
-                  value={costs[p.id] ?? ""}
-                  onChange={(e) => setCosts((c) => ({ ...c, [p.id]: e.target.value }))}
-                  className="w-full rounded border border-surface-border py-1.5 pl-6 pr-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  placeholder={Number(p.unitsPerBox ?? 0) > 1 ? "per box" : "0.00"}
-                  aria-label={`${Number(p.unitsPerBox ?? 0) > 1 ? "Cost per box" : "Unit cost"} for ${fullName(p.id, p.name)}`}
-                />
-                {Number(p.unitsPerBox ?? 0) > 1 && (costs[p.id] ?? "").trim() !== "" && (
-                  <span
-                    className="absolute -bottom-3.5 right-0 text-[10px] text-navy/60"
-                    aria-live="polite"
-                  >
-                    ${pieceCostFromEntered(costs[p.id], p.unitsPerBox).toFixed(4)} per piece
-                  </span>
-                )}
+                <div className="shrink-0">
+                  <div className="flex items-center gap-1.5">
+                    <div className="relative w-28">
+                      <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-navy/50">
+                        $
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.0001}
+                        value={costs[p.id] ?? ""}
+                        onChange={(e) => setCosts((c) => ({ ...c, [p.id]: e.target.value }))}
+                        className="w-full rounded border border-surface-border py-1.5 pl-6 pr-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+                        placeholder="0.00"
+                        aria-label={`${boxed ? "Cost per box" : "Unit cost"} for ${fullName(p.id, p.name)}`}
+                      />
+                    </div>
+                    {boxed && <span className="text-xs text-navy/70">per box</span>}
+                  </div>
+                  {boxed && (
+                    <p className="mt-0.5 text-[11px] text-navy/60" aria-live="polite">
+                      {typed &&
+                        `$${pieceCostFromEntered(costs[p.id], p.unitsPerBox).toFixed(4)} per piece`}
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           {products.length === 0 && (
             <p className="py-6 text-center text-sm text-navy/70">
               Every product already has a cost basis.

@@ -60,9 +60,6 @@ import { productTierLabel } from "@/lib/tier-one-label";
 import { displayProductName } from "@/lib/product-display";
 import { useTierLabels, type TierLabelsConfig } from "@/lib/api/tier-labels";
 
-const shownAvgCost = (p: { averageCost?: string; unitsPerBox?: number | null }) =>
-  costPerSellingUnit(Number(p.averageCost ?? 0), p.unitsPerBox);
-
 import { unitsLabel } from "@/lib/stock-label";
 import { useTrackedCategories, type TrackedCategory } from "@/lib/api/tracked-categories";
 import { useHasAddon } from "@/lib/api/tobacco";
@@ -112,6 +109,9 @@ import {
   stockFilterParams,
   type ProductStockFilter,
 } from "./_components/product-status";
+
+const shownAvgCost = (p: { averageCost?: string; unitsPerBox?: number | null }) =>
+  costPerSellingUnit(Number(p.averageCost ?? 0), p.unitsPerBox);
 
 // Radix treats an empty ToggleGroup value as "nothing chosen", so the Active chip (filter "") carries this key.
 const ACTIVE_CHIP = "ACTIVE";
