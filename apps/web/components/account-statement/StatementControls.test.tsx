@@ -218,7 +218,7 @@ describe("statement controls: the Activity summary adds up", () => {
     expect(within(view).queryByText("Overpaid, shown as credit")).toBeNull();
     expect(within(view).getByText("Overpaid").parentElement).toHaveTextContent("$20.00");
     expect(within(view).getByText(/Credit on account on/).parentElement).toHaveTextContent(
-      "$200.00",
+      "$20.00",
     );
     expect(within(view).getByText("Paid in this period")).toBeInTheDocument();
     expect(within(view).getByText("Open from before Oct 1, 2026")).toBeInTheDocument();
