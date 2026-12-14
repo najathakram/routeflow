@@ -34,6 +34,7 @@ jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: ()
 
 const PRODUCTS = [
   { id: "p5", name: "Acme Cola", unit: "piece", averageCost: "8.25", unitsPerBox: 5 },
+  { id: "p6", name: "Acme Crate", unit: "piece", unitsPerBox: 5 },
   { id: "p1", name: "Acme Bag", unit: "piece", averageCost: "2.5", unitsPerBox: 1 },
 ];
 jest.mock("@/lib/api/products", () => ({
@@ -145,6 +146,30 @@ describe("New supplier bill: case size (W-2135 PR-A)", () => {
     fireEvent.change(pack, { target: { value: "-3" } });
     submit(dialog);
     expect(mockCreateBill.mock.calls[0][0].items[0].packSize).toBeUndefined();
+  });
+
+  it("an untouched line takes each pick in full: Cola then Bag, Bag then Cola, costless 5-pack then Bag", async () => {
+    const dialog = await openAndPick("Acme Cola");
+    await pick(dialog, "Acme Bag");
+    expect(within(dialog).getByLabelText("Pcs/case")).toHaveValue(null);
+    expect(within(dialog).getByLabelText("Unit Cost ($)")).toHaveValue(2.5);
+    await pick(dialog, "Acme Cola");
+    expect(within(dialog).getByLabelText("Pcs/case")).toHaveValue(5);
+    expect(within(dialog).getByLabelText("Case Cost ($)")).toHaveValue(41.25);
+    await pick(dialog, "Acme Crate");
+    expect(within(dialog).getByLabelText("Pcs/case")).toHaveValue(5);
+    await pick(dialog, "Acme Bag");
+    expect(within(dialog).getByLabelText("Pcs/case")).toHaveValue(null);
+  });
+
+  it("Cola, a typed 37.50, then Bag keeps 37.50 and pack 5", async () => {
+    const dialog = await openAndPick("Acme Cola");
+    fireEvent.change(within(dialog).getByLabelText("Case Cost ($)"), {
+      target: { value: "37.50" },
+    });
+    await pick(dialog, "Acme Bag");
+    expect(within(dialog).getByLabelText("Case Cost ($)")).toHaveValue(37.5);
+    expect(within(dialog).getByLabelText("Pcs/case")).toHaveValue(5);
   });
 
   it("re-picking a product keeps a typed cost and the row's own Pcs/case", async () => {

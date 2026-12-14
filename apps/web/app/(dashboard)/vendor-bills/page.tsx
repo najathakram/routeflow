@@ -226,6 +226,8 @@ function addBillDaysIso(iso: string, days: number): string {
 // ─── Line item row ─────────────────────────────────────────────────────────────
 
 interface LineItemRow {
+  /** The operator typed the cost or Pcs/case: a re-pick keeps both. */
+  touched?: boolean;
   productId: string;
   description: string;
   unit: string;
@@ -866,6 +868,7 @@ function CreateBillModal({
                         disabled={Boolean(row.unitLabel)}
                         onChange={(e) =>
                           updateLineItem(i, {
+                            touched: true,
                             packSize:
                               Number(e.target.value) >= 1
                                 ? Math.trunc(Number(e.target.value))
@@ -892,7 +895,9 @@ function CreateBillModal({
                         // MONEY_INVARIANT check catches a bill that nets negative overall.
                         step="0.0001"
                         value={row.unitCost}
-                        onChange={(e) => updateLineItem(i, { unitCost: e.target.value })}
+                        onChange={(e) =>
+                          updateLineItem(i, { unitCost: e.target.value, touched: true })
+                        }
                         className={cn(
                           "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
                           errors[`cost_${i}`] ? "border-danger" : "border-surface-border",
@@ -949,10 +954,7 @@ function CreateBillModal({
           if (createProductForIndex >= 0) {
             updateLineItem(
               createProductForIndex,
-              pickLineUpdate(
-                product,
-                lineItemsRef.current[createProductForIndex] ?? { unitCost: "" },
-              ),
+              pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
             );
           }
           setCreateProductOpen(false);

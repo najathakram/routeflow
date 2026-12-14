@@ -35,6 +35,8 @@ export interface ProductComboboxValue {
   packSize?: number;
   /** Set on a PO line that states its own unit. */
   unitLabel?: string;
+  /** The operator typed the cost or Pcs/case. */
+  touched?: boolean;
 }
 
 /**

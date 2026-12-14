@@ -561,6 +561,8 @@ interface EditLineItemRow {
   /** Units per box/case — when set (>1), unitCost is the CASE cost and the
    *  receive converts to pieces + per-piece cost. */
   packSize: string;
+  /** Typed by the operator, or loaded from the saved bill: a re-pick keeps the cost and pack. */
+  touched?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
   id?: string;
   /** The line's own unit, if it states one; a lot or split child edits its price only. */
@@ -660,7 +662,7 @@ function EditLineItems({
               step="1"
               value={row.packSize}
               disabled={row.locked}
-              onChange={(e) => update(i, { packSize: e.target.value })}
+              onChange={(e) => update(i, { packSize: e.target.value, touched: true })}
               placeholder="—"
               title="Units per case. Leave blank when the line is priced per unit."
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy placeholder:text-navy/30 focus:outline-none focus:ring-1 focus:ring-brand-500"
@@ -681,7 +683,7 @@ function EditLineItems({
               // MONEY_INVARIANT check catches a bill that nets negative overall.
               step="0.0001"
               value={row.unitCost}
-              onChange={(e) => update(i, { unitCost: e.target.value })}
+              onChange={(e) => update(i, { unitCost: e.target.value, touched: true })}
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
             />
           </div>
@@ -817,6 +819,7 @@ export default function VendorBillDetailPage() {
         locked: billLineLocked(item),
         productId: item.productId ?? "",
         description: item.description,
+        touched: true,
         qty: String(item.qty),
         unitCost: String(item.unitCost),
         packSize: billLineUnit(item).boxed ? String(billLineUnit(item).factor) : "",

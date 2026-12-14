@@ -1,5 +1,3 @@
-import { billLineUnit } from "@routeflow/pricing";
-
 /**
  * A picked product's case size and case cost for a bill line. `averageCost` is per PIECE and a boxed
  * product's bill line is priced per CASE, so the case cost is average x pieces per box (receive() divides
@@ -16,37 +14,32 @@ export function caseCostPrefill(p: {
   return { packSize: upb, unitCost: perPiece > 0 ? (perPiece * upb).toFixed(4) : "" };
 }
 
-/** The edit-row fields a product pick reads and writes. */
-interface PrefillRow {
-  unitCost: string;
-  packSize: string;
-  unitLabel?: string | null;
-}
-
 /**
- * Prefill for a product picked on a bill line: COST-side truth, never the selling price. A cost the user
- * already typed is never re-read in another unit: then only the product changes and the row keeps its own
- * Pcs/case and cost. An empty cost is filled together with the case size (W-2135 S3: a re-pick used to
- * replace 41.25 with 206.25). A product with no case size leaves a boxed row alone.
+ * Prefill for a product picked on a bill line: COST-side truth, never the selling price. A row the
+ * operator touched (typed a cost or Pcs/case, or loaded from a saved bill) keeps its own cost and pack
+ * and changes only the product, so a cost is never re-read in another unit. An untouched row takes the
+ * product's fill in full: pack and cost together, a blank pack for a 1-per-box product (W-2135 S3).
  */
 export function linePrefillFor(
   p: { id: string; name: string } & Parameters<typeof caseCostPrefill>[0],
-  row: PrefillRow,
+  row: { touched?: boolean },
 ): { productId: string; description: string; packSize?: string; unitCost?: string } {
-  const patch: ReturnType<typeof linePrefillFor> = { productId: p.id, description: p.name };
-  if (row.unitCost.trim() !== "") return patch;
+  const patch = { productId: p.id, description: p.name };
+  if (row.touched) return patch;
   const boxed = caseCostPrefill(p);
-  if (boxed) {
-    patch.packSize = String(boxed.packSize);
-    if (boxed.unitCost) patch.unitCost = boxed.unitCost;
-  } else if (
-    !billLineUnit({ packSize: parseInt(row.packSize, 10), unitLabel: row.unitLabel }).boxed
-  ) {
-    const perPiece = Number(p.averageCost ?? p.standardCost ?? 0);
-    if (perPiece > 0) patch.unitCost = perPiece.toFixed(4);
-  }
-  return patch;
+  const piece = pieceCost(p);
+  return {
+    ...patch,
+    packSize: boxed ? String(boxed.packSize) : "",
+    unitCost: boxed?.unitCost ?? piece,
+  };
 }
+
+/** Per-piece average (standard cost when there is none), 4 places, or "". */
+const pieceCost = (p: Parameters<typeof caseCostPrefill>[0]) => {
+  const n = Number(p.averageCost ?? p.standardCost ?? 0);
+  return n > 0 ? n.toFixed(4) : "";
+};
 
 /**
  * The New-bill line update for a picked or just-created product, through `linePrefillFor`. A line that
@@ -54,13 +47,15 @@ export function linePrefillFor(
  */
 export function pickLineUpdate(
   p: { id: string; name: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
-  row: { unitCost: string; packSize?: number; unitLabel?: string },
+  row: { touched?: boolean; unitLabel?: string },
 ): { productId: string; description: string; unit: string; unitCost?: string; packSize?: number } {
-  const own = row.unitLabel
-    ? { unitCost: "", packSize: "" }
-    : { unitCost: row.unitCost, packSize: String(row.packSize ?? "") };
-  const { packSize, ...rest } = linePrefillFor(p, own);
-  return { ...rest, unit: p.unit, ...(packSize ? { packSize: Number(packSize) } : {}) };
+  const patch = linePrefillFor(p, { touched: row.touched && !row.unitLabel });
+  const { packSize, ...rest } = patch;
+  return {
+    ...rest,
+    unit: p.unit,
+    ...("packSize" in patch ? { packSize: packSize ? Number(packSize) : undefined } : {}),
+  };
 }
 
 /**
@@ -78,11 +73,11 @@ export function scanTarget(
   const existing = rows.findIndex(
     (r) => r.productId === p.id && !r.unitLabel && Math.max(1, r.packSize ?? 1) === pack,
   );
-  const piece = p.averageCost ? parseFloat(String(p.averageCost)).toFixed(4) : "";
+
   const fresh = {
     unit: p.unit,
     qty: "1",
-    unitCost: boxed?.unitCost ?? piece,
+    unitCost: boxed?.unitCost ?? pieceCost(p),
     ...(boxed ? { packSize: boxed.packSize } : {}),
   };
   return { existing, fresh };
