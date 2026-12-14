@@ -3,8 +3,9 @@
 import * as React from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
+import { STATEMENT_RANGE_MAX_MONTHS } from "@routeflow/pricing";
 import { Button, Modal, cn } from "@routeflow/ui/web";
-import type { AccountStatement } from "@routeflow/types";
+import { API_ERROR_CODES, type AccountStatement, type StatementViewDto } from "@routeflow/types";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { accountStatementKey, useAccountStatement } from "@/lib/api/account-statement";
 import { paymentMethodLabel } from "@/lib/payment-methods";
@@ -17,6 +18,31 @@ import {
 import { useBackToClose } from "@/lib/use-back-to-close";
 import { StatementPrintButton } from "./StatementPrintButton";
 import { StatementEmailButton } from "./StatementEmailButton";
+import {
+  DEFAULT_CONTROLS,
+  StatementControls,
+  StatementViewBody,
+  futureDayProblem,
+  optionsOf,
+  type StatementControlState,
+} from "./StatementControls";
+
+/** The server's four statement-option refusals, by code (the house never prints a raw server message); same words as the API's. */
+const REFUSAL_COPY: Record<string, string> = {
+  [API_ERROR_CODES.STATEMENT_DATE_AFTER_TODAY]: "The date can't be after today.",
+  [API_ERROR_CODES.STATEMENT_RANGE_INVERTED]: "The start date must be on or before the end date.",
+  [API_ERROR_CODES.STATEMENT_RANGE_TOO_LONG]: `Choose a period of ${STATEMENT_RANGE_MAX_MONTHS} months or less.`,
+  [API_ERROR_CODES.STATEMENT_OPTION_MISMATCH]: "Those dates don't fit this statement type.",
+};
+
+function refusalOf(e: unknown): { text: string; on: "from" | "to" } | null {
+  const code = (e as { response?: { data?: { code?: string } } })?.response?.data?.code;
+  if (!code || !REFUSAL_COPY[code]) return null;
+  const onFrom =
+    code === API_ERROR_CODES.STATEMENT_RANGE_INVERTED ||
+    code === API_ERROR_CODES.STATEMENT_RANGE_TOO_LONG;
+  return { text: REFUSAL_COPY[code], on: onFrom ? "from" : "to" };
+}
 
 /** The sheet rests on the right from 768 and fills the screen at 390 (AddFullAddressSheet's side-sheet form). */
 const SHEET_CLASS =
@@ -286,13 +312,28 @@ export function AccountStatementSheet({
   onClose: () => void;
   linkInvoices?: boolean;
 }) {
-  const q = useAccountStatement(customerId, open);
+  const [controls, setControls] = React.useState<StatementControlState>(DEFAULT_CONTROLS);
+  // the tenant's today comes with every read (`asOf` of the document); kept so a refused day still has a limit
+  const today = React.useRef<string | undefined>(undefined);
+  const dayProblem = futureDayProblem(controls, today.current);
+  const options = React.useMemo(() => optionsOf(controls), [controls]);
+  const q = useAccountStatement(customerId, open && !dayProblem, options);
+  if (q.data) today.current = q.data.asOf;
+  // the days the server last resolved: a refused field must not blank the other one while its read is off or failed
+  const shown = React.useRef<StatementViewDto | undefined>(undefined);
+  if (q.data?.statement) shown.current = q.data.statement;
+  const server = refusalOf(q.error);
+  const refusal = dayProblem ?? server?.text ?? null;
   // U9: a sheet that read a fresher figure leaves the figures behind it fresh too, and the next open reads again
   const qc = useQueryClient();
   const loaded = React.useRef(false);
   React.useEffect(() => {
     if (open && q.data) loaded.current = true;
   }, [open, q.data]);
+  // closed with no read answered (every read failed) still starts the next open at today's open balance
+  React.useEffect(() => {
+    if (!open) setControls(DEFAULT_CONTROLS);
+  }, [open]);
   React.useEffect(() => {
     if (open || !loaded.current) return;
     loaded.current = false;
@@ -316,10 +357,25 @@ export function AccountStatementSheet({
       onClose={onClose}
       query={q}
       linkInvoices={linkInvoices}
+      refused={refusal !== null}
+      controls={
+        <StatementControls
+          state={controls}
+          onChange={setControls}
+          today={today.current}
+          shown={shown.current}
+          problem={refusal}
+          problemOn={dayProblem ? "to" : (server?.on ?? "to")}
+        />
+      }
       footer={
         <>
-          <StatementEmailButton customerId={customerId} emailOnFile={q.data?.emailOnFile ?? null} />
-          <StatementPrintButton customerId={customerId} />
+          <StatementEmailButton
+            customerId={customerId}
+            emailOnFile={q.data?.emailOnFile ?? null}
+            options={options}
+          />
+          <StatementPrintButton customerId={customerId} options={options} />
         </>
       }
     />
@@ -343,12 +399,18 @@ export function StatementSheetFrame({
   query: q,
   linkInvoices,
   footer,
+  controls,
+  refused,
 }: {
   open: boolean;
   onClose: () => void;
   query: StatementRead;
   linkInvoices: boolean;
   footer: React.ReactNode;
+  /** W-1990: the staff sheet's statement controls; the buyer twin has none */
+  controls?: React.ReactNode;
+  /** the controls show the refusal beside the field, so the body says nothing */
+  refused?: boolean;
 }) {
   useBackToClose(open, onClose);
   // U17: the sheet has no Radix trigger, so it hands focus back to the figure that was tapped.
@@ -384,9 +446,20 @@ export function StatementSheetFrame({
         }
       >
         <div data-testid="account-statement-sheet">
-          {q.data ? (
+          {controls}
+          {q.data?.statement ? (
+            <StatementViewBody
+              customer={q.data.customer.businessName}
+              view={q.data.statement}
+              creditAvailable={q.data.creditAvailable}
+              today={q.data.asOf}
+              linkInvoice={(id, number) => (
+                <InvoiceNumber id={id} number={number} link={linkInvoices} />
+              )}
+            />
+          ) : q.data ? (
             <AccountStatementBody statement={q.data} linkInvoices={linkInvoices} />
-          ) : q.isError ? (
+          ) : refused ? null : q.isError ? (
             <div role="alert" className="space-y-3">
               <p className="text-sm text-navy">{STATEMENT_COPY.loadFailed}</p>
               <Button type="button" variant="secondary" size="sm" onClick={() => void q.refetch()}>
