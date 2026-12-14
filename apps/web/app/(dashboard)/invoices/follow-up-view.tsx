@@ -351,7 +351,8 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                       />
                     )}
                     {isDisputedLens && (
-                      <FollowUpResolveDispute
+                      <FollowUpDispute
+                        mode="resolve"
                         invoiceId={row.id}
                         invoiceNumber={row.invoiceNumber}
                       />
