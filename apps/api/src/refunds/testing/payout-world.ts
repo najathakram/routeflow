@@ -2,8 +2,7 @@ import { randomUUID } from "crypto";
 import { Prisma } from "@prisma/client";
 import type { PrismaService } from "../../prisma/prisma.service";
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
+import { assertTestTenant } from "../../../../../scripts/lib/test-tenants.cjs";
 
 /**
  * SA-1552 R1 DB specs: one throwaway `qa-*` tenant with a customer, an advance and a credit memo, and PAID payout rows
