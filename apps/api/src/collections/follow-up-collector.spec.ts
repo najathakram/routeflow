@@ -136,6 +136,15 @@ describe("followUpWorklist collector filter", () => {
           { customerId: "c2", collectorUserId: "s2" },
         ];
       if (text.includes("DISPUTE_OPENED")) return [];
+      if (text.includes("'CONTACT'"))
+        return [
+          {
+            customerId: "c1",
+            createdAt: new Date("2026-12-04T10:00:00.000Z"),
+            channel: "EMAIL",
+            username: "pat",
+          },
+        ];
       if (text.includes('"Customer"')) return [{ id: "c1", businessName: "Acme" }];
       if (text.includes("InvoiceFollowUpState"))
         return [
@@ -174,6 +183,16 @@ describe("followUpWorklist collector filter", () => {
     const p = await run({});
     expect(ids(p)).toEqual(["a", "b"]);
     expect(p.rows.find((r) => r.invoiceId === "a")?.collectorUserId).toBe("s1");
+  });
+
+  it("W-1986: a row carries the customer's last contact (when, who, channel); none = null", async () => {
+    const p = await run({});
+    expect(p.rows.find((r) => r.invoiceId === "a")?.lastContact).toEqual({
+      at: "2026-12-04T10:00:00.000Z",
+      by: "pat",
+      channel: "EMAIL",
+    });
+    expect(p.rows.find((r) => r.invoiceId === "b")?.lastContact).toBeNull();
   });
 
   it("a user id keeps that collector's customers, across each lens", async () => {

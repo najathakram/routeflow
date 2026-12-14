@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen, fireEvent, within } from "@/test-utils/render";
+import { renderWithProviders, screen, fireEvent, within, cleanup } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
 import { FollowUpView, FOLLOW_UP_BATCH_KEY } from "./follow-up-view";
@@ -12,6 +12,7 @@ import { FollowUpView, FOLLOW_UP_BATCH_KEY } from "./follow-up-view";
  */
 const mockUseInvoices = jest.fn();
 const mockToast = jest.fn();
+const mockSendReminder = jest.fn();
 const mockReplace = jest.fn();
 let mockQuery = "";
 let mockRows: unknown[] = [];
@@ -51,7 +52,7 @@ jest.mock("@/lib/api/invoices", () => ({
     mockUsePayments(...args);
     return { data: { data: mockDrafts, meta: { total: mockDrafts.length } }, isLoading: false };
   },
-  useSendInvoiceReminder: () => ({ mutate: jest.fn(), isPending: false }),
+  useSendInvoiceReminder: () => ({ mutate: mockSendReminder, isPending: false }),
 }));
 jest.mock("@/lib/api/follow-up", () => ({
   useFollowUpWorklist: (...args: unknown[]) => {
@@ -661,5 +662,43 @@ describe("FollowUpView collector (W-1985)", () => {
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
     const sel = screen.getAllByLabelText("Collector for Customer c1")[0] as HTMLSelectElement;
     expect(sel.selectedOptions[0].text).toBe("old (inactive)");
+  });
+
+  describe("W-1986 duplicate outreach warning", () => {
+    const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    const open = (lastContact: unknown) => {
+      mockSendReminder.mockClear();
+      mockWorklist = { rows: [wl("a", "c1", { lastContact })], batch: 10, hasMore: false };
+      renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+      fireEvent.click(
+        within(screen.getByRole("row", { name: /INV-a/ })).getByRole("button", {
+          name: /Send reminder/,
+        }),
+      );
+    };
+
+    it("inside 3 days names who, when and the channel, and Contact anyway sends once", () => {
+      open({ at: hoursAgo(50), by: "pat", channel: "EMAIL" });
+      expect(screen.getByText("pat contacted this customer 2 days ago (email).")).toBeTruthy();
+      expect(mockSendReminder).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Contact anyway" }));
+      expect(mockSendReminder).toHaveBeenCalledTimes(1);
+    });
+
+    it("Cancel sends nothing", () => {
+      open({ at: hoursAgo(5), by: "pat", channel: "CALL" });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(mockSendReminder).not.toHaveBeenCalled();
+      expect(screen.queryByText(/contacted this customer/)).toBeNull();
+    });
+
+    it("3 days or more, or never contacted, sends at once with no warning", () => {
+      open({ at: hoursAgo(73), by: "pat", channel: "EMAIL" });
+      expect(mockSendReminder).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(/contacted this customer/)).toBeNull();
+      cleanup();
+      open(null);
+      expect(mockSendReminder).toHaveBeenCalledTimes(1);
+    });
   });
 });

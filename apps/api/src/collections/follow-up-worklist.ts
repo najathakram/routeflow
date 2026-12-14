@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { AgingBucket } from "@routeflow/pricing";
 import type { FollowUpPage, FollowUpRow } from "@routeflow/types/api/follow-up";
+import type { ContactChannelValue } from "@routeflow/types/api/enums";
 import { tenantTodayDay } from "../common/calendar-date";
 import { pendingAmountOf } from "../invoices/invoice-pending-amount";
 import type { RawSqlDb } from "../invoices/invoice-balance-sql";
@@ -193,6 +194,26 @@ export async function followUpWorklist(
       )
     : new Map<string, string>();
 
+  // W-1986: each page customer's latest CONTACT (when, who, channel): one tenant-scoped read, only for the page.
+  const lastContacts = new Map<string, NonNullable<FollowUpRow["lastContact"]>>();
+  if (ids.length) {
+    const found = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT DISTINCT ON (e."customerId") e."customerId", e."createdAt", e."channel", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'CONTACT' AND e."customerId" = ANY(${ids}::text[]) ORDER BY e."customerId", e."createdAt" DESC`,
+    )) as Array<{
+      customerId: string;
+      createdAt: Date;
+      channel: string | null;
+      username: string | null;
+    }>;
+    for (const c of found)
+      if (c.customerId)
+        lastContacts.set(c.customerId, {
+          at: c.createdAt.toISOString(),
+          by: c.username,
+          channel: c.channel as ContactChannelValue | null,
+        });
+  }
+
   return {
     rows: page.map((r) => ({
       invoiceId: r.invoiceId,
@@ -200,6 +221,7 @@ export async function followUpWorklist(
       customerId: r.customerId,
       customerName: names.get(r.customerId) ?? "",
       collectorUserId: collectors.get(r.customerId) ?? null,
+      lastContact: lastContacts.get(r.customerId) ?? null,
       dueDate: (r.dueDate as Date).toISOString().slice(0, 10),
       balanceDue: roundMoney(r.balance),
       pendingAmount: pendingAmountOf(pending.get(r.invoiceId)),

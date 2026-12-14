@@ -1,3 +1,5 @@
+import type { ContactChannelValue } from "./enums";
+
 /** W-1490: the Follow up worklist, one shape for the API reader and the web view (GET /collections/follow-up). */
 export interface FollowUpRow {
   invoiceId: string;
@@ -6,6 +8,8 @@ export interface FollowUpRow {
   customerName: string;
   /** W-1985: the customer's collector (a staff user id; the web names it from the staff list), null = Unassigned. */
   collectorUserId: string | null;
+  /** W-1986: the customer's latest logged contact (ISO time, the staff username, the channel), null when none; the web warns inside 3 days. */
+  lastContact: { at: string; by: string | null; channel: ContactChannelValue | null } | null;
   /** The stored due day, YYYY-MM-DD. */
   dueDate: string;
   /** Total minus confirmed payments, rounded to cents (pending checks are not subtracted). */
