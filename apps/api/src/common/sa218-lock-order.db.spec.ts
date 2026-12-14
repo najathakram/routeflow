@@ -32,6 +32,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "./testing/db-spec";
 import { waitUntilBlockedBy } from "./testing/blocked-wait";
+import { ADVISORY_LOCK_ORDER } from "./db-locks";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { CustomersService } from "../customers/customers.service";
@@ -284,5 +285,20 @@ describeDb(
       const old = await raw.creditNote.findUniqueOrThrow({ where: { id: cnOld.id } });
       expect([Number(old.amountUsed), old.status]).toEqual([0, "ISSUED"]);
     }, 60_000);
+
+    it("customer-credit sits after order-merge and before payment-ref", () => {
+      const at = (family: string) => (ADVISORY_LOCK_ORDER as readonly string[]).indexOf(family);
+      expect(at("order-merge")).toBeGreaterThanOrEqual(0);
+      expect(at("order-merge")).toBeLessThan(at("customer-credit"));
+      expect(at("customer-credit")).toBeLessThan(at("payment-ref"));
+      expect([...ADVISORY_LOCK_ORDER]).toEqual([
+        "invoice-first-sale",
+        "order-merge",
+        "customer-credit",
+        "payment-ref",
+        "counter-tender",
+        "counter-close",
+      ]);
+    });
   },
 );

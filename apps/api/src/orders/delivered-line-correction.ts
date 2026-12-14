@@ -128,6 +128,8 @@ export interface DeliveredLineEdit {
     tx: any,
     inlineRet: Parameters<typeof lockInlineReturnCustomer>[1],
     customerId: string,
+    /** W-1963 C3: the customer-credit lock, after every returns lock and before the void and the Order row. */
+    creditLock?: () => Promise<unknown>,
   ): Promise<void>;
   assertLocked(tx: any, held: DeliveredModeInput["held"]): Promise<DeliveredModes>;
   /** Call after `assertLocked` (it reads the locked status that decides the strip). */
@@ -423,11 +425,13 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     flushAfterCommit() {
       after.flush();
     },
-    async lockFirst(tx, inlineRet, customerId) {
+    async lockFirst(tx, inlineRet, customerId, creditLock) {
       if (inLockClass) {
         await lockReturnCustomersOf(tx, [i.order.id]);
         returnsLockTaken = true;
       }
+      await lockInlineReturnCustomer(tx, inlineRet, customerId); // the same key as the class lock when it ran
+      await creditLock?.();
       if (i.correction?.voidDraftId) {
         // W-1726 PR1b: the void of the unsent draft, after the returns lock and before the Order row (refused without that lock)
         if (!returnsLockTaken) throw changedDuringEdit();
@@ -440,7 +444,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           invoices: i.deps.invoicesService!,
         });
       }
-      await lockInlineReturnCustomer(tx, inlineRet, customerId);
     },
     async assertLocked(tx, held) {
       // Applicability comes from the status read UNDER the Order lock (a delivery can flip the order after the pre-tx read).

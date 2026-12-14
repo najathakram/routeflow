@@ -384,6 +384,12 @@ export async function loadCreditExposure(
   }
 > {
   const excludeOrderId = opts?.excludeOrderId ?? null;
+  // W-1963 C3: open orders FIRST, then invoices. An order delivered and invoiced between the two reads is then in both
+  // (the max rule counts it once); read the other way round it is in neither, and its money is dropped.
+  const openOrders = (await db.order.findMany({
+    where: { customerId, status: { in: OPEN_ORDER_STATUSES } },
+    select: { id: true, total: true },
+  })) as ExposureOrder[];
   const invoices = (await db.invoice.findMany({
     where: {
       customerId,
@@ -413,10 +419,6 @@ export async function loadCreditExposure(
       payments: { select: { amount: true, status: true, method: true } },
     },
   })) as ExposureInvoice[];
-  const openOrders = (await db.order.findMany({
-    where: { customerId, status: { in: OPEN_ORDER_STATUSES } },
-    select: { id: true, total: true },
-  })) as ExposureOrder[];
   const exposure = computeCreditExposure({ invoices, openOrders, excludeOrderId });
   // Present ONLY when an order is being edited; every other caller gets the four figures it
   // always did.
