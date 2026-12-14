@@ -59,17 +59,7 @@ export interface PaidPayout {
   customer: { id: string; businessName: string };
 }
 
-const PAYOUT_SELECT = {
-  id: true,
-  sourceKind: true,
-  tender: true,
-  amount: true,
-  reference: true,
-  refundedAt: true,
-  registerKey: true,
-  creditNoteId: true,
-  customer: { select: { id: true, businessName: true } },
-} as const;
+const WITH_CUSTOMER = { customer: { select: { id: true, businessName: true } } } as const;
 
 /**
  * Credit payouts (ADVANCE and CREDIT_NOTE; a RETURN refund is read from the Return row as before) that were PAID with
@@ -89,7 +79,7 @@ export async function paidPayoutsInWindow(
       refundedAt: { gte: w.from, lt: w.to },
       ...(w.registerKey ? { registerKey: w.registerKey } : {}),
     },
-    select: PAYOUT_SELECT,
+    include: WITH_CUSTOMER,
     orderBy: [{ refundedAt: "desc" }, { id: "asc" }],
   });
 }
@@ -103,7 +93,7 @@ export async function paidPayoutsOfNotes(
   if (creditNoteIds.length === 0) return [];
   return db.customerRefund.findMany({
     where: { tenantId, status: "PAID", creditNoteId: { in: [...creditNoteIds] } },
-    select: PAYOUT_SELECT,
+    include: WITH_CUSTOMER,
   });
 }
 

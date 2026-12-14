@@ -7,7 +7,7 @@ jest.mock("../vendor-bills/vendor-bills.service", () => ({ VendorBillsService: j
 
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
-import { payoutWorld } from "../refunds/testing/payout-world.spec";
+import { payoutWorld } from "../refunds/testing/payout-world";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { BookkeepingService } from "./bookkeeping.service";
 
@@ -24,7 +24,23 @@ describeDb("SA-1552 R1: cash flow counts credit-memo payouts out", () => {
     await prisma.$connect();
     const unused = {} as any;
     service = new BookkeepingService(prisma, unused, unused, unused, unused, unused);
-    w = await payoutWorld(prisma, "cash-flow-payouts.db.spec.ts", "r1-cashflow");
+    w = await payoutWorld(
+      prisma,
+      "cash-flow-payouts.db.spec.ts",
+      "r1-cashflow",
+      async ({ tenantId, customerId, run }) => ({
+        advanceId: (
+          await prisma.advancePayment.create({
+            data: { tenantId, customerId, amount: 100, balance: 100, method: "CASH" },
+          })
+        ).id,
+        creditNoteId: (
+          await prisma.creditNote.create({
+            data: { tenantId, customerId, creditNoteNumber: `CM-${run}`, amount: 50 } as any,
+          })
+        ).id,
+      }),
+    );
   }, 120_000);
   afterAll(async () => {
     await w?.cleanup();

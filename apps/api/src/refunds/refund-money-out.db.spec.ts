@@ -12,7 +12,7 @@ import { readWindowFacts } from "../orders/counter-sale/day-close/day-close-fact
 import { expectedCashOf, foldDayClose } from "../orders/counter-sale/day-close/day-close-fold";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
-import { payoutWorld } from "./testing/payout-world.spec";
+import { payoutWorld } from "./testing/payout-world";
 
 const WINDOW = { start: new Date("2026-10-08T04:00:00Z"), end: new Date("2026-10-09T04:00:00Z") };
 
@@ -30,8 +30,40 @@ describeDb("SA-1552 R1: the money-out readers count only this tenant's PAID payo
     await prisma.$connect();
     const unused = {} as any;
     service = new BookkeepingService(prisma, unused, unused, unused, unused, unused);
-    a = await payoutWorld(prisma, "refund-money-out.db.spec.ts", "r1-out-a");
-    b = await payoutWorld(prisma, "refund-money-out.db.spec.ts", "r1-out-b");
+    a = await payoutWorld(
+      prisma,
+      "refund-money-out.db.spec.ts",
+      "r1-out-a",
+      async ({ tenantId, customerId, run }) => ({
+        advanceId: (
+          await prisma.advancePayment.create({
+            data: { tenantId, customerId, amount: 100, balance: 100, method: "CASH" },
+          })
+        ).id,
+        creditNoteId: (
+          await prisma.creditNote.create({
+            data: { tenantId, customerId, creditNoteNumber: `CM-${run}`, amount: 50 } as any,
+          })
+        ).id,
+      }),
+    );
+    b = await payoutWorld(
+      prisma,
+      "refund-money-out.db.spec.ts",
+      "r1-out-b",
+      async ({ tenantId, customerId, run }) => ({
+        advanceId: (
+          await prisma.advancePayment.create({
+            data: { tenantId, customerId, amount: 100, balance: 100, method: "CASH" },
+          })
+        ).id,
+        creditNoteId: (
+          await prisma.creditNote.create({
+            data: { tenantId, customerId, creditNoteNumber: `CM-${run}`, amount: 50 } as any,
+          })
+        ).id,
+      }),
+    );
   }, 120_000);
   afterAll(async () => {
     await a?.cleanup();
@@ -51,7 +83,7 @@ describeDb("SA-1552 R1: the money-out readers count only this tenant's PAID payo
 
   it("REQUESTED, REJECTED and CANCELLED rows are never counted by the fold, cash flow or refund history", async () => {
     for (const status of ["REQUESTED", "REJECTED", "CANCELLED"])
-      await a.payout({ status, tender: "CASH", amount: 70, registerKey: "main", refundedAt: null });
+      await a.payout({ status, tender: "CASH", amount: 70, registerKey: "main" });
     expect(await readA()).toEqual([1000, 0, 0]);
   });
 

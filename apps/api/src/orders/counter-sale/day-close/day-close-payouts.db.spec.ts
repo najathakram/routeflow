@@ -4,7 +4,7 @@
  */
 import { describeDb, requireLocalDatabaseUrl } from "../../../common/testing/db-spec";
 import { PrismaService } from "../../../prisma/prisma.service";
-import { payoutWorld } from "../../../refunds/testing/payout-world.spec";
+import { payoutWorld } from "../../../refunds/testing/payout-world";
 import { TenantContextService } from "../../../tenant/tenant-context.service";
 import { readWindowFacts } from "./day-close-facts";
 import { expectedCashOf, foldDayClose } from "./day-close-fold";
@@ -19,7 +19,23 @@ describeDb("SA-1552 R1: day close subtracts CASH credit payouts of the register"
     requireLocalDatabaseUrl();
     prisma = new PrismaService(new TenantContextService());
     await prisma.$connect();
-    w = await payoutWorld(prisma, "day-close-payouts.db.spec.ts", "r1-close");
+    w = await payoutWorld(
+      prisma,
+      "day-close-payouts.db.spec.ts",
+      "r1-close",
+      async ({ tenantId, customerId, run }) => ({
+        advanceId: (
+          await prisma.advancePayment.create({
+            data: { tenantId, customerId, amount: 100, balance: 100, method: "CASH" },
+          })
+        ).id,
+        creditNoteId: (
+          await prisma.creditNote.create({
+            data: { tenantId, customerId, creditNoteNumber: `CM-${run}`, amount: 50 } as any,
+          })
+        ).id,
+      }),
+    );
   }, 120_000);
   afterAll(async () => {
     await w?.cleanup();

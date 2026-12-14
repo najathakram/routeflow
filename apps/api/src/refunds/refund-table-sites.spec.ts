@@ -27,6 +27,7 @@ const WRITER_IMPORT =
 const TOUCH_ALLOWED = [
   "refunds/refund-writer.ts",
   "refunds/refund-reader.ts",
+  "refunds/testing/payout-world.ts", // SA-1552 R1: seeds PAID payout rows for the money-out DB specs
   "testing/prisma-mock.ts", // the shared unit-test mock lists every model
   "invoices/invoice-customer-move.ts", // SA-1552 PR0: counts refund rows on an invoice before a move (a read)
 ];
