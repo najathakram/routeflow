@@ -28,10 +28,18 @@ export async function paidRefundIdsOfAdvances(
   advanceIds: ReadonlyArray<string>,
 ): Promise<string[]> {
   if (advanceIds.length === 0) return [];
-  const rows: Array<{ id: string }> = await db.customerRefund.findMany({
+  return (await paidRefundsOfAdvances(db, tenantId, advanceIds)).map((r) => r.id);
+}
+
+/** The same rows with the advance each drew from and how much: the frozen-credit figure subtracts them (W-2034). */
+export async function paidRefundsOfAdvances(
+  db: any,
+  tenantId: string,
+  advanceIds: ReadonlyArray<string>,
+): Promise<Array<{ id: string; advancePaymentId: string; amount: unknown }>> {
+  return db.customerRefund.findMany({
     where: { tenantId, advancePaymentId: { in: [...advanceIds] }, status: "PAID" },
-    select: { id: true },
+    select: { id: true, advancePaymentId: true, amount: true },
     orderBy: { id: "asc" },
   });
-  return rows.map((r) => r.id);
 }

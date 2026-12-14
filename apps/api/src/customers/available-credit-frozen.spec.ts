@@ -188,6 +188,23 @@ describe("W-1473 C5 frozenByBouncedCheck (loadAvailableCredit, data only)", () =
     expect(c.total).toBe(40);
   });
 
+  it("W-2034: a part paid out as a refund is not frozen: 300 kept, 50 used, 30 refunded leaves 220", async () => {
+    const use = { id: "u", advancePaymentId: "bounced", amount: 50, status: "PAID" };
+    const findMany = jest.fn(async () => [{ id: "r", advancePaymentId: "bounced", amount: 30 }]);
+    const client = {
+      ...db([LIVE, { ...BOUNCED, tenantId: "t-1" } as Adv], [{ ...use, method: "ADVANCE" }]),
+      customerRefund: { findMany },
+    };
+    const c = await loadAvailableCredit(client as any, CUSTOMER, NOW);
+    expect(c.frozenByBouncedCheck).toBe(220);
+    expect(c.total).toBe(40);
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { tenantId: "t-1", advancePaymentId: { in: ["bounced"] }, status: "PAID" },
+      }),
+    );
+  });
+
   it("all three together: only the bounced one counts", async () => {
     const c = await loadAvailableCredit(db([LIVE, BOUNCED, RUN, PLAIN]) as any, CUSTOMER, NOW);
     expect(c.frozenByBouncedCheck).toBe(300);

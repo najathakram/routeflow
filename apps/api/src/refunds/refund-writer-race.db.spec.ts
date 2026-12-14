@@ -117,6 +117,11 @@ describeDb(
       });
     const bal = async (id: string) =>
       String((await raw.advancePayment.findUniqueOrThrow({ where: { id } })).balance);
+    /** waitUntilBlocked returns short on a timeout, so the count is asserted: a writer that takes no lock fails here. */
+    const inFlight = async (atLeast: number) =>
+      expect(
+        (await waitUntilBlocked(obs, { atLeast, timeoutMs: 20_000 })).length,
+      ).toBeGreaterThanOrEqual(atLeast);
     const noRefund = (a: any) => {
       expect(a.err).toBeInstanceOf(ConflictException);
       expect(a.err.getResponse()).toMatchObject({ code: API_ERROR_CODES.REFUND_CREDIT_CHANGED });
@@ -130,8 +135,7 @@ describeDb(
       const a = settle(go(ask("ADVANCE", ap.id, 60)));
       const b = settle(go(ask("ADVANCE", ap.id, 60)));
       // one waits on the row, the other on the customer's lock behind it: both are genuinely in flight
-      const blocked = await waitUntilBlocked(obs, { atLeast: 2, timeoutMs: 20_000 });
-      expect(blocked.length).toBeGreaterThanOrEqual(2);
+      await inFlight(2);
       await holder.query("COMMIT");
       const results = await Promise.all([a, b]);
       expect(results.filter((r: any) => "ok" in r)).toHaveLength(1);
@@ -150,7 +154,7 @@ describeDb(
         ap.id,
       ]);
       const r = settle(go(ask("ADVANCE", ap.id, 60)));
-      await waitUntilBlocked(obs, { atLeast: 1, timeoutMs: 20_000 });
+      await inFlight(1);
       await holder.query("COMMIT");
       noRefund(await r);
       expect(await bal(ap.id)).toBe("30");
@@ -171,10 +175,17 @@ describeDb(
         );
       };
       await closing();
-      const asked = go({ ...ask("ADVANCE", ap.id, 60), registerKey: "till-1", selfApprove: false });
-      await waitUntilBlocked(obs, { atLeast: 1, timeoutMs: 20_000 });
+      const till = { ...ask("ADVANCE", ap.id, 30), registerKey: "till-1" };
+      const paid = go(till);
+      await inFlight(1);
+      expect(await bal(ap.id)).toBe("100");
       await holder.query("COMMIT");
-      const { id: refundId } = await asked;
+      expect(await paid).toMatchObject({ status: "PAID" });
+      const { id: refundId } = await go({
+        ...till,
+        idempotencyKey: randomUUID(),
+        selfApprove: false,
+      });
 
       await closing();
       const approved = ctx.run(tenantId, () =>
@@ -186,8 +197,8 @@ describeDb(
           reason: "ok",
         }),
       );
-      await waitUntilBlocked(obs, { atLeast: 1, timeoutMs: 20_000 });
-      expect(await bal(ap.id)).toBe("100");
+      await inFlight(1);
+      expect(await bal(ap.id)).toBe("70");
       await holder.query("COMMIT");
       expect(await approved).toMatchObject({ status: "PAID" });
       expect(await bal(ap.id)).toBe("40");
@@ -216,7 +227,7 @@ describeDb(
       await holder.query("BEGIN");
       await holder.query(`UPDATE "CreditNote" SET "amountUsed" = 40 WHERE id = $1`, [cn.id]);
       const r = settle(go(ask("CREDIT_NOTE", cn.id, 20)));
-      await waitUntilBlocked(obs, { atLeast: 1, timeoutMs: 20_000 });
+      await inFlight(1);
       await holder.query("COMMIT");
       noRefund(await r);
       const row = await raw.creditNote.findUniqueOrThrow({ where: { id: cn.id } });
@@ -245,7 +256,7 @@ describeDb(
       await holder.query("BEGIN");
       await holder.query(`UPDATE "CreditNote" SET "amountUsed" = 30 WHERE id = $1`, [cn.id]); // the apply, uncommitted
       const r = settle(go(ask("CREDIT_NOTE", cn.id, 30)));
-      await waitUntilBlocked(obs, { atLeast: 1, timeoutMs: 20_000 });
+      await inFlight(1);
       await holder.query("COMMIT");
       noRefund(await r);
       const row = await raw.creditNote.findUniqueOrThrow({ where: { id: cn.id } });

@@ -86,6 +86,20 @@ async function cleanupFromManifest(filePath) {
 
   // Delete in reverse dependency order: child entities first
 
+  // Refunds first: their FKs to the customer, credit note, invoice and order are RESTRICT
+  const refunds = await prisma.customerRefund.deleteMany({
+    where: {
+      OR: [
+        { customerId: { in: (manifest.customers ?? []).map((c) => c.customerId || c) } },
+        { orderId: { in: manifest.orders ?? [] } },
+        { invoice: { orderId: { in: manifest.orders ?? [] } } },
+        { creditNote: { invoice: { orderId: { in: manifest.orders ?? [] } } } },
+      ],
+    },
+  });
+  totalDeleted += refunds.count;
+  console.log(`   ✓ Deleted ${refunds.count} refunds`);
+
   // Returns (via order IDs)
   if (manifest.orders?.length) {
     const r = await prisma.return.deleteMany({ where: { orderId: { in: manifest.orders } } });
