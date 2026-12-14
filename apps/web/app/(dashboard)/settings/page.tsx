@@ -90,7 +90,7 @@ import { changePassword, setPassword } from "@/lib/auth";
 import { RegulatedSettingsTab } from "./_components/RegulatedSettingsTab";
 import { NotificationsSettingsTab } from "./_components/NotificationsSettingsTab";
 import { PackingSlipCard } from "./_components/PackingSlipCard";
-import { PaymentMethodsCard } from "./_components/PaymentMethodsCard";
+import { InvoicingPolicyCards } from "./_components/InvoicingPolicyCards";
 import { SettingsHub } from "./_components/SettingsHub";
 import { SendingDomainCard } from "./_components/SendingDomainCard";
 import { MailboxCard } from "./_components/MailboxCard";
@@ -100,9 +100,6 @@ import { InvoiceLayoutCard } from "./_components/InvoiceLayoutCard";
 import { InvoiceNumberingCard } from "./_components/InvoiceNumberingCard";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
-import { CreditAutoApplyCard } from "./_components/CreditAutoApplyCard";
-import { InvoiceStartModeCard } from "./_components/InvoiceStartModeCard";
-import { InvoiceCcCard } from "./_components/InvoiceCcCard"; // IF-8b
 import GoHighLevelSettingsTab from "./_components/GoHighLevelSettingsTab";
 import { FulfillmentSettingsTab } from "./_components/FulfillmentSettingsTab";
 import { useFulfilmentSettings } from "@/lib/api/fulfilment-settings";
@@ -2942,11 +2939,7 @@ function InvoicingTab() {
         disabled={isLoading || updateSettings.isPending}
       />
       <InvoiceNumberingCard />
-      {canSetStartMode && <InvoiceStartModeCard />}
-      {canSetStartMode && <InvoiceCcCard />}{" "}
-      {/* IF-8b: the api takes the list from a tenant admin only */}
-      <CreditAutoApplyCard />
-      <PaymentMethodsCard canEdit={canSetStartMode} />
+      <InvoicingPolicyCards isAdmin={canSetStartMode} />
       <Card title="Invoice defaults">
         <div className="space-y-4">
           <div>
