@@ -385,12 +385,12 @@ const INVENTORY_WRITERS: Record<string, WriterClass> = {
   "InventoryService.postPoCharge": {
     kind: "guarded",
     where:
-      "chargeTx -> settleLandedCharge -> postLandedProduct (PO lock, then lockProductsForStock first)",
+      "chargeTx -> settleLandedCharge -> postLandedProduct (PO lock, then settleLandedCharge locks the chunk's Product rows before its first stock read)",
   },
   "InventoryService.voidPoCharge": {
     kind: "guarded",
     where:
-      "chargeTx -> settleLandedCharge -> postLandedProduct (PO lock, then lockProductsForStock first)",
+      "chargeTx -> settleLandedCharge -> postLandedProduct (PO lock, then settleLandedCharge locks the chunk's Product rows before its first stock read)",
   },
   "InventoryService.chargeTx": {
     kind: "guarded",

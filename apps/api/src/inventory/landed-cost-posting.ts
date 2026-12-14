@@ -72,10 +72,12 @@ export async function sameDayReceipt(
   return out;
 }
 
-const filedRefusal = () =>
+const filedRefusal = (reverse: boolean) =>
   new ConflictException({
     code: API_ERROR_CODES.STOCK_DATE_IN_FILED_PERIOD,
-    message: "This period is already filed. Post this charge after midnight UTC.",
+    message: reverse
+      ? "This period is already filed. This charge can't be voided in a filed period."
+      : "This period is already filed. Post this charge after midnight UTC.",
   });
 
 /** A3 D8: a moved date or a thrown one is the rule-5 409 for the whole charge; nothing is written. */
@@ -84,6 +86,7 @@ export async function assertLandedPeriodOpen(
   tenantId: string,
   at: Map<string, Date>,
   now: Date,
+  reverse = false,
 ): Promise<void> {
   const byDate = new Map<number, string[]>();
   for (const [id, d] of at) byDate.set(d.getTime(), [...(byDate.get(d.getTime()) ?? []), id]);
@@ -94,9 +97,9 @@ export async function assertLandedPeriodOpen(
       documentDate: new Date(time),
       now,
     }).catch((e: unknown) => {
-      throw e instanceof ConflictException ? filedRefusal() : e;
+      throw e instanceof ConflictException ? filedRefusal(reverse) : e;
     });
-    if ([...dated.values()].some((d) => d.movedFromPeriod != null)) throw filedRefusal();
+    if ([...dated.values()].some((d) => d.movedFromPeriod != null)) throw filedRefusal(reverse);
   }
 }
 
@@ -548,9 +551,11 @@ export async function settleLandedCharge(
     byProduct.set(id, [...(byProduct.get(id) ?? []), a]);
   }
   const productIds = [...byProduct.keys()];
+  // R-3317: the chunk's products lock (rank order, one statement) BEFORE any stock or Product read below.
+  await lockProductsForStock(tx, tenantId, productIds);
   const bound = landedPostingBoundary(now, p.zone);
   const at = await sameDayReceipt(tx, tenantId, productIds, bound.ledgerAt, now);
-  await assertLandedPeriodOpen(tx, tenantId, at, now);
+  await assertLandedPeriodOpen(tx, tenantId, at, now, reverse);
   const rows: Awaited<ReturnType<typeof postLandedProduct>> = [];
   for (const [productId, as] of byProduct) {
     try {
@@ -576,7 +581,11 @@ export async function settleLandedCharge(
       );
     } catch (e) {
       if (e instanceof MoneyInvariantError)
-        throw new ConflictException("This line has no pieces left. Void and re-enter the charge.");
+        throw new ConflictException(
+          reverse
+            ? "This line has no pieces left; the charge cannot be reversed."
+            : "This line has no pieces left. Void and re-enter the charge.",
+        );
       throw e;
     }
   }
@@ -588,7 +597,12 @@ export async function settleLandedCharge(
     entity: { type: "VendorBill", id: charge.vendorBillId as string },
     actor: requestAuditActor(),
     before: { posted: reverse },
-    after: { posted: !reverse, toStock: sum("toStock"), toCogs: sum("toCogs") },
+    after: {
+      posted: !reverse,
+      toStock: sum("toStock"),
+      toOpenOrders: sum("toOpenOrders"),
+      toCogs: sum("toCogs"),
+    },
     refs: [{ type: "PurchaseOrder", id: p.poId, label: charge.po.poNumber }],
   });
   if (reverse) return charge;

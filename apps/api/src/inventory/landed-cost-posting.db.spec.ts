@@ -505,8 +505,18 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
     const rev = postings.find((p) => p.reversesPostingId)!;
     expect(sums(rev)).toEqual([-48, 0, -72]);
     expect(await foldAvg(s)).toBe(50);
+    // the real replay (recomputeProductInTx) left the stored average at 50
+    expect(
+      Number((await prisma.product.findUniqueOrThrow({ where: { id: s.productId } })).averageCost),
+    ).toBe(50);
+    // sell the 4, then lifetime COGS from the ledger: the SALE rows at their average, plus the postings' toCogs
+    await move(s.tenantId, s.productId, -4, new Date().toISOString(), { type: MovementType.SALE });
+    const sold = await prisma.stockMovement.findMany({
+      where: { productId: s.productId, type: MovementType.SALE },
+    });
+    const soldCogs = sold.reduce((a, m) => a + -Number(m.quantity) * Number(m.avgCostAfter), 0);
     const cogs = postings.reduce((a, p) => a + Number(p.toCogs), 0);
-    expect(COGS_OF_SOLD_AT_50 + cogs + 4 * 50).toBe(500);
+    expect(soldCogs + cogs).toBe(500);
   });
 
   it("T3 the same, all 10 sold before the void: -120.00 to COGS, no ledger row, lifetime 500.00 (wrong: -72 only, 548.00)", async () => {
@@ -640,6 +650,35 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
       await expect(
         as(() => svc.updatePurchaseOrder(s.po.id, edit as never, s.userId)),
       ).rejects.toMatchObject({ status: 409, response: { code: "PO_HAS_POSTED_CHARGES" } });
+    });
+  });
+  it("R-3316 audit shares sum to the posted 120.00 with open orders: 10 at 50, 2 out and not invoiced before E (96 / 24 / 0)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await sale(s, 2, "2027-01-01T00:00:00Z", "2026-03-02T15:00:00Z");
+    await withService(s, async (svc, as) => {
+      const id = await chargeId(s);
+      await as(() => svc.postPoCharge(s.po.id, id, s.userId));
+    });
+    const [p] = await postingOf(s);
+    expect(sums(p)).toEqual([96, 24, 0]);
+    const row = await prisma.auditLog.findFirstOrThrow({
+      where: { tenantId: s.tenantId, action: "po-charge.posted" },
+    });
+    const after = (row.meta as { after: Record<string, number> }).after;
+    expect(after.toStock + after.toOpenOrders + after.toCogs).toBe(120);
+    expect(after.toOpenOrders).toBe(24);
+  });
+
+  it("void wording: a line un-received to 0 after Post says the charge cannot be reversed (not 'Void and re-enter')", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await withService(s, async (svc, as) => {
+      const id = await chargeId(s);
+      await as(() => svc.postPoCharge(s.po.id, id, s.userId));
+      await prisma.purchaseOrderItem.update({ where: { id: s.itemId }, data: { qtyReceived: 0 } });
+      await expect(as(() => svc.voidPoCharge(s.po.id, id, s.userId))).rejects.toMatchObject({
+        status: 409,
+        response: { message: "This line has no pieces left; the charge cannot be reversed." },
+      });
     });
   });
 });

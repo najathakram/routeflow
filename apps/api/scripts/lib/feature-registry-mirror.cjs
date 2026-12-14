@@ -71,6 +71,7 @@ const FEATURE_REGISTRY_MIRROR = [
   ["recurring_routes", "RequireAddon", "enforced", false, []],
   ["order_delivery", "RequireAddon", "enforced", false, []],
   ["crm_gohighlevel", "RequireAddon", "dark", false, []],
+  ["landed_cost", "RequireAddon", "dark", false, []],
   ["email.connected_mailbox", "RequireAddon", "dark", false, []],
   ["developer_mode", "RequireAddon", "enforced", false, []],
   ["driver_payments", "guard", "enforced", false, []],

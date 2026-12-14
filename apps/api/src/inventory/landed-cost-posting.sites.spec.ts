@@ -108,4 +108,12 @@ describe("SA-1540 A3 D4: PO_HAS_POSTED_CHARGES sites", () => {
       expect(count(src, /\bpostLandedProduct\(/)).toBe(count(src, /\bchunkProductIds:/));
     }
   });
+  it("R-3317: settleLandedCharge locks the chunk's products before its first stock or Product read", () => {
+    const src = readFileSync(join(SRC, "inventory/landed-cost-posting.ts"), "utf8");
+    const body = src.slice(src.indexOf("export async function settleLandedCharge"));
+    const lock = body.indexOf("lockProductsForStock(");
+    expect(lock).toBeGreaterThan(-1);
+    expect(lock).toBeLessThan(body.indexOf("sameDayReceipt("));
+    expect(lock).toBeLessThan(body.indexOf("assertLandedPeriodOpen("));
+  });
 });
