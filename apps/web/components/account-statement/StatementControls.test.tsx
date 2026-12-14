@@ -237,4 +237,16 @@ describe("statement controls: the Activity summary adds up", () => {
     await user.click(screen.getByTestId("open-balance-button"));
     expect(await screen.findByTestId("account-statement-body")).toBeInTheDocument();
   });
+
+  it("a refused To keeps From showing the day it had", async () => {
+    const user = await openSheet();
+    await user.click(screen.getByRole("button", { name: "Activity" }));
+    await screen.findByTestId("account-statement-view");
+    expect(screen.getByLabelText("From")).toHaveValue("2026-10-01");
+    const to = screen.getByLabelText("To");
+    await user.clear(to);
+    await user.type(to, "2026-12-20");
+    expect(await screen.findByText("The date can't be after today.")).toBeInTheDocument();
+    expect(screen.getByLabelText("From")).toHaveValue("2026-10-01");
+  });
 });

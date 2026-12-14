@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { STATEMENT_RANGE_MAX_MONTHS } from "@routeflow/pricing";
 import { Button, Modal, cn } from "@routeflow/ui/web";
-import { API_ERROR_CODES, type AccountStatement } from "@routeflow/types";
+import { API_ERROR_CODES, type AccountStatement, type StatementViewDto } from "@routeflow/types";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { accountStatementKey, useAccountStatement } from "@/lib/api/account-statement";
 import { paymentMethodLabel } from "@/lib/payment-methods";
@@ -319,6 +319,9 @@ export function AccountStatementSheet({
   const options = React.useMemo(() => optionsOf(controls), [controls]);
   const q = useAccountStatement(customerId, open && !dayProblem, options);
   if (q.data) today.current = q.data.asOf;
+  // the days the server last resolved: a refused field must not blank the other one while its read is off or failed
+  const shown = React.useRef<StatementViewDto | undefined>(undefined);
+  if (q.data?.statement) shown.current = q.data.statement;
   const server = refusalOf(q.error);
   const refusal = dayProblem ?? server?.text ?? null;
   // U9: a sheet that read a fresher figure leaves the figures behind it fresh too, and the next open reads again
@@ -360,7 +363,7 @@ export function AccountStatementSheet({
           state={controls}
           onChange={setControls}
           today={today.current}
-          shown={q.data?.statement}
+          shown={shown.current}
           problem={refusal}
           problemOn={dayProblem ? "to" : (server?.on ?? "to")}
         />
