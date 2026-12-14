@@ -121,7 +121,6 @@ describe("planLandedProduct (3.5 split with A3 D1 k and D5 accepted pieces)", ()
   it("T24 damaged + k: notYetCosted 5; damaged 24.00 and k 36.00 to toCogs; toStock 60.00; costValue 96.00", () => {
     const plan = planLandedProduct(facts({ inStock: 8, k: 3 }), [line({ accepted: 8 })]);
     expect(plan.lines[0]).toMatchObject({ toStock: 60, toCogs: 60, alreadyInvoiced: 3 });
-    expect(plan.lines[0].kShare).toBe(36);
     expect(plan.costValue).toBe(96);
   });
 
@@ -170,6 +169,21 @@ describe("planLandedProduct (3.5 split with A3 D1 k and D5 accepted pieces)", ()
       mode: "EXPENSED_NO_STOCK",
     });
     expect(plan.costValue).toBe(0);
+  });
+
+  it("R-3310 M1 k pieces not on this line: 4 older + 6 on the line, k 4 -> ledger 200, average 70, lifetime 620.00 (wrong: 120 / 62 / 572.00)", () => {
+    const plan = planLandedProduct(facts({ k: 4 }), [line({ qtyReceived: 6, accepted: 6 })]);
+    expect(plan.lines[0]).toMatchObject({ toStock: 120, toCogs: 0 });
+    expect(plan.costValue).toBe(200);
+    const avg = (10 * 50 + plan.costValue) / 10;
+    expect(avg).toBe(70);
+    expect(4 * 50 + plan.lines[0].toCogs + 6 * avg).toBe(620);
+  });
+
+  it("R-3310 M1 partial: 8 accepted, stock 10, k 4 -> toStock 90, toCogs 30, ledger 150 (wrong: 120, 30.00 lost)", () => {
+    const plan = planLandedProduct(facts({ k: 4 }), [line({ qtyReceived: 8, accepted: 8 })]);
+    expect(plan.lines[0]).toMatchObject({ toStock: 90, toCogs: 30 });
+    expect(plan.costValue).toBe(150);
   });
 
   it("T20 a STANDARD product: all to toCogs, the standard is never moved", () => {

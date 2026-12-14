@@ -18,10 +18,11 @@ function walk(dir: string): string[] {
   });
 }
 
-/** Class-method bodies by name: from `async name(` to the next method at two-space indent. */
+/** Class-member bodies by name: from any two-space member start (async or not, static, get/set, arrow property) to the next. */
 function methods(src: string): Map<string, string> {
   const out = new Map<string, string>();
-  const re = /^ {2}(?:private |public |protected )?async (\w+)\(/gm;
+  const re =
+    /^ {2}(?:(?:private|public|protected|static|readonly|async|get|set)\s+)*(\w+)\s*(?:[(<]|=\s*(?:async\s*)?\()/gm;
   const starts = [...src.matchAll(re)];
   starts.forEach((m, i) => {
     const end = i + 1 < starts.length ? (starts[i + 1].index as number) : src.length;
@@ -29,6 +30,10 @@ function methods(src: string): Map<string, string> {
   });
   return out;
 }
+const count = (s: string, needle: string | RegExp) =>
+  typeof needle === "string"
+    ? s.split(needle).length - 1
+    : (s.match(new RegExp(needle, "g")) ?? []).length;
 
 describe("SA-1540 A3 D4: PO_HAS_POSTED_CHARGES sites", () => {
   const files = walk(SRC);
@@ -50,11 +55,38 @@ describe("SA-1540 A3 D4: PO_HAS_POSTED_CHARGES sites", () => {
       if (!WRITERS.test(src)) continue;
       for (const [name, body] of methods(src)) {
         const definesWriter = new RegExp(`^ {2}(?:private )?async ${WRITERS.source}`).test(body);
-        if (!definesWriter && WRITERS.test(body) && !body.includes(GUARD)) {
+        if (!definesWriter && count(body, GUARD) < count(body, WRITERS.source)) {
           missing.push(`${relative(SRC, f).replace(/\\/g, "/")}#${name}`);
         }
       }
     }
     expect(missing).toEqual([]);
+  });
+
+  it("voidBill guards both branches, the reversal branch and the no-stock branch (R-3311 S3b)", () => {
+    const body = methods(
+      readFileSync(join(SRC, "vendor-bills/vendor-bills.service.ts"), "utf8"),
+    ).get("voidBill") as string;
+    expect(count(body, GUARD)).toBe(2);
+  });
+
+  it("the splitter sees a non-async member, so a writer call there is not hidden in the method above it", () => {
+    const src =
+      "  async a() {\n    guard();\n  }\n  revert(tx) {\n    return this.appendBillReversals(tx);\n  }\n";
+    expect([...methods(src).keys()]).toEqual(["a", "revert"]);
+  });
+
+  it("the files that build PURCHASE rows are the known set (a new PO-reversing writer must join the pin)", () => {
+    const hits = files
+      .filter((f) => /type:\s*MovementType\.PURCHASE/.test(readFileSync(f, "utf8")))
+      .map((f) => relative(SRC, f).replace(/\\/g, "/"))
+      .sort();
+    expect(hits).toEqual([
+      "inventory/inventory.service.ts",
+      "inventory/landed-cost-posting.ts",
+      "inventory/sale-movement.ts",
+      "products/products.service.ts",
+      "vendor-bills/vendor-bills.service.ts",
+    ]);
   });
 });

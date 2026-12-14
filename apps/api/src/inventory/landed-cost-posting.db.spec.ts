@@ -7,7 +7,11 @@ import { Pool } from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { MovementType, Prisma, PrismaClient } from "@prisma/client";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { VendorBillsService } from "../vendor-bills/vendor-bills.service";
 import { foldLedger } from "./fold-ledger";
+import { InventoryService } from "./inventory.service";
 import { applyStockMovements } from "./stock-movements";
 import {
   assertPoHasNoPostedCharges,
@@ -57,7 +61,7 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
   });
 
   /** 10 received at 50.00 on a PO at `receivedAt`, an ACTUAL charge of 120.00 allocated to the line. */
-  async function seed(receivedAt: string) {
+  async function seed(receivedAt: string, poQty = 10) {
     seq += 1;
     const slug = assertTestTenant(`qa-lcp-${RUN}-${seq}`, "landed-cost-posting.db.spec.ts");
     const tenantId = (await prisma.tenant.create({ data: { slug, name: `lcp ${slug}` } })).id;
@@ -86,10 +90,10 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
           create: [
             {
               productId: product.id,
-              qtyOrdered: 10,
-              qtyReceived: 10,
+              qtyOrdered: poQty,
+              qtyReceived: poQty,
               unitCost: 50,
-              totalCost: 500,
+              totalCost: poQty * 50,
               tenantId,
             },
           ],
@@ -97,7 +101,7 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
       },
       include: { items: true },
     });
-    await move(tenantId, product.id, 10, receivedAt, {
+    await move(tenantId, product.id, poQty, receivedAt, {
       unitCost: D(50),
       average: { receive: D(50) },
       reference: poNumber,
@@ -111,6 +115,7 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
       itemId: po.items[0].id,
       charge,
       supplierId: supplier.id,
+      userId: user.id,
     };
   }
   type Seed = Awaited<ReturnType<typeof seed>>;
@@ -179,6 +184,7 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
     issueDate: string,
     outAt: string | null,
     orderLinked = true,
+    invoicedPieces = pieces,
   ) {
     const order = await prisma.order.create({
       data: {
@@ -204,17 +210,17 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
         orderId: orderLinked ? order.id : null,
         status: "SENT",
         issueDate: new Date(issueDate),
-        subtotal: pieces * 80,
-        total: pieces * 80,
+        subtotal: invoicedPieces * 80,
+        total: invoicedPieces * 80,
         items: {
           create: [
             {
               tenantId: s.tenantId,
               productId: s.productId,
               description: "x",
-              qty: pieces,
+              qty: invoicedPieces,
               unitPrice: 80,
-              subtotal: pieces * 80,
+              subtotal: invoicedPieces * 80,
             },
           ],
         },
@@ -345,5 +351,110 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
     await expect(guard()).resolves.toBeUndefined();
     await post(s, s.charge, new Date("2026-03-03T00:00:00Z"));
     await expect(guard()).rejects.toMatchObject({ response: { code: "PO_HAS_POSTED_CHARGES" } });
+  });
+
+  const E3 = new Date("2026-03-03T00:00:00Z");
+  const sums = (p: { toStock: unknown; toOpenOrders: unknown; toCogs: unknown }) => [
+    Number(p.toStock),
+    Number(p.toOpenOrders),
+    Number(p.toCogs),
+  ];
+
+  it("R-3310 M1 4 older pieces + 6 on this PO, an order of 4 invoiced day 1 booked after E: ledger 200, avg 70, lifetime 620.00 (wrong: 120 / 62 / 572.00)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z", 6);
+    await move(s.tenantId, s.productId, 4, "2026-02-20T15:00:00Z", {
+      unitCost: D(50),
+      average: { receive: D(50) },
+      reference: "PO-OLD",
+    });
+    await sale(s, 4, "2026-03-02T00:00:00Z", "2026-03-03T01:00:00Z");
+    await post(s, s.charge, E3);
+    const [p] = await postingOf(s);
+    expect(sums(p)).toEqual([120, 0, 0]);
+    expect(Number((await ledgerOf(s))[0].costValue)).toBe(200);
+    const avg = await foldAvg(s);
+    expect(avg).toBe(70);
+    expect(4 * 50 + Number(p.toCogs) + 6 * avg).toBe(620);
+  });
+
+  it("R-3310 M2 all 10 booked after E and before Post: posts with no 409; the share stock on hand cannot take goes to COGS, to the cent", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await sale(s, 10, "2026-03-05T00:00:00Z", "2026-03-03T12:00:00Z");
+    await post(s, s.charge, E3); // wrong: 409 LANDED_COST_UNPLACEABLE
+    const [p] = await postingOf(s);
+    expect(sums(p)).toEqual([0, 0, 120]);
+    expect(p.mode).toBe("EXPENSED_NO_STOCK");
+    expect(await ledgerOf(s)).toHaveLength(0);
+  });
+
+  it("R-3311 M1 a legacy order (invoiced, no ORDER: SALE row) is not k: 5,000 legacy pieces, the charge goes to stock (wrong: all to COGS)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await sale(s, 5000, "2026-02-01T00:00:00Z", null);
+    await post(s, s.charge, E3);
+    const [p] = await postingOf(s);
+    expect(sums(p)).toEqual([120, 0, 0]);
+  });
+
+  it("R-3311 M2 a PO line with no receipt lines dates from the PO's own PURCHASE rows (wrong: 3,000 older pieces count as later, all to COGS)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await move(s.tenantId, s.productId, 3000, "2026-02-01T15:00:00Z", {
+      unitCost: D(50),
+      average: { receive: D(50) },
+      reference: "PO-OLD",
+    });
+    await move(s.tenantId, s.productId, -3000, "2026-02-02T15:00:00Z", {
+      type: MovementType.ADJUSTMENT,
+    });
+    await post(s, s.charge, E3);
+    const [p] = await postingOf(s);
+    expect(sums(p)).toEqual([120, 0, 0]);
+  });
+
+  it("R-3310 S3 a partly invoiced order (5 out, 3 invoiced before E): its 2 uninvoiced pieces are open orders, once (wrong: toCogs 60)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await sale(s, 5, "2026-03-02T00:00:00Z", "2026-03-02T15:00:00Z", true, 3);
+    await post(s, s.charge, E3);
+    const [p] = await postingOf(s);
+    expect(Number(p.openOrderPieces)).toBe(2);
+    expect(sums(p)).toEqual([60, 24, 36]);
+  });
+
+  it("R-3310 S2 / T11 through the services: PO re-apply, bill revert and merchandise-bill void each 409 PO_HAS_POSTED_CHARGES", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await post(s, s.charge, E3);
+    const ctx = new TenantContextService();
+    const db = new PrismaService(ctx);
+    await db.$connect();
+    try {
+      const inventory = new InventoryService(db, { fireForProducts: jest.fn() } as never);
+      const none = {} as never;
+      const bills = new VendorBillsService(db, none, none, none, none, inventory, none);
+      const as = <T>(fn: () => Promise<T>) => ctx.run(s.tenantId, fn);
+      const refused = { response: { code: "PO_HAS_POSTED_CHARGES" } };
+      const edit = {
+        items: [{ productId: s.productId, qtyOrdered: 10, unitCost: 55 }],
+        reapplyInventory: true,
+      };
+      await expect(
+        as(() => inventory.updatePurchaseOrder(s.po.id, edit as never, s.userId)),
+      ).rejects.toMatchObject(refused);
+      const bill = await prisma.vendorBill.create({
+        data: {
+          billNumber: `BILL-M-${randomUUID().slice(0, 8)}`,
+          supplierId: s.supplierId,
+          totalOwed: 500,
+          tenantId: s.tenantId,
+          purchaseOrderId: s.po.id,
+          status: "RECEIVED",
+          receivedDate: new Date("2026-03-01T15:00:00Z"),
+        } as any,
+      });
+      await expect(as(() => bills.revertToDraft(bill.id, s.userId))).rejects.toMatchObject(refused);
+      await expect(as(() => bills.voidBill(bill.id, s.userId))).rejects.toMatchObject(refused);
+      const after = await prisma.vendorBill.findUniqueOrThrow({ where: { id: bill.id } });
+      expect(after.status).toBe("RECEIVED");
+    } finally {
+      await db.$disconnect();
+    }
   });
 });
