@@ -9,7 +9,7 @@ import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { apiClient } from "@/lib/api-client";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { useListboxNav } from "@/lib/use-listbox-nav";
-import { caseCostPrefill } from "@/lib/bill-case-prefill";
+import { pickLineUpdate } from "@/lib/bill-case-prefill";
 
 export interface ProductOption {
   id: string;
@@ -33,6 +33,8 @@ export interface ProductComboboxValue {
   unitCost: string;
   /** Pieces per case when the picked product is boxed. */
   packSize?: number;
+  /** Set on a PO line that states its own unit. */
+  unitLabel?: string;
 }
 
 /**
@@ -69,15 +71,7 @@ export function ProductCombobox({
   const products: ProductOption[] = sellableFlat<ProductOption>((data as any)?.data ?? []);
 
   const handleSelect = (p: ProductOption) => {
-    const boxed = caseCostPrefill(p);
-    onChange({
-      productId: p.id,
-      description: displayProductName(p),
-      unit: p.unit,
-      unitCost:
-        boxed?.unitCost ?? (p.averageCost ? String(parseFloat(p.averageCost).toFixed(4)) : ""),
-      packSize: boxed?.packSize,
-    });
+    onChange({ ...pickLineUpdate(p, value), description: displayProductName(p) });
     setSearch(displayProductName(p));
     setOpen(false);
   };

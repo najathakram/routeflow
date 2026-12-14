@@ -656,7 +656,7 @@ function EditLineItems({
             <label className="mb-0.5 block text-[10px] text-navy/70">Pcs/case</label>
             <input
               type="number"
-              min="0"
+              min="1"
               step="1"
               value={row.packSize}
               disabled={row.locked}

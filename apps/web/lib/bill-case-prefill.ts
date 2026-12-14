@@ -24,28 +24,41 @@ interface PrefillRow {
 }
 
 /**
- * Prefill for a product picked on a saved bill's line: COST-side truth, never the selling price. A product
- * with no case size leaves the row's own pack and case cost alone (clearing them would re-denominate an
- * already-boxed line into pieces). A cost the user already typed is kept: only an empty field is prefilled
- * (W-2135 S3: re-picking a product overwrote 41.25 with 206.25 from a per-box average).
+ * Prefill for a product picked on a bill line: COST-side truth, never the selling price. A cost the user
+ * already typed is never re-read in another unit: then only the product changes and the row keeps its own
+ * Pcs/case and cost. An empty cost is filled together with the case size (W-2135 S3: a re-pick used to
+ * replace 41.25 with 206.25). A product with no case size leaves a boxed row alone.
  */
 export function linePrefillFor(
   p: { id: string; name: string } & Parameters<typeof caseCostPrefill>[0],
   row: PrefillRow,
 ): { productId: string; description: string; packSize?: string; unitCost?: string } {
   const patch: ReturnType<typeof linePrefillFor> = { productId: p.id, description: p.name };
+  if (row.unitCost.trim() !== "") return patch;
   const boxed = caseCostPrefill(p);
-  const empty = row.unitCost.trim() === "";
   if (boxed) {
     patch.packSize = String(boxed.packSize);
-    if (empty && boxed.unitCost) patch.unitCost = boxed.unitCost;
+    if (boxed.unitCost) patch.unitCost = boxed.unitCost;
   } else if (
-    empty &&
     !billLineUnit({ packSize: parseInt(row.packSize, 10), unitLabel: row.unitLabel }).boxed
   ) {
-    // No catalog case size: only prefill when the row itself is priced per piece.
     const perPiece = Number(p.averageCost ?? p.standardCost ?? 0);
     if (perPiece > 0) patch.unitCost = perPiece.toFixed(4);
   }
   return patch;
+}
+
+/**
+ * The New-bill line update for a picked or just-created product, through `linePrefillFor`. A line that
+ * states its own unit (a PO lot) starts over: its label, pack and cost belonged to the old product.
+ */
+export function pickLineUpdate(
+  p: { id: string; name: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
+  row: { unitCost: string; packSize?: number; unitLabel?: string },
+): { productId: string; description: string; unit: string; unitCost?: string; packSize?: number } {
+  const own = row.unitLabel
+    ? { unitCost: "", packSize: "" }
+    : { unitCost: row.unitCost, packSize: String(row.packSize ?? "") };
+  const { packSize, ...rest } = linePrefillFor(p, own);
+  return { ...rest, unit: p.unit, ...(packSize ? { packSize: Number(packSize) } : {}) };
 }

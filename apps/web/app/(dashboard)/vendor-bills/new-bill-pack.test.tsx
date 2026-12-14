@@ -1,5 +1,5 @@
 import * as React from "react";
-import { screen, within, fireEvent, renderWithProviders } from "@/test-utils/render";
+import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
 import ExpensesPage from "./page";
 
 /**
@@ -13,8 +13,21 @@ jest.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams("tab=inventory"),
 }));
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
-  apiClient: { get: jest.fn().mockResolvedValue({ data: {} }), post: jest.fn() },
+  apiClient: { get: (...a: unknown[]) => mockGet(...a), post: jest.fn() },
+}));
+const mockInlineCreated = {
+  id: "p12",
+  name: "Acme Juice",
+  unit: "piece",
+  pricePerUnit: "0",
+  unitsPerBox: 12,
+};
+jest.mock("@/components/InlineCreateProductModal", () => ({
+  InlineCreateProductModal: ({ onCreated }: { onCreated: (p: unknown) => void }) => (
+    <button onClick={() => onCreated(mockInlineCreated)}>finish inline create</button>
+  ),
 }));
 jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
 jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
@@ -46,7 +59,7 @@ jest.mock("@/lib/api/inventory", () => ({
   usePurchaseOrder: () => ({ data: undefined }),
 }));
 
-async function openAndPick(name: string) {
+async function openDialog() {
   renderWithProviders(<ExpensesPage />);
   fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
   const dialog = await screen.findByRole("dialog", { name: /New supplier bill/ });
@@ -54,16 +67,36 @@ async function openAndPick(name: string) {
   fireEvent.change(supplier, { target: { value: "s1" } });
   const [, due] = Array.from(dialog.querySelectorAll('input[type="date"]'));
   fireEvent.change(due, { target: { value: "2026-12-30" } });
+  return dialog;
+}
+
+async function pick(dialog: HTMLElement, name: string) {
   const product = within(dialog).getByPlaceholderText(/Search product/);
   fireEvent.focus(product);
   fireEvent.mouseDown(await screen.findByRole("option", { name: new RegExp(name) }));
+}
+
+async function openAndPick(name: string) {
+  const dialog = await openDialog();
+  await pick(dialog, name);
   return dialog;
+}
+
+async function scan(dialog: HTMLElement, code: string, levels?: string[], p = PRODUCTS[0]) {
+  mockGet.mockResolvedValue({ data: { ...p, ...(levels ? { scanMatch: { code, levels } } : {}) } });
+  const input = within(dialog).getByPlaceholderText(/Scan barcode/);
+  fireEvent.change(input, { target: { value: code } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(input).toHaveValue(""));
 }
 
 const submit = (dialog: HTMLElement) =>
   fireEvent.click(within(dialog).getByRole("button", { name: "Create bill" }));
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockGet.mockResolvedValue({ data: {} });
+});
 
 describe("New supplier bill: case size (W-2135 PR-A)", () => {
   it("a boxed product sends packSize 5 and the case cost 41.25", async () => {
@@ -94,5 +127,58 @@ describe("New supplier bill: case size (W-2135 PR-A)", () => {
     fireEvent.change(within(dialog).getByLabelText("Case Cost ($)"), { target: { value: "15" } });
     submit(dialog);
     expect(mockCreateBill.mock.calls[0][0].items[0]).toMatchObject({ unitCost: 15, packSize: 6 });
+  });
+
+  it("the Qty label says Box on a case line, also when Pcs/case is typed, and back to the unit when cleared", async () => {
+    const dialog = await openAndPick("Acme Cola");
+    expect(within(dialog).getByText("Qty (Box)")).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Pcs/case"), { target: { value: "" } });
+    expect(within(dialog).getByText("Qty (piece)")).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Pcs/case"), { target: { value: "6" } });
+    expect(within(dialog).getByText("Qty (Box)")).toBeInTheDocument();
+  });
+
+  it("Pcs/case below 1 is not sent", async () => {
+    const dialog = await openAndPick("Acme Bag");
+    const pack = within(dialog).getByLabelText("Pcs/case");
+    expect(pack).toHaveAttribute("min", "1");
+    fireEvent.change(pack, { target: { value: "-3" } });
+    submit(dialog);
+    expect(mockCreateBill.mock.calls[0][0].items[0].packSize).toBeUndefined();
+  });
+
+  it("re-picking a product keeps a typed cost and the row's own Pcs/case", async () => {
+    const dialog = await openAndPick("Acme Bag");
+    fireEvent.change(within(dialog).getByLabelText("Unit Cost ($)"), { target: { value: "9" } });
+    await pick(dialog, "Acme Cola");
+    expect(within(dialog).getByLabelText("Unit Cost ($)")).toHaveValue(9);
+    expect(within(dialog).getByLabelText("Pcs/case")).toHaveValue(null);
+  });
+
+  it("scan: a case code adds a case line, a piece code a piece line, and a scan counts up only its own unit", async () => {
+    const dialog = await openDialog();
+    await scan(dialog, "CASE-1", ["BOX"]);
+    expect(within(dialog).getByLabelText("Pcs/case")).toHaveValue(5);
+    expect(within(dialog).getByLabelText("Case Cost ($)")).toHaveValue(41.25);
+    await scan(dialog, "CASE-1", ["BOX"]); // same unit: counts up
+    expect(within(dialog).getAllByLabelText("Pcs/case")).toHaveLength(1);
+    await scan(dialog, "PC-1", ["UNIT"]); // other unit: a new line
+    const packs = within(dialog).getAllByLabelText("Pcs/case");
+    expect(packs).toHaveLength(2);
+    expect(packs[1]).toHaveValue(null);
+    submit(dialog);
+    expect(mockCreateBill.mock.calls[0][0].items).toMatchObject([
+      { qty: 2, unitCost: 41.25, packSize: 5 },
+      { qty: 1, unitCost: 8.25 },
+    ]);
+  });
+
+  it("inline create carries the new product's case size into the line", async () => {
+    const dialog = await openDialog();
+    fireEvent.focus(within(dialog).getByPlaceholderText(/Search product/));
+    fireEvent.mouseDown(await screen.findByText(/Create "/)); // opens the create modal for this line
+    fireEvent.click(await screen.findByText("finish inline create"));
+    expect(within(dialog).getByLabelText("Pcs/case")).toHaveValue(12);
+    expect(within(dialog).getByText("Qty (Box)")).toBeInTheDocument();
   });
 });
