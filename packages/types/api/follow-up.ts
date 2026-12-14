@@ -9,7 +9,13 @@ export interface FollowUpRow {
   /** W-1985: the customer's collector (a staff user id; the web names it from the staff list), null = Unassigned. */
   collectorUserId: string | null;
   /** W-1986: the customer's latest logged contact (ISO time, the staff username, the channel), null when none; the web warns inside 3 days. */
-  lastContact: { at: string; by: string | null; channel: ContactChannelValue | null } | null;
+  lastContact: {
+    at: string;
+    /** The staff username, null when the user is gone. */
+    by: string | null;
+    byId: string | null;
+    channel: ContactChannelValue | null;
+  } | null;
   /** The stored due day, YYYY-MM-DD. */
   dueDate: string;
   /** Total minus confirmed payments, rounded to cents (pending checks are not subtracted). */

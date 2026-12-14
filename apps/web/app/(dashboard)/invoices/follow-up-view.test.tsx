@@ -80,7 +80,11 @@ jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
   useCustomerAdvanceHistory: () => ({ data: mockAdvances, isLoading: false }),
 }));
-jest.mock("@/lib/tenant-timezone", () => ({ useTenantToday: () => "2026-12-05" }));
+jest.mock("@/lib/tenant-timezone", () => ({
+  ...jest.requireActual("@/lib/tenant-timezone"),
+  useTenantToday: () => "2026-12-05",
+  useTenantTimeZone: () => "UTC",
+}));
 jest.mock("@/components/CustomerRecordPaymentModal", () => ({
   CustomerRecordPaymentModal: (props: unknown) => {
     modalProps(props);
@@ -665,35 +669,84 @@ describe("FollowUpView collector (W-1985)", () => {
   });
 
   describe("W-1986 duplicate outreach warning", () => {
-    const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    // The clock reads 2026-12-05 09:00Z, which is the mocked tenant day.
+    const at = (iso: string) => `${iso}Z`;
+    beforeEach(() => {
+      jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-05T09:00:00Z"));
+    });
+    afterEach(() => jest.restoreAllMocks());
+    const sendBtn = () =>
+      within(screen.getByRole("row", { name: /INV-a/ })).getByRole("button", {
+        name: "Send reminder for INV-a",
+      });
     const open = (lastContact: unknown) => {
       mockSendReminder.mockClear();
       mockWorklist = { rows: [wl("a", "c1", { lastContact })], batch: 10, hasMore: false };
       renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-      fireEvent.click(
-        within(screen.getByRole("row", { name: /INV-a/ })).getByRole("button", {
-          name: /Send reminder/,
-        }),
-      );
+      fireEvent.click(sendBtn());
     };
+    const line = () => screen.queryByRole("alert")?.textContent ?? null;
 
     it("inside 3 days names who, when and the channel, and Contact anyway sends once", () => {
-      open({ at: hoursAgo(50), by: "pat", channel: "EMAIL" });
+      open({ at: at("2026-12-03T08:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
       expect(screen.getByText("pat contacted this customer 2 days ago (email).")).toBeTruthy();
       expect(mockSendReminder).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: "Contact anyway" }));
+      fireEvent.click(screen.getByRole("button", { name: "Contact anyway for INV-a" }));
       expect(mockSendReminder).toHaveBeenCalledTimes(1);
     });
 
-    it("Cancel sends nothing", () => {
-      open({ at: hoursAgo(5), by: "pat", channel: "CALL" });
-      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    it("focus goes to Cancel when the warning opens; Cancel sends nothing and returns focus to Send reminder", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "CALL" });
+      const cancel = screen.getByRole("button", { name: "Cancel reminder for INV-a" });
+      expect(document.activeElement).toBe(cancel);
+      fireEvent.click(cancel);
       expect(mockSendReminder).not.toHaveBeenCalled();
       expect(screen.queryByText(/contacted this customer/)).toBeNull();
+      expect(document.activeElement).toBe(sendBtn());
     });
 
-    it("3 days or more, or never contacted, sends at once with no warning", () => {
-      open({ at: hoursAgo(73), by: "pat", channel: "EMAIL" });
+    it("Escape acts as Cancel and returns focus to Send reminder", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "CALL" });
+      fireEvent.keyDown(screen.getByRole("button", { name: "Cancel reminder for INV-a" }), {
+        key: "Escape",
+      });
+      expect(mockSendReminder).not.toHaveBeenCalled();
+      expect(screen.queryByText(/contacted this customer/)).toBeNull();
+      expect(document.activeElement).toBe(sendBtn());
+    });
+
+    it("the words count tenant calendar days: 17:00 yesterday seen at 09:00 is 1 day ago, not today", () => {
+      open({ at: at("2026-12-04T17:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
+      expect(line()).toBe("pat contacted this customer 1 day ago (email).");
+    });
+
+    it("the same day reads today, with a non-email channel", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "SMS" });
+      expect(line()).toBe("pat contacted this customer today (text).");
+    });
+
+    it("your own contact reads You", () => {
+      open({
+        at: at("2026-12-05T02:00:00"),
+        by: "operator1",
+        byId: "user-operator",
+        channel: "VISIT",
+      });
+      expect(line()).toBe("You contacted this customer today (visit).");
+    });
+
+    it("a contact whose user is gone reads Former staff", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: null, byId: null, channel: "EMAIL" });
+      expect(line()).toBe("Former staff contacted this customer today (email).");
+    });
+
+    it("a contact with no channel names none", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: null });
+      expect(line()).toBe("pat contacted this customer today.");
+    });
+
+    it("72 hours or more, or never contacted, sends at once with no warning", () => {
+      open({ at: at("2026-12-02T08:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
       expect(mockSendReminder).toHaveBeenCalledTimes(1);
       expect(screen.queryByText(/contacted this customer/)).toBeNull();
       cleanup();

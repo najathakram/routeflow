@@ -159,15 +159,26 @@ describeDb(
       const read = () =>
         followUpWorklist({ db: prisma, policies, tenantContext: null }, s.tenantId, { now: NOW });
       expect((await read()).rows[0].lastContact).toBeNull();
-      await entry(other, "CALL", "2026-12-04T09:00:00.000Z");
+      // A stray entry stamped with ANOTHER tenant's id on THIS tenant's customer must not count (the tenantId filter).
+      await entry(
+        { tenantId: other.tenantId, customerId: s.customerId },
+        "CALL",
+        "2026-12-04T09:00:00.000Z",
+      );
       expect((await read()).rows[0].lastContact).toBeNull();
       await entry(s, "CALL", "2026-12-01T09:00:00.000Z");
       await entry(s, "EMAIL", "2026-12-04T09:00:00.000Z");
       expect((await read()).rows[0].lastContact).toEqual({
         at: "2026-12-04T09:00:00.000Z",
         by: user.username,
+        byId: user.id,
         channel: "EMAIL",
       });
+      // Same instant: the larger id wins, so a re-read never flips.
+      const a = await entry(s, "CALL", "2026-12-05T09:00:00.000Z");
+      const b = await entry(s, "EMAIL", "2026-12-05T09:00:00.000Z");
+      const winner = a.id > b.id ? a : b;
+      expect((await read()).rows[0].lastContact?.channel).toBe(winner.channel);
     });
 
     it("priority: 90+ before 31-60, then higher balance, then dueDate, then id", async () => {

@@ -143,6 +143,7 @@ describe("followUpWorklist collector filter", () => {
             createdAt: new Date("2026-12-04T10:00:00.000Z"),
             channel: "EMAIL",
             username: "pat",
+            userId: "s7",
           },
         ];
       if (text.includes('"Customer"')) return [{ id: "c1", businessName: "Acme" }];
@@ -190,6 +191,7 @@ describe("followUpWorklist collector filter", () => {
     expect(p.rows.find((r) => r.invoiceId === "a")?.lastContact).toEqual({
       at: "2026-12-04T10:00:00.000Z",
       by: "pat",
+      byId: "s7",
       channel: "EMAIL",
     });
     expect(p.rows.find((r) => r.invoiceId === "b")?.lastContact).toBeNull();

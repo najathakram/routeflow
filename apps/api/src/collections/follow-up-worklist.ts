@@ -188,7 +188,7 @@ export async function followUpWorklist(
   const openers = disputedIds.length
     ? await readPairs(
         deps.db,
-        Prisma.sql`SELECT DISTINCT ON (e."invoiceId") e."invoiceId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'DISPUTE_OPENED' AND e."invoiceId" = ANY(${disputedIds}::text[]) ORDER BY e."invoiceId", e."createdAt" DESC`,
+        Prisma.sql`SELECT DISTINCT ON (e."invoiceId") e."invoiceId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'DISPUTE_OPENED' AND e."invoiceId" = ANY(${disputedIds}::text[]) ORDER BY e."invoiceId", e."createdAt" DESC, e."id" DESC`,
         "invoiceId",
         "username",
       )
@@ -198,18 +198,20 @@ export async function followUpWorklist(
   const lastContacts = new Map<string, NonNullable<FollowUpRow["lastContact"]>>();
   if (ids.length) {
     const found = (await deps.db.$queryRaw(
-      Prisma.sql`SELECT DISTINCT ON (e."customerId") e."customerId", e."createdAt", e."channel", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'CONTACT' AND e."customerId" = ANY(${ids}::text[]) ORDER BY e."customerId", e."createdAt" DESC`,
+      Prisma.sql`SELECT DISTINCT ON (e."customerId") e."customerId", e."createdAt", e."channel", e."userId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'CONTACT' AND e."customerId" = ANY(${ids}::text[]) ORDER BY e."customerId", e."createdAt" DESC, e."id" DESC`,
     )) as Array<{
       customerId: string;
       createdAt: Date;
       channel: string | null;
       username: string | null;
+      userId: string | null;
     }>;
     for (const c of found)
       if (c.customerId)
         lastContacts.set(c.customerId, {
           at: c.createdAt.toISOString(),
           by: c.username,
+          byId: c.userId,
           channel: c.channel as ContactChannelValue | null,
         });
   }

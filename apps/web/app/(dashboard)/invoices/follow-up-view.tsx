@@ -12,7 +12,12 @@ import { useFollowUpWorklist } from "@/lib/api/follow-up";
 import type { FollowUpRow } from "@routeflow/types/api/follow-up";
 import type { ContactChannelValue } from "@routeflow/types/api/enums";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
-import { useTenantToday } from "@/lib/tenant-timezone";
+import {
+  tenantDateOf,
+  tenantTodayIso,
+  useTenantTimeZone,
+  useTenantToday,
+} from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
 import { DisputeLine, FollowUpDispute } from "./follow-up-dispute";
@@ -72,17 +77,32 @@ const CHANNEL_WORD: Record<ContactChannelValue, string> = {
   VISIT: "visit",
 };
 
-/** "Pat contacted this customer 2 days ago (email)." inside the window, else null (never contacted = no warning). */
+/** The calendar days between two YYYY-MM-DD days. */
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/**
+ * "Pat contacted this customer 2 days ago (email)." when the contact is inside the 72 hours, else null (never
+ * contacted = no warning). The words count the tenant's calendar days (yesterday evening is "1 day ago" this morning).
+ */
 export function recentContactLine(
   last: FollowUpRow["lastContact"],
-  now = Date.now(),
+  ctx: { zone?: string; today?: string; userId?: string; now?: number } = {},
 ): string | null {
   if (!last) return null;
-  const days = Math.floor((now - new Date(last.at).getTime()) / 86_400_000);
-  if (days >= DUPLICATE_OUTREACH_DAYS) return null;
-  const when = days <= 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
+  const now = ctx.now ?? Date.now();
+  if (now - new Date(last.at).getTime() >= DUPLICATE_OUTREACH_DAYS * 86_400_000) return null;
+  const days = Math.max(
+    0,
+    daysBetween(
+      tenantDateOf(last.at, ctx.zone),
+      ctx.today ?? tenantTodayIso(ctx.zone, new Date(now)),
+    ),
+  );
+  const when = days === 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
   const how = last.channel ? ` (${CHANNEL_WORD[last.channel]})` : "";
-  return `${last.by ?? "Someone"} contacted this customer ${when}${how}.`;
+  const who = ctx.userId && last.byId === ctx.userId ? "You" : (last.by ?? "Former staff");
+  return `${who} contacted this customer ${when}${how}.`;
 }
 
 function ReminderButton({
@@ -93,9 +113,27 @@ function ReminderButton({
   lastContact?: FollowUpRow["lastContact"];
 }) {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const zone = useTenantTimeZone();
+  const today = useTenantToday();
   const send = useSendInvoiceReminder();
   const [confirming, setConfirming] = React.useState(false);
-  const warning = recentContactLine(lastContact);
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  const sendRef = React.useRef<HTMLButtonElement>(null);
+  const returnFocus = React.useRef(false);
+  const warning = recentContactLine(lastContact, { zone, today, userId: user?.id });
+  // Focus follows the choice: Cancel when the warning opens, the Send reminder button when it closes by Cancel.
+  React.useEffect(() => {
+    if (confirming) cancelRef.current?.focus();
+    else if (returnFocus.current) {
+      returnFocus.current = false;
+      sendRef.current?.focus();
+    }
+  }, [confirming]);
+  const cancel = () => {
+    returnFocus.current = true;
+    setConfirming(false);
+  };
   const go = () => {
     setConfirming(false);
     send.mutate(
@@ -105,20 +143,35 @@ function ReminderButton({
   };
   if (confirming && warning)
     return (
-      <span className="inline-flex flex-wrap items-center justify-end gap-2">
+      <span
+        className="inline-flex flex-wrap items-center justify-end gap-2"
+        onKeyDown={(e) => e.key === "Escape" && cancel()}
+      >
         <span role="alert" className="w-full text-xs text-navy/70">
           {warning}
         </span>
-        <Button variant="secondary" size="sm" onClick={go}>
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-label={`Contact anyway for ${invoice.invoiceNumber}`}
+          onClick={go}
+        >
           Contact anyway
         </Button>
-        <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
+        <Button
+          ref={cancelRef}
+          variant="ghost"
+          size="sm"
+          aria-label={`Cancel reminder for ${invoice.invoiceNumber}`}
+          onClick={cancel}
+        >
           Cancel
         </Button>
       </span>
     );
   return (
     <Button
+      ref={sendRef}
       variant="secondary"
       size="sm"
       disabled={send.isPending}
