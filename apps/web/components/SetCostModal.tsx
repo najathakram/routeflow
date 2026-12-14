@@ -4,7 +4,7 @@ import * as React from "react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { useSetCostBasis } from "@/lib/api/inventory";
 import { unitsLabel } from "@/lib/stock-label";
-import { costPerSellingUnit, round4 } from "@routeflow/pricing";
+import { costPerSellingUnit, roundMoney, round4 } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 
 /**
@@ -29,19 +29,32 @@ export interface CostBasisTarget {
  * the audit trail. Shared by the Inventory Stock tab (table row + search
  * suggestions) and the product detail page's "Stock & Cost" card.
  */
+/** A cost typed per box becomes the stored per-piece cost; a single-piece product keeps the figure as typed. */
+export function pieceCostFromEntered(entered: string, unitsPerBox?: number | null): number {
+  return Number(unitsPerBox ?? 0) > 1
+    ? round4(Number(entered) / Number(unitsPerBox))
+    : Number(entered);
+}
+
 export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose: () => void }) {
   const setCostBasis = useSetCostBasis();
   const { toast } = useToast();
   const boxed = Number(item.unitsPerBox ?? 0) > 1;
   // Stored cost is per piece; a boxed product is asked in boxes and converted on save.
-  const [unitCost, setUnitCost] = React.useState(
+  // The box figure is shown to the cent (10.00, not 9.9996); an untouched field saves the stored cost as it was.
+  const initial =
     item.averageCost == null
       ? ""
       : String(
-          boxed ? round4(costPerSellingUnit(item.averageCost, item.unitsPerBox)) : item.averageCost,
-        ),
-  );
-  const perPiece = boxed ? round4(Number(unitCost) / Number(item.unitsPerBox)) : Number(unitCost);
+          boxed
+            ? roundMoney(costPerSellingUnit(item.averageCost, item.unitsPerBox))
+            : item.averageCost,
+        );
+  const [unitCost, setUnitCost] = React.useState(initial);
+  const perPiece =
+    unitCost === initial && item.averageCost != null
+      ? Number(item.averageCost)
+      : pieceCostFromEntered(unitCost, item.unitsPerBox);
   const [notes, setNotes] = React.useState("");
   const [applyToLots, setApplyToLots] = React.useState(false);
 
@@ -96,9 +109,14 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
             className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
             placeholder="0.0000"
           />
-          {boxed && unitCost !== "" && (
-            <p className="mt-1 text-xs text-navy/70" data-testid="cost-per-piece">
-              {formatMoney(perPiece)} per piece ({item.unitsPerBox} pieces per box)
+          {boxed && (
+            <p
+              className="mt-1 text-xs text-navy/70"
+              data-testid="cost-per-piece"
+              aria-live="polite"
+            >
+              {unitCost !== "" &&
+                `$${perPiece.toFixed(4)} per piece (${item.unitsPerBox} pieces per box)`}
             </p>
           )}
           <p className="mt-1 text-xs text-navy/70">

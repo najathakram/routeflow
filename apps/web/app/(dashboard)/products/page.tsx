@@ -50,6 +50,7 @@ import {
 } from "@/lib/api/products";
 import {
   applyLadderChange,
+  costPerSellingUnit,
   ladderChangeNote,
   pricedPerLabel,
   unitWords,
@@ -58,6 +59,10 @@ import {
 import { productTierLabel } from "@/lib/tier-one-label";
 import { displayProductName } from "@/lib/product-display";
 import { useTierLabels, type TierLabelsConfig } from "@/lib/api/tier-labels";
+
+const shownAvgCost = (p: { averageCost?: string; unitsPerBox?: number | null }) =>
+  costPerSellingUnit(Number(p.averageCost ?? 0), p.unitsPerBox);
+
 import { unitsLabel } from "@/lib/stock-label";
 import { useTrackedCategories, type TrackedCategory } from "@/lib/api/tracked-categories";
 import { useHasAddon } from "@/lib/api/tobacco";
@@ -651,7 +656,9 @@ function makeTableColumns(
     },
     {
       accessorKey: "averageCost",
-      header: "Avg Cost",
+      header: "Avg cost",
+      // Sorts on the figure shown: the box cost for a boxed product.
+      sortingFn: (a, b) => shownAvgCost(a.original) - shownAvgCost(b.original),
       cell: ({ row }) => {
         const p = row.original;
         const cost = p.averageCost != null ? parseFloat(String(p.averageCost)) : null;

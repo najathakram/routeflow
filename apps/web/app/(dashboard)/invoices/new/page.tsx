@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useShellInsets } from "@/lib/use-shell-left";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
+import { avgCostText } from "@/components/CostPerBox";
 import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download, Check } from "lucide-react";
@@ -2186,7 +2187,7 @@ export default function NewInvoicePage() {
                   {/* C-7: a sale line carries no discount or tax choice, so it has no slot for them either. */}
                   {!isSale && <span className="text-right">Discount</span>}
                   {showAvgCost && (
-                    <span className="hidden text-right text-navy/70 2xl:block">Avg. cost</span>
+                    <span className="hidden text-right text-navy/70 2xl:block">Avg cost</span>
                   )}
                   {!isSale && <span className="text-center">Tax</span>}
                   <span className="text-right">Amount</span>
@@ -2501,7 +2502,11 @@ export default function NewInvoicePage() {
                           onUsePrice={setLinePrice}
                           started={startedView(item)}
                           onBackToTier={setLinePrice}
-                          avgCost={showAvgCost ? { value: item.avgCost } : undefined}
+                          avgCost={
+                            showAvgCost
+                              ? { value: item.avgCost, unitsPerBox: item.unitsPerBox }
+                              : undefined
+                          }
                         />
                         {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
                           server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
@@ -2554,9 +2559,9 @@ export default function NewInvoicePage() {
                           isSale && "max-md:hidden",
                         )}
                       >
-                        <span className={MOBILE_FIELD_LABEL}>Avg. cost</span>
+                        <span className={MOBILE_FIELD_LABEL}>Avg cost</span>
                         <span className="text-right text-xs text-navy/70 max-md:block max-md:text-sm">
-                          {item.avgCost ? "$" + item.avgCost.toFixed(2) : "—"}
+                          {avgCostText(item.avgCost, item.unitsPerBox, true)}
                         </span>
                       </div>
                     )}

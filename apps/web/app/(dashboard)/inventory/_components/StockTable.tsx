@@ -8,7 +8,7 @@ import { cn } from "@routeflow/ui/web";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { formatMoney } from "@/lib/format";
 import { CostPerBox } from "@/components/CostPerBox";
-import { unitsLabelParts } from "@routeflow/pricing";
+import { costPerSellingUnit, unitsLabelParts } from "@routeflow/pricing";
 import {
   ProductStatusBadge,
   getProductStatus,
@@ -58,10 +58,12 @@ export interface VariantInfo {
  * the active sort.
  */
 // Module-level so `useSortableData`'s memo hits across renders (an inline object missed every time).
+const shownCost = (i: StockItem) => costPerSellingUnit(Number(i.averageCost ?? 0), i.unitsPerBox);
 const STOCK_COMPARATORS: Partial<Record<string, (a: StockItem, b: StockItem) => number>> = {
   currentStock: (a, b) => Number(a.currentStock) - Number(b.currentStock),
   unitsPerBox: (a, b) => (a.unitsPerBox ?? -1) - (b.unitsPerBox ?? -1),
-  averageCost: (a, b) => Number(a.averageCost ?? 0) - Number(b.averageCost ?? 0),
+  // Sorts on the figure shown: the box cost for a boxed product.
+  averageCost: (a, b) => shownCost(a) - shownCost(b),
   totalValue: (a, b) => Number(a.totalValue ?? 0) - Number(b.totalValue ?? 0),
 };
 
@@ -283,7 +285,7 @@ export function StockTable({
                 className="whitespace-nowrap px-4 py-3 font-medium"
               >
                 <span className="inline-flex items-center gap-1">
-                  Unit cost
+                  Avg cost
                   <span title="Shows standard cost for products on standard costing, or weighted average cost for AVCO, FIFO and LIFO. Updates automatically when supplier bills are received.">
                     <Info className="h-3 w-3 text-navy/30 cursor-help" />
                   </span>

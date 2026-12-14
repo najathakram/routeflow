@@ -35,7 +35,7 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { RegulatedScopeTabs } from "@/components/RegulatedScopeTabs";
 import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { StockCountTab } from "@/components/inventory/StockCountTab";
-import { SetCostModal } from "@/components/SetCostModal";
+import { SetCostModal, pieceCostFromEntered } from "@/components/SetCostModal";
 import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { INVENTORY_TABS } from "./_components/inventory-tabs";
 import { useInventoryTab } from "./_components/use-inventory-tab";
@@ -757,7 +757,7 @@ function BulkSetCostModal({
   fullName,
   onClose,
 }: {
-  products: { id: string; name: string }[];
+  products: { id: string; name: string; unitsPerBox?: number | null }[];
   fullName: FullName;
   onClose: () => void;
 }) {
@@ -771,7 +771,10 @@ function BulkSetCostModal({
     e.preventDefault();
     const items = products
       .filter((p) => (costs[p.id] ?? "").trim() !== "")
-      .map((p) => ({ productId: p.id, unitCost: Number(costs[p.id]) }));
+      .map((p) => ({
+        productId: p.id,
+        unitCost: pieceCostFromEntered(costs[p.id], p.unitsPerBox),
+      }));
     if (items.length === 0) return;
     bulkSet.mutate(
       { items, notes: "Bulk cost basis entry" },
@@ -804,7 +807,7 @@ function BulkSetCostModal({
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
           {products.map((p) => (
-            <div key={p.id} className="flex items-center justify-between gap-3">
+            <div key={p.id} className="flex items-center justify-between gap-3 pb-3">
               <span
                 className="min-w-0 flex-1 truncate text-sm text-navy"
                 title={fullName(p.id, p.name)}
@@ -822,8 +825,17 @@ function BulkSetCostModal({
                   value={costs[p.id] ?? ""}
                   onChange={(e) => setCosts((c) => ({ ...c, [p.id]: e.target.value }))}
                   className="w-full rounded border border-surface-border py-1.5 pl-6 pr-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  placeholder="0.00"
+                  placeholder={Number(p.unitsPerBox ?? 0) > 1 ? "per box" : "0.00"}
+                  aria-label={`${Number(p.unitsPerBox ?? 0) > 1 ? "Cost per box" : "Unit cost"} for ${fullName(p.id, p.name)}`}
                 />
+                {Number(p.unitsPerBox ?? 0) > 1 && (costs[p.id] ?? "").trim() !== "" && (
+                  <span
+                    className="absolute -bottom-3.5 right-0 text-[10px] text-navy/60"
+                    aria-live="polite"
+                  >
+                    ${pieceCostFromEntered(costs[p.id], p.unitsPerBox).toFixed(4)} per piece
+                  </span>
+                )}
               </div>
             </div>
           ))}

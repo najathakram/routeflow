@@ -86,7 +86,7 @@ describe("OB-11 inventory stock table", () => {
 
   it("right-aligns the number columns with tabular digits and keeps headers on one line (F106, F107)", () => {
     renderTable();
-    for (const name of ["Per Box", "Unit cost", "Total value"]) {
+    for (const name of ["Per Box", "Avg cost", "Total value"]) {
       const th = screen.getByText(name).closest("th") as HTMLElement;
       expect(th.className).toMatch(/whitespace-nowrap/);
       expect(th.className).toMatch(/text-right/);
