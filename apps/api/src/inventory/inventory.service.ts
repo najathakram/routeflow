@@ -96,6 +96,7 @@ import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
 import { resolveSaleCost, saleMovementRow } from "./sale-movement";
 import { readStockPositions } from "./stock-position";
+import { assertPoHasNoPostedCharges } from "./landed-cost-posting";
 import { applyStockMovements, type LockedStock, type StockMovementRow } from "./stock-movements";
 import { poReversalNote, poReversalOf } from "./bill-revert";
 import { poGoodsUsedConflict, productsUsedSinceReceipt } from "./po-use-since-receipt";
@@ -2698,6 +2699,8 @@ export class InventoryService {
         );
       }
       const reapply = touchesStock && dto.reapplyInventory === true;
+      // SA-1540 A3 D4: a re-apply reverses receipts that a posted landed charge sits on.
+      if (reapply) await assertPoHasNoPostedCharges(tx, this.prisma.getTenantId() as string, id);
 
       const header: Prisma.PurchaseOrderUncheckedUpdateInput = {};
       if (supplierChanged) {

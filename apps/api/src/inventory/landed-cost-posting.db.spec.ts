@@ -53,6 +53,7 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
       await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
     }
     await prisma.$disconnect();
+    await pool.end();
   });
 
   /** 10 received at 50.00 on a PO at `receivedAt`, an ACTUAL charge of 120.00 allocated to the line. */
