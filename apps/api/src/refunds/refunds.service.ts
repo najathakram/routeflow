@@ -80,7 +80,7 @@ export class RefundsService {
           : null,
       ]);
       const name = String(customer?.businessName ?? "a customer");
-      const money = `$${result.amount.toFixed(2)}`;
+      const money = `$${roundMoney(result.amount).toFixed(2)}`;
       const how = [tenderWords(dto.tender), dto.reference?.trim()].filter(Boolean).join(" ");
       const zone = (await tenantTimeZone(this.prisma, { tenantId })) ?? "UTC";
       const when = new Intl.DateTimeFormat("en-US", {
