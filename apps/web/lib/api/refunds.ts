@@ -1,0 +1,39 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { staffMay, type SelectablePaymentMethod } from "@routeflow/types";
+import { apiClient } from "../api-client";
+import { useOptionalAuth } from "../auth-context";
+import { useDeniedGroups } from "./my-permissions";
+
+/** SA-1552 PR3b: pay a customer's advance or credit memo out as money, at once (POST /refunds, no approval step). */
+export interface PayOutBody {
+  sourceKind: "ADVANCE" | "CREDIT_NOTE";
+  sourceId: string;
+  customerId: string;
+  amount: number;
+  tender: SelectablePaymentMethod;
+  reference?: string;
+  note?: string;
+}
+
+export function usePayOutRefund() {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, { body: PayOutBody; idempotencyKey: string }>({
+    // The sheet owns every error sentence (screen copy, never server text).
+    meta: { localErrorToast: true },
+    mutationFn: ({ body, idempotencyKey }) =>
+      apiClient
+        .post("/refunds", body, { headers: { "Idempotency-Key": idempotencyKey } })
+        .then((r) => r.data),
+    // Success or a 409 both leave the numbers stale: reload them (the sheet calls `invalidate` on a refusal too).
+    onSettled: (_d, _e, { body }) => {
+      qc.invalidateQueries({ queryKey: ["customers", body.customerId] });
+      qc.invalidateQueries({ queryKey: ["credit-notes"] });
+    },
+  });
+}
+
+/** Display gate only (the server enforces): OPERATOR and TENANT_ADMIN, unless an admin switched Finance off for the operator. */
+export function useMayRefundMoney(): boolean {
+  const role = useOptionalAuth()?.user?.role;
+  return staffMay(role, "REFUND_MONEY", useDeniedGroups());
+}

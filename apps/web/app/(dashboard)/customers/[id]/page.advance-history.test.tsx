@@ -1,5 +1,6 @@
 import * as React from "react";
-import { screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { seedSession } from "@/test-utils/session";
 import { renderWithProviders } from "@/test-utils/render";
 import CustomerDetailPage from "./page";
 
@@ -80,6 +81,22 @@ describe("customers/[id] Advance payments history (B1397)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGet.mockImplementation(route);
+  });
+
+  it("SA-1552 PR3b: Refund sits on the available advance only, and only for staff who may", async () => {
+    seedSession("TENANT_ADMIN");
+    const first = renderWithProviders(<CustomerDetailPage />);
+    const okRow = (await screen.findByText(/REF-300/)).closest("li") as HTMLElement;
+    expect(within(okRow).getByRole("button", { name: "Refund" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Refund" })).toHaveLength(1);
+    fireEvent.click(within(okRow).getByRole("button", { name: "Refund" }));
+    expect(screen.getByLabelText("Amount ($)")).toHaveValue(300);
+    first.unmount();
+    seedSession("DRIVER");
+    renderWithProviders(<CustomerDetailPage />);
+    await screen.findByText(/REF-300/);
+    expect(screen.queryByRole("button", { name: "Refund" })).toBeNull();
+    seedSession(null);
   });
 
   it("lists both unavailable advances, each with its own reason, once", async () => {

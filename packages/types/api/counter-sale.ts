@@ -457,6 +457,8 @@ export interface TodaysSalesSummary {
   };
   /** returns captured in the window that resolved as store credit */
   storeCreditIssued: { count: number; amount: number };
+  /** W-2113: cash credit payouts (SA-1552) that left a drawer in the window; absent when there were none */
+  creditPaidOutCash?: number;
   /** EXPECTED, never counted: moneyIn.cash - refunds.cash */
   cashExpectedInDrawer: number;
   /** moneyIn.total - refunds.total */
