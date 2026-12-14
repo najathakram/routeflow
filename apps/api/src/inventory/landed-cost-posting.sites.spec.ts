@@ -35,7 +35,21 @@ const count = (s: string, needle: string | RegExp) =>
     ? s.split(needle).length - 1
     : (s.match(new RegExp(needle, "g")) ?? []).length;
 
+/** Methods calling a compensating-PURCHASE writer more often than the guard (the writer definitions themselves excluded). */
+function unguarded(src: string): string[] {
+  return [...methods(src)]
+    .filter(([, body]) => !new RegExp(`^ {2}(?:private )?async ${WRITERS.source}`).test(body))
+    .filter(([, body]) => count(body, GUARD) < count(body, WRITERS.source))
+    .map(([name]) => name);
+}
+
 describe("SA-1540 A3 D4: PO_HAS_POSTED_CHARGES sites", () => {
+  it("R-3311 M4: a method that calls appendBillReversals with no guard is flagged (wrong: the pin cannot fail)", () => {
+    const src =
+      "  async revert(tx) {\n    await this.appendBillReversals(tx, bill);\n  }\n  async ok(tx) {\n    await assertPoHasNoPostedCharges(tx);\n    await this.appendBillReversals(tx, bill);\n  }\n";
+    expect(unguarded(src)).toEqual(["revert"]);
+  });
+
   const files = walk(SRC);
 
   it.each([
@@ -53,12 +67,8 @@ describe("SA-1540 A3 D4: PO_HAS_POSTED_CHARGES sites", () => {
     for (const f of files) {
       const src = readFileSync(f, "utf8");
       if (!WRITERS.test(src)) continue;
-      for (const [name, body] of methods(src)) {
-        const definesWriter = new RegExp(`^ {2}(?:private )?async ${WRITERS.source}`).test(body);
-        if (!definesWriter && count(body, GUARD) < count(body, WRITERS.source)) {
-          missing.push(`${relative(SRC, f).replace(/\\/g, "/")}#${name}`);
-        }
-      }
+      for (const name of unguarded(src))
+        missing.push(`${relative(SRC, f).replace(/\\/g, "/")}#${name}`);
     }
     expect(missing).toEqual([]);
   });

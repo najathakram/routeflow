@@ -457,4 +457,14 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
       await db.$disconnect();
     }
   });
+  it("R-3310 N1 no ledger row: toOpenOrders goes to COGS too (12 at 50, 2 booked before E open, 10 booked after E; lifetime 720.00, wrong 700.00)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z", 12);
+    await sale(s, 2, "2026-03-05T00:00:00Z", "2026-03-02T15:00:00Z");
+    await sale(s, 10, "2026-03-05T00:00:00Z", "2026-03-03T12:00:00Z");
+    await post(s, s.charge, E3);
+    const [p] = await postingOf(s);
+    expect(sums(p)).toEqual([0, 0, 120]);
+    expect(await ledgerOf(s)).toHaveLength(0);
+    expect(12 * 50 + Number(p.toCogs)).toBe(720);
+  });
 });
