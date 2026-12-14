@@ -201,6 +201,7 @@
 - `apps/web/app/(dashboard)/invoices/_components/useLastGivenStart.ts`: `interface InvoiceStartInput`, `interface InvoiceStart`, `useLastGivenStart(o)`
 - `apps/web/app/(dashboard)/invoices/create/page.tsx`: `InvoiceCreatePage()`
 - `apps/web/app/(dashboard)/invoices/follow-up-answer.tsx`: `MAX_MATCH_CANDIDATES`, `interface AnswerTarget`, `FollowUpAnswer({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-promise.tsx`: `PromiseLine({…})`, `FollowUpPromise({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `FollowUpView({…})`
 - `apps/web/app/(dashboard)/invoices/invoice-list-balance.ts`: `resolveInvoiceListBalance(inv)`, `isInvoiceOverdue(inv)`, `resolveInvoiceListBalanceTone(inv)`
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
