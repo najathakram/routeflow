@@ -13,6 +13,7 @@ import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { paidOutOf, refundHistoryOf } from "./refund-reader";
 import { refundHow } from "@routeflow/types";
+import { refundHow as apiRefundHow } from "./refund-how";
 import { buildAccountStatementPdfModel } from "../customers/account-statement-pdf-model";
 
 const T = "t-acme";
@@ -219,6 +220,7 @@ describe("PDF and web say a refund in the same words (R-3329 B3)", () => {
     [null, null, "by other payment"],
   ])("%s %s -> %s", (tender, reference, how) => {
     expect(refundHow(tender, reference)).toBe(how);
+    expect(apiRefundHow(tender, reference)).toBe(how); // the API copy equals the shared one
     const model = buildAccountStatementPdfModel({
       asOf: "2026-12-14",
       customer: { id: "c", businessName: "Acme" },

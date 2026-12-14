@@ -1,5 +1,6 @@
 import { fmtPdfMoney } from "../common/pdf-money";
-import { refundHow, type AccountStatement, type PaymentMethod } from "@routeflow/types";
+import type { AccountStatement, PaymentMethod } from "@routeflow/types";
+import { refundHow } from "../refunds/refund-how";
 import { fmtPdfDate } from "../common/pdf-date";
 import type { StatementSectionKey } from "@routeflow/types";
 import type { StatementActivityView, StatementView } from "./statement-view";
