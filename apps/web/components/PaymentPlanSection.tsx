@@ -174,9 +174,10 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
       ) : (
         <p className="mb-2 text-xs text-navy/70">{NO_HAND_SPLIT_COPY}</p>
       )}
-      {mayHand && (
+      {mayHand && !!plan?.rows.length && (
         <p className="mb-2 text-xs text-navy/70">
-          Clear a field to let it fill automatically. Type 0 to leave an invoice unpaid.
+          {form.fillRest ? "Clear a field to let it fill automatically. " : ""}
+          Type 0 to leave an invoice unpaid.
         </p>
       )}
       {preview.isError && !plan ? (

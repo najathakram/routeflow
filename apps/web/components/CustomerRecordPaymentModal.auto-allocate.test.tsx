@@ -193,4 +193,21 @@ describe("W-2134 auto allocate oldest first", () => {
     expect(await screen.findByText(/no unpaid invoices/i)).toBeInTheDocument();
     await waitFor(() => expect(screen.getAllByText("$500.00").length).toBeGreaterThan(0));
   });
+
+  it("the hint only promises auto-fill while the spread is on, and is gone with no open invoices", async () => {
+    renderWithProviders(ui());
+    typeTotal("500");
+    await waitFor(() => expect(applyOf("INV-1")).toBe("500"));
+    expect(screen.getByText(/clear a field to let it fill automatically/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /spread the rest oldest first/i }));
+    await waitFor(() => expect(screen.queryByText(/clear a field to let it fill/i)).toBeNull());
+    expect(screen.getByText(/type 0 to leave an invoice unpaid/i)).toBeInTheDocument();
+  });
+
+  it("no hint when there are no open invoices", async () => {
+    mockOpen = [];
+    renderWithProviders(ui());
+    expect(await screen.findByText(/no unpaid invoices/i)).toBeInTheDocument();
+    expect(screen.queryByText(/type 0 to leave/i)).toBeNull();
+  });
 });
