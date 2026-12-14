@@ -29,7 +29,7 @@ const SHEET_CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.REFUND_NEEDS_PAID_INVOICE]:
     "This credit memo can't be paid out until its invoice is paid in full. Nothing was paid out. Apply it to an invoice instead.",
   [API_ERROR_CODES.REFUND_PAID_WITH_STORE_CREDIT]:
-    "This credit was paid for with credit, so it can't be paid out in money. Nothing was paid out. Apply it to an invoice instead.",
+    "This credit memo's invoice was partly paid with credit, so it can't be paid out in money. Nothing was paid out. Apply it to an invoice instead.",
   [API_ERROR_CODES.WALK_IN_STORE_CREDIT_REFUSED]:
     "A walk-in sale's credit can't be paid out in money. Nothing was paid out.",
 };
