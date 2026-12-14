@@ -34,6 +34,20 @@ export const STATEMENT_COPY = {
   emailFailedTitle: "Couldn't email the statement",
 } as const;
 
+/** W-1990: a section's name: the PDF's words (`account-statement-pdf-model.ts`), so the sheet and the page agree. */
+export const SECTION_WORDS: Record<string, string> = {
+  unpaid: "Unpaid",
+  partly_paid: "Partly paid",
+  not_sent: "Not sent yet",
+  paid: "Paid",
+  open_before: "Open from before this period",
+  current: "Current",
+  b1: "1-30 days",
+  b2: "31-60 days",
+  b3: "61-90 days",
+  b4: "Over 90 days",
+};
+
 /** "Statement sent to ap@acme.test" */
 export const sentToLabel = (address: string): string => `Statement sent to ${address}`;
 

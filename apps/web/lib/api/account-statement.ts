@@ -1,5 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import type { AccountStatement, SendAccountStatementEmailResult } from "@routeflow/types";
+import type {
+  AccountStatement,
+  SendAccountStatementEmailResult,
+  StatementOptions,
+} from "@routeflow/types";
 import { apiClient } from "../api-client";
 import { useOptionalAuth } from "../auth-context";
 import { deniedGroupsOf, useMyPermissions } from "./my-permissions";
@@ -10,14 +14,29 @@ import { mayOpenStatement } from "../account-statement-display";
  * (`["customers", id, "statement"]`), so every existing invalidation of that key hits this read by prefix and the sheet
  * and the tile behind it never disagree after a payment.
  */
-export const accountStatementKey = (customerId: string) =>
-  ["customers", customerId, "statement", "account"] as const;
+export const accountStatementKey = (customerId: string, options: StatementOptions = {}) =>
+  [
+    "customers",
+    customerId,
+    "statement",
+    "account",
+    ...(hasOptions(options) ? [options] : []),
+  ] as const;
 
-export function useAccountStatement(customerId: string | null, enabled = true) {
+/** W-1990: no option set is today's open balance, and the request carries no query (the server then adds no grouped view). */
+const hasOptions = (o: StatementOptions): boolean => Object.keys(o).length > 0;
+const paramsOf = (o: StatementOptions) => (hasOptions(o) ? [{ params: o }] : []);
+
+export function useAccountStatement(
+  customerId: string | null,
+  enabled = true,
+  options: StatementOptions = {},
+) {
   const id = customerId ?? "";
   return useQuery<AccountStatement>({
-    queryKey: accountStatementKey(id),
-    queryFn: () => apiClient.get(`/customers/${id}/account-statement`).then((r) => r.data),
+    queryKey: accountStatementKey(id, options),
+    queryFn: () =>
+      apiClient.get(`/customers/${id}/account-statement`, ...paramsOf(options)).then((r) => r.data),
     enabled: enabled && !!id,
   });
 }
@@ -26,9 +45,12 @@ export function useAccountStatement(customerId: string | null, enabled = true) {
  * SA-1078 PR-3: the statement as a PDF. The server renders it fresh and answers with a signed URL (no JWT needed to open
  * it). `fetchPdfBlob` picks the right transport for the bytes; touch devices open the URL itself.
  */
-export async function fetchAccountStatementPdfUrl(customerId: string): Promise<string> {
+export async function fetchAccountStatementPdfUrl(
+  customerId: string,
+  options: StatementOptions = {},
+): Promise<string> {
   const { url } = await apiClient
-    .get<{ url: string }>(`/customers/${customerId}/account-statement/pdf`)
+    .get<{ url: string }>(`/customers/${customerId}/account-statement/pdf`, ...paramsOf(options))
     .then((r) => r.data);
   return url;
 }
@@ -37,10 +59,12 @@ export async function fetchAccountStatementPdfUrl(customerId: string): Promise<s
 export async function sendAccountStatementEmail(
   customerId: string,
   email: string,
+  options: StatementOptions = {},
 ): Promise<SendAccountStatementEmailResult> {
   return apiClient
     .post<SendAccountStatementEmailResult>(`/customers/${customerId}/account-statement/email`, {
       email,
+      ...options,
     })
     .then((r) => r.data);
 }

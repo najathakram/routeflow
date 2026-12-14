@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Mail } from "lucide-react";
 import { Button, Input, useToast } from "@routeflow/ui/web";
-import { API_ERROR_CODES } from "@routeflow/types";
+import { API_ERROR_CODES, type StatementOptions } from "@routeflow/types";
 import { sendAccountStatementEmail } from "@/lib/api/account-statement";
 import { STATEMENT_COPY, sentToLabel } from "@/lib/account-statement-display";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
@@ -40,9 +40,11 @@ function problemOf(e: unknown): string {
 export function StatementEmailButton({
   customerId,
   emailOnFile,
+  options,
 }: {
   customerId: string;
   emailOnFile: string | null;
+  options?: StatementOptions;
 }) {
   const gate = useReadOnlyGate();
   const { toast } = useToast();
@@ -68,7 +70,7 @@ export function StatementEmailButton({
 
   async function post(to: string) {
     try {
-      const res = await sendAccountStatementEmail(customerId, to);
+      const res = await sendAccountStatementEmail(customerId, to, options);
       if (!alive.current) {
         // An email can't be called back: a person who sees nothing may send it again.
         toast({
