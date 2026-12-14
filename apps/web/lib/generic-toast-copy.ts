@@ -323,14 +323,14 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.DAY_CLOSED_FOR_PAYMENT_DATE]: DAY_CLOSED_FOR_PAYMENT_DATE_COPY,
   // SA-1552 PR3b: paying a customer's credit out. Plain sentences; the lists reload under them.
   [API_ERROR_CODES.REFUND_CREDIT_CHANGED]:
-    "This credit changed while you were looking at it. Nothing was paid out. The amounts are refreshed. Please check them and try again.",
+    "This credit changed while you were looking at it. Nothing was refunded. The amounts are refreshed. Please check them and try again.",
   [API_ERROR_CODES.REFUND_NOT_AVAILABLE]:
-    "This credit can't be paid out: it is frozen, waiting for its payment to clear, void or expired. Nothing was paid out. The page now shows where it stands.",
-  [API_ERROR_CODES.REFUND_REGISTER_UNKNOWN]: "That cash drawer isn't set up. Nothing was paid out.",
+    "This credit can't be refunded: it is frozen, waiting for its payment to clear, void or expired. Nothing was refunded. The page now shows where it stands.",
+  [API_ERROR_CODES.REFUND_REGISTER_UNKNOWN]: "That cash drawer isn't set up. Nothing was refunded.",
   [API_ERROR_CODES.REFUND_NOT_PERMITTED]:
-    "You don't have permission to pay out a customer's credit. Ask an admin.",
+    "You don't have permission to refund a customer's credit. Ask an admin.",
   [API_ERROR_CODES.REFUND_REQUEST_INVALID]:
-    "Check the amount and the reference, then try again. Nothing was paid out.",
+    "Check the amount and the reference, then try again. Nothing was refunded.",
   // W-1474 R4w: a check's number IS its reference; the payment forms hide Reference for Check, so this is the safety net.
   [API_ERROR_CODES.CHECK_REFERENCE_MISMATCH]:
     "For a check, the check number is the reference. Leave the reference empty or make it the same as the check number.",

@@ -121,7 +121,7 @@ export async function sendCustomerStatementEmail(
 ) {
   const customer = await deps.prisma.forTenant().customer.findFirst({
     where: { id: customerId },
-    select: { id: true, businessName: true, email: true, deletedAt: true },
+    select: { id: true, businessName: true, email: true, deletedAt: true, tenantId: true },
   });
   if (!customer) throw new NotFoundException("Customer not found");
   // SA-1078 A-7: an email cannot be called back, and staff writes on a removed customer are refused everywhere else (REG-B170).

@@ -4,7 +4,7 @@
  * is scoped by `tenantId`, a required parameter with no default.
  */
 import { roundMoney } from "@routeflow/pricing";
-import type { CustomerRefundSourceKind } from "@routeflow/types";
+import type { CustomerRefundSourceKind, RefundHistoryLine } from "@routeflow/types";
 
 /** A refund row of this tenant, or null (another tenant's id reads as missing). */
 export async function readRefundById(db: any, tenantId: string, id: string): Promise<any> {
@@ -69,7 +69,7 @@ const WITH_CUSTOMER = { customer: { select: { id: true, businessName: true } } }
 export async function paidPayoutsInWindow(
   db: any,
   tenantId: string,
-  w: { from: Date; to: Date; registerKey?: string },
+  w: { from: Date; to: Date; registerKey?: string; customerId?: string },
 ): Promise<PaidPayout[]> {
   return db.customerRefund.findMany({
     where: {
@@ -78,6 +78,7 @@ export async function paidPayoutsInWindow(
       sourceKind: { in: ["ADVANCE", "CREDIT_NOTE"] },
       refundedAt: { gte: w.from, lt: w.to },
       ...(w.registerKey ? { registerKey: w.registerKey } : {}),
+      ...(w.customerId ? { customerId: w.customerId } : {}),
     },
     include: WITH_CUSTOMER,
     orderBy: [{ refundedAt: "desc" }, { id: "asc" }],
@@ -104,3 +105,55 @@ export const payoutTotal = (rows: ReadonlyArray<Pick<PaidPayout, "amount">>): nu
 /** CASH that left a drawer: a CASH payout stamped with a register (null = office payout, never till cash). */
 export const tillCashPayoutTotal = (rows: ReadonlyArray<PaidPayout>): number =>
   payoutTotal(rows.filter((r) => r.tender === "CASH" && r.registerKey != null));
+
+/**
+ * PR5: the history lines of these credits, keyed by the advance or credit-note id, newest first. PAID and CANCELLED only
+ * (REQUESTED and REJECTED are never shown: no approval step). `staff` adds the user's name; a customer-facing read leaves it out.
+ */
+export async function refundHistoryOf(
+  db: any,
+  tenantId: string,
+  src: { advanceIds?: ReadonlyArray<string>; creditNoteIds?: ReadonlyArray<string> },
+  staff: boolean,
+): Promise<Map<string, RefundHistoryLine[]>> {
+  const advanceIds = [...(src.advanceIds ?? [])];
+  const creditNoteIds = [...(src.creditNoteIds ?? [])];
+  const out = new Map<string, RefundHistoryLine[]>();
+  if (advanceIds.length + creditNoteIds.length === 0) return out;
+  const rows: any[] = await db.customerRefund.findMany({
+    where: {
+      tenantId,
+      status: { in: ["PAID", "CANCELLED"] },
+      OR: [{ advancePaymentId: { in: advanceIds } }, { creditNoteId: { in: creditNoteIds } }],
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+  });
+  const whoId = (r: any) => (r.status === "PAID" ? r.paidById : r.decidedById);
+  const ids = staff ? [...new Set(rows.map(whoId).filter(Boolean))] : [];
+  const users: Array<{ id: string; username: string }> = ids.length
+    ? await db.user.findMany({ where: { id: { in: ids } }, select: { id: true, username: true } })
+    : [];
+  const nameOf = new Map(users.map((u) => [u.id, u.username]));
+  for (const r of rows) {
+    const at: Date =
+      r.status === "PAID" ? (r.refundedAt ?? r.createdAt) : (r.decidedAt ?? r.createdAt);
+    const key = r.advancePaymentId ?? r.creditNoteId;
+    out.set(key, [
+      ...(out.get(key) ?? []),
+      {
+        id: r.id,
+        status: r.status,
+        amount: roundMoney(Number(r.amount)),
+        tender: r.tender ?? null,
+        reference: r.reference ?? null,
+        at: at.toISOString(),
+        ...(staff ? { by: nameOf.get(whoId(r)) ?? null } : {}),
+      },
+    ]);
+  }
+  return out;
+}
+
+/** PAID payouts of one credit, to the cent: the memo's "Paid out" figure. */
+export const paidOutOf = (lines: ReadonlyArray<RefundHistoryLine> | undefined): number =>
+  (lines ?? []).filter((l) => l.status === "PAID").reduce((t, l) => roundMoney(t + l.amount), 0);

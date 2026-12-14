@@ -134,7 +134,8 @@ import {
   type CustomerComment,
 } from "@/lib/api/customers";
 import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
-import { useMayRefundMoney } from "@/lib/api/refunds";
+import { RefundLines } from "@/components/refunds/RefundLines";
+import { useMayRefundMoney, useMoneyTabRefund, useRefundSheetState } from "@/lib/api/refunds";
 import { useUndo } from "@/lib/undo";
 import { useProduct } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
@@ -1937,7 +1938,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
   const { data: advancePayments } = useCustomerAdvanceHistory(id);
   const createAdvance = useCreateAdvancePayment();
   const mayRefund = useMayRefundMoney();
-  const [refundAdvance, setRefundAdvance] = React.useState<AdvancePaymentHistoryRow | null>(null);
+  const [refundAdvance, setRefundAdvance, closeRefund] = useRefundSheetState();
   const queryClient = useQueryClient();
 
   // The Invoices tab owns its list (CustomerInvoiceHistory); this one-row read only feeds the tab trigger count.
@@ -2040,6 +2041,13 @@ function CustomerDetailPageInner({ id }: { id: string }) {
     const tab = searchParams.get("tab");
     if (tab) setActiveTab(tab);
   }, [searchParams]);
+  const moneyRefund = useMoneyTabRefund({
+    may: mayRefund,
+    advances: advancePayments,
+    noteCredit: statement?.availableCredit ?? 0,
+    openSheet: setRefundAdvance,
+    toBilling: () => setActiveTab("billing"),
+  });
 
   // B512 (C2 390px audit): the tab strip scrolls horizontally on mobile instead
   // of wrapping, so a deep link (`?tab=documents`) landing on a tab past the
@@ -2391,6 +2399,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
               statementFailed={statementFailed}
               onViewInvoices={() => setActiveTab("invoices")}
               onViewBilling={() => setActiveTab("billing")}
+              refund={moneyRefund}
             />
 
             {/* New fields & tags row */}
@@ -3580,6 +3589,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                           {ap.reference ? ` \u00b7 ${ap.reference}` : ""} {"\u00b7"}{" "}
                           {fmtDate(ap.createdAt)}
                         </p>
+                        <RefundLines lines={ap.refunds} />
                         {ap.available === false && (
                           <p className="mt-0.5 text-xs text-amber-700">
                             {ADVANCE_UNAVAILABLE[ap.unavailableReason ?? "void"]}
@@ -3610,20 +3620,6 @@ function CustomerDetailPageInner({ id }: { id: string }) {
               statementFailed={statementFailed}
             />
           </div>
-
-          {refundAdvance && (
-            <RefundCreditSheet
-              open
-              onClose={() => setRefundAdvance(null)}
-              source={{
-                sourceKind: "ADVANCE",
-                sourceId: refundAdvance.id,
-                customerId: id,
-                customerName: customer?.businessName ?? "the customer",
-                available: Number(refundAdvance.balance),
-              }}
-            />
-          )}
 
           <Modal
             open={isAdvanceOpen}
@@ -3753,6 +3749,19 @@ function CustomerDetailPageInner({ id }: { id: string }) {
         {/* ── Licenses & Authorizations tab (W6b) ────────────────── */}
         <AuthorizationsTab customerId={id} />
       </Tabs.Root>
+      {refundAdvance && (
+        <RefundCreditSheet
+          open
+          onClose={closeRefund}
+          source={{
+            sourceKind: "ADVANCE",
+            sourceId: refundAdvance.id,
+            customerId: id,
+            customerName: customer?.businessName ?? "the customer",
+            available: Number(refundAdvance.balance),
+          }}
+        />
+      )}
 
       {/* Modals */}
       {/* W-1474 R1: page level, so the header button opens it on every tab (it was inside Billing). */}

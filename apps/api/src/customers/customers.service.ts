@@ -9,7 +9,7 @@ import {
 } from "../buyer/link-state";
 import { restoredUsernameFor } from "./restore-username";
 import { resumeSchedulesOnRestore } from "../recurring-invoices/recurring-schedule";
-import { buildAccountStatement } from "./account-statement";
+import { buildAccountStatement, recentRefundsOf } from "./account-statement";
 import { buildMyStatement, buildOperatorStatement } from "./customer-statement";
 import {
   BadRequestException,
@@ -978,6 +978,12 @@ export class CustomersService {
   /** SA-1078: the account statement read; `staff` adds emailOnFile + toCollect (the buyer's own view omits them). */
   async getAccountStatement(customerId: string, opts: { staff: boolean; now?: Date }) {
     return buildAccountStatement(this.prisma, await this.findCustomerOrThrow(customerId), opts);
+  }
+
+  /** PR5: the buyer portal's statement lines of refunds (no staff name), the same 30-day read as the account statement. */
+  async getRecentRefunds(customerId: string, now = new Date()) {
+    const customer = await this.findCustomerOrThrow(customerId);
+    return recentRefundsOf(this.prisma, customer, now, await tenantTimeZone(this.prisma));
   }
 
   // ─── Advance payments ──────────────────────────────────────────────────────

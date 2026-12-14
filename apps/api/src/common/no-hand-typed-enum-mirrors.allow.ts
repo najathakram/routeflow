@@ -93,6 +93,7 @@ apps/api/src/policy/policy.service.ts | PolicyScopeType | 1 | pending:B7 | array
 apps/api/src/products/recipes.service.ts | RecipeStatus | 1 | pending:B7 | union {DRAFT,ACTIVE,RETIRED}
 apps/api/src/regulated/dto/prepare-filing.dto.ts | ReportCadence | 2 | pending:B7 | array+union {MONTHLY,QUARTERLY,ANNUAL}
 apps/api/src/regulated/period.ts | ReportCadence | 1 | pending:B7 | union {MONTHLY,QUARTERLY,ANNUAL}
+apps/api/src/refunds/refund-how.ts | PaymentMethod | 1 | subset | object {CHECK,ZELLE,ACH,CREDIT_CARD}: the words of how a refund left; the api cannot value-import the shared copy, parity-pinned to it by refund-history-lines.spec.ts
 apps/api/src/returns/dto/capture-inline-return.dto.ts | ReturnReason | 1 | pending:B7 | array {DAMAGED,WRONG_ITEM,CUSTOMER_REFUSED,QUALITY_IS…
 apps/api/src/returns/inline-return-refund.ts | PaymentMethod | 1 | pending:B7 | array {CASH,CHECK,CREDIT_CARD,ACH,ZELLE,OTHER}
 apps/api/src/returns/refund-tender.ts | PaymentMethod | 1 | pending:B7 | union {CASH,CREDIT_CARD,CHECK}

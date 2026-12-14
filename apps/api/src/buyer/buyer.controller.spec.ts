@@ -67,7 +67,7 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
   };
   let prisma: ReturnType<typeof createMockPrisma>;
   let systemConfigService: { getRemittanceConfig: jest.Mock };
-  let customersService: { getStatementForOperator: jest.Mock };
+  let customersService: { getStatementForOperator: jest.Mock; getRecentRefunds: jest.Mock };
 
   beforeEach(async () => {
     ordersService = {
@@ -101,6 +101,7 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
     };
     customersService = {
       getStatementForOperator: jest.fn().mockResolvedValue({ outstandingAmount: 0 }),
+      getRecentRefunds: jest.fn().mockResolvedValue([]),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -173,6 +174,14 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
     const args = customersService.getStatementForOperator.mock.calls[0];
     expect(args).toEqual(["cust-abc"]);
     expect(args).toHaveLength(1);
+  });
+
+  it("getStatement: carries the refund lines of this customer (owner Q4, no staff name)", async () => {
+    const line = { date: "2026-12-14", amount: 40, tender: "CHECK", reference: "1042" };
+    customersService.getRecentRefunds.mockResolvedValue([line]);
+    const res: any = await controller.getStatement(MOCK_CTX as any);
+    expect(customersService.getRecentRefunds).toHaveBeenCalledWith("cust-abc");
+    expect(res.recentRefunds).toEqual([line]);
   });
 
   // SA-1221 M1: the buyer route wraps the operator result in toBuyerStatement; unwiring it leaves the staff $300 tile.

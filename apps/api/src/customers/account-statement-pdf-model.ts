@@ -1,5 +1,6 @@
 import { fmtPdfMoney } from "../common/pdf-money";
 import type { AccountStatement, PaymentMethod } from "@routeflow/types";
+import { refundHow } from "../refunds/refund-how";
 import { fmtPdfDate } from "../common/pdf-date";
 import type { StatementSectionKey } from "@routeflow/types";
 import type { StatementActivityView, StatementView } from "./statement-view";
@@ -123,6 +124,8 @@ export interface AccountStatementPdfModel {
   invoices: PdfInvoiceRow[];
   payments: PdfPaymentRow[];
   paymentsNote: string | null;
+  /** PR5: one row per refund paid in the same 30 days (only on the current page, like payments) */
+  refunds: PdfPaymentRow[];
   credits: PdfCreditRow[];
   foot: { label: string; value: string };
   /** W-1475 PR-B: the grouped sections, or null on a page drawn without a view (the buyer's, until it moves). */
@@ -282,6 +285,12 @@ export function buildAccountStatementPdfModel(
         .filter(Boolean)
         .join(" · "),
       amount: fmtMoney(p.amount),
+    })),
+    refunds: (past || activity ? [] : (s.recentRefunds ?? [])).map((r, idx) => ({
+      key: `${r.date}-${idx}`,
+      date: fmtPdfDate(r.date),
+      what: `Refunded ${refundHow(r.tender, r.reference)}`,
+      amount: fmtMoney(r.amount),
     })),
     paymentsNote:
       !past && !activity && s.recentPaymentsTruncated
