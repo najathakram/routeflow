@@ -27,11 +27,19 @@ const WRITER_IMPORT =
 const TOUCH_ALLOWED = [
   "refunds/refund-writer.ts",
   "refunds/refund-reader.ts",
+  "refunds/testing/payout-world.ts", // SA-1552 R1: seeds PAID payout rows for the money-out DB specs
   "testing/prisma-mock.ts", // the shared unit-test mock lists every model
   "invoices/invoice-customer-move.ts", // SA-1552 PR0: counts refund rows on an invoice before a move (a read)
 ];
-/** The reader's importers: the frozen figure (W-2034) and the kept-credit set reader (W-1899) need paid refunds. */
-const READER_IMPORTERS = ["customers/available-credit.ts", "invoices/kept-credit-undo.ts"];
+/** The reader's importers: the frozen figure (W-2034), the kept-credit set (W-1899) and, from R1, the four money-out readers. */
+const READER_IMPORTERS = [
+  "bookkeeping/bookkeeping.service.ts", // SA-1552 R1: cash flow and refund history
+  "bookkeeping/refund-history.ts", // type-only
+  "customers/available-credit.ts",
+  "invoices/kept-credit-undo.ts",
+  "orders/counter-sale/counter-sale-today.service.ts", // SA-1552 R1: the drawer figure
+  "orders/counter-sale/day-close/day-close-facts.ts", // SA-1552 R1: the close fold
+];
 /** What a file outside `refunds/` may take from the writer: the two carry helpers. */
 const WRITER_CARRIES = ["repointCustomerRefundsInTx", "deleteTenantRefundsInTx"];
 
@@ -73,6 +81,18 @@ describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
       )
       .map((f) => f.file);
     expect(importers).toEqual(READER_IMPORTERS);
+  });
+
+  it("money-out readers reach CustomerRefund only through refund-reader", () => {
+    const readers = READER_IMPORTERS.filter(
+      (f) => !f.startsWith("customers/") && !f.startsWith("invoices/"),
+    );
+    expect(readers).toHaveLength(4);
+    for (const f of readers) {
+      const src = fs.readFileSync(path.join(API_SRC_ROOT, f), "utf8");
+      expect(READER_IMPORT.test(src)).toBe(true);
+      expect(DELEGATE.test(codeOnly(src))).toBe(false);
+    }
   });
 
   it("nothing outside refunds/ calls a payout entry yet: only the two carry helpers are imported from the writer", () => {

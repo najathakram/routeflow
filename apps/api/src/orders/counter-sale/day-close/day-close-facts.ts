@@ -8,6 +8,7 @@ import {
   windowReturnsWhere,
   type DayWindow,
 } from "../counter-sale-today";
+import { paidPayoutsInWindow, tillCashPayoutTotal } from "../../../refunds/refund-reader";
 import { isCounterTenderGroup } from "../counter-tender-row";
 import type { WindowFacts, WindowPayment } from "./day-close-fold";
 import { registerOrderWhere } from "./day-close-register";
@@ -95,7 +96,11 @@ export async function readWindowFacts(
       creditCategoryTax: true,
     },
   });
-  return { sales, payments, paidOnSales, returns };
+  // SA-1552 R1: CASH credit payouts stamped with this register left its drawer in the window
+  const cashPayouts = tillCashPayoutTotal(
+    await paidPayoutsInWindow(db, tenantId, { from: w.start, to: w.end, registerKey }),
+  );
+  return { sales, payments, paidOnSales, returns, cashPayouts };
 }
 
 /** Counter sales rung at or after `from` on this register (the sheet's "N sales since"), live ones only. */
