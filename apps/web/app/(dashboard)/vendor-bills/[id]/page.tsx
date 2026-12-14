@@ -58,6 +58,7 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
+import { linePrefillFor } from "@/lib/bill-case-prefill";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import {
@@ -577,46 +578,6 @@ const emptyRow = (): EditLineItemRow => ({
   unitCost: "",
   packSize: "",
 });
-
-/** What a picked catalog product contributes to the line's cost fields. */
-interface PickableCostProduct {
-  id: string;
-  name: string;
-  averageCost?: string | number | null;
-  standardCost?: string | number | null;
-  unitsPerBox?: number | null;
-}
-
-/**
- * Prefill for a linked line — COST-side truth, never the selling price.
- * `averageCost`/`standardCost` are per PIECE; a boxed product's invoice line
- * is priced per CASE, so a boxed product prefills the CASE cost
- * (avg × unitsPerBox) and the case size together — receive() converts back
- * to pieces at unitCost ÷ packSize (`lineInventoryDelta` in
- * vendor-bills.service.ts). Mirrors mobile's `linePrefillFor`
- * (apps/mobile/app/(operator)/vendor-bills/new.tsx). The old prefill here put
- * a PIECE cost straight into the CASE cost field for any boxed product —
- * over-costing every linked case line by a factor of `unitsPerBox`.
- *
- * Unlike mobile (a NEW bill, rows start blank), this is the EDIT screen: rows
- * are seeded from the saved bill, so a product that declares no `unitsPerBox`
- * must leave the row's own `packSize`/case cost alone — clearing them would
- * silently re-denominate an already-boxed line into pieces.
- */
-function linePrefillFor(p: PickableCostProduct, row: EditLineItemRow): Partial<EditLineItemRow> {
-  const perPiece = Number(p.averageCost ?? p.standardCost ?? 0);
-  const upb = Number(p.unitsPerBox ?? 0);
-  const patch: Partial<EditLineItemRow> = { productId: p.id, description: p.name };
-  if (upb > 1) {
-    patch.packSize = String(upb);
-    if (perPiece > 0) patch.unitCost = (perPiece * upb).toFixed(4);
-  } else if (perPiece > 0 && !rowUnit(row).boxed) {
-    // No catalog case size: only prefill when the row itself is priced per
-    // piece — never overwrite a case cost with a per-piece one.
-    patch.unitCost = perPiece.toFixed(4);
-  }
-  return patch;
-}
 
 /** The unit an edit row is in, read the one way (`billLineUnit`). */
 const rowUnit = (row: EditLineItemRow) =>

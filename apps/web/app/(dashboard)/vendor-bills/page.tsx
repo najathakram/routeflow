@@ -94,7 +94,7 @@ import {
   PAYMENT_METHOD_LABELS,
   paymentMethodLabel,
 } from "@/lib/payment-methods";
-import { addDays, roundMoney } from "@routeflow/pricing";
+import { addDays, billLineUnit, roundMoney } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -832,7 +832,7 @@ function CreateBillModal({
                       <p className="mt-1 text-xs text-danger">{errors[`desc_${i}`]}</p>
                     )}
                   </div>
-                  <div className="grid grid-cols-[1fr_1fr_32px] gap-2 items-end">
+                  <div className="grid grid-cols-[1fr_72px_1fr_32px] gap-2 items-end">
                     <div>
                       <label className="mb-1 block text-xs text-navy/70">
                         Qty {row.unit ? `(${row.unit})` : ""}
@@ -851,8 +851,36 @@ function CreateBillModal({
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs text-navy/70">Unit Cost ($)</label>
+                      <label htmlFor={`vb-pack-${i}`} className="mb-1 block text-xs text-navy/70">
+                        Pcs/case
+                      </label>
                       <input
+                        id={`vb-pack-${i}`}
+                        type="number"
+                        min="0"
+                        step="1"
+                        placeholder="—"
+                        title="Units per case. Leave blank when the line is priced per unit."
+                        value={row.packSize ?? ""}
+                        disabled={Boolean(row.unitLabel)}
+                        onChange={(e) =>
+                          updateLineItem(i, {
+                            packSize: e.target.value
+                              ? Math.trunc(Number(e.target.value))
+                              : undefined,
+                          })
+                        }
+                        className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`vb-cost-${i}`} className="mb-1 block text-xs text-navy/70">
+                        {billLineUnit(row).boxed && !billLineUnit(row).stated
+                          ? "Case Cost ($)"
+                          : "Unit Cost ($)"}
+                      </label>
+                      <input
+                        id={`vb-cost-${i}`}
                         type="number"
                         placeholder="0.00"
                         // B469: no `min` — a negative cost is a legitimate discount/deposit
