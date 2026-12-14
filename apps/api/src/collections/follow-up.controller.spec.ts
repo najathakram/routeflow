@@ -24,7 +24,7 @@ describe("FollowUpController", () => {
   it("reads the worklist for the request's tenant with that tenant's context and zone", async () => {
     const p = prisma("t1");
     const c = new FollowUpController(p as never, policies as never, {} as never);
-    await c.list({ limit: 5, offset: 10 });
+    await c.list({ limit: 5, offset: 10 }, { sub: "u1" } as never);
     const [deps, tenantId, opts] = mocked.mock.calls[0];
     expect(tenantId).toBe("t1");
     expect(deps.tenantContext).not.toBeNull();
@@ -33,13 +33,21 @@ describe("FollowUpController", () => {
     expect(opts).toEqual({ timeZone: "America/Chicago", limit: 5, offset: 10 });
   });
 
+  it("turns collector=me into the caller's id and passes other values through (W-1985)", async () => {
+    const c = new FollowUpController(prisma("t1") as never, policies as never, {} as never);
+    await c.list({ collector: "me" }, { sub: "u1" } as never);
+    await c.list({ collector: "unassigned" }, { sub: "u1" } as never);
+    expect(mocked.mock.calls[0][2].collector).toBe("u1");
+    expect(mocked.mock.calls[1][2].collector).toBe("unassigned");
+  });
+
   it("refuses a request with no tenant context", async () => {
     const c = new FollowUpController(prisma(null) as never, policies as never, {} as never);
-    await expect(c.list({})).rejects.toThrow(ForbiddenException);
+    await expect(c.list({}, { sub: "u1" } as never)).rejects.toThrow(ForbiddenException);
     expect(mocked).not.toHaveBeenCalled();
   });
 
-  it("is guarded: staff with FINANCE only, and its only writes are the promise and dispute routes (W-1983, W-1984)", () => {
+  it("is guarded: staff with FINANCE only, and its only writes are the promise, dispute and collector routes (W-1983, W-1984, W-1985)", () => {
     const src = fs.readFileSync(path.join(__dirname, "follow-up.controller.ts"), "utf8");
     expect(src).toContain('@RequirePermission("FINANCE")');
     expect(src).toContain("@UseGuards(JwtAuthGuard, RolesGuard)");
@@ -49,6 +57,7 @@ describe("FollowUpController", () => {
       '@Delete("promises/:invoiceId")',
       '@Post("disputes")',
       '@Post("disputes/:invoiceId/resolve")',
+      '@Put("customers/:customerId/collector")',
     ]);
   });
 });

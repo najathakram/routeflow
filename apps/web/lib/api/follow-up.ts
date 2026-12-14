@@ -4,7 +4,13 @@ import { apiClient } from "../api-client";
 
 /** W-1490: the Follow up worklist (read only). Omit `limit` to get the tenant's daily batch. */
 export function useFollowUpWorklist(
-  params: { limit?: number; offset?: number; promised?: boolean; disputed?: boolean } = {},
+  params: {
+    limit?: number;
+    offset?: number;
+    promised?: boolean;
+    disputed?: boolean;
+    collector?: string;
+  } = {},
   enabled = true,
 ) {
   return useQuery<FollowUpPage>({
@@ -15,6 +21,7 @@ export function useFollowUpWorklist(
       params.offset ?? 0,
       params.promised ?? false,
       params.disputed ?? false,
+      params.collector ?? null,
     ],
     enabled,
     queryFn: () => apiClient.get("/collections/follow-up", { params }).then((r) => r.data),
@@ -57,3 +64,18 @@ export const useResolveDispute = () =>
   useDisputeWrite(({ invoiceId, note }: { invoiceId: string; note: string }) =>
     apiClient.post(`/collections/disputes/${invoiceId}/resolve`, { note }),
   );
+
+/** W-1985: assign, change or clear (null) a customer's collector. Refreshes the worklist and the invoice list. */
+export function useSetCollector() {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, { customerId: string; collectorUserId: string | null }>({
+    mutationFn: ({ customerId, collectorUserId }) =>
+      apiClient
+        .put(`/collections/customers/${customerId}/collector`, { collectorUserId })
+        .then((r) => r.data),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["collections", "follow-up"] });
+      void qc.invalidateQueries({ queryKey: ["invoices"] });
+    },
+  });
+}

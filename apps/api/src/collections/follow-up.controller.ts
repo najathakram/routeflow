@@ -7,6 +7,7 @@ import {
   HttpCode,
   Param,
   Post,
+  Put,
   Query,
   UseGuards,
 } from "@nestjs/common";
@@ -23,6 +24,7 @@ import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { FollowUpListDto } from "./dto/follow-up-list.dto";
 import { OpenDisputeDto, ResolveDisputeDto } from "./dto/dispute.dto";
+import { SetCollectorDto } from "./dto/collector.dto";
 import { RecordPromiseDto } from "./dto/promise.dto";
 import { FollowUpService } from "./follow-up.service";
 import { followUpWorklist, type FollowUpPage } from "./follow-up-worklist";
@@ -45,7 +47,10 @@ export class FollowUpController {
   ) {}
 
   @Get("follow-up")
-  async list(@Query() query: FollowUpListDto): Promise<FollowUpPage> {
+  async list(
+    @Query() query: FollowUpListDto,
+    @CurrentUser() user: JwtPayload,
+  ): Promise<FollowUpPage> {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new ForbiddenException("the follow-up list needs a tenant context");
     return followUpWorklist(
@@ -61,6 +66,7 @@ export class FollowUpController {
         offset: query.offset,
         promised: query.promised,
         disputed: query.disputed,
+        collector: query.collector === "me" ? user.sub : query.collector,
       },
     );
   }
@@ -100,5 +106,18 @@ export class FollowUpController {
   ) {
     if (!this.prisma.getTenantId()) throw new ForbiddenException("disputes need a tenant context");
     return this.followUp.resolveDispute(user.sub, invoiceId, dto.note);
+  }
+
+  /** W-1985: assign, change or clear (null) a customer's collector; the same one again is a no-op. */
+  @Put("customers/:customerId/collector")
+  @HttpCode(200)
+  async setCollector(
+    @Param("customerId") customerId: string,
+    @Body() dto: SetCollectorDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    if (!this.prisma.getTenantId())
+      throw new ForbiddenException("collectors need a tenant context");
+    return this.followUp.setCollector(user.sub, customerId, dto.collectorUserId);
   }
 }

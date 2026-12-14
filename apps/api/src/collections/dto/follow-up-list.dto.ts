@@ -1,5 +1,5 @@
 import { Transform, Type } from "class-transformer";
-import { IsBoolean, IsInt, IsOptional, Max, Min } from "class-validator";
+import { IsBoolean, IsInt, IsOptional, IsString, Max, Min } from "class-validator";
 import { MAX_FOLLOW_UP_PAGE } from "../follow-up-worklist";
 
 /** W-1490 PR-A2: GET /collections/follow-up. Both are optional: a page is the tenant's daily batch from the first row. */
@@ -28,4 +28,9 @@ export class FollowUpListDto {
   @Transform(({ value }) => value === true || value === "true")
   @IsBoolean()
   disputed?: boolean;
+
+  /** W-1985: only this collector's customers: "me", "unassigned" or a staff user id (omit for All). */
+  @IsOptional()
+  @IsString()
+  collector?: string;
 }

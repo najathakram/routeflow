@@ -72,6 +72,8 @@ export async function followUpWorklist(
     promised?: boolean;
     /** W-1984: list the invoices an open dispute holds off the list instead of the rest (oldest dispute first). */
     disputed?: boolean;
+    /** W-1985: only this collector's customers: a staff user id or "unassigned" (the controller turns "me" into the id). */
+    collector?: string;
   } = {},
 ): Promise<FollowUpPage> {
   if (!tenantId)
@@ -118,18 +120,33 @@ export async function followUpWorklist(
         });
     }
   }
+  // W-1985: each customer's collector (one tenant-scoped read); no state row or a null collector = Unassigned.
+  const collectors = new Map<string, string>();
+  if (candidates.length) {
+    const found = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT "customerId", "collectorUserId" FROM "CustomerCollectionState" WHERE "tenantId" = ${tenantId} AND "collectorUserId" IS NOT NULL AND "customerId" = ANY(${[...new Set(candidates.map((r) => r.customerId))]}::text[])`,
+    )) as Array<{ customerId?: string; collectorUserId?: string | null }>;
+    for (const c of found)
+      if (c.customerId && c.collectorUserId) collectors.set(c.customerId, c.collectorUserId);
+  }
+  const byCollector = (r: ReceivableRow) =>
+    !opts.collector ||
+    (opts.collector === "unassigned"
+      ? !collectors.has(r.customerId)
+      : collectors.get(r.customerId) === opts.collector);
   const live = (id: string) => (promises.get(id)?.date ?? "") >= today;
   const earliest = (key: (id: string) => string) => (x: ReceivableRow, y: ReceivableRow) =>
     key(x.invoiceId).localeCompare(key(y.invoiceId));
+  const mine = candidates.filter(byCollector);
   const ordered = opts.disputed
-    ? candidates
+    ? mine
         .filter((r) => disputes.has(r.invoiceId))
         .sort(earliest((id) => disputes.get(id)?.openedAt ?? ""))
     : opts.promised
-      ? candidates
+      ? mine
           .filter((r) => live(r.invoiceId) && !disputes.has(r.invoiceId))
           .sort(earliest((id) => promises.get(id)?.date ?? ""))
-      : candidates.filter((r) => !live(r.invoiceId) && !disputes.has(r.invoiceId));
+      : mine.filter((r) => !live(r.invoiceId) && !disputes.has(r.invoiceId));
   const page = ordered.slice(offset, offset + limit);
 
   // One read of the page's customer names (never per row).
@@ -168,6 +185,7 @@ export async function followUpWorklist(
       invoiceNumber: r.invoiceNumber || null,
       customerId: r.customerId,
       customerName: names.get(r.customerId) ?? "",
+      collectorUserId: collectors.get(r.customerId) ?? null,
       dueDate: (r.dueDate as Date).toISOString().slice(0, 10),
       balanceDue: roundMoney(r.balance),
       pendingAmount: pendingAmountOf(pending.get(r.invoiceId)),

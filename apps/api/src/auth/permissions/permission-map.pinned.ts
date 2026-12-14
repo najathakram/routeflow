@@ -375,6 +375,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "FollowUpController.openDispute": "FINANCE",
   "FollowUpController.recordPromise": "FINANCE",
   "FollowUpController.resolveDispute": "FINANCE",
+  "FollowUpController.setCollector": "FINANCE",
   "ImportController.adoptOrphanedContacts": "ADMIN",
   "ImportController.diagnoseOrphanedContacts": "ADMIN",
   "ImportController.importContacts": "ADMIN",

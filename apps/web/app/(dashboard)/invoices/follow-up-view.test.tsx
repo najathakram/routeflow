@@ -22,6 +22,7 @@ const mockRecord = jest.fn();
 const mockClearPromise = jest.fn();
 const mockOpenDispute = jest.fn();
 const mockResolveDispute = jest.fn();
+const mockSetCollector = jest.fn();
 let mockWorklist: { rows: unknown[]; batch: number; hasMore: boolean } = {
   rows: [],
   batch: 10,
@@ -61,6 +62,18 @@ jest.mock("@/lib/api/follow-up", () => ({
   useClearPromise: () => ({ mutate: mockClearPromise, isPending: false }),
   useOpenDispute: () => ({ mutate: mockOpenDispute, isPending: false }),
   useResolveDispute: () => ({ mutate: mockResolveDispute, isPending: false }),
+  useSetCollector: () => ({ mutate: mockSetCollector, isPending: false }),
+}));
+jest.mock("@/lib/api/users", () => ({
+  ...jest.requireActual("@/lib/api/users"),
+  useAllUsers: () => ({
+    data: [
+      { id: "s1", username: "pat", role: "OPERATOR", status: "ACTIVE" },
+      { id: "s2", username: "lee", role: "TENANT_ADMIN", status: "ACTIVE" },
+      { id: "s3", username: "old", role: "OPERATOR", status: "INACTIVE" },
+      { id: "d1", username: "dan", role: "DRIVER", status: "ACTIVE" },
+    ],
+  }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
@@ -542,5 +555,61 @@ describe("FollowUpView Record payment (F-R4)", () => {
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
     expect(modalProps).not.toHaveBeenCalled();
+  });
+});
+
+describe("FollowUpView collector (W-1985)", () => {
+  it("the filter lists All, Mine, Unassigned and eligible staff only, and writes the URL", () => {
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const filter = screen.getByLabelText("Collector") as HTMLSelectElement;
+    expect([...filter.options].map((o) => o.text)).toEqual([
+      "All collectors",
+      "Mine",
+      "Unassigned",
+      "pat",
+      "lee",
+    ]);
+    fireEvent.change(filter, { target: { value: "me" } });
+    expect(mockReplace).toHaveBeenLastCalledWith(
+      expect.stringContaining("collector=me"),
+      expect.anything(),
+    );
+  });
+
+  it("collector=me in the URL asks the worklist for me; All sends nothing", () => {
+    mockQuery = "collector=me";
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 10, collector: "me" }, true);
+  });
+
+  it("the list lenses send it too", () => {
+    mockQuery = "lens=to-collect&collector=unassigned";
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(lastParams()).toEqual(
+      expect.objectContaining({ toCollect: true, collector: "unassigned" }),
+    );
+  });
+
+  it("each row shows its collector; picking another or Unassigned writes it", () => {
+    mockWorklist = {
+      rows: [wl("a", "c1", { collectorUserId: "s1" }), wl("b", "c2")],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const [first] = screen.getAllByLabelText("Collector for c1") as HTMLSelectElement[];
+    expect(first.value).toBe("s1");
+    fireEvent.change(first, { target: { value: "s2" } });
+    expect(mockSetCollector).toHaveBeenLastCalledWith({ customerId: "c1", collectorUserId: "s2" });
+    fireEvent.change(first, { target: { value: "" } });
+    expect(mockSetCollector).toHaveBeenLastCalledWith({ customerId: "c1", collectorUserId: null });
+    expect((screen.getAllByLabelText("Collector for c2")[0] as HTMLSelectElement).value).toBe("");
+  });
+
+  it("a deactivated collector stays shown with (inactive)", () => {
+    mockWorklist = { rows: [wl("a", "c1", { collectorUserId: "s3" })], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const sel = screen.getAllByLabelText("Collector for c1")[0] as HTMLSelectElement;
+    expect(sel.selectedOptions[0].text).toBe("old (inactive)");
   });
 });
