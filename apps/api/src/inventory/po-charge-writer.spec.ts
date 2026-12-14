@@ -171,19 +171,26 @@ describe("voidEstimateCharge", () => {
       poId: "po-1",
       chargeId: c.id,
       userId: "admin",
+      reversePosted: async () => undefined,
     });
     expect(v.voidedAt).not.toBeNull();
     const again = await voidEstimateCharge(db as never, {
       poId: "po-1",
       chargeId: c.id,
       userId: "admin",
+      reversePosted: async () => undefined,
     });
     expect(again.voidedAt).toBe(v.voidedAt);
   });
   it("404 for a charge that is not on this PO", async () => {
     const { db } = fakeDb();
     await expect(
-      voidEstimateCharge(db as never, { poId: "po-1", chargeId: "nope", userId: "a" }),
+      voidEstimateCharge(db as never, {
+        poId: "po-1",
+        chargeId: "nope",
+        userId: "a",
+        reversePosted: async () => undefined,
+      }),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

@@ -100,4 +100,20 @@ describe("SA-1540 A3 D4: PO_HAS_POSTED_CHARGES sites", () => {
       "vendor-bills/vendor-bills.service.ts",
     ]);
   });
+  it("W-1483 P4b-3: every caller of postLandedProduct passes chunkProductIds (R-3311 S2: one lock statement per chunk)", () => {
+    const callers = files.filter((f) => /\bpostLandedProduct\(/.test(readFileSync(f, "utf8")));
+    expect(callers.length).toBeGreaterThan(0);
+    for (const f of callers) {
+      const src = readFileSync(f, "utf8").replace(/export async function postLandedProduct\(/, "");
+      expect(count(src, /\bpostLandedProduct\(/)).toBe(count(src, /\bchunkProductIds:/));
+    }
+  });
+  it("R-3317: settleLandedCharge locks the chunk's products before its first stock or Product read", () => {
+    const src = readFileSync(join(SRC, "inventory/landed-cost-posting.ts"), "utf8");
+    const body = src.slice(src.indexOf("export async function settleLandedCharge"));
+    const lock = body.indexOf("lockProductsForStock(");
+    expect(lock).toBeGreaterThan(-1);
+    expect(lock).toBeLessThan(body.indexOf("sameDayReceipt("));
+    expect(lock).toBeLessThan(body.indexOf("assertLandedPeriodOpen("));
+  });
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, NotFoundException } from "@nestjs/common";
 import { MovementType, Prisma, type PurchaseOrderChargePostingMode } from "@prisma/client";
 import {
   MoneyInvariantError,
@@ -8,6 +8,8 @@ import {
   roundMoney,
   toPieces,
 } from "@routeflow/pricing";
+import { writeAuditEvent } from "../audit/audit-event";
+import { requestAuditActor } from "../audit/request-actor";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { startOfCalendarDay } from "../common/calendar-date";
 import { REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
@@ -70,10 +72,12 @@ export async function sameDayReceipt(
   return out;
 }
 
-const filedRefusal = () =>
+const filedRefusal = (reverse: boolean) =>
   new ConflictException({
     code: API_ERROR_CODES.STOCK_DATE_IN_FILED_PERIOD,
-    message: "This period is already filed. Post this charge after midnight UTC.",
+    message: reverse
+      ? "This period is already filed. This charge can't be voided in a filed period."
+      : "This period is already filed. Post this charge after midnight UTC.",
   });
 
 /** A3 D8: a moved date or a thrown one is the rule-5 409 for the whole charge; nothing is written. */
@@ -82,6 +86,7 @@ export async function assertLandedPeriodOpen(
   tenantId: string,
   at: Map<string, Date>,
   now: Date,
+  reverse = false,
 ): Promise<void> {
   const byDate = new Map<number, string[]>();
   for (const [id, d] of at) byDate.set(d.getTime(), [...(byDate.get(d.getTime()) ?? []), id]);
@@ -92,9 +97,9 @@ export async function assertLandedPeriodOpen(
       documentDate: new Date(time),
       now,
     }).catch((e: unknown) => {
-      throw e instanceof ConflictException ? filedRefusal() : e;
+      throw e instanceof ConflictException ? filedRefusal(reverse) : e;
     });
-    if ([...dated.values()].some((d) => d.movedFromPeriod != null)) throw filedRefusal();
+    if ([...dated.values()].some((d) => d.movedFromPeriod != null)) throw filedRefusal(reverse);
   }
 }
 
@@ -104,26 +109,34 @@ async function lockPo(tx: Tx, tenantId: string, poId: string): Promise<void> {
   await tx.$executeRaw`SELECT id FROM "PurchaseOrder" WHERE id = ${poId} AND "tenantId" = ${tenantId} FOR UPDATE`;
 }
 
-/** A3 D4: under the PO lock, a PO with a live (forward, unreversed) posting refuses edits that move its stock. */
+/**
+ * A3 D4: under the PO lock, a PO with a live (forward, unreversed) posting refuses edits that move its stock.
+ * W-2109: with `lineIds` it asks about those lines instead, and ANY posting on them (a reversed one too: the row
+ * restricts the line's delete) refuses their removal.
+ */
 export async function assertPoHasNoPostedCharges(
   tx: Tx,
   tenantId: string,
   poId: string,
+  lineIds?: string[],
 ): Promise<void> {
   await lockPo(tx, tenantId, poId);
   const live = await tx.purchaseOrderChargePosting.count({
-    where: {
-      tenantId,
-      reversesPostingId: null,
-      reversedBy: null,
-      chargeAllocation: { charge: { poId } },
-    },
+    where: lineIds
+      ? { tenantId, chargeAllocation: { purchaseOrderItemId: { in: lineIds } } }
+      : {
+          tenantId,
+          reversesPostingId: null,
+          reversedBy: null,
+          chargeAllocation: { charge: { poId } },
+        },
   });
   if (live > 0) {
     throw new ConflictException({
       code: API_ERROR_CODES.PO_HAS_POSTED_CHARGES,
-      message:
-        "Freight or duty on this purchase order is already in stock cost. Void the charge first.",
+      message: lineIds
+        ? "Freight or duty on this line is already in stock cost, so the line cannot be removed."
+        : "Freight or duty on this purchase order is already in stock cost. Void the charge first.",
     });
   }
 }
@@ -484,4 +497,117 @@ export async function postLandedProduct(
   await tx.purchaseOrderChargePosting.createMany({ data });
   if (row) await p.replay(tx, productId);
   return data;
+}
+
+/**
+ * W-1483 P4b-3 (SA-1540 A3.4): Post (`reverse` false) or reverse every allocation of one charge in the caller's ONE tx,
+ * after VendorBill -> PurchaseOrder. Products go through `postLandedProduct` with the whole `chunkProductIds`. Post twice
+ * is a no-op (`postedAt`); a reversal only reaches allocations with a live posting; ONE audit row per charge.
+ */
+export async function settleLandedCharge(
+  tx: Tx,
+  p: {
+    tenantId: string;
+    poId: string;
+    chargeId: string;
+    userId: string | null;
+    now: Date;
+    zone: string | null | undefined;
+    reverse: boolean;
+    replay: (tx: Tx, productId: string) => Promise<unknown>;
+  },
+) {
+  const { tenantId, now, reverse } = p;
+  await lockPo(tx, tenantId, p.poId);
+  const charge = await tx.purchaseOrderCharge.findFirst({
+    where: { id: p.chargeId, poId: p.poId, tenantId },
+    include: {
+      po: { select: { poNumber: true } },
+      allocations: {
+        include: {
+          purchaseOrderItem: { select: { productId: true } },
+          postings: {
+            select: { id: true, reversesPostingId: true, reversedBy: { select: { id: true } } },
+          },
+        },
+      },
+    },
+  });
+  if (!charge) throw new NotFoundException("Charge not found");
+  if (!reverse) {
+    if (charge.voidedAt) throw new ConflictException("A voided charge cannot be posted.");
+    if (!charge.vendorBillId)
+      throw new ConflictException("Only a charge backed by a bill goes into stock cost.");
+    if (charge.postedAt) return charge; // twice: the first post stands
+  }
+  const live = (a: (typeof charge.allocations)[number]) =>
+    a.postings.find((x) => !x.reversesPostingId && !x.reversedBy);
+  const todo = charge.allocations.filter((a) =>
+    reverse ? live(a) : Number(a.amount) > 0 && !a.postings.length,
+  );
+  const byProduct = new Map<string, typeof todo>();
+  for (const a of todo) {
+    const id = a.purchaseOrderItem.productId;
+    byProduct.set(id, [...(byProduct.get(id) ?? []), a]);
+  }
+  const productIds = [...byProduct.keys()];
+  // R-3317: the chunk's products lock (rank order, one statement) BEFORE any stock or Product read below.
+  await lockProductsForStock(tx, tenantId, productIds);
+  const bound = landedPostingBoundary(now, p.zone);
+  const at = await sameDayReceipt(tx, tenantId, productIds, bound.ledgerAt, now);
+  await assertLandedPeriodOpen(tx, tenantId, at, now, reverse);
+  const rows: Awaited<ReturnType<typeof postLandedProduct>> = [];
+  for (const [productId, as] of byProduct) {
+    try {
+      rows.push(
+        ...(await postLandedProduct(tx, {
+          tenantId,
+          po: { id: p.poId, poNumber: charge.po.poNumber },
+          productId,
+          allocations: as.map((a) => ({
+            id: a.id,
+            purchaseOrderItemId: a.purchaseOrderItemId,
+            amount: Number(a.amount),
+          })),
+          at: at.get(productId) as Date,
+          calendarDay: bound.calendarDay,
+          userId: p.userId,
+          reverses: reverse
+            ? new Map(as.map((a) => [a.id, (live(a) as { id: string }).id]))
+            : undefined,
+          chunkProductIds: productIds,
+          replay: p.replay,
+        })),
+      );
+    } catch (e) {
+      if (e instanceof MoneyInvariantError)
+        throw new ConflictException(
+          reverse
+            ? "This line has no pieces left; the charge cannot be reversed."
+            : "This line has no pieces left. Void and re-enter the charge.",
+        );
+      throw e;
+    }
+  }
+  const sum = (k: "toStock" | "toOpenOrders" | "toCogs") =>
+    roundMoney(rows.reduce((a, r) => a + Number(r[k]), 0));
+  await writeAuditEvent(tx, {
+    tenantId,
+    action: reverse ? "po-charge.reversed" : "po-charge.posted",
+    entity: { type: "VendorBill", id: charge.vendorBillId as string },
+    actor: requestAuditActor(),
+    before: { posted: reverse },
+    after: {
+      posted: !reverse,
+      toStock: sum("toStock"),
+      toOpenOrders: sum("toOpenOrders"),
+      toCogs: sum("toCogs"),
+    },
+    refs: [{ type: "PurchaseOrder", id: p.poId, label: charge.po.poNumber }],
+  });
+  if (reverse) return charge;
+  return tx.purchaseOrderCharge.update({
+    where: { id: charge.id },
+    data: { postRequestedAt: now, postedAt: now },
+  });
 }

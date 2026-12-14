@@ -272,16 +272,20 @@ export async function createActualCharge(
 /** Void a charge, ESTIMATE or ACTUAL (C2: the route is admin-only). Call after the PurchaseOrder row lock. */
 export async function voidEstimateCharge(
   tx: ChargeDb,
-  p: { poId: string; chargeId: string; userId: string | null },
+  p: {
+    poId: string;
+    chargeId: string;
+    userId: string | null;
+    /** W-1483 P4b-3: a posted charge is reversed out of stock cost first (same tx), then voided. */
+    reversePosted: () => Promise<unknown>;
+  },
 ): Promise<ChargeRow> {
   const charge = await tx.purchaseOrderCharge.findFirst({
     where: { id: p.chargeId, poId: p.poId },
   });
   if (!charge) throw new NotFoundException("Charge not found");
   if (charge.voidedAt) return toChargeRow(charge);
-  if (charge.postRequestedAt) {
-    throw new ConflictException("A charge that was posted to stock cannot be voided here.");
-  }
+  if (charge.postRequestedAt) await p.reversePosted();
   return toChargeRow(
     await tx.purchaseOrderCharge.update({
       where: { id: p.chargeId },

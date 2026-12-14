@@ -130,7 +130,12 @@ const VERSION_NUM = 900000 + Math.floor(Math.random() * 90000);
 const STARTER_PINNED_FLAGS = ["flag.msrp", "flag.sales_agents", "flag.reports"];
 const SCALE_FLAGS = ["flag.msrp", "flag.sales_agents", "flag.reports", "flag.returns"];
 const LITE_ZERO_LOSS_FLAGS = ["flag.credit_limits"];
-const ADDON_GATE_COURTESY_KEYS = ["ocr", "crm_gohighlevel", "email.connected_mailbox"];
+const ADDON_GATE_COURTESY_KEYS = [
+  "ocr",
+  "crm_gohighlevel",
+  "email.connected_mailbox",
+  "landed_cost",
+];
 // All 10 — what --report shows for the STARTER loss tenant (enforcement=off, the script's
 // default). Each is absent from BOTH the pinned and the published STARTER definition (header).
 const EXPECTED_LOSS_KEYS = [
@@ -143,7 +148,7 @@ const EXPECTED_LOSS_KEYS = [
   ...ADDON_GATE_COURTESY_KEYS,
   "flag.credit_limits",
 ].sort();
-// 7 — what --apply actually WRITES by default (excludes the 3 addon-gate-courtesy keys).
+// 7 — what --apply actually WRITES by default (excludes the 4 addon-gate-courtesy keys).
 const EXPECTED_APPLICABLE_LOSS_KEYS = EXPECTED_LOSS_KEYS.filter(
   (k) => !ADDON_GATE_COURTESY_KEYS.includes(k),
 ).sort();
@@ -403,7 +408,7 @@ describeDb("publish-and-repin.mjs — real Postgres (report / apply / refusals /
     await db.end();
   }, 120_000);
 
-  it("D1 --report: the STARTER loss tenant shows exactly the 10 EXPECTED_LOSS_KEYS (7 applicable) as LOSSES — flag.returns is NOT one; the zero tenant shows none", async () => {
+  it("D1 --report: the STARTER loss tenant shows exactly the 11 EXPECTED_LOSS_KEYS (7 applicable) as LOSSES — flag.returns is NOT one; the zero tenant shows none", async () => {
     const report = runReportJson();
     // the default — matches the real, current production value (see the file header)
     expect(report.planFlagEnforcementAssumed).toBe("off");
@@ -412,7 +417,7 @@ describeDb("publish-and-repin.mjs — real Postgres (report / apply / refusals /
       .filter((l) => l.tenant.includes(HASH_LOSS))
       .map((l) => l.key)
       .sort();
-    expect(EXPECTED_LOSS_KEYS).toHaveLength(10);
+    expect(EXPECTED_LOSS_KEYS).toHaveLength(11);
     expect(EXPECTED_APPLICABLE_LOSS_KEYS).toHaveLength(7);
     expect(ourLosses).toEqual(EXPECTED_LOSS_KEYS);
 
@@ -443,14 +448,14 @@ describeDb("publish-and-repin.mjs — real Postgres (report / apply / refusals /
     expect(zeroLosses).toEqual([]);
   });
 
-  it("D1b --report (SA-559b): the SCALE tenant pinned to the V11_PIN_FIXTURE shape shows EXACTLY the 3 addon-gate keys and no plan flag — the published SCALE carries the other 12, so they are not losses", () => {
+  it("D1b --report (SA-559b): the SCALE tenant pinned to the V11_PIN_FIXTURE shape shows EXACTLY the 4 addon-gate keys and no plan flag — the published SCALE carries the other 12, so they are not losses", () => {
     const report = runReportJson();
     const scaleLosses = report.losses.filter((l) => l.tenant.includes(HASH_SCALE));
     expect(scaleLosses.map((l) => l.key).sort()).toEqual([...ADDON_GATE_COURTESY_KEYS].sort());
     expect(scaleLosses.every((l) => l.mechanism === "addon-gate-courtesy")).toBe(true);
   });
 
-  it("D2 --apply preview (no --live): shows the same 10 losses (unfiltered), writes nothing", async () => {
+  it("D2 --apply preview (no --live): shows the same 11 losses (unfiltered), writes nothing", async () => {
     const preview = runJson(["--apply"]);
     const ourLosses = preview.losses
       .filter((l) => l.tenant.includes(HASH_LOSS))
@@ -560,7 +565,7 @@ describeDb("publish-and-repin.mjs — real Postgres (report / apply / refusals /
     expect(await activeOverrides(TENANT_SCALE_ID)).toEqual([]);
   }, 60_000); // applyLiveWithRetry may spawn up to 8 CLI round-trips under real drift
 
-  it("D7 --report after D6: the loss tenant shows ONLY the 3 excluded addon-gate-courtesy keys — --apply's grants explain everything else, but those were deliberately never granted", () => {
+  it("D7 --report after D6: the loss tenant shows ONLY the 4 excluded addon-gate-courtesy keys — --apply's grants explain everything else, but those were deliberately never granted", () => {
     const report = runReportJson();
     const ourLosses = report.losses
       .filter((l) => l.tenant.includes(HASH_LOSS))
@@ -596,7 +601,7 @@ describeDb("publish-and-repin.mjs — real Postgres (report / apply / refusals /
     expect(after).toEqual(before);
   }, 60_000); // applyLiveWithRetry may spawn up to 8 CLI round-trips under real drift
 
-  it("D9 --apply --live --include-addon-gates: the 3 previously-excluded addon-gate-courtesy keys are now granted too (ocr gets a 90-day expiry too — it carries a real billing SKU independent of the exclusion mechanism)", async () => {
+  it("D9 --apply --live --include-addon-gates: the 4 previously-excluded addon-gate-courtesy keys are now granted too (ocr gets a 90-day expiry too — it carries a real billing SKU independent of the exclusion mechanism)", async () => {
     // A dedicated preview first for the tenant-scoped assertions (independent of the one
     // applyLiveWithRetry issues internally — this one is never retried, since these assertions
     // are about OUR tenant's own rows, which no sibling worker can touch).
@@ -616,7 +621,7 @@ describeDb("publish-and-repin.mjs — real Postgres (report / apply / refusals /
     // count drift from a concurrent sibling worker's own fixture tenants rather than assuming
     // the count read here would still match a few hundred milliseconds later.
     const { res, n } = await applyLiveWithRetry(["--include-addon-gates"]);
-    // Exactly the 3 addon-gate keys for each of the loss and scale tenants — nothing more.
+    // Exactly the 4 addon-gate keys for each of the loss and scale tenants — nothing more.
     expect(n).toBe(2 * ADDON_GATE_COURTESY_KEYS.length);
     expect(res.status).toBe(0);
     const result = JSON.parse(res.stdout) as Diff;
@@ -626,7 +631,7 @@ describeDb("publish-and-repin.mjs — real Postgres (report / apply / refusals /
     );
 
     const rows = await activeOverrides(TENANT_LOSS_ID);
-    expect(rows).toHaveLength(EXPECTED_LOSS_KEYS.length); // the original 7 (D6) + these 3
+    expect(rows).toHaveLength(EXPECTED_LOSS_KEYS.length); // the original 7 (D6) + these 4
     for (const key of ADDON_GATE_COURTESY_KEYS) {
       const row = rows.find((r) => r.featureKey === key);
       expect(row).toBeDefined();
@@ -686,11 +691,11 @@ describeDb("publish-and-repin.mjs — real Postgres (report / apply / refusals /
       expect(res.stderr).toContain("does not accept an override");
     });
 
-    it("K3 --apply --include-addon-keys ocr,email.connected_mailbox: preview names included vs. still-excluded addon keys; --live grants only those two (ocr gets a 90-day expiry, email.connected_mailbox does not), crm_gohighlevel stays excluded", async () => {
+    it("K3 --apply --include-addon-keys ocr,email.connected_mailbox: preview names included vs. still-excluded addon keys; --live grants only those two (ocr gets a 90-day expiry, email.connected_mailbox does not), crm_gohighlevel and landed_cost stay excluded", async () => {
       const prose = runCli(["--apply", "--include-addon-keys", "ocr,email.connected_mailbox"]);
       expect(prose.status).toBe(0);
       expect(prose.stdout).toContain("included: email.connected_mailbox, ocr");
-      expect(prose.stdout).toContain("still excluded: crm_gohighlevel");
+      expect(prose.stdout).toContain("still excluded: crm_gohighlevel, landed_cost");
 
       const { res, n } = await applyLiveWithRetry([
         "--include-addon-keys",
@@ -705,7 +710,7 @@ describeDb("publish-and-repin.mjs — real Postgres (report / apply / refusals /
       // the default (unfiltered) 7 plan-flag-courtesy losses land too — --include-addon-keys
       // only narrows which addon-gate-courtesy rows join that same applicable set, the same code
       // path --include-addon-gates already uses — plus the two listed addon-gate keys;
-      // crm_gohighlevel is the only one held back.
+      // crm_gohighlevel and landed_cost are the ones held back.
       const rows = await activeOverrides(TENANT_KEYS_ID);
       expect(rows.map((r) => r.featureKey).sort()).toEqual(
         [...EXPECTED_APPLICABLE_LOSS_KEYS, "email.connected_mailbox", "ocr"].sort(),
@@ -719,7 +724,7 @@ describeDb("publish-and-repin.mjs — real Postgres (report / apply / refusals /
       const keysLosses = report.losses
         .filter((l) => l.tenant.includes(HASH_KEYS))
         .map((l) => l.key);
-      expect(keysLosses).toEqual(["crm_gohighlevel"]);
+      expect(keysLosses.sort()).toEqual(["crm_gohighlevel", "landed_cost"]);
     }, 60_000); // applyLiveWithRetry may spawn up to 8 CLI round-trips under real drift
   });
 });

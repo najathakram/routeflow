@@ -467,4 +467,218 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
     expect(await ledgerOf(s)).toHaveLength(0);
     expect(12 * 50 + Number(p.toCogs)).toBe(720);
   });
+  // ── W-1483 P4b-3: the Post and void routes' service (real InventoryService) ──
+  async function withService<T>(
+    s: Seed,
+    fn: (svc: InventoryService, as: <R>(f: () => Promise<R>) => Promise<R>) => Promise<T>,
+  ) {
+    const ctx = new TenantContextService();
+    const db = new PrismaService(ctx);
+    await db.$connect();
+    try {
+      const svc = new InventoryService(db, { fireForProducts: jest.fn() } as never);
+      return await fn(svc, (f) => ctx.run(s.tenantId, f));
+    } finally {
+      await db.$disconnect();
+    }
+  }
+  const chargeId = (s: Seed) =>
+    prisma.purchaseOrderCharge
+      .findFirstOrThrow({ where: { tenantId: s.tenantId } })
+      .then((c) => c.id);
+  const COGS_OF_SOLD_AT_50 = 6 * 50;
+
+  it("T2 10 at 50, 6 sold, Post 120 (48/72, avg 62), void with 4 in stock: reversal -48 stock / -72 COGS, avg 50, lifetime COGS 500.00 (wrong: avg stays 62)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await sale(s, 6, "2026-03-02T00:00:00Z", "2026-03-02T15:00:00Z");
+    await withService(s, async (svc, as) => {
+      const id = await chargeId(s);
+      const posted = await as(() => svc.postPoCharge(s.po.id, id, s.userId));
+      expect(posted.voidedAt).toBeNull();
+      const [fwd] = await postingOf(s);
+      expect(sums(fwd)).toEqual([48, 0, 72]);
+      expect(await foldAvg(s)).toBe(62);
+      const voided = await as(() => svc.voidPoCharge(s.po.id, id, s.userId));
+      expect(voided.voidedAt).not.toBeNull();
+    });
+    const postings = await postingOf(s);
+    const rev = postings.find((p) => p.reversesPostingId)!;
+    expect(sums(rev)).toEqual([-48, 0, -72]);
+    expect(await foldAvg(s)).toBe(50);
+    // the real replay (recomputeProductInTx) left the stored average at 50
+    expect(
+      Number((await prisma.product.findUniqueOrThrow({ where: { id: s.productId } })).averageCost),
+    ).toBe(50);
+    // sell the 4, then lifetime COGS from the ledger: the SALE rows at their average, plus the postings' toCogs
+    await move(s.tenantId, s.productId, -4, new Date().toISOString(), { type: MovementType.SALE });
+    const sold = await prisma.stockMovement.findMany({
+      where: { productId: s.productId, type: MovementType.SALE },
+    });
+    const soldCogs = sold.reduce((a, m) => a + -Number(m.quantity) * Number(m.avgCostAfter), 0);
+    const cogs = postings.reduce((a, p) => a + Number(p.toCogs), 0);
+    expect(soldCogs + cogs).toBe(500);
+  });
+
+  it("T3 the same, all 10 sold before the void: -120.00 to COGS, no ledger row, lifetime 500.00 (wrong: -72 only, 548.00)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await sale(s, 6, "2026-03-02T00:00:00Z", "2026-03-02T15:00:00Z");
+    await withService(s, async (svc, as) => {
+      const id = await chargeId(s);
+      await as(() => svc.postPoCharge(s.po.id, id, s.userId));
+      const now = new Date().toISOString();
+      await move(s.tenantId, s.productId, -4, now, { type: MovementType.SALE });
+      await as(() => svc.voidPoCharge(s.po.id, id, s.userId));
+    });
+    const postings = await postingOf(s);
+    const rev = postings.find((p) => p.reversesPostingId)!;
+    expect(sums(rev)).toEqual([0, 0, -120]);
+    expect(rev.stockMovementId).toBeNull();
+    expect(await ledgerOf(s)).toHaveLength(1);
+    const cogs = postings.reduce((a, p) => a + Number(p.toCogs), 0);
+    expect(COGS_OF_SOLD_AT_50 + 4 * 62 + cogs).toBe(500);
+  });
+
+  it("T12 two concurrent Posts: one posting, both succeed, average 62 (wrong: two postings, a 500, or 74)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await sale(s, 6, "2026-03-02T00:00:00Z", "2026-03-02T15:00:00Z");
+    await withService(s, async (svc, as) => {
+      const id = await chargeId(s);
+      const both = await Promise.all([
+        as(() => svc.postPoCharge(s.po.id, id, s.userId)),
+        as(() => svc.postPoCharge(s.po.id, id, s.userId)),
+      ]);
+      expect(both.map((c) => c.id)).toEqual([id, id]);
+    });
+    expect(await postingOf(s)).toHaveLength(1);
+    expect(await ledgerOf(s)).toHaveLength(1);
+    expect(await foldAvg(s)).toBe(62);
+  });
+
+  it("void twice is a no-op; Post after a void is a 409; a void of an UNPOSTED charge writes no posting and no audit row", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await withService(s, async (svc, as) => {
+      const id = await chargeId(s);
+      const first = await as(() => svc.voidPoCharge(s.po.id, id, s.userId));
+      const again = await as(() => svc.voidPoCharge(s.po.id, id, s.userId));
+      expect(again.voidedAt).toBe(first.voidedAt);
+      await expect(as(() => svc.postPoCharge(s.po.id, id, s.userId))).rejects.toMatchObject({
+        status: 409,
+      });
+    });
+    expect(await postingOf(s)).toHaveLength(0);
+    expect(
+      await prisma.auditLog.count({
+        where: { tenantId: s.tenantId, action: { startsWith: "po-charge." } },
+      }),
+    ).toBe(0);
+  });
+
+  it("a 3-product charge writes ONE audit row on Post and ONE on void (wrong: one per product)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    const id = await chargeId(s);
+    for (const n of [2, 3]) {
+      const p = await prisma.product.create({
+        data: { name: `p${n} ${s.tenantId}`, unit: "Box", pricePerUnit: 80, tenantId: s.tenantId },
+      });
+      const item = await prisma.purchaseOrderItem.create({
+        data: {
+          poId: s.po.id,
+          productId: p.id,
+          qtyOrdered: 5,
+          qtyReceived: 5,
+          unitCost: 10,
+          totalCost: 50,
+          tenantId: s.tenantId,
+        },
+      });
+      await move(s.tenantId, p.id, 5, "2026-03-01T15:00:00Z", {
+        unitCost: D(10),
+        average: { receive: D(10) },
+        reference: s.po.poNumber,
+      });
+      await prisma.purchaseOrderChargeAllocation.create({
+        data: { tenantId: s.tenantId, chargeId: id, purchaseOrderItemId: item.id, amount: 30 },
+      });
+    }
+    const audits = (action: string) =>
+      prisma.auditLog.count({ where: { tenantId: s.tenantId, action } });
+    await withService(s, async (svc, as) => {
+      await as(() => svc.postPoCharge(s.po.id, id, s.userId));
+      expect(await postingOf(s)).toHaveLength(3);
+      expect(await audits("po-charge.posted")).toBe(1);
+      await as(() => svc.voidPoCharge(s.po.id, id, s.userId));
+    });
+    expect(await postingOf(s)).toHaveLength(6);
+    expect(await audits("po-charge.reversed")).toBe(1);
+  });
+
+  it("T14 an allocation of 60.00 on a line un-received to 0, then Post: 409 with the next step (wrong: 500)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await prisma.purchaseOrderItem.update({ where: { id: s.itemId }, data: { qtyReceived: 0 } });
+    await withService(s, async (svc, as) => {
+      const id = await chargeId(s);
+      await expect(as(() => svc.postPoCharge(s.po.id, id, s.userId))).rejects.toMatchObject({
+        status: 409,
+        response: { message: "This line has no pieces left. Void and re-enter the charge." },
+      });
+    });
+    expect(await postingOf(s)).toHaveLength(0);
+    expect(await ledgerOf(s)).toHaveLength(0);
+  });
+
+  it("W-2109 removing an unreceived line that has a posting: 409 PO_HAS_POSTED_CHARGES (wrong: a Prisma P2003 500)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    const keep = await prisma.purchaseOrderItem.create({
+      data: {
+        poId: s.po.id,
+        productId: s.productId,
+        qtyOrdered: 1,
+        qtyReceived: 0,
+        unitCost: 50,
+        totalCost: 50,
+        tenantId: s.tenantId,
+      },
+    });
+    await withService(s, async (svc, as) => {
+      const id = await chargeId(s);
+      await as(() => svc.postPoCharge(s.po.id, id, s.userId));
+      await prisma.purchaseOrderItem.update({ where: { id: s.itemId }, data: { qtyReceived: 0 } });
+      const edit = {
+        items: [{ id: keep.id, productId: s.productId, qtyOrdered: 1, unitCost: 50 }],
+        reapplyInventory: false,
+      };
+      await expect(
+        as(() => svc.updatePurchaseOrder(s.po.id, edit as never, s.userId)),
+      ).rejects.toMatchObject({ status: 409, response: { code: "PO_HAS_POSTED_CHARGES" } });
+    });
+  });
+  it("R-3316 audit shares sum to the posted 120.00 with open orders: 10 at 50, 2 out and not invoiced before E (96 / 24 / 0)", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await sale(s, 2, "2027-01-01T00:00:00Z", "2026-03-02T15:00:00Z");
+    await withService(s, async (svc, as) => {
+      const id = await chargeId(s);
+      await as(() => svc.postPoCharge(s.po.id, id, s.userId));
+    });
+    const [p] = await postingOf(s);
+    expect(sums(p)).toEqual([96, 24, 0]);
+    const row = await prisma.auditLog.findFirstOrThrow({
+      where: { tenantId: s.tenantId, action: "po-charge.posted" },
+    });
+    const after = (row.meta as { after: Record<string, number> }).after;
+    expect(after.toStock + after.toOpenOrders + after.toCogs).toBe(120);
+    expect(after.toOpenOrders).toBe(24);
+  });
+
+  it("void wording: a line un-received to 0 after Post says the charge cannot be reversed (not 'Void and re-enter')", async () => {
+    const s = await seed("2026-03-01T15:00:00Z");
+    await withService(s, async (svc, as) => {
+      const id = await chargeId(s);
+      await as(() => svc.postPoCharge(s.po.id, id, s.userId));
+      await prisma.purchaseOrderItem.update({ where: { id: s.itemId }, data: { qtyReceived: 0 } });
+      await expect(as(() => svc.voidPoCharge(s.po.id, id, s.userId))).rejects.toMatchObject({
+        status: 409,
+        response: { message: "This line has no pieces left; the charge cannot be reversed." },
+      });
+    });
+  });
 });

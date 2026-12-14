@@ -96,7 +96,7 @@ import { costDecimal, planLotConsumption } from "./costing";
 import { REPLAY_CORRECTION_PREFIX, foldLedger, isReplayCorrection } from "./fold-ledger";
 import { resolveSaleCost, saleMovementRow } from "./sale-movement";
 import { readStockPositions } from "./stock-position";
-import { assertPoHasNoPostedCharges } from "./landed-cost-posting";
+import { assertPoHasNoPostedCharges, settleLandedCharge } from "./landed-cost-posting";
 import { applyStockMovements, type LockedStock, type StockMovementRow } from "./stock-movements";
 import { poReversalNote, poReversalOf } from "./bill-revert";
 import { poGoodsUsedConflict, productsUsedSinceReceipt } from "./po-use-since-receipt";
@@ -129,6 +129,7 @@ import { BulkSetCostBasisDto } from "./dto/bulk-set-cost-basis.dto";
 import { RecomputeCostsDto } from "./dto/recompute-costs.dto";
 import { VariantAssignDto } from "./dto/variant-assign.dto";
 import { retryStockTx, stockTxRetryState } from "../common/tx-retry";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import {
   advisoryXactLock,
   LockUnavailableError,
@@ -2816,6 +2817,14 @@ export class InventoryService {
             );
           }
         }
+        // W-2109: a posting restricts its line's delete; a clear 409 instead of the Prisma P2003 500.
+        if (removed.length)
+          await assertPoHasNoPostedCharges(
+            tx,
+            this.prisma.getTenantId() as string,
+            id,
+            removed.map((r) => r.id),
+          );
       }
 
       // ── Reverse (re-apply only) ──
@@ -3070,14 +3079,67 @@ export class InventoryService {
     );
   }
 
-  /** W-1482 PR C: void an ESTIMATE charge (the route is admin-only, C2). */
-  async voidPoCharge(poId: string, chargeId: string, userId: string | null): Promise<ChargeRow> {
-    return retryStockTx("inventory.voidPoCharge", () =>
-      this.stockTx(async (tx) => {
-        await this.lockPurchaseOrder(tx, poId);
-        return voidEstimateCharge(tx as never, { poId, chargeId, userId });
+  /** W-1482 PR C: void a charge (admin-only, C2). A posted one is reversed out of stock cost first (W-1483 P4b-3). */
+  voidPoCharge(poId: string, chargeId: string, userId: string | null): Promise<ChargeRow> {
+    return this.chargeTx("voidPoCharge", poId, chargeId, userId, (tx, settle) =>
+      voidEstimateCharge(tx as never, {
+        poId,
+        chargeId,
+        userId,
+        reversePosted: () => settle(true),
       }),
     );
+  }
+
+  /** W-1483 P4b-3 (SA-1540 A3.4): put a bill-backed charge into stock cost; a second Post returns the first result. */
+  postPoCharge(poId: string, chargeId: string, userId: string | null): Promise<ChargeRow> {
+    return this.chargeTx("postPoCharge", poId, chargeId, userId, async (_tx, settle) =>
+      toChargeRow(await settle(false)),
+    );
+  }
+
+  /** Lock order VendorBill -> PurchaseOrder (the charge's bill row first), then `run`. */
+  private chargeTx<T>(
+    name: string,
+    poId: string,
+    chargeId: string,
+    userId: string | null,
+    run: (
+      tx: Prisma.TransactionClient,
+      settle: (reverse: boolean) => ReturnType<typeof settleLandedCharge>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    const tenantId = this.stockTenantId();
+    return retryStockTx(`inventory.${name}`, async () => {
+      const zone = await tenantTimeZone(this.prisma);
+      return this.stockTx(async (tx) => {
+        const c = await tx.purchaseOrderCharge.findFirst({
+          where: { id: chargeId, poId, tenantId },
+          select: { vendorBillId: true },
+        });
+        if (c?.vendorBillId) {
+          await setStockLockTimeout(tx);
+          await lockBillRows(tx, tenantId, [c.vendorBillId]);
+        }
+        await this.lockPurchaseOrder(tx, poId);
+        return run(tx, (reverse) =>
+          settleLandedCharge(tx, {
+            tenantId,
+            poId,
+            chargeId,
+            userId,
+            zone,
+            reverse,
+            now: new Date(),
+            replay: (t, productId) =>
+              this.recomputeProductInTx(t, productId, {
+                trigger: "LANDED_COST",
+                performedById: userId,
+              }),
+          }),
+        );
+      });
+    });
   }
 
   async closePurchaseOrder(id: string) {

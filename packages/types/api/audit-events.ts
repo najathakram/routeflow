@@ -182,6 +182,8 @@ export const AUDIT_EVENT_REGISTRY = {
     ],
     ["vendor-bill.payment-moved-to-credit", "none", "Bill payment moved to supplier credit"],
     ["vendor-bill.void-without-receipt", "none", "Supplier bill voided without receipt records"],
+    ["po-charge.posted", "optional", "Freight or duty put into stock cost"],
+    ["po-charge.reversed", "optional", "Freight or duty taken back out of stock cost"],
   ]),
   ...area("REFUNDS", "Return", FINANCE, [
     ["return.refund-recorded", "optional", "Refund recorded"],
