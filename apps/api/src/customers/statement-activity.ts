@@ -180,9 +180,9 @@ export function activityEvents(
     }
     // The reader's today body never reads a PAID invoice (its status says settled, whatever its payments add to), while its
     // historical body does. On a period that ends today the shortfall therefore leaves the balance on the last day, as a
-    // write-off line (the closest kind; the reader is the truth and a gap is never plugged).
+    // "marked paid" line (the reader is the truth and a gap is never plugged).
     if (current && inv.status === "PAID" && balance > 0) {
-      events.push({ ...base, kind: "written_off", amount: fromCents(balance), day: toDay });
+      events.push({ ...base, kind: "marked_paid", amount: fromCents(balance), day: toDay });
       balance = 0;
     }
     ends.push({ invoiceId: inv.id, balance: fromCents(balance), paid: fromCents(net), out });
