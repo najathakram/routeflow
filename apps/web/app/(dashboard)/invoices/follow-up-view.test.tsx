@@ -561,7 +561,7 @@ describe("FollowUpView Record payment (F-R4)", () => {
 describe("FollowUpView collector (W-1985)", () => {
   it("the filter lists All, Mine, Unassigned and eligible staff only, and writes the URL", () => {
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-    const filter = screen.getByLabelText("Collector") as HTMLSelectElement;
+    const filter = screen.getByLabelText("Collector:") as HTMLSelectElement;
     expect([...filter.options].map((o) => o.text)).toEqual([
       "All collectors",
       "Mine",
@@ -597,19 +597,54 @@ describe("FollowUpView collector (W-1985)", () => {
       hasMore: false,
     };
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-    const [first] = screen.getAllByLabelText("Collector for c1") as HTMLSelectElement[];
+    const [first] = screen.getAllByLabelText("Collector for Customer c1") as HTMLSelectElement[];
     expect(first.value).toBe("s1");
     fireEvent.change(first, { target: { value: "s2" } });
-    expect(mockSetCollector).toHaveBeenLastCalledWith({ customerId: "c1", collectorUserId: "s2" });
+    expect(mockSetCollector.mock.calls.at(-1)?.[0]).toEqual({
+      customerId: "c1",
+      collectorUserId: "s2",
+    });
     fireEvent.change(first, { target: { value: "" } });
-    expect(mockSetCollector).toHaveBeenLastCalledWith({ customerId: "c1", collectorUserId: null });
-    expect((screen.getAllByLabelText("Collector for c2")[0] as HTMLSelectElement).value).toBe("");
+    expect(mockSetCollector.mock.calls.at(-1)?.[0]).toEqual({
+      customerId: "c1",
+      collectorUserId: null,
+    });
+    expect(
+      (screen.getAllByLabelText("Collector for Customer c2")[0] as HTMLSelectElement).value,
+    ).toBe("");
+  });
+
+  it("the row picker offers eligible staff only (no driver, no inactive) and a toast confirms a change", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const sel = screen.getAllByLabelText("Collector for Customer c1")[0] as HTMLSelectElement;
+    expect([...sel.options].map((o) => o.text)).toEqual(["Unassigned", "pat", "lee"]);
+    fireEvent.change(sel, { target: { value: "s2" } });
+    mockSetCollector.mock.calls.at(-1)?.[1].onSuccess();
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Collector set to lee.",
+      variant: "success",
+    });
+    fireEvent.change(sel, { target: { value: "" } });
+    mockSetCollector.mock.calls.at(-1)?.[1].onSuccess();
+    expect(mockToast).toHaveBeenLastCalledWith({ title: "Collector removed.", variant: "success" });
+  });
+
+  it("a collector no longer on the staff list reads Former staff", () => {
+    mockWorklist = {
+      rows: [wl("a", "c1", { collectorUserId: "gone" })],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const sel = screen.getAllByLabelText("Collector for Customer c1")[0] as HTMLSelectElement;
+    expect(sel.selectedOptions[0].text).toBe("Former staff");
   });
 
   it("a deactivated collector stays shown with (inactive)", () => {
     mockWorklist = { rows: [wl("a", "c1", { collectorUserId: "s3" })], batch: 10, hasMore: false };
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-    const sel = screen.getAllByLabelText("Collector for c1")[0] as HTMLSelectElement;
+    const sel = screen.getAllByLabelText("Collector for Customer c1")[0] as HTMLSelectElement;
     expect(sel.selectedOptions[0].text).toBe("old (inactive)");
   });
 });

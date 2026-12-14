@@ -277,7 +277,7 @@ export class FollowUpService {
   /**
    * W-1985: assign, change or clear (null) the customer's collector. A collector is an ACTIVE operator or admin of this
    * business. The same collector again is a no-op (nothing logged); a change logs COLLECTOR_ASSIGNED with old and new
-   * in the note. Two staff changing at once: last write wins, both are logged. Moves no money.
+   * in the note. Two staff changing at once: the second gets a 409 (compare-and-set) and logs nothing. Moves no money.
    */
   async setCollector(userId: string, customerId: string, collectorUserId: string | null) {
     const tenantId = this.tenantId();
@@ -312,10 +312,15 @@ export class FollowUpService {
       });
       const from = before?.collectorUserId ?? null;
       if (from === collectorUserId) return { changed: false, collectorUserId };
-      await tx.customerCollectionState.updateMany({
-        where: { tenantId, customerId },
+      // Compare-and-set: only if the collector is still `from`, so the logged from/to stays true under a race.
+      const swapped = await tx.customerCollectionState.updateMany({
+        where: { tenantId, customerId, collectorUserId: from },
         data: { collectorUserId },
       });
+      if (swapped.count === 0)
+        throw new ConflictException(
+          "Someone else just changed this collector. Refresh and try again.",
+        );
       await tx.collectionEntry.create({
         data: {
           tenantId,

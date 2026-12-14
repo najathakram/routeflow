@@ -327,6 +327,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     <div>{row.customerName}</div>
                     <CollectorPicker
                       customerId={row.customerId}
+                      customerName={row.customerName}
                       collectorUserId={row.collectorUserId}
                     />
                   </td>
@@ -417,6 +418,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                 <div className="mt-1">
                   <CollectorPicker
                     customerId={row.customerId}
+                    customerName={row.customerName}
                     collectorUserId={row.collectorUserId}
                   />
                 </div>

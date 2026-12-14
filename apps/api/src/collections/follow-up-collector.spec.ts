@@ -1,4 +1,4 @@
-import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { validate } from "class-validator";
 import { plainToInstance } from "class-transformer";
 import { SetCollectorDto } from "./dto/collector.dto";
@@ -44,7 +44,7 @@ describe("FollowUpService.setCollector", () => {
       role: { in: ["OPERATOR", "TENANT_ADMIN"] },
     });
     expect(h.tx.customerCollectionState.updateMany).toHaveBeenCalledWith({
-      where: { tenantId: "t1", customerId: "c1" },
+      where: { tenantId: "t1", customerId: "c1", collectorUserId: "s0" },
       data: { collectorUserId: "s1" },
     });
     const data = h.tx.collectionEntry.create.mock.calls[0][0].data;
@@ -77,6 +77,13 @@ describe("FollowUpService.setCollector", () => {
     }
   });
 
+  it("lost a race (the collector moved since we read it): 409 and nothing is logged", async () => {
+    const h = harness({ current: "s0" });
+    h.tx.customerCollectionState.updateMany.mockResolvedValue({ count: 0 });
+    await expect(h.svc.setCollector("u1", "c1", "s1")).rejects.toThrow(ConflictException);
+    expect(h.tx.collectionEntry.create).not.toHaveBeenCalled();
+  });
+
   it("another tenant's customer is a 404", async () => {
     const h = harness({ customer: null });
     await expect(h.svc.setCollector("u1", "c1", "s1")).rejects.toThrow(NotFoundException);
@@ -96,6 +103,8 @@ describe("SetCollectorDto", () => {
     expect(await bad({ collectorUserId: "s1" })).toHaveLength(0);
     expect(await bad({ collectorUserId: null })).toHaveLength(0);
     expect(await bad({ collectorUserId: 5 })).not.toHaveLength(0);
+    expect(await bad({})).not.toHaveLength(0);
+    expect(await bad({ collectorUserId: "" })).not.toHaveLength(0);
   });
 });
 
