@@ -204,7 +204,7 @@
 - `apps/web/app/(dashboard)/invoices/follow-up-collector.tsx`: `useCollectors()`, `CollectorFilter({…})`, `CollectorPicker({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-dispute.tsx`: `DisputeLine({…})`, `FollowUpDispute({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-promise.tsx`: `PromiseLine({…})`, `FollowUpPromise({…})`
-- `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `FollowUpView({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `DUPLICATE_OUTREACH_DAYS`, `recentContactLine(last, ctx)`, `FollowUpView({…})`
 - `apps/web/app/(dashboard)/invoices/invoice-list-balance.ts`: `resolveInvoiceListBalance(inv)`, `isInvoiceOverdue(inv)`, `resolveInvoiceListBalanceTone(inv)`
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
 - `apps/web/app/(dashboard)/invoices/new/InvoiceDraftBanner.tsx`: `DRAFT_BANNER_TITLE`, `DRAFT_BANNER_LABEL`, `DRAFT_KIND_LABEL`, `DRAFT_CANCELLED_COPY`, `DRAFT_RESTORED_COPY`, `DRAFT_BANNER_WARNING`, `draftNoticeCopy(droppedLines, customerCleared, pricesUpdated, unitsDropped, pricesUnchecked)`, `draftSummary(snapshot, savedAt)`, `InvoiceDraftBanner({…})`
