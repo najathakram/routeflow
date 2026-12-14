@@ -380,6 +380,23 @@ const INVENTORY_WRITERS: Record<string, WriterClass> = {
     kind: "guarded",
     where: "common/product-locks.guard.spec.ts (domain lock < lockProducts < first Product read)",
   },
+  // W-1483 P4b-3: Post and void-with-reversal write only through settleLandedCharge -> postLandedProduct, which takes
+  // the PO row lock, then the whole chunk's Product rows in one statement, before any read (landed-cost-posting.db.spec).
+  "InventoryService.postPoCharge": {
+    kind: "guarded",
+    where:
+      "chargeTx -> settleLandedCharge -> postLandedProduct (PO lock, then lockProductsForStock first)",
+  },
+  "InventoryService.voidPoCharge": {
+    kind: "guarded",
+    where:
+      "chargeTx -> settleLandedCharge -> postLandedProduct (PO lock, then lockProductsForStock first)",
+  },
+  "InventoryService.chargeTx": {
+    kind: "guarded",
+    where:
+      "takes VendorBill then PurchaseOrder, then settleLandedCharge locks the Product rows first",
+  },
   // Private bodies that only ever run inside a locked caller.
   "InventoryService.applyStockCountItemsInTx": {
     kind: "caller-locked",
