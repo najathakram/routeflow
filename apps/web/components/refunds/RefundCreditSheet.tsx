@@ -26,6 +26,22 @@ const PAYOUT_ALREADY_RECORDED_COPY = "This payout was already recorded. Nothing 
 const SHEET_CODE_COPY: Record<string, string> = {
   COUNTER_SALE_DAY_CLOSED: PAYOUT_DAY_CLOSED_COPY,
   IDEMPOTENCY_KEY_CONFLICT: PAYOUT_ALREADY_RECORDED_COPY,
+  [API_ERROR_CODES.REFUND_NEEDS_PAID_INVOICE]:
+    "This credit memo can't be paid out until its invoice is paid in full. Nothing was paid out. Apply it to an invoice instead.",
+  [API_ERROR_CODES.REFUND_PAID_WITH_STORE_CREDIT]:
+    "This credit came from store credit, so it can't be paid out in money. Nothing was paid out. Apply it to an invoice instead.",
+  [API_ERROR_CODES.WALK_IN_STORE_CREDIT_REFUSED]:
+    "A walk-in sale's credit can't be paid out in money. Nothing was paid out.",
+};
+
+const RECORDS = "RouteFlow records this payout.";
+const TENDER_NOTE: Record<string, string> = {
+  CASH: "Paid from office cash. This does not change a till drawer.",
+  CHECK: `${RECORDS} Write and send the check yourself.`,
+  ACH: `${RECORDS} Send the transfer yourself.`,
+  ZELLE: `${RECORDS} Send the transfer yourself.`,
+  CREDIT_CARD: `${RECORDS} Refund the card on your card terminal.`,
+  OTHER: `${RECORDS} Pay the customer yourself.`,
 };
 
 const REFERENCE_LABEL: Record<string, string> = {
@@ -186,9 +202,7 @@ export function RefundCreditSheet({
             ))}
           </select>
           <p id="refund-tender-note" className="mt-1 text-xs text-navy/70">
-            {needsReference
-              ? `RouteFlow records this payout. Send the money yourself by ${PAYMENT_METHOD_LABELS[tender].toLowerCase()}.`
-              : "Paid from office cash. This does not change a till drawer."}
+            {TENDER_NOTE[tender] ?? TENDER_NOTE.OTHER}
           </p>
         </div>
         {needsReference && (

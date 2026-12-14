@@ -81,7 +81,7 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
     expect((payButton() as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(/Enter the check number/)).toBeTruthy();
     expect(
-      screen.getByText(/RouteFlow records this payout\. Send the money yourself by check\./),
+      screen.getByText(/RouteFlow records this payout\. Write and send the check yourself\./),
     ).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Check number (required)"), {
       target: { value: "1042" },
@@ -89,6 +89,19 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
     expect((payButton() as HTMLButtonElement).disabled).toBe(false);
     fireEvent.change(screen.getByLabelText("Pay by"), { target: { value: "ACH" } });
     expect(screen.getByLabelText("Transfer reference (required)")).toBeTruthy();
+  });
+
+  it.each([
+    ["CASH", "Paid from office cash. This does not change a till drawer."],
+    ["CHECK", "RouteFlow records this payout. Write and send the check yourself."],
+    ["ACH", "RouteFlow records this payout. Send the transfer yourself."],
+    ["ZELLE", "RouteFlow records this payout. Send the transfer yourself."],
+    ["CREDIT_CARD", "RouteFlow records this payout. Refund the card on your card terminal."],
+    ["OTHER", "RouteFlow records this payout. Pay the customer yourself."],
+  ])("under Pay by, %s says what RouteFlow does and what you do", (tender, line) => {
+    show();
+    fireEvent.change(screen.getByLabelText("Pay by"), { target: { value: tender } });
+    expect(screen.getByText(line)).toBeTruthy();
   });
 
   it("pays once with one key, closes and says so", async () => {
@@ -162,7 +175,11 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
       409,
       /This credit changed while you were looking.*Nothing was paid out/,
     ],
-    ["REFUND_NOT_AVAILABLE", 409, /so nothing was paid out\. Apply it to an invoice instead/],
+    [
+      "REFUND_NOT_AVAILABLE",
+      409,
+      /frozen, waiting for its payment to clear, void or expired\. Nothing was paid out\. The page now shows/,
+    ],
     [
       "IDEMPOTENCY_KEY_CONFLICT",
       409,
@@ -171,14 +188,18 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
     [
       "REFUND_NEEDS_PAID_INVOICE",
       409,
-      /can't be paid out in money\. Apply it to an invoice instead/,
+      /can't be paid out until its invoice is paid in full\. Nothing was paid out\. Apply it/,
     ],
     [
       "REFUND_PAID_WITH_STORE_CREDIT",
       409,
-      /can't be paid out in money\. Apply it to an invoice instead/,
+      /came from store credit.*Nothing was paid out\. Apply it to an invoice instead/,
     ],
-    ["WALK_IN_STORE_CREDIT_REFUSED", 409, /walk-in customer's credit can't be paid out/],
+    [
+      "WALK_IN_STORE_CREDIT_REFUSED",
+      409,
+      /A walk-in sale's credit can't be paid out in money\. Nothing was paid out\./,
+    ],
     ["REFUND_REQUEST_INVALID", 400, /Check the amount and the reference/],
     ["REFUND_NOT_PERMITTED", 403, /Ask an admin\./],
     ["COUNTER_SALE_DAY_CLOSED", 409, /This day is closed, so the money can't be paid out/],
