@@ -76,8 +76,12 @@ export function usePaymentPlanForm({
   const ready =
     !!preview.data && !preview.isFetching && !preview.isPlaceholderData && settledInput === typed;
   const total = parseFloat(totalAmount) || 0;
+  // W-2134: an emptied field hands its row back to the automatic spread (a blank pin would pin zero and leave it empty).
   const pin = (invoiceId: string, value: string) =>
-    setPins((prev) => ({ ...prev, [invoiceId]: value }));
+    setPins((prev) => {
+      const { [invoiceId]: _gone, ...rest } = prev;
+      return value === "" ? rest : { ...rest, [invoiceId]: value };
+    });
   return {
     pins,
     setPins,
