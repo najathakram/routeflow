@@ -136,7 +136,7 @@ export function FollowUpPromise({
               onChange={(e) => setDate(e.target.value)}
               aria-invalid={dateError ? true : undefined}
               aria-describedby={dateError ? errorId : undefined}
-              className="block h-9 rounded border border-surface-border px-2 text-sm"
+              className="block h-9 w-40 rounded border border-surface-border px-2 text-sm"
             />
             {dateError && (
               <span id={errorId} role="alert" className="block text-red-700">
