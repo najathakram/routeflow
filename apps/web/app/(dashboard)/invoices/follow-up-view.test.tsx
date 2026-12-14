@@ -319,6 +319,52 @@ describe("FollowUpView disputes (W-1984)", () => {
     );
   });
 
+  it("a long reason is capped at a fixed width so the table does not widen", () => {
+    mockQuery = "lens=disputed";
+    mockWorklist = {
+      rows: [wl("a", "c1", { dispute: { ...dispute, reason: "x".repeat(100) } })],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const line = within(screen.getByRole("row", { name: /INV-a/ })).getByText(/^Disputed: x+/);
+    expect(line.className).toContain("max-w-[16rem]");
+    expect(line.className).toContain("truncate");
+    expect(line.getAttribute("title")).toContain("x".repeat(100));
+  });
+
+  it("the Disputed lens says so when it is empty", () => {
+    mockQuery = "lens=disputed";
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(screen.getByText("No open disputes.")).toBeTruthy();
+  });
+
+  it("the To collect lens shows a disputed invoice's line and offers no reminder for it", () => {
+    mockQuery = "lens=to-collect";
+    mockRows = [row("a", "c1", { dispute }), row("b", "c1")];
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const a = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(a).getByText("Disputed: Short shipped (pat, Dec 1, 2026)")).toBeTruthy();
+    expect(within(a).queryByRole("button", { name: /Send reminder/ })).toBeNull();
+    const b = screen.getByRole("row", { name: /INV-b/ });
+    expect(within(b).getByRole("button", { name: /Send reminder/ })).toBeTruthy();
+  });
+
+  it("Resolve says so plainly when it was already resolved", () => {
+    mockQuery = "lens=disputed";
+    mockWorklist = { rows: [wl("a", "c1", { dispute })], batch: 10, hasMore: false };
+    mockResolveDispute.mockImplementation((_v, opts) => opts.onSuccess({ resolved: false }));
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    fireEvent.click(within(r).getByRole("button", { name: "Resolve dispute for INV-a" }));
+    fireEvent.change(within(r).getByLabelText("Resolution note"), { target: { value: "ok" } });
+    fireEvent.click(within(r).getByRole("button", { name: "Save resolution" }));
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "This dispute was already resolved. Nothing changed.",
+    });
+    mockResolveDispute.mockReset();
+  });
+
   it("the Disputed lens asks for disputed rows, shows the line and Resolve, and no reminder or chase", () => {
     mockQuery = "lens=disputed";
     mockWorklist = { rows: [wl("a", "c1", { dispute })], batch: 10, hasMore: false };

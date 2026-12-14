@@ -16,7 +16,7 @@ export function DisputeLine({ dispute }: { dispute: FollowUpRow["dispute"] }) {
   const who = dispute.by ? `${dispute.by}, ` : "";
   const text = `Disputed: ${dispute.reason} (${who}${fmtCalendarDate(dispute.openedAt.slice(0, 10))})`;
   return (
-    <div className="max-w-full truncate text-xs text-amber-700" title={text}>
+    <div className="max-w-[16rem] truncate text-xs text-amber-700" title={text}>
       {text}
     </div>
   );
@@ -78,7 +78,7 @@ const MODES = {
     prefix: "dispute-form",
     label: "Reason",
     submit: "Save dispute",
-    done: "Marked as disputed. It is off the Overdue list until you resolve it. Nothing about the amount owed changed.",
+    done: "Marked as disputed. Find it under Disputed.",
   },
   resolve: {
     button: "Resolve",
@@ -86,7 +86,7 @@ const MODES = {
     prefix: "resolve-form",
     label: "Resolution note",
     submit: "Save resolution",
-    done: "Dispute resolved. The invoice is back on the Overdue list.",
+    done: "Dispute resolved.",
   },
 } as const;
 
@@ -111,9 +111,14 @@ export function FollowUpDispute({
   const formId = `${m.prefix}-${invoiceId}`;
   const pending = open.isPending || resolve.isPending;
   const done = {
-    onSuccess: () => {
+    onSuccess: (data: unknown) => {
       setShow(false);
-      toast({ title: m.done, variant: "success" });
+      const already = (data as { resolved?: boolean } | undefined)?.resolved === false;
+      toast(
+        already
+          ? { title: "This dispute was already resolved. Nothing changed." }
+          : { title: m.done, variant: "success" },
+      );
       document.getElementById("follow-up-heading")?.focus();
     },
   };

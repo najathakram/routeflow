@@ -155,7 +155,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           balanceDue: Number(inv.balanceDue ?? 0),
           pendingAmount: Number(inv.pendingAmount ?? 0),
           promise: null,
-          dispute: null,
+          dispute: (inv as { dispute?: FollowUpRow["dispute"] }).dispute ?? null,
           overdue:
             view.tone === "danger"
               ? { label: view.label, className: INVOICE_STATUS_TEXT_CLASS.danger }
@@ -278,7 +278,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
 
       {!isLoading && rows.length === 0 ? (
         <p className="rounded border border-surface-border p-6 text-sm text-navy/70">
-          Nothing to follow up here.
+          {isDisputedLens ? "No open disputes." : "Nothing to follow up here."}
         </p>
       ) : (
         <>
@@ -323,7 +323,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     <DisputeLine dispute={row.dispute} />
                   </td>
                   <td className="space-x-2 text-right">
-                    {!isDisputedLens && <ReminderButton invoice={row} />}
+                    {!isDisputedLens && !row.dispute && <ReminderButton invoice={row} />}
                     {canChase && (
                       <FollowUpAnswer
                         target={{
@@ -395,7 +395,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                   {row.overdue?.label ?? fmtCalendarDate(row.dueDate)}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {!isDisputedLens && <ReminderButton invoice={row} />}
+                  {!isDisputedLens && !row.dispute && <ReminderButton invoice={row} />}
                   {canChase && (
                     <FollowUpAnswer
                       target={{

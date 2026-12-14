@@ -1,3 +1,5 @@
+import * as fs from "fs";
+import * as path from "path";
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { validate } from "class-validator";
 import { plainToInstance } from "class-transformer";
@@ -214,15 +216,21 @@ describe("followUpWorklist disputes", () => {
     expect(page.rows.map((r) => r.invoiceId)).toEqual(["d-new", "d-old", "plain"]);
   });
 
-  it("a dispute changes no figure: owed amount and aging are the same with and without it", async () => {
-    const without = await run({}, []);
-    const withDispute = await run({ disputed: true }, rows);
-    const pick = (id: string, p: typeof without) => p.rows.find((r) => r.invoiceId === id);
-    const a = pick("d-new", without)!;
-    const b = pick("d-new", withDispute)!;
-    expect(b.balanceDue).toBe(a.balanceDue);
-    expect(b.daysOverdue).toBe(a.daysOverdue);
-    expect(b.pendingAmount).toBe(a.pendingAmount);
+  it("no balance, aging or statement reader can see a dispute: disputeOpenedAt (the invoice dispute flag; InvoicePayment.disputeReason is another column) is read only under collections/", () => {
+    const root = path.join(__dirname, "..");
+    const hits: string[] = [];
+    const walk = (dir: string) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const f = path.join(dir, e.name);
+        if (e.isDirectory()) walk(f);
+        else if (/\.ts$/.test(e.name) && !/\.spec\.ts$/.test(e.name))
+          if (/disputeOpenedAt/.test(fs.readFileSync(f, "utf8")))
+            hits.push(path.relative(root, f).split(path.sep).join("/"));
+      }
+    };
+    walk(root);
+    expect(hits.filter((h) => !h.startsWith("collections/"))).toEqual([]);
+    expect(hits.length).toBeGreaterThan(0);
   });
 });
 
@@ -247,5 +255,73 @@ describe("FollowUpController dispute routes", () => {
     );
     await expect(none.openDispute({ invoiceId: "i1", reason: "r" }, user)).rejects.toThrow();
     await expect(none.resolveDispute("i1", { note: "n" }, user)).rejects.toThrow();
+  });
+});
+
+describe("disputeFlagOf", () => {
+  const { disputeFlagOf } = require("./dispute-flags");
+  it("maps an open dispute, and null for none or no state row", () => {
+    expect(
+      disputeFlagOf({
+        followUpState: {
+          disputeOpenedAt: new Date("2026-12-01T10:00:00.000Z"),
+          disputeReason: "r",
+        },
+      }),
+    ).toEqual({ dispute: { reason: "r", openedAt: "2026-12-01T10:00:00.000Z", by: null } });
+    expect(
+      disputeFlagOf({ followUpState: { disputeOpenedAt: null, disputeReason: null } }),
+    ).toEqual({
+      dispute: null,
+    });
+    expect(disputeFlagOf({ followUpState: null })).toEqual({ dispute: null });
+    expect(disputeFlagOf({})).toEqual({ dispute: null });
+  });
+});
+
+describe("the invoice list's dispute field (staff only)", () => {
+  const { listInvoices } = require("../invoices/invoice-list");
+  const row = () => ({
+    id: "i1",
+    status: "SENT",
+    total: 100,
+    dueDate: new Date("2026-11-23T00:00:00.000Z"),
+    payments: [],
+    customer: { id: "c1", businessName: "Acme Co" },
+    order: null,
+    followUpState: { disputeOpenedAt: new Date("2026-12-01T10:00:00.000Z"), disputeReason: "r" },
+  });
+  const run = async (user?: unknown) => {
+    // like the database: the state is only on the row when the include asked for it
+    const findMany = jest.fn(async (a: { include: Record<string, unknown> }) => {
+      const { followUpState, ...rest } = row();
+      return [a.include.followUpState ? { ...rest, followUpState } : rest];
+    });
+    const db = {
+      invoice: { findMany, count: jest.fn().mockResolvedValue(1) },
+      auditLog: { groupBy: jest.fn().mockResolvedValue([]) },
+    };
+    const prisma = {
+      forTenant: () => db,
+      getTenantId: () => "t1",
+      $queryRaw: jest.fn().mockResolvedValue([]),
+    };
+    const deps = { prisma, resolveTenantInvoiceDefaults: async () => ({ timezone: null }) };
+    const out = await listInvoices(deps, {}, user);
+    return { out, include: findMany.mock.calls[0][0].include };
+  };
+
+  it("a staff row carries dispute and no raw state; a buyer never loads or sees it", async () => {
+    const staff = await run({ role: "OPERATOR" });
+    expect(staff.include.followUpState).toBeDefined();
+    expect(staff.out.data[0].dispute).toEqual({
+      reason: "r",
+      openedAt: "2026-12-01T10:00:00.000Z",
+      by: null,
+    });
+    expect(staff.out.data[0].followUpState).toBeUndefined();
+    const buyer = await run({ role: "OPERATOR", type: "BUYER" });
+    expect(buyer.include.followUpState).toBeUndefined();
+    expect(JSON.stringify(buyer.out)).not.toMatch(/dispute/i);
   });
 });
