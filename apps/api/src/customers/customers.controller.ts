@@ -252,8 +252,12 @@ export class CustomersController {
   @Post(":id/account-statement/email")
   @HttpCode(200)
   @Roles(UserRole.OPERATOR)
-  sendAccountStatementEmail(@Param("id") id: string, @Body() dto: SendStatementEmailDto) {
-    return this.statementEmail.send(id, dto?.email, dto);
+  sendAccountStatementEmail(
+    @Param("id") id: string,
+    @Body() dto: SendStatementEmailDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return this.statementEmail.send(id, dto?.email, dto, user.sub);
   }
 
   // Operator twins of the buyer statement-PDF endpoints (P5-15) — same

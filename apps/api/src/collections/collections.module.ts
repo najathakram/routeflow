@@ -9,5 +9,6 @@ import { FollowUpService } from "./follow-up.service";
   imports: [PolicyModule],
   controllers: [FollowUpController, ContactLogController],
   providers: [FollowUpService],
+  exports: [FollowUpService],
 })
 export class CollectionsModule {}

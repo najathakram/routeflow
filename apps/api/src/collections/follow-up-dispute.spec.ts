@@ -170,6 +170,7 @@ describe("followUpWorklist disputes", () => {
       if (text.includes("DISPUTE_OPENED")) return [{ invoiceId: "d-old", username: "pat" }];
       if (text.includes('"Customer"')) return [{ id: "c1", businessName: "Acme Market" }];
       if (text.includes("disputeOpenedAt")) return rows;
+      if (text.includes("'CONTACT'")) return [];
       if (text.includes("PENDING")) return [];
       return all;
     });

@@ -2,8 +2,11 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { ContactChannel } from "@prisma/client";
+import { FollowUpService } from "../collections/follow-up.service";
 import type { AccountStatement, StatementOptions } from "@routeflow/types";
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
@@ -30,6 +33,8 @@ export interface StatementEmailDeps {
   statementView: Pick<StatementViewService, "forCustomer">;
   /** The one clock for this email (tests pass it; default is the wall clock, read once). */
   now?: Date;
+  /** W-1986: called once after a delivered send so the email counts as a contact (never on a failed send). */
+  onSent?: (customerId: string) => Promise<unknown>;
 }
 
 export interface StatementEmail {
@@ -172,6 +177,15 @@ export async function sendCustomerStatementEmail(
     });
   }
 
+  // The email is out and cannot be called back: a log failure must not turn it into an error the person retries.
+  await deps
+    .onSent?.(customer.id)
+    .catch((e: unknown) =>
+      new Logger("StatementEmail").warn(
+        `contact log failed: ${e instanceof Error ? e.message : String(e)}`,
+      ),
+    );
+
   return {
     success: true as const,
     sentTo: recipientEmail,
@@ -188,15 +202,24 @@ export class CustomerStatementEmailService {
     private readonly emailService: EmailService,
     private readonly statementPdf: StatementPdfService,
     private readonly statementView: StatementViewService,
+    private readonly followUp: FollowUpService,
   ) {}
 
-  send(customerId: string, overrideEmail?: string, opts?: StatementOptions) {
+  send(customerId: string, overrideEmail?: string, opts?: StatementOptions, userId?: string) {
     return sendCustomerStatementEmail(
       {
         prisma: this.prisma,
         emailService: this.emailService,
         statementPdf: this.statementPdf,
         statementView: this.statementView,
+        onSent: userId
+          ? (id) =>
+              this.followUp.logContact(userId, {
+                customerId: id,
+                channel: ContactChannel.EMAIL,
+                note: "Statement emailed",
+              })
+          : undefined,
       },
       customerId,
       overrideEmail,
