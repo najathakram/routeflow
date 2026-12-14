@@ -140,6 +140,21 @@ describe("sendCustomerStatementEmail (SA-1078 PR-4)", () => {
     expect(a.findFirst.mock.calls[1][0].where).toEqual({ id: "cust-2" });
   });
 
+  it("W-1475: the body prints the rows loadTenant read, and the PDF render gets that same tenant unchanged", async () => {
+    const a = arrange();
+    const tenant = {
+      businessName: "Test Wholesale",
+      howToPay: [{ field: "payToName", label: "Pay to", value: "Acme Foods LLC" }],
+    };
+    a.deps.statementPdf.loadTenant.mockResolvedValue(tenant);
+    await sendCustomerStatementEmail(a.deps, "cust-1");
+    expect(a.send.mock.calls[0][0].text).toContain("How to pay\nPay to: Acme Foods LLC");
+    expect(a.renderCurrent.mock.calls[0][1]).toBe(tenant);
+    const b = arrange(); // the tenant has no remittance fields: nothing printed
+    await sendCustomerStatementEmail(b.deps, "cust-1");
+    expect(b.send.mock.calls[0][0].text).not.toContain("How to pay");
+  });
+
   it("E2: a typed address wins over the on-file one", async () => {
     const a = arrange();
     const res = await sendCustomerStatementEmail(a.deps, "cust-1", "billing@acme.example");
@@ -335,6 +350,21 @@ describe("buildStatementEmail (SA-1078 PR-4, W-1475 PR-B words)", () => {
     expect(m.text).toBe(
       "Statement as of Oct 31, 2026\nYou have no open balance as of Oct 31, 2026.\nThe PDF is attached. Reply to this email with any questions.",
     );
+  });
+
+  it("W-1475: the how-to-pay rows print before the PDF line, as the PDF words them; none, no block", () => {
+    const rows = [
+      { field: "payToName", label: "Pay to", value: "Acme Foods LLC" },
+      { field: "notes", label: null, value: "Thank you" },
+    ] as any;
+    const withRows = buildStatementEmail(STATEMENT, "Test Wholesale", VIEW, rows);
+    expect(withRows.text).toContain(
+      "How to pay\nPay to: Acme Foods LLC\nThank you\nThe PDF is attached.",
+    );
+    expect(withRows.html).toContain("Acme Foods LLC");
+    const without = buildStatementEmail(STATEMENT, "Test Wholesale", VIEW);
+    expect(buildStatementEmail(STATEMENT, "Test Wholesale", VIEW, []).text).toBe(without.text);
+    expect(without.text).not.toContain("How to pay");
   });
 
   it("falls back to a plain subject when the business has no name on file", () => {
