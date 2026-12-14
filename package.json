@@ -97,8 +97,8 @@
     "jscpd": "5.4.3",
     "lint-staged": "^15.2.10",
     "prettier": "^3.10.2",
-    "squawk-cli": "2.74.0",
-    "turbo": "^2.11.13",
+    "squawk-cli": "2.75.0",
+    "turbo": "^2.11.14",
     "typescript": "^5.9.3",
     "v8-to-istanbul": "^9.0.1"
   },
