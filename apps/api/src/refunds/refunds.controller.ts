@@ -36,12 +36,12 @@ export class RefundsController {
     private readonly prisma: PrismaService,
   ) {}
 
-  private async tenantOf(user: JwtPayload): Promise<string> {
+  private async tenantOf(user: JwtPayload, refusal: string): Promise<string> {
     const denied = await operatorDeniedGroups(this.prisma, user);
     if (!user.tenantId || !staffMay(user.role, "REFUND_MONEY", denied))
       throw new ForbiddenException({
         code: API_ERROR_CODES.REFUND_NOT_PERMITTED,
-        message: "You can't pay out a customer's credit.",
+        message: refusal,
       });
     return user.tenantId;
   }
@@ -53,12 +53,21 @@ export class RefundsController {
     @Body() dto: PayOutRefundDto,
     @Headers("idempotency-key") idempotencyKey: string | undefined,
   ) {
-    return this.refunds.payOut(user, await this.tenantOf(user), dto, idempotencyKey ?? "");
+    return this.refunds.payOut(
+      user,
+      await this.tenantOf(user, "You can't pay out a customer's credit."),
+      dto,
+      idempotencyKey ?? "",
+    );
   }
 
   @Post(":id/cancel")
   @Roles(UserRole.OPERATOR)
   async cancel(@CurrentUser() user: JwtPayload, @Param("id", ParseUUIDPipe) id: string) {
-    return this.refunds.cancel(user, await this.tenantOf(user), id);
+    return this.refunds.cancel(
+      user,
+      await this.tenantOf(user, "You can't cancel this refund."),
+      id,
+    );
   }
 }

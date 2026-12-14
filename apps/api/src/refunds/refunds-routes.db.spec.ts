@@ -13,7 +13,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { RefundsController } from "./refunds.controller";
 import { RefundsService } from "./refunds.service";
-import { cancelRefundInTx } from "./refund-writer";
+import { cancelRefundInTx, decideRefund } from "./refund-writer";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -50,6 +50,8 @@ describeDb("SA-1552 PR3a: pay out and cancel routes (real Postgres)", () => {
       await raw.$executeRaw`DELETE FROM "CustomerRefund" WHERE "tenantId" = ${tenantId}`;
       await raw.auditLog.deleteMany(w);
       await raw.counterDayClose.deleteMany(w);
+      await raw.counterDrawerEvent.deleteMany(w);
+      await raw.order.deleteMany(w);
       await raw.advancePayment.deleteMany(w);
       await raw.creditNote.deleteMany(w);
       await raw.customer.deleteMany(w);
@@ -193,7 +195,7 @@ describeDb("SA-1552 PR3a: pay out and cancel routes (real Postgres)", () => {
     expect(send).toHaveBeenCalledTimes(2);
     const mail = send.mock.calls[0][0];
     expect(mail.text).toMatch(
-      /paid \$40\.00 by check 1042 to acme foods from credit memo CM-1552-/,
+      /paid \$40\.00 to acme foods from credit memo CM-1552-\d+.* Paid by: Check 1042\. When: .+ \(.+\)\./,
     );
     expect(mail.delivery).toMatchObject({
       kind: "REFUND_PAID_NOTICE",
@@ -242,6 +244,94 @@ describeDb("SA-1552 PR3a: pay out and cancel routes (real Postgres)", () => {
     const ok = await payAs(w, w.admin, body(w, ap.id, { tender: "CASH", registerKey: "main" }));
     expect(ok.status).toBe("PAID");
     expect((await rows(w.tenantId))[0]).toMatchObject({ registerKey: "main", tender: "CASH" });
+  });
+
+  it("a retry with the same key after the day closed replays the stored PAID row: no 409, no second email", async () => {
+    const w = await world();
+    const ap = await advance(w);
+    const key = randomUUID();
+    const dto = body(w, ap.id, { tender: "CASH", registerKey: "main" });
+    const first = await payAs(w, w.admin, dto, key);
+    expect(send).toHaveBeenCalledTimes(2);
+    await close(w.tenantId, "main");
+    const again = await payAs(w, w.admin, dto, key);
+    expect(again).toMatchObject({ id: first.id, status: "PAID", replayed: true });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(await rows(w.tenantId)).toHaveLength(1);
+  });
+
+  it("a register is known from a past close, from a sale, or from an opening float only; an unknown key is 400", async () => {
+    const w = await world();
+    const ap = await advance(w, 100);
+    await close(w.tenantId, "till-close");
+    await raw.counterDrawerEvent.create({
+      data: {
+        tenantId: w.tenantId,
+        registerKey: "till-float",
+        windowStart: new Date(),
+        kind: "OPENING_FLOAT",
+        amount: 50,
+        byId: w.admin.sub,
+      },
+    });
+    const cu = await raw.customer.findFirstOrThrow({ where: { tenantId: w.tenantId } });
+    await raw.order.create({
+      data: {
+        tenantId: w.tenantId,
+        customerId: cu.id,
+        status: "DELIVERED",
+        counterSale: true,
+        registerKey: "till-sale",
+        subtotal: 1,
+        tax: 0,
+        total: 1,
+      } as any,
+    });
+    // a closed window refuses, so the close-known till is proven by its 409 (known) rather than a 400 (unknown)
+    const closed = await status(
+      payAs(w, w.admin, body(w, ap.id, { tender: "CASH", registerKey: "till-close", amount: 1 })),
+    );
+    expect(closed.getResponse()).toMatchObject({ code: API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED });
+    for (const registerKey of ["till-float", "till-sale"])
+      expect(
+        (await payAs(w, w.admin, body(w, ap.id, { tender: "CASH", registerKey, amount: 1 })))
+          .status,
+      ).toBe("PAID");
+    const e = await status(
+      payAs(w, w.admin, body(w, ap.id, { tender: "CASH", registerKey: "nope", amount: 1 })),
+    );
+    expect(e.getStatus()).toBe(400);
+  });
+
+  it("deciding an approval for a register whose day closed is 409 and the row stays REQUESTED", async () => {
+    const w = await world();
+    const ap = await advance(w);
+    const id = randomUUID();
+    await raw.$executeRaw`INSERT INTO "CustomerRefund" (id, "tenantId", "customerId", "updatedAt", "sourceKind", "advancePaymentId", amount, tender, status, reason, "requestedById", "requestedAt", "registerKey")
+      VALUES (${id}, ${w.tenantId}, ${w.customerId}, now(), 'ADVANCE', ${ap.id}, 40, 'CASH', 'REQUESTED', 'seed', 'u', now(), 'main')`;
+    await close(w.tenantId, "main");
+    const e: any = await decideRefund(svc, {
+      tenantId: w.tenantId,
+      refundId: id,
+      decision: "APPROVE",
+      decidedById: "boss",
+      reason: "ok",
+    }).then(
+      () => null,
+      (x) => x,
+    );
+    expect(e.getResponse()).toMatchObject({ code: API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED });
+    expect((await rows(w.tenantId))[0].status).toBe("REQUESTED");
+  });
+
+  it("a SUPER_ADMIN platform token (no tenant) gets 403 REFUND_NOT_PERMITTED", async () => {
+    const w = await world();
+    const ap = await advance(w);
+    const root = { sub: "root", role: "SUPER_ADMIN", username: "root", tenantId: null } as any;
+    const e = await status(payAs(w, root, body(w, ap.id)));
+    expect(e.getStatus()).toBe(403);
+    expect(e.getResponse()).toMatchObject({ code: API_ERROR_CODES.REFUND_NOT_PERMITTED });
+    expect(await rows(w.tenantId)).toHaveLength(0);
   });
 
   it("two staff paying the same credit at once: one wins, the other is 409, the balance is right", async () => {

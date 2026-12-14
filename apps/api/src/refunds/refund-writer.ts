@@ -146,12 +146,13 @@ async function lockSource(tx: any, i: RecordRefundInput): Promise<RefundSource> 
 /** A register has no table: it is known to a business when its till has a close or a counter sale (or is the default one). */
 async function assertRegisterOfTenant(tx: any, tenantId: string, key: string): Promise<void> {
   if (key === COUNTER_DEFAULT_REGISTER) return;
+  const where = { tenantId, registerKey: key };
+  const select = { id: true };
+  // Cheapest first: the drawer events (an opening float counts), then past closes, then sales.
   const known =
-    (await tx.counterDayClose.findFirst({
-      where: { tenantId, registerKey: key },
-      select: { id: true },
-    })) ||
-    (await tx.order.findFirst({ where: { tenantId, registerKey: key }, select: { id: true } }));
+    (await tx.counterDrawerEvent.findFirst({ where, select })) ||
+    (await tx.counterDayClose.findFirst({ where, select })) ||
+    (await tx.order.findFirst({ where, select }));
   if (!known)
     throw new BadRequestException({
       code: API_ERROR_CODES.REFUND_REGISTER_UNKNOWN,
@@ -232,6 +233,21 @@ async function payOutInTx(
   return { id: row.id, status: "PAID", amount, replayed: false };
 }
 
+/** The stored row of a same-key retry, or the 409 when the body differs. */
+function replayOf(prior: any, requestHash: string): RefundResult {
+  if (!prior || prior.requestHash !== requestHash)
+    throw new ConflictException({
+      code: IDEMPOTENCY_KEY_CONFLICT,
+      message: "This Idempotency-Key was used for a different payout. Nothing was changed.",
+    });
+  return {
+    id: prior.id,
+    status: prior.status,
+    amount: roundMoney(Number(prior.amount)),
+    replayed: true,
+  };
+}
+
 /**
  * Pay out or request a refund of one credit, inside the caller's transaction (see the order above). Returns the stored
  * row's id and state; a same-key retry with the same body returns it again with `replayed`, a different body is a 409
@@ -239,8 +255,12 @@ async function payOutInTx(
  */
 export async function recordRefundInTx(tx: any, input: RecordRefundInput): Promise<RefundResult> {
   validate(input);
+  if (input.registerKey) await lockCounterClose(tx, input.tenantId, input.registerKey);
+  const requestHash = hashOf(input);
+  // A retry replays the stored row BEFORE any check that today's state could fail (a day closed, a credit moved since).
+  const stored = await readRefundByKey(tx, input.tenantId, input.idempotencyKey);
+  if (stored) return replayOf(stored, requestHash);
   if (input.registerKey) {
-    await lockCounterClose(tx, input.tenantId, input.registerKey);
     await assertRegisterOfTenant(tx, input.tenantId, input.registerKey);
     await assertCounterWindowOpen(tx, input.tenantId, input.registerKey, await dbClockNow(tx));
   }
@@ -248,7 +268,6 @@ export async function recordRefundInTx(tx: any, input: RecordRefundInput): Promi
   const now = await dbClockNow(tx);
   const amount = roundMoney(input.amount);
   const id = randomUUID();
-  const requestHash = hashOf(input);
   const claimed = await tx.customerRefund.createMany({
     skipDuplicates: true,
     data: [
@@ -276,18 +295,7 @@ export async function recordRefundInTx(tx: any, input: RecordRefundInput): Promi
     ],
   });
   if (claimed.count !== 1) {
-    const prior = await readRefundByKey(tx, input.tenantId, input.idempotencyKey);
-    if (!prior || prior.requestHash !== requestHash)
-      throw new ConflictException({
-        code: IDEMPOTENCY_KEY_CONFLICT,
-        message: "This Idempotency-Key was used for a different payout. Nothing was changed.",
-      });
-    return {
-      id: prior.id,
-      status: prior.status,
-      amount: roundMoney(Number(prior.amount)),
-      replayed: true,
-    };
+    return replayOf(await readRefundByKey(tx, input.tenantId, input.idempotencyKey), requestHash);
   }
   const source = await lockSource(tx, input);
   const { needsApproval } = await assertRefundEligible(tx, { source, amount, now });
