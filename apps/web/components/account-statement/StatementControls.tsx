@@ -4,7 +4,7 @@ import * as React from "react";
 import type { StatementKind, StatementOptions, StatementViewDto } from "@routeflow/types";
 import { Button, Input, cn } from "@routeflow/ui/web";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
-import { SECTION_WORDS } from "@/lib/account-statement-display";
+import { sectionTitle } from "@/lib/account-statement-display";
 
 /** W-1990: what the controls hold. Each kind keeps its own days, so switching back and forth loses nothing. */
 export interface StatementControlState {
@@ -44,6 +44,7 @@ export function StatementControls({
   today,
   shown,
   problem,
+  problemOn,
 }: {
   state: StatementControlState;
   onChange: (s: StatementControlState) => void;
@@ -52,6 +53,8 @@ export function StatementControls({
   /** the days the server resolved (period defaults), shown while a field is untouched */
   shown?: StatementViewDto;
   problem: string | null;
+  /** a period too long or inverted is the From field's; every other refusal is the end day's */
+  problemOn: "from" | "to";
 }) {
   const set = (patch: Partial<StatementControlState>) => onChange({ ...state, ...patch });
   const isDefault = !state.asOf && !state.from && !state.to && state.kind === "OPEN";
@@ -98,6 +101,7 @@ export function StatementControls({
             label="From"
             max={today}
             value={state.from ?? shown?.from ?? ""}
+            error={problemOn === "from" ? (problem ?? undefined) : undefined}
             onChange={(e) => set({ from: e.target.value })}
           />
           <Input
@@ -105,7 +109,7 @@ export function StatementControls({
             label="To"
             max={today}
             value={state.to ?? shown?.to ?? ""}
-            error={problem ?? undefined}
+            error={problemOn === "to" ? (problem ?? undefined) : undefined}
             onChange={(e) => set({ to: e.target.value })}
           />
         </div>
@@ -114,11 +118,23 @@ export function StatementControls({
   );
 }
 
-function Line({ label, value }: { label: string; value: number }) {
+function Line({
+  label,
+  value,
+  minus,
+  danger,
+}: {
+  label: string;
+  value: number;
+  minus?: boolean;
+  danger?: boolean;
+}) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-sm">
       <dt className="text-navy/70">{label}</dt>
-      <dd className="font-medium tabular-nums text-navy">{fmt(value)}</dd>
+      <dd className={cn("font-medium tabular-nums", danger ? "text-danger" : "text-navy")}>
+        {minus && value > 0 ? `-${fmt(value)}` : fmt(value)}
+      </dd>
     </div>
   );
 }
@@ -127,10 +143,15 @@ function Line({ label, value }: { label: string; value: number }) {
 export function StatementViewBody({
   customer,
   view,
+  creditAvailable,
+  today,
   linkInvoice,
 }: {
   customer: string;
   view: StatementViewDto;
+  /** the document's credit on account, as of `today` (never taken off the balance) */
+  creditAvailable: number;
+  today: string;
   linkInvoice: (id: string, number: string) => React.ReactNode;
 }) {
   const period =
@@ -145,8 +166,21 @@ export function StatementViewBody({
       <dl className="space-y-1.5 rounded-lg border border-surface-border px-4 py-3">
         {view.ledger && <Line label="Opening balance" value={view.ledger.opening} />}
         {view.ledger && <Line label="Invoiced" value={view.ledger.charges} />}
-        {view.ledger && <Line label="Payments" value={view.ledger.payments} />}
-        {view.ledger && <Line label="Credits" value={view.ledger.credits} />}
+        {view.ledger && <Line label="Payments" value={view.ledger.payments} minus />}
+        {view.ledger && <Line label="Credits" value={view.ledger.credits} minus />}
+        {view.ledger && view.ledger.adjustments.returnedPayments > 0 && (
+          <Line label="Returned payments" value={view.ledger.adjustments.returnedPayments} />
+        )}
+        {view.ledger && view.ledger.adjustments.writtenOff > 0 && (
+          <Line
+            label="Written off or marked paid"
+            value={view.ledger.adjustments.writtenOff}
+            minus
+          />
+        )}
+        {view.ledger && view.ledger.adjustments.overpaid > 0 && (
+          <Line label="Overpaid" value={view.ledger.adjustments.overpaid} />
+        )}
         <div className="flex items-baseline justify-between gap-3">
           <dt className="text-sm font-semibold text-navy">
             {view.ledger ? "Closing balance" : "Open balance"}
@@ -162,14 +196,32 @@ export function StatementViewBody({
           </dd>
         </div>
       </dl>
+      {(view.overdue > 0 || view.overpaid > 0 || creditAvailable > 0) && (
+        <dl className="space-y-1.5 rounded-lg border border-surface-border px-4 py-3">
+          {view.overdue > 0 && <Line label="Overdue" value={view.overdue} danger />}
+          {view.overpaid > 0 && <Line label="Overpaid, shown as credit" value={view.overpaid} />}
+          {creditAvailable > 0 && (
+            <Line
+              label={`Credit on account on ${fmtCalendarDate(today)}`}
+              value={creditAvailable}
+            />
+          )}
+        </dl>
+      )}
       {view.sections.length === 0 && (
         <p className="text-sm text-navy/70" data-testid="account-statement-none">
           {view.kind === "ACTIVITY" ? "No invoices in this period." : "No open invoices"}
         </p>
       )}
       {view.sections.map((s) => (
-        <section key={s.key} aria-label={SECTION_WORDS[s.key]} data-testid="statement-section">
-          <h3 className="mb-1 text-sm font-semibold text-navy">{SECTION_WORDS[s.key]}</h3>
+        <section
+          key={s.key}
+          aria-label={sectionTitle(s.key, view.from, view.grouping)}
+          data-testid="statement-section"
+        >
+          <h3 className="mb-1 text-sm font-semibold text-navy">
+            {sectionTitle(s.key, view.from, view.grouping)}
+          </h3>
           <table className="w-full text-xs">
             <thead>
               <tr className="text-left font-semibold uppercase tracking-wider text-navy/70">

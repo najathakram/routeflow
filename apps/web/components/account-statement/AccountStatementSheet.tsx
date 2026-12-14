@@ -35,9 +35,13 @@ const REFUSAL_COPY: Record<string, string> = {
   [API_ERROR_CODES.STATEMENT_OPTION_MISMATCH]: "Those dates don't fit this statement type.",
 };
 
-function refusalOf(e: unknown): string | null {
+function refusalOf(e: unknown): { text: string; on: "from" | "to" } | null {
   const code = (e as { response?: { data?: { code?: string } } })?.response?.data?.code;
-  return (code && REFUSAL_COPY[code]) || null;
+  if (!code || !REFUSAL_COPY[code]) return null;
+  const onFrom =
+    code === API_ERROR_CODES.STATEMENT_RANGE_INVERTED ||
+    code === API_ERROR_CODES.STATEMENT_RANGE_TOO_LONG;
+  return { text: REFUSAL_COPY[code], on: onFrom ? "from" : "to" };
 }
 
 /** The sheet rests on the right from 768 and fills the screen at 390 (AddFullAddressSheet's side-sheet form). */
@@ -315,17 +319,21 @@ export function AccountStatementSheet({
   const options = React.useMemo(() => optionsOf(controls), [controls]);
   const q = useAccountStatement(customerId, open && !dayProblem, options);
   if (q.data) today.current = q.data.asOf;
-  const refusal = dayProblem ?? refusalOf(q.error);
+  const server = refusalOf(q.error);
+  const refusal = dayProblem ?? server?.text ?? null;
   // U9: a sheet that read a fresher figure leaves the figures behind it fresh too, and the next open reads again
   const qc = useQueryClient();
   const loaded = React.useRef(false);
   React.useEffect(() => {
     if (open && q.data) loaded.current = true;
   }, [open, q.data]);
+  // closed with no read answered (every read failed) still starts the next open at today's open balance
+  React.useEffect(() => {
+    if (!open) setControls(DEFAULT_CONTROLS);
+  }, [open]);
   React.useEffect(() => {
     if (open || !loaded.current) return;
     loaded.current = false;
-    setControls(DEFAULT_CONTROLS);
     const own = accountStatementKey(customerId);
     void qc.invalidateQueries({
       queryKey: ["customers", customerId],
@@ -354,6 +362,7 @@ export function AccountStatementSheet({
           today={today.current}
           shown={q.data?.statement}
           problem={refusal}
+          problemOn={dayProblem ? "to" : (server?.on ?? "to")}
         />
       }
       footer={
@@ -439,6 +448,8 @@ export function StatementSheetFrame({
             <StatementViewBody
               customer={q.data.customer.businessName}
               view={q.data.statement}
+              creditAvailable={q.data.creditAvailable}
+              today={q.data.asOf}
               linkInvoice={(id, number) => (
                 <InvoiceNumber id={id} number={number} link={linkInvoices} />
               )}

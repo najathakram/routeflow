@@ -38,7 +38,15 @@ const activity: AccountStatement = {
     grouping: "status",
     totalDue: 50,
     overdue: 0,
-    ledger: { opening: 10, closing: 50, charges: 60, payments: 20, credits: 0 },
+    overpaid: 0,
+    ledger: {
+      opening: 10,
+      closing: 50,
+      charges: 60,
+      payments: 20,
+      credits: 0,
+      adjustments: { returnedPayments: 0, writtenOff: 0, overpaid: 0 },
+    },
     sections: [
       {
         key: "unpaid",
@@ -58,16 +66,18 @@ const activity: AccountStatement = {
   },
 };
 
+let shownActivity: AccountStatement = activity;
 let refuse: { code: string; message: string } | null = null;
 beforeEach(() => {
   refuse = null;
+  shownActivity = activity;
   mockGet.mockReset();
   mockPost.mockReset();
   mockPost.mockResolvedValue({ data: { success: true, sentTo: "ap@acme.test" } });
   mockGet.mockImplementation((url: string, cfg?: { params?: { kind?: string } }) => {
     if (url === "/customers/c1/account-statement") {
       if (refuse) return Promise.reject({ response: { status: 400, data: refuse } });
-      return Promise.resolve({ data: cfg?.params?.kind === "ACTIVITY" ? activity : base });
+      return Promise.resolve({ data: cfg?.params?.kind === "ACTIVITY" ? shownActivity : base });
     }
     return Promise.resolve({ data: { url: "https://x.test/s.pdf" } });
   });
@@ -133,5 +143,98 @@ describe("statement controls", () => {
     await user.click(screen.getByTestId("statement-reset"));
     expect(await screen.findByTestId("account-statement-body")).toBeInTheDocument();
     expect(screen.queryByTestId("statement-reset")).toBeNull();
+  });
+});
+
+const withLedger = (
+  ledger: Partial<NonNullable<NonNullable<AccountStatement["statement"]>["ledger"]>>,
+  rest: Partial<NonNullable<AccountStatement["statement"]>> = {},
+  doc: Partial<AccountStatement> = {},
+): AccountStatement => ({
+  ...activity,
+  ...doc,
+  statement: {
+    ...activity.statement!,
+    ...rest,
+    ledger: { ...activity.statement!.ledger!, ...ledger },
+  },
+});
+
+describe("statement controls: the Activity summary adds up", () => {
+  const go = async () => {
+    const user = await openSheet();
+    await user.click(screen.getByRole("button", { name: "Activity" }));
+    return screen.findByTestId("account-statement-view");
+  };
+
+  it("shows a write-off as its own line: opening 100, written off 30, closing 70", async () => {
+    shownActivity = withLedger(
+      {
+        opening: 100,
+        charges: 0,
+        payments: 0,
+        closing: 70,
+        adjustments: { returnedPayments: 0, writtenOff: 30, overpaid: 0 },
+      },
+      { totalDue: 70, sections: [] },
+    );
+    const view = await go();
+    expect(within(view).getByText("Written off or marked paid").parentElement).toHaveTextContent(
+      "-$30.00",
+    );
+    expect(within(view).getByTestId("account-statement-open-balance")).toHaveTextContent("$70.00");
+    expect(within(view).queryByText("Returned payments")).toBeNull();
+  });
+
+  it("shows a returned payment line", async () => {
+    shownActivity = withLedger({
+      opening: 0,
+      charges: 0,
+      payments: 0,
+      closing: 100,
+      adjustments: { returnedPayments: 100, writtenOff: 0, overpaid: 0 },
+    });
+    const view = await go();
+    expect(within(view).getByText("Returned payments").parentElement).toHaveTextContent("$100.00");
+  });
+
+  it("shows Overdue and the credit on account beside the balance, and an aging period's section words", async () => {
+    shownActivity = withLedger(
+      { adjustments: { returnedPayments: 0, writtenOff: 0, overpaid: 20 } },
+      {
+        overdue: 25,
+        overpaid: 20,
+        grouping: "aging",
+        sections: [
+          { key: "paid", rows: [], totals: { original: 0, paid: 0, remaining: 0 } },
+          { key: "open_before", rows: [], totals: { original: 0, paid: 0, remaining: 0 } },
+        ],
+      },
+      { creditAvailable: 200 },
+    );
+    const view = await go();
+    expect(within(view).getByText("Overdue").parentElement).toHaveTextContent("$25.00");
+    expect(within(view).getByText("Overpaid, shown as credit").parentElement).toHaveTextContent(
+      "$20.00",
+    );
+    expect(within(view).getByText(/Credit on account on/).parentElement).toHaveTextContent(
+      "$200.00",
+    );
+    expect(within(view).getByText("Paid in this period")).toBeInTheDocument();
+    expect(within(view).getByText("Open from before Oct 1, 2026")).toBeInTheDocument();
+  });
+
+  it("a refused period shows under From, hides Print and Email, and closing resets the controls", async () => {
+    const user = await openSheet();
+    refuse = { code: "STATEMENT_RANGE_INVERTED", message: "x" };
+    await user.click(screen.getByRole("button", { name: "Activity" }));
+    const msg = await screen.findByText("The start date must be on or before the end date.");
+    expect(screen.getByLabelText("From")).toHaveAccessibleDescription(msg.textContent ?? "");
+    expect(screen.queryByTestId("statement-print")).toBeNull();
+    expect(screen.queryByTestId("statement-email")).toBeNull();
+    await user.keyboard("{Escape}");
+    refuse = null;
+    await user.click(screen.getByTestId("open-balance-button"));
+    expect(await screen.findByTestId("account-statement-body")).toBeInTheDocument();
   });
 });
