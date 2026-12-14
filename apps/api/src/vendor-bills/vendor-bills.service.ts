@@ -2072,6 +2072,15 @@ export class VendorBillsService {
     return { gapsDetected, landedCostUnplaceable };
   }
 
+  /**
+   * SA-1540 A3 D4: a bill on a PO with a posted landed charge may not be reverted or voided (409 PO_HAS_POSTED_CHARGES).
+   * Call after the bill lock: the guard takes the PO lock, so the order stays VendorBill -> PurchaseOrder -> products.
+   */
+  private async assertBillPoHasNoPostedCharges(tx: any, bill: { purchaseOrderId: string | null }) {
+    if (!bill.purchaseOrderId) return;
+    await assertPoHasNoPostedCharges(tx, this.prisma.getTenantId() as string, bill.purchaseOrderId);
+  }
+
   async revertToDraft(id: string, performedById?: string) {
     const bill = await this.prisma.forTenant().vendorBill.findUnique({
       where: { id },
@@ -2101,14 +2110,7 @@ export class VendorBillsService {
     const runBody = async (tx: any) => {
       await setStockLockTimeout(tx); // SA-767 R6: bound the bill row lock wait too
       await this.lockBillAndAssertReceiptState(tx, bill, true);
-      if (bill.purchaseOrderId) {
-        // SA-1540 A3 D4: PO lock after the bill lock; a posted landed charge blocks the revert.
-        await assertPoHasNoPostedCharges(
-          tx,
-          this.prisma.getTenantId() as string,
-          bill.purchaseOrderId,
-        );
-      }
+      await this.assertBillPoHasNoPostedCharges(tx, bill);
       // B285: the reversal below read-modify-writes the product's average — lock it first.
       await this.inventory.lockProducts(tx, this.productIdsOf(bill.items));
       const rev = await this.appendBillReversals(tx, bill, performedById, "reverted to draft");
@@ -2344,6 +2346,19 @@ export class VendorBillsService {
     return { left, unmatched: strays };
   }
 
+  /** The void itself, shared by both voidBill branches: refund drawn supplier credits, mark the bill VOID, release its PO. */
+  private async markBillVoid(tx: any, bill: any, actor: ReturnType<typeof staffActor>) {
+    const refunded = await this.refundDrawnSupplierCredits(tx, bill.id, actor);
+    return tx.vendorBill.update({
+      where: { id: bill.id },
+      data: {
+        status: "VOID" as any,
+        ...this.totalPaidAfterRefund(bill, refunded),
+        ...(await this.unlinkPurchaseOrderOnVoid(tx, bill)),
+      },
+    });
+  }
+
   async voidBill(id: string, performedById?: string) {
     const bill = await this.prisma.forTenant().vendorBill.findUnique({
       where: { id },
@@ -2383,29 +2398,14 @@ export class VendorBillsService {
         await setStockLockTimeout(tx); // SA-767 R6: bound the bill row lock wait too
         await this.lockBillAndAssertReceiptState(tx, bill, true);
         await assertBillHasNoLiveCharges(tx, this.prisma.getTenantId() as string, id); // W-1483 P4a-2
-        if (bill.purchaseOrderId) {
-          // SA-1540 A3 D4: this branch is PO-less today (needsReversal); the guard keeps it so if that changes.
-          await assertPoHasNoPostedCharges(
-            tx,
-            this.prisma.getTenantId() as string,
-            bill.purchaseOrderId,
-          );
-        }
+        await this.assertBillPoHasNoPostedCharges(tx, bill); // PO-less today (needsReversal); kept if that changes
         await this.inventory.lockProducts(tx, this.productIdsOf(bill.items));
         // B846 sibling (SA-808 §5): the same append-only reversal revertToDraft writes — one signed
         // PURCHASE row per live receipt row, dated by documentStockDate (the tobacco filing sums
         // PURCHASE rows, so an ADJUSTMENT left the voided purchase counted), lots by full tuple.
         const rev = await this.appendBillReversals(tx, bill, performedById, "voided");
 
-        const refunded = await this.refundDrawnSupplierCredits(tx, id, actor);
-        const voided = await tx.vendorBill.update({
-          where: { id },
-          data: {
-            status: "VOID" as any,
-            ...this.totalPaidAfterRefund(bill, refunded),
-            ...(await this.unlinkPurchaseOrderOnVoid(tx, bill)),
-          },
-        });
+        const voided = await this.markBillVoid(tx, bill, actor);
         await auditVoid(tx, voided);
         return { voided, ...rev };
       };
@@ -2429,23 +2429,8 @@ export class VendorBillsService {
       // stock on a VOID bill (nothing here reverses it) — lock and re-check like the branch above.
       await this.lockBillAndAssertReceiptState(tx, bill, true);
       await assertBillHasNoLiveCharges(tx, this.prisma.getTenantId() as string, id); // W-1483 P4a-2
-      if (bill.purchaseOrderId) {
-        // SA-1540 A3 D4: voiding the merchandise bill releases the PO for edits; not while a charge is posted.
-        await assertPoHasNoPostedCharges(
-          tx,
-          this.prisma.getTenantId() as string,
-          bill.purchaseOrderId,
-        );
-      }
-      const refunded = await this.refundDrawnSupplierCredits(tx, id, actor);
-      const voided = await tx.vendorBill.update({
-        where: { id },
-        data: {
-          status: "VOID" as any,
-          ...this.totalPaidAfterRefund(bill, refunded),
-          ...(await this.unlinkPurchaseOrderOnVoid(tx, bill)),
-        },
-      });
+      await this.assertBillPoHasNoPostedCharges(tx, bill);
+      const voided = await this.markBillVoid(tx, bill, actor);
       await auditVoid(tx, voided);
       return voided;
     });

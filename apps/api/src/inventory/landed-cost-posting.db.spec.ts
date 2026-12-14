@@ -316,7 +316,7 @@ describeDb("W-1483 P4b-2: landed-cost posting core (real Postgres)", () => {
     const now = new Date("2026-03-03T17:00:00Z");
     const b = landedPostingBoundary(now, CHICAGO);
     const at = await prisma.$transaction((tx) =>
-      sameDayReceipt(tx, [s.productId], b.ledgerAt, now),
+      sameDayReceipt(tx, s.tenantId, [s.productId], b.ledgerAt, now),
     );
     expect(at.get(s.productId)).toEqual(now);
     await post(s, s.charge, at.get(s.productId) as Date);

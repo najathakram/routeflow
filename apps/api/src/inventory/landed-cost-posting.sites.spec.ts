@@ -7,7 +7,8 @@ import { join, relative } from "path";
  * and the merchandise-bill void, calls `assertPoHasNoPostedCharges` (409 PO_HAS_POSTED_CHARGES, under the PO lock).
  */
 const SRC = join(__dirname, "..");
-const GUARD = "assertPoHasNoPostedCharges(";
+/** The guard, or the bill service's one wrapper around it (R-3311 new-clones: one helper, not three blocks). */
+const GUARD = /\bassert(?:Bill)?PoHasNoPostedCharges\(/;
 const WRITERS = /\b(reversePoReceipts|appendBillReversals)\(/;
 
 function walk(dir: string): string[] {
@@ -39,7 +40,7 @@ const count = (s: string, needle: string | RegExp) =>
 function unguarded(src: string): string[] {
   return [...methods(src)]
     .filter(([, body]) => !new RegExp(`^ {2}(?:private )?async ${WRITERS.source}`).test(body))
-    .filter(([, body]) => count(body, GUARD) < count(body, WRITERS.source))
+    .filter(([, body]) => count(body, GUARD) < count(body, WRITERS))
     .map(([name]) => name);
 }
 
@@ -59,7 +60,7 @@ describe("SA-1540 A3 D4: PO_HAS_POSTED_CHARGES sites", () => {
   ])("T11 %s %s calls the guard (wrong: the change is saved under a live posting)", (file, fn) => {
     const body = methods(readFileSync(join(SRC, file), "utf8")).get(fn);
     expect(body).toBeDefined();
-    expect(body).toContain(GUARD);
+    expect(body).toMatch(GUARD);
   });
 
   it("every method that calls a compensating-PURCHASE writer calls the guard too", () => {

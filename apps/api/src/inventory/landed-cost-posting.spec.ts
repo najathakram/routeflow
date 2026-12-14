@@ -58,7 +58,13 @@ describe("sameDayReceipt (D2 option B, owner 2026-12-13)", () => {
 
   it("T10B: a product with a PURCHASE row in (E, now] reads and posts at now; the others stay at E", async () => {
     const groupBy = jest.fn().mockResolvedValue([{ productId: "p1" }]);
-    const at = await sameDayReceipt({ stockMovement: { groupBy } } as never, ["p1", "p2"], E, now);
+    const at = await sameDayReceipt(
+      { stockMovement: { groupBy } } as never,
+      "t1",
+      ["p1", "p2"],
+      E,
+      now,
+    );
     expect(at.get("p1")).toEqual(now); // wrong: E, so the receipt is not in stock at E (EXPENSED_NO_STOCK)
     expect(at.get("p2")).toEqual(E);
     expect(groupBy.mock.calls[0][0].where).toMatchObject({
@@ -69,7 +75,13 @@ describe("sameDayReceipt (D2 option B, owner 2026-12-13)", () => {
 
   it("E = now (east of UTC): nothing can lie in (E, now], so nothing is read", async () => {
     const groupBy = jest.fn();
-    const at = await sameDayReceipt({ stockMovement: { groupBy } } as never, ["p1"], now, now);
+    const at = await sameDayReceipt(
+      { stockMovement: { groupBy } } as never,
+      "t1",
+      ["p1"],
+      now,
+      now,
+    );
     expect(at.get("p1")).toEqual(now);
     expect(groupBy).not.toHaveBeenCalled();
   });

@@ -50,6 +50,7 @@ export function landedPostingBoundary(now: Date, zone: string | null | undefined
  */
 export async function sameDayReceipt(
   tx: Pick<Tx, "stockMovement">,
+  tenantId: string,
   productIds: string[],
   ledgerAt: Date,
   now: Date,
@@ -59,6 +60,7 @@ export async function sameDayReceipt(
   const hits = await tx.stockMovement.groupBy({
     by: ["productId"],
     where: {
+      tenantId,
       productId: { in: productIds },
       type: MovementType.PURCHASE,
       effectiveAt: { gt: ledgerAt, lte: now },
@@ -298,7 +300,7 @@ async function readAt(
     openOrderPieces += Math.max(0, out - (invoiced.get(orderId) ?? 0));
 
   const items = await tx.purchaseOrderItem.findMany({
-    where: { poId: po.id, productId },
+    where: { tenantId, poId: po.id, productId },
     select: {
       id: true,
       qtyReceived: true,
@@ -448,7 +450,8 @@ export async function postLandedProduct(
   );
 
   // The ledger part not placed (a floored reversal, or M2) moves its toStock share, toStock x excess / value, to toCogs,
-  // line by line. The rest of the excess is the k gross-up, not money. Each line still sums to allocated.
+  // line by line. The rest of the excess is the k gross-up, not money. Each line still sums to allocated. With NO row
+  // (M2, or a reversal floored to 0) no average moves, so toOpenOrders goes to toCogs too: R8, as splitLandedShare (N1).
   const totalToStock = plan.lines.reduce((a, l) => a + cents(l.toStock), 0);
   let left =
     excess === 0 ? 0 : cents(roundMoney((dollars(totalToStock) * excess) / plan.costValue));
@@ -456,6 +459,7 @@ export async function postLandedProduct(
     const own = cents(l.toStock);
     const moved = left < 0 ? Math.max(left, Math.min(0, own)) : Math.min(left, Math.max(0, own));
     left -= moved;
+    const openMoved = row ? 0 : cents(l.toOpenOrders);
     return {
       id: randomUUID(),
       tenantId,
@@ -463,8 +467,8 @@ export async function postLandedProduct(
       productId,
       allocated: l.allocated,
       toStock: dollars(cents(l.toStock) - moved),
-      toOpenOrders: l.toOpenOrders,
-      toCogs: dollars(cents(l.toCogs) + moved),
+      toOpenOrders: dollars(cents(l.toOpenOrders) - openMoved),
+      toCogs: dollars(cents(l.toCogs) + moved + openMoved),
       received: l.received,
       inStock: facts.inStock,
       openOrderPieces: facts.openOrderPieces,
