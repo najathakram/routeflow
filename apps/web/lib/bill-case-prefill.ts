@@ -1,0 +1,84 @@
+/**
+ * A picked product's case size and case cost for a bill line. `averageCost` is per PIECE and a boxed
+ * product's bill line is priced per CASE, so the case cost is average x pieces per box (receive() divides
+ * it back by the pack). Null when the product has no case size: the caller keeps the line as it is.
+ */
+export function caseCostPrefill(p: {
+  averageCost?: string | number | null;
+  standardCost?: string | number | null;
+  unitsPerBox?: number | null;
+}): { packSize: number; unitCost: string } | null {
+  const upb = Math.trunc(Number(p.unitsPerBox ?? 0));
+  if (!(upb > 1)) return null;
+  const perPiece = Number(p.averageCost ?? p.standardCost ?? 0);
+  return { packSize: upb, unitCost: perPiece > 0 ? (perPiece * upb).toFixed(4) : "" };
+}
+
+/**
+ * Prefill for a product picked on a bill line: COST-side truth, never the selling price. A row the
+ * operator touched (typed a cost or Pcs/case, or loaded from a saved bill) keeps its own cost and pack
+ * and changes only the product, so a cost is never re-read in another unit. An untouched row takes the
+ * product's fill in full: pack and cost together, a blank pack for a 1-per-box product (W-2135 S3).
+ */
+export function linePrefillFor(
+  p: { id: string; name: string } & Parameters<typeof caseCostPrefill>[0],
+  row: { touched?: boolean },
+): { productId: string; description: string; packSize?: string; unitCost?: string } {
+  const patch = { productId: p.id, description: p.name };
+  if (row.touched) return patch;
+  const boxed = caseCostPrefill(p);
+  const piece = pieceCost(p);
+  return {
+    ...patch,
+    packSize: boxed ? String(boxed.packSize) : "",
+    unitCost: boxed?.unitCost ?? piece,
+  };
+}
+
+/** Per-piece average (standard cost when there is none), 4 places, or "". */
+const pieceCost = (p: Parameters<typeof caseCostPrefill>[0]) => {
+  const n = Number(p.averageCost ?? p.standardCost ?? 0);
+  return n > 0 ? n.toFixed(4) : "";
+};
+
+/**
+ * The New-bill line update for a picked or just-created product, through `linePrefillFor`. A line that
+ * states its own unit (a PO lot) starts over: its label, pack and cost belonged to the old product.
+ */
+export function pickLineUpdate(
+  p: { id: string; name: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
+  row: { touched?: boolean; unitLabel?: string },
+): { productId: string; description: string; unit: string; unitCost?: string; packSize?: number } {
+  const patch = linePrefillFor(p, { touched: row.touched && !row.unitLabel });
+  const { packSize, ...rest } = patch;
+  return {
+    ...rest,
+    unit: p.unit,
+    ...("packSize" in patch ? { packSize: packSize ? Number(packSize) : undefined } : {}),
+  };
+}
+
+/**
+ * A scanned product on the New bill: a distinct piece code adds a piece line; a case code or a shared code
+ * adds a case line (a picker tap). A scan counts up only a line of the same unit (`existing`, else -1);
+ * another unit is a new line (`fresh`).
+ */
+export function scanTarget(
+  p: { id: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
+  rows: Array<{ productId: string; packSize?: number; unitLabel?: string }>,
+) {
+  const levels = (p as { scanMatch?: { levels?: string[] } }).scanMatch?.levels ?? [];
+  const boxed = levels.includes("UNIT") && !levels.includes("BOX") ? null : caseCostPrefill(p);
+  const pack = boxed?.packSize ?? 1;
+  const existing = rows.findIndex(
+    (r) => r.productId === p.id && !r.unitLabel && Math.max(1, r.packSize ?? 1) === pack,
+  );
+
+  const fresh = {
+    unit: p.unit,
+    qty: "1",
+    unitCost: boxed?.unitCost ?? pieceCost(p),
+    ...(boxed ? { packSize: boxed.packSize } : {}),
+  };
+  return { existing, fresh };
+}

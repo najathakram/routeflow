@@ -50,6 +50,7 @@ import {
   usePurchaseOrder,
   usePurchaseOrders,
 } from "@/lib/api/inventory";
+import { pickLineUpdate, scanTarget } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
 import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
@@ -94,7 +95,7 @@ import {
   PAYMENT_METHOD_LABELS,
   paymentMethodLabel,
 } from "@/lib/payment-methods";
-import { addDays, roundMoney } from "@routeflow/pricing";
+import { DEFAULT_PACK_LABEL, addDays, billLineUnit, roundMoney } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -225,6 +226,8 @@ function addBillDaysIso(iso: string, days: number): string {
 // ─── Line item row ─────────────────────────────────────────────────────────────
 
 interface LineItemRow {
+  /** The operator typed the cost or Pcs/case: a re-pick keeps both. */
+  touched?: boolean;
   productId: string;
   description: string;
   unit: string;
@@ -234,6 +237,12 @@ interface LineItemRow {
   packSize?: number;
   unitLabel?: string;
 }
+
+/** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
+const qtyUnitWord = (row: LineItemRow) => {
+  const u = billLineUnit(row);
+  return u.boxed && !u.stated ? DEFAULT_PACK_LABEL : row.unit;
+};
 
 const emptyLineItem = (): LineItemRow => ({
   productId: "",
@@ -397,7 +406,7 @@ function CreateBillModal({
         scheduleScannerRefocus(scanInputRef, 50);
         return;
       }
-      const existing = lineItemsRef.current.findIndex((li) => li.productId === product!.id);
+      const { existing, fresh } = scanTarget(product, lineItemsRef.current);
       if (existing >= 0) {
         setLineItems((prev) =>
           prev.map((li, i) =>
@@ -405,13 +414,7 @@ function CreateBillModal({
           ),
         );
       } else {
-        const newItem: LineItemRow = {
-          productId: product.id,
-          description: product.name,
-          unit: product.unit,
-          qty: "1",
-          unitCost: product.averageCost ? String(parseFloat(product.averageCost).toFixed(4)) : "",
-        };
+        const newItem: LineItemRow = { productId: product.id, description: product.name, ...fresh };
         setLineItems((prev) => {
           // Replace a single empty item if present
           if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
@@ -515,7 +518,7 @@ function CreateBillModal({
         const swapped = updates.productId !== undefined && updates.productId !== row.productId;
         return {
           ...row,
-          ...(swapped ? { packSize: undefined, unitLabel: undefined } : {}),
+          ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
           ...updates,
         };
       }),
@@ -832,10 +835,10 @@ function CreateBillModal({
                       <p className="mt-1 text-xs text-danger">{errors[`desc_${i}`]}</p>
                     )}
                   </div>
-                  <div className="grid grid-cols-[1fr_1fr_32px] gap-2 items-end">
+                  <div className="grid grid-cols-[1fr_72px_1fr_32px] gap-2 items-end">
                     <div>
                       <label className="mb-1 block text-xs text-navy/70">
-                        Qty {row.unit ? `(${row.unit})` : ""}
+                        Qty {qtyUnitWord(row) ? `(${qtyUnitWord(row)})` : ""}
                       </label>
                       <input
                         type="number"
@@ -851,8 +854,40 @@ function CreateBillModal({
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs text-navy/70">Unit Cost ($)</label>
+                      <label htmlFor={`vb-pack-${i}`} className="mb-1 block text-xs text-navy/70">
+                        Pcs/case
+                      </label>
                       <input
+                        id={`vb-pack-${i}`}
+                        type="number"
+                        min="1"
+                        step="1"
+                        placeholder="—"
+                        title="Units per case. Leave blank when the line is priced per unit."
+                        value={row.packSize ?? ""}
+                        disabled={Boolean(row.unitLabel)}
+                        onChange={(e) =>
+                          updateLineItem(i, {
+                            touched: true,
+                            packSize:
+                              Number(e.target.value) >= 1
+                                ? Math.trunc(Number(e.target.value))
+                                : undefined,
+                          })
+                        }
+                        className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`vb-cost-${i}`} className="mb-1 block text-xs text-navy/70">
+                        {billLineUnit(row).stated
+                          ? "Price ($)"
+                          : billLineUnit(row).boxed
+                            ? "Case Cost ($)"
+                            : "Unit Cost ($)"}
+                      </label>
+                      <input
+                        id={`vb-cost-${i}`}
                         type="number"
                         placeholder="0.00"
                         // B469: no `min` — a negative cost is a legitimate discount/deposit
@@ -860,7 +895,9 @@ function CreateBillModal({
                         // MONEY_INVARIANT check catches a bill that nets negative overall.
                         step="0.0001"
                         value={row.unitCost}
-                        onChange={(e) => updateLineItem(i, { unitCost: e.target.value })}
+                        onChange={(e) =>
+                          updateLineItem(i, { unitCost: e.target.value, touched: true })
+                        }
                         className={cn(
                           "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
                           errors[`cost_${i}`] ? "border-danger" : "border-surface-border",
@@ -915,14 +952,10 @@ function CreateBillModal({
         initialName={createProductSearch}
         onCreated={(product) => {
           if (createProductForIndex >= 0) {
-            updateLineItem(createProductForIndex, {
-              productId: product.id,
-              description: product.name,
-              unit: product.unit,
-              unitCost: product.averageCost
-                ? String(parseFloat(product.averageCost).toFixed(4))
-                : "",
-            });
+            updateLineItem(
+              createProductForIndex,
+              pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
+            );
           }
           setCreateProductOpen(false);
         }}
