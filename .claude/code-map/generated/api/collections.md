@@ -5,10 +5,12 @@
 - `apps/api/src/collections/collections.module.ts`: `CollectionsModule`
 - `apps/api/src/collections/contact-log.controller.ts`: `ContactLogController{log(dto, user), list(query)}`
   - routes: `POST /collections/contacts log`, `GET /collections/contacts list`
+- `apps/api/src/collections/dispute-flags.ts`: `DISPUTE_FLAG_INCLUDE`, `interface DisputeFlag`, `disputeFlagOf(inv)`
 - `apps/api/src/collections/dto/contact-log.dto.ts`: `LogContactDto`, `ContactListDto`
+- `apps/api/src/collections/dto/dispute.dto.ts`: `OpenDisputeDto`, `ResolveDisputeDto`
 - `apps/api/src/collections/dto/follow-up-list.dto.ts`: `FollowUpListDto`
 - `apps/api/src/collections/dto/promise.dto.ts`: `RecordPromiseDto`
 - `apps/api/src/collections/follow-up-worklist.ts`: `followUpOrder(rows)`, `MAX_FOLLOW_UP_PAGE`, `{FollowUpRow, FollowUpPage}`, `followUpWorklist(deps, tenantId, opts)`
-- `apps/api/src/collections/follow-up.controller.ts`: `FollowUpController{list(query), recordPromise(dto, user), clearPromise(invoiceId, user)}`
-  - routes: `GET /collections/follow-up list`, `POST /collections/promises recordPromise`, `DELETE /collections/promises/:invoiceId clearPromise`
-- `apps/api/src/collections/follow-up.service.ts`: `COLLECTION_NOTE_MAX`, `CONTACT_CHANNELS`, `CONTACT_OUTCOMES`, `DEFAULT_CONTACT_PAGE`, `promiseLatestDay(today)`, `interface LogContactInput`, `interface RecordPromiseInput`, `interface ContactListInput`, `FollowUpService{logContact(userId, input), recordPromise(userId, input, today), clearPromise(userId, invoiceId), list(input)}`
+- `apps/api/src/collections/follow-up.controller.ts`: `FollowUpController{list(query), recordPromise(dto, user), clearPromise(invoiceId, user), openDispute(dto, user), resolveDispute(invoiceId, dto, user)}`
+  - routes: `GET /collections/follow-up list`, `POST /collections/promises recordPromise`, `DELETE /collections/promises/:invoiceId clearPromise`, `POST /collections/disputes openDispute`, `POST /collections/disputes/:invoiceId/resolve resolveDispute`
+- `apps/api/src/collections/follow-up.service.ts`: `COLLECTION_NOTE_MAX`, `CONTACT_CHANNELS`, `CONTACT_OUTCOMES`, `DEFAULT_CONTACT_PAGE`, `DISPUTE_TEXT_MAX`, `promiseLatestDay(today)`, `interface LogContactInput`, `interface RecordPromiseInput`, `interface ContactListInput`, `FollowUpService{logContact(userId, input), recordPromise(userId, input, today), clearPromise(userId, invoiceId), openDispute(userId, input), resolveDispute(userId, invoiceId, note), list(input)}`
