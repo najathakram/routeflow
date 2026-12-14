@@ -23,7 +23,7 @@ describe("FollowUpController", () => {
 
   it("reads the worklist for the request's tenant with that tenant's context and zone", async () => {
     const p = prisma("t1");
-    const c = new FollowUpController(p as never, policies as never);
+    const c = new FollowUpController(p as never, policies as never, {} as never);
     await c.list({ limit: 5, offset: 10 });
     const [deps, tenantId, opts] = mocked.mock.calls[0];
     expect(tenantId).toBe("t1");
@@ -34,16 +34,19 @@ describe("FollowUpController", () => {
   });
 
   it("refuses a request with no tenant context", async () => {
-    const c = new FollowUpController(prisma(null) as never, policies as never);
+    const c = new FollowUpController(prisma(null) as never, policies as never, {} as never);
     await expect(c.list({})).rejects.toThrow(ForbiddenException);
     expect(mocked).not.toHaveBeenCalled();
   });
 
-  it("is guarded: staff with FINANCE only, and it writes nothing", () => {
+  it("is guarded: staff with FINANCE only, and its only writes are the promise routes (W-1983)", () => {
     const src = fs.readFileSync(path.join(__dirname, "follow-up.controller.ts"), "utf8");
     expect(src).toContain('@RequirePermission("FINANCE")');
     expect(src).toContain("@UseGuards(JwtAuthGuard, RolesGuard)");
     expect(src).toContain("@Roles(UserRole.OPERATOR)");
-    expect(src).not.toMatch(/@(Post|Put|Patch|Delete)\(/);
+    expect(src.match(/@(Post|Put|Patch|Delete)\([^)]*\)/g)).toEqual([
+      '@Post("promises")',
+      '@Delete("promises/:invoiceId")',
+    ]);
   });
 });

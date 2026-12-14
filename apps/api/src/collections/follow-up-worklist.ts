@@ -63,7 +63,14 @@ export async function followUpWorklist(
     tenantContext: ReceivablesScope["tenantContext"];
   },
   tenantId: string,
-  opts: { timeZone?: string | null; limit?: number; offset?: number; now?: Date } = {},
+  opts: {
+    timeZone?: string | null;
+    limit?: number;
+    offset?: number;
+    now?: Date;
+    /** W-1983: list the invoices a live promise holds off the list instead of the rest. */
+    promised?: boolean;
+  } = {},
 ): Promise<FollowUpPage> {
   if (!tenantId)
     throw new Error("the follow-up worklist needs a tenant id (never an unscoped read)");
@@ -79,21 +86,31 @@ export async function followUpWorklist(
   });
 
   // W-1983: a live promise (its date today or later, the tenant's day) holds the invoice off the list; once the date
-  // has passed the invoice is back, flagged missed. One tenant-scoped read of the few promises on file.
+  // has passed the invoice is back, flagged missed. One tenant-scoped read, bound to the invoices in hand.
   const today = tenantTodayDay(opts.timeZone ?? null, opts.now);
+  const candidates = followUpOrder(read);
   const promises = new Map<string, { amount: number; date: string }>();
-  const promised = (await deps.db.$queryRaw(
-    Prisma.sql`SELECT "invoiceId", "promiseAmount", "promiseDate" FROM "InvoiceFollowUpState" WHERE "tenantId" = ${tenantId} AND "promiseDate" IS NOT NULL`,
-  )) as Array<{ invoiceId?: string; promiseAmount?: unknown; promiseDate?: Date }>;
-  for (const p of promised)
-    if (p.invoiceId && p.promiseDate)
-      promises.set(p.invoiceId, {
-        amount: roundMoney(Number(p.promiseAmount)),
-        date: p.promiseDate.toISOString().slice(0, 10),
-      });
-  const ordered = followUpOrder(read).filter(
-    (r) => (promises.get(r.invoiceId)?.date ?? "") < today,
-  );
+  if (candidates.length) {
+    const promised = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT "invoiceId", "promiseAmount", "promiseDate" FROM "InvoiceFollowUpState" WHERE "tenantId" = ${tenantId} AND "promiseDate" IS NOT NULL AND "invoiceId" IN (${Prisma.join(candidates.map((r) => r.invoiceId))})`,
+    )) as Array<{ invoiceId?: string; promiseAmount?: unknown; promiseDate?: Date }>;
+    for (const p of promised)
+      if (p.invoiceId && p.promiseDate)
+        promises.set(p.invoiceId, {
+          amount: roundMoney(Number(p.promiseAmount)),
+          date: p.promiseDate.toISOString().slice(0, 10),
+        });
+  }
+  const live = (id: string) => (promises.get(id)?.date ?? "") >= today;
+  const ordered = opts.promised
+    ? candidates
+        .filter((r) => live(r.invoiceId))
+        .sort((x, y) =>
+          (promises.get(x.invoiceId)?.date ?? "").localeCompare(
+            promises.get(y.invoiceId)?.date ?? "",
+          ),
+        )
+    : candidates.filter((r) => !live(r.invoiceId));
   const page = ordered.slice(offset, offset + limit);
 
   // One read of the page's customer names (never per row).
@@ -127,7 +144,10 @@ export async function followUpWorklist(
       pendingAmount: pendingAmountOf(pending.get(r.invoiceId)),
       daysOverdue: r.daysPastDue,
       promise: promises.has(r.invoiceId)
-        ? { ...(promises.get(r.invoiceId) as { amount: number; date: string }), missed: true }
+        ? {
+            ...(promises.get(r.invoiceId) as { amount: number; date: string }),
+            missed: !live(r.invoiceId),
+          }
         : null,
     })),
     batch,

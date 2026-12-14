@@ -4,11 +4,17 @@ import { apiClient } from "../api-client";
 
 /** W-1490: the Follow up worklist (read only). Omit `limit` to get the tenant's daily batch. */
 export function useFollowUpWorklist(
-  params: { limit?: number; offset?: number } = {},
+  params: { limit?: number; offset?: number; promised?: boolean } = {},
   enabled = true,
 ) {
   return useQuery<FollowUpPage>({
-    queryKey: ["collections", "follow-up", params.limit ?? null, params.offset ?? 0],
+    queryKey: [
+      "collections",
+      "follow-up",
+      params.limit ?? null,
+      params.offset ?? 0,
+      params.promised ?? false,
+    ],
     enabled,
     queryFn: () => apiClient.get("/collections/follow-up", { params }).then((r) => r.data),
   });

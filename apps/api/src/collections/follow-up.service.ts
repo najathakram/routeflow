@@ -23,6 +23,12 @@ export const CONTACT_OUTCOMES: readonly CollectionOutcome[] = [
 ];
 export const DEFAULT_CONTACT_PAGE = 25;
 
+/** The latest day a promise may name: one year after the tenant's day (the web date field uses the same bound). */
+export function promiseLatestDay(today: string): string {
+  const [y, m, d] = today.split("-").map(Number);
+  return new Date(Date.UTC(y + 1, m - 1, d)).toISOString().slice(0, 10);
+}
+
 export interface LogContactInput {
   customerId: string;
   invoiceId?: string;
@@ -135,6 +141,8 @@ export class FollowUpService {
     if (!parseCalendarDay(input.date))
       throw new BadRequestException("date must be a calendar day, YYYY-MM-DD");
     if (input.date < today) throw new BadRequestException("a promise date cannot be in the past");
+    if (input.date > promiseLatestDay(today))
+      throw new BadRequestException("a promise date cannot be more than a year ahead");
     const inv = await this.chasableInvoice(tenantId, input.invoiceId);
     if (
       inv.status === InvoiceStatus.PAID ||

@@ -46,6 +46,7 @@ const LENSES = [
   { key: "due-soon", label: "Due soon", params: { dueWithinDays: DUE_SOON_DAYS } },
   { key: "overdue", label: "Overdue", params: { isOverdue: true } },
   { key: "to-collect", label: "To collect", params: { toCollect: true } },
+  { key: "promised", label: "Promised", params: {} },
 ] as const;
 type LensKey = (typeof LENSES)[number]["key"];
 
@@ -80,7 +81,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   const { toast } = useToast();
   const [filters, setFilter] = useUrlFilters({ lens: "" });
   const lens = LENSES.find((l) => l.key === filters.lens) ?? LENSES[1];
-  const isOverdueLens = lens.key === "overdue";
+  // The Overdue and Promised lenses both read the worklist (Promised = the invoices a live promise holds off Overdue).
+  const isPromisedLens = lens.key === "promised";
+  const isOverdueLens = lens.key === "overdue" || isPromisedLens;
   const { user } = useAuth();
   const userId = user?.id ?? "anon";
   const tenantDay = useTenantToday();
@@ -94,7 +97,10 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
 
   // The batch is today's per-device chooser (the tenant setting waits on an owner decision).
   const worklist = useFollowUpWorklist(
-    showAll ? { limit: WORKLIST_PAGE, offset } : { limit: batch },
+    {
+      ...(showAll ? { limit: WORKLIST_PAGE, offset } : { limit: batch }),
+      ...(isPromisedLens ? { promised: true } : {}),
+    },
     isOverdueLens,
   );
   const listed = useInvoices(
@@ -174,7 +180,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   return (
     <div className="space-y-4 p-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-2xl font-bold text-navy">Follow up</h2>
+        <h2 id="follow-up-heading" tabIndex={-1} className="text-2xl font-bold text-navy">
+          Follow up
+        </h2>
         <Button variant="secondary" size="sm" onClick={onExit}>
           All invoices
         </Button>
@@ -318,6 +326,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     )}
                     {isOverdueLens && (
                       <FollowUpPromise
+                        tenantDay={tenantDay}
                         invoiceId={row.id}
                         invoiceNumber={row.invoiceNumber}
                         promise={row.promise}
@@ -374,6 +383,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                   )}
                   {isOverdueLens && (
                     <FollowUpPromise
+                      tenantDay={tenantDay}
                       invoiceId={row.id}
                       invoiceNumber={row.invoiceNumber}
                       promise={row.promise}

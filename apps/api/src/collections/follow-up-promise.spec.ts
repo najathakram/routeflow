@@ -162,14 +162,88 @@ describe("followUpWorklist promises", () => {
   });
 });
 
-describe("PromiseController", () => {
-  it("is guarded like the worklist: FINANCE, staff only", () => {
-    const src = require("fs").readFileSync(
-      require("path").join(__dirname, "promise.controller.ts"),
-      "utf8",
+describe("FollowUpController promise routes", () => {
+  const { FollowUpController } = require("./follow-up.controller");
+  const user = { sub: "u1" } as never;
+  it("record and clear call the writer with the JWT user, refuse no tenant", async () => {
+    const svc = { recordPromise: jest.fn().mockResolvedValue({}), clearPromise: jest.fn() };
+    const prisma = {
+      getTenantId: () => "t1",
+      tenantConfig: { findUnique: jest.fn().mockResolvedValue(null) },
+    };
+    const c = new FollowUpController(prisma as never, {} as never, svc as never);
+    await c.recordPromise({ invoiceId: "i1", amount: 5, date: "2999-01-01" }, user);
+    expect(svc.recordPromise.mock.calls[0][0]).toBe("u1");
+    await c.clearPromise("i1", user);
+    expect(svc.clearPromise).toHaveBeenCalledWith("u1", "i1");
+    const none = new FollowUpController(
+      { getTenantId: () => null } as never,
+      {} as never,
+      svc as never,
     );
-    expect(src).toContain('@RequirePermission("FINANCE")');
-    expect(src).toContain("@UseGuards(JwtAuthGuard, RolesGuard)");
-    expect(src).toContain("@Roles(UserRole.OPERATOR)");
+    await expect(none.clearPromise("i1", user)).rejects.toThrow();
+  });
+});
+
+describe("promise range and the Promised list", () => {
+  it("refuses a date more than a year out", async () => {
+    const h = harness();
+    await expect(
+      h.svc.recordPromise("u1", { ...input, date: "2027-12-06" }, TODAY),
+    ).rejects.toThrow(BadRequestException);
+    await expect(
+      h.svc.recordPromise("u1", { ...input, date: "2027-12-05" }, TODAY),
+    ).resolves.toBeDefined();
+  });
+
+  const row = (id: string) => ({
+    id,
+    invoiceNumber: id,
+    customerId: "c1",
+    status: "SENT",
+    orderStatus: null,
+    total: "100.00",
+    confirmedPaid: "0.00",
+    dueDate: new Date("2026-11-25T00:00:00.000Z"),
+    issueDate: new Date("2026-11-01T00:00:00.000Z"),
+    sentAt: new Date("2026-11-01T00:00:00.000Z"),
+    depositPercent: null,
+    depositDueDate: null,
+    expectedPaymentMethod: null,
+  });
+  const run = async (promised: boolean) => {
+    const $queryRaw = jest
+      .fn()
+      .mockResolvedValueOnce([row("live"), row("none")])
+      .mockResolvedValueOnce([
+        {
+          invoiceId: "live",
+          promiseAmount: "40.00",
+          promiseDate: new Date("2026-12-10T00:00:00.000Z"),
+        },
+      ])
+      .mockResolvedValue([{ id: "c1", businessName: "Acme Market" }]);
+    const page = await followUpWorklist(
+      {
+        db: { $queryRaw, $executeRaw: jest.fn() },
+        policies: { resolve: jest.fn().mockResolvedValue(10) },
+        tenantContext: null,
+      },
+      "t1",
+      { now: NOW, promised },
+    );
+    return { page, $queryRaw };
+  };
+
+  it("promised mode lists only live promises, flagged not missed", async () => {
+    const { page } = await run(true);
+    expect(page.rows.map((r) => r.invoiceId)).toEqual(["live"]);
+    expect(page.rows[0].promise).toEqual({ amount: 40, date: "2026-12-10", missed: false });
+  });
+
+  it("the promise read is one query bound to the invoices in hand", async () => {
+    const { $queryRaw } = await run(false);
+    const sql = $queryRaw.mock.calls[1][0];
+    expect(sql.values).toEqual(expect.arrayContaining(["t1", "live", "none"]));
   });
 });

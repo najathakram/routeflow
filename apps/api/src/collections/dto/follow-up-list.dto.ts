@@ -1,5 +1,5 @@
-import { Type } from "class-transformer";
-import { IsInt, IsOptional, Max, Min } from "class-validator";
+import { Transform, Type } from "class-transformer";
+import { IsBoolean, IsInt, IsOptional, Max, Min } from "class-validator";
 import { MAX_FOLLOW_UP_PAGE } from "../follow-up-worklist";
 
 /** W-1490 PR-A2: GET /collections/follow-up. Both are optional: a page is the tenant's daily batch from the first row. */
@@ -16,4 +16,10 @@ export class FollowUpListDto {
   @IsInt()
   @Min(0)
   offset?: number;
+
+  /** W-1983: true lists the invoices held off the list by a live promise to pay (soonest date first). */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === "true")
+  @IsBoolean()
+  promised?: boolean;
 }

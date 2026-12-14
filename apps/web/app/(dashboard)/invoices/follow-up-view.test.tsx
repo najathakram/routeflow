@@ -18,6 +18,8 @@ let mockRows: unknown[] = [];
 let mockTotal = 0;
 const modalProps = jest.fn();
 const mockUseWorklist = jest.fn();
+const mockRecord = jest.fn();
+const mockClearPromise = jest.fn();
 let mockWorklist: { rows: unknown[]; batch: number; hasMore: boolean } = {
   rows: [],
   batch: 10,
@@ -53,8 +55,8 @@ jest.mock("@/lib/api/follow-up", () => ({
     mockUseWorklist(...args);
     return { data: mockWorklist, isLoading: false };
   },
-  useRecordPromise: () => ({ mutate: jest.fn(), isPending: false }),
-  useClearPromise: () => ({ mutate: jest.fn(), isPending: false }),
+  useRecordPromise: () => ({ mutate: mockRecord, isPending: false }),
+  useClearPromise: () => ({ mutate: mockClearPromise, isPending: false }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
@@ -96,6 +98,8 @@ beforeEach(() => {
   mockRows = [];
   mockTotal = 0;
   mockUseWorklist.mockClear();
+  mockRecord.mockClear();
+  mockClearPromise.mockClear();
   mockWorklist = { rows: [], batch: 10, hasMore: false };
   mockAdvances = [];
   mockDrafts = [];
@@ -217,18 +221,77 @@ describe("FollowUpView pending hint on the Overdue lens", () => {
   });
 });
 
-describe("FollowUpView missed promise (W-1983)", () => {
+describe("FollowUpView promise to pay (W-1983)", () => {
+  const missed = { amount: 40, date: "2026-12-04", missed: true };
+  const open = (id = "a") => {
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: new RegExp(`INV-${id}`) });
+    fireEvent.click(within(r).getByRole("button", { name: `Promise to pay for INV-${id}` }));
+    return r;
+  };
+
   it("shows the missed promise on the row with a way to clear it", () => {
+    mockWorklist = { rows: [wl("a", "c1", { promise: missed })], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(r).getByText("Promise missed: $40.00 for Dec 4, 2026")).toBeTruthy();
+    fireEvent.click(within(r).getByRole("button", { name: "Clear promise for INV-a" }));
+    expect(mockClearPromise).toHaveBeenCalledWith("a", expect.anything());
+  });
+
+  it("opens with Amount focused, saves the body, and Cancel closes", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    const r = open();
+    const toggle = within(r).getByRole("button", { name: "Promise to pay for INV-a" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(within(r).getByLabelText("Amount"));
+    const date = within(r).getByLabelText("Pays by") as HTMLInputElement;
+    expect(date.min).toBe("2026-12-05");
+    expect(date.max).toBe("2027-12-05");
+    fireEvent.change(within(r).getByLabelText("Amount"), { target: { value: "25.5" } });
+    fireEvent.change(date, { target: { value: "2026-12-20" } });
+    fireEvent.click(within(r).getByRole("button", { name: "Save promise" }));
+    expect(mockRecord).toHaveBeenCalledWith(
+      { invoiceId: "a", amount: 25.5, date: "2026-12-20" },
+      expect.anything(),
+    );
+    fireEvent.click(within(r).getByRole("button", { name: "Cancel" }));
+    expect(within(r).queryByRole("button", { name: "Save promise" })).toBeNull();
+  });
+
+  it("a past day is refused at the field in plain words, nothing is sent", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    const r = open();
+    const field = within(r).getByLabelText("Pays by");
+    fireEvent.change(field, { target: { value: "2026-12-01" } });
+    fireEvent.submit(within(r).getByRole("button", { name: "Save promise" }).closest("form")!);
+    expect(within(r).getByRole("alert").textContent).toBe("Pick today or a later day.");
+    expect(field.getAttribute("aria-describedby")).toBe(within(r).getByRole("alert").id);
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  it("warns, but does not refuse, an amount above what is owed", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    const r = open();
+    fireEvent.change(within(r).getByLabelText("Amount"), { target: { value: "6000" } });
+    expect(within(r).getByText("More than the $60.00 owed.")).toBeTruthy();
+  });
+
+  it("the Promised lens lists live promises from the worklist, with Change and Clear", () => {
+    mockQuery = "lens=promised";
     mockWorklist = {
-      rows: [wl("a", "c1", { promise: { amount: 40, date: "2026-12-04", missed: true } })],
+      rows: [wl("a", "c1", { promise: { amount: 40, date: "2026-12-10", missed: false } })],
       batch: 10,
       hasMore: false,
     };
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 10, promised: true }, true);
     const r = screen.getByRole("row", { name: /INV-a/ });
-    expect(within(r).getByText("Promise missed: $40.00 for Dec 4, 2026")).toBeTruthy();
+    expect(within(r).getByText("Promised $40.00 for Dec 10, 2026")).toBeTruthy();
     expect(within(r).getByRole("button", { name: "Clear promise for INV-a" })).toBeTruthy();
-    expect(within(r).getByRole("button", { name: "Promise to pay for INV-a" })).toBeTruthy();
+    expect(within(r).getByRole("button", { name: "Promise to pay for INV-a" }).textContent).toBe(
+      "Change",
+    );
   });
 });
 
