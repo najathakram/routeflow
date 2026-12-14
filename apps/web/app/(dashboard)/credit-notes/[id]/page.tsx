@@ -35,6 +35,7 @@ import { DocumentLetterhead } from "@/components/DocumentLetterhead";
 import { EditCreditNoteModal } from "./_components/EditCreditNoteModal";
 import { VoidCreditNoteDialog } from "./_components/VoidCreditNoteDialog";
 import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
+import { RefundLines } from "@/components/refunds/RefundLines";
 import { useMayRefundMoney } from "@/lib/api/refunds";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 
@@ -364,7 +365,9 @@ export default function CreditNoteDetailPage() {
           {(status === "APPLIED" || status === "VOID") && (
             <span className="text-sm italic text-navy/70">
               {status === "APPLIED"
-                ? "This credit memo has been applied."
+                ? (cn.paidOut ?? 0) > 0 && (cn.amountApplied ?? 0) <= 0.001
+                  ? "This credit memo has been paid out."
+                  : "This credit memo has been applied."
                 : "This credit memo is void."}
             </span>
           )}
@@ -480,8 +483,14 @@ export default function CreditNoteDetailPage() {
               </div>
               <div className="flex justify-between">
                 <dt className="text-navy/70">Applied</dt>
-                <dd className="text-navy">{fmt(Number(cn.amountUsed ?? 0))}</dd>
+                <dd className="text-navy">{fmt(Number(cn.amountApplied ?? cn.amountUsed ?? 0))}</dd>
               </div>
+              {(cn.paidOut ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-navy/70">Paid out</dt>
+                  <dd className="text-navy">{fmt(cn.paidOut ?? 0)}</dd>
+                </div>
+              )}
               <div className="flex justify-between">
                 <dt className="text-navy/70">Remaining</dt>
                 <dd className={`font-semibold ${remaining > 0.001 ? "text-navy" : "text-navy/40"}`}>
@@ -512,6 +521,8 @@ export default function CreditNoteDetailPage() {
                 </div>
               )}
             </dl>
+
+            <RefundLines lines={cn.refunds} />
 
             {status === "ISSUED" && (
               <div className="mt-4 space-y-2">

@@ -29,7 +29,7 @@ const SHEET_CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.REFUND_NEEDS_PAID_INVOICE]:
     "This credit memo can't be paid out until its invoice is paid in full. Nothing was paid out. Apply it to an invoice instead.",
   [API_ERROR_CODES.REFUND_PAID_WITH_STORE_CREDIT]:
-    "This credit memo's invoice was partly paid with credit, so it can't be paid out in money. Nothing was paid out. Apply it to an invoice instead.",
+    "This credit memo's invoice was paid with credit, so it can't be paid out in money. Nothing was paid out. Apply it to an invoice instead.",
   [API_ERROR_CODES.WALK_IN_STORE_CREDIT_REFUSED]:
     "A walk-in sale's credit can't be paid out in money. Nothing was paid out.",
 };
@@ -83,7 +83,8 @@ export function RefundCreditSheet({
   const sent = React.useRef(false); // a second click before React re-renders the disabled button
   const [snap, setSnap] = React.useState<Source>(source);
   const [amount, setAmount] = React.useState("");
-  const [tender, setTender] = React.useState<SelectablePaymentMethod>("CASH");
+  // No default: the person picks how the money leaves (persona beta on #5570).
+  const [tender, setTender] = React.useState<SelectablePaymentMethod | "">("");
   const [reference, setReference] = React.useState("");
   const [note, setNote] = React.useState("");
   const live = React.useRef(source);
@@ -94,7 +95,7 @@ export function RefundCreditSheet({
     sent.current = false;
     setSnap(live.current);
     setAmount(roundMoney(live.current.available).toFixed(2));
-    setTender("CASH");
+    setTender("");
     setReference("");
     setNote("");
   }, [open]);
@@ -102,10 +103,10 @@ export function RefundCreditSheet({
   const value = Number(amount);
   const validAmount =
     amount !== "" && value > 0 && isWholeCents(value) && value <= roundMoney(snap.available);
-  const needsReference = tender !== "CASH";
-  const refLabel = REFERENCE_LABEL[tender];
+  const needsReference = tender !== "" && tender !== "CASH";
+  const refLabel = tender ? REFERENCE_LABEL[tender] : "";
   const referenceMissing = needsReference && reference.trim() === "";
-  const ready = validAmount && !referenceMissing;
+  const ready = validAmount && tender !== "" && !referenceMissing;
 
   const submit = () => {
     if (!ready || sent.current) return;
@@ -117,7 +118,7 @@ export function RefundCreditSheet({
         body: {
           ...ids,
           amount: value,
-          tender,
+          tender: tender as SelectablePaymentMethod,
           ...(reference.trim() ? { reference: reference.trim() } : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
         },
@@ -125,13 +126,13 @@ export function RefundCreditSheet({
       {
         onSuccess: () => {
           onClose();
-          toast({ title: `Paid ${fmt(value)} to ${snap.customerName}.`, variant: "success" });
+          toast({ title: `Refunded ${fmt(value)} to ${snap.customerName}.`, variant: "success" });
         },
         onError: (err) => {
           sent.current = false; // a retry on the same sheet repeats the same key
           const status = (err as { response?: { status?: number } })?.response?.status;
           ownedErrorToast(toast, err, () => ({
-            title: "Couldn't pay this out",
+            title: "Couldn't refund",
             description: SHEET_CODE_COPY[errorCode(err)] ?? genericToastCopy(err),
             variant: "error",
           }));
@@ -146,14 +147,14 @@ export function RefundCreditSheet({
     <Modal
       open={open}
       onClose={pay.isPending ? () => undefined : onClose}
-      title={`Pay out to ${snap.customerName}`}
+      title={`Refund to ${snap.customerName}`}
       footer={
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="secondary" onClick={onClose} disabled={pay.isPending}>
             Cancel
           </Button>
           <Button onClick={submit} loading={pay.isPending} disabled={!ready}>
-            {validAmount ? `Pay ${fmt(value)}` : "Pay"}
+            {validAmount ? `Refund ${fmt(value)}` : "Refund"}
           </Button>
         </div>
       }
@@ -193,10 +194,13 @@ export function RefundCreditSheet({
           <select
             id="refund-tender"
             value={tender}
-            onChange={(e) => setTender(e.target.value as SelectablePaymentMethod)}
+            onChange={(e) => setTender(e.target.value as SelectablePaymentMethod | "")}
             aria-describedby="refund-tender-note"
             className={FIELD}
           >
+            <option value="" disabled>
+              Choose how to pay
+            </option>
             {SELECTABLE_PAYMENT_METHODS.map((m) => (
               <option key={m} value={m}>
                 {PAYMENT_METHOD_LABELS[m]}
@@ -204,7 +208,7 @@ export function RefundCreditSheet({
             ))}
           </select>
           <p id="refund-tender-note" className="mt-1 text-xs text-navy/70">
-            {TENDER_NOTE[tender]}
+            {tender ? TENDER_NOTE[tender] : ""}
           </p>
         </div>
         {needsReference && (

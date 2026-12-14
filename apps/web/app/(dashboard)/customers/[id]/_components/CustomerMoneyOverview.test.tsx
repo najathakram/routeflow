@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { CustomerStatement } from "@/lib/api/customers";
 import { fmtCalendarDate } from "@/lib/formatting";
@@ -59,6 +59,38 @@ const renderIt = (
 
 beforeEach(() => {
   terms = { state: "ready", value: null };
+});
+
+describe("CustomerMoneyOverview: Refund next to Total credit (SA-1552 PR5)", () => {
+  const withRefund = (s: CustomerStatement | undefined, onRefund?: () => void) =>
+    render(
+      <CustomerMoneyOverview
+        customerId="c1"
+        statement={s}
+        statementFailed={false}
+        onViewInvoices={jest.fn()}
+        onViewBilling={jest.fn()}
+        onRefund={onRefund}
+      />,
+    );
+
+  it("shows Refund when the person may refund and there is credit, and clicking calls it once", async () => {
+    const onRefund = jest.fn();
+    withRefund(statement, onRefund);
+    await userEvent.click(screen.getByRole("button", { name: "Refund" }));
+    expect(onRefund).toHaveBeenCalledTimes(1);
+  });
+
+  it("no Refund for someone who may not, with no credit, or while the statement has not loaded", () => {
+    withRefund(statement);
+    expect(screen.queryByRole("button", { name: "Refund" })).toBeNull();
+    cleanup();
+    withRefund({ ...statement, creditTotal: 0 }, jest.fn());
+    expect(screen.queryByRole("button", { name: "Refund" })).toBeNull();
+    cleanup();
+    withRefund(undefined, jest.fn());
+    expect(screen.queryByRole("button", { name: "Refund" })).toBeNull();
+  });
 });
 
 describe("CustomerMoneyOverview", () => {

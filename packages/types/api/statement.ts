@@ -92,6 +92,8 @@ export interface AccountStatement {
   recentPayments: AccountStatementPayment[];
   /** true when more than 50 payments fell in the last 30 days and the list was cut */
   recentPaymentsTruncated: boolean;
+  /** PR5: refunds paid in the same window, newest first; empty when none */
+  recentRefunds?: AccountStatementRefund[];
   credits: AccountStatementCredit[];
   /** W-1475: the grouped view, present only when the request carried a statement option (`StatementOptions`) */
   statement?: StatementViewDto;
@@ -216,4 +218,13 @@ export interface StatementViewDto {
     credits: number;
     adjustments: { returnedPayments: number; writtenOff: number; overpaid: number };
   };
+}
+
+/** PR5 (owner Q4): one PAID refund in the last 30 days, one line each. No staff name: the customer sees this read too. */
+export interface AccountStatementRefund {
+  /** the tenant-zone day it was paid, "YYYY-MM-DD" */
+  date: string;
+  amount: number;
+  tender: string | null;
+  reference: string | null;
 }

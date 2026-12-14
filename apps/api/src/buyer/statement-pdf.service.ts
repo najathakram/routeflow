@@ -73,7 +73,7 @@ export class StatementPdfService {
   ): Promise<string> {
     const customer = await this.prisma.forTenant().customer.findFirst({
       where: { id: customerId },
-      select: { id: true, businessName: true },
+      select: { id: true, businessName: true, tenantId: true },
     });
     if (!customer) throw new NotFoundException("Customer not found");
 

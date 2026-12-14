@@ -20,12 +20,15 @@ export function CustomerMoneyOverview({
   statementFailed,
   onViewInvoices,
   onViewBilling,
+  onRefund,
 }: {
   customerId: string;
   statement: CustomerStatement | undefined;
   statementFailed: boolean;
   onViewInvoices: () => void;
   onViewBilling: () => void;
+  /** SA-1552 PR5: set only for staff who may refund; the page picks the credit and opens the one sheet. */
+  onRefund?: () => void;
 }) {
   const { view } = useCounterCustomerCredit(customerId);
   const money = (pick: (s: CustomerStatement) => number | null | undefined) =>
@@ -94,6 +97,11 @@ export function CustomerMoneyOverview({
           </p>
           <p className="text-xs text-navy/70">Paid in advance {money((x) => x.advancesPrepaid)}</p>
           {/* W-1473 C5 (ruling B): NOT spendable and not in the total above; the server's figure, shown only above 0. */}
+          {onRefund && !unavailable && (statement.creditTotal ?? 0) > 0 && (
+            <Button type="button" variant="secondary" size="sm" className="mt-1" onClick={onRefund}>
+              Refund
+            </Button>
+          )}
           {(statement?.frozenByBouncedCheck ?? 0) > 0 && (
             <p
               data-testid="credit-frozen"

@@ -35,6 +35,9 @@ const TOUCH_ALLOWED = [
 const READER_IMPORTERS = [
   "bookkeeping/bookkeeping.service.ts", // SA-1552 R1: cash flow and refund history
   "bookkeeping/refund-history.ts", // type-only
+  "credit-notes/credit-notes.service.ts", // SA-1552 PR5: the memo page's refund lines
+  "customers/account-statement.ts", // SA-1552 PR5: the statement's refund lines
+  "customers/advance-history.ts", // SA-1552 PR5: the advance history's refund lines
   "customers/available-credit.ts",
   "invoices/kept-credit-undo.ts",
   "orders/counter-sale/counter-sale-today.service.ts", // SA-1552 R1: the drawer figure
@@ -87,7 +90,7 @@ describe("SA-1552 PR1: one writer, one reader of CustomerRefund", () => {
     const readers = READER_IMPORTERS.filter(
       (f) => !f.startsWith("customers/") && !f.startsWith("invoices/"),
     );
-    expect(readers).toHaveLength(4);
+    expect(readers).toHaveLength(5); // + the credit memo read (PR5)
     for (const f of readers) {
       const src = fs.readFileSync(path.join(API_SRC_ROOT, f), "utf8");
       expect(READER_IMPORT.test(src)).toBe(true);

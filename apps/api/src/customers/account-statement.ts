@@ -5,6 +5,7 @@ import type {
   AccountStatementCredit,
   AccountStatementInvoice,
   AccountStatementPayment,
+  AccountStatementRefund,
 } from "@routeflow/types";
 import type { PrismaService } from "../prisma/prisma.service";
 import {
@@ -36,6 +37,7 @@ import {
   loadAdvanceSpendability,
   sumAvailableCredit,
 } from "./available-credit";
+import { paidPayoutsInWindow } from "../refunds/refund-reader";
 
 /**
  * SA-1078 (W-1096) PR-1: the customer account statement read. One function over Prisma-by-parameter (like the
@@ -60,7 +62,7 @@ const isoOf = (d: Date | string): string => (d instanceof Date ? d : new Date(d)
  */
 export async function buildAccountStatement(
   prisma: PrismaService,
-  customer: { id: string; businessName: string; email?: string | null },
+  customer: { id: string; businessName: string; email?: string | null; tenantId?: string | null },
   opts: { staff: boolean; now?: Date },
 ): Promise<AccountStatement> {
   // One clock per statement: asOf, daysLate, overdue, openBalance and the window all read this instant (A-3).
@@ -127,6 +129,23 @@ export async function buildAccountStatement(
       },
     }),
   ]);
+
+  // PR5 (owner Q4): one line per PAID refund in the same 30-day window, dated in the tenant zone. A payout leaves the credit
+  // (creditAvailable above already nets it) and never the receivable, so no balance figure moves.
+  const refundRows = customer.tenantId
+    ? (
+        await paidPayoutsInWindow(prisma.forTenant(), customer.tenantId, {
+          from: since,
+          to: new Date(now.getTime() + 1),
+        })
+      ).filter((r) => r.customer.id === customer.id)
+    : [];
+  const recentRefunds: AccountStatementRefund[] = refundRows.map((r) => ({
+    date: tenantTodayDay(zone, r.refundedAt),
+    amount: roundMoney(Number(r.amount)),
+    tender: r.tender,
+    reference: r.reference,
+  }));
 
   const cutoff = overdueCutoff(now, zone);
   const openBalance = statementOutstandingAmount(invoices, zone, now);
@@ -245,6 +264,7 @@ export async function buildAccountStatement(
     openInvoices,
     recentPayments,
     recentPaymentsTruncated: dated.length > STATEMENT_RECENT_PAYMENTS,
+    recentRefunds,
     credits,
   };
 }

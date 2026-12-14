@@ -21,6 +21,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { RegulatedLedgerService, type FiledPeriod } from "../regulated/regulated-ledger.service";
 import { creditRoomRefusal } from "../regulated/credit-reversal-room";
+import { paidOutOf, refundHistoryOf } from "../refunds/refund-reader";
 import { roundMoney, sumConfirmed, remainingCapacity, uncreditedExcess } from "@routeflow/pricing";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { InvoiceStatus, PaymentMethod } from "@prisma/client";
@@ -1023,7 +1024,19 @@ export class CreditNotesService {
         .customer.findFirst({ where: { userId: user.sub } });
       if (!customer || cn.customerId !== customer.id) throw new ForbiddenException();
     }
-    return cn;
+    // SA-1552 PR5: one line per refund. A payout is "Paid out", never part of "Applied" (the writer counts it in amountUsed).
+    const refunds = cn.tenantId
+      ? ((
+          await refundHistoryOf(
+            this.prisma.forTenant(),
+            cn.tenantId,
+            { creditNoteIds: [cn.id] },
+            user.role !== "CUSTOMER",
+          )
+        ).get(cn.id) ?? [])
+      : [];
+    const paidOut = paidOutOf(refunds);
+    return { ...cn, refunds, paidOut, amountApplied: roundMoney(Number(cn.amountUsed) - paidOut) };
   }
 
   /**

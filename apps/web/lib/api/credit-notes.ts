@@ -10,6 +10,7 @@ import type {
   MemoAutoApplyResult,
   ReissueCreditNoteInput,
   ReissueCreditNoteResult,
+  RefundHistoryLine,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 
@@ -46,6 +47,10 @@ export interface CreditNote {
   autoApplied?: boolean;
   /** #2648: the note's split across its source invoice's lines (empty for a lump-sum credit). */
   items?: Array<{ invoiceItemId: string | null; amount: number; qty: number }>;
+  /** SA-1552 PR5: one line per refund of this memo, the PAID total, and what was applied to invoices (amountUsed less the payout). */
+  refunds?: RefundHistoryLine[];
+  paidOut?: number;
+  amountApplied?: number;
   createdAt: string;
   updatedAt: string;
 }
