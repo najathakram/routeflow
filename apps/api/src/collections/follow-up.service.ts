@@ -22,6 +22,8 @@ export const CONTACT_OUTCOMES: readonly CollectionOutcome[] = [
   CollectionOutcome.OTHER,
 ];
 export const DEFAULT_CONTACT_PAGE = 25;
+/** W-1984: the longest dispute reason or resolution note. */
+export const DISPUTE_TEXT_MAX = 500;
 
 /** The latest day a promise may name: one year after the tenant's day (the web date field uses the same bound). */
 export function promiseLatestDay(today: string): string {
@@ -132,6 +134,18 @@ export class FollowUpService {
     return inv;
   }
 
+  /** A chasable invoice that still owes: PAID, VOID and WRITTEN_OFF have nothing left to collect (409). */
+  private async owingInvoice(tenantId: string, invoiceId: string) {
+    const inv = await this.chasableInvoice(tenantId, invoiceId);
+    if (
+      inv.status === InvoiceStatus.PAID ||
+      inv.status === InvoiceStatus.VOID ||
+      inv.status === InvoiceStatus.WRITTEN_OFF
+    )
+      throw new ConflictException("that invoice has nothing left to collect");
+    return inv;
+  }
+
   /**
    * W-1983: record a promise to pay. One live promise per invoice: a second one replaces the first (both stay in the
    * log). `today` is the tenant's calendar day, passed in by the caller (it holds the zone). Moves no money.
@@ -143,13 +157,7 @@ export class FollowUpService {
     if (input.date < today) throw new BadRequestException("a promise date cannot be in the past");
     if (input.date > promiseLatestDay(today))
       throw new BadRequestException("a promise date cannot be more than a year ahead");
-    const inv = await this.chasableInvoice(tenantId, input.invoiceId);
-    if (
-      inv.status === InvoiceStatus.PAID ||
-      inv.status === InvoiceStatus.VOID ||
-      inv.status === InvoiceStatus.WRITTEN_OFF
-    )
-      throw new ConflictException("that invoice has nothing left to collect");
+    const inv = await this.owingInvoice(tenantId, input.invoiceId);
     const promiseAmount = roundMoney(input.amount);
     const promiseDate = new Date(`${input.date}T00:00:00.000Z`);
     return this.prisma.tenantTransaction(async (tx) => {
@@ -195,6 +203,69 @@ export class FollowUpService {
       });
     });
     return { cleared: true };
+  }
+
+  /**
+   * W-1984: open a dispute: a staff flag only, it moves no money and changes no balance, statement or aging figure.
+   * One open dispute per invoice (409); the claim is one conditional update, so two racing opens cannot both win.
+   */
+  async openDispute(userId: string, input: { invoiceId: string; reason: string }) {
+    const tenantId = this.tenantId();
+    const reason = input.reason.trim();
+    if (!reason) throw new BadRequestException("a reason is required");
+    if (reason.length > DISPUTE_TEXT_MAX)
+      throw new BadRequestException(`reason is at most ${DISPUTE_TEXT_MAX} characters`);
+    const inv = await this.owingInvoice(tenantId, input.invoiceId);
+    return this.prisma.tenantTransaction(async (tx) => {
+      await tx.invoiceFollowUpState.createMany({
+        data: [{ tenantId, invoiceId: input.invoiceId }],
+        skipDuplicates: true,
+      });
+      const claimed = await tx.invoiceFollowUpState.updateMany({
+        where: { tenantId, invoiceId: input.invoiceId, disputeOpenedAt: null },
+        data: { disputeOpenedAt: new Date(), disputeReason: reason },
+      });
+      if (claimed.count === 0)
+        throw new ConflictException("that invoice already has an open dispute");
+      return tx.collectionEntry.create({
+        data: {
+          tenantId,
+          customerId: inv.customerId,
+          invoiceId: input.invoiceId,
+          kind: "DISPUTE_OPENED",
+          note: reason,
+          userId,
+        },
+      });
+    });
+  }
+
+  /** W-1984: resolve the open dispute with a note (the undo). None open is a no-op. A paid invoice can still be resolved. */
+  async resolveDispute(userId: string, invoiceId: string, note: string) {
+    const tenantId = this.tenantId();
+    const text = note.trim();
+    if (!text) throw new BadRequestException("a resolution note is required");
+    if (text.length > DISPUTE_TEXT_MAX)
+      throw new BadRequestException(`note is at most ${DISPUTE_TEXT_MAX} characters`);
+    const inv = await this.chasableInvoice(tenantId, invoiceId);
+    return this.prisma.tenantTransaction(async (tx) => {
+      const cleared = await tx.invoiceFollowUpState.updateMany({
+        where: { tenantId, invoiceId, disputeOpenedAt: { not: null } },
+        data: { disputeOpenedAt: null, disputeReason: null },
+      });
+      if (cleared.count === 0) return { resolved: false };
+      await tx.collectionEntry.create({
+        data: {
+          tenantId,
+          customerId: inv.customerId,
+          invoiceId,
+          kind: "DISPUTE_RESOLVED",
+          note: text,
+          userId,
+        },
+      });
+      return { resolved: true };
+    });
   }
 
   /** Newest first. A customer list holds the customer's invoice entries too. */

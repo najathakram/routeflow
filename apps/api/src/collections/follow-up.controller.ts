@@ -22,6 +22,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { FollowUpListDto } from "./dto/follow-up-list.dto";
+import { OpenDisputeDto, ResolveDisputeDto } from "./dto/dispute.dto";
 import { RecordPromiseDto } from "./dto/promise.dto";
 import { FollowUpService } from "./follow-up.service";
 import { followUpWorklist, type FollowUpPage } from "./follow-up-worklist";
@@ -59,6 +60,7 @@ export class FollowUpController {
         limit: query.limit,
         offset: query.offset,
         promised: query.promised,
+        disputed: query.disputed,
       },
     );
   }
@@ -78,5 +80,25 @@ export class FollowUpController {
   async clearPromise(@Param("invoiceId") invoiceId: string, @CurrentUser() user: JwtPayload) {
     if (!this.prisma.getTenantId()) throw new ForbiddenException("promises need a tenant context");
     return this.followUp.clearPromise(user.sub, invoiceId);
+  }
+
+  /** W-1984: open a dispute (a flag only, moves no money); one open dispute per invoice. */
+  @Post("disputes")
+  @HttpCode(201)
+  async openDispute(@Body() dto: OpenDisputeDto, @CurrentUser() user: JwtPayload) {
+    if (!this.prisma.getTenantId()) throw new ForbiddenException("disputes need a tenant context");
+    return this.followUp.openDispute(user.sub, dto);
+  }
+
+  /** W-1984: resolve the open dispute with a note; none open is a no-op. */
+  @Post("disputes/:invoiceId/resolve")
+  @HttpCode(200)
+  async resolveDispute(
+    @Param("invoiceId") invoiceId: string,
+    @Body() dto: ResolveDisputeDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    if (!this.prisma.getTenantId()) throw new ForbiddenException("disputes need a tenant context");
+    return this.followUp.resolveDispute(user.sub, invoiceId, dto.note);
   }
 }

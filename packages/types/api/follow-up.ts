@@ -14,6 +14,8 @@ export interface FollowUpRow {
   daysOverdue: number;
   /** W-1983: the promise to pay on the invoice: live (`missed` false, listed under Promised) or past its date (missed); else null. */
   promise: { amount: number; date: string; missed: boolean } | null;
+  /** W-1984: the open dispute (staff flag only, moves no money; listed under Disputed, never on Overdue); else null. `by` is the opener's username. */
+  dispute: { reason: string; openedAt: string; by: string | null } | null;
 }
 
 export interface FollowUpPage {

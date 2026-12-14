@@ -14,6 +14,7 @@ import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-stat
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
+import { DisputeLine, FollowUpDispute, FollowUpResolveDispute } from "./follow-up-dispute";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { DUE_SOON_DAYS } from "@/lib/customer-invoice-history";
 
@@ -39,6 +40,7 @@ interface Row {
   balanceDue: number;
   pendingAmount: number;
   promise: FollowUpRow["promise"];
+  dispute: FollowUpRow["dispute"];
   overdue: { label: string; className: string } | null;
 }
 
@@ -47,6 +49,7 @@ const LENSES = [
   { key: "overdue", label: "Overdue", params: { isOverdue: true } },
   { key: "to-collect", label: "To collect", params: { toCollect: true } },
   { key: "promised", label: "Promised", params: {} },
+  { key: "disputed", label: "Disputed", params: {} },
 ] as const;
 type LensKey = (typeof LENSES)[number]["key"];
 
@@ -81,9 +84,12 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   const { toast } = useToast();
   const [filters, setFilter] = useUrlFilters({ lens: "" });
   const lens = LENSES.find((l) => l.key === filters.lens) ?? LENSES[1];
-  // The Overdue and Promised lenses both read the worklist (Promised = the invoices a live promise holds off Overdue).
+  // The Overdue, Promised and Disputed lenses all read the worklist (Promised / Disputed = the invoices held off Overdue).
   const isPromisedLens = lens.key === "promised";
-  const isOverdueLens = lens.key === "overdue" || isPromisedLens;
+  const isDisputedLens = lens.key === "disputed";
+  const isOverdueLens = lens.key === "overdue" || isPromisedLens || isDisputedLens;
+  // Answer, Promise and Dispute chase an invoice; a disputed one is not chased (no reminders) until it is resolved.
+  const canChase = isOverdueLens && !isDisputedLens;
   const { user } = useAuth();
   const userId = user?.id ?? "anon";
   const tenantDay = useTenantToday();
@@ -100,6 +106,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
     {
       ...(showAll ? { limit: WORKLIST_PAGE, offset } : { limit: batch }),
       ...(isPromisedLens ? { promised: true } : {}),
+      ...(isDisputedLens ? { disputed: true } : {}),
     },
     isOverdueLens,
   );
@@ -130,6 +137,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           balanceDue: r.balanceDue,
           pendingAmount: r.pendingAmount,
           promise: r.promise ?? null,
+          dispute: r.dispute ?? null,
           overdue: { label: view.label, className: INVOICE_STATUS_TEXT_CLASS[view.tone] },
         };
       })
@@ -147,6 +155,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           balanceDue: Number(inv.balanceDue ?? 0),
           pendingAmount: Number(inv.pendingAmount ?? 0),
           promise: null,
+          dispute: null,
           overdue:
             view.tone === "danger"
               ? { label: view.label, className: INVOICE_STATUS_TEXT_CLASS.danger }
@@ -311,10 +320,11 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                       <div className="text-xs text-navy/70">{`${fmt(row.pendingAmount)} pending`}</div>
                     )}
                     <PromiseLine promise={row.promise} />
+                    <DisputeLine dispute={row.dispute} />
                   </td>
                   <td className="space-x-2 text-right">
-                    <ReminderButton invoice={row} />
-                    {isOverdueLens && (
+                    {!isDisputedLens && <ReminderButton invoice={row} />}
+                    {canChase && (
                       <FollowUpAnswer
                         target={{
                           invoiceId: row.id,
@@ -324,13 +334,22 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                         }}
                       />
                     )}
-                    {isOverdueLens && (
+                    {canChase && (
                       <FollowUpPromise
                         tenantDay={tenantDay}
                         invoiceId={row.id}
                         invoiceNumber={row.invoiceNumber}
                         promise={row.promise}
                         balanceDue={row.balanceDue}
+                      />
+                    )}
+                    {canChase && (
+                      <FollowUpDispute invoiceId={row.id} invoiceNumber={row.invoiceNumber} />
+                    )}
+                    {isDisputedLens && (
+                      <FollowUpResolveDispute
+                        invoiceId={row.id}
+                        invoiceNumber={row.invoiceNumber}
                       />
                     )}
                   </td>
@@ -366,12 +385,13 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     <PromiseLine promise={row.promise} />
                   </div>
                 </div>
+                <DisputeLine dispute={row.dispute} />
                 <div className={cn("mt-1", row.overdue?.className)}>
                   {row.overdue?.label ?? fmtCalendarDate(row.dueDate)}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <ReminderButton invoice={row} />
-                  {isOverdueLens && (
+                  {!isDisputedLens && <ReminderButton invoice={row} />}
+                  {canChase && (
                     <FollowUpAnswer
                       target={{
                         invoiceId: row.id,
@@ -381,7 +401,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                       }}
                     />
                   )}
-                  {isOverdueLens && (
+                  {canChase && (
                     <FollowUpPromise
                       tenantDay={tenantDay}
                       invoiceId={row.id}
@@ -389,6 +409,12 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                       promise={row.promise}
                       balanceDue={row.balanceDue}
                     />
+                  )}
+                  {canChase && (
+                    <FollowUpDispute invoiceId={row.id} invoiceNumber={row.invoiceNumber} />
+                  )}
+                  {isDisputedLens && (
+                    <FollowUpResolveDispute invoiceId={row.id} invoiceNumber={row.invoiceNumber} />
                   )}
                 </div>
               </li>

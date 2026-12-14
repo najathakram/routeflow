@@ -70,6 +70,8 @@ export async function followUpWorklist(
     now?: Date;
     /** W-1983: list the invoices a live promise holds off the list instead of the rest. */
     promised?: boolean;
+    /** W-1984: list the invoices an open dispute holds off the list instead of the rest (oldest dispute first). */
+    disputed?: boolean;
   } = {},
 ): Promise<FollowUpPage> {
   if (!tenantId)
@@ -90,27 +92,50 @@ export async function followUpWorklist(
   const today = tenantTodayDay(opts.timeZone ?? null, opts.now);
   const candidates = followUpOrder(read);
   const promises = new Map<string, { amount: number; date: string }>();
+  // W-1984: an open dispute (same state row) wins over a promise: the invoice is listed under Disputed only.
+  const disputes = new Map<string, { reason: string; openedAt: string }>();
   if (candidates.length) {
     const promised = (await deps.db.$queryRaw(
-      Prisma.sql`SELECT "invoiceId", "promiseAmount", "promiseDate" FROM "InvoiceFollowUpState" WHERE "tenantId" = ${tenantId} AND "promiseDate" IS NOT NULL AND "invoiceId" = ANY(${candidates.map((r) => r.invoiceId)}::text[])`,
-    )) as Array<{ invoiceId?: string; promiseAmount?: unknown; promiseDate?: Date }>;
-    for (const p of promised)
-      if (p.invoiceId && p.promiseDate)
+      Prisma.sql`SELECT "invoiceId", "promiseAmount", "promiseDate", "disputeOpenedAt", "disputeReason" FROM "InvoiceFollowUpState" WHERE "tenantId" = ${tenantId} AND ("promiseDate" IS NOT NULL OR "disputeOpenedAt" IS NOT NULL) AND "invoiceId" = ANY(${candidates.map((r) => r.invoiceId)}::text[])`,
+    )) as Array<{
+      invoiceId?: string;
+      promiseAmount?: unknown;
+      promiseDate?: Date | null;
+      disputeOpenedAt?: Date | null;
+      disputeReason?: string | null;
+    }>;
+    for (const p of promised) {
+      if (!p.invoiceId) continue;
+      if (p.promiseDate)
         promises.set(p.invoiceId, {
           amount: roundMoney(Number(p.promiseAmount)),
           date: p.promiseDate.toISOString().slice(0, 10),
         });
+      if (p.disputeOpenedAt)
+        disputes.set(p.invoiceId, {
+          reason: p.disputeReason ?? "",
+          openedAt: p.disputeOpenedAt.toISOString(),
+        });
+    }
   }
   const live = (id: string) => (promises.get(id)?.date ?? "") >= today;
-  const ordered = opts.promised
+  const ordered = opts.disputed
     ? candidates
-        .filter((r) => live(r.invoiceId))
+        .filter((r) => disputes.has(r.invoiceId))
         .sort((x, y) =>
-          (promises.get(x.invoiceId)?.date ?? "").localeCompare(
-            promises.get(y.invoiceId)?.date ?? "",
+          (disputes.get(x.invoiceId)?.openedAt ?? "").localeCompare(
+            disputes.get(y.invoiceId)?.openedAt ?? "",
           ),
         )
-    : candidates.filter((r) => !live(r.invoiceId));
+    : opts.promised
+      ? candidates
+          .filter((r) => live(r.invoiceId) && !disputes.has(r.invoiceId))
+          .sort((x, y) =>
+            (promises.get(x.invoiceId)?.date ?? "").localeCompare(
+              promises.get(y.invoiceId)?.date ?? "",
+            ),
+          )
+      : candidates.filter((r) => !live(r.invoiceId) && !disputes.has(r.invoiceId));
   const page = ordered.slice(offset, offset + limit);
 
   // One read of the page's customer names (never per row).
@@ -133,6 +158,16 @@ export async function followUpWorklist(
       if (p.invoiceId) pending.set(p.invoiceId, [...(pending.get(p.invoiceId) ?? []), p]);
   }
 
+  // W-1984: who opened each dispute on the page: the latest DISPUTE_OPENED entry's user, one read (only when a dispute is listed).
+  const openers = new Map<string, string>();
+  const disputedIds = page.filter((r) => disputes.has(r.invoiceId)).map((r) => r.invoiceId);
+  if (disputedIds.length) {
+    const found = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT DISTINCT ON (e."invoiceId") e."invoiceId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'DISPUTE_OPENED' AND e."invoiceId" = ANY(${disputedIds}::text[]) ORDER BY e."invoiceId", e."createdAt" DESC`,
+    )) as Array<{ invoiceId?: string; username?: string | null }>;
+    for (const o of found) if (o.invoiceId && o.username) openers.set(o.invoiceId, o.username);
+  }
+
   return {
     rows: page.map((r) => ({
       invoiceId: r.invoiceId,
@@ -147,6 +182,12 @@ export async function followUpWorklist(
         ? {
             ...(promises.get(r.invoiceId) as { amount: number; date: string }),
             missed: !live(r.invoiceId),
+          }
+        : null,
+      dispute: disputes.has(r.invoiceId)
+        ? {
+            ...(disputes.get(r.invoiceId) as { reason: string; openedAt: string }),
+            by: openers.get(r.invoiceId) ?? null,
           }
         : null,
     })),
