@@ -90,6 +90,7 @@ import { changePassword, setPassword } from "@/lib/auth";
 import { RegulatedSettingsTab } from "./_components/RegulatedSettingsTab";
 import { NotificationsSettingsTab } from "./_components/NotificationsSettingsTab";
 import { PackingSlipCard } from "./_components/PackingSlipCard";
+import { PaymentMethodsCard } from "./_components/PaymentMethodsCard";
 import { SettingsHub } from "./_components/SettingsHub";
 import { SendingDomainCard } from "./_components/SendingDomainCard";
 import { MailboxCard } from "./_components/MailboxCard";
@@ -2945,6 +2946,7 @@ function InvoicingTab() {
       {canSetStartMode && <InvoiceCcCard />}{" "}
       {/* IF-8b: the api takes the list from a tenant admin only */}
       <CreditAutoApplyCard />
+      <PaymentMethodsCard canEdit={canSetStartMode} />
       <Card title="Invoice defaults">
         <div className="space-y-4">
           <div>
