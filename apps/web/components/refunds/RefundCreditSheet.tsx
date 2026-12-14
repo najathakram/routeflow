@@ -29,13 +29,13 @@ const SHEET_CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.REFUND_NEEDS_PAID_INVOICE]:
     "This credit memo can't be paid out until its invoice is paid in full. Nothing was paid out. Apply it to an invoice instead.",
   [API_ERROR_CODES.REFUND_PAID_WITH_STORE_CREDIT]:
-    "This credit came from store credit, so it can't be paid out in money. Nothing was paid out. Apply it to an invoice instead.",
+    "This credit was paid for with credit, so it can't be paid out in money. Nothing was paid out. Apply it to an invoice instead.",
   [API_ERROR_CODES.WALK_IN_STORE_CREDIT_REFUSED]:
     "A walk-in sale's credit can't be paid out in money. Nothing was paid out.",
 };
 
 const RECORDS = "RouteFlow records this payout.";
-const TENDER_NOTE: Record<string, string> = {
+const TENDER_NOTE: Record<SelectablePaymentMethod, string> = {
   CASH: "Paid from office cash. This does not change a till drawer.",
   CHECK: `${RECORDS} Write and send the check yourself.`,
   ACH: `${RECORDS} Send the transfer yourself.`,
@@ -44,7 +44,9 @@ const TENDER_NOTE: Record<string, string> = {
   OTHER: `${RECORDS} Pay the customer yourself.`,
 };
 
-const REFERENCE_LABEL: Record<string, string> = {
+const REFERENCE_LABEL: Record<SelectablePaymentMethod, string> = {
+  CASH: "Reference",
+  OTHER: "Reference",
   CHECK: "Check number",
   CREDIT_CARD: "Card reference",
   ZELLE: "Transfer reference",
@@ -101,7 +103,7 @@ export function RefundCreditSheet({
   const validAmount =
     amount !== "" && value > 0 && isWholeCents(value) && value <= roundMoney(snap.available);
   const needsReference = tender !== "CASH";
-  const refLabel = REFERENCE_LABEL[tender] ?? "Reference";
+  const refLabel = REFERENCE_LABEL[tender];
   const referenceMissing = needsReference && reference.trim() === "";
   const ready = validAmount && !referenceMissing;
 
@@ -202,7 +204,7 @@ export function RefundCreditSheet({
             ))}
           </select>
           <p id="refund-tender-note" className="mt-1 text-xs text-navy/70">
-            {TENDER_NOTE[tender] ?? TENDER_NOTE.OTHER}
+            {TENDER_NOTE[tender]}
           </p>
         </div>
         {needsReference && (

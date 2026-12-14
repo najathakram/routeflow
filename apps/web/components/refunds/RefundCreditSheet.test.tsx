@@ -193,7 +193,7 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
     [
       "REFUND_PAID_WITH_STORE_CREDIT",
       409,
-      /came from store credit.*Nothing was paid out\. Apply it to an invoice instead/,
+      /paid for with credit.*Nothing was paid out\. Apply it to an invoice instead/,
     ],
     [
       "WALK_IN_STORE_CREDIT_REFUSED",
