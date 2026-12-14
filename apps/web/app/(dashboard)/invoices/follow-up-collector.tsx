@@ -6,6 +6,7 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useSetCollector } from "@/lib/api/follow-up";
 import { useAllUsers, type AppUser } from "@/lib/api/users";
 import { useReadOnlyRefusal } from "@/lib/read-only-gate";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 
 /** Staff who can work collections (the server checks the same: active operator or admin). */
 const canCollect = (u: AppUser) =>
@@ -92,13 +93,13 @@ export function CollectorPicker({
                   variant: "success",
                 }),
               onError: (err) =>
-                toast({
+                ownedErrorToast(toast, err, () => ({
                   title: genericToastCopy(
                     err,
                     "Someone else just changed this collector. The list is updated: pick again.",
                   ),
                   variant: "error",
-                }),
+                })),
             },
           );
         }}
