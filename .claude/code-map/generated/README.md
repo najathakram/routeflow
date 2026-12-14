@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4274 files in 137 modules.
+4279 files in 138 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -16,7 +16,7 @@
 - api `apps/api/src/bookkeeping/`: 10 files, [bookkeeping](api/bookkeeping.md)
 - api `apps/api/src/buyer/`: 53 files, [buyer](api/buyer.md)
 - api `apps/api/src/catalog-copy/`: 5 files, [catalog-copy](api/catalog-copy.md)
-- api `apps/api/src/collections/`: 10 files, [collections](api/collections.md)
+- api `apps/api/src/collections/`: 12 files, [collections](api/collections.md)
 - api `apps/api/src/common/`: 108 files, [common](api/common.md)
 - api `apps/api/src/config/`: 2 files, [config](api/config.md)
 - api `apps/api/src/credit-notes/`: 22 files, [credit-notes](api/credit-notes.md)
@@ -83,7 +83,7 @@
 - api `apps/api/src/vendor-bills/`: 26 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 15 files, [app-auth](web/app-auth.md)
-- web `apps/web/app/(dashboard)/`: 621 files, [app-dashboard](web/app-dashboard.md)
+- web `apps/web/app/(dashboard)/`: 622 files, [app-dashboard](web/app-dashboard.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
 - web `apps/web/app/(platform-admin)/`: 86 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
@@ -111,12 +111,13 @@
 - web `apps/web/components/price-history/`: 2 files, [components-price-history](web/components-price-history.md)
 - web `apps/web/components/product-create/`: 2 files, [components-product-create](web/components-product-create.md)
 - web `apps/web/components/record-kit/`: 1 files, [components-record-kit](web/components-record-kit.md)
+- web `apps/web/components/refunds/`: 1 files, [components-refunds](web/components-refunds.md)
 - web `apps/web/components/restrictions/`: 6 files, [components-restrictions](web/components-restrictions.md)
 - web `apps/web/components/scan/`: 1 files, [components-scan](web/components-scan.md)
 - web `apps/web/components/site-frame/`: 3 files, [components-site-frame](web/components-site-frame.md)
 - web `apps/web/hooks/`: 2 files, [hooks](web/hooks.md)
 - web `apps/web/lib/`: 333 files, [lib](web/lib.md)
-- web `apps/web/lib/api/`: 116 files, [lib-api](web/lib-api.md)
+- web `apps/web/lib/api/`: 117 files, [lib-api](web/lib-api.md)
 - web `apps/web/lib/hooks/`: 13 files, [lib-hooks](web/lib-hooks.md)
 - web `apps/web/lib/i18n/`: 2 files, [lib-i18n](web/lib-i18n.md)
 - web `apps/web/lib/order-draft/`: 7 files, [lib-order-draft](web/lib-order-draft.md)
