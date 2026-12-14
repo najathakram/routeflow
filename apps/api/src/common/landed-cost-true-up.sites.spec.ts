@@ -12,6 +12,7 @@ const READS =
 const SRC = join(__dirname, "..");
 const ALLOWED = new Set([
   "common/landed-cost-true-up.ts",
+  "inventory/landed-cost-posting.ts", // the P4b posting writer and the D4 guard
   "system-config/settings.controller.ts", // financial-data wipe
   "testing/prisma-mock.ts",
   "prisma/tenant-nested-walker.ts",
@@ -53,13 +54,17 @@ describe("W-1483 P5: purchaseOrderChargePosting readers", () => {
   );
 });
 
-/** SA-1540 A3 D3: a negative LANDED_COST row is the reversal's alone; its one caller is the reversal in the charge writer. */
+/** SA-1540 A3 D3: a negative LANDED_COST row is the reversal's alone; its one caller is the posting core's write (P4b-2). */
 describe("SA-1540 A3 D3: landedReversal callers", () => {
-  it("no file but the writer and the charge writer's reversal names landedReversal", () => {
+  it("no file but the writer and the posting core names landedReversal, and the core sets it once", () => {
     const hits = walk(SRC)
       .filter((f) => /\blandedReversal\b/.test(readFileSync(f, "utf8")))
       .map((f) => relative(SRC, f).replace(/\\/g, "/"))
-      .filter((f) => f !== "inventory/stock-movements.ts" && f !== "inventory/po-charge-writer.ts");
+      .filter(
+        (f) => f !== "inventory/stock-movements.ts" && f !== "inventory/landed-cost-posting.ts",
+      );
     expect(hits).toEqual([]);
+    const core = readFileSync(join(SRC, "inventory/landed-cost-posting.ts"), "utf8");
+    expect(core.match(/\blandedReversal\b/g)).toHaveLength(1);
   });
 });
