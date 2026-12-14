@@ -141,12 +141,13 @@ const LEDGER_WORDS = {
   credit: () => "Credit applied",
   returned_payment: () => "Returned payment",
   written_off: () => "Written off",
+  marked_paid: () => "Marked paid",
 } as const;
 type LedgerEvent = StatementActivityView["ledger"]["lines"][number];
 const ledgerWords = (e: LedgerEvent): string => {
   switch (e.kind) {
     case "invoice":
-      return `Invoice ${e.invoiceNumber}`;
+      return `Invoice #${e.invoiceNumber}`;
     case "overpaid":
       return `Overpaid on ${e.invoiceNumber}`;
     default:
