@@ -38,13 +38,15 @@ export interface WindowFacts {
   payments: readonly WindowPayment[];
   paidOnSales: PaidAggregate;
   returns: readonly WindowReturn[];
+  /** CASH credit payouts (SA-1552) of this register in the window; absent = none */
+  cashPayouts?: number;
 }
 
 export interface DayCloseFold {
   totals: DayCloseTotals;
   /** CASH taken at the till in the window (before the float) */
   tillCash: number;
-  /** CASH refunds paid out of the drawer in the window */
+  /** CASH refunds and credit payouts paid out of the drawer in the window */
   cashRefunds: number;
 }
 
@@ -68,11 +70,13 @@ export function foldDayClose(facts: WindowFacts): DayCloseFold {
     (r) =>
       r.refundMethod === REFUND_METHOD_EXTERNAL && refundTenderOfColumn(r.refundTender) == null,
   ).length;
+  const cashPayouts = facts.cashPayouts ?? 0;
   const totals: DayCloseTotals = {
     salesCount: summary.sales.count,
     salesTotal: summary.sales.total,
     moneyIn: summary.moneyIn,
     refunds: { ...summary.refunds, unknownTenderCount },
+    ...(cashPayouts > 0 ? { creditPayoutCash: cashPayouts } : {}),
     storeCreditUsed: summary.storeCreditUsed,
     storeCreditIssued: summary.storeCreditIssued,
     onAccount: summary.onAccount,
@@ -83,7 +87,7 @@ export function foldDayClose(facts: WindowFacts): DayCloseFold {
   return {
     totals,
     tillCash: totals.moneyIn.cash,
-    cashRefunds: totals.refunds.cash,
+    cashRefunds: roundMoney(totals.refunds.cash + cashPayouts),
   };
 }
 
