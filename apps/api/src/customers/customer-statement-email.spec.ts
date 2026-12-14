@@ -367,6 +367,19 @@ describe("buildStatementEmail (SA-1078 PR-4, W-1475 PR-B words)", () => {
     expect(without.text).not.toContain("How to pay");
   });
 
+  it("W-1475: a multi-line value keeps its line breaks in the HTML and markup in it is escaped", () => {
+    const rows = [
+      {
+        field: "mailingAddress",
+        label: "Mailing address (for checks)",
+        value: "PO Box 1\n<b>Dock 2</b>",
+      },
+    ] as any;
+    const html = buildStatementEmail(STATEMENT, "Test Wholesale", VIEW, rows).html;
+    expect(html).toContain("PO Box 1<br/>&lt;b&gt;Dock 2&lt;/b&gt;");
+    expect(html).not.toContain("<b>");
+  });
+
   it("falls back to a plain subject when the business has no name on file", () => {
     expect(buildStatementEmail(STATEMENT, null, VIEW).subject).toBe("Statement as of Oct 31, 2026");
   });

@@ -94,7 +94,7 @@ export function buildStatementEmail(
   return {
     subject: name ? `${name}: ${heading.charAt(0).toLowerCase()}${heading.slice(1)}` : heading,
     text: lines.join("\n"),
-    html: lines.map((l) => emailParagraph(escapeHtml(l))).join(""),
+    html: lines.map((l) => emailParagraph(escapeHtml(l).replace(/\n/g, "<br/>"))).join(""),
     layout: {
       heading: "Your statement",
       footerNote: name
