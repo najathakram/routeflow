@@ -378,9 +378,9 @@ export class InventoryController {
   /** W-1483 P4b-3: put a bill-backed charge into stock cost; a second post returns the first result. */
   @Post("purchase-orders/:id/charges/:chargeId/post")
   async postPoCharge(
+    @CurrentUser() user: JwtPayload & { id: string },
     @Param("id") id: string,
     @Param("chargeId") chargeId: string,
-    @CurrentUser() user: JwtPayload & { id: string },
   ) {
     const posted = await this.inventoryService.postPoCharge(id, chargeId, user.id);
     return redactPoCharge(posted, await this.inventoryService.costVisibleFor(user));
