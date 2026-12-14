@@ -7,6 +7,7 @@ import { Info } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 import { formatMoney } from "@/lib/format";
+import { CostPerBox } from "@/components/CostPerBox";
 import { unitsLabelParts } from "@routeflow/pricing";
 import {
   ProductStatusBadge,
@@ -371,7 +372,7 @@ export function StockTable({
                 </td>
                 <td className="px-4 py-3 text-right tabular-nums text-navy/70">
                   {item.averageCost != null ? (
-                    formatMoney(item.averageCost)
+                    <CostPerBox averageCost={item.averageCost} unitsPerBox={item.unitsPerBox} />
                   ) : (
                     <button
                       type="button"

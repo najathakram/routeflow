@@ -72,6 +72,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { QuickEditCell, type CellEdit, type EditRecord } from "./_components/QuickEditCell";
 import { quickPackEdit } from "@/lib/quick-edit-pack";
 import { usePackReadingSave } from "@/components/PackReadingAsk";
+import { CostPerBox } from "@/components/CostPerBox";
 import { SectionEditCell } from "./_components/SectionEditCell";
 import {
   PortalBulkButtons,
@@ -664,7 +665,13 @@ function makeTableColumns(
             </span>
           );
         }
-        return <span className="font-mono tabular-nums text-navy/70">{`$${cost.toFixed(2)}`}</span>;
+        return (
+          <CostPerBox
+            averageCost={cost}
+            unitsPerBox={p.unitsPerBox}
+            className="font-mono tabular-nums text-navy/70"
+          />
+        );
       },
     },
     {

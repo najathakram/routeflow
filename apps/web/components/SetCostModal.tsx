@@ -4,6 +4,8 @@ import * as React from "react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { useSetCostBasis } from "@/lib/api/inventory";
 import { unitsLabel } from "@/lib/stock-label";
+import { costPerSellingUnit, round4 } from "@routeflow/pricing";
+import { formatMoney } from "@/lib/format";
 
 /**
  * Minimal shape `SetCostModal` needs to render and submit. Satisfied
@@ -30,9 +32,16 @@ export interface CostBasisTarget {
 export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose: () => void }) {
   const setCostBasis = useSetCostBasis();
   const { toast } = useToast();
+  const boxed = Number(item.unitsPerBox ?? 0) > 1;
+  // Stored cost is per piece; a boxed product is asked in boxes and converted on save.
   const [unitCost, setUnitCost] = React.useState(
-    item.averageCost != null ? String(item.averageCost) : "",
+    item.averageCost == null
+      ? ""
+      : String(
+          boxed ? round4(costPerSellingUnit(item.averageCost, item.unitsPerBox)) : item.averageCost,
+        ),
   );
+  const perPiece = boxed ? round4(Number(unitCost) / Number(item.unitsPerBox)) : Number(unitCost);
   const [notes, setNotes] = React.useState("");
   const [applyToLots, setApplyToLots] = React.useState(false);
 
@@ -41,7 +50,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
     setCostBasis.mutate(
       {
         productId: item.id,
-        unitCost: Number(unitCost),
+        unitCost: perPiece,
         notes: notes || undefined,
         applyToLots: applyToLots || undefined,
       },
@@ -49,7 +58,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
         onSuccess: () => {
           toast({
             title: "Cost basis set",
-            description: `${item.name} now carries a unit cost of $${Number(unitCost).toFixed(4)}.`,
+            description: `${item.name} now carries a unit cost of $${perPiece.toFixed(4)} per piece.`,
             variant: "success",
           });
           onClose();
@@ -73,7 +82,9 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="mb-1 block text-xs text-navy">Unit cost ($) *</label>
+          <label className="mb-1 block text-xs text-navy">
+            {boxed ? "Cost per box ($) *" : "Unit cost ($) *"}
+          </label>
           <input
             required
             autoFocus
@@ -85,8 +96,18 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
             className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
             placeholder="0.0000"
           />
+          {boxed && unitCost !== "" && (
+            <p className="mt-1 text-xs text-navy/70" data-testid="cost-per-piece">
+              {formatMoney(perPiece)} per piece ({item.unitsPerBox} pieces per box)
+            </p>
+          )}
           <p className="mt-1 text-xs text-navy/70">
-            Current: {item.averageCost != null ? `$${Number(item.averageCost).toFixed(4)}` : "none"}{" "}
+            Current:{" "}
+            {item.averageCost != null
+              ? boxed
+                ? `${formatMoney(costPerSellingUnit(item.averageCost, item.unitsPerBox))} per box`
+                : `$${Number(item.averageCost).toFixed(4)}`
+              : "none"}{" "}
             · Stock: {unitsLabel(item.currentStock, item.unitsPerBox, item.unit)}
           </p>
         </div>
