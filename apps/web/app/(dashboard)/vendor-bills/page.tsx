@@ -50,7 +50,7 @@ import {
   usePurchaseOrder,
   usePurchaseOrders,
 } from "@/lib/api/inventory";
-import { caseCostPrefill, pickLineUpdate } from "@/lib/bill-case-prefill";
+import { pickLineUpdate, scanTarget } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
 import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
@@ -404,16 +404,7 @@ function CreateBillModal({
         scheduleScannerRefocus(scanInputRef, 50);
         return;
       }
-      // A distinct piece code adds a piece; a case code or a shared code adds a case (a picker tap).
-      const levels = (product as { scanMatch?: { levels?: string[] } }).scanMatch?.levels ?? [];
-      const asPiece = levels.includes("UNIT") && !levels.includes("BOX");
-      const boxed = asPiece ? null : caseCostPrefill(product);
-      const pack = boxed?.packSize ?? 1;
-      // A scan only counts up a line of the same unit; another unit is a new line.
-      const existing = lineItemsRef.current.findIndex(
-        (li) =>
-          li.productId === product!.id && !li.unitLabel && Math.max(1, li.packSize ?? 1) === pack,
-      );
+      const { existing, fresh } = scanTarget(product, lineItemsRef.current);
       if (existing >= 0) {
         setLineItems((prev) =>
           prev.map((li, i) =>
@@ -421,16 +412,7 @@ function CreateBillModal({
           ),
         );
       } else {
-        const newItem: LineItemRow = {
-          productId: product.id,
-          description: product.name,
-          unit: product.unit,
-          qty: "1",
-          unitCost:
-            boxed?.unitCost ??
-            (product.averageCost ? String(parseFloat(product.averageCost).toFixed(4)) : ""),
-          ...(boxed ? { packSize: boxed.packSize } : {}),
-        };
+        const newItem: LineItemRow = { productId: product.id, description: product.name, ...fresh };
         setLineItems((prev) => {
           // Replace a single empty item if present
           if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];

@@ -62,3 +62,28 @@ export function pickLineUpdate(
   const { packSize, ...rest } = linePrefillFor(p, own);
   return { ...rest, unit: p.unit, ...(packSize ? { packSize: Number(packSize) } : {}) };
 }
+
+/**
+ * A scanned product on the New bill: a distinct piece code adds a piece line; a case code or a shared code
+ * adds a case line (a picker tap). A scan counts up only a line of the same unit (`existing`, else -1);
+ * another unit is a new line (`fresh`).
+ */
+export function scanTarget(
+  p: { id: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
+  rows: Array<{ productId: string; packSize?: number; unitLabel?: string }>,
+) {
+  const levels = (p as { scanMatch?: { levels?: string[] } }).scanMatch?.levels ?? [];
+  const boxed = levels.includes("UNIT") && !levels.includes("BOX") ? null : caseCostPrefill(p);
+  const pack = boxed?.packSize ?? 1;
+  const existing = rows.findIndex(
+    (r) => r.productId === p.id && !r.unitLabel && Math.max(1, r.packSize ?? 1) === pack,
+  );
+  const piece = p.averageCost ? parseFloat(String(p.averageCost)).toFixed(4) : "";
+  const fresh = {
+    unit: p.unit,
+    qty: "1",
+    unitCost: boxed?.unitCost ?? piece,
+    ...(boxed ? { packSize: boxed.packSize } : {}),
+  };
+  return { existing, fresh };
+}
