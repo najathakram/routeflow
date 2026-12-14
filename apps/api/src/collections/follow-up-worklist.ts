@@ -119,22 +119,16 @@ export async function followUpWorklist(
     }
   }
   const live = (id: string) => (promises.get(id)?.date ?? "") >= today;
+  const earliest = (key: (id: string) => string) => (x: ReceivableRow, y: ReceivableRow) =>
+    key(x.invoiceId).localeCompare(key(y.invoiceId));
   const ordered = opts.disputed
     ? candidates
         .filter((r) => disputes.has(r.invoiceId))
-        .sort((x, y) =>
-          (disputes.get(x.invoiceId)?.openedAt ?? "").localeCompare(
-            disputes.get(y.invoiceId)?.openedAt ?? "",
-          ),
-        )
+        .sort(earliest((id) => disputes.get(id)?.openedAt ?? ""))
     : opts.promised
       ? candidates
           .filter((r) => live(r.invoiceId) && !disputes.has(r.invoiceId))
-          .sort((x, y) =>
-            (promises.get(x.invoiceId)?.date ?? "").localeCompare(
-              promises.get(y.invoiceId)?.date ?? "",
-            ),
-          )
+          .sort(earliest((id) => promises.get(id)?.date ?? ""))
       : candidates.filter((r) => !live(r.invoiceId) && !disputes.has(r.invoiceId));
   const page = ordered.slice(offset, offset + limit);
 

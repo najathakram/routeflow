@@ -14,7 +14,7 @@ import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-stat
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
-import { DisputeLine, FollowUpDispute, FollowUpResolveDispute } from "./follow-up-dispute";
+import { DisputeLine, FollowUpDispute } from "./follow-up-dispute";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { DUE_SOON_DAYS } from "@/lib/customer-invoice-history";
 
@@ -344,7 +344,11 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                       />
                     )}
                     {canChase && (
-                      <FollowUpDispute invoiceId={row.id} invoiceNumber={row.invoiceNumber} />
+                      <FollowUpDispute
+                        mode="open"
+                        invoiceId={row.id}
+                        invoiceNumber={row.invoiceNumber}
+                      />
                     )}
                     {isDisputedLens && (
                       <FollowUpResolveDispute
@@ -411,10 +415,18 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     />
                   )}
                   {canChase && (
-                    <FollowUpDispute invoiceId={row.id} invoiceNumber={row.invoiceNumber} />
+                    <FollowUpDispute
+                      mode="open"
+                      invoiceId={row.id}
+                      invoiceNumber={row.invoiceNumber}
+                    />
                   )}
                   {isDisputedLens && (
-                    <FollowUpResolveDispute invoiceId={row.id} invoiceNumber={row.invoiceNumber} />
+                    <FollowUpDispute
+                      mode="resolve"
+                      invoiceId={row.id}
+                      invoiceNumber={row.invoiceNumber}
+                    />
                   )}
                 </div>
               </li>

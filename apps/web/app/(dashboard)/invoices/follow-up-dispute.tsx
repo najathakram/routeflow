@@ -71,104 +71,75 @@ function TextForm({
   );
 }
 
-/** W-1984: mark an overdue invoice disputed. A flag only: it moves no money; the row moves to the Disputed lens. */
+const MODES = {
+  open: {
+    button: "Dispute",
+    aria: "Dispute",
+    prefix: "dispute-form",
+    label: "Reason",
+    submit: "Save dispute",
+    done: "Marked as disputed. It is off the Overdue list until you resolve it. Nothing about the amount owed changed.",
+  },
+  resolve: {
+    button: "Resolve",
+    aria: "Resolve dispute for",
+    prefix: "resolve-form",
+    label: "Resolution note",
+    submit: "Save resolution",
+    done: "Dispute resolved. The invoice is back on the Overdue list.",
+  },
+} as const;
+
+/**
+ * W-1984: Dispute (a reason; a flag only, it moves no money, the row moves to the Disputed lens) and Resolve (a note;
+ * the invoice returns to the Overdue list) on a Follow up row.
+ */
 export function FollowUpDispute({
   invoiceId,
   invoiceNumber,
+  mode,
 }: {
   invoiceId: string;
   invoiceNumber: string | null;
+  mode: keyof typeof MODES;
 }) {
   const { toast } = useToast();
   const open = useOpenDispute();
-  const [show, setShow] = React.useState(false);
-  const formId = `dispute-form-${invoiceId}`;
-  return (
-    <>
-      <WriteButton
-        variant="secondary"
-        size="sm"
-        aria-label={`Dispute ${invoiceNumber ?? "invoice"}`}
-        aria-expanded={show}
-        aria-controls={formId}
-        onClick={() => setShow((o) => !o)}
-      >
-        Dispute
-      </WriteButton>
-      {show && (
-        <TextForm
-          id={formId}
-          label="Reason"
-          submit="Save dispute"
-          pending={open.isPending}
-          onCancel={() => setShow(false)}
-          onSubmit={(reason) =>
-            open.mutate(
-              { invoiceId, reason },
-              {
-                onSuccess: () => {
-                  setShow(false);
-                  toast({
-                    title:
-                      "Marked as disputed. It is off the Overdue list until you resolve it. Nothing about the amount owed changed.",
-                    variant: "success",
-                  });
-                  document.getElementById("follow-up-heading")?.focus();
-                },
-              },
-            )
-          }
-        />
-      )}
-    </>
-  );
-}
-
-/** W-1984: resolve the open dispute with a note; the invoice returns to the Overdue list. */
-export function FollowUpResolveDispute({
-  invoiceId,
-  invoiceNumber,
-}: {
-  invoiceId: string;
-  invoiceNumber: string | null;
-}) {
-  const { toast } = useToast();
   const resolve = useResolveDispute();
   const [show, setShow] = React.useState(false);
-  const formId = `resolve-form-${invoiceId}`;
+  const m = MODES[mode];
+  const formId = `${m.prefix}-${invoiceId}`;
+  const pending = open.isPending || resolve.isPending;
+  const done = {
+    onSuccess: () => {
+      setShow(false);
+      toast({ title: m.done, variant: "success" });
+      document.getElementById("follow-up-heading")?.focus();
+    },
+  };
   return (
     <>
       <WriteButton
         variant="secondary"
         size="sm"
-        aria-label={`Resolve dispute for ${invoiceNumber ?? "invoice"}`}
+        aria-label={`${m.aria} ${invoiceNumber ?? "invoice"}`}
         aria-expanded={show}
         aria-controls={formId}
         onClick={() => setShow((o) => !o)}
       >
-        Resolve
+        {m.button}
       </WriteButton>
       {show && (
         <TextForm
           id={formId}
-          label="Resolution note"
-          submit="Save resolution"
-          pending={resolve.isPending}
+          label={m.label}
+          submit={m.submit}
+          pending={pending}
           onCancel={() => setShow(false)}
-          onSubmit={(note) =>
-            resolve.mutate(
-              { invoiceId, note },
-              {
-                onSuccess: () => {
-                  setShow(false);
-                  toast({
-                    title: "Dispute resolved. The invoice is back on the Overdue list.",
-                    variant: "success",
-                  });
-                  document.getElementById("follow-up-heading")?.focus();
-                },
-              },
-            )
+          onSubmit={(text) =>
+            mode === "open"
+              ? open.mutate({ invoiceId, reason: text }, done)
+              : resolve.mutate({ invoiceId, note: text }, done)
           }
         />
       )}

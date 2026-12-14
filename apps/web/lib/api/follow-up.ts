@@ -40,19 +40,20 @@ export function useClearPromise() {
 }
 
 /** W-1984: open a dispute (a flag only) or resolve it. Both refresh the worklist. */
-export function useOpenDispute() {
+function useDisputeWrite<V>(send: (v: V) => Promise<{ data: unknown }>) {
   const qc = useQueryClient();
-  return useMutation<unknown, Error, { invoiceId: string; reason: string }>({
-    mutationFn: (body) => apiClient.post("/collections/disputes", body).then((r) => r.data),
+  return useMutation<unknown, Error, V>({
+    mutationFn: (v) => send(v).then((r) => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
   });
 }
 
-export function useResolveDispute() {
-  const qc = useQueryClient();
-  return useMutation<unknown, Error, { invoiceId: string; note: string }>({
-    mutationFn: ({ invoiceId, note }) =>
-      apiClient.post(`/collections/disputes/${invoiceId}/resolve`, { note }).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
-  });
-}
+export const useOpenDispute = () =>
+  useDisputeWrite((b: { invoiceId: string; reason: string }) =>
+    apiClient.post("/collections/disputes", b),
+  );
+
+export const useResolveDispute = () =>
+  useDisputeWrite(({ invoiceId, note }: { invoiceId: string; note: string }) =>
+    apiClient.post(`/collections/disputes/${invoiceId}/resolve`, { note }),
+  );
