@@ -111,7 +111,7 @@ describe("InvoiceLineAids", () => {
       />,
     );
     const line = screen.getByTestId("avg-cost-line");
-    expect(line).toHaveTextContent("Avg cost $4.50");
+    expect(line).toHaveTextContent("Avg cost $54.00 per box ($4.50 / pc)");
     expect(line.className).toContain("2xl:hidden");
     expect(line.className).toContain("md:block");
   });
@@ -129,7 +129,9 @@ describe("InvoiceLineAids", () => {
         avgCost={{ value: 4.5 }}
       />,
     );
-    expect(screen.getByTestId("avg-cost-line")).toHaveTextContent("Avg cost $4.50");
+    expect(screen.getByTestId("avg-cost-line")).toHaveTextContent(
+      "Avg cost $54.00 per box ($4.50 / pc)",
+    );
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 

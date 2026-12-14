@@ -2502,11 +2502,7 @@ export default function NewInvoicePage() {
                           onUsePrice={setLinePrice}
                           started={startedView(item)}
                           onBackToTier={setLinePrice}
-                          avgCost={
-                            showAvgCost
-                              ? { value: item.avgCost, unitsPerBox: item.unitsPerBox }
-                              : undefined
-                          }
+                          avgCost={showAvgCost ? { value: item.avgCost } : undefined}
                         />
                         {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
                           server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
@@ -2551,7 +2547,6 @@ export default function NewInvoicePage() {
                       </div>
                     )}
 
-                    {/* Avg cost (optional column) */}
                     {showAvgCost && (
                       <div
                         className={cn(

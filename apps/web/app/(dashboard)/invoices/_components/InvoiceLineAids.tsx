@@ -97,7 +97,7 @@ export function InvoiceLineAids({
    * W-1887: the Avg. cost column is a 2xl-only column; below it the same figure shows here as a quiet line (md up; below md
    * the stacked card carries the field). Display only: the value and its format are the column's.
    */
-  avgCost?: { value?: number | null; unitsPerBox?: number | null };
+  avgCost?: { value?: number | null };
 }) {
   // The Avg. cost line stands wherever the 2xl column would show its figure: with no customer yet, no product, or a
   // locked line the history aids are gone but the figure stays (it is not a history aid).
@@ -110,7 +110,7 @@ export function InvoiceLineAids({
       data-testid="avg-cost-line"
       className="hidden text-[11px] text-navy/60 md:block 2xl:hidden"
     >
-      Avg cost {avgCostText(avgCost.value, avgCost.unitsPerBox)}
+      Avg cost {avgCostText(avgCost.value, item.unitsPerBox)}
     </span>
   ) : null;
   if (!customer || !item.productId || locked) return avgLine;
