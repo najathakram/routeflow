@@ -87,15 +87,17 @@ describe("customers/[id] Advance payments history (B1397)", () => {
     seedSession("TENANT_ADMIN");
     const first = renderWithProviders(<CustomerDetailPage />);
     const okRow = (await screen.findByText(/REF-300/)).closest("li") as HTMLElement;
-    expect(within(okRow).getByRole("button", { name: "Refund" })).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Refund" })).toHaveLength(1);
-    fireEvent.click(within(okRow).getByRole("button", { name: "Refund" }));
+    expect(
+      within(okRow).getByRole("button", { name: /^Refund \$300\.00 left on the advance of / }),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /^Refund / })).toHaveLength(1);
+    fireEvent.click(within(okRow).getByRole("button", { name: /^Refund / }));
     expect(screen.getByLabelText("Amount ($)")).toHaveValue(300);
     first.unmount();
     seedSession("DRIVER");
     renderWithProviders(<CustomerDetailPage />);
     await screen.findByText(/REF-300/);
-    expect(screen.queryByRole("button", { name: "Refund" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Refund / })).toBeNull();
     seedSession(null);
   });
 

@@ -7,8 +7,10 @@ import {
   PAYMENT_METHOD_LABELS,
 } from "@routeflow/types";
 import type { SelectablePaymentMethod } from "@routeflow/types";
+import { isWholeCents, roundMoney } from "@routeflow/pricing";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { fmt } from "@/lib/formatting";
 import { usePayOutRefund, type PayOutBody } from "@/lib/api/refunds";
 
@@ -19,16 +21,34 @@ const LABEL = "mb-1.5 block text-sm font-medium text-navy/80";
 /** The till is closed for the day: a payout has no "record it with today's date" way out, so it says its own sentence. */
 const PAYOUT_DAY_CLOSED_COPY =
   "This day is closed, so the money can't be paid out now. Try again tomorrow.";
+/** The same key came back: an earlier send of this payout already landed (IDEMPOTENCY_KEY_CONFLICT is shared, so this copy stays here). */
+const PAYOUT_ALREADY_RECORDED_COPY = "This payout was already recorded. Nothing more was paid out.";
+const SHEET_CODE_COPY: Record<string, string> = {
+  COUNTER_SALE_DAY_CLOSED: PAYOUT_DAY_CLOSED_COPY,
+  IDEMPOTENCY_KEY_CONFLICT: PAYOUT_ALREADY_RECORDED_COPY,
+};
+
+const REFERENCE_LABEL: Record<string, string> = {
+  CHECK: "Check number",
+  CREDIT_CARD: "Card reference",
+  ZELLE: "Transfer reference",
+  ACH: "Transfer reference",
+};
 
 function errorCode(err: unknown): string {
   const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
   return typeof code === "string" ? code : "";
 }
 
+type Source = Omit<PayOutBody, "amount" | "tender" | "reference" | "note"> & {
+  available: number;
+  customerName: string;
+};
+
 /**
  * SA-1552 PR3b: ONE sheet to pay a customer's available advance or credit memo out (owner 12-14 Q1: staff pays at once, no
- * approval step is shown). The amount starts at what is available and can never go above it. The Idempotency-Key is made
- * when the sheet opens, so a double click sends once and a retry after a lost answer repeats, never pays twice.
+ * approval step is shown). The source, its amount and the Idempotency-Key are fixed when the sheet opens (never when the
+ * live balance reloads under it), so a double click sends once and a retry after a lost answer repeats the same payout.
  */
 export function RefundCreditSheet({
   open,
@@ -37,49 +57,48 @@ export function RefundCreditSheet({
 }: {
   open: boolean;
   onClose: () => void;
-  source: Omit<PayOutBody, "amount" | "tender" | "reference" | "note"> & {
-    available: number;
-    customerName: string;
-  };
+  source: Source;
 }) {
   const { toast } = useToast();
   const pay = usePayOutRefund();
   const key = React.useRef("");
   const sent = React.useRef(false); // a second click before React re-renders the disabled button
+  const [snap, setSnap] = React.useState<Source>(source);
   const [amount, setAmount] = React.useState("");
   const [tender, setTender] = React.useState<SelectablePaymentMethod>("CASH");
   const [reference, setReference] = React.useState("");
   const [note, setNote] = React.useState("");
+  const live = React.useRef(source);
+  live.current = source;
   React.useEffect(() => {
     if (!open) return;
     key.current = crypto.randomUUID();
     sent.current = false;
-    setAmount(source.available.toFixed(2));
+    setSnap(live.current);
+    setAmount(roundMoney(live.current.available).toFixed(2));
     setTender("CASH");
     setReference("");
     setNote("");
-  }, [open, source.available]);
+  }, [open]);
 
   const value = Number(amount);
-  const cents = Math.round(value * 100);
   const validAmount =
-    amount !== "" &&
-    cents > 0 &&
-    Math.abs(value * 100 - cents) < 1e-6 &&
-    cents <= Math.round(source.available * 100);
+    amount !== "" && value > 0 && isWholeCents(value) && value <= roundMoney(snap.available);
   const needsReference = tender !== "CASH";
-  const ready = validAmount && (!needsReference || reference.trim() !== "");
+  const refLabel = REFERENCE_LABEL[tender] ?? "Reference";
+  const referenceMissing = needsReference && reference.trim() === "";
+  const ready = validAmount && !referenceMissing;
 
   const submit = () => {
     if (!ready || sent.current) return;
     sent.current = true;
-    const { available: _a, customerName: _n, ...ids } = source;
+    const { available: _a, customerName: _n, ...ids } = snap;
     pay.mutate(
       {
         idempotencyKey: key.current,
         body: {
           ...ids,
-          amount: cents / 100,
+          amount: value,
           tender,
           ...(reference.trim() ? { reference: reference.trim() } : {}),
           ...(note.trim() ? { note: note.trim() } : {}),
@@ -88,22 +107,16 @@ export function RefundCreditSheet({
       {
         onSuccess: () => {
           onClose();
-          toast({
-            title: `Paid ${fmt(cents / 100)} to ${source.customerName}.`,
-            variant: "success",
-          });
+          toast({ title: `Paid ${fmt(value)} to ${snap.customerName}.`, variant: "success" });
         },
         onError: (err) => {
           sent.current = false; // a retry on the same sheet repeats the same key
           const status = (err as { response?: { status?: number } })?.response?.status;
-          toast({
+          ownedErrorToast(toast, err, () => ({
             title: "Couldn't pay this out",
-            description:
-              errorCode(err) === API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED
-                ? PAYOUT_DAY_CLOSED_COPY
-                : genericToastCopy(err),
+            description: SHEET_CODE_COPY[errorCode(err)] ?? genericToastCopy(err),
             variant: "error",
-          });
+          }));
           // A 409 means the numbers moved: the lists reload (onSettled) and the sheet closes so the next open starts fresh.
           if (status === 409) onClose();
         },
@@ -115,21 +128,21 @@ export function RefundCreditSheet({
     <Modal
       open={open}
       onClose={pay.isPending ? () => undefined : onClose}
-      title="Refund"
+      title={`Pay out to ${snap.customerName}`}
       footer={
-        <>
+        <div className="flex flex-wrap justify-end gap-2">
           <Button variant="secondary" onClick={onClose} disabled={pay.isPending}>
             Cancel
           </Button>
           <Button onClick={submit} loading={pay.isPending} disabled={!ready}>
-            {validAmount ? `Pay ${fmt(cents / 100)} to ${source.customerName}` : "Pay"}
+            {validAmount ? `Pay ${fmt(value)}` : "Pay"}
           </Button>
-        </>
+        </div>
       }
     >
       <div className="space-y-4">
         <p className="text-sm text-navy/70">
-          {fmt(source.available)} is available for {source.customerName}. This is final. To take it
+          {fmt(snap.available)} is available for {snap.customerName}. This is final. To take it
           back, create a new invoice.
         </p>
         <div>
@@ -142,14 +155,16 @@ export function RefundCreditSheet({
             inputMode="decimal"
             step="0.01"
             min="0.01"
-            max={source.available}
+            max={snap.available}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
+            aria-invalid={amount !== "" && !validAmount}
+            aria-describedby={amount !== "" && !validAmount ? "refund-amount-error" : undefined}
             className={FIELD}
           />
           {amount !== "" && !validAmount && (
-            <p role="alert" className="mt-1 text-xs text-danger">
-              Enter an amount up to {fmt(source.available)}, in dollars and cents.
+            <p id="refund-amount-error" className="mt-1 text-xs text-danger">
+              Enter an amount up to {fmt(snap.available)}, in dollars and cents.
             </p>
           )}
         </div>
@@ -161,6 +176,7 @@ export function RefundCreditSheet({
             id="refund-tender"
             value={tender}
             onChange={(e) => setTender(e.target.value as SelectablePaymentMethod)}
+            aria-describedby="refund-tender-note"
             className={FIELD}
           >
             {SELECTABLE_PAYMENT_METHODS.map((m) => (
@@ -169,11 +185,16 @@ export function RefundCreditSheet({
               </option>
             ))}
           </select>
+          <p id="refund-tender-note" className="mt-1 text-xs text-navy/70">
+            {needsReference
+              ? `RouteFlow records this payout. Send the money yourself by ${PAYMENT_METHOD_LABELS[tender].toLowerCase()}.`
+              : "Paid from office cash. This does not change a till drawer."}
+          </p>
         </div>
         {needsReference && (
           <div>
             <label htmlFor="refund-reference" className={LABEL}>
-              Check number or transfer reference
+              {refLabel} (required)
             </label>
             <input
               id="refund-reference"
@@ -181,8 +202,14 @@ export function RefundCreditSheet({
               maxLength={120}
               value={reference}
               onChange={(e) => setReference(e.target.value)}
+              aria-describedby={referenceMissing ? "refund-reference-hint" : undefined}
               className={FIELD}
             />
+            {referenceMissing && (
+              <p id="refund-reference-hint" className="mt-1 text-xs text-navy/70">
+                Enter the {refLabel.toLowerCase()} so this payout can be traced.
+              </p>
+            )}
           </div>
         )}
         <div>

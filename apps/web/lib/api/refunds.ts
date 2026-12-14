@@ -1,12 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { staffMay, type SelectablePaymentMethod } from "@routeflow/types";
+import { staffMay, type PaymentMethod, type SelectablePaymentMethod } from "@routeflow/types";
 import { apiClient } from "../api-client";
 import { useOptionalAuth } from "../auth-context";
 import { useDeniedGroups } from "./my-permissions";
 
 /** SA-1552 PR3b: pay a customer's advance or credit memo out as money, at once (POST /refunds, no approval step). */
 export interface PayOutBody {
-  sourceKind: "ADVANCE" | "CREDIT_NOTE";
+  sourceKind: Extract<PaymentMethod, "ADVANCE" | "CREDIT_NOTE">;
   sourceId: string;
   customerId: string;
   amount: number;
@@ -24,7 +24,7 @@ export function usePayOutRefund() {
       apiClient
         .post("/refunds", body, { headers: { "Idempotency-Key": idempotencyKey } })
         .then((r) => r.data),
-    // Success or a 409 both leave the numbers stale: reload them (the sheet calls `invalidate` on a refusal too).
+    // Success or any refusal (a 409 means the numbers moved) leaves them stale: reload both lists.
     onSettled: (_d, _e, { body }) => {
       qc.invalidateQueries({ queryKey: ["customers", body.customerId] });
       qc.invalidateQueries({ queryKey: ["credit-notes"] });

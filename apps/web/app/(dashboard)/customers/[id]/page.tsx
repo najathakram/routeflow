@@ -3591,6 +3591,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                             size="sm"
                             variant="secondary"
                             className="mt-2"
+                            aria-label={`Refund ${fmt(Number(ap.balance))} left on the advance of ${fmtDate(ap.createdAt)}`}
                             onClick={() => setRefundAdvance(ap)}
                           >
                             Refund

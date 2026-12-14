@@ -323,12 +323,20 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.DAY_CLOSED_FOR_PAYMENT_DATE]: DAY_CLOSED_FOR_PAYMENT_DATE_COPY,
   // SA-1552 PR3b: paying a customer's credit out. Plain sentences; the lists reload under them.
   [API_ERROR_CODES.REFUND_CREDIT_CHANGED]:
-    "This credit changed while you were looking at it. The amounts are refreshed. Please check them and try again.",
+    "This credit changed while you were looking at it. Nothing was paid out. The amounts are refreshed. Please check them and try again.",
   [API_ERROR_CODES.REFUND_NOT_AVAILABLE]:
-    "This credit can't be paid out now. The page is refreshed.",
+    "This credit is frozen, not confirmed yet, void or expired, so nothing was paid out. Apply it to an invoice instead.",
   [API_ERROR_CODES.REFUND_REGISTER_UNKNOWN]: "That cash drawer isn't set up. Nothing was paid out.",
   [API_ERROR_CODES.REFUND_NOT_PERMITTED]:
-    "You don't have permission to pay out a customer's credit.",
+    "You don't have permission to pay out a customer's credit. Ask an admin.",
+  [API_ERROR_CODES.REFUND_NEEDS_PAID_INVOICE]:
+    "This credit can't be paid out in money. Apply it to an invoice instead.",
+  [API_ERROR_CODES.REFUND_PAID_WITH_STORE_CREDIT]:
+    "This credit can't be paid out in money. Apply it to an invoice instead.",
+  [API_ERROR_CODES.WALK_IN_STORE_CREDIT_REFUSED]:
+    "A walk-in customer's credit can't be paid out in money. Nothing was paid out.",
+  [API_ERROR_CODES.REFUND_REQUEST_INVALID]:
+    "Check the amount and the reference, then try again. Nothing was paid out.",
   // W-1474 R4w: a check's number IS its reference; the payment forms hide Reference for Check, so this is the safety net.
   [API_ERROR_CODES.CHECK_REFERENCE_MISMATCH]:
     "For a check, the check number is the reference. Leave the reference empty or make it the same as the check number.",

@@ -343,6 +343,11 @@ export default function CreditNoteDetailPage() {
               >
                 Apply to invoice
               </Button>
+              {mayRefund && !isExpired && remaining > 0.001 && (
+                <Button size="sm" variant="secondary" onClick={() => setIsRefundOpen(true)}>
+                  Refund
+                </Button>
+              )}
               {!backingReturn && previewSettled && (
                 <Button
                   size="sm"
@@ -354,12 +359,6 @@ export default function CreditNoteDetailPage() {
                 </Button>
               )}
             </>
-          )}
-
-          {mayRefund && status === "ISSUED" && !isExpired && remaining > 0.001 && (
-            <Button size="sm" variant="secondary" onClick={() => setIsRefundOpen(true)}>
-              Refund
-            </Button>
           )}
 
           {(status === "APPLIED" || status === "VOID") && (

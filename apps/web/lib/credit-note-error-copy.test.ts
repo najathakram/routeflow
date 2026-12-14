@@ -31,14 +31,14 @@ describe("creditNoteErrorCopy (#2418 U1: no raw server strings)", () => {
       apiError({
         code: "CREDIT_NOTE_SOURCE_GONE",
         message:
-          "Credit note CN-2026-0042 came from a deleted invoice. Void that credit note first.",
+          "Credit memo CN-2026-0042 came from a deleted invoice. Void that credit memo first.",
       }),
       "generic",
     );
     expect(out).toBe(
-      "This credit note came from a deleted invoice, so it can't be changed. Void it instead.",
+      "This credit memo came from a deleted invoice, so it can't be changed. Void it instead.",
     );
-    expect(out).not.toContain("first"); // "void that credit note first" leads nowhere when you are ON the credit note
+    expect(out).not.toContain("first"); // "void that credit memo first" leads nowhere when you are ON the credit memo
     expect(out).not.toContain("CN-2026-0042");
   });
 
@@ -177,7 +177,7 @@ describe("SA-1091 AC-16: an order-wide over-credit says how much is left", () =>
   it("a refund refusal names the room left, in the screen's money format, and what frees room", () => {
     const out = refundErrorMessage(bound("RETURN_REFUND_OVER_LINE_HEADROOM", 4.74), "otherwise");
     expect(out).toBe(
-      "That is more than this order was billed. $4.74 is left to give back. To free up room, void a credit note or cancel a return.",
+      "That is more than this order was billed. $4.74 is left to give back. To free up room, void a credit memo or cancel a return.",
     );
     expect(out).not.toContain("server text");
   });
