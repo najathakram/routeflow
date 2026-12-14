@@ -41,7 +41,7 @@ describe("PaymentMethodsCard", () => {
     mockGet.mockResolvedValue(policies([], []));
     renderWithProviders(<PaymentMethodsCard canEdit />);
     fireEvent.click(await screen.findByRole("checkbox", { name: /Zelle/ }));
-    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
     expect(mockPut).toHaveBeenNthCalledWith(1, "/policies/invoicing.paymentMethods", {
       scopeType: "TENANT",
       value: ["CASH", "CHECK", "ACH", "CREDIT_CARD", "OTHER"],
@@ -68,8 +68,12 @@ describe("PaymentMethodsCard", () => {
       screen.getAllByRole("checkbox").filter((c) => (c as HTMLInputElement).checked),
     ).toHaveLength(2);
     fireEvent.change(select, { target: { value: "CASH" } });
-    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(2));
-    expect(mockPut.mock.calls[1][1].value).toBe("CASH");
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    expect(mockPut).toHaveBeenCalledWith("/policies/invoicing.defaultPaymentMethod", {
+      scopeType: "TENANT",
+      value: "CASH",
+      reason: expect.any(String),
+    });
   });
 
   it("a non-admin reads only: nothing is editable", async () => {
@@ -87,5 +91,48 @@ describe("PaymentMethodsCard", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: /Zelle/ }));
     expect(await screen.findByText(PAYMENT_METHODS_COPY.saveFailed)).toBeInTheDocument();
     expect(screen.queryByText(/db exploded/)).toBeNull();
+  });
+
+  it("stays locked until the reload lands, so a quick second toggle cannot rewrite the first", async () => {
+    let finishReload: (v: unknown) => void = () => {};
+    mockGet.mockResolvedValueOnce(policies([], []));
+    renderWithProviders(<PaymentMethodsCard canEdit />);
+    const zelle = await screen.findByRole("checkbox", { name: /Zelle/ });
+    mockGet.mockReturnValueOnce(new Promise((r) => (finishReload = r)));
+    fireEvent.click(zelle);
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("checkbox", { name: /Cash/ })).toBeDisabled();
+    finishReload(policies(row(["CASH", "CHECK", "ACH", "CREDIT_CARD", "OTHER"]), []));
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: /Cash/ })).toBeEnabled());
+    expect(screen.getByRole("checkbox", { name: /Zelle/ })).not.toBeChecked();
+  });
+
+  it("the help names only the forms it covers, and the labels are the ruled words", async () => {
+    mockGet.mockResolvedValue(policies([], []));
+    renderWithProviders(<PaymentMethodsCard canEdit />);
+    await screen.findByRole("combobox", { name: PAYMENT_METHODS_COPY.defaultLabel });
+    expect(PAYMENT_METHODS_COPY.defaultLabel).toBe("Payment forms start on");
+    expect(PAYMENT_METHODS_COPY.noDefault).toBe("No preset (each form keeps its usual method)");
+    expect(PAYMENT_METHODS_COPY.help).toMatch(/record or edit an invoice payment/);
+    expect(PAYMENT_METHODS_COPY.help).not.toMatch(/on the forms/);
+    expect(PAYMENT_METHODS_COPY.saveFailed).toMatch(/Nothing was changed\.$/);
+    expect(PAYMENT_METHODS_COPY.readOnly).toMatch(/account admin/);
+  });
+
+  it("a failure of the second write says the methods were saved", async () => {
+    mockGet.mockResolvedValue(policies([], row("CHECK")));
+    mockPut.mockResolvedValueOnce({ data: {} }).mockRejectedValueOnce(new Error("x"));
+    renderWithProviders(<PaymentMethodsCard canEdit />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Check/ }));
+    expect(await screen.findByText(PAYMENT_METHODS_COPY.savePartial)).toBeInTheDocument();
+  });
+
+  it("shows the chosen value while the save runs", async () => {
+    mockGet.mockResolvedValue(policies([], []));
+    mockPut.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<PaymentMethodsCard canEdit />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: /Zelle/ }));
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: /Zelle/ })).not.toBeChecked());
   });
 });

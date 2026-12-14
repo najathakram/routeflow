@@ -40,23 +40,33 @@ export function usePaymentMethodsSetting() {
 const put = (key: string, value: unknown) =>
   apiClient.put(`/policies/${key}`, { scopeType: "TENANT", value, reason: PAYMENT_METHODS_REASON });
 
+export type PaymentMethodsChange = { methods?: string[]; defaultMethod?: string };
+
+/** Writes only the key(s) that changed. A failure of the second write is tagged `partial` (the first one is saved). */
 export function useSetPaymentMethodsSetting() {
   const qc = useQueryClient();
-  return useMutation<unknown, Error, { methods: string[]; defaultMethod: string }>({
+  return useMutation<unknown, Error, PaymentMethodsChange>({
     mutationFn: async ({ methods, defaultMethod }) => {
-      // Selectable order, so the stored list never depends on click order.
-      await put(
-        PAYMENT_METHODS_POLICY_KEY,
-        SELECTABLE_PAYMENT_METHODS.filter((m) => methods.includes(m)),
-      );
-      await put(DEFAULT_PAYMENT_METHOD_POLICY_KEY, defaultMethod);
+      if (methods) {
+        // Selectable order, so the stored list never depends on click order.
+        await put(
+          PAYMENT_METHODS_POLICY_KEY,
+          SELECTABLE_PAYMENT_METHODS.filter((m) => methods.includes(m)),
+        );
+      }
+      if (defaultMethod === undefined) return;
+      try {
+        await put(DEFAULT_PAYMENT_METHOD_POLICY_KEY, defaultMethod);
+      } catch (e) {
+        if (methods && e && typeof e === "object") (e as { partial?: boolean }).partial = true;
+        throw e;
+      }
     },
-    // Settled, not success: a half-saved pair must still redraw from the server.
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: ["policies"] });
-      void qc.invalidateQueries({
-        predicate: (q) => q.queryKey.includes(PAYMENT_METHODS_QUERY_KEY),
-      });
-    },
+    // Settled, not success: a half-saved pair must still redraw. Returned, so the card stays locked until the reload lands.
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ["policies"] }),
+        qc.invalidateQueries({ predicate: (q) => q.queryKey.includes(PAYMENT_METHODS_QUERY_KEY) }),
+      ]),
   });
 }

@@ -3,9 +3,14 @@
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
 import { ALWAYS_ON_PAYMENT_METHOD, NO_DEFAULT_PAYMENT_METHOD } from "@routeflow/types";
-import { PAYMENT_METHOD_LABELS, SELECTABLE_PAYMENT_METHODS } from "@/lib/payment-methods";
+import {
+  PAYMENT_METHOD_LABELS,
+  SELECTABLE_PAYMENT_METHODS,
+  type SelectablePaymentMethod,
+} from "@/lib/payment-methods";
 import {
   usePaymentMethodsSetting,
+  type PaymentMethodsChange,
   useSetPaymentMethodsSetting,
 } from "@/lib/api/payment-methods-setting";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
@@ -14,13 +19,14 @@ import { SettingsCardLoadState } from "./SettingsCardLoadState";
 /** Fixed copy, never the server's text. */
 export const PAYMENT_METHODS_COPY = {
   title: "Payment methods",
-  help: "The methods staff see when they record a payment. A method you switch off is hidden on the forms; payments already recorded keep theirs.",
+  help: "Which methods staff can pick when they record or edit an invoice payment. A method you switch off is hidden there; payments already recorded keep theirs.",
   otherOn: "Other is always on",
-  defaultLabel: "Opens with",
-  noDefault: "No default (each form opens as it does today)",
-  readOnly: "Only a business admin can change this setting.",
+  defaultLabel: "Payment forms start on",
+  noDefault: "No preset (each form keeps its usual method)",
+  readOnly: "Only an account admin can change this setting.",
   loadFailed: "Couldn't load the payment methods.",
-  saveFailed: "Couldn't save the payment methods",
+  saveFailed: "Couldn't save the payment methods. Nothing was changed.",
+  savePartial: "The methods were saved, but the starting method was not. Reload to check.",
   saved: "Payment methods saved",
 } as const;
 
@@ -34,27 +40,33 @@ export function PaymentMethodsCard({ canEdit }: { canEdit: boolean }) {
   const { setting, isLoading, isError, refetch } = usePaymentMethodsSetting();
   const save = useSetPaymentMethodsSetting();
 
-  function change(methods: string[], defaultMethod: string) {
+  function change(c: PaymentMethodsChange) {
     if (!canEdit) return;
-    save.mutate(
-      { methods, defaultMethod },
-      {
-        onSuccess: () => toast({ variant: "success", title: PAYMENT_METHODS_COPY.saved }),
-        onError: (err) =>
-          ownedErrorToast(toast, err, () => ({
-            variant: "error",
-            title: PAYMENT_METHODS_COPY.saveFailed,
-          })),
-      },
-    );
+    save.mutate(c, {
+      onSuccess: () => toast({ variant: "success", title: PAYMENT_METHODS_COPY.saved }),
+      onError: (err) =>
+        ownedErrorToast(toast, err, () => ({
+          variant: "error",
+          title: (err as { partial?: boolean }).partial
+            ? PAYMENT_METHODS_COPY.savePartial
+            : PAYMENT_METHODS_COPY.saveFailed,
+        })),
+    });
   }
 
-  const on = setting?.methods ?? [];
-  const dflt = setting?.defaultMethod ?? NO_DEFAULT_PAYMENT_METHOD;
-  const toggle = (m: string) => {
-    const next = on.includes(m as never) ? on.filter((x) => x !== m) : [...on, m];
-    // A default that is switched off goes back to "none" in the same save.
-    change(next, next.includes(dflt as never) ? dflt : NO_DEFAULT_PAYMENT_METHOD);
+  // While a save runs, show what was chosen, not the old value.
+  const pending = save.isPending ? save.variables : undefined;
+  const on = (pending?.methods ?? setting?.methods ?? []) as SelectablePaymentMethod[];
+  const dflt = pending?.defaultMethod ?? setting?.defaultMethod ?? NO_DEFAULT_PAYMENT_METHOD;
+  const toggle = (m: SelectablePaymentMethod) => {
+    const next = on.includes(m) ? on.filter((x) => x !== m) : [...on, m];
+    // Only the list is written, plus the default when it was just switched off (back to "none").
+    const dropsDefault =
+      dflt !== NO_DEFAULT_PAYMENT_METHOD && !next.includes(dflt as SelectablePaymentMethod);
+    change({
+      methods: next,
+      ...(dropsDefault ? { defaultMethod: NO_DEFAULT_PAYMENT_METHOD } : {}),
+    });
   };
 
   return (
@@ -67,6 +79,7 @@ export function PaymentMethodsCard({ canEdit }: { canEdit: boolean }) {
       <fieldset className="space-y-1" disabled={!canEdit || save.isPending}>
         <legend className="sr-only">{PAYMENT_METHODS_COPY.title}</legend>
         <p className="text-xs text-navy/55">{PAYMENT_METHODS_COPY.help}</p>
+        {!canEdit && <p className="text-xs text-navy/55">{PAYMENT_METHODS_COPY.readOnly}</p>}
         {SELECTABLE_PAYMENT_METHODS.map((m) => (
           <label
             key={m}
@@ -88,7 +101,7 @@ export function PaymentMethodsCard({ canEdit }: { canEdit: boolean }) {
           {PAYMENT_METHODS_COPY.defaultLabel}
           <select
             value={dflt}
-            onChange={(e) => change(on, e.target.value)}
+            onChange={(e) => change({ defaultMethod: e.target.value })}
             className="mt-1 h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm font-normal text-navy"
           >
             <option value={NO_DEFAULT_PAYMENT_METHOD}>{PAYMENT_METHODS_COPY.noDefault}</option>
@@ -99,7 +112,6 @@ export function PaymentMethodsCard({ canEdit }: { canEdit: boolean }) {
             ))}
           </select>
         </label>
-        {!canEdit && <p className="text-xs text-navy/55">{PAYMENT_METHODS_COPY.readOnly}</p>}
       </fieldset>
     </SettingsCardLoadState>
   );
