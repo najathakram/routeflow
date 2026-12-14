@@ -15,6 +15,7 @@ import { useTenantToday } from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
 import { DisputeLine, FollowUpDispute } from "./follow-up-dispute";
+import { CollectorFilter, CollectorPicker } from "./follow-up-collector";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { DUE_SOON_DAYS } from "@/lib/customer-invoice-history";
 
@@ -41,6 +42,7 @@ interface Row {
   pendingAmount: number;
   promise: FollowUpRow["promise"];
   dispute: FollowUpRow["dispute"];
+  collectorUserId: string | null;
   overdue: { label: string; className: string } | null;
 }
 
@@ -82,7 +84,7 @@ function ReminderButton({ invoice }: { invoice: { id: string; invoiceNumber: str
 
 export function FollowUpView({ onExit }: { onExit: () => void }) {
   const { toast } = useToast();
-  const [filters, setFilter] = useUrlFilters({ lens: "" });
+  const [filters, setFilter] = useUrlFilters({ lens: "", collector: "" });
   const lens = LENSES.find((l) => l.key === filters.lens) ?? LENSES[1];
   // The Overdue, Promised and Disputed lenses all read the worklist (Promised / Disputed = the invoices held off Overdue).
   const isPromisedLens = lens.key === "promised";
@@ -107,12 +109,14 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
       ...(showAll ? { limit: WORKLIST_PAGE, offset } : { limit: batch }),
       ...(isPromisedLens ? { promised: true } : {}),
       ...(isDisputedLens ? { disputed: true } : {}),
+      ...(filters.collector ? { collector: filters.collector } : {}),
     },
     isOverdueLens,
   );
   const listed = useInvoices(
     {
       ...lens.params,
+      ...(filters.collector ? { collector: filters.collector } : {}),
       sortBy: "dueDate",
       sortOrder: "asc",
       page: 1,
@@ -138,6 +142,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           pendingAmount: r.pendingAmount,
           promise: r.promise ?? null,
           dispute: r.dispute ?? null,
+          collectorUserId: r.collectorUserId ?? null,
           overdue: { label: view.label, className: INVOICE_STATUS_TEXT_CLASS[view.tone] },
         };
       })
@@ -156,6 +161,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           pendingAmount: Number(inv.pendingAmount ?? 0),
           promise: null,
           dispute: (inv as { dispute?: FollowUpRow["dispute"] }).dispute ?? null,
+          collectorUserId:
+            (inv.customer as { collectionState?: { collectorUserId: string | null } } | undefined)
+              ?.collectionState?.collectorUserId ?? null,
           overdue:
             view.tone === "danger"
               ? { label: view.label, className: INVOICE_STATUS_TEXT_CLASS.danger }
@@ -196,6 +204,15 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           All invoices
         </Button>
       </div>
+
+      <CollectorFilter
+        value={filters.collector}
+        onChange={(v) => {
+          setShowAll(false);
+          setOffset(0);
+          setFilter("collector", v);
+        }}
+      />
 
       <div className="flex flex-wrap items-center gap-2">
         {LENSES.map((l) => (
@@ -306,7 +323,14 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                       className="h-5 w-5"
                     />
                   </td>
-                  <td>{row.customerName}</td>
+                  <td>
+                    <div>{row.customerName}</div>
+                    <CollectorPicker
+                      customerId={row.customerId}
+                      customerName={row.customerName}
+                      collectorUserId={row.collectorUserId}
+                    />
+                  </td>
                   <td>
                     <Link href={`/invoices/${row.id}`} className="text-brand-600 underline">
                       {row.invoiceNumber}
@@ -391,6 +415,13 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                   </div>
                 </div>
                 <DisputeLine dispute={row.dispute} />
+                <div className="mt-1">
+                  <CollectorPicker
+                    customerId={row.customerId}
+                    customerName={row.customerName}
+                    collectorUserId={row.collectorUserId}
+                  />
+                </div>
                 <div className={cn("mt-1", row.overdue?.className)}>
                   {row.overdue?.label ?? fmtCalendarDate(row.dueDate)}
                 </div>

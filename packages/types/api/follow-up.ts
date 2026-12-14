@@ -4,6 +4,8 @@ export interface FollowUpRow {
   invoiceNumber: string | null;
   customerId: string;
   customerName: string;
+  /** W-1985: the customer's collector (a staff user id; the web names it from the staff list), null = Unassigned. */
+  collectorUserId: string | null;
   /** The stored due day, YYYY-MM-DD. */
   dueDate: string;
   /** Total minus confirmed payments, rounded to cents (pending checks are not subtracted). */

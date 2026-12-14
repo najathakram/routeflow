@@ -11,6 +11,7 @@ import { listRowFlags } from "./invoice-row-flags";
 import { splitConfirmed } from "./payment-predicates";
 import { overpaidByOf } from "./invoice-status";
 import { DISPUTE_FLAG_INCLUDE, disputeFlagOf } from "../collections/dispute-flags";
+import { COLLECTOR_CUSTOMER_SELECT, collectorWhere } from "../collections/collector-flags";
 import { pendingAmountOf } from "./invoice-pending-amount";
 import {
   applyDueWithinDays,
@@ -67,6 +68,9 @@ export async function listInvoices(
     where.customerId = customerId;
   }
   applyInvoiceSearchAndDateFilters(where, query);
+  // W-1985: staff only, ANDed so it intersects every other filter.
+  const byCollector = isBuyer ? null : collectorWhere(query.collector, user?.sub);
+  if (byCollector) where.AND = [...(where.AND ?? []), byCollector];
   // SA-770: overdue = past due AND a balance is owed (the one SQL predicate); no tenant, no list.
   if (!(await applyOverdueBalanceFilter(where, query, deps.prisma, deps.prisma.getTenantId())))
     return { data: [], meta: { total: 0, page, limit, totalPages: 0 } };
@@ -81,7 +85,9 @@ export async function listInvoices(
     deps.prisma.forTenant().invoice.findMany({
       where,
       include: {
-        customer: { select: { id: true, businessName: true } },
+        customer: {
+          select: { id: true, businessName: true, ...(isBuyer ? {} : COLLECTOR_CUSTOMER_SELECT) },
+        },
         payments: { orderBy: { createdAt: "desc" } },
         // Shipments lists hide the shipped date of an unmarked order (status only, no column).
         // counterSale: the paid-at-sale flag below (row 401), so a till sale's list row shows no due date.

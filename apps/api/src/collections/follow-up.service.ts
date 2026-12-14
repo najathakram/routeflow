@@ -4,7 +4,13 @@ import {
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
-import { CollectionOutcome, ContactChannel, InvoiceStatus } from "@prisma/client";
+import {
+  CollectionOutcome,
+  ContactChannel,
+  InvoiceStatus,
+  UserRole,
+  UserStatus,
+} from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { parseCalendarDay } from "../common/calendar-date";
 import { PrismaService } from "../prisma/prisma.service";
@@ -265,6 +271,66 @@ export class FollowUpService {
         },
       });
       return { resolved: true };
+    });
+  }
+
+  /**
+   * W-1985: assign, change or clear (null) the customer's collector. A collector is an ACTIVE operator or admin of this
+   * business. The same collector again is a no-op (nothing logged); a change logs COLLECTOR_ASSIGNED with old and new
+   * in the note. Two staff changing at once: the second gets a 409 (compare-and-set) and logs nothing. Moves no money.
+   */
+  async setCollector(userId: string, customerId: string, collectorUserId: string | null) {
+    const tenantId = this.tenantId();
+    const customer = await this.prisma.customer.findFirst({
+      where: { id: customerId, tenantId, deletedAt: null },
+      select: { id: true },
+    });
+    if (!customer) throw new NotFoundException("Customer not found");
+    if (collectorUserId) {
+      const staff = await this.prisma.user.findFirst({
+        where: {
+          id: collectorUserId,
+          tenantId,
+          status: UserStatus.ACTIVE,
+          role: { in: [UserRole.OPERATOR, UserRole.TENANT_ADMIN] },
+        },
+        select: { id: true },
+      });
+      if (!staff)
+        throw new BadRequestException(
+          "the collector must be an active staff member of this business",
+        );
+    }
+    return this.prisma.tenantTransaction(async (tx) => {
+      await tx.customerCollectionState.createMany({
+        data: [{ tenantId, customerId }],
+        skipDuplicates: true,
+      });
+      const before = await tx.customerCollectionState.findFirst({
+        where: { tenantId, customerId },
+        select: { collectorUserId: true },
+      });
+      const from = before?.collectorUserId ?? null;
+      if (from === collectorUserId) return { changed: false, collectorUserId };
+      // Compare-and-set: only if the collector is still `from`, so the logged from/to stays true under a race.
+      const swapped = await tx.customerCollectionState.updateMany({
+        where: { tenantId, customerId, collectorUserId: from },
+        data: { collectorUserId },
+      });
+      if (swapped.count === 0)
+        throw new ConflictException(
+          "Someone else just changed this collector. The list is updated: pick again.",
+        );
+      await tx.collectionEntry.create({
+        data: {
+          tenantId,
+          customerId,
+          kind: "COLLECTOR_ASSIGNED",
+          note: JSON.stringify({ from, to: collectorUserId }),
+          userId,
+        },
+      });
+      return { changed: true, collectorUserId };
     });
   }
 
