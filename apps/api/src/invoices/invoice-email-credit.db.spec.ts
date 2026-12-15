@@ -289,7 +289,20 @@ describeDb(
       expect((await row(id)).status).toBe("DRAFT");
     }, 60_000);
 
-    it("over the limit after delivery: marked SENT once, recorded, no second email on retry", async () => {
+    it("a plain send (no email) over the limit answers the 409 and the invoice stays DRAFT", async () => {
+      const c = await customer();
+      const id = await draft(c);
+      await useUpTheLimit(c);
+      const r = await outcome(run(() => invoicesService.send(id)));
+      expect(r).toMatchObject({
+        ok: false,
+        status: 409,
+        body: { code: expect.stringMatching(/^CREDIT_LIMIT_/) },
+      });
+      expect((await row(id)).status).toBe("DRAFT");
+    }, 60_000);
+
+    it("over the limit after delivery: marked SENT once and recorded", async () => {
       // another write commits while the transport is sending: the email goes, the invoice must still be marked SENT
       const c = await customer();
       const id = await draft(c);
@@ -316,8 +329,10 @@ describeDb(
         await useUpTheLimit(c);
         return { delivered: true, transport: "resend" };
       });
+      const started = Date.now();
       try {
         expect((await outcome(email(id))).ok).toBe(true);
+        expect(Date.now() - started).toBeLessThan(4_000); // a try-lock: the busy lock is never waited for (W-2161)
       } finally {
         await holder
           .query("SELECT pg_advisory_unlock(hashtext('customer-credit'), hashtext($1))", [

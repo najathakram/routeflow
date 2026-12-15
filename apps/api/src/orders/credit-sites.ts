@@ -640,19 +640,26 @@ export function underCreditAfterDelivery<T>(
           facts,
         );
       let out: { value: T } | undefined;
+      let done: { value: T } | undefined; // the write's result: it stands even if releasing the lock throws after it
       try {
         const key = creditLockKey(tenantId, facts.customerId);
+        // W-2161: a real try-lock (no 5 s wait): the email already went, so a busy lock is judged without it, at once
         const held = await withAdvisoryLock(
-          { family: "customer-credit", key, mode: "wait", waitMs: CREDIT_LOCK_WAIT_MS },
+          { family: "customer-credit", key, mode: "try" },
           async () => {
             await judge();
             seen.started = true;
-            return once();
+            return (done = { value: await once() }).value;
           },
         );
         if (held.acquired) out = { value: held.value };
       } catch (e) {
-        if (seen.started || !(e instanceof LockTimeoutError || e instanceof LockUnavailableError))
+        if (done)
+          out = done; // release threw after the write: the overrun is still recorded below
+        else if (
+          seen.started ||
+          !(e instanceof LockTimeoutError || e instanceof LockUnavailableError)
+        )
           throw e;
       }
       if (!out) {
