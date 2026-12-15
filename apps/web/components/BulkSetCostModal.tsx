@@ -87,7 +87,7 @@ export function BulkSetCostModal({
                         onChange={(e) => setCosts((c) => ({ ...c, [p.id]: e.target.value }))}
                         className="w-full rounded border border-surface-border py-1.5 pl-6 pr-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                         placeholder="0.00"
-                        aria-label={`${boxed ? "Cost per box" : "Unit cost"} for ${fullName(p.id, p.name)}`}
+                        aria-label={`${boxed ? "Cost per box" : "Cost per piece"} for ${fullName(p.id, p.name)}`}
                       />
                     </div>
                     {boxed && <span className="text-xs text-navy/70">per box</span>}

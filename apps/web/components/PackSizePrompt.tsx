@@ -186,7 +186,7 @@ export function PackSizePrompt({
           // The operator is the only one who knows which unit that 50 was counted in.
           <p className="mt-1 rounded bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
             This product already holds <strong>{currentStock}</strong> in stock. When you save,
-            we&apos;ll ask whether that number is boxes or pieces.
+            we&apos;ll ask whether your stock and cost are per box or per piece.
           </p>
         )}
         <div className="mt-2 flex items-center gap-2">

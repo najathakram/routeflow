@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { handleMutationError } from "@/lib/mutation-error-toast";
@@ -16,11 +16,13 @@ function Harness({
   onResult,
   options,
   useAsync,
+  held = { stock: 240, cost: null },
 }: {
   mutation: { mutate: jest.Mock; mutateAsync: jest.Mock };
   onResult?: (r: unknown) => void;
   options?: Record<string, unknown>;
   useAsync?: boolean;
+  held?: { stock: number; cost: number | null };
 }) {
   const save = usePackReadingSave(mutation as any);
   const vars = { id: "p1", name: "Acme", unitsPerBox: 24 };
@@ -29,8 +31,8 @@ function Harness({
       <button
         onClick={() =>
           useAsync
-            ? save.mutateAsync(vars, 240).then(onResult, onResult)
-            : save.mutate(vars, options ?? {}, 240)
+            ? save.mutateAsync(vars, held).then(onResult, onResult)
+            : save.mutate(vars, options ?? {}, held)
         }
       >
         Save
@@ -67,6 +69,124 @@ describe("packReadingCopy", () => {
       question: "Is this product's cost for a box of 24, or for one piece?",
       box: { label: "A box", preview: "Cost is divided by 24." },
       piece: { label: "One piece", preview: "Cost stays as it is." },
+    });
+  });
+});
+
+describe("W-2159: stock and cost both held", () => {
+  const held = { stock: 40, cost: 37.5 };
+  const harnessVars = { id: "p1", name: "Acme", unitsPerBox: 24 };
+  const open = async (h: { stock: number; cost: number | null }) => {
+    const user = userEvent.setup();
+    const mutation = {
+      mutate: jest.fn((_vars, opts) => opts.onError(required)),
+      mutateAsync: jest.fn(),
+    };
+    renderWithProviders(<Harness mutation={mutation} held={h} />);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    return { user, mutation };
+  };
+
+  it("PI-W1: names the cost: both held asks stock then cost", () => {
+    const copy = packReadingCopy(40, 5, 37.5) as any;
+    expect(copy.question).toBe("1 of 2 · Your stock shows 40. Boxes or pieces?");
+    expect(copy.cost.question).toBe(
+      "2 of 2 · Your cost is $37.50. For a box of 5, or for one piece?",
+    );
+    expect(copy.cost.box.preview).toBe("Cost becomes $7.50 a piece, $37.50 a box.");
+    expect(copy.cost.piece.preview).toBe("Cost stays $37.50 a piece, $187.50 a box.");
+  });
+
+  it("both answers go in one re-send", async () => {
+    const { user, mutation } = await open(held);
+    expect(await screen.findByText(/1 of 2 · Your stock shows 40/)).toBeInTheDocument();
+    mutation.mutate.mockImplementation(() => undefined);
+    await user.click(screen.getByRole("button", { name: "Pieces" }));
+    expect(await screen.findByText(/2 of 2 · Your cost is \$37.50/)).toBeInTheDocument();
+    expect(mutation.mutate).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByRole("button", { name: "A box" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "A box" }));
+    await waitFor(() => expect(mutation.mutate).toHaveBeenCalledTimes(2));
+    expect(mutation.mutate.mock.calls[1][0]).toEqual({
+      ...harnessVars,
+      packReading: "piece",
+      costAnswer: "box",
+    });
+  });
+
+  it("a double-click on step 1 does not answer step 2", async () => {
+    const { user, mutation } = await open(held);
+    mutation.mutate.mockImplementation(() => undefined);
+    await user.click(await screen.findByRole("button", { name: "Pieces" }));
+    const box = await screen.findByRole("button", { name: "A box" });
+    // The step 2 buttons are off for one frame, and a 2nd click of a multi-click is ignored even once on.
+    await waitFor(() => expect(box).toBeEnabled());
+    fireEvent.click(box, { detail: 2 });
+    expect(mutation.mutate).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/2 of 2/)).toBeInTheDocument();
+  });
+
+  it("step 2 buttons are off for the frame right after step 1 is answered", async () => {
+    const { mutation } = await open(held);
+    mutation.mutate.mockImplementation(() => undefined);
+    fireEvent.click(await screen.findByRole("button", { name: "Pieces" }));
+    expect(screen.getByRole("button", { name: "A box" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "A box" }));
+    expect(mutation.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("step 2 heading receives focus", async () => {
+    const { user } = await open(held);
+    await user.click(await screen.findByRole("button", { name: "Pieces" }));
+    const heading = await screen.findByText(/2 of 2/);
+    await waitFor(() => expect(heading).toHaveFocus());
+  });
+
+  it("closing step 2 saves nothing", async () => {
+    const { user, mutation } = await open(held);
+    await user.click(await screen.findByRole("button", { name: "Pieces" }));
+    await screen.findByText(/2 of 2/);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByText(/2 of 2/)).not.toBeInTheDocument());
+    expect(mutation.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("no cost access asks stock only", async () => {
+    const { user, mutation } = await open({ stock: 40, cost: null });
+    mutation.mutate.mockImplementation(() => undefined);
+    await user.click(await screen.findByRole("button", { name: "Boxes" }));
+    await waitFor(() => expect(mutation.mutate).toHaveBeenCalledTimes(2));
+    expect(mutation.mutate.mock.calls[1][0]).toEqual({ ...harnessVars, packReading: "box" });
+  });
+
+  it("stock 0 names the cost and sends no costAnswer", async () => {
+    const { user, mutation } = await open({ stock: 0, cost: 37.5 });
+    mutation.mutate.mockImplementation(() => undefined);
+    expect(
+      await screen.findByText("Your cost is $37.50. For a box of 24, or for one piece?"),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "A box" }));
+    await waitFor(() => expect(mutation.mutate).toHaveBeenCalledTimes(2));
+    expect(mutation.mutate.mock.calls[1][0]).toEqual({ ...harnessVars, packReading: "box" });
+  });
+
+  it("mutateAsync carries both answers in one re-send (products list quick edit)", async () => {
+    const user = userEvent.setup();
+    const onResult = jest.fn();
+    const mutation = { mutate: jest.fn(), mutateAsync: jest.fn().mockRejectedValueOnce(required) };
+    renderWithProviders(<Harness mutation={mutation} onResult={onResult} useAsync held={held} />);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    mutation.mutateAsync.mockResolvedValue({});
+    await user.click(await screen.findByRole("button", { name: "Boxes" }));
+    const piece = await screen.findByRole("button", { name: "One piece" });
+    await waitFor(() => expect(piece).toBeEnabled());
+    await user.click(piece);
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith({ answered: "box" }));
+    expect(mutation.mutateAsync).toHaveBeenCalledTimes(2);
+    expect(mutation.mutateAsync.mock.calls[1][0]).toEqual({
+      ...harnessVars,
+      packReading: "box",
+      costAnswer: "piece",
     });
   });
 });

@@ -14,7 +14,9 @@ describe("Quick Edit pieces-per-box goes through quickPackEdit on save, undo and
     expect(list).toMatch(
       /if \(field === "unitsPerBox"\) \{\s*const pack = quickPackEdit\(product, newVal\);/,
     );
-    expect(list).toMatch(/packSave\.mutateAsync\(\{ id: product\.id, \.\.\.pack\.save \}, stock\)/);
+    expect(list).toMatch(
+      /packSave\.mutateAsync\(\s*\{ id: product\.id, \.\.\.pack\.save \},\s*packHeld\(product\),?\s*\)/,
+    );
     expect(list).toMatch(/oldValue: pack\.undo,\s*newValue: pack\.redo/);
   });
 

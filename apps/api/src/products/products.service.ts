@@ -19,6 +19,9 @@ import {
 } from "@nestjs/common";
 import { CostingMethod, MovementType, Prisma, StockAlertStatus } from "@prisma/client";
 import { applyStockMovements } from "../inventory/stock-movements";
+import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
+import { maySeeCost } from "../common/cost-fields";
 import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { compressImage } from "../storage/compress.util";
@@ -1178,6 +1181,8 @@ export class ProductsService {
        * `product.cost-changed` row names its door: STAFF (the PATCH controller, the family doors) or IMPORT.
        */
       costVia?: CostVia;
+      /** W-2159: the caller, so a `costAnswer` that pins a cost is judged by the one cost-access rule. Absent: refused. */
+      viewer?: PermissionPrincipal;
     },
   ) {
     // 681 site 16: a client-sent tracked category must be this tenant's own, proven before any tx.
@@ -1187,6 +1192,13 @@ export class ProductsService {
     if (dto.reorderPoint !== undefined || dto.reorderQty !== undefined) {
       await this.assertReorderAllowed();
     }
+    const mayPinCost =
+      dto.costAnswer !== undefined &&
+      !!options.viewer &&
+      maySeeCost({
+        role: options.viewer.role,
+        deniedGroups: await operatorDeniedGroups(this.prisma, options.viewer),
+      });
     const existing = await this.findOne(id);
     // SA-804 (1): FIFO/LIFO are retired: refuse SETTING one (400 COSTING_METHOD_RETIRED) before any write.
     assertCostingMethodAllowed(dto.costingMethod, existing.costingMethod);
@@ -1333,6 +1345,7 @@ export class ProductsService {
     // Nor the SA-797 pack precondition: compared inside the tx, never written.
     for (const k of EXPECTED_PACK_FIELDS) delete data[k];
     delete data.packReading; // SA-946: the answer to the pack-reading question, never a column.
+    delete data.costAnswer; // W-2159: the cost half of that answer, never a column either.
     // Force the (possibly auto-cleared) subcategory into the write when the section
     // was cleared but the client didn't also clear the subcategory.
     if (effectiveCategoryId == null && existing.trackedSubcategoryId != null) {
@@ -1723,8 +1736,11 @@ export class ProductsService {
           from: packBefore,
           to: data.unitsPerBox,
           reading: dto.packReading,
+          costAnswer: dto.costAnswer,
+          mayPinCost,
           data,
           actorId: options?.actorId,
+          impersonatedBy: options?.impersonatedBy,
         });
       }
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it

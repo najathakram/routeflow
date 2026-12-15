@@ -265,6 +265,29 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
     expect(n((await product(w)).averageCost)).toBe(9);
   }, 120_000);
 
+  it("a pack cost-answer pin is kept as hand-set", async () => {
+    // W-2159: the pin row's note is not the pack boundary; the repair reads it as the customer's own cost and keeps it.
+    const w = await seed(
+      "pin",
+      [
+        COUNT,
+        PACK_PIN(8.25),
+        bill(40, 41.25),
+        {
+          type: MovementType.COST_BASIS,
+          qty: 0,
+          unitCost: 8.25,
+          notes: "Cost per box entered at pack of 5",
+        },
+      ],
+      { avg: 8.25 },
+    );
+    const p = await plan(w);
+    expect(p.entries).toEqual([]);
+    expect(p.kept).toEqual([expect.objectContaining({ productId: w.productId, value: "8.25" })]);
+    expect(n((await product(w)).averageCost)).toBe(8.25);
+  }, 120_000);
+
   it("4: invoices, invoice lines and payments are byte-identical after the apply", async () => {
     const w = await boxAsPiece("four");
     const invoice = await prisma.invoice.create({

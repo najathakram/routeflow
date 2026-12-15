@@ -53,7 +53,7 @@ import { useTierLabels } from "@/lib/api/tier-labels";
 import { productTierLabel, tierOneLabel } from "@/lib/tier-one-label";
 import { unitsLabel } from "@/lib/stock-label";
 import { PiecesPerBoxValue } from "./PiecesPerBoxValue";
-import { usePackReadingSave } from "@/components/PackReadingAsk";
+import { packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
 import { MoneyFigure } from "./MoneyFigure";
 import { FamilyPriceSection } from "./FamilyPriceSection";
 import { FamilySalesCards } from "./FamilySalesCards";
@@ -590,7 +590,7 @@ export default function ProductDetailPage() {
             variant: "error",
           }),
       },
-      Number(product.currentStock ?? 0),
+      packHeld(product),
     );
   };
 
