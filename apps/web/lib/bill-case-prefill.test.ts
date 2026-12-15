@@ -1,3 +1,4 @@
+import { readFileSync } from "fs";
 import { caseCostPrefill, linePrefillFor, pickLineUpdate, scanTarget } from "./bill-case-prefill";
 
 const cola = { id: "p5", name: "Acme Cola", averageCost: "8.25", unitsPerBox: 5 };
@@ -96,10 +97,8 @@ describe("W-2135 PR-A2 box-cost guard", () => {
 
 describe("W-2135 PR-A2 one home for box-to-piece cost", () => {
   it("both cost modals import pieceCostFromSellingUnit from @routeflow/pricing", () => {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const fs = require("fs") as typeof import("fs");
     for (const f of ["SetCostModal.tsx", "BulkSetCostModal.tsx"]) {
-      const src = fs.readFileSync(`${__dirname}/../components/${f}`, "utf8");
+      const src = readFileSync(`${__dirname}/../components/${f}`, "utf8");
       expect(src).toMatch(/pieceCostFromSellingUnit[\s\S]*?from "@routeflow\/pricing"/);
       expect(src).not.toMatch(/function pieceCostFromEntered/);
     }
