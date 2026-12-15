@@ -102,7 +102,10 @@ const UNAUDITED: Record<string, [number, string]> = {
     1,
     "order invoice delete: calls unlinkSourcedCredits (creditNote.updateMany)",
   ],
-  "src/products/pack-intro-apply.ts": [1, "pack intro: stock movements via applyStockMovements"],
+  "src/products/pack-intro-apply.ts": [
+    2,
+    "pack intro: the stock movements, and the W-2159 cost pin COST_BASIS (writes its own cost-changed audit row), via applyStockMovements",
+  ],
   "src/products/products.service.ts": [
     1,
     "importFromZoho: the opening PURCHASE stock movement via applyStockMovements",
