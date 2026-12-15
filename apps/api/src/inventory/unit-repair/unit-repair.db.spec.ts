@@ -21,6 +21,7 @@ import { MovementType, Prisma } from "@prisma/client";
 import { PrismaService } from "../../prisma/prisma.service";
 import { TenantContextService } from "../../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../../common/testing/db-spec";
+import { foldLedger } from "../fold-ledger";
 import { planUnitRepair, UnitRepairRefusal, type UnitRepairEntry } from "./unit-repair";
 import { runUnitRepairApply, runUnitRepairPlan, runUnitRepairReverse } from "./unit-repair-runner";
 
@@ -404,6 +405,28 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
         dryRun: false,
       }),
     ).rejects.toThrow(/written after the repair/);
+  }, 120_000);
+
+  it("guard: voiding the repaired (pre-repair) bill keeps a non-null average (reverse returns null = keep previous)", async () => {
+    const w = await boxAsPiece("void");
+    const p = await plan(w);
+    await runUnitRepairApply({ tenantId: w.tenantId, planHash: p.planHash, entries: p.entries });
+    // the void's revert row: the bill's 40 pieces back out at the booked box cost, dated after the repair
+    await prisma.stockMovement.create({
+      data: {
+        tenantId: w.tenantId,
+        productId: w.productId,
+        type: MovementType.PURCHASE,
+        quantity: -40,
+        unitCost: 36.25,
+        reference: "BILL-1",
+        effectiveAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const fold = foldLedger(await rowsOf(w), { isStandard: false, averageCost: null });
+    expect(fold.avg).not.toBeNull();
+    expect(n(fold.avg)).toBe(7.25);
+    expect(n(fold.stock)).toBe(10);
   }, 120_000);
 
   it("a STANDARD product and a LOW-confidence product are listed, never written", async () => {
