@@ -22,6 +22,7 @@ import type { CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 import { sumConfirmed } from "./payment-predicates";
 import { intakeMoney } from "./invoice-edit-figures";
+import { LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
 import {
   assertTaxStateRecomputable,
   countOrderInvoices,
@@ -94,7 +95,10 @@ export async function loadLockedInvoiceForEdit(
     });
   }
   assertInvoiceCurrent(invoice, expectedUpdatedAt, onMissingToken);
-  const storedRows: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: id } });
+  const storedRows: any[] = await tx.invoiceItem.findMany({
+    where: { invoiceId: id },
+    include: { product: { select: LINE_NAME_PRODUCT_SELECT } }, // W-2167: legacyOrderKept sorts on the composed family name
+  });
   const foreign = await tx.$queryRaw<Array<{ n: number }>>`
     SELECT count(*)::int AS n FROM "InvoiceItem"
     WHERE "invoiceId" = ${id} AND "tenantId" IS DISTINCT FROM ${invoice.tenantId ?? null}`;

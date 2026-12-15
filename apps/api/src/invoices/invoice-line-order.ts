@@ -4,17 +4,16 @@ import { displayLineDescription, type LooseLineProduct } from "./invoice-line-na
 
 /**
  * SA-1058 (A-1): the ONE order an invoice's lines are shown in, on every copy: the detail screen, the
- * buyer's copy, the PDF and the emails. Display only. The keys are stored text, so nothing is selected
- * for it, a renamed product can't move a line, and an issued invoice keeps its line order on every reprint.
- * W-2167: the sort KEY is the description as it reads ("<Family> - <Variant>", `displayLineDescription`), so a legacy line
- * stored as the bare variant groups with its family. The stored rows themselves are returned untouched (never rewritten).
- * What a reprint PRINTS can still change for a legacy line: one whose stored text is the bare variant name
- * reads "<Family> - <Variant>" from the product's CURRENT family, so a family rename shows on it. A line
- * written since the fix stores its composed name and never moves.
+ * buyer's copy, the PDF and the emails. Display only. W-2167: the sort KEY is the description as it reads
+ * ("<Family> - <Variant>", `displayLineDescription`), so a legacy line stored as the bare variant groups with its family;
+ * a caller must therefore load each line's product (`LINE_NAME_PRODUCT_SELECT`) or the line sorts on its bare stored text.
+ * The stored rows themselves are returned untouched (never rewritten). A legacy line's position can follow a family
+ * rename, since its key reads the product's CURRENT family. A line written since the fix stores its composed name and
+ * never moves.
  *
  *   1. Group: lines with a product, then lines without, then system lines (the NSF fee, through
  *      nsf-line.ts's dual-read).
- *   2. Printed name: the stored `description`, the words the reader sees. One range reads together,
+ *   2. Printed name: the description as it reads (composed for a legacy bare-variant line), the words the reader sees. One range reads together,
  *      whatever `Product.category` says: that is free text, and a sort on it can split a range.
  *   3. Pack size, largest first: the case, then the loose pieces of the same name.
  *   4. `id`, so the order is total and no two reads can differ.
