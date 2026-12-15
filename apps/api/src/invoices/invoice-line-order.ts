@@ -1,11 +1,13 @@
 import { sortPrintedLines } from "@routeflow/pricing";
 import type { NsfLineFacts } from "./nsf-line";
+import { displayLineDescription, type LooseLineProduct } from "./invoice-line-name";
 
 /**
  * SA-1058 (A-1): the ONE order an invoice's lines are shown in, on every copy: the detail screen, the
  * buyer's copy, the PDF and the emails. Display only. The keys are stored text, so nothing is selected
  * for it, a renamed product can't move a line, and an issued invoice keeps its line order on every reprint.
- * Sort FIRST, compose after: the family name (`withFamilyNames`) is added to the sorted copy, never sorted on.
+ * W-2167: the sort KEY is the description as it reads ("<Family> - <Variant>", `displayLineDescription`), so a legacy line
+ * stored as the bare variant groups with its family. The stored rows themselves are returned untouched (never rewritten).
  * What a reprint PRINTS can still change for a legacy line: one whose stored text is the bare variant name
  * reads "<Family> - <Variant>" from the product's CURRENT family, so a family rename shows on it. A line
  * written since the fix stores its composed name and never moves.
@@ -31,9 +33,20 @@ export interface InvoiceLineOrderFacts extends NsfLineFacts {
   productId?: string | null;
   boxes?: unknown;
   unitsPerBox?: unknown;
+  description?: string | null;
+  product?: LooseLineProduct | null;
 }
 
 /** The lines in display order, as a NEW array; the input and its rows are left untouched. */
 export function sortInvoiceLines<T extends InvoiceLineOrderFacts>(items: readonly T[]): T[] {
-  return sortPrintedLines(items);
+  const keyed = items.map((l) => ({
+    l,
+    description: displayLineDescription(l.description, l.product),
+    id: l.id,
+    productId: l.productId,
+    boxes: l.boxes,
+    unitsPerBox: l.unitsPerBox,
+    systemKind: l.systemKind,
+  }));
+  return sortPrintedLines(keyed).map((k) => k.l);
 }
