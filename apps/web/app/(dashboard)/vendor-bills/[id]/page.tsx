@@ -227,12 +227,14 @@ function VoidConfirmModal({
   onConfirm,
   billNumber,
   isPending,
+  received,
 }: {
   isOpen: boolean;
   onClose: () => void;
   onConfirm: () => void;
   billNumber: string;
   isPending: boolean;
+  received?: boolean;
 }) {
   return (
     <Modal
@@ -254,6 +256,12 @@ function VoidConfirmModal({
       <p className="text-sm text-navy/70">
         Voiding this bill will mark it as cancelled. No further payments can be recorded on it.
       </p>
+      {received && (
+        <p className="mt-2 text-sm text-navy/70">
+          The stock this bill added comes back out. Any supplier credit stays on the supplier's
+          account for the next bill.
+        </p>
+      )}
     </Modal>
   );
 }
@@ -1235,6 +1243,15 @@ export default function VendorBillDetailPage() {
               >
                 Record payment
               </WriteButton>
+              <WriteButton
+                size="sm"
+                variant="danger"
+                leftIcon={<Ban className="h-4 w-4" />}
+                onClick={() => setIsVoidOpen(true)}
+                disabled={voidBill.isPending}
+              >
+                Void
+              </WriteButton>
               <ReadOnlyHint />
             </>
           )}
@@ -1683,6 +1700,7 @@ export default function VendorBillDetailPage() {
         onConfirm={handleVoid}
         billNumber={bill.billNumber}
         isPending={voidBill.isPending}
+        received={status === "RECEIVED" || status === "PARTIAL"}
       />
 
       <MovePaymentModal
