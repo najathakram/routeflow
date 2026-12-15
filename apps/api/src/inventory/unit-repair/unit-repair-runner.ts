@@ -58,7 +58,7 @@ export async function runUnitRepairApply(args: {
   const selected = args.entries.filter((e) => !e.handSet || confirm.has(e.productId));
   const skippedHandSet = args.entries.filter((e) => e.handSet && !confirm.has(e.productId));
   return withTenantApp(args.tenantId, async ({ prisma, inventory }) => {
-    await preflight(prisma.forTenant(), selected);
+    await preflight(prisma.forTenant(), selected, args.planHash);
     const applied: UnitRepairApplied[] = [];
     const alreadyApplied: string[] = [];
     for (const entry of selected) {
@@ -82,14 +82,14 @@ export async function runUnitRepairApply(args: {
   });
 }
 
-/** Remove exactly the rows a saved apply appended (`dryRun` checks and reports, writes nothing). */
+/** Undo a saved apply by appending mirror COST_BASIS rows (`dryRun` checks and reports, writes nothing). */
 export async function runUnitRepairReverse(args: {
   tenantId: string;
   planHash: string;
   applied: UnitRepairApplied[];
   dryRun: boolean;
 }) {
-  return withTenantApp(args.tenantId, async ({ prisma }) => {
+  return withTenantApp(args.tenantId, async ({ prisma, inventory }) => {
     const out: Awaited<ReturnType<typeof reverseProductInTx>>[] = [];
     for (const applied of args.applied) {
       // eslint-disable-next-line no-await-in-loop
@@ -101,6 +101,7 @@ export async function runUnitRepairReverse(args: {
               planHash: args.planHash,
               applied,
               dryRun: args.dryRun,
+              recompute: (t, id, o) => inventory.recomputeProductInTx(t, id, o),
             }),
           { timeout: 300_000, maxWait: 10_000 },
         ),

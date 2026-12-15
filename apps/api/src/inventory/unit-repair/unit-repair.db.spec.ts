@@ -350,36 +350,39 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
     expect((await plan(w)).entries).toEqual([]);
   }, 120_000);
 
-  it("7: reverse (dry run first) removes exactly the appended rows and puts the average back", async () => {
+  it("7: reverse (dry run first) appends mirror rows, deletes nothing, and the fold gives the old average", async () => {
     const w = await boxAsPiece("seven");
     const p = await plan(w);
-    const before = await rowsOf(w);
     const r = await runUnitRepairApply({
       tenantId: w.tenantId,
       planHash: p.planHash,
       entries: p.entries,
     });
-    const appended = [r.applied[0].repairId, r.applied[0].correctionId!].sort();
-    const dry = await runUnitRepairReverse({
-      tenantId: w.tenantId,
-      planHash: p.planHash,
-      applied: r.applied,
-      dryRun: true,
-    });
-    expect(dry[0].removedIds.sort()).toEqual(appended);
-    expect((await rowsOf(w)).length).toBe(before.length + 2);
-    expect(n((await product(w)).averageCost)).toBe(7.25);
-    await runUnitRepairReverse({
-      tenantId: w.tenantId,
-      planHash: p.planHash,
-      applied: r.applied,
-      dryRun: false,
-    });
+    const afterApply = await rowsOf(w);
+    const args = { tenantId: w.tenantId, planHash: p.planHash, applied: r.applied };
+    const dry = await runUnitRepairReverse({ ...args, dryRun: true });
+    expect(dry[0].appendedIds).toEqual([]);
+    expect(await rowsOf(w)).toHaveLength(afterApply.length);
+    const rev = await runUnitRepairReverse({ ...args, dryRun: false });
     const after = await rowsOf(w);
-    expect(after.map((x) => x.id)).toEqual(before.map((x) => x.id));
-    expect(JSON.stringify(after)).toBe(JSON.stringify(before));
+    // every earlier row is still there, byte for byte; only the mirror input and the replay's correction were added
+    expect(
+      afterApply.every(
+        (b) => JSON.stringify(after.find((a) => a.id === b.id)) === JSON.stringify(b),
+      ),
+    ).toBe(true);
+    const added = after.filter((a) => !afterApply.some((b) => b.id === a.id));
+    expect(added.map((a) => a.id).sort()).toEqual([...rev[0].appendedIds].sort());
+    expect(added.map((a) => a.reference).sort()).toEqual(
+      [`RECOMPUTE:UNIT-REPAIR:REVERSE:${p.planHash}`, `UNIT-REPAIR:REVERSE:${p.planHash}`].sort(),
+    );
+    expect(added.every((a) => a.type === "COST_BASIS" && Number(a.quantity) === 0)).toBe(true);
     expect(n((await product(w)).averageCost)).toBe(26.5833);
     expect(await gap(w)).toBe(0);
+    // a second reverse writes nothing
+    const again = await runUnitRepairReverse({ ...args, dryRun: false });
+    expect(again[0]).toMatchObject({ alreadyReversed: true, appendedIds: [] });
+    expect(await rowsOf(w)).toHaveLength(after.length);
     // a ledger that moved since the apply refuses the reverse
     const w2 = await boxAsPiece("seven-b");
     const p2 = await plan(w2);
@@ -405,6 +408,27 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
         dryRun: false,
       }),
     ).rejects.toThrow(/written after the repair/);
+  }, 120_000);
+
+  it("a product carrying another plan's UNIT-REPAIR row refuses before any write", async () => {
+    const w = await boxAsPiece("older");
+    const p = await plan(w);
+    await prisma.stockMovement.create({
+      data: {
+        tenantId: w.tenantId,
+        productId: w.productId,
+        type: MovementType.COST_BASIS,
+        quantity: 0,
+        unitCost: 26.5833,
+        reference: "UNIT-REPAIR:someotherplan",
+        effectiveAt: new Date(T0 + 40 * DAY),
+      },
+    });
+    const rows = (await rowsOf(w)).length;
+    await expect(
+      runUnitRepairApply({ tenantId: w.tenantId, planHash: p.planHash, entries: p.entries }),
+    ).rejects.toThrow(/another plan/);
+    expect((await rowsOf(w)).length).toBe(rows);
   }, 120_000);
 
   it("guard: voiding the repaired (pre-repair) bill keeps a non-null average (reverse returns null = keep previous)", async () => {

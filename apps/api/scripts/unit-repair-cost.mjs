@@ -24,7 +24,7 @@
 // fingerprint, live-tenant override with type-back, protected tenants, --backup-taken; inside, each product is locked and
 // re-derived and a changed one refuses before anything is written. A second apply of the same plan writes nothing.
 // UNDO: apply records every appended row id in the plan file. `--reverse --plan <file> --confirm-plan <hash> ...` (same
-// gates) removes exactly those rows and puts the stored average back; add `--dry-run` to check and write nothing.
+// gates) appends mirror COST_BASIS rows (UNIT-REPAIR:REVERSE:<hash>) through the same writer and lets the app's replay give the old average; nothing is deleted; add `--dry-run` to check and write nothing.
 // Exit: 0 ok · 1 refused (nothing written) · 2 error.
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -149,10 +149,22 @@ async function dryRun() {
   return 0;
 }
 
+/** The DB fingerprint gate every mode shares: the same database and tenant as the dry run. Returns the tenant row. */
+async function checkFingerprint(client, saved) {
+  const db = (await client.query("SELECT current_database() AS db")).rows[0].db;
+  const tenant = (
+    await client.query('SELECT id, slug FROM "Tenant" WHERE id = $1', [saved.fingerprint.tenantId])
+  ).rows[0];
+  if (db !== saved.fingerprint.database || !tenant) {
+    throw refuse("DB fingerprint changed since the dry run (database or tenant differ)");
+  }
+  return tenant;
+}
+
 /** The gates apply and a real reverse share. Returns the resolved tenant id. */
 async function gates(saved, confirmPlan, phraseCount, runner) {
   const guardSha = argOf("--guard-sha");
-  if (!confirmPlan || !guardSha || !hasBackupAttestation(process.argv, "--i-have-a-fresh-backup")) {
+  if (!confirmPlan || !guardSha || !hasBackupAttestation(process.argv, "--backup-taken")) {
     throw refuse("--plan, --confirm-plan, --guard-sha and --backup-taken are required");
   }
   verifyGuardSha(guardSha);
@@ -163,15 +175,7 @@ async function gates(saved, confirmPlan, phraseCount, runner) {
   const client = new pg.Client({ connectionString: url });
   await client.connect();
   try {
-    const db = (await client.query("SELECT current_database() AS db")).rows[0].db;
-    const tenant = (
-      await client.query('SELECT id, slug FROM "Tenant" WHERE id = $1', [
-        saved.fingerprint.tenantId,
-      ])
-    ).rows[0];
-    if (db !== saved.fingerprint.database || !tenant) {
-      throw refuse("DB fingerprint changed since the dry run (database or tenant differ)");
-    }
+    const tenant = await checkFingerprint(client, saved);
     if (!isTestTenant(tenant.slug)) {
       const phrase = livePhrase(phraseCount);
       if (!process.argv.includes("--live-tenant-override") || argOf("--confirm") !== phrase) {
@@ -247,7 +251,13 @@ async function reverse() {
   let tenantId;
   if (dry) {
     const url = await resolveTarget();
-    tenantId = saved.fingerprint.tenantId;
+    const client = new pg.Client({ connectionString: readOnlyUrl(url) });
+    await client.connect();
+    try {
+      tenantId = (await checkFingerprint(client, saved)).id;
+    } finally {
+      await client.end().catch(() => undefined);
+    }
     process.env.DATABASE_URL = url;
   } else {
     tenantId = await gates(saved, argOf("--confirm-plan"), saved.applied.rows.length, runner);
@@ -260,12 +270,13 @@ async function reverse() {
   });
   for (const r of out)
     console.log(
-      `  ${r.productId}  remove ${r.removedIds.length} row(s), average back to ${r.averageCost}`,
+      `  ${r.productId}  ${r.alreadyReversed ? "already reversed" : `append ${r.appendedIds.length} mirror row(s)`}, average back to ${r.averageCost}`,
     );
   if (dry) {
     console.log(`${TAG}: reverse dry run, ${out.length} product(s) checked; nothing written`);
   } else {
     saved.reversedAt = new Date().toISOString();
+    saved.reversed = { rows: out };
     writePlanFile(planFile, saved);
     console.log(`${TAG}: reversed ${out.length} product(s)`);
   }

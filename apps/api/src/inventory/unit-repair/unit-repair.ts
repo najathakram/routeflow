@@ -98,6 +98,7 @@ const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).diges
 export const entryDigest = (e: UnitRepairEntry): string =>
   sha([
     e.productId,
+    e.unitsPerBox,
     e.counter,
     e.averageCost,
     e.ledgerRows,
@@ -302,17 +303,62 @@ async function rederive(tx: any, entry: UnitRepairEntry): Promise<void> {
   }
 }
 
+const REVERSE_PREFIX = `${UNIT_REPAIR_PREFIX}REVERSE:`;
+
+/** Refuse when the product carries a UNIT-REPAIR row of ANY plan but this one (its input, or its own reverse). */
+async function assertNoOtherRepair(db: any, productId: string, planHash: string): Promise<boolean> {
+  const rows: Array<{ reference: string | null }> = await db.stockMovement.findMany({
+    where: { productId, reference: { startsWith: UNIT_REPAIR_PREFIX } },
+    select: { reference: true },
+  });
+  const own = new Set([`${UNIT_REPAIR_PREFIX}${planHash}`, `${REVERSE_PREFIX}${planHash}`]);
+  if (rows.some((r) => !own.has(r.reference ?? ""))) {
+    throw new D2Refusal(
+      `product ${productId} carries another plan's UNIT-REPAIR row; take a new dry run`,
+    );
+  }
+  return rows.some((r) => r.reference === `${UNIT_REPAIR_PREFIX}${planHash}`);
+}
+
 /** Read-only preflight over every selected entry, so a changed product refuses before any write. */
-export async function preflight(db: any, entries: UnitRepairEntry[]): Promise<void> {
+export async function preflight(db: any, entries: UnitRepairEntry[], planHash: string) {
   for (const e of entries) {
     // eslint-disable-next-line no-await-in-loop
-    const done = await db.stockMovement.findFirst({
-      where: { productId: e.productId, reference: { startsWith: UNIT_REPAIR_PREFIX } },
-      select: { id: true },
-    });
+    const done = await assertNoOtherRepair(db, e.productId, planHash);
     // eslint-disable-next-line no-await-in-loop
     if (!done) await rederive(db, e);
   }
+}
+
+/**
+ * THE writer of this runner's rows (the census names this function): one quantity-0 COST_BASIS input, stock untouched.
+ * The apply and the undo both go through it; the app's replay then sets the average.
+ */
+async function appendCostBasisInTx(
+  tx: any,
+  a: {
+    productId: string;
+    cost: Prisma.Decimal;
+    counter: Prisma.Decimal;
+    reference: string;
+    notes: string;
+  },
+): Promise<string> {
+  const row = await tx.stockMovement.create({
+    data: {
+      productId: a.productId,
+      type: MovementType.COST_BASIS,
+      quantity: new Prisma.Decimal(0),
+      unitCost: a.cost,
+      avgCostAfter: a.cost,
+      stockAfter: a.counter,
+      reference: a.reference,
+      notes: a.notes,
+      effectiveAt: new Date(),
+    },
+    select: { id: true },
+  });
+  return row.id;
 }
 
 /**
@@ -331,28 +377,15 @@ export async function applyProductInTx(
 ): Promise<UnitRepairApplied | null> {
   const { entry } = args;
   await lockProductsForStock(tx, args.tenantId, [entry.productId]);
-  const reference = `${UNIT_REPAIR_PREFIX}${args.planHash}`;
-  const done = await tx.stockMovement.findFirst({
-    where: { productId: entry.productId, reference },
-    select: { id: true },
-  });
-  if (done) return null;
+  if (await assertNoOtherRepair(tx, entry.productId, args.planHash)) return null;
   await rederive(tx, entry);
   const next = new Prisma.Decimal(entry.newAverageCost);
-  const repair = await tx.stockMovement.create({
-    data: {
-      productId: entry.productId,
-      type: MovementType.COST_BASIS,
-      quantity: new Prisma.Decimal(0),
-      unitCost: next,
-      avgCostAfter: next,
-      stockAfter: new Prisma.Decimal(entry.counter),
-      reference,
-      notes: `${entry.averageCost} -> ${entry.newAverageCost}`,
-      effectiveAt: new Date(),
-      performedById: args.performedById ?? null,
-    },
-    select: { id: true },
+  const repairId = await appendCostBasisInTx(tx, {
+    productId: entry.productId,
+    cost: next,
+    counter: new Prisma.Decimal(entry.counter),
+    reference: `${UNIT_REPAIR_PREFIX}${args.planHash}`,
+    notes: `${entry.averageCost} -> ${entry.newAverageCost}`,
   });
   const replay = await args.recompute(tx, entry.productId, {
     trigger: `${UNIT_REPAIR_PREFIX}${args.planHash}`,
@@ -362,7 +395,7 @@ export async function applyProductInTx(
   assertReplayAverage(replay, next, entry.productId, "the plan's");
   const out: UnitRepairApplied = {
     productId: entry.productId,
-    repairId: repair.id,
+    repairId,
     correctionId: replay.correctionId,
     averageCostBefore: entry.averageCost,
     averageCostAfter: entry.newAverageCost,
@@ -379,10 +412,18 @@ export async function applyProductInTx(
   return out;
 }
 
+export interface UnitRepairReversed {
+  productId: string;
+  /** The appended mirror input and the replay's correction row; empty on a dry run or when already reversed. */
+  appendedIds: string[];
+  averageCost: string;
+  alreadyReversed: boolean;
+}
+
 /**
- * Undo one applied product: removes exactly the rows the apply appended (the input and the replay's correction) and puts
- * the stored average back. Refuses when the ledger moved since the apply or the fold no longer gives the old average.
- * `dryRun` runs every check and writes nothing.
+ * Undo one applied product by APPENDING a mirror COST_BASIS input (`UNIT-REPAIR:REVERSE:<planHash>`, the old average)
+ * through the same writer as the apply, then the app's replay. Nothing is deleted or rewritten. Refuses when a ledger row
+ * was written after the repair, or when the replay does not land on the old average. `dryRun` checks and writes nothing.
  */
 export async function reverseProductInTx(
   tx: any,
@@ -391,63 +432,91 @@ export async function reverseProductInTx(
     planHash: string;
     applied: UnitRepairApplied;
     dryRun: boolean;
+    recompute: RecomputeInTx;
+    performedById?: string | null;
   },
-): Promise<{ productId: string; removedIds: string[]; averageCost: string }> {
+): Promise<UnitRepairReversed> {
   const { applied } = args;
+  const done = (appendedIds: string[], alreadyReversed = false): UnitRepairReversed => ({
+    productId: applied.productId,
+    appendedIds,
+    averageCost: applied.averageCostBefore,
+    alreadyReversed,
+  });
   await lockProductsForStock(tx, args.tenantId, [applied.productId]);
-  const ids = [applied.repairId, ...(applied.correctionId ? [applied.correctionId] : [])];
+  await assertNoOtherRepair(tx, applied.productId, args.planHash);
+  const reverseRef = `${REVERSE_PREFIX}${args.planHash}`;
+  if (
+    await tx.stockMovement.findFirst({
+      where: { productId: applied.productId, reference: reverseRef },
+      select: { id: true },
+    })
+  ) {
+    return done([], true);
+  }
+  const ours = [applied.repairId, ...(applied.correctionId ? [applied.correctionId] : [])];
   const rows: Array<{ id: string; reference: string | null; createdAt: Date }> =
     await tx.stockMovement.findMany({
-      where: { id: { in: ids }, productId: applied.productId },
+      where: { id: { in: ours }, productId: applied.productId },
       select: { id: true, reference: true, createdAt: true },
     });
-  const ref = `${UNIT_REPAIR_PREFIX}${args.planHash}`;
   const repair = rows.find((r) => r.id === applied.repairId);
-  if (rows.length !== ids.length || repair?.reference !== ref) {
+  if (
+    rows.length !== ours.length ||
+    repair?.reference !== `${UNIT_REPAIR_PREFIX}${args.planHash}`
+  ) {
     throw new D2Refusal(`product ${applied.productId}: the appended rows are not all there`);
   }
   const later = await tx.stockMovement.count({
     where: {
       productId: applied.productId,
-      id: { notIn: ids },
+      id: { notIn: ours },
       createdAt: { gt: repair.createdAt },
     },
   });
   if (later > 0) {
     throw new D2Refusal(
-      `product ${applied.productId}: ${later} ledger row(s) were written after the repair; reverse by hand`,
+      `product ${applied.productId}: ${later} ledger row(s) were written after the repair; restore from the backup instead`,
     );
   }
   const product: { currentStock: Prisma.Decimal } | null = await tx.product.findFirst({
     where: { id: applied.productId },
     select: { currentStock: true },
   });
-  const remaining = (await readLedger(tx, applied.productId)).filter((r) => !ids.includes(r.id));
-  const fold = foldLedger(remaining, { isStandard: false, averageCost: null });
-  if (
-    !product ||
-    !fold.stock.eq(product.currentStock) ||
-    fold.avg == null ||
-    fold.avg.sub(applied.averageCostBefore).abs().gte(EPSILON)
-  ) {
-    throw new D2Refusal(
-      `product ${applied.productId}: without the appended rows the ledger does not give ${applied.averageCostBefore}`,
-    );
+  const fold = foldLedger(await readLedger(tx, applied.productId), {
+    isStandard: false,
+    averageCost: null,
+  });
+  if (!product || !fold.stock.eq(product.currentStock)) {
+    throw new D2Refusal(`product ${applied.productId}: the ledger does not explain the counter`);
   }
-  if (!args.dryRun) {
-    await tx.stockMovement.deleteMany({ where: { id: { in: ids }, productId: applied.productId } });
-    await tx.product.update({
-      where: { id: applied.productId },
-      data: { averageCost: new Prisma.Decimal(applied.averageCostBefore) },
-    });
-    await tx.auditLog.create({
-      data: {
-        tenantId: args.tenantId,
-        action: "INVENTORY_UNIT_REPAIR_REVERSE",
-        entityType: "inventory",
-        meta: { planHash: args.planHash, reversed: applied } as unknown as Prisma.InputJsonValue,
-      },
-    });
-  }
-  return { productId: applied.productId, removedIds: ids, averageCost: applied.averageCostBefore };
+  if (args.dryRun) return done([]);
+  const before = new Prisma.Decimal(applied.averageCostBefore);
+  const mirrorId = await appendCostBasisInTx(tx, {
+    productId: applied.productId,
+    cost: before,
+    counter: product.currentStock,
+    reference: reverseRef,
+    notes: `${applied.averageCostAfter} -> ${applied.averageCostBefore}`,
+  });
+  const replay = await args.recompute(tx, applied.productId, {
+    trigger: reverseRef,
+    throwOnGap: true,
+    performedById: args.performedById ?? null,
+  });
+  assertReplayAverage(replay, before, applied.productId, "the old average");
+  await tx.auditLog.create({
+    data: {
+      tenantId: args.tenantId,
+      userId: args.performedById ?? null,
+      action: "INVENTORY_UNIT_REPAIR_REVERSE",
+      entityType: "inventory",
+      meta: {
+        planHash: args.planHash,
+        reversed: applied,
+        mirrorId,
+      } as unknown as Prisma.InputJsonValue,
+    },
+  });
+  return done([mirrorId, ...(replay.correctionId ? [replay.correctionId] : [])]);
 }

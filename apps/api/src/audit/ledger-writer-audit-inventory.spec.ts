@@ -89,13 +89,9 @@ const UNAUDITED: Record<string, [number, string]> = {
     1,
     "applyStockMovements itself: the shared stock-movement writer (createManyAndReturn)",
   ],
-  "src/inventory/unit-repair/unit-repair-runner.ts": [
-    2,
-    "calls applyProductInTx / reverseProductInTx (unit-repair cost-basis writer)",
-  ],
   "src/inventory/unit-repair/unit-repair.ts": [
-    2,
-    "stockMovement.create COST_BASIS: owner-run unit repair; writes its own INVENTORY_UNIT_REPAIR_APPLY / _REVERSE auditLog rows",
+    1,
+    "appendCostBasisInTx: the one COST_BASIS insert (apply and mirror undo); both callers write their own INVENTORY_UNIT_REPAIR_APPLY / _REVERSE auditLog row in the same transaction",
   ],
   "src/inventory/b562-repair/d2-runner.ts": [1, "calls applyD2InTx (d2-repair cost-basis writer)"],
   "src/orders/order-stock.ts": [

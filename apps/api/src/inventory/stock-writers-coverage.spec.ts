@@ -1071,7 +1071,7 @@ const MOVEMENT_INSERTS: Record<string, number> = {
   // Named exceptions (quantity-0 COST_BASIS, the counter untouched): PR-B moves them onto the helper.
   "inventory/inventory.service.ts::InventoryService.replayProduct": 1,
   "inventory/b562-repair/d2-repair.ts::applyD2InTx": 1,
-  "inventory/unit-repair/unit-repair.ts::applyProductInTx": 1,
+  "inventory/unit-repair/unit-repair.ts::appendCostBasisInTx": 1,
 };
 /** Named fixture files only (not a directory): a new writer under a `testing/` folder still counts. */
 const HELPER_SKIP_FILES = new Set<string>([
