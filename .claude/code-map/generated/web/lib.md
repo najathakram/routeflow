@@ -266,6 +266,7 @@
 - `apps/web/lib/scan-cue.ts`: `type ScanCue`, `unlockScanCue()`, `playScanCue(cue)`
 - `apps/web/lib/scan-failure-copy.ts`: `scanFailureCopy(err, planLocked, isAdmin)`
 - `apps/web/lib/scan-invoice-tenant-dates.ts`: `fillEmptyDates(invoices, day)`, `useFillTenantDates(invoices, invoicesRef, setInvoices)`
+- `apps/web/lib/scan-line-pack-choice.ts`: `type PackChoice`, `interface PackChoiceInput`, `scanLinePackChoice(i)`, `boxesTapPack(i)`, `scanLinePackFields(i)`, `undecidedCount(lines)`
 - `apps/web/lib/scan-line-units.ts`: `type ScanLineUnit`, `interface PieceSnapshot`, `interface BillLineDenomination`, `toBillLine(snap, unit, piecesPerBox, catalogUnitsPerBox?)`
 - `apps/web/lib/scan-mode-store.ts`: `readScanMode()`, `writeScanMode(mode)`
 - `apps/web/lib/scan-po-lock.ts`: `type ScanPoAccess`, `scanPoAccess(flag)`, `SCAN_LOCK_TITLE`, `SCAN_LOCK_BODY`, `isScanPlanLock(err)`
@@ -329,6 +330,7 @@
 - `apps/web/lib/use-reset-on-open.ts`: `useResetOnOpen(open, today, reset)`
 - `apps/web/lib/use-restriction-warning-retry.tsx`: `useRestrictionWarningRetry()`
 - `apps/web/lib/use-sale-attempt-key.ts`: `useSaleAttemptKey()`
+- `apps/web/lib/use-scan-pack-choice.ts`: `useScanPackChoice(productIds)`
 - `apps/web/lib/use-shell-left.ts`: `interface ShellInsets`, `useShellInsets(active)`, `useShellLeft(active)`
 - `apps/web/lib/use-sortable-data.ts`: `type SortDirection`, `interface UseSortableDataOptions`, `interface UseSortableDataResult`, `useSortableData(items, opts)`
 - `apps/web/lib/use-waiting-discards.ts`: `useWaitingDiscards()`
