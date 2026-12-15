@@ -266,7 +266,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderReturnsPanel.tsx`: `interface OrderReturnsPanelProps`, `OrderReturnsPanel({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderRevisionLog.tsx`: `OrderRevisionLog({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderShipmentSection.tsx`: `showsShipment(order)`, `OrderShipmentSection({…})`
-- `apps/web/app/(dashboard)/orders/[id]/_components/OrderStaffFlags.tsx`: `lineShortSentence(lines?)`, `notBilledSentence(status, lines?)`, `OrderStaffFlags({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/OrderStaffFlags.tsx`: `type FlagLine`, `lineShortSentence(lines?)`, `notBilledSentence(status, lines?)`, `OrderStaffFlags({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderStaleNotice.tsx`: `ORDER_STALE_COPY`, `interface Snapshot`, `useOrderStaleRevision(order, editing, onRebase?)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/PickupCompleteDialog.tsx`: `type HeldPickupKey`, `PickupCompleteDialog({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/PickupHandOver.tsx`: `PickupHandOverButton({…})`, `PickupHandOverDialog({…})`
@@ -275,6 +275,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/ReopenDeliveredTier.tsx`: `ReopenDeliveredTier({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/SendInvoiceModal.tsx`: `interface InvoiceModalData`, `SendInvoiceModal({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/SentInvoiceEditConfirm.tsx`: `sentRevertNumbersOf(err)`, `useSentInvoiceEditConfirm(numbers, active)`
+- `apps/web/app/(dashboard)/orders/[id]/_components/StampedLineAnswers.tsx`: `stampedLinesOf(lines?)`, `reopenFirstLinesOf(lines?)`, `StampedLineAnswers({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/StickyEditBar.tsx`: `StickyEditBar({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/change-request-toasts.ts`: `resolvedToastTitle(action)`, `resolveRefusalToast(code)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/create-invoice-variant.ts`: `createInvoiceVariant(status, isEditing, isPos)`

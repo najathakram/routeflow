@@ -115,12 +115,12 @@ describe("UpdateOrderItemsDto: items[].deliveredTo (SA-1533 (s))", () => {
     return itemErrors.find((e) => e.property === "deliveredTo");
   };
 
-  it("accepts 0 and an absent field", async () => {
-    expect(await deliveredToError(0)).toBeUndefined();
-    expect(await deliveredToError(undefined)).toBeUndefined();
+  // W-2172: the field is any non-negative figure now; which figures are allowed with which entry is `assertDeliveredToShape`.
+  it.each([0, 3, 0.5, undefined])("accepts %p", async (value) => {
+    expect(await deliveredToError(value)).toBeUndefined();
   });
 
-  it.each([3, -1, 0.5, "0", true])("refuses %p", async (value) => {
-    expect((await deliveredToError(value))?.constraints).toHaveProperty("isIn");
+  it.each([-1, "0", true])("refuses %p", async (value) => {
+    expect(await deliveredToError(value)).toBeDefined();
   });
 });

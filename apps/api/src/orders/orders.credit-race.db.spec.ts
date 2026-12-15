@@ -341,4 +341,50 @@ describeDb("W-1963 C3: the customer-credit lock, real Postgres", () => {
     }
     expect(Number((await raw.orderItem.findUniqueOrThrow({ where: { id: line } })).qty)).toBe(1);
   }, 60_000);
+
+  // ─── W-1963 C4 (R-3251/R-3252 notes, W-2151): the draft promotion's judge, as behaviour ───────────────────
+
+  const statusOf = async (id: string) =>
+    (await raw.order.findUniqueOrThrow({ where: { id } })).status;
+
+  it("block: a draft promotion is judged on its total against the customer's open exposure (limit 100.00, 80.00 open)", async () => {
+    const c = await customer("promo-total", 100);
+    await create(c, 8, 0); // 80.00 open
+    const over = await draft(c, 3, 1); // 30.00 -> 110.00
+    const inside = await draft(c, 1, 2); // 10.00 -> 90.00
+    expect(await outcome(promote(over))).toMatchObject({
+      ok: false,
+      status: 409,
+      body: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100, exposure: 110 },
+    });
+    expect(await statusOf(over)).toBe("DRAFT"); // nothing was promoted
+    expect(await outcome(promote(inside))).toMatchObject({ ok: true });
+    expect(await statusOf(inside)).toBe("PENDING");
+  }, 60_000);
+
+  it("block: a draft edited between the promotion's read and its lock is judged at its new total (W-2151)", async () => {
+    const c = await customer("promo-fresh", 100);
+    const d = await draft(c, 2, 0); // 20.00 when the promotion reads it: inside the limit
+    const holder = await pool.connect(); // stands in for the write that holds the customer's lock
+    try {
+      await holder.query("SELECT pg_advisory_lock(hashtext('customer-credit'), hashtext($1))", [
+        lockKey(c),
+      ]);
+      const { rows } = await holder.query("SELECT pg_backend_pid() AS pid");
+      const first = outcome(promote(d)); // read 20.00, passed the early gate, waits for the lock
+      await waitUntilBlockedBy(pool, Number(rows[0].pid));
+      await raw.order.update({ where: { id: d }, data: { subtotal: "500.00", total: "500.00" } }); // the edit commits
+      await holder.query("SELECT pg_advisory_unlock(hashtext('customer-credit'), hashtext($1))", [
+        lockKey(c),
+      ]);
+      expect(await first).toMatchObject({
+        ok: false,
+        status: 409,
+        body: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100, exposure: 500 },
+      });
+    } finally {
+      holder.release();
+    }
+    expect(await statusOf(d)).toBe("DRAFT");
+  }, 60_000);
 });

@@ -80,8 +80,26 @@ class UpdateOrderItemDto {
    * widens the same field. Without it a take-off of a delivered line is master's removal 409.
    */
   @IsOptional()
-  @IsIn([0])
-  deliveredTo?: 0;
+  @IsNumber()
+  @Min(0)
+  @Max(100_000)
+  deliveredTo?: number;
+
+  /**
+   * W-2172 (S1): the answer on a stamped-then-cut line (qty below the delivered column, no evidence rows). `deliveredTo`
+   * without a take-off is "never left us, put it back in stock" (or its undo, a raise back); `customerHas: true` is
+   * "the customer has them" (one office evidence row of the delivered figure) and `false` undoes it. Both need a
+   * `deliveredReason`; the cross-field rules are `assertDeliveredToShape` (a 400).
+   */
+  @IsOptional()
+  @IsBoolean()
+  customerHas?: boolean;
+
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === "string" ? value.trim() || null : value))
+  @IsString()
+  @MaxLength(200)
+  deliveredReason?: string;
 
   /**
    * SA-1546 M2: the admin's opt-in to a delivered-line correction by quantity, box split or piece count. The server alone derives the

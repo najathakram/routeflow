@@ -42,11 +42,11 @@ interface Row {
   reference?: string;
   notes?: string;
 }
-const PACK_PIN = (cost: number): Row => ({
+const PACK_PIN = (cost: number, upb = 5): Row => ({
   type: MovementType.COST_BASIS,
   qty: 0,
   unitCost: cost,
-  notes: "Units per box set to 5",
+  notes: `Units per box set to ${upb}`,
 });
 const COUNT: Row = { type: MovementType.ADJUSTMENT, qty: 20 };
 const bill = (qty: number, cost: number): Row => ({
@@ -106,7 +106,7 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
   async function seed(
     label: string,
     rows: Row[],
-    o: { avg: number; method?: "AVCO" | "STANDARD" },
+    o: { avg: number; method?: "AVCO" | "STANDARD"; price?: number; upb?: number },
   ): Promise<World> {
     seq += 1;
     const slug = assertTestTenant(`qa-unitrepair-${RUN}-${seq}-${label}`, "unit-repair.db.spec.ts");
@@ -132,8 +132,8 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
       data: {
         name: `Boxed ${slug}`,
         unit: "box",
-        unitsPerBox: 5,
-        pricePerUnit: 50,
+        unitsPerBox: o.upb ?? 5,
+        pricePerUnit: o.price ?? 50,
         currentStock: rows.reduce((s, r) => s + r.qty, 0),
         averageCost: o.avg,
         costingMethod: o.method ?? "AVCO",
@@ -265,6 +265,29 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
     expect(n((await product(w)).averageCost)).toBe(9);
   }, 120_000);
 
+  it("a pack cost-answer pin is kept as hand-set", async () => {
+    // W-2159: the pin row's note is not the pack boundary; the repair reads it as the customer's own cost and keeps it.
+    const w = await seed(
+      "pin",
+      [
+        COUNT,
+        PACK_PIN(8.25),
+        bill(40, 41.25),
+        {
+          type: MovementType.COST_BASIS,
+          qty: 0,
+          unitCost: 8.25,
+          notes: "Cost per box entered at pack of 5",
+        },
+      ],
+      { avg: 8.25 },
+    );
+    const p = await plan(w);
+    expect(p.entries).toEqual([]);
+    expect(p.kept).toEqual([expect.objectContaining({ productId: w.productId, value: "8.25" })]);
+    expect(n((await product(w)).averageCost)).toBe(8.25);
+  }, 120_000);
+
   it("4: invoices, invoice lines and payments are byte-identical after the apply", async () => {
     const w = await boxAsPiece("four");
     const invoice = await prisma.invoice.create({
@@ -361,7 +384,7 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
     const afterApply = await rowsOf(w);
     const args = { tenantId: w.tenantId, planHash: p.planHash, applied: r.applied };
     const dry = await runUnitRepairReverse({ ...args, dryRun: true });
-    expect(dry[0].appendedIds).toEqual([]);
+    expect(dry[0]).toMatchObject({ alreadyReversed: false, appendedIds: [] }); // reverseLine: "would append 1 mirror row, ..."
     expect(await rowsOf(w)).toHaveLength(afterApply.length);
     const rev = await runUnitRepairReverse({ ...args, dryRun: false });
     const after = await rowsOf(w);
@@ -373,6 +396,10 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
     ).toBe(true);
     const added = after.filter((a) => !afterApply.some((b) => b.id === a.id));
     expect(added.map((a) => a.id).sort()).toEqual([...rev[0].appendedIds].sort());
+    expect(rev[0].appendedIds).toHaveLength(2); // reverseLine: "appended 2 row(s)"
+    expect(await runUnitRepairReverse({ ...args, dryRun: true })).toMatchObject([
+      { alreadyReversed: true }, // reverseLine: "already reversed, nothing to append"
+    ]);
     expect(added.map((a) => a.reference).sort()).toEqual(
       [`RECOMPUTE:UNIT-REPAIR:REVERSE:${p.planHash}`, `UNIT-REPAIR:REVERSE:${p.planHash}`].sort(),
     );
@@ -408,6 +435,145 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
         dryRun: false,
       }),
     ).rejects.toThrow(/written after the repair/);
+  }, 120_000);
+
+  const unconfirmed = (w: World, detail: string) => [
+    expect.objectContaining({
+      productId: w.productId,
+      reasons: ["HAND_SET_UNCONFIRMED"],
+      detail,
+    }),
+  ];
+  const NO_BILL = "no bill after the pack change to check against";
+
+  it("8: no box bill, a Set cost typed at the box price after the pack change is listed and applied only with confirmation", async () => {
+    const w = await seed("eight", [COUNT, PACK_PIN(7.5), bill(40, 7.5), HAND(37.5)], { avg: 37.5 });
+    const p = await plan(w);
+    expect(p.unaffected).toBe(0);
+    expect(p.entries).toHaveLength(1);
+    expect(p.entries[0]).toMatchObject({
+      boxRows: 0,
+      newAverageCost: "7.5",
+      handSet: { old: "37.5", perBox: "37.5", perPiece: "7.5", replayedPieceCost: "7.5" },
+    });
+    const args = { tenantId: w.tenantId, planHash: p.planHash, entries: p.entries };
+    expect(await runUnitRepairApply(args)).toMatchObject({
+      applied: [],
+      skippedHandSet: [w.productId],
+    });
+    expect(n((await product(w)).averageCost)).toBe(37.5);
+    await runUnitRepairApply({ ...args, confirmHandSet: [w.productId] });
+    expect(n((await product(w)).averageCost)).toBe(7.5);
+    expect(await gap(w)).toBe(0);
+    expect((await plan(w)).skipped).toEqual([
+      { productId: w.productId, reason: "ALREADY_CORRECT" },
+    ]);
+  }, 120_000);
+
+  it("9: a box-price Set cost before the first box bill is never written without confirmation", async () => {
+    const w = await seed("nine", [COUNT, PACK_PIN(7.25), HAND(36.25), bill(40, 36.25), SALE(10)], {
+      avg: 36.25,
+    });
+    const p = await plan(w);
+    expect(p.entries).toEqual([]);
+    expect(p.low).toEqual(unconfirmed(w, NO_BILL));
+    expect(n((await product(w)).averageCost)).toBe(36.25);
+  }, 120_000);
+
+  it("10: a box-price Set cost then a later bill, no earlier bill, goes LOW", async () => {
+    const w = await seed("ten", [COUNT, PACK_PIN(7.5), HAND(37.5), bill(40, 7.5)], { avg: 17.5 });
+    const p = await plan(w);
+    expect(p.entries).toEqual([]);
+    expect(p.low).toEqual(unconfirmed(w, NO_BILL));
+  }, 120_000);
+
+  it("11: the inverse error (bills at piece/upb, correct Set cost) is never written", async () => {
+    const w = await seed("eleven", [bill(60, 1.5), HAND(7.5)], { avg: 7.5 });
+    const p = await plan(w);
+    expect(p.entries).toEqual([]);
+    expect(p.low).toEqual(unconfirmed(w, "the selling price does not show a box price"));
+  }, 120_000);
+
+  it("12: no selling price goes LOW, and a confirm of that id is refused", async () => {
+    const w = await seed("twelve", [COUNT, PACK_PIN(7.5), bill(40, 7.5), HAND(37.5)], {
+      avg: 37.5,
+      price: 0,
+    });
+    const p = await plan(w);
+    expect(p.entries).toEqual([]);
+    expect(p.low).toEqual(unconfirmed(w, "no selling price to check against"));
+    await expect(
+      runUnitRepairApply({
+        tenantId: w.tenantId,
+        planHash: p.planHash,
+        entries: p.entries,
+        confirmHandSet: [w.productId],
+      }),
+    ).rejects.toThrow(UnitRepairRefusal);
+    expect(n((await product(w)).averageCost)).toBe(37.5);
+  }, 120_000);
+
+  it("13: a 2-pack box-price Set cost is confirmable (ratio 1, not 2)", async () => {
+    const w = await seed("thirteen", [COUNT, PACK_PIN(7.5, 2), bill(40, 7.5), HAND(15), SALE(10)], {
+      avg: 15,
+      upb: 2,
+      price: 18,
+    });
+    const p = await plan(w);
+    expect(p.entries).toHaveLength(1);
+    expect(p.entries[0]).toMatchObject({ newAverageCost: "7.5", handSet: { perBox: "15" } });
+    await runUnitRepairApply({
+      tenantId: w.tenantId,
+      planHash: p.planHash,
+      entries: p.entries,
+      confirmHandSet: [w.productId],
+    });
+    expect(n((await product(w)).averageCost)).toBe(7.5);
+  }, 120_000);
+
+  it("14: a Set cost matching only a pack-pin reference is not read as a box price", async () => {
+    const w = await seed("fourteen", [COUNT, PACK_PIN(1.5), HAND(7.5), SALE(5)], {
+      avg: 7.5,
+      price: 10,
+    });
+    const p = await plan(w);
+    expect(p.entries).toEqual([]);
+    expect(p.low).toEqual(unconfirmed(w, NO_BILL));
+    expect(n((await product(w)).averageCost)).toBe(7.5);
+  }, 120_000);
+
+  it("15: a later genuine Set cost wins; a non-matching Set cost on a clean product is not listed", async () => {
+    const a = await seed("fifteen-a", [COUNT, PACK_PIN(7.5), bill(40, 7.5), HAND(37.5), HAND(8)], {
+      avg: 8,
+    });
+    const pa = await plan(a);
+    expect(pa.entries).toEqual([]);
+    expect(pa.skipped).toEqual([{ productId: a.productId, reason: "ALREADY_CORRECT" }]);
+    const b = await seed("fifteen-b", [COUNT, PACK_PIN(7.5), bill(40, 7.5), HAND(9)], { avg: 9 });
+    const pb = await plan(b);
+    expect(pb).toMatchObject({ entries: [], kept: [], low: [], skipped: [], unaffected: 1 });
+  }, 120_000);
+
+  it("16: a high-margin 5-pack (price 100) stays confirmable; a LOW row carries the figures to fix", async () => {
+    const w = await seed("sixteen", [COUNT, PACK_PIN(7.5), bill(40, 7.5), HAND(37.5)], {
+      avg: 37.5,
+      price: 100,
+    });
+    const p = await plan(w);
+    expect(p.low).toEqual([]);
+    expect(p.entries[0]).toMatchObject({ newAverageCost: "7.5", handSet: { perBox: "37.5" } });
+    const x = await seed("sixteen-b", [COUNT, PACK_PIN(7.25), HAND(36.25), bill(40, 36.25)], {
+      avg: 36.25,
+      price: 0,
+    });
+    expect((await plan(x)).low).toEqual([
+      expect.objectContaining({
+        detail: NO_BILL,
+        unitsPerBox: 5,
+        typed: "36.25",
+        replayedPieceCost: "no bill",
+      }),
+    ]);
   }, 120_000);
 
   it("a product carrying another plan's UNIT-REPAIR row refuses before any write", async () => {
@@ -464,6 +630,8 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
     expect(ps.skipped).toEqual([{ productId: std.productId, reason: "NOT_AVCO" }]);
     const pl = await tenantCtx.run(low.tenantId, () => planUnitRepair(prisma.forTenant()));
     expect(pl.entries).toEqual([]);
-    expect(pl.low).toEqual([{ productId: low.productId, reasons: ["REPLAY_AVG_MISMATCH"] }]);
+    expect(pl.low).toEqual([
+      expect.objectContaining({ productId: low.productId, reasons: ["REPLAY_AVG_MISMATCH"] }),
+    ]);
   }, 120_000);
 });

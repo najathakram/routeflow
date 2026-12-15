@@ -18,7 +18,12 @@ import { EmailService } from "../email/email.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { createMockPrisma } from "../testing/prisma-mock";
-import { computeCreditExposure, OPEN_ORDER_STATUSES } from "../invoices/credit-exposure";
+import {
+  computeCreditExposure,
+  judgedExposure,
+  loadCreditExposure,
+  OPEN_ORDER_STATUSES,
+} from "../invoices/credit-exposure";
 
 const MOCK_CUSTOMER = {
   id: "cust-1",
@@ -275,6 +280,26 @@ describe("CustomersService — credit exposure (D6 / B462, option B)", () => {
 
         expect(result.creditExposure).toBe(100); // not 200, not 60
         expect(result.pendingExposure).toBe(0);
+      });
+
+      it("W-2174: the panel figure equals the guard's judged figure for a prepaid customer (L-119)", async () => {
+        // counted 95 (70 owed + 25 open order); a spendable $300 advance (no source) is paid ahead.
+        prisma.advancePayment.findMany.mockResolvedValue([
+          {
+            id: "adv-1",
+            balance: 300,
+            receivedAt: new Date("2026-10-02T00:00:00.000Z"),
+            sourcePaymentId: null,
+            method: "CASH",
+            legacyDocumentId: null,
+          },
+        ]);
+        const result: any = await service.getStatementForOperator("cust-1", {
+          includeExposure: true,
+        });
+        const shared = await loadCreditExposure(prisma as any, "cust-1");
+        expect(result.creditExposure).toBe(judgedExposure(shared.counted, 0, shared.openAdvances));
+        expect(result.creditExposure).toBe(0);
       });
 
       it("the figures equal what the shared derivation (the credit block's) computes from the same rows", async () => {

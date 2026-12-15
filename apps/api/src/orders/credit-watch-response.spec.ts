@@ -43,6 +43,8 @@ function build() {
         ]),
     },
     order: { findMany: jest.fn().mockResolvedValue([]) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
   };
   const deps = {
     prisma: {

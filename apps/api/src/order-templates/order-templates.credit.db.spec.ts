@@ -1,0 +1,312 @@
+/**
+ * W-1963 C4 (X1-O2): a standing order is judged once, inside createOrderFromTemplate, so the 06:00 cron, staff "Generate now"
+ * and a buyer's Reorder all meet the credit limit. Real Postgres. `block` cannot be stored through the API yet, so the spec
+ * stores it the way orders.credit-race.db.spec.ts does (a policy row), and switches the same row to `watch` for the Watch test.
+ * One throwaway `qa-w1963c4-st-<run>` tenant (assertTestTenant); the customer's limit is 100.00 and the template is 500.00.
+ */
+jest.mock("../invoices/invoices.service", () => ({
+  InvoicesService: jest.fn().mockImplementation(() => ({})),
+}));
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import { Logger } from "@nestjs/common";
+import { PrismaClient, UserRole } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { _resetLockPoolForTests } from "../common/db-locks";
+import { PolicyService } from "../policy/policy.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { OrdersService } from "../orders/orders.service";
+import { findAllOrdersImpl } from "../orders/order-list";
+import { RegulatedVisibilityService } from "../buyer/regulated-visibility.service";
+import { OrderTemplatesService } from "./order-templates.service";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { INVOICE_EDIT_STUBS } from "../orders/testing/invoice-edit-stubs";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const START_STOCK = 1000;
+const QTY = 50; // 50 x 10.00 = 500.00 against a limit of 100.00
+const ALL_WEEKDAYS = [1, 2, 3, 4, 5, 6, 7];
+
+describeDb("W-1963 C4: standing orders meet the credit limit, real Postgres", () => {
+  let pool: Pool;
+  let raw: PrismaClient;
+  let prisma: PrismaService;
+  let tenantCtx: TenantContextService;
+  let policies: PolicyService;
+  let templates: OrderTemplatesService;
+  let cronTemplates: OrderTemplatesService;
+  const sendToUser = jest.fn().mockResolvedValue(1);
+  const run = randomUUID().slice(0, 8);
+  const slug = assertTestTenant(`qa-w1963c4-st-${run}`, "order-templates.credit.db.spec.ts");
+  let tenantId = "";
+  let operator: JwtPayload;
+  let buyer: JwtPayload;
+  let customerId = "";
+  const productIds: string[] = [];
+  const templateIds: string[] = [];
+
+  const jwt = (id: string, role: UserRole, name: string) =>
+    ({
+      sub: id,
+      username: name,
+      role,
+      status: "ACTIVE",
+      forcePasswordChange: false,
+      tenantId,
+      tenantSlug: slug,
+    }) as JwtPayload;
+  const as = <T>(fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
+  const generateAs = (user: JwtPayload, id = templateIds[0]) =>
+    as(() => templates.generateOrderForUser(id, user)) as Promise<any>;
+  const outcome = async (p: Promise<unknown>) => {
+    try {
+      return { ok: true as const, value: (await p) as any };
+    } catch (e: any) {
+      if (typeof e?.getStatus !== "function") throw e;
+      return { ok: false as const, status: e.getStatus() as number, body: e.getResponse() as any };
+    }
+  };
+  const setMode = async (value: "block" | "watch") => {
+    await raw.policyValue.deleteMany({ where: { tenantId, key: "credit.limitMode" } });
+    await raw.policyValue.create({
+      data: {
+        tenantId,
+        key: "credit.limitMode",
+        scopeType: "TENANT",
+        value,
+        reason: "order-templates.credit.db.spec",
+      },
+    });
+    policies.invalidate(tenantId);
+  };
+  const orders = () => raw.order.findMany({ where: { tenantId }, include: { reviewFlags: true } });
+
+  async function reset() {
+    sendToUser.mockClear();
+    await raw.orderReviewFlag.deleteMany({ where: { tenantId } });
+    await raw.auditLog.deleteMany({ where: { tenantId } });
+    await raw.stockMovement.deleteMany({ where: { product: { tenantId } } });
+    await raw.orderItem.deleteMany({ where: { tenantId } });
+    await raw.order.deleteMany({ where: { tenantId } });
+    await raw.product.updateMany({ where: { tenantId }, data: { currentStock: START_STOCK } });
+  }
+
+  function buildTemplatesService(p: PrismaService, ordersService: OrdersService) {
+    return new OrderTemplatesService(
+      p,
+      tenantCtx,
+      ordersService,
+      { checkAuthorized: async () => ({ blocked: [] }) } as any,
+      { sendToCustomer: jest.fn().mockResolvedValue(undefined), sendToUser } as any,
+      { get: jest.fn().mockResolvedValue("0") } as any, // settings.taxRate: 0%
+      {
+        assertLinesSellable: jest.fn().mockResolvedValue(undefined),
+        checkLinesSellable: jest.fn().mockResolvedValue({ outcome: "ALLOW", reasons: [] }),
+      } as any,
+      { read: async () => "off" } as any,
+      new RegulatedVisibilityService(p),
+    );
+  }
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: requireLocalDatabaseUrl() });
+    raw = new PrismaClient({ adapter: new PrismaPg(pool) });
+    tenantCtx = new TenantContextService();
+    prisma = new PrismaService(tenantCtx);
+    await prisma.$connect();
+    policies = new PolicyService(prisma);
+    const ordersService = Object.assign(Object.create(OrdersService.prototype), {
+      prisma,
+      tenantCtx,
+      policies,
+      gateway: {
+        emitOrderCreated: jest.fn(),
+        emitUrgentOrder: jest.fn(),
+        emitOrderStatusChanged: jest.fn(),
+        emitLowStock: jest.fn(),
+      },
+      notifications: {
+        sendToCustomer: jest.fn().mockResolvedValue(undefined),
+        sendToUser: jest.fn().mockResolvedValue(1),
+      },
+      messaging: { notifyEvent: jest.fn().mockResolvedValue(undefined) },
+      entitlements: { hasFlag: async () => true },
+      systemConfig: { get: async () => "0", getAll: async () => ({}) },
+      sellingRestrictions: {
+        getPolicy: async () => ({ enabled: false, addressPrecedence: "BILLING_FIRST" }),
+        assertLinesSellable: async () => undefined,
+        checkLinesSellable: async () => ({ outcome: "ALLOW", reasons: [] }),
+      },
+      authGuard: { assertAuthorizedOrThrow: async () => undefined },
+      promotionsService: { activeForCatalog: async () => [] },
+      invoicesService: {
+        findOpenOrderDraft: async () => null,
+        revertLinkedInvoicesForOrderEdit: async () => undefined,
+        resyncOrderInvoicesForEdit: async () => [],
+        ...INVOICE_EDIT_STUBS,
+        reconcileOrderDraftInvoice: async () => undefined,
+      },
+      creditNotes: { settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }) },
+      logger: new Logger(OrdersService.name),
+      inlineReturns: {},
+      oversellReader: { read: async () => "off" },
+    }) as OrdersService;
+    templates = buildTemplatesService(prisma, ordersService);
+    tenantId = (await raw.tenant.create({ data: { slug, name: `C4 standing ${slug}` } })).id;
+    const scoped = new Proxy(prisma, {
+      get(target, key) {
+        if (key === "tenant") return { findMany: async () => [{ id: tenantId }] }; // the cron sees only our tenant
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    cronTemplates = buildTemplatesService(scoped as unknown as PrismaService, ordersService);
+    const op = await raw.user.create({
+      data: { email: `op-${run}@example.test`, username: `op-${run}`, role: "OPERATOR", tenantId },
+    });
+    operator = jwt(op.id, UserRole.OPERATOR, op.username);
+    const b = await raw.user.create({
+      data: {
+        email: `buyer-${run}@example.test`,
+        username: `buyer-${run}`,
+        role: "CUSTOMER",
+        tenantId,
+      },
+    });
+    buyer = jwt(b.id, UserRole.CUSTOMER, b.username);
+    customerId = (
+      await raw.customer.create({
+        data: {
+          userId: b.id,
+          businessName: `C4 cust ${run}`,
+          contactName: "C4",
+          tenantId,
+          creditLimit: "100.00",
+        },
+      })
+    ).id;
+    for (let i = 0; i < 2; i += 1) {
+      const p = await raw.product.create({
+        data: {
+          tenantId,
+          name: `c4 p${i} ${run}`,
+          unit: "each",
+          pricePerUnit: 10,
+          currentStock: START_STOCK,
+        },
+      });
+      productIds.push(p.id);
+      const t = await raw.orderTemplate.create({
+        data: {
+          tenantId,
+          customerId,
+          name: `C4 T${i} ${run}`,
+          daysOfWeek: ALL_WEEKDAYS,
+          isActive: i === 0, // only T0 runs unless a test switches T1 on
+          createdByRole: UserRole.OPERATOR,
+          itemsEditedByRole: UserRole.OPERATOR,
+          items: { create: [{ tenantId, productId: p.id, qty: QTY }] },
+        },
+      });
+      templateIds.push(t.id);
+    }
+    await setMode("block");
+  }, 120_000);
+
+  beforeEach(reset);
+
+  afterAll(async () => {
+    const swallow = () => undefined;
+    const where = { where: { tenantId } };
+    await reset().catch(swallow);
+    await raw.orderTemplateItem.deleteMany(where).catch(swallow);
+    await raw.orderTemplate.deleteMany(where).catch(swallow);
+    await raw.policyValue.deleteMany(where).catch(swallow);
+    await raw.product.deleteMany(where).catch(swallow);
+    await raw.customer.deleteMany(where).catch(swallow);
+    await raw.user.deleteMany(where).catch(swallow);
+    await raw.tenant.delete({ where: { id: tenantId } }).catch(swallow);
+    await _resetLockPoolForTests();
+    await prisma?.$disconnect();
+    await raw?.$disconnect();
+    await pool?.end();
+  }, 120_000);
+
+  it("block: the cron saves an over-limit standing order (500.00, limit 100.00) as a DRAFT with an open CREDIT_BLOCKED flag", async () => {
+    await cronTemplates.generateDailyOrders();
+    const [held, ...rest] = await orders();
+    expect(rest).toHaveLength(0);
+    expect(held.status).toBe("DRAFT");
+    expect(held.reviewFlags.map((f) => [f.kind, f.resolvedAt])).toEqual([["CREDIT_BLOCKED", null]]);
+    expect(held.reviewFlags[0].detail).toMatchObject({ limit: 100 });
+    // a held draft took no stock
+    expect(
+      Number((await raw.product.findUniqueOrThrow({ where: { id: productIds[0] } })).currentStock),
+    ).toBe(START_STOCK);
+  });
+
+  it("block: buyer Reorder over the limit", async () => {
+    const r = await outcome(generateAs(buyer));
+    expect(r).toMatchObject({ ok: false, status: 409, body: { code: "CREDIT_LIMIT_REFUSED" } });
+    expect(JSON.stringify(r.ok ? {} : r.body)).not.toMatch(/\d{3}/); // the generic sentence: no figures
+    expect(await orders()).toHaveLength(0);
+  });
+
+  it("block: staff generate over the limit", async () => {
+    const r = await outcome(generateAs(operator));
+    expect(r).toMatchObject({
+      ok: false,
+      status: 409,
+      body: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100 },
+    });
+    expect(await orders()).toHaveLength(0);
+  });
+
+  it("block: a standing order inside the limit is placed as before", async () => {
+    await raw.customer.update({ where: { id: customerId }, data: { creditLimit: "1000.00" } });
+    try {
+      const r = await generateAs(operator);
+      expect(r.status).toBe("PENDING");
+    } finally {
+      await raw.customer.update({ where: { id: customerId }, data: { creditLimit: "100.00" } });
+    }
+  });
+
+  it("watch: the standing order is created and one row is written", async () => {
+    await setMode("watch");
+    try {
+      const o = await generateAs(operator);
+      expect(o.status).toBe("PENDING");
+      const rows = await raw.auditLog.findMany({
+        where: { tenantId, action: "credit-limit.watch", entityType: "Order", entityId: o.id },
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].meta).toMatchObject({ site: "standing.create" });
+    } finally {
+      await setMode("block");
+    }
+  });
+
+  it("held standing orders are counted on the review list and one notice is written per run", async () => {
+    await raw.orderTemplate.update({ where: { id: templateIds[1] }, data: { isActive: true } });
+    try {
+      await cronTemplates.generateDailyOrders(); // T0 and T1 are both over the limit
+      const list = await as(() =>
+        findAllOrdersImpl(prisma, { needsReview: true } as any, operator),
+      );
+      expect(list.meta).toMatchObject({ total: 2, heldForCredit: 2 });
+      expect(sendToUser).toHaveBeenCalledTimes(1); // one operator, one notice for the run (not one per order)
+      expect(sendToUser.mock.calls[0][1].body).toMatch(/held for credit/);
+    } finally {
+      await raw.orderTemplate.update({ where: { id: templateIds[1] }, data: { isActive: false } });
+    }
+  });
+});

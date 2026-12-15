@@ -276,6 +276,7 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import { PromotionsService } from "../promotions/promotions.service";
 import { MessagingService } from "../messaging/messaging.service";
 import { updateStatusWithShipMarker } from "./order-ship-state";
+import { reopenCreditHold } from "./reopen-credit";
 import { assertStopDoneForOfficeDelivered } from "./office-delivered-route-stop";
 import {
   heldAtBookedFloor,
@@ -1243,7 +1244,7 @@ export class OrdersService implements OnApplicationBootstrap {
           "orders.create",
           async (tx) => {
             await inlineReturn.lockInlineReturnCustomer(tx, inlineRet, customerId); // advisory FIRST
-            await creditHold?.inTx(tx); // C3: customer-credit lock, then the judge on this tx (Block + a limit only)
+            isDraft ||= await off.underHold(() => creditHold?.inTx(tx)); // C3: lock, judge
             // RF-014: generate the order number inside the transaction so a P2002 on
             // @@unique([tenantId, orderNumber]) is retried with a fresh value. B587: the NUMERIC
             // maximum over conforming `ORD-<digits>` numbers only (see order-number.ts). Minted BEFORE the
@@ -1329,7 +1330,7 @@ export class OrdersService implements OnApplicationBootstrap {
             await this.syncCompositions(tx, created.id);
             const dated = { orderDate, zone: orderZone, options }; // one line: the order-date inventory counts `orderDate,` lines
             await od.recordOrderDatedAndOrigin(tx, user, created, dated);
-            await restriction?.stamp(tx, created.id);
+            await (isDraft ? undefined : restriction)?.stamp(tx, created.id); // DRAFT: never
             await off.writeFlags(tx, created, items, lineItemsData); // SA-1124: one createMany, never nested
             inlineMinted = await applyReturn(tx, inlineRet, {
               customerId,
@@ -1909,10 +1910,12 @@ export class OrdersService implements OnApplicationBootstrap {
         channel: "STAFF", // a staff-only route; the principal below decides who may override
       }),
     );
+    const creditHold = await reopenCreditHold(this, order, target, user); // W-1963 C4: a take site
     return this.stockTx(
       "orders.reopen",
       async (tx) => {
-        await claimReopenInTx(tx, id, target, user); // B695: Order lock + CANCELLED -> target CAS; the loser gets the 409
+        await creditHold?.inTx(tx); // C4: customer-credit lock first, then the judge (Block + a limit only)
+        await claimReopenInTx(tx, id, target, user, order.customerId); // B695: Order lock + CANCELLED -> target CAS; the loser gets the 409
         // Row 510: under that lock, the override re-judged against the locked lines (every line goes live).
         const judged = new Set(order.lineItems.map((li) => li.productId as string));
         const stamped = await rGate.recheck(tx, restriction, id, judged, { allLive: true });
@@ -3533,7 +3536,8 @@ export class OrdersService implements OnApplicationBootstrap {
       staffEdit,
       { db: this.prisma.forTenant(), logger: this.logger }, // B1659: a bailed update is reported
     );
-    await this.syncAndSettleOrderCredits(orderId, customerId, appliedCreditNotes);
+    if (!routing.skipInvoiceSync)
+      await this.syncAndSettleOrderCredits(orderId, customerId, appliedCreditNotes); // W-2172: an answer moves no money
     return synced;
   }
 
@@ -3673,7 +3677,7 @@ export class OrdersService implements OnApplicationBootstrap {
   }
 
   /** B585: the credit check at a named site; MUST run before any write / stock tx. */
-  private async creditGate(site: CreditSiteName, p: CreditPointParams): Promise<void> {
+  async creditGate(site: CreditSiteName, p: CreditPointParams): Promise<void> {
     await judgeCreditPoint(
       site,
       {

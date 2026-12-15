@@ -36,4 +36,8 @@ export class PaymentPreviewDto {
   @ArrayMaxSize(MAX_ALLOCATION_ROWS)
   @IsString({ each: true })
   scopeInvoiceIds?: string[];
+  /** W-2139: a server "first invoice": paid first, the rest oldest first. Not in the request hash. */
+  @IsOptional()
+  @IsString()
+  firstInvoiceId?: string;
 }

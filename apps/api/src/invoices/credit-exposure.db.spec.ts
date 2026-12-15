@@ -136,7 +136,13 @@ describeDb("loadCreditExposure — edited-order reads (B577 follow-up), real Pos
 
     const plain = await load(s);
     expect(Object.keys(plain).sort()).toEqual(
-      ["counted", "invoiceExposure", "pendingExposure", "uninvoicedOrderExposure"].sort(),
+      [
+        "counted",
+        "invoiceExposure",
+        "openAdvances",
+        "pendingExposure",
+        "uninvoicedOrderExposure",
+      ].sort(),
     );
   });
 

@@ -20,6 +20,7 @@ import { issuedEditVerdict, lineChangesOf } from "./issued-edit-verdict";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
 import type { CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
+import { assertRaiseKeyCurrent, lockRaiseCredit } from "./invoice-raise-lock";
 import { sumConfirmed } from "./payment-predicates";
 import { intakeMoney } from "./invoice-edit-figures";
 import { LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
@@ -79,15 +80,22 @@ export async function loadLockedInvoiceForEdit(
   /** H4: the editor's token, checked against the LOCKED row before the lines are read (assertInvoiceCurrent). */
   expectedUpdatedAt?: string,
   onMissingToken?: () => void,
+  /** W-2009: the raise's credit mode and tenant; Block with a limit takes `customer-credit` before the row locks. */
+  credit?: { check: CreditCheck; tenantId?: string | null },
 ): Promise<LockedInvoiceForEdit> {
-  const peek = await tx.invoice.findUnique({ where: { id }, select: { orderId: true } });
+  const peek = await tx.invoice.findUnique({
+    where: { id },
+    select: { orderId: true, customerId: true },
+  });
   if (!peek) throw new NotFoundException("Invoice not found");
+  const creditFor = credit ? await lockRaiseCredit(tx, credit.check, credit.tenantId, peek) : null;
   if (peek.orderId)
     await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${peek.orderId} FOR UPDATE`;
   await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${id} FOR UPDATE`;
   // SA-1141 R4/R6: the source's createdAt rides along, so the guard and the totals read the invoice's own discount mode.
   const invoice = await tx.invoice.findUnique({ where: { id }, include: DISCOUNT_SOURCE_SELECT });
   if (!invoice) throw new NotFoundException("Invoice not found");
+  assertRaiseKeyCurrent(creditFor, invoice.customerId);
   if ((invoice.orderId ?? null) !== (peek.orderId ?? null)) {
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,

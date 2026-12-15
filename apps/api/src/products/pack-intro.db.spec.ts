@@ -462,4 +462,103 @@ describeDb("SA-946 / SA-961: a product's first units per box", () => {
       expect(Number((await row(family.id)).currentStock)).toBe(600);
     },
   );
+
+  describe("W-2159: the cost answer", () => {
+    const admin = (tenantId: string) => ({ sub: randomUUID(), tenantId, role: "TENANT_ADMIN" });
+    const saveAs = (tenantId: string, id: string, dto: Record<string, unknown>, viewer?: object) =>
+      tenantCtx.run(tenantId, () =>
+        products.update(
+          id,
+          { expectedUnitsPerBox: null, ...dto } as any,
+          { packPrecondition: "client", actorId: null, costVia: "STAFF", viewer } as any,
+        ),
+      );
+    const costBasisRows = async (id: string) =>
+      (await movements(id)).filter((m) => m.type === MovementType.COST_BASIS);
+
+    it("Pieces + box cost writes one hand-set COST_BASIS in the pack transaction", async () => {
+      const tenantId = await tenantOf("ca1");
+      const p = await productIn(tenantId, { currentStock: 40, averageCost: "37.5000" });
+      const lot = await prisma.stockLot.create({
+        data: { tenantId, productId: p.id, qty: 40, remainingQty: 40, unitCost: "37.5000" },
+      });
+
+      await saveAs(
+        tenantId,
+        p.id,
+        { unitsPerBox: 5, packReading: "piece", costAnswer: "box" },
+        admin(tenantId),
+      );
+
+      const after = await row(p.id);
+      expect(Number(after.averageCost)).toBe(7.5);
+      expect(Number(after.currentStock)).toBe(40);
+      const pins = await costBasisRows(p.id);
+      expect(pins).toHaveLength(1);
+      expect(pins[0].notes).not.toMatch(/^Units per box set to /);
+      const [audit] = await audits(p.id);
+      expect(audit.meta).toMatchObject({ reading: "piece", costAnswer: "box", costPinned: 7.5 });
+      const kept = await prisma.stockLot.findUniqueOrThrow({ where: { id: lot.id } });
+      expect(Number(kept.unitCost)).toBe(37.5);
+    });
+
+    it("Boxes + piece cost restores the exact cost the customer typed", async () => {
+      const tenantId = await tenantOf("ca2");
+      const p = await productIn(tenantId, { currentStock: 4, averageCost: "10.0000" });
+      await saveAs(
+        tenantId,
+        p.id,
+        { unitsPerBox: 3, packReading: "box", costAnswer: "piece" },
+        admin(tenantId),
+      );
+      const after = await row(p.id);
+      expect(Number(after.currentStock)).toBe(12);
+      expect(Number(after.averageCost)).toBe(10);
+    });
+
+    it("a STANDARD product's pin is not overwritten by the scaled standard cost", async () => {
+      const tenantId = await tenantOf("ca3");
+      const p = await productIn(tenantId, {
+        currentStock: 4,
+        costingMethod: "STANDARD",
+        standardCost: "10.0000",
+      });
+      await saveAs(
+        tenantId,
+        p.id,
+        { unitsPerBox: 5, packReading: "box", costAnswer: "piece" },
+        admin(tenantId),
+      );
+      expect(Number((await row(p.id)).standardCost)).toBe(10);
+    });
+
+    it("costAnswer that pins is refused for a caller who may not see cost", async () => {
+      const tenantId = await tenantOf("ca4");
+      const p = await productIn(tenantId, { currentStock: 40, averageCost: "37.5000" });
+      // An operator with no permissions row holds no group: PRICING is denied (fail closed).
+      const operator = { sub: randomUUID(), tenantId, role: "OPERATOR" };
+      const dto = { unitsPerBox: 5, packReading: "piece", costAnswer: "box" };
+
+      await expect(saveAs(tenantId, p.id, dto, operator)).rejects.toMatchObject({ status: 403 });
+      await expect(saveAs(tenantId, p.id, dto)).rejects.toMatchObject({ status: 403 });
+
+      const after = await row(p.id);
+      expect(after.unitsPerBox).toBeNull();
+      expect(Number(after.averageCost)).toBe(37.5);
+      expect(await movements(p.id)).toHaveLength(0);
+      expect(await audits(p.id)).toHaveLength(0);
+    });
+
+    it("costAnswer without packReading still asks", async () => {
+      const tenantId = await tenantOf("ca5");
+      const p = await productIn(tenantId, { currentStock: 40, averageCost: "37.5000" });
+      expect(
+        await refusalCode(
+          saveAs(tenantId, p.id, { unitsPerBox: 5, costAnswer: "box" }, admin(tenantId)),
+        ),
+      ).toBe(API_ERROR_CODES.PACK_READING_REQUIRED);
+      expect(await movements(p.id)).toHaveLength(0);
+      expect((await row(p.id)).unitsPerBox).toBeNull();
+    });
+  });
 });

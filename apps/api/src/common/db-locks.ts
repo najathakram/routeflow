@@ -162,9 +162,9 @@ export const SHARED_LOCK_FAMILIES = ["counter-close"] as const;
  * CHANGE_WINDOW_CLOSED: the stop is merely BUSY for this instant, so presenting it as a terminal "the window has closed" sent the
  * resolver away from an edit that would succeed on a retry a second later.
  * W-1963 C3 changes one fact: under Block the Order row is no longer that transaction's only blocking wait, because
- * `customer-credit` is taken before it. That still cannot form a cycle: the credit lock is the transaction's FIRST statement
- * (it holds nothing while it waits, so nothing can wait on it through that wait), and no holder of an Order row ever takes
- * `customer-credit` (the stop -> order writers take none; reopen and invoice.raise are not wired to it). Pinned in
+ * `customer-credit` is taken before it. That still cannot form a cycle: the credit lock comes before any row lock
+ * (it holds no row lock while it waits, so nothing can wait on it through that wait), and no holder of an Order row ever takes
+ * `customer-credit` (the stop -> order writers take none; reopen is not wired to it, and the invoice raise takes it BEFORE its Order and Invoice row locks, W-2009). Pinned in
  * order-lock-callers.guard.spec.ts: in each transaction that takes it (create, edit, at-door) it comes before the first Order,
  * Stop or Invoice row lock, and every call site of it is classified, so a new one cannot appear unreviewed. The promote and
  * send holds are session locks taken before their transaction opens.
@@ -177,6 +177,9 @@ export const SHARED_LOCK_FAMILIES = ["counter-close"] as const;
 export const ADVISORY_LOCK_ORDER = [
   "invoice-first-sale",
   "order-merge",
+  // W-2153: the customer's returns lock (`returns.customer`, return-customer-lock.ts; a transaction advisory lock in the idempotency
+  // namespace, not a session family), the first statement of every transaction that takes it, so it precedes `customer-credit`.
+  "returns-customer",
   "customer-credit",
   "payment-ref",
   "counter-tender",

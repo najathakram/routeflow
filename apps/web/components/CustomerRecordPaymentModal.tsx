@@ -124,7 +124,9 @@ export function CustomerRecordPaymentModal({
     totalAmount,
     mayHand,
     maySend: !deniedGroups.includes("FINANCE"), // the send door is FINANCE-gated
-    scopeInvoiceIds: invoiceIds ?? (focusInvoiceId && !mayHand ? [focusInvoiceId] : undefined),
+    scopeInvoiceIds: invoiceIds,
+    // W-2139: without the grant a focus is a server "first invoice" (never dropped on an amount edit); grant holders pin it.
+    firstInvoiceId: !invoiceIds && !mayHand ? focusInvoiceId : undefined,
   });
   const { plan, request, excess, setPins } = form;
 
@@ -170,6 +172,7 @@ export function CustomerRecordPaymentModal({
       ...(recordAnyway ? { recordAnyway: true } : {}),
       allocations: allocationsOfPlan(shown),
       ...(request.scopeInvoiceIds ? { scopeInvoiceIds: request.scopeInvoiceIds } : {}),
+      ...(request.firstInvoiceId ? { firstInvoiceId: request.firstInvoiceId } : {}),
     };
     rememberPaymentProof(keyScope, file); // so a status check that finds the payment can attach it
     try {

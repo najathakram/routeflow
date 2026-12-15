@@ -223,6 +223,7 @@ import {
   resolveDefaultTermsFor,
   type DefaultTerms,
 } from "./default-terms"; // C-2 commit 1 (ratchet)
+import { assertRaiseKeyCurrent, lockRaiseCredit } from "./invoice-raise-lock"; // W-2009
 import * as credit from "./invoice-credit-gate"; // C-2: the credit limit on plain invoices
 import { dueDateStamps, dueStamp, numberYear } from "./invoice-due-dates";
 import { assertNotFeeInvoice } from "./nsf-fee-invoice";
@@ -2749,7 +2750,10 @@ export class InvoicesService {
         // Serialize concurrent saves of this invoice: rows are read AFTER the lock, so a second save
         // sees the first's rows and totals instead of writing over them (no P2025, total = its lines).
         // Lock order (SA-137/203): the ORDER row first, then the invoice (loadLockedInvoiceForEdit, B1043).
-        const locked = await loadLockedInvoiceForEdit(tx, id, dto.expectedUpdatedAt, warnNoToken);
+        const locked = await loadLockedInvoiceForEdit(tx, id, dto.expectedUpdatedAt, warnNoToken, {
+          check: creditCheck,
+          tenantId: edit.tenantId,
+        });
         assertModeUnderLock(locked.invoice, mode, dto.expectedUpdatedAt); // r87: the mode re-checked under the lock
         assertSameOrderLink(locked.invoice, inv); // the pre-read order is the one we locked
         // SA-816: a NaN sibling refuses BEFORE any write; A's own surviving columns are guarded in buildEditedLines.
@@ -2908,6 +2912,7 @@ export class InvoicesService {
               id,
               dto.expectedUpdatedAt,
               warnNoToken,
+              { check: creditCheck, tenantId: edit.tenantId },
             );
             assertModeUnderLock(locked.invoice, mode, dto.expectedUpdatedAt); // r87
             assertSameOrderLink(locked.invoice, inv);
@@ -4080,7 +4085,10 @@ export class InvoicesService {
       // lock (lockInvoiceForPriceAdjustment), and the writes are built from THOSE lines.
       // B662: item writes, invoice totals and the regulated-ledger sync commit or fail TOGETHER.
       await this.prisma.tenantTransaction(async (tx: any) => {
+        // W-2009: customer-credit before the Invoice row lock (Block with a limit only), re-checked under it
+        const creditFor = await lockRaiseCredit(tx, creditOn, iGate.tenantId(this.prisma), inv);
         const live = await lockInvoiceForPriceAdjustment(tx, inv); // Invoice FIRST, then its rows
+        assertRaiseKeyCurrent(creditFor, live.customerId);
         const tenantRate = await tenantPreferredRate(tx); // the tenant rate wins the inference when it reproduces the tax
         const { restampRate } = priceAdjustmentTaxState(live, isTaxExempt, tenantRate); // SA-814 R5-2 (409 if unverifiable)
         const { categoriesById, unitsPerBoxByProduct } = await loadPriceAdjustmentReference(

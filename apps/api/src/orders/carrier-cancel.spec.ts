@@ -197,7 +197,7 @@ describe("B1: unmark vs reopen (ship-state markers)", () => {
   const change = (prisma: any, from: OrderStatus, to: OrderStatus, mode = "ship") =>
     updateStatusWithShipMarker(
       { prisma, featureConfig: cfg(mode) },
-      { ...base, status: from },
+      { ...base, status: from, customerId: "c1" },
       { status: to, reason: "r" },
       undefined,
       { status: to },

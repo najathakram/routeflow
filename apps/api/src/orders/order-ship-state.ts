@@ -37,7 +37,7 @@ import {
   leavePartialDeliveryInTx,
   recordPartialDeliveryInTx,
 } from "./order-pd-quantities";
-import { deliverAgainInTx } from "./deliver-again";
+import { deliverAgainCredit, deliverAgainInTx } from "./deliver-again";
 import { OUT_OF_STEP_PICKUP_MESSAGE, assertInvoicesInStep } from "../invoices/invoice-order-match";
 import { DEMOTE_RETURN_MESSAGE, lockThenAssertNoLiveReturn } from "../returns/live-return-guard";
 import { SHIP_STATE_REOPENED, SHIP_STATE_SOURCES, SHIP_STATE_UNMARKED } from "./ship-state-markers";
@@ -52,6 +52,8 @@ export {
 type ShipStateDeps = {
   prisma: PrismaService;
   featureConfig?: Parameters<typeof billsAtShipment>[0];
+  /** W-1963 C4: OrdersService itself (a thin spec passes none: Deliver again is then not judged). */
+  creditGate?: Parameters<typeof deliverAgainCredit>[0]["creditGate"];
 };
 
 /** The marker a status change leaves (SHIP orders only), or null when it is not one. */
@@ -88,6 +90,7 @@ async function guardDeliveredDemotion(
 
 type ShipStateOrder = {
   id: string;
+  customerId: string;
   tenantId?: string | null;
   status: OrderStatus;
   fulfillPath: FulfillPath;
@@ -105,7 +108,7 @@ type ShipStateOrder = {
  * path, throws BEFORE the marker, so a status that did not change leaves no marker.
  */
 export async function updateStatusWithShipMarker(
-  { prisma, featureConfig }: ShipStateDeps,
+  deps: ShipStateDeps,
   order: ShipStateOrder,
   {
     status: to,
@@ -116,6 +119,7 @@ export async function updateStatusWithShipMarker(
   data: ReturnType<typeof buildStatusUpdateData>,
   opts: { requireInvoiceInStep?: boolean } = {},
 ) {
+  const { prisma, featureConfig } = deps;
   const source = shipStateMarker(order.fulfillPath, order.status, to);
   if (
     !source ||
@@ -123,7 +127,8 @@ export async function updateStatusWithShipMarker(
   ) {
     if (order.status === OrderStatus.REFUSED && to === OrderStatus.CONFIRMED) {
       // SA-1101 A-3: Deliver again = the move + the run-link release + the live-return guard, in one tx.
-      return prisma.tenantTransaction((tx) => deliverAgainInTx(tx, order.id, data));
+      const credit = await deliverAgainCredit(deps, order, user); // W-1963 C4: before the tx opens
+      return prisma.tenantTransaction((tx) => deliverAgainInTx(tx, order.id, data, credit));
     }
     if (to === OrderStatus.PARTIALLY_DELIVERED) {
       // B692: a manual PARTIALLY_DELIVERED books its per-line quantities (or refuses) in the SAME tx as the status.

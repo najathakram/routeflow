@@ -83,11 +83,13 @@ const counted = (...values: number[]) => {
   for (const c of values)
     exposure.mockResolvedValueOnce({
       counted: c,
+      openAdvances: 0,
       excludedOrderPaid: 0,
       excludedOrderUnsettledOutstanding: 0,
     });
   exposure.mockResolvedValue({
     counted: values[values.length - 1] ?? 0,
+    openAdvances: 0,
     excludedOrderPaid: 0,
     excludedOrderUnsettledOutstanding: 0,
   });

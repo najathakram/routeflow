@@ -342,7 +342,12 @@ describe("ViewsMenu delete and Undo", () => {
     typeName("Taken slot");
     saveBtn();
     fireEvent.click(screen.getByText("Undo"));
-    expect(screen.getByText(/A list keeps up to 20 saved views/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        `"View 0" can't come back: a list keeps up to ${LIST_VIEW_MAX} saved views, and fewer if they are very large.`,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Delete one and try again/)).toBeNull();
     expect(screen.queryByText(/didn't fit in what a list can remember/)).toBeNull();
   });
 

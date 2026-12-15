@@ -826,6 +826,8 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
       "READ COMMITTED edit: inside dl.lockFirst, after the returns locks and before the void and the Order row",
     "orders/orders.service.ts#approveChangeRequestAtStop":
       "READ COMMITTED at-door change: before the Order row lock",
+    "invoices/invoice-raise-lock.ts#lockRaiseCredit":
+      "READ COMMITTED issued-invoice raise (edit, price change): the tx's first statement, before the Order and Invoice row locks (W-2009)",
   };
   /** `judgeCreditUnderLock`: reached only through the hold the gate hands a create. */
   const JUDGE_CALLERS: Record<string, string> = {
@@ -844,12 +846,17 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
   /** Every take site of the credit site table and what the lock does for it. A new take site fails here until classified. */
   const TAKE_SITES: Record<string, string> = {
     "order.create": "xact, through the hold the gate hands create()",
+    "standing.create":
+      "xact, StandingCredit.inTx in the template create tx, after the replay check (W-1963 C4)",
+    "order.reopen": "xact, reopenOrder's stock tx before claimReopenInTx (W-1963 C4)",
+    "order.deliverAgain":
+      "xact, deliverAgainInTx after the returns lock, before the Order row (W-1963 C4)",
     "order.promote": "session, through the hold the gate hands changeStatus()",
     "invoice.issue": "session, holdSendCredit around markSent (send and sendEmail)",
     "order.edit": "xact, updateOrderItems inside dl.lockFirst",
     "order.atDoorChange": "xact, approveChangeRequestAtStop before the Order row",
     "invoice.raise":
-      "not wired: judged under the Order and Invoice row locks of the invoice edit, so taking customer-credit there would invert the lock order; needs a session lock around that edit (board item W-2009, which blocks C4)",
+      "xact, lockRaiseCredit first in the edit tx (loadLockedInvoiceForEdit) and the price-change tx, before the Order and Invoice row locks (W-2009)",
   };
 
   it("every call site of each form is classified, and none is stale", () => {
@@ -946,6 +953,15 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
     expect(svc.indexOf('lockCreditInTx(tx, "order.atDoorChange"')).toBeLessThan(
       svc.indexOf("FOR UPDATE`;", svc.indexOf('lockCreditInTx(tx, "order.atDoorChange"')),
     );
+    // invoice raise (W-2009): the credit lock is the first statement of the edit tx and of the price-change tx
+    const edit = strip(fs.readFileSync(path.join(SRC, "invoices/locked-invoice-edit.ts"), "utf8"));
+    const load = edit.slice(edit.indexOf("export async function loadLockedInvoiceForEdit"));
+    expect(load.indexOf("lockRaiseCredit(")).toBeGreaterThan(-1);
+    expect(load.indexOf("lockRaiseCredit(")).toBeLessThan(load.search(ROW_LOCKS));
+    const inv = strip(fs.readFileSync(path.join(SRC, "invoices/invoices.service.ts"), "utf8"));
+    const price = inv.indexOf("lockRaiseCredit(tx");
+    expect(price).toBeGreaterThan(-1);
+    expect(price).toBeLessThan(inv.indexOf("lockInvoiceForPriceAdjustment(tx", price));
     // the judge-under-lock helper takes the lock, then reads
     const sites = strip(fs.readFileSync(path.join(SRC, "orders/credit-sites.ts"), "utf8"));
     const jul = sites.slice(sites.indexOf("export async function judgeCreditUnderLock"));

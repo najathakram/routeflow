@@ -175,6 +175,8 @@ describe("SETTLED_COVERING_STATUSES and the reader (B577)", () => {
     const db = {
       invoice: { findMany: jest.fn().mockResolvedValue([]) },
       order: { findMany: jest.fn().mockResolvedValue([]) },
+      advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
     };
     await loadCreditExposure(db, "cust-1");
 
@@ -193,6 +195,8 @@ describe("SETTLED_COVERING_STATUSES and the reader (B577)", () => {
     const db = {
       invoice: { findMany: jest.fn().mockResolvedValue([paid("o1", 100)]) },
       order: { findMany: jest.fn().mockResolvedValue([open("o1", 100)]) },
+      advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
     };
     await expect(loadCreditExposure(db, "cust-1")).resolves.toMatchObject({ counted: 0 });
   });
@@ -287,13 +291,21 @@ describe("loadCreditExposure with an edited order (B577 follow-up)", () => {
   const makeDb = (invoices: unknown[]) => ({
     invoice: { findMany: jest.fn().mockResolvedValue(invoices) },
     order: { findMany: jest.fn().mockResolvedValue([]) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
   });
 
   it("without excludeOrderId the result has exactly the four figures and the query has two branches", async () => {
     const db = makeDb([]);
     const r = await loadCreditExposure(db, "cust-1");
     expect(Object.keys(r).sort()).toEqual(
-      ["counted", "invoiceExposure", "pendingExposure", "uninvoicedOrderExposure"].sort(),
+      [
+        "counted",
+        "invoiceExposure",
+        "openAdvances",
+        "pendingExposure",
+        "uninvoicedOrderExposure",
+      ].sort(),
     );
     expect(db.invoice.findMany.mock.calls[0][0].where.OR).toHaveLength(2);
   });

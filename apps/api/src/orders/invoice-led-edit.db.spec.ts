@@ -746,6 +746,46 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectParity(s);
   }, 90_000);
 
+  // --- W-2172 (R-3401 SHOULD 2): a stamped-line answer on an invoice-led DELIVERED sale moves no money -------------------------
+
+  it("W-2172: customer has them, never left and its undo on an invoice-led DELIVERED sale: invoice, lines, payment and credit rows byte-identical", async () => {
+    const s = await seed({ dA: 12, qA: 10, counted: 0, paid: 50 });
+    const money = async () => ({
+      invoices: await prisma.invoice.findMany({
+        where: { orderId: s.order.id },
+        orderBy: { id: "asc" },
+      }),
+      items: await prisma.invoiceItem.findMany({
+        where: { invoice: { orderId: s.order.id } },
+        orderBy: { id: "asc" },
+      }),
+      payments: await prisma.invoicePayment.findMany({
+        where: { invoice: { orderId: s.order.id } },
+        orderBy: { id: "asc" },
+      }),
+      creditNotes: await prisma.creditNote.findMany({
+        where: { customerId: s.order.customerId },
+        orderBy: { id: "asc" },
+      }),
+      advances: await prisma.advancePayment.findMany({
+        where: { customerId: s.order.customerId },
+        orderBy: { id: "asc" },
+      }),
+    });
+    const before = await money();
+    const why = { deliveredReason: "Counter pickup, checked with the customer" };
+    await edit(s, [{ id: s.lineA.id, customerHas: true, ...why }]);
+    expect(await money()).toEqual(before);
+    await edit(s, [{ id: s.lineA.id, customerHas: false, ...why }]);
+    expect(await money()).toEqual(before);
+    await edit(s, [{ id: s.lineA.id, deliveredTo: 10, ...why }]);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(10);
+    expect(await money()).toEqual(before);
+    await edit(s, [{ id: s.lineA.id, deliveredTo: 12, ...why }]);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(12);
+    expect(await money()).toEqual(before);
+  }, 90_000);
+
   // --- switch off: master's answer --------------------------------------------------------------------------------------
 
   it("switch off: kept, came back, kept removal and came-back removal each get master's 409, 0 rows", async () => {

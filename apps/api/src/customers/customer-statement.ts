@@ -13,7 +13,11 @@ import {
 import { LIFETIME_INVOICED_EXCLUDED, OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import { OPEN_BALANCE_INVOICE_WHERE, RECEIVABLE_DRAFT_WHERE } from "./open-balance-basis";
 import { sweepableCredits } from "../credit-notes/auto-apply-candidates";
-import { loadCreditExposure, OPEN_ORDER_STATUSES } from "../invoices/credit-exposure";
+import {
+  judgedExposure,
+  loadCreditExposure,
+  OPEN_ORDER_STATUSES,
+} from "../invoices/credit-exposure";
 import {
   classifyInvoiceBalance,
   type ClassifiableInvoice,
@@ -504,7 +508,7 @@ export async function buildOperatorStatement(
     transactions,
     ...(exposure
       ? {
-          creditExposure: roundMoney(exposure.counted),
+          creditExposure: judgedExposure(exposure.counted, 0, exposure.openAdvances),
           pendingExposure: roundMoney(exposure.pendingExposure),
           autoApplyCredit: roundMoney(
             (sweepable ?? []).reduce(

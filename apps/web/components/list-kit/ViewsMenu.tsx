@@ -82,7 +82,10 @@ export function ViewsMenu(kit: ViewsMenuProps) {
           if (result.ok) return;
           if (result.error === "full") {
             latest.current.clearSaveError();
-            toast({ title: FULL, variant: "error" });
+            toast({
+              title: `"${view.name}" can't come back: a list keeps up to ${LIST_VIEW_MAX} saved views, and fewer if they are very large.`,
+              variant: "error",
+            });
           } else if (!latest.current.views.some((x) => x.id === view.id)) {
             toast({
               title: `"${view.name}" can't come back: another view now has that name.`,
