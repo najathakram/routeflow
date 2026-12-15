@@ -23,7 +23,7 @@ export function CostPerBox({
   );
 }
 
-/** The same figure as one line of text, for tight rows: "$37.50 per box ($7.50 / pc)", or with `short` just "$7.50 / pc". */
+/** The same figure as one line of text, for tight rows: "$37.50 / box", or with `short` just "$7.50 / pc". */
 export function avgCostText(
   value: number | null | undefined,
   unitsPerBox?: number | null,
@@ -32,7 +32,5 @@ export function avgCostText(
   if (!value) return "—";
   if (!(Number(unitsPerBox ?? 0) > 1)) return formatMoney(value);
   const piece = `${formatMoney(value)} / pc`;
-  return short
-    ? piece
-    : `${formatMoney(costPerSellingUnit(value, unitsPerBox))} per box (${piece})`;
+  return short ? piece : `${formatMoney(costPerSellingUnit(value, unitsPerBox))} / box`;
 }

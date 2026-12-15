@@ -47,7 +47,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
       ? ""
       : String(
           boxed
-            ? roundMoney(costPerSellingUnit(item.averageCost, item.unitsPerBox))
+            ? roundMoney(costPerSellingUnit(item.averageCost, item.unitsPerBox)).toFixed(2)
             : item.averageCost,
         );
   const [unitCost, setUnitCost] = React.useState(initial);

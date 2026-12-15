@@ -82,7 +82,7 @@ describe("W-2135 cost per box", () => {
         onClose={() => {}}
       />,
     );
-    expect(screen.getByRole("spinbutton")).toHaveValue(10);
+    expect((screen.getByRole("spinbutton") as HTMLInputElement).value).toBe("10.00");
     expect(screen.getByText(/Current: \$10\.00 per box/)).toBeInTheDocument();
     expect(screen.getByTestId("cost-per-piece")).toHaveAttribute("aria-live", "polite");
     await user.click(screen.getByRole("button", { name: "Set cost" }));
@@ -90,7 +90,7 @@ describe("W-2135 cost per box", () => {
   });
 
   it("one-line text: boxed shows the box then the piece, short shows the piece, no cost shows a dash", () => {
-    expect(avgCostText(7.5, 5)).toBe("$37.50 per box ($7.50 / pc)");
+    expect(avgCostText(7.5, 5)).toBe("$37.50 / box");
     expect(avgCostText(7.5, 5, true)).toBe("$7.50 / pc");
     expect(avgCostText(7.5, 1)).toBe("$7.50");
     expect(avgCostText(null, 5)).toBe("—");
