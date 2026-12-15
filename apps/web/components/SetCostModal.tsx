@@ -4,7 +4,7 @@ import * as React from "react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { useSetCostBasis } from "@/lib/api/inventory";
 import { unitsLabel } from "@/lib/stock-label";
-import { costPerSellingUnit, roundMoney, round4 } from "@routeflow/pricing";
+import { costPerSellingUnit, pieceCostFromSellingUnit, roundMoney } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
 
 /**
@@ -29,13 +29,6 @@ export interface CostBasisTarget {
  * the audit trail. Shared by the Inventory Stock tab (table row + search
  * suggestions) and the product detail page's "Stock & Cost" card.
  */
-/** A cost typed per box becomes the stored per-piece cost; a single-piece product keeps the figure as typed. */
-export function pieceCostFromEntered(entered: string, unitsPerBox?: number | null): number {
-  return Number(unitsPerBox ?? 0) > 1
-    ? round4(Number(entered) / Number(unitsPerBox))
-    : Number(entered);
-}
-
 export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose: () => void }) {
   const setCostBasis = useSetCostBasis();
   const { toast } = useToast();
@@ -54,7 +47,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   const perPiece =
     unitCost === initial && item.averageCost != null
       ? Number(item.averageCost)
-      : pieceCostFromEntered(unitCost, item.unitsPerBox);
+      : pieceCostFromSellingUnit(unitCost, item.unitsPerBox);
   const [notes, setNotes] = React.useState("");
   const [applyToLots, setApplyToLots] = React.useState(false);
 

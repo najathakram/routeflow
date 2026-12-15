@@ -4,7 +4,7 @@ import * as React from "react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { useBulkSetCostBasis } from "@/lib/api/inventory";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
-import { pieceCostFromEntered } from "@/components/SetCostModal";
+import { pieceCostFromSellingUnit } from "@routeflow/pricing";
 
 // ─── Bulk Set Costs Modal (products with no cost basis) ───────────────────────
 
@@ -29,7 +29,7 @@ export function BulkSetCostModal({
       .filter((p) => (costs[p.id] ?? "").trim() !== "")
       .map((p) => ({
         productId: p.id,
-        unitCost: pieceCostFromEntered(costs[p.id], p.unitsPerBox),
+        unitCost: pieceCostFromSellingUnit(costs[p.id], p.unitsPerBox),
       }));
     if (items.length === 0) return;
     bulkSet.mutate(
@@ -95,7 +95,7 @@ export function BulkSetCostModal({
                   {boxed && (
                     <p className="mt-0.5 text-[11px] text-navy/60" aria-live="polite">
                       {typed &&
-                        `$${pieceCostFromEntered(costs[p.id], p.unitsPerBox).toFixed(4)} per piece`}
+                        `$${pieceCostFromSellingUnit(costs[p.id], p.unitsPerBox).toFixed(4)} per piece`}
                     </p>
                   )}
                 </div>

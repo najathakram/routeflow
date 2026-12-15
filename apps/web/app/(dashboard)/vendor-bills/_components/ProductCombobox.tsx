@@ -17,6 +17,8 @@ export interface ProductOption {
   sku?: string;
   unit: string;
   averageCost?: string;
+  /** Price of one selling unit (a box when boxed); guards the case-cost prefill. */
+  pricePerUnit?: string;
   unitsPerBox?: number | null;
   barcode?: string;
   kind?: string | null;
@@ -35,6 +37,8 @@ export interface ProductComboboxValue {
   packSize?: number;
   /** Set on a PO line that states its own unit. */
   unitLabel?: string;
+  /** The 2x box-price rule left the case cost blank (CaseCostHint). */
+  suspectCost?: boolean;
   /** The operator typed the cost or Pcs/case. */
   touched?: boolean;
 }

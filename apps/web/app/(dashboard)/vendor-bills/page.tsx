@@ -57,6 +57,7 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
+import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts } from "@/lib/api/products";
@@ -236,6 +237,7 @@ interface LineItemRow {
   /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
   packSize?: number;
   unitLabel?: string;
+  suspectCost?: boolean;
 }
 
 /** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
@@ -895,6 +897,7 @@ function CreateBillModal({
                         // MONEY_INVARIANT check catches a bill that nets negative overall.
                         step="0.0001"
                         value={row.unitCost}
+                        {...caseCostHintProps(row, i)}
                         onChange={(e) =>
                           updateLineItem(i, { unitCost: e.target.value, touched: true })
                         }
@@ -903,6 +906,7 @@ function CreateBillModal({
                           errors[`cost_${i}`] ? "border-danger" : "border-surface-border",
                         )}
                       />
+                      <CaseCostHint row={row} i={i} />
                     </div>
                     <button
                       type="button"
