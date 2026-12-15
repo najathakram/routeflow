@@ -374,6 +374,20 @@ describe("checkDraftReferences: prices are re-resolved, not trusted (ROW 447)", 
       expect(r.pricesUpdated).toBe(1);
     });
 
+    it("a unit-level line restores its cost at the level (piece cost x factor)", async () => {
+      const r = await run([unitLine({ unitLabel: "Inner", unit: "Inner" })], {
+        "/products/p-1": product({ averageCost: "2.0000" }),
+        "/products/p-1/units": { data: [level({ label: "Inner", factorToBase: 6 })] },
+      });
+      expect(r.snapshot.lines[0].avgCost).toBe(12);
+      // restoring the same draft again gives the same level cost
+      const again = await run([r.snapshot.lines[0] as Record<string, unknown>], {
+        "/products/p-1": product({ averageCost: "2.0000" }),
+        "/products/p-1/units": { data: [level({ label: "Inner", factorToBase: 6 })] },
+      });
+      expect(again.snapshot.lines[0].avgCost).toBe(12);
+    });
+
     it("a typed unit price is kept", async () => {
       const r = await run([unitLine({ priceEdited: true, priceType: "MANUAL", unitPrice: 48 })], {
         "/products/p-1/units": { data: [level()] },
