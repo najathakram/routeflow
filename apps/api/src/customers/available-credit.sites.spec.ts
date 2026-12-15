@@ -124,6 +124,8 @@ describe("SA-1214 A1 sites pin: advance balances are summed in available-credit.
  */
 const ADVANCE_READERS: Record<string, string> = {
   "customers/account-statement.ts": "OFFERS: the portal credit list, via isAdvanceAvailable",
+  "customers/advance-pairs-report.ts":
+    "W-2158 dry run: filters through filterAvailableAdvances, lists a pairing for the owner, offers nothing",
   "customers/advance-history.ts": "the unfiltered staff history, flagged by isAdvanceAvailable",
   "customers/available-credit.ts": "the one reader (and filterAvailableAdvances)",
   "customers/customer-delete-preflight.ts": "liability check, any status by design",
