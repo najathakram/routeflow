@@ -253,6 +253,45 @@ describeDb("W-2191: reopening a stop is judged by the credit limit, real Postgre
     return o.id;
   }
 
+  /** A second COMPLETED stop of the same customer and run, holding one order of `total` in `status`. */
+  async function moreStop(first: { runId: string; stopId: string }, status: string, total: number) {
+    const base = await prisma.routeRunStop.findUniqueOrThrow({
+      where: { id: first.stopId },
+      include: { routeStop: true },
+    });
+    const routeStop = await prisma.routeStop.create({
+      data: {
+        routeId: base.routeStop.routeId,
+        customerId: base.customerId,
+        stopNumber: 2,
+        tenantId,
+      },
+    });
+    const stop = await prisma.routeRunStop.create({
+      data: {
+        routeRunId: first.runId,
+        routeStopId: routeStop.id,
+        customerId: base.customerId,
+        stopNumber: 2,
+        status: "COMPLETED",
+        completedAt: new Date(),
+        tenantId,
+      },
+    });
+    const order = await prisma.order.create({
+      data: {
+        customerId: base.customerId!,
+        status: status as never,
+        subtotal: total.toFixed(2),
+        total: total.toFixed(2),
+        routeRunId: first.runId,
+        routeRunStopId: stop.id,
+        tenantId,
+      },
+    });
+    return { runId: first.runId, stopId: stop.id, orderId: order.id };
+  }
+
   const reopen = (s: { runId: string; stopId: string }) =>
     tenantCtx.run(tenantId, () => routes.reopenStop(s.runId, s.stopId, staff));
   const statusOf = async (id: string) =>
@@ -344,5 +383,38 @@ describeDb("W-2191: reopening a stop is judged by the credit limit, real Postgre
     await reopen(s);
     expect(await statusOf(s.orderId)).toBe("CONFIRMED");
     expect(await statusOf(second)).toBe("CONFIRMED");
+  });
+
+  it("block: of two stop reopens that pass the early check, only one lands under the limit", async () => {
+    await setMode("block");
+    const a = await stopWith("REFUSED", 60);
+    const b = await moreStop(a, "REFUSED", 60);
+    // Both writers pass the early check before either opens its transaction: only the in-tx lock and re-judge can then hold the limit.
+    const open = prisma.tenantTransaction.bind(prisma);
+    let arrived = 0;
+    let release: () => void = () => undefined;
+    const both = new Promise<void>((r) => (release = r));
+    prisma.tenantTransaction = (async (...args: Parameters<typeof open>) => {
+      arrived += 1;
+      if (arrived >= 2) release();
+      await both;
+      return open(...args);
+    }) as typeof prisma.tenantTransaction;
+    let results: PromiseSettledResult<unknown>[];
+    try {
+      results = await Promise.allSettled([reopen(a), reopen(b)]);
+    } finally {
+      prisma.tenantTransaction = open;
+    }
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const lost = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(lost.reason).toMatchObject({
+      status: 409,
+      response: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100 },
+    });
+    expect([await statusOf(a.orderId), await statusOf(b.orderId)].sort()).toEqual([
+      "CONFIRMED",
+      "REFUSED",
+    ]);
   });
 });
