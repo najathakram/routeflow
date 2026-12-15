@@ -44,6 +44,8 @@ export interface UnitRepairHandSet {
   /** The typed figure read as a box price (the last one). */
   perBox: string;
   perPiece: string;
+  /** The bills' per-piece average just before the typed cost (what it was read against). */
+  replayedPieceCost: string;
 }
 export interface UnitRepairEntry {
   productId: string;
@@ -68,7 +70,7 @@ export interface UnitRepairKept {
 export type UnitRepairSkipReason = "NOT_AVCO" | "ALREADY_CORRECT";
 export interface UnitRepairPlan {
   entries: UnitRepairEntry[];
-  low: Array<{ productId: string; reasons: string[] }>;
+  low: Array<{ productId: string; reasons: string[]; detail: string | null }>;
   kept: UnitRepairKept[];
   skipped: Array<{ productId: string; reason: UnitRepairSkipReason }>;
   /** Boxed products with no box-cost row: not listed one by one. */
@@ -124,7 +126,7 @@ const isHandSet = (r: LedgerRow) =>
 type ProductPlan =
   | { kind: "none" }
   | { kind: "skip"; reason: UnitRepairSkipReason; kept: UnitRepairKept[] }
-  | { kind: "low"; reasons: string[]; kept: UnitRepairKept[] }
+  | { kind: "low"; reasons: string[]; detail: string | null; kept: UnitRepairKept[] }
   | { kind: "entry"; entry: UnitRepairEntry; kept: UnitRepairKept[] };
 
 /** Pure: one boxed product's plan from its ledger (rows in accounting order). */
@@ -148,25 +150,43 @@ export function planProductFrom(p: PlanProduct, ledger: LedgerRow[]): ProductPla
     if (r.type === MovementType.PURCHASE) boxIdx.add(i);
     else if (r.type === MovementType.ADJUSTMENT) adjustmentBoxRows.push(i);
   });
-  if (boxIdx.size === 0) return { kind: "none" };
 
   const perPiece = (cost: Prisma.Decimal | number | string) =>
     new Prisma.Decimal(pieceCostFromSellingUnit(String(cost), upb));
   const resolved: LedgerRow[] = ledger.map((r, i) =>
     boxIdx.has(i) ? { ...r, unitCost: perPiece(r.unitCost!) } : r,
   );
-  const firstBox = Math.min(...boxIdx);
   const kept: UnitRepairKept[] = [];
   const handRows: LedgerRow[] = [];
+  let lastReplayed = "";
+  let unconfirmed: string | null = null;
   ledger.forEach((r, i) => {
-    if (i <= Math.max(packIdx, firstBox) || !isHandSet(r)) return;
+    if (i <= packIdx || !isHandSet(r)) return;
     const replayed = foldLedger(resolved.slice(0, i), { isStandard: false, averageCost: null }).avg;
     const typed = Number(r.unitCost);
     const box = replayed ? costPerSellingUnit(Number(replayed), upb) : 0;
     if (replayed && Math.abs(typed - box) <= HAND_SET_TOLERANCE * box) {
+      // A typed box price is confirmable only with a bill after the pack change and a price it would undercut.
+      // Ratio 1 (not BOX_COST_SUSPECT_RATIO): read as a piece price, the box would sell below cost.
+      const hasBill = ledger.some(
+        (b, j) =>
+          j > packIdx && j < i && b.type === MovementType.PURCHASE && Number(b.unitCost) > 0,
+      );
+      const detail = !hasBill
+        ? "no bill after the pack change to check against"
+        : !(boxPrice > 0)
+          ? "no selling price to check against"
+          : costPerSellingUnit(typed, upb) > boxPrice
+            ? null
+            : "the selling price does not show a box price";
+      if (detail) {
+        unconfirmed = detail;
+        return;
+      }
       resolved[i] = { ...r, unitCost: perPiece(r.unitCost!) };
       handRows.push(r);
-    } else {
+      lastReplayed = replayed.toString();
+    } else if (boxIdx.size > 0) {
       kept.push({
         productId: p.id,
         rowId: r.id,
@@ -175,6 +195,7 @@ export function planProductFrom(p: PlanProduct, ledger: LedgerRow[]): ProductPla
       });
     }
   });
+  if (boxIdx.size === 0 && handRows.length === 0 && !unconfirmed) return { kind: "none" };
 
   if (effectiveCostingMethod(p.costingMethod) !== CostingMethod.AVCO) {
     return { kind: "skip", reason: "NOT_AVCO", kept };
@@ -189,7 +210,8 @@ export function planProductFrom(p: PlanProduct, ledger: LedgerRow[]): ProductPla
     reasons.push("UNPLACEABLE_CHARGE");
   if (adjustmentBoxRows.length) reasons.push("UNCORRECTED_BOX_ROW");
   if (fixed.avg == null) reasons.push("NO_COST_HISTORY");
-  if (reasons.length) return { kind: "low", reasons, kept };
+  if (unconfirmed) reasons.push("HAND_SET_UNCONFIRMED");
+  if (reasons.length) return { kind: "low", reasons, detail: unconfirmed, kept };
   const next = fixed.avg!;
   if (next.sub(p.averageCost!).abs().lt(EPSILON))
     return { kind: "skip", reason: "ALREADY_CORRECT", kept };
@@ -214,6 +236,7 @@ export function planProductFrom(p: PlanProduct, ledger: LedgerRow[]): ProductPla
             old: dec(p.averageCost!),
             perBox: dec(lastHand.unitCost!),
             perPiece: perPiece(lastHand.unitCost!).toString(),
+            replayedPieceCost: lastReplayed,
           }
         : null,
     },
@@ -270,7 +293,8 @@ export async function planUnitRepair(
     else {
       plan.kept.push(...r.kept);
       if (r.kind === "entry") plan.entries.push(r.entry);
-      else if (r.kind === "low") plan.low.push({ productId: p.id, reasons: r.reasons });
+      else if (r.kind === "low")
+        plan.low.push({ productId: p.id, reasons: r.reasons, detail: r.detail });
       else plan.skipped.push({ productId: p.id, reason: r.reason });
     }
   }
