@@ -8,7 +8,7 @@
  *   (a)           ordered 23, delivered 160, invoiced 23 paid: clerk INLINE return of 137     RED on master
  *   (a-STANDARD)  the same line through the STANDARD receive door, non-driver                 RED on master
  *   (b)           ordered 160, delivered 160, invoice cut to 23: clerk return of 137          guard, green
- *   (b2)          the same cut made through the real draft edit (invoice back-sync, B1531)    characterisation
+ *   (b2)          the same cut made through the real draft edit, no evidence row: paid first (O1e: counted extras only)
  *   (c)           product short-billed on order A, over-delivered on order B                  RED on master
  *   (d)           boxed line, pack 12, over-delivery counted in pieces                        RED on master
  *
@@ -283,7 +283,7 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
         unitsPerBox: pack,
       } as any,
     });
-    if (o.evidence)
+    if (o.evidence ?? true)
       await prisma.deliveryMutation.create({
         data: {
           tenantId,
@@ -328,10 +328,10 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     return { orderId: order.id, lineId: line.id, invoiceId: invoice.id, invoiceItemId: item.id };
   }
 
-  const userOf = (b: Base) => ({
+  const userOf = (b: Base, role = "OPERATOR") => ({
     sub: b.operatorId,
     username: "operator",
-    role: "OPERATOR" as any,
+    role: role as any,
     status: "ACTIVE" as any,
     forcePasswordChange: false,
     tenantId: b.tenantId,
@@ -339,14 +339,14 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
   });
   const inTenant = <T>(b: Base, fn: () => Promise<T>) =>
     tenantCtx.run(b.tenantId, fn) as Promise<T>;
-  const quote = (b: Base, pieces: number) =>
+  const quote = (b: Base, pieces: number, role = "OPERATOR") =>
     inTenant(b, () =>
       quoteService.quote(
         { customerId: b.customerId, items: [{ productId: b.productId, boxes: 0, pieces }] } as any,
-        userOf(b) as any,
+        userOf(b, role) as any,
       ),
     );
-  const capture = (b: Base, orderId: string, pieces: number) =>
+  const capture = (b: Base, orderId: string, pieces: number, role = "OPERATOR") =>
     inTenant(b, () =>
       inline.capture(
         {
@@ -356,7 +356,7 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
           returnKey: `w2146-${RUN}-${++keySeq}`,
           resolution: "STORE_CREDIT",
         },
-        userOf(b),
+        userOf(b, role),
       ),
     );
   const frozenOf = async (returnId: string) =>
@@ -620,19 +620,113 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     return { b, line, invoice, edit };
   }
 
-  it("(b2) ordered 160, delivered 160, draft invoice edited to 23 (office-marked delivery): the order line is rewritten to 23, so O1 reads it as (a): 137 extras at no credit", async () => {
+  it("(b2) ordered 160, stamped delivered 160 (no evidence), draft cut to 23: paid first, nothing frozen, both doors", async () => {
     const { b, line, invoice, edit } = await b2(false);
     await edit();
     const after = await prisma.orderItem.findUniqueOrThrow({ where: { id: line.id } });
     const draftQuote = await quote(b, 137);
     await prisma.invoice.update({ where: { id: invoice.id }, data: { status: "SENT" } });
     const sentQuote = await quote(b, 137);
+    const paid23 = await quote(b, 23);
+    const r = await capture(b, invoice.orderId!, 23);
     expect({
       storedQty: Number(after.qty),
       deliveredQty: Number(after.deliveredQty),
       draftQuote: draftQuote.total,
       sentQuote: sentQuote.total,
-    }).toEqual({ storedQty: 23, deliveredQty: 160, draftQuote: 0, sentQuote: 0 });
+      paid23: paid23.total,
+      frozen: await frozenOf(retOf(r).id),
+    }).toEqual({
+      storedQty: 23,
+      deliveredQty: 160,
+      draftQuote: 57.5,
+      sentQuote: 57.5,
+      paid23: 57.5,
+      frozen: 0,
+    });
+  }, 60_000);
+
+  it("(b2) STANDARD non-driver receive on the stamped line freezes 0", async () => {
+    const { b, invoice, line, edit } = await b2(false);
+    await edit();
+    const created: any = await inTenant(b, () =>
+      returns.create(
+        {
+          orderId: invoice.orderId,
+          reason: "EXCESS_ORDER",
+          items: [{ productId: b.productId, orderItemId: line.id, qty: 23 }],
+        } as any,
+        b.operatorId,
+        "OPERATOR",
+      ),
+    );
+    await inTenant(b, () => returns.approve(created.id));
+    await inTenant(b, () => returns.receive(created.id, b.operatorId));
+    expect(await frozenOf(created.id)).toBe(0);
+  }, 60_000);
+
+  it("(a) with no evidence row the same 23/160 line is paid first: 57.50, the stamped gap beyond the billed 23 is master's 114", async () => {
+    const b = await base("a-noev");
+    const o = await addOrder(b, { ordered: 23, delivered: 160, invoiced: 23, evidence: false });
+    const q = await quote(b, 137);
+    const r = await capture(b, o.orderId, 137);
+    expect({ quoted: q.total, frozen: await frozenOf(retOf(r).id) }).toEqual({
+      quoted: 57.5,
+      frozen: 114, // master: 23 billed, the 114 beyond them is the stamped gap
+    });
+  }, 60_000);
+
+  it("STANDARD scope reads evidence: counted 160 on column 160 freezes the 23 returned from the extras; column 160 with no rows freezes 0", async () => {
+    const run = async (label: string, column: number, counted: number | null, qty: number) => {
+      const b = await base(label);
+      const o = await addOrder(b, {
+        ordered: 23,
+        delivered: column,
+        invoiced: 23,
+        evidence: false,
+      });
+      if (counted != null)
+        await prisma.deliveryMutation.create({
+          data: {
+            tenantId: b.tenantId,
+            orderId: o.orderId,
+            orderItemId: o.lineId,
+            productId: b.productId,
+            type: "DELIVERED",
+            quantityDelivered: counted,
+          },
+        });
+      const created: any = await inTenant(b, () =>
+        returns.create(
+          {
+            orderId: o.orderId,
+            reason: "EXCESS_ORDER",
+            items: [{ productId: b.productId, orderItemId: o.lineId, qty }],
+          } as any,
+          b.operatorId,
+          "OPERATOR",
+        ),
+      ).catch(() => null);
+      if (!created) return -1; // the create cap refused a return above what was shipped
+      await inTenant(b, () => returns.approve(created.id));
+      await inTenant(b, () => returns.receive(created.id, b.operatorId));
+      return frozenOf(created.id);
+    };
+    expect(await run("sc1", 160, 160, 23)).toBe(23);
+    expect(await run("sc2", 160, null, 23)).toBe(0);
+  }, 60_000);
+
+  it("legacy column-only line, ordered 10, column 12, no rows: paid first (master)", async () => {
+    const b = await base("legacy");
+    const o = await addOrder(b, { ordered: 10, delivered: 12, invoiced: 10, evidence: false });
+    const r = await capture(b, o.orderId, 10);
+    expect({
+      credit: Number(retOf(r).creditSubtotal),
+      frozen: await frozenOf(retOf(r).id),
+    }).toEqual({
+      credit: 25,
+      frozen: 0,
+    });
   }, 60_000);
 
   it("(b2) guard: with a delivery evidence row the same cut is refused (409 LINE_ALREADY_DELIVERED), nothing is rewritten", async () => {

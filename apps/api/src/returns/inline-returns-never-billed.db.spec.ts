@@ -388,16 +388,14 @@ describeDb(
       expect(await stockOf(s)).toBe(2);
     }, 60_000);
 
-    it("NB-3 W-2146 O1: an office captor returns 2 of the 2 handed over above the ordered 8: 0.00, 2 frozen, stock +2; 10 return 2 extra then 8 billed", async () => {
+    it("NB-3 an office captor returns 2: billed first, credits 20.00, nothing frozen, stock +2", async () => {
       const s = await seed("op2");
       const q = await quote(s, 2);
-      expect(q.total).toBe(0);
+      expect(q.total).toBe(20);
       const r = await capture(s, 2);
-      expect(creditOf(r)).toBe(0);
-      expect(await frozenOf(retOf(r).id)).toBe(2);
+      expect(creditOf(r)).toBe(20);
+      expect(await frozenOf(retOf(r).id)).toBe(0);
       expect(await stockOf(s)).toBe(2);
-      const s10 = await seed("op10");
-      expect((await quote(s10, 10)).total).toBe(80); // 2 extra at 0.00, then the 8 billed
     }, 60_000);
 
     it("NB-4 two driver captures of 2 share ONE gap: the first is 0.00, the second credits 20.00", async () => {
@@ -465,18 +463,18 @@ describeDb(
       expect(prior.refunded[0].map((i: any) => Number(i.qty))).toEqual([1]);
     }, 60_000);
 
-    it("NB-7 boxed (pack 12), delivered 2 boxes, billed 1 at 120.00: a driver's 1 piece is 0.00, then an office 12 pieces is 11 extra at 0.00 and 1 billed at 10.00", async () => {
+    it("NB-7 boxed (pack 12), delivered 2 boxes, billed 1 at 120.00: a driver's 1 piece is 0.00, then an office 12 pieces is 120.00", async () => {
       const s = await seed("boxed", { pack: 12 });
       const first = await capture(s, 1, "DRIVER");
       expect(creditOf(first)).toBe(0);
       expect(await frozenOf(retOf(first).id)).toBe(1);
       const q = await quote(s, 12);
-      expect(q.total).toBe(10);
+      expect(q.total).toBe(120);
       // every chunk names its invoice line or is the never-billed take: nothing priced off the books
       expect(q.chunks.filter((c: any) => !c.sourceInvoiceItemId && !c.neverBilled)).toEqual([]);
       const second = await capture(s, 12);
-      expect(creditOf(second)).toBe(10);
-      expect(await frozenOf(retOf(second).id)).toBe(11);
+      expect(creditOf(second)).toBe(120);
+      expect(await frozenOf(retOf(second).id)).toBe(0);
       expect(await stockOf(s)).toBe(13);
     }, 60_000);
 

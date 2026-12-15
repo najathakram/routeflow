@@ -146,6 +146,7 @@ import {
   takesNeverBilledFirst,
   neverDeliveredMessage,
   splitReturnItems,
+  overDeliveryLeft,
 } from "./never-billed-split";
 import { freezeFromGap, readNeverBilledGap } from "./never-billed-gap";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
@@ -1066,20 +1067,16 @@ export class ReturnsService {
       select: PACK_LINE_SELECT,
     });
     const gone = noLiveLineProducts(rawLines ?? []);
-    // W-2146 O1: a non-driver's receive takes a dropped product whole and, on a live line, only the units handed over above the
-    // ordered qty (`freezeFromGap(..., true)`); its billed units stay billed first.
-    const over = new Set(
-      (rawLines ?? [])
-        .filter((l) => Number(l.deliveredQty ?? 0) > Number(l.qty ?? 0))
-        .map((l) => l.productId),
-    );
-    const scope = droppedOnly
-      ? ret.items.filter((it) => gone.has(it.productId) || over.has(it.productId))
-      : ret.items;
-    if (scope.length === 0) return ret.items;
     // F8: the ONE read of the order's gap, shared with the INLINE capture (`readNeverBilledGap`): the delivered basis, the
     // creditable invoices, the B1531 shelf gap, and the splits other live returns of either door froze (not this one's own).
     const gap = await readNeverBilledGap(tx, orderId, { excludeReturnId: ret.id, lines: rawLines });
+    // W-2146 O1e: a non-driver's receive takes a dropped product whole and, on a live line, only the COUNTED units above the
+    // ordered qty (`freezeFromGap(..., true)`, the same helper as the INLINE door); its billed units stay billed first.
+    const over = overDeliveryLeft(rawLines ?? [], gap.others, () => 1, gap.basis);
+    const scope = droppedOnly
+      ? ret.items.filter((it) => gone.has(it.productId) || (over.get(it.productId) ?? 0) > 0)
+      : ret.items;
+    if (scope.length === 0) return ret.items;
     if (droppedOnly)
       for (const productId of [...gap.offLine.keys()])
         if (!gone.has(productId)) gap.offLine.delete(productId);

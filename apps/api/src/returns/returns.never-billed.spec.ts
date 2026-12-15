@@ -76,9 +76,8 @@ describe("B1458 receive freezes the split and reverses the billed part only", ()
       const h = harness(truck(2, role));
       await h.svc.receive("r1", "operator-user", { restock: false });
       expect(h.updates).toEqual([]);
-      // B1531b ruling 3: the office receive reads the lines (a product with NO live line is frozen for every role); P has a
-      // live line, so nothing else is read and nothing is frozen
-      expect(h.tx.returnItem.findMany).not.toHaveBeenCalled();
+      // B1531b ruling 3 + W-2146 O1e: the office receive reads the gap (a dropped product is frozen for every role, a live line
+      // only for COUNTED extras); P has a live line with no evidence row, so nothing is frozen
       expect([...h.ledger.reverseReturnEntries.mock.calls[0][0].returnedByProduct]).toEqual([
         ["P", 2],
       ]);

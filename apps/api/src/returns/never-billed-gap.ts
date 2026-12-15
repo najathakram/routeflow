@@ -286,7 +286,9 @@ export function takeNeverBilledPieces(
   if (overDeliveryOnly)
     avail = Math.min(
       avail,
-      overDeliveryLeft(gap.lines, gap.others, (p) => gapFactorOf(gap, p)).get(productId) ?? 0,
+      overDeliveryLeft(gap.lines, gap.others, (p) => gapFactorOf(gap, p), gap.basis).get(
+        productId,
+      ) ?? 0,
     );
   if (!(avail > EPS)) return 0;
   const taken = Math.min(pieces, f > 1 ? Math.floor(avail) : avail);

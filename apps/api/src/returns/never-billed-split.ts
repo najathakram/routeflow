@@ -41,12 +41,18 @@ export function overDeliveryLeft(
   lines: readonly FreezeLine[],
   frozenElsewhere: readonly FrozenElsewhere[],
   factorOf: PoolFactorOf,
+  basis: DeliveredBasis,
 ): Map<string, number> {
   const out = new Map<string, number>();
   for (const li of lines.filter((l) => isLive(l) && l.productId)) {
     const f = factorOf(li.productId!);
     if (f == null) continue;
-    const over = Math.max(0, shippedQtyOf(li) - Number(li.qty ?? 0)) * f;
+    // O1e: only a COUNTED figure (a driver scan or an office delivery count) is over-delivery; a stamped column is not
+    const counted = basis.byLineId.get(li.id);
+    const over =
+      counted === undefined
+        ? 0
+        : Math.max(0, Math.min(counted, shippedQtyOf(li)) - Number(li.qty ?? 0)) * f;
     out.set(li.productId!, (out.get(li.productId!) ?? 0) + over);
   }
   for (const row of frozenElsewhere) {
@@ -261,7 +267,9 @@ export function freezeNeverBilled(
   factorOf: PoolFactorOf = () => 1,
   overDeliveryOnly = false,
 ): Map<string, number> {
-  const overLeft = overDeliveryOnly ? overDeliveryLeft(lines, frozenElsewhere, factorOf) : null;
+  const overLeft = overDeliveryOnly
+    ? overDeliveryLeft(lines, frozenElsewhere, factorOf, basis)
+    : null;
   const { productPool, linePool, room, sole } = neverBilledPools(
     lines,
     basis,
