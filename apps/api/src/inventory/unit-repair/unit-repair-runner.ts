@@ -1,6 +1,4 @@
-import { PrismaService } from "../../prisma/prisma.service";
-import { TenantContextService } from "../../tenant/tenant-context.service";
-import { InventoryService } from "../inventory.service";
+import { open } from "../b562-repair/d2-runner";
 import {
   applyProductInTx,
   planHashOf,
@@ -13,21 +11,7 @@ import {
   type UnitRepairPlan,
 } from "./unit-repair";
 
-/**
- * The entry the owner-run wrapper (`scripts/unit-repair-cost.mjs`) imports from `dist`: the app's OWN code on a
- * tenant-scoped PrismaService built the way the d2 runner builds it, no Nest context. Every gate (guard sha, backup,
- * live and protected tenants, DB fingerprint) is the wrapper's; this takes a resolved tenant id and reads
- * `DATABASE_URL` from the environment the wrapper set.
- */
-function open() {
-  const tenantCtx = new TenantContextService();
-  const prisma = new PrismaService(tenantCtx);
-  const inventory = new InventoryService(prisma, {
-    fireForProducts: async () => ({ notified: 0 }),
-  } as any);
-  return { tenantCtx, prisma, inventory };
-}
-
+/** The entry the owner-run wrapper (`scripts/unit-repair-cost.mjs`) imports from `dist`; gates are the wrapper's, the app construction is the d2 runner's. */
 /** Read-only: the wrapper points `DATABASE_URL` at a `default_transaction_read_only` session for the dry run. */
 export async function runUnitRepairPlan(args: {
   tenantId: string;

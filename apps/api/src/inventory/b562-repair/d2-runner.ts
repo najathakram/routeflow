@@ -14,7 +14,7 @@ import { applyD2InTx, planD2, planHashOf, type D2Applied, type D2Plan } from "./
  * `InventoryService` is built with only its prisma: `recomputeProductInTx` reads nothing else (stock alerts and audit are
  * the write paths' own), and the DB spec runs this same construction.
  */
-function open() {
+export function open() {
   const tenantCtx = new TenantContextService();
   const prisma = new PrismaService(tenantCtx);
   const inventory = new InventoryService(prisma, {

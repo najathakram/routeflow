@@ -8,6 +8,7 @@ import {
 import { lockProductsForStock } from "../../common/product-locks";
 import { effectiveCostingMethod } from "../costing-method-policy";
 import { foldLedger, isReplayCorrection, type FoldRow } from "../fold-ledger";
+import { D2Refusal, type RecomputeInTx } from "../b562-repair/d2-repair";
 
 /**
  * W-2135 PR 4 — the unit-repair runner, COST ONLY (panel decision 2026-12-15, section A). Owner-run through
@@ -185,7 +186,7 @@ export function planProductFrom(p: PlanProduct, ledger: LedgerRow[]): ProductPla
   if (base.avg == null || p.averageCost == null || base.avg.sub(p.averageCost).abs().gte(EPSILON))
     reasons.push("REPLAY_AVG_MISMATCH");
   if (base.unplaceableAtStock != null || fixed.unplaceableAtStock != null)
-    reasons.push("LANDED_COST_UNPLACEABLE");
+    reasons.push("UNPLACEABLE_CHARGE");
   if (adjustmentBoxRows.length) reasons.push("UNCORRECTED_BOX_ROW");
   if (fixed.avg == null) reasons.push("NO_COST_HISTORY");
   if (reasons.length) return { kind: "low", reasons, kept };
@@ -278,16 +279,8 @@ export async function planUnitRepair(
   return plan;
 }
 
-export class UnitRepairRefusal extends Error {
-  readonly refuse = true;
-}
-
-/** The app's own replay (`InventoryService.recomputeProductInTx`), injected: the only correction writer. */
-export type RecomputeInTx = (
-  tx: any,
-  productId: string,
-  opts: { throwOnGap?: boolean; trigger?: string; performedById?: string | null },
-) => Promise<{ newAvgCost: number | null; correctionId: string | null } | null>;
+/** The d2 refusal (`refuse = true`: the wrapper exits 1, nothing written). */
+export { D2Refusal as UnitRepairRefusal } from "../b562-repair/d2-repair";
 
 export interface UnitRepairApplied {
   productId: string;
@@ -306,7 +299,7 @@ async function rederive(tx: any, entry: UnitRepairEntry): Promise<void> {
   });
   const r = p ? planProductFrom(p, await readLedger(tx, p.id)) : null;
   if (r?.kind !== "entry" || entryDigest(r.entry) !== entryDigest(entry)) {
-    throw new UnitRepairRefusal(
+    throw new D2Refusal(
       `product ${entry.productId} changed since the dry run (the plan no longer matches)`,
     );
   }
@@ -374,7 +367,7 @@ export async function applyProductInTx(
     replay.newAvgCost == null ||
     new Prisma.Decimal(replay.newAvgCost).sub(next).abs().gte(EPSILON)
   ) {
-    throw new UnitRepairRefusal(
+    throw new D2Refusal(
       `product ${entry.productId}: the replay's average ${replay?.newAvgCost ?? "none"} is not the plan's ${entry.newAverageCost}`,
     );
   }
@@ -422,9 +415,7 @@ export async function reverseProductInTx(
   const ref = `${UNIT_REPAIR_PREFIX}${args.planHash}`;
   const repair = rows.find((r) => r.id === applied.repairId);
   if (rows.length !== ids.length || repair?.reference !== ref) {
-    throw new UnitRepairRefusal(
-      `product ${applied.productId}: the appended rows are not all there`,
-    );
+    throw new D2Refusal(`product ${applied.productId}: the appended rows are not all there`);
   }
   const later = await tx.stockMovement.count({
     where: {
@@ -434,7 +425,7 @@ export async function reverseProductInTx(
     },
   });
   if (later > 0) {
-    throw new UnitRepairRefusal(
+    throw new D2Refusal(
       `product ${applied.productId}: ${later} ledger row(s) were written after the repair; reverse by hand`,
     );
   }
@@ -450,7 +441,7 @@ export async function reverseProductInTx(
     fold.avg == null ||
     fold.avg.sub(applied.averageCostBefore).abs().gte(EPSILON)
   ) {
-    throw new UnitRepairRefusal(
+    throw new D2Refusal(
       `product ${applied.productId}: without the appended rows the ledger does not give ${applied.averageCostBefore}`,
     );
   }

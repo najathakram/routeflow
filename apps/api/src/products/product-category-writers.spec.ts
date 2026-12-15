@@ -54,6 +54,10 @@ const HOOKED: Record<string, { writes: number; syncs: number; via: string }> = {
 
 /** Files whose product writes can never set `Product.category` (one-line reason each). */
 const EXEMPT: Record<string, { writes: number; reason: string }> = {
+  "inventory/unit-repair/unit-repair.ts": {
+    writes: 1,
+    reason: "W-2135 PR 4: the reverse restores Product.averageCost only; never category",
+  },
   "products/pack-rematerialize.ts": {
     writes: 1,
     reason:
