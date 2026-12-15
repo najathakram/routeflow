@@ -14,7 +14,7 @@ import {
 import { OUT_OF_STEP_BADGE_COPY, outOfStepOf } from "./invoice-out-of-step";
 import { StampedLineAnswers } from "./StampedLineAnswers";
 
-type FlagLine = {
+export type FlagLine = {
   id?: string;
   status?: string;
   name?: string | null;

@@ -6,6 +6,7 @@ import type { LineEditModeFields } from "@routeflow/types";
 import { useUpdateOrderItems } from "@/lib/api/orders";
 import { formatQty } from "@/lib/format";
 import { orderLineName } from "@/lib/product-display";
+import type { FlagLine } from "./OrderStaffFlags";
 
 /**
  * W-2172 (S1): a line cut below what was handed over, with no delivery count behind it (the server's own answer: CORRECT,
@@ -13,14 +14,7 @@ import { orderLineName } from "@/lib/product-display";
  * office delivery row; "Never left, put back in stock" lowers the delivered figure and restocks. No money moves. Each answer
  * keeps its Undo on screen until the page is left. The server judges everything (L-072); this only asks and sends.
  */
-type StampedLine = {
-  id?: string;
-  status?: string;
-  name?: string | null;
-  product?: Parameters<typeof orderLineName>[0]["product"];
-  qty?: number | string | null;
-  deliveredQty?: number | string | null;
-} & Partial<LineEditModeFields>;
+type StampedLine = FlagLine & Partial<LineEditModeFields>;
 
 const EPS = 0.0005;
 type Answered = { id: string; name: string; kind: "HAS" | "BACK"; extra: number; figure: number };
