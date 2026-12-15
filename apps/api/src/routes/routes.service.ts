@@ -72,7 +72,6 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
 import { MessagingService } from "../messaging/messaging.service";
 import { assertStopNotMoved, readMovedFrom } from "./moved-stop-guard";
-import { reopenStopCredit } from "./reopen-stop-credit";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PolicyService } from "../policy/policy.service";
 import { applyStopOutcomes, notifyStopOutcomes } from "./stop-outcome";
@@ -104,6 +103,7 @@ import {
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { ROUTES_DISPATCH_KEY, assertRouteKindDispatchAllowed } from "./route-dispatch-mode";
 import { observeRunCredit } from "./run-credit-observation";
+import { reopenStopCredit } from "./reopen-stop-credit";
 import { RouteRealtime } from "./route-realtime";
 import { DISPATCH_PATH_WHERE } from "../orders/dispatch-path-where";
 import {
