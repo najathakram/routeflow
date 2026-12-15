@@ -120,6 +120,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
         "credit-note-create",
         "invoice-first-sale",
         "nav-layout",
+        "customer-credit",
       ]);
     });
   });

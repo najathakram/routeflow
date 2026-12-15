@@ -269,3 +269,48 @@ describe("nextTailPosition", () => {
     expect(await nextTailPosition(dbWith(null), "inv")).toBe(0);
   });
 });
+
+describe("W-2167: an unchanged save of a legacy invoice with a bare-variant line", () => {
+  const fam = (parent: string, variant: string) => ({
+    name: variant,
+    variantName: variant,
+    parentProductId: `fam-${parent}`,
+    parent: { name: parent },
+  });
+  const row = (id: string, description: string, parent: string, variant: string) => ({
+    id,
+    description,
+    position: null,
+    createdAt: new Date("2026-01-01"),
+    productId: `p-${id}`,
+    product: fam(parent, variant),
+  });
+  // shown order (composed): "Alpha - Mango" (m), "Alpha - Strawberry" (s), "Bravo - Mango" (b)
+  const legacy = [
+    row("b", "Bravo - Mango", "Bravo", "Mango"),
+    row("m", "Mango", "Alpha", "Mango"), // legacy bare name under family Alpha
+    row("s", "Alpha - Strawberry", "Alpha", "Strawberry"),
+  ];
+
+  it("writes no position when the save keeps the shown order", async () => {
+    const data = [{}, {}, {}] as Array<Record<string, unknown>>;
+    await stampEditedPositions(
+      { order: { findUnique: jest.fn() } },
+      legacy,
+      [{ rowId: "m" }, { rowId: "s" }, { rowId: "b" }],
+      data,
+      null,
+    );
+    expect(data.map((d) => d.position)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("the locked edit read loads the product family fields the order reads", () => {
+    const src = require("fs").readFileSync(
+      require("path").join(__dirname, "locked-invoice-edit.ts"),
+      "utf8",
+    );
+    expect(src).toMatch(
+      /invoiceItem\.findMany\([\s\S]{0,200}?include: \{ product: \{ select: LINE_NAME_PRODUCT_SELECT/,
+    );
+  });
+});

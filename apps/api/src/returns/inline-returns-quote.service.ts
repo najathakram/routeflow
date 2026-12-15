@@ -789,14 +789,19 @@ export class InlineReturnsQuoteService {
       // one take function. A driver takes them first; every other role takes them only from what is past the billed lines (the
       // overflow).
       const gapOrders = gapOrderIds;
-      const neverBilledTaken: Array<{ sourceOrderId: string; pieces: number }> = [];
-      const takeGap = async (want: number): Promise<number> => {
+      // W-2146 O1: a non-driver first takes the units handed over above the ordered qty (`overDelivery`), then billed lines.
+      const neverBilledTaken: Array<{
+        sourceOrderId: string;
+        pieces: number;
+        overDelivery: boolean;
+      }> = [];
+      const takeGap = async (want: number, overDelivery = false): Promise<number> => {
         let left = want;
         for (const orderId of gapOrders) {
           if (!(left > 1e-6)) break;
-          const t = takeNeverBilledPieces(await gapOf(orderId), item.productId, left);
+          const t = takeNeverBilledPieces(await gapOf(orderId), item.productId, left, overDelivery);
           if (t > 0) {
-            neverBilledTaken.push({ sourceOrderId: orderId, pieces: t });
+            neverBilledTaken.push({ sourceOrderId: orderId, pieces: t, overDelivery });
             left -= t;
           }
         }
@@ -812,11 +817,12 @@ export class InlineReturnsQuoteService {
           requestedPieces - taken,
         );
       } else {
+        const extra = await takeGap(requestedPieces, true);
         allocated = allocateReturnedPieces(
           matchingSet,
           remainingByKey,
           item.productId,
-          requestedPieces,
+          requestedPieces - extra,
         );
         const over = allocated.find((c) => !c.line);
         if (over) {
@@ -949,6 +955,7 @@ export class InlineReturnsQuoteService {
         unitPrice: 0,
         neverSold: false,
         neverBilled: true,
+        ...(n.overDelivery ? { overDelivery: true } : {}),
       }));
       chunks.unshift(...neverBilledChunks);
       productBreakdown[item.productId] = totalChunks(chunks);

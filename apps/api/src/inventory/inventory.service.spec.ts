@@ -1184,7 +1184,13 @@ describe("InventoryService", () => {
     it("totals stock × effective cost and lists products missing a cost", async () => {
       prisma.product.findMany.mockResolvedValue([
         product(), // 10 × 2 = 20
-        product({ id: "prod-2", name: "No-cost", averageCost: null, currentStock: D(5) }),
+        product({
+          id: "prod-2",
+          name: "No-cost",
+          averageCost: null,
+          currentStock: D(5),
+          unitsPerBox: 12,
+        }),
         product({
           id: "prod-3",
           name: "Std",
@@ -1197,10 +1203,13 @@ describe("InventoryService", () => {
 
       const result = await service.getValuation();
 
+      // W-2135: the bulk Set costs dialog asks boxed products in boxes, so it needs the pack size.
       expect(result.totalValue).toBe(26);
       expect(result.productCount).toBe(3);
       expect(result.missingCostCount).toBe(1);
-      expect(result.missingCostProducts).toEqual([{ id: "prod-2", name: "No-cost" }]);
+      expect(result.missingCostProducts).toEqual([
+        { id: "prod-2", name: "No-cost", unitsPerBox: 12 },
+      ]);
     });
 
     it("values a FIFO-labelled product at the weighted average, ignoring stock lots", async () => {

@@ -27,7 +27,7 @@ export function costDecimal(n: Prisma.Decimal | number | string): Prisma.Decimal
 /**
  * Weighted average after receiving `qty` units at `unitCost`:
  * `(currentStock × currentAvg + qty × unitCost) / (currentStock + qty)`.
- * Zero/negative stock resets the average to the incoming unit cost.
+ * Zero/negative stock, or an unknown (null) average, resets the average to the incoming unit cost.
  */
 export function nextAverageCost(
   currentStock: Prisma.Decimal,
@@ -35,9 +35,10 @@ export function nextAverageCost(
   qty: Prisma.Decimal,
   unitCost: Prisma.Decimal,
 ): Prisma.Decimal {
-  if (currentStock.lte(0)) return costDecimal(unitCost);
-  const avg = currentAvg ?? new Prisma.Decimal(0);
-  return costDecimal(currentStock.mul(avg).add(qty.mul(unitCost)).div(currentStock.add(qty)));
+  if (currentStock.lte(0) || currentAvg == null) return costDecimal(unitCost);
+  return costDecimal(
+    currentStock.mul(currentAvg).add(qty.mul(unitCost)).div(currentStock.add(qty)),
+  );
 }
 
 /**

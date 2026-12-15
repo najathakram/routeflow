@@ -11,6 +11,9 @@
  *    audit row is needed: S-29). Chair ruling 2026-12-04 (D-41d): `settleOrderInvoice` bills the remainder at DELIVERED, so
  *    before that a delivered-but-unbilled line is a deliberate partial waiting for its remainder. Flagging it would
  *    tell the office to bill it and the remainder would bill it twice. The other high codes read in any status.
+ *    "Delivered" here is `billableDeliveredQty`: capped at the line's qty, the same figure Update from order bills (W-2142),
+ *    so a line the clerk cut below what was handed over never blocks a send that nothing could cure.
+ *  - DELIVERED_NOT_BILLED (medium, never refuses): handed over more than the line's qty, and the line is billed in full.
  *  - LINE_MONEY_DIFF (medium): a fully billed line whose stored invoice-line subtotals do not sum to its own.
  *  - PARTIAL_OPEN (info): a line billed in part, the rest still to bill.
  *
@@ -24,6 +27,7 @@ export type MismatchCode =
   | "COUNTER_DRIFT"
   | "OVER_BILLED"
   | "DELIVERED_UNBILLED"
+  | "DELIVERED_NOT_BILLED"
   | "LINE_MONEY_DIFF"
   | "PARTIAL_OPEN";
 export type MismatchSeverity = "high" | "medium" | "info";
@@ -33,6 +37,7 @@ export const MISMATCH_SEVERITY: Readonly<Record<MismatchCode, MismatchSeverity>>
   COUNTER_DRIFT: "high",
   OVER_BILLED: "high",
   DELIVERED_UNBILLED: "high",
+  DELIVERED_NOT_BILLED: "medium",
   LINE_MONEY_DIFF: "medium",
   PARTIAL_OPEN: "info",
 };
@@ -90,6 +95,26 @@ const BILLING_MOMENT_STATUS = "DELIVERED";
 const n = (v: Num): number => Number(v ?? 0) || 0;
 
 /**
+ * W-2142: the DELIVERED_NOT_BILLED rule in one place (the predicate and the order page read it): at the billing moment, how
+ * many were handed over beyond the line's qty when the line is billed in full; 0 otherwise.
+ */
+export function deliveredNotBilledQty(
+  orderStatus: string,
+  qty: Num,
+  delivered: Num,
+  billed: Num,
+): number {
+  if (orderStatus !== BILLING_MOMENT_STATUS) return 0;
+  const extra = n(delivered) - n(qty);
+  return extra > EPS && n(billed) + EPS >= billableDeliveredQty(qty, delivered) ? extra : 0;
+}
+
+/** W-2142: the quantity of a delivered line that can be billed: what was handed over, never above the line's qty, never below 0. */
+export function billableDeliveredQty(qty: Num, delivered: Num): number {
+  return Math.max(0, Math.min(n(qty), n(delivered)));
+}
+
+/**
  * `invoices` are the order's live (non-VOID) invoices, for BROKEN_LINK. `billedLines` are every live invoice line that
  * points at one of the order's lines, on whatever invoice (a grouped or batch invoice included); it defaults to the
  * linked lines of `invoices`.
@@ -132,7 +157,11 @@ export function orderInvoiceMismatch(
     const at = { orderItemId: l.id };
     if (Math.abs(b.qty - n(l.invoicedQty)) > EPS) add("COUNTER_DRIFT", at);
     if (b.qty > qty + EPS) add("OVER_BILLED", at);
-    if (atBillingMoment && b.qty + EPS < n(l.deliveredQty)) add("DELIVERED_UNBILLED", at);
+    if (atBillingMoment) {
+      if (b.qty + EPS < billableDeliveredQty(qty, l.deliveredQty)) add("DELIVERED_UNBILLED", at);
+      else if (deliveredNotBilledQty(order.status, qty, l.deliveredQty, b.qty) > 0)
+        add("DELIVERED_NOT_BILLED", at);
+    }
     if (b.count > 0 && Math.abs(b.qty - qty) <= EPS) {
       if (Math.abs(roundMoney(b.money) - roundMoney(n(l.subtotal))) > 0.005)
         add("LINE_MONEY_DIFF", at);

@@ -238,10 +238,14 @@ import {
 } from "./replace-all-line-build";
 import { creditProjectedTotal, type CreditPointParams } from "./credit-limit-guard";
 import {
+  assertCreditKeyCurrent,
   judgeCreditAt,
   judgeCreditPoint,
+  lockCreditInTx,
   recordCreditWatch,
   resolveCreditModeAmbient,
+  underHold,
+  type CreditHold,
   type CreditSiteName,
   type ResolvedCreditMode,
 } from "./credit-sites";
@@ -1171,6 +1175,7 @@ export class OrdersService implements OnApplicationBootstrap {
     let restriction: rGate.Decision | undefined; // row 510: the staff override, stamped in the create tx
     let returnCredit = 0; // W-863: the credit the B585 gate netted (a counter sale's server-priced preview)
     let creditHit: Parameters<typeof recordCreditWatch>[1]; // W-1963 C2: recorded once the order exists
+    let creditHold: CreditHold | undefined; // W-1963 C3: under Block, what the gate hands the create tx
     off.judgeDrift(items, lineItemsData, total);
     if (!isDraft) {
       await off.gate(() =>
@@ -1200,6 +1205,7 @@ export class OrdersService implements OnApplicationBootstrap {
           projectedTotal,
           principal: user,
           onWatch: (h) => (creditHit = h),
+          lock: (h) => (creditHold = h),
         }),
       ); // B585: NEW order
     }
@@ -1237,6 +1243,7 @@ export class OrdersService implements OnApplicationBootstrap {
           "orders.create",
           async (tx) => {
             await inlineReturn.lockInlineReturnCustomer(tx, inlineRet, customerId); // advisory FIRST
+            await creditHold?.inTx(tx); // C3: customer-credit lock, then the judge on this tx (Block + a limit only)
             // RF-014: generate the order number inside the transaction so a P2002 on
             // @@unique([tenantId, orderNumber]) is retried with a fresh value. B587: the NUMERIC
             // maximum over conforming `ORD-<digits>` numbers only (see order-number.ts). Minted BEFORE the
@@ -1580,6 +1587,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // re-run the license guard (drafts are created/edited without it — that's the
     // "draft escape"). Categories resolve from each line's snapshot or its product.
     let judged: DraftPromotionJudgement | undefined; // what the Lane R check saw (+ row 510's staff override)
+    let creditHold: CreditHold | undefined; // W-1963 C3: the Block hold around the Serializable promotion
     if (order.status === "DRAFT" && dto.status !== OrderStatus.CANCELLED) {
       judged = await judgeDraftPromotion(
         {
@@ -1589,7 +1597,11 @@ export class OrdersService implements OnApplicationBootstrap {
         },
         { order, user, tenantId: rGate.tenantId(this.prisma, user, order.tenantId), ack: dto },
       );
-      await flags.assertPromotionCredit(order, (p) => this.creditGate("order.promote", p), user); // SA-1345 Q2: every draft
+      await flags.assertPromotionCredit(
+        order,
+        (p) => this.creditGate("order.promote", { ...p, lock: (h) => (creditHold = h) }), // C3
+        user,
+      ); // SA-1345 Q2: every draft
     }
 
     // B585: goods leaving is judged once, never held; Watch and Block record it (C2).
@@ -1628,7 +1640,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // live status with no matching stock movement (the narrower window that
     // let a later cancel credit phantom stock). Every other transition keeps
     // its own already-committed update, untouched.
-    const updated = await (async () => {
+    const updated = await underHold(creditHold, async () => {
       if (isDraftToPendingPromotion) {
         // B283 (REG-B283): promoting a DRAFT into a live PENDING order is when
         // it becomes a real sale — reserve stock now, via the SAME decrement
@@ -1762,7 +1774,7 @@ export class OrdersService implements OnApplicationBootstrap {
       // B1095: CAS on the status validated against (a cancel committed since the pre-read = 409), in the
       // SAME tx as the ship-state marker when there is one (SA-689): order-ship-state.ts.
       return updateStatusWithShipMarker(this, order, dto, user, statusUpdateData, opts); // B1659: requireInvoiceInStep
-    })();
+    });
 
     this.gateway.emitOrderStatusChanged(this.prisma.getTenantId(), {
       orderId: id,
@@ -1791,6 +1803,7 @@ export class OrdersService implements OnApplicationBootstrap {
         this.logger,
         "delivered",
         await settledAtShipment(this.featureConfig, this.prisma.getTenantId(), order),
+        opts.handOver, // W-2168
       );
 
       // B108 (REG-B108): retry transient contention (serializable-isolation
@@ -2196,8 +2209,11 @@ export class OrdersService implements OnApplicationBootstrap {
         // inventory error, not just a lost update. The row lock makes the
         // second writer wait; heldItems is then read post-lock and BEFORE any
         // orderItem write below, so it is the true pre-edit state.
-        await dl.lockFirst(tx, inlineRet, order.customerId); // advisory FIRST (SA-1506 M5: + the returns lock for the lock class)
+        await dl.lockFirst(tx, inlineRet, order.customerId, () =>
+          lockCreditInTx(tx, "order.edit", creditMode, order),
+        ); // advisory FIRST (SA-1506 M5: + the returns lock for the lock class; W-1963 C3: then customer-credit)
         const priorOrderTotal = await lockEditedOrder(tx, orderId, this.prisma.getTenantId()); // Order row (+ invoices: walk-in); SA-944 recheck; SA-956 total
+        await assertCreditKeyCurrent(tx, orderId, order.customerId); // C3: a customer move since the read is a retryable conflict
         await assertRevisionCurrent(tx, orderId, dto.expectedRevisionNumber); // row 372: stale -> 409, nothing written
         let lineIdentity: "stable" | "recreated" = "stable"; // B1050: deleteMany + re-create flips it
         let markerCarry: Map<string, number> | undefined; // SA-716 M2: the create-merge fold only
@@ -3672,8 +3688,7 @@ export class OrdersService implements OnApplicationBootstrap {
 
   /**
    * P5-09: public credit re-check for the change-request next-delivery path.
-   * Reuses the ONE exposure derivation (assertWithinCreditLimit →
-   * loadCreditExposure) — never a second balance formula.
+   * Reuses the ONE exposure derivation (assertWithinCreditLimit → loadCreditExposure) — never a second balance formula.
    */
   async assertCreditForProjectedOrder(
     customerId: string,
@@ -3688,21 +3703,17 @@ export class OrdersService implements OnApplicationBootstrap {
   }
 
   /**
-   * P5-09 (G6): approve a PENDING ChangeRequest at the stop and merge its delta
-   * into the dispatched order's live line set. The invoice merge is indirect and
-   * reuses the existing money path end-to-end: the delta lands on OrderItem rows
-   * (stored, already-rounded computeLineSubtotal results), the pending-mirror
-   * draft invoice is re-synced via reconcileOrderDraftInvoice, and the eventual
-   * completeStop bills delivered lines by copying/prorating those stored
-   * subtotals. No new pricing/invoice formula exists here.
+   * P5-09 (G6): approve a PENDING ChangeRequest at the stop and merge its delta into the dispatched order's live line set.
+   * The invoice merge is indirect and reuses the existing money path end-to-end: the delta lands on OrderItem rows (stored,
+   * already-rounded computeLineSubtotal results), the pending-mirror draft invoice is re-synced via reconcileOrderDraftInvoice,
+   * and the eventual completeStop bills delivered lines by copying/prorating those stored subtotals. No new pricing/invoice formula exists here.
    *
    * Concurrency (G6): the conditional updateMany(status=PENDING) INSIDE the
    * transaction is the lock — first resolution wins; count===0 → 409; any later
    * throw (guards, validation) rolls the claim back with the merge.
    *
-   * Guards re-run on approval (G6): regulated license BEFORE the tx (mirrors
-   * updateOrderItems :1642-1658), stock + credit INSIDE the tx on the
-   * authoritative recomputed line set (mirrors :2175-2187).
+   * Guards re-run on approval (G6): regulated license BEFORE the tx (mirrors updateOrderItems), stock + credit INSIDE the tx
+   * on the authoritative recomputed line set (mirrors updateOrderItems).
    */
   async approveChangeRequestAtStop(
     crId: string,
@@ -3828,29 +3839,14 @@ export class OrdersService implements OnApplicationBootstrap {
     const { subtotal, tax, total, shippingFee } = await this.stockTx(
       "orders.approveChangeRequestAtStop",
       async (tx: any) => {
-        // WP1/F2: same in-transaction snapshot as updateOrderItems — lock the
-        // order row so a concurrent web PATCH of this order serializes behind
-        // (or ahead of) this at-door merge, then read the pre-edit lines
-        // inside the tx. `order` above was fetched before the tx opened; its
-        // lineItems drive the stock delta and would otherwise be stale.
+        // WP1/F2: same in-tx snapshot as updateOrderItems: lock the order row so a concurrent web PATCH of this order serializes behind (or ahead of)
+        // this at-door merge, then read the pre-edit lines inside the tx (`order` above predates the tx; its lineItems would otherwise be stale for the stock delta).
+        await lockCreditInTx(tx, "order.atDoorChange", creditMode, order); // C3: before the Order row
         await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${order.id} FOR UPDATE`;
+        await assertCreditKeyCurrent(tx, order.id, order.customerId); // C3: a customer move since the read is a retryable conflict
         await driverAccess.assertDriverMayEditOrder(tx, order.id, resolver); // SA-434: re-derived under the lock
 
-        // B135 (REG-B135): the ORDER is locked first (above), then the stop — and this tx NEVER
-        // waits on a stop row. Order→stop is the acquisition order the rest of the repo already
-        // uses (reopenStop, routes.service.ts: order.update then routeRunStop.update; the
-        // customers.service merge and purge paths: order writes then routeRunStop writes), so
-        // taking a blocking stop lock first would invert it and could deadlock (40P01). NOWAIT
-        // means the Order row is this tx's only blocking acquisition — the only way it could
-        // close a cycle with the stop→order writers (completeWithPayment / completeStop, which
-        // write the stop then the orders) is gone. NO KEY UPDATE, not FOR UPDATE, so a
-        // transaction merely holding an FK KEY SHARE on the stop (a DeliveryMutation insert) does
-        // not trip it, while a stop completion's own UPDATE does: an in-flight completion
-        // surfaces as an immediate 409 instead of merging an edit into a delivered order, and a
-        // committed one is still caught by the `live` re-read below.
-        // The refusal is CONCURRENT_UPDATE, not CHANGE_WINDOW_CLOSED: the stop is merely BUSY for
-        // this instant, so presenting it as a terminal "the window has closed" sent the resolver
-        // away from an edit that would succeed on a retry a second later.
+        // B135 (REG-B135): the ORDER is locked first (above), then the stop, NOWAIT: the full note is in common/db-locks.ts.
         if (order.routeRunStopId) {
           await lockRowsNoWait(tx, "RouteRunStop", [order.routeRunStopId], "STOP_BUSY");
         }

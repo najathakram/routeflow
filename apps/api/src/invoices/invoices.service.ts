@@ -82,6 +82,7 @@ import {
   deliveredBasisByLine,
   deliveredQtyFromBasis,
 } from "./delivered-basis-by-line";
+import { readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
 import { assertOrderItemIdsBelongToOrder } from "./order-item-provenance";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PolicyService } from "../policy/policy.service";
@@ -621,10 +622,7 @@ export class InvoicesService {
     // bill (fully invoiced) ⇒ return the existing invoice(s).
     const deliveredBasis = await deliveredBasisByLine(db, orderId);
     const remainingItems = order.lineItems
-      .map((li: any) => ({
-        li,
-        remainingQty: billableQtyFromBasis(li, deliveredBasis) - Number(li.invoicedQty ?? 0),
-      }))
+      .map((li: any) => ({ li, remainingQty: remainingToBill(li, deliveredBasis, "evidence") }))
       .filter((x: any) => x.remainingQty > 0.001);
 
     if (remainingItems.length === 0) {
@@ -2193,6 +2191,7 @@ export class InvoicesService {
       depositPercent?: number;
       depositDueDate?: string;
     },
+    opts: { handOver?: boolean } = {},
   ) {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, ...(tenantId ? { tenantId } : {}) },
@@ -2202,10 +2201,11 @@ export class InvoicesService {
     });
     if (!order) throw new NotFoundException("Order not found");
 
+    const held = await readRouteHeldBasis(this.prisma, orderId, tenantId, opts.handOver);
     const remainingItems = order.lineItems
       .map((li: any) => ({
         li,
-        remainingQty: Number(li.qty) - Number(li.invoicedQty ?? 0),
+        remainingQty: remainingToBill(li, held.basis, "routeHeld", held.routeLines),
       }))
       .filter((x: any) => x.remainingQty > 0.001);
 
@@ -2419,7 +2419,7 @@ export class InvoicesService {
         );
       }
       const billable = billableQtyFromBasis(li, deliveredBasis);
-      const remaining = billable - Number(li.invoicedQty ?? 0);
+      const remaining = remainingToBill(li, deliveredBasis, "evidence");
       if (req.qty > remaining + 0.001) {
         // SA-106: when the delivered basis is what caps the line, say so.
         const delivered = billable < Number(li.qty) ? ` (delivered ${billable})` : "";
@@ -2993,9 +2993,13 @@ export class InvoicesService {
     await this.assertOrderInvoiceUnlocked(inv, opts);
     if (inv.orderId) await assertOrderReviewed(this.prisma.forTenant(), inv.orderId); // SA-1124 PR-1b
     await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2
-    // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation.
-    // Idempotent on re-send. If the tx throws, the send fails — money first.
-    const { updated, auto, issuing } = await this.markSent(id, inv.orderId);
+    // P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation, idempotent on re-send; if the tx throws, the send fails (money first).
+    const { updated, auto, issuing } = await credit.holdSendCredit(
+      this.creditDeps(),
+      inv,
+      opts?.principal,
+      () => this.markSent(id, inv.orderId), // C3: under the customer-credit lock, Block only
+    );
     this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
       invoiceId: updated.id,
       invoiceNumber: updated.invoiceNumber,
@@ -3003,8 +3007,7 @@ export class InvoicesService {
       status: auto.invoiceStatus ?? updated.status,
       total: Number(updated.total),
     });
-    // P6-5: INVOICE_SENT (EMAIL/PORTAL only — G12 blocks WA/SMS in the engine).
-    // Once, on the DRAFT→SENT flip; a re-send doesn't re-notify. System sender.
+    // P6-5: INVOICE_SENT (EMAIL/PORTAL only: G12 blocks WA/SMS in the engine), once on the DRAFT→SENT flip (a re-send does not re-notify), system sender.
     // SA-655: `suppressNotify` = the counter sale's walk-in customer, who has no mailbox to tell.
     if (issuing && !opts?.suppressNotify) {
       this.messaging
@@ -3027,10 +3030,9 @@ export class InvoicesService {
   }
 
   /**
-   * The SENT flip + credit settle/auto-apply shared by send() and sendEmail() — ONE Serializable
-   * tx, re-run on a write conflict (#2255, SA-269 retryOnTxConflict). Everything it decides comes
-   * from the row it locks and re-reads first (SA-404), so a retry can never write SENT over a
-   * VOID committed since the caller's read.
+   * The SENT flip + credit settle/auto-apply shared by send() and sendEmail(): ONE Serializable tx, re-run on a write
+   * conflict (#2255, SA-269 retryOnTxConflict). Everything it decides comes from the row it locks and re-reads first (SA-404),
+   * so a retry can never write SENT over a VOID committed since the caller's read.
    */
   private async markSent(id: string, orderId: string | null, emailSent = false) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
@@ -3100,8 +3102,7 @@ export class InvoicesService {
     );
   }
 
-  /** Send the invoice as an actual email and mark as SENT. */
-  /** #2088: the per-invoice throttle (429) around the delivery; `actorId` is the sender, for the send record. */
+  /** Send the invoice as an actual email and mark as SENT. #2088: the per-invoice throttle (429) around the delivery; `actorId` is the sender, for the send record. */
   sendEmail(...args: SendEmailArgs) {
     return guardedEmail(this.prisma, args[0], () => this.deliverEmail(...args));
   }
@@ -3137,10 +3138,7 @@ export class InvoicesService {
     await credit.assertPlainInvoiceSendCredit(this.creditDeps(), inv, opts?.principal); // C-2: before the email
     const recipientEmail = resolveRecipientEmail(overrideEmail, inv.customer?.email);
 
-    // R5: fail FAST when no email transport is configured — don't generate a PDF, don't
-    // mark the invoice SENT, and (critically) don't tell the operator it was emailed when
-    // it wasn't. Guide them to configure it. The "configured but the send failed" case is
-    // caught after the attempt below.
+    // R5: fail FAST when no email transport is configured: no PDF, no SENT, and (critically) never tell the operator it was emailed when it wasn't; guide them to configure it. The "configured but the send failed" case is caught after the attempt below.
     if (!(await this.emailService.isEmailConfigured())) {
       throw new BadRequestException({
         code: API_ERROR_CODES.EMAIL_NOT_CONFIGURED,
@@ -3149,8 +3147,7 @@ export class InvoicesService {
       });
     }
 
-    // SA-860: ONE snapshot (taken after the real send-time credits, in a rolled-back dry run on the issuing path) feeds the
-    // PDF, the payload and the fingerprint. It replaces the SA-404a pre-check (VOID => 400, no email) and SA-857's A/B bracket.
+    // SA-860: ONE snapshot (taken after the real send-time credits, in a rolled-back dry run on the issuing path) feeds the PDF, the payload and the fingerprint. It replaces the SA-404a pre-check (VOID => 400, no email) and SA-857's A/B bracket.
     const { snapshot } = await readSendSnapshot(this.prisma, this.creditNotes, id, inv.orderId);
     const { stage, fingerprint } = await fingerprintOfSnapshot(
       this.featureConfig,
@@ -3175,8 +3172,7 @@ export class InvoicesService {
       );
     }
 
-    // F03/R9: the email honours the same layout as the PDF attached to it (read once above). The payload (the F03/R8/B421
-    // paid basis, the item table, the deposit schedule) is built in invoice-email-payload.ts (the service is on the ratchet).
+    // F03/R9: the email honours the same layout as the PDF attached to it (read once above). The payload (the F03/R8/B421 paid basis, the item table, the deposit schedule) is built in invoice-email-payload.ts (the service is on the ratchet).
     const emailPayload = buildInvoiceEmailPayload(snapshot, {
       recipientEmail,
       pdfUrl,
@@ -3197,12 +3193,11 @@ export class InvoicesService {
       also: inv.customer?.email,
     });
     if (cc.length > 0) Object.assign(emailPayload, { cc });
+    await credit.gateEmailSend(this.creditDeps(), inv, opts?.principal); // C3: late judge, right before the email
     const sendResult = await this.emailService.sendInvoice(emailPayload);
 
-    // R5: the email server was configured but the actual send did NOT succeed
-    // (bad SMTP credentials, Resend rejected the domain/key, etc.). Do NOT mark the
-    // invoice SENT or return success — surface the real failure so the operator can fix
-    // it in Settings → Email rather than believing the customer received the invoice.
+    // R5: the email server was configured but the actual send did NOT succeed (bad SMTP credentials, Resend rejected the domain/key, etc.). Do NOT mark the
+    // invoice SENT or return success: surface the real failure so the operator can fix it in Settings → Email rather than believing the customer received it.
     if (!sendResult.delivered) {
       throw new BadRequestException({
         code: API_ERROR_CODES.EMAIL_SEND_FAILED,
@@ -3219,9 +3214,14 @@ export class InvoicesService {
       variant,
       kind: opts?.kind,
     });
-    // Mark as SENT. P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic
-    // operation. PDF/email I/O above stays OUTSIDE the tx (a retry never re-sends the email).
-    const { updated, auto } = await this.markSent(id, inv.orderId, true);
+    // Mark as SENT. P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation. PDF/email I/O above stays OUTSIDE the tx (a retry never re-sends the email).
+    const { updated, auto } = await credit.holdSendCredit(
+      this.creditDeps(),
+      inv,
+      opts?.principal,
+      () => this.markSent(id, inv.orderId, true),
+      true, // the email went: never refuse for credit now
+    );
     // SA-860: verify after the commit; best-effort, never refuses (invoice-send-state.ts).
     const to = recipientEmail;
     const recheck = { id, actorId, to, stage, fingerprint, variant, kind: opts?.kind };

@@ -25,7 +25,8 @@ describe("ProductStockCostCard (extracted from the product detail page)", () => 
     expect(screen.queryByText("Stock status")).toBeNull(); // J8: status lives in the header badge only
     expect(screen.queryByText("Low Stock")).toBeNull();
     expect(screen.getByText("2 waiting for restock")).toBeInTheDocument();
-    expect(screen.getByText("$1.50")).toBeInTheDocument();
+    expect(screen.getByText("$18.00")).toBeInTheDocument();
+    expect(screen.getByText("$1.50 / pc")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /View stock movements/ })).toHaveAttribute(
       "href",
       "/inventory/movements?product=p1",

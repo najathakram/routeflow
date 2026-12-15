@@ -1071,6 +1071,7 @@ const MOVEMENT_INSERTS: Record<string, number> = {
   // Named exceptions (quantity-0 COST_BASIS, the counter untouched): PR-B moves them onto the helper.
   "inventory/inventory.service.ts::InventoryService.replayProduct": 1,
   "inventory/b562-repair/d2-repair.ts::applyD2InTx": 1,
+  "inventory/unit-repair/unit-repair.ts::appendCostBasisInTx": 1,
 };
 /** Named fixture files only (not a directory): a new writer under a `testing/` folder still counts. */
 const HELPER_SKIP_FILES = new Set<string>([
@@ -1143,7 +1144,11 @@ describe("SA-927 PR-A - applyStockMovements is the ONE writer of currentStock an
   it("the named exceptions still write only quantity-0 COST_BASIS rows", () => {
     // The census pins WHICH function holds each insert; here, each file holds exactly one, and its data is a
     // quantity-0 COST_BASIS row.
-    for (const rel of ["inventory/inventory.service.ts", "inventory/b562-repair/d2-repair.ts"]) {
+    for (const rel of [
+      "inventory/inventory.service.ts",
+      "inventory/b562-repair/d2-repair.ts",
+      "inventory/unit-repair/unit-repair.ts",
+    ]) {
       const text = fs.readFileSync(path.join(SRC_ROOT, rel), "utf8");
       const at = [...text.matchAll(/stockMovement\.create\(/g)].map((m) => m.index as number);
       expect(at).toHaveLength(1);

@@ -194,12 +194,12 @@ describe("W-1870 PR-10 Mac BETA: names and cost on a sale line", () => {
     expect(cls(name.parentElement!)).toContain("relative");
   });
 
-  it("at 390 the cost shows once: the Avg. cost field is hidden on a sale line (the cost/margin hint carries it)", async () => {
+  it("at 390 the cost shows once: the Avg cost field is hidden on a sale line (the cost/margin hint carries it)", async () => {
     const user = userEvent.setup();
     await lineAfterScan(/new sale/i);
     await user.click(screen.getByRole("button", { name: "Show cost" }));
     const field = screen
-      .getAllByText("Avg. cost")
+      .getAllByText("Avg cost")
       .map((e) => e.parentElement!)
       .find((p) => cls(p).includes("2xl:contents"))!;
     expect(cls(field)).toContain("max-md:hidden");
@@ -248,7 +248,7 @@ describe("W-1870 r2 round 2: the Other charge description keeps its room", () =>
   };
 
   it.each([false, true])(
-    "the description gets >= 200 px at 1440 and >= 120 px at 768 (Avg. cost %s)",
+    "the description gets >= 200 px at 1440 and >= 120 px at 768 (Avg cost %s)",
     (avg) => {
       expect(room(CARD[1440], avg)).toBeGreaterThanOrEqual(200);
       expect(room(CARD[768], avg)).toBeGreaterThanOrEqual(120);
@@ -270,7 +270,7 @@ describe("W-1870 r2 round 4: Discount and Rate keep room for their digits", () =
   const INPUT_PAD_X = 16; // px-2 on both sides of the money input
 
   it.each([false, true])(
-    "Discount is >= 64 px and Rate leaves >= 58 px of text (Avg. cost %s)",
+    "Discount is >= 64 px and Rate leaves >= 58 px of text (Avg cost %s)",
     (avg) => {
       const cols = /grid-cols-\[([^\]]+)\](?!.*grid-cols-\[)/
         .exec(lineRowGrid(false, avg))![1]

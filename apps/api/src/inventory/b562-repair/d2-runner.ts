@@ -14,13 +14,27 @@ import { applyD2InTx, planD2, planHashOf, type D2Applied, type D2Plan } from "./
  * `InventoryService` is built with only its prisma: `recomputeProductInTx` reads nothing else (stock alerts and audit are
  * the write paths' own), and the DB spec runs this same construction.
  */
-function open() {
+export function open() {
   const tenantCtx = new TenantContextService();
   const prisma = new PrismaService(tenantCtx);
   const inventory = new InventoryService(prisma, {
     fireForProducts: async () => ({ notified: 0 }),
   } as any);
   return { tenantCtx, prisma, inventory };
+}
+
+/** Connect, run `fn` under the tenant's context, always disconnect: the one shape every owner-run runner uses. */
+export async function withTenantApp<T>(
+  tenantId: string,
+  fn: (app: ReturnType<typeof open>) => Promise<T>,
+): Promise<T> {
+  const app = open();
+  try {
+    await app.prisma.$connect();
+    return await app.tenantCtx.run(tenantId, () => fn(app));
+  } finally {
+    await app.prisma.$disconnect();
+  }
 }
 
 /** Read-only: the wrapper points `DATABASE_URL` at a `default_transaction_read_only` session for the dry run. */

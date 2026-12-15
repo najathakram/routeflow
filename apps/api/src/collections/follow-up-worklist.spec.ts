@@ -60,7 +60,8 @@ describe("followUpWorklist", () => {
       .mockResolvedValueOnce([
         { invoiceId: "i1", amount: "25.50", status: "PENDING" },
         { invoiceId: "i1", amount: "10", status: "PENDING" },
-      ]);
+      ])
+      .mockResolvedValueOnce([]); // the last contacts
     const page = await followUpWorklist(h.deps, "t1", { now: NOW });
     expect(page.rows[0]).toMatchObject({ balanceDue: 60, pendingAmount: 35.5 });
   });

@@ -19,6 +19,7 @@ const CUSTOMER = {
   id: "cust-1",
   userId: "user-1",
   businessName: "Acme Corp",
+  tenantId: "t-acme",
   email: "ap@acme.example",
 };
 const day = (d: string) => new Date(`${d}T00:00:00.000Z`);

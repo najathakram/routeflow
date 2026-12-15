@@ -20,12 +20,15 @@ export function CustomerMoneyOverview({
   statementFailed,
   onViewInvoices,
   onViewBilling,
+  refund,
 }: {
   customerId: string;
   statement: CustomerStatement | undefined;
   statementFailed: boolean;
   onViewInvoices: () => void;
   onViewBilling: () => void;
+  /** SA-1552 PR5: the Refund button (absent unless staff may refund an advance) and the credit memo pointer. */
+  refund?: { label: string; onClick?: () => void; memoNote: boolean };
 }) {
   const { view } = useCounterCustomerCredit(customerId);
   const money = (pick: (s: CustomerStatement) => number | null | undefined) =>
@@ -94,6 +97,25 @@ export function CustomerMoneyOverview({
           </p>
           <p className="text-xs text-navy/70">Paid in advance {money((x) => x.advancesPrepaid)}</p>
           {/* W-1473 C5 (ruling B): NOT spendable and not in the total above; the server's figure, shown only above 0. */}
+          {refund?.onClick && !unavailable && (statement.creditTotal ?? 0) > 0 && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="mt-1"
+              onClick={refund.onClick}
+            >
+              {refund.label}
+            </Button>
+          )}
+          {refund?.memoNote && (
+            <p className="mt-1 text-xs text-navy/70">
+              Credit memos are refunded from each memo&apos;s page.{" "}
+              <Link href="/credit-notes" className="underline">
+                View credit memos
+              </Link>
+            </p>
+          )}
           {(statement?.frozenByBouncedCheck ?? 0) > 0 && (
             <p
               data-testid="credit-frozen"

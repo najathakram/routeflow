@@ -79,6 +79,7 @@ module.exports = {
     ordersPosMode: "orders.posMode",
     customersPageSize: "list.customers.pageSize",
     invoicesPageSize: "list.invoices.pageSize",
+    invoicesSort: "list.invoices.sort",
     productsPageSize: "list.products.pageSize",
     customerInvoicesPageSize: "list.customerInvoices.pageSize",
   },

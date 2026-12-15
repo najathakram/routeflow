@@ -216,7 +216,7 @@ describeDb("account statement (SA-1078), real Postgres", () => {
       const buyer = { sub: s.userId, role: "CUSTOMER" } as any;
       const account = await buildAccountStatement(
         prisma,
-        { id: s.customerId, businessName: "Acme s9", email: null },
+        { id: s.customerId, businessName: "Acme s9", email: null, tenantId: "t-acme" },
         { staff: true },
       );
       const operator: any = await buildOperatorStatement(prisma, s.customerId);
@@ -279,7 +279,7 @@ describeDb("account statement (SA-1078), real Postgres", () => {
     await tenantCtx.run(s.tenantId, async () => {
       const res = await buildAccountStatement(
         prisma,
-        { id: s.customerId, businessName: "Acme f1", email: null },
+        { id: s.customerId, businessName: "Acme f1", email: null, tenantId: "t-acme" },
         { staff: false },
       );
       expect(
@@ -335,7 +335,7 @@ describeDb("account statement (SA-1078), real Postgres", () => {
       await tenantCtx.run(s.tenantId, async () => {
         const res = await buildAccountStatement(
           prisma,
-          { id: s.customerId, businessName: "Acme s13", email: null },
+          { id: s.customerId, businessName: "Acme s13", email: null, tenantId: "t-acme" },
           { staff: false },
         );
         expect(res.asOf).toBe("2026-10-31");
@@ -358,7 +358,7 @@ describeDb("account statement (SA-1078), real Postgres", () => {
     return tenantCtx.run(s.tenantId, async () => {
       const statement = await buildAccountStatement(
         prisma,
-        { id: s.customerId, businessName: "Acme q", email: null },
+        { id: s.customerId, businessName: "Acme q", email: null, tenantId: "t-acme" },
         { staff: true },
       );
       const list = await openBalancesByCustomer(prisma, [s.customerId], new Date());
@@ -472,7 +472,7 @@ describeDb("account statement (SA-1078), real Postgres", () => {
       // and the same id through the builder directly sees none of their invoices (every read is tenant-scoped)
       const direct = await buildAccountStatement(
         prisma,
-        { id: theirs.customerId, businessName: "x", email: null },
+        { id: theirs.customerId, businessName: "x", email: null, tenantId: "t-acme" },
         { staff: true },
       );
       expect(direct.openInvoices).toEqual([]);

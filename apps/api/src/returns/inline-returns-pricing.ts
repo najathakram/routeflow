@@ -180,6 +180,8 @@ export interface PricedChunk {
   /** F8 (owner R3 = A): pieces that left on the source sale but were never billed. Credited 0.00, restocked, and frozen on
    * `ReturnItem.neverBilledQty` at capture. Set only by the quote engine; absent on every other chunk. */
   neverBilled?: boolean;
+  /** W-2146 O1: a never-billed chunk that is units handed over above the ordered qty (the screen says "extra delivery"). */
+  overDelivery?: boolean;
   /** B1660: set by `quote()` only (the Credit memo form), never by the pricer or read by the capture. The source invoice's
    * number; the pieces the source line can still be credited, from the capture's own per-line counter (null: no source
    * line); and the restock the capture would default to. */

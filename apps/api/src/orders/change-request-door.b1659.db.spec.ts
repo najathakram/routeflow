@@ -26,6 +26,7 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { EncryptionService } from "../common/encryption.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { OrdersService } from "./orders.service";
+import { PolicyService } from "../policy/policy.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "../invoices/invoices.service";
 
@@ -78,12 +79,13 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
   }
 
   /** An OUT_FOR_DELIVERY order on an IN_PROGRESS run: one 10 x 10.00 line, 6 billed on a DRAFT (in a batch if asked), or all 10 on a mirror DRAFT. */
-  async function seed(opts: { batch: boolean; mirror?: boolean }) {
+  async function seed(opts: { batch: boolean; mirror?: boolean; customer?: string }) {
+    const cust = opts.customer ?? customerId;
     const pid = await product();
     const order = await raw.order.create({
       data: {
         tenantId,
-        customerId,
+        customerId: cust,
         status: "OUT_FOR_DELIVERY",
         orderNumber: `ORD-B1659D-${run}-${n}`,
         subtotal: 100,
@@ -106,7 +108,7 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
     const route = await raw.route.create({ data: { name: `r-${run}-${n}`, tenantId } as any });
     routeIds.push(route.id);
     const routeStop = await raw.routeStop.create({
-      data: { tenantId, routeId: route.id, stopNumber: 1, customerId } as any,
+      data: { tenantId, routeId: route.id, stopNumber: 1, customerId: cust } as any,
     });
     const rr = await raw.routeRun.create({
       data: {
@@ -133,13 +135,13 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
     });
     const batch = opts.batch
       ? await raw.deliveryBatch.create({
-          data: { tenantId, customerId, routeRunStopId: stop.id, driverId },
+          data: { tenantId, customerId: cust, routeRunStopId: stop.id, driverId },
         })
       : null;
     const inv = await raw.invoice.create({
       data: {
         tenantId,
-        customerId,
+        customerId: cust,
         orderId: order.id,
         deliveryBatchId: batch?.id ?? null,
         invoiceNumber: `INV-B1659D-${run}-${n}`,
@@ -245,6 +247,7 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
       logger: new Logger(OrdersService.name),
       inlineReturns: {},
       oversellReader: { read: async () => false },
+      policies: new PolicyService(prisma), // W-1963 C3: credit.limitMode (block below; only a customer WITH a limit is judged)
     });
     tenantId = (await raw.tenant.create({ data: { slug, name: `B1659D ${slug}` } })).id;
     const buyer = await raw.user.create({
@@ -262,6 +265,17 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
     userIds.push(du.id);
     driverUserId = du.id;
     driverId = (await raw.driver.create({ data: { userId: du.id, tenantId } as any })).id;
+    // `block` is not writable through the API by design: stored the way the C3 race specs store it.
+    await raw.policyValue.create({
+      data: {
+        tenantId,
+        key: "credit.limitMode",
+        scopeType: "TENANT",
+        value: "block",
+        reason: "door spec",
+      },
+    });
+    orders.policies.invalidate(tenantId);
   }, 120_000);
 
   afterAll(async () => {
@@ -282,6 +296,7 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
     await raw.stockMovement.deleteMany({ where: { productId: { in: productIds } } });
     await raw.product.deleteMany({ where: { id: { in: productIds } } });
     await raw.customer.deleteMany({ where: { tenantId } });
+    await raw.policyValue.deleteMany({ where: { tenantId } });
     await raw.user.deleteMany({ where: { id: { in: userIds } } });
     await raw.tenant.deleteMany({ where: { id: tenantId } });
     await prisma?.$disconnect();
@@ -341,5 +356,57 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
       ).toFixed(2),
       draft: Number(draft.total).toFixed(2),
     }).toEqual({ order: "120.00", draft: "120.00" });
+  }, 60_000);
+
+  it("W-1963 C3: a busy customer-credit lock answers the coded 503 at the door; the order, stop and request are unchanged", async () => {
+    const buyer = await raw.user.create({
+      data: {
+        email: `lim-${run}@example.test`,
+        username: `lim-${run}`,
+        role: "CUSTOMER",
+        tenantId,
+      },
+    });
+    userIds.push(buyer.id);
+    const limited = (
+      await raw.customer.create({
+        data: {
+          userId: buyer.id,
+          businessName: "Acme Limited",
+          contactName: "Tester",
+          tenantId,
+          creditLimit: "1000.00",
+        },
+      })
+    ).id;
+    const s = await seed({ batch: false, customer: limited });
+    const state = async () => ({
+      ...(await snapshot(s.orderId)),
+      stop: await raw.routeRunStop.findMany({
+        where: { routeRunId: { in: runIds } },
+        orderBy: { id: "asc" },
+      }),
+      cr: await raw.changeRequest.findUniqueOrThrow({ where: { id: s.crId } }),
+    });
+    const before = await state();
+    const holder = await pool.connect();
+    let err: any;
+    try {
+      await holder.query("SELECT pg_advisory_lock(hashtext('customer-credit'), hashtext($1))", [
+        `${tenantId}:${limited}`,
+      ]);
+      err = await approve(s.crId).catch((e) => e);
+    } finally {
+      await holder
+        .query("SELECT pg_advisory_unlock(hashtext('customer-credit'), hashtext($1))", [
+          `${tenantId}:${limited}`,
+        ])
+        .catch(() => undefined);
+      holder.release();
+    }
+    expect(err?.getStatus?.()).toBe(503);
+    expect(err?.getResponse?.()).toMatchObject({ code: "LOCK_UNAVAILABLE" });
+    expect(await state()).toEqual(before);
+    expect(before.cr.status).toBe("PENDING");
   }, 60_000);
 });

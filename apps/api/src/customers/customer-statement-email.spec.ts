@@ -3,7 +3,11 @@ import { ROLES_KEY } from "../auth/decorators/roles.decorator";
 import { CustomersController } from "./customers.controller";
 import { EMAIL_KINDS, EMAIL_KIND_AUDIENCE } from "../email/email-kinds";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { buildStatementEmail, sendCustomerStatementEmail } from "./customer-statement-email";
+import {
+  buildStatementEmail,
+  CustomerStatementEmailService,
+  sendCustomerStatementEmail,
+} from "./customer-statement-email";
 import { SendStatementEmailDto } from "./dto/send-statement-email.dto";
 import { validate } from "class-validator";
 import { plainToInstance } from "class-transformer";
@@ -198,6 +202,42 @@ describe("sendCustomerStatementEmail (SA-1078 PR-4)", () => {
     });
     const err = await sendCustomerStatementEmail(a.deps, "cust-1").catch((e) => e);
     expect(JSON.stringify(err.response)).toContain("550 mailbox full");
+  });
+
+  it("W-1986: a delivered send logs one contact for that customer; a failed send logs none; a log failure is not a send failure", async () => {
+    const a = arrange();
+    const onSent = jest.fn().mockResolvedValue(undefined);
+    await sendCustomerStatementEmail({ ...a.deps, onSent }, "cust-1");
+    expect(onSent).toHaveBeenCalledTimes(1);
+    expect(onSent).toHaveBeenCalledWith("cust-1");
+    const failed = arrange({ sendResult: { delivered: false, error: "550" } });
+    const never = jest.fn();
+    await expect(
+      sendCustomerStatementEmail({ ...failed.deps, onSent: never }, "cust-1"),
+    ).rejects.toBeDefined();
+    expect(never).not.toHaveBeenCalled();
+    const broken = jest.fn().mockRejectedValue(new Error("db down"));
+    await expect(
+      sendCustomerStatementEmail({ ...a.deps, onSent: broken }, "cust-1"),
+    ).resolves.toMatchObject({ success: true });
+  });
+
+  it("W-1986: the service logs an EMAIL contact 'Statement emailed' as the sending user, in the customer's tenant path", async () => {
+    const a = arrange();
+    const logContact = jest.fn().mockResolvedValue({});
+    const svc = new CustomerStatementEmailService(
+      a.deps.prisma,
+      a.deps.emailService,
+      a.deps.statementPdf,
+      a.deps.statementView,
+      { logContact } as never,
+    );
+    await svc.send("cust-1", undefined, {}, "u1");
+    expect(logContact).toHaveBeenCalledWith("u1", {
+      customerId: "cust-1",
+      channel: "EMAIL",
+      note: "Statement emailed",
+    });
   });
 
   it("E6: the delivery row is a CUSTOMER_STATEMENT on the Customer entity for the tenant", async () => {

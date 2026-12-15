@@ -1,10 +1,18 @@
-import { ConflictException, Logger } from "@nestjs/common";
+import { ConflictException, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { requestAuditActor } from "../audit/request-actor";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { assertAmbientTenant } from "../common/ambient-tenant";
-import { advisoryXactLock } from "../common/db-locks";
+import {
+  advisoryXactLock,
+  concurrentUpdateConflict,
+  isLockUnavailableError,
+  LockTimeoutError,
+  LockUnavailableError,
+  withAdvisoryLock,
+} from "../common/db-locks";
+import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
 import { txConflictState } from "../common/tx-retry";
 import { loadCreditExposure } from "../invoices/credit-exposure";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -371,14 +379,15 @@ export async function judgeCreditAt(
  *
  * ⚠ `block` cannot be stored yet (`CREDIT_LIMIT_MODE_WRITABLE`): the standing-order cron, reopen and Deliver again still
  * bypass this point (C4), and an OPERATOR-role `completeStop` marks orders DELIVERED ungated.
- * Known limit: the gate takes no customer lock, so two concurrent creates for one customer can both pass (C3).
+ * The gate itself takes no lock (it is the cheap early refusal). Under Block with a limit set, a write that passes it hands its
+ * caller a `CreditHold` (`p.lock`): the caller takes the customer-credit lock and judges again inside its own write (C3).
  */
 export async function judgeCreditPoint(
   site: CreditSiteName,
   deps: CreditEnforcementDeps,
   p: CreditPointParams & { tenantId: string | null | undefined },
 ): Promise<CreditVerdict> {
-  const { onWatch, ...facts } = p; // onWatch set: the caller records the hit; absent: recorded here against `excludeOrderId`
+  const { onWatch, lock, ...facts } = p; // onWatch set: the caller records the hit; absent: recorded here against `excludeOrderId`
   const row = siteRow(site);
   const tenantId = p.tenantId;
   if (!tenantId) return "allow";
@@ -394,7 +403,7 @@ export async function judgeCreditPoint(
     return "allow";
   }
   if (!creditSiteActs(site, check)) return "allow";
-  return judgeCreditAt(
+  const verdict = await judgeCreditAt(
     site,
     {
       db: deps.prisma.forTenant(),
@@ -406,6 +415,254 @@ export async function judgeCreditPoint(
     },
     facts,
   );
+  if (lock && creditLockApplies(site, check))
+    lock(creditHoldOf(site, deps, check, tenantId, facts));
+  return verdict;
+}
+
+// ─── The customer lock (C3) ───────────────────────────────────────────────────────────────────────
+
+/** How long a write waits for the customer-credit lock, both forms (the xact form's `lock_timeout` is the same 5 s). */
+export const CREDIT_LOCK_WAIT_MS = 5_000;
+
+/** The one key of the lock: a customer of a business. */
+const creditLockKey = (tenantId: string, customerId: string) => `${tenantId}:${customerId}`;
+
+/** The coded retryable 503 a busy lock answers, in both forms; nothing was saved. */
+export const creditLockBusy = () => new ServiceUnavailableException({ ...LOCK_UNAVAILABLE_BODY });
+
+/** Only a refusing site under Block holds the lock: every other mode (and unset) runs exactly the statements it ran before. */
+export function creditLockApplies(site: CreditSiteName, check: CreditCheck): boolean {
+  return creditModeOf(check) === "block" && siteRow(site).block === "refuse";
+}
+
+/** A customer with no limit is never judged, so it takes no lock. */
+async function hasCreditLimit(db: any, customerId: string): Promise<boolean> {
+  const row = await db.customer.findFirst({
+    where: { id: customerId },
+    select: { creditLimit: true },
+  });
+  return row?.creditLimit != null;
+}
+
+/** The customers whose xact lock each open transaction holds (read by `assertCreditKeyCurrent`; gone with the transaction). */
+const lockedIn = new WeakMap<object, Set<string>>();
+
+/**
+ * The transaction form (READ COMMITTED writes): `pg_advisory_xact_lock` on the customer, taken BEFORE any row lock and after the
+ * returns lock (callers: the lock order in db-locks.ts). A wait past `lock_timeout` is the coded 503. Returns whether it is held.
+ */
+export async function lockCreditInTx(
+  tx: any,
+  site: CreditSiteName,
+  check: CreditCheck,
+  { tenantId, customerId }: { tenantId?: string | null; customerId: string },
+): Promise<boolean> {
+  if (!tenantId || !creditLockApplies(site, check) || !(await hasCreditLimit(tx, customerId)))
+    return false;
+  try {
+    await advisoryXactLock(tx, "customer-credit", creditLockKey(tenantId, customerId));
+  } catch (e) {
+    throw isLockUnavailableError(e) ? creditLockBusy() : e;
+  }
+  const held = lockedIn.get(tx) ?? new Set<string>();
+  lockedIn.set(tx, held.add(customerId));
+  return true;
+}
+
+/**
+ * An edit took the lock for the customer it read before its transaction: after the Order row lock, the order must still belong
+ * to that customer. If a move committed in between, the lock guards the wrong customer: the retryable conflict, and the retry
+ * reads (and locks, and judges) the new one. Reads nothing when no lock was taken.
+ */
+export async function assertCreditKeyCurrent(tx: any, orderId: string, customerId: string) {
+  if (!lockedIn.get(tx)?.has(customerId)) return;
+  const row = await tx.order.findUnique({ where: { id: orderId }, select: { customerId: true } });
+  if (row && row.customerId !== customerId) throw concurrentUpdateConflict("CREDIT_CUSTOMER_MOVED");
+}
+
+/** Lock, then judge on the same transaction (L-301): the read that decides is taken after the lock, the write follows it. */
+export async function judgeCreditUnderLock(
+  tx: any,
+  site: CreditSiteName,
+  ctx: {
+    check: CreditCheck;
+    logger: CreditJudgeCtx["logger"];
+    tenantId: string | null | undefined;
+  },
+  facts: CreditFacts,
+): Promise<void> {
+  if (
+    !(await lockCreditInTx(tx, site, ctx.check, {
+      tenantId: ctx.tenantId,
+      customerId: facts.customerId,
+    }))
+  )
+    return;
+  await judgeCreditAt(
+    site,
+    { db: tx, check: ctx.check, logger: ctx.logger, tenantId: ctx.tenantId },
+    facts,
+  );
+}
+
+/**
+ * The session form (Serializable writes: a racing READ COMMITTED create is invisible to their snapshot, so the lock is taken
+ * BEFORE the transaction opens, around the whole attempt loop, and the judge reads fresh under it). Never call it from code
+ * that holds the xact form of the same key (they conflict; `order-lock-callers.guard.spec.ts` pins it).
+ */
+export async function underCreditSession<T>(
+  deps: CreditEnforcementDeps,
+  site: CreditSiteName,
+  check: CreditCheck,
+  tenantId: string,
+  facts: CreditFacts,
+  run: () => Promise<T>,
+): Promise<T> {
+  const db = deps.prisma.forTenant();
+  if (!creditLockApplies(site, check) || !(await hasCreditLimit(db, facts.customerId)))
+    return run();
+  try {
+    const held = await withAdvisoryLock(
+      {
+        family: "customer-credit",
+        key: creditLockKey(tenantId, facts.customerId),
+        mode: "wait",
+        waitMs: CREDIT_LOCK_WAIT_MS,
+      },
+      async () => {
+        await judgeCreditAt(site, { db, check, logger: deps.logger, tenantId }, facts);
+        return run();
+      },
+    );
+    if (held.acquired) return held.value;
+  } catch (e) {
+    if (!(e instanceof LockTimeoutError || e instanceof LockUnavailableError)) throw e;
+  }
+  throw creditLockBusy();
+}
+
+/** What Watch does at a site, used to look at an overrun without refusing it. */
+const WATCH_LOOK = { stored: "watch", applied: true, mode: "watch" } as const;
+
+/**
+ * After something that cannot be taken back (the invoice email went) only the write's OWN error may stop it. Any credit failure
+ * (mode, facts, limit, lock, judge, record) is "no verdict": one line (site, entity, tenant, error kind, no figures), and the
+ * write runs, exactly once. If it already started, its result or its error is final (a failed lock release after its success
+ * still returns the result). `credit` gets a once-only `run`.
+ */
+export async function afterDeliveryNoVerdict<T>(
+  deps: Pick<CreditEnforcementDeps, "logger">,
+  at: { site: CreditSiteName; entity?: CreditEntity; tenantId?: string | null },
+  run: () => Promise<T>,
+  credit: (once: () => Promise<T>) => Promise<T>,
+): Promise<T> {
+  const s: { ok?: { v: T }; err?: { e: unknown } } = {};
+  const once = async () => {
+    try {
+      return (s.ok = { v: await run() }).v;
+    } catch (e) {
+      s.err = { e };
+      throw e;
+    }
+  };
+  try {
+    return await credit(once);
+  } catch (e) {
+    if (s.err) throw s.err.e;
+    deps.logger.error(
+      `credit check failed after delivery, the write went ahead: site=${at.site} ` +
+        `entity=${at.entity ? `${at.entity.type}:${at.entity.id}` : "-"} tenant=${at.tenantId ?? "-"} error=${errorKindOf(e)}`,
+    );
+    return s.ok ? s.ok.v : once();
+  }
+}
+
+/**
+ * The session form for a write that runs AFTER something that cannot be taken back (the invoice email went): it never
+ * refuses for credit, and no credit failure stops it (`afterDeliveryNoVerdict`). Tries the lock; a busy lock, like a free one,
+ * still judges (as Watch would: silent, so no response block and the figures stay with the record), runs the write, then
+ * records a real overrun once (the record's own key). Not held across the email: the caller takes this only once it is delivered.
+ */
+export function underCreditAfterDelivery<T>(
+  deps: CreditEnforcementDeps,
+  site: CreditSiteName,
+  check: CreditCheck,
+  tenantId: string,
+  facts: CreditFacts,
+  run: () => Promise<T>,
+): Promise<T> {
+  return afterDeliveryNoVerdict(
+    deps,
+    { site, entity: facts.entity, tenantId },
+    run,
+    async (once) => {
+      const db = deps.prisma.forTenant();
+      if (!creditLockApplies(site, check) || !(await hasCreditLimit(db, facts.customerId)))
+        return once();
+      const seen: { hit?: CreditWatchHit; started?: boolean } = {};
+      const judge = () =>
+        judgeCreditAt(
+          site,
+          {
+            db,
+            check: WATCH_LOOK,
+            logger: deps.logger,
+            tenantId,
+            silent: true,
+            onWatch: (h) => (seen.hit = h),
+          },
+          facts,
+        );
+      let out: { value: T } | undefined;
+      try {
+        const key = creditLockKey(tenantId, facts.customerId);
+        const held = await withAdvisoryLock(
+          { family: "customer-credit", key, mode: "wait", waitMs: CREDIT_LOCK_WAIT_MS },
+          async () => {
+            await judge();
+            seen.started = true;
+            return once();
+          },
+        );
+        if (held.acquired) out = { value: held.value };
+      } catch (e) {
+        if (seen.started || !(e instanceof LockTimeoutError || e instanceof LockUnavailableError))
+          throw e;
+      }
+      if (!out) {
+        await judge(); // no verdict under the lock, but a real overrun is still recorded
+        out = { value: await once() };
+      }
+      await recordCreditWatch(deps.prisma, seen.hit, seen.hit?.entity, { bestEffort: true });
+      return out.value;
+    },
+  );
+}
+
+/** What a site that passed its gate under Block is handed: the two forms of the lock, bound to its facts. */
+export interface CreditHold {
+  /** In the write's own transaction: lock, then judge on it. */
+  inTx(tx: unknown): Promise<void>;
+  /** Around a Serializable write: lock, judge fresh, then run it. */
+  session<T>(run: () => Promise<T>): Promise<T>;
+}
+
+/** The hold of a write, or its plain run when no gate handed one. */
+export const underHold = <T>(hold: CreditHold | undefined, run: () => Promise<T>): Promise<T> =>
+  hold ? hold.session(run) : run();
+
+function creditHoldOf(
+  site: CreditSiteName,
+  deps: CreditEnforcementDeps,
+  check: CreditCheck,
+  tenantId: string,
+  facts: CreditFacts,
+): CreditHold {
+  return {
+    inTx: (tx) => judgeCreditUnderLock(tx, site, { check, logger: deps.logger, tenantId }, facts),
+    session: (run) => underCreditSession(deps, site, check, tenantId, facts, run),
+  };
 }
 
 // ─── The Watch record ─────────────────────────────────────────────────────────────────────────────

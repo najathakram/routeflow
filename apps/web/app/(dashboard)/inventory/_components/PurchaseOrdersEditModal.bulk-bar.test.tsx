@@ -1,14 +1,21 @@
 /**
  * W-1991 PR3a: the bulk bar on the purchase order lines while editing (selection, Set quantity, Remove, Clear).
- * No money here: cost actions are PR3b.
+ * PR3b adds the cost actions (Set cost, Change cost by %), at the bottom: money, 4 dp via roundUnitCost.
  */
 import * as React from "react";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import { PurchaseOrdersEditModal } from "./PurchaseOrdersEditModal";
 import { PurchaseOrderReadOnlyLines } from "./PurchaseOrderReadOnlyLines";
 import type { PurchaseOrder } from "./purchase-orders-shared";
-import { bulkRemove, bulkSetQuantity, type EditLine } from "./purchase-orders-edit";
-import { unitWords } from "@routeflow/pricing";
+import {
+  bulkChangeCost,
+  bulkRemove,
+  bulkSetCost,
+  bulkSetQuantity,
+  MAX_COST,
+  type EditLine,
+} from "./purchase-orders-edit";
+import { roundUnitCost, unitWords } from "@routeflow/pricing";
 
 const UW = unitWords();
 
@@ -381,5 +388,191 @@ describe("the four skip sentences read right at 1 and at 2", () => {
   it.each(cases)("%s", (_n, run, why) => {
     expect(run(1).skipped).toEqual([`1 line skipped: ${why}.`]);
     expect(run(2).skipped).toEqual([`2 lines skipped: ${why}.`]);
+  });
+});
+
+describe("cost actions on the bulk bar (W-1991 PR3b)", () => {
+  const costs = () =>
+    screen.getAllByLabelText(/^Cost per /).map((c) => (c as HTMLInputElement).value);
+  const act = (button: string, label: string, value: string, apply = true) => {
+    const opener = within(bar()).getByRole("button", { name: button });
+    if (opener.getAttribute("aria-expanded") !== "true") fireEvent.click(opener);
+    fireEvent.change(within(bar()).getByLabelText(label), { target: { value } });
+    if (apply) fireEvent.click(within(bar()).getByRole("button", { name: "Apply" }));
+  };
+  const setCostTo = (v: string, apply = true) => act("Set cost", "Cost", v, apply);
+  const byPercent = (v: string, apply = true) => act("Change cost by %", "Percent", v, apply);
+  // a stored line always reads back a cost (a blank one is 0), so a line with NO cost is one the operator cleared
+  const clearCost = (n: number) =>
+    fireEvent.change(screen.getAllByLabelText(/^Cost per /)[n - 1], { target: { value: "" } });
+  const priced = (id: string, unitCost: string) => ({ ...item(id), unitCost });
+  const line = (over: Partial<EditLine> = {}): EditLine => ({
+    id: "x",
+    productId: "p1",
+    qty: "10",
+    unitCost: "3",
+    boxes: "",
+    pieces: "",
+    received: 0,
+    ...over,
+  });
+  const all = (n: number) => new Set(Array.from({ length: n }, (_, i) => i));
+
+  it("a piece cost of 0.0833 plus 10% is 0.0916, at 4 dp", () => {
+    open(withItems([priced("i1", "0.0833")]));
+    pick(1);
+    byPercent("10");
+    expect(costs()).toEqual(["0.0916"]);
+  });
+
+  it("a 4 dp cost keeps its 4 dp through two percent changes (no drift to 2 dp)", () => {
+    const up = roundUnitCost(1.2345 * 1.1);
+    const down = roundUnitCost(up * 0.9);
+    expect([up, down]).toEqual([1.358, 1.2222]);
+    open(withItems([priced("i1", "1.2345")]));
+    pick(1);
+    byPercent("10");
+    expect(costs()).toEqual([String(up)]);
+    byPercent("-10");
+    expect(costs()).toEqual([String(down)]);
+  });
+
+  it("a boxed line changes its CASE cost, a per-piece line its piece cost; Save sends both", () => {
+    open(withItems([priced("i1", "0.5"), boxedItem("b1", { unitCost: "0.5" })]));
+    fireEvent.click(screen.getByLabelText("Select all"));
+    byPercent("10");
+    expect(costs()).toEqual(["0.55", "13.2"]);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const [piece, boxed] = mockMutate.mock.calls[0][0].items;
+    expect(piece.unitCost).toBe(0.55);
+    expect(boxed).toMatchObject({ packSize: 24, caseCost: 13.2, cases: 2, loosePieces: 0 });
+  });
+
+  it("minus 100 percent makes the cost 0; minus 101 is refused and changes nothing", () => {
+    open(withItems([priced("i1", "3")]));
+    pick(1);
+    byPercent("-101");
+    expect(costs()).toEqual(["3"]);
+    expect(screen.getByText("Enter a percent of -100 or more.")).toBeInTheDocument();
+    byPercent("-100");
+    expect(costs()).toEqual(["0"]);
+  });
+
+  it("a result over the cost maximum is skipped and counted, at 1 and at 2", () => {
+    const why = "the new cost would be outside 0 to 999,999";
+    open(withItems([priced("i1", "600000"), priced("i2", "3")]));
+    pick(1);
+    pick(2);
+    byPercent("100");
+    expect(costs()).toEqual(["600000", "6"]);
+    expect(screen.getByText(`1 line skipped: ${why}.`)).toBeInTheDocument();
+    for (const n of [1, 2]) {
+      const done = bulkChangeCost(
+        Array.from({ length: n }, () => line({ unitCost: "600000" })),
+        all(n),
+        100,
+      );
+      expect(done.skipped).toEqual([`${n} line${n > 1 ? "s" : ""} skipped: ${why}.`]);
+    }
+  });
+
+  it("a line with no cost is skipped and counted, at 1 and at 2", () => {
+    const why = "a line with no cost can't be changed by a percent";
+    open(withItems([priced("i1", "5"), priced("i2", "3")]));
+    clearCost(1);
+    pick(1);
+    pick(2);
+    byPercent("10");
+    expect(costs()).toEqual(["", "3.3"]);
+    expect(screen.getByText(`1 line skipped: ${why}.`)).toBeInTheDocument();
+    for (const [n, cost] of [
+      [1, ""],
+      [2, "abc"],
+    ] as const) {
+      const done = bulkChangeCost(
+        Array.from({ length: n }, () => line({ unitCost: cost })),
+        all(n),
+        10,
+      );
+      expect(done.skipped).toEqual([`${n} line${n > 1 ? "s" : ""} skipped: ${why}.`]);
+      expect(done.lines.map((l) => l.unitCost)).toEqual(Array(n).fill(cost));
+    }
+    expect(bulkChangeCost([line({ unitCost: "  " })], all(1), 10).skipped).toHaveLength(1);
+  });
+
+  it("Set cost stores the number as typed on a boxed line (case cost) and a piece line", () => {
+    open(withItems([item("i1"), boxedItem("b1")]));
+    fireEvent.click(screen.getByLabelText("Select all"));
+    setCostTo("4.25");
+    expect(costs()).toEqual(["4.25", "4.25"]);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const [piece, boxed] = mockMutate.mock.calls[0][0].items;
+    expect(piece.unitCost).toBe(4.25);
+    expect(boxed.caseCost).toBe(4.25);
+  });
+
+  it("Set cost refuses a blank, a negative and a value over the maximum, and accepts the edges", () => {
+    open(withItems([priced("i1", "3")]));
+    pick(1);
+    for (const bad of ["", "-1", String(MAX_COST + 1)]) {
+      setCostTo(bad);
+      expect(costs()).toEqual(["3"]);
+      expect(screen.getByText("Enter a cost from 0 to 999,999.")).toBeInTheDocument();
+    }
+    setCostTo("0");
+    expect(costs()).toEqual(["0"]);
+    setCostTo(String(MAX_COST));
+    expect(costs()).toEqual([String(MAX_COST)]);
+    expect(MAX_COST).toBe(999_999);
+  });
+
+  it("the helpers never store a cost outside the range, even if called with one", () => {
+    expect(bulkSetCost([line()], all(1), -0.01).lines[0].unitCost).toBe("3");
+    expect(bulkSetCost([line()], all(1), MAX_COST + 1).lines[0].unitCost).toBe("3");
+    expect(bulkSetCost([line()], all(1), NaN).lines[0].unitCost).toBe("3");
+    expect(bulkChangeCost([line()], all(1), -101).lines[0].unitCost).toBe("3");
+    // a below -100 percent would turn a negative cost positive: the helper leaves it alone
+    expect(bulkChangeCost([line({ unitCost: "-5" })], all(1), -101).lines[0].unitCost).toBe("-5");
+    expect(bulkChangeCost([line(), line()], new Set([1]), 10).lines[0].unitCost).toBe("3");
+  });
+
+  it("shows each picked line's cost now and after, before Apply, and changes nothing yet", () => {
+    open(withItems([priced("i1", "3"), boxedItem("b1", { unitCost: "0.5" }), priced("i3", "5")]));
+    clearCost(3);
+    fireEvent.click(screen.getByLabelText("Select all"));
+    byPercent("10", false);
+    expect(within(bar()).getByText("Line 1: now 3, after 3.3")).toBeInTheDocument();
+    expect(within(bar()).getByText("Line 2: now 12, after 13.2")).toBeInTheDocument();
+    expect(within(bar()).getByText("Line 3: no cost, skipped")).toBeInTheDocument();
+    expect(costs()).toEqual(["3", "12", ""]);
+    fireEvent.click(within(bar()).getByRole("button", { name: "Set cost" }));
+    fireEvent.change(within(bar()).getByLabelText("Cost"), { target: { value: "4.25" } });
+    expect(within(bar()).getByText("Line 3: now no cost, after 4.25")).toBeInTheDocument();
+    expect(costs()).toEqual(["3", "12", ""]);
+  });
+
+  it("shows no before/after until the typed value is one the action accepts", () => {
+    open(withItems([priced("i1", "3")]));
+    pick(1);
+    byPercent("-101", false);
+    expect(within(bar()).queryByText(/^Line 1:/)).toBeNull();
+  });
+
+  it("a cost action marks the form unsaved: Escape asks Discard your changes?", () => {
+    const onClose = open(make());
+    pick(1);
+    setCostTo("4.25");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getByText("Discard your changes?")).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("the bar says a boxed line takes the cost of a whole box, as the Cost box's description", () => {
+    open(withItems([item("i1"), boxedItem("b1")]));
+    pick(2);
+    fireEvent.click(within(bar()).getByRole("button", { name: "Set cost" }));
+    expect(within(bar()).getByLabelText("Cost")).toHaveAccessibleDescription(
+      "Boxed lines take this as the cost of a whole box.",
+    );
   });
 });

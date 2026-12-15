@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { billableDeliveredQty } from "@routeflow/pricing";
 import type { TxOrClient } from "../prisma/prisma.service";
 import { DELIVERY_EVIDENCE_TYPES } from "./delivery-evidence";
 
@@ -170,8 +171,9 @@ export function deliveredQtyFromBasis(
   li: { id: string; qty: unknown; deliveredQty?: unknown },
   basis: DeliveredBasis,
 ): number {
-  const qty = Number(li.qty ?? 0);
   const own = basis.byLineId.get(li.id);
-  const delivered = own !== undefined ? own : Number(li.deliveredQty ?? 0);
-  return Math.max(0, Math.min(qty, delivered));
+  return billableDeliveredQty(
+    li.qty as number,
+    own !== undefined ? own : (li.deliveredQty as number),
+  );
 }

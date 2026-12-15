@@ -60,6 +60,7 @@
 - `apps/web/lib/api/packing-slip-setting.ts`: `PACKING_SLIP_POLICY_KEY`, `type PackingSlipMode`, `PACKING_SLIP_REASON`, `packingSlipMode(res)`, `usePackingSlipMode()`, `useSetPackingSlipMode()`
 - `apps/web/lib/api/payment-by-key.ts`: `resolvePaymentByKey(key)`
 - `apps/web/lib/api/payment-due.ts`: `paymentDuePollMs(view, search)`, `usePaymentDue(options?)`, `isCheckoutAlreadyOpen(err)`, `safeCheckoutUrl(url)`, `usePayPaymentDue()`
+- `apps/web/lib/api/payment-methods-setting.ts`: `PAYMENT_METHODS_POLICY_KEY`, `DEFAULT_PAYMENT_METHOD_POLICY_KEY`, `PAYMENT_METHODS_REASON`, `paymentMethodsSetting(res)`, `usePaymentMethodsSetting()`, `type PaymentMethodsChange`, `useSetPaymentMethodsSetting()`
 - `apps/web/lib/api/payment-methods.ts`: `PAYMENT_METHODS_QUERY_KEY`, `usePaymentMethods()`
 - `apps/web/lib/api/payment-preview.ts`: `interface PaymentPreviewRequest`, `paymentPreviewKey(req)`, `usePaymentPreview(req, opts)`, `isPlanConflict(err)`, `useRedrawFromConflict()`, `allocationsOfPlan(plan)`
 - `apps/web/lib/api/payment-requests.ts`: `type PaymentRequestKind`, `type PaymentRequestStatus`, `interface AllocationPreviewLine`, `interface PaymentRequest`, `interface ApprovePaymentRequestResult`, `usePaymentRequests(status?)`, `useApprovePaymentRequest()`, `useRejectPaymentRequest()`
@@ -83,7 +84,7 @@
 - `apps/web/lib/api/promotions.ts`: `type PromotionType`, `type PromotionScope`, `interface Promotion`, `interface PromotionInput`, `usePromotions()`, `usePromotion(id)`, `useCreatePromotion()`, `useUpdatePromotion()`, `useSetPromotionActive()`, `useDeletePromotion()`, `type PromotionStatus`, `promotionStatus(p, now)`, `promotionRuleLabel(p)`
 - `apps/web/lib/api/ready-for-pickup.ts`: `type ReadyForPickupVars`, `useReadyForPickup()`, `useReadyForPickupRecord(orderId, enabled)`
 - `apps/web/lib/api/receipts.ts`: `sendOrderReceiptEmail(orderId, to)`
-- `apps/web/lib/api/refunds.ts`: `interface PayOutBody`, `usePayOutRefund()`, `useMayRefundMoney()`
+- `apps/web/lib/api/refunds.ts`: `interface PayOutBody`, `usePayOutRefund()`, `useMayRefundMoney()`, `useMoneyTabRefund(a)`, `useRefundSheetState()`
 - `apps/web/lib/api/remittance.ts`: `interface RemittanceConfig`, `useRemittanceConfig()`, `useUpdateRemittanceConfig()`
 - `apps/web/lib/api/restriction-warning.ts`: `RESTRICTION_COPY`, `parseRestrictionWarning(err)`, `parseRestrictionHardBlock(err)`, `interface BlockRow`, `interface RuleRow`, `lineRuleRows(rules)`, `driverBlockRows(ruleLines)`, `isRepeatWarning(sentHash, nextHash)`, `interface ReasonCheck`, `checkOverrideReason(raw)`, `buildAck(warning, reason)`, `type IdWithAck`, `mergeAck(payload, ack)`, `splitIdAck(v)`, `ruleText(rule)`, `{REMEDY_COPY, customerStateFix, remedyActions, CustomerStateFix, RemedyAction} from @routeflow/types/api/restrictions`
 - `apps/web/lib/api/restrictions-admin-write.ts`: `useCreateRestriction()`, `useLiftRestriction()`, `useAddRuleTargets()`, `useRemoveRuleTargets()`, `useRuleEditPreview()`, `useEditRule()`

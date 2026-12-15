@@ -3306,16 +3306,17 @@ export class InventoryService {
         averageCost: true,
         standardCost: true,
         costingMethod: true,
+        unitsPerBox: true,
       },
     });
 
     let totalValue = 0;
-    const missingCostProducts: { id: string; name: string }[] = [];
+    const missingCostProducts: { id: string; name: string; unitsPerBox: number | null }[] = [];
     for (const p of products) {
       // Same effective-cost rule as getStockOverview so the two money surfaces reconcile.
       const { value } = this.effectiveValue(p);
       if (value == null) {
-        missingCostProducts.push({ id: p.id, name: p.name });
+        missingCostProducts.push({ id: p.id, name: p.name, unitsPerBox: p.unitsPerBox ?? null });
         continue;
       }
       totalValue += value;

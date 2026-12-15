@@ -52,6 +52,16 @@ for (const c of DATA.cases) {
   );
 }
 
+// W-2154: "#N@head" is the symbolic current head, written instead of a sha that goes stale; a ready claim on it is checked.
+{
+  const c = { now: "2026-10-28T05:05:00Z" };
+  const hitsFor = (m) => checkFacts(m, fixtureSources(DATA, c)).hits.map((h) => [h.kind, h.token]);
+  check("#N@head ready with no CI is a ready hit", hitsFor("Lead: #3838@head ready"), [
+    ["ready", "#3838"],
+  ]);
+  check("#N@head ready with green CI passes", hitsFor("Lead: #3840@head ready"), []);
+}
+
 // gh exits 1 when one number does not exist but still returns the others: that answer is used (code review M1).
 {
   const partial = JSON.stringify({

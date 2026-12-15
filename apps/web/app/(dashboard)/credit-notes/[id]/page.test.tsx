@@ -86,6 +86,103 @@ const backedBy = (kind: "INLINE" | "STANDARD") => ({
   backingReturn: { id: "ret-7", returnNumber: "RET-7", kind, status: "REFUNDED" },
 });
 
+describe("Credit memo page, refund history (SA-1552 PR5)", () => {
+  beforeEach(() => {
+    mockPending = false;
+    mockPreview = undefined;
+    seedSession("OPERATOR");
+  });
+  afterEach(() => {
+    mockCn = baseCn;
+    seedSession(null);
+  });
+
+  it("a payout reads 'Paid out' apart from 'Applied', Remaining is right, and each refund is one line", async () => {
+    mockCn = {
+      ...baseCn,
+      amount: 100,
+      amountUsed: 70, // the writer counts the payout here
+      amountApplied: 30,
+      paidOut: 40,
+      refunds: [
+        {
+          id: "r1",
+          status: "PAID",
+          amount: 40,
+          tender: "CHECK",
+          reference: "1042",
+          at: "2026-12-14T15:00:00.000Z",
+          by: "Pat",
+        },
+      ],
+    };
+    renderWithProviders(<CreditNoteDetailPage />);
+    const summary = (await screen.findByText("Summary")).closest("div")!.parentElement!;
+    const row = (label: string) => within(summary).getByText(label).parentElement!;
+    expect(row("Applied")).toHaveTextContent("$30.00");
+    expect(row("Refunded")).toHaveTextContent("$40.00");
+    expect(row("Remaining")).toHaveTextContent("$30.00");
+    expect(within(summary).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(summary).getByRole("listitem")).toHaveTextContent(
+      /^Refunded \$40\.00 by check 1042 \u00b7 Pat/,
+    );
+  });
+
+  it("a memo with no refunds shows what it showed before: no 'Paid out' row, no lines", async () => {
+    mockCn = { ...baseCn, amountUsed: 25 };
+    renderWithProviders(<CreditNoteDetailPage />);
+    await screen.findByText("Summary");
+    expect(screen.queryByText("Refunded")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Refunds" })).toBeNull();
+    expect(screen.getByText("Applied").parentElement).toHaveTextContent("$25.00");
+  });
+
+  it("partly applied and partly refunded says both; fully refunded has its own badge word", async () => {
+    mockCn = {
+      ...baseCn,
+      status: "APPLIED",
+      amount: 100,
+      amountUsed: 100,
+      amountApplied: 60,
+      paidOut: 40,
+      refunds: [],
+    };
+    const view = renderWithProviders(<CreditNoteDetailPage />);
+    expect(
+      await screen.findByText("This credit memo has been used: $60.00 applied, $40.00 refunded."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Refunded", { selector: "span" })).toBeNull();
+    view.unmount();
+    mockCn = {
+      ...baseCn,
+      status: "APPLIED",
+      amount: 40,
+      amountUsed: 40,
+      amountApplied: 0,
+      paidOut: 40,
+      refunds: [],
+    };
+    renderWithProviders(<CreditNoteDetailPage />);
+    expect(await screen.findByText("This credit memo has been refunded.")).toBeInTheDocument();
+    expect(screen.getAllByText("Refunded").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Applied", { selector: "span" })).toBeNull();
+  });
+
+  it("a memo paid out in full says so, not 'applied'", async () => {
+    mockCn = {
+      ...baseCn,
+      status: "APPLIED",
+      amount: 40,
+      amountUsed: 40,
+      amountApplied: 0,
+      paidOut: 40,
+      refunds: [],
+    };
+    renderWithProviders(<CreditNoteDetailPage />);
+    expect(await screen.findByText("This credit memo has been refunded.")).toBeInTheDocument();
+  });
+});
+
 describe("Credit memo page, return-backed (B1660 PR-1)", () => {
   beforeEach(() => {
     mockPending = false;
@@ -182,7 +279,7 @@ describe("Credit memo page, return-backed (B1660 PR-1)", () => {
       renderWithProviders(<CreditNoteDetailPage />);
       await userEvent.click(await screen.findByRole("button", { name: "Refund" }));
       expect(screen.getByLabelText("Amount ($)")).toHaveValue(15);
-      expect(screen.getByRole("button", { name: /^Pay \$15.00/ })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Refund \$15.00/ })).toBeInTheDocument();
       expect(screen.queryByText(/credit note/i)).not.toBeInTheDocument();
     });
     it.each(["DRIVER", "CUSTOMER"] as const)("%s never sees Refund", async (role) => {

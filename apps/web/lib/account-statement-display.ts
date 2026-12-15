@@ -19,6 +19,7 @@ export const STATEMENT_COPY = {
   waitingToClear: "Waiting to clear",
   openInvoices: "Open invoices",
   recentPayments: "Paid in the last 30 days",
+  recentRefunds: "Refunded in the last 30 days",
   credits: "Credits",
   noOpenInvoices: "No open invoices",
   notSentYet: "Not sent yet",

@@ -146,8 +146,9 @@ import {
   takesNeverBilledFirst,
   neverDeliveredMessage,
   splitReturnItems,
+  overDeliveryLeft,
 } from "./never-billed-split";
-import { freezeFromGap, readNeverBilledGap } from "./never-billed-gap";
+import { freezeFromGap, gapFactorOf, readNeverBilledGap } from "./never-billed-gap";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
 import {
   CHARGE_ITEM_SELECT,
@@ -1066,15 +1067,23 @@ export class ReturnsService {
       select: PACK_LINE_SELECT,
     });
     const gone = noLiveLineProducts(rawLines ?? []);
-    const scope = droppedOnly ? ret.items.filter((it) => gone.has(it.productId)) : ret.items;
-    if (scope.length === 0) return ret.items;
     // F8: the ONE read of the order's gap, shared with the INLINE capture (`readNeverBilledGap`): the delivered basis, the
     // creditable invoices, the B1531 shelf gap, and the splits other live returns of either door froze (not this one's own).
     const gap = await readNeverBilledGap(tx, orderId, { excludeReturnId: ret.id, lines: rawLines });
+    const over = overDeliveryLeft(
+      rawLines ?? [],
+      gap.others,
+      (p) => gapFactorOf(gap, p),
+      gap.basis,
+    );
+    const scope = droppedOnly
+      ? ret.items.filter((it) => gone.has(it.productId) || (over.get(it.productId) ?? 0) > 0)
+      : ret.items;
+    if (scope.length === 0) return ret.items;
     if (droppedOnly)
       for (const productId of [...gap.offLine.keys()])
         if (!gone.has(productId)) gap.offLine.delete(productId);
-    const frozen = freezeFromGap(gap, scope);
+    const frozen = freezeFromGap(gap, scope, droppedOnly);
     // B1531b F3b: a product with no live line is wholly never billed or refused, so no billed piece of it reaches the
     // LINE_UNIT reversal. The throw rolls the claim back: the return stays as it was, stock +0.
     for (const it of scope) {

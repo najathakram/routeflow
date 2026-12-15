@@ -310,6 +310,7 @@ describe("PickupCompleteService.complete", () => {
           silent: true, // I-120 rule 5
           creditPaidNow: expect.any(Function), // I-120 rule 6: the till tender nets the delivery gate
           requireInvoiceInStep: true, // B1659 (F3): judged in the status transaction, before the write
+          handOver: true, // W-2168
         });
         expect(decrementStockForSale).not.toHaveBeenCalled();
         expect(send).toHaveBeenCalledWith("inv-1", { suppressNotify: true }); // I-120: quiet for everyone
@@ -1075,6 +1076,14 @@ describe("PickupCompleteService.complete", () => {
         invoices.push(inv("inv-1", 37.25));
       });
       const res = await run(cash());
+      expect(mockSettle).toHaveBeenCalledWith(
+        expect.anything(),
+        "ord-1",
+        expect.anything(),
+        "delivered",
+        false,
+        true,
+      ); // W-2168 handOver
       expect(mockSettle).toHaveBeenCalledTimes(1);
       expect(recordPayment).toHaveBeenCalledWith(
         "inv-1",

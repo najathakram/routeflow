@@ -10,8 +10,14 @@ import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useAuth } from "@/lib/auth-context";
 import { useFollowUpWorklist } from "@/lib/api/follow-up";
 import type { FollowUpRow } from "@routeflow/types/api/follow-up";
+import type { ContactChannelValue } from "@routeflow/types/api/enums";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
-import { useTenantToday } from "@/lib/tenant-timezone";
+import {
+  tenantDateOf,
+  tenantTodayIso,
+  useTenantTimeZone,
+  useTenantToday,
+} from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
 import { DisputeLine, FollowUpDispute } from "./follow-up-dispute";
@@ -43,6 +49,7 @@ interface Row {
   promise: FollowUpRow["promise"];
   dispute: FollowUpRow["dispute"];
   collectorUserId: string | null;
+  lastContact: FollowUpRow["lastContact"];
   overdue: { label: string; className: string } | null;
 }
 
@@ -61,21 +68,115 @@ function readBatch(userId: string): number {
   return (FOLLOW_UP_BATCHES as readonly number[]).includes(kept) ? kept : DEFAULT_BATCH;
 }
 
-function ReminderButton({ invoice }: { invoice: { id: string; invoiceNumber: string } }) {
+/** W-1986: a customer contacted within this many days is warned about before another touch. */
+export const DUPLICATE_OUTREACH_DAYS = 3;
+const CHANNEL_WORD: Record<ContactChannelValue, string> = {
+  CALL: "call",
+  EMAIL: "email",
+  SMS: "text",
+  VISIT: "visit",
+};
+
+/** The calendar days between two YYYY-MM-DD days. */
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/**
+ * "Pat contacted this customer 2 days ago (email)." when the contact is inside the 72 hours, else null (never
+ * contacted = no warning). The words count the tenant's calendar days (yesterday evening is "1 day ago" this morning).
+ */
+export function recentContactLine(
+  last: FollowUpRow["lastContact"],
+  ctx: { zone?: string; today?: string; userId?: string; now?: number } = {},
+): string | null {
+  if (!last) return null;
+  const now = ctx.now ?? Date.now();
+  if (now - new Date(last.at).getTime() >= DUPLICATE_OUTREACH_DAYS * 86_400_000) return null;
+  const days = Math.max(
+    0,
+    daysBetween(
+      tenantDateOf(last.at, ctx.zone),
+      ctx.today ?? tenantTodayIso(ctx.zone, new Date(now)),
+    ),
+  );
+  const when = days === 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
+  const how = last.channel ? ` (${CHANNEL_WORD[last.channel]})` : "";
+  const who = ctx.userId && last.byId === ctx.userId ? "You" : (last.by ?? "Former staff");
+  return `${who} contacted this customer ${when}${how}.`;
+}
+
+function ReminderButton({
+  invoice,
+  lastContact = null,
+}: {
+  invoice: { id: string; invoiceNumber: string };
+  lastContact?: FollowUpRow["lastContact"];
+}) {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const zone = useTenantTimeZone();
+  const today = useTenantToday();
   const send = useSendInvoiceReminder();
+  const [confirming, setConfirming] = React.useState(false);
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  const sendRef = React.useRef<HTMLButtonElement>(null);
+  const returnFocus = React.useRef(false);
+  const warning = recentContactLine(lastContact, { zone, today, userId: user?.id });
+  // Focus follows the choice: Cancel when the warning opens, the Send reminder button when it closes by Cancel.
+  React.useEffect(() => {
+    if (confirming) cancelRef.current?.focus();
+    else if (returnFocus.current) {
+      returnFocus.current = false;
+      sendRef.current?.focus();
+    }
+  }, [confirming]);
+  const cancel = () => {
+    returnFocus.current = true;
+    setConfirming(false);
+  };
+  const go = () => {
+    setConfirming(false);
+    send.mutate(
+      { id: invoice.id },
+      { onSuccess: () => toast({ title: "Reminder sent.", variant: "success" }) },
+    );
+  };
+  if (confirming && warning)
+    return (
+      <span
+        className="inline-flex flex-wrap items-center justify-end gap-2"
+        onKeyDown={(e) => e.key === "Escape" && cancel()}
+      >
+        <span role="alert" className="w-full text-xs text-navy/70">
+          {warning}
+        </span>
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-label={`Contact anyway for ${invoice.invoiceNumber}`}
+          onClick={go}
+        >
+          Contact anyway
+        </Button>
+        <Button
+          ref={cancelRef}
+          variant="ghost"
+          size="sm"
+          aria-label={`Cancel reminder for ${invoice.invoiceNumber}`}
+          onClick={cancel}
+        >
+          Cancel
+        </Button>
+      </span>
+    );
   return (
     <Button
+      ref={sendRef}
       variant="secondary"
       size="sm"
       disabled={send.isPending}
       aria-label={`Send reminder for ${invoice.invoiceNumber}`}
-      onClick={() =>
-        send.mutate(
-          { id: invoice.id },
-          { onSuccess: () => toast({ title: "Reminder sent.", variant: "success" }) },
-        )
-      }
+      onClick={() => (warning ? setConfirming(true) : go())}
     >
       Send reminder
     </Button>
@@ -143,6 +244,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           promise: r.promise ?? null,
           dispute: r.dispute ?? null,
           collectorUserId: r.collectorUserId ?? null,
+          lastContact: r.lastContact ?? null,
           overdue: { label: view.label, className: INVOICE_STATUS_TEXT_CLASS[view.tone] },
         };
       })
@@ -164,6 +266,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           collectorUserId:
             (inv.customer as { collectionState?: { collectorUserId: string | null } } | undefined)
               ?.collectionState?.collectorUserId ?? null,
+          lastContact: null,
           overdue:
             view.tone === "danger"
               ? { label: view.label, className: INVOICE_STATUS_TEXT_CLASS.danger }
@@ -347,7 +450,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     <DisputeLine dispute={row.dispute} />
                   </td>
                   <td className="space-x-2 text-right">
-                    {!isDisputedLens && !row.dispute && <ReminderButton invoice={row} />}
+                    {!isDisputedLens && !row.dispute && (
+                      <ReminderButton invoice={row} lastContact={row.lastContact} />
+                    )}
                     {canChase && (
                       <FollowUpAnswer
                         target={{
@@ -426,7 +531,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                   {row.overdue?.label ?? fmtCalendarDate(row.dueDate)}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {!isDisputedLens && !row.dispute && <ReminderButton invoice={row} />}
+                  {!isDisputedLens && !row.dispute && (
+                    <ReminderButton invoice={row} lastContact={row.lastContact} />
+                  )}
                   {canChase && (
                     <FollowUpAnswer
                       target={{

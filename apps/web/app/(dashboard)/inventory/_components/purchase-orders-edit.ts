@@ -31,7 +31,7 @@ import {
 const MAX_LINES = 200;
 export const MIN_QTY = 0.001;
 export const MAX_QTY = 9_999_999;
-const MAX_COST = 999_999;
+export const MAX_COST = 999_999;
 /** qtyOrdered is Decimal(10,3) — the DTO refuses more than 3 decimals. */
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -261,6 +261,62 @@ export function bulkSetQuantity(
     .filter((k) => hit[k])
     .map((k) => skippedSentence(hit[k], why[k]));
   return { lines: next, skipped };
+}
+
+/** A cost the editor accepts: a real number from 0 to the DTO's maximum. */
+export const costInRange = (n: number) => n >= 0 && n <= MAX_COST;
+
+/**
+ * W-1991 PR3b: one cost as typed on the picked lines, in each line's own unit (a boxed line's cost per box, a
+ * per-piece line's piece cost): no box/piece conversion here, `buildUpdateItems` does that at Save.
+ */
+export function bulkSetCost(
+  lines: EditLine[],
+  picked: ReadonlySet<number>,
+  cost: number,
+): BulkResult {
+  if (!costInRange(cost)) return { lines, skipped: [] };
+  return {
+    lines: lines.map((l, i) => (picked.has(i) ? { ...l, unitCost: String(cost) } : l)),
+    skipped: [],
+  };
+}
+
+/**
+ * W-1991 PR3b: the picked lines' cost moved by a percent, 4 dp via `roundUnitCost` (a stored cost has 4 dp; the
+ * 2 dp `roundMoney` would round a piece cost of 0.0916 to 0.09), on the line's own cost unit. A line with no cost,
+ * or whose result is out of range, stays as it is and is counted.
+ */
+export function bulkChangeCost(
+  lines: EditLine[],
+  picked: ReadonlySet<number>,
+  percent: number,
+): BulkResult {
+  const hit = { none: 0, range: 0 };
+  const next = lines.map((l, i) => {
+    if (!picked.has(i) || !(percent >= -100)) return l;
+    const was = l.unitCost.trim() === "" ? NaN : Number(l.unitCost);
+    if (!Number.isFinite(was)) {
+      hit.none++;
+      return l;
+    }
+    const cost = roundUnitCost(was * (1 + percent / 100));
+    if (!costInRange(cost)) {
+      hit.range++;
+      return l;
+    }
+    return { ...l, unitCost: String(cost) };
+  });
+  const why = {
+    none: "a line with no cost can't be changed by a percent",
+    range: `the new cost would be outside 0 to ${MAX_COST.toLocaleString("en-US")}`,
+  };
+  return {
+    lines: next,
+    skipped: (Object.keys(hit) as (keyof typeof hit)[])
+      .filter((k) => hit[k])
+      .map((k) => skippedSentence(hit[k], why[k])),
+  };
 }
 
 /** W-1991: take the picked lines out; an arrived line stays, and the order keeps at least one line. */

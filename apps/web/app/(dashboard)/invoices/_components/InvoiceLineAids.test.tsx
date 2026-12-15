@@ -99,7 +99,7 @@ describe("InvoiceLineAids", () => {
     }
   });
 
-  it("W-1887: with the Avg. cost column off (below 2xl) the same figure shows as a quiet line, 2xl-hidden", () => {
+  it("W-1887: with the Avg cost column off (below 2xl) the same figure shows as a quiet line, 2xl-hidden", () => {
     renderWithProviders(
       <InvoiceLineAids
         customer={CUSTOMER}
@@ -111,7 +111,7 @@ describe("InvoiceLineAids", () => {
       />,
     );
     const line = screen.getByTestId("avg-cost-line");
-    expect(line).toHaveTextContent("Avg. cost $4.50");
+    expect(line).toHaveTextContent("Avg cost $54.00 / box");
     expect(line.className).toContain("2xl:hidden");
     expect(line.className).toContain("md:block");
   });
@@ -119,7 +119,7 @@ describe("InvoiceLineAids", () => {
   it.each([
     ["no customer yet", { customer: null, locked: false }],
     ["a locked line", { customer: CUSTOMER, locked: true }],
-  ])("W-1887: the Avg. cost line still shows with %s", (_n, c) => {
+  ])("W-1887: the Avg cost line still shows with %s", (_n, c) => {
     renderWithProviders(
       <InvoiceLineAids
         {...c}
@@ -129,11 +129,11 @@ describe("InvoiceLineAids", () => {
         avgCost={{ value: 4.5 }}
       />,
     );
-    expect(screen.getByTestId("avg-cost-line")).toHaveTextContent("Avg. cost $4.50");
+    expect(screen.getByTestId("avg-cost-line")).toHaveTextContent("Avg cost $54.00 / box");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("W-1887: no Avg. cost line unless the toggle is on", () => {
+  it("W-1887: no Avg cost line unless the toggle is on", () => {
     renderWithProviders(
       <InvoiceLineAids
         customer={CUSTOMER}
