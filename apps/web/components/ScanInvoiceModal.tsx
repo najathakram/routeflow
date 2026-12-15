@@ -34,6 +34,14 @@ import {
   type BillLineDenomination,
 } from "@/lib/scan-line-units";
 import { useSuppliers } from "@/lib/api/inventory";
+import { useProductsByIds } from "@/lib/api/products";
+import {
+  boxesTapPack,
+  scanLinePackChoice,
+  scanLinePackFields,
+  undecidedCount,
+  type PackChoice,
+} from "@/lib/scan-line-pack-choice";
 import { useFillTenantDates } from "@/lib/scan-invoice-tenant-dates";
 import {
   useCheckVendorBillDuplicate,
@@ -48,6 +56,7 @@ import {
   type ScanArchive,
 } from "@/lib/api/vendor-bills";
 import { useCreateExpense, useExpenseCategories } from "@/lib/api/finance";
+import { ScanLineUnitToggle } from "./ScanLineUnitToggle";
 import { SupplierSelect } from "./SupplierSelect";
 import { SearchableProductPicker } from "./SearchableProductPicker";
 import { ProductCreateModal } from "./ProductCreateModal";
@@ -133,6 +142,8 @@ interface ReviewItem {
    * operator explicitly switches this line to Boxes.
    */
   ppbDraft?: number | null;
+  /** W-2149: set once the user taps Pieces on a boxed product's line. */
+  packChoice?: PackChoice;
   /** The linked product's own units-per-box, if any — flags a mismatch
    *  against the on-screen case size (the on-screen value always wins). */
   catalogUnitsPerBox?: number | null;
@@ -431,6 +442,18 @@ export function ScanInvoiceModal({
     setInvoices((prev) => prev.map((inv) => (inv.id === id ? { ...inv, ...patch } : inv)));
 
   const active: InvoiceGroup | undefined = invoices[activeIndex];
+  // W-2149: a scanned match carries no unitsPerBox, so read the linked products' packs.
+  const packByProduct = new Map(
+    useProductsByIds(invoices.flatMap((inv) => inv.reviewItems.map((r) => r.productId))).data.map(
+      (p) => [p.id as string, p.unitsPerBox as number | null | undefined] as const,
+    ),
+  );
+  const packInput = (item: ReviewItem) => ({
+    productUnitsPerBox: item.catalogUnitsPerBox ?? packByProduct.get(item.productId),
+    packSize: item.packSize,
+    choice: item.packChoice,
+    ppb: item.ppbDraft,
+  });
   const updateActive = (patch: Partial<InvoiceGroup>) =>
     setInvoices((prev) => prev.map((inv, i) => (i === activeIndex ? { ...inv, ...patch } : inv)));
 
@@ -919,12 +942,26 @@ export function ScanInvoiceModal({
     const ppb = item.ppbDraft ?? item.packSize ?? undefined;
     const result = toBillLine(snap, unit, ppb, item.catalogUnitsPerBox ?? undefined);
     updateItem(i, {
+      packChoice: unit === "pieces" ? "pieces" : undefined,
       preConvert: snap,
       qty: String(result.qty),
       unitCost: String(result.unitCost),
       packSize: result.packSize,
       unitWarning: result.warning,
     });
+  };
+
+  /**
+   * W-2149 tap on an undecided line. Boxes sets packSize to the hint or the typed
+   * number; Pieces sets packChoice. Neither touches qty or unitCost.
+   */
+  const tapUndecidedUnit = (i: number, unit: ScanLineUnit) => {
+    const item = reviewItems[i];
+    if (unit === "pieces") return updateItem(i, { packChoice: "pieces", unitWarning: undefined });
+    const pack = boxesTapPack(packInput(item));
+    if (pack === null) return;
+    updateLineValue(i, { packSize: pack });
+    updateItem(i, { ppbDraft: pack, packChoice: undefined });
   };
 
   /**
@@ -1294,7 +1331,7 @@ export function ScanInvoiceModal({
           // qty/unitCost doesn't rewrite them — the document still says what it
           // says, and `sku` is what matches this line next time.
           sku: item.sku?.trim() || undefined,
-          packSize: item.packSize ?? undefined,
+          ...scanLinePackFields(packInput(item)),
           lineTotal: item.lineTotal ?? undefined,
         },
       ];
@@ -1617,6 +1654,18 @@ export function ScanInvoiceModal({
   const creatableExpenses = creatable.filter(
     (inv) => inv.createMode === "expense" || inv.createMode === "both",
   ).length;
+  const undecidedLines = creatable
+    .filter((inv) => inv.createMode === "bill" || inv.createMode === "both")
+    .reduce(
+      (n, inv) =>
+        n +
+        undecidedCount(
+          validItemsOf(inv)
+            .filter((r) => !r.splits?.length)
+            .map(packInput),
+        ),
+      0,
+    );
   const batchTotal = roundMoney(creatable.reduce((s, inv) => s + invoiceTotalOf(inv), 0));
   // Only invoices that will actually raise a PO (raise on, nothing blocking it) count in PO intent.
   const creatablePos = creatable.filter(
@@ -2229,6 +2278,9 @@ export function ScanInvoiceModal({
                                   // unit is DERIVED from packSize > 1 — the Boxes/Pieces toggle
                                   // reads/writes packSize via toBillLine, never a separate field.
                                   const unit = unitOfItem(item);
+                                  const packState = scanLinePackChoice(packInput(item));
+                                  const undecided = !isSplit && !packState.decided;
+                                  const packHint = packState.hint;
                                   return (
                                     <React.Fragment key={i}>
                                       <tr className="group align-top transition-colors hover:bg-brand-50/30">
@@ -2358,87 +2410,19 @@ export function ScanInvoiceModal({
                                                   AI: {item.extractedQty}
                                                 </div>
                                               )}
-                                              {/* Boxes/Pieces toggle: unit is DERIVED from
-                                                  packSize > 1. Replays the row's canonical
-                                                  PieceSnapshot through toBillLine so switching
-                                                  is lossless — a Boxes line posted without an
-                                                  explicit packSize is the #335/#336 stock/AVCO
-                                                  corruption class (A3). */}
-                                              <div className="mt-1 flex flex-col items-end gap-1">
-                                                <div className="flex items-center gap-1.5">
-                                                  <div className="inline-flex overflow-hidden rounded border border-surface-border text-[10px] font-medium">
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => setLineUnit(i, "pieces")}
-                                                      className={cn(
-                                                        "px-1.5 py-0.5 transition-colors",
-                                                        unit === "pieces"
-                                                          ? "bg-brand-500 text-white"
-                                                          : "text-navy/60 hover:bg-surface-raised",
-                                                      )}
-                                                    >
-                                                      Pieces
-                                                    </button>
-                                                    <button
-                                                      type="button"
-                                                      onClick={() => setLineUnit(i, "boxes")}
-                                                      className={cn(
-                                                        "px-1.5 py-0.5 transition-colors",
-                                                        unit === "boxes"
-                                                          ? "bg-brand-500 text-white"
-                                                          : "text-navy/60 hover:bg-surface-raised",
-                                                      )}
-                                                    >
-                                                      Boxes
-                                                    </button>
-                                                  </div>
-                                                  <div
-                                                    className="flex items-center gap-1 text-[10px] text-navy/60"
-                                                    title="Units per case — Boxes prices the CASE; receiving converts to pieces"
-                                                  >
-                                                    <span>×</span>
-                                                    <input
-                                                      type="number"
-                                                      min="2"
-                                                      step="1"
-                                                      inputMode="numeric"
-                                                      value={item.ppbDraft ?? ""}
-                                                      placeholder="—"
-                                                      onChange={(e) => {
-                                                        const n = parseInt(e.target.value, 10);
-                                                        setLinePpb(
-                                                          i,
-                                                          Number.isFinite(n) && n > 0 ? n : null,
-                                                        );
-                                                      }}
-                                                      className="w-10 rounded border border-surface-border px-1 py-0.5 text-right text-[10px] tabular-nums text-navy placeholder:text-navy/30 focus:outline-none focus:ring-1 focus:ring-brand-500 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                                                    />
-                                                    <span>pcs</span>
-                                                  </div>
-                                                </div>
-                                                {unit === "boxes" && item.preConvert && (
-                                                  <span className="text-[10px] text-navy/50">
-                                                    from {item.preConvert.qtyPieces} pcs @{" "}
-                                                    {fmt(item.preConvert.costPerPiece)}
-                                                  </span>
-                                                )}
-                                                {item.unitWarning === "NOT_DIVISIBLE" && (
-                                                  <span
-                                                    className="text-[10px] font-medium text-amber-600"
-                                                    title="This piece count doesn't divide evenly into cases — kept as pieces so stock never drifts."
-                                                  >
-                                                    Not divisible — kept as pieces
-                                                  </span>
-                                                )}
-                                                {item.unitWarning === "PPB_MISMATCH" && (
-                                                  <span
-                                                    className="text-[10px] font-medium text-amber-600"
-                                                    title="The linked product's catalog case size differs from the case size on screen — the on-screen value is used."
-                                                  >
-                                                    Case size differs from catalog
-                                                  </span>
-                                                )}
-                                              </div>
+                                              {/* Boxes/Pieces toggle (unit is DERIVED from packSize > 1; see ScanLineUnitToggle). */}
+                                              <ScanLineUnitToggle
+                                                item={item}
+                                                unit={unit}
+                                                undecided={undecided}
+                                                hint={packHint}
+                                                onUnit={(u) =>
+                                                  undecided
+                                                    ? tapUndecidedUnit(i, u)
+                                                    : setLineUnit(i, u)
+                                                }
+                                                onPpb={(n) => setLinePpb(i, n)}
+                                              />
                                               {canSplit && (
                                                 <button
                                                   type="button"
@@ -2687,6 +2671,12 @@ export function ScanInvoiceModal({
                 ← Scan again
               </button>
               <div className="flex items-center gap-3">
+                {undecidedLines > 0 && (
+                  <span className="text-xs text-amber-600">
+                    {undecidedLines} {undecidedLines === 1 ? "line needs" : "lines need"} Boxes or
+                    Pieces
+                  </span>
+                )}
                 {invoices.length > 1 && creatable.length > 0 && (
                   <span className="text-xs tabular-nums text-navy/60">
                     Batch total {fmt(batchTotal)}
@@ -2698,7 +2688,7 @@ export function ScanInvoiceModal({
                 <Button
                   variant="primary"
                   onClick={() => void handleCreateAll()}
-                  disabled={isPending || creatable.length === 0}
+                  disabled={isPending || creatable.length === 0 || undecidedLines > 0}
                 >
                   {isPending ? (
                     <>
