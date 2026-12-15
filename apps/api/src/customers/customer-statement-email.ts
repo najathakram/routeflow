@@ -16,6 +16,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { escapeHtml } from "../common/html-escape";
 import { resolveRecipientEmail } from "../invoices/invoice-reminder-email";
 import { dayOf, fmtMoney, sectionTitle, sectionTotalWords } from "./account-statement-pdf-model";
+import type { HowToPayRow } from "../system-config/how-to-pay";
 import { StatementViewService, type StatementView } from "./statement-view";
 import { buildAccountStatement } from "./account-statement";
 
@@ -55,6 +56,7 @@ export function buildStatementEmail(
   statement: AccountStatement,
   businessName: string | null | undefined,
   view: StatementView,
+  howToPay?: HowToPayRow[],
 ): StatementEmail {
   const activity = view.kind === "ACTIVITY";
   const date = activity ? "" : dayOf(view.asOf);
@@ -87,11 +89,17 @@ export function buildStatementEmail(
           ),
         ]
       : [heading, `You have no open balance as of ${date}.`];
+  // W-1475: the same rows the attached PDF prints (the remittance tab); no rows, no block.
+  if (howToPay?.length)
+    lines.push(
+      "How to pay",
+      ...howToPay.map((r) => (r.label ? `${r.label}: ${r.value}` : r.value)),
+    );
   lines.push("The PDF is attached. Reply to this email with any questions.");
   return {
     subject: name ? `${name}: ${heading.charAt(0).toLowerCase()}${heading.slice(1)}` : heading,
     text: lines.join("\n"),
-    html: lines.map((l) => emailParagraph(escapeHtml(l))).join(""),
+    html: lines.map((l) => emailParagraph(escapeHtml(l).replace(/\n/g, "<br/>"))).join(""),
     layout: {
       heading: "Your statement",
       footerNote: name
@@ -147,7 +155,7 @@ export async function sendCustomerStatementEmail(
   // The options are read and refused (a coded 400) here, before anything is sent.
   const view = await deps.statementView.forCustomer(customer.id, pickOptions(opts), now);
   const pdf = await deps.statementPdf.renderCurrent(statement, tenant, now, view);
-  const mail = buildStatementEmail(statement, tenant?.businessName, view);
+  const mail = buildStatementEmail(statement, tenant?.businessName, view, tenant?.howToPay);
 
   const tenantId = deps.prisma.getTenantId();
   const result = await deps.emailService.send({
