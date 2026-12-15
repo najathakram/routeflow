@@ -258,7 +258,7 @@ function VoidConfirmModal({
       </p>
       {received && (
         <p className="mt-2 text-sm text-navy/70">
-          The stock this bill added comes back out. Any supplier credit stays on the supplier's
+          The stock this bill added comes back out. Any supplier credit stays on the supplier&apos;s
           account for the next bill.
         </p>
       )}
