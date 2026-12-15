@@ -59,6 +59,10 @@ const ALLOWED: Record<string, string> = {
   "b562-d2-average-repair.mjs": "a writer: hands the resolved target to the compiled runner",
   // W-2135 PR 4: a WRITER on the d2 shape (resolveTarget, requireProxy unless --local); same hand-off to the compiled runner.
   "unit-repair-cost.mjs": "a writer: hands the resolved target to the compiled runner",
+  // W-2168 / W-2158: the two dry-run reports' shared wrapper (resolveTarget, requireProxy unless --local); it hands the
+  // resolved READ-ONLY session (`default_transaction_read_only`) to the compiled reader, which reads nothing else.
+  "lib/dry-run-report.mjs":
+    "a dry-run wrapper: hands the resolved read-only target to the compiled reader",
   // `--local` mode only: production goes through resolveDatabaseUrl(); DATABASE_URL is read solely
   // when the operator explicitly asks for a local run.
   // SA-1027: a WRITER (resolveDatabaseUrl, requireProxy unless --local); it sets the resolved target for the compiled
