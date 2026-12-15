@@ -5,6 +5,7 @@
  */
 import { computeLineSubtotal } from "./pricing";
 import {
+  billableDeliveredQty,
   orderInvoiceMismatch,
   type MismatchInvoice,
   type MismatchOrder,
@@ -198,5 +199,61 @@ describe("orderInvoiceMismatch (B1659 PR-D)", () => {
     const codes = orderInvoiceMismatch(order, invoices)!.findings.map((f) => f.code);
     expect(codes).toEqual(expect.arrayContaining(["OVER_BILLED", "BROKEN_LINK"]));
     expect(codes).not.toContain("COUNTER_DRIFT");
+  });
+  describe("W-2142 billable delivered quantity", () => {
+    const delivered = (
+      l: Partial<MismatchOrder["lines"][number]>,
+      billed: number,
+    ): [MismatchOrder, MismatchInvoice[]] => [
+      { id: "o9", status: "DELIVERED", lines: [line("l1", { subtotal: 10, ...l })] },
+      [
+        {
+          id: "i9",
+          status: "DRAFT",
+          items: [item("b1", { orderItemId: "l1", productId: "p-l1", qty: billed })],
+        },
+      ],
+    ];
+
+    it("billableDeliveredQty caps at qty and floors at 0", () => {
+      expect(billableDeliveredQty(23, 160)).toBe(23);
+      expect(billableDeliveredQty(10, 12)).toBe(10);
+      expect(billableDeliveredQty(5, -1)).toBe(0);
+      expect(billableDeliveredQty("7", "3")).toBe(3);
+    });
+
+    it("a delivered line cut below delivered and billed in full does not block", () => {
+      const r = orderInvoiceMismatch(
+        ...delivered({ qty: 23, deliveredQty: 160, invoicedQty: 23 }, 23),
+      );
+      expect(r?.high).toBe(false);
+      expect(r!.findings.map((f) => [f.code, f.severity])).toEqual([
+        ["DELIVERED_NOT_BILLED", "medium"],
+      ]);
+    });
+
+    it("route over-delivery reads as a medium finding", () => {
+      const r = orderInvoiceMismatch(
+        ...delivered({ qty: 10, deliveredQty: 12, invoicedQty: 10 }, 10),
+      );
+      expect(r?.high).toBe(false);
+      expect(r!.findings.map((f) => f.code)).toEqual(["DELIVERED_NOT_BILLED"]);
+    });
+
+    it("a real short bill still blocks", () => {
+      const r = orderInvoiceMismatch(
+        ...delivered({ qty: 10, deliveredQty: 10, invoicedQty: 7 }, 7),
+      );
+      expect(r?.high).toBe(true);
+      expect(r!.findings.map((f) => f.code)).toEqual(["DELIVERED_UNBILLED", "PARTIAL_OPEN"]);
+    });
+
+    it("over-delivered and also billed short of qty is still high", () => {
+      const r = orderInvoiceMismatch(
+        ...delivered({ qty: 10, deliveredQty: 12, invoicedQty: 7 }, 7),
+      );
+      expect(r?.high).toBe(true);
+      expect(r!.findings.map((f) => f.code)).toEqual(["DELIVERED_UNBILLED", "PARTIAL_OPEN"]);
+    });
   });
 });

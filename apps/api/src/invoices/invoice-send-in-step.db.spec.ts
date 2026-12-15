@@ -202,6 +202,9 @@ describeDb(
         /** Line 2's invoicedQty (default 0: 4 still to bill) and what the DRAFT bills on it, linked (default nothing). */
         l2Invoiced?: number;
         l2Billed?: number;
+        /** W-2142: line 1's qty and deliveredQty (default 10 and 10); a draft cut below what was handed over. */
+        l1Qty?: number;
+        l1Delivered?: number;
       },
     ) {
       seq += 1;
@@ -251,8 +254,8 @@ describeDb(
               tenantId,
               orderId,
               productId: p1.id,
-              qty: 10,
-              deliveredQty: 10,
+              qty: opts.l1Qty ?? 10,
+              deliveredQty: opts.l1Delivered ?? 10,
               invoicedQty: opts.l1Invoiced ?? 6,
               unitPrice: 10,
               subtotal: 100,
@@ -762,6 +765,35 @@ describeDb(
       await asTenant(s.tenantId, () => invoices.sendEmail(...emailArgs(s.invoiceId)));
       expect(sentCalls()).toBe(1);
       expect(await statusOf(s.invoiceId)).toBe("SENT");
+    });
+
+    it("W-2142 a draft cut below the handed-over qty and billed in full sends; a real short bill still refuses", async () => {
+      // qty 23 of 160 handed over, billed 23: nothing could ever bill more than the line's qty.
+      const cut = await seedInStep("w2142a", {
+        orderStatus: "DELIVERED",
+        l1Qty: 23,
+        l1Delivered: 160,
+        l1Invoiced: 23,
+        l1Billed: 23,
+        l2Invoiced: 4,
+        l2Billed: 4,
+      });
+      await asTenant(cut.tenantId, () => invoices.send(cut.invoiceId, { allowPreDelivery: true }));
+      expect(await statusOf(cut.invoiceId)).toBe("SENT");
+      // Guard: handed over 10, qty 10, billed 7 of it is a real short bill.
+      const short = await seedInStep("w2142b", {
+        orderStatus: "DELIVERED",
+        l1Invoiced: 7,
+        l1Billed: 7,
+        l2Invoiced: 4,
+        l2Billed: 4,
+      });
+      const err: any = await asTenant(short.tenantId, () =>
+        invoices.send(short.invoiceId, { allowPreDelivery: true }),
+      ).catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({ code: "ORDER_INVOICES_NEED_REVIEW" });
+      expect(await statusOf(short.invoiceId)).toBe("DRAFT");
     });
 
     it("F-8 one ranking for every reason: with a DRAFT and an issued candidate the 409 names the DRAFT", async () => {

@@ -165,6 +165,40 @@ describe("OrderStaffFlags", () => {
       expect(status()).toHaveTextContent("Flagged at stop completion by Dana Driver");
     });
 
+    it("W-2142: handed over beyond the line's qty shows a non-blocking line, no update or split control", () => {
+      render(
+        <OrderStaffFlags
+          order={{
+            invoicesNeedReview: { flagged: false },
+            invoices: [{ id: "d1", status: "DRAFT" }],
+            lineItems: [
+              { id: "a", name: "Acme item", qty: 23, deliveredQty: 160, invoicedQty: 23 },
+            ],
+          }}
+          onSplit={() => undefined}
+        />,
+      );
+      expect(screen.getByTestId("order-delivered-not-billed-line")).toHaveTextContent(
+        "137 Acme item handed over but not on an invoice: return them to stock, or keep as is.",
+      );
+      expect(screen.queryByRole("link", { name: "Update from order" })).toBeNull();
+      expect(screen.queryByTestId("order-invoices-review-line")).toBeNull();
+    });
+
+    it("W-2142: nothing over-delivered, or no staff flag field, shows no such line", () => {
+      const lines = [{ id: "a", name: "Acme item", qty: 10, deliveredQty: 10, invoicedQty: 10 }];
+      const { container, rerender } = render(
+        <OrderStaffFlags order={{ invoicesNeedReview: { flagged: false }, lineItems: lines }} />,
+      );
+      expect(container).toBeEmptyDOMElement();
+      rerender(
+        <OrderStaffFlags
+          order={{ lineItems: [{ id: "a", name: "x", qty: 1, deliveredQty: 5, invoicedQty: 1 }] }}
+        />,
+      );
+      expect(container).toBeEmptyDOMElement();
+    });
+
     it("a flag that is off shows no line", () => {
       render(<OrderStaffFlags order={{ invoicesNeedReview: { flagged: false } }} />);
       expect(screen.queryByTestId("order-invoices-review-line")).toBeNull();
