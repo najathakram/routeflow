@@ -1085,7 +1085,7 @@ export class ProductsService {
             };
       // W-2207: a cost typed per a unit ("pack", "base") is read at the pack this create gives the product.
       const costTyped =
-        dto.per !== undefined && dto.standardCost !== undefined
+        dto.per !== undefined && dto.standardCost != null
           ? String(
               await pieceCostForWrite(tx, {
                 productId: null,
@@ -1770,7 +1770,9 @@ export class ProductsService {
       if (costWrite) await lockProductRow(tx, tenantId, id);
       // W-2207: a cost typed per a unit is read at the pack this save leaves, under the row lock (so a pack
       // change in the same save counts, and one committed meanwhile is a 409 COST_UNIT_STALE).
-      if (costWrite && dto.per !== undefined) {
+      // Only a cost this request typed is read per unit: a pack introduction can fill data.standardCost itself, and a
+      // save that clears the cost (null) has no figure to read.
+      if (costWrite && dto.per !== undefined && dto.standardCost != null) {
         const cur = await tx.product.findUnique({ where: { id } });
         if (!cur) throw new NotFoundException("Product not found");
         data.standardCost = String(
@@ -1778,9 +1780,10 @@ export class ProductsService {
             productId: id,
             pack: {
               ...cur,
-              unit: data.unit ?? cur.unit,
-              unitsPerBox: data.unitsPerBox ?? cur.unitsPerBox,
-              pricePerUnit: data.pricePerUnit ?? cur.pricePerUnit,
+              // `!== undefined`: a save that unboxes the product (unitsPerBox null) leaves a pack of one.
+              unit: data.unit !== undefined ? data.unit : cur.unit,
+              unitsPerBox: data.unitsPerBox !== undefined ? data.unitsPerBox : cur.unitsPerBox,
+              pricePerUnit: data.pricePerUnit !== undefined ? data.pricePerUnit : cur.pricePerUnit,
             },
             cost: dto.standardCost,
             fields: dto,

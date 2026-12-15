@@ -1239,11 +1239,11 @@ describe("SA-927 PR-A - applyStockMovements is the ONE writer of currentStock an
  */
 const COST_WRITER_FILES: Record<string, string> = {
   "inventory/inventory.service.ts":
-    "per: setCostBasis (SetCostBasisDto) and recordPurchase (RecordPurchaseDto). Exempt, no per yet: bulkSetCostBasis (web PR 6), PO receive, variant assign, stock-count cost correction, replay",
+    "per: setCostBasis (SetCostBasisDto) and recordPurchase (RecordPurchaseDto). Exempt, no per yet: bulkSetCostBasis (web PR 6), PO receive, variant assign, stock-count cost correction, replay, and the reversal of a movement (`average: { reverse }`, a stored figure undone, no typed cost)",
   "inventory/stock-movements.ts":
     "exempt: the one helper every writer goes through; it takes the piece cost its caller resolved",
   "products/products.service.ts":
-    "per: create and update `standardCost` (CreateProductDto, UpdateProductDto). Exempt: Zoho product sync (vendor figure, per piece)",
+    "per: create and update `standardCost` (CreateProductDto, UpdateProductDto). Exempt: Zoho product sync (vendor figure, per piece) and the bulk-create opening cost (`averageCost: openingCost` and its applyStockMovements; per piece, web PR 7)",
   "products/pack-intro-apply.ts":
     "exempt: a pack introduction scales the stored piece cost by the new size itself (SA-946); no typed figure",
   "products/pack-intro-undo.ts": "exempt: restores the cost a pack introduction recorded",

@@ -131,7 +131,7 @@ describe("setCostBasis names its unit (W-2207)", () => {
 
   it("a ladder unit is read by its id and priced at its own factor", async () => {
     prisma.productUnit.findMany.mockResolvedValue([
-      { id: "u-inner", label: "Inner", factorToBase: 6, price: D(18) },
+      { id: "u-inner", productId: "prod-1", label: "Inner", factorToBase: 6, price: D(18) },
     ] as never);
     // a pack of 12 with an inner of 6: $6.00 an inner is $1.00 a piece; the ask covers pack and piece only
     await set(

@@ -114,6 +114,47 @@ describeDb("W-2207 product edit standardCost names its unit: real Postgres", () 
     expect(await costOf(p.id)).toBe(2);
   });
 
+  it("a save that unboxes the product reads the cost at a pack of one, not the old pack", async () => {
+    const p = await seed("unbox");
+    await edit(p.id, {
+      unitsPerBox: null,
+      expectedUnitsPerBox: 5,
+      standardCost: "20",
+      per: "pack",
+      expectedFactor: 1,
+    });
+    expect(await costOf(p.id)).toBe(20);
+  });
+
+  it("a pack introduction that fills the cost itself is not refused when per is sent with no typed cost", async () => {
+    const p = await prisma.product.create({
+      data: {
+        tenantId,
+        name: "intro",
+        unit: "Box",
+        pricePerUnit: "15.00",
+        standardCost: "10",
+      } as never,
+    });
+    await edit(p.id, {
+      unitsPerBox: 5,
+      expectedUnitsPerBox: null,
+      packReading: "box",
+      costAnswer: "box",
+      per: "pack",
+      expectedFactor: 5,
+    });
+    expect((await prisma.product.findUniqueOrThrow({ where: { id: p.id } })).unitsPerBox).toBe(5);
+  });
+
+  it("a save that clears the cost and sends per skips the unit check", async () => {
+    const p = await seed("clear");
+    await edit(p.id, { standardCost: null, per: "pack", expectedFactor: 5 });
+    expect(
+      (await prisma.product.findUniqueOrThrow({ where: { id: p.id } })).standardCost,
+    ).toBeNull();
+  });
+
   it("a box cost on its own converts at the stored pack; a stale expectedFactor is a 409", async () => {
     const p = await seed("alone");
     await edit(p.id, { standardCost: "12", per: "pack", expectedFactor: 5 });

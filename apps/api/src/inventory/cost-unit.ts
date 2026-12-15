@@ -10,7 +10,9 @@ import {
   packFactorOf,
   roundMoney,
   type LadderProduct,
+  type LadderViewUnit,
 } from "@routeflow/pricing";
+import { loadUnitLadders } from "../orders/unit-line-build";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
 /** W-2207: the unit fields of a cost write (mirrors `CostUnitFields` in @routeflow/types). All optional. */
@@ -44,22 +46,10 @@ export async function pieceCostForWrite(
   if (typeof typed !== "number" || !Number.isFinite(typed) || typed < 0) {
     throw new BadRequestException("The cost must be a number, 0 or more.");
   }
-  const units = p.productId
-    ? await db.productUnit.findMany({
-        where: { productId: p.productId },
-        select: {
-          id: true,
-          label: true,
-          factorToBase: true,
-          price: true,
-          priceTier2: true,
-          priceTier3: true,
-          priceTier4: true,
-          priceTier5: true,
-        },
-        orderBy: [{ sortOrder: "asc" }, { factorToBase: "asc" }],
-      })
-    : [];
+  // The one ladder loader (a create has no product yet, so no rows).
+  const units = (
+    p.productId ? ((await loadUnitLadders(db, [p.productId])).get(p.productId) ?? []) : []
+  ) as LadderViewUnit[];
   const ladderPack = p.pack as LadderProduct;
   const row = buildLadderView(ladderPack, units).rows.find((r) => r.ref === fields.per);
   if (!row) throw new BadRequestException("That size is not one of this product's sizes.");
