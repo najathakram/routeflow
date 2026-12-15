@@ -161,10 +161,12 @@ describeDb("W-2158 B2: advance pairs dry run, real Postgres", () => {
       await seed({ status: "SENT", advanceBalance: 0 }),
     ];
 
-    const guard = readOnlyGuard(prisma.forTenant());
-    const pairs = await tenantCtx.run(tenantId, () => findAdvanceInvoicePairs(guard.db as never));
+    const { pairs, reads } = await tenantCtx.run(tenantId, async () => {
+      const guard = readOnlyGuard(prisma.forTenant());
+      return { pairs: await findAdvanceInvoicePairs(guard.db as never), reads: guard.reads() };
+    });
 
-    expect(guard.reads()).toBeGreaterThan(0); // the report performs no write: any write verb threw, and it did read
+    expect(reads).toBeGreaterThan(0); // the report performs no write: any write verb threw, and it did read
     const by = (n: string) => pairs.find((p) => p.invoiceNumber === n);
     for (const h of high)
       expect(by(h.invoiceNumber)).toMatchObject({

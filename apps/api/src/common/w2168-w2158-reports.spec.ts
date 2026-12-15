@@ -67,6 +67,105 @@ describe("pairConfidence: amount and date", () => {
   });
 });
 
+/** The JS side of both reports against canned rows (the where clauses are the DB specs' job). */
+describe("the reports' own rules, on canned rows", () => {
+  const routeRow = (orderItemId: string, quantityDelivered: number, type = "DELIVERED") => ({
+    orderItemId,
+    type,
+    quantityDelivered,
+    routeRunStopId: null,
+    driverId: "d1",
+  });
+  const inv = (qty: number, subtotal: number, invoiceNumber: string) => ({
+    qty,
+    subtotal,
+    invoice: { invoiceNumber, status: "SENT" },
+  });
+  const order = (id: string, over: Record<string, unknown>) => ({
+    id,
+    orderNumber: id,
+    fulfillPath: "ROUTE",
+    deliveryMutations: [routeRow(id + "-l", 6)],
+    lineItems: [
+      { id: id + "-l", qty: 10, invoiceItems: [inv(6, 60, "M-" + id), inv(4, 40, "R-" + id)] },
+    ],
+    ...over,
+  });
+
+  it("A3 lists the remainder, flags a hand-over (audit row or PICKUP path), and skips what is not route-origin", async () => {
+    const orders = [
+      order("o1", {}),
+      order("o2", {}), // hand-over claim row below
+      order("o3", { fulfillPath: "PICKUP" }),
+      order("o4", { deliveryMutations: [{ ...routeRow("o4-l", 6), driverId: null }] }), // an office delivery
+      order("o5", { deliveryMutations: [routeRow("o5-l", 0, "REFUSED")] }), // refused: entitled 0
+      order("o6", {
+        deliveryMutations: [routeRow("o6-l", 12)],
+        lineItems: [
+          { id: "o6-l", qty: 10, invoiceItems: [inv(6, 60, "M-o6"), inv(5, 50, "R-o6")] },
+        ],
+      }), // delivered 12 of a line of 10: entitled is capped at 10, so 11 billed is 1 over
+    ];
+    const db = {
+      order: { findMany: async () => orders },
+      auditLog: { findMany: async () => [{ entityId: "o2" }] },
+    };
+    const rows = await findRemainderOverbills(db as never);
+    expect(
+      rows.map((r) => [r.orderId, r.invoiceNumber, r.extraQty, r.extraAmount, r.pickupHandOver]),
+    ).toEqual([
+      ["o1", "R-o1", 4, 40, false],
+      ["o2", "R-o2", 4, 40, true],
+      ["o3", "R-o3", 4, 40, true],
+      ["o5", "R-o5", 4, 40, false],
+      ["o5", "M-o5", 6, 60, false],
+      ["o6", "R-o6", 1, 10, false],
+    ]);
+  });
+
+  it("B2 pairs an available advance with a post-delivery invoice, never an unavailable advance or a pre-delivery draft", async () => {
+    const day = (n: number) => new Date(Date.UTC(2026, 5, 1 + n));
+    const advance = (id: string, customerId: string, sourcePaymentId: string | null) => ({
+      id,
+      customerId,
+      balance: 100,
+      receivedAt: day(0),
+      sourcePaymentId,
+    });
+    const invoice = (id: string, customerId: string, createdAt: Date, paid = 0) => ({
+      id,
+      invoiceNumber: id,
+      customerId,
+      status: "SENT",
+      total: 150,
+      createdAt,
+      order: { deliveredAt: day(1) },
+      payments: paid ? [{ amount: paid }] : [],
+    });
+    const db = {
+      advancePayment: {
+        findMany: async () => [advance("a1", "c1", null), advance("a2", "c2", "p1")],
+      },
+      invoicePayment: {
+        findMany: async () => [
+          { id: "p1", status: "DRAFT", voidReason: null, paymentGroupId: null },
+        ],
+      },
+      invoice: {
+        findMany: async () => [
+          invoice("i1", "c1", day(2), 50), // 150 less 50 paid = 100 due
+          invoice("i2", "c1", day(0)), // written before the delivery
+          invoice("i3", "c2", day(2)), // its advance is still waiting on a draft payment
+        ],
+      },
+    };
+    const pairs = await findAdvanceInvoicePairs(db as never);
+    expect(pairs.map((p) => [p.invoiceNumber, p.amountDue, p.confidence])).toEqual([
+      ["i1", 100, "HIGH"],
+    ]);
+  });
+});
+
 describe("the two reports are read-only dry runs", () => {
   it("each core is exported and neither names a write verb", () => {
     expect(typeof findRemainderOverbills).toBe("function");

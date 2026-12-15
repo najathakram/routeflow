@@ -218,10 +218,12 @@ describeDb("W-2168 A3: remainder invoices dry run, real Postgres", () => {
       }),
     ];
 
-    const guard = readOnlyGuard(prisma.forTenant());
-    const rows = await tenantCtx.run(tenantId, () => findRemainderOverbills(guard.db as never));
+    const { rows, reads } = await tenantCtx.run(tenantId, async () => {
+      const guard = readOnlyGuard(prisma.forTenant());
+      return { rows: await findRemainderOverbills(guard.db as never), reads: guard.reads() };
+    });
 
-    expect(guard.reads()).toBeGreaterThan(0); // the report performs no write: any write verb threw, and it did read
+    expect(reads).toBeGreaterThan(0); // the report performs no write: any write verb threw, and it did read
     expect(
       rows.map((r) => [r.invoiceNumber, r.extraQty, r.extraAmount, r.pickupHandOver]).sort(),
     ).toEqual(
