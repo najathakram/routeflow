@@ -1003,7 +1003,7 @@ test("start-gate: an item already on origin/master is refused without follow-up-
 });
 
 // ---- W-2154 fix round (R-3376): seat layouts, grandfather cutoff, all risk classes, subject-only shipped match.
-test("start-gate: seat layouts, tier: Full header, grandfather cutoff, every risk class (W-2154 F1, F2)", () => {
+test("start-gate: seat layouts, grandfather cutoff, every risk class (W-2154 F1, F2)", () => {
   const c = mk({ modes: { "start-gate": "enforce" } });
   panelSeats(c.home);
   const start = rawSession({ prompt: `role: builder\nbuild bk-12\n${S0}## Variation map\nr1\nr2` });
@@ -1029,8 +1029,6 @@ test("start-gate: seat layouts, tier: Full header, grandfather cutoff, every ris
     ),
   );
   assert.equal(gate.run(start, c), "", "seats/ subfolder");
-  rank(fresh("full", [], "# Decision\ntier: Full\nruling"));
-  assert.equal(gate.run(start, c), "", "tier: Full header");
   const lens = fresh("lens", [], "# Decision\ntier: Lens\nruling");
   rank(lens);
   assert.match(

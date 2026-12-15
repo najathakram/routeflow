@@ -237,13 +237,10 @@ export function panelCheck(item, home) {
         return 0;
       }
     };
-    const full = readFileSync(file, "utf8")
-      .split(/\r?\n/, 5)
-      .some((l) => /^\W*tier:\s*Full\b/i.test(l));
     const seats = count(dir, /^seat-/i) + count(join(dir, "seats"), /./);
-    if (!full && seats < 5)
+    if (seats < 5)
       return {
-        problem: `${item.id} is ${seatClass}: decision folder ${dir} has ${seats} of 5 seat-* files (or a seats/ folder, or "tier: Full" in the first 5 lines; a Lens or lead-only ruling is not a full panel run): ${run}`,
+        problem: `${item.id} is ${seatClass}: decision folder ${dir} has ${seats} of 5 seat-* files (or a seats/ folder; a Lens or lead-only ruling is not a full panel run): ${run}`,
       };
   }
   return {};
