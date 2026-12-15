@@ -8,7 +8,12 @@ import {
 import { lockProductsForStock } from "../../common/product-locks";
 import { effectiveCostingMethod } from "../costing-method-policy";
 import { foldLedger, isReplayCorrection, type FoldRow } from "../fold-ledger";
-import { D2Refusal, type RecomputeInTx } from "../b562-repair/d2-repair";
+import {
+  assertReplayAverage,
+  D2Refusal,
+  ledgerTailOf,
+  type RecomputeInTx,
+} from "../b562-repair/d2-repair";
 
 /**
  * W-2135 PR 4 — the unit-repair runner, COST ONLY (panel decision 2026-12-15, section A). Owner-run through
@@ -88,28 +93,22 @@ export interface PlanProduct {
 
 const dec = (v: Prisma.Decimal | number | string) => new Prisma.Decimal(v).toString();
 
+const sha = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+
 export const entryDigest = (e: UnitRepairEntry): string =>
-  createHash("sha256")
-    .update(
-      JSON.stringify([
-        e.productId,
-        e.counter,
-        e.averageCost,
-        e.ledgerRows,
-        e.ledgerTail,
-        e.newAverageCost,
-        e.handSet?.rowIds ?? null,
-      ]),
-    )
-    .digest("hex");
+  sha([
+    e.productId,
+    e.counter,
+    e.averageCost,
+    e.ledgerRows,
+    e.ledgerTail,
+    e.newAverageCost,
+    e.handSet?.rowIds ?? null,
+  ]);
 
 /** The plan hash: every entry's digest, in product-id order. */
-export function planHashOf(entries: UnitRepairEntry[]): string {
-  const digests = [...entries]
-    .sort((a, b) => (a.productId < b.productId ? -1 : 1))
-    .map((e) => [e.productId, entryDigest(e)]);
-  return createHash("sha256").update(JSON.stringify(digests)).digest("hex");
-}
+export const planHashOf = (entries: UnitRepairEntry[]): string =>
+  sha(entries.map((e) => `${e.productId}:${entryDigest(e)}`).sort());
 
 /** A Set cost the person typed: not a replay's output, a repair input, the D1 anchor or a pack introduction. */
 const isHandSet = (r: LedgerRow) =>
@@ -194,11 +193,7 @@ export function planProductFrom(p: PlanProduct, ledger: LedgerRow[]): ProductPla
   if (next.sub(p.averageCost!).abs().lt(EPSILON))
     return { kind: "skip", reason: "ALREADY_CORRECT", kept };
 
-  const tail = ledger.reduce((t, m) =>
-    m.createdAt > t.createdAt || (m.createdAt.getTime() === t.createdAt.getTime() && m.id > t.id)
-      ? m
-      : t,
-  );
+  const tail = ledgerTailOf(ledger);
   const lastHand = handRows[handRows.length - 1];
   return {
     kind: "entry",
@@ -224,26 +219,28 @@ export function planProductFrom(p: PlanProduct, ledger: LedgerRow[]): ProductPla
   };
 }
 
-const LEDGER_SELECT = {
-  id: true,
-  type: true,
-  quantity: true,
-  unitCost: true,
-  costValue: true,
-  avgCostAfter: true,
-  reference: true,
-  notes: true,
-  effectiveAt: true,
-  createdAt: true,
-} as const;
-const PRODUCT_SELECT = {
-  id: true,
-  unitsPerBox: true,
-  pricePerUnit: true,
-  currentStock: true,
-  averageCost: true,
-  costingMethod: true,
-} as const;
+const select = <K extends string>(...keys: K[]) =>
+  Object.fromEntries(keys.map((k) => [k, true])) as Record<K, true>;
+const LEDGER_SELECT = select(
+  "id",
+  "type",
+  "quantity",
+  "unitCost",
+  "costValue",
+  "avgCostAfter",
+  "reference",
+  "notes",
+  "effectiveAt",
+  "createdAt",
+);
+const PRODUCT_SELECT = select(
+  "id",
+  "unitsPerBox",
+  "pricePerUnit",
+  "currentStock",
+  "averageCost",
+  "costingMethod",
+);
 const readLedger = (db: any, productId: string): Promise<LedgerRow[]> =>
   db.stockMovement.findMany({
     where: { productId },
@@ -362,15 +359,7 @@ export async function applyProductInTx(
     throwOnGap: true,
     performedById: args.performedById ?? null,
   });
-  if (
-    !replay ||
-    replay.newAvgCost == null ||
-    new Prisma.Decimal(replay.newAvgCost).sub(next).abs().gte(EPSILON)
-  ) {
-    throw new D2Refusal(
-      `product ${entry.productId}: the replay's average ${replay?.newAvgCost ?? "none"} is not the plan's ${entry.newAverageCost}`,
-    );
-  }
+  assertReplayAverage(replay, next, entry.productId, "the plan's");
   const out: UnitRepairApplied = {
     productId: entry.productId,
     repairId: repair.id,

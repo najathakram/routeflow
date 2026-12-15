@@ -23,6 +23,20 @@ export function open() {
   return { tenantCtx, prisma, inventory };
 }
 
+/** Connect, run `fn` under the tenant's context, always disconnect: the one shape every owner-run runner uses. */
+export async function withTenantApp<T>(
+  tenantId: string,
+  fn: (app: ReturnType<typeof open>) => Promise<T>,
+): Promise<T> {
+  const app = open();
+  try {
+    await app.prisma.$connect();
+    return await app.tenantCtx.run(tenantId, () => fn(app));
+  } finally {
+    await app.prisma.$disconnect();
+  }
+}
+
 /** Read-only: the wrapper points `DATABASE_URL` at a `default_transaction_read_only` session for the dry run. */
 export async function runD2Plan(args: {
   tenantId: string;

@@ -1,4 +1,4 @@
-import { open } from "../b562-repair/d2-runner";
+import { withTenantApp } from "../b562-repair/d2-runner";
 import {
   applyProductInTx,
   planHashOf,
@@ -11,22 +11,16 @@ import {
   type UnitRepairPlan,
 } from "./unit-repair";
 
-/** The entry the owner-run wrapper (`scripts/unit-repair-cost.mjs`) imports from `dist`; gates are the wrapper's, the app construction is the d2 runner's. */
+/** The entry the owner-run wrapper (`scripts/unit-repair-cost.mjs`) imports from `dist`; its gates are the wrapper's. */
 /** Read-only: the wrapper points `DATABASE_URL` at a `default_transaction_read_only` session for the dry run. */
 export async function runUnitRepairPlan(args: {
   tenantId: string;
   productIds?: string[];
 }): Promise<UnitRepairPlan & { planHash: string }> {
-  const { tenantCtx, prisma } = open();
-  try {
-    await prisma.$connect();
-    const plan = await tenantCtx.run(args.tenantId, () =>
-      planUnitRepair(prisma.forTenant(), { productIds: args.productIds }),
-    );
-    return { ...plan, planHash: planHashOf(plan.entries) };
-  } finally {
-    await prisma.$disconnect();
-  }
+  const plan = await withTenantApp(args.tenantId, ({ prisma }) =>
+    planUnitRepair(prisma.forTenant(), { productIds: args.productIds }),
+  );
+  return { ...plan, planHash: planHashOf(plan.entries) };
 }
 
 export interface UnitRepairApplyResult {
@@ -63,35 +57,29 @@ export async function runUnitRepairApply(args: {
   }
   const selected = args.entries.filter((e) => !e.handSet || confirm.has(e.productId));
   const skippedHandSet = args.entries.filter((e) => e.handSet && !confirm.has(e.productId));
-  const { tenantCtx, prisma, inventory } = open();
-  try {
-    await prisma.$connect();
-    return await tenantCtx.run(args.tenantId, async () => {
-      await preflight(prisma.forTenant(), selected);
-      const applied: UnitRepairApplied[] = [];
-      const alreadyApplied: string[] = [];
-      for (const entry of selected) {
-        // eslint-disable-next-line no-await-in-loop
-        const r = await prisma.tenantTransaction(
-          (tx) =>
-            applyProductInTx(tx, {
-              tenantId: args.tenantId,
-              planHash: args.planHash,
-              entry,
-              recompute: (t, id, o) => inventory.recomputeProductInTx(t, id, o),
-            }),
-          { timeout: 300_000, maxWait: 10_000 },
-        );
-        if (r) {
-          applied.push(r);
-          args.onApplied?.(r);
-        } else alreadyApplied.push(entry.productId);
-      }
-      return { applied, alreadyApplied, skippedHandSet: skippedHandSet.map((e) => e.productId) };
-    });
-  } finally {
-    await prisma.$disconnect();
-  }
+  return withTenantApp(args.tenantId, async ({ prisma, inventory }) => {
+    await preflight(prisma.forTenant(), selected);
+    const applied: UnitRepairApplied[] = [];
+    const alreadyApplied: string[] = [];
+    for (const entry of selected) {
+      // eslint-disable-next-line no-await-in-loop
+      const r = await prisma.tenantTransaction(
+        (tx) =>
+          applyProductInTx(tx, {
+            tenantId: args.tenantId,
+            planHash: args.planHash,
+            entry,
+            recompute: (t, id, o) => inventory.recomputeProductInTx(t, id, o),
+          }),
+        { timeout: 300_000, maxWait: 10_000 },
+      );
+      if (r) {
+        applied.push(r);
+        args.onApplied?.(r);
+      } else alreadyApplied.push(entry.productId);
+    }
+    return { applied, alreadyApplied, skippedHandSet: skippedHandSet.map((e) => e.productId) };
+  });
 }
 
 /** Remove exactly the rows a saved apply appended (`dryRun` checks and reports, writes nothing). */
@@ -101,31 +89,25 @@ export async function runUnitRepairReverse(args: {
   applied: UnitRepairApplied[];
   dryRun: boolean;
 }) {
-  const { tenantCtx, prisma } = open();
-  try {
-    await prisma.$connect();
-    return await tenantCtx.run(args.tenantId, async () => {
-      const out: Awaited<ReturnType<typeof reverseProductInTx>>[] = [];
-      for (const applied of args.applied) {
-        // eslint-disable-next-line no-await-in-loop
-        out.push(
-          await prisma.tenantTransaction(
-            (tx) =>
-              reverseProductInTx(tx, {
-                tenantId: args.tenantId,
-                planHash: args.planHash,
-                applied,
-                dryRun: args.dryRun,
-              }),
-            { timeout: 300_000, maxWait: 10_000 },
-          ),
-        );
-      }
-      return out;
-    });
-  } finally {
-    await prisma.$disconnect();
-  }
+  return withTenantApp(args.tenantId, async ({ prisma }) => {
+    const out: Awaited<ReturnType<typeof reverseProductInTx>>[] = [];
+    for (const applied of args.applied) {
+      // eslint-disable-next-line no-await-in-loop
+      out.push(
+        await prisma.tenantTransaction(
+          (tx) =>
+            reverseProductInTx(tx, {
+              tenantId: args.tenantId,
+              planHash: args.planHash,
+              applied,
+              dryRun: args.dryRun,
+            }),
+          { timeout: 300_000, maxWait: 10_000 },
+        ),
+      );
+    }
+    return out;
+  });
 }
 
 export { planHashOf, UnitRepairRefusal };
