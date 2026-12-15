@@ -154,7 +154,9 @@ describe("InventoryPage: phone cards", () => {
     const { container } = render(<InventoryPage />);
     const cards = within(cardList(container)).getAllByRole("listitem");
     // The labels are the table headers' own words.
-    expect(within(cards[0]).getByText(/^Unit cost \$2\.00$/)).toBeInTheDocument();
+    // W-2135: 12 a box, $2.00 a piece: the box cost first, the piece cost under it.
+    expect(within(cards[0]).getByText("$24.00")).toBeInTheDocument();
+    expect(within(cards[0]).getByText("$2.00 / pc")).toBeInTheDocument();
     expect(within(cards[0]).getByText(/^Total value \$48\.00$/)).toBeInTheDocument();
     expect(within(cards[1]).getByText(/^Total value —$/)).toBeInTheDocument();
   });

@@ -68,3 +68,15 @@ describe("sortPrintedLines", () => {
     expect(comparePrintedLines(line("b", "Zebra"), line("a", "Apple"))).toBeGreaterThan(0);
   });
 });
+
+describe("family grouping on a composed name (W-2167)", () => {
+  it("sorts by family, then variant; families sharing a variant name never interleave", () => {
+    const rows = [
+      line("1", "A - Strawberry"),
+      line("2", "B - Mango"),
+      line("3", "A - Mango"),
+      line("4", "B - Strawberry"),
+    ];
+    expect(ids(sortPrintedLines(rows))).toEqual(["3", "1", "2", "4"]);
+  });
+});

@@ -78,6 +78,23 @@ describe("finance/payments RecordPaymentModal — over-allocation guards (REG-B1
     expect((await rowInput()).value).toBe("100");
   });
 
+  it("W-2134: a cleared field stays empty while typing 500 (clamped to the balance), and an empty field returns to auto on blur", async () => {
+    openModalWithCustomer();
+    typeTotal("100");
+    const field = await rowInput();
+    await waitFor(() => expect(field.value).toBe("100"));
+    fireEvent.change(field, { target: { value: "" } });
+    await new Promise((r) => setTimeout(r, 400));
+    expect(field.value).toBe("");
+    fireEvent.change(field, { target: { value: "5" } });
+    fireEvent.change(field, { target: { value: "50" } });
+    expect(field.value).toBe("50");
+    fireEvent.change(field, { target: { value: "" } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(field.value).toBe("100"));
+    expect(screen.queryByText(/set by you/i)).toBeNull();
+  });
+
   it("blocks Save when the amounts set add up to more than the amount received", async () => {
     openModalWithCustomer();
     typeTotal("50");

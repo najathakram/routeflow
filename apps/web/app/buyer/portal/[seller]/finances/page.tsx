@@ -16,6 +16,8 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { useBuyerAuth } from "@/lib/buyer-auth-context";
 import { useBuyerAnalytics, useBuyerStatement } from "@/lib/api/buyer";
 import { paymentMethodLabel } from "@/lib/payment-methods";
+import { refundHow } from "@routeflow/types";
+import { fmtCalendarDate } from "@/lib/formatting";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -248,6 +250,22 @@ export default function FinancesPage() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {(statement?.recentRefunds ?? []).length > 0 && (
+        <div className="rounded-xl border border-surface-border bg-white p-5 shadow-sm">
+          <h2 className="mb-3 text-sm font-semibold text-navy">Refunded in the last 30 days</h2>
+          <ul className="divide-y divide-surface-border" data-testid="buyer-refunds">
+            {(statement?.recentRefunds ?? []).map((r, i) => (
+              <li key={`${r.date}-${i}`} className="flex justify-between gap-3 py-2 text-sm">
+                <span className="min-w-0 break-words text-navy">
+                  {fmtCalendarDate(r.date)} · Refunded {refundHow(r.tender, r.reference)}
+                </span>
+                <span className="flex-shrink-0 font-semibold text-navy">{fmt(r.amount)}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

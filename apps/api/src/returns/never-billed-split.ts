@@ -31,6 +31,39 @@ export function takesNeverBilledFirst(ret: {
   return (ret.kind === "STANDARD" || ret.kind === "INLINE") && ret.capturedRole === "DRIVER";
 }
 
+/**
+ * W-2146 O1: for every product with a live line, the pieces handed over ABOVE the ordered qty (`deliveredQty - qty`, PIECES),
+ * less what live returns already froze on the product. A non-driver's return takes these first, at no credit; a short-billed
+ * gap (an invoice edited below what was delivered) is not in here, so it stays billed first. Drivers do not use it.
+ * A product with no pack (`factorOf` null) is absent: it has no over-delivery pool.
+ */
+export function overDeliveryLeft(
+  lines: readonly FreezeLine[],
+  frozenElsewhere: readonly FrozenElsewhere[],
+  factorOf: PoolFactorOf,
+  basis: DeliveredBasis,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const li of lines.filter((l) => isLive(l) && l.productId)) {
+    const f = factorOf(li.productId!);
+    if (f == null) continue;
+    // O1e: only a COUNTED figure (a driver scan or an office delivery count) is over-delivery; a stamped column is not
+    const counted = basis.byLineId.get(li.id);
+    const over =
+      counted === undefined
+        ? 0
+        : Math.max(0, Math.min(counted, shippedQtyOf(li)) - Number(li.qty ?? 0)) * f;
+    out.set(li.productId!, (out.get(li.productId!) ?? 0) + over);
+  }
+  for (const row of frozenElsewhere) {
+    const f = factorOf(row.productId);
+    if (f == null || !out.has(row.productId)) continue;
+    out.set(row.productId, out.get(row.productId)! - (row.pieces ?? frozenPiecesOf(row, f)));
+  }
+  for (const [productId, q] of out) out.set(productId, Math.max(0, r3(q)));
+  return out;
+}
+
 /** An item's frozen never-billed count, 0 for a null (all billed) or a non-number, never above its qty. */
 export function neverBilledOf(it: { qty: unknown; neverBilledQty?: unknown }): number {
   const nb = Number(it.neverBilledQty ?? 0);
@@ -221,6 +254,7 @@ export function neverBilledPools(
  * returns already named on it (`priorOnLine`, PIECES): a sibling's gap is never frozen against a billed line.
  * REG-F8R3: the take is in PIECES (an item's pieces are `qty x f`); the returned (stored) value is `r3(pieces / f)` in the
  * line's unit. A product with no pack (`factorOf` null) takes 0.
+ * W-2146 O1: `overDeliveryOnly` (a non-driver's return) caps a live-line product's take at its over-delivery (`overDeliveryLeft`).
  */
 export function freezeNeverBilled(
   items: readonly FreezeItem[],
@@ -231,7 +265,11 @@ export function freezeNeverBilled(
   offLine: ReadonlyMap<string, number> = new Map(),
   priorOnLine: ReadonlyMap<string, number> = new Map(),
   factorOf: PoolFactorOf = () => 1,
+  overDeliveryOnly = false,
 ): Map<string, number> {
+  const overLeft = overDeliveryOnly
+    ? overDeliveryLeft(lines, frozenElsewhere, factorOf, basis)
+    : null;
   const { productPool, linePool, room, sole } = neverBilledPools(
     lines,
     basis,
@@ -251,6 +289,9 @@ export function freezeNeverBilled(
     }
     const qty = Number(it.qty ?? 0) * f;
     let take = Math.max(0, Math.min(qty, productPool.get(it.productId) ?? 0));
+    // W-2146 O1: a product with a live line takes only its over-delivery (a product with none keeps its whole pool)
+    const cap = overLeft?.get(it.productId);
+    if (cap != null) take = Math.min(take, cap);
     let fromLine = take;
     const L = it.sourceOrderItemId;
     if (L) {
@@ -267,6 +308,7 @@ export function freezeNeverBilled(
     out.set(it.id, r3(take / f));
     if (take <= EPS) continue;
     productPool.set(it.productId, (productPool.get(it.productId) ?? 0) - take);
+    if (cap != null) overLeft!.set(it.productId, cap - take);
     if (L && linePool.has(L)) linePool.set(L, linePool.get(L)! - fromLine);
   }
   return out;

@@ -119,6 +119,7 @@ export async function loadPaymentHistory(db: Db, customerId: string) {
       sourcePaymentId: a.sourcePaymentId,
       available: a.available,
       unavailableReason: a.unavailableReason,
+      refunds: a.refunds,
     })),
   };
 }

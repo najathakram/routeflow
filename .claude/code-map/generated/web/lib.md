@@ -18,6 +18,7 @@
 - `apps/web/lib/banner-dismiss.ts`: `isBannerDismissed(d, now)`, `dismissBanner(d, now)`
 - `apps/web/lib/barcode-resolve.ts`: `type BarcodeResolveSource`, `interface BarcodeResolveHit`, `interface BarcodeResolveArchived`, `interface BarcodeResolveMiss`, `type BarcodeResolveResult`, `archivedMessage(product)`, `SCAN_LOOKUP_TIMEOUT_MS`, `resolveProductByCode(rawCode, opts?)`
 - `apps/web/lib/batch-ship-copy.ts`: `BATCH_SHIP_COPY`, `BATCH_SHIP_TRACKING_SAVED_DETAIL`, `batchShipDetail(r)`, `shippedOrderIds(results)`
+- `apps/web/lib/bill-case-prefill.ts`: `caseCostPrefill(p)`, `linePrefillFor(p, row)`, `pickLineUpdate(p, row)`, `scanTarget(p, rows)`
 - `apps/web/lib/billing-card-model.ts`: `type CardState`, `interface BillingCardModel`, `billingCardModel(view, role, now)`
 - `apps/web/lib/billing-meter-label.ts`: `meterLabel(key)`
 - `apps/web/lib/billing-paid-notice.ts`: `usePaidTransition(view, scope)`, `usePaidNotice(scope)`
@@ -234,6 +235,7 @@
 - `apps/web/lib/reason-copy.ts`: `DELIVERY_REASON_CODE_VALUES`, `type DeliveryReasonCode`, `DELIVERY_FIX_LINK_VALUES`, `type DeliveryFixLink`, `interface DeliveryHealth`, `describeDeliveryReason(code)`, `describeDeliveryOutcome(code, count)`, `deliveryFixTarget(link)`, `describeRunFailure(lastError)`, `describeReturnReason(reason)`, `type ReturnReasonContext`, `returnReasonOptions(context)`, `describeSaveError(err)`, `SCAN_FAILED_COPY`, `RECORDS_FAILED_COPY`, `isAiCapRefusal(err)`, `scanPausedCopy(resetsAt?)`, `scanCapPausedCopy(err)`
 - `apps/web/lib/receivable-summary-total.ts`: `receivableSummaryBalanceTotal(rows)`, `receivableSummaryBreakdown(rows)`
 - `apps/web/lib/refocus-scanner.ts`: `insideClosingDialog(el)`, `isTextEntryElement(el)`, `isTextEntryActive(doc)`, `scheduleScannerRefocus(ref, delaysMs, opts)`
+- `apps/web/lib/refund-line.ts`: `refundLineText(l, zone)`, `appliedMemoWords(paidOut, applied)`
 - `apps/web/lib/refund-slip.ts`: `interface RefundSlipProfile`, `interface RefundSlipLine`, `type RefundSlipPayout`, `interface RefundSlipModel`, `buildRefundSlip(input)`
 - `apps/web/lib/refund-toast.ts`: `refundSuccessToast(method, res)`
 - `apps/web/lib/refused-text-field.ts`: `refusedTextField(err)`, `focusRefusedContactField(err)`
@@ -264,6 +266,7 @@
 - `apps/web/lib/scan-cue.ts`: `type ScanCue`, `unlockScanCue()`, `playScanCue(cue)`
 - `apps/web/lib/scan-failure-copy.ts`: `scanFailureCopy(err, planLocked, isAdmin)`
 - `apps/web/lib/scan-invoice-tenant-dates.ts`: `fillEmptyDates(invoices, day)`, `useFillTenantDates(invoices, invoicesRef, setInvoices)`
+- `apps/web/lib/scan-line-pack-choice.ts`: `type PackChoice`, `interface PackChoiceInput`, `scanLinePackChoice(i)`, `boxesTapPack(i)`, `scanLinePackFields(i)`, `undecidedCount(lines)`
 - `apps/web/lib/scan-line-units.ts`: `type ScanLineUnit`, `interface PieceSnapshot`, `interface BillLineDenomination`, `toBillLine(snap, unit, piecesPerBox, catalogUnitsPerBox?)`
 - `apps/web/lib/scan-mode-store.ts`: `readScanMode()`, `writeScanMode(mode)`
 - `apps/web/lib/scan-po-lock.ts`: `type ScanPoAccess`, `scanPoAccess(flag)`, `SCAN_LOCK_TITLE`, `SCAN_LOCK_BODY`, `isScanPlanLock(err)`
@@ -327,6 +330,7 @@
 - `apps/web/lib/use-reset-on-open.ts`: `useResetOnOpen(open, today, reset)`
 - `apps/web/lib/use-restriction-warning-retry.tsx`: `useRestrictionWarningRetry()`
 - `apps/web/lib/use-sale-attempt-key.ts`: `useSaleAttemptKey()`
+- `apps/web/lib/use-scan-pack-choice.ts`: `useScanPackChoice(productIds)`
 - `apps/web/lib/use-shell-left.ts`: `interface ShellInsets`, `useShellInsets(active)`, `useShellLeft(active)`
 - `apps/web/lib/use-sortable-data.ts`: `type SortDirection`, `interface UseSortableDataOptions`, `interface UseSortableDataResult`, `useSortableData(items, opts)`
 - `apps/web/lib/use-waiting-discards.ts`: `useWaitingDiscards()`

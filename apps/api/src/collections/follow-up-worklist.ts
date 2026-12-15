@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { AgingBucket } from "@routeflow/pricing";
 import type { FollowUpPage, FollowUpRow } from "@routeflow/types/api/follow-up";
+import type { ContactChannelValue } from "@routeflow/types/api/enums";
 import { tenantTodayDay } from "../common/calendar-date";
 import { pendingAmountOf } from "../invoices/invoice-pending-amount";
 import type { RawSqlDb } from "../invoices/invoice-balance-sql";
@@ -187,11 +188,33 @@ export async function followUpWorklist(
   const openers = disputedIds.length
     ? await readPairs(
         deps.db,
-        Prisma.sql`SELECT DISTINCT ON (e."invoiceId") e."invoiceId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'DISPUTE_OPENED' AND e."invoiceId" = ANY(${disputedIds}::text[]) ORDER BY e."invoiceId", e."createdAt" DESC`,
+        Prisma.sql`SELECT DISTINCT ON (e."invoiceId") e."invoiceId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'DISPUTE_OPENED' AND e."invoiceId" = ANY(${disputedIds}::text[]) ORDER BY e."invoiceId", e."createdAt" DESC, e."id" DESC`,
         "invoiceId",
         "username",
       )
     : new Map<string, string>();
+
+  // W-1986: each page customer's latest CONTACT (when, who, channel): one tenant-scoped read, only for the page.
+  const lastContacts = new Map<string, NonNullable<FollowUpRow["lastContact"]>>();
+  if (ids.length) {
+    const found = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT DISTINCT ON (e."customerId") e."customerId", e."createdAt", e."channel", e."userId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'CONTACT' AND e."customerId" = ANY(${ids}::text[]) ORDER BY e."customerId", e."createdAt" DESC, e."id" DESC`,
+    )) as Array<{
+      customerId: string;
+      createdAt: Date;
+      channel: string | null;
+      username: string | null;
+      userId: string | null;
+    }>;
+    for (const c of found)
+      if (c.customerId)
+        lastContacts.set(c.customerId, {
+          at: c.createdAt.toISOString(),
+          by: c.username,
+          byId: c.userId,
+          channel: c.channel as ContactChannelValue | null,
+        });
+  }
 
   return {
     rows: page.map((r) => ({
@@ -200,6 +223,7 @@ export async function followUpWorklist(
       customerId: r.customerId,
       customerName: names.get(r.customerId) ?? "",
       collectorUserId: collectors.get(r.customerId) ?? null,
+      lastContact: lastContacts.get(r.customerId) ?? null,
       dueDate: (r.dueDate as Date).toISOString().slice(0, 10),
       balanceDue: roundMoney(r.balance),
       pendingAmount: pendingAmountOf(pending.get(r.invoiceId)),

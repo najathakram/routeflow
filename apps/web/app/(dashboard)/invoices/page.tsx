@@ -46,7 +46,9 @@ import { apiClient } from "@/lib/api-client";
 import { invoiceListStatusParams } from "@/lib/invoice-list-filter";
 import { useBookkeepingSummary } from "@/lib/api/bookkeeping";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
-import { INVOICE_STATUS_LABEL } from "@routeflow/types";
+import { INVOICE_STATUS_LABEL, PREF } from "@routeflow/types";
+import { usePreferences, useSavePreferences } from "@/lib/api/users";
+import { useUrlSort } from "@/lib/hooks/useUrlSort";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import {
   CustomerInvoiceStatusText,
@@ -346,6 +348,8 @@ function PaymentSummaryBar({
 // ─── Status filter tabs ────────────────────────────────────────────────────────
 
 // W-1470 PR2: the words come from the shared status table (the rows and the status key read the same one).
+const INVOICE_SORT_COLUMNS = ["issueDate", "invoiceNumber", "status", "dueDate", "total"] as const;
+
 const STATUS_TABS = [
   { value: "", label: "All" },
   ...INVOICE_STATUS_TAB_ORDER.map((value) => ({
@@ -472,7 +476,7 @@ export default function InvoicesPage() {
     );
   };
 
-  const [urlFilters, setFilter, , setFilters] = useUrlFilters({
+  const [urlFilters, setFilter, , setFilters, writeParams] = useUrlFilters({
     status: "",
     dateFrom: "",
     dateTo: "",
@@ -537,24 +541,36 @@ export default function InvoicesPage() {
   // IF-9b: the person's rows per page, else the business default, else 20.
   const pageSize = useListPageSize("invoices");
   const limit = pageSize.limit;
-  const [sortBy, setSortBy] = React.useState("issueDate");
-  const [sortOrder, setSortOrder] = React.useState<"asc" | "desc">("desc");
+  // W-2143: the sort lives in the URL (Back, reload, opening an invoice keep it). With no URL sort the person's saved
+  // sort applies, else the newest date then the newest made. A pick is saved for every device.
+  const savePrefs = useSavePreferences();
+  const savedSort = usePreferences().data?.[PREF.invoicesSort]?.split(":");
+  const savedCol = INVOICE_SORT_COLUMNS.find((c) => c === savedSort?.[0]);
+  const savedDir = savedSort?.[1] === "asc" || savedSort?.[1] === "desc" ? savedSort[1] : null;
+  const [sortBy, sortOrder, setSort] = useUrlSort(
+    INVOICE_SORT_COLUMNS,
+    savedCol && savedDir ? savedCol : "issueDate",
+    savedCol && savedDir ? savedDir : "desc",
+    writeParams,
+    false,
+  );
 
   const toggleSort = (col: string) => {
-    if (sortBy === col) setSortOrder((d) => (d === "asc" ? "desc" : "asc"));
-    else {
-      setSortBy(col);
-      setSortOrder("asc");
-    }
-    setPage(1);
+    const dir = sortBy === col ? (sortOrder === "asc" ? "desc" : "asc") : "asc";
+    setSort(col, dir);
+    savePrefs.mutate({ [PREF.invoicesSort]: `${col}:${dir}` });
   };
 
+  const ariaSort = (col: string) =>
+    sortBy === col ? (sortOrder === "asc" ? "ascending" : "descending") : undefined;
+
   const SortIcon = ({ col }: { col: string }) => {
-    if (sortBy !== col) return <ChevronsUpDown className="h-3 w-3 ml-0.5 text-current/40 inline" />;
+    if (sortBy !== col)
+      return <ChevronsUpDown className="h-3.5 w-3.5 ml-0.5 text-navy/60 inline" />;
     return sortOrder === "asc" ? (
-      <ChevronUp className="h-3 w-3 ml-0.5 inline" />
+      <ChevronUp className="h-3.5 w-3.5 ml-0.5 inline" />
     ) : (
-      <ChevronDown className="h-3 w-3 ml-0.5 inline" />
+      <ChevronDown className="h-3.5 w-3.5 ml-0.5 inline" />
     );
   };
 
@@ -976,12 +992,14 @@ export default function InvoicesPage() {
                 <th
                   className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
                   onClick={() => toggleSort("issueDate")}
+                  aria-sort={ariaSort("issueDate")}
                 >
                   Date <SortIcon col="issueDate" />
                 </th>
                 <th
                   className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
                   onClick={() => toggleSort("invoiceNumber")}
+                  aria-sort={ariaSort("invoiceNumber")}
                 >
                   Invoice # <SortIcon col="invoiceNumber" />
                 </th>
@@ -991,18 +1009,21 @@ export default function InvoicesPage() {
                 <th
                   className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
                   onClick={() => toggleSort("status")}
+                  aria-sort={ariaSort("status")}
                 >
                   Status <SortIcon col="status" />
                 </th>
                 <th
                   className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
                   onClick={() => toggleSort("dueDate")}
+                  aria-sort={ariaSort("dueDate")}
                 >
                   Due Date <SortIcon col="dueDate" />
                 </th>
                 <th
                   className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
                   onClick={() => toggleSort("total")}
+                  aria-sort={ariaSort("total")}
                 >
                   Amount <SortIcon col="total" />
                 </th>

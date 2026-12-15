@@ -343,6 +343,21 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     ).resolves.toBeDefined();
   });
 
+  it("W-2142: a delivered line cut below handed-over qty and billed in full previews in step, and Send passes", async () => {
+    const s = await seed("cut", [[10, 5, true, true]], { fee: false, status: "DELIVERED" });
+    await prisma.orderItem.updateMany({
+      where: { orderId: s.orderId },
+      data: { deliveredQty: 25 },
+    });
+    const p = await preview(s);
+    expect(p.rows.map((r) => r.kind)).toEqual(["MATCH"]);
+    expect(p.outOfStep).toBe(false);
+    expect(await inStep(s)).toBe(true);
+    await expect(
+      as(s, () => editor.send(s.invoiceId, { allowPreDelivery: true } as any)),
+    ).resolves.toBeDefined();
+  });
+
   it("C1-32b: an in-step DRAFT previews outOfStep false", async () => {
     const s = await seed("instep", [[10, 5, true, true]], { fee: false });
     expect(await inStep(s)).toBe(true);

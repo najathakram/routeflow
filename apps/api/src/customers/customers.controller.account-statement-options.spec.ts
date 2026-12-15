@@ -77,8 +77,9 @@ describe("CustomersController.getAccountStatement options", () => {
       from: "2026-11-01",
       to: "2026-11-30",
     };
-    await controller.sendAccountStatementEmail("c1", dto as any);
-    expect(statementEmail.send).toHaveBeenCalledWith("c1", "a@acme.example", dto);
+    await controller.sendAccountStatementEmail("c1", dto as any, { sub: "u1" } as any);
+    // W-1986: the sending user rides along so the send can log the contact
+    expect(statementEmail.send).toHaveBeenCalledWith("c1", "a@acme.example", dto, "u1");
   });
 
   it("the email body is the statement options plus the address", () => {

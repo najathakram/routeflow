@@ -16,6 +16,7 @@ import {
   statementShape,
 } from "@/lib/account-statement-display";
 import { useBackToClose } from "@/lib/use-back-to-close";
+import { refundHow } from "@routeflow/types";
 import { StatementPrintButton } from "./StatementPrintButton";
 import { StatementEmailButton } from "./StatementEmailButton";
 import {
@@ -266,6 +267,27 @@ export function AccountStatementBody({
           {statement.recentPaymentsTruncated && (
             <p className="text-xs text-navy/70">The PDF has them all.</p>
           )}
+        </section>
+      )}
+
+      {(statement.recentRefunds ?? []).length > 0 && (
+        <section aria-labelledby="statement-refunds-heading" className="space-y-2">
+          <h3 id="statement-refunds-heading" className="text-sm font-semibold text-navy">
+            {STATEMENT_COPY.recentRefunds}
+          </h3>
+          <ul
+            className="divide-y divide-surface-border text-sm"
+            data-testid="account-statement-refunds"
+          >
+            {(statement.recentRefunds ?? []).map((r, i) => (
+              <li key={`${r.date}-${i}`} className="flex justify-between gap-3 py-2">
+                <span className="min-w-0 break-words">
+                  {fmtCalendarDate(r.date)} · Refunded {refundHow(r.tender, r.reference)}
+                </span>
+                <span className="font-medium tabular-nums">{fmt(r.amount)}</span>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
 

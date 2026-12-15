@@ -99,22 +99,17 @@ describe("the shared rule (invoice-line-name.ts)", () => {
     );
   });
 
-  it("SA-1058 order: sort FIRST on the stored text, compose after; an old invoice keeps its line order", () => {
+  it("W-2167 order: the sort reads the composed name, so a legacy bare-variant line groups with its family", () => {
     const stored = [
       { id: "1", description: "Zebra Co", productId: "p", product: soloRow },
       { id: "2", description: "Classic", productId: "p-variant", product: variantRow },
       { id: "3", description: "Acme Family - Zesty", productId: "p-z", product: undefined },
     ];
-    // the order a reprint has always shown: by the STORED text ("Acme..." < "Classic" < "Zebra...")
+    // "Acme Family - Classic" (composed) < "Acme Family - Zesty" < "Zebra Co"; the stored rows are not rewritten
     const shown = withFamilyNames(invoiceLinesInOrder(stored));
-    expect(shown.map((l) => l.id)).toEqual(["3", "2", "1"]);
-    expect(shown.map((l) => l.description)).toEqual(["Acme Family - Zesty", COMPOSED, "Zebra Co"]);
-    // sorting the composed text would have moved the variant line first ("Acme Family - Classic" < "Acme Family - Zesty")
-    expect(invoiceLinesInOrder(withFamilyNames(stored)).map((l) => l.id)).not.toEqual([
-      "3",
-      "2",
-      "1",
-    ]);
+    expect(shown.map((l) => l.id)).toEqual(["2", "3", "1"]);
+    expect(shown.map((l) => l.description)).toEqual([COMPOSED, "Acme Family - Zesty", "Zebra Co"]);
+    expect(stored[1].description).toBe("Classic");
   });
 });
 

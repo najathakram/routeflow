@@ -23,6 +23,8 @@ export const PREF = {
   /** IF-9b: rows per page on the Customers and Invoices lists, one of 10, 20, 50, 100 (list-page-size.ts). */
   customersPageSize: "list.customers.pageSize",
   invoicesPageSize: "list.invoices.pageSize",
+  /** W-2143: the invoice list's last sort, "<column>:<asc|desc>" (the column is one the list can sort by). */
+  invoicesSort: "list.invoices.sort",
   /** IF-9b PR 2: Products (10, 20, 50, 100, 200) and a customer's invoice history (10, 20, 50, 100). */
   productsPageSize: "list.products.pageSize",
   customerInvoicesPageSize: "list.customerInvoices.pageSize",
@@ -42,6 +44,7 @@ export const PREFERENCE_KEYS = [
   PREF.ordersPosMode,
   PREF.customersPageSize,
   PREF.invoicesPageSize,
+  PREF.invoicesSort,
   PREF.productsPageSize,
   PREF.customerInvoicesPageSize,
   /** W-1374 P-61c: `list.<screenId>` holds that list's JSON `ListPrefV1` (checkListPrefWrite), one key per kit screen. */

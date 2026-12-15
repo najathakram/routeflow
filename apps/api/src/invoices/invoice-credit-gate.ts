@@ -8,6 +8,9 @@ import {
   judgeCreditAt,
   resolveCreditMode,
   resolveCreditModeAmbient,
+  afterDeliveryNoVerdict,
+  underCreditAfterDelivery,
+  underCreditSession,
   type CreditCheck,
   type CreditEntity,
   type CreditModeDeps,
@@ -31,6 +34,21 @@ const logger = new Logger("InvoiceCreditGate");
  * order-linked raise through the order's edit guard; the max rule makes a raw raise over-judge it).
  */
 
+/** The draft's customer and the figures its exposure balance is read from; shared by the gate and the send hold. */
+function readSendRow(
+  deps: CreditEnforcementDeps,
+  id: string,
+): Promise<{
+  customerId: string;
+  total: unknown;
+  payments: { amount: unknown; status: string }[];
+} | null> {
+  return deps.prisma.forTenant().invoice.findFirst({
+    where: { id },
+    select: { customerId: true, total: true, payments: { select: { amount: true, status: true } } },
+  });
+}
+
 /**
  * Judge a plain invoice's issue. Called by `send()` and by `deliverEmail()` with its fast guards, BEFORE the PDF and the
  * email (Lens fix 1). Outside any transaction, like an order create (the guard's known limit: no customer lock). The
@@ -53,14 +71,7 @@ export async function assertPlainInvoiceSendCredit(
     return; // unreadable: not judged (an unreadable mode is off)
   }
   if (!creditSiteActs("invoice.issue", check)) return;
-  const row: {
-    customerId: string;
-    total: unknown;
-    payments: { amount: unknown; status: string }[];
-  } | null = await deps.prisma.forTenant().invoice.findFirst({
-    where: { id: inv.id },
-    select: { customerId: true, total: true, payments: { select: { amount: true, status: true } } },
-  });
+  const row = await readSendRow(deps, inv.id);
   if (!row) return;
   // The exposure's own balance (total less non-VOID payments), so the draft is judged as it will be counted once sent.
   const projectedTotal = roundMoney(Math.max(0, invoiceBalance(row)));
@@ -75,6 +86,69 @@ export async function assertPlainInvoiceSendCredit(
     },
   );
 }
+
+/**
+ * W-1963 C3: under Block, a plain invoice's send holds the customer-credit lock (the session form, as it runs
+ * Serializable) around `run` (its `markSent`), judging again fresh under it. Any other mode, an order-linked or an issued
+ * invoice, and a customer with no limit run as before, with no lock. Never takes the xact form of the same key.
+ */
+export function holdSendCredit<T>(
+  deps: CreditEnforcementDeps,
+  inv: { id: string; status: unknown; orderId?: string | null },
+  principal: ChannelPrincipal | null | undefined,
+  run: () => Promise<T>,
+  /** The write follows an email that went out: no credit failure stops it, and it records an overrun instead of refusing. */
+  afterDelivery = false,
+): Promise<T> {
+  if (!afterDelivery) return holdSend(deps, inv, principal, run, false);
+  const at = {
+    site: "invoice.issue",
+    entity: { type: "Invoice", id: inv.id },
+    tenantId: deps.prisma.getTenantId(),
+  } as const;
+  return afterDeliveryNoVerdict(deps, at, run, (once) =>
+    holdSend(deps, inv, principal, once, true),
+  );
+}
+
+async function holdSend<T>(
+  deps: CreditEnforcementDeps,
+  inv: { id: string; status: unknown; orderId?: string | null },
+  principal: ChannelPrincipal | null | undefined,
+  run: () => Promise<T>,
+  afterDelivery: boolean,
+): Promise<T> {
+  const tenantId = deps.prisma.getTenantId();
+  if (inv.status !== InvoiceStatus.DRAFT || inv.orderId || !tenantId) return run();
+  let check: ResolvedCreditMode;
+  try {
+    check = await resolveCreditMode(deps, tenantId);
+  } catch {
+    return run(); // unreadable: not judged, as the gate above
+  }
+  if (!creditSiteActs("invoice.issue", check) || check.mode !== "block") return run();
+  const row = await readSendRow(deps, inv.id);
+  if (!row) return run();
+  const facts = {
+    customerId: row.customerId,
+    projectedTotal: roundMoney(Math.max(0, invoiceBalance(row))),
+    principal,
+    entity: { type: "Invoice", id: inv.id },
+  } as const;
+  const args = [deps, "invoice.issue", check, tenantId, facts, run] as const;
+  return afterDelivery ? underCreditAfterDelivery(...args) : underCreditSession(...args);
+}
+
+/**
+ * W-1963 C3 (amendment 1): the late judge of an emailed send, as late as possible, right before the email: lock, judge,
+ * release. Over the limit or a busy lock refuses here (409 or 503) with nothing sent and nothing saved. After the email,
+ * `holdSendCredit(..., true)` never refuses.
+ */
+export const gateEmailSend = (
+  deps: CreditEnforcementDeps,
+  inv: { id: string; status: unknown; orderId?: string | null },
+  principal: ChannelPrincipal | null | undefined,
+) => holdSendCredit(deps, inv, principal, async () => undefined);
 
 /**
  * Resolved BEFORE the edit's transaction (pool-starvation rule): the credit mode this save is judged under (the

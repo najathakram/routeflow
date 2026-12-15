@@ -35,6 +35,8 @@ export function useUrlSort<C extends string>(
   defaultCol: C,
   defaultDir: SortDir,
   write?: UrlParamsWriter,
+  /** false for a server-sorted list: a new sort goes back to page 1 (W-2143). */
+  keepPage = true,
 ): [C, SortDir, (col: string, dir: SortDir) => void] {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -59,7 +61,7 @@ export function useUrlSort<C extends string>(
         }
       };
       if (write) {
-        write(apply, { keepPage: true });
+        write(apply, { keepPage });
         return;
       }
       const params = new URLSearchParams(window.location.search);
@@ -71,7 +73,7 @@ export function useUrlSort<C extends string>(
     },
     // `allowed` is a module-level constant at every call site.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pathname, defaultCol, defaultDir, write],
+    [pathname, defaultCol, defaultDir, write, keepPage],
   );
 
   return [col, dir, setSort];

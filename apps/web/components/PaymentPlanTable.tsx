@@ -12,6 +12,8 @@ export interface PaymentPlanTableProps {
   /** SPLIT_PAYMENT_BY_HAND: may type amounts. Without it the amounts are plain text. */
   mayHand: boolean;
   onPin: (invoiceId: string, value: string) => void;
+  /** The field lost focus: an empty pin goes back to the automatic spread. */
+  onRelease: (invoiceId: string) => void;
   /** The invoice a refused plan names (a pin above what is now due). */
   refusedInvoiceId?: string;
 }
@@ -26,6 +28,7 @@ export function PaymentPlanTable({
   pins,
   mayHand,
   onPin,
+  onRelease,
   refusedInvoiceId,
 }: PaymentPlanTableProps) {
   return (
@@ -58,12 +61,15 @@ export function PaymentPlanTable({
                       onChange={(e) =>
                         onPin(r.invoiceId, clampAllocationInput(e.target.value, r.balanceBefore))
                       }
+                      onBlur={() => onRelease(r.invoiceId)}
                       className="w-28 rounded border border-surface-border px-2 py-1 text-right text-sm focus:outline-none focus:ring-1 focus:ring-brand-500"
                     />
                   ) : (
                     <span className="text-navy">{fmt(r.amount)}</span>
                   )}
-                  {pinned && <p className="mt-0.5 text-xs text-navy/60">Set by you</p>}
+                  {pinned && pins[r.invoiceId] !== "" && (
+                    <p className="mt-0.5 text-xs text-navy/60">Set by you</p>
+                  )}
                   {refusedInvoiceId === r.invoiceId && (
                     <p className="mt-0.5 text-xs text-danger">
                       More than the {fmt(r.balanceBefore)} now due

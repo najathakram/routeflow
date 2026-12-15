@@ -1017,6 +1017,26 @@ describe("loadCreditExposure (the ONLY reader)", () => {
     expect(db.order.findMany).toHaveBeenCalledTimes(1);
   });
 
+  it("an order delivered and invoiced between the two reads is counted once, never dropped", async () => {
+    // The world changes after whichever read runs first: the open order is delivered and its invoice is issued.
+    let changed = false;
+    const reads = (before: unknown[], after: unknown[]) => async () => {
+      const rows = changed ? after : before;
+      changed = true;
+      return rows;
+    };
+    const issued = invoice({
+      total: 60,
+      orderId: "ord-1",
+      order: orderRef("ord-1", "DELIVERED", 60),
+    });
+    const db = {
+      invoice: { findMany: jest.fn(reads([], [issued])) },
+      order: { findMany: jest.fn(reads([order("ord-1", 60)], [])) },
+    } as any;
+    expect((await loadCreditExposure(db, "cust-1")).counted).toBe(60);
+  });
+
   describe("B584: BACKING_ORDER_STATUSES is pinned exhaustively against OrderStatus", () => {
     it("every OrderStatus is classified exactly once — BACKING or NON_BACKING — so a NEW status cannot silently fall on the wrong side of the credit block", () => {
       const all = Object.values(OrderStatus).sort();

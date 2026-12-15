@@ -133,6 +133,10 @@ export async function planPayment(
     excess: plan.excess,
     truncated: plan.truncated,
     placeable: roundMoney(rows.reduce((s, r) => s + r.balanceBefore, 0)),
+    // W-2158: post-delivery drafts, from the same read; shown so the office can mark them sent, never allocated
+    unsent: owed
+      .filter((r) => r.kind === "DELIVERED_NOT_INVOICED" && (!scope || scope.has(r.invoiceId)))
+      .map((r) => ({ invoiceId: r.invoiceId, invoiceNumber: r.invoiceNumber, balance: r.balance })),
     unconfirmed: listed.flatMap(({ id }) =>
       (extraOf.get(id)?.payments ?? [])
         .filter((p: any) => isBlockingPayment(p) && p.status !== CONFIRMED_STATUS)

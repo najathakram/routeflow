@@ -319,6 +319,7 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
       items: Array<Record<string, unknown>>,
       invoicedQty: number,
       status = "DELIVERED", // DELIVERED_UNBILLED counts only at the billing moment (chair ruling, D-41d)
+      deliveredQty = 2,
     ) => [
       {
         id: "o-1",
@@ -329,7 +330,7 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
             name: null,
             productId: "p-1",
             qty: 2,
-            deliveredQty: 2,
+            deliveredQty,
             invoicedQty,
             subtotal: 20,
             invoiceItems: items.filter((i) => i.orderItemId),
@@ -389,6 +390,11 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
 
     it("D-41d twin: OUT_FOR_DELIVERY, a delivered line on no invoice, no audit row, no broken link: not flagged", async () => {
       const { badge } = await read(stale([], 0, "OUT_FOR_DELIVERY"));
+      expect(badge).toEqual({ flagged: false });
+    });
+
+    it("W-2142: a line cut below handed-over qty and billed in full shows no LINE_SHORT flag", async () => {
+      const { badge } = await read(stale([{ ...line, orderItemId: "li-1" }], 2, "DELIVERED", 9));
       expect(badge).toEqual({ flagged: false });
     });
 
