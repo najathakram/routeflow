@@ -1,6 +1,7 @@
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
+import { apiClient } from "@/lib/api-client";
 import CreditNotesPage from "./page";
 
 /** B1660 PR-3b test 11: "New credit memo" on the list opens the new form, not the old amount-only modal. */
@@ -62,5 +63,16 @@ describe("credit notes list: New credit memo in a read-only workspace (R-1578 NI
     }) as HTMLButtonElement[];
     expect(buttons.length).toBeGreaterThan(0);
     expect(buttons.every((b) => b.disabled)).toBe(true);
+  });
+});
+
+describe("credit notes list: the kit switch (W-1993 c2)", () => {
+  it("with the registry row off shows today's list and never asks for GET /settings", () => {
+    const get = jest.spyOn(apiClient, "get");
+    renderWithProviders(<CreditNotesPage />);
+    expect(screen.getAllByRole("button", { name: "New credit memo" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Views" })).toBeNull();
+    expect(get).not.toHaveBeenCalled();
+    get.mockRestore();
   });
 });

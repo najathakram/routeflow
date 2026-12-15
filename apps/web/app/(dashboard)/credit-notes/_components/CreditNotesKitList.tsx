@@ -20,11 +20,14 @@ import { ListPager } from "@/components/list-kit/ListPager";
 import { ListShell } from "@/components/list-kit/ListShell";
 import { ListTable } from "@/components/list-kit/ListTable";
 import { ListToolbar } from "@/components/list-kit/ListToolbar";
+import { ViewsMenu } from "@/components/list-kit/ViewsMenu";
 import {
   useListKit,
-  useMemoryColumnStore,
+  useServerColumnStore,
   type ListKitColumn,
 } from "@/components/list-kit/useListKit";
+import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
+import { CREDIT_NOTE_STATUS_VALUES } from "@routeflow/types";
 
 // Pilot 1 of the list kit (SA-1300 P-61b): the credit notes list on the shared Table, shown only
 // when `useListKitEnabled("creditNotes")` says so. The legacy list in page.tsx is unchanged. The
@@ -68,6 +71,10 @@ export const CREDIT_NOTE_KIT_COLUMNS: readonly ListKitColumn[] = [
   { id: "actions", label: "View", hideable: false },
 ];
 
+// The screen's URL filter params: what a saved view keeps and restores.
+const URL_FILTERS = { status: "", dateFrom: "", dateTo: "" };
+const PARAM_KEYS = Object.keys(URL_FILTERS);
+
 const PAGE_SIZES = [10, 20, 50, 100] as const;
 
 const DATE_INPUT =
@@ -83,17 +90,22 @@ export default function CreditNotesKitList({
     setTitle("Credit notes");
   }, [setTitle]);
 
-  const store = useMemoryColumnStore();
+  const store = useServerColumnStore("creditNotes");
+  const [filters, setFilter, , setFilters, writeParams] = useUrlFilters(URL_FILTERS);
   const kit = useListKit({
     columns: CREDIT_NOTE_KIT_COLUMNS,
     store,
     defaultSort: { key: "createdAt", dir: "desc" },
+    write: writeParams,
+    paramKeys: PARAM_KEYS,
   });
   const { page, setPage } = kit;
 
-  const [statusFilter, setStatusFilter] = React.useState("");
-  const [dateFrom, setDateFrom] = React.useState("");
-  const [dateTo, setDateTo] = React.useState("");
+  // An unknown ?status= is never sent to the API.
+  const statusFilter = (CREDIT_NOTE_STATUS_VALUES as readonly string[]).includes(filters.status)
+    ? filters.status
+    : "";
+  const { dateFrom, dateTo } = filters;
   const [limit, setLimit] = React.useState(20);
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
   const modes = useCreditMemoModes();
@@ -119,11 +131,10 @@ export default function CreditNotesKitList({
   const hasActiveFilters = !!(kit.search || statusFilter || dateFrom || dateTo);
 
   function clearFilters() {
-    kit.setSearch("");
-    setStatusFilter("");
-    setDateFrom("");
-    setDateTo("");
-    setPage(1);
+    // One URL write; the search box follows the URL.
+    writeParams((params) => {
+      for (const k of ["search", ...PARAM_KEYS]) params.delete(k);
+    });
   }
 
   const columns = React.useMemo<ColumnDef<CreditNote, unknown>[]>(
@@ -224,8 +235,7 @@ export default function CreditNotesKitList({
         key={chip.value || "all"}
         aria-pressed={active}
         onClick={() => {
-          setStatusFilter(chip.value);
-          setPage(1);
+          setFilter("status", chip.value);
         }}
         className={cn(
           "inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors",
@@ -252,8 +262,7 @@ export default function CreditNotesKitList({
         aria-label="Issue date from"
         value={dateFrom}
         onChange={(e) => {
-          setDateFrom(e.target.value);
-          setPage(1);
+          setFilter("dateFrom", e.target.value);
         }}
         className={DATE_INPUT}
       />
@@ -264,8 +273,7 @@ export default function CreditNotesKitList({
         value={dateTo}
         min={dateFrom || undefined}
         onChange={(e) => {
-          setDateTo(e.target.value);
-          setPage(1);
+          setFilter("dateTo", e.target.value);
         }}
         className={DATE_INPUT}
       />
@@ -273,9 +281,7 @@ export default function CreditNotesKitList({
         <button
           type="button"
           onClick={() => {
-            setDateFrom("");
-            setDateTo("");
-            setPage(1);
+            setFilters({ dateFrom: "", dateTo: "" });
           }}
           className="rounded p-1.5 text-navy/70 transition-colors hover:text-danger"
           title="Clear dates"
@@ -380,12 +386,15 @@ export default function CreditNotesKitList({
               </>
             }
             columns={
-              <ColumnPicker
-                columns={CREDIT_NOTE_KIT_COLUMNS}
-                hidden={kit.hidden}
-                onToggle={kit.toggleColumn}
-                onReset={kit.resetColumns}
-              />
+              <>
+                <ViewsMenu {...kit} />
+                <ColumnPicker
+                  columns={CREDIT_NOTE_KIT_COLUMNS}
+                  hidden={kit.hidden}
+                  onToggle={kit.toggleColumn}
+                  onReset={kit.resetColumns}
+                />
+              </>
             }
           />
         }
