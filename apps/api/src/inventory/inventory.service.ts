@@ -58,6 +58,7 @@ import {
   readFamilyPriceMode,
 } from "../products/family-price";
 import { billLineUnit, linePack, normalizeBoxesPieces, roundMoney } from "@routeflow/pricing";
+import { pieceCostForWrite } from "./cost-unit";
 import { editedLinePack, assertWholeLotReceive } from "../vendor-bills/bill-line-identity";
 import { lockBillRows } from "../vendor-bills/bill-locks";
 import { fetchInvoicedSaleLines, roundQty } from "../common/invoiced-sales";
@@ -450,7 +451,7 @@ export class InventoryService {
     // math, since Product.averageCost is contractually per piece.
     const rawUnitCost = costDecimal(dto.unitCost);
     const unitsPerBox = Number(product.unitsPerBox ?? 0);
-    const unitCost =
+    const baseUnitCost =
       explicitBoxed && unitsPerBox > 1 ? costDecimal(rawUnitCost.div(unitsPerBox)) : rawUnitCost;
 
     const qty = new Prisma.Decimal(qtyPieces);
@@ -468,6 +469,22 @@ export class InventoryService {
     // alert fires after the commit.
     const result = await retryStockTx("inventory.recordPurchase", () =>
       this.stockTx(async (tx) => {
+        // W-2207: a cost that names its unit (`per`) is read as the pack stands under the lock; it replaces the
+        // boxes/pieces reading above. Without `per`, the figure is read exactly as before.
+        let unitCost = baseUnitCost;
+        if (dto.per !== undefined) {
+          await this.lockProducts(tx, [dto.productId]);
+          const pack = await tx.product.findUnique({ where: { id: dto.productId } });
+          if (!pack) throw new NotFoundException("Product not found");
+          unitCost = costDecimal(
+            await pieceCostForWrite(tx, {
+              productId: dto.productId,
+              pack,
+              cost: dto.unitCost,
+              fields: dto,
+            }),
+          );
+        }
         // SA-927 §1: the helper locks, reads the counter/average under the lock, stamps stockAfter and
         // avgCostAfter (AVCO blends; STANDARD keeps) and writes the counter - the one writer.
         const [applied] = await applyStockMovements(tx, this.stockTenantId(), [
@@ -3348,7 +3365,24 @@ export class InventoryService {
         await this.lockProducts(tx, [productId]);
         const locked = (await this.readLockedStockRows(tx, [productId])).get(productId);
         if (!locked) throw new NotFoundException("Product not found");
-        return this.setCostBasisInTx(tx, locked, dto, { userId: performedById, impersonatedBy });
+        // W-2207: a figure that names its unit is read as the pack stands NOW, under the lock (a pack edit waits on it).
+        let unitCost = dto.unitCost;
+        if (dto.per !== undefined) {
+          const pack = await tx.product.findUnique({ where: { id: productId } });
+          if (!pack) throw new NotFoundException("Product not found");
+          unitCost = await pieceCostForWrite(tx, {
+            productId,
+            pack,
+            cost: dto.unitCost,
+            fields: dto,
+          });
+        }
+        return this.setCostBasisInTx(
+          tx,
+          locked,
+          { ...dto, unitCost },
+          { userId: performedById, impersonatedBy },
+        );
       }),
     );
   }

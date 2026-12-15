@@ -19,6 +19,7 @@ import {
 } from "@nestjs/common";
 import { CostingMethod, MovementType, Prisma, StockAlertStatus } from "@prisma/client";
 import { applyStockMovements } from "../inventory/stock-movements";
+import { pieceCostForWrite } from "../inventory/cost-unit";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { maySeeCost } from "../common/cost-fields";
@@ -1082,6 +1083,22 @@ export class ProductsService {
               priceTier4: dto.priceTier4 ?? (parent ? parent.priceTier4.toString() : tierFallback),
               priceTier5: dto.priceTier5 ?? (parent ? parent.priceTier5.toString() : tierFallback),
             };
+      // W-2207: a cost typed per a unit ("pack", "base") is read at the pack this create gives the product.
+      const costTyped =
+        dto.per !== undefined && dto.standardCost !== undefined
+          ? String(
+              await pieceCostForWrite(tx, {
+                productId: null,
+                pack: {
+                  unit: dto.unit,
+                  unitsPerBox: resolvedUnitsPerBox,
+                  pricePerUnit: dto.pricePerUnit ?? 0,
+                },
+                cost: dto.standardCost,
+                fields: dto,
+              }),
+            )
+          : dto.standardCost;
       let row;
       try {
         row = await tx.product.create({
@@ -1100,7 +1117,7 @@ export class ProductsService {
             // the mirror-derived value computed above (category is the one axis).
             isTobacco,
             costingMethod: resolvedCostingMethod,
-            standardCost: dto.standardCost ?? parent?.standardCost?.toString(),
+            standardCost: costTyped ?? parent?.standardCost?.toString(),
             // MSRP (suggested retail price) — per PIECE, display-only, never money math.
             // 0/negative are normalized to null (never rendered as $0.00).
             msrp: normalizeMsrpForWrite(dto.msrp),
@@ -1338,6 +1355,10 @@ export class ProductsService {
     }
     // Not a column: the one-tx reactivation door reads it from `dto` (see deactivateReactivationHolders).
     delete data.deactivateHolderIds;
+    // Not columns: the unit a `standardCost` is typed in (W-2207), read where the cost is written.
+    delete data.per;
+    delete data.expectedFactor;
+    delete data.unitConfirmed;
     // Nor is the family save's answer: read from `dto` inside the tx (SA-1082 A-1).
     delete data.moveVariantIds;
     // Not a column either: B1213's family-deactivation confirmation, read from `dto` inside the tx.
@@ -1747,6 +1768,25 @@ export class ProductsService {
       // replaces is read under the lock.
       const costWrite = data.standardCost !== undefined;
       if (costWrite) await lockProductRow(tx, tenantId, id);
+      // W-2207: a cost typed per a unit is read at the pack this save leaves, under the row lock (so a pack
+      // change in the same save counts, and one committed meanwhile is a 409 COST_UNIT_STALE).
+      if (costWrite && dto.per !== undefined) {
+        const cur = await tx.product.findUnique({ where: { id } });
+        if (!cur) throw new NotFoundException("Product not found");
+        data.standardCost = String(
+          await pieceCostForWrite(tx, {
+            productId: id,
+            pack: {
+              ...cur,
+              unit: data.unit ?? cur.unit,
+              unitsPerBox: data.unitsPerBox ?? cur.unitsPerBox,
+              pricePerUnit: data.pricePerUnit ?? cur.pricePerUnit,
+            },
+            cost: dto.standardCost,
+            fields: dto,
+          }),
+        );
+      }
       // The category text this write REPLACES, read inside the tx (the label sync below compares name keys against it,
       // never the pre-transaction read). A plain read: the UPDATE right after takes the row lock (house lock order).
       const before = await tx.product.findFirst({

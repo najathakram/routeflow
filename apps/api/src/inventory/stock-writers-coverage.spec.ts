@@ -1230,3 +1230,79 @@ describe("SA-927 PR-A - applyStockMovements is the ONE writer of currentStock an
     });
   });
 });
+
+/**
+ * W-2207 PR 4: every server file that writes a product cost (`averageCost` / `standardCost` in a Prisma `data` /
+ * `create` / `update` payload, or an `average:` instruction to `applyStockMovements`) is named here. It either takes a
+ * unit (`per` + `expectedFactor`, see `inventory/cost-unit.ts`) or says why not. A new cost writer is a red build until
+ * it is added with one or the other. The list is by file: a second writer in a listed file is reviewed with that file.
+ */
+const COST_WRITER_FILES: Record<string, string> = {
+  "inventory/inventory.service.ts":
+    "per: setCostBasis (SetCostBasisDto) and recordPurchase (RecordPurchaseDto). Exempt, no per yet: bulkSetCostBasis (web PR 6), PO receive, variant assign, stock-count cost correction, replay",
+  "inventory/stock-movements.ts":
+    "exempt: the one helper every writer goes through; it takes the piece cost its caller resolved",
+  "products/products.service.ts":
+    "per: create and update `standardCost` (CreateProductDto, UpdateProductDto). Exempt: Zoho product sync (vendor figure, per piece)",
+  "products/pack-intro-apply.ts":
+    "exempt: a pack introduction scales the stored piece cost by the new size itself (SA-946); no typed figure",
+  "products/pack-intro-undo.ts": "exempt: restores the cost a pack introduction recorded",
+  "products/product-families.service.ts":
+    "exempt: family and variant cost stay per piece, labelled so (variants have their own box sizes; decision C3)",
+  "vendor-bills/vendor-bills.service.ts":
+    "exempt for now: a bill line's cost is converted by its own pack reading (W-2159); the bill screens move in web PR 9",
+};
+
+function costWriterFiles(): string[] {
+  const found: string[] = [];
+  for (const abs of collectSourceFiles(SRC_ROOT)) {
+    const rel = path.relative(SRC_ROOT, abs).split(path.sep).join("/");
+    const sf = parse(rel, fs.readFileSync(abs, "utf8"));
+    let hit = false;
+    const nameOf = (n: ts.PropertyName | undefined) =>
+      n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? n.text : "";
+    const inWritePayload = (n: ts.Node): boolean => {
+      for (let p = n.parent; p; p = p.parent) {
+        if (ts.isObjectLiteralExpression(p) && ts.isPropertyAssignment(p.parent)) {
+          return ["data", "create", "update"].includes(nameOf(p.parent.name));
+        }
+      }
+      return false;
+    };
+    const visit = (n: ts.Node) => {
+      if (
+        (ts.isPropertyAssignment(n) || ts.isShorthandPropertyAssignment(n)) &&
+        ["averageCost", "standardCost"].includes(nameOf(n.name)) &&
+        inWritePayload(n)
+      ) {
+        hit = true;
+      }
+      if (
+        ts.isPropertyAssignment(n) &&
+        nameOf(n.name) === "average" &&
+        ts.isObjectLiteralExpression(n.initializer)
+      ) {
+        hit = true;
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    if (hit) found.push(rel);
+  }
+  return found.sort();
+}
+
+describe("cost-writer coverage (W-2207 PR 4)", () => {
+  it("every cost writer takes a unit or is named exempt, and the list names only live files", () => {
+    const found = costWriterFiles();
+    expect(found.filter((f) => !(f in COST_WRITER_FILES))).toEqual([]);
+    expect(Object.keys(COST_WRITER_FILES).filter((f) => !found.includes(f))).toEqual([]);
+  });
+
+  it("the scan is live: the unit-taking writers are found", () => {
+    const found = costWriterFiles();
+    for (const f of ["inventory/inventory.service.ts", "products/products.service.ts"]) {
+      expect(found).toContain(f);
+    }
+  });
+});

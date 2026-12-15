@@ -11,6 +11,7 @@ import {
   Min,
 } from "class-validator";
 import { Transform } from "class-transformer";
+import { CostUnitDto } from "../../inventory/cost-unit";
 import { CostingMethod } from "@prisma/client";
 import {
   emptyToNull,
@@ -30,7 +31,8 @@ const toOptionalMsrp = ({ value }: { value: unknown }) =>
       ? String(value)
       : value;
 
-export class CreateProductDto {
+// W-2207: `per` names the unit `standardCost` is typed in (CostUnitDto).
+export class CreateProductDto extends CostUnitDto {
   @IsString() name: string;
   @IsOptional() @IsString() sku?: string;
   @IsOptional() @IsString() barcode?: string;
