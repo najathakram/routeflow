@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { recorderOf } from "../invoices/payment-row-writer";
@@ -71,6 +72,9 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
 import { MessagingService } from "../messaging/messaging.service";
 import { assertStopNotMoved, readMovedFrom } from "./moved-stop-guard";
+import { reopenStopCredit } from "./reopen-stop-credit";
+import { EntitlementsService } from "../billing/entitlements.service";
+import { PolicyService } from "../policy/policy.service";
 import { applyStopOutcomes, notifyStopOutcomes } from "./stop-outcome";
 import {
   TERMINAL_ORDER_STATUSES,
@@ -162,6 +166,8 @@ export class RoutesService {
     private readonly configService: ConfigService,
     private readonly storage: StorageService,
     private readonly featureConfig: FeatureConfigService,
+    @Optional() private readonly entitlements?: EntitlementsService, // W-2191: the credit check's plan rule (absent in a spec = not judged)
+    @Optional() private readonly policies?: PolicyService, // W-2191: credit.limitMode
   ) {}
 
   /** #2095: post-commit realtime announcements (never throws). A getter, not a field initializer. */
@@ -2893,12 +2899,28 @@ export class RoutesService {
       }
     }
 
+    // W-2191: a REFUSED order comes back to CONFIRMED with its full value: judged before the tx, like Deliver again.
+    const credit =
+      this.entitlements &&
+      (await reopenStopCredit(
+        {
+          prisma: this.prisma,
+          entitlements: this.entitlements,
+          logger: this.logger,
+          policies: this.policies,
+        },
+        stop.orders,
+        user,
+      ));
+
     const reopened: typeof stop.orders = [];
     // #2631 / SA-550: Order-first (SA-214) vs the stop-first run transition — a deadlock retries, never a 500.
     await retryOnTxConflict("routes.reopenStop", () =>
       this.prisma.tenantTransaction(async (tx) => {
         reopened.length = 0; // a retried attempt starts clean
+        await credit?.inTx(tx, orderIds); // W-2191: returns lock, then customer-credit, before every row lock
         await lockThenAssertNoLiveReturn(tx, orderIds, UNDO_STOP_RETURN_MESSAGE); // SA-1101 A-4
+        await credit?.keysCurrent(tx);
         await assertStopNotMoved(tx, stopId); // W-1913 S4
         // 0. B306: a zero-payable-invoice completion books the WHOLE at-door
         // amount as an AdvancePayment with no InvoicePayment row, so the

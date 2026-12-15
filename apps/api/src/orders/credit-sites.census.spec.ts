@@ -169,11 +169,7 @@ const STATUS_WRITES: Record<string, Classified> = {
     exempt:
       "an order back from OUT_FOR_DELIVERY to CONFIRMED when its stop is released: already counted",
   },
-  "routes/routes.service.ts order.update": {
-    n: 1,
-    exempt:
-      "KNOWN GAP (reported with W-1963 C4): reopening a stop returns a REFUSED order to CONFIRMED, the same revival as Deliver again with no credit check; its own board item",
-  },
+  "routes/routes.service.ts order.update": { n: 1, sites: ["stop.reopen"] }, // a REFUSED order back to CONFIRMED (W-2191)
   "routes/stop-outcome.ts order.updateMany": {
     n: 2,
     exempt:

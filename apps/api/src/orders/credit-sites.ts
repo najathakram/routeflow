@@ -129,6 +129,7 @@ export const CREDIT_SITES = {
   "standing.create": { kind: "take", action: "order", ...NEW_CREDIT },
   "order.reopen": { kind: "take", action: "order", fresh: true, ...NEW_CREDIT },
   "order.deliverAgain": { kind: "take", action: "delivery", fresh: true, ...NEW_CREDIT },
+  "stop.reopen": { kind: "take", action: "order", fresh: true, ...NEW_CREDIT },
   "invoice.issue": { kind: "take", action: "invoice", ...NEW_CREDIT },
   "order.edit": { kind: "take", action: "edit", ...EDIT_CREDIT },
   "order.atDoorChange": { kind: "take", action: "edit", ...EDIT_CREDIT },

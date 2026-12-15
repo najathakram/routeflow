@@ -8,6 +8,7 @@ import { MessagingModule } from "../messaging/messaging.module";
 import { InvoicesModule } from "../invoices/invoices.module";
 import { BillingModule } from "../billing/billing.module";
 import { StorageModule } from "../storage/storage.module";
+import { PolicyModule } from "../policy/policy.module";
 
 @Module({
   imports: [
@@ -20,6 +21,8 @@ import { StorageModule } from "../storage/storage.module";
     BillingModule,
     // StorageService for durable POD artifacts (photos/signatures)
     StorageModule,
+    // W-2191: credit.limitMode for the reopen's credit judgement
+    PolicyModule,
   ],
   controllers: [RoutesController, RouteRunsController],
   providers: [RoutesService],
