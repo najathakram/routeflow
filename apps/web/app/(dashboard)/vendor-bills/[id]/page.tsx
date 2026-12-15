@@ -1700,7 +1700,7 @@ export default function VendorBillDetailPage() {
         onConfirm={handleVoid}
         billNumber={bill.billNumber}
         isPending={voidBill.isPending}
-        received={status === "RECEIVED" || status === "PARTIAL"}
+        received={bill.receivedDate != null && !bill.purchaseOrderId}
       />
 
       <MovePaymentModal

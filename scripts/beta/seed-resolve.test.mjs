@@ -126,6 +126,7 @@ test("W-1816 state fixtures: each new key resolves by its fixed number and that 
     "invoice.paid": ["/invoices", "E2E-FIX-INV-PAID", "invoiceNumber"],
     "invoice.shippedLine": ["/invoices", "E2E-FIX-INV-SHIPPED", "invoiceNumber"],
     "purchaseOrder.billed": ["/inventory/purchase-orders", "E2E-FIX-PO-BILLED", "poNumber"],
+    "vendorBill.received": ["/vendor-bills", "E2E-FIX-BILL-001", "billNumber"],
   };
   for (const [key, [p, search, field]] of Object.entries(want)) {
     assert.deepEqual(

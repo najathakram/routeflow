@@ -50,6 +50,11 @@
     "search": "E2E-FIX-INV-SHIPPED",
     "field": "invoiceNumber"
   },
+  "vendorBill.received": {
+    "path": "/vendor-bills",
+    "search": "E2E-FIX-BILL-001",
+    "field": "billNumber"
+  },
   "purchaseOrder.billed": {
     "path": "/inventory/purchase-orders",
     "search": "E2E-FIX-PO-BILLED",

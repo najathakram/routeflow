@@ -9,12 +9,13 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), back: jest.fn(), replace: jest.fn() }),
 }));
 
-const bill = {
+let bill: Record<string, unknown> = {
   id: "bill-1",
   billNumber: "BILL-000001",
   supplierId: "sup-1",
   supplier: { id: "sup-1", name: "Acme Supply" },
   status: "RECEIVED",
+  receivedDate: "2026-12-02",
   billDate: "2026-12-01",
   dueDate: "2026-12-31",
   totalOwed: 100,
@@ -37,7 +38,22 @@ jest.mock("@/lib/api-client", () => ({
   },
 }));
 
+const base = bill;
+
 describe("VendorBillDetailPage: void a received bill (W-2212)", () => {
+  afterEach(() => {
+    bill = base;
+  });
+
+  it("a PO-linked received bill shows Void but not the stock line (the API reverses no stock for it)", async () => {
+    bill = { ...base, purchaseOrderId: "po-1", purchaseOrder: { id: "po-1", poNumber: "PO-1" } };
+    const user = userEvent.setup();
+    renderWithProviders(<VendorBillDetailPage />);
+    await user.click(await screen.findByRole("button", { name: "Void" }));
+    expect(screen.getByRole("button", { name: "Void bill" })).toBeInTheDocument();
+    expect(screen.queryByText(/stock this bill added comes back out/i)).not.toBeInTheDocument();
+  });
+
   it("offers Void, explains the stock and credit, and calls the void endpoint", async () => {
     const user = userEvent.setup();
     renderWithProviders(<VendorBillDetailPage />);
