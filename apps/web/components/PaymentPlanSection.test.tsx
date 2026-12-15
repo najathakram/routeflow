@@ -12,13 +12,14 @@ jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
 }));
 let mockDenied: string[] = [];
+let mockRole = "OPERATOR"; // STAFF holds no SPLIT_PAYMENT_BY_HAND grant but may still send
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
   useDeniedGroups: () => mockDenied,
 }));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
-  useAuth: () => ({ user: { id: "u1", role: "OPERATOR" } }),
+  useAuth: () => ({ user: { id: "u1", role: mockRole } }),
 }));
 const OPEN_A = {
   id: "a",
@@ -74,6 +75,7 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     unsentBalance = 45;
     afterBalance = 45;
     mockDenied = [];
+    mockRole = "OPERATOR";
     mockPreview.mockClear();
     mockSend.mockReset().mockImplementation(async () => {
       sent = true;
@@ -139,25 +141,35 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("the money goes to the tapped invoice, not the older INV-A: $45 typed, INV-A owes $100", async () => {
-    renderModal();
-    await markButton();
-    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "45" } });
-    await waitFor(() =>
-      expect(mockPreview).toHaveBeenCalledWith(
-        "/invoices/payments/preview",
-        expect.objectContaining({ totalAmount: 45 }),
-      ),
-    );
-    fireEvent.click(await markButton());
-    await waitFor(() =>
-      expect(mockPreview).toHaveBeenLastCalledWith(
-        "/invoices/payments/preview",
-        expect.objectContaining({ totalAmount: 45, pinned: [{ invoiceId: "d", amount: 45 }] }),
-      ),
-    );
-    expect(await screen.findByLabelText("Apply to INV-123")).toHaveValue(45);
-    expect(screen.getByLabelText("Apply to INV-A")).toHaveValue(null);
+  it("W-2139: Mark sent and pay sends firstInvoiceId for the tapped invoice, any role, and no client pin or scope; the hint says so", async () => {
+    for (const role of ["OPERATOR", "STAFF"]) {
+      mockRole = role;
+      sent = false;
+      mockPreview.mockClear();
+      const { unmount } = renderModal();
+      await markButton();
+      fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "45" } });
+      await waitFor(() =>
+        expect(mockPreview).toHaveBeenCalledWith(
+          "/invoices/payments/preview",
+          expect.objectContaining({ totalAmount: 45 }),
+        ),
+      );
+      fireEvent.click(await markButton());
+      await waitFor(() =>
+        expect(mockPreview).toHaveBeenLastCalledWith(
+          "/invoices/payments/preview",
+          expect.objectContaining({ totalAmount: 45, firstInvoiceId: "d" }),
+        ),
+      );
+      const last = mockPreview.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+      expect(last.pinned).toEqual([]); // [the old client pin: [{ d, 45 }]]
+      expect(last.scopeInvoiceIds).toBeUndefined(); // [the old scope of one for a no-grant role]
+      expect(
+        await screen.findByText("INV-123 is paid first. The rest goes to the oldest invoices."),
+      ).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it("Save is disabled while the mark-sent call runs, and the button is gone after the first tap", async () => {
@@ -187,7 +199,7 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Save as paid" })).toBeEnabled());
   });
 
-  it("tap first, then type 45: the amount still goes to the tapped invoice", async () => {
+  it("tap first, then type 45: the amount still goes to the tapped invoice (firstInvoiceId stays on an edit)", async () => {
     renderModal();
     fireEvent.click(await markButton());
     await waitFor(() => expect(screen.queryByText(/Not sent yet/)).not.toBeInTheDocument());
@@ -195,28 +207,22 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     await waitFor(() =>
       expect(mockPreview).toHaveBeenLastCalledWith(
         "/invoices/payments/preview",
-        expect.objectContaining({ totalAmount: 45, pinned: [{ invoiceId: "d", amount: 45 }] }),
+        expect.objectContaining({ totalAmount: 45, firstInvoiceId: "d", pinned: [] }),
       ),
     );
   });
 
-  it("an $80 draft with $30 credit on the send: the pin is 50 (the balance after the send) and Save is enabled", async () => {
+  it("an $80 draft with $30 credit on the send: no client pin math, the server caps the first invoice at 50 and Save is enabled", async () => {
     unsentBalance = 80;
     afterBalance = 50;
     renderModal();
     await markButton();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "80" } });
-    await waitFor(() =>
-      expect(mockPreview).toHaveBeenCalledWith(
-        "/invoices/payments/preview",
-        expect.objectContaining({ totalAmount: 80 }),
-      ),
-    );
     fireEvent.click(await markButton());
     await waitFor(() =>
       expect(mockPreview).toHaveBeenLastCalledWith(
         "/invoices/payments/preview",
-        expect.objectContaining({ pinned: [{ invoiceId: "d", amount: 50 }] }),
+        expect.objectContaining({ totalAmount: 80, firstInvoiceId: "d", pinned: [] }),
       ),
     );
     await waitFor(() => expect(screen.getByRole("button", { name: "Save as paid" })).toBeEnabled());

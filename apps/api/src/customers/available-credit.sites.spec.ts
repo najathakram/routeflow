@@ -93,6 +93,8 @@ const ADVANCE_BALANCE_CENSUS: Record<string, string> = {
   "customers/customers.service.ts":
     "the delete/merge liability test: any advance balance, any status, by design (SA-1214 A1 A-F4)",
   "invoices/payment-list-query.ts": "the staff payments screen's own advance summary",
+  "invoices/credit-exposure.ts":
+    "W-2174: nets the customer's spendable advances against the credit limit, via filterAvailableAdvances",
   "invoices/kept-credit-undo.ts":
     "W-1899: sums the credit kept from one receipt to undo it, never a customer's spendable balance",
 };
@@ -130,6 +132,8 @@ const ADVANCE_READERS: Record<string, string> = {
   "customers/customer-statement.ts": "OFFERS: the ledger rows and tiles, via the helper",
   "customers/customers.service.ts":
     "OFFERS: getAdvancePayments and the apply, via filterAvailableAdvances",
+  "invoices/credit-exposure.ts":
+    "W-2174: the credit limit nets spendable advances, via filterAvailableAdvances",
   "invoices/kept-credit-undo.ts":
     "W-1473 C3 + W-1899: finds the credit kept from a bounced or voided receipt, to freeze it",
   "invoices/invoices.service.ts": "writers, restores and voids of advances",

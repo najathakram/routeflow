@@ -144,6 +144,12 @@ export function planAllocation(input: {
   targets: readonly AllocationTarget[];
   pinned?: ReadonlyArray<{ id: string; amount: number }>;
   fillRest: boolean;
+  /**
+   * W-2139: a server "first invoice". After the pins, that target gets min(its balance, what is left) before the
+   * waterfall, and is placed ahead of the row cap. Ignored when it is pinned, is not a target, or would get 0; it
+   * is never a pin, so it never refuses and its row is not hand-set.
+   */
+  firstId?: string;
 }): AllocationPlan {
   // Programmer errors first: these throw, whatever else is wrong with the plan.
   finite(input.total, "total");
@@ -193,11 +199,28 @@ export function planAllocation(input: {
     if (amount > 0) rows.push({ id: pin.id, amount });
   }
 
+  let remaining = roundMoney(total - pinSum);
+  let firstPlaced: string | null = null;
+  const first =
+    input.firstId && !pinIds.has(input.firstId)
+      ? sorted.find((t) => t.id === input.firstId)
+      : undefined;
+  if (first) {
+    const amount = roundMoney(Math.min(roundMoney(first.balance), remaining));
+    if (amount > 0) {
+      rows.unshift({ id: first.id, amount });
+      firstPlaced = first.id;
+      remaining = roundMoney(remaining - amount);
+    }
+  }
+
   if (input.fillRest) {
-    let remaining = roundMoney(total - pinSum);
-    for (const t of planned) {
+    // A first invoice from past the cap takes the last slot, so the plan never has more than the cap's rows.
+    const room =
+      firstPlaced && !byId.has(firstPlaced) ? MAX_ALLOCATION_ROWS - 1 : MAX_ALLOCATION_ROWS;
+    for (const t of planned.slice(0, room)) {
       if (remaining <= 0) break;
-      if (pinIds.has(t.id)) continue;
+      if (pinIds.has(t.id) || t.id === firstPlaced) continue;
       const due = roundMoney(Math.max(0, t.balance));
       if (due <= 0) continue;
       const apply = roundMoney(Math.min(remaining, due));

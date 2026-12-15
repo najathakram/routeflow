@@ -72,6 +72,7 @@ describe("assertWithinCreditLimit (the hard block)", () => {
       customer?: unknown;
       invoices?: unknown[];
       orders?: unknown[];
+      advances?: unknown[];
     } = {},
   ) => ({
     customer: {
@@ -84,6 +85,8 @@ describe("assertWithinCreditLimit (the hard block)", () => {
     },
     invoice: { findMany: jest.fn().mockResolvedValue("invoices" in over ? over.invoices : []) },
     order: { findMany: jest.fn().mockResolvedValue("orders" in over ? over.orders : []) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue(over.advances ?? []) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
   });
   const sent = (total: number, orderId: string | null = null) => ({
     total,
@@ -186,6 +189,54 @@ describe("assertWithinCreditLimit (the hard block)", () => {
     await expect(assertWithinCreditLimit(db, "c-1", "o-1", 0.2, true)).resolves.toBeUndefined();
   });
 
+  describe("W-2174: spendable advances are netted", () => {
+    const advance = (over: object) => ({
+      balance: 500,
+      sourcePaymentId: null,
+      method: "CASH",
+      legacyDocumentId: null,
+      ...over,
+    });
+
+    it("a new order for a customer whose spendable cash advance covers it is not refused", async () => {
+      const db = makeDb({ creditLimit: 0, advances: [advance({})] });
+      await expect(assertWithinCreditLimit(db, "c-1", null, 400, true)).resolves.toBeUndefined();
+    });
+
+    it("an advance that only partly covers it still refuses, with the netted figure", async () => {
+      const db = makeDb({ creditLimit: 0, advances: [advance({ balance: 100 })] });
+      await expect(assertWithinCreditLimit(db, "c-1", null, 400, true)).rejects.toMatchObject({
+        response: { code: "CREDIT_LIMIT_EXCEEDED", exposure: 300 },
+      });
+    });
+
+    it("a no-source CHECK advance nets (owner box 13)", async () => {
+      const db = makeDb({ creditLimit: 0, advances: [advance({ method: "CHECK" })] });
+      await expect(assertWithinCreditLimit(db, "c-1", null, 400, true)).resolves.toBeUndefined();
+    });
+
+    it.each([["an opening-balance advance", { legacyDocumentId: "open-1" }]])(
+      "%s does not lift the block",
+      async (_label, over) => {
+        const db = makeDb({ creditLimit: 0, advances: [advance(over)] });
+        await expect(assertWithinCreditLimit(db, "c-1", null, 400, true)).rejects.toMatchObject({
+          response: { code: "CREDIT_LIMIT_EXCEEDED", exposure: 400 },
+        });
+      },
+    );
+
+    it("the move path nets the same way", async () => {
+      const over = makeDb({ creditLimit: 100, invoices: [sent(300)] });
+      await expect(
+        assertWithinCreditLimit(over, "c-1", null, 0, true, { movedIn: 50 }),
+      ).rejects.toMatchObject({ response: { exposure: 300 } });
+      const prepaid = makeDb({ creditLimit: 100, invoices: [sent(300)], advances: [advance({})] });
+      await expect(
+        assertWithinCreditLimit(prepaid, "c-1", null, 0, true, { movedIn: 50 }),
+      ).resolves.toBeUndefined();
+    });
+  });
+
   describe("an action that adds nothing owed is not judged against the limit (exposure 120, limit 100)", () => {
     const over = () => makeDb({ creditLimit: 100, invoices: [sent(120)] });
 
@@ -242,6 +293,8 @@ describe("IF-3c D6: opening-balance invoices sit outside the credit limit", () =
       ),
     },
     order: { findMany: jest.fn().mockResolvedValue([]) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
   });
   const owed = (legacyDocumentId: string | null) => ({
     customerId: "c-1",

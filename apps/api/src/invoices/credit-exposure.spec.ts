@@ -4,6 +4,7 @@ import {
   computeCreditExposure,
   DELIVERED_ORDER_STATUSES,
   isUnbackedDraft,
+  judgedExposure,
   loadCreditExposure,
   NON_BACKING_ORDER_STATUSES,
   OPEN_ORDER_STATUSES,
@@ -940,9 +941,17 @@ describe("credit-exposure status sets and constants", () => {
 });
 
 describe("loadCreditExposure (the ONLY reader)", () => {
-  const makeDb = (invoices: unknown[], orders: unknown[]) => ({
+  const makeDb = (invoices: unknown[], orders: unknown[], advances: unknown[] = []) => ({
     invoice: { findMany: jest.fn().mockResolvedValue(invoices) },
     order: { findMany: jest.fn().mockResolvedValue(orders) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue(advances) },
+    invoicePayment: {
+      findMany: jest.fn().mockResolvedValue([
+        { id: "pay-paid", status: "PAID" },
+        { id: "pay-pending", status: "PENDING" },
+      ]),
+      findFirst: jest.fn(),
+    },
   });
 
   it("reads non-SETTLED invoices INCLUDING drafts (each with its order), plus the customer's open orders", async () => {
@@ -1005,6 +1014,7 @@ describe("loadCreditExposure (the ONLY reader)", () => {
       uninvoicedOrderExposure: 0,
       counted: 120,
       pendingExposure: 12, // the standalone draft only
+      openAdvances: 0,
       excludedOrderPaid: 0, // present only because an order is being edited; nothing was paid on it
       excludedOrderUnsettledOutstanding: 100, // ...but its own SENT invoice (100) is issued and unsettled
     });
@@ -1015,6 +1025,58 @@ describe("loadCreditExposure (the ONLY reader)", () => {
     await loadCreditExposure(db, "cust-1");
     expect(db.invoice.findMany).toHaveBeenCalledTimes(1);
     expect(db.order.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("advances are read after invoices (W-2174: an apply between the reads errs toward counting)", async () => {
+    const db = makeDb([], []);
+    await loadCreditExposure(db, "cust-1");
+    const at = (m: jest.Mock) => m.mock.invocationCallOrder[0];
+    expect(at(db.order.findMany)).toBeLessThan(at(db.invoice.findMany));
+    expect(at(db.invoice.findMany)).toBeLessThan(at(db.advancePayment.findMany));
+  });
+
+  it("openAdvances counts spendable balances only (W-2174)", async () => {
+    const adv = (balance: number, extra: object = {}) => ({
+      balance,
+      sourcePaymentId: null,
+      method: "CASH",
+      legacyDocumentId: null,
+      ...extra,
+    });
+    const db = makeDb(
+      [],
+      [],
+      [
+        adv(50), // no source: spendable
+        adv(100, { sourcePaymentId: "pay-paid", method: "ACH" }),
+        adv(70, { sourcePaymentId: "pay-pending", method: "ACH" }), // can still clear: not spendable
+        adv(60, { sourcePaymentId: "pay-gone" }), // source row gone / reversed
+        adv(40, { method: "CHECK" }), // owner box 13: a check with no invoice nets
+        adv(500, { legacyDocumentId: "open-1" }), // opening-balance credit
+      ],
+    );
+    const r = await loadCreditExposure(db, "cust-1");
+    expect(r.openAdvances).toBe(190);
+    expect(db.advancePayment.findMany.mock.calls[0][0].where).toEqual({
+      customerId: "cust-1",
+      balance: { gt: 0 },
+    });
+  });
+
+  it("a CHECK advance WITH a source nets (the bounce path can freeze it)", async () => {
+    const db = makeDb(
+      [],
+      [],
+      [{ balance: 80, sourcePaymentId: "pay-paid", method: "CHECK", legacyDocumentId: null }],
+    );
+    expect((await loadCreditExposure(db, "cust-1")).openAdvances).toBe(80);
+  });
+
+  it("judgedExposure floors at 0 and rounds (W-2174)", () => {
+    expect(judgedExposure(10.005, 5, 100)).toBe(0);
+    expect(judgedExposure(300, 0, 300)).toBe(0);
+    expect(judgedExposure(300, 100, 150.004)).toBe(250);
+    expect(judgedExposure(0.1, 0.2, 0)).toBe(0.3);
   });
 
   it("an order delivered and invoiced between the two reads is counted once, never dropped", async () => {
@@ -1033,6 +1095,8 @@ describe("loadCreditExposure (the ONLY reader)", () => {
     const db = {
       invoice: { findMany: jest.fn(reads([], [issued])) },
       order: { findMany: jest.fn(reads([order("ord-1", 60)], [])) },
+      advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
     } as any;
     expect((await loadCreditExposure(db, "cust-1")).counted).toBe(60);
   });

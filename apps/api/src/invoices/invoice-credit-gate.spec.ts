@@ -66,6 +66,7 @@ beforeEach(() => {
   exposure.mockReset();
   exposure.mockResolvedValue({
     counted: 900,
+    openAdvances: 0,
     excludedOrderPaid: 0,
     excludedOrderUnsettledOutstanding: 0,
   });
@@ -94,6 +95,26 @@ describe("C-2 send: a plain invoice's issue is the order-create enforcement poin
     const { deps } = db({ mode: "block", limit: 1000, invoice: row(300, pays) });
     const body = await refusal(assertPlainInvoiceSendCredit(deps, draft, STAFF));
     expect(body.exposure).toBe(1050);
+  });
+
+  it("Block: Send of a plain draft for a prepaid customer passes (W-2174: advances are netted)", async () => {
+    exposure.mockResolvedValue({
+      counted: 0,
+      openAdvances: 500,
+      excludedOrderPaid: 0,
+      excludedOrderUnsettledOutstanding: 0,
+    });
+    const { deps } = db({ mode: "block", limit: 0, invoice: row(200) });
+    await expect(assertPlainInvoiceSendCredit(deps, draft, STAFF)).resolves.toBeUndefined();
+    // a deposit larger than the draft does not make room for the next one
+    exposure.mockResolvedValue({
+      counted: 0,
+      openAdvances: 100,
+      excludedOrderPaid: 0,
+      excludedOrderUnsettledOutstanding: 0,
+    });
+    const body = await refusal(assertPlainInvoiceSendCredit(deps, draft, STAFF));
+    expect(body).toMatchObject({ code: "CREDIT_LIMIT_EXCEEDED", limit: 0, exposure: 100 });
   });
 
   it("no principal (an automatic send): the generic denial, no figures", async () => {
@@ -153,6 +174,7 @@ describe("C-2 raise: an issued plain invoice's raise is the order-edit guard", (
   it("raise 100 -> 180 with 950 counted (this invoice inside it), limit 1000: 409 at 1030", async () => {
     exposure.mockResolvedValue({
       counted: 950,
+      openAdvances: 0,
       excludedOrderPaid: 0,
       excludedOrderUnsettledOutstanding: 0,
     });
@@ -166,6 +188,7 @@ describe("C-2 raise: an issued plain invoice's raise is the order-edit guard", (
   it("a raise that stays under the limit is saved", async () => {
     exposure.mockResolvedValue({
       counted: 900,
+      openAdvances: 0,
       excludedOrderPaid: 0,
       excludedOrderUnsettledOutstanding: 0,
     });

@@ -67,6 +67,8 @@ function build(stored?: Stored) {
         ]),
     },
     order: { findMany: jest.fn().mockResolvedValue([]) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
   };
   const prisma = {
     getTenantId: jest.fn().mockReturnValue(TENANT),

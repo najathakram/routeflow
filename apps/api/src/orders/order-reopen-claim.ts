@@ -4,6 +4,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { reopenTarget } from "./offline/reopen-target";
+import { assertCreditKeyCurrent } from "./credit-sites";
 
 /**
  * B695: the reopen's claim, the first statements of its stock tx. Lock the Order row FOR UPDATE (the house
@@ -23,6 +24,8 @@ export async function claimReopenInTx(
   id: string,
   target: OrderStatus,
   user: JwtPayload | undefined,
+  /** W-1963 C4: the customer the reopen's credit lock was taken for (reads nothing when no lock was taken). */
+  creditCustomerId?: string,
 ): Promise<void> {
   await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${id} FOR UPDATE`;
   const changed = () =>
@@ -31,6 +34,7 @@ export async function claimReopenInTx(
       message: "The order changed while it was being reopened — review it and try again.",
     });
   if ((await reopenTarget(tx, id)) !== target) throw changed();
+  if (creditCustomerId) await assertCreditKeyCurrent(tx, id, creditCustomerId);
   const claimed = await tx.order.updateMany({
     where: { id, status: OrderStatus.CANCELLED },
     data: { status: target },

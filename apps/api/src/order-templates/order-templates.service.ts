@@ -8,7 +8,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type { JwtPayload } from "../auth/jwt-payload.interface"; // discount-source: exempt (creates a NEW document (own createdAt via stampDiscountMode))
-import { UserRole } from "@prisma/client";
+import { OrderStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LeaderCron } from "../common/cron-lock";
 import { PrismaService } from "../prisma/prisma.service";
@@ -57,6 +57,7 @@ import {
 } from "./buyer-template-view";
 import { assertPositiveTemplateQty } from "./template-qty";
 import * as tGate from "./template-restriction-gate";
+import { StandingCredit } from "./standing-credit";
 import { authorMarkerOf, orderSourceForChannel, withAuthor } from "../orders/line-author-channel";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { isoWeekdayUtc, startOfUtcDay } from "../common/utc-day";
@@ -705,6 +706,7 @@ export class OrderTemplatesService {
     let totalSuppressed = 0;
     let totalFailed = 0;
 
+    const heldForCredit = new Map<string, number>(); // W-1963 C4: tenant -> orders saved as held drafts this run
     const heldForPrices: Array<{
       tenantId: string;
       template: DueTemplate;
@@ -745,6 +747,8 @@ export class OrderTemplatesService {
           undefined,
           startOfUtcDay(today),
         );
+        if (order?.status === OrderStatus.DRAFT && !ctx.replayed)
+          heldForCredit.set(tenantId, (heldForCredit.get(tenantId) ?? 0) + 1); // C4: held for credit
         // null = all lines were license-gated + skipped → nothing created.
         // ctx.replayed = a concurrent manual run placed today's order first → nothing created here.
         return { outcome: order && !ctx.replayed ? "created" : "skipped", ban: null };
@@ -854,6 +858,14 @@ export class OrderTemplatesService {
         });
       }
     }
+
+    // W-1963 C4: ONE notice per tenant per run when it held any standing order for credit (the count is on the review list).
+    for (const [tenantId, n] of heldForCredit)
+      await this.tenantCtx.run(tenantId, () =>
+        this.notifyOperators(
+          `${n} standing order(s) were held for credit and saved as drafts. Open the orders review list to release them.`,
+        ).catch(() => {}),
+      );
 
     this.logger.log(
       `Daily order generation complete: ${totalCreated} created, ${totalSkipped} skipped, ${totalSuppressed} suppressed (customer removed), ${totalFailed} failed across ${activeTenants.length} tenant(s)`,
@@ -1265,6 +1277,14 @@ export class OrderTemplatesService {
         })
       : (allowOversellArg ?? isStaffRole);
     let replayed = false;
+    // W-1963 C4 (X1-O2): the one credit judgement of a standing order, before the tx opens (cron, Generate now, Reorder).
+    const credit = await StandingCredit.judge(this.ordersService, {
+      customerId: template.customerId,
+      total,
+      unattended,
+      isStaffRole,
+      actor: staffRun?.actor,
+    });
     // SA-767 r-note 3 (b): the generation tx (order write + locked decrement) inside retryStockTx: a lock
     // wait that gave up, a deadlock or an expired budget re-runs the WHOLE body (3 attempts, then the coded
     // 503; the 06:00 cron logs it per template like any other failure). Replay-safe: the order id is
@@ -1289,9 +1309,10 @@ export class OrderTemplatesService {
           }
         }
         const authorChannel = authorMarkerOf(channel); // SA ruling (#3418): the run's judged channel
-        // TODO(W-1963 C4): cron standing.create must save a held draft, not refuse (decision)
+        await credit.inTx(tx); // C4: customer-credit lock (Block + a limit), judged after the replay check
         const order = await tx.order.create({
           data: {
+            ...(credit.held ? { status: OrderStatus.DRAFT } : {}), // C4: the cron's over-limit order is held
             createdAt: discountStamp.createdAt, // W-989
             customerId: template.customerId,
             templateId: template.id,
@@ -1321,6 +1342,10 @@ export class OrderTemplatesService {
           this.prisma.getTenantId(),
           this.featureConfig,
         );
+        if (credit.held) {
+          await credit.flag(tx, order); // C4: a held draft takes no stock and no credit; the flag says why
+          return order;
+        }
         // SA-714 R1: each stock line is paired with its created row (product + qty, consumed once) so the
         // decrement can SET that row's backorder marker; `position` is the template's own line order.
         const unmatched = [...(Array.isArray(order.lineItems) ? order.lineItems : [])];
@@ -1353,6 +1378,7 @@ export class OrderTemplatesService {
 
     if (replayed) return created; // B1054: nothing was placed by THIS call: no notice, no merge
     if (ctx) ctx.placed = true; // the order tx committed: whatever happens next, the order EXISTS
+    await credit.record(this.prisma, created.id); // C4 Watch: one row, never fails the order
     if (inactiveNotice) {
       // Suspension and notice both follow the commit, so a run that fails never leaves a silent
       // suspension behind; a failure to suspend must not fail the placed order (it just re-skips next run).
@@ -1373,6 +1399,8 @@ export class OrderTemplatesService {
           inactiveNotice.names,
         ).catch(() => {});
     }
+
+    if (credit.held) return created; // C4: a held draft is never folded into the customer's pending orders
 
     // If the customer already had PENDING orders, fold the newly-created one
     // (and any pre-existing duplicates) into a single winner. The newest order

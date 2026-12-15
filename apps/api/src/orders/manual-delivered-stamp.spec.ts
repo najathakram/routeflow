@@ -28,7 +28,7 @@ const order = (db: ReturnType<typeof makeStampDb>, fulfillPath = "ROUTE") => ({
 const deliver = (db: ReturnType<typeof makeStampDb>, from: OrderStatus, path = "ROUTE") =>
   updateStatusWithShipMarker(
     { prisma: db.prisma },
-    { ...order(db, path), status: from },
+    { ...order(db, path), status: from, customerId: "c1" },
     { status: OrderStatus.DELIVERED },
     undefined,
     buildStatusUpdateData(order(db, path) as never, OrderStatus.DELIVERED, {
@@ -171,7 +171,7 @@ describe("(7) manual DELIVERED -> reopen -> cancel-impact", () => {
     await deliver(db, OrderStatus.CONFIRMED);
     await updateStatusWithShipMarker(
       { prisma: db.prisma },
-      { ...order(db), status: OrderStatus.DELIVERED },
+      { ...order(db), status: OrderStatus.DELIVERED, customerId: "c1" },
       { status: OrderStatus.CONFIRMED, reason: "oops" },
       undefined,
       buildStatusUpdateData(order(db) as never, OrderStatus.CONFIRMED, {

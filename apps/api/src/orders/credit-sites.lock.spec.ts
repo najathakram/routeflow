@@ -106,7 +106,12 @@ describe("customer-credit lock, xact form (W-1963 C3)", () => {
   });
 
   it("judgeCreditUnderLock reads the exposure only after the lock, on the same transaction", async () => {
-    const tx = { ...fakeTx(), invoice: { findMany: jest.fn().mockResolvedValue([]) } } as any;
+    const tx = {
+      ...fakeTx(),
+      invoice: { findMany: jest.fn().mockResolvedValue([]) },
+      advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
+    } as any;
     tx.order.findMany = jest.fn().mockResolvedValue([{ id: "o2", total: 60 }]);
     const order: string[] = [];
     tx.$executeRaw.mockImplementation(async () => order.push("lock"));
@@ -128,6 +133,8 @@ describe("customer-credit lock, session form (W-1963 C3)", () => {
   const deps = (limit: number | null = 100) => {
     const db = Object.assign(fakeTx(limit), {
       invoice: { findMany: jest.fn().mockResolvedValue([]) },
+      advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
     }) as any;
     db.order.findMany = jest.fn().mockResolvedValue([]);
     return { db, deps: { prisma: { forTenant: () => db }, logger } as never };
@@ -195,6 +202,8 @@ describe("the hold the gate hands a write (W-1963 C3)", () => {
       ...db,
       invoice: { findMany: jest.fn().mockResolvedValue([]) },
       order: { findMany: jest.fn().mockResolvedValue([]) },
+      advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
     };
     return {
       prisma: { getTenantId: () => TENANT, forTenant: () => dbAll },
@@ -247,6 +256,8 @@ describe("customer-credit lock, after the email went (W-1963 C3 amendment 1)", (
           ]),
       },
       order: { findMany: jest.fn().mockResolvedValue([]) },
+      advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
       auditLog: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn() },
     };
     const tx = { ...db, $executeRaw: jest.fn().mockResolvedValue(1) };
@@ -308,6 +319,31 @@ describe("customer-credit lock, after the email went (W-1963 C3 amendment 1)", (
     expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
   });
 
+  it("block, a busy lock is not waited for: the after-delivery lock is a try-lock (W-2161)", async () => {
+    (withAdvisoryLock as jest.Mock).mockResolvedValue({ acquired: false });
+    const { tx, deps } = make(60);
+    const run = jest.fn().mockResolvedValue("sent");
+    await underCreditAfterDelivery(deps, "invoice.issue", block, TENANT, facts, run);
+    expect((withAdvisoryLock as jest.Mock).mock.calls[0][0]).toMatchObject({ mode: "try" });
+    expect((withAdvisoryLock as jest.Mock).mock.calls[0][0]).not.toHaveProperty("waitMs");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(tx.auditLog.create).toHaveBeenCalledTimes(1); // judged without the lock, the overrun recorded
+  });
+
+  it("block, releasing the lock throws after the write: the write stands once and the overrun is recorded (W-2161)", async () => {
+    (withAdvisoryLock as jest.Mock).mockImplementation(async (_o, fn) => {
+      await fn();
+      throw new Error("unlock failed");
+    });
+    const { tx, deps } = make(60);
+    const run = jest.fn().mockResolvedValue("sent");
+    expect(await underCreditAfterDelivery(deps, "invoice.issue", block, TENANT, facts, run)).toBe(
+      "sent",
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+  });
+
   it("a failure of the write itself (not credit) is thrown as it is, and nothing is recorded", async () => {
     free();
     const { tx, deps } = make(60);
@@ -348,6 +384,8 @@ describe("after the email went, a credit failure is no verdict and never stops t
           ]),
       },
       order: { findMany: jest.fn().mockResolvedValue([]) },
+      advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+      invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
     };
     return { db, deps: { prisma: { forTenant: () => db }, logger: errLogger } as never };
   };
@@ -421,6 +459,8 @@ describe("after the email went, a credit failure is no verdict and never stops t
       const db = {
         customer: { findFirst: jest.fn().mockResolvedValue({ creditLimit: 100 }) },
         order: { findMany: jest.fn().mockResolvedValue([]) },
+        advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+        invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
         invoice: {
           findMany: jest.fn().mockResolvedValue([]),
           findFirst: over.row

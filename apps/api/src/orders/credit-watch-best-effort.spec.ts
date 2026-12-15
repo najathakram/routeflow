@@ -29,6 +29,8 @@ function tx(over: { limit?: number; counted?: number; insert?: jest.Mock } = {})
         ]),
     },
     order: { findMany: jest.fn().mockResolvedValue([]) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
     auditLog: {
       findFirst: jest.fn().mockResolvedValue(null),
       create: over.insert ?? jest.fn().mockResolvedValue({}),

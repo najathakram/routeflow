@@ -20,6 +20,10 @@ import { OrderStatus, RouteRunStatus, RouteRunStopStatus } from "@prisma/client"
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertNoLiveReturn } from "../returns/live-return-guard";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
+import { assertCreditKeyCurrent, type CreditHold } from "./credit-sites";
+import type { OrdersService } from "./orders.service";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { roundMoney } from "@routeflow/pricing";
 import { appendStatusNoteInTx, claimData, type buildStatusUpdateData } from "./order-status-claim";
 
 type Tx = {
@@ -40,15 +44,37 @@ const linkChanged = () =>
 
 const FINISHED_RUN: RouteRunStatus[] = [RouteRunStatus.COMPLETED, RouteRunStatus.CANCELLED];
 
+/**
+ * W-1963 C4: Deliver again revives the full value of a REFUSED order, so it is a take site (`order.deliverAgain`): judged before
+ * the transaction, and under Block with a limit it hands back the hold `deliverAgainInTx` runs in its READ COMMITTED tx.
+ */
+export async function deliverAgainCredit(
+  svc: { creditGate?: OrdersService["creditGate"] },
+  order: { id: string; customerId: string; total: unknown },
+  user?: JwtPayload,
+): Promise<{ hold: CreditHold; customerId: string } | undefined> {
+  let hold: CreditHold | undefined;
+  await svc.creditGate?.("order.deliverAgain", {
+    customerId: order.customerId,
+    projectedTotal: roundMoney(Number(order.total)),
+    excludeOrderId: order.id,
+    principal: user,
+    lock: (h) => (hold = h),
+  });
+  return hold && { hold, customerId: order.customerId };
+}
+
 export async function deliverAgainInTx(
   tx: Tx,
   orderId: string,
   data: ReturnType<typeof buildStatusUpdateData>,
+  credit?: { hold: CreditHold; customerId: string },
 ) {
   // SA-1101 A-6 Part 2 (B1279): the customer's returns lock FIRST (advisory -> Order, SA-214), so a capture in flight
   // for this customer is counted below and one that starts later reads the order as delivered again. An order's
   // customer does not change here; it is re-read after the row lock and a mismatch is the stale-edit refusal.
   const lockedCustomers = await lockReturnCustomersOf(tx, [orderId]);
+  await credit?.hold.inTx(tx); // C4: customer-credit after the returns lock, before every row lock
   await tx.$executeRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
   const order = await tx.order.findFirst({
     where: { id: orderId },
@@ -74,6 +100,8 @@ export async function deliverAgainInTx(
         "The order's status changed while this change was being made — review it and try again.",
     });
   }
+
+  if (credit) await assertCreditKeyCurrent(tx, orderId, credit.customerId);
 
   await assertNoLiveReturn(
     tx,

@@ -85,16 +85,32 @@ describe("CustomerRecordPaymentModal: focusInvoiceId (row 661)", () => {
     await waitFor(() => expect(applyInputs()).toEqual(["100", "140", "10"]));
   });
 
-  it("without SPLIT_PAYMENT_BY_HAND a focus pays that one invoice (a scope of one)", async () => {
+  it("W-2139: without SPLIT_PAYMENT_BY_HAND a focus sends firstInvoiceId, not a scope of one, and keeps it after an amount edit", async () => {
     mockDenied = ["FINANCE"];
     renderWithProviders(
       <CustomerRecordPaymentModal customerId="c1" focusInvoiceId="b" onClose={jest.fn()} />,
     );
-    await waitFor(() => expect(numbers()).toEqual(["INV-B"]));
+    await waitFor(() => expect(numbers()).toEqual(["INV-A", "INV-B", "INV-C"]));
     await waitFor(() =>
       expect((screen.getAllByPlaceholderText("0.00")[0] as HTMLInputElement).value).toBe("200"),
     );
-    expect(mockPreview.mock.calls.at(-1)?.[1]).toMatchObject({ scopeInvoiceIds: ["b"] });
+    const last = () => mockPreview.mock.calls.at(-1)?.[1] as Record<string, unknown>;
+    expect(last()).toMatchObject({ firstInvoiceId: "b" });
+    expect(last().scopeInvoiceIds).toBeUndefined(); // [the old scope of one: ["b"]]
+    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "250" } });
+    // split by role on purpose: 250 from B is B200 / A50 here, A100 / B150 with the grant (the test above)
+    await waitFor(() => expect(last()).toMatchObject({ totalAmount: 250, firstInvoiceId: "b" }));
+    const plan = (await mockPreview.mock.results.at(-1)!.value).data;
+    expect(
+      plan.rows.map((r: { invoiceId: string; amount: number }) => [r.invoiceId, r.amount]),
+    ).toEqual([
+      ["a", 50],
+      ["b", 200],
+      ["c", 0],
+    ]);
+    expect(
+      screen.getByText("INV-B is paid first. The rest goes to the oldest invoices."),
+    ).toBeInTheDocument();
   });
 
   it("with no focus the dialog is unchanged: oldest first and an empty amount", async () => {

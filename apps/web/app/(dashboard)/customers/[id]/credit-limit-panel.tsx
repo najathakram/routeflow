@@ -76,7 +76,7 @@ export function CreditLimitPanel({
         </p>
       )}
       <p className="mb-1.5 text-xs text-navy/60" data-testid="credit-limit-basis">
-        What the credit block checks — includes unbilled open orders
+        What the credit block checks — includes unbilled open orders, less money paid ahead
       </p>
       <div
         className="h-2.5 w-full overflow-hidden rounded-full bg-surface-raised"
