@@ -96,6 +96,12 @@ function PackReadingQuestion({
   const [asked, setAsked] = React.useState<Asked | null>(null);
   const [step, setStep] = React.useState<1 | 2>(1);
   const [stock, setStock] = React.useState<PackReading | null>(null);
+  const [ready, setReady] = React.useState(true);
+  React.useEffect(() => {
+    if (ready) return;
+    const id = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(id);
+  }, [ready]);
   React.useEffect(() => {
     opener.current = setAsked;
     return () => {
@@ -112,18 +118,33 @@ function PackReadingQuestion({
     setStock(null);
   };
   // Closing either step saves nothing; the first answer is kept only until the second.
-  const pick = (a: PackReading) => {
+  // A double-click or a held key on step 1 must not answer step 2 unread: step 2 remounts (key), its buttons stay off
+  // for one frame, and a click that is the 2nd of a multi-click is ignored.
+  const pick = (a: PackReading, e?: React.MouseEvent) => {
+    if (step === 2 && (e?.detail ?? 0) > 1) return;
     if (step === 1 && "cost" in full) {
       setStock(a);
       setStep(2);
+      setReady(false);
     } else finish(step === 2 && stock ? { packReading: stock, costAnswer: a } : { packReading: a });
   };
+  const hold = step === 2 && !ready;
   return (
     <Modal
+      key={step}
       open
       onClose={() => finish(null)}
       title={copy.question}
       className={DIALOG_FIT}
+      // Step 2 starts on its heading, so a screen reader reads "2 of 2" and no button holds focus.
+      onOpenAutoFocus={
+        step === 2
+          ? (ev) => {
+              ev.preventDefault();
+              (ev.currentTarget as HTMLElement | null)?.querySelector("h2")?.focus();
+            }
+          : undefined
+      }
       footer={
         // Neither is the default: only the person saving knows what the number was counted in.
         <>
@@ -131,7 +152,8 @@ function PackReadingQuestion({
             variant="secondary"
             className={DIALOG_FOOTER_BUTTON}
             data-testid="pack-reading-box"
-            onClick={() => pick("box")}
+            disabled={hold}
+            onClick={(e) => pick("box", e)}
           >
             {copy.box.label}
           </Button>
@@ -139,7 +161,8 @@ function PackReadingQuestion({
             variant="secondary"
             className={DIALOG_FOOTER_BUTTON}
             data-testid="pack-reading-piece"
-            onClick={() => pick("piece")}
+            disabled={hold}
+            onClick={(e) => pick("piece", e)}
           >
             {copy.piece.label}
           </Button>

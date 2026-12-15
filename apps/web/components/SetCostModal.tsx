@@ -48,6 +48,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
   const [boxMode, setBoxMode] = React.useState(false);
   const [boxCost, setBoxCost] = React.useState("");
   const [boxCount, setBoxCount] = React.useState("");
+  const [tried, setTried] = React.useState(false);
   const countOk = /^\d+$/.test(boxCount) && Number(boxCount) >= 2 && Number(boxCount) <= 1000;
   const perPiece = boxMode
     ? pieceCostFromSellingUnit(boxCost, countOk ? Number(boxCount) : null)
@@ -59,7 +60,10 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (boxMode && (!countOk || boxCost === "")) return;
+    if (boxMode && (!countOk || boxCost === "")) {
+      setTried(true);
+      return;
+    }
     setCostBasis.mutate(
       {
         productId: item.id,
@@ -135,6 +139,21 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
                   boxCost !== "" &&
                   `$${perPiece.toFixed(2)} per piece ($${Number(boxCost).toFixed(2)} ÷ ${boxCount}). Pack size stays as it is.`}
               </p>
+              {tried && !countOk && (
+                <p role="alert" className="mt-1 text-xs text-red-600">
+                  Enter a whole number of pieces, from 2 to 1000.
+                </p>
+              )}
+              <button
+                type="button"
+                className="mt-2 text-xs text-brand-600 underline"
+                onClick={() => {
+                  setBoxMode(false);
+                  setTried(false);
+                }}
+              >
+                Back to cost per piece
+              </button>
             </>
           ) : (
             <>

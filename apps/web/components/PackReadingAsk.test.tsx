@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { handleMutationError } from "@/lib/mutation-error-toast";
@@ -104,6 +104,7 @@ describe("W-2159: stock and cost both held", () => {
     await user.click(screen.getByRole("button", { name: "Pieces" }));
     expect(await screen.findByText(/2 of 2 · Your cost is \$37.50/)).toBeInTheDocument();
     expect(mutation.mutate).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.getByRole("button", { name: "A box" })).toBeEnabled());
     await user.click(screen.getByRole("button", { name: "A box" }));
     await waitFor(() => expect(mutation.mutate).toHaveBeenCalledTimes(2));
     expect(mutation.mutate.mock.calls[1][0]).toEqual({
@@ -111,6 +112,34 @@ describe("W-2159: stock and cost both held", () => {
       packReading: "piece",
       costAnswer: "box",
     });
+  });
+
+  it("a double-click on step 1 does not answer step 2", async () => {
+    const { user, mutation } = await open(held);
+    mutation.mutate.mockImplementation(() => undefined);
+    await user.click(await screen.findByRole("button", { name: "Pieces" }));
+    const box = await screen.findByRole("button", { name: "A box" });
+    // The step 2 buttons are off for one frame, and a 2nd click of a multi-click is ignored even once on.
+    await waitFor(() => expect(box).toBeEnabled());
+    fireEvent.click(box, { detail: 2 });
+    expect(mutation.mutate).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/2 of 2/)).toBeInTheDocument();
+  });
+
+  it("step 2 buttons are off for the frame right after step 1 is answered", async () => {
+    const { mutation } = await open(held);
+    mutation.mutate.mockImplementation(() => undefined);
+    fireEvent.click(await screen.findByRole("button", { name: "Pieces" }));
+    expect(screen.getByRole("button", { name: "A box" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "A box" }));
+    expect(mutation.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("step 2 heading receives focus", async () => {
+    const { user } = await open(held);
+    await user.click(await screen.findByRole("button", { name: "Pieces" }));
+    const heading = await screen.findByText(/2 of 2/);
+    await waitFor(() => expect(heading).toHaveFocus());
   });
 
   it("closing step 2 saves nothing", async () => {
@@ -149,7 +178,9 @@ describe("W-2159: stock and cost both held", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     mutation.mutateAsync.mockResolvedValue({});
     await user.click(await screen.findByRole("button", { name: "Boxes" }));
-    await user.click(await screen.findByRole("button", { name: "One piece" }));
+    const piece = await screen.findByRole("button", { name: "One piece" });
+    await waitFor(() => expect(piece).toBeEnabled());
+    await user.click(piece);
     await waitFor(() => expect(onResult).toHaveBeenCalledWith({ answered: "box" }));
     expect(mutation.mutateAsync).toHaveBeenCalledTimes(2);
     expect(mutation.mutateAsync.mock.calls[1][0]).toEqual({
