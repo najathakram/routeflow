@@ -57,6 +57,8 @@ const ALLOWED: Record<string, string> = {
   // Row 635: a WRITER (resolveDatabaseUrl, requireProxy unless --local); it sets DATABASE_URL to the resolved target for
   // the compiled runner's PrismaService, which reads nothing else.
   "b562-d2-average-repair.mjs": "a writer: hands the resolved target to the compiled runner",
+  // W-2135 PR 4: a WRITER on the d2 shape (resolveTarget, requireProxy unless --local); same hand-off to the compiled runner.
+  "unit-repair-cost.mjs": "a writer: hands the resolved target to the compiled runner",
   // `--local` mode only: production goes through resolveDatabaseUrl(); DATABASE_URL is read solely
   // when the operator explicitly asks for a local run.
   // SA-1027: a WRITER (resolveDatabaseUrl, requireProxy unless --local); it sets the resolved target for the compiled
