@@ -72,7 +72,7 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
 import { MessagingService } from "../messaging/messaging.service";
 import { assertStopNotMoved, readMovedFrom } from "./moved-stop-guard";
-import { stopRevivalHold } from "./reopen-stop-revival";
+import { reopenStopCredit } from "./reopen-stop-credit";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PolicyService } from "../policy/policy.service";
 import { applyStopOutcomes, notifyStopOutcomes } from "./stop-outcome";
@@ -2902,7 +2902,7 @@ export class RoutesService {
     // W-2191: a REFUSED order comes back to CONFIRMED with its full value: judged before the tx, like Deliver again.
     const credit =
       this.entitlements &&
-      (await stopRevivalHold(
+      (await reopenStopCredit(
         {
           prisma: this.prisma,
           entitlements: this.entitlements,
