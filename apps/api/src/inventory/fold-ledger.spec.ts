@@ -153,22 +153,22 @@ const CASES: Array<
     0.6,
   ],
   [
-    "W-2014: a first split row with no snapshot is ignored as before (purchase 50 @ 2 on 100 -> 0.6667)",
+    "W-2014: a first split row with no snapshot is ignored as before; the null average then adopts purchase 50 @ 2 -> 2 (W-2135, was 0.6667)",
     [
       { type: MovementType.ADJUSTMENT, quantity: 100, unitCost: 2 },
       { type: MovementType.PURCHASE, quantity: 50, unitCost: 2 },
     ],
     {},
-    0.6667,
+    2,
   ],
   [
-    "W-2014: a split row written while STANDARD (average kept, snapshot null) is ignored; PURCHASE 50 @ 3 on 100 -> 1 (live 1, old head 2.3333)",
+    "W-2014: a split row written while STANDARD (average kept, snapshot null) is ignored; the null average adopts PURCHASE 50 @ 3 -> 3 (W-2135; was 1)",
     [
       { type: MovementType.ADJUSTMENT, quantity: 100, unitCost: 2, avgCostAfter: null },
       { type: MovementType.PURCHASE, quantity: 50, unitCost: 3, avgCostAfter: 1 },
     ],
     {},
-    1, // live: stock 100 with no average, then (100 * 0 + 50 * 3) / 150
+    3, // live: stock 100 with no average (unknown), so the purchase cost is adopted
   ],
   [
     "W-2014: a backdated PURCHASE before the split blends into it (PURCHASE 50 @ 4, split +50 @ 2 snapshot 3 -> 3)",
@@ -262,6 +262,25 @@ const CASES: Array<
     ],
     {},
     7, // the average, worked by hand (Opus #3696 MUST 4: a literal, so a fold mutation goes red)
+  ],
+  [
+    "count +20 uncosted then bill 10 boxes at 37.50 pack 5 (50 pieces @ 7.50) -> 7.5, not 5.3571",
+    [
+      { type: MovementType.ADJUSTMENT, quantity: 20 },
+      { type: MovementType.PURCHASE, quantity: 50, unitCost: 7.5 },
+    ],
+    {},
+    7.5,
+  ],
+  [
+    "void after adopt keeps a non-null average: the revert row leaves the adopted 7.5 on the counted pieces",
+    [
+      { type: MovementType.ADJUSTMENT, quantity: 20 },
+      { type: MovementType.PURCHASE, quantity: 50, unitCost: 7.5 },
+      { type: MovementType.PURCHASE, quantity: -50, unitCost: 7.5 },
+    ],
+    {},
+    7.5,
   ],
   [
     "STANDARD carries its frozen average",

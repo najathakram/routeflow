@@ -37,9 +37,13 @@ describe("nextAverageCost", () => {
     expect(nextAverageCost(D(10), D(2), D(5), D(3.5)).toString()).toBe("2.5");
   });
 
-  it("treats a null current average as zero", () => {
-    // 10 @ (null=0) + 5 @ 3.00 = 15 / 15 = 1.00
-    expect(nextAverageCost(D(10), null, D(5), D(3)).toString()).toBe("1");
+  it("a null current average adopts the incoming cost (unknown, never 0)", () => {
+    expect(nextAverageCost(D(10), null, D(5), D(3)).toString()).toBe("3");
+  });
+
+  it("an explicit 0 average still blends", () => {
+    // 10 @ 0 + 5 @ 3.00 = 15 / 15 = 1.00
+    expect(nextAverageCost(D(10), D(0), D(5), D(3)).toString()).toBe("1");
   });
 
   it("clamps non-terminating divisions to 4dp", () => {
