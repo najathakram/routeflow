@@ -620,24 +620,297 @@ describeDb("SA-1093: a bill's void after a Boxes answer", () => {
     const revert = (w: World, id: string) =>
       inTenant(w, () => bills.revertToDraft(id, w.userId) as Promise<any>);
 
-    it("R-1: a bill received before the pack is refused 409, and nothing is written", async () => {
+    // W-2212 (amends SA-1093 Rule 3): a bill received before a Boxes answer reverts at its own pack: the stock comes out
+    // in today's pieces and the lines are stamped with the factor. Money on the lines never moves.
+    const items = (id: string) =>
+      prisma.vendorBillItem.findMany({
+        where: { vendorBillId: id },
+        orderBy: { createdAt: "asc" },
+      });
+    const receive = (w: World, id: string, dto?: object) =>
+      inTenant(w, () => bills.receive(id, dto as never, w.userId) as Promise<any>);
+    const codeOf = (p: Promise<unknown>) =>
+      p.then(
+        () => "ok",
+        (e) => e?.response?.code ?? e?.message,
+      );
+    /** Everything a refused revert must leave alone. */
+    const snapshot = async (w: World, id: string) => ({
+      stock: await stock(w),
+      rows: await prisma.stockMovement.count({ where: { productId: w.productId } }),
+      lots: (await lots(w)).length,
+      bill: await prisma.vendorBill.findUniqueOrThrow({ where: { id } }),
+      items: await items(id),
+    });
+    const refusedUntouched = async (w: World, id: string, code: string) => {
+      const before = await snapshot(w, id);
+      expect(await codeOf(revert(w, id))).toBe(code);
+      expect(await snapshot(w, id)).toEqual(before);
+    };
+
+    it("R-1: case A reverts to DRAFT, the line says 24, the money stays, 240 goes to 0", async () => {
       const { w, bill } = await caseA("r1");
-      const rowsBefore = await prisma.stockMovement.count({ where: { productId: w.productId } });
+      const before = await prisma.vendorBill.findUniqueOrThrow({ where: { id: bill.id } });
+      const [lineBefore] = await items(bill.id);
 
-      const code = await revert(w, bill.id).then(
-        () => "reverted",
-        (e) => e?.response?.code,
-      );
+      const out = await revert(w, bill.id);
 
-      expect(code).toBe("RECEIVED_BEFORE_PACK");
+      expect(out.status).toBe("DRAFT");
+      expect(out.receivedDate).toBeNull();
+      const [line] = await items(bill.id);
+      expect([line.packSize, Number(line.qty), Number(line.unitCost)]).toEqual([24, 10, 2]);
+      expect(line.lineTotal).toEqual(lineBefore.lineTotal);
+      expect(line.qtyReceived).toBeNull();
+      const after = await prisma.vendorBill.findUniqueOrThrow({ where: { id: bill.id } });
+      expect([after.totalOwed, after.totalPaid]).toEqual([before.totalOwed, before.totalPaid]);
+      expect(await stock(w)).toBe(0);
+      expect(await lots(w)).toHaveLength(0);
+      expect(await voidRows(w, bill.billNumber)).toEqual([
+        [MovementType.PURCHASE, -10, 2],
+        [MovementType.ADJUSTMENT, -230, null],
+        [MovementType.COST_BASIS, 0, 0.0833],
+      ]);
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: { tenantId: w.tenantId, entityId: bill.id, action: "supplier-bill.reverted" },
+      });
+      expect((audit.meta as any).extra.packStamped).toEqual([
+        { productId: w.productId, factor: 24, lines: 1 },
+      ]);
+      const replayed = await replay(w);
+      expect(replayed?.gapDetected).toBe(false);
+    });
+
+    it("R-2: revert then Receive posts 240 at 0.0833 once, one lot, and a second revert works", async () => {
+      const { w, bill } = await caseA("r2x");
+      await revert(w, bill.id);
+
+      await receive(w, bill.id);
+
       expect(await stock(w)).toBe(240);
-      expect(await prisma.stockMovement.count({ where: { productId: w.productId } })).toBe(
-        rowsBefore,
+      expect(await average(w)).toBe(0.0833);
+      expect((await lots(w)).map((l) => [Number(l.qty), Number(l.unitCost)])).toEqual([
+        [240, 0.0833],
+      ]);
+      expect((await revert(w, bill.id)).status).toBe("DRAFT");
+      expect(await stock(w)).toBe(0);
+    });
+
+    it("R-3: 4 sold before the pack: -96 after the revert, 144 after Receive", async () => {
+      const w = await seedWorld("r3");
+      const bill = await receivedBill(w, 10, 2);
+      await sell(w, 4);
+      await answer(w, 24);
+
+      await revert(w, bill.id);
+      expect(await stock(w)).toBe(-96);
+
+      await receive(w, bill.id);
+      expect(await stock(w)).toBe(144);
+    });
+
+    it("R-4: x3 then x8 stamps 24, the product of the factors", async () => {
+      const w = await seedWorld("r4");
+      const bill = await receivedBill(w, 10, 2.0003);
+      await answer(w, 3);
+      await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: null } });
+      await answer(w, 8);
+
+      await revert(w, bill.id);
+
+      expect((await items(bill.id)).map((i) => i.packSize)).toEqual([24]);
+      expect(await stock(w)).toBe(0);
+    });
+
+    it("R-4b: the stamp is the receipt's factor, not today's units per box", async () => {
+      const { w, bill } = await caseA("r4b");
+      await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: 12 } });
+
+      await revert(w, bill.id);
+
+      expect((await items(bill.id)).map((i) => i.packSize)).toEqual([24]);
+      expect(await stock(w)).toBe(0);
+    });
+
+    it("R-5: receipts on both sides of one answer (top-up) refuse, nothing written", async () => {
+      const w = await seedWorld("r5");
+      const bill = await createBill(w, 10, 2);
+      const [line] = await items(bill.id);
+      await receive(w, bill.id, { items: [{ itemId: line.id, qty: 6 }] });
+      await answer(w, 24);
+      await receive(w, bill.id);
+
+      await refusedUntouched(w, bill.id, "RECEIVED_BEFORE_PACK");
+    });
+
+    it("R-6: a line that already has a pack refuses", async () => {
+      const w = await seedWorld("r6");
+      const made: any = await inTenant(w, () =>
+        bills.create({
+          supplierId: w.supplierId,
+          billDate: BILL_DATE,
+          items: [
+            { productId: w.productId, description: "Widget", qty: 10, unitCost: 2, packSize: 12 },
+          ],
+        } as never),
       );
-      const row = await prisma.vendorBill.findUniqueOrThrow({ where: { id: bill.id } });
-      expect(row.status).toBe("RECEIVED");
-      expect(row.receivedDate).not.toBeNull();
-      expect(await lots(w)).toHaveLength(1);
+      await receive(w, made.id);
+      await answer(w, 24);
+
+      await refusedUntouched(w, made.id, "RECEIVED_BEFORE_PACK");
+    });
+
+    it("R-7: a line with its own unit label refuses", async () => {
+      const { w, bill } = await caseA("r7");
+      await prisma.vendorBillItem.updateMany({
+        where: { vendorBillId: bill.id },
+        data: { unitLabel: "Case" },
+      });
+
+      await refusedUntouched(w, bill.id, "RECEIVED_BEFORE_PACK");
+    });
+
+    it("R-8: a credit draw stays on the bill, the credit balance does not move", async () => {
+      const w = await seedWorld("r8");
+      await prisma.supplierCredit.create({
+        data: {
+          tenantId: w.tenantId,
+          supplierId: w.supplierId,
+          amount: 5,
+          balance: 5,
+          method: "CHECK",
+        },
+      });
+      const bill = await receivedBill(w, 10, 2);
+      await answer(w, 24);
+      const pay = () => prisma.billPayment.findMany({ where: { vendorBillId: bill.id } });
+      const credit = () => prisma.supplierCredit.findMany({ where: { supplierId: w.supplierId } });
+      const [payBefore, creditBefore] = [await pay(), await credit()];
+      expect(payBefore).toHaveLength(1);
+      const billBefore = await prisma.vendorBill.findUniqueOrThrow({ where: { id: bill.id } });
+
+      await revert(w, bill.id);
+
+      expect(await pay()).toEqual(payBefore);
+      expect(await credit()).toEqual(creditBefore);
+      const billAfter = await prisma.vendorBill.findUniqueOrThrow({ where: { id: bill.id } });
+      expect([billAfter.totalPaid, billAfter.totalOwed]).toEqual([
+        billBefore.totalPaid,
+        billBefore.totalOwed,
+      ]);
+    });
+
+    it("R-9: a partial receipt reverses what arrived, stamps, and a full re-receive posts qty x factor", async () => {
+      const w = await seedWorld("r9");
+      const bill = await createBill(w, 10, 2);
+      const [line] = await items(bill.id);
+      await receive(w, bill.id, { items: [{ itemId: line.id, qty: 6 }] });
+      await answer(w, 24);
+      expect(await stock(w)).toBe(144);
+
+      await revert(w, bill.id);
+      expect(await stock(w)).toBe(0);
+      expect((await items(bill.id)).map((i) => i.packSize)).toEqual([24]);
+
+      await receive(w, bill.id);
+      expect(await stock(w)).toBe(240);
+    });
+
+    it("R-10: only the answered product's lines are stamped; the other reverts as today", async () => {
+      const w = await seedWorld("r10");
+      const other = await prisma.product.create({
+        data: {
+          name: "Other",
+          unit: "ea",
+          pricePerUnit: 10,
+          currentStock: 0,
+          costingMethod: "AVCO",
+          tenantId: w.tenantId,
+        } as any,
+      });
+      const made: any = await inTenant(w, () =>
+        bills.create({
+          supplierId: w.supplierId,
+          billDate: BILL_DATE,
+          items: [
+            { productId: w.productId, description: "Widget", qty: 10, unitCost: 2 },
+            { productId: other.id, description: "Other", qty: 5, unitCost: 3 },
+          ],
+        } as never),
+      );
+      await receive(w, made.id);
+      await answer(w, 24);
+
+      await revert(w, made.id);
+
+      const rows = await items(made.id);
+      expect(
+        rows.map((i) => [i.productId === w.productId ? "answered" : "other", i.packSize]),
+      ).toEqual(
+        expect.arrayContaining([
+          ["answered", 24],
+          ["other", null],
+        ]),
+      );
+      expect(await stock(w)).toBe(0);
+      expect(
+        Number((await prisma.product.findUniqueOrThrow({ where: { id: other.id } })).currentStock),
+      ).toBe(0);
+    });
+
+    it("R-11: no pack or a Pieces answer stamps nothing", async () => {
+      const w = await seedWorld("r11");
+      const bill = await receivedBill(w, 10, 2);
+      await answer(w, 24, "piece");
+
+      await revert(w, bill.id);
+
+      expect((await items(bill.id)).map((i) => i.packSize)).toEqual([null]);
+      const audit = await prisma.auditLog.findFirstOrThrow({
+        where: { tenantId: w.tenantId, entityId: bill.id, action: "supplier-bill.reverted" },
+      });
+      expect((audit.meta as any).extra?.packStamped ?? []).toEqual([]);
+    });
+
+    it("R-12: STANDARD costing: no cost row, average untouched, Receive posts 240", async () => {
+      const w = await seedWorld("r12", {
+        costingMethod: "STANDARD",
+        standardCost: "2.4000",
+        averageCost: "2.4000",
+      });
+      const bill = await receivedBill(w, 10, 2);
+      await answer(w, 24);
+      const before = await average(w);
+
+      await revert(w, bill.id);
+
+      expect(await stock(w)).toBe(0);
+      expect(await average(w)).toBe(before);
+      expect(await voidRows(w, bill.billNumber)).toEqual([
+        [MovementType.PURCHASE, -10, 2],
+        [MovementType.ADJUSTMENT, -230, null],
+      ]);
+      await receive(w, bill.id);
+      expect(await stock(w)).toBe(240);
+    });
+
+    it("R-13: cash on the bill refuses, nothing written", async () => {
+      const { w, bill } = await caseA("r13");
+      await prisma.billPayment.create({
+        data: { vendorBillId: bill.id, tenantId: w.tenantId, amount: 5, method: "CASH" },
+      });
+
+      await refusedUntouched(w, bill.id, "BILL_HAS_PAYMENTS");
+    });
+
+    it("R-14: a second revert refuses on status and stamps nothing again", async () => {
+      const { w, bill } = await caseA("r14");
+      await revert(w, bill.id);
+      const rows = await prisma.stockMovement.count({ where: { productId: w.productId } });
+
+      await expect(revert(w, bill.id)).rejects.toThrow("Only RECEIVED or PARTIAL");
+
+      expect((await items(bill.id)).map((i) => i.packSize)).toEqual([24]);
+      expect(await prisma.stockMovement.count({ where: { productId: w.productId } })).toBe(rows);
     });
 
     it.each([

@@ -91,8 +91,29 @@ export const packFactor = (intros: readonly BoxIntro[]): number =>
   intros.reduce((f, i) => f * i.to, 1);
 
 /**
- * SA-1093 Rule 3: 409 before any write. A re-entry would receive the old unit's lines at the old cost, and a stored line is
- * never stamped with a pack (SA-946). A bill's way out is its void, which never refuses for this.
+ * W-2212 (amends SA-1093 Rule 3): whether a bill's revert may re-enter a product at its receipt's own pack. `receiptFactors`
+ * are the factors of the product's live receipt rows, `lines` its lines on the bill. Allowed (`{ factor }`, 1 = nothing to
+ * stamp) when every receipt row has the same factor and every line is plain (no pack, no unit label, no family split), so
+ * the one factor can be stamped on the lines. `null` = refuse: mixed factors, or a line that already carries its own unit.
+ */
+export function revertPackOf(
+  receiptFactors: readonly number[],
+  lines: readonly {
+    packSize?: number | null;
+    unitLabel?: string | null;
+    familyProductId?: string | null;
+  }[],
+): { factor: number } | null {
+  const factor = receiptFactors[0] ?? 1;
+  if (receiptFactors.some((f) => f !== factor)) return null;
+  if (factor === 1) return { factor };
+  const plain = lines.every((l) => (l.packSize ?? 1) <= 1 && !l.unitLabel && !l.familyProductId);
+  return plain ? { factor } : null;
+}
+
+/**
+ * SA-1093 Rule 3: 409 before any write, for what `revertPackOf` cannot stamp: a re-entry would receive the old unit's lines at
+ * the old cost. A bill's way out is its void, which never refuses for this.
  */
 export const receivedBeforePackError = (document: "bill" | "purchase-order") =>
   new ConflictException({
