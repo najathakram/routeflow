@@ -176,8 +176,8 @@ describe("customer-credit lock, session form (W-1963 C3)", () => {
       new LockTimeoutError("customer-credit", "k", 5000),
     );
     const run = jest.fn();
-    const err = await underCreditSession(d, "order.promote", block, TENANT, facts, run).catch(
-      (e: any) => e,
+    const err: any = await underCreditSession(d, "order.promote", block, TENANT, facts, run).catch(
+      (e) => e,
     );
     expect(err).toBeInstanceOf(ServiceUnavailableException);
     expect(err.getResponse()).toMatchObject({ code: "LOCK_UNAVAILABLE" });
