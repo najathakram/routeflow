@@ -21,6 +21,9 @@ function build(role: UserRole, denied: string[] | Error) {
     logger: { warn: jest.fn() },
     findAll: jest.fn().mockResolvedValue({ data: [row()], meta: { total: 1 } }),
     findOne: jest.fn().mockResolvedValue(row()),
+    create: jest.fn().mockResolvedValue(row()),
+    update: jest.fn().mockResolvedValue(row()),
+    remove: jest.fn().mockResolvedValue(row()),
     findByBarcode: jest.fn().mockResolvedValue({ ...row(), scanMatch: "barcode" }),
   });
   jest
@@ -71,5 +74,27 @@ describe("product reads and the cost rule (W-2207)", () => {
   it("fails closed when the deny list cannot be read", async () => {
     const { ctl, user } = build(UserRole.OPERATOR, new Error("db down"));
     for (const p of await shapes(ctl, user)) expect(p.averageCost).toBeNull();
+  });
+
+  const writes = async (ctl: ProductsController, user: never) => [
+    await ctl.create({} as never, user),
+    await ctl.update("p1", {} as never, user),
+    await ctl.remove("p1", undefined, user),
+  ];
+
+  it("write responses (create, update, remove) hide cost from an operator without PRICING", async () => {
+    const { ctl, user } = build(UserRole.OPERATOR, ["PRICING"]);
+    for (const p of await writes(ctl, user)) {
+      expect(p.averageCost).toBeNull();
+      expect(p.standardCost).toBeNull();
+      expect(p.parent.averageCost).toBeNull();
+      expect(p.variants[0].averageCost).toBeNull();
+      expect(p.pricePerUnit).toBe("9.00");
+    }
+  });
+
+  it("write responses keep cost for an admin", async () => {
+    const { ctl, user } = build(UserRole.TENANT_ADMIN, []);
+    for (const p of await writes(ctl, user)) expect(p.averageCost).toBe("4.5000");
   });
 });

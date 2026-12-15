@@ -128,13 +128,14 @@ export class ProductsController {
 
   @Post()
   @Roles(UserRole.OPERATOR)
-  create(@Body() dto: CreateProductDto, @CurrentUser() user: JwtPayload) {
-    return this.productsService.create(dto, {
+  async create(@Body() dto: CreateProductDto, @CurrentUser() user: JwtPayload) {
+    const product = await this.productsService.create(dto, {
       reparentVia: "editor",
       actorId: user.sub ?? null,
       actorName: user.username ?? null,
       impersonatedBy: user.impersonatedBy ?? null,
     });
+    return redactProductCost(product, await this.productsService.costVisibleFor(user));
   }
 
   // Must be declared before :id to avoid route collision
@@ -195,14 +196,14 @@ export class ProductsController {
 
   @Patch(":id")
   @Roles(UserRole.OPERATOR)
-  update(
+  async update(
     @Param("id") id: string,
     @Body() dto: UpdateProductDto,
     @CurrentUser() user: JwtPayload,
     @Headers("user-agent") userAgent?: string,
   ) {
     // SA-797a: the one "client" writer: a pack field without its expected twin is an echo or a 409.
-    return this.productsService.update(id, dto, {
+    const product = await this.productsService.update(id, dto, {
       packPrecondition: "client",
       reparentVia: "editor",
       costVia: "STAFF", // W-1504 R9: a cost edit here is audited as a staff change
@@ -212,6 +213,7 @@ export class ProductsController {
       impersonatedBy: user.impersonatedBy ?? null,
       viewer: user, // W-2159: who may pin a cost
     });
+    return redactProductCost(product, await this.productsService.costVisibleFor(user));
   }
 
   /** SA-1082 A-1: who a family price save would ask about. A read: it writes nothing. */
@@ -223,8 +225,15 @@ export class ProductsController {
 
   @Delete(":id")
   @Roles(UserRole.OPERATOR)
-  remove(@Param("id") id: string, @Query("confirmCascade") confirmCascade?: string) {
-    return this.productsService.remove(id, { confirmCascade: confirmCascade === "true" });
+  async remove(
+    @Param("id") id: string,
+    @Query("confirmCascade") confirmCascade: string | undefined,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    const archived = await this.productsService.remove(id, {
+      confirmCascade: confirmCascade === "true",
+    });
+    return redactProductCost(archived, await this.productsService.costVisibleFor(user));
   }
 
   // ─── Image endpoints (declared after :id to avoid prefix collision) ──────────
