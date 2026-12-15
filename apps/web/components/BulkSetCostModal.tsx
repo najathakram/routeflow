@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { useBulkSetCostBasis } from "@/lib/api/inventory";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { pieceCostFromEntered } from "@/components/SetCostModal";
 
 // ─── Bulk Set Costs Modal (products with no cost basis) ───────────────────────
@@ -42,12 +43,12 @@ export function BulkSetCostModal({
           });
           onClose();
         },
-        onError: () =>
-          toast({
+        onError: (err: unknown) =>
+          ownedErrorToast(toast, err, () => ({
             title: "Failed to set costs",
             description: "Please try again.",
             variant: "error",
-          }),
+          })),
       },
     );
   };
