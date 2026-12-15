@@ -66,6 +66,12 @@ function callSites(): Map<string, string[]> {
   return sites;
 }
 
+/** Keys with no API-side resolve, each with its reason. */
+const P1B_EXEMPT = new Set([
+  // display-only; read by the web through effectiveForClient, never resolved by the API (W-2207)
+  "pricing.costDisplay",
+]);
+
 describe("POLICY_REGISTRY pins (SA-138 §3.1)", () => {
   const sites = callSites();
 
@@ -82,7 +88,7 @@ describe("POLICY_REGISTRY pins (SA-138 §3.1)", () => {
   });
 
   it("P1b: every key without pilotPending has at least one production call site", () => {
-    const stale = ENTRIES.filter((e) => !e.pilotPending)
+    const stale = ENTRIES.filter((e) => !e.pilotPending && !P1B_EXEMPT.has(e.key))
       .map((e) => e.key)
       .filter((k) => (sites.get(k)?.length ?? 0) === 0);
     expect(stale).toEqual([]);
@@ -186,6 +192,7 @@ describe("operator access group (SA-976 §8, spec T3.6)", () => {
       "invoicing.followUpDailyBatch": "FINANCE",
       "invoicing.dueAlertOffsets": "FINANCE",
       "invoicing.statementGrouping": "FINANCE",
+      "pricing.costDisplay": "ADMIN",
     });
   });
 });
@@ -363,5 +370,29 @@ describe("credit.limitMode (W-1963 C1a)", () => {
     expect([...CREDIT_LIMIT_MODE_VALUES]).toEqual(["off", "watch", "block"]);
     // block is not writable until C4 closes every unjudged path.
     expect([...CREDIT_LIMIT_MODE_WRITABLE]).toEqual(["off", "watch"]);
+  });
+});
+
+describe("pricing.costDisplay (W-2207 PR 4a)", () => {
+  const e = ENTRIES.find((x) => x.key === "pricing.costDisplay");
+
+  it("is an admin enum off|hidden|visible, default visible (today), TENANT scope only", () => {
+    expect(e).toMatchObject({
+      area: "pricing",
+      kind: "enum",
+      group: "ADMIN",
+      editableBy: "tenant",
+      default: "visible",
+    });
+    expect([...(e?.scopes ?? [])]).toEqual(["TENANT"]);
+    for (const ok of ["off", "hidden", "visible"])
+      expect(e?.schema.safeParse(ok).success).toBe(true);
+    for (const bad of ["shown", "", true, null, 1])
+      expect(e?.schema.safeParse(bad).success).toBe(false);
+  });
+
+  it("an invalid stored value does not validate, so a read falls back to the default", () => {
+    expect(e?.schema.safeParse(true).success).toBe(false);
+    expect(e?.default).toBe("visible");
   });
 });

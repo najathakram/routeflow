@@ -163,7 +163,13 @@ describe("PolicyService.effectiveForClient", () => {
       "invoicing.priceDisclosure": '["discount"]',
       "invoicing.paymentMethods": '["CASH","CHECK","ZELLE","ACH","CREDIT_CARD","OTHER"]',
       "invoicing.defaultPaymentMethod": "none",
+      "pricing.costDisplay": "visible", // W-2207: no row = visible (existing businesses keep cost showing)
     });
+  });
+
+  it("an invalid stored pricing.costDisplay reads visible (W-2207)", async () => {
+    const { svc } = build([row({ key: "pricing.costDisplay", value: true })]);
+    expect((await svc.effectiveForClient(T))["pricing.costDisplay"]).toBe("visible");
   });
 
   it("with no rows every value is today's default", async () => {
@@ -174,6 +180,7 @@ describe("PolicyService.effectiveForClient", () => {
       // W-1474 R3: the payment-method list and default, client-visible (method names only).
       "invoicing.paymentMethods": '["CASH","CHECK","ZELLE","ACH","CREDIT_CARD","OTHER"]',
       "invoicing.defaultPaymentMethod": "none",
+      "pricing.costDisplay": "visible", // W-2207: no row = visible (existing businesses keep cost showing)
     });
   });
 

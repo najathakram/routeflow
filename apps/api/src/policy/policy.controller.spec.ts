@@ -47,7 +47,7 @@ describe("PolicyController behaviour", () => {
   it("GET /policies carries editableBy per key", async () => {
     const svc = { listActive: jest.fn().mockResolvedValue([]) } as any;
     const res = await new PolicyController(svc).list(user);
-    expect(res.policies).toHaveLength(14);
+    expect(res.policies).toHaveLength(15);
     // credit.limitMode (W-1963 C1a) is the one only-we row; every other key is tenant-editable.
     expect(
       res.policies.map((p) => [p.key, p.editableBy]).filter(([, by]) => by !== "tenant"),
@@ -89,6 +89,7 @@ describe("PolicyController behaviour", () => {
       "invoicing.followUpDailyBatch",
       "invoicing.dueAlertOffsets",
       "invoicing.statementGrouping",
+      "pricing.costDisplay",
     ]);
     const credit = res.policies.find((p) => p.key === "credit.approvalThreshold")!;
     expect(credit.default).toBeNull();
