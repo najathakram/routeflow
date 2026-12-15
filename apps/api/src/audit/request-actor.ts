@@ -32,7 +32,7 @@ export function auditActorOf(
     | { sub?: string | null; role?: string | null; impersonatedBy?: string | null }
     | null
     | undefined,
-  via: AuditActor["via"] = "STAFF",
+  via?: AuditActor["via"],
 ): AuditActor {
   const sub = user?.sub ?? null;
   const ids = auditIdentity(
@@ -40,7 +40,12 @@ export function auditActorOf(
     user?.role ?? null,
     user?.impersonatedBy ?? currentImpersonatedBy(),
   );
-  return { ...ids, via: sub ? via : "SYSTEM" };
+  return { ...ids, via: sub ? (via ?? viaOfRole(user?.role)) : "SYSTEM" };
+}
+
+/** W-2050: a driver's or a buyer's own edit is not STAFF. Any other role stays STAFF. */
+function viaOfRole(role: string | null | undefined): AuditActor["via"] {
+  return role === "DRIVER" ? "DRIVER" : role === "CUSTOMER" ? "BUYER_ONLINE" : "STAFF";
 }
 
 /**
