@@ -3,6 +3,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
   holdsStockOrCost,
   isPackIntroduction,
+  packCostPin,
   packIntroChanges,
   packReadingRequiredError,
 } from "./pack-intro";
@@ -129,5 +130,29 @@ describe("negative stock (SA-958: warned and allowed, never blocked)", () => {
     const out = packIntroChanges({ ...base, currentStock: "-2.000" }, 10, "box");
     expect(out?.product.currentStock).toBe(-20);
     expect(out?.overflow).toEqual([]);
+  });
+});
+
+describe("packCostPin (W-2159)", () => {
+  it("packCostPin: Pieces stock with a box cost pins cost / n", () => {
+    expect(packCostPin({ averageCost: 37.5, currentStock: 40 }, 5, "piece", "box")).toBe(7.5);
+  });
+
+  it("packCostPin: Boxes stock with a piece cost restores the exact pre-save cost", () => {
+    expect(packCostPin({ averageCost: 10, currentStock: 4 }, 3, "box", "piece")).toBe(10);
+  });
+
+  it("packCostPin: agreeing answers, no costAnswer, or no cost pin nothing", () => {
+    const held = { averageCost: 37.5 };
+    expect(packCostPin(held, 5, "piece", "piece")).toBeNull();
+    expect(packCostPin(held, 5, "box", "box")).toBeNull();
+    expect(packCostPin(held, 5, "box", undefined)).toBeNull();
+    expect(packCostPin({ averageCost: null }, 5, "piece", "box")).toBeNull();
+    expect(packCostPin({ averageCost: 0 }, 5, "piece", "box")).toBeNull();
+  });
+
+  it("packCostPin uses standardCost for a STANDARD product", () => {
+    const held = { costingMethod: "STANDARD", averageCost: null, standardCost: 37.5 };
+    expect(packCostPin(held, 5, "piece", "box")).toBe(7.5);
   });
 });
