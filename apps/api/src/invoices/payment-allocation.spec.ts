@@ -87,7 +87,7 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
           invoiceNumber: i.invoiceNumber,
           customerId: "cust-1",
           status: i.status,
-          orderStatus: null,
+          orderStatus: i.orderStatus ?? null,
           total: String(i.total),
           confirmedPaid: String(
             i.payments
@@ -118,6 +118,23 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
       (prisma as any).getTenantId.mockReturnValue(null);
       expect(() => planScopeOf(prisma as any)).toThrow(ForbiddenException);
       expect((prisma as any).$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it("W-2158: a post-delivery DRAFT is returned in `unsent`, never allocated; an OTHER_DRAFT is not", async () => {
+      invoices["inv-draft"] = {
+        ...inv("inv-draft", "INV-9", "2026-11-05T12:00:00Z", 80),
+        status: "DRAFT",
+        orderStatus: "DELIVERED",
+      };
+      invoices["inv-open"] = {
+        ...inv("inv-open", "INV-10", "2026-11-06T12:00:00Z", 40),
+        status: "DRAFT",
+        orderStatus: "PENDING",
+      };
+      const res: any = await preview({ totalAmount: 230 });
+      expect(res.unsent).toEqual([{ invoiceId: "inv-draft", invoiceNumber: "INV-9", balance: 80 }]);
+      expect(res.rows.map((r: any) => r.invoiceId)).toEqual(["inv-old", "inv-new"]);
+      expect(res).toMatchObject({ allocated: 150, excess: 80 });
     });
 
     it("fills oldest first and answers every open invoice's balance before and after", async () => {

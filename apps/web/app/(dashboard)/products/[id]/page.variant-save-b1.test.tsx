@@ -125,7 +125,9 @@ describe("B1: product detail variant save sends the bare name", () => {
     current = STANDALONE;
     mount();
     fireEvent.click(screen.getByRole("button", { name: /make variant of/i }));
-    const select = document.querySelector("select") as HTMLSelectElement;
+    const select = document.querySelector(
+      "select:not(#costing-method-select)",
+    ) as HTMLSelectElement;
     fireEvent.change(select, { target: { value: "p1" } });
     fireEvent.change(screen.getByPlaceholderText(/Chocolate/), { target: { value: "Berry" } });
     fireEvent.click(screen.getByRole("button", { name: /link as variant/i }));
@@ -138,9 +140,12 @@ describe("B1: product detail variant save sends the bare name", () => {
     current = STANDALONE;
     mount();
     fireEvent.click(screen.getByRole("button", { name: /make variant of/i }));
-    fireEvent.change(document.querySelector("select") as HTMLSelectElement, {
-      target: { value: "p1" },
-    });
+    fireEvent.change(
+      document.querySelector("select:not(#costing-method-select)") as HTMLSelectElement,
+      {
+        target: { value: "p1" },
+      },
+    );
     fireEvent.change(screen.getByPlaceholderText(/Chocolate/), { target: { value: "Berry" } });
     fireEvent.change(screen.getByPlaceholderText(/Original/), { target: { value: "Original" } });
     fireEvent.click(screen.getByRole("button", { name: /link as variant/i }));

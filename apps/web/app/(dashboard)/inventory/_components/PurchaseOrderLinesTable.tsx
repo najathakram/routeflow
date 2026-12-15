@@ -5,7 +5,15 @@ import { Plus, X } from "lucide-react";
 import { formatMoney } from "@/lib/format";
 import { unitsLabel } from "@/lib/stock-label";
 import { linePack, resolvePOLine, resolvePOLineAmounts } from "./purchase-orders-shared";
-import { emptyEditLine, type EditLine } from "./purchase-orders-edit";
+import {
+  bulkChangeCost,
+  bulkRemove,
+  bulkSetCost,
+  bulkSetQuantity,
+  emptyEditLine,
+  type EditLine,
+} from "./purchase-orders-edit";
+import { PurchaseOrderBulkBar, type CostKind } from "./PurchaseOrderBulkBar";
 import { billLineUnit, unitWords } from "@routeflow/pricing";
 import type { StockPositionItem } from "@routeflow/types";
 import { POLineStock } from "./POLineStock";
@@ -31,9 +39,9 @@ const NUM_MIN = "min-w-[3.5rem]";
 const CELL_LABEL = "mb-0.5 block text-[11px] font-medium text-navy/60 md:hidden";
 /** The same caption inline, for the stacked subtotal that sits beside the remove button. */
 const INLINE_LABEL = "mr-1 text-[11px] font-medium text-navy/60 md:hidden";
-/** md+: product | qty | cost | subtotal | remove. Below md each line is a single stacked column. */
+/** md+: pick | product | qty | cost | subtotal | remove. Below md each line is a single stacked column. */
 const ROW_COLS =
-  "md:grid-cols-[minmax(0,1.6fr)_minmax(9rem,1.3fr)_minmax(6rem,0.9fr)_5rem_1.5rem] md:gap-3";
+  "md:grid-cols-[1.25rem_minmax(0,1.6fr)_minmax(9rem,1.3fr)_minmax(6rem,0.9fr)_5rem_1.5rem] md:gap-3";
 
 /**
  * The line table of the edit-purchase-order form (LANE-U step 6, web half). Controlled: the modal owns
@@ -82,7 +90,30 @@ export function PurchaseOrderLinesTable({
 
   const updateLine = (i: number, patch: Partial<EditLine>) =>
     setLines((l) => l.map((line, idx) => (idx === i ? { ...line, ...patch } : line)));
-  const removeLine = (i: number) => setLines((l) => l.filter((_, idx) => idx !== i));
+  // W-1991: the picked lines (by position) and the sentences about lines a bulk action left alone.
+  const [picked, setPicked] = React.useState<ReadonlySet<number>>(new Set());
+  const [skipped, setSkipped] = React.useState<string[]>([]);
+  const pickedNow = new Set([...picked].filter((i) => i < lines.length));
+  const choose = (next: Set<number>) => {
+    setPicked(next);
+    setSkipped([]);
+  };
+  const toggle = (i: number) =>
+    choose(new Set(pickedNow.has(i) ? [...pickedNow].filter((p) => p !== i) : [...pickedNow, i]));
+  const allPicked = lines.length > 0 && pickedNow.size === lines.length;
+  const removeLine = (i: number) => {
+    setLines((l) => l.filter((_, idx) => idx !== i));
+    // a later line moves up one place: its tick goes with it
+    setPicked(new Set([...pickedNow].filter((p) => p !== i).map((p) => (p > i ? p - 1 : p))));
+  };
+  const bulk = (done: ReturnType<typeof bulkRemove>, keep: boolean) => {
+    setLines(done.lines);
+    setSkipped(done.skipped);
+    if (!keep) setPicked(new Set());
+  };
+
+  const costAction = (kind: CostKind, n: number) =>
+    (kind === "cost" ? bulkSetCost : bulkChangeCost)(lines, pickedNow, n);
 
   const total = lines.reduce(
     (sum, l) => sum + resolvePOLineAmounts(l, linePack(l, unitsPerBoxFor(l.productId))).totalCost,
@@ -92,7 +123,17 @@ export function PurchaseOrderLinesTable({
   return (
     <fieldset disabled={frozen} className="m-0 min-w-0 border-0 p-0">
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-sm font-semibold text-navy">Line Items</span>
+        <div className="flex items-center gap-3">
+          <span className="text-sm font-semibold text-navy">Line Items</span>
+          <label className="flex min-h-6 items-center gap-1.5 text-xs text-navy/70">
+            <input
+              type="checkbox"
+              checked={allPicked}
+              onChange={() => choose(allPicked ? new Set() : new Set(lines.map((_, i) => i)))}
+            />
+            Select all
+          </label>
+        </div>
         <button
           type="button"
           onClick={() => setLines((l) => [...l, emptyEditLine()])}
@@ -101,6 +142,37 @@ export function PurchaseOrderLinesTable({
           <Plus className="h-3 w-3" /> Add Row
         </button>
       </div>
+      {pickedNow.size > 0 && (
+        <PurchaseOrderBulkBar
+          count={pickedNow.size}
+          boxed={lines.some(
+            (l, i) => pickedNow.has(i) && linePack(l, unitsPerBoxFor(l.productId)) > 1,
+          )}
+          onSetQuantity={(q) => bulk(bulkSetQuantity(lines, pickedNow, q, unitsPerBoxFor), true)}
+          onCost={(kind, n) => bulk(costAction(kind, n), true)}
+          previewCost={(kind, n) => {
+            const done = costAction(kind, n).lines;
+            return lines.flatMap((l, i) =>
+              pickedNow.has(i)
+                ? [
+                    {
+                      line: i + 1,
+                      now: l.unitCost.trim(),
+                      after: done[i] === l ? null : done[i].unitCost,
+                    },
+                  ]
+                : [],
+            );
+          }}
+          onRemove={() => bulk(bulkRemove(lines, pickedNow), false)}
+          onClear={() => choose(new Set())}
+        />
+      )}
+      {skipped.map((s) => (
+        <p key={s} role="status" className="mb-2 text-xs text-amber-700">
+          {s}
+        </p>
+      ))}
       {/* One grid per line, not a <table>: a table column can't stack, so at 390 the cost and
           boxes/pieces inputs were squeezed to ~28px (blank) and at 768 clipped. Below md each line is
           a card (product, qty, cost, then subtotal + remove); from md up the same cells sit in
@@ -116,6 +188,7 @@ export function PurchaseOrderLinesTable({
           role="row"
           className={`${ROW_COLS} hidden bg-surface-raised px-3 py-2 text-xs text-navy/70 md:grid`}
         >
+          <span role="columnheader" aria-label="Select" />
           <span role="columnheader" className="font-medium">
             Product
           </span>
@@ -145,6 +218,16 @@ export function PurchaseOrderLinesTable({
                 key={line.id ?? `new-${i}`}
                 className={`${ROW_COLS} grid gap-3 p-3 md:items-start`}
               >
+                <div role="cell" className="min-w-0">
+                  <label className="flex h-6 w-6 items-center justify-center">
+                    <input
+                      type="checkbox"
+                      aria-label={`Select line ${i + 1}`}
+                      checked={pickedNow.has(i)}
+                      onChange={() => toggle(i)}
+                    />
+                  </label>
+                </div>
                 <div role="cell" className="min-w-0">
                   <select
                     aria-label="Product"

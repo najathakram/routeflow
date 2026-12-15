@@ -270,29 +270,27 @@ describeDb("I-120 Complete at counter — real Postgres", () => {
     expect(email).not.toHaveBeenCalled();
   }, 60_000);
 
-  // SA-905 MUST 1: the delivery credit gate (B585, netted) is judged BEFORE the first write. Head: the refusal came at the
-  // DELIVERED step, after the switch to Store pickup and the silent PENDING -> CONFIRMED had committed.
-  it("M1 enforce_delivery ON, an over-limit customer, a PENDING ROUTE order on account: 409 with path ROUTE, status PENDING, nothing sent", async () => {
+  // SA-905 MUST 1 (retired by W-1963 C1a): the delivery credit switch no longer exists and a delivery is never held in v1, so an
+  // over-limit customer's PENDING ROUTE order on account completes even with credit.limitMode = block stored.
+  it("M1 a delivery is never held: block stored, an over-limit customer, a PENDING ROUTE order on account: completes, 1 email", async () => {
     await raw.customer.update({ where: { id: customerId }, data: { creditLimit: "50" } });
-    await raw.systemConfig.create({
-      data: { tenantId, key: "credit_limit.enforce_delivery", value: "true" },
+    await raw.policyValue.create({
+      data: {
+        tenantId,
+        key: "credit.limitMode",
+        scopeType: "TENANT",
+        value: "block",
+        reason: "pickup-complete.complete-at-counter.db.spec",
+      },
     });
     try {
-      const { orderId, invoiceId } = await seed("PENDING", "ROUTE", { total: 100 });
-      const err: any = await complete(orderId).catch((e) => e);
-      expect(err?.getStatus?.()).toBe(409);
-      expect(err.getResponse()).toMatchObject({ code: "CREDIT_LIMIT_EXCEEDED" });
-      const after = await raw.order.findUniqueOrThrow({ where: { id: orderId } });
-      expect({ path: after.fulfillPath, status: after.status }).toEqual({
-        path: "ROUTE",
-        status: "PENDING",
-      });
-      expect((await raw.invoice.findUniqueOrThrow({ where: { id: invoiceId } })).status).toBe(
-        "DRAFT",
+      const { orderId } = await seed("PENDING", "ROUTE", { total: 100 });
+      await as(() => engine().complete(orderId, {} as never, operator(), `key-${run}-m1`));
+      expect(email).toHaveBeenCalledTimes(1);
+      expect((await raw.order.findUniqueOrThrow({ where: { id: orderId } })).status).toBe(
+        "DELIVERED",
       );
-      expect(sent).toEqual([]);
-      expect(email).not.toHaveBeenCalled();
-      // #3678 Opus NIT: nothing owed records no tender, so the same CLOSED window does not refuse it (head: 409)
+      // #3678 Opus NIT: nothing owed records no tender, so a CLOSED window does not refuse it (kept from the retired M1)
       const owesNothing = await seed("CONFIRMED", "ROUTE");
       await as(() =>
         engine().complete(
@@ -306,9 +304,7 @@ describeDb("I-120 Complete at counter — real Postgres", () => {
         (await raw.order.findUniqueOrThrow({ where: { id: owesNothing.orderId } })).status,
       ).toBe("DELIVERED");
     } finally {
-      await raw.systemConfig.deleteMany({
-        where: { tenantId, key: "credit_limit.enforce_delivery" },
-      });
+      await raw.policyValue.deleteMany({ where: { tenantId, key: "credit.limitMode" } });
       await raw.customer.update({ where: { id: customerId }, data: { creditLimit: null } });
     }
   }, 60_000);
@@ -342,13 +338,18 @@ describeDb("I-120 Complete at counter — real Postgres", () => {
     }
   }, 60_000);
 
-  // #3678 review MUST (P3a, real creditAfterTender): the hand-over's after-tender re-check reads the DELIVERY switch, the
-  // gate that netted the tender. Head: it read enforce_new_orders, so with enforce_delivery alone the customer left over the
-  // limit on account and nothing was raised.
-  it("P3a enforce_delivery ON only: a netted CASH tender that fails leaves the customer over the limit: creditOverLimit + 1 audit row", async () => {
+  // #3678 review MUST (P3a, real creditAfterTender), retired by W-1963 C1a: the hand-over's after-tender re-check is the
+  // delivery point, which is never held in v1 (reads OFF): a failed netted tender raises no over-limit alert and no audit row.
+  it("P3a block stored: a netted CASH tender that fails raises no creditOverLimit and writes no audit row (delivery is never held)", async () => {
     await raw.customer.update({ where: { id: customerId }, data: { creditLimit: "50" } });
-    await raw.systemConfig.create({
-      data: { tenantId, key: "credit_limit.enforce_delivery", value: "true" },
+    await raw.policyValue.create({
+      data: {
+        tenantId,
+        key: "credit.limitMode",
+        scopeType: "TENANT",
+        value: "block",
+        reason: "pickup-complete.complete-at-counter.db.spec",
+      },
     });
     try {
       const { orderId } = await seed("CONFIRMED", "PICKUP", { total: 100 });
@@ -362,18 +363,14 @@ describeDb("I-120 Complete at counter — real Postgres", () => {
         ),
       );
       expect(r.paymentRecorded).toBe(false);
-      // the customer is shared across cases (an earlier case left a $100 pending order), so exposure is judged, not pinned
-      expect(r.creditOverLimit).toMatchObject({ limit: 50 });
-      expect(r.creditOverLimit.exposure).toBeGreaterThan(50);
+      expect(r.creditOverLimit).toBeFalsy();
       expect(
         await raw.auditLog.count({
           where: { tenantId, entityId: orderId, action: "credit-limit.over-after-tender" },
         }),
-      ).toBe(1);
+      ).toBe(0);
     } finally {
-      await raw.systemConfig.deleteMany({
-        where: { tenantId, key: "credit_limit.enforce_delivery" },
-      });
+      await raw.policyValue.deleteMany({ where: { tenantId, key: "credit.limitMode" } });
       await raw.customer.update({ where: { id: customerId }, data: { creditLimit: null } });
     }
   }, 60_000);

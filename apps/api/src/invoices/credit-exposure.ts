@@ -250,6 +250,15 @@ export function invoiceBalance(inv: BalancedInvoice): number {
 }
 
 /**
+ * What ONE counted invoice adds to the limit: its balance, never less than 0.00 (W-1963 C0b). An
+ * invoice paid above its total counts 0, so its extra money never pays down another invoice. The 12-09
+ * overpay ruling is untouched: no payment is refused or clamped, only this counted figure is floored.
+ */
+function countedBalance(inv: BalancedInvoice): number {
+  return Math.max(0, roundMoney(invoiceBalance(inv)));
+}
+
+/**
  * Pure core (no I/O).
  *
  * Algorithm (`excludeOrderId` first drops that order's row and its invoices from EVERYTHING):
@@ -334,7 +343,7 @@ export function computeCreditExposure(input: {
     const orderTotal =
       openOrderTotals.get(orderId) ??
       toNumber(group.find((inv) => inv.order != null)?.order?.total);
-    const groupBalance = group.reduce((sum, inv) => sum + invoiceBalance(inv), 0);
+    const groupBalance = group.reduce((sum, inv) => sum + countedBalance(inv), 0);
     const groupTotal =
       group.reduce((sum, inv) => sum + toNumber(inv.total), 0) + (settledCover.get(orderId) ?? 0);
     invoiceExposure += groupBalance;
@@ -342,10 +351,10 @@ export function computeCreditExposure(input: {
   }
 
   // Step 4: everything outside a max-rule group counts by plain balance.
-  for (const inv of plain) invoiceExposure += invoiceBalance(inv);
+  for (const inv of plain) invoiceExposure += countedBalance(inv);
   for (const [orderId, group] of byOrder) {
     if (maxRuleOrderIds.has(orderId)) continue;
-    for (const inv of group) invoiceExposure += invoiceBalance(inv);
+    for (const inv of group) invoiceExposure += countedBalance(inv);
   }
 
   return {
@@ -375,6 +384,12 @@ export async function loadCreditExposure(
   }
 > {
   const excludeOrderId = opts?.excludeOrderId ?? null;
+  // W-1963 C3: open orders FIRST, then invoices. An order delivered and invoiced between the two reads is then in both
+  // (the max rule counts it once); read the other way round it is in neither, and its money is dropped.
+  const openOrders = (await db.order.findMany({
+    where: { customerId, status: { in: OPEN_ORDER_STATUSES } },
+    select: { id: true, total: true },
+  })) as ExposureOrder[];
   const invoices = (await db.invoice.findMany({
     where: {
       customerId,
@@ -404,10 +419,6 @@ export async function loadCreditExposure(
       payments: { select: { amount: true, status: true, method: true } },
     },
   })) as ExposureInvoice[];
-  const openOrders = (await db.order.findMany({
-    where: { customerId, status: { in: OPEN_ORDER_STATUSES } },
-    select: { id: true, total: true },
-  })) as ExposureOrder[];
   const exposure = computeCreditExposure({ invoices, openOrders, excludeOrderId });
   // Present ONLY when an order is being edited; every other caller gets the four figures it
   // always did.

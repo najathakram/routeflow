@@ -73,16 +73,16 @@ describe("CustomerRecordPaymentModal: focusInvoiceId (row 661)", () => {
     expect(within(screen.getAllByRole("row")[2]).getByText(/set by you/i)).toBeInTheDocument();
   });
 
-  it("the other rows stay editable, and a larger amount spreads around the pin oldest first", async () => {
+  it("the other rows stay editable, and a new amount spreads oldest first (W-2134: the focus only suggested the first amount)", async () => {
     renderWithProviders(
       <CustomerRecordPaymentModal customerId="c1" focusInvoiceId="b" onClose={jest.fn()} />,
     );
     await waitFor(() => expect(applyInputs()).toEqual(["", "200", ""]));
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "250" } });
-    await waitFor(() => expect(applyInputs()).toEqual(["50", "200", ""]));
+    await waitFor(() => expect(applyInputs()).toEqual(["100", "150", ""]));
     const rows = screen.getAllByRole("row").slice(1);
     fireEvent.change(within(rows[2]).getByRole("spinbutton"), { target: { value: "10" } });
-    await waitFor(() => expect(applyInputs()).toEqual(["40", "200", "10"]));
+    await waitFor(() => expect(applyInputs()).toEqual(["100", "140", "10"]));
   });
 
   it("without SPLIT_PAYMENT_BY_HAND a focus pays that one invoice (a scope of one)", async () => {

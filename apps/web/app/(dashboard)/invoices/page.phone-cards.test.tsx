@@ -223,7 +223,12 @@ describe("InvoicesPage — phone cards", () => {
 
   it("has a phone sort control above the card list, outside the filters", async () => {
     const user = userEvent.setup();
-    const { container } = renderWithProviders(<InvoicesPage />);
+    const { container, rerender } = renderWithProviders(<InvoicesPage />);
+    // W-2143: the sort lives in the URL; follow the last replace and render again.
+    const followUrl = () => {
+      mockSearchString = String(mockReplace.mock.calls.at(-1)![0]).split("?")[1] ?? "";
+      rerender(<InvoicesPage />);
+    };
     const select = screen.getByLabelText("Sort invoices by") as HTMLSelectElement;
     expect(Array.from(select.options).map((o) => [o.value, o.textContent])).toEqual([
       ["issueDate", "Date"],
@@ -240,6 +245,7 @@ describe("InvoicesPage — phone cards", () => {
     expect(container.querySelector("ul.md\\:hidden")).not.toBeNull();
 
     await user.selectOptions(select, "dueDate");
+    followUrl();
     const last = () => mockUseInvoices.mock.calls.at(-1)![0];
     expect(last()).toMatchObject({ sortBy: "dueDate", sortOrder: "asc" });
     // A1-4: the name says what a tap does.
@@ -251,6 +257,7 @@ describe("InvoicesPage — phone cards", () => {
     expect(dir.className).not.toContain("text-navy/");
     expect(dir.querySelector("svg")!.getAttribute("class")).toContain("h-4");
     await user.click(dir);
+    followUrl();
     expect(last()).toMatchObject({ sortBy: "dueDate", sortOrder: "desc" });
     expect(screen.getByRole("button", { name: "Sort ascending" })).toBeInTheDocument();
   });

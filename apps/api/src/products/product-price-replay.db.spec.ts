@@ -202,7 +202,9 @@ describeDb("units v2 price write replay (SA-845) - real Postgres", () => {
       priceStateBefore: _b,
       ...legacy
     } = row.meta as Record<string, unknown>;
-    await prisma.auditLog.update({ where: { id: row.id }, data: { meta: legacy as object } });
+    // The audit table is append-only (W-2006): re-create the row with the same id and the old shape.
+    await prisma.auditLog.delete({ where: { id: row.id } });
+    await prisma.auditLog.create({ data: { ...row, meta: legacy as object } });
     const err = await inTenant(t.tenantId, () => writes.save(t.productId, body, t.staffA)).catch(
       (e) => e,
     );

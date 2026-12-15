@@ -7,6 +7,7 @@ import {
   REVERSED_SUFFIX,
   isFrozenByBouncedCheck,
 } from "./advance-balance-write";
+import { paidRefundsOfAdvances } from "../refunds/refund-reader";
 
 /**
  * SA-1208 D7 (M1-05): the ONE answer to "how much credit does this customer have available".
@@ -96,7 +97,7 @@ export interface AvailableCredit {
    * W-1473 C5 (ruling B, panel veto + R-1314 amendment): "Frozen: check returned". NOT spendable: never in `total` or a
    * bucket. Staff only. Nothing stores it (the reversal sets balance to 0), so it is DERIVED per reversed advance that
    * `isFrozenByBouncedCheck` accepts (data only, never the note): amount minus the sum of its LIVE uses (ADVANCE rows
-   * not VOID). A use the bounce skipped on a WRITTEN_OFF invoice (C3 A6) stays live and stays subtracted. Never the raw
+   * not VOID) and its PAID refunds (W-2034). A use the bounce skipped on a WRITTEN_OFF invoice (C3 A6) stays live and stays subtracted. Never the raw
    * amount, which over-states the freeze whenever a use was skipped. Each advance is floored at 0; the sum is rounded.
    */
   frozenByBouncedCheck: number;
@@ -203,6 +204,9 @@ export type AvailableCreditBatchDb = Omit<AvailableCreditDb, "return">;
  */
 const GROUP_STATUS_RANK: Record<PaymentStatus, number> = { VOID: 0, PENDING: 1, DRAFT: 2, PAID: 3 };
 const rankOf = (status: string) => GROUP_STATUS_RANK[status as PaymentStatus] ?? -1; // an unknown status is never PAID
+/** W-1503 K2b: a leg voided as MISAPPLIED reads PAID here: its money arrived, on the wrong invoice. A bounce or a staff void stays VOID. */
+const moneyStatus = (r: { status: string; voidReason?: string | null }): string =>
+  r.status === "VOID" && r.voidReason === "MISAPPLIED" ? "PAID" : r.status;
 
 /**
  * B839 + W-1473 C1: the status that decides whether each source payment's excess is credit, keyed by source payment id.
@@ -220,30 +224,38 @@ export async function loadAdvanceSourceStatuses(
   const ids = [...new Set(advances.map((a) => a.sourcePaymentId).filter(Boolean))] as string[];
   const out = new Map<string, string>();
   if (ids.length === 0) return out;
-  const rows: Array<{ id: string; status: string; paymentGroupId?: string | null }> =
-    await db.invoicePayment.findMany({
-      where: { id: { in: ids } },
-      select: { id: true, status: true, paymentGroupId: true },
-    });
-  for (const r of rows) out.set(r.id, r.status);
+  const rows: Array<{
+    id: string;
+    status: string;
+    voidReason?: string | null;
+    paymentGroupId?: string | null;
+  }> = await db.invoicePayment.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, status: true, voidReason: true, paymentGroupId: true },
+  });
+  for (const r of rows) out.set(r.id, moneyStatus(r));
 
   const groupIds = [...new Set(rows.map((r) => r.paymentGroupId).filter(Boolean))] as string[];
   if (groupIds.length === 0) return out;
-  const members: Array<{ status: string; paymentGroupId: string | null }> =
-    await db.invoicePayment.findMany({
-      where: { paymentGroupId: { in: groupIds } },
-      select: { status: true, paymentGroupId: true },
-    });
+  const members: Array<{
+    status: string;
+    voidReason?: string | null;
+    paymentGroupId: string | null;
+  }> = await db.invoicePayment.findMany({
+    where: { paymentGroupId: { in: groupIds } },
+    select: { status: true, voidReason: true, paymentGroupId: true },
+  });
   const groupStatus = new Map<string, string>();
   for (const m of members) {
     if (!m.paymentGroupId) continue;
     const seen = groupStatus.get(m.paymentGroupId);
-    if (seen === undefined || rankOf(m.status) < rankOf(seen))
-      groupStatus.set(m.paymentGroupId, m.status);
+    const status = moneyStatus(m);
+    if (seen === undefined || rankOf(status) < rankOf(seen))
+      groupStatus.set(m.paymentGroupId, status);
   }
   for (const r of rows) {
     const g = r.paymentGroupId ? groupStatus.get(r.paymentGroupId) : undefined;
-    if (g !== undefined && rankOf(g) < rankOf(r.status)) out.set(r.id, g);
+    if (g !== undefined && rankOf(g) < rankOf(moneyStatus(r))) out.set(r.id, g);
   }
   return out;
 }
@@ -328,7 +340,7 @@ export async function loadAvailableCredit(
         reference: { endsWith: REVERSED_SUFFIX },
         sourcePaymentId: { not: null },
       },
-      select: { id: true, amount: true, reference: true, sourcePaymentId: true },
+      select: { id: true, tenantId: true, amount: true, reference: true, sourcePaymentId: true },
     }),
     // W-1473 PR-A: the notes a live return backs, read beside the others (the shared rule, never a copy).
     db.return.findMany({
@@ -338,6 +350,7 @@ export async function loadAvailableCredit(
   ]);
   const candidates = reversed as Array<{
     id: string;
+    tenantId: string | null;
     amount: unknown;
     reference: string | null;
     sourcePaymentId: string | null;
@@ -360,7 +373,15 @@ export async function loadAvailableCredit(
           select: { advancePaymentId: true, amount: true },
         })) as LiveUse[]);
   const usedBy = new Map<string, number>();
-  for (const u of liveUses)
+  // W-2034: a paid refund took that part out, so it is not frozen. Every row here is one customer's, so one business's.
+  const refunds = frozenRows[0]?.tenantId
+    ? await paidRefundsOfAdvances(
+        db,
+        frozenRows[0].tenantId,
+        frozenRows.map((a) => a.id),
+      )
+    : [];
+  for (const u of [...liveUses, ...refunds])
     usedBy.set(u.advancePaymentId, (usedBy.get(u.advancePaymentId) ?? 0) + Number(u.amount));
   const frozen = frozenRows.map((a) => ({ amount: a.amount, liveUsed: usedBy.get(a.id) ?? 0 }));
   const returnNoteIds = new Set(returnRows.map((r) => r.creditNoteId).filter(Boolean) as string[]);

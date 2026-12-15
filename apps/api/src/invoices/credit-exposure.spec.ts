@@ -79,6 +79,18 @@ describe("computeCreditExposure (pure)", () => {
   });
 
   describe("issued invoices (payment basis unchanged)", () => {
+    it("an open invoice of 100.00 paid 150.00 beside an open 200.00 invoice counts 200.00", () => {
+      // C0b: an overpaid invoice counts 0.00, never -50.00; the extra never pays down another invoice.
+      const r = computeCreditExposure({
+        invoices: [
+          invoice({ total: 100, status: "PARTIAL", payments: [{ amount: 150, status: "PAID" }] }),
+          invoice({ total: 200 }),
+        ],
+        openOrders: [],
+      });
+      expect(r).toMatchObject({ invoiceExposure: 200, counted: 200 });
+    });
+
     it("an issued invoice counts its full total when unpaid", () => {
       const r = computeCreditExposure({
         invoices: [invoice({ total: 100 })],
@@ -1003,6 +1015,26 @@ describe("loadCreditExposure (the ONLY reader)", () => {
     await loadCreditExposure(db, "cust-1");
     expect(db.invoice.findMany).toHaveBeenCalledTimes(1);
     expect(db.order.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("an order delivered and invoiced between the two reads is counted once, never dropped", async () => {
+    // The world changes after whichever read runs first: the open order is delivered and its invoice is issued.
+    let changed = false;
+    const reads = (before: unknown[], after: unknown[]) => async () => {
+      const rows = changed ? after : before;
+      changed = true;
+      return rows;
+    };
+    const issued = invoice({
+      total: 60,
+      orderId: "ord-1",
+      order: orderRef("ord-1", "DELIVERED", 60),
+    });
+    const db = {
+      invoice: { findMany: jest.fn(reads([], [issued])) },
+      order: { findMany: jest.fn(reads([order("ord-1", 60)], [])) },
+    } as any;
+    expect((await loadCreditExposure(db, "cust-1")).counted).toBe(60);
   });
 
   describe("B584: BACKING_ORDER_STATUSES is pinned exhaustively against OrderStatus", () => {

@@ -49,6 +49,7 @@ import * as manualActivationAddons from "../billing/manual-activation-addons";
 import { UserRole } from "@prisma/client";
 import { DunningService } from "../billing/dunning.service";
 import { isLinkPending } from "../billing/link-pending";
+import { PICKUP_CLAIM_ACTION } from "../audit/audit-actions.constant";
 import {
   STRIPE_CHECKOUT_LINK_ENTITY,
   STRIPE_CHECKOUT_LINKED_ACTION,
@@ -4342,7 +4343,10 @@ describe("PlatformAdminService — audit provenance", () => {
 
     await service.getAuditLogs({ userId: "super-1" }, 1, 50);
 
-    const where = { OR: [{ userId: "super-1" }, { userId: null, impersonatedBy: "super-1" }] };
+    const where = {
+      NOT: { action: PICKUP_CLAIM_ACTION },
+      OR: [{ userId: "super-1" }, { userId: null, impersonatedBy: "super-1" }],
+    };
     expect((prisma as any).auditLog.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where }),
     );

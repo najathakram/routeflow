@@ -108,7 +108,7 @@ function invoiceItemWriters(): Site[] {
 }
 
 /** Every InvoiceItem-creating site in the API. A new one fails here until it stamps a position and the count moves. */
-const INVOICE_ITEM_WRITER_SITES = 12;
+const INVOICE_ITEM_WRITER_SITES = 13;
 
 describe("W1: every InvoiceItem create stamps a position", () => {
   const sites = invoiceItemWriters();
@@ -139,6 +139,7 @@ describe("W1: every InvoiceItem create stamps a position", () => {
         "invoices/invoices.service.ts::rebuildSiblingDrafts",
         "invoices/invoice-payments.ts::setCheckStatus", // hygiene C1b: moved to invoice-payments.ts
         "invoices/invoices.service.ts::update",
+        "invoices/nsf-fee-invoice.ts::billNsfFeeInvoiceInTx", // W-1903: the returned-check fee invoice's one stamped line
         "invoices/update-from-order.ts::write", // B1659 C1: new lines through stampFromOrder
         "legacy-import/post/opening-poster.ts::postCustomerChunk", // IF-3c PR 24a: one stamped "Balance brought forward" line
       ].sort(),

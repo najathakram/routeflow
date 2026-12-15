@@ -23,6 +23,7 @@ const CUSTOMER = {
   id: "cust-1",
   userId: "user-1",
   businessName: "Acme Corp",
+  tenantId: "t-acme",
   contactName: "John Doe",
   phone: "555-0100",
   zohoContactId: null,
@@ -74,7 +75,8 @@ describe("CustomersService — Open balance on the list and the CSV (SA-1078 PR-
 
   /**
    * An invoice.findMany that applies the where the way the DB would: the `OR` of OPEN_BALANCE_INVOICE_WHERE (SA-1164 21:13Z:
-   * a status outside `notIn`, or a DRAFT whose order's status is in `order.status.in`). A row carries `order` only when it has one.
+   * a status outside `notIn`, or a DRAFT whose order's status is in `order.status.in`, or, W-1552, a DRAFT with no order and
+   * `sentAt` set). A row carries `order` only when it has one.
    */
   const rows = (all: any[]) =>
     jest.fn((args: any = {}) => {
@@ -83,7 +85,12 @@ describe("CustomersService — Open balance on the list and the CSV (SA-1078 PR-
         clauses.some((c) =>
           c.status?.notIn
             ? !c.status.notIn.includes(r.status)
-            : r.status === c.status && (c.order?.status?.in ?? []).includes(r.order?.status),
+            : r.status === c.status &&
+              c.OR.some((arm: any) =>
+                arm.order
+                  ? arm.order.status.in.includes(r.order?.status)
+                  : r.order == null && r.sentAt != null,
+              ),
         );
       return Promise.resolve(all.filter(matches));
     });
@@ -190,7 +197,8 @@ describe("CustomersService — Open balance on the list and the CSV (SA-1078 PR-
       "WRITTEN_OFF",
     ]);
     expect(args.where.OR[1].status).toBe("DRAFT");
-    expect([...args.where.OR[1].order.status.in].sort()).toEqual(["DELIVERED", "REFUSED"]);
+    expect([...args.where.OR[1].OR[0].order.status.in].sort()).toEqual(["DELIVERED", "REFUSED"]);
+    expect(args.where.OR[1].OR[1]).toEqual({ orderId: null, sentAt: { not: null } }); // W-1552
     expect(args.where.status).toBeUndefined();
     expect(args.select).toEqual({
       customerId: true,

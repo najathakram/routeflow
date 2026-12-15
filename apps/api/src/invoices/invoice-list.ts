@@ -10,6 +10,8 @@ import { classifyInvoiceBalance } from "./invoice-balance-classify";
 import { listRowFlags } from "./invoice-row-flags";
 import { splitConfirmed } from "./payment-predicates";
 import { overpaidByOf } from "./invoice-status";
+import { DISPUTE_FLAG_INCLUDE, disputeFlagOf } from "../collections/dispute-flags";
+import { COLLECTOR_CUSTOMER_SELECT, collectorWhere } from "../collections/collector-flags";
 import { pendingAmountOf } from "./invoice-pending-amount";
 import {
   applyDueWithinDays,
@@ -40,6 +42,8 @@ export async function listInvoices(
 ) {
   const { customerId, sortBy, sortOrder, page = 1, limit = 20 } = query;
   const skip = (page - 1) * limit;
+  // A buyer is a CUSTOMER, or the buyer portal's OPERATOR pseudo-user (`type: "BUYER"`): no move rows, no name read.
+  const isBuyer = user?.role === UserRole.CUSTOMER || user?.type === "BUYER";
   const where: any = {};
   // SA-488 / row 308: the tenant's zone, read ONCE per request: the isOverdue filter and every row's
   // isOverdue flag end the due day in it (one cutoff, so the list and its filter always agree).
@@ -64,6 +68,9 @@ export async function listInvoices(
     where.customerId = customerId;
   }
   applyInvoiceSearchAndDateFilters(where, query);
+  // W-1985: staff only, ANDed so it intersects every other filter.
+  const byCollector = isBuyer ? null : collectorWhere(query.collector, user?.sub);
+  if (byCollector) where.AND = [...(where.AND ?? []), byCollector];
   // SA-770: overdue = past due AND a balance is owed (the one SQL predicate); no tenant, no list.
   if (!(await applyOverdueBalanceFilter(where, query, deps.prisma, deps.prisma.getTenantId())))
     return { data: [], meta: { total: 0, page, limit, totalPages: 0 } };
@@ -78,11 +85,15 @@ export async function listInvoices(
     deps.prisma.forTenant().invoice.findMany({
       where,
       include: {
-        customer: { select: { id: true, businessName: true } },
+        customer: {
+          select: { id: true, businessName: true, ...(isBuyer ? {} : COLLECTOR_CUSTOMER_SELECT) },
+        },
         payments: { orderBy: { createdAt: "desc" } },
         // Shipments lists hide the shipped date of an unmarked order (status only, no column).
         // counterSale: the paid-at-sale flag below (row 401), so a till sale's list row shows no due date.
         order: { select: { status: true, counterSale: true } },
+        // W-1984: staff only, the open dispute flag rides the same read (no extra call); a buyer never loads it.
+        ...(isBuyer ? {} : DISPUTE_FLAG_INCLUDE),
       },
       skip,
       take: limit,
@@ -101,7 +112,6 @@ export async function listInvoices(
   // Business rule: grace period extends through the end of the due date.
   // ONE audit read for the page: each row's revisedAt, and (staff only, W-1949) "Moved from {A}" (invoice-moved-from.ts).
   // A buyer is a CUSTOMER, or the buyer portal's OPERATOR pseudo-user (`type: "BUYER"`): no move rows, no name read.
-  const isBuyer = user?.role === UserRole.CUSTOMER || user?.type === "BUYER";
   const tenantId = deps.prisma.getTenantId();
   const { revisedAt, movedFrom } = await listAuditFacts(
     deps.prisma,
@@ -141,6 +151,7 @@ export async function listInvoices(
       overpaidBy: overpaidByOf(inv.total, paidAmount), // SA-763r P-3
       revisedAt: revisedAt.get(inv.id) ?? null,
       ...(!isBuyer && tenantId ? { movedFrom: movedFrom.get(inv.id) ?? null } : {}),
+      ...(isBuyer ? {} : { ...disputeFlagOf(inv), followUpState: undefined }),
       paidAmount,
       creditApplied,
       advanceApplied,

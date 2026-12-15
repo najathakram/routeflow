@@ -37,7 +37,7 @@ const BRANCH_RE =
   /(?<![\w/.-])(?:feat|fix|chore|docs|test|ci|refactor|perf|train|bug|swarm)\/[\w.\-/]*[A-Za-z0-9](?![\w/])/g;
 const STAMP_RE = /(?<![\d:])(\d{2}):(\d{2})(?::(\d{2}))?Z\b/g;
 const READY_RE =
-  /gate[- ]complete|\bCI green\b|\bgreen CI\b|\bready to (?:land|merge)\b|\bready for (?:W\d+|merge|landing|the window|a window|the train)\b|#\d{3,5}\s+(?:is\s+)?ready\b(?!\?)/i;
+  /gate[- ]complete|\bCI green\b|\bgreen CI\b|\bready to (?:land|merge)\b|\bready for (?:W\d+|merge|landing|the window|a window|the train)\b|#\d{3,5}(?:@head)?\s+(?:is\s+)?ready\b(?!\?)/i;
 const NEGATION_RE = /\bnot\s+(?:yet\s+)?(?:ready|green|gate)|\bnever\b|n't\b|\?|^\s*is\b/i;
 const PAIR_RE = /(?:@|\(|\bhead\b|\bat\b|\bas\b|\bpinned\b|\bre-?pin\b|\bsha\b)/i;
 const UNPAIR_RE = /\b(?:master|base|onto|origin|main)\b/i;

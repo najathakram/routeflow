@@ -27,6 +27,7 @@ const MARGIN = {
   margin: 13,
   marginFraction: 0.52,
   uncostedLines: 2,
+  landedCostTrueUp: 0,
 };
 
 function renderCard() {

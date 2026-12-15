@@ -12,7 +12,6 @@
 import * as fs from "fs";
 import * as path from "path";
 import {
-  CREDIT_LIMIT_MOVING_KEYS,
   LEGACY_SYSTEM_CONFIG_BEHAVIOUR,
   OFF_HUB_SCREENS,
   PREFERENCE_KEYS as SHARED_PREFERENCE_KEYS,
@@ -29,10 +28,6 @@ import { INVOICE_CC_AUTOMATIC_CONFIG_KEY, INVOICE_CC_RECIPIENTS_CONFIG_KEY } fro
 import { QUICK_KEYS_CONFIG_KEY } from "./quick-keys-settings";
 import { TOBACCO_EXCLUDE_KEY } from "../analytics/analytics.service";
 import {
-  CREDIT_LIMIT_DELIVERY_ENFORCE_KEY,
-  CREDIT_LIMIT_ENFORCE_KEY,
-} from "../orders/credit-limit-guard";
-import {
   SYSTEM_CONFIG_ENABLED,
   SYSTEM_CONFIG_GOVERNING_ADDRESS,
 } from "../selling-restrictions/selling-restrictions.service";
@@ -40,6 +35,7 @@ import {
   ACCOUNT_BALANCE_MODE_KEY,
   INVOICE_LAYOUT_KEYS,
   INVOICE_TEXT_KEYS,
+  LINE_GROUPING_SEED_KEY,
 } from "../invoices/invoice-layout";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY } from "./list-page-size";
 import { INVOICE_START_MODE_CONFIG_KEY } from "./invoice-start-mode";
@@ -91,16 +87,13 @@ describe("settings registry — rules", () => {
     expect(out).toMatch(/behaviour switches only/);
   });
 
-  it("selling_restrictions.enabled is allow-listed as legacy; credit_limit.* move to policy", () => {
+  it("selling_restrictions.enabled is allow-listed as legacy", () => {
     const find = (k: string) => SETTINGS_REGISTRY.find((r) => r.key === k)!;
     expect(find("selling_restrictions.enabled")).toMatchObject({
       kind: "behaviour",
       status: "legacy",
     });
     expect(Object.keys(LEGACY_SYSTEM_CONFIG_BEHAVIOUR)).toContain("selling_restrictions.enabled");
-    for (const k of ["credit_limit.enforce_new_orders", "credit_limit.enforce_delivery"]) {
-      expect(find(k)).toMatchObject({ home: "systemConfig", status: "moves to policy (PR-3)" });
-    }
     // A grandfathered key must keep its legacy status.
     expect(
       validateSettingsRegistry([
@@ -122,19 +115,33 @@ describe("settings registry — rules", () => {
     }
   });
 
-  it("'moves to policy (PR-3)' is tied to the two named credit_limit.* keys only", () => {
-    expect([...CREDIT_LIMIT_MOVING_KEYS].sort()).toEqual([
-      "credit_limit.enforce_delivery",
+  it("credit.limitMode is a policy row marked platform and no row is still moving", () => {
+    const find = (k: string) => SETTINGS_REGISTRY.find((r) => r.key === k);
+    expect(find("credit.limitMode")).toMatchObject({
+      home: "policy",
+      kind: "behaviour",
+      editableBy: "platform",
+    });
+    // The two old switches retire with their reader: no SystemConfig row, no placeholder policy row.
+    for (const k of [
       "credit_limit.enforce_new_orders",
-    ]);
+      "credit_limit.enforce_delivery",
+      "credit.enforceNewOrders",
+      "credit.enforceDelivery",
+    ])
+      expect(find(k)).toBeUndefined();
+    expect(
+      SETTINGS_REGISTRY.filter((r) => (r.status as string) === "moves to policy (PR-3)"),
+    ).toEqual([]);
+    // And the status itself is gone: a row planted with it fails the validator.
     const planted = row({
       key: "some.other.switch",
       kind: "behaviour",
-      status: "moves to policy (PR-3)",
+      status: "moves to policy (PR-3)" as never,
       screen: undefined,
       plannedSurface: "later",
     });
-    expect(validateSettingsRegistry([planted]).join("\n")).toMatch(/only the named credit_limit/);
+    expect(validateSettingsRegistry([planted]).join("\n")).toMatch(/some.other.switch/);
   });
 
   it("orders.posMode is live: the Create Order switch (an off-hub screen) edits it", () => {
@@ -166,16 +173,10 @@ describe("settings registry — rules", () => {
     }
   });
 
-  it("seeds a row for every policy key plus the two credit rows; only the credit rows still wait on #1337, the rest without a screen wait on their screen (F9)", () => {
+  it("seeds a row for every policy key; the ones without a customer screen wait on their screen (F9)", () => {
     const policy = SETTINGS_REGISTRY.filter((r) => r.home === "policy");
-    expect(policy.map((r) => r.key).sort()).toEqual(
-      [
-        "credit.enforceDelivery",
-        "credit.enforceNewOrders",
-        ...POLICY_REGISTRY.map((e) => e.key),
-      ].sort(),
-    );
-    // The policy store has landed. Rows with a customer screen are live; the credit rows have no store key yet.
+    expect(policy.map((r) => r.key).sort()).toEqual(POLICY_REGISTRY.map((e) => e.key).sort());
+    // The policy store has landed. Rows with a customer screen are live; the rest wait for one.
     const live = [
       "notifications.staffOrderEmail",
       "orders.buyerOversell",
@@ -183,11 +184,7 @@ describe("settings registry — rules", () => {
       "orders.packingSlipAllPaths",
     ];
     for (const r of policy) {
-      const want = r.key.startsWith("credit.enforce")
-        ? "pending #1337"
-        : live.includes(r.key)
-          ? "live"
-          : "pending screen";
+      const want = live.includes(r.key) ? "live" : "pending screen";
       expect(r).toMatchObject({ status: want, kind: "behaviour" });
     }
   });
@@ -245,6 +242,8 @@ describe("settings registry — every SystemConfig key the settings writers writ
       expect(written).toContain(k);
     }
     expect(written).toContain(INVOICE_TEXT_KEYS.footerText);
+    expect(isRegisteredSettingKey(LINE_GROUPING_SEED_KEY)).toBe(true); // W-1485 PR-4
+    expect(written).toContain(LINE_GROUPING_SEED_KEY);
   });
 
   it("drove the writers (guard against a silent no-op harness)", () => {
@@ -267,13 +266,7 @@ describe("settings registry — every SystemConfig key the settings writers writ
   });
 
   it("the keys other services write (exported constants) have rows too", () => {
-    for (const k of [
-      TOBACCO_EXCLUDE_KEY,
-      CREDIT_LIMIT_ENFORCE_KEY,
-      CREDIT_LIMIT_DELIVERY_ENFORCE_KEY,
-      SYSTEM_CONFIG_ENABLED,
-      SYSTEM_CONFIG_GOVERNING_ADDRESS,
-    ]) {
+    for (const k of [TOBACCO_EXCLUDE_KEY, SYSTEM_CONFIG_ENABLED, SYSTEM_CONFIG_GOVERNING_ADDRESS]) {
       expect(isRegisteredSettingKey(k)).toBe(true);
     }
   });
@@ -454,6 +447,8 @@ describe("settings registry — structural source scan of every SystemConfig wri
       INVOICE_CC_RECIPIENTS_CONFIG_KEY: [INVOICE_CC_RECIPIENTS_CONFIG_KEY],
       INVOICE_CC_AUTOMATIC_CONFIG_KEY: [INVOICE_CC_AUTOMATIC_CONFIG_KEY],
       "INVOICE_TEXT_KEYS.footerText": [INVOICE_TEXT_KEYS.footerText],
+      // W-1485 PR-4: the seed switch, frozen on each new invoice
+      LINE_GROUPING_SEED_KEY: [LINE_GROUPING_SEED_KEY],
       // IF-4b: how the account block reads
       ACCOUNT_BALANCE_MODE_KEY: [ACCOUNT_BALANCE_MODE_KEY],
       // IF-9b: the business default rows per page

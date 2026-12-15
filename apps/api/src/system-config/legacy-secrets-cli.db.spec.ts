@@ -15,7 +15,7 @@ import { decryptIfSecret } from "../common/secret-at-rest";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
-import { SECRET_KEYS } from "./system-config.service";
+import { SECRET_KEYS } from "./secret-keys";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const core = require("../../scripts/lib/legacy-secrets-core.cjs");

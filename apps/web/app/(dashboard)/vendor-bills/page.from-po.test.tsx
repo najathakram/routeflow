@@ -76,7 +76,7 @@ describe("New supplier bill from a purchase order (P2b)", () => {
     const dialog = await screen.findByRole("dialog", { name: /New supplier bill/ });
     expect(within(dialog).getByText("From PO PO-7")).toBeInTheDocument();
     expect(within(dialog).getByText("Qty (Box)")).toBeInTheDocument();
-    const [qty, cost] = within(dialog).getAllByRole("spinbutton");
+    const [qty, , cost] = within(dialog).getAllByRole("spinbutton"); // qty, Pcs/case, cost
     expect(qty).toHaveValue(5);
     expect(cost).toHaveValue(5);
   });

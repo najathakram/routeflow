@@ -11,7 +11,7 @@ import { formatMoney } from "./format";
  */
 export const CREDIT_NOTE_ERROR_COPY: Record<CreditNoteErrorCode, string> = {
   [API_ERROR_CODES.CREDIT_NOTE_VOID_NOT_EDITABLE]:
-    "This credit note is void, so it can't be changed.",
+    "This credit memo is void, so it can't be changed.",
   [API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED]:
     "This credit backs a return. Change it from the return instead.",
   [API_ERROR_CODES.CREDIT_NOTE_CREDIT_CONSUMED]:
@@ -21,33 +21,33 @@ export const CREDIT_NOTE_ERROR_COPY: Record<CreditNoteErrorCode, string> = {
   // On the CREDIT-NOTE screens this code means editing a note whose invoice was deleted (B949 / #2848); the invoice and order
   // screens, where a restore is refused, show the server's staff message ("Void that credit note first, then try again").
   [API_ERROR_CODES.CREDIT_NOTE_SOURCE_GONE]:
-    "This credit note came from a deleted invoice, so it can't be changed. Void it instead.",
+    "This credit memo came from a deleted invoice, so it can't be changed. Void it instead.",
   [API_ERROR_CODES.CREDIT_NOTE_NO_SOURCE_CAP]:
     "A credit without a source invoice can't be increased. Issue a separate credit instead.",
   [API_ERROR_CODES.CREDIT_NOTE_CHANGED_CONCURRENTLY]:
-    "This credit note was changed by someone else at the same time. Nothing was changed. Please try again.",
+    "This credit memo was changed by someone else at the same time. Nothing was changed. Please try again.",
   [API_ERROR_CODES.CREDIT_NOTE_KEY_REUSED]:
     "This edit was already submitted with different details. Close this window and start again.",
   [API_ERROR_CODES.CREDIT_NOTE_KEY_REQUIRED]:
     "Something went wrong sending this edit. Please try again.",
   [API_ERROR_CODES.CREDIT_NOTE_EXPIRY_PAST]: "The expiry date must be in the future.",
   [API_ERROR_CODES.CREDIT_NOTE_EXPIRY_NOT_EDITABLE]:
-    "The expiry can only be changed while the credit note is still unused.",
+    "The expiry can only be changed while the credit memo is still unused.",
   [API_ERROR_CODES.CREDIT_NOTE_LINES_REQUIRED]:
     "This credit is split across invoice lines. Enter an amount for each line.",
   [API_ERROR_CODES.CREDIT_NOTE_LINE_INVALID]:
     "One of the credit lines isn't valid. Check each line amount.",
   [API_ERROR_CODES.CREDIT_NOTE_UNAVAILABLE]:
-    "A credit note you picked is no longer available. Remove it and try again.",
+    "A credit memo you picked is no longer available. Remove it and try again.",
   // B921: the Apply refusals.
-  [API_ERROR_CODES.CREDIT_NOTE_NOT_APPLICABLE]: "This credit note can't be applied any more.",
-  [API_ERROR_CODES.CREDIT_NOTE_EXPIRED]: "This credit note has expired, so it can't be applied.",
+  [API_ERROR_CODES.CREDIT_NOTE_NOT_APPLICABLE]: "This credit memo can't be applied any more.",
+  [API_ERROR_CODES.CREDIT_NOTE_EXPIRED]: "This credit memo has expired, so it can't be applied.",
   [API_ERROR_CODES.CREDIT_NOTE_CUSTOMER_MISMATCH]:
-    "This credit note belongs to a different customer than the invoice.",
+    "This credit memo belongs to a different customer than the invoice.",
   [API_ERROR_CODES.CREDIT_NOTE_INVOICE_NOT_APPLICABLE]:
     "This invoice is already paid, void or written off, so it can't take a credit.",
   [API_ERROR_CODES.CREDIT_NOTE_NOTHING_TO_APPLY]:
-    "There's nothing to apply: the credit note has no balance left, or the invoice is fully paid.",
+    "There's nothing to apply: the credit memo has no balance left, or the invoice is fully paid.",
 };
 
 /**
@@ -59,7 +59,7 @@ export function orderBoundCopy(data: unknown): string | null {
   const d = (data && typeof data === "object" ? data : {}) as Record<string, unknown>;
   if (d.orderBound !== true || typeof d.remaining !== "number" || !Number.isFinite(d.remaining))
     return null;
-  const exit = "To free up room, void a credit note or cancel a return.";
+  const exit = "To free up room, void a credit memo or cancel a return.";
   return d.remaining >= 0.005
     ? `That is more than this order was billed. ${formatMoney(d.remaining)} is left to give back. ${exit}`
     : `That is more than this order was billed, and none is left to give back. ${exit}`;
@@ -133,9 +133,9 @@ export function refusalCopy(code: string | null | undefined): string {
   );
 }
 
-/** SA-628 (B946): the refund of a return that would credit a line past its value (a credit note or an earlier refund already took part of it). */
+/** SA-628 (B946): the refund of a return that would credit a line past its value (a credit memo or an earlier refund already took part of it). */
 export const RETURN_REFUND_OVER_LINE_HEADROOM_COPY =
-  "This refund would credit more than the invoice line is worth, because part of it was already credited (by a credit note or an earlier refund). Give store credit for what is still billable, or cancel the return.";
+  "This refund would credit more than the invoice line is worth, because part of it was already credited (by a credit memo or an earlier refund). Give store credit for what is still billable, or cancel the return.";
 
 /** B965: a standard return of a product that was sold on lines with different pack sizes has no single piece count to refund. */
 export const RETURN_MIXED_UNIT_PRODUCT_COPY =

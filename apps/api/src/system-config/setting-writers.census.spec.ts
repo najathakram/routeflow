@@ -228,8 +228,6 @@ describe("setting-store writer census (W-1962 W1b)", () => {
 
   it("the frozen platform list is exactly these keys: a new entry is a reviewed change, here", () => {
     expect([...PLATFORM_ONLY_SETTING_KEYS].sort()).toEqual([
-      "credit_limit.enforce_delivery",
-      "credit_limit.enforce_new_orders",
       "pricing.tierRules",
       "receipts.email.perAddressPerDay",
       "receipts.email.perOrder",

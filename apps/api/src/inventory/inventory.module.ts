@@ -3,6 +3,8 @@ import { StockAlertsModule } from "../stock-alerts/stock-alerts.module";
 // EntitlementsModule depends only on the global PrismaService — it supplies
 // PlanFlagGuard for the forecasting handlers' @RequirePlanFlag("flag.forecasting") gate.
 import { EntitlementsModule } from "../billing/entitlements.module";
+// BillingModule exports AddonService, which the landed-cost routes' AddonGuard resolves from this scope.
+import { BillingModule } from "../billing/billing.module";
 import { EmailModule } from "../email/email.module";
 import { StorageModule } from "../storage/storage.module";
 import { InventoryService } from "./inventory.service";
@@ -16,7 +18,7 @@ import { PurchaseOrderPdfService } from "./purchase-order-pdf.service";
 import { PurchaseOrderSendEmailService } from "./purchase-order-send-email";
 
 @Module({
-  imports: [StockAlertsModule, EntitlementsModule, EmailModule, StorageModule],
+  imports: [StockAlertsModule, EntitlementsModule, BillingModule, EmailModule, StorageModule],
   controllers: [InventoryController, StockResetController],
   providers: [
     InventoryService,

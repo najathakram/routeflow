@@ -36,6 +36,7 @@ const ROUTES = [
   "/settings/restrictions",
   "/settings/restrictions/rules",
   "/settings/product-categories",
+  "/settings/activity",
   "/orders",
   "/orders/counter-sale",
 ];
@@ -70,6 +71,7 @@ describe("PR1 groups (direction 2b)", () => {
       "plan-billing",
       "user-management",
       "sidebar",
+      "activity",
     ]);
     expect(rows("payments")).toEqual(["invoicing", "how-to-pay", "card-payments"]);
     // Units is flag-gated (flag.units_settings_v1): its place, third, is pinned in the Units block below.

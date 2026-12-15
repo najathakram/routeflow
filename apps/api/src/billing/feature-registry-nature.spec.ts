@@ -19,8 +19,8 @@ const rows = FEATURE_REGISTRY;
 const nature = (f: FeatureDef) => f.nature;
 
 describe("FEATURE_REGISTRY nature (SA-950 A1)", () => {
-  it("covers all 46 rows (a new row must be classified, not skipped)", () => {
-    expect(rows).toHaveLength(46);
+  it("covers all 47 rows (a new row must be classified, not skipped)", () => {
+    expect(rows).toHaveLength(47);
   });
 
   it("every row has a purpose from the shared list", () => {

@@ -1289,6 +1289,7 @@ export class OrderTemplatesService {
           }
         }
         const authorChannel = authorMarkerOf(channel); // SA ruling (#3418): the run's judged channel
+        // TODO(W-1963 C4): cron standing.create must save a held draft, not refuse (decision)
         const order = await tx.order.create({
           data: {
             createdAt: discountStamp.createdAt, // W-989

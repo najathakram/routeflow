@@ -3,12 +3,19 @@ import { ConflictException, Logger } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
 import type { EntitlementsService } from "../billing/entitlements.service";
 import { editedOrderContribution, loadCreditExposure } from "../invoices/credit-exposure";
-import { assertAmbientTenant } from "../common/ambient-tenant";
-import {
-  restrictionChannelForPrincipal,
-  type ChannelPrincipal,
-} from "../selling-restrictions/selling-restrictions.core";
+import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
+import type { PolicyService } from "../policy/policy.service";
 import type { PrismaService } from "../prisma/prisma.service";
+import {
+  buildCreditRefusal,
+  creditSiteActs,
+  judgeCreditAt,
+  recordCreditWatch,
+  resolveCreditMode,
+  type CreditHold,
+  type CreditModeDeps,
+  type CreditWatchHit,
+} from "./credit-sites";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { advisoryXactLock } from "../common/db-locks";
 
@@ -57,11 +64,15 @@ export function creditLimitCheckApplies(
  * billing-catalog error. (PlanFlagGuard fails CLOSED instead — it can deny a
  * request cleanly; this call site cannot.)
  */
-export async function isCreditLimitCheckEnabled(deps: CreditLimitCheckDeps): Promise<boolean> {
+export async function isCreditLimitCheckEnabled(
+  deps: CreditLimitCheckDeps,
+  /** W-1963: an explicit tenant for a caller with no ambient one (the cron); default = the ambient tenant. */
+  forTenantId: string | null = deps.prisma.getTenantId(),
+): Promise<boolean> {
   const switchValue = process.env.PLAN_FLAG_ENFORCEMENT;
   // Not "on": the rule answers true whatever the flag, so no tenant read is needed.
   if (creditLimitCheckApplies(switchValue, false)) return true;
-  const tenantId = deps.prisma.getTenantId();
+  const tenantId = forTenantId;
   if (!tenantId) return true;
   try {
     return creditLimitCheckApplies(
@@ -147,6 +158,12 @@ export interface CreditGuardOptions {
   invoicesSurviveEdit?: boolean;
   /** What the 409 message calls the thing that would breach the limit. */
   action?: "edit" | "order" | "delivery" | "invoice";
+  /**
+   * A move (W-1963 C2): the amount a move or merge just ADDED, already inside what is counted. Judged like a new order: when it
+   * is positive and the customer is over the limit after it (a customer already over counts: more arrived beyond the limit).
+   * Zero or negative adds nothing and is never judged.
+   */
+  movedIn?: number;
 }
 
 export async function assertWithinCreditLimit(
@@ -159,7 +176,7 @@ export async function assertWithinCreditLimit(
   opts: CreditGuardOptions = {},
 ): Promise<void> {
   if (!creditCheckEnabled) return;
-  const { invoicesSurviveEdit = false, action = "edit" } = opts;
+  const { invoicesSurviveEdit = false, action = "edit", movedIn } = opts;
 
   const customer = await db.customer.findFirst({
     where: { id: customerId },
@@ -172,6 +189,13 @@ export async function assertWithinCreditLimit(
   // every bucket and represented by projectedOrderTotal below.
   const { counted, excludedOrderPaid, excludedOrderUnsettledOutstanding } =
     await loadCreditExposure(db, customerId, { excludeOrderId: currentOrderId });
+
+  if (movedIn !== undefined) {
+    const after = roundMoney(counted);
+    if (movedIn > 0 && after > limit)
+      throw buildCreditRefusal({ action, limit, exposure: after }, true);
+    return;
+  }
 
   // The edited order counts its still-UNPAID projected total, floored by its unsettled invoices.
   const contribution = roundMoney(
@@ -187,75 +211,56 @@ export async function assertWithinCreditLimit(
   // is still compared exactly as before.
   if (contribution <= 0) return;
   const exposure = roundMoney(counted + contribution);
-  if (exposure > limit) {
-    throw new ConflictException({
-      code: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
-      message:
-        `This ${action} would take the customer's exposure to ${roundMoney(exposure).toFixed(2)}, ` +
-        `over their credit limit of ${roundMoney(limit).toFixed(2)}.`,
-      limit,
-      exposure,
-    });
-  }
+  // The raw guard's refusal carries the figures: only `judgeCreditAt` (credit-sites.ts) decides who may see them.
+  if (exposure > limit) throw buildCreditRefusal({ action, limit, exposure }, true);
 }
 
-// ─── B585: the new enforcement points (create / deliver), OFF by default ──────────────────────
+// ─── B585: the new enforcement points (create / deliver) ──────────────────────────────────────
 
 /**
- * Per-tenant `SystemConfig` switches for the credit check, ONE PER ENFORCEMENT POINT so an owner can
- * flip them independently: `enforce_new_orders` governs order CREATE only; `enforce_delivery` governs
- * goods leaving (`changeStatus` to OUT_FOR_DELIVERY, or CONFIRMED → DELIVERED). There is no fallback
- * between them (a fallback would re-couple the points). Each is read FIRST: a tenant that never set it
- * pays one indexed read and nothing else (the exposure derivation is several more queries on the
- * hottest write path, so a default that ran it for everyone would not be free). Absent, or any value
- * but the two below = OFF: nothing else runs. Exactly `"dark"` = OBSERVE: derive, log one "would deny"
- * line, never block. Exactly `"true"` = ENFORCE. Neither governs the edit paths (`updateOrderItems` /
- * change requests), which have always blocked.
+ * W-1963: the mode of the new enforcement points is the policy `credit.limitMode`, read by `resolveCreditMode`
+ * (credit-sites.ts). The two per-tenant SystemConfig switches this block used to read (`credit_limit.enforce_new_orders`,
+ * `credit_limit.enforce_delivery`) are retired and never read again. Mapped onto the names the call sites already use:
+ * unset or "off" = OFF (nothing else runs: the mode read is the only cost), "watch" = DARK (derive, log one "would deny"
+ * line, never block), "block" = ENFORCED (the 409). A delivery is never held in v1, so the "delivery" point is always OFF.
+ * The edit paths (`updateOrderItems`, change requests, an invoice raise) read the same mode through the site table
+ * (credit-sites.ts): unset keeps the refusal they have always had, "off" saves, "watch" saves with a log line.
  */
-export const CREDIT_LIMIT_ENFORCE_KEY = "credit_limit.enforce_new_orders";
-export const CREDIT_LIMIT_DELIVERY_ENFORCE_KEY = "credit_limit.enforce_delivery";
-
 export type CreditEnforcementMode = "OFF" | "DARK" | "ENFORCED";
 
 /** What the enforcement-point helpers read: the client (tenant scoping, no ambient tenant on cron). */
 export interface CreditEnforcementDeps extends CreditLimitCheckDeps {
   prisma: Pick<PrismaService, "getTenantId" | "forTenant">;
   logger: Pick<Logger, "error" | "warn">;
+  policies?: Pick<PolicyService, "resolve">;
 }
 
 /**
- * The tenant's mode. The read carries an EXPLICIT `tenantId` (L-124: with no ambient tenant,
- * `forTenant()` is unscoped) and refuses one that disagrees with the ambient tenant. A DB error
- * propagates; `assertCreditAtEnforcementPoint` decides what an unreadable switch means.
+ * The tenant's mode for an enforcement point: `resolveCreditMode` (explicit tenant, L-124; refuses an id that disagrees with
+ * the ambient tenant). A DB error propagates; `judgeCreditPoint` (credit-sites.ts) decides what an unreadable mode means.
  */
 export async function creditEnforcementMode(
-  prisma: Pick<PrismaService, "forTenant" | "getTenantId">,
+  deps: CreditModeDeps,
   tenantId: string,
-  /** C-2: "invoice" (a plain invoice's issue) reads the same key as "order". */
+  /** C-2: "invoice" (a plain invoice's issue) reads the same mode as "order". "delivery" is retired (never held). */
   action: "order" | "delivery" | "invoice" = "order",
 ): Promise<CreditEnforcementMode> {
-  assertAmbientTenant(prisma, tenantId, "creditEnforcementMode");
-  const key = action === "delivery" ? CREDIT_LIMIT_DELIVERY_ENFORCE_KEY : CREDIT_LIMIT_ENFORCE_KEY;
-  const row: { value: string } | null = await prisma.forTenant().systemConfig.findFirst({
-    where: { tenantId, key },
-    select: { value: true },
-  });
-  return row?.value === "true" ? "ENFORCED" : row?.value === "dark" ? "DARK" : "OFF";
+  if (action === "delivery") return "OFF";
+  const { mode } = await resolveCreditMode(deps, tenantId);
+  return mode === "block" ? "ENFORCED" : mode === "watch" ? "DARK" : "OFF";
 }
 
-const isCreditLimitExceeded = (e: unknown): e is ConflictException =>
+export const isCreditLimitExceeded = (e: unknown): e is ConflictException =>
   e instanceof ConflictException &&
   (e.getResponse() as { code?: string } | undefined)?.code ===
     API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED;
 
-const ACTION_LABEL = {
+export const ACTION_LABEL = {
+  edit: "edit",
   order: "new order",
   delivery: "delivery",
   invoice: "plain invoice",
 } as const;
-
-/** What an ENFORCED denial tells someone who may not see the customer's figures (a buyer). */
-const GENERIC_DENIAL = "This order can't be placed right now. Please contact your account manager.";
 
 /**
  * The amount the B585 credit gate judges for a NEW order: the server total less what this request pays
@@ -283,90 +288,12 @@ export interface CreditPointParams {
   projectedTotal: number;
   /** The order being sent out (excluded from every bucket); absent = a NEW order. */
   excludeOrderId?: string | null;
-  action?: keyof typeof ACTION_LABEL;
-  /** Who is acting. Only a positively-staff principal sees limit / exposure in a denial; absent = generic. */
+  /** Who is acting. Only office staff see limit / exposure in a refusal; absent = the signed-in request's role. */
   principal?: ChannelPrincipal | null;
-}
-
-/**
- * The credit check at a B585 enforcement point (a NEW order, or an order going out for delivery):
- * same derivation as the edit guard, behind the per-tenant switch, which is read FIRST (OFF costs
- * that one read). Runs BEFORE any write / stock transaction, so nothing is half-committed and no
- * second pooled connection is taken inside a tx. When the guard would deny: ENFORCED throws its 409
- * (generic for a non-staff principal: no limit, no exposure); DARK logs one "would deny" line (ids
- * and figures only) and allows. No tenant on the caller = OFF. DARK must never break a create that
- * works today: a failure to reach a verdict logs ERROR and allows; an unreadable switch is OFF with
- * an ERROR; only an ENFORCED tenant sees a failure. `excludeOrderId` = the order being sent out.
- *
- * ⚠ Do NOT set either key to "true" for any tenant while these paths still bypass it:
- *   - `enforce_new_orders`: DRAFT → PENDING promotion in `changeStatus`, and the standing-order cron
- *     (`order-templates` writes PENDING orders directly);
- *   - `enforce_delivery`: an OPERATOR-role `completeStop` / `completeWithPayment` (RoutesService marks
- *     every linked order DELIVERED, ungated: an operator refused at the counter can complete the
- *     order's stop from the office). A DRIVER's completion is EXCLUDED on purpose (the goods are
- *     already at the door); RoutesService may only OBSERVE credit — pinned in
- *     `orders.deliver-credit-gate.spec.ts`.
- * Route DISPATCH and stop COMPLETION are OBSERVATION-ONLY (run start only logs; `completeStop` flips
- * orders to DELIVERED directly), so "already out = gated" holds only for an order that was dispatched
- * through `changeStatus` while `enforce_delivery` was "true".
- * Guarded: a new order; a plain invoice's issue (C-2, `invoices/invoice-credit-gate.ts`, action "invoice", the
- * `enforce_new_orders` key); `changeStatus` to OUT_FOR_DELIVERY (not a re-dispatch of a PARTIALLY_DELIVERED
- * order, whose goods already left); CONFIRMED → DELIVERED. A demotion (OUT_FOR_DELIVERY → CONFIRMED,
- * with a reason) then a re-dispatch is a NEW dispatch and is gated. (`updateOrderItems` is not a
- * bypass: it has always run the edit guard, independent of these keys.)
- *
- * Known limit: the gate runs outside any transaction and takes no customer advisory lock, so two
- * concurrent creates / hand-overs for one customer can both pass on the same exposure.
- */
-export async function assertCreditAtEnforcementPoint(
-  deps: CreditEnforcementDeps,
-  p: CreditPointParams & { tenantId: string | null | undefined },
-): Promise<void> {
-  const action = p.action ?? "order";
-  if (!p.tenantId) return; // no tenant = no switch to read = OFF
-  let mode: CreditEnforcementMode;
-  try {
-    mode = await creditEnforcementMode(deps.prisma, p.tenantId, action);
-  } catch (err) {
-    deps.logger.error(
-      `credit enforcement switch unreadable (treated as off): tenant=${p.tenantId}`,
-      err,
-    );
-    return;
-  }
-  if (mode === "OFF") return;
-  try {
-    const enabled = await isCreditLimitCheckEnabled(deps);
-    await assertWithinCreditLimit(
-      deps.prisma.forTenant(),
-      p.customerId,
-      p.excludeOrderId ?? null,
-      p.projectedTotal,
-      enabled,
-      { action },
-    );
-  } catch (e) {
-    if (mode === "ENFORCED") {
-      if (isCreditLimitExceeded(e) && restrictionChannelForPrincipal(p.principal) !== "STAFF")
-        throw new ConflictException({
-          code: API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED,
-          message: GENERIC_DENIAL,
-        });
-      throw e;
-    }
-    if (!isCreditLimitExceeded(e)) {
-      deps.logger.error(
-        `credit check unavailable, allowing (dark): tenant=${p.tenantId} customer=${p.customerId}`,
-        e,
-      );
-      return;
-    }
-    const { limit, exposure } = e.getResponse() as { limit: number; exposure: number };
-    deps.logger.warn(
-      `credit limit would DENY a ${ACTION_LABEL[action]} (dark): tenant=${p.tenantId} ` +
-        `customer=${p.customerId} exposure=${exposure} limit=${limit}`,
-    );
-  }
+  /** The caller records the hit itself (a create: the order does not exist yet). Absent: recorded at the point. */
+  onWatch?: (hit: CreditWatchHit) => void;
+  /** W-1963 C3: under Block, a write that passed the gate is handed the customer-credit lock (see `CreditHold`). */
+  lock?: (hold: CreditHold) => void;
 }
 
 /**
@@ -394,33 +321,51 @@ export async function creditAfterTender(
     actor?: string | null;
     impersonatedBy?: string | null;
     readOnly?: boolean;
-    /** The gate this tender was netted at: the SAME switch and label (SA-849 rule 1). "order" = the counter sale (create,
-     *  enforce_new_orders); "delivery" = the pickup hand-over / Complete at counter (DELIVERED, enforce_delivery). */
+    /** The gate this tender was netted at: the SAME mode and label (SA-849 rule 1). "order" = the counter sale (create);
+     *  "delivery" = the pickup hand-over / Complete at counter (DELIVERED; its own site, `handover.afterTender`). */
     action: "order" | "delivery";
   },
 ): Promise<{ limit: number; exposure: number } | null> {
   if (!(p.netted > 0) || !p.tenantId || !p.customerId) return null;
   try {
-    const mode = await creditEnforcementMode(deps.prisma, p.tenantId, p.action);
-    if (mode === "OFF") return null;
-    const enabled = await isCreditLimitCheckEnabled(deps);
-    const db = deps.prisma.forTenant();
-    try {
-      await assertWithinCreditLimit(db, p.customerId, p.orderId, p.total, enabled, {
+    // W-1963 C2: routed through the site table and the one judge. Unset and off read nothing more; a hand-over (action
+    // "delivery") is a site of its own again (C1a had forced it off). Watch records the hit; Block records and flags.
+    const site = p.action === "delivery" ? "handover.afterTender" : "order.afterTender";
+    const check = await resolveCreditMode(deps, p.tenantId);
+    if (!creditSiteActs(site, check)) return null;
+    const enforced = check.mode === "block";
+    let hit: CreditWatchHit | undefined;
+    await judgeCreditAt(
+      site,
+      {
+        db: deps.prisma.forTenant(),
+        check,
+        logger: deps.logger,
+        tenantId: p.tenantId,
+        silent: true,
+        onWatch: (h) => (hit = h),
+      },
+      {
+        customerId: p.customerId,
+        projectedTotal: p.total,
+        excludeOrderId: p.orderId,
         invoicesSurviveEdit: true,
-        action: p.action,
-      });
-      return null;
-    } catch (e) {
-      if (!isCreditLimitExceeded(e)) throw e;
-      const { limit, exposure } = e.getResponse() as { limit: number; exposure: number };
-      if (p.readOnly) return mode === "ENFORCED" ? { limit, exposure } : null;
+      },
+    );
+    if (!hit) return null;
+    {
+      const { limit, counted: exposure } = hit;
+      if (p.readOnly) return enforced ? { limit, exposure } : null;
       deps.logger.warn(
-        `credit limit would DENY a ${ACTION_LABEL[p.action]} (after-tender, ${mode === "ENFORCED" ? "enforced" : "dark"}): ` +
+        `credit limit would DENY a ${ACTION_LABEL[p.action]} (after-tender, ${enforced ? "enforced" : "dark"}): ` +
           `tenant=${p.tenantId} customer=${p.customerId} order=${p.orderId} exposure=${exposure} limit=${limit} ` +
           `netted=${p.netted} planError=${p.planError}`,
       );
-      if (mode !== "ENFORCED") return null;
+      const actor = { userId: p.actor ?? null, impersonatedBy: p.impersonatedBy ?? null };
+      if (!enforced) {
+        await recordCreditWatch(deps.prisma, { ...hit, actor }, { type: "Order", id: p.orderId });
+        return null;
+      }
       const where = {
         tenantId: p.tenantId,
         entityType: "Order",

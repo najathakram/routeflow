@@ -24,6 +24,7 @@ const sqlRow = (over: Record<string, unknown> = {}) => ({
   customerId: "acme-1",
   status: "SENT",
   orderStatus: null,
+  orderId: null,
   total: "100.00",
   confirmedPaid: "0",
   dueDate: new Date("2026-11-01T00:00:00.000Z"),
@@ -124,7 +125,11 @@ describe("readReceivables: guards (T8)", () => {
 describe("the one mapper", () => {
   it("kind follows the status only", () => {
     const k = (status: string, orderStatus: string | null) =>
-      toReceivableRow(sqlRow({ status, orderStatus }), "2026-11-30", 30).kind;
+      toReceivableRow(
+        sqlRow({ status, orderStatus, orderId: orderStatus && "o-1" }),
+        "2026-11-30",
+        30,
+      ).kind;
     expect(["SENT", "VIEWED", "PARTIAL", "OVERDUE"].map((s) => k(s, null))).toEqual([
       "OWED",
       "OWED",
@@ -134,8 +139,19 @@ describe("the one mapper", () => {
     expect(k("DRAFT", "DELIVERED")).toBe("DELIVERED_NOT_INVOICED");
     expect(k("DRAFT", "REFUSED")).toBe("DELIVERED_NOT_INVOICED");
     expect(k("DRAFT", "PENDING")).toBe("OTHER_DRAFT");
-    expect(k("DRAFT", null)).toBe("OTHER_DRAFT");
+    expect(k("DRAFT", null)).toBe("DELIVERED_NOT_INVOICED"); // no order, sentAt set: issued, then reopened (W-1552)
     expect(() => k("PAID", null)).toThrow(/not read/);
+  });
+
+  it("W-1552: a no-order DRAFT is delivered-not-invoiced only when sentAt is set; an order-linked one never by sentAt", () => {
+    const k = (over: Record<string, unknown>, body: "today" | "at" = "today") =>
+      toReceivableRow(sqlRow({ status: "DRAFT", ...over }), "2026-11-30", 30, body).kind;
+    expect(k({ orderId: null })).toBe("DELIVERED_NOT_INVOICED");
+    expect(k({ orderId: null }, "at")).toBe("DELIVERED_NOT_INVOICED");
+    expect(k({ orderId: null, sentAt: null })).toBe("OTHER_DRAFT");
+    expect(k({ orderId: "o-foreign", orderStatus: null })).toBe("OTHER_DRAFT"); // a foreign order joins nothing
+    expect(k({ orderId: "o-1", orderStatus: "PARTIALLY_DELIVERED" })).toBe("OTHER_DRAFT");
+    expect(() => k({ orderId: null, sentAt: null }, "at")).toThrow(/not read/);
   });
 
   it("only an OWED row has a bucket; a part-paid invoice ages its remaining balance", () => {

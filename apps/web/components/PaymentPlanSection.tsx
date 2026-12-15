@@ -11,6 +11,10 @@ import {
 } from "@/lib/api/payment-preview";
 import { apiErrorCodeOf } from "@/lib/api/billing";
 import { useDebounce } from "@/lib/hooks/useDebounce";
+import { useToast, type ToastData } from "@routeflow/ui/web";
+import { useSendInvoice } from "@/lib/api/invoices";
+import { ownedErrorLine, ownedErrorToast } from "@/lib/read-only-refusal";
+import { markSentErrorText } from "@/lib/order-error-text";
 import { PaymentPlanTable } from "@/components/PaymentPlanTable";
 import { fmt } from "@/lib/formatting";
 
@@ -28,15 +32,20 @@ export function usePaymentPlanForm({
   totalAmount,
   mayHand,
   scopeInvoiceIds,
+  maySend = false,
 }: {
   customerId: string;
   totalAmount: string;
   /** SPLIT_PAYMENT_BY_HAND */
   mayHand: boolean;
   scopeInvoiceIds?: string[];
+  /** W-2158: may mark an unsent post-delivery invoice sent (the invoice send door, FINANCE). Hidden when false. */
+  maySend?: boolean;
 }) {
   const [pins, setPins] = React.useState<Record<string, string>>({});
   const [fillRest, setFillRest] = React.useState(true);
+  // W-2158: the invoice just marked sent; the payment goes to it first (a pin, or the scope without hand-split)
+  const [focus, setFocus] = React.useState<string | null>(null);
   const typed = React.useMemo(
     () => ({ customerId, totalAmount, pins }),
     [customerId, totalAmount, pins],
@@ -45,12 +54,15 @@ export function usePaymentPlanForm({
   const request: PaymentPreviewRequest = {
     customerId: settledInput.customerId,
     totalAmount: roundMoney(Math.max(0, parseFloat(settledInput.totalAmount) || 0)),
-    pinned: Object.entries(settledInput.pins).map(([invoiceId, v]) => ({
-      invoiceId,
-      amount: roundMoney(parseFloat(v) || 0),
-    })),
+    // W-2134: an empty or half-typed field ("", "-", "1e") is not a pin; only "0" pins zero.
+    pinned: Object.entries(settledInput.pins)
+      .filter(([, v]) => !Number.isNaN(parseFloat(v)))
+      .map(([invoiceId, v]) => ({
+        invoiceId,
+        amount: roundMoney(parseFloat(v) || 0),
+      })),
     fillRest: mayHand ? fillRest : true,
-    scopeInvoiceIds,
+    scopeInvoiceIds: scopeInvoiceIds ?? (focus && !mayHand ? [focus] : undefined),
   };
   const preview = usePaymentPreview(request, { enabled: !!settledInput.customerId });
   const redraw = useRedrawFromConflict();
@@ -76,12 +88,95 @@ export function usePaymentPlanForm({
   const ready =
     !!preview.data && !preview.isFetching && !preview.isPlaceholderData && settledInput === typed;
   const total = parseFloat(totalAmount) || 0;
+  // W-2158: "Mark sent and pay" = the existing no-email send, then this plan is read again with the typed amount kept.
+  const { toast } = useToast();
+  const toastRef = React.useRef(toast);
+  toastRef.current = toast;
+  const sendInvoice = useSendInvoice({ localErrorToast: true });
+  const [markErrors, setMarkErrors] = React.useState<Record<string, string>>({});
+  const marked = React.useRef<{ id: string; number: string; balance: number }[]>([]);
+  const saved = React.useRef(false);
+  const [tapped, setTapped] = React.useState<Record<string, true>>({});
+  const planRef = React.useRef(plan);
+  planRef.current = plan;
+  const focusRef = React.useRef<HTMLDivElement>(null);
+  const markSent = (u: { invoiceId: string; invoiceNumber: string; balance: number }) => {
+    setTapped((t) => ({ ...t, [u.invoiceId]: true })); // one tap: the button is gone until a refusal
+    sendInvoice.mutate(u.invoiceId, {
+      onSuccess: () => {
+        marked.current.push({ id: u.invoiceId, number: u.invoiceNumber, balance: u.balance });
+        setMarkErrors((m) => ({ ...m, [u.invoiceId]: "" }));
+        // The money goes to the tapped invoice (the effect below): a pin, or the scope without hand-split.
+        setFocus(u.invoiceId);
+        void preview.refetch().then(() => focusRef.current?.focus());
+      },
+      onError: (e) => {
+        setTapped((t) => {
+          const { [u.invoiceId]: _gone, ...rest } = t;
+          return rest;
+        });
+        setMarkErrors((m) => ({
+          ...m,
+          [u.invoiceId]: ownedErrorLine(e, () => markSentErrorText(e)) ?? "",
+        }));
+      },
+    });
+  };
+  // With hand-split the tapped invoice is pinned for min(amount, its balance AFTER the send, from the plan row; credit
+  // on the send may have paid part), again on every amount change and refetch of that balance. No row yet (or paid
+  // in full by credit) means no pin, so the planner never sees a pin above what is due.
+  const focusBalance = focus
+    ? (plan?.rows.find((r) => r.invoiceId === focus)?.balanceBefore ?? null)
+    : null;
+  React.useEffect(() => {
+    if (!focus || !mayHand || focusBalance == null) return;
+    const amount = roundMoney(Math.min(parseFloat(totalAmount) || 0, focusBalance));
+    setPins((prev) => {
+      if (amount > 0)
+        return prev[focus] === String(amount) ? prev : { ...prev, [focus]: String(amount) };
+      const { [focus]: _gone, ...rest } = prev;
+      return rest;
+    });
+  }, [focus, mayHand, totalAmount, focusBalance]);
+  /** A paid save happened: closing no longer leaves a sent-and-unpaid invoice unannounced. Returns what was marked sent. */
+  const finishMarked = () => {
+    setFocus(null); // the narrowed scope ends with the save: the other unsent drafts show again
+    saved.current = true;
+    return marked.current;
+  };
+  React.useEffect(
+    () => () => {
+      const m = marked.current;
+      if (saved.current || !m.length) return;
+      // Credit auto-apply may have paid part of it on send: the plan's balance is the real figure.
+      const line = (x: { number: string; balance: number }) => {
+        const p = planRef.current;
+        const left = p?.rows.find((r) => r.invoiceNumber === x.number)?.balanceBefore;
+        if (left != null && left < x.balance - 0.001)
+          return `${x.number} is now sent, ${fmt(left)} still due`;
+        // Not a row and not unsent any more: credit on the send paid all of it.
+        if (p && left == null && !p.unsent?.some((u) => u.invoiceNumber === x.number))
+          return `${x.number} is now sent and paid by credit`;
+        return `${x.number} is now sent and unpaid`;
+      };
+      toastRef.current({ title: m.map(line).join(". "), variant: "info" });
+    },
+    [],
+  );
   const pin = (invoiceId: string, value: string) =>
     setPins((prev) => ({ ...prev, [invoiceId]: value }));
+  // W-2134: a field left empty (blur) hands its row back to the automatic spread.
+  const release = (invoiceId: string) =>
+    setPins((prev) => {
+      if (prev[invoiceId] !== "") return prev;
+      const { [invoiceId]: _gone, ...rest } = prev;
+      return rest;
+    });
   return {
     pins,
     setPins,
     pin,
+    release,
     fillRest,
     setFillRest,
     mayHand,
@@ -91,6 +186,14 @@ export function usePaymentPlanForm({
     plan,
     refusal,
     ready,
+    maySend,
+    markSent,
+    markErrors,
+    marking: sendInvoice.isPending,
+    tapped,
+    focused: !!focus,
+    focusRef,
+    finishMarked,
     total,
     excess: plan?.excess ?? 0,
     overTotal: refusal?.code === "PINS_OVER_TOTAL",
@@ -100,15 +203,23 @@ export function usePaymentPlanForm({
 
 export type PaymentPlanForm = ReturnType<typeof usePaymentPlanForm>;
 
-/** Nothing can be saved: no current plan of what is typed, a refusal, or more rows than one payment can list. */
+/**
+ * Nothing can be saved: no amount that rounds to at least 0.01 (W-1987, W-2077, W-2078), no current plan of what is
+ * typed, a refusal, or more rows than one payment can list.
+ */
 export const planBlocked = (form: PaymentPlanForm) =>
-  !form.ready || !form.plan || !!form.refusal || form.needsTwo;
+  roundMoney(form.total) <= 0 ||
+  form.marking ||
+  !form.ready ||
+  !form.plan ||
+  !!form.refusal ||
+  form.needsTwo;
 
 /** The save sends the current answer itself (ready: nothing newer is loading), never a plan from an earlier render. */
 export const shownPlan = (form: PaymentPlanForm) =>
   form.preview.data?.ok ? form.preview.data : null;
 
-type Toast = (t: { title: string; description?: string; variant: "info" | "error" }) => void;
+type Toast = (t: Omit<ToastData, "id">) => unknown;
 
 /**
  * The save refusals that belong to the plan. M1-09: balances or open invoices moved since the preview, nothing was
@@ -125,7 +236,11 @@ export function handlePlanSaveError(form: PaymentPlanForm, err: unknown, toast: 
     return true;
   }
   if (apiErrorCodeOf(err) === API_ERROR_CODES.HAND_ALLOCATION_NOT_ALLOWED) {
-    toast({ title: "Payment not recorded", description: NO_HAND_SPLIT_COPY, variant: "error" });
+    ownedErrorToast(toast, err, () => ({
+      title: "Payment not recorded",
+      description: NO_HAND_SPLIT_COPY,
+      variant: "error",
+    }));
     return true;
   }
   return false;
@@ -135,7 +250,7 @@ export function handlePlanSaveError(form: PaymentPlanForm, err: unknown, toast: 
 export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
   const { plan, pins, mayHand, refusal, preview, needsTwo, overTotal, excess, total } = form;
   return (
-    <div>
+    <div ref={form.focusRef} tabIndex={-1} className="outline-none">
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-sm font-semibold text-navy">Apply to Invoices</h3>
         {mayHand && (
@@ -160,6 +275,12 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
       ) : (
         <p className="mb-2 text-xs text-navy/70">{NO_HAND_SPLIT_COPY}</p>
       )}
+      {mayHand && !!plan?.rows.length && (
+        <p className="mb-2 text-xs text-navy/70">
+          {form.fillRest ? "Clear a field to let it fill automatically. " : ""}
+          Type 0 to leave an invoice unpaid.
+        </p>
+      )}
       {preview.isError && !plan ? (
         <p className="text-sm text-danger">
           Could not load the open invoices.{" "}
@@ -177,8 +298,41 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
           pins={pins}
           mayHand={mayHand}
           onPin={form.pin}
+          onRelease={form.release}
           refusedInvoiceId={refusal?.code === "PIN_OVER_BALANCE" ? refusal.invoiceId : undefined}
         />
+      )}
+      {!!plan?.unsent?.length && (
+        <ul className="mt-2 space-y-2">
+          {plan.unsent.map((u) => (
+            <li key={u.invoiceId} className="text-sm text-navy">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {u.invoiceNumber} · Not sent yet · {fmt(u.balance)}
+                </span>
+                {form.maySend && !form.tapped[u.invoiceId] && (
+                  <button
+                    type="button"
+                    disabled={form.marking || preview.isFetching}
+                    aria-label={`Mark ${u.invoiceNumber} sent and pay`}
+                    onClick={() => form.markSent(u)}
+                    className="min-h-[44px] min-w-[44px] rounded border border-surface-border px-3 py-1 text-xs font-medium text-brand-600 hover:underline disabled:opacity-50"
+                  >
+                    Mark sent and pay
+                  </button>
+                )}
+              </div>
+              {form.maySend && (
+                <p className="text-xs text-navy/60">Marks it sent without emailing the customer.</p>
+              )}
+              {form.markErrors[u.invoiceId] && (
+                <p className="text-xs text-danger" role="alert">
+                  {form.markErrors[u.invoiceId]}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
       {plan?.unconfirmed.map((u) => (
         <p key={u.paymentId} className="mt-1 text-xs text-navy/60">
@@ -212,6 +366,14 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
               <span>{fmt(excess)}</span>
             </div>
           )
+        )}
+        {excess > 0.001 && form.focused && !mayHand && (
+          <p className="text-xs text-navy/60">The rest stays as credit.</p>
+        )}
+        {excess > 0.001 && !!plan?.unsent?.length && (
+          <p className="text-xs text-navy/60">
+            Not applied to {plan.unsent.map((u) => u.invoiceNumber).join(", ")}: not sent yet.
+          </p>
         )}
       </div>
     </div>

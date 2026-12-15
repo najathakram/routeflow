@@ -3,7 +3,11 @@
  * (layering against real rows, supersede, lock serialisation, audit row, isolation) is
  * `policy.service.db.spec.ts`.
  */
-import { BadRequestException, ServiceUnavailableException } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { PolicyService } from "./policy.service";
 
 jest.mock("../common/db-locks", () => {
@@ -173,6 +177,13 @@ describe("PolicyService.effectiveForClient", () => {
     });
   });
 
+  it("credit.limitMode is absent from effectiveForClient for a CUSTOMER principal", async () => {
+    // effectiveForClient is what reaches every tenant-bearing token (buyer, driver): no figures, no mode.
+    const { svc } = build([row({ key: "credit.limitMode", value: "watch" })]);
+    expect(await svc.effectiveForClient(T)).not.toHaveProperty(["credit.limitMode"]);
+    expect(await svc.resolve(T, "credit.limitMode")).toBe("watch"); // the server still sees it
+  });
+
   it("never exposes a clientVisible:false key — the credit band stays server-side even when set", async () => {
     const { svc } = build([row({ key: "credit.approvalThreshold", value: 250 })]);
     expect(await svc.effectiveForClient(T)).not.toHaveProperty(["credit.approvalThreshold"]);
@@ -300,5 +311,37 @@ describe("PolicyService.set / clear validation (400s never reach the lock)", () 
       })
       .catch((e) => e);
     expect(err.getResponse().code).toBe("POLICY_NOT_SET");
+  });
+});
+
+describe("credit.limitMode writes (W-1963 C1a)", () => {
+  beforeEach(() => (locks.withAdvisoryLock as jest.Mock).mockClear());
+  const write = (value: unknown) => ({
+    tenantId: T,
+    key: "credit.limitMode",
+    scopeType: "TENANT" as const,
+    value,
+    reason: "set by us",
+    actor,
+    actorKind: "platform" as const, // only we write this key (W-1962 W1b)
+  });
+
+  it("a write of block is refused until the writable list includes it", async () => {
+    const { svc, prisma } = build();
+    const err = (await svc.set(write("block")).catch((e: unknown) => e)) as ConflictException;
+    expect(err).toBeInstanceOf(ConflictException);
+    expect(err.getResponse()).toMatchObject({ statusCode: 409, code: "CREDIT_BLOCK_NOT_READY" });
+    // Refused before the lock: nothing was written.
+    expect(locks.withAdvisoryLock).not.toHaveBeenCalled();
+    expect(prisma.tenantTransaction).not.toHaveBeenCalled();
+  });
+
+  it("off, watch and null (unset) are writable; an unknown value is still a 400", async () => {
+    for (const ok of ["off", "watch", null]) {
+      const { svc } = build();
+      await expect(svc.set(write(ok))).resolves.toBeDefined();
+    }
+    const { svc } = build();
+    await expect(svc.set(write("dark"))).rejects.toBeInstanceOf(BadRequestException);
   });
 });

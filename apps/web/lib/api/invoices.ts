@@ -388,6 +388,8 @@ export function useInvoices(
     isOverdue?: boolean;
     /** SA-1026: only invoices that read To collect (a check not received yet); staff only, honoured by the server. */
     toCollect?: boolean;
+    /** W-1985: staff only: this collector's customers: "me", "unassigned" or a staff user id. */
+    collector?: string;
     /** P-30: open invoices due from the tenant's today through today + N days (0 = due today). */
     dueWithinDays?: number;
   },

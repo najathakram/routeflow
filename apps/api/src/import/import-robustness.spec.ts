@@ -90,6 +90,7 @@ describe("ImportService — import robustness (F17)", () => {
   let numbering: { reserveNext: jest.Mock };
   let externalRefs: { findLocalId: jest.Mock; record: jest.Mock };
   let productsService: { create: jest.Mock; update: jest.Mock };
+  let vendorBills: { create: jest.Mock };
 
   beforeEach(async () => {
     prisma = createMockPrisma();
@@ -147,6 +148,7 @@ describe("ImportService — import robustness (F17)", () => {
     }).compile();
     service = mod.get(ImportService);
     productsService = mod.get(ProductsService);
+    vendorBills = mod.get(VendorBillsService);
   });
 
   describe("REG-B98 — comma-thousands and currency-symbol money parsing", () => {
@@ -224,6 +226,35 @@ describe("ImportService — import robustness (F17)", () => {
       const data = (prisma.expense.create.mock.calls[0][0] as any).data;
       expect(data.amount).toBe(3456.78);
       expect(result.imported).toBe(1);
+    });
+
+    // W-2067: a write error names its file row; a row skipped while planning must not shift the numbers.
+    it("W-2067: importExpenses names the file row on an expense or vendor-bill failure, after a skipped row", async () => {
+      prisma.expenseCategory.create.mockImplementation(async ({ data }: any) => ({
+        id: data.code,
+      }));
+      prisma.expense.create
+        .mockResolvedValueOnce({ id: "exp-1" })
+        .mockRejectedValueOnce(new Error("db down"))
+        .mockResolvedValueOnce({ id: "exp-4" })
+        .mockResolvedValueOnce({ id: "exp-5" });
+      vendorBills.create.mockRejectedValue(new Error("bill down"));
+
+      const csv =
+        "Expense Category,Expense Date,Total\n" +
+        "Fuel,2026-01-05,10\n" + // row 1: written
+        "Fuel,2026-01-06,0\n" + // row 2: dropped while planning
+        "Fuel,2026-01-07,30\n" + // row 3: expense write fails
+        "Inventory Purchase,2026-01-08,40\n" + // row 4: bill fails
+        "Inventory Purchase,2026-01-09,50\n"; // row 5 (last): bill fails
+
+      const result = await service.importExpenses(Buffer.from(csv), "user-1");
+
+      expect(result.errors).toEqual([
+        "Row 3: import failed",
+        "Row 4 (vendor bill): import failed",
+        "Row 5 (vendor bill): import failed",
+      ]);
     });
 
     it("REG-B98 (T-B98): importProducts stores a comma-thousands rate cent-exact", async () => {
@@ -439,7 +470,11 @@ describe("ImportService — import robustness (F17)", () => {
       // previous run wrote, the way a real Postgres re-read would.
       const paymentStore: any[] = [];
       prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter((p) => p.invoiceId === where.invoiceId),
+        paymentStore.filter(
+          (p) =>
+            p.invoiceId === where.invoiceId &&
+            (where.reference === undefined || p.reference === where.reference),
+        ),
       );
       prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
         // `status` is not written by the importer — schema.prisma defaults
@@ -542,18 +577,15 @@ describe("ImportService — import robustness (F17)", () => {
         },
       ];
       prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter((p) => p.invoiceId === where.invoiceId),
+        paymentStore.filter(
+          (p) =>
+            p.invoiceId === where.invoiceId &&
+            (where.reference === undefined || p.reference === where.reference),
+        ),
       );
-      prisma.invoicePayment.deleteMany.mockImplementation(async ({ where }: any) => {
-        const before = paymentStore.length;
-        for (let i = paymentStore.length - 1; i >= 0; i--) {
-          if (
-            paymentStore[i].invoiceId === where.invoiceId &&
-            paymentStore[i].reference === where.reference
-          )
-            paymentStore.splice(i, 1);
-        }
-        return { count: before - paymentStore.length };
+      prisma.invoicePayment.delete.mockImplementation(async ({ where }: any) => {
+        const i = paymentStore.findIndex((p) => p.id === where.id);
+        return paymentStore.splice(i, 1)[0];
       });
       prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
         const rec = { id: `pay-${paymentStore.length + 1}`, status: "PAID", ...data };
@@ -613,7 +645,11 @@ describe("ImportService — import robustness (F17)", () => {
         },
       ];
       prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter((p) => p.invoiceId === where.invoiceId),
+        paymentStore.filter(
+          (p) =>
+            p.invoiceId === where.invoiceId &&
+            (where.reference === undefined || p.reference === where.reference),
+        ),
       );
       prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
         const rec = { id: `pay-${paymentStore.length + 1}`, status: "PAID", ...data };
@@ -731,7 +767,11 @@ describe("ImportService — import robustness (F17)", () => {
           invoiceStore.find((i) => i.invoiceNumber === where.invoiceNumber) ?? null,
       );
       prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter((p) => p.invoiceId === where.invoiceId),
+        paymentStore.filter(
+          (p) =>
+            p.invoiceId === where.invoiceId &&
+            (where.reference === undefined || p.reference === where.reference),
+        ),
       );
       prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
         const rec = { id: `pay-${paymentStore.length + 1}`, status: "PAID", ...data };
@@ -823,7 +863,11 @@ describe("ImportService — import robustness (F17)", () => {
         },
       ];
       prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter((p) => p.invoiceId === where.invoiceId),
+        paymentStore.filter(
+          (p) =>
+            p.invoiceId === where.invoiceId &&
+            (where.reference === undefined || p.reference === where.reference),
+        ),
       );
       prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
         const rec = { id: `pay-${paymentStore.length + 1}`, status: "PAID", ...data };
@@ -849,7 +893,11 @@ describe("ImportService — import robustness (F17)", () => {
       expect(paymentStore.filter((p) => p.invoiceId === "inv-a")).toHaveLength(1);
       expect(paymentStore.filter((p) => p.invoiceId === "inv-b")).toHaveLength(1);
       // Each invoice loaded its OWN history exactly once.
-      expect(prisma.invoicePayment.findMany).toHaveBeenCalledTimes(2);
+      // (the placeholder lookup, which carries a `reference`, is not a history load)
+      const loads = prisma.invoicePayment.findMany.mock.calls.filter(
+        ([a]: any[]) => a.where.reference === undefined,
+      );
+      expect(loads).toHaveLength(2);
     });
 
     it("REG-B99 (T-B99): a VOID payment in history is not collected money — an identical incoming row imports instead of being deduped away", async () => {
@@ -879,7 +927,11 @@ describe("ImportService — import robustness (F17)", () => {
         },
       ];
       prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter((p) => p.invoiceId === where.invoiceId),
+        paymentStore.filter(
+          (p) =>
+            p.invoiceId === where.invoiceId &&
+            (where.reference === undefined || p.reference === where.reference),
+        ),
       );
       prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
         const rec = { id: `pay-${paymentStore.length + 1}`, status: "PAID", ...data };
@@ -931,7 +983,11 @@ describe("ImportService — import robustness (F17)", () => {
       };
       const paymentStore: any[] = [existing];
       prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter((p) => p.invoiceId === where.invoiceId),
+        paymentStore.filter(
+          (p) =>
+            p.invoiceId === where.invoiceId &&
+            (where.reference === undefined || p.reference === where.reference),
+        ),
       );
       prisma.invoicePayment.findFirst.mockImplementation(
         async ({ where }: any) =>
@@ -998,7 +1054,11 @@ describe("ImportService — import robustness (F17)", () => {
         },
       ];
       prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter((p) => p.invoiceId === where.invoiceId),
+        paymentStore.filter(
+          (p) =>
+            p.invoiceId === where.invoiceId &&
+            (where.reference === undefined || p.reference === where.reference),
+        ),
       );
       prisma.invoicePayment.findFirst.mockImplementation(
         async ({ where }: any) =>
@@ -1054,7 +1114,11 @@ describe("ImportService — import robustness (F17)", () => {
         },
       ];
       prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter((p) => p.invoiceId === where.invoiceId),
+        paymentStore.filter(
+          (p) =>
+            p.invoiceId === where.invoiceId &&
+            (where.reference === undefined || p.reference === where.reference),
+        ),
       );
       prisma.invoicePayment.create.mockImplementation(async ({ data }: any) => {
         const rec = { id: `pay-${paymentStore.length + 1}`, status: "PAID", ...data };
@@ -1103,7 +1167,11 @@ describe("ImportService — import robustness (F17)", () => {
         },
       ];
       prisma.invoicePayment.findMany.mockImplementation(async ({ where }: any) =>
-        paymentStore.filter((p) => p.invoiceId === where.invoiceId),
+        paymentStore.filter(
+          (p) =>
+            p.invoiceId === where.invoiceId &&
+            (where.reference === undefined || p.reference === where.reference),
+        ),
       );
       prisma.invoicePayment.findFirst.mockImplementation(
         async ({ where }: any) =>

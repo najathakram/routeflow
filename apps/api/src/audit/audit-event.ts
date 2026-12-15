@@ -1,7 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import type { AuditRef, AuditSnapshot, AuditVia } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { SECRET_KEYS } from "../system-config/system-config.service";
+import { SECRET_KEYS } from "../system-config/secret-keys";
 import {
   AUDIT_EVENT_REGISTRY,
   AUDIT_REASON_MAX,
@@ -19,6 +19,9 @@ import {
  *
  * Area helpers (`invoice-audit.ts`, SA-1549's coming `auditPaymentEvent`, ...) build their area's snapshot and call
  * this; nothing else writes the envelope. The request interceptor's never-throw rows are unchanged.
+ *
+ * Caps on what is stored: the meta (before, after, refs, extra) is walked to `AUDIT_META_MAX_DEPTH` levels and
+ * `AUDIT_META_MAX_NODES` values, a reason is cut at `AUDIT_REASON_MAX`, and a secret setting keeps no value and an extra of only `{ key, changed }`.
  */
 export type AuditTx = {
   auditLog: { create(args: { data: Record<string, unknown> }): Promise<unknown> };
@@ -105,18 +108,23 @@ function secretSettingKey(snapshot: AuditSnapshot | null): string | null {
 
 /**
  * A secret setting (SystemConfig's `SECRET_KEYS`: the entity id, or a `{ key }` snapshot) records only that it
- * changed: `{ key }` before and `{ key, changed: true }` after, never a value.
+ * changed: `{ key }` before and `{ key, changed: true }` after, and an `extra` cut to `{ key, changed }`; never a value.
  */
 function settingSnapshots(
   entityType: string,
   ev: AuditEvent,
-): Pick<AuditEvent, "before" | "after"> {
-  if (entityType !== "SystemConfig") return { before: ev.before, after: ev.after };
+): Pick<AuditEvent, "before" | "after" | "extra"> {
+  if (entityType !== "SystemConfig") return { before: ev.before, after: ev.after, extra: ev.extra };
   const key = SECRET_KEYS.has(ev.entity.id)
     ? ev.entity.id
     : (secretSettingKey(ev.before) ?? secretSettingKey(ev.after));
-  if (!key) return { before: ev.before, after: ev.after };
-  return { before: { key }, after: { key, changed: true } };
+  if (!key) return { before: ev.before, after: ev.after, extra: ev.extra };
+  const kept = Object.entries(ev.extra ?? {}).filter(([k]) => KEY_ONLY.has(k));
+  return {
+    before: { key },
+    after: { key, changed: true },
+    extra: kept.length ? Object.fromEntries(kept) : undefined,
+  };
 }
 
 export async function writeAuditEvent(tx: AuditTx, ev: AuditEvent): Promise<void> {
@@ -142,7 +150,7 @@ export async function writeAuditEvent(tx: AuditTx, ev: AuditEvent): Promise<void
       message: "Add a reason for this change.",
     });
 
-  const { before, after } = settingSnapshots(rule.entityType, ev);
+  const { before, after, extra } = settingSnapshots(rule.entityType, ev);
   const meta = {
     v: 1,
     via: ev.actor.via,
@@ -150,7 +158,7 @@ export async function writeAuditEvent(tx: AuditTx, ev: AuditEvent): Promise<void
     after,
     reason,
     refs: ev.refs,
-    ...(ev.extra ? { extra: ev.extra } : {}),
+    ...(extra ? { extra } : {}),
   };
   // Nothing reaches the row unscanned: the scan reads the exact object that is stored.
   scanMeta(ev.action, meta);

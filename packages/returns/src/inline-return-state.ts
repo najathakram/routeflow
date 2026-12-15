@@ -528,6 +528,8 @@ export interface LineQuoteFacts {
   /** Pieces in each of the two excess groups. */
   notOnInvoicePieces: number;
   alreadyReturnedPieces: number;
+  /** W-2146 O1: pieces the server took from the units handed over above the ordered qty (credited 0.00). */
+  extraDeliveryPieces: number;
   /** The product's credit as the quote priced it (the server's per-product figure when it sent one). */
   total: number;
   /** True when the covered chunks span more than one earlier order. */
@@ -555,6 +557,7 @@ export function lineQuoteFacts(
     alreadyReturned,
     notOnInvoicePieces: sumPieces(notOnInvoice),
     alreadyReturnedPieces: sumPieces(alreadyReturned),
+    extraDeliveryPieces: sumPieces(chunks.filter((c) => c.overDelivery === true)),
     total: server ? server.total : sumChunkTotals(chunks).total,
     spansOrders: new Set(covered.map((c) => c.sourceOrderId)).size > 1,
     neverSold: chunks.some((c) => c.neverSold === true),

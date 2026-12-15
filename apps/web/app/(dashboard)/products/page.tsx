@@ -50,6 +50,7 @@ import {
 } from "@/lib/api/products";
 import {
   applyLadderChange,
+  costPerSellingUnit,
   ladderChangeNote,
   pricedPerLabel,
   unitWords,
@@ -58,6 +59,7 @@ import {
 import { productTierLabel } from "@/lib/tier-one-label";
 import { displayProductName } from "@/lib/product-display";
 import { useTierLabels, type TierLabelsConfig } from "@/lib/api/tier-labels";
+
 import { unitsLabel } from "@/lib/stock-label";
 import { useTrackedCategories, type TrackedCategory } from "@/lib/api/tracked-categories";
 import { useHasAddon } from "@/lib/api/tobacco";
@@ -72,6 +74,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { QuickEditCell, type CellEdit, type EditRecord } from "./_components/QuickEditCell";
 import { quickPackEdit } from "@/lib/quick-edit-pack";
 import { usePackReadingSave } from "@/components/PackReadingAsk";
+import { CostPerBox } from "@/components/CostPerBox";
 import { SectionEditCell } from "./_components/SectionEditCell";
 import {
   PortalBulkButtons,
@@ -106,6 +109,9 @@ import {
   stockFilterParams,
   type ProductStockFilter,
 } from "./_components/product-status";
+
+const shownAvgCost = (p: { averageCost?: string; unitsPerBox?: number | null }) =>
+  costPerSellingUnit(Number(p.averageCost ?? 0), p.unitsPerBox);
 
 // Radix treats an empty ToggleGroup value as "nothing chosen", so the Active chip (filter "") carries this key.
 const ACTIVE_CHIP = "ACTIVE";
@@ -650,7 +656,9 @@ function makeTableColumns(
     },
     {
       accessorKey: "averageCost",
-      header: "Avg Cost",
+      header: "Avg cost",
+      // Sorts on the figure shown: the box cost for a boxed product.
+      sortingFn: (a, b) => shownAvgCost(a.original) - shownAvgCost(b.original),
       cell: ({ row }) => {
         const p = row.original;
         const cost = p.averageCost != null ? parseFloat(String(p.averageCost)) : null;
@@ -664,7 +672,13 @@ function makeTableColumns(
             </span>
           );
         }
-        return <span className="font-mono tabular-nums text-navy/70">{`$${cost.toFixed(2)}`}</span>;
+        return (
+          <CostPerBox
+            averageCost={cost}
+            unitsPerBox={p.unitsPerBox}
+            className="font-mono tabular-nums text-navy/70"
+          />
+        );
       },
     },
     {

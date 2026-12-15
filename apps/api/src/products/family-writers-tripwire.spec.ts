@@ -76,6 +76,10 @@ const ALLOWED: Record<string, { sites: number; why: string }> = {
     sites: 1,
     why: "the B562 D2 repair input (row 635): a quantity-0 COST_BASIS row, only on a product that already carries its own D1 anchor and stock ledger (a FAMILY is never stocked, so it never has one)",
   },
+  "inventory/unit-repair/unit-repair.ts": {
+    sites: 1,
+    why: "the W-2135 unit-repair input: a quantity-0 COST_BASIS row on a product with its own stock ledger and box-cost history (a FAMILY is never stocked)",
+  },
   "orders/merge-unlisted-lines.ts": {
     sites: 1,
     why: "W-1187: the merges append a loser line that is UNLISTED (productId null, so no product can be a family): the one literal both merges share",
@@ -97,6 +101,10 @@ const ALLOWED: Record<string, { sites: number; why: string }> = {
   "invoices/invoice-payments.ts": {
     sites: 1,
     why: "setCheckStatus's bounced-check NSF fee line: product-less (no productId), so it can never carry a FAMILY",
+  },
+  "invoices/nsf-fee-invoice.ts": {
+    sites: 1,
+    why: "W-1903: the bounced-check fee invoice's one line, product-less (no productId, so the sellable-lines guard has nothing to judge), so it can never carry a FAMILY",
   },
   "legacy-import/post/opening-poster.ts": {
     sites: 1,

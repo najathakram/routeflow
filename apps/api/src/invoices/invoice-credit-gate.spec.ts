@@ -7,6 +7,11 @@ jest.mock("./credit-exposure", () => ({
   loadCreditExposure: jest.fn(),
 }));
 
+jest.mock("../tenant/impersonation-context", () => ({
+  ...jest.requireActual("../tenant/impersonation-context"),
+  currentRequestRole: () => "OPERATOR", // W-1963 C1b: a raise's 409 shows its figures to the office staff who made the request
+}));
+
 import { ConflictException } from "@nestjs/common";
 import { loadCreditExposure } from "./credit-exposure";
 import {
@@ -18,14 +23,11 @@ import {
 const exposure = loadCreditExposure as jest.Mock;
 
 function db(opts: {
-  mode?: string | null;
+  mode?: "off" | "watch" | "block" | null;
   limit?: number | null;
   invoice?: { customerId: string; total: unknown; payments: { amount: unknown; status: string }[] };
 }) {
   const models = {
-    systemConfig: {
-      findFirst: jest.fn().mockResolvedValue(opts.mode == null ? null : { value: opts.mode }),
-    },
     invoice: { findFirst: jest.fn().mockResolvedValue(opts.invoice ?? null) },
     customer: {
       findFirst: jest
@@ -37,6 +39,8 @@ function db(opts: {
     prisma: { getTenantId: () => "t-test", forTenant: () => models } as any,
     entitlements: { hasFlag: jest.fn().mockResolvedValue(true) },
     logger: { error: jest.fn(), warn: jest.fn() },
+    // W-1963: the mode is the policy `credit.limitMode` (the two old SystemConfig switches are never read).
+    policies: { resolve: jest.fn().mockResolvedValue(opts.mode ?? null) },
   };
   return { models, deps };
 }
@@ -70,20 +74,16 @@ beforeEach(() => {
 
 describe("C-2 send: a plain invoice's issue is the order-create enforcement point", () => {
   it("ENFORCED, over the limit: 409 CREDIT_LIMIT_EXCEEDED with the staff figures", async () => {
-    const { deps } = db({ mode: "true", limit: 1000, invoice: row(200) });
+    const { deps } = db({ mode: "block", limit: 1000, invoice: row(200) });
     const body = await refusal(assertPlainInvoiceSendCredit(deps, draft, STAFF));
     expect(body).toMatchObject({ code: "CREDIT_LIMIT_EXCEEDED", limit: 1000, exposure: 1100 });
     expect(String(body.message)).toMatch(/^This invoice would take/);
   });
 
-  it("reads the new-orders switch (the same setting as orders)", async () => {
-    const { deps, models } = db({ mode: "true", limit: 1000, invoice: row(200) });
+  it("reads the credit limit mode (the same setting as orders)", async () => {
+    const { deps } = db({ mode: "block", limit: 1000, invoice: row(200) });
     await assertPlainInvoiceSendCredit(deps, draft, STAFF).catch(() => undefined);
-    expect(models.systemConfig.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { tenantId: "t-test", key: "credit_limit.enforce_new_orders" },
-      }),
-    );
+    expect(deps.policies.resolve).toHaveBeenCalledWith("t-test", "credit.limitMode");
   });
 
   it("a draft's recorded deposit (non-VOID payments) is netted: judged on 300 - 150, not 300", async () => {
@@ -91,48 +91,48 @@ describe("C-2 send: a plain invoice's issue is the order-create enforcement poin
       { amount: 150, status: "PAID" },
       { amount: 70, status: "VOID" },
     ];
-    const { deps } = db({ mode: "true", limit: 1000, invoice: row(300, pays) });
+    const { deps } = db({ mode: "block", limit: 1000, invoice: row(300, pays) });
     const body = await refusal(assertPlainInvoiceSendCredit(deps, draft, STAFF));
     expect(body.exposure).toBe(1050);
   });
 
   it("no principal (an automatic send): the generic denial, no figures", async () => {
-    const { deps } = db({ mode: "true", limit: 1000, invoice: row(200) });
+    const { deps } = db({ mode: "block", limit: 1000, invoice: row(200) });
     const body = await refusal(assertPlainInvoiceSendCredit(deps, draft, null));
-    expect(body.code).toBe("CREDIT_LIMIT_EXCEEDED");
+    expect(body.code).toBe("CREDIT_LIMIT_REFUSED");
     expect(body.limit).toBeUndefined();
   });
 
   it("DARK: one warn line, the send goes on", async () => {
-    const { deps } = db({ mode: "dark", limit: 1000, invoice: row(200) });
+    const { deps } = db({ mode: "watch", limit: 1000, invoice: row(200) });
     await expect(assertPlainInvoiceSendCredit(deps, draft, STAFF)).resolves.toBeUndefined();
     expect(deps.logger.warn).toHaveBeenCalledTimes(1);
-    expect(deps.logger.warn.mock.calls[0][0]).toMatch(/would DENY a plain invoice \(dark\)/);
+    expect(deps.logger.warn.mock.calls[0][0]).toMatch(/over the limit at invoice\.issue/);
   });
 
-  it("OFF (switch unset): the switch read only; no invoice or exposure read", async () => {
+  it("OFF (mode unset): the mode read only; no invoice or exposure read", async () => {
     const { deps, models } = db({ mode: null, limit: 1000, invoice: row(200) });
     await expect(assertPlainInvoiceSendCredit(deps, draft, STAFF)).resolves.toBeUndefined();
-    expect(models.systemConfig.findFirst).toHaveBeenCalledTimes(1);
+    expect(deps.policies.resolve).toHaveBeenCalledTimes(1);
     expect(models.invoice.findFirst).not.toHaveBeenCalled();
     expect(exposure).not.toHaveBeenCalled();
   });
 
   it("a re-send (already SENT) and an order-linked draft are not judged: no read at all", async () => {
-    const { deps, models } = db({ mode: "true", limit: 1, invoice: row(200) });
+    const { deps, models } = db({ mode: "block", limit: 1, invoice: row(200) });
     await assertPlainInvoiceSendCredit(deps, { ...draft, status: "SENT" }, STAFF);
     await assertPlainInvoiceSendCredit(deps, { ...draft, orderId: "ord-1" }, STAFF);
-    expect(models.systemConfig.findFirst).not.toHaveBeenCalled();
+    expect(deps.policies.resolve).not.toHaveBeenCalled();
     expect(models.invoice.findFirst).not.toHaveBeenCalled();
   });
 
   it("a customer with no limit is not judged", async () => {
-    const { deps } = db({ mode: "true", limit: null, invoice: row(5000) });
+    const { deps } = db({ mode: "block", limit: null, invoice: row(5000) });
     await expect(assertPlainInvoiceSendCredit(deps, draft, STAFF)).resolves.toBeUndefined();
   });
 
   it("under the limit: sent", async () => {
-    const { deps } = db({ mode: "true", limit: 1000, invoice: row(100) });
+    const { deps } = db({ mode: "block", limit: 1000, invoice: row(100) });
     await expect(assertPlainInvoiceSendCredit(deps, draft, STAFF)).resolves.toBeUndefined();
   });
 });
@@ -140,9 +140,13 @@ describe("C-2 send: a plain invoice's issue is the order-create enforcement poin
 describe("C-2 raise: an issued plain invoice's raise is the order-edit guard", () => {
   const plain = { customerId: "cust-1", orderId: null, total: 100 };
 
-  it("an issued edit resolves the check (flag rule, switch off = always): true; a DRAFT edit: false", async () => {
+  it("an issued edit resolves the check (flag rule, switch off = always; mode unset = today's refusal); a DRAFT edit: false", async () => {
     const { deps } = db({});
-    await expect(issuedEditCreditCheck(() => deps, "ISSUED")).resolves.toBe(true);
+    await expect(issuedEditCreditCheck(() => deps, "ISSUED")).resolves.toEqual({
+      stored: null,
+      applied: true,
+      mode: "unset",
+    });
     await expect(issuedEditCreditCheck(() => deps, "DRAFT")).resolves.toBe(false);
   });
 

@@ -5,9 +5,9 @@ import { buildIndex, listGroup, searchSettings } from "./settings-index";
 const opts = { fleet: true, counter: true };
 
 describe("Settings index: the Sidebar row", () => {
-  it("an admin sees Sidebar last in Business, opening ?tab=sidebar", () => {
+  it("an admin sees Sidebar then Activity at the end of Business, opening ?tab=sidebar", () => {
     const rows = listGroup(buildIndex({ isAdmin: true, fleet: true }), "business", opts);
-    expect(rows[rows.length - 1]).toMatchObject({
+    expect(rows[rows.length - 2]).toMatchObject({
       id: "sidebar",
       label: "Sidebar",
       href: "/settings?tab=sidebar",

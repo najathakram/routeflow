@@ -87,7 +87,9 @@ const BASELINE: Record<string, number> = {
   "buyer/buyer-catalog.service.ts": 3,
   // 3 since the count line's in-tx product read became `live` (SA-767 L-2.4 A): upsertStockCountLine reads
   // `live.unitsPerBox` to rebuild the boxes/pieces split (a count quantity, not a line factor).
-  "inventory/inventory.service.ts": 3,
+  // 4 since W-2135: getValuation hands a missing-cost product's pack size to the bulk Set costs dialog (a display field read
+  // off a Prisma select, no line factor; no line-units helper takes a raw select row).
+  "inventory/inventory.service.ts": 4,
   // SA-079: loadProductPackNow's ONE read is classifySaleAxis's boxed-GATE fallback for a
   // box-unaware line with no unitsPerBox snapshot of its own — it derives no line factor,
   // quantity or price. But it is not inert: its output decides whether a return's SALE row is
@@ -117,6 +119,8 @@ const NON_WRITERS = new Set([
   // B562 D2 (row 635, SA-902 MUST 4): reads `p.unitsPerBox` only as order-stock's `toPieces` live-pack fallback for a
   // LEGACY line with no own snapshot (and marks the product APPROX); it writes no line.
   "inventory/b562-repair/d2-repair.ts",
+  // W-2135 PR 4: reads `unitsPerBox` only to read box-cost bill rows per piece; writes no line.
+  "inventory/unit-repair/unit-repair.ts",
   "products/products.service.ts",
   "products/product-units.service.ts",
   "products/line-units.ts",
@@ -179,6 +183,15 @@ const NON_WRITERS = new Set([
   // W-1477 S3a: the PO PDF model reads the live pack ONLY as the `linePack` fallback for a line with no own pack.
   // Display only: it builds no line and writes nothing.
   "inventory/purchase-order-pdf-model.ts",
+  // W-1980: the route fill rate reads the live pack ONLY as the `toPieces` fallback for a LEGACY boxed line with no own split.
+  // Read-only figure: no line, no write.
+  "orders/route-fill-rate.ts",
+  // W-1998: the invoiced-sales reader reads the live pack ONLY as the `toPieces` fallback for a LEGACY boxed invoice
+  // line with no own snapshot. Read-only figure (`pieces`): no line, no write.
+  "common/invoiced-sales.ts",
+  // W-1483 P4b-2: the landed-cost k read takes the live pack only as the same `toPieces` fallback for a legacy boxed
+  // invoice line. Read-only piece count: no line, no write.
+  "inventory/landed-cost-posting.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");

@@ -127,4 +127,30 @@ describeDb("P5 open-balance basis on a real database", () => {
     expect(balances.get(customerId)).toBe(774.5);
     expect(balances.has(otherCustomer)).toBe(false);
   });
+
+  it("selects a no-order DRAFT with sentAt (reopened) and sums it; one never sent stays out (W-1552)", async () => {
+    const tenantId = await seed.tenant("reopened");
+    const customerId = await seed.customer(tenantId);
+    const far = new Date(Date.now() + 30 * 86_400_000);
+    const sent = await seed.invoice(tenantId, customerId, 1, { status: "SENT", dueDate: far });
+    const reopened = await seed.invoice(tenantId, customerId, 120, {
+      status: "DRAFT",
+      dueDate: far,
+    });
+    await prisma.invoice.update({ where: { id: reopened }, data: { sentAt: new Date() } });
+    await seedPayment(tenantId, reopened, 100, "PAID");
+    await seed.invoice(tenantId, customerId, 64, { status: "DRAFT", dueDate: far }); // never sent: out
+
+    const selected = await tenantCtx.run(tenantId, () =>
+      prisma.forTenant().invoice.findMany({
+        where: { customerId, ...OPEN_BALANCE_INVOICE_WHERE },
+        select: { id: true },
+      }),
+    );
+    expect(selected.map((r) => r.id).sort()).toEqual([sent, reopened].sort());
+    const balances = await tenantCtx.run(tenantId, () =>
+      openBalancesByCustomer(prisma, [customerId], new Date()),
+    );
+    expect(balances.get(customerId)).toBe(21); // 1 + (120 - 100)
+  });
 });

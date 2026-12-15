@@ -34,7 +34,7 @@ import {
   orderBoundCopy,
 } from "./credit-note-error-copy";
 import { activationEndedCopy, activationOverlapsPaidCopy } from "./activation-error-copy";
-import { creditLimitSentence } from "./credit-limit-copy";
+import { creditLimitSentence, creditRefusedSentence } from "./credit-limit-copy";
 import { COUNTER_VOID_ERROR_COPY } from "./counter-void-copy";
 import { IMPORT_REFUSAL_COPY } from "./import-job-copy";
 import { COUNTER_SALE_DAY_CLOSED_COPY, DAY_CLOSED_FOR_PAYMENT_DATE_COPY } from "./day-closed-copy";
@@ -321,6 +321,16 @@ const CODE_COPY: Record<string, string> = {
   // payment, a refund): a surface with a better next step (Void: Return, Refund: store credit) says it itself.
   [API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED]: COUNTER_SALE_DAY_CLOSED_COPY,
   [API_ERROR_CODES.DAY_CLOSED_FOR_PAYMENT_DATE]: DAY_CLOSED_FOR_PAYMENT_DATE_COPY,
+  // SA-1552 PR3b: paying a customer's credit out. Plain sentences; the lists reload under them.
+  [API_ERROR_CODES.REFUND_CREDIT_CHANGED]:
+    "This credit changed while you were looking at it. Nothing was refunded. The amounts are refreshed. Please check them and try again.",
+  [API_ERROR_CODES.REFUND_NOT_AVAILABLE]:
+    "This credit can't be refunded: it is frozen, waiting for its payment to clear, void or expired. Nothing was refunded. The page now shows where it stands.",
+  [API_ERROR_CODES.REFUND_REGISTER_UNKNOWN]: "That cash drawer isn't set up. Nothing was refunded.",
+  [API_ERROR_CODES.REFUND_NOT_PERMITTED]:
+    "You don't have permission to refund a customer's credit. Ask an admin.",
+  [API_ERROR_CODES.REFUND_REQUEST_INVALID]:
+    "Check the amount and the reference, then try again. Nothing was refunded.",
   // W-1474 R4w: a check's number IS its reference; the payment forms hide Reference for Check, so this is the safety net.
   [API_ERROR_CODES.CHECK_REFERENCE_MISMATCH]:
     "For a check, the check number is the reference. Leave the reference empty or make it the same as the check number.",
@@ -657,6 +667,8 @@ export function codedToastCopy(err: unknown): string | null {
   }
   if (code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED)
     return creditLimitSentence(data.limit, data.exposure);
+  // W-1963: the same refusal told to a reader who may not see the figures: a fixed sentence by `action`, no number.
+  if (code === API_ERROR_CODES.CREDIT_LIMIT_REFUSED) return creditRefusedSentence(data.action);
   if (code === API_ERROR_CODES.ACTIVATION_PERIOD_ALREADY_ENDED) return activationEndedCopy(err);
   if (code === API_ERROR_CODES.ACTIVATION_OVERLAPS_PAID_PERIOD)
     return activationOverlapsPaidCopy(err);

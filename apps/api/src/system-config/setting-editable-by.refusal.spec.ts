@@ -74,11 +74,11 @@ describe("SystemConfigService write refuses a customer write of a platform-only 
     return { svc: moduleRef.get(SystemConfigService), prisma };
   }
 
-  it("a customer set of credit_limit.enforce_new_orders is refused and writes nothing", async () => {
+  it("a customer set of units.orderUnit is refused and writes nothing", async () => {
     const { svc, prisma } = await build();
-    await expect(
-      svc.set("credit_limit.enforce_new_orders", "true", "customer"),
-    ).rejects.toMatchObject({ response: { code: API_ERROR_CODES.SETTING_PLATFORM_ONLY } });
+    await expect(svc.set("units.orderUnit", "case", "customer")).rejects.toMatchObject({
+      response: { code: API_ERROR_CODES.SETTING_PLATFORM_ONLY },
+    });
     expect(prisma.systemConfig.create).not.toHaveBeenCalled();
   });
 

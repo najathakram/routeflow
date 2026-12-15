@@ -6,6 +6,7 @@ import { decryptIfSecret, encryptIfSecret } from "../common/secret-at-rest";
 import { assertCostingMethodAllowed } from "../inventory/costing-method-policy";
 import { requestAuditActor } from "../audit/request-actor";
 import { auditSettingChange } from "./settings-audit";
+import { SECRET_KEYS } from "./secret-keys";
 import { assertTenantWritable, type SettingActorKind } from "./setting-editable-by";
 
 /**
@@ -28,18 +29,6 @@ export const REMITTANCE_FIELDS = [
 ] as const;
 export type RemittanceField = (typeof REMITTANCE_FIELDS)[number];
 export type RemittanceConfig = Partial<Record<RemittanceField, string>>;
-
-/**
- * Secret-valued keys (security F5-004): encrypted at rest via EncryptionService,
- * mirroring the TenantConfig SMTP/OAuth path. Everything else stays plaintext.
- * Exported so the boot report and the secret-keys pin read the one list.
- */
-export const SECRET_KEYS: ReadonlySet<string> = new Set([
-  "email.smtpPassword",
-  "anthropic.apiKey",
-  "zoho.clientSecret",
-  "zoho.refreshToken",
-]);
 
 /** Keys already warned about for a tenantless read (once per key per process, so a hot path cannot flood the log). */
 const WARNED_TENANTLESS_READS = new Set<string>();

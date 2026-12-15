@@ -113,6 +113,23 @@ describeDb(
               });
           }
 
+      // W-1552: a no-order invoice issued, paid 100, reopened and raised to 120 (sentAt kept): 20.00 in both copies
+      const reopened = await prisma.invoice.create({
+        data: {
+          tenantId,
+          customerId,
+          invoiceNumber: `INV-SA1551P-${RUN}-reopened`,
+          status: InvoiceStatus.DRAFT,
+          subtotal: 120,
+          total: 120,
+          dueDate: new Date("2026-10-15T00:00:00.000Z"),
+          sentAt: new Date("2026-10-01T15:00:00.000Z"),
+        },
+      });
+      await prisma.invoicePayment.create({
+        data: { tenantId, invoiceId: reopened.id, amount: 100, method: "CASH", status: "PAID" },
+      });
+
       const basis = await prisma.invoice.findMany({
         where: { tenantId, ...OPEN_BALANCE_INVOICE_WHERE },
         select: { id: true, ...OPEN_BALANCE_INVOICE_SELECT },
@@ -135,6 +152,7 @@ describeDb(
 
       expect(expected.length).toBeGreaterThan(10); // the matrix is not vacuous
       expect(actual).toEqual(expected);
+      expect(actual).toContainEqual({ id: reopened.id, balance: 20 });
       const cents = expected.reduce((s, r) => s + Math.round(r.balance * 100), 0);
       expect(Math.round(summary.openBalance * 100)).toBe(cents);
     }, 120_000);

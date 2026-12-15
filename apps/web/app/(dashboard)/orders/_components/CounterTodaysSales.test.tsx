@@ -160,6 +160,20 @@ describe("CounterTodaysSales", () => {
     expect(await screen.findByText("No sales yet today")).toBeInTheDocument();
   });
 
+  it("W-2113: shows 'Credit paid out (cash)' only when the API sends it", async () => {
+    serve({ 1: page1([row()], { summary: { ...SUMMARY, creditPaidOutCash: 40 } }) });
+    await open();
+    expect(await screen.findByTestId("today-credit-paid-out")).toHaveTextContent("40.00");
+    expect(screen.getByText("Credit paid out (cash)")).toBeInTheDocument();
+  });
+
+  it("W-2113: no 'Credit paid out' line when there was none", async () => {
+    serve({ 1: page1() });
+    await open();
+    await screen.findByText("ORD-1");
+    expect(screen.queryByText(/Credit paid out/)).not.toBeInTheDocument();
+  });
+
   it("shows fixed error copy with Retry, never the server text, and Retry refetches", async () => {
     get.mockRejectedValue({ response: { data: { message: "PG boom: relation missing" } } });
     await open();

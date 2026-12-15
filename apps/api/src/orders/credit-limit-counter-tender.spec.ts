@@ -1,8 +1,13 @@
 import { ConflictException } from "@nestjs/common";
 import fs from "node:fs";
 import path from "node:path";
-import { assertCreditAtEnforcementPoint, creditProjectedTotal } from "./credit-limit-guard";
+import { creditProjectedTotal } from "./credit-limit-guard";
+import { judgeCreditPoint } from "./credit-sites";
 import { counterCreditPaidNow } from "./counter-sale/counter-sale-payment";
+
+/** W-1963 C1b: the new-order enforcement point is the site `order.create` of the one judge (it answers nothing on success). */
+const atNewOrder = (d: unknown, p: Parameters<typeof judgeCreditPoint>[2]) =>
+  judgeCreditPoint("order.create", d as never, p).then(() => undefined);
 
 /** A relative path with "/" separators, so the repo-wide scan's keys match on Windows as well as on Linux CI. */
 function toPosixRel(rel: string, sep: string = path.sep): string {
@@ -15,7 +20,8 @@ function toPosixRel(rel: string, sep: string = path.sep): string {
 const TENANT = "tenant-1";
 const CUSTOMER = "cust-1";
 
-const deps = (switchValue: string, invoiceTotal = 90) => {
+// W-1963: `mode` is the tenant's credit.limitMode ("block" = the old "true", "watch" = the old "dark").
+const deps = (mode: "block" | "watch", invoiceTotal = 90) => {
   const db = {
     customer: { findFirst: jest.fn().mockResolvedValue({ creditLimit: 100 }) },
     invoice: {
@@ -26,12 +32,12 @@ const deps = (switchValue: string, invoiceTotal = 90) => {
         ]),
     },
     order: { findMany: jest.fn().mockResolvedValue([]) },
-    systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: switchValue }) },
   };
   return {
     prisma: { getTenantId: jest.fn().mockReturnValue(TENANT), forTenant: jest.fn(() => db) },
     entitlements: { hasFlag: jest.fn().mockResolvedValue(true) },
     logger: { error: jest.fn(), warn: jest.fn() },
+    policies: { resolve: jest.fn().mockResolvedValue(mode) },
   };
 };
 
@@ -43,7 +49,7 @@ type Pay = {
 
 /** What create() does for a counter sale: the gate judges creditProjectedTotal(total, options). */
 const gate = (d: ReturnType<typeof deps>, payment: Pay, total = 50, today = "2026-10-22") =>
-  assertCreditAtEnforcementPoint(
+  atNewOrder(
     d as never,
     {
       tenantId: TENANT,
@@ -63,65 +69,65 @@ const codeOf = async (p: Promise<unknown>) => {
 
 describe("S1: the credit gate counts only what stays owed after the tender", () => {
   it("CASH $50 on a $50 sale clears the gate (master: 409 CREDIT_LIMIT_EXCEEDED)", async () => {
-    await expect(gate(deps("true"), { method: "CASH", amount: 50 })).resolves.toBeUndefined();
+    await expect(gate(deps("block"), { method: "CASH", amount: 50 })).resolves.toBeUndefined();
   });
 
   it("CASH with no amount stated (= the exact balance) clears the gate", async () => {
-    await expect(gate(deps("true"), { method: "CASH" })).resolves.toBeUndefined();
+    await expect(gate(deps("block"), { method: "CASH" })).resolves.toBeUndefined();
   });
 
   it("CARD $50 clears the gate", async () => {
-    await expect(gate(deps("true"), { method: "CARD", amount: 50 })).resolves.toBeUndefined();
+    await expect(gate(deps("block"), { method: "CARD", amount: 50 })).resolves.toBeUndefined();
   });
 
   it("ON_ACCOUNT is refused (unchanged): exposure 140", async () => {
-    const r = await codeOf(gate(deps("true"), { method: "ON_ACCOUNT" }));
+    const r = await codeOf(gate(deps("block"), { method: "ON_ACCOUNT" }));
     expect(r.code).toBe("CREDIT_LIMIT_EXCEEDED");
     expect(r.exposure).toBe(140);
   });
 
   it("a post-dated CHECK does not lower exposure: refused", async () => {
     const r = await codeOf(
-      gate(deps("true"), { method: "CHECK", amount: 50, checkDate: "2026-10-23" }),
+      gate(deps("block"), { method: "CHECK", amount: 50, checkDate: "2026-10-23" }),
     );
     expect(r.exposure).toBe(140);
   });
 
   it("a same-day CHECK in full clears the gate, dated today or undated", async () => {
     await expect(
-      gate(deps("true"), { method: "CHECK", amount: 50, checkDate: "2026-10-22" }),
+      gate(deps("block"), { method: "CHECK", amount: 50, checkDate: "2026-10-22" }),
     ).resolves.toBeUndefined();
-    await expect(gate(deps("true"), { method: "CHECK", amount: 50 })).resolves.toBeUndefined();
+    await expect(gate(deps("block"), { method: "CHECK", amount: 50 })).resolves.toBeUndefined();
   });
 
   describe("an already over-limit customer (exposure 120, limit 100)", () => {
     it("CASH $50 in full completes (the sale adds nothing owed)", async () => {
       await expect(
-        gate(deps("true", 120), { method: "CASH", amount: 50 }),
+        gate(deps("block", 120), { method: "CASH", amount: 50 }),
       ).resolves.toBeUndefined();
     });
     it("CASH $20 on $50 is 409 on the $30 remainder (exposure 150)", async () => {
-      const r = await codeOf(gate(deps("true", 120), { method: "CASH", amount: 20 }));
+      const r = await codeOf(gate(deps("block", 120), { method: "CASH", amount: 20 }));
       expect(r.exposure).toBe(150);
     });
     it("a same-day CHECK in full completes; a post-dated CHECK in full is 409", async () => {
       await expect(
-        gate(deps("true", 120), { method: "CHECK", amount: 50, checkDate: "2026-10-22" }),
+        gate(deps("block", 120), { method: "CHECK", amount: 50, checkDate: "2026-10-22" }),
       ).resolves.toBeUndefined();
       const r = await codeOf(
-        gate(deps("true", 120), { method: "CHECK", amount: 50, checkDate: "2026-10-23" }),
+        gate(deps("block", 120), { method: "CHECK", amount: 50, checkDate: "2026-10-23" }),
       );
       expect(r.exposure).toBe(170);
     });
   });
 
   it("partial: CASH $20 on a $50 sale, the gate sees $30 (exposure 120)", async () => {
-    const r = await codeOf(gate(deps("true"), { method: "CASH", amount: 20 }));
+    const r = await codeOf(gate(deps("block"), { method: "CASH", amount: 20 }));
     expect(r.exposure).toBe(120);
   });
 
   it("partial that fits: CASH $40 on a $50 sale leaves $10 owed (exposure 100, not over)", async () => {
-    await expect(gate(deps("true"), { method: "CASH", amount: 40 })).resolves.toBeUndefined();
+    await expect(gate(deps("block"), { method: "CASH", amount: 40 })).resolves.toBeUndefined();
   });
 
   it("cash with change (paid $100 on $50) is capped at the total: never a negative projection", async () => {
@@ -130,22 +136,22 @@ describe("S1: the credit gate counts only what stays owed after the tender", () 
         creditPaidNow: (t) => counterCreditPaidNow({ method: "CASH", amount: 100 }, t),
       }),
     ).toBe(0);
-    await expect(gate(deps("true"), { method: "CASH", amount: 100 })).resolves.toBeUndefined();
+    await expect(gate(deps("block"), { method: "CASH", amount: 100 })).resolves.toBeUndefined();
   });
 
   it("a CARD stated over the total takes no money (the planner refuses it): the gate keeps the whole total", async () => {
-    const r = await codeOf(gate(deps("true"), { method: "CARD", amount: 80 }));
+    const r = await codeOf(gate(deps("block"), { method: "CARD", amount: 80 }));
     expect(r.exposure).toBe(140);
   });
 
   it("DARK with the CASH case logs no would-deny line (master logs one)", async () => {
-    const d = deps("dark");
+    const d = deps("watch");
     await gate(d, { method: "CASH", amount: 50 });
     expect(d.logger.warn).not.toHaveBeenCalled();
   });
 
   it("DARK with ON_ACCOUNT still logs the would-deny line", async () => {
-    const d = deps("dark");
+    const d = deps("watch");
     await gate(d, { method: "ON_ACCOUNT" });
     expect(d.logger.warn).toHaveBeenCalledTimes(1);
   });
@@ -195,7 +201,7 @@ describe("S1 wiring pins", () => {
   const src = (f: string) => fs.readFileSync(path.join(__dirname, f), "utf8");
   it("create() hands the B585 gate creditProjectedTotal(total, options, returnCredit), not the bare total", () => {
     expect(src("orders.service.ts")).toMatch(
-      /const projectedTotal = creditProjectedTotal\(total,\s*options,\s*returnCredit\);[^\n]*\n\s*await (?:off\.gate\(\(\) => )?this\.creditGate\(\{ customerId, projectedTotal,/,
+      /const projectedTotal = creditProjectedTotal\(total,\s*options,\s*returnCredit\);[^\n]*\n\s*await (?:off\.gate\(\(\) =>\s*)?this\.creditGate\(\s*"order\.create",\s*\{\s*customerId,\s*projectedTotal,/,
     );
   });
   it("only the COUNTER sale nets a return credit at the gate (Create Order keeps SA-194)", () => {

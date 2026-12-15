@@ -65,15 +65,6 @@ describe("IF-2b census 1: no non-test file deletes or updates AuditLog rows", ()
       4,
       "updates the meta of ONE hand-over claim row (PICKUP_COMPLETE_CLAIM) by id and tenant; never another action",
     ],
-    "apps/api/scripts/nuke-tenant-data.js": [
-      1,
-      "the whole-tenant wipe (destructive, CLAUDE_SESSION_PREAMBLE.md): a wiped tenant has no invoice left to revise",
-    ],
-    "apps/api/scripts/ux-audit-cleanup.js": [1, "deletes the ux-audit-* test tenants' rows only"],
-    "apps/api/scripts/wipe-tenant-fresh-start.js": [
-      1,
-      "the whole-tenant fresh-start wipe (destructive list): deletes through its delegate list, which names auditLog",
-    ],
   };
 
   it("the deleters and updaters found are exactly the allowed list, at their counts", () => {
@@ -97,12 +88,56 @@ describe("IF-2b census 1: no non-test file deletes or updates AuditLog rows", ()
       sample(`const MODELS = ["order", "auditLog"]; for (const m of MODELS) tx[m].deleteMany({});`),
     ).toBe(1);
     expect(sample(`type C = Pick<PrismaService, "auditLog">;`)).toBe(0); // a type position, not a list
-    expect(listed(parse(path.join(REPO, "apps/api/scripts/wipe-tenant-fresh-start.js")))).toBe(1);
+    expect(listed(parse(path.join(REPO, "apps/api/scripts/wipe-tenant-fresh-start.js")))).toBe(0); // the fresh start keeps the audit history (W-2006)
   });
 
   it("the scan reads the trees it claims (not a vacuous pass)", () => {
     expect(FILES.length).toBeGreaterThan(500);
     expect(FILES.map(rel)).toContain("apps/api/src/invoices/invoice-audit.ts");
+  });
+});
+
+describe("W-2006 census: the pickup work row's action is spelled once and created in one place", () => {
+  const ACTION = "PICKUP_COMPLETE_CLAIM";
+  /** Code (not comments): any string or template part holding the stored text, e.g. raw SQL. */
+  const literalFiles = FILES.filter((f) => {
+    let hit = false;
+    const visit = (n: ts.Node) => {
+      if (
+        (ts.isStringLiteralLike(n) ||
+          ts.isTemplateHead(n) ||
+          ts.isTemplateMiddle(n) ||
+          ts.isTemplateTail(n)) &&
+        n.text.includes(ACTION)
+      )
+        hit = true;
+      ts.forEachChild(n, visit);
+    };
+    visit(parse(f));
+    return hit;
+  }).map(rel);
+  /** Every identifier use of the constant, imports included, per file. A new writer of any shape adds one. */
+  const uses: Record<string, number> = {};
+  for (const f of FILES) {
+    let n = 0;
+    const visit = (node: ts.Node) => {
+      if (ts.isIdentifier(node) && node.text === "PICKUP_CLAIM_ACTION") n++;
+      ts.forEachChild(node, visit);
+    };
+    visit(parse(f));
+    if (n) uses[rel(f)] = n;
+  }
+
+  it("the stored text is in a string in the one constant file only", () => {
+    expect(literalFiles).toEqual(["apps/api/src/audit/audit-actions.constant.ts"]);
+  });
+
+  it("every use of the action is pinned: one definition, one reader filter, the claim's four (one create)", () => {
+    expect(uses).toEqual({
+      "apps/api/src/audit/audit-actions.constant.ts": 1,
+      "apps/api/src/orders/counter-sale/pickup-complete.service.ts": 5,
+      "apps/api/src/platform-admin/platform-admin.service.ts": 2,
+    });
   });
 });
 

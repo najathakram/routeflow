@@ -28,6 +28,7 @@ jest.mock("recharts", () => {
   };
 });
 
+let statement: unknown;
 let summary: { totalOrders: number; totalSpend: number; avgOrderValue: number };
 jest.mock("@/lib/api/buyer", () => ({
   ...jest.requireActual("@/lib/api/buyer"),
@@ -41,7 +42,7 @@ jest.mock("@/lib/api/buyer", () => ({
       recentPayments: [],
     },
   }),
-  useBuyerStatement: () => ({ data: undefined }),
+  useBuyerStatement: () => ({ data: statement }),
 }));
 
 describe("buyer portal Finances: Total spend and Avg order value", () => {
@@ -56,5 +57,35 @@ describe("buyer portal Finances: Total spend and Avg order value", () => {
     summary = { totalOrders: 2, totalSpend: 400, avgOrderValue: 75 };
     renderWithProviders(<FinancesPage />);
     expect(screen.getByText("Avg $75.00 / order")).toBeInTheDocument();
+  });
+});
+
+describe("buyer portal Finances: refund lines (SA-1552 PR5, owner Q4)", () => {
+  beforeEach(() => {
+    summary = { totalOrders: 0, totalSpend: 150, avgOrderValue: 0 };
+  });
+  afterEach(() => {
+    statement = undefined;
+  });
+
+  it("lists each refund with its day and how it left, and no staff name", () => {
+    statement = {
+      availableCredit: 0,
+      recentRefunds: [
+        { date: "2026-12-14", amount: 40, tender: "CHECK", reference: "1042" },
+        { date: "2026-12-10", amount: 5, tender: "CASH", reference: null },
+      ],
+    };
+    renderWithProviders(<FinancesPage />);
+    const items = screen.getAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Dec 14, 2026 · Refunded by check 1042$40.00");
+    expect(items[1]).toHaveTextContent("Refunded in cash$5.00");
+    expect(screen.getByTestId("buyer-refunds").textContent).not.toMatch(/Pat/);
+  });
+
+  it("a buyer with no refunds sees no refund card", () => {
+    statement = { availableCredit: 0, recentRefunds: [] };
+    renderWithProviders(<FinancesPage />);
+    expect(screen.queryByTestId("buyer-refunds")).toBeNull();
   });
 });

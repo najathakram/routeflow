@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 import { Select } from "@routeflow/ui/web";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { formatMoney } from "@/lib/format";
+import { CostPerBox } from "@/components/CostPerBox";
 import { unitsLabel } from "@/lib/stock-label";
 import { stockState, type StockState } from "@/lib/stock-status";
 import {
@@ -108,8 +109,9 @@ export function InventoryCards({
                   </span>
                 )}
                 {item.averageCost != null ? (
-                  <span className="text-xs text-navy/60">
-                    Unit cost {formatMoney(item.averageCost)}
+                  <span className="flex items-baseline gap-1 text-xs text-navy/60">
+                    Avg cost
+                    <CostPerBox averageCost={item.averageCost} unitsPerBox={item.unitsPerBox} />
                   </span>
                 ) : (
                   <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
@@ -147,7 +149,7 @@ const SORT_OPTIONS = [
   { value: "category", label: "Category" },
   { value: "currentStock", label: "Current stock" },
   { value: "unitsPerBox", label: "Per Box" },
-  { value: "averageCost", label: "Unit cost" },
+  { value: "averageCost", label: "Avg cost" },
   { value: "totalValue", label: "Total value" },
 ];
 

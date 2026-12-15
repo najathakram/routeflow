@@ -73,7 +73,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
     );
 
     await user.type(dialog.getByTestId("void-reason"), "  duplicate of CN-0042  ");
-    await user.click(dialog.getByRole("button", { name: "Void credit note" }));
+    await user.click(dialog.getByRole("button", { name: "Void credit memo" }));
 
     expect(voidMutate).toHaveBeenCalledWith(
       { id: "cn-1", reason: "duplicate of CN-0042" },
@@ -86,7 +86,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
     previewError = true;
     openDialog();
     expect(await screen.findByTestId("void-preview-error")).toHaveAttribute("role", "alert");
-    expect(screen.getByRole("button", { name: "Void credit note" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Void credit memo" })).toBeDisabled();
     previewError = false;
   });
 
@@ -94,7 +94,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
     const user = userEvent.setup();
     openDialog();
     const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "Void credit note" }));
+    await user.click(dialog.getByRole("button", { name: "Void credit memo" }));
     expect(voidMutate).toHaveBeenCalledWith({ id: "cn-1" }, expect.anything());
   });
 
@@ -110,7 +110,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       CREDIT_NOTE_ERROR_COPY[API_ERROR_CODES.CREDIT_NOTE_CREDIT_CONSUMED],
     );
     expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Void credit note" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Void credit memo" })).toBeDisabled();
   });
 
   it.each([[API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED], [undefined]])(
@@ -135,7 +135,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       const user = userEvent.setup();
       openDialog();
       const dialog = within(await screen.findByRole("dialog"));
-      await user.click(dialog.getByRole("button", { name: "Void credit note" }));
+      await user.click(dialog.getByRole("button", { name: "Void credit memo" }));
 
       if (code) {
         // B1660: the return-backed notice and its real exit, not the bare "change it from the return" toast.
@@ -164,10 +164,10 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
     const user = userEvent.setup();
     openDialog();
     const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "Void credit note" }));
+    await user.click(dialog.getByRole("button", { name: "Void credit memo" }));
     expect(
       await screen.findByText(
-        /CN-2026-0007 has been voided\. This credit note was in the September 2026 filing/,
+        /CN-2026-0007 has been voided\. This credit memo was in the September 2026 filing/,
       ),
     ).toBeInTheDocument();
   });
@@ -179,7 +179,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
     const user = userEvent.setup();
     openDialog();
     const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "Void credit note" }));
+    await user.click(dialog.getByRole("button", { name: "Void credit memo" }));
     expect(await screen.findByText("CN-2026-0007 has been voided.")).toBeInTheDocument();
   });
 
@@ -205,7 +205,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       expect(await dialog.findByText(/This credit came from return/)).toBeInTheDocument();
       expect(dialog.getByRole("link", { name: "RET-7" })).toHaveAttribute("href", "/returns/ret-7");
       expect(await dialog.findByRole("button", { name: "Undo" })).toBeEnabled();
-      expect(dialog.queryByRole("button", { name: "Void credit note" })).not.toBeInTheDocument();
+      expect(dialog.queryByRole("button", { name: "Void credit memo" })).not.toBeInTheDocument();
       expect(dialog.queryByTestId("void-reason")).not.toBeInTheDocument();
       expect(dialog.queryByTestId("void-refusal")).not.toBeInTheDocument();
       expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
@@ -242,7 +242,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       expect(await dialog.findByText(/This credit came from return/)).toBeInTheDocument();
       expect(dialog.getByRole("button", { name: "Undo" })).toBeInTheDocument();
       expect(dialog.queryByText(/contact support/i)).not.toBeInTheDocument();
-      expect(dialog.queryByRole("button", { name: "Void credit note" })).not.toBeInTheDocument();
+      expect(dialog.queryByRole("button", { name: "Void credit memo" })).not.toBeInTheDocument();
     });
   });
 });

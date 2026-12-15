@@ -33,6 +33,8 @@ export interface DayCloseTotals {
     tenderKnown: boolean;
     unknownTenderCount: number;
   };
+  /** CASH paid out of this register's drawer against store credit (SA-1552); already inside the expected cash. Absent when none. */
+  creditPayoutCash?: number;
   /** credit-note and advance applications in the window: NOT money in */
   storeCreditUsed: number;
   storeCreditIssued: { count: number; amount: number };

@@ -18,9 +18,11 @@ import {
 } from "./invoice-edit-policy";
 import { issuedEditVerdict, lineChangesOf } from "./issued-edit-verdict";
 import { headerKeysChanged, invoiceHeaderData, type EditedLine } from "./invoice-edit-plan";
+import type { CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
 import { sumConfirmed } from "./payment-predicates";
 import { intakeMoney } from "./invoice-edit-figures";
+import { LINE_NAME_PRODUCT_SELECT } from "./invoice-line-name";
 import {
   assertTaxStateRecomputable,
   countOrderInvoices,
@@ -93,7 +95,10 @@ export async function loadLockedInvoiceForEdit(
     });
   }
   assertInvoiceCurrent(invoice, expectedUpdatedAt, onMissingToken);
-  const storedRows: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: id } });
+  const storedRows: any[] = await tx.invoiceItem.findMany({
+    where: { invoiceId: id },
+    include: { product: { select: LINE_NAME_PRODUCT_SELECT } }, // W-2167: legacyOrderKept sorts on the composed family name
+  });
   const foreign = await tx.$queryRaw<Array<{ n: number }>>`
     SELECT count(*)::int AS n FROM "InvoiceItem"
     WHERE "invoiceId" = ${id} AND "tenantId" IS DISTINCT FROM ${invoice.tenantId ?? null}`;
@@ -273,8 +278,8 @@ export interface IssuedEditCtx {
   consented?: boolean;
   /** Read before the transaction by the items branch (A1-M1); absent on a header-only save, which changes no row. */
   display?: IssuedDisplayInputs;
-  /** C-2: `isCreditLimitCheckEnabled`, resolved before the transaction; false/absent = the raise is not judged. */
-  creditCheck?: boolean;
+  /** C-2: the credit mode (`issuedEditCreditCheck`), resolved before the transaction; false/absent = the raise is not judged. */
+  creditCheck?: CreditCheck;
 }
 
 /** The 409 of a refused issued edit; defined with its messages in `invoice-edit-policy.ts` (writer-free, IF-2p). */
@@ -353,7 +358,7 @@ export async function assertEditableUnderLock(
   const { invoice: inv } = locked;
   await assertSalesNotLockedForEdit(tx, { tenantId: edit.tenantId as string, invoiceId: inv.id });
   await unitAware.assertInvoiceRewriteAllowed(tx, inv);
-  await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal); // C-2: a raise vs the limit
+  await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal, false, true); // C-2: a raise vs the limit
 }
 
 /** B1536: a DRAFT save may not cut a line below what a live credit note or return took (a reverted invoice keeps them). */

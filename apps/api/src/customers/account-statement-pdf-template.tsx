@@ -118,8 +118,52 @@ export function AccountStatementPdfTemplate({
           </View>
         </View>
 
+        {m.creditNote ? (
+          <Text style={{ fontSize: 7, color: GRAY, marginTop: 4 }}>{m.creditNote}</Text>
+        ) : null}
         {m.pastNote ? (
           <Text style={{ fontSize: 7, color: GRAY, marginTop: 4 }}>{m.pastNote}</Text>
+        ) : null}
+
+        {/* W-1989: an activity statement's dated ledger, opening line to closing line */}
+        {m.ledger ? (
+          <>
+            <Text style={styles.sectionTitle}>Account activity</Text>
+            <View style={styles.tableHeader}>
+              <Text style={[styles.tableHeaderText, styles.colDate]}>Date</Text>
+              <Text style={[styles.tableHeaderText, styles.colDescription]}>Activity</Text>
+              <Text style={[styles.tableHeaderText, col.money]}>Amount</Text>
+              <Text style={[styles.tableHeaderText, col.money]}>Balance</Text>
+            </View>
+            <View wrap={false} style={styles.tableRow}>
+              <Text style={[styles.cellText, styles.colDate]} />
+              <Text
+                style={[styles.cellText, styles.colDescription, { fontFamily: "Helvetica-Bold" }]}
+              >
+                {m.ledger.opening.label}
+              </Text>
+              <View style={col.money} />
+              <BoldMoney>{m.ledger.opening.value}</BoldMoney>
+            </View>
+            {m.ledger.rows.map((r, idx) => (
+              <Row key={r.key} idx={idx}>
+                <Text style={[styles.cellText, styles.colDate]}>{r.date}</Text>
+                <Text style={[styles.cellText, styles.colDescription]}>{r.what}</Text>
+                <Text style={[styles.cellTextRight, col.money]}>{r.amount}</Text>
+                <Text style={[styles.cellTextRight, col.money]}>{r.balance}</Text>
+              </Row>
+            ))}
+            <View wrap={false} style={styles.tableRow}>
+              <Text style={[styles.cellText, styles.colDate]} />
+              <Text
+                style={[styles.cellText, styles.colDescription, { fontFamily: "Helvetica-Bold" }]}
+              >
+                {m.ledger.closing.label}
+              </Text>
+              <View style={col.money} />
+              <BoldMoney>{m.ledger.closing.value}</BoldMoney>
+            </View>
+          </>
         ) : null}
 
         {m.sections ? (
@@ -198,6 +242,18 @@ export function AccountStatementPdfTemplate({
             {m.paymentsNote ? (
               <Text style={{ fontSize: 7, color: GRAY, marginTop: 4 }}>{m.paymentsNote}</Text>
             ) : null}
+          </>
+        ) : null}
+        {m.refunds.length > 0 ? (
+          <>
+            <Text style={styles.sectionTitle}>Refunded in the last 30 days</Text>
+            {m.refunds.map((r, idx) => (
+              <Row key={r.key} idx={idx}>
+                <Text style={[styles.cellText, styles.colDate]}>{r.date}</Text>
+                <Text style={[styles.cellText, styles.colDescription]}>{r.what}</Text>
+                <Text style={[styles.cellTextRight, styles.colAmount]}>{r.amount}</Text>
+              </Row>
+            ))}
           </>
         ) : null}
 

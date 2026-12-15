@@ -20,11 +20,11 @@
 - `apps/api/src/common/check-transitions.ts`: `{CheckStatus}`, `CHECK_TRANSITIONS`
 - `apps/api/src/common/claude-api-key.ts`: `CLAUDE_API_KEY_MESSAGE`, `ClaudeApiKey()`, `type AiKeyAuditEntity`, `auditAiKeyChange(prisma, evt)`
 - `apps/api/src/common/common.module.ts`: `CommonModule`
-- `apps/api/src/common/cost-fields.ts`: `interface CostViewerPrincipal`, `maySeeCost(p)`
+- `apps/api/src/common/cost-fields.ts`: `interface CostViewerPrincipal`, `maySeeCost(p)`, `redactPoCharge(charge, costVisible)`, `redactPurchaseOrder(po, costVisible)`, `redactPurchaseOrderPage(page, costVisible)`, `redactMovement(m, costVisible)`, `redactMovementsPage(page, costVisible)`, `COST_NEEDED_FOR_ITEMS`, `costNeededForItems()`, `costNeededForDocument()`
 - `apps/api/src/common/credit-words.ts`: `CREDIT_WORDS_API`
 - `apps/api/src/common/cron-lock.ts`: `CRON_LOCK_FAMILY`, `type LeaderCronOptions`, `LeaderCron(cronTime, name, options)`
 - `apps/api/src/common/csv.ts`: `CSV_BOM`, `FORMULA_LEAD`, `PLAIN_DECIMAL`, `interface CsvCellOptions`, `csvCell(value, options)`, `csvRow(cells)`
-- `apps/api/src/common/db-locks.ts`: `type LockMode`, `LOCK_FAMILIES`, `type LockFamily`, `SHARED_LOCK_FAMILIES`, `ROW_LOCK_ORDER`, `type RowLockTable`, `interface AdvisoryLockOptions`, `type LockResult`, `LockTimeoutError`, `LockUnavailableError`, `_resetLockPoolForTests()`, `withAdvisoryLock(opts, fn)`, `NOWAIT_LOCK_TABLES`, `type NoWaitLockTable`, `isLockUnavailableError(err)`, `lockRowsNoWait(tx, table, ids, reason, tenantId?)`, `concurrentUpdateConflict(reason)`, `withAdvisoryLocks(opts, fn)`, `advisoryXactLock(tx, family, key)`, `advisoryXactLocks(tx, family, keys)`, `tryAdvisoryXactLockShared(tx, family, key)`
+- `apps/api/src/common/db-locks.ts`: `type LockMode`, `LOCK_FAMILIES`, `type LockFamily`, `SHARED_LOCK_FAMILIES`, `ADVISORY_LOCK_ORDER`, `ROW_LOCK_ORDER`, `type RowLockTable`, `interface AdvisoryLockOptions`, `type LockResult`, `LockTimeoutError`, `LockUnavailableError`, `_resetLockPoolForTests()`, `withAdvisoryLock(opts, fn)`, `NOWAIT_LOCK_TABLES`, `type NoWaitLockTable`, `isLockUnavailableError(err)`, `lockRowsNoWait(tx, table, ids, reason, tenantId?)`, `concurrentUpdateConflict(reason)`, `withAdvisoryLocks(opts, fn)`, `advisoryXactLock(tx, family, key)`, `advisoryXactLocks(tx, family, keys)`, `tryAdvisoryXactLockShared(tx, family, key)`
 - `apps/api/src/common/decimal-bounds.constant.ts`: `MAX_DECIMAL_10_2`
 - `apps/api/src/common/derived-jwt-key.ts`: `DERIVED_JWT_LABELS`, `DERIVED_JWT_AUDIENCES`, `type DerivedJwtLabel`, `DERIVED_JWT_KEY_LENGTH`, `DERIVED_JWT_SECRET_MIN_LENGTH`, `derivedJwtKey(label, secret)`
 - `apps/api/src/common/discount-tax-mode.ts`: `interface DiscountModeDoc`, `DISCOUNT_SOURCE_SELECT`, `discountModeOf(doc, from)`, `newDocumentDiscountMode(now)`, `stampDiscountMode(now)`, `withNsfFlag(lines)`
@@ -45,6 +45,7 @@
 - `apps/api/src/common/is-tax-rate-fraction.validator.ts`: `isTaxRateFraction(value)`, `IsTaxRateFraction(validationOptions?)`
 - `apps/api/src/common/is-tenant-time-zone.validator.ts`: `IsTenantTimeZone(options?)`
 - `apps/api/src/common/is-whole-cents.validator.ts`: `IsWholeCents(validationOptions?)`
+- `apps/api/src/common/landed-cost-true-up.ts`: `landedCostTrueUp(db, {…})`
 - `apps/api/src/common/line-ambiguity-warn.ts`: `LINE_GUARD_SITES`, `type LineGuardSite`, `interface RawPackLine`, `warnLineAmbiguity(site, raw, ctx)`, `lineGuardCtx(prisma, user?, site?)`
 - `apps/api/src/common/line-pack-factors.ts`: `type PackFactor`, `interface PackLine`, `needsPackResolution(li)`, `resolvePackFactors(args)`
 - `apps/api/src/common/local-db-bypass-urls.ts`: `NON_LOCAL_DB_URLS`
@@ -79,7 +80,7 @@
 - `apps/api/src/common/shipping.ts`: `interface CarrierOption`, `CARRIERS`, `normalizeCarrier(carrier?)`, `getTrackingUrl(carrier?, trackingNumber?)`, `carrierLabel(carrier?)`
 - `apps/api/src/common/signed-token.ts`: `mintSignedToken(secret)`, `verifySignedToken(token, secret)`, `hashSignedToken(token)`
 - `apps/api/src/common/staff-alert-kinds.ts`: `STAFF_ALERT_KINDS`, `type StaffAlertKind`, `isStaffAlertKind(value)`
-- `apps/api/src/common/staff-only-fields.ts`: `CUSTOMER_ORDER_FIELDS`, `CUSTOMER_ORDER_ITEM_FIELDS`, `CUSTOMER_INVOICE_FIELDS`, `CUSTOMER_INVOICE_ITEM_FIELDS`, `CUSTOMER_PAYMENT_FIELDS`, `interface CustomerOrderOptions`, `isCustomerVisiblePayment(p)`, `CUSTOMER_VISIBLE_PAYMENT_WHERE`, `pickCustomerInvoiceFields(invoice, opts)`, `customerInvoiceList(rows, isCustomer)`, `toCustomerOrder(order, opts)`, `orderFor(user, order, opts)`, `ordersFor(user, rows, opts)`, `invoiceDetailFor(user, detail)`, `pickCustomerOrderFields(order, opts)`
+- `apps/api/src/common/staff-only-fields.ts`: `CUSTOMER_ORDER_FIELDS`, `CUSTOMER_ORDER_ITEM_FIELDS`, `CUSTOMER_INVOICE_FIELDS`, `CUSTOMER_INVOICE_ITEM_FIELDS`, `CUSTOMER_PAYMENT_FIELDS`, `interface CustomerOrderOptions`, `NSF_FEE_VISIBLE_KEY`, `isCustomerVisiblePayment(p)`, `CUSTOMER_VISIBLE_PAYMENT_WHERE`, `pickCustomerInvoiceFields(invoice, opts)`, `customerInvoiceList(rows, isCustomer)`, `toCustomerOrder(order, opts)`, `orderFor(user, order, opts)`, `ordersFor(user, rows, opts)`, `invoiceDetailFor(user, detail)`, `pickCustomerOrderFields(order, opts)`
 - `apps/api/src/common/stock-count-seed-state.ts`: `type StockCountSeedState`, `interface StockCountSeedColumns`, `stockCountSeedState(row)`
 - `apps/api/src/common/stock-tx.ts`: `boundedTenantTx(prisma, fn, opts?)`, `stockTxBounded(prisma, label, fn, opts?)`
 - `apps/api/src/common/tax-rate.ts`: `taxRateFractionFrom(stored)`, `taxRatePercentFrom(stored)`, `configuredTaxRatePercent(prisma)`, `configuredTaxRateFraction(prisma)`, `currentTaxRate(systemConfig)`, `effectiveTaxRateFromTotals(tax, subtotal, isTaxExempt, base)`

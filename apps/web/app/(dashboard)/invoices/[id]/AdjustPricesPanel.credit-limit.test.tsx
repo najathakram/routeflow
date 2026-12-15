@@ -73,6 +73,7 @@ describe("AdjustPricesPanel: a credit-limit refusal (C-2b)", () => {
       exposure: 1030,
     });
     setup();
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "90" } }); // W-2012: Apply needs a change
     apply();
     expect(await screen.findByText("Credit limit exceeded")).toBeInTheDocument();
     expect(screen.getByText("$1,030.00")).toBeInTheDocument();
@@ -95,6 +96,7 @@ describe("AdjustPricesPanel: a credit-limit refusal (C-2b)", () => {
       skipped: ["c"],
     });
     setup();
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "90" } });
     fireEvent.click(screen.getByLabelText(/All invoices for/));
     apply();
     expect(

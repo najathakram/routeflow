@@ -230,6 +230,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "NSF fee line, no product",
   },
+  "invoices/nsf-fee-invoice.ts::billNsfFeeInvoiceInTx": {
+    kind: "exempt",
+    reason:
+      "W-1903: the bounced-check fee invoice's one NSF fee line, no product, no recipe, no components, no order",
+  },
   "estimates/estimates.service.ts::create": {
     kind: "exempt",
     reason: "EstimateItem, not an order/invoice line",

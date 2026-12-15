@@ -525,6 +525,23 @@ describe("VendorBillsService", () => {
           expect.arrayContaining(["prod-clean", "prod-gapped"]),
         );
       });
+
+      it("W-1483: an unplaceable landed-cost charge is no gap; it is listed under landedCostUnplaceable", async () => {
+        inventory.recomputeProductInTx.mockImplementation((_tx: unknown, productId: string) =>
+          Promise.resolve(
+            productId === "prod-gapped"
+              ? { gapDetected: false, stockDrift: 0, landedCostUnplaceable: true }
+              : { gapDetected: false, stockDrift: 0, landedCostUnplaceable: false },
+          ),
+        );
+
+        const result: any = await service.receive("bill-1", undefined, "user-1");
+
+        expect(result.gapsDetected).toEqual([]);
+        expect(result.landedCostUnplaceable).toEqual([
+          { productId: "prod-gapped", name: "Sugar 50lb" },
+        ]);
+      });
     });
 
     it("G3: partial receive applies only the requested quantity and marks PARTIAL", async () => {

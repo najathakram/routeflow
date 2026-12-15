@@ -164,7 +164,10 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     for (const tenantId of tenantIds) {
       const where = { where: { tenantId } };
       await prisma.buyerPaymentRequest.deleteMany(where).catch(swallow);
+      await prisma.customerRefund.deleteMany(where).catch(swallow); // Restrict FKs: before the wallets
       await prisma.invoicePayment.deleteMany(where).catch(swallow);
+      await prisma.creditNote.deleteMany(where).catch(swallow);
+      await prisma.advancePayment.deleteMany(where).catch(swallow);
       await prisma.invoiceWriteOffEvent.deleteMany(where).catch(swallow); // Restrict FK: before the invoices
       await prisma.invoice.deleteMany(where).catch(swallow);
       await prisma.customer.deleteMany(where).catch(swallow);
@@ -349,6 +352,54 @@ describeDb("W-1505 PR1: integrity report new checks (real Postgres)", () => {
     expect(ids).not.toContain(fx.exactReq);
     expect(ids).not.toContain(fx.cardReq);
   }, 150_000);
+
+  it.each([
+    ["creditnote-used-drift", "note"],
+    ["advance-balance-drift", "advance"],
+  ])(
+    "%s (W-2034): a wallet drawn by a payment and a paid refund is clean; a requested refund explains nothing",
+    async (check, kind) => {
+      const t = await seedTenant(`refund-${kind}`);
+      // 100.00 of credit: 30.00 applied to an invoice, 20.00 refunded, so 50.00 is drawn
+      const drawn = async (refundStatus: "PAID" | "REQUESTED") => {
+        const own = { tenantId: t.id, customerId: t.customerId, amount: 100 };
+        const inv = await invoice(t, "SENT", 100);
+        const wallet =
+          kind === "note"
+            ? await prisma.creditNote.create({
+                data: { ...own, amountUsed: 50, creditNoteNumber: inv.invoiceNumber } as any,
+              })
+            : await prisma.advancePayment.create({
+                data: { ...own, balance: 50, method: "CASH" } as any,
+              });
+        const source =
+          kind === "note" ? { creditNoteId: wallet.id } : { advancePaymentId: wallet.id };
+        const method = kind === "note" ? "CREDIT_NOTE" : "ADVANCE";
+        await payment(t, inv.id, 30, undefined, { method, ...source });
+        await prisma.customerRefund.create({
+          data: {
+            ...own,
+            ...source,
+            amount: 20,
+            sourceKind: method,
+            tender: "CASH",
+            status: refundStatus,
+            reason: "w2034 fixture",
+            requestedById: "u-test",
+            requestedAt: new Date(),
+            refundedAt: refundStatus === "PAID" ? new Date() : null,
+          },
+        });
+        return wallet.id;
+      };
+      const paid = await drawn("PAID");
+      const requested = await drawn("REQUESTED");
+      const ids = runReport(t.slug)[check] ?? [];
+      expect(ids).not.toContain(paid);
+      expect(ids).toContain(requested);
+    },
+    150_000,
+  );
 
   it("payment-void-unstamped fires on a VOID row with no reason after a stamped void, clean on an old one", () => {
     const ids = runReport(d.slug)[CHECKS[4]] ?? [];

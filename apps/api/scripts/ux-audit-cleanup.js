@@ -191,6 +191,10 @@ async function main() {
       .filter(Boolean);
     const opUids = [m.adminUserId, m.ownerUserId].filter(Boolean);
 
+    // 0. Refunds: their FKs to everything below are RESTRICT
+    step("0. Refunds");
+    total += await del(pg, "CustomerRefund", "customerId", custIds, "refunds");
+
     // 1. Returns
     step("1. Returns");
     if (returnIds.length) {
@@ -326,9 +330,6 @@ async function main() {
         .catch(() => {});
       await pg
         .query(`DELETE FROM "TenantConfig"       WHERE "tenantId" = $1`, [m.tenantId])
-        .catch(() => {});
-      await pg
-        .query(`DELETE FROM "AuditLog"           WHERE "tenantId" = $1`, [m.tenantId])
         .catch(() => {});
       const t = await pg.query(`DELETE FROM "Tenant" WHERE id = $1 RETURNING id`, [m.tenantId]);
       total += t.rowCount;

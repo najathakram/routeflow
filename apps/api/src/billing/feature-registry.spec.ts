@@ -105,6 +105,20 @@ const EXPECTED_LEGACY_REGISTRY = {
       "SKU exists, the pilot tenant holds it, and the blast-radius report is clean",
     reviewBy: "2027-03-11",
   },
+  landed_cost: {
+    state: "dark",
+    added: "2026-12-14",
+    routes: [
+      "POST /inventory/purchase-orders/:id/charges/:chargeId/post",
+      "POST /inventory/purchase-orders/:id/charges/:chargeId/void",
+    ],
+    grantPath:
+      'Platform Admin → Tenants → [tenant] → add-ons (AddonService.enableAddon writes addonKey "landed_cost")',
+    backfill:
+      "New feature 2026-12-14 (W-1483 P4b-3): nothing posts on master today, so no tenant uses it; " +
+      "gate stays dark until the owner runs the blast-radius report and flips it in a separate diff",
+    reviewBy: "2027-03-14",
+  },
   "email.connected_mailbox": {
     state: "dark",
     added: "2026-09-17",
@@ -253,6 +267,7 @@ describe("FEATURE_REGISTRY (feature grants PR-1)", () => {
     order_delivery: 7,
     developer_mode: 7,
     crm_gohighlevel: 12,
+    landed_cost: 2,
   };
   const REQUIRE_PLAN_FLAG_MIN_SITES: Record<string, number> = {
     "flag.msrp": 1,

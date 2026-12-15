@@ -19,6 +19,9 @@
 - `apps/api/src/vendor-bills/dto/update-vendor-bill.dto.ts`: `UpdateVendorBillDto`
 - `apps/api/src/vendor-bills/invoice-scan.fingerprint.ts`: `{normalizeInvoiceNumber}`, `interface FingerprintLine`, `hashFile(buffers)`, `lineFingerprint(lines, total?)`
 - `apps/api/src/vendor-bills/pack-size-gate.ts`: `isPackSizeGateEnforced(env)`, `interface PackSizeUnknownLine`, `interface PackSizeGateLine`, `findPackSizeUnknownLines(lines)`, `type PackSizeGateContext`, `assertPackSizeKnownOrLog(logger, tenantId, lines, acknowledged, context)`
+- `apps/api/src/vendor-bills/payables-reader.ts`: `PAYABLES_ROWS_WARN`, `interface PayablesScope`, `payablesSql(t)`, `readPayables(db, scope)`
+- `apps/api/src/vendor-bills/payables.controller.ts`: `PayablesController{getApAging()}`
+  - routes: `GET /bookkeeping/reports/ap-aging getApAging`
 - `apps/api/src/vendor-bills/po-bill-match.ts`: `PO_LINE_TOLERANCE`, `interface PoLineLike`, `interface BillLinePieces`, `type PoMatchReason`, `interface PoMatchViolation`, `findPoMatchViolations(poItems, billLines)`, `assertBillWithinPo(poNumber, poItems, billLines)`
 - `apps/api/src/vendor-bills/po-reconciliation.ts`: `loadPoReconciliation(prisma, poId)`
 - `apps/api/src/vendor-bills/product-matcher.ts`: `interface CatalogProduct`, `interface MatchCandidate`, `interface LineMatch`, `composedProductName(p)`, `normalizeForMatch(s)`, `buildTokenWeights(products)`, `matchLine(raw, scannedSku, products, weights)`

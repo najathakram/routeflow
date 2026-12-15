@@ -14,7 +14,7 @@ describe("undoAmendedPeriodNote: SA-839 §3, a cancelled return / voided note th
   });
 
   it("null when nothing filed was corrected", () => {
-    expect(undoAmendedPeriodNote(null, "credit note")).toBeNull();
+    expect(undoAmendedPeriodNote(null, "credit memo")).toBeNull();
     expect(undoAmendedPeriodNote(undefined, "return")).toBeNull();
   });
 });

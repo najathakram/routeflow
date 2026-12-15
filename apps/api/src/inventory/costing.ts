@@ -27,7 +27,7 @@ export function costDecimal(n: Prisma.Decimal | number | string): Prisma.Decimal
 /**
  * Weighted average after receiving `qty` units at `unitCost`:
  * `(currentStock × currentAvg + qty × unitCost) / (currentStock + qty)`.
- * Zero/negative stock resets the average to the incoming unit cost.
+ * Zero/negative stock, or an unknown (null) average, resets the average to the incoming unit cost.
  */
 export function nextAverageCost(
   currentStock: Prisma.Decimal,
@@ -35,9 +35,28 @@ export function nextAverageCost(
   qty: Prisma.Decimal,
   unitCost: Prisma.Decimal,
 ): Prisma.Decimal {
-  if (currentStock.lte(0)) return costDecimal(unitCost);
-  const avg = currentAvg ?? new Prisma.Decimal(0);
-  return costDecimal(currentStock.mul(avg).add(qty.mul(unitCost)).div(currentStock.add(qty)));
+  if (currentStock.lte(0) || currentAvg == null) return costDecimal(unitCost);
+  return costDecimal(
+    currentStock.mul(currentAvg).add(qty.mul(unitCost)).div(currentStock.add(qty)),
+  );
+}
+
+/**
+ * W-1483 (SA-1540 §3.3): the average after capitalising a dollar `value` (a landed-cost charge) into
+ * the `currentStock` on hand: `(currentStock × currentAvg + value) / currentStock`, 4dp. The value is
+ * already cents (from pricing); there is no per-piece delta. `null` when the charge has nothing to sit
+ * on: no stock (<= 0) or an UNKNOWN average (null means unknown, never 0), or (SA-1540 A3 D3) a negative
+ * value that would take the average below 0. The caller refuses; it never drops the cents and never invents
+ * a cost (the reversal writer floors the value BEFORE the write, `floorLandedReversal`).
+ */
+export function capitaliseIntoAverage(
+  currentStock: Prisma.Decimal,
+  currentAvg: Prisma.Decimal | null,
+  value: Prisma.Decimal,
+): Prisma.Decimal | null {
+  if (currentStock.lte(0) || currentAvg == null) return null;
+  const next = costDecimal(currentStock.mul(currentAvg).add(value).div(currentStock));
+  return next.lt(0) ? null : next;
 }
 
 /**

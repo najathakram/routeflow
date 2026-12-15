@@ -1126,6 +1126,7 @@ export function EditableLineItems({
       {items.map((item) => (
         <div
           key={item.id}
+          data-line-id={item.id}
           ref={(el) => {
             if (el) rowRefs.current.set(item.id, el);
             else rowRefs.current.delete(item.id);

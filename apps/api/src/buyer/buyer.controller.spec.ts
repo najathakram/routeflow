@@ -67,7 +67,7 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
   };
   let prisma: ReturnType<typeof createMockPrisma>;
   let systemConfigService: { getRemittanceConfig: jest.Mock };
-  let customersService: { getStatementForOperator: jest.Mock };
+  let customersService: { getStatementForOperator: jest.Mock; getRecentRefunds: jest.Mock };
 
   beforeEach(async () => {
     ordersService = {
@@ -101,6 +101,7 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
     };
     customersService = {
       getStatementForOperator: jest.fn().mockResolvedValue({ outstandingAmount: 0 }),
+      getRecentRefunds: jest.fn().mockResolvedValue([]),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -173,6 +174,14 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
     const args = customersService.getStatementForOperator.mock.calls[0];
     expect(args).toEqual(["cust-abc"]);
     expect(args).toHaveLength(1);
+  });
+
+  it("getStatement: carries the refund lines of this customer (owner Q4, no staff name)", async () => {
+    const line = { date: "2026-12-14", amount: 40, tender: "CHECK", reference: "1042" };
+    customersService.getRecentRefunds.mockResolvedValue([line]);
+    const res: any = await controller.getStatement(MOCK_CTX as any);
+    expect(customersService.getRecentRefunds).toHaveBeenCalledWith("cust-abc");
+    expect(res.recentRefunds).toEqual([line]);
   });
 
   // SA-1221 M1: the buyer route wraps the operator result in toBuyerStatement; unwiring it leaves the staff $300 tile.
@@ -411,6 +420,48 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
       nsfFeeAmount: 25,
       paidAt: "2026-07-01T00:00:00.000Z",
     });
+  });
+
+  it("getPayments: a bounced payment whose fee invoice is VOID, DRAFT or missing shows no fee note", async () => {
+    const bounced = (id: string, feeInvoiceId: string | null) => ({
+      id,
+      invoiceId: "inv-1",
+      invoice: { invoiceNumber: "INV-1001" },
+      amount: "40",
+      method: "CHECK",
+      status: "VOID",
+      checkStatus: "BOUNCED",
+      nsfFeeAmount: "25",
+      nsfFeeInvoiceId: feeInvoiceId,
+      paidAt: new Date("2026-07-01T00:00:00.000Z"),
+    });
+    const ids = ["void", "draft", "gone", "sent", "partial", "overdue", "paid"];
+    (prisma.invoicePayment.findMany as jest.Mock).mockResolvedValue([
+      ...ids.map((k) => bounced(`pay-${k}`, `fee-${k}`)),
+      bounced("pay-inline", null),
+    ]);
+    (prisma.invoicePayment.count as jest.Mock).mockResolvedValue(8);
+    (prisma.invoice.findMany as jest.Mock).mockResolvedValue(
+      ["void", "draft", "sent", "partial", "overdue", "paid"].map((k) => ({
+        id: `fee-${k}`,
+        status: k.toUpperCase(),
+      })), // "gone" has no row
+    );
+
+    const result = await controller.getPayments(MOCK_CTX as any);
+
+    expect(Object.fromEntries(result.data.map((p) => [p.id, p.nsfFeeAmount]))).toEqual({
+      "pay-void": null,
+      "pay-draft": null,
+      "pay-gone": null,
+      "pay-sent": 25,
+      "pay-partial": 25,
+      "pay-overdue": 25,
+      "pay-paid": 25,
+      "pay-inline": 25, // guard: an unlinked in-invoice fee reads as today
+    });
+    expect(prisma.invoice.findMany).toHaveBeenCalledTimes(1); // one read by ids for the page, never per row
+    expect(Object.keys(result.data[0])).not.toContain("nsfFeeInvoiceId");
   });
 
   it("getPayments: paginates — page 2 skips 20 and computes totalPages", async () => {

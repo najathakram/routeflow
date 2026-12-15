@@ -38,6 +38,7 @@ import { SellingRestrictionsModule } from "../selling-restrictions/selling-restr
 import { SystemConfigModule } from "../system-config/system-config.module";
 import { PolicyModule } from "../policy/policy.module";
 import { StatementViewService } from "./statement-view";
+import { CollectionsModule } from "../collections/collections.module";
 
 @Module({
   imports: [
@@ -54,6 +55,8 @@ import { StatementViewService } from "./statement-view";
     SystemConfigModule,
     // W-1475 PR-A: StatementViewService resolves `invoicing.statementGrouping`. PolicyModule imports nothing back.
     PolicyModule,
+    // W-1986: a delivered statement email is logged as a contact. CollectionsModule imports only PolicyModule.
+    CollectionsModule,
   ],
   controllers: [
     CustomersController,

@@ -35,9 +35,9 @@ function newKey(): string {
 }
 
 /**
- * #2648 / SA-535(c): Edit a credit note. Reason and expiry are a plain in-place save (PATCH).
+ * #2648 / SA-535(c): Edit a credit memo. Reason and expiry are a plain in-place save (PATCH).
  * Changing the amount, or a line's amount on a line-linked note, is never in place: it confirms
- * "This voids CN-X and issues a new credit note" (plus what it un-applies, from void-preview),
+ * "This voids CN-X and issues a new credit memo" (plus what it un-applies, from void-preview),
  * then reissues and opens the new note.
  */
 export function EditCreditNoteModal({
@@ -119,12 +119,12 @@ export function EditCreditNoteModal({
       },
       {
         onSuccess: () => {
-          toast({ title: "Credit note updated", variant: "success" });
+          toast({ title: "Credit memo updated", variant: "success" });
           onClose();
         },
         onError: (err) =>
           toast({
-            title: "Couldn't save the credit note",
+            title: "Couldn't save the credit memo",
             description: creditNoteErrorCopy(err, "Please try again."),
             variant: "error",
           }),
@@ -153,7 +153,7 @@ export function EditCreditNoteModal({
         onSuccess: (res) => {
           toast({
             title: `${res.voided.creditNoteNumber} replaced by ${res.creditNote.creditNoteNumber}`,
-            description: "The new credit note is not applied to any invoice yet.",
+            description: "The new credit memo is not applied to any invoice yet.",
             variant: "success",
           });
           onClose();
@@ -221,7 +221,7 @@ export function EditCreditNoteModal({
       >
         <div className="space-y-3 text-sm text-navy">
           <p data-testid="reissue-confirm-text">
-            This voids {note.creditNoteNumber} and issues a new credit note for{" "}
+            This voids {note.creditNoteNumber} and issues a new credit memo for{" "}
             <span className="font-semibold">{fmt(newAmount)}</span>
             {unapply.length > 0 && (
               <>
@@ -238,7 +238,7 @@ export function EditCreditNoteModal({
             .
           </p>
           <p className="text-navy/70">
-            The new credit note starts unapplied. Apply it again where it belongs.
+            The new credit memo starts unapplied. Apply it again where it belongs.
           </p>
           {preview.isError && (
             <p role="alert" data-testid="reissue-preview-error" className="text-danger">
@@ -315,7 +315,7 @@ export function EditCreditNoteModal({
         )}
         {moneyChanged && (
           <p className="text-xs text-navy/70">
-            Changing the amount voids {note.creditNoteNumber} and issues a new credit note.
+            Changing the amount voids {note.creditNoteNumber} and issues a new credit memo.
           </p>
         )}
         <div className="flex flex-col gap-1">

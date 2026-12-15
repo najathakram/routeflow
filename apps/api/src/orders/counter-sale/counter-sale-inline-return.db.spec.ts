@@ -54,6 +54,7 @@ import { InlineReturnsQuoteService } from "../../returns/inline-returns-quote.se
 import { InlineReturnsService } from "../../returns/inline-returns.service";
 import { entitlementAuthorityFromEntitlements } from "../../testing/entitlement-authority-provider";
 import { OrdersService } from "../orders.service";
+import { PolicyService } from "../../policy/policy.service";
 import type { AuditService } from "../../audit/audit.service";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import type { CounterSaleDto } from "./counter-sale.dto";
@@ -216,6 +217,7 @@ describeDb("W-863 — a counter sale with an inline return, the real chain on Po
       logger: new Logger(OrdersService.name),
       invoicesService: invoices,
       inlineReturns: inlineSvc,
+      policies: new PolicyService(prisma),
     }) as OrdersService;
     service = new CounterSaleService(
       orders,
@@ -280,8 +282,14 @@ describeDb("W-863 — a counter sale with an inline return, the real chain on Po
         },
       })
     ).id;
-    await raw.systemConfig.create({
-      data: { tenantId, key: "credit_limit.enforce_new_orders", value: "true" },
+    await raw.policyValue.create({
+      data: {
+        tenantId,
+        key: "credit.limitMode",
+        scopeType: "TENANT",
+        value: "block",
+        reason: "counter-sale-inline-return.db.spec",
+      },
     });
   }, 180_000);
 

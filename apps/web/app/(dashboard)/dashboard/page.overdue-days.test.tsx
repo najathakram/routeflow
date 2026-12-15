@@ -48,6 +48,8 @@ jest.mock("@/lib/api/invoices", () => ({
           dueDate: "2026-11-10T00:00:00.000Z",
           total: 100,
           balanceDue: 100,
+          status: "SENT",
+          isOverdue: true,
           customer: { businessName: "Acme Foods" },
         },
       ],
@@ -99,8 +101,8 @@ beforeEach(() => {
 });
 afterEach(() => jest.useRealTimers());
 
-it("BF-5: due the 10th, 8 pm on the 11th in Chicago reads 1d overdue", async () => {
+it("BF-5: due the 10th, 8 pm on the 11th in Chicago reads Overdue by 1 day", async () => {
   renderWithProviders(<DashboardPage />);
-  expect((await screen.findByText(/[0-9]+d overdue/)).textContent).toBe("1d overdue");
-  expect(screen.queryByText("2d overdue")).toBeNull();
+  expect(await screen.findByText("Sent · Overdue by 1 day")).toBeInTheDocument();
+  expect(screen.queryByText(/Overdue by 2 days/)).toBeNull();
 });

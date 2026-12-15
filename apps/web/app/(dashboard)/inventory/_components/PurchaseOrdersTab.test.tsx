@@ -454,7 +454,12 @@ describe("CreatePOModal", () => {
   it("submits a boxed line as piece qty + per-piece cost", () => {
     const onClose = jest.fn();
     const { container } = render(
-      <CreatePOModal suppliers={[supplier]} products={products} onClose={onClose} />,
+      <CreatePOModal
+        suppliers={[supplier]}
+        products={products}
+        onClose={onClose}
+        defaultSupplierId="s1"
+      />,
     );
     const selects = container.querySelectorAll("select");
     fireEvent.change(selects[1], { target: { value: "p2" } });
@@ -464,7 +469,7 @@ describe("CreatePOModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create PO" }));
     expect(createMutate).toHaveBeenCalledWith(
       {
-        supplierId: undefined,
+        supplierId: "s1",
         expectedDate: undefined,
         items: [{ productId: "p2", packSize: 12, caseCost: 24, cases: 2, loosePieces: 3 }],
         notes: undefined,
@@ -474,9 +479,60 @@ describe("CreatePOModal", () => {
   });
 
   it("warns and does not submit with no valid line", () => {
-    render(<CreatePOModal suppliers={[supplier]} products={products} onClose={jest.fn()} />);
+    render(
+      <CreatePOModal
+        suppliers={[supplier]}
+        products={products}
+        onClose={jest.fn()}
+        defaultSupplierId="s1"
+      />,
+    );
     fireEvent.click(screen.getByRole("button", { name: "Create PO" }));
     expect(createMutate).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Validation" }));
+  });
+});
+
+describe("purchase order list follows the shared cost rule", () => {
+  const widget = {
+    id: "i1",
+    productId: "p1",
+    product: { id: "p1", name: "Widget", unit: "ea" },
+    qtyOrdered: "20",
+    qtyReceived: "0",
+  };
+  const hiddenPo = po({
+    id: "h",
+    poNumber: "PO-H",
+    status: "DRAFT",
+    totalAmount: null,
+    costVisible: false,
+    items: [{ ...widget, unitCost: null, totalCost: null } as never],
+  });
+
+  it("a hidden total reads a dash, never $0.00, and Send to supplier is not offered", () => {
+    listData = { data: [hiddenPo] };
+    render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
+    const row = screen.getByText("PO-H").closest("tr") as HTMLElement;
+    expect(within(row).getByText("Cost hidden")).toBeInTheDocument();
+    expect(row.textContent).not.toMatch(/\$/);
+    expect(within(row).queryByTitle("Send to supplier")).toBeNull();
+  });
+
+  it("the expanded row shows the lines with dashes for cost and subtotal", () => {
+    listData = { data: [hiddenPo] };
+    detailById.h = hiddenPo;
+    render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
+    fireEvent.click(screen.getByTitle("View details"));
+    expect(screen.getAllByText("Cost hidden")).toHaveLength(3); // total + cost + subtotal
+    expect(document.body.textContent).not.toMatch(/\$0\.00|\$NaN/);
+    expect(screen.queryByRole("button", { name: /Send to supplier/ })).toBeNull();
+  });
+
+  it("costVisible true or absent: the total and lines are unchanged", () => {
+    listData = { data: [po({ id: "v", poNumber: "PO-V", costVisible: true })] };
+    render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
+    expect(screen.getByText("$120.00")).toBeInTheDocument();
+    expect(screen.queryByText("Cost hidden")).toBeNull();
   });
 });

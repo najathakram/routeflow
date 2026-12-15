@@ -42,6 +42,7 @@ import { EntitlementsService } from "../billing/entitlements.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
+import { PolicyService } from "../policy/policy.service";
 
 describe("InvoicesService — C-2 credit gate on send (Lens fix 1)", () => {
   let service: InvoicesService;
@@ -84,6 +85,7 @@ describe("InvoicesService — C-2 credit gate on send (Lens fix 1)", () => {
     syncOrderInvoices: jest.fn().mockResolvedValue(undefined),
     removeInvoiceCommission: jest.fn().mockResolvedValue(undefined),
   };
+  const mockPolicies = { resolve: jest.fn().mockResolvedValue(null) };
   const mockNumbering = { reserveNext: jest.fn().mockResolvedValue("INV-2026-0001") };
 
   beforeEach(async () => {
@@ -129,6 +131,7 @@ describe("InvoicesService — C-2 credit gate on send (Lens fix 1)", () => {
         { provide: EntitlementsService, useValue: mockEntitlements },
         { provide: CommissionEngineService, useValue: mockCommissionEngine },
         { provide: NumberingService, useValue: mockNumbering },
+        { provide: PolicyService, useValue: mockPolicies },
       ],
     }).compile();
 
@@ -149,8 +152,8 @@ describe("InvoicesService — C-2 credit gate on send (Lens fix 1)", () => {
   };
   const STAFF = { sub: "u-1", role: "OPERATOR", tenantId: "test-tenant" } as any;
 
-  function overLimit(mode = "true") {
-    prisma.systemConfig.findFirst.mockResolvedValue({ value: mode });
+  function overLimit(mode = "block") {
+    mockPolicies.resolve.mockResolvedValue(mode); // W-1963: credit.limitMode (the old SystemConfig switch is retired)
     prisma.customer.findFirst.mockResolvedValue({ creditLimit: 1000 });
     prisma.invoice.findUnique.mockResolvedValue(DRAFT);
     prisma.invoice.findFirst.mockResolvedValue(DRAFT);

@@ -293,7 +293,8 @@ describe("credit-exposure coverage (D6 / B462, L-119)", () => {
         "assertCreditForProjectedOrder",
       ]) {
         const method = methodNamed(sf, name);
-        expect({ name, calls: callsFunction(method, "assertWithinCreditLimit") }).toEqual({
+        // W-1963 C1b: the service reaches the guard ONLY through the one judge (credit-sites.ts).
+        expect({ name, calls: callsFunction(method, "judgeCreditAt") }).toEqual({
           name,
           calls: true,
         });

@@ -72,6 +72,7 @@ import {
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "@/lib/api-client";
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { useInvoiceSettings, useUpdateInvoiceSettings } from "@/lib/api/invoices";
 import { useTenant } from "@/components/tenant-provider";
 import { BRAND_MARK_SRC } from "@/components/brand";
@@ -89,6 +90,7 @@ import { changePassword, setPassword } from "@/lib/auth";
 import { RegulatedSettingsTab } from "./_components/RegulatedSettingsTab";
 import { NotificationsSettingsTab } from "./_components/NotificationsSettingsTab";
 import { PackingSlipCard } from "./_components/PackingSlipCard";
+import { InvoicingPolicyCards } from "./_components/InvoicingPolicyCards";
 import { SettingsHub } from "./_components/SettingsHub";
 import { SendingDomainCard } from "./_components/SendingDomainCard";
 import { MailboxCard } from "./_components/MailboxCard";
@@ -98,9 +100,6 @@ import { InvoiceLayoutCard } from "./_components/InvoiceLayoutCard";
 import { InvoiceNumberingCard } from "./_components/InvoiceNumberingCard";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
-import { CreditAutoApplyCard } from "./_components/CreditAutoApplyCard";
-import { InvoiceStartModeCard } from "./_components/InvoiceStartModeCard";
-import { InvoiceCcCard } from "./_components/InvoiceCcCard"; // IF-8b
 import GoHighLevelSettingsTab from "./_components/GoHighLevelSettingsTab";
 import { FulfillmentSettingsTab } from "./_components/FulfillmentSettingsTab";
 import { useFulfilmentSettings } from "@/lib/api/fulfilment-settings";
@@ -964,6 +963,9 @@ function EditUserModal({
           )}
         </div>
       )}
+
+      {/* W-1504 PR-8b: this person's History (admin only, like GET /audit/history for a User). */}
+      {isAdmin && user && <AuditHistoryPanel entityType="User" entityId={user.id} />}
     </Modal>
   );
 }
@@ -2937,10 +2939,7 @@ function InvoicingTab() {
         disabled={isLoading || updateSettings.isPending}
       />
       <InvoiceNumberingCard />
-      {canSetStartMode && <InvoiceStartModeCard />}
-      {canSetStartMode && <InvoiceCcCard />}{" "}
-      {/* IF-8b: the api takes the list from a tenant admin only */}
-      <CreditAutoApplyCard />
+      <InvoicingPolicyCards isAdmin={canSetStartMode} />
       <Card title="Invoice defaults">
         <div className="space-y-4">
           <div>

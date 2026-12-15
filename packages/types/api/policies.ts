@@ -9,6 +9,24 @@ import type { SettingEditableBy } from "./settings-registry";
 
 export type PolicyKindValue = "enum" | "money" | "set";
 
+/**
+ * W-1963: how a business's credit limit is applied (`credit.limitMode`). An app enum, not a Prisma enum. Nothing stored (null)
+ * is "unset" and means exactly today; it is never "off". The API keeps a literal copy (it cannot import this at runtime),
+ * pinned equal by policy-registry.spec.ts.
+ */
+export const CREDIT_LIMIT_MODE_VALUES = ["off", "watch", "block"] as const;
+export type CreditLimitMode = (typeof CREDIT_LIMIT_MODE_VALUES)[number];
+
+/**
+ * W-1963 C2: the `credit` block a saved write answers with under Watch when it took the customer over their limit. One
+ * definition for the API and every client; shown to office staff only, so a client that does not get it shows nothing.
+ */
+export interface CreditWatchBlock {
+  state: "over";
+  limit: number;
+  counted: number;
+}
+
 /** A policy value as stored/served: an enum string, a money number (or null), or a set array. */
 export type PolicyJsonValue = string | number | null | string[];
 

@@ -14,6 +14,7 @@
 - `apps/web/components/BillingShellBanner.tsx`: `BillingStripReserve({…})`, `BillingShellBanner({…})`
 - `apps/web/components/BlockedLinesDialog.tsx`: `BlockedLinesDialog({…})`
 - `apps/web/components/BulkDeleteSkipReport.tsx`: `interface SkippedProduct`, `skipCopy(code)`, `BulkDeleteSkipReport({…})`
+- `apps/web/components/BulkSetCostModal.tsx`: `BulkSetCostModal({…})`
 - `apps/web/components/CartMovableList.tsx`: `CartMovableList({…})`
 - `apps/web/components/CartRowMove.tsx`: `useCartRowMove(moveId)`
 - `apps/web/components/CasesPiecesInput.tsx`: `useLooseUnitsToggle(pieces)`, `interface CasesPiecesInputProps`, `CasesPiecesInput({…})`
@@ -23,6 +24,7 @@
 - `apps/web/components/ComponentSubLines.tsx`: `ComponentSubLines({…})`
 - `apps/web/components/ConfirmDialog.tsx`: `interface ConfirmDialogProps`, `ConfirmDialog({…})`
 - `apps/web/components/CopyButton.tsx`: `CopyButton({…})`
+- `apps/web/components/CostPerBox.tsx`: `CostPerBox({…})`, `avgCostText(value, unitsPerBox?, short)`
 - `apps/web/components/CreditLimitGuardDialog.tsx`: `CreditLimitGuardDialog({…})`, `useCreditLimitGuard(customerId?)`
 - `apps/web/components/CreditRefusalRecordPayment.tsx`: `CreditRefusalRecordPayment({…})`
 - `apps/web/components/CustomerAccountStrip.tsx`: `ACCOUNT_STRIP_FAILED_COPY`, `CustomerAccountStrip({…})`
@@ -37,6 +39,7 @@
 - `apps/web/components/GoogleMapsGate.tsx`: `MapsApiGate({…})`, `MapErrorBoundary`
 - `apps/web/components/GroupAsVariantsModal.tsx`: `GroupAsVariantsModal({…})`
 - `apps/web/components/HandOverStamp.tsx`: `HandOverStamp({…})`
+- `apps/web/components/HiddenCost.tsx`: `HiddenCost()`
 - `apps/web/components/InlineCreateProductModal.tsx`: `type FormDraft`, `NEW_ITEM_PRICE_CHECK`, `SELL_PRICE_LABEL`, `InlineCreateProductModal({…})`
 - `apps/web/components/InlineCreateSupplierModal.tsx`: `InlineCreateSupplierModal({…})`
 - `apps/web/components/InvoiceAccountRows.tsx`: `InvoiceAccountRows({…})`
@@ -95,6 +98,7 @@
 - `apps/web/components/RunSettlementForm.tsx`: `type RunSettlementMode`, `parseCount(raw)`, `RunSettlementForm({…})`
 - `apps/web/components/ScanCreateModeSelector.tsx`: `ScanCreateModeSelector({…})`
 - `apps/web/components/ScanInvoiceModal.tsx`: `ScanInvoiceModal({…})`
+- `apps/web/components/ScanLineUnitToggle.tsx`: `ScanLineUnitToggle({…})`
 - `apps/web/components/SearchableProductPicker.tsx`: `SearchableProductPicker({…})`
 - `apps/web/components/SelectionBar.tsx`: `SelectionBar({…})`, `SelectionBarSpacer({…})`
 - `apps/web/components/SellerUnavailableLine.tsx`: `{sellerUnavailableCopy}`, `useSellerAcceptingOrders()`, `SellerUnavailableLine({…})`

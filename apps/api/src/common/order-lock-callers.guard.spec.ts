@@ -13,6 +13,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ROW_LOCK_ORDER } from "./db-locks";
+import { CREDIT_SITES } from "../orders/credit-sites";
 import { findCalls, scanSource, type CallSite } from "../testing/source-scan";
 
 const SRC = path.join(__dirname, "..");
@@ -688,12 +689,13 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
   // W-757 removed the last entry: restoreCreditFromPaymentInTx now takes its payment's Order -> Invoice first.
   const KNOWN_INVERSE: Record<string, string> = {};
 
-  it("the order is the one constant: Return -> Order -> Invoice -> CreditNote -> VendorBill -> PurchaseOrder", () => {
+  it("the order is the one constant: Return -> Order -> Invoice -> CreditNote -> AdvancePayment -> VendorBill -> PurchaseOrder", () => {
     expect([...ROW_LOCK_ORDER]).toEqual([
       "Return",
       "Order",
       "Invoice",
       "CreditNote",
+      "AdvancePayment", // SA-1552 PR1: a credit payout locks the one advance row (FOR UPDATE) after any note
       "VendorBill", // W-1483 P4a-2: a bill-backed charge locks the bill, then the PO
       "PurchaseOrder",
     ]);
@@ -809,5 +811,144 @@ describe("B1659 B-15 (R4): provenance is written only under the order's locks, n
         (s) => !s.startsWith("invoices/invoice-line-relink"),
       ),
     ).toEqual(["invoices/update-from-order.ts#write"]);
+  });
+});
+
+/**
+ * W-1963 C3: the customer-credit lock. Every site that takes it is named with its form, and a holder of the session form never
+ * takes the xact form of the same key (they conflict: the same transaction could never get it).
+ */
+describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
+  /** `lockCreditInTx` (the xact form): who takes it, and where in the transaction. */
+  const XACT_CALLERS: Record<string, string> = {
+    "orders/credit-sites.ts#judgeCreditUnderLock": "lock, then judge on the same tx (L-301)",
+    "orders/orders.service.ts#updateOrderItems":
+      "READ COMMITTED edit: inside dl.lockFirst, after the returns locks and before the void and the Order row",
+    "orders/orders.service.ts#approveChangeRequestAtStop":
+      "READ COMMITTED at-door change: before the Order row lock",
+  };
+  /** `judgeCreditUnderLock`: reached only through the hold the gate hands a create. */
+  const JUDGE_CALLERS: Record<string, string> = {
+    "orders/credit-sites.ts#creditHoldOf":
+      "CreditHold.inTx: create() runs it as the tx's lock after the returns lock",
+  };
+  /** `underCreditSession` (the session form): around a Serializable attempt loop. */
+  const SESSION_CALLERS: Record<string, string> = {
+    "orders/credit-sites.ts#creditHoldOf": "CreditHold.session: draft promotion",
+    "invoices/invoice-credit-gate.ts#holdSend": "plain-invoice send (markSent)",
+  };
+  /** `underCreditAfterDelivery`: the session form after the email went (never refuses for credit). */
+  const AFTER_CALLERS: Record<string, string> = {
+    "invoices/invoice-credit-gate.ts#holdSend": "plain-invoice send after the email (markSent)",
+  };
+  /** Every take site of the credit site table and what the lock does for it. A new take site fails here until classified. */
+  const TAKE_SITES: Record<string, string> = {
+    "order.create": "xact, through the hold the gate hands create()",
+    "order.promote": "session, through the hold the gate hands changeStatus()",
+    "invoice.issue": "session, holdSendCredit around markSent (send and sendEmail)",
+    "order.edit": "xact, updateOrderItems inside dl.lockFirst",
+    "order.atDoorChange": "xact, approveChangeRequestAtStop before the Order row",
+    "invoice.raise":
+      "not wired: judged under the Order and Invoice row locks of the invoice edit, so taking customer-credit there would invert the lock order; needs a session lock around that edit (board item W-2009, which blocks C4)",
+  };
+
+  it("every call site of each form is classified, and none is stale", () => {
+    // a function's own declaration is not a caller
+    const callers = (fn: string) => callSites(fn).filter((c) => !c.endsWith(`#${fn}`));
+    expect(callers("lockCreditInTx")).toEqual(Object.keys(XACT_CALLERS).sort());
+    expect(callers("judgeCreditUnderLock")).toEqual(Object.keys(JUDGE_CALLERS).sort());
+    expect(callers("underCreditSession")).toEqual(Object.keys(SESSION_CALLERS).sort());
+    expect(callers("underCreditAfterDelivery")).toEqual(Object.keys(AFTER_CALLERS).sort());
+  });
+
+  it("every take site of the credit site table is classified", () => {
+    const takes = Object.entries(CREDIT_SITES)
+      .filter(([, row]) => row.kind === "take")
+      .map(([name]) => name)
+      .sort();
+    expect(takes).toEqual(Object.keys(TAKE_SITES).sort());
+  });
+
+  it("a holder of the session form never takes the xact form of the same key", () => {
+    const gate = strip(fs.readFileSync(path.join(SRC, "invoices/invoice-credit-gate.ts"), "utf8"));
+    expect(gate).not.toMatch(/lockCreditInTx\(|judgeCreditUnderLock\(|\.inTx\(/);
+    // changeStatus (the promotion) and send (the invoice) hold the session form: neither takes the xact form
+    for (const [rel, head] of [
+      ["orders/orders.service.ts", "async changeStatus("],
+      ["invoices/invoices.service.ts", "async send("],
+    ]) {
+      const src = strip(fs.readFileSync(path.join(SRC, rel), "utf8"));
+      const start = src.indexOf(head);
+      expect(start).toBeGreaterThan(-1);
+      const rest = src.slice(start + head.length);
+      const end = rest.search(/\n {2}(?:private |public )?async \w+\(/);
+      expect(rest.slice(0, end)).not.toMatch(/lockCreditInTx\(|judgeCreditUnderLock\(|\.inTx\(/);
+    }
+    // the session form itself never takes the xact form
+    const sites = strip(fs.readFileSync(path.join(SRC, "orders/credit-sites.ts"), "utf8"));
+    for (const fn of ["underCreditSession", "underCreditAfterDelivery"]) {
+      const from = sites.indexOf(
+        `export ${fn === "underCreditSession" ? "async " : ""}function ${fn}`,
+      );
+      expect(from).toBeGreaterThan(-1);
+      const body = sites.slice(from, sites.indexOf("\n}\n", from));
+      expect(body).not.toMatch(/advisoryXactLock\(|lockCreditInTx\(|judgeCreditUnderLock\(/);
+    }
+  });
+
+  it("deliverEmail judges before the email and never refuses after it", () => {
+    const src = strip(fs.readFileSync(path.join(SRC, "invoices/invoices.service.ts"), "utf8"));
+    const from = src.indexOf("private async deliverEmail(");
+    const body = src.slice(from, src.indexOf("\n  }\n", from));
+    const gate = body.indexOf("credit.gateEmailSend(");
+    const send = body.indexOf("emailService.sendInvoice(");
+    const after = body.indexOf("credit.holdSendCredit(");
+    expect(gate).toBeGreaterThan(-1);
+    expect(send).toBeGreaterThan(gate); // the late judge sits before the transport ...
+    expect(after).toBeGreaterThan(send); // ... and the hold around markSent only after it
+    expect(body.slice(after, after + 400)).toMatch(/markSent\([^)]*true\)[\s\S]*true,/); // afterDelivery
+  });
+
+  /** Any Order, Stop, Invoice or Return-draft ROW lock: `customer-credit` is outermost of these in its transaction. */
+  const ROW_LOCKS =
+    /FOR UPDATE|FOR NO KEY UPDATE|lockRowsNoWait\(|lockEditedOrder\(|lockOrderRows\(|voidDraftInTx\(|withOrderBillingLock\(|lockInvoiceRow\(|lockCreditsForSend\(/;
+
+  it("in each transaction that takes customer-credit, the credit lock comes before its first Order, Stop or Invoice row lock", () => {
+    const svc = strip(fs.readFileSync(path.join(SRC, "orders/orders.service.ts"), "utf8"));
+    const before = (src: string, from: string, to: string) => {
+      const a = src.indexOf(from);
+      const b = src.indexOf(to, a);
+      expect(a).toBeGreaterThan(-1);
+      expect(b).toBeGreaterThan(a); // the credit call sits inside that transaction ...
+      return src.slice(a, b);
+    };
+    // create: the hold's inTx runs right after the returns lock, ahead of every row lock of the create tx
+    expect(before(svc, '"orders.create",', "creditHold?.inTx(")).not.toMatch(ROW_LOCKS);
+    // edit: nothing row-locking precedes lockFirst in the edit tx, and lockFirst runs the credit lock before its void and
+    // before the Order row (lockEditedOrder), which follows it
+    expect(before(svc, "inlineReturn.runEditTx(", "dl.lockFirst(")).not.toMatch(ROW_LOCKS);
+    expect(svc.indexOf('lockCreditInTx(tx, "order.edit"')).toBeLessThan(
+      svc.indexOf("lockEditedOrder(tx, orderId"),
+    );
+    const dlc = strip(
+      fs.readFileSync(path.join(SRC, "orders/delivered-line-correction.ts"), "utf8"),
+    );
+    const lockFirst = dlc.slice(dlc.indexOf("async lockFirst(tx, inlineRet"));
+    expect(lockFirst.indexOf("lockInlineReturnCustomer(")).toBeGreaterThan(-1);
+    expect(lockFirst.indexOf("creditLock?.()")).toBeGreaterThan(
+      lockFirst.indexOf("lockInlineReturnCustomer("),
+    );
+    expect(lockFirst.indexOf("creditLock?.()")).toBeLessThan(lockFirst.indexOf("voidDraftInTx("));
+    // at-door: before the Order row `FOR UPDATE` and the stop NOWAIT lock
+    expect(before(svc, '"orders.approveChangeRequestAtStop",', "lockCreditInTx(")).not.toMatch(
+      ROW_LOCKS,
+    );
+    expect(svc.indexOf('lockCreditInTx(tx, "order.atDoorChange"')).toBeLessThan(
+      svc.indexOf("FOR UPDATE`;", svc.indexOf('lockCreditInTx(tx, "order.atDoorChange"')),
+    );
+    // the judge-under-lock helper takes the lock, then reads
+    const sites = strip(fs.readFileSync(path.join(SRC, "orders/credit-sites.ts"), "utf8"));
+    const jul = sites.slice(sites.indexOf("export async function judgeCreditUnderLock"));
+    expect(jul.indexOf("lockCreditInTx(")).toBeLessThan(jul.indexOf("judgeCreditAt("));
   });
 });

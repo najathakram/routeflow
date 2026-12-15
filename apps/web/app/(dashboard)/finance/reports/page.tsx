@@ -84,6 +84,8 @@ import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ReportPicker } from "./_components/ReportPicker";
 import { CustomerCreditHeldReport } from "./_components/CustomerCreditHeldReport";
+import { ApAgingReport } from "./_components/ApAgingReport";
+import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 
 const CHART_COLORS = [
   "#3b82f6",
@@ -209,6 +211,11 @@ const REPORT_GROUPS = [
     icon: TrendingDown,
     color: "text-danger bg-danger-bg",
     reports: [
+      {
+        id: "ap-aging",
+        label: "What you owe suppliers",
+        description: "Unpaid supplier bills, by how late they are (A/P aging)",
+      },
       {
         id: "expense-details",
         label: "Expense Details",
@@ -2232,6 +2239,8 @@ function ReportViewer({
       );
     case "customer-credit-held":
       return <CustomerCreditHeldReport />;
+    case "ap-aging":
+      return <ApAgingReport />;
     case "estimate-details":
       return <EstimateDetailsReport from={from} to={to} />;
     case "receivable-summary":
@@ -2271,20 +2280,28 @@ function FinanceReportsContent() {
   const { toast } = useToast();
   // Fleet-off (no routes / delivery addon): there are no drivers, so no "Sales by Driver" report.
   const { fleet } = useFleetAccess();
+  // W-2005: supplier money opens with Finance or Pricing (the route's rule), not Reports. Admins are never denied.
+  const { denied } = useDeniedGroupsState();
+  const apAgingOk = !(denied.includes("FINANCE") && denied.includes("PRICING"));
   const reportGroups = React.useMemo(
     () =>
       REPORT_GROUPS.map((g) => ({
         ...g,
-        reports: g.reports.filter((r) => fleet || r.id !== "sales-by-driver"),
+        reports: g.reports.filter(
+          (r) => (fleet || r.id !== "sales-by-driver") && (apAgingOk || r.id !== "ap-aging"),
+        ),
       })),
-    [fleet],
+    [fleet, apAgingOk],
   );
   const router = useRouter();
   const searchParams = useSearchParams();
   const requestedReport = searchParams.get("report") ?? "sales-by-customer";
   // A fleet-off account that opens the Sales by Driver report by direct URL gets the default report.
   const activeReport =
-    !fleet && requestedReport === "sales-by-driver" ? "sales-by-customer" : requestedReport;
+    (!fleet && requestedReport === "sales-by-driver") ||
+    (!apAgingOk && requestedReport === "ap-aging")
+      ? "sales-by-customer"
+      : requestedReport;
   React.useEffect(() => {
     if (activeReport === requestedReport) return;
     const params = new URLSearchParams(searchParams.toString());
@@ -2307,6 +2324,7 @@ function FinanceReportsContent() {
     "bad-debts",
     "customer-balance",
     "customer-credit-held",
+    "ap-aging",
     "ledger",
   ].includes(activeReport);
 

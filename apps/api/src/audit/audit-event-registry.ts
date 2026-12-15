@@ -148,6 +148,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["customer-credit.released", "none", "Customer credit released"],
     ["customer-credit.reversed", "none", "Customer credit reversed"],
     ["customer-credit.recredited", "none", "Customer credit given back"],
+    ["customer-credit.refunded", "none", "Customer credit paid out"],
   ]),
   ...area("SUPPLIER_BILLS", "VendorBill", FINANCE, [
     ["supplier-bill.voided", "optional", "Supplier bill voided"],
@@ -174,6 +175,8 @@ export const AUDIT_EVENT_REGISTRY = {
     ],
     ["vendor-bill.payment-moved-to-credit", "none", "Bill payment moved to supplier credit"],
     ["vendor-bill.void-without-receipt", "none", "Supplier bill voided without receipt records"],
+    ["po-charge.posted", "optional", "Freight or duty put into stock cost"],
+    ["po-charge.reversed", "optional", "Freight or duty taken back out of stock cost"],
   ]),
   ...area("REFUNDS", "Return", FINANCE, [
     ["return.refund-recorded", "optional", "Refund recorded"],
@@ -215,18 +218,20 @@ export const AUDIT_EVENT_REGISTRY = {
     ],
     ["layout.dashboard.reset", "none", "Dashboard layout reset", { entityType: "SurfaceLayout" }],
   ]),
-  // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded is live with K2a. Reserved: SA-1552
-  // the refund rows, W-1496 T3c/T4 the role rows.
+  // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded is live with K2a. SA-1552 PR1 writes the refund rows
+  // (requested, decided, paid; voided stays reserved); reserved: W-1496 T3c/T4 the role rows.
   ...area("PAYMENTS", "payment", FINANCE, [
     ["payment.edited", "none", "Payment edited"],
     ["payment.voided", "none", "Payment voided"],
     ["payment.bounced", "none", "Payment bounced"],
     ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support"],
+    ["payment.released", "none", "Payment released"],
   ]),
   ...area("REFUNDS", "CustomerRefund", FINANCE, [
-    ["refund.requested", "optional", "Refund requested", RESERVED],
-    ["refund.decided", "optional", "Refund decided", RESERVED],
-    ["refund.paid", "optional", "Refund paid", RESERVED],
+    ["refund.requested", "optional", "Refund requested"],
+    ["refund.decided", "optional", "Refund decided"],
+    ["refund.paid", "optional", "Refund paid"],
+    ["refund.cancelled", "optional", "Refund cancelled"],
     ["refund.voided", "optional", "Refund voided", RESERVED],
   ]),
   ...area("PEOPLE", "StaffRole", TENANT_ADMIN, [

@@ -103,6 +103,8 @@ interface DayCloseWindowTotals {
   notAtTill: number;
   /** absent on closes made before the field existed */
   handOver?: { count: number };
+  /** CASH paid out of the drawer against store credit (SA-1552); absent on older closes */
+  creditPayoutCash?: number;
 }
 
 /**
@@ -118,7 +120,8 @@ export function dayCloseWindowIsEmpty(t: DayCloseWindowTotals): boolean {
     t.storeCreditUsed === 0 &&
     t.storeCreditIssued.count === 0 &&
     t.notAtTill === 0 &&
-    (t.handOver?.count ?? 0) === 0
+    (t.handOver?.count ?? 0) === 0 &&
+    (t.creditPayoutCash ?? 0) === 0
   );
 }
 
@@ -163,6 +166,8 @@ export interface ZReportInput {
     netCollected: number;
     notAtTill: number;
     handOver?: { count: number; cash: number };
+    /** CASH paid out of the drawer against store credit (SA-1552); absent on older closes */
+    creditPayoutCash?: number;
   };
 }
 
@@ -237,8 +242,15 @@ export function dayCloseZSections(s: ZReportInput): ZSections {
           { label: "Opening float", amount: s.openingFloat },
           {
             label: "Cash from sales",
-            amount: dayCloseCashFromSales(s.expectedCash, s.openingFloat, t.refunds.cash),
+            amount: dayCloseCashFromSales(
+              s.expectedCash,
+              s.openingFloat,
+              roundMoney(t.refunds.cash + (t.creditPayoutCash ?? 0)), // both left the drawer
+            ),
           },
+          ...((t.creditPayoutCash ?? 0) > 0
+            ? [{ label: "Credit paid out (cash)", amount: t.creditPayoutCash as number }]
+            : []),
           { label: "Expected cash", amount: s.expectedCash, bold: true },
           { label: "Counted", amount: s.countedCash },
           { label: "Variance", amount: variance, signed: true },

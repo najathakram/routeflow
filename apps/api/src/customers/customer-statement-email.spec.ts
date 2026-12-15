@@ -3,7 +3,11 @@ import { ROLES_KEY } from "../auth/decorators/roles.decorator";
 import { CustomersController } from "./customers.controller";
 import { EMAIL_KINDS, EMAIL_KIND_AUDIENCE } from "../email/email-kinds";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { buildStatementEmail, sendCustomerStatementEmail } from "./customer-statement-email";
+import {
+  buildStatementEmail,
+  CustomerStatementEmailService,
+  sendCustomerStatementEmail,
+} from "./customer-statement-email";
 import { SendStatementEmailDto } from "./dto/send-statement-email.dto";
 import { validate } from "class-validator";
 import { plainToInstance } from "class-transformer";
@@ -183,6 +187,42 @@ describe("sendCustomerStatementEmail (SA-1078 PR-4)", () => {
     });
     const err = await sendCustomerStatementEmail(a.deps, "cust-1").catch((e) => e);
     expect(JSON.stringify(err.response)).toContain("550 mailbox full");
+  });
+
+  it("W-1986: a delivered send logs one contact for that customer; a failed send logs none; a log failure is not a send failure", async () => {
+    const a = arrange();
+    const onSent = jest.fn().mockResolvedValue(undefined);
+    await sendCustomerStatementEmail({ ...a.deps, onSent }, "cust-1");
+    expect(onSent).toHaveBeenCalledTimes(1);
+    expect(onSent).toHaveBeenCalledWith("cust-1");
+    const failed = arrange({ sendResult: { delivered: false, error: "550" } });
+    const never = jest.fn();
+    await expect(
+      sendCustomerStatementEmail({ ...failed.deps, onSent: never }, "cust-1"),
+    ).rejects.toBeDefined();
+    expect(never).not.toHaveBeenCalled();
+    const broken = jest.fn().mockRejectedValue(new Error("db down"));
+    await expect(
+      sendCustomerStatementEmail({ ...a.deps, onSent: broken }, "cust-1"),
+    ).resolves.toMatchObject({ success: true });
+  });
+
+  it("W-1986: the service logs an EMAIL contact 'Statement emailed' as the sending user, in the customer's tenant path", async () => {
+    const a = arrange();
+    const logContact = jest.fn().mockResolvedValue({});
+    const svc = new CustomerStatementEmailService(
+      a.deps.prisma,
+      a.deps.emailService,
+      a.deps.statementPdf,
+      a.deps.statementView,
+      { logContact } as never,
+    );
+    await svc.send("cust-1", undefined, {}, "u1");
+    expect(logContact).toHaveBeenCalledWith("u1", {
+      customerId: "cust-1",
+      channel: "EMAIL",
+      note: "Statement emailed",
+    });
   });
 
   it("E6: the delivery row is a CUSTOMER_STATEMENT on the Customer entity for the tenant", async () => {
@@ -384,5 +424,100 @@ describe("POST /customers/:id/account-statement/email (SA-1078 PR-4)", () => {
     expect(await validate(ok)).toHaveLength(0);
     const none = plainToInstance(SendStatementEmailDto, {});
     expect(await validate(none)).toHaveLength(0);
+  });
+});
+
+describe("W-1989: the email follows the statement's options", () => {
+  const ACTIVITY: any = {
+    kind: "ACTIVITY",
+    from: "2026-10-01",
+    to: "2026-10-31",
+    grouping: "status",
+    sections: [sec("open_before", 350, 0, 350)],
+    totalDue: 350,
+    overdue: 100,
+    overpaid: 0,
+    ledger: { opening: 300, closing: 350, lines: [] },
+  };
+
+  it("an activity statement: the period in the subject, the first line and the file name (SA-C C5)", () => {
+    const m = buildStatementEmail(STATEMENT, "Test Wholesale", ACTIVITY);
+    expect(m.subject).toBe("Test Wholesale: statement for Oct 1, 2026 to Oct 31, 2026");
+    expect(m.pdfFilename).toBe("statement-2026-10-01-to-2026-10-31.pdf");
+    expect(m.text.split("\n")).toEqual([
+      "Statement for Oct 1, 2026 to Oct 31, 2026",
+      "Balance due: $350.00",
+      "Overdue: $100.00",
+      "Opening balance on Oct 1, 2026: $300.00",
+      "Closing balance on Oct 31, 2026: $350.00",
+      "Open from before Oct 1, 2026 total: $350.00",
+      "The PDF is attached. Reply to this email with any questions.",
+    ]);
+    expect(buildStatementEmail(STATEMENT, null, ACTIVITY).subject).toBe(
+      "Statement for Oct 1, 2026 to Oct 31, 2026",
+    );
+  });
+
+  it("C1: the settled section total reads 'Paid in this period total' under the aging grouping, 'Paid total' under status", () => {
+    const withPaid = (grouping: string) => ({
+      ...ACTIVITY,
+      grouping,
+      sections: [sec("paid", 50, 50, 0)],
+    });
+    expect(buildStatementEmail(STATEMENT, null, withPaid("aging")).text).toContain(
+      "Paid in this period total: $0.00",
+    );
+    expect(buildStatementEmail(STATEMENT, null, withPaid("status")).text).toContain(
+      "Paid total: $0.00",
+    );
+  });
+
+  it("a period with nothing owed still says the period and its opening and closing", () => {
+    const quiet = { ...ACTIVITY, sections: [], totalDue: 0, overdue: 0 };
+    expect(buildStatementEmail(STATEMENT, "Test Wholesale", quiet).text).toContain(
+      "Closing balance on Oct 31, 2026: $350.00",
+    );
+  });
+
+  it("the send hands the body's options (and only them) to the view; the view's own refusal stops the send", async () => {
+    const a = arrange();
+    a.forCustomer.mockResolvedValue(ACTIVITY);
+    await sendCustomerStatementEmail(a.deps, "cust-1", undefined, {
+      email: "x@acme.example",
+      kind: "ACTIVITY",
+      from: "2026-10-01",
+      to: "2026-10-31",
+    } as any);
+    expect(a.forCustomer.mock.calls[0][1]).toEqual({
+      kind: "ACTIVITY",
+      from: "2026-10-01",
+      to: "2026-10-31",
+    });
+    expect(a.send.mock.calls[0][0].attachments[0].filename).toBe(
+      "statement-2026-10-01-to-2026-10-31.pdf",
+    );
+    const bad = arrange();
+    bad.forCustomer.mockRejectedValue(
+      new BadRequestException({ code: "STATEMENT_RANGE_INVERTED" }),
+    );
+    await expect(
+      sendCustomerStatementEmail(bad.deps, "cust-1", undefined, {
+        kind: "ACTIVITY",
+        from: "2026-10-31",
+        to: "2026-10-01",
+      }),
+    ).rejects.toMatchObject({ response: { code: "STATEMENT_RANGE_INVERTED" } });
+    expect(bad.send).not.toHaveBeenCalled();
+  });
+
+  it("the body DTO takes the four options and validates them like the query", async () => {
+    const ok = plainToInstance(SendStatementEmailDto, {
+      kind: "ACTIVITY",
+      from: "2026-10-01",
+      to: "2026-10-31",
+    });
+    expect(await validate(ok)).toEqual([]);
+    const bad = plainToInstance(SendStatementEmailDto, { from: "10/01/2026" });
+    expect((await validate(bad)).map((e) => e.property)).toEqual(["from"]);
   });
 });

@@ -29,9 +29,9 @@ import {
 // UpdatePurchaseOrderDto's bounds (apps/api/src/inventory/dto/update-purchase-order.dto.ts):
 // the form mirrors them so a value the API would reject is explained here, not as a 400.
 const MAX_LINES = 200;
-const MIN_QTY = 0.001;
-const MAX_QTY = 9_999_999;
-const MAX_COST = 999_999;
+export const MIN_QTY = 0.001;
+export const MAX_QTY = 9_999_999;
+export const MAX_COST = 999_999;
 /** qtyOrdered is Decimal(10,3) — the DTO refuses more than 3 decimals. */
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 
@@ -220,6 +220,123 @@ export function linesChanged(
       return true;
   }
   return false;
+}
+
+/** A bulk action's result: the new lines, and one plain sentence per reason lines were left alone. */
+export interface BulkResult {
+  lines: EditLine[];
+  skipped: string[];
+}
+const skippedSentence = (n: number, why: string) =>
+  `${n} line${n === 1 ? "" : "s"} skipped: ${why}.`;
+
+/** W-1991: one quantity on the picked lines (a boxed line takes it as boxes). Refused lines stay and are counted. */
+export function bulkSetQuantity(
+  lines: EditLine[],
+  picked: ReadonlySet<number>,
+  qty: number,
+  unitsPerBoxFor: (productId: string) => number,
+): BulkResult {
+  const why = {
+    whole: "a boxed line takes a whole number of boxes",
+    big: "the quantity is more than a line can hold",
+    below: "the quantity is below what already arrived",
+  };
+  const hit = { whole: 0, big: 0, below: 0 };
+  const next = lines.map((l, i) => {
+    if (!picked.has(i)) return l;
+    const upb = linePack(l, unitsPerBoxFor(l.productId));
+    const pieces = qty * Math.max(upb, 1);
+    const refuse: keyof typeof hit | false =
+      (upb > 1 && !Number.isInteger(qty) && "whole") ||
+      (pieces > MAX_QTY && "big") ||
+      (!!l.id && pieces < l.received && "below");
+    if (refuse) {
+      hit[refuse]++;
+      return l;
+    }
+    return upb > 1 ? { ...l, boxes: String(qty), pieces: "0" } : { ...l, qty: String(qty) };
+  });
+  const skipped = (Object.keys(hit) as (keyof typeof hit)[])
+    .filter((k) => hit[k])
+    .map((k) => skippedSentence(hit[k], why[k]));
+  return { lines: next, skipped };
+}
+
+/** A cost the editor accepts: a real number from 0 to the DTO's maximum. */
+export const costInRange = (n: number) => n >= 0 && n <= MAX_COST;
+
+/**
+ * W-1991 PR3b: one cost as typed on the picked lines, in each line's own unit (a boxed line's cost per box, a
+ * per-piece line's piece cost): no box/piece conversion here, `buildUpdateItems` does that at Save.
+ */
+export function bulkSetCost(
+  lines: EditLine[],
+  picked: ReadonlySet<number>,
+  cost: number,
+): BulkResult {
+  if (!costInRange(cost)) return { lines, skipped: [] };
+  return {
+    lines: lines.map((l, i) => (picked.has(i) ? { ...l, unitCost: String(cost) } : l)),
+    skipped: [],
+  };
+}
+
+/**
+ * W-1991 PR3b: the picked lines' cost moved by a percent, 4 dp via `roundUnitCost` (a stored cost has 4 dp; the
+ * 2 dp `roundMoney` would round a piece cost of 0.0916 to 0.09), on the line's own cost unit. A line with no cost,
+ * or whose result is out of range, stays as it is and is counted.
+ */
+export function bulkChangeCost(
+  lines: EditLine[],
+  picked: ReadonlySet<number>,
+  percent: number,
+): BulkResult {
+  const hit = { none: 0, range: 0 };
+  const next = lines.map((l, i) => {
+    if (!picked.has(i) || !(percent >= -100)) return l;
+    const was = l.unitCost.trim() === "" ? NaN : Number(l.unitCost);
+    if (!Number.isFinite(was)) {
+      hit.none++;
+      return l;
+    }
+    const cost = roundUnitCost(was * (1 + percent / 100));
+    if (!costInRange(cost)) {
+      hit.range++;
+      return l;
+    }
+    return { ...l, unitCost: String(cost) };
+  });
+  const why = {
+    none: "a line with no cost can't be changed by a percent",
+    range: `the new cost would be outside 0 to ${MAX_COST.toLocaleString("en-US")}`,
+  };
+  return {
+    lines: next,
+    skipped: (Object.keys(hit) as (keyof typeof hit)[])
+      .filter((k) => hit[k])
+      .map((k) => skippedSentence(hit[k], why[k])),
+  };
+}
+
+/** W-1991: take the picked lines out; an arrived line stays, and the order keeps at least one line. */
+export function bulkRemove(lines: EditLine[], picked: ReadonlySet<number>): BulkResult {
+  let arrived = 0;
+  const gone = new Set<number>();
+  lines.forEach((l, i) => {
+    if (!picked.has(i)) return;
+    if (l.received > 0) arrived++;
+    else gone.add(i);
+  });
+  const lastOne = gone.size > 0 && gone.size === lines.length;
+  if (lastOne) gone.delete(Math.min(...gone));
+  return {
+    lines: lines.filter((_, i) => !gone.has(i)),
+    skipped: [
+      ...(arrived ? [skippedSentence(arrived, "a line that has arrived can't be removed")] : []),
+      ...(lastOne ? [skippedSentence(1, "an order needs at least one line")] : []),
+    ],
+  };
 }
 
 /** A PO whose stock was already touched — edits to its lines need the operator's say on inventory. */

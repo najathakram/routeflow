@@ -36,8 +36,8 @@ import {
   type TaxStateVerdict,
 } from "./stored-tax-state";
 import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
-import { assertWithinCreditLimit } from "../orders/credit-limit-guard";
-import { assertIssuedRaiseCredit } from "./invoice-credit-gate";
+import type { CreditCheck } from "../orders/credit-sites";
+import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
 
 const logger = new Logger("PriceAdjustment");
 
@@ -234,9 +234,10 @@ export function buildPriceAdjustmentUpdates(args: {
     if (requested == null) continue;
     const newPrice = roundMoney(requested); // B1120: whole cents, the price the line is priced AT and stored as
     // SA-640 / SA-698b: a line whose price is UNCHANGED is left alone, BEFORE anything is re-derived or refused:
-    // no new subtotal, no category tax, no negative-line judgement. The panel sends every line with its current
-    // price, so re-deriving the untouched ones is what moved them (and refused a whole save over a line the
-    // operator never touched). Untouched lines are never re-derived, never refused and never moved.
+    // no new subtotal, no category tax, no negative-line judgement. A request can still carry a line at its stored
+    // price (SINGLE scope, a retyped price, a bulk repeat), and re-deriving it is what once moved untouched lines
+    // (and refused a whole save over a line the operator never touched). Untouched lines are never re-derived,
+    // never refused and never moved.
     if (newPrice === roundMoney(Number(item.unitPrice))) continue;
     const newSubtotal = repricedLineTotal(
       item,
@@ -420,6 +421,7 @@ const KNOWN_REFUSAL_CODES: ReadonlySet<string> = new Set([
   API_ERROR_CODES.FILED_PERIOD_LOCKED, // B297 PR5: the lock's own refusal, echoed as such
   API_ERROR_CODES.LEDGER_PERIOD_LOCKED,
   API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED, // C-2b: the in-tx credit backstop (a race past the pre-flight sum)
+  API_ERROR_CODES.CREDIT_LIMIT_REFUSED, // the same backstop told to a reader who may not see the figures
 ]);
 const reportedCode = (e: BulkRefusal): string => {
   const code = codeOf(e);
@@ -501,7 +503,7 @@ export async function preflightBulkPriceAdjustment(
   /** SA-814e: non-VOID invoices per order (`countOrdersInvoices`), the guard's allocation tolerance. */
   orderInvoiceCounts?: ReadonlyMap<string, number>,
   /** C-2b: the credit check, resolved once off-tx by the caller (`assertBulkRaiseCredit`). */
-  creditCheck?: boolean,
+  creditCheck?: CreditCheck,
 ): Promise<ReadonlyMap<string, number>> {
   // SA-816d: each target commits in its own transaction, so a stored non-finite amount on a LATER target's order
   // would refuse after the earlier ones had committed. Judge every target's order (each target invoice as stored,
@@ -570,7 +572,7 @@ export async function assertBulkRaiseCredit(
     };
   }>,
   projected: ReadonlyMap<string, number>,
-  creditCheck: boolean | undefined,
+  creditCheck: CreditCheck,
 ): Promise<void> {
   if (!creditCheck) return;
   let raise = 0;
@@ -582,8 +584,7 @@ export async function assertBulkRaiseCredit(
     customerId ??= inv.customerId;
   }
   raise = roundMoney(raise);
-  if (raise > 0 && customerId)
-    await assertWithinCreditLimit(db, customerId, null, raise, true, { action: "edit" });
+  if (raise > 0 && customerId) await judgeInvoiceRaise(db, creditCheck, customerId, raise);
 }
 
 /** SA-683: what a bulk run that stopped after >= 1 commit leaves in the log (ids only, no money, no names). */
@@ -595,14 +596,54 @@ function logPartial(what: string, applied: string[], failingId: string, error: u
 }
 
 /**
+ * W-2012: a bulk price change copies only the lines staff CHANGED (whole cents vs the stored price).
+ * `byLine` prices the source invoice by line id (a second line of the same product keeps its price);
+ * `byProduct` is what other invoices get. Refuses before any write: nothing changed, or one product
+ * given two different new prices.
+ */
+export function bulkChangedPrices(
+  items: ReadonlyArray<{
+    id: string;
+    productId: string | null;
+    unitPrice: unknown;
+    description?: string | null;
+  }>,
+  requested: ReadonlyMap<string, number>,
+): { byLine: Map<string, number>; byProduct: Map<string, number> } {
+  const byLine = new Map<string, number>();
+  const byProduct = new Map<string, number>();
+  for (const li of items) {
+    const asked = requested.get(li.id);
+    if (asked === undefined || roundMoney(asked) === roundMoney(Number(li.unitPrice))) continue;
+    byLine.set(li.id, asked);
+    if (!li.productId) continue;
+    const had = byProduct.get(li.productId);
+    if (had !== undefined && roundMoney(had) !== roundMoney(asked)) {
+      throw new BadRequestException(
+        `${li.description || "A product"} has two different new prices on this invoice. Use one price per product, then try again.`,
+      );
+    }
+    byProduct.set(li.productId, asked);
+  }
+  if (byLine.size === 0) {
+    throw new BadRequestException("No price was changed. Change a price first, then apply it.");
+  }
+  return { byLine, byProduct };
+}
+
+/**
  * SA-651 MED-1 (b): the bulk run itself, one invoice at a time after the pre-flight passed. `apply` re-prices
  * ONE invoice and calls `onCommitted` the moment its transaction has committed (before the post-commit
  * commission and order syncs), so only a refusal from the tx re-judge or the Invoice lock is treated as one.
  *
  * Semantics: STOP at the first failure. A refusal here means the invoices changed since the pre-flight read
  * them, so the premise of the rest of the batch is gone; nothing further is written. Re-running the same bulk
- * request later is safe (a re-price to the same price re-derives the same subtotal) and finishes the skipped
- * invoices.
+ * request later finishes the skipped invoices: an invoice already at the new price is a no-op (W-2012: no second
+ * audit row, no ledger row), and the SOURCE invoice (`sourceId`, ordered last by the caller) still holds its old
+ * price until every other invoice has committed, so the repeat still sees a change. A source that was REFUSED
+ * rolled back, so it is still at its old price and a repeat can write it. Only when the source COMMITTED and its
+ * follow-up sync failed is nothing left to repeat: that body says `canRepeat: false` and the copy does not
+ * promise a repeat.
  *   - nothing committed yet: the refusal is rethrown as is, named "Invoice X:" (the batch is still
  *     all-or-nothing);
  *   - 1..N-1 committed: a 409 `PRICE_ADJUSTMENT_PARTIAL` whose body lists `applied` (invoice ids),
@@ -619,6 +660,7 @@ function logPartial(what: string, applied: string[], failingId: string, error: u
 export async function applyBulkPriceAdjustment<T extends BulkTarget>(
   plans: ReadonlyArray<{ inv: T; localMap: Map<string, number> }>,
   apply: (inv: T, localMap: Map<string, number>, onCommitted: () => void) => Promise<void>,
+  sourceId?: string,
 ): Promise<void> {
   const applied: string[] = [];
   for (const [index, { inv, localMap }] of plans.entries()) {
@@ -627,6 +669,7 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
       code: API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL,
       applied,
       skipped: plans.slice(index + 1).map((p) => p.inv.id),
+      canRepeat: true,
     };
     const invoiceNumber = inv.invoiceNumber ?? null;
     try {
@@ -637,9 +680,11 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
     } catch (e) {
       if (committed) {
         logPartial("post-commit sync failed", applied, inv.id, e);
+        const repeatable = inv.id !== sourceId; // the source is last: once it committed a repeat changes nothing
         throw new ConflictException({
           ...base,
-          message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} was updated, but its follow-up sync (order totals and commissions) did not finish. Review it, then run the change again.`,
+          canRepeat: repeatable,
+          message: `${applied.length} of ${plans.length} invoices were updated; invoice ${invoiceLabel(inv)} was updated, but its follow-up sync (order totals and commissions) did not finish. ${repeatable ? "Review it, then run the change again." : "Check its order; running the change again will not repeat the sync."}`,
           syncFailed: { invoiceId: inv.id, invoiceNumber },
         });
       }
@@ -839,7 +884,7 @@ export async function commitPriceAdjustment(args: {
   ledger: Pick<RegulatedLedgerService, "correctSaleForPriceChange">;
   resync: (invoiceId: string, orderId: string | null, items: any[], db: any) => Promise<void>;
   /** C-2b: the credit check, resolved once off-tx; judges this invoice's raise under its lock (not a DRAFT's). */
-  creditCheck?: boolean;
+  creditCheck?: CreditCheck;
 }): Promise<void> {
   const { inv, itemUpdates, auditLine, tx, recomputeStatus, isTaxExempt } = args;
   const updatedItems: any[] = await tx.invoiceItem.findMany({ where: { invoiceId: inv.id } });
@@ -854,7 +899,7 @@ export async function commitPriceAdjustment(args: {
   assertNotOverpaidByPriceChange(confirmedPaid, total, inv); // B1051: before ANY invoice or ledger write
   // C-2b: the raise of an issued plain invoice, before any invoice or ledger write (the line writes roll back with it).
   if (inv.status !== InvoiceStatus.DRAFT)
-    await assertIssuedRaiseCredit(tx, inv, args.creditCheck, total);
+    await assertIssuedRaiseCredit(tx, inv, args.creditCheck, total, false, true);
   const newStatus = recomputeStatus(confirmedPaid, total, inv.dueDate ?? null, inv.status);
   await tx.invoice.update({
     where: { id: inv.id },

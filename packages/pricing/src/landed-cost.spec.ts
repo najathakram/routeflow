@@ -9,6 +9,7 @@
 import { MoneyInvariantError, allocateCentsLargestRemainder } from "./index";
 import {
   allocatePoCharge,
+  floorLandedReversal,
   poAcquisitionTotals,
   splitLandedShare,
   type SplitLandedShareInput,
@@ -683,5 +684,55 @@ describe("W-1483 P4a-2 poAcquisitionTotals", () => {
     expect(() =>
       totals({ lines: [], charges: [{ kind: "ACTUAL" as const, amount: NaN }] }),
     ).toThrow(MoneyInvariantError);
+  });
+});
+
+describe("SA-1540 A3 D3 floorLandedReversal", () => {
+  it("T5: -120 on 4 @ 20 (stock value 80.00): ledger -80.00, the excess -40.00 to toCogs, conserved (wrong: ledger -120, average below 0)", () => {
+    const r = floorLandedReversal({ value: -120, productInStock: 4, averageCost: 20 });
+    expect(r).toEqual({ ledger: -80, toCogs: -40 });
+    expect(cents(r.ledger) + cents(r.toCogs)).toBe(cents(-120));
+  });
+
+  it("a reversal inside the stock value passes whole: -48 on 4 @ 62", () => {
+    expect(floorLandedReversal({ value: -48, productInStock: 4, averageCost: 62 })).toEqual({
+      ledger: -48,
+      toCogs: 0,
+    });
+  });
+
+  it("the floor is in cents toward zero: 3 @ 0.3333 = 0.9999 floors at -0.99 (wrong: -1.00, average below 0)", () => {
+    expect(floorLandedReversal({ value: -10, productInStock: 3, averageCost: 0.3333 })).toEqual({
+      ledger: -0.99,
+      toCogs: -9.01,
+    });
+  });
+
+  it.each([
+    ["no stock", 0, 50],
+    ["negative stock", -3, 50],
+    ["an unknown average", 4, null],
+    ["a negative average", 4, -5],
+  ])("%s: nothing can come off stock, the whole reversal goes to toCogs", (_n, stock, avg) => {
+    expect(floorLandedReversal({ value: -48, productInStock: stock, averageCost: avg })).toEqual({
+      ledger: 0,
+      toCogs: -48,
+    });
+  });
+
+  it("a value at or above 0 is not a reversal: unchanged", () => {
+    expect(floorLandedReversal({ value: 48, productInStock: 0, averageCost: null })).toEqual({
+      ledger: 48,
+      toCogs: 0,
+    });
+  });
+
+  it("refuses a non-whole-cents value and a non-integer stock", () => {
+    expect(() =>
+      floorLandedReversal({ value: -0.005, productInStock: 4, averageCost: 20 }),
+    ).toThrow(MoneyInvariantError);
+    expect(() => floorLandedReversal({ value: -1, productInStock: 2.5, averageCost: 20 })).toThrow(
+      MoneyInvariantError,
+    );
   });
 });

@@ -40,7 +40,7 @@ export const INVOICE_FOOTER_MAX_LINES = Math.floor((841.89 - 40 - 600 - 38 - 4 -
  * W-1485 / SA-1308: the business switch for "group invoice lines by category". It is NOT a layout switch: it is read once, when an
  * invoice is created, and frozen on the invoice (`Invoice.lineGrouping`), so it stays out of `INVOICE_LAYOUT_KEYS`, `InvoiceLayout`
  * and `parseInvoiceLayout`. The key is named here only because invoice-layout.sites.spec.ts keeps every `invoice.show*` string in this
- * file; the reader is `seedLineGrouping` (invoice-line-grouping.ts). Nothing can write it until the settings switch ships (PR-4).
+ * file; the reader is `seedLineGrouping` (invoice-line-grouping.ts). The settings switch (PR-4) writes it through PATCH /settings/invoice.
  */
 export const LINE_GROUPING_SEED_KEY = "invoice.showCategorySections";
 

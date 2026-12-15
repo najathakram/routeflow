@@ -5,6 +5,13 @@
  * The values are dotted lowercase, like the existing `counter-sale.price-edited`, and deliberately NOT the same
  * word as an API error code: api-error-codes-parity.spec.ts fails on a bare error-code literal anywhere else.
  */
+/**
+ * The counter pickup's work row: an AuditLog row that holds the hand-over's working details, not a history entry.
+ * Kept out of AUDIT_ACTIONS on purpose (never an Activity action; hidden from the back office lists). The one
+ * writer is pickup-complete.service.ts; the database lets only its `meta` change (W-2006).
+ */
+export const PICKUP_CLAIM_ACTION = "PICKUP_COMPLETE_CLAIM";
+
 export const AUDIT_ACTIONS = {
   /** W-965 (SA-1137): a regulated SALE whose inherited date fell in a LOCKED month booked into the current one; meta {invoiceId, categoryId, originalPeriod, bookedPeriod, rows}. One row per routed (invoice, category), in the writer's own transaction. */
   REGULATED_SALE_BOOKED_LATE: "regulated.sale_booked_late",
@@ -22,6 +29,8 @@ export const AUDIT_ACTIONS = {
   TRACKED_CATEGORY_UPDATED: "tracked-category.updated",
   /** SA-849 (S1 S-1): a netted counter tender failed and the customer is over the limit without it (ENFORCED; once per order). */
   CREDIT_LIMIT_OVER_AFTER_TENDER: "credit-limit.over-after-tender",
+  /** W-1963 C2: a write the credit limit would refuse under Block was saved under Watch (or goods went out, a customer move or merge landed); entityId = the order (invoice, customer), meta {site, key, customerId, limit, counted}. One row per entity per site, written under an xact lock (never throws). */
+  CREDIT_LIMIT_WATCH: "credit-limit.watch",
   /** SA-762r: a counter sale voided in one transaction; meta {orderId, reason, handBack, actor} feeds the replay. */
   COUNTER_SALE_VOIDED: "counter-sale.voided",
   /** W-769 (SA-862): a PAID write displaced unconfirmed rows that no longer fit; meta {invoiceId, writtenId, displaced[]}. */

@@ -40,3 +40,23 @@ describe("StatCards: unknown figures", () => {
     expect(screen.queryByText("$0.00")).not.toBeInTheDocument();
   });
 });
+
+describe("StatCards: the Overdue card tone (W-1470)", () => {
+  it("reads the shared Overdue tone, with no hand-set danger class", () => {
+    const { invoiceStatusTone } = jest.requireActual("@routeflow/types");
+    const { INVOICE_STATUS_TEXT_CLASS, INVOICE_STATUS_RING_CLASS } = jest.requireActual(
+      "@/lib/invoice-status-display",
+    );
+    const tone = invoiceStatusTone("OVERDUE");
+    const { container } = renderWithProviders(
+      <StatCardsSlot ctx={{ ...ctx, overdueCount: 3 } as DashboardWidgetCtx} />,
+    );
+    const link = container.querySelector('a[href="/invoices?status=OVERDUE"]') as HTMLElement;
+    expect(link.querySelector(".ring-inset")?.className).toContain(INVOICE_STATUS_RING_CLASS[tone]);
+    expect(link.querySelector("svg")?.getAttribute("class")).toContain(
+      INVOICE_STATUS_TEXT_CLASS[tone],
+    );
+    const src = require("fs").readFileSync(require.resolve("./StatCards"), "utf8");
+    expect(src).not.toMatch(/Overdue[\s\S]{0,400}(text|ring)-danger/);
+  });
+});

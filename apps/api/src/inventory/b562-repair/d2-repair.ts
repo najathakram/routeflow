@@ -65,6 +65,7 @@ export type D2SkipReason =
   | "ALREADY_REPAIRED"
   | "DRIFT"
   | "NO_COST_HISTORY"
+  | "CHARGE_UNPLACEABLE"
   | "ALREADY_CORRECT";
 export interface D2Plan {
   entries: D2Entry[];
@@ -165,6 +166,33 @@ async function legacyOrdersOf(
 const ledgerOf = (l?: { rows: number; qty: Prisma.Decimal; promoted: boolean }) =>
   l && { rows: l.rows, qty: l.qty, promoted: l.promoted };
 
+/** The ledger's last row by (createdAt, id): what the plan hashes to notice any later write. */
+export function ledgerTailOf<T extends { id: string; createdAt: Date }>(ledger: T[]): T {
+  return ledger.reduce((t, m) =>
+    m.createdAt > t.createdAt || (m.createdAt.getTime() === t.createdAt.getTime() && m.id > t.id)
+      ? m
+      : t,
+  );
+}
+
+/** Refuse unless the app's replay landed on `expected` (within 0.0001); `label` names whose figure it is. */
+export function assertReplayAverage<T extends { newAvgCost: number | null }>(
+  replay: T | null,
+  expected: Prisma.Decimal,
+  productId: string,
+  label: string,
+): asserts replay is T & { newAvgCost: number } {
+  if (
+    !replay ||
+    replay.newAvgCost == null ||
+    new Prisma.Decimal(replay.newAvgCost).sub(expected).abs().gte(EPSILON)
+  ) {
+    throw new D2Refusal(
+      `product ${productId}: the replay's average ${replay?.newAvgCost ?? "none"} is not ${label} ${expected.toString()}`,
+    );
+  }
+}
+
 /** Read-only: the tenant's D2 plan. `db` is a tenant-scoped client (or the apply's tenant transaction). */
 export async function planD2(
   db: any,
@@ -210,6 +238,9 @@ export async function planD2(
         type: true,
         quantity: true,
         unitCost: true,
+        costValue: true,
+        // no avgCostAfter on purpose (W-2014): the D2 reconstruction rewrites the ledger, so the stored snapshots are
+        // the thing under repair; a split row folds here as it did before W-2014.
         reference: true,
         notes: true, // PR-2's order event kind (CREATE | EDIT | … | PROMOTE) on an ORDER:<id> row
         effectiveAt: true,
@@ -278,21 +309,23 @@ export async function planD2(
       approx.push(...r.approx);
     }
     const r = reconstruct({ ledger, events, approx });
+    const liveFold = foldLedger(ledger, { isStandard: false, averageCost: null });
+    // W-1483: a landed-cost charge with no stock or cost to sit on is this product's own skip, never a plan abort.
+    if (r.landedCostUnplaceable || liveFold.unplaceableAtStock != null) {
+      skip("CHARGE_UNPLACEABLE");
+      continue;
+    }
     if (r.xC == null || r.xNow == null) {
       skip("NO_COST_HISTORY");
       continue;
     }
-    const live = foldLedger(ledger, { isStandard: false, averageCost: null }).avg;
+    const live = liveFold.avg;
     const same = (x: Prisma.Decimal | null) => x != null && r.xNow!.sub(x).abs().lt(EPSILON);
     if (same(live) && same(p.averageCost)) {
       skip("ALREADY_CORRECT", r.xNow.toString());
       continue;
     }
-    const tail = ledger.reduce((t, m) =>
-      m.createdAt > t.createdAt || (m.createdAt.getTime() === t.createdAt.getTime() && m.id > t.id)
-        ? m
-        : t,
-    );
+    const tail = ledgerTailOf(ledger);
     plan.entries.push({
       productId: p.id,
       counter: dec(p.currentStock)!,
@@ -388,15 +421,7 @@ export async function applyD2InTx(
       performedById: args.performedById ?? null,
     });
     const expected = new Prisma.Decimal(args.expectXNow ? args.expectXNow(e) : e.xNow);
-    if (
-      !replay ||
-      replay.newAvgCost == null ||
-      new Prisma.Decimal(replay.newAvgCost).sub(expected).abs().gte(EPSILON)
-    ) {
-      throw new D2Refusal(
-        `product ${e.productId}: the replay's average ${replay?.newAvgCost ?? "none"} is not D2's ${expected.toString()}`,
-      );
-    }
+    assertReplayAverage(replay, expected, e.productId, "D2's");
     out.push({
       productId: e.productId,
       repairId: repair.id,

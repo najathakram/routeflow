@@ -13,7 +13,7 @@ const KEY = /["']anthropic\.apiKey["']/g;
 // file -> number of literal mentions
 const ALLOWED: Record<string, number> = {
   // SECRET_KEYS member (encrypted at rest)
-  "system-config/system-config.service.ts": 1,
+  "system-config/secret-keys.ts": 1,
   // GET (read) + PATCH (clear / save): the business's own key card
   "system-config/settings.controller.ts": 2,
   // VendorBillsService.scanInvoice: the one scan that may use a business key

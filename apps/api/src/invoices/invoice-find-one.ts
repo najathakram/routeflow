@@ -7,6 +7,7 @@ import type { FeatureConfigService } from "../billing/feature-config.service";
 import type { EntitlementsService } from "../billing/entitlements.service";
 import { redactUpsellForCustomer } from "../common/upsell-redaction";
 import { invoiceDetailFor } from "../common/staff-only-fields";
+import { withNsfFeeVisible } from "./nsf-fee-invoice";
 import { discountModeOf } from "../common/discount-tax-mode";
 import {
   HANDOVER_SOLD_BY_SELECT,
@@ -132,7 +133,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     items: withFamilyNames(
       invoiceLinesInOrder(await du.itemsWithDisplayUnits(db, inv, deps.entitlements)),
     ), // SA-1058; #2717 M3 + SA-827; the order reads the stored text, the family name composes after it
-    payments: withNoLongerFits(inv).payments, // W-769: each row's derived noLongerFits flag
+    payments: await withNsfFeeVisible(db, withNoLongerFits(inv).payments), // W-769: each row's derived noLongerFits flag; W-1903: its fee note's flag
     routed: inv.order?.routeRunStopId != null, // W-1913 PR-B: read-only; the move dialog asks for a reason and hides from non-admins
     hideOriginalPrice: layout.hideOriginalPrice,
     hidePerPiece: layout.hidePerPiece,

@@ -16,6 +16,7 @@
 - `apps/api/src/import/dto/update-numbering.dto.ts`: `DocumentPrefixConstraint{validate(value), defaultMessage(args)}`, `UpdateNumberingDto`
 - `apps/api/src/import/duplicate-match.module.ts`: `DuplicateMatchModule`
 - `apps/api/src/import/duplicate-match.service.ts`: `interface InvoiceDuplicateMatch`, `interface VendorBillDuplicateMatch`, `interface ScanDuplicateMatch`, `formatSupplierInvoiceNote(invoiceNumber)`, `normalizeInvoiceNumber(raw)`, `extractSupplierInvoiceNumber(notes)`, `DuplicateMatchService{normalizeNumber(raw), findInvoiceDuplicate(params), findVendorBillDuplicate(params), findScanDuplicate(params)}`
+- `apps/api/src/import/expense-duplicate-pairing.ts`: `normalizeExpenseRef(ref)`, `pairExpenseDuplicates(fileRefs, historyRefs)`, `type PlannedExpense`
 - `apps/api/src/import/external-ref.service.ts`: `ExternalRefService{parse(ref), record(entityType, entityId, externalSource, externalId), findLocalId(entityType, externalSource, externalId)}`
 - `apps/api/src/import/import-column-aliases.ts`: `PRODUCT_IMPORT_COLUMNS`, `INVENTORY_IMPORT_COLUMNS`, `CUSTOMER_IMPORT_COLUMNS`, `CUSTOMER_IMPORT_LITERAL_HEADERS`
 - `apps/api/src/import/import-columns.ts`: `type ParseResult`, `type CellParser`, `interface ColumnDef`, `normalizeHeader(h)`, `parseStrictMoneyCell(raw, opts)`, `PRODUCT_COLUMNS`, `PRODUCT_EXPORT_READ_ONLY_HEADERS`, `CUSTOMER_COLUMNS`, `interface ResolvedColumns`, `resolveColumns(headers, registry)`, `withoutCustomerLiteralHeaders(headers)`, `interface ParsedRow`, `parseRow(row, resolved, registry)`

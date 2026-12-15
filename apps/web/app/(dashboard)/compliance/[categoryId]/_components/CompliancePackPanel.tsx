@@ -16,6 +16,7 @@ import {
 import { monthsOfTenantDay } from "@/lib/calendar-date";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { unitsLabel } from "@/lib/stock-label";
+import { CostPerBox } from "@/components/CostPerBox";
 import {
   useTobaccoInventory,
   useTobaccoPurchases,
@@ -282,7 +283,11 @@ function InventoryTab() {
                 {unitsLabel(p.currentStock, p.unitsPerBox, p.unit)}
               </td>
               <td className="px-4 py-3 text-right tabular-nums text-navy/70">
-                {p.averageCost != null ? fmt(p.averageCost) : "—"}
+                {p.averageCost != null ? (
+                  <CostPerBox averageCost={Number(p.averageCost)} unitsPerBox={p.unitsPerBox} />
+                ) : (
+                  "—"
+                )}
               </td>
               <td className="px-4 py-3 text-right tabular-nums text-navy">
                 {p.totalValue != null ? fmt(p.totalValue) : "—"}

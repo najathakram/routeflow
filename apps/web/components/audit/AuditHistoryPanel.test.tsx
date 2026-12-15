@@ -55,6 +55,18 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     });
   });
 
+  it("pageSize asks the server for that many rows, and Show more keeps the size", async () => {
+    mockGet.mockResolvedValue(page([entry()], "c1"));
+    renderWithProviders(<AuditHistoryPanel entityType={INVOICE} entityId="inv-1" pageSize={5} />);
+    await screen.findByText("Invoice voided");
+    expect(mockGet).toHaveBeenCalledWith("/audit/history", {
+      params: { entityType: "invoice", entityId: "inv-1", limit: 5 },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    expect(mockGet.mock.calls[1][1].params).toMatchObject({ limit: 5, cursor: "c1" });
+  });
+
   it("T37b empty: no changes recorded since the history start date", async () => {
     mockGet.mockResolvedValue(page([]));
     renderPanel();

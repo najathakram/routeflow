@@ -19,6 +19,7 @@ describe("ADDON_KEY_TO_REGISTRY_KEY completeness (B552)", () => {
       recurring_routes: "recurring_routes",
       order_delivery: "order_delivery",
       crm_gohighlevel: "crm_gohighlevel",
+      landed_cost: "landed_cost",
       developer_mode: "developer_mode",
       msrp: "flag.msrp",
       sales_agents: "flag.sales_agents",

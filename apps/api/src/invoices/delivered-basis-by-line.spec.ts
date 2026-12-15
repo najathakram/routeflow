@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import { deliveredBasisByLine } from "./delivered-basis-by-line";
 
 describe("deliveredBasisByLine (round 7, SA-113b)", () => {
@@ -35,5 +37,15 @@ describe("deliveredBasisByLine (round 7, SA-113b)", () => {
 
     expect(basis.hasMutations).toBe(false);
     expect(basis.byLineId.size).toBe(0);
+  });
+
+  it("W-2142: Update from order and the Send predicate share billableDeliveredQty", () => {
+    const api = readFileSync(join(__dirname, "delivered-basis-by-line.ts"), "utf8");
+    const predicate = readFileSync(
+      join(__dirname, "../../../../packages/pricing/src/order-invoice-mismatch.ts"),
+      "utf8",
+    );
+    expect(api).toMatch(/billableDeliveredQty\(/);
+    expect(predicate).toMatch(/billableDeliveredQty\(qty, l\.deliveredQty\)/);
   });
 });

@@ -12,6 +12,7 @@ import {
   useResolveItem,
   useUpdateBatchItem,
   type ImportQueueItem,
+  type ImportScanLine,
   type UpdateBatchItemLinePatch,
 } from "@/lib/api/batch-import";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
@@ -35,6 +36,10 @@ interface Props {
  * way those get cleared — each line must be explicitly mapped to a product
  * or dismissed as a custom line before `resolveItem` will accept the item.
  */
+/** The scanner's chips, minus the guess itself (it already has its own "Use" button). */
+const otherCandidates = (line: Pick<ImportScanLine, "matchedProductId" | "candidates">) =>
+  (line.candidates ?? []).filter((c) => c.productId !== line.matchedProductId).slice(0, 3);
+
 export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
   const { toast } = useToast();
   const { data: suppliersData } = useSuppliers();
@@ -51,11 +56,22 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
   // Index of the line the operator is creating a brand-new product for, if any.
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
 
+  // After accepting a guess its button unmounts; send focus to Save, the next step, not the page body.
+  const saveRef = React.useRef<HTMLButtonElement>(null);
+  const [focusSave, setFocusSave] = React.useState(false);
+  React.useEffect(() => {
+    if (focusSave) {
+      saveRef.current?.focus();
+      setFocusSave(false);
+    }
+  }, [focusSave]);
+
   const payload = item.extractedPayload;
   const lines = payload?.items ?? [];
   const pendingIndexes = lines
     .map((l, i) => ({ l, i }))
-    .filter(({ l }) => !l.matchedProductId && !l.reviewed)
+    // Same rule as the API (batch-import.service lineNeedsReview): a guess is not a decision.
+    .filter(({ l }) => !l.reviewed && (!l.matchedProductId || l.confidence !== "high"))
     .map(({ i }) => i);
 
   const dirtyLines: UpdateBatchItemLinePatch[] = pendingIndexes
@@ -189,6 +205,24 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                         {line.qty} × {fmt(line.unitCost)}
                       </span>
                     </p>
+                    {line.matchedProductId && !picks[i] && !customized[i] && (
+                      <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                        <span className="min-w-0 break-words text-xs text-navy/70">
+                          Looks like {line.matchedProductName ?? "a product"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPicks((p) => ({ ...p, [i]: line.matchedProductId! }));
+                            setPickLabels((l) => ({ ...l, [i]: line.matchedProductName ?? "" }));
+                            setFocusSave(true);
+                          }}
+                          className="rounded-lg border border-brand-200 bg-brand-50 px-2.5 py-1 text-left text-xs font-medium text-brand-700 transition-colors hover:bg-brand-100"
+                        >
+                          Use {line.matchedProductName ?? "this product"}
+                        </button>
+                      </div>
+                    )}
                     {customized[i] ? (
                       <div className="flex items-center justify-between gap-2 rounded-lg border border-surface-border bg-white px-2.5 py-1.5">
                         <span className="text-xs text-navy/70">
@@ -204,7 +238,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                       </div>
                     ) : (
                       <div className="space-y-1.5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <SearchableProductPicker
                             async
                             value={picks[i] ?? ""}
@@ -218,7 +252,7 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                                 [i]: product ? displayProductName(product) : "",
                               }));
                             }}
-                            className="flex-1"
+                            className="min-w-[14rem] flex-1"
                             placeholder="Link to a product…"
                           />
                           {!picks[i] && (
@@ -239,15 +273,16 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
                             Keep custom
                           </button>
                         </div>
-                        {!picks[i] && line.candidates && line.candidates.length > 0 && (
+                        {!picks[i] && otherCandidates(line).length > 0 && (
                           <div className="flex flex-wrap gap-1.5">
-                            {line.candidates.slice(0, 3).map((c) => (
+                            {otherCandidates(line).map((c) => (
                               <button
                                 key={c.productId}
                                 type="button"
                                 onClick={() => {
                                   setPicks((p) => ({ ...p, [i]: c.productId }));
                                   setPickLabels((l) => ({ ...l, [i]: c.name }));
+                                  setFocusSave(true);
                                 }}
                                 className="rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-xs font-medium text-brand-700 transition-colors hover:bg-brand-100"
                               >
@@ -265,18 +300,18 @@ export function BatchItemReviewModal({ batchId, item, onClose }: Props) {
           </div>
         </div>
 
-        <div className="flex items-center justify-between border-t border-surface-border px-6 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-surface-border px-6 py-4">
           <span className="text-xs text-navy/70">
             {stillUnresolved
               ? "Save your changes, then resolve once everything is decided."
               : "Everything's decided — ready to resolve."}
           </span>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <Button variant="secondary" onClick={onClose}>
               Close
             </Button>
             {canSave && (
-              <Button variant="secondary" onClick={handleSave} disabled={isPending}>
+              <Button ref={saveRef} variant="secondary" onClick={handleSave} disabled={isPending}>
                 {updateItem.isPending ? "Saving…" : "Save"}
               </Button>
             )}

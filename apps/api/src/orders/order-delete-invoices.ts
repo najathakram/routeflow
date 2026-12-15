@@ -13,6 +13,8 @@ import {
   readInvoicesWithPaymentsInTx,
 } from "./order-cancel-impact";
 import { deleteOrderInvoice } from "./order-invoice-delete";
+import { requestAuditActor } from "../audit/request-actor";
+import { releasePaymentRowInTx } from "../invoices/payment-row-writer";
 
 /** The ONE sentence for outside money on a deleted order; the pre-check and the in-lock refusal both throw it. */
 export function deleteBlockedByPayments(
@@ -112,7 +114,10 @@ export async function teardownOrderInvoicesInTx(
     // already do this; this loop hard-deletes invoices directly and was
     // the one path that skipped it. Zeroed in full (mirrors deleteInvoice, SA-839 INVOICE_ZEROED).
     await deps.ledger.settleRegulatedLedger(tx, { kind: "INVOICE_ZEROED", invoiceId: inv.id });
-    await tx.invoicePayment.deleteMany({ where: { invoiceId: inv.id } });
+    // W-1503 K3: the teardown stays; each row it erases leaves one `payment.released` row first
+    const erased = await tx.invoicePayment.findMany({ where: { invoiceId: inv.id } });
+    for (const p of erased)
+      await releasePaymentRowInTx(tx, p.tenantId ?? deps.getTenantId(), requestAuditActor(), p);
     await tx.invoiceItem.deleteMany({ where: { invoiceId: inv.id } });
     // Sales agents & commissions: this loop hard-deletes invoices WITHOUT
     // going through InvoicesService.deleteInvoice — without this call an

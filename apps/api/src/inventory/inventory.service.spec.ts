@@ -1184,7 +1184,13 @@ describe("InventoryService", () => {
     it("totals stock × effective cost and lists products missing a cost", async () => {
       prisma.product.findMany.mockResolvedValue([
         product(), // 10 × 2 = 20
-        product({ id: "prod-2", name: "No-cost", averageCost: null, currentStock: D(5) }),
+        product({
+          id: "prod-2",
+          name: "No-cost",
+          averageCost: null,
+          currentStock: D(5),
+          unitsPerBox: 12,
+        }),
         product({
           id: "prod-3",
           name: "Std",
@@ -1197,10 +1203,13 @@ describe("InventoryService", () => {
 
       const result = await service.getValuation();
 
+      // W-2135: the bulk Set costs dialog asks boxed products in boxes, so it needs the pack size.
       expect(result.totalValue).toBe(26);
       expect(result.productCount).toBe(3);
       expect(result.missingCostCount).toBe(1);
-      expect(result.missingCostProducts).toEqual([{ id: "prod-2", name: "No-cost" }]);
+      expect(result.missingCostProducts).toEqual([
+        { id: "prod-2", name: "No-cost", unitsPerBox: 12 },
+      ]);
     });
 
     it("values a FIFO-labelled product at the weighted average, ignoring stock lots", async () => {
@@ -1870,6 +1879,48 @@ describe("InventoryService", () => {
       expect(Math.round(windowDays)).toBe(30);
       expect(prisma.stockMovement.findMany).not.toHaveBeenCalled();
       expect(prisma.invoiceItem.findMany).not.toHaveBeenCalled();
+    });
+
+    it("W-1998: counts a box-unaware boxed line in PIECES so daysRemaining matches currentStock (pieces)", async () => {
+      prisma.product.findMany.mockResolvedValue([
+        product({ currentStock: D(24), unitsPerBox: 12 }),
+      ]);
+      prisma.invoice.findMany.mockResolvedValue([
+        {
+          issueDate: new Date(),
+          paidAt: null,
+          items: [
+            // 2 BOXES of a 12-pack: boxes/pieces null, so qty is in boxes (not pieces).
+            {
+              productId: "prod-1",
+              qty: D(2),
+              subtotal: D(40),
+              boxes: null,
+              pieces: null,
+              unitsPerBox: 12,
+              unitLabel: null,
+              product: { name: "Flour 25lb", isTobacco: false, unitsPerBox: 12 },
+            },
+            // 6 loose pieces on a box-split line: qty already pieces.
+            {
+              productId: "prod-1",
+              qty: D(6),
+              subtotal: D(10),
+              boxes: 0,
+              pieces: 6,
+              unitsPerBox: 12,
+              unitLabel: null,
+              product: { name: "Flour 25lb", isTobacco: false, unitsPerBox: 12 },
+            },
+          ],
+        },
+      ]);
+
+      const [row] = await service.getForecasting();
+
+      expect(row.totalUsed30Days).toBe(30); // 24 + 6 pieces, never 2 + 6
+      expect(row.avgDailySales).toBe(1);
+      expect(row.daysRemaining).toBe(24); // floor(24 / 1), never floor(24 / (8/30)) = 90
     });
 
     it("reports zero demand and null daysRemaining when nothing was invoiced", async () => {

@@ -2,14 +2,15 @@ import { ConflictException } from "@nestjs/common";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import type { PrismaService } from "../prisma/prisma.service";
-import { restrictionChannelForPrincipal } from "../selling-restrictions/selling-restrictions.core";
 import type { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
-import { saleFulfilmentKind } from "../selling-restrictions/sale-fulfilment";
-import type { StaffWriteDecision } from "../selling-restrictions/restriction-warning";
 import * as rGate from "./order-restriction-gate";
-import { channelsToJudge, resolveLineAuthors } from "./line-author-channel";
 import { latestEditRevisionNumber } from "./order-revisions";
-import { EDIT_REVISIONS } from "./ship-state-markers";
+import {
+  judgeOrderSale,
+  loadOrdersForSaleJudgement,
+  type SaleJudgedOrder,
+  type SaleJudgement,
+} from "./order-sale-judgement";
 
 /**
  * What `OrdersService.changeStatus` judged when it promoted a DRAFT: the product ids the selling-restrictions check
@@ -17,12 +18,7 @@ import { EDIT_REVISIONS } from "./ship-state-markers";
  * (`assertJudgementHolds`): a product added, or a line quantity raised (a new revision), after the check was never
  * judged on its author's channel.
  */
-export interface DraftPromotionJudgement {
-  productIds: ReadonlySet<string>;
-  revision: number;
-  /** Row 510: the STAFF-channel lines' warning / override decision, stamped in the promotion transaction. */
-  decision?: StaffWriteDecision;
-}
+export type DraftPromotionJudgement = SaleJudgement;
 
 /**
  * Promoting a DRAFT is when it becomes a real sale, so the license guard and the selling-restrictions choke point run
@@ -42,86 +38,18 @@ export async function judgeDraftPromotion(
     restrictions: Pick<SellingRestrictionsService, "assertLinesSellable">;
   },
   a: {
-    order: {
-      id: string;
-      customerId: string;
-      source?: string | null;
-      sourceRecorded?: boolean | null;
-      createdAt?: Date | string | null;
-      counterSale: boolean | null | undefined; // L8: which state judges (store vs customer)
-      fulfillPath: string | null | undefined;
-    };
+    order: SaleJudgedOrder;
     user: JwtPayload;
     tenantId: string;
     /** Row 510: the promoter's acknowledgement of a RESTRICTION_WARNING (the status DTO carries it). */
     ack?: rGate.Ack;
   },
 ): Promise<DraftPromotionJudgement> {
-  const { prisma, authGuard, restrictions } = deps;
-  const { order, user, tenantId } = a;
-  const items = await prisma.forTenant().orderItem.findMany({
-    where: { orderId: order.id, status: { not: "CANCELLED" } },
-    // SA ruling (#3418): each line's explicit author marker; never its createdAt. Row 510: the stamp columns.
-    select: {
-      ...rGate.WHOLE_LINE_SELECT,
-      trackedCategoryId: true,
-      authorChannel: true,
-    },
+  const loaded = (await loadOrdersForSaleJudgement(deps.prisma, [a.order])).get(a.order.id)!;
+  return judgeOrderSale({ ...deps, tenantId: a.tenantId }, loaded, "PROMOTION", {
+    user: a.user,
+    ack: a.ack,
   });
-  const pids = items.map((li) => li.productId).filter(Boolean) as string[];
-  const products = pids.length
-    ? await prisma.forTenant().product.findMany({
-        where: { id: { in: pids } },
-        select: { id: true, trackedCategoryId: true },
-      })
-    : [];
-  const catByProduct = new Map(products.map((p) => [p.id, p.trackedCategoryId]));
-  await authGuard.assertAuthorizedOrThrow({
-    customerId: order.customerId,
-    lines: items.map((li) => ({
-      trackedCategoryId:
-        li.trackedCategoryId ?? (li.productId ? (catByProduct.get(li.productId) ?? null) : null),
-    })),
-    orderId: order.id,
-  });
-  const revisions =
-    (await prisma.forTenant().orderRevision.findMany({
-      where: { orderId: order.id, ...EDIT_REVISIONS.where },
-      orderBy: EDIT_REVISIONS.orderBy,
-      select: { revisionNumber: true, editedByRole: true, snapshot: true },
-    })) ?? [];
-  const authors = resolveLineAuthors(order, revisions, items);
-  const promoter = restrictionChannelForPrincipal(user); // judged at ENTRY time, like the license guard
-  const groups = channelsToJudge([...new Set(pids)], authors, promoter);
-  const idsOn = (c: string) => groups.find((g) => g.channel === c)?.productIds ?? [];
-  const lines = (ids: string[]) => ids.map((productId) => ({ productId }));
-  const base = {
-    tenantId,
-    customerId: order.customerId,
-    fulfilmentKind: saleFulfilmentKind(order),
-  };
-  // BUYER_PORTAL first: the always-applying side refuses before the optional one.
-  if (idsOn("BUYER_PORTAL").length)
-    await restrictions.assertLinesSellable({
-      ...base,
-      lines: lines(idsOn("BUYER_PORTAL")),
-      channel: "BUYER_PORTAL",
-    });
-  let decision: StaffWriteDecision | undefined;
-  if (idsOn("STAFF").length) {
-    const staffIds = new Set(idsOn("STAFF"));
-    const whole = rGate.whole({ tenant: tenantId, order, user, lines: items, dto: a.ack });
-    decision = await restrictions.assertLinesSellable({
-      ...whole,
-      lines: whole.lines.filter((l) => staffIds.has(l.productId)),
-      channel: "STAFF",
-    });
-  }
-  return {
-    productIds: new Set(pids),
-    revision: Math.max(0, ...revisions.map((r) => r.revisionNumber ?? 0)),
-    decision,
-  };
 }
 
 /** In the promotion transaction: refuses (409, retryable) when the order changed since `judgeDraftPromotion` read it. */

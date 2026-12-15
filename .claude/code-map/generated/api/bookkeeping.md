@@ -11,5 +11,5 @@
 - `apps/api/src/bookkeeping/dto/list-transactions.dto.ts`: `ListTransactionsDto`
 - `apps/api/src/bookkeeping/dto/record-payment.dto.ts`: `RecordPaymentDto`
 - `apps/api/src/bookkeeping/irs-categories.constant.ts`: `interface IrsCategorySeed`, `IRS_SYSTEM_CATEGORIES`
-- `apps/api/src/bookkeeping/refund-history.ts`: `type RefundHistoryRow`, `voidDatedIn(instants)`, `buildRefundHistory(voids, notes)`
+- `apps/api/src/bookkeeping/refund-history.ts`: `type RefundHistoryRow`, `voidDatedIn(instants)`, `buildRefundHistory(voids, notes, payouts, notePayouts)`
 - `apps/api/src/bookkeeping/system-expense-category.ts`: `resolveSystemExpenseCategoryInTx(tx, {…})`

@@ -41,7 +41,9 @@ export interface PORow {
   supplier?: { id: string; name: string };
   expectedDate?: string;
   createdAt?: string;
-  totalAmount?: number;
+  totalAmount?: number | null;
+  /** False: the amounts are null (the shared cost rule). Absent = visible. */
+  costVisible?: boolean;
   items?: POLedgerItem[];
 }
 
@@ -52,9 +54,10 @@ export interface PORow {
  * The stored figure has to be FINITE to win — a non-numeric one falls through to the line sum,
  * which beats rendering NaN — but not positive: a negative stored total is still the stored money
  * figure and renders as stored, never silently replaced by a derived sum on sign (lead ruling,
- * B716).
+ * B716). Null when the order says `costVisible: false`.
  */
-export function poTotal(po: PORow): number {
+export function poTotal(po: PORow): number | null {
+  if (po.costVisible === false) return null; // hidden: no figure, never 0
   const stored = po.totalAmount != null ? Number(po.totalAmount) : NaN;
   if (Number.isFinite(stored)) return roundMoney(stored);
   const sum = (po.items ?? []).reduce(

@@ -46,14 +46,24 @@ export async function gateWriteOffGrow(
   if (inv.status !== InvoiceStatus.WRITTEN_OFF) return { grow: false };
   const amount = roundMoney(Number(payment.amount));
   if (ack?.ackWriteOffGrow !== true) throw writtenOffLocked(door, inv.invoiceNumber, { amount });
+  if (!(await writeOffLedgerSound(tx, inv))) throw writtenOffLocked(door, inv.invoiceNumber);
+  return { grow: true };
+}
+
+/**
+ * The ledger is sound when the write-off events sum to the confirmed balance. The one read behind `gateWriteOffGrow`'s
+ * refusal and the fee-invoice plan (W-1903); it never throws.
+ */
+export async function writeOffLedgerSound(
+  tx: any,
+  inv: Pick<GrowInvoice, "id" | "total" | "payments">,
+): Promise<boolean> {
   const agg = await tx.invoiceWriteOffEvent.aggregate({
     where: { invoiceId: inv.id },
     _sum: { amount: true },
   });
   const events = roundMoney(Number(agg?._sum?.amount ?? 0));
-  if (events !== confirmedBalance(inv.total, inv.payments))
-    throw writtenOffLocked(door, inv.invoiceNumber);
-  return { grow: true };
+  return events === confirmedBalance(inv.total, inv.payments);
 }
 
 /**

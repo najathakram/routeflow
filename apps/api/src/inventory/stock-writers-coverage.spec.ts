@@ -380,6 +380,23 @@ const INVENTORY_WRITERS: Record<string, WriterClass> = {
     kind: "guarded",
     where: "common/product-locks.guard.spec.ts (domain lock < lockProducts < first Product read)",
   },
+  // W-1483 P4b-3: Post and void-with-reversal write only through settleLandedCharge -> postLandedProduct, which takes
+  // the PO row lock, then the whole chunk's Product rows in one statement, before any read (landed-cost-posting.db.spec).
+  "InventoryService.postPoCharge": {
+    kind: "guarded",
+    where:
+      "chargeTx -> settleLandedCharge -> postLandedProduct (PO lock, then settleLandedCharge locks the chunk's Product rows before its first stock read)",
+  },
+  "InventoryService.voidPoCharge": {
+    kind: "guarded",
+    where:
+      "chargeTx -> settleLandedCharge -> postLandedProduct (PO lock, then settleLandedCharge locks the chunk's Product rows before its first stock read)",
+  },
+  "InventoryService.chargeTx": {
+    kind: "guarded",
+    where:
+      "takes VendorBill then PurchaseOrder, then settleLandedCharge locks the Product rows first",
+  },
   // Private bodies that only ever run inside a locked caller.
   "InventoryService.applyStockCountItemsInTx": {
     kind: "caller-locked",
@@ -1054,6 +1071,7 @@ const MOVEMENT_INSERTS: Record<string, number> = {
   // Named exceptions (quantity-0 COST_BASIS, the counter untouched): PR-B moves them onto the helper.
   "inventory/inventory.service.ts::InventoryService.replayProduct": 1,
   "inventory/b562-repair/d2-repair.ts::applyD2InTx": 1,
+  "inventory/unit-repair/unit-repair.ts::appendCostBasisInTx": 1,
 };
 /** Named fixture files only (not a directory): a new writer under a `testing/` folder still counts. */
 const HELPER_SKIP_FILES = new Set<string>([
@@ -1126,7 +1144,11 @@ describe("SA-927 PR-A - applyStockMovements is the ONE writer of currentStock an
   it("the named exceptions still write only quantity-0 COST_BASIS rows", () => {
     // The census pins WHICH function holds each insert; here, each file holds exactly one, and its data is a
     // quantity-0 COST_BASIS row.
-    for (const rel of ["inventory/inventory.service.ts", "inventory/b562-repair/d2-repair.ts"]) {
+    for (const rel of [
+      "inventory/inventory.service.ts",
+      "inventory/b562-repair/d2-repair.ts",
+      "inventory/unit-repair/unit-repair.ts",
+    ]) {
       const text = fs.readFileSync(path.join(SRC_ROOT, rel), "utf8");
       const at = [...text.matchAll(/stockMovement\.create\(/g)].map((m) => m.index as number);
       expect(at).toHaveLength(1);

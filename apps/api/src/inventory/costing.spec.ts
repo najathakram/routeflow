@@ -1,5 +1,11 @@
 import { Prisma } from "@prisma/client";
-import { costDecimal, nextAverageCost, planLotConsumption, reverseAverageCost } from "./costing";
+import {
+  capitaliseIntoAverage,
+  costDecimal,
+  nextAverageCost,
+  planLotConsumption,
+  reverseAverageCost,
+} from "./costing";
 
 const D = (n: number | string) => new Prisma.Decimal(n);
 
@@ -31,9 +37,13 @@ describe("nextAverageCost", () => {
     expect(nextAverageCost(D(10), D(2), D(5), D(3.5)).toString()).toBe("2.5");
   });
 
-  it("treats a null current average as zero", () => {
-    // 10 @ (null=0) + 5 @ 3.00 = 15 / 15 = 1.00
-    expect(nextAverageCost(D(10), null, D(5), D(3)).toString()).toBe("1");
+  it("a null current average adopts the incoming cost (unknown, never 0)", () => {
+    expect(nextAverageCost(D(10), null, D(5), D(3)).toString()).toBe("3");
+  });
+
+  it("an explicit 0 average still blends", () => {
+    // 10 @ 0 + 5 @ 3.00 = 15 / 15 = 1.00
+    expect(nextAverageCost(D(10), D(0), D(5), D(3)).toString()).toBe("1");
   });
 
   it("clamps non-terminating divisions to 4dp", () => {
@@ -117,5 +127,34 @@ describe("planLotConsumption", () => {
     // 1 @ 1.00 + 2 @ 2.00 over qty 3 → 5/3 = 1.6667
     const plan = planLotConsumption([lot("a", 1, 1), lot("b", 2, 2)], D(3), D(9));
     expect(plan.weightedUnitCost.toString()).toBe("1.6667");
+  });
+});
+
+describe("capitaliseIntoAverage (W-1483, SA-1540 §3.3)", () => {
+  it("spreads a dollar value over the stock on hand: 4 @ 50 + 48 -> 62", () => {
+    expect(capitaliseIntoAverage(D(4), D(50), D(48))!.toString()).toBe("62");
+  });
+
+  it("is 4dp, never 2dp: 10 over 3 pieces at avg 1 -> 4.3333", () => {
+    expect(capitaliseIntoAverage(D(3), D(1), D(10))!.toString()).toBe("4.3333");
+  });
+
+  it("has no answer for an unknown (null) average: null is never 0", () => {
+    expect(capitaliseIntoAverage(D(4), null, D(10))).toBeNull();
+  });
+
+  it("has no answer with no stock to carry the value (zero and negative): the caller refuses", () => {
+    expect(capitaliseIntoAverage(D(0), D(50), D(48))).toBeNull();
+    expect(capitaliseIntoAverage(D(-2), D(50), D(48))).toBeNull();
+  });
+
+  it("SA-1540 A3 D3: a negative value lowers the average and may reach exactly 0 (4 @ 62 - 48 -> 50; 4 @ 20 - 80 -> 0)", () => {
+    expect(capitaliseIntoAverage(D(4), D(62), D(-48))!.toString()).toBe("50");
+    expect(capitaliseIntoAverage(D(4), D(20), D(-80))!.toString()).toBe("0");
+  });
+
+  it("SA-1540 A3 D3: null, never a negative average, when the value would take it below 0 (4 @ 20 - 120: wrong -10)", () => {
+    expect(capitaliseIntoAverage(D(4), D(20), D(-120))).toBeNull();
+    expect(capitaliseIntoAverage(D(4), D(20), D("-80.01"))).toBeNull();
   });
 });

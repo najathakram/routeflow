@@ -50,13 +50,16 @@ import {
   usePurchaseOrder,
   usePurchaseOrders,
 } from "@/lib/api/inventory";
+import { pickLineUpdate, scanTarget } from "@/lib/bill-case-prefill";
 import { billItemFromRow, prefillBillFromPO } from "@/lib/po-prefill";
 import type { POStatus, PurchaseOrder } from "../inventory/_components/purchase-orders-shared";
 import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
+import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { poTotal, type PORow } from "./po-ledger-total";
+import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat, sellableOnly } from "@/lib/product-search-groups";
@@ -79,23 +82,31 @@ import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import Link from "next/link";
 import { fmt, fmtCalendarDate, fmtDate, todayIso } from "@/lib/formatting";
-import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
+import {
+  tenantTodayIso,
+  useResyncOnZone,
+  useTenantTimeZone,
+  useTenantToday,
+} from "@/lib/tenant-timezone";
+import { calendarDateFromIso } from "@/lib/calendar-date";
+import { daysPastDue } from "@/lib/days-past-due";
 import { apiClient } from "@/lib/api-client";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
   paymentMethodLabel,
 } from "@/lib/payment-methods";
-import { roundMoney } from "@routeflow/pricing";
+import { DEFAULT_PACK_LABEL, addDays, billLineUnit, roundMoney } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-function isOverdue(bill: VendorBill) {
-  if (!bill.dueDate) return false;
+// Both judge the due day on the business's day (`today`); unknown yet (zone loading) claims nothing.
+function isOverdue(bill: VendorBill, today: string | undefined) {
   return (
+    !!today &&
     bill.status !== "PAID" &&
     bill.status !== "VOID" &&
-    new Date(bill.dueDate) < new Date(new Date().toDateString())
+    daysPastDue(today, bill.dueDate) > 0
   );
 }
 
@@ -104,13 +115,10 @@ function billBalance(bill: VendorBill) {
   return Math.max(0, Number(bill.totalOwed ?? 0) - Number(bill.totalPaid ?? 0));
 }
 
-function dueThisWeek(bill: VendorBill) {
-  if (bill.status === "PAID" || bill.status === "VOID" || !bill.dueDate) return false;
-  const due = new Date(bill.dueDate);
-  const now = new Date();
-  const weekEnd = new Date();
-  weekEnd.setDate(now.getDate() + 7);
-  return due >= now && due <= weekEnd;
+function dueThisWeek(bill: VendorBill, today: string | undefined) {
+  if (!today || bill.status === "PAID" || bill.status === "VOID") return false;
+  const due = calendarDateFromIso(bill.dueDate);
+  return !!due && due >= today && due <= addDays(today, 7);
 }
 
 // ─── Stat tile (Ledger idiom: overline · value · hint) ──────────────────────────
@@ -219,6 +227,8 @@ function addBillDaysIso(iso: string, days: number): string {
 // ─── Line item row ─────────────────────────────────────────────────────────────
 
 interface LineItemRow {
+  /** The operator typed the cost or Pcs/case: a re-pick keeps both. */
+  touched?: boolean;
   productId: string;
   description: string;
   unit: string;
@@ -227,7 +237,14 @@ interface LineItemRow {
   /** From a purchase order: the line states its own unit (SA-1207 P2b). Cleared when the product changes. */
   packSize?: number;
   unitLabel?: string;
+  suspectCost?: boolean;
 }
+
+/** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
+const qtyUnitWord = (row: LineItemRow) => {
+  const u = billLineUnit(row);
+  return u.boxed && !u.stated ? DEFAULT_PACK_LABEL : row.unit;
+};
 
 const emptyLineItem = (): LineItemRow => ({
   productId: "",
@@ -391,7 +408,7 @@ function CreateBillModal({
         scheduleScannerRefocus(scanInputRef, 50);
         return;
       }
-      const existing = lineItemsRef.current.findIndex((li) => li.productId === product!.id);
+      const { existing, fresh } = scanTarget(product, lineItemsRef.current);
       if (existing >= 0) {
         setLineItems((prev) =>
           prev.map((li, i) =>
@@ -399,13 +416,7 @@ function CreateBillModal({
           ),
         );
       } else {
-        const newItem: LineItemRow = {
-          productId: product.id,
-          description: product.name,
-          unit: product.unit,
-          qty: "1",
-          unitCost: product.averageCost ? String(parseFloat(product.averageCost).toFixed(4)) : "",
-        };
+        const newItem: LineItemRow = { productId: product.id, description: product.name, ...fresh };
         setLineItems((prev) => {
           // Replace a single empty item if present
           if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
@@ -509,7 +520,7 @@ function CreateBillModal({
         const swapped = updates.productId !== undefined && updates.productId !== row.productId;
         return {
           ...row,
-          ...(swapped ? { packSize: undefined, unitLabel: undefined } : {}),
+          ...(swapped && row.unitLabel ? { packSize: undefined, unitLabel: undefined } : {}),
           ...updates,
         };
       }),
@@ -826,10 +837,10 @@ function CreateBillModal({
                       <p className="mt-1 text-xs text-danger">{errors[`desc_${i}`]}</p>
                     )}
                   </div>
-                  <div className="grid grid-cols-[1fr_1fr_32px] gap-2 items-end">
+                  <div className="grid grid-cols-[1fr_72px_1fr_32px] gap-2 items-end">
                     <div>
                       <label className="mb-1 block text-xs text-navy/70">
-                        Qty {row.unit ? `(${row.unit})` : ""}
+                        Qty {qtyUnitWord(row) ? `(${qtyUnitWord(row)})` : ""}
                       </label>
                       <input
                         type="number"
@@ -845,8 +856,40 @@ function CreateBillModal({
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs text-navy/70">Unit Cost ($)</label>
+                      <label htmlFor={`vb-pack-${i}`} className="mb-1 block text-xs text-navy/70">
+                        Pcs/case
+                      </label>
                       <input
+                        id={`vb-pack-${i}`}
+                        type="number"
+                        min="1"
+                        step="1"
+                        placeholder="—"
+                        title="Units per case. Leave blank when the line is priced per unit."
+                        value={row.packSize ?? ""}
+                        disabled={Boolean(row.unitLabel)}
+                        onChange={(e) =>
+                          updateLineItem(i, {
+                            touched: true,
+                            packSize:
+                              Number(e.target.value) >= 1
+                                ? Math.trunc(Number(e.target.value))
+                                : undefined,
+                          })
+                        }
+                        className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor={`vb-cost-${i}`} className="mb-1 block text-xs text-navy/70">
+                        {billLineUnit(row).stated
+                          ? "Price ($)"
+                          : billLineUnit(row).boxed
+                            ? "Case Cost ($)"
+                            : "Unit Cost ($)"}
+                      </label>
+                      <input
+                        id={`vb-cost-${i}`}
                         type="number"
                         placeholder="0.00"
                         // B469: no `min` — a negative cost is a legitimate discount/deposit
@@ -854,12 +897,16 @@ function CreateBillModal({
                         // MONEY_INVARIANT check catches a bill that nets negative overall.
                         step="0.0001"
                         value={row.unitCost}
-                        onChange={(e) => updateLineItem(i, { unitCost: e.target.value })}
+                        {...caseCostHintProps(row, i)}
+                        onChange={(e) =>
+                          updateLineItem(i, { unitCost: e.target.value, touched: true })
+                        }
                         className={cn(
                           "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
                           errors[`cost_${i}`] ? "border-danger" : "border-surface-border",
                         )}
                       />
+                      <CaseCostHint row={row} i={i} />
                     </div>
                     <button
                       type="button"
@@ -909,14 +956,10 @@ function CreateBillModal({
         initialName={createProductSearch}
         onCreated={(product) => {
           if (createProductForIndex >= 0) {
-            updateLineItem(createProductForIndex, {
-              productId: product.id,
-              description: product.name,
-              unit: product.unit,
-              unitCost: product.averageCost
-                ? String(parseFloat(product.averageCost).toFixed(4))
-                : "",
-            });
+            updateLineItem(
+              createProductForIndex,
+              pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
+            );
           }
           setCreateProductOpen(false);
         }}
@@ -1098,6 +1141,7 @@ function InventoryPurchasesTab() {
   const { data: allData } = useVendorBills({ limit: 999 });
   const all = allData?.data ?? [];
 
+  const today = useTenantToday();
   const kpis = React.useMemo(() => {
     let outstanding = 0;
     let unpaidCount = 0;
@@ -1110,9 +1154,9 @@ function InventoryPurchasesTab() {
       const owed = Number((b as any).totalOwed ?? (b as any).total ?? 0);
       const paid = Number((b as any).totalPaid ?? (b as any).amountPaid ?? 0);
       const bal = Math.max(0, owed - paid);
-      outstanding += bal;
+      if ((b as any).status !== "VOID") outstanding += bal;
       if (bal > 0 && (b as any).status !== "VOID") unpaidCount++;
-      if (dueThisWeek(b)) {
+      if (dueThisWeek(b, today)) {
         dueThisWeekCount++;
         dueThisWeekAmount += bal;
       }
@@ -1122,7 +1166,7 @@ function InventoryPurchasesTab() {
       }
     }
     return { outstanding, unpaidCount, dueThisWeekCount, dueThisWeekAmount, spend30d };
-  }, [all]);
+  }, [all, today]);
 
   const totalPages = meta?.totalPages ?? 1;
 
@@ -1261,8 +1305,11 @@ function InventoryPurchasesTab() {
         <div data-kpi-cell className={KPI_CELL + " order-2"}>
           <StatTile
             label="Due This Week"
-            value={fmt(kpis.dueThisWeekAmount)}
-            hint={`${kpis.dueThisWeekCount} bill${kpis.dueThisWeekCount === 1 ? "" : "s"} due in 7 days`}
+            value={today ? fmt(kpis.dueThisWeekAmount) : "—"}
+            hint={
+              today &&
+              `${kpis.dueThisWeekCount} bill${kpis.dueThisWeekCount === 1 ? "" : "s"} due in 7 days`
+            }
             money
             ring={kpis.dueThisWeekCount > 0 ? "warning" : undefined}
           />
@@ -1455,7 +1502,7 @@ function InventoryPurchasesTab() {
           {/* While bills are selected the fixed bar covers the bottom of the screen: pad the list. */}
           <RecordCardList>
             {sortedBills.map((bill: VendorBill) => {
-              const overdue = isOverdue(bill);
+              const overdue = isOverdue(bill, today);
               const balance = billBalance(bill);
               return (
                 <RecordCard
@@ -1612,7 +1659,7 @@ function InventoryPurchasesTab() {
                 </tr>
               ) : (
                 sortedBills.map((bill: VendorBill) => {
-                  const overdue = isOverdue(bill);
+                  const overdue = isOverdue(bill, today);
                   return (
                     <tr
                       key={bill.id}
@@ -1856,6 +1903,7 @@ function PurchaseOrdersTab() {
               </tr>
             ) : (
               orders.map((po) => {
+                const total = poTotal(po);
                 return (
                   <tr key={po.id} className="transition-colors hover:bg-surface-raised">
                     <td className="px-4 py-3 font-mono text-xs font-semibold text-navy">
@@ -1867,7 +1915,7 @@ function PurchaseOrdersTab() {
                     </td>
                     <td className="px-4 py-3">{poStatusBadge(po.status as POStatus)}</td>
                     <td className="px-4 py-3 text-right font-medium text-navy">
-                      {fmt(poTotal(po))}
+                      {total == null ? <HiddenCost /> : fmt(total)}
                     </td>
                   </tr>
                 );

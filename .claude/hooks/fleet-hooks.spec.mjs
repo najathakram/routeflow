@@ -2,11 +2,12 @@
 // Items 2-9: each hook's run() driven with a temp home, an injected clock and (stale-checkout) a fake git. No network.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { scrubbedGitEnv } from "../../scripts/lib/check-git-hooks.mjs";
 import * as ask from "./ask-record.mjs";
 import * as assign from "./assign-guard.mjs";
 import { HOUR, REPO_ROOT, readJsonl, verdict } from "./lib/rf.mjs";
@@ -14,6 +15,7 @@ import * as orders from "./orders-expiry.mjs";
 import * as qc from "./question-count.mjs";
 import * as reprint from "./state-reprint.mjs";
 import * as stale from "./stale-checkout.mjs";
+import * as guard from "./main-checkout-guard.mjs";
 import * as gate from "./start-gate.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -563,6 +565,7 @@ test("start-gate: a decision path to an existing file clears it; a missing file 
   const abs = join(c.home, "panel", "decision.md");
   mkdirSync(dirname(abs), { recursive: true });
   writeFileSync(abs, "# decision");
+  seatFiles(dirname(abs));
   const start = session({ prompt: "role: builder\nbuild bk-12" });
   jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk: "money", decision: abs }] });
   assert.equal(gate.run(start, c), "", "absolute path that exists");
@@ -759,6 +762,7 @@ test("start-gate: a risky or screen item also needs a Variation map; a plain ite
   panelSeats(c.home);
   const dec = join(c.home, "decision.md");
   writeFileSync(dec, "ruling");
+  seatFiles(c.home);
   jf(c.home, "ranked.json", {
     items: [
       { id: "bk-plain" },
@@ -825,4 +829,246 @@ test("start-gate: the builder card, placeholders and one-line sections do not sa
     gate.hasSection("- `## Step 0 (KNOW)`: a\nb\nc", /^#{1,6}[ \t]+Step 0 \(KNOW\)[ \t]*$/i),
     false,
   );
+});
+
+// W-2075: an item not in ranked.json still starts when the board says it is a P0/P1 bug or the child of a ranked item.
+test("start-gate: a P0/P1 bug or a child of a ranked item starts without a ranked.json row (W-2075)", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", { items: ["W-100"] });
+  mkdirSync(join(c.home, "ops"), { recursive: true });
+  jf(join(c.home, "ops"), "last-snapshot.json", {
+    generatedAt: new Date().toISOString(),
+    items: [
+      { id: "B1710", type: "bug", priority: "P1", status: "live" },
+      { id: "B1700", type: "bug", priority: "P1", parent: null },
+      { id: "B1701", type: "bug", priority: "P0", parent: null },
+      { id: "B1702", type: "bug", priority: "P2", parent: null },
+      { id: "W-101", type: "feature", priority: "P2", parent: "W-100" },
+      { id: "W-102", type: "feature", priority: "P2", parent: "W-999" },
+      { id: "B1703", type: "bug", priority: "P1", parent: null, tags: ["money"] },
+    ],
+  });
+  const start = (id) => session({ prompt: `role: builder\nfix ${id}` });
+  for (const id of ["B1700", "B1701", "W-101"]) assert.equal(gate.run(start(id), c), "", id);
+  for (const id of ["B1702", "W-102"]) {
+    const out = hookOut(gate.run(start(id), c));
+    assert.equal(out.permissionDecision, "deny", id);
+    assert.match(out.permissionDecisionReason, /no item id from the ranked list/);
+  }
+  const risky = hookOut(gate.run(start("B1703"), c));
+  assert.equal(risky.permissionDecision, "deny");
+  assert.match(risky.permissionDecisionReason, /B1703 has risk class money and no architect-panel/);
+  assert.equal(hookOut(gate.run(start("B1710"), c)).permissionDecision, "deny", "already live");
+  const snap = JSON.parse(readFileSync(join(c.home, "ops", "last-snapshot.json"), "utf8"));
+  jf(join(c.home, "ops"), "last-snapshot.json", { ...snap, generatedAt: "2026-01-01T00:00:00Z" });
+  assert.equal(hookOut(gate.run(start("B1700"), c)).permissionDecision, "deny", "stale snapshot");
+  // An unreadable board keeps today's behaviour.
+  writeFileSync(join(c.home, "ops", "last-snapshot.json"), "{not json");
+  assert.equal(hookOut(gate.run(start("B1700"), c)).permissionDecision, "deny");
+});
+
+// W-2076a: no file under apps/ or packages/ is created or changed in the MAIN checkout; worktrees and local-assets are fine.
+test("main-checkout-guard: refuses app code writes in the main checkout, allows worktrees and reads (W-2076)", () => {
+  const c = mk({ modes: { "main-checkout-guard": "enforce" } });
+  const main = mkdtempSync(join(tmpdir(), "rf-main-"));
+  mkdirSync(join(main, ".git"));
+  const wt = mkdtempSync(join(tmpdir(), "rf-wt-"));
+  writeFileSync(join(wt, ".git"), "gitdir: elsewhere");
+  const file = (root, ...p) => join(root, ...p);
+  const w = (tool_name, fp, cwd = main) => ({ tool_name, cwd, tool_input: { file_path: fp } });
+  const sh = (command, cwd = main, tool_name = "Bash") => ({
+    tool_name,
+    cwd,
+    tool_input: { command },
+  });
+  const denied = (p) => hookOut(guard.run(p, c)).permissionDecision === "deny";
+  for (const t of ["Write", "Edit", "MultiEdit"]) {
+    assert.ok(denied(w(t, file(main, "apps", "api", "src", "x.ts"))), t);
+    assert.ok(denied(w(t, file(main, "packages", "pricing", "i.ts"))), t);
+  }
+  assert.equal(guard.run(w("Write", file(main, "local-assets", "plan.md")), c), "");
+  assert.equal(guard.run(w("Edit", file(main, ".claude", "hooks", "x.mjs")), c), "");
+  assert.equal(guard.run(w("Write", file(wt, "apps", "api", "x.ts"), wt), c), "", "worktree");
+  const fwd = (x) => x.replace(/\\/g, "/");
+  assert.ok(
+    denied(w("Write", fwd(file(main, "apps", "api", "x.ts")))),
+    "forward-slash from main cwd",
+  );
+  assert.ok(
+    denied(w("Edit", fwd(file(main, "packages", "t", "x.ts")), wt)),
+    "main path from a worktree cwd",
+  );
+  assert.ok(denied(w("Write", fwd(file(main, "APPS", "api", "x.ts")).toLowerCase())), "case");
+  assert.equal(guard.run(w("Write", "apps/api/x.ts", wt), c), "", "worktree-relative");
+  assert.equal(
+    guard.run(w("Write", fwd(file(main, "local-assets", "a.md")), wt), c),
+    "",
+    "local-assets",
+  );
+  assert.ok(denied(w("NotebookEdit", file(main, "apps", "n.ipynb"))));
+  for (const cmd of ["sed -i s/a/b/ apps/x.ts", "echo hi > packages/a.ts"])
+    assert.equal(guard.run(sh(cmd), c), "", "shell is not parsed: " + cmd);
+  assert.equal(guard.run({ tool_name: "Write", tool_input: {} }, c), "", "no path: fail open");
+});
+
+// ---- W-2154: start-gate efficiency (seat files, line-numbered refusals, --check, shipped work).
+const S0 = "## Step 0 (KNOW)\ngraph@abc radius: none\ncode-map row: units\n";
+const seatFiles = (dir, n = 5) => {
+  mkdirSync(dir, { recursive: true });
+  for (let i = 1; i <= n; i++) writeFileSync(join(dir, `seat-${i}.md`), "seat");
+};
+
+test("start-gate: a money or db decision folder needs 5 seat files; tenancy and a plain decision do not (W-2154)", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  const dir = join(c.home, "panel-x");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "decision.md"), "ruling");
+  const start = rawSession({ prompt: `role: builder\nbuild bk-12\n${S0}## Variation map\nr1\nr2` });
+  for (const risk of ["money", "db"]) {
+    jf(c.home, "ranked.json", {
+      items: [{ id: "bk-12", risk, decision: join(dir, "decision.md") }],
+    });
+    const out = hookOut(gate.run(start, c));
+    assert.equal(out.permissionDecision, "deny", risk);
+    assert.match(out.permissionDecisionReason, /panel-x has 0 of 5 seat-\* files/, risk);
+    seatFiles(dir, 4);
+    assert.match(hookOut(gate.run(start, c)).permissionDecisionReason, /has 4 of 5 seat/, risk);
+    seatFiles(dir);
+    assert.equal(gate.run(start, c), "", `${risk} with 5 seats`);
+    for (const f of ["seat-1.md", "seat-2.md", "seat-3.md", "seat-4.md", "seat-5.md"])
+      rmSync(join(dir, f));
+  }
+  jf(c.home, "ranked.json", {
+    items: [{ id: "bk-12", risk: "tenancy", decision: join(dir, "decision.md") }],
+  });
+  assert.equal(gate.run(start, c), "", "tenancy (Lens/Quick) is unchanged");
+});
+
+test("start-gate: a refusal names the bad Step 0 line and why (W-2154)", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", { items: ["bk-1"] });
+  const why = (body) => {
+    const out = hookOut(gate.run(rawSession({ prompt: `role: builder\nbuild bk-1\n${body}` }), c));
+    assert.equal(out.permissionDecision, "deny");
+    return out.permissionDecisionReason;
+  };
+  // role is line 1, build line 2, the Step 0 heading line 3.
+  assert.match(
+    why("## Step 0 (KNOW)\ngraph@abc radius: none\n## Variation map\nrow"),
+    /prompt line 5: a heading closes the section after 1 real line/,
+  );
+  assert.match(
+    why("## Step 0 (KNOW)\n<graph radius output>\ncode-map row: units"),
+    /prompt line 4: placeholder `<graph radius output>`/,
+  );
+  assert.match(why("## Step 0 (KNOW)\nonly one line"), /prompt line 3: only 1 real line/);
+});
+
+test("start-gate --check: dry run prints pass or fail with reasons and starts nothing (W-2154)", () => {
+  const home = mkdtempSync(join(tmpdir(), "rf-check-"));
+  jf(home, "ranked.json", { items: ["bk-1"] });
+  const file = join(home, "brief.md");
+  const run = (text) => {
+    writeFileSync(file, text);
+    return spawnSync(process.execPath, [join(HERE, "start-gate.mjs"), "--check", file], {
+      encoding: "utf8",
+      env: { ...process.env, RF_LOCAL_HOME: home },
+    });
+  };
+  const bad = run("role: builder\nbuild bk-1\n## Step 0 (KNOW)\n<x>\ny\n");
+  assert.equal(bad.status, 1);
+  assert.match(bad.stdout, /^FAIL/);
+  assert.match(bad.stdout, /line 4: placeholder/);
+  const good = run(`role: builder\nbuild bk-1\n${S0}`);
+  assert.equal(good.status, 0, good.stdout);
+  assert.match(good.stdout, /^PASS/);
+});
+
+test("start-gate: an item already on origin/master is refused without follow-up-of: #N (W-2154)", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  jf(c.home, "ranked.json", { items: ["bk-1", "bk-2"] });
+  c.shipped = (id) => (id === "bk-1" ? "abc1234 feat: bk-1 (#77)" : null);
+  const start = (extra = "") => rawSession({ prompt: `role: builder\nbuild bk-1 ${extra}\n${S0}` });
+  const out = hookOut(gate.run(start(), c));
+  assert.equal(out.permissionDecision, "deny");
+  assert.match(
+    out.permissionDecisionReason,
+    /bk-1 already shipped \(abc1234 feat: bk-1 \(#77\)\).*follow-up-of: #N/,
+  );
+  assert.equal(gate.run(start("follow-up-of: #77"), c), "", "with the follow-up line");
+  assert.equal(gate.run(rawSession({ prompt: `role: builder\nbuild bk-2\n${S0}` }), c), "");
+});
+
+// ---- W-2154 fix round (R-3376): seat layouts, grandfather cutoff, all risk classes, subject-only shipped match.
+test("start-gate: seat layouts, grandfather cutoff, every risk class (W-2154 F1, F2)", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  const start = rawSession({ prompt: `role: builder\nbuild bk-12\n${S0}## Variation map\nr1\nr2` });
+  const fresh = (name, files, head = "ruling") => {
+    const dir = join(c.home, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "decision.md"), head);
+    for (const f of files) {
+      mkdirSync(dirname(join(dir, f)), { recursive: true });
+      writeFileSync(join(dir, f), "x");
+    }
+    return join(dir, "decision.md");
+  };
+  const rank = (decision, risk = "money") =>
+    jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk, decision }] });
+  const five = (ext) => [1, 2, 3, 4, 5].map((i) => `seat-${i}.${ext}`);
+  rank(fresh("json", five("json")));
+  assert.equal(gate.run(start, c), "", "seat-*.json layout");
+  rank(
+    fresh(
+      "sub",
+      [1, 2, 3, 4, 5].map((i) => `seats/a${i}.txt`),
+    ),
+  );
+  assert.equal(gate.run(start, c), "", "seats/ subfolder");
+  const lens = fresh("lens", [], "# Decision\ntier: Lens\nruling");
+  rank(lens);
+  assert.match(
+    hookOut(gate.run(start, c)).permissionDecisionReason,
+    /has 0 of 5 seat/,
+    "fresh Lens",
+  );
+  utimesSync(lens, new Date("2026-12-10T00:00:00Z"), new Date("2026-12-10T00:00:00Z"));
+  assert.equal(gate.run(start, c), "", "decision older than the cutoff is grandfathered");
+  rank(fresh("both", []), ["signin", "money"]);
+  assert.match(
+    hookOut(gate.run(start, c)).permissionDecisionReason,
+    /is money: .*has 0 of 5/,
+    "F2",
+  );
+  assert.deepEqual(gate.riskOf(["signin", "money"]).risks, ["signin", "money"]);
+});
+
+test("start-gate: shippedOn matches the commit subject only (W-2154 F3)", () => {
+  const repo = mkdtempSync(join(tmpdir(), "rf-git-"));
+  const git = (...a) =>
+    spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], {
+      encoding: "utf8",
+      env: scrubbedGitEnv(),
+    });
+  git("init", "-q");
+  git(
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "feat: other thing",
+    "-m",
+    "mentions W-77 in the body",
+  );
+  git("update-ref", "refs/remotes/origin/master", "HEAD");
+  assert.equal(gate.shippedOn(repo, "W-77"), null, "body mention does not count");
+  git("commit", "-q", "--allow-empty", "-m", "feat: do W-77 (#9)");
+  git("update-ref", "refs/remotes/origin/master", "HEAD");
+  assert.match(gate.shippedOn(repo, "W-77"), /feat: do W-77 \(#9\)/);
+  assert.equal(gate.shippedOn(repo, "W-7"), null, "word-bounded");
 });

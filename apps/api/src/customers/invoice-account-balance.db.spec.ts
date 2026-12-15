@@ -94,6 +94,7 @@ describeDb("invoice account block (SA-1197), real Postgres", () => {
       status?: "SENT" | "PARTIAL" | "PAID" | "DRAFT" | "VOID" | "WRITTEN_OFF";
       paid?: number;
       orderId?: string;
+      sentAt?: Date;
     } = {},
   ) {
     const inv = await prisma.invoice.create({
@@ -107,6 +108,7 @@ describeDb("invoice account block (SA-1197), real Postgres", () => {
         issueDate: new Date("2026-11-01T00:00:00.000Z"),
         dueDate: new Date("2099-01-01T00:00:00.000Z"),
         ...(opts.orderId ? { orderId: opts.orderId } : {}),
+        ...(opts.sentAt ? { sentAt: opts.sentAt } : {}),
       },
     });
     if (opts.paid)
@@ -158,6 +160,32 @@ describeDb("invoice account block (SA-1197), real Postgres", () => {
       expect(r.openBalance).toBe(150.1);
       expect(r.openBalance).toBe(statement.outstandingAmount);
       expect(r.openBalance).toBe(list.get(cust));
+    });
+  });
+
+  it("others counts the customer's reopened no-order DRAFT (120, paid 100) (W-1552)", async () => {
+    const t = await seedTenant("reopened");
+    const cust = await seedCustomer(t, "reopened");
+    const thisId = await seedInvoice(t, cust, "this-r", 10);
+    await seedInvoice(t, cust, "reopened-r", 120, {
+      status: "DRAFT",
+      paid: 100,
+      sentAt: new Date("2026-11-01T15:00:00.000Z"),
+    });
+    await tenantCtx.run(t, async () => {
+      const model = await prisma.forTenant().invoice.findUnique({
+        where: { id: thisId },
+        include: SEND_SNAPSHOT_INCLUDE,
+      });
+      const r = await readInvoiceAccountBalance(
+        prisma,
+        model as never,
+        { showAccountBalance: true },
+        new Date(),
+      );
+      if (!r.show) throw new Error("expected the block");
+      expect(r.others).toBe(20);
+      expect(r.openBalance).toBe(30);
     });
   });
 

@@ -7,10 +7,7 @@ describe("CustomersController.getAccountStatement options", () => {
   const view = { kind: "OPEN", sections: [] };
   function make() {
     const customersService = { getAccountStatement: jest.fn().mockResolvedValue(doc) };
-    const statementView = {
-      forCustomer: jest.fn().mockResolvedValue(view),
-      refuseUntilRendered: jest.fn(),
-    };
+    const statementView = { forCustomer: jest.fn().mockResolvedValue(view) };
     const statementPdf = { generateCurrent: jest.fn().mockResolvedValue("https://x/pdf") };
     const statementEmail = { send: jest.fn().mockResolvedValue({ success: true }) };
     const controller = new CustomersController(
@@ -61,18 +58,31 @@ describe("CustomersController.getAccountStatement options", () => {
     expect(statementPdf.generateCurrent).toHaveBeenCalledWith("c1", expect.anything(), now);
   });
 
-  it("refuses options on the pdf before it is made", async () => {
+  it("W-1989: an activity period reaches the pdf as it is: nothing is refused, the view is built once", async () => {
     const { controller, statementView, statementPdf } = make();
-    statementView.refuseUntilRendered.mockImplementationOnce(() => {
-      throw new Error("STATEMENT_OPTION_NOT_AVAILABLE");
+    const q = { kind: "ACTIVITY" as const, from: "2026-11-01", to: "2026-11-30" };
+    await expect(controller.getAccountStatementPdf("c1", q)).resolves.toEqual({
+      url: "https://x/pdf",
     });
-    await expect(controller.getAccountStatementPdf("c1", { asOf: "2026-11-30" })).rejects.toThrow();
-    expect(statementPdf.generateCurrent).not.toHaveBeenCalled();
+    expect(statementView.forCustomer).toHaveBeenCalledWith("c1", q, expect.any(Date));
+    expect(statementPdf.generateCurrent).toHaveBeenCalledTimes(1);
+    expect((statementView as any).refuseUntilRendered).toBeUndefined();
   });
 
-  it("the email body is master's again: no statement option is accepted on it", () => {
-    const keys = Object.getOwnPropertyNames(new SendStatementEmailDto());
-    expect(keys).not.toEqual(expect.arrayContaining(["kind"]));
-    expect(Object.getPrototypeOf(SendStatementEmailDto.prototype)).toBe(Object.prototype);
+  it("W-1989: the email route hands its body (the options too) to the send", async () => {
+    const { controller, statementEmail } = make();
+    const dto = {
+      email: "a@acme.example",
+      kind: "ACTIVITY" as const,
+      from: "2026-11-01",
+      to: "2026-11-30",
+    };
+    await controller.sendAccountStatementEmail("c1", dto as any, { sub: "u1" } as any);
+    // W-1986: the sending user rides along so the send can log the contact
+    expect(statementEmail.send).toHaveBeenCalledWith("c1", "a@acme.example", dto, "u1");
+  });
+
+  it("the email body is the statement options plus the address", () => {
+    expect(Object.getPrototypeOf(SendStatementEmailDto.prototype)).not.toBe(Object.prototype);
   });
 });

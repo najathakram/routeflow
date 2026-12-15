@@ -24,6 +24,8 @@ export const EMAIL_KINDS = [
   "INVOICE_CC",
   // W-1489: the daily staff digest of invoices coming due or overdue (one row per recipient, keyed by the tenant day).
   "INVOICE_DUE_DIGEST",
+  // SA-1552 PR3a: told to every business admin when a customer's credit is paid out as money.
+  "REFUND_PAID_NOTICE",
 ] as const;
 
 export type EmailKind = (typeof EMAIL_KINDS)[number];
@@ -53,6 +55,7 @@ export const EMAIL_KIND_AUDIENCE: Record<EmailKind, EmailAudience> = {
   PURCHASE_ORDER_SENT: "tenant",
   INVOICE_CC: "tenant",
   INVOICE_DUE_DIGEST: "tenant",
+  REFUND_PAID_NOTICE: "tenant",
 };
 export const PLATFORM_AUDIENCE_KINDS: readonly EmailKind[] = EMAIL_KINDS.filter(
   (k) => EMAIL_KIND_AUDIENCE[k] === "platform",

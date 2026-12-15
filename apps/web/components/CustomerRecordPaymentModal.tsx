@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { roundMoney } from "@routeflow/pricing";
 import { useRouter } from "next/navigation";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
@@ -122,19 +123,24 @@ export function CustomerRecordPaymentModal({
     customerId,
     totalAmount,
     mayHand,
+    maySend: !deniedGroups.includes("FINANCE"), // the send door is FINANCE-gated
     scopeInvoiceIds: invoiceIds ?? (focusInvoiceId && !mayHand ? [focusInvoiceId] : undefined),
   });
   const { plan, request, excess, setPins } = form;
 
   // Row 661: once the first plan lands, the amount starts at the focused invoice's balance (a later edit is the user's).
   const focusSeeded = React.useRef(false);
+  const focusPin = React.useRef<{ id: string; value: string } | null>(null);
   React.useEffect(() => {
     if (focusSeeded.current || !focusInvoiceId || !plan) return;
     focusSeeded.current = true;
     const focus = plan.rows.find((r) => r.invoiceId === focusInvoiceId);
     if (!focus) return;
     setTotalAmount(String(focus.balanceBefore));
-    if (mayHand) setPins({ [focus.invoiceId]: String(focus.balanceBefore) });
+    if (mayHand) {
+      focusPin.current = { id: focus.invoiceId, value: String(focus.balanceBefore) };
+      setPins({ [focus.invoiceId]: String(focus.balanceBefore) });
+    }
   }, [plan, focusInvoiceId, mayHand, setPins]);
 
   const { total } = form;
@@ -152,7 +158,7 @@ export function CustomerRecordPaymentModal({
     // X1: bind TMethod to web's enterable subset at the use site.
     const dto: StandalonePaymentDto<SelectablePaymentMethod> = {
       customerId,
-      totalAmount: total,
+      totalAmount: roundMoney(total),
       method,
       paidAt,
       settledAt: settledAt || undefined,
@@ -169,6 +175,18 @@ export function CustomerRecordPaymentModal({
     try {
       const res = await record.mutateAsync({ ...dto, submitKey: paymentKey });
       forgetPaymentProof(keyScope);
+      // Only a paid save settles it; a draft payment leaves the invoice sent and unpaid (the close toast says so).
+      if (status === "PAID")
+        for (const m of form.finishMarked()) {
+          toast({
+            title: `${m.number} was marked sent without an email`,
+            variant: "info",
+            action: {
+              label: `Open ${m.number} to email it`,
+              onClick: () => router.push(`/invoices/${m.id}`),
+            },
+          });
+        }
       // Best-effort: the payment already succeeded — an image-upload failure
       // must never look like the payment itself failed.
       const createdPaymentId = res.payments[0]?.id;
@@ -233,7 +251,7 @@ export function CustomerRecordPaymentModal({
           </button>
         </div>
         <div className="overflow-y-auto px-6 py-4 space-y-4">
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy">
                 Amount Received *
@@ -243,7 +261,17 @@ export function CustomerRecordPaymentModal({
                 step="0.01"
                 min="0"
                 value={totalAmount}
-                onChange={(e) => setTotalAmount(e.target.value)}
+                onChange={(e) => {
+                  setTotalAmount(e.target.value);
+                  // W-2134: the focus invoice only suggested the first amount; a new amount spreads oldest first again.
+                  const seeded = focusPin.current;
+                  focusPin.current = null;
+                  if (seeded)
+                    setPins((prev) => {
+                      const { [seeded.id]: kept, ...rest } = prev;
+                      return kept === seeded.value ? rest : prev;
+                    });
+                }}
                 placeholder="0.00"
                 className={fieldCls}
               />
@@ -298,7 +326,7 @@ export function CustomerRecordPaymentModal({
                 />
               </div>
             )}
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="mb-1.5 block text-sm font-medium text-navy">Notes (internal)</label>
               <textarea
                 value={notes}
@@ -308,7 +336,7 @@ export function CustomerRecordPaymentModal({
                 placeholder="Internal notes…"
               />
             </div>
-            <div className="col-span-2">
+            <div className="sm:col-span-2">
               <label className="mb-1.5 block text-sm font-medium text-navy">
                 Attach image (optional)
               </label>

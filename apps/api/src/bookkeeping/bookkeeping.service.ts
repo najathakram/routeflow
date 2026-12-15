@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from
 import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import { toCollectByCustomer, toCollectState } from "../invoices/to-collect";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
+import { landedCostTrueUp } from "../common/landed-cost-true-up";
 import { aiKeyRefusedException, aiNotAvailableException } from "../common/ai-key-failure";
 import { flagUnconfirmedOverReserved } from "../invoices/confirmed-basis";
 import { lockBillRows } from "../vendor-bills/bill-locks";
@@ -35,10 +36,12 @@ import {
   roundMoney,
   summarizeReceivables,
   sumMoney,
+  sumSignedMoney,
   type AgingBucket,
 } from "@routeflow/pricing";
 import type { ArAgingColumnWire, ArAgingCustomerRowWire } from "@routeflow/types";
 import { buildRefundHistory, voidDatedIn } from "./refund-history";
+import { paidPayoutsInWindow, paidPayoutsOfNotes, payoutTotal } from "../refunds/refund-reader";
 import {
   readReceivables,
   type ReceivableRow,
@@ -1183,20 +1186,22 @@ export class BookkeepingService implements OnModuleInit {
     const window = { gte: fromDate, lte: toDate };
     const tenantId = this.requireTenantId();
 
-    const [netSales, cogsLines, expenses, badDebtExpense] = await Promise.all([
-      fetchAccrualNetSales(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
-      fetchInvoicedSaleLines(this.prisma.forTenant(), {
-        from: fromDate,
-        to: toDate,
-        dateBasis: "issueDate",
-        status: ACCRUAL_REVENUE_STATUSES,
-      }),
-      this.prisma.forTenant().expense.findMany({
-        where: { deletedAt: null, date: { gte: fromDate, lte: toDate } },
-        include: { category: true },
-      }),
-      fetchBadDebtExpense(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
-    ]);
+    const [netSales, cogsLines, expenses, badDebtExpense, landedCostTrueUpAmount] =
+      await Promise.all([
+        fetchAccrualNetSales(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
+        fetchInvoicedSaleLines(this.prisma.forTenant(), {
+          from: fromDate,
+          to: toDate,
+          dateBasis: "issueDate",
+          status: ACCRUAL_REVENUE_STATUSES,
+        }),
+        this.prisma.forTenant().expense.findMany({
+          where: { deletedAt: null, date: { gte: fromDate, lte: toDate } },
+          include: { category: true },
+        }),
+        fetchBadDebtExpense(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
+        landedCostTrueUp(this.prisma.forTenant(), { from: fromDate, to: toDate }),
+      ]);
 
     const revenue = netSales.net;
     const productIds = soldProductIds(cogsLines);
@@ -1209,7 +1214,10 @@ export class BookkeepingService implements OnModuleInit {
       ),
       fetchProductCostFacts(this.prisma.forTenant(), productIds),
     ]);
-    const cogs = roundMoney(estimateCogs(cogsLines, costIndex, costFacts));
+    const cogs = sumSignedMoney([
+      roundMoney(estimateCogs(cogsLines, costIndex, costFacts)),
+      landedCostTrueUpAmount,
+    ]);
     const grossProfit = roundMoney(revenue - cogs);
     const opEx = roundMoney(expenses.reduce((s, e) => s + Number(e.amount), 0));
     const netProfit = roundMoney(grossProfit - opEx - badDebtExpense);
@@ -1226,6 +1234,7 @@ export class BookkeepingService implements OnModuleInit {
       creditNotes: netSales.creditNotes,
       externalRefunds: netSales.externalRefunds,
       cogs,
+      landedCostTrueUp: landedCostTrueUpAmount,
       grossProfit,
       operatingExpenses: opEx,
       badDebtExpense,
@@ -1252,7 +1261,7 @@ export class BookkeepingService implements OnModuleInit {
     );
 
     const CfPayStatus = PaymentStatus;
-    const [payments, expenses, bills, supplierCredits] = await Promise.all([
+    const [payments, expenses, bills, supplierCredits, notePayouts] = await Promise.all([
       this.prisma.forTenant().invoicePayment.findMany({
         // B421: cash-flow's "totalIn" is money genuinely received — a
         // CREDIT_NOTE application is never cash, but an ADVANCE application
@@ -1286,13 +1295,20 @@ export class BookkeepingService implements OnModuleInit {
         where: { receivedAt: { gte: fromDate, lte: toDate }, method: RECEIVED_METHOD_FILTER },
         orderBy: { receivedAt: "asc" },
       }),
+      // SA-1552 R1: credit-memo money paid out. ADVANCE payouts stay out while B441 stands (the advance's cash in is not
+      // counted either); B441's fix adds both sides together.
+      paidPayoutsInWindow(this.prisma.forTenant(), this.requireTenantId(), {
+        from: fromDate,
+        to: new Date(toDate.getTime() + 1), // the window's end is inclusive
+      }).then((rows) => rows.filter((r) => r.sourceKind === "CREDIT_NOTE")),
     ]);
 
     const totalIn = payments.reduce((s, p) => s + Number(p.amount), 0);
     const totalOut =
       expenses.reduce((s, e) => s + Number(e.amount), 0) +
       bills.reduce((s, b) => s + Number(b.amount), 0) +
-      supplierCredits.reduce((s, c) => s + Number(c.amount), 0);
+      supplierCredits.reduce((s, c) => s + Number(c.amount), 0) +
+      payoutTotal(notePayouts);
     return {
       totalIn,
       totalOut,
@@ -2350,7 +2366,8 @@ export class BookkeepingService implements OnModuleInit {
   async getRefundHistory(from?: string, to?: string) {
     const { period, fromDate, toDate } = await this.reportPeriod(from, to); // createdAt is a real instant: the tenant's days (SA-1057 F-2)
 
-    const [voidPayments, appliedCreditNotes] = await Promise.all([
+    const tenantId = this.requireTenantId();
+    const [voidPayments, appliedCreditNotes, payouts] = await Promise.all([
       this.prisma.forTenant().invoicePayment.findMany({
         where: { status: PaymentStatus.VOID, ...voidDatedIn(period.instants) },
         include: {
@@ -2370,10 +2387,19 @@ export class BookkeepingService implements OnModuleInit {
         },
         orderBy: { createdAt: "desc" },
       }),
+      paidPayoutsInWindow(this.prisma.forTenant(), tenantId, {
+        from: period.instants.gte,
+        to: period.instants.lt,
+      }),
     ]);
+    const notePayouts = await paidPayoutsOfNotes(
+      this.prisma.forTenant(),
+      tenantId,
+      appliedCreditNotes.map((n) => n.id),
+    );
 
     return {
-      ...buildRefundHistory(voidPayments, appliedCreditNotes),
+      ...buildRefundHistory(voidPayments, appliedCreditNotes, payouts, notePayouts),
       period: { from: fromDate, to: toDate },
     };
   }

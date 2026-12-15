@@ -337,6 +337,36 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     billing: { skus: [], selfService: false },
     defaultGranted: false,
   },
+  {
+    key: "landed_cost",
+    grant: { override: true, addonKey: "landed_cost", plan: false, mode: false },
+    nature: { purpose: "commercial", category: "office_tools" },
+    keywords: ["landed cost", "freight", "duty", "po charge", "stock cost"],
+    /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
+    ifOff:
+      "Freight and duty on purchase orders can't be added into stock cost, so they stay as expenses.",
+    kind: "boolean",
+    area: "finance",
+    label: "Landed cost",
+    description: "Put freight and duty bills into the cost of the stock they bring in.",
+    gate: {
+      via: "RequireAddon",
+      state: "dark",
+      added: "2026-12-14",
+      routes: [
+        "POST /inventory/purchase-orders/:id/charges/:chargeId/post",
+        "POST /inventory/purchase-orders/:id/charges/:chargeId/void",
+      ],
+      grantPath:
+        'Platform Admin → Tenants → [tenant] → add-ons (AddonService.enableAddon writes addonKey "landed_cost")',
+      backfill:
+        "New feature 2026-12-14 (W-1483 P4b-3): nothing posts on master today, so no tenant uses it; " +
+        "gate stays dark until the owner runs the blast-radius report and flips it in a separate diff",
+      reviewBy: "2027-03-14",
+    },
+    billing: { skus: [], selfService: false },
+    defaultGranted: false,
+  },
   // The SEND path (MailboxSendService.trySend) is gated on this key too, though it is not an HTTP
   // route and so is not in `routes`: it shares the guard's decision (addon-access.ts) — dark = send
   // + would-deny warning, enforced = `addon_required` (EmailService falls through to the next
@@ -733,10 +763,11 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
       added: "2026-08-23",
       reviewBy: "2027-01-31",
       routes: [
-        "GET /bookkeeping/reports/* (18 handlers: pl, aging, cashflow, ar-aging-invoices, " +
+        "GET /bookkeeping/reports/* (21 handlers: pl, aging, cashflow, ar-aging-invoices, " +
           "sales-by-customer, sales-by-item, customer-balance, invoice-details, bad-debts, " +
           "payments-received, time-to-get-paid, expense-details, expenses-by-category, " +
-          "expenses-by-customer, sales-by-driver, ar-aging-details, estimate-details, refund-history)",
+          "expenses-by-customer, sales-by-driver, ar-aging-details, estimate-details, refund-history, " +
+          "customer-credit-held, receivable-summary, ap-aging)",
       ],
       grantPath: DARK_PLAN_FLAG_GRANT_PATH,
       backfill: DARK_PLAN_FLAG_BACKFILL,

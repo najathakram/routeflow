@@ -998,6 +998,31 @@ describe("B846 sibling — voidBill appends a PURCHASE reversal (the tobacco fil
     expect(out.status).toBe("VOID");
   });
 
+  it("W-1483: an unplaceable landed-cost charge on a void is no gap; it is reported under its own list", async () => {
+    const h = await harness();
+    await receive(h, 10);
+    h.rows.push({
+      id: "mv-sale",
+      productId: "prod-1",
+      type: "SALE",
+      quantity: D(-2),
+      effectiveAt: new Date("2026-09-20T00:00:00.000Z"),
+      createdAt: new Date("2026-09-20T00:00:00.000Z"),
+    });
+    h.product.currentStock = D(8);
+    h.inventory.recomputeProductInTx.mockResolvedValue({
+      gapDetected: false,
+      stockDrift: 0,
+      landedCostUnplaceable: true,
+    });
+
+    const out = await voidIt(h, 10);
+
+    expect(out.gapsDetected).toEqual([]);
+    expect(out.landedCostUnplaceable).toEqual([{ productId: "prod-1", name: "Widget" }]);
+    expect(out.status).toBe("VOID");
+  });
+
   describe("SA-808b — a void degrades, an excess is still refused, revert names the way out", () => {
     /** A legacy bill: the counter holds the stock, but no PURCHASE row was ever written for it. */
     const legacyWorld = async () => {

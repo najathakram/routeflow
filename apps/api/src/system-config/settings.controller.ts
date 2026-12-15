@@ -52,8 +52,10 @@ import {
   ACCOUNT_BALANCE_MODE_KEY,
   INVOICE_LAYOUT_KEYS,
   INVOICE_TEXT_KEYS,
+  LINE_GROUPING_SEED_KEY,
   readInvoiceLayout,
 } from "../invoices/invoice-layout";
+import { readLineGroupingSeed } from "../invoices/invoice-line-grouping";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, parseListPageSize } from "./list-page-size";
 import { LIST_KIT_ROLLOUT_CONFIG_KEY } from "./list-kit-rollout";
 import { INVOICE_START_MODE_CONFIG_KEY, parseInvoiceStartMode } from "./invoice-start-mode";
@@ -64,6 +66,7 @@ import {
   readStoredCcRecipients,
   validateCcRecipients,
 } from "./invoice-cc";
+import { deleteTenantRefundsInTx } from "../refunds/refund-writer";
 // RF-213: serve under both /settings and /tenant/settings so the frontend
 // calling the latter doesn't get a 404 while the operator app uses /settings.
 @Controller(["settings", "tenant/settings"])
@@ -664,6 +667,8 @@ export class SettingsController {
       // 683 (SA-896): the same refusal as the tx's first read, so a regulated record written meanwhile still stops the wipe.
       await assertNoRegulatedRecords(tx, tenantId);
 
+      // SA-1552: refund rows FK the invoices and notes deleted below (RESTRICT), so they go first. Advances are kept.
+      deleted.customerRefunds = await deleteTenantRefundsInTx(tx, tenantId);
       deleted.invoicePayments = await count(
         tx.invoicePayment.deleteMany({ where: { invoice: { tenantId } } }),
       );
@@ -833,6 +838,7 @@ export class SettingsController {
       hidePerPiece: layout.hidePerPiece,
       hideSectionSubtotals: layout.hideSectionSubtotals, // W-1485 PR2c: only "true" hides
       showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: absent = off
+      showCategorySections: await readLineGroupingSeed(this.svc), // W-1485 PR-4: not a layout switch; absent = off
       // R6a: only the string "true" hides the Amount Paid / Balance Due lines of the invoice PDF and email.
       hideAmountPaid: layout.hideAmountPaid,
       hideBalanceDue: layout.hideBalanceDue,
@@ -865,6 +871,9 @@ export class SettingsController {
       const value = dto[name];
       if (value !== undefined)
         await this.svc.set(INVOICE_LAYOUT_KEYS[name], String(value), "customer");
+    }
+    if (dto.showCategorySections !== undefined) {
+      await this.svc.set(LINE_GROUPING_SEED_KEY, String(dto.showCategorySections), "customer");
     }
     if (dto.footerText !== undefined) {
       await this.svc.set(INVOICE_TEXT_KEYS.footerText, dto.footerText.trim(), "customer");

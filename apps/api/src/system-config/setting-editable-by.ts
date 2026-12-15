@@ -18,8 +18,6 @@ export type { SettingEditableBy } from "@routeflow/types";
 
 /** SystemConfig and TenantConfig keys no customer route writes (exact keys; no prefix rows are platform-only). */
 export const PLATFORM_ONLY_SETTING_KEYS: ReadonlySet<string> = new Set([
-  "credit_limit.enforce_delivery",
-  "credit_limit.enforce_new_orders",
   "pricing.tierRules",
   "receipts.email.perAddressPerDay",
   "receipts.email.perOrder",

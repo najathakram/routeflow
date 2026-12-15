@@ -615,6 +615,20 @@ describe("statementLedger (T8, R4): a restated opening, so every period foots by
     ]);
   });
 
+  it("marked_paid subtracts like a write-off and counts in the write-off total", () => {
+    const l = statementLedger({
+      fromDay: "2026-03-01",
+      toDay: "2026-03-31",
+      closing: 0,
+      events: [
+        { kind: "invoice", amount: 40, day: "2026-03-02" },
+        { kind: "marked_paid", amount: 40, day: "2026-03-02" },
+      ],
+    });
+    expect(l.adjustments.writtenOff).toBe(40);
+    expect(l.lines.map((x) => x.balance)).toEqual([40, 0]);
+  });
+
   it("refuses a negative or non-number amount, an unknown line kind, a bad day and an inverted period", () => {
     const one = (e: Record<string, unknown>) =>
       statementLedger({ ...period, closing: 0, events: [{ day: "2026-03-02", ...e } as never] });

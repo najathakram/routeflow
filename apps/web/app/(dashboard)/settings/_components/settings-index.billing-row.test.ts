@@ -19,6 +19,7 @@ describe("Settings index: the Billing row (F09)", () => {
       "plan-billing",
       "user-management",
       "sidebar",
+      "activity",
     ]);
     const row = listGroup(admin, "business", opts)[1];
     expect(row).toMatchObject({

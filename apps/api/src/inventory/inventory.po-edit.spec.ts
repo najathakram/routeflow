@@ -725,15 +725,17 @@ describe("InventoryService.updatePurchaseOrder (LANE-U step 6)", () => {
         "u",
       );
       expect(sql(0)).toMatch(/"PurchaseOrder"/);
+      // SA-1540 A3 D4: the posted-charge guard re-takes the same PO row lock (re-entrant), still before any product
+      expect(sql(1)).toMatch(/"PurchaseOrder"/);
       // SA-767 L-1: ONE tenant-filtered statement for every product (the SQL orders the rows)
       // SA-927: plus one no-op re-lock per helper call (compensation, re-post), same (tenant, ids)
-      expect(lock).toHaveBeenCalledTimes(4);
-      expect(lock.mock.calls[1].slice(1)).toEqual([
+      expect(lock).toHaveBeenCalledTimes(5);
+      expect(lock.mock.calls[2].slice(1)).toEqual([
         "test-tenant",
         ["prod-1", "prod-2"],
         PRODUCT_LOCK_RANK_SQL,
       ]);
-      expect(lock.mock.invocationCallOrder[1]).toBeLessThan(
+      expect(lock.mock.invocationCallOrder[2]).toBeLessThan(
         (prisma.stockMovement as any).createManyAndReturn.mock.invocationCallOrder[0],
       );
     });

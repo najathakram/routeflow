@@ -8,7 +8,8 @@ import { lockSourcedCreditNotes } from "../credit-notes/credit-note-locks";
 import type { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { writeAuditEvent } from "../audit/audit-event";
-import type { AuditActor } from "../audit/request-actor";
+import { requestAuditActor, type AuditActor } from "../audit/request-actor";
+import { releasePaymentRowInTx } from "./payment-row-writer";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { returnBackingNotesWhere } from "../credit-notes/return-backed-note";
 import { invoiceAuditSnapshot } from "./invoice-audit";
@@ -69,7 +70,7 @@ export async function releaseWalletApplicationsInTx(
         ],
       },
     );
-    await tx.invoicePayment.delete({ where: { id: p.id } });
+    await releasePaymentRowInTx(tx, p.tenantId ?? null, requestAuditActor(), p); // W-1503 K3
     advances = roundMoney(advances + amt);
   }
   return { credits, advances };

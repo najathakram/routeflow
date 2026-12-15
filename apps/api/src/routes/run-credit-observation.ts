@@ -21,7 +21,7 @@ export interface RunCreditObservationDeps {
  * B585 — OBSERVATION ONLY. When a run starts, log one warning per customer on it whose credit
  * exposure (the ONE shared derivation, the figure the hard block compares) is over their limit:
  * tenant, run, customer id, order NUMBERS, exposure and limit — ids and figures only. It is how the
- * owner sees which customers a `credit_limit.enforce_new_orders` flip would stop at the door,
+ * owner sees which customers a `credit.limitMode` of block would stop at the door,
  * before flipping it. It NEVER changes the run: it does not throw, block, write or gate on anything
  * (the caller does not await it), and a failed read is one warn line. It is flag-blind like the hard
  * block today (`PLAN_FLAG_ENFORCEMENT` off): revisit if that ever flips on. One line per customer

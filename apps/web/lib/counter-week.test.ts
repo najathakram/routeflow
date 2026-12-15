@@ -38,6 +38,13 @@ describe("lastDays", () => {
 });
 
 describe("sumWeek", () => {
+  it("sums creditPaidOutCash in cents and leaves it out when no day had any (W-2113)", () => {
+    expect(
+      sumWeek([summary({ creditPaidOutCash: 0.1 }), summary({ creditPaidOutCash: 0.2 }), summary()])
+        .creditPaidOutCash,
+    ).toBe(0.3);
+    expect("creditPaidOutCash" in sumWeek([summary(), summary()])).toBe(false);
+  });
   it("adds every figure in cents, so ten cents three times is exactly thirty", () => {
     const t = sumWeek([
       summary({ sales: { count: 1, total: 0.1 } }),

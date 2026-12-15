@@ -244,7 +244,7 @@ export function statementSections<R extends StatementRow>(
 
 /**
  * The lines of an activity statement, each a dated event with a positive amount; the sign is the kind's:
- * an invoice, a returned payment and an overpayment add; a payment, a credit applied and a write-off subtract.
+ * an invoice, a returned payment and an overpayment add; a payment, a credit applied, a write-off and a shortfall marked paid subtract.
  */
 export const STATEMENT_LEDGER_KINDS = [
   "invoice",
@@ -252,6 +252,7 @@ export const STATEMENT_LEDGER_KINDS = [
   "credit",
   "returned_payment",
   "written_off",
+  "marked_paid",
   "overpaid",
 ] as const;
 export type StatementLedgerKind = (typeof STATEMENT_LEDGER_KINDS)[number];
@@ -262,6 +263,7 @@ const LEDGER_SIGN = {
   credit: -1,
   returned_payment: 1,
   written_off: -1,
+  marked_paid: -1,
   overpaid: 1,
 } as const satisfies Record<StatementLedgerKind, 1 | -1>;
 
@@ -400,7 +402,7 @@ export function statementLedger<E extends StatementLedgerEvent>(input: {
     credits: fromCents(byKind.credit),
     adjustments: {
       returnedPayments: fromCents(byKind.returned_payment),
-      writtenOff: fromCents(byKind.written_off),
+      writtenOff: fromCents(byKind.written_off + byKind.marked_paid),
       overpaid: fromCents(byKind.overpaid),
     },
     closing: fromCents(running),

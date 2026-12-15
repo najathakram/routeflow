@@ -198,6 +198,8 @@ export interface InlineReturnQuoteChunk {
   /** F8 (owner R3 = A): pieces that left on the source sale but were never billed. Credited 0.00 and restocked; names the source
    *  order but no invoice line. Absent on every other chunk. Never sent by the client. */
   neverBilled?: boolean;
+  /** W-2146 O1: part of `neverBilled` that is units handed over above the ordered qty. Never sent by the client. */
+  overDelivery?: boolean;
   /** B1660: the source invoice's number (null: no source line). Quote only; absent from an older API. */
   sourceInvoiceNumber?: string | null;
   /** B1660: pieces the source line can still be credited, from the capture's own per-line counter (0 = already credited in
