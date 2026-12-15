@@ -246,6 +246,8 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
       noInvoice?: boolean;
       /** R-812: a second line of product A (its own qty, delivered and unit price), after line A */
       secondLineA?: { q: number; d: number; price: number };
+      /** W-2146 O1e: the COUNTED figure of line A's office evidence row (default: the delivered figure). Below dA it is a stamped surplus, not extras. */
+      counted?: number;
     } = {},
   ) {
     tenantSeq += 1;
@@ -288,7 +290,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const pC = await product("C", 5, 40);
     const dA = opts.dA ?? 10;
     const lines = [
-      { product: pA, qty: opts.qA ?? 10, price: 5, d: dA },
+      { product: pA, qty: opts.qA ?? 10, price: 5, d: dA, e: opts.counted ?? dA },
       ...(opts.secondLineA
         ? [
             {
@@ -327,7 +329,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
         },
       });
       items.push(li);
-      if (l.d > 0)
+      if (((l as { e?: number }).e ?? l.d) > 0)
         await prisma.deliveryMutation.create({
           data: {
             tenantId,
@@ -337,7 +339,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
             routeRunStopId: null,
             driverId: null,
             type: "DELIVERED",
-            quantityDelivered: l.d,
+            quantityDelivered: (l as { e?: number }).e ?? l.d,
             note: OFFICE_MARKED_NOTE,
           },
         });
@@ -855,11 +857,12 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect(r).toEqual({ neverBilled: 2, estimate: 5 });
   }, 90_000);
 
-  it("Amendment 1, switch off, order-led {qty 2, delivered 4}: an office return of 3 is taken (stock +3), billed first: refund never above the 2 billed pieces (10.00)", async () => {
+  it("Amendment 1, switch off, order-led {qty 2, delivered 4}: an office return of 3 is taken (stock +3), counted extras first (O1e): 2 never billed, refund never above the 2 billed pieces (10.00)", async () => {
     const s = await seed({ on: false, qA: 2, dA: 4 });
     const r = await officeReturn(s, 3); // master: 400 (the cap read qty 2)
     expect(await returnedOf(s)).toBe(3);
-    expect(r).toEqual({ neverBilled: 0, estimate: 10 }); // wrong value: 15.00 (a refund for a piece nobody paid for)
+    // W-2146 O1e (decision.md line 5): the office row counted 4 against qty 2, so the 2 extras come back first at 0.00, then 1 billed
+    expect(r).toEqual({ neverBilled: 2, estimate: 5 }); // wrong value: 15.00 (a refund for a piece nobody paid for)
   }, 90_000);
 
   it("Amendment 1, switch off, order-led {qty 2, delivered 4}: a return of 5 is a 400, no RETURN row", async () => {
@@ -944,15 +947,22 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const r: any = await tenantCtx.run(s.tenantId, () => returnsService.findOne(returnId));
     return { estimate: Number(r.refundEstimate ?? 0), reason: r.refundEstimateReason ?? null };
   };
-  const neverInvoiced = (dA = 4) => seed({ on: false, qA: 2, dA, noInvoice: true });
+  // the column says dA (so the create cap admits a second return) but the office counted only qty 2: no extras, billed first
+  const neverInvoiced = (dA = 4) => seed({ on: false, qA: 2, dA, noInvoice: true, counted: 2 });
 
-  it("case 3: never invoiced A {q2, d4} at 5.00: office 2 refunded 10.00, then office 2 is refused RETURN_ALREADY_REFUNDED (wrong value: 10.00, 20.00 in all)", async () => {
+  it("case 3: never invoiced A {q2, d4, counted 2} at 5.00: office 2 refunded 10.00, then office 2 is refused RETURN_ALREADY_REFUNDED (wrong value: 10.00, 20.00 in all)", async () => {
     const s = await neverInvoiced();
     expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10);
     const second = await receivedReturn(s, 2, "OPERATOR");
     expect(await estimateOf(s, second)).toEqual({ estimate: 0, reason: "ALREADY_REFUNDED" });
     await expectRefused(s, second);
     expect(await returnedOf(s)).toBe(4);
+  }, 90_000);
+
+  it("W-2146 O1e: never invoiced A {q2, d4} with office evidence of 4: an office return of 2 takes the 2 extras at 0.00, the next 2 refunds 10.00", async () => {
+    const s = await seed({ on: false, qA: 2, dA: 4, noInvoice: true });
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(0);
+    expect(await refundOf(s, await receivedReturn(s, 2, "OPERATOR"))).toBe(10);
   }, 90_000);
 
   it("R-738 kept: a truck return of 2 (never billed, 0.00), then an office return of 2: 10.00", async () => {
@@ -1004,7 +1014,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     );
   }, 90_000);
 
-  it("case 12 (RT4): a legacy PROCESSED return with a credit note link counts: a new return of 2 on A {q2, d4} is refused (wrong value by status only: 10.00)", async () => {
+  it("case 12 (RT4): a legacy PROCESSED return with a credit note link counts: a new return of 2 on A {q2, d4, counted 2} is refused (wrong value by status only: 10.00)", async () => {
     const s = await neverInvoiced(); // d4: the create cap must admit the second return; 2 billed at 5.00 = 10.00
     const legacy = await receivedReturn(s, 2, "OPERATOR");
     await prisma.return.update({
