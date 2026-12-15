@@ -1096,6 +1096,8 @@ export function foldSummary(input: {
   returns: readonly WindowReturn[];
   /** the hand-over tenders that came in in the window (already filtered by `handOverPayments`) */
   handOvers?: readonly HandOverPayment[];
+  /** CASH credit payouts (SA-1552) stamped with a register that left a drawer in the window */
+  cashPayouts?: number;
 }): TodaysSalesSummary {
   const by: Record<TodaysSaleMethod, number> = {
     ADVANCE: 0,
@@ -1161,7 +1163,8 @@ export function foldSummary(input: {
     ),
     refunds,
     storeCreditIssued: { count: creditCount, amount: creditAmount },
-    cashExpectedInDrawer: roundMoney(moneyIn.cash - refunds.cash),
+    ...((input.cashPayouts ?? 0) > 0 ? { creditPaidOutCash: input.cashPayouts } : {}),
+    cashExpectedInDrawer: roundMoney(moneyIn.cash - refunds.cash - (input.cashPayouts ?? 0)),
     netCollected: roundMoney(moneyIn.total - refunds.total),
   };
 }

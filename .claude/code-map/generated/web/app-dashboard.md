@@ -201,7 +201,10 @@
 - `apps/web/app/(dashboard)/invoices/_components/useLastGivenStart.ts`: `interface InvoiceStartInput`, `interface InvoiceStart`, `useLastGivenStart(o)`
 - `apps/web/app/(dashboard)/invoices/create/page.tsx`: `InvoiceCreatePage()`
 - `apps/web/app/(dashboard)/invoices/follow-up-answer.tsx`: `MAX_MATCH_CANDIDATES`, `interface AnswerTarget`, `FollowUpAnswer({…})`
-- `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `FollowUpView({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-collector.tsx`: `useCollectors()`, `CollectorFilter({…})`, `CollectorPicker({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-dispute.tsx`: `DisputeLine({…})`, `FollowUpDispute({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-promise.tsx`: `PromiseLine({…})`, `FollowUpPromise({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `DUPLICATE_OUTREACH_DAYS`, `recentContactLine(last, ctx)`, `FollowUpView({…})`
 - `apps/web/app/(dashboard)/invoices/invoice-list-balance.ts`: `resolveInvoiceListBalance(inv)`, `isInvoiceOverdue(inv)`, `resolveInvoiceListBalanceTone(inv)`
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
 - `apps/web/app/(dashboard)/invoices/new/InvoiceDraftBanner.tsx`: `DRAFT_BANNER_TITLE`, `DRAFT_BANNER_LABEL`, `DRAFT_KIND_LABEL`, `DRAFT_CANCELLED_COPY`, `DRAFT_RESTORED_COPY`, `DRAFT_BANNER_WARNING`, `draftNoticeCopy(droppedLines, customerCleared, pricesUpdated, unitsDropped, pricesUnchecked)`, `draftSummary(snapshot, savedAt)`, `InvoiceDraftBanner({…})`
@@ -553,6 +556,7 @@
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutPreview.tsx`: `interface InvoiceLayoutFlags`, `InvoiceLayoutPreview({…})`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceNumberingCard.tsx`: `STALE_SEQUENCE_COPY`, `InvoiceNumberingCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceStartModeCard.tsx`: `InvoiceStartModeCard()`
+- `apps/web/app/(dashboard)/settings/_components/InvoicingPolicyCards.tsx`: `InvoicingPolicyCards({…})`
 - `apps/web/app/(dashboard)/settings/_components/ListDefaultPageSizeCard.tsx`: `ListDefaultPageSizeCard()`
 - `apps/web/app/(dashboard)/settings/_components/LowStockDigestToggle.tsx`: `LowStockDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/MailboxCard.tsx`: `EMAIL_CONNECTED_MAILBOX_ADDON`, `CONNECT_SECRET_STORAGE_KEY`, `MailboxCard()`
@@ -561,6 +565,7 @@
 - `apps/web/app/(dashboard)/settings/_components/NotificationRulesCard.tsx`: `NotificationRulesCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/NotificationsSettingsTab.tsx`: `NotificationsSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/PackingSlipCard.tsx`: `PACKING_SLIP_COPY`, `PackingSlipCard({…})`
+- `apps/web/app/(dashboard)/settings/_components/PaymentMethodsCard.tsx`: `PAYMENT_METHODS_COPY`, `PaymentMethodsCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/RailBoundary.tsx`: `RailBoundary`
 - `apps/web/app/(dashboard)/settings/_components/RegulatedSettingsTab.tsx`: `RegulatedSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/RouteDefaultsCard.tsx`: `RouteDefaultsCard()`
@@ -617,6 +622,7 @@
 - `apps/web/app/(dashboard)/suppliers/page.tsx`: `SuppliersPage()`
 - `apps/web/app/(dashboard)/tobacco/page.tsx`: `TobaccoRedirect()`
 - `apps/web/app/(dashboard)/vendor-bills/[id]/page.tsx`: `VendorBillDetailPage()`
+- `apps/web/app/(dashboard)/vendor-bills/_components/CaseCostHint.tsx`: `caseCostHintProps(row, i)`, `CaseCostHint({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/ProductCombobox.tsx`: `interface ProductOption`, `interface ProductComboboxValue`, `ProductCombobox({…})`
 - `apps/web/app/(dashboard)/vendor-bills/page.tsx`: `ExpensesPage()`
 - `apps/web/app/(dashboard)/vendor-bills/po-ledger-total.ts`: `type POLedgerItem`, `interface PORow`, `poTotal(po)`

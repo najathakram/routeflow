@@ -9,9 +9,19 @@ import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useAuth } from "@/lib/auth-context";
 import { useFollowUpWorklist } from "@/lib/api/follow-up";
+import type { FollowUpRow } from "@routeflow/types/api/follow-up";
+import type { ContactChannelValue } from "@routeflow/types/api/enums";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
-import { useTenantToday } from "@/lib/tenant-timezone";
+import {
+  tenantDateOf,
+  tenantTodayIso,
+  useTenantTimeZone,
+  useTenantToday,
+} from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
+import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
+import { DisputeLine, FollowUpDispute } from "./follow-up-dispute";
+import { CollectorFilter, CollectorPicker } from "./follow-up-collector";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { DUE_SOON_DAYS } from "@/lib/customer-invoice-history";
 
@@ -36,6 +46,10 @@ interface Row {
   dueDate: string | undefined;
   balanceDue: number;
   pendingAmount: number;
+  promise: FollowUpRow["promise"];
+  dispute: FollowUpRow["dispute"];
+  collectorUserId: string | null;
+  lastContact: FollowUpRow["lastContact"];
   overdue: { label: string; className: string } | null;
 }
 
@@ -43,6 +57,8 @@ const LENSES = [
   { key: "due-soon", label: "Due soon", params: { dueWithinDays: DUE_SOON_DAYS } },
   { key: "overdue", label: "Overdue", params: { isOverdue: true } },
   { key: "to-collect", label: "To collect", params: { toCollect: true } },
+  { key: "promised", label: "Promised", params: {} },
+  { key: "disputed", label: "Disputed", params: {} },
 ] as const;
 type LensKey = (typeof LENSES)[number]["key"];
 
@@ -52,21 +68,115 @@ function readBatch(userId: string): number {
   return (FOLLOW_UP_BATCHES as readonly number[]).includes(kept) ? kept : DEFAULT_BATCH;
 }
 
-function ReminderButton({ invoice }: { invoice: { id: string; invoiceNumber: string } }) {
+/** W-1986: a customer contacted within this many days is warned about before another touch. */
+export const DUPLICATE_OUTREACH_DAYS = 3;
+const CHANNEL_WORD: Record<ContactChannelValue, string> = {
+  CALL: "call",
+  EMAIL: "email",
+  SMS: "text",
+  VISIT: "visit",
+};
+
+/** The calendar days between two YYYY-MM-DD days. */
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/**
+ * "Pat contacted this customer 2 days ago (email)." when the contact is inside the 72 hours, else null (never
+ * contacted = no warning). The words count the tenant's calendar days (yesterday evening is "1 day ago" this morning).
+ */
+export function recentContactLine(
+  last: FollowUpRow["lastContact"],
+  ctx: { zone?: string; today?: string; userId?: string; now?: number } = {},
+): string | null {
+  if (!last) return null;
+  const now = ctx.now ?? Date.now();
+  if (now - new Date(last.at).getTime() >= DUPLICATE_OUTREACH_DAYS * 86_400_000) return null;
+  const days = Math.max(
+    0,
+    daysBetween(
+      tenantDateOf(last.at, ctx.zone),
+      ctx.today ?? tenantTodayIso(ctx.zone, new Date(now)),
+    ),
+  );
+  const when = days === 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
+  const how = last.channel ? ` (${CHANNEL_WORD[last.channel]})` : "";
+  const who = ctx.userId && last.byId === ctx.userId ? "You" : (last.by ?? "Former staff");
+  return `${who} contacted this customer ${when}${how}.`;
+}
+
+function ReminderButton({
+  invoice,
+  lastContact = null,
+}: {
+  invoice: { id: string; invoiceNumber: string };
+  lastContact?: FollowUpRow["lastContact"];
+}) {
   const { toast } = useToast();
+  const { user } = useAuth();
+  const zone = useTenantTimeZone();
+  const today = useTenantToday();
   const send = useSendInvoiceReminder();
+  const [confirming, setConfirming] = React.useState(false);
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  const sendRef = React.useRef<HTMLButtonElement>(null);
+  const returnFocus = React.useRef(false);
+  const warning = recentContactLine(lastContact, { zone, today, userId: user?.id });
+  // Focus follows the choice: Cancel when the warning opens, the Send reminder button when it closes by Cancel.
+  React.useEffect(() => {
+    if (confirming) cancelRef.current?.focus();
+    else if (returnFocus.current) {
+      returnFocus.current = false;
+      sendRef.current?.focus();
+    }
+  }, [confirming]);
+  const cancel = () => {
+    returnFocus.current = true;
+    setConfirming(false);
+  };
+  const go = () => {
+    setConfirming(false);
+    send.mutate(
+      { id: invoice.id },
+      { onSuccess: () => toast({ title: "Reminder sent.", variant: "success" }) },
+    );
+  };
+  if (confirming && warning)
+    return (
+      <span
+        className="inline-flex flex-wrap items-center justify-end gap-2"
+        onKeyDown={(e) => e.key === "Escape" && cancel()}
+      >
+        <span role="alert" className="w-full text-xs text-navy/70">
+          {warning}
+        </span>
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-label={`Contact anyway for ${invoice.invoiceNumber}`}
+          onClick={go}
+        >
+          Contact anyway
+        </Button>
+        <Button
+          ref={cancelRef}
+          variant="ghost"
+          size="sm"
+          aria-label={`Cancel reminder for ${invoice.invoiceNumber}`}
+          onClick={cancel}
+        >
+          Cancel
+        </Button>
+      </span>
+    );
   return (
     <Button
+      ref={sendRef}
       variant="secondary"
       size="sm"
       disabled={send.isPending}
       aria-label={`Send reminder for ${invoice.invoiceNumber}`}
-      onClick={() =>
-        send.mutate(
-          { id: invoice.id },
-          { onSuccess: () => toast({ title: "Reminder sent.", variant: "success" }) },
-        )
-      }
+      onClick={() => (warning ? setConfirming(true) : go())}
     >
       Send reminder
     </Button>
@@ -75,9 +185,14 @@ function ReminderButton({ invoice }: { invoice: { id: string; invoiceNumber: str
 
 export function FollowUpView({ onExit }: { onExit: () => void }) {
   const { toast } = useToast();
-  const [filters, setFilter] = useUrlFilters({ lens: "" });
+  const [filters, setFilter] = useUrlFilters({ lens: "", collector: "" });
   const lens = LENSES.find((l) => l.key === filters.lens) ?? LENSES[1];
-  const isOverdueLens = lens.key === "overdue";
+  // The Overdue, Promised and Disputed lenses all read the worklist (Promised / Disputed = the invoices held off Overdue).
+  const isPromisedLens = lens.key === "promised";
+  const isDisputedLens = lens.key === "disputed";
+  const isOverdueLens = lens.key === "overdue" || isPromisedLens || isDisputedLens;
+  // Answer, Promise and Dispute chase an invoice; a disputed one is not chased (no reminders) until it is resolved.
+  const canChase = isOverdueLens && !isDisputedLens;
   const { user } = useAuth();
   const userId = user?.id ?? "anon";
   const tenantDay = useTenantToday();
@@ -91,12 +206,18 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
 
   // The batch is today's per-device chooser (the tenant setting waits on an owner decision).
   const worklist = useFollowUpWorklist(
-    showAll ? { limit: WORKLIST_PAGE, offset } : { limit: batch },
+    {
+      ...(showAll ? { limit: WORKLIST_PAGE, offset } : { limit: batch }),
+      ...(isPromisedLens ? { promised: true } : {}),
+      ...(isDisputedLens ? { disputed: true } : {}),
+      ...(filters.collector ? { collector: filters.collector } : {}),
+    },
     isOverdueLens,
   );
   const listed = useInvoices(
     {
       ...lens.params,
+      ...(filters.collector ? { collector: filters.collector } : {}),
       sortBy: "dueDate",
       sortOrder: "asc",
       page: 1,
@@ -120,6 +241,10 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           dueDate: r.dueDate,
           balanceDue: r.balanceDue,
           pendingAmount: r.pendingAmount,
+          promise: r.promise ?? null,
+          dispute: r.dispute ?? null,
+          collectorUserId: r.collectorUserId ?? null,
+          lastContact: r.lastContact ?? null,
           overdue: { label: view.label, className: INVOICE_STATUS_TEXT_CLASS[view.tone] },
         };
       })
@@ -136,6 +261,12 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           dueDate: inv.dueDate,
           balanceDue: Number(inv.balanceDue ?? 0),
           pendingAmount: Number(inv.pendingAmount ?? 0),
+          promise: null,
+          dispute: (inv as { dispute?: FollowUpRow["dispute"] }).dispute ?? null,
+          collectorUserId:
+            (inv.customer as { collectionState?: { collectorUserId: string | null } } | undefined)
+              ?.collectionState?.collectorUserId ?? null,
+          lastContact: null,
           overdue:
             view.tone === "danger"
               ? { label: view.label, className: INVOICE_STATUS_TEXT_CLASS.danger }
@@ -169,11 +300,22 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   return (
     <div className="space-y-4 p-3 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-2xl font-bold text-navy">Follow up</h2>
+        <h2 id="follow-up-heading" tabIndex={-1} className="text-2xl font-bold text-navy">
+          Follow up
+        </h2>
         <Button variant="secondary" size="sm" onClick={onExit}>
           All invoices
         </Button>
       </div>
+
+      <CollectorFilter
+        value={filters.collector}
+        onChange={(v) => {
+          setShowAll(false);
+          setOffset(0);
+          setFilter("collector", v);
+        }}
+      />
 
       <div className="flex flex-wrap items-center gap-2">
         {LENSES.map((l) => (
@@ -256,7 +398,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
 
       {!isLoading && rows.length === 0 ? (
         <p className="rounded border border-surface-border p-6 text-sm text-navy/70">
-          Nothing to follow up here.
+          {isDisputedLens ? "No open disputes." : "Nothing to follow up here."}
         </p>
       ) : (
         <>
@@ -284,7 +426,14 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                       className="h-5 w-5"
                     />
                   </td>
-                  <td>{row.customerName}</td>
+                  <td>
+                    <div>{row.customerName}</div>
+                    <CollectorPicker
+                      customerId={row.customerId}
+                      customerName={row.customerName}
+                      collectorUserId={row.collectorUserId}
+                    />
+                  </td>
                   <td>
                     <Link href={`/invoices/${row.id}`} className="text-brand-600 underline">
                       {row.invoiceNumber}
@@ -297,10 +446,14 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     {row.pendingAmount > 0 && (
                       <div className="text-xs text-navy/70">{`${fmt(row.pendingAmount)} pending`}</div>
                     )}
+                    <PromiseLine promise={row.promise} />
+                    <DisputeLine dispute={row.dispute} />
                   </td>
                   <td className="space-x-2 text-right">
-                    <ReminderButton invoice={row} />
-                    {isOverdueLens && (
+                    {!isDisputedLens && !row.dispute && (
+                      <ReminderButton invoice={row} lastContact={row.lastContact} />
+                    )}
+                    {canChase && (
                       <FollowUpAnswer
                         target={{
                           invoiceId: row.id,
@@ -308,6 +461,29 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                           customerId: row.customerId,
                           customerName: row.customerName,
                         }}
+                      />
+                    )}
+                    {canChase && (
+                      <FollowUpPromise
+                        tenantDay={tenantDay}
+                        invoiceId={row.id}
+                        invoiceNumber={row.invoiceNumber}
+                        promise={row.promise}
+                        balanceDue={row.balanceDue}
+                      />
+                    )}
+                    {canChase && (
+                      <FollowUpDispute
+                        mode="open"
+                        invoiceId={row.id}
+                        invoiceNumber={row.invoiceNumber}
+                      />
+                    )}
+                    {isDisputedLens && (
+                      <FollowUpDispute
+                        mode="resolve"
+                        invoiceId={row.id}
+                        invoiceNumber={row.invoiceNumber}
                       />
                     )}
                   </td>
@@ -340,14 +516,25 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     {row.pendingAmount > 0 && (
                       <div className="text-xs text-navy/70">{`${fmt(row.pendingAmount)} pending`}</div>
                     )}
+                    <PromiseLine promise={row.promise} />
                   </div>
+                </div>
+                <DisputeLine dispute={row.dispute} />
+                <div className="mt-1">
+                  <CollectorPicker
+                    customerId={row.customerId}
+                    customerName={row.customerName}
+                    collectorUserId={row.collectorUserId}
+                  />
                 </div>
                 <div className={cn("mt-1", row.overdue?.className)}>
                   {row.overdue?.label ?? fmtCalendarDate(row.dueDate)}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <ReminderButton invoice={row} />
-                  {isOverdueLens && (
+                  {!isDisputedLens && !row.dispute && (
+                    <ReminderButton invoice={row} lastContact={row.lastContact} />
+                  )}
+                  {canChase && (
                     <FollowUpAnswer
                       target={{
                         invoiceId: row.id,
@@ -355,6 +542,29 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                         customerId: row.customerId,
                         customerName: row.customerName,
                       }}
+                    />
+                  )}
+                  {canChase && (
+                    <FollowUpPromise
+                      tenantDay={tenantDay}
+                      invoiceId={row.id}
+                      invoiceNumber={row.invoiceNumber}
+                      promise={row.promise}
+                      balanceDue={row.balanceDue}
+                    />
+                  )}
+                  {canChase && (
+                    <FollowUpDispute
+                      mode="open"
+                      invoiceId={row.id}
+                      invoiceNumber={row.invoiceNumber}
+                    />
+                  )}
+                  {isDisputedLens && (
+                    <FollowUpDispute
+                      mode="resolve"
+                      invoiceId={row.id}
+                      invoiceNumber={row.invoiceNumber}
                     />
                   )}
                 </div>

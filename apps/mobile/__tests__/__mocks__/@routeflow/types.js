@@ -48,6 +48,7 @@ module.exports = {
     OVERRIDE_SELLING_RESTRICTION: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "ORDERS" },
     SET_ORDER_DATE: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "ORDERS" },
     SPLIT_PAYMENT_BY_HAND: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "FINANCE" },
+    REFUND_MONEY: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "FINANCE" },
   },
   staffMay: (role, action, deniedGroups = []) => {
     const rule = module.exports.STAFF_CAPABILITY_RULES[action];
@@ -78,6 +79,7 @@ module.exports = {
     ordersPosMode: "orders.posMode",
     customersPageSize: "list.customers.pageSize",
     invoicesPageSize: "list.invoices.pageSize",
+    invoicesSort: "list.invoices.sort",
     productsPageSize: "list.products.pageSize",
     customerInvoicesPageSize: "list.customerInvoices.pageSize",
   },
@@ -355,6 +357,7 @@ module.exports = {
     INVENTORY_LEDGER_GAP: "INVENTORY_LEDGER_GAP",
     /** W-1483 P3 (SA-1540 §3.3): a replay reached a LANDED_COST row at stock <= 0; refused, nothing written. */
     LANDED_COST_UNPLACEABLE: "LANDED_COST_UNPLACEABLE",
+    PO_HAS_POSTED_CHARGES: "PO_HAS_POSTED_CHARGES",
     FILED_PERIOD_LOCKED: "FILED_PERIOD_LOCKED",
     LEDGER_PERIOD_LOCKED: "LEDGER_PERIOD_LOCKED",
     FILING_NOT_LOCKABLE: "FILING_NOT_LOCKABLE",
@@ -569,6 +572,8 @@ module.exports = {
     REFUND_REQUEST_INVALID: "REFUND_REQUEST_INVALID",
     REFUND_NOT_AVAILABLE: "REFUND_NOT_AVAILABLE",
     REFUND_CREDIT_CHANGED: "REFUND_CREDIT_CHANGED",
+    REFUND_REGISTER_UNKNOWN: "REFUND_REGISTER_UNKNOWN",
+    REFUND_NOT_PERMITTED: "REFUND_NOT_PERMITTED",
     PAYMENT_VOID_EDIT_MIXED: "PAYMENT_VOID_EDIT_MIXED",
     RUN_ADVANCE_ALREADY_APPLIED: "RUN_ADVANCE_ALREADY_APPLIED",
     COUNTER_SALE_NOT_FOUND: "COUNTER_SALE_NOT_FOUND",

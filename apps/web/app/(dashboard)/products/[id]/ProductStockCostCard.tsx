@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Button } from "@routeflow/ui/web";
 import { unitsLabel } from "@/lib/stock-label";
+import { CostPerBox } from "@/components/CostPerBox";
 
 /**
  * The On hand figure. UX audit 2026-11-24 F56: a count below zero read "-4 bag" here while the page header said
@@ -97,9 +98,11 @@ export function ProductStockCostCard({
         <div className="flex items-center justify-between border-b border-surface-border py-3 text-sm">
           <span className="text-navy/70">Avg cost</span>
           {product.averageCost != null ? (
-            <span className="font-mono font-medium tabular-nums text-navy">
-              ${parseFloat(String(product.averageCost)).toFixed(2)}
-            </span>
+            <CostPerBox
+              averageCost={parseFloat(String(product.averageCost))}
+              unitsPerBox={product.unitsPerBox}
+              className="text-right font-mono font-medium tabular-nums text-navy"
+            />
           ) : (
             <button
               type="button"

@@ -406,7 +406,7 @@ describeDb("SA-1552 PR1: the one refund writer (real Postgres)", () => {
   it("a decision made for another drawer than the request's is a 409 and nothing moves", async () => {
     const w = await world();
     const ap = await advance(w);
-    const r = await pay(w, ask(w, "ADVANCE", ap.id, { registerKey: "t1", selfApprove: false }));
+    const r = await pay(w, ask(w, "ADVANCE", ap.id, { registerKey: "main", selfApprove: false }));
     await refused(
       run(w, () =>
         svc.tenantTransaction((tx: any) =>

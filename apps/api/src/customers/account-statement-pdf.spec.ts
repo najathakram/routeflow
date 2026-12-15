@@ -739,7 +739,7 @@ describe("W-1989: the activity page", () => {
       rows: [
         expect.objectContaining({
           date: "Oct 5, 2026",
-          what: "Invoice INV-1001",
+          what: "Invoice #INV-1001",
           amount: "$50.00",
           balance: "$150.00",
         }),
@@ -762,6 +762,7 @@ describe("W-1989: the activity page", () => {
       line({ kind: "credit", method: "CREDIT_NOTE", signed: -10 }),
       line({ kind: "returned_payment", signed: 10 }),
       line({ kind: "written_off", signed: -5 }),
+      line({ kind: "marked_paid", signed: -4 }),
       line({ kind: "overpaid", signed: 3 }),
     ];
     const m = buildAccountStatementPdfModel(statement(), v);
@@ -769,6 +770,7 @@ describe("W-1989: the activity page", () => {
       "Credit applied · INV-1001",
       "Returned payment · INV-1001",
       "Written off · INV-1001",
+      "Marked paid · INV-1001",
       "Overpaid on INV-1001",
     ]);
     expect(m.payments).toEqual([]);

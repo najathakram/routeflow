@@ -194,7 +194,11 @@ async function main() {
     // ── DELETE in FK-safe order ──
     let total = 0;
 
-    // Returns first
+    // Refunds first: their FKs to everything below are RESTRICT
+    step("DEL: Refunds");
+    total += await execDel(pg, "CustomerRefund", "customerId", custIds, "refunds");
+
+    // Returns
     step("DEL: Returns");
     if (returnIds.length) {
       await softDel(pg, "ReturnItem", "returnId", returnIds, "return items");

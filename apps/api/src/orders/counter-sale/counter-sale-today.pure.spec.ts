@@ -647,3 +647,20 @@ describe("counter sales are listed by the ENTRY day (W-1188 R11 guard)", () => {
     expect(JSON.stringify(where)).not.toContain("orderDate");
   });
 });
+
+describe("foldSummary: credit paid out in cash (W-2113)", () => {
+  const input = {
+    sales: { _count: { _all: 1 }, _sum: { total: "100.00" } },
+    payments: [{ method: "CASH", _sum: { amount: "100.00" } }],
+    paidOnSales: { _sum: { amount: "100.00" } },
+    returns: [],
+  };
+  it("reports the figure and lowers the drawer by it", () => {
+    const s = foldSummary({ ...input, cashPayouts: 40 });
+    expect(s.creditPaidOutCash).toBe(40);
+    expect(s.cashExpectedInDrawer).toBe(60);
+  });
+  it("leaves the field out when there was none", () => {
+    expect("creditPaidOutCash" in foldSummary({ ...input, cashPayouts: 0 })).toBe(false);
+  });
+});

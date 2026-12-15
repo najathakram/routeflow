@@ -1,10 +1,13 @@
 import { fromCents, toCents, voidDateOf } from "@routeflow/pricing";
+import type { PaidPayout } from "../refunds/refund-reader";
 
 /**
  * W-1503 H-2b (NEW-1): the Refund History report's rows. A voided payment is not a refund. It is listed in "Voided
  * payments", outside the refund total. A bounced check is typed BOUNCED_CHECK and listed apart, as a returned check.
  * Each void is dated by `voidDateOf` (`voidedAt ?? bouncedAt`), or by `createdAt` for a row voided before H-2 stamped
  * the date. Totals are summed in cents.
+ * SA-1552 R1: a PAID credit payout is a refund too: one row per payout on `refundedAt` (type CREDIT_PAYOUT), and the
+ * credit note it came from is listed at its amount less everything paid out of it (gone when nothing is left).
  */
 
 export type RefundHistoryRow = {
@@ -14,7 +17,7 @@ export type RefundHistoryRow = {
   customerId: string;
   method: string;
   amount: number;
-  type: "CREDIT_NOTE" | "VOID_PAYMENT" | "BOUNCED_CHECK";
+  type: "CREDIT_NOTE" | "CREDIT_PAYOUT" | "VOID_PAYMENT" | "BOUNCED_CHECK";
 };
 
 type Instants = { gte: Date; lt: Date };
@@ -45,6 +48,7 @@ type VoidPayment = {
 };
 
 type AppliedNote = {
+  id?: string;
   creditNoteNumber: string;
   amount: unknown;
   createdAt: Date;
@@ -61,16 +65,40 @@ const newestFirst = (a: RefundHistoryRow, b: RefundHistoryRow) =>
 /** A bounce flips the payment to VOID with checkStatus BOUNCED and stamps bouncedAt (setCheckStatus). */
 const isBounce = (p: VoidPayment) => p.checkStatus === "BOUNCED" || p.bouncedAt != null;
 
-export function buildRefundHistory(voids: VoidPayment[], notes: AppliedNote[]) {
-  const data: RefundHistoryRow[] = notes.map((cn) => ({
-    date: cn.createdAt,
-    reference: cn.creditNoteNumber,
-    customerName: cn.customer.businessName,
-    customerId: cn.customer.id,
-    method: "CREDIT_NOTE",
-    amount: Number(cn.amount),
-    type: "CREDIT_NOTE",
-  }));
+export function buildRefundHistory(
+  voids: VoidPayment[],
+  notes: AppliedNote[],
+  payouts: readonly PaidPayout[] = [],
+  /** every PAID payout of the listed notes, any date */
+  notePayouts: readonly PaidPayout[] = [],
+) {
+  const data: RefundHistoryRow[] = [];
+  for (const cn of notes) {
+    const out = notePayouts
+      .filter((p) => cn.id && p.creditNoteId === cn.id)
+      .reduce((t, p) => t + cents(Number(p.amount)), 0);
+    const left = cents(Number(cn.amount)) - out;
+    if (out > 0 && left <= 0) continue; // all of it left as money: the payout rows carry it
+    data.push({
+      date: cn.createdAt,
+      reference: cn.creditNoteNumber,
+      customerName: cn.customer.businessName,
+      customerId: cn.customer.id,
+      method: "CREDIT_NOTE",
+      amount: fromCents(out > 0 ? left : cents(Number(cn.amount))),
+      type: "CREDIT_NOTE",
+    });
+  }
+  for (const p of payouts)
+    data.push({
+      date: p.refundedAt,
+      reference: p.reference ?? p.id,
+      customerName: p.customer.businessName,
+      customerId: p.customer.id,
+      method: p.tender ?? "OTHER",
+      amount: Number(p.amount),
+      type: "CREDIT_PAYOUT",
+    });
   const voidedPayments: RefundHistoryRow[] = [];
   const returnedChecks: RefundHistoryRow[] = [];
   for (const p of voids) {

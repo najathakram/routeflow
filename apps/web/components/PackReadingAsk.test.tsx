@@ -46,16 +46,20 @@ describe("packReadingCopy", () => {
       question: "Your stock shows 240. Is that 240 boxes or 240 pieces?",
       box: {
         label: "Boxes",
-        preview: "Stock will be 5,760 pieces (240 × 24), and cost is divided by 24.",
+        preview:
+          "Stock will be 5,760 pieces (240 × 24), and cost per piece is the cost divided by 24.",
       },
-      piece: { label: "Pieces", preview: "Stock stays 240 pieces." },
+      piece: {
+        label: "Pieces",
+        preview: "Stock stays 240 pieces, and cost per piece stays as it is.",
+      },
     });
   });
 
   it("PI-W2: one on hand reads as one", () => {
     const copy = packReadingCopy(1, 24);
     expect(copy.question).toBe("Your stock shows 1. Is that 1 box or 1 piece?");
-    expect(copy.piece.preview).toBe("Stock stays 1 piece.");
+    expect(copy.piece.preview).toBe("Stock stays 1 piece, and cost per piece stays as it is.");
   });
 
   it("PI-W3: a cost and no stock asks about the cost", () => {

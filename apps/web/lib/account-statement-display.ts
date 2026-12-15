@@ -1,4 +1,10 @@
-import type { AccountStatement, AccountStatementInvoice } from "@routeflow/types";
+import type {
+  AccountStatement,
+  AccountStatementInvoice,
+  StatementGrouping,
+  StatementSectionKey,
+} from "@routeflow/types";
+import { fmtCalendarDate } from "@/lib/formatting";
 
 /** The sheet shows the oldest 200 open invoices; the PDF has them all. */
 export const STATEMENT_SCREEN_ROWS = 200;
@@ -13,6 +19,7 @@ export const STATEMENT_COPY = {
   waitingToClear: "Waiting to clear",
   openInvoices: "Open invoices",
   recentPayments: "Paid in the last 30 days",
+  recentRefunds: "Refunded in the last 30 days",
   credits: "Credits",
   noOpenInvoices: "No open invoices",
   notSentYet: "Not sent yet",
@@ -33,6 +40,31 @@ export const STATEMENT_COPY = {
     "Couldn't send the statement. Check the address and Settings → Email, then try again.",
   emailFailedTitle: "Couldn't email the statement",
 } as const;
+
+/** W-1990: a section's name, the PDF's words (`sectionTitle`, account-statement-pdf-model.ts:49-58); "Open from before" is built from its day. */
+export const SECTION_WORDS: Record<Exclude<StatementSectionKey, "open_before">, string> = {
+  unpaid: "Unpaid",
+  partly_paid: "Partly paid",
+  not_sent: "Not sent yet",
+  paid: "Paid",
+  current: "Current",
+  b1: "1-30 days",
+  b2: "31-60 days",
+  b3: "61-90 days",
+  b4: "Over 90 days",
+};
+
+/** "Open from before {from}", and "Paid in this period" for the settled section of an aging Activity statement (PDF's `sectionTitle`). */
+export const sectionTitle = (
+  key: StatementSectionKey,
+  from: string | undefined,
+  grouping: StatementGrouping,
+): string =>
+  key === "open_before"
+    ? `Open from before ${from ? fmtCalendarDate(from) : "the period"}`
+    : key === "paid" && from && grouping === "aging"
+      ? "Paid in this period"
+      : SECTION_WORDS[key];
 
 /** "Statement sent to ap@acme.test" */
 export const sentToLabel = (address: string): string => `Statement sent to ${address}`;

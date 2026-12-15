@@ -19,11 +19,11 @@ const SECRET = "RAW SERVER TEXT cn=CN-2026-0042 cust=Acme Mart";
 
 describe("B921: credit-note Apply refusals map by code", () => {
   const cases: Array<[string, string]> = [
-    [API_ERROR_CODES.CREDIT_NOTE_NOT_APPLICABLE, "This credit note can't be applied any more."],
-    [API_ERROR_CODES.CREDIT_NOTE_EXPIRED, "This credit note has expired, so it can't be applied."],
+    [API_ERROR_CODES.CREDIT_NOTE_NOT_APPLICABLE, "This credit memo can't be applied any more."],
+    [API_ERROR_CODES.CREDIT_NOTE_EXPIRED, "This credit memo has expired, so it can't be applied."],
     [
       API_ERROR_CODES.CREDIT_NOTE_CUSTOMER_MISMATCH,
-      "This credit note belongs to a different customer than the invoice.",
+      "This credit memo belongs to a different customer than the invoice.",
     ],
     [
       API_ERROR_CODES.CREDIT_NOTE_INVOICE_NOT_APPLICABLE,
@@ -31,7 +31,7 @@ describe("B921: credit-note Apply refusals map by code", () => {
     ],
     [
       API_ERROR_CODES.CREDIT_NOTE_NOTHING_TO_APPLY,
-      "There's nothing to apply: the credit note has no balance left, or the invoice is fully paid.",
+      "There's nothing to apply: the credit memo has no balance left, or the invoice is fully paid.",
     ],
   ];
 

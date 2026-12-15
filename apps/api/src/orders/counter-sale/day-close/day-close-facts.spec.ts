@@ -29,6 +29,7 @@ function recorder() {
     invoicePayment: model("invoicePayment", []),
     creditNote: model("creditNote", [{ id: "cn-1" }]),
     return: model("return", []),
+    customerRefund: model("customerRefund", []),
   };
   return { db: db as never, calls };
 }
@@ -69,8 +70,12 @@ describe("readWindowFacts: what is sent", () => {
       "invoicePayment.aggregate",
       "creditNote.findMany",
       "return.findMany",
+      "customerRefund.findMany", // SA-1552 R1: the register's PAID credit payouts
     ]);
     const json = (i: number) => JSON.stringify(calls[i].args.where);
+    expect(json(6)).toContain('"tenantId":"t-acme"');
+    expect(json(6)).toContain('"registerKey":"b"');
+    expect(json(6)).toContain('"status":"PAID"');
     // sales
     expect(json(0)).toContain('"tenantId":"t-acme"');
     expect(json(0)).toContain('"registerKey":"b"');
@@ -169,6 +174,7 @@ describe("readWindowFacts: POS-mode pickup hand-overs", () => {
       },
       creditNote: { findMany: async () => [] },
       return: { findMany: async () => [] },
+      customerRefund: { findMany: async () => [] },
     } as never;
   }
 
@@ -237,6 +243,7 @@ describe("day close conservation: no payment row falls out of the buckets", () =
       },
       creditNote: { findMany: async () => [] },
       return: { findMany: async () => [] },
+      customerRefund: { findMany: async () => [] },
     } as never;
   }
 

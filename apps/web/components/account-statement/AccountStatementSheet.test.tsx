@@ -82,6 +82,33 @@ const open = async () => {
   return user;
 };
 
+describe("SA-1552 PR5: the statement lists each refund", () => {
+  it("one line per refund with its day, and no staff name (staff and the portal read the same statement)", async () => {
+    statement = {
+      ...statement,
+      recentRefunds: [
+        { date: "2026-12-14", amount: 40, tender: "CHECK", reference: "1042" },
+        { date: "2026-12-10", amount: 5, tender: "CASH", reference: null },
+      ],
+    };
+    renderWithProviders(<OpenBalanceButton customerId="c1">$120.00</OpenBalanceButton>);
+    await open();
+    const list = await screen.findByTestId("account-statement-refunds");
+    const items = within(list).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("Dec 14, 2026 \u00b7 Refunded by check 1042$40.00");
+    expect(items[1]).toHaveTextContent("Refunded in cash$5.00");
+    expect(list.textContent).not.toMatch(/Pat/);
+  });
+
+  it("a statement with no refunds has no refund section", async () => {
+    renderWithProviders(<OpenBalanceButton customerId="c1">$120.00</OpenBalanceButton>);
+    await open();
+    await screen.findByTestId("account-statement-sheet");
+    expect(screen.queryByTestId("account-statement-refunds")).toBeNull();
+  });
+});
+
 describe("OpenBalanceButton", () => {
   it("U1: tapping the figure opens the sheet for that customer", async () => {
     renderWithProviders(<OpenBalanceButton customerId="c1">$120.00</OpenBalanceButton>);

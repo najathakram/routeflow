@@ -32,7 +32,8 @@ export function CostHistoryCard({ productId }: { productId: string }) {
       </div>
       <div className="p-5">
         <p className="mb-3 text-xs text-navy/70">
-          Unit cost of each purchase (and manual cost-basis entries) with the running average cost.
+          Cost per piece of each purchase (and manual cost-basis entries) with the running average
+          cost per piece.
         </p>
         <ResponsiveContainer width="100%" height={200}>
           <LineChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
@@ -60,7 +61,7 @@ export function CostHistoryCard({ productId }: { productId: string }) {
               formatter={
                 ((v: number, name: string) => [
                   `$${Number(v).toFixed(4)}`,
-                  name === "purchaseCost" ? "Purchase cost" : "Avg cost after",
+                  name === "purchaseCost" ? "Purchase cost per piece" : "Avg cost per piece after",
                 ]) as any
               }
             />

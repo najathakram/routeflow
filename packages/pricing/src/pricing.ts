@@ -610,6 +610,25 @@ export function costPerSellingUnit(unitCost: number, unitsPerBox?: number | null
   return upb > 1 ? Number(unitCost) * upb : Number(unitCost);
 }
 
+/**
+ * A case cost above this many times the box SELLING price is read as a stored average that is really a
+ * box cost (x pieces-per-box again). One constant for the bill-line prefill and the unit-repair classifier.
+ */
+export const BOX_COST_SUSPECT_RATIO = 2;
+
+/** True when a case cost is more than BOX_COST_SUSPECT_RATIO x the box selling price. No price (null, 0): false. */
+export function isCaseCostSuspect(caseCost: number, boxPrice?: number | null): boolean {
+  const price = Number(boxPrice ?? 0);
+  return price > 0 && caseCost > BOX_COST_SUSPECT_RATIO * price;
+}
+
+/** A cost typed per box becomes the stored per-piece cost (4 dp); a single-piece product keeps the figure as typed. */
+export function pieceCostFromSellingUnit(entered: string, unitsPerBox?: number | null): number {
+  return Number(unitsPerBox ?? 0) > 1
+    ? round4(Number(entered) / Number(unitsPerBox))
+    : Number(entered);
+}
+
 /** Gross margin fraction on a line: (price − cost) / price. null when price ≤ 0 or cost unknown. */
 export function computeMarginFraction(
   unitPrice: number,

@@ -30,6 +30,8 @@ const NOT_SHOWN: Record<string, string> = {
   "credit-notes/credit-notes.service.ts":
     "headroom spreads in [createdAt, id]: money, never re-sort",
   "credit-notes/line-credit-headroom.ts": "headroom, as above",
+  "inventory/landed-cost-posting.ts":
+    "sums a product's invoiced pieces per order (landed-cost k); shows no list",
   "customers/customer-price-history.service.ts": "keyed by product",
   "estimates/estimates.service.ts": "matches lines for a conversion",
   "invoices/invoice-follow-order.ts":

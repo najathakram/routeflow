@@ -6,6 +6,7 @@ import type {
   CustomerComment,
   CustomerDocument,
   InvoiceUnitDefault,
+  RefundHistoryLine,
   StatementDueSoon,
 } from "@routeflow/types";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
@@ -383,6 +384,8 @@ export function useCustomerAdvancePayments(customerId: string) {
 export interface AdvancePaymentHistoryRow extends AdvancePayment {
   available: boolean;
   unavailableReason: AdvanceUnavailableReason | null;
+  /** SA-1552 PR5: one line per refund of this advance, newest first */
+  refunds?: RefundHistoryLine[];
 }
 
 export function useCustomerAdvanceHistory(customerId: string) {

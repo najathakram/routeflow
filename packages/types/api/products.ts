@@ -43,7 +43,7 @@ export interface InventoryValuation {
   totalValue: number;
   productCount: number;
   missingCostCount: number;
-  missingCostProducts: { id: string; name: string }[];
+  missingCostProducts: { id: string; name: string; unitsPerBox: number | null }[];
 }
 
 export interface RecomputeCostsResult {

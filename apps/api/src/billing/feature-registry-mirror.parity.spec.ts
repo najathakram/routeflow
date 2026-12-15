@@ -280,9 +280,9 @@ describe("publish-and-repin report logic against the shared feature-grants-v2 fi
   it(
     "V11_PIN_FIXTURE under the REAL current config (enforcement OFF): shows LOSSES for every " +
       "DARK_PLAN_FLAGS key it doesn't hold (11 — the courtesy allow is NOT limited to " +
-      "PREPIN_DARK_FLAGS while enforcement is off), the 3 RequireAddon-dark keys with no active " +
+      "PREPIN_DARK_FLAGS while enforcement is off), the 4 RequireAddon-dark keys with no active " +
       "addon (addon-gate courtesy has no env kill switch at all), and flag.credit_limits (the " +
-      "always-effective-today deviation, unconditional while enforcement is off) — 15 total; " +
+      "always-effective-today deviation, unconditional while enforcement is off) — 16 total; " +
       "'a fixture tenant that has a feature only via the dark list'",
     () => {
       const losses = lossesFor(V11_PIN_FIXTURE, OFF_ENV).sort();
@@ -302,6 +302,7 @@ describe("publish-and-repin report logic against the shared feature-grants-v2 fi
           "ocr",
           "crm_gohighlevel",
           "email.connected_mailbox",
+          "landed_cost",
           "flag.credit_limits",
         ].sort(),
       );
@@ -310,7 +311,7 @@ describe("publish-and-repin report logic against the shared feature-grants-v2 fi
 
   it(
     "V11_PIN_FIXTURE under a HYPOTHETICAL enforcement=on: only the 5 PREPIN_DARK_FLAGS keys " +
-      "(the interim patch that has no enforcement toggle) plus the 3 addon-dark keys — 8 total; " +
+      "(the interim patch that has no enforcement toggle) plus the 4 addon-dark keys — 9 total; " +
       "flag.credit_limits shows NO diff at all here (old and new both reduce to the same " +
       "entFlags.includes check once the always-effective deviation stops applying), proving the " +
       "--plan-flag-enforcement flag actually changes the computation rather than being decorative",
@@ -326,6 +327,7 @@ describe("publish-and-repin report logic against the shared feature-grants-v2 fi
           "ocr",
           "crm_gohighlevel",
           "email.connected_mailbox",
+          "landed_cost",
         ].sort(),
       );
     },

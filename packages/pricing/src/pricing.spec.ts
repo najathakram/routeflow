@@ -11,6 +11,9 @@ import {
   splitMatchesQty,
   perUnitPrice,
   costPerSellingUnit,
+  pieceCostFromSellingUnit,
+  isCaseCostSuspect,
+  BOX_COST_SUSPECT_RATIO,
   computeMarginFraction,
   priceForMarginFloor,
   classifyMargin,
@@ -1811,5 +1814,22 @@ describe("explainMove (K11-17)", () => {
       }
     }
     expect(wrong).toEqual([]);
+  });
+});
+
+describe("W-2135 PR-A2 box-cost guard", () => {
+  it("pieceCostFromSellingUnit converts a box cost to a 4 dp piece cost", () => {
+    expect(pieceCostFromSellingUnit("37.50", 5)).toBe(7.5);
+    expect(pieceCostFromSellingUnit("10", 3)).toBe(3.3333);
+    expect(pieceCostFromSellingUnit("37.50", 1)).toBe(37.5);
+    expect(pieceCostFromSellingUnit("2.5", null)).toBe(2.5);
+  });
+  it("isCaseCostSuspect uses BOX_COST_SUSPECT_RATIO", () => {
+    expect(BOX_COST_SUSPECT_RATIO).toBe(2);
+    expect(isCaseCostSuspect(187.5, 37.5)).toBe(true);
+    expect(isCaseCostSuspect(45, 37.5)).toBe(false);
+    expect(isCaseCostSuspect(75, 37.5)).toBe(false); // exactly 2x is not above
+    expect(isCaseCostSuspect(187.5, 0)).toBe(false); // no selling price: no opinion
+    expect(isCaseCostSuspect(187.5, null)).toBe(false);
   });
 });

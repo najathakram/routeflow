@@ -43,7 +43,7 @@ export function unvoidAmendedPeriodNote(
  */
 export function undoAmendedPeriodNote(
   amendedPeriod: FiledPeriod | null | undefined,
-  what: "return" | "credit note",
+  what: "return" | "credit memo",
   now: Date = new Date(),
 ): string | null {
   const m = /^(\d{4})-(\d{2})$/.exec(amendedPeriod?.periodKey ?? "");
