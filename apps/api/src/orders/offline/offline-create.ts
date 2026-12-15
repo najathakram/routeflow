@@ -275,6 +275,27 @@ export class OfflineCreate {
     }
   }
 
+  /**
+   * W-1963 C3: the second credit check, under the customer-credit lock inside create()'s transaction. Online it IS the
+   * hold (a refusal is the 409). Offline the same refusal is the same CREDIT_BLOCKED finding the pre-transaction gate
+   * makes, and the order is saved as a DRAFT. Judged before the order row is written. `run` is the hold's inTx call. Returns whether the order is blocked.
+   */
+  async underHold(run: () => Promise<void> | undefined): Promise<boolean> {
+    if (!this.opt) {
+      await run();
+      return false;
+    }
+    try {
+      await run();
+    } catch (e) {
+      const finding = findingOf(e);
+      if (!finding) throw e;
+      // a retried transaction judges again: one finding per code, so one flag row
+      if (!this.findings.some((f) => f.code === finding.code)) this.findings.push(finding);
+    }
+    return this.blocked;
+  }
+
   /** Price drift on the server's own priced lines (`items[i].unitPrice` typed by staff = an override, never flagged). */
   judgeDrift(
     items: ReadonlyArray<{ productId?: string | null; unitPrice?: number | null }>,
