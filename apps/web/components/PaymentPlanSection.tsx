@@ -11,8 +11,9 @@ import {
 } from "@/lib/api/payment-preview";
 import { apiErrorCodeOf } from "@/lib/api/billing";
 import { useDebounce } from "@/lib/hooks/useDebounce";
-import { useToast } from "@routeflow/ui/web";
+import { useToast, type ToastData } from "@routeflow/ui/web";
 import { useSendInvoice } from "@/lib/api/invoices";
+import { ownedErrorLine, ownedErrorToast } from "@/lib/read-only-refusal";
 import { markSentErrorText } from "@/lib/order-error-text";
 import { PaymentPlanTable } from "@/components/PaymentPlanTable";
 import { fmt } from "@/lib/formatting";
@@ -114,7 +115,10 @@ export function usePaymentPlanForm({
           const { [u.invoiceId]: _gone, ...rest } = t;
           return rest;
         });
-        setMarkErrors((m) => ({ ...m, [u.invoiceId]: markSentErrorText(e) }));
+        setMarkErrors((m) => ({
+          ...m,
+          [u.invoiceId]: ownedErrorLine(e, () => markSentErrorText(e)) ?? "",
+        }));
       },
     });
   };
@@ -215,7 +219,7 @@ export const planBlocked = (form: PaymentPlanForm) =>
 export const shownPlan = (form: PaymentPlanForm) =>
   form.preview.data?.ok ? form.preview.data : null;
 
-type Toast = (t: { title: string; description?: string; variant: "info" | "error" }) => void;
+type Toast = (t: Omit<ToastData, "id">) => unknown;
 
 /**
  * The save refusals that belong to the plan. M1-09: balances or open invoices moved since the preview, nothing was
@@ -232,7 +236,11 @@ export function handlePlanSaveError(form: PaymentPlanForm, err: unknown, toast: 
     return true;
   }
   if (apiErrorCodeOf(err) === API_ERROR_CODES.HAND_ALLOCATION_NOT_ALLOWED) {
-    toast({ title: "Payment not recorded", description: NO_HAND_SPLIT_COPY, variant: "error" });
+    ownedErrorToast(toast, err, () => ({
+      title: "Payment not recorded",
+      description: NO_HAND_SPLIT_COPY,
+      variant: "error",
+    }));
     return true;
   }
   return false;
