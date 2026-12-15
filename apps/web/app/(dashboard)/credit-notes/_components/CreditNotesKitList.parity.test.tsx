@@ -1,5 +1,6 @@
 import * as React from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render as rtlRender, screen, within } from "@testing-library/react";
+import { ToastProvider } from "@routeflow/ui/web";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
 import CreditNotesKitList, {
   type CreateCreditNoteModalProps,
@@ -10,11 +11,40 @@ import CreditNotesKitList, {
 // tiles, the create button and modal, and the row link all work in the kit list.
 
 const push = jest.fn();
-jest.mock("next/navigation", () => ({
-  usePathname: () => "/credit-notes",
-  useSearchParams: () => new URLSearchParams(window.location.search),
-  useRouter: () => ({ push, replace: (url: string) => window.history.replaceState(null, "", url) }),
+// A router.replace moves the URL and tells every useSearchParams reader, as Next does.
+const mockListeners = new Set<() => void>();
+let mockLag = false; // true: the URL has not caught up with a router.replace yet (as in Next)
+const mockReplace = jest.fn((url: string) => {
+  if (mockLag) return;
+  window.history.replaceState(null, "", url);
+  mockListeners.forEach((f) => f());
+});
+jest.mock("next/navigation", () => {
+  const R = jest.requireActual<typeof import("react")>("react");
+  return {
+    usePathname: () => "/credit-notes",
+    useSearchParams: () => {
+      const q = R.useSyncExternalStore(
+        (cb) => {
+          mockListeners.add(cb);
+          return () => void mockListeners.delete(cb);
+        },
+        () => window.location.search,
+      );
+      return R.useMemo(() => new URLSearchParams(q), [q]);
+    },
+    useRouter: () => ({ push, replace: mockReplace }),
+  };
+});
+let mockPrefs: { data?: Record<string, string>; isPending: boolean } = {
+  data: {},
+  isPending: false,
+};
+jest.mock("@/lib/api/users", () => ({
+  usePreferences: () => mockPrefs,
+  useSavePreferences: () => ({ mutate: jest.fn() }),
 }));
+const render = (ui: React.ReactElement) => rtlRender(<ToastProvider>{ui}</ToastProvider>);
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 
 let mockDenied: string[] = [];
@@ -78,6 +108,9 @@ beforeEach(() => {
   jest.useFakeTimers();
   window.history.replaceState(null, "", "/credit-notes");
   push.mockClear();
+  mockReplace.mockClear();
+  mockLag = false;
+  mockPrefs = { data: {}, isPending: false };
   modalProps.length = 0;
   mockDenied = [];
   useCreditNotes.mockReset();
@@ -195,5 +228,180 @@ describe("credit notes kit list parity", () => {
     expect(pin.className).toContain("left-0");
     expect(pin.className).toContain("100vw");
     expect(pin.className).not.toContain("mx-auto"); // centring inside the wide cell clips it at 390
+  });
+});
+
+const query = () => new URLSearchParams(window.location.search);
+const EMPTY = {
+  data: { data: [], meta: { total: 0, totalPages: 1, page: 1, limit: 20 } },
+  isLoading: false,
+  isError: false,
+};
+
+describe("credit notes kit list: filters in the URL (W-1993 c2)", () => {
+  it.each([
+    [
+      "a status chip",
+      () => fireEvent.click(screen.getByRole("button", { name: /^Issued/ })),
+      { status: "ISSUED" },
+    ],
+    [
+      "the from date",
+      () =>
+        fireEvent.change(screen.getByLabelText("Issue date from"), {
+          target: { value: "2026-11-01" },
+        }),
+      { dateFrom: "2026-11-01" },
+    ],
+    [
+      "the to date",
+      () =>
+        fireEvent.change(screen.getByLabelText("Issue date to"), {
+          target: { value: "2026-11-30" },
+        }),
+      { dateTo: "2026-11-30" },
+    ],
+  ])("%s is one URL write and starts again at page 1", (_n, act1, expected) => {
+    window.history.replaceState(null, "", "/credit-notes?page=3");
+    renderList();
+    act1();
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(query().get("page")).toBeNull();
+    for (const [k, v] of Object.entries(expected)) expect(query().get(k)).toBe(v);
+  });
+
+  it("the clear-dates button clears both dates in one write and goes back to page 1", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/credit-notes?dateFrom=2026-11-01&dateTo=2026-11-30&page=2",
+    );
+    renderList();
+    fireEvent.click(screen.getByRole("button", { name: "Clear dates" }));
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(query().toString()).toBe("");
+  });
+
+  it("Clear filters clears search, status and both dates in one write, and the box empties", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/credit-notes?search=acme&status=ISSUED&dateFrom=2026-11-01&dateTo=2026-11-30&page=2&sort=amount",
+    );
+    useCreditNotes.mockReturnValue(EMPTY);
+    renderList();
+    mockReplace.mockClear(); // the empty page 1 of 1 already trimmed ?page=2 on mount
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(query().toString()).toBe("sort=amount");
+    expect(
+      (screen.getByPlaceholderText("CN #, customer or invoice…") as HTMLInputElement).value,
+    ).toBe("");
+  });
+
+  it("never sends an unknown ?status= to the API", () => {
+    window.history.replaceState(null, "", "/credit-notes?status=BOGUS");
+    renderList();
+    expect(lastParams().status).toBeUndefined();
+    expect(screen.getByRole("button", { name: /^All/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("sends a known ?status= and the dates from the URL", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/credit-notes?status=VOID&dateFrom=2026-11-01&dateTo=2026-11-30",
+    );
+    renderList();
+    expect(lastParams()).toMatchObject({
+      status: "VOID",
+      dateFrom: "2026-11-01",
+      dateTo: "2026-11-30",
+    });
+  });
+});
+
+describe("credit notes kit list: saved views (W-1993 c2)", () => {
+  const VIEW = {
+    id: "v1",
+    name: "Open acme",
+    hidden: ["customer"],
+    sort: { key: "createdAt", dir: "desc" },
+    search: "acme",
+    params: { status: "ISSUED", dateFrom: "2026-11-01", dateTo: "2026-11-30" },
+  };
+  const stored = (views: unknown[], hidden: string[] = []) => ({
+    data: { "list.creditNotes": JSON.stringify({ v: 1, hidden, views }) },
+    isPending: false,
+  });
+
+  it("applying a view restores status, dates, search and hidden columns in ONE router.replace", () => {
+    mockPrefs = stored([VIEW]);
+    renderList();
+    expect(screen.getByRole("columnheader", { name: "Customer" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Views" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open acme" }));
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(Object.fromEntries(query())).toEqual({
+      status: "ISSUED",
+      dateFrom: "2026-11-01",
+      dateTo: "2026-11-30",
+      search: "acme",
+    });
+    expect(screen.queryByRole("columnheader", { name: "Customer" })).toBeNull();
+    act(() => {
+      jest.advanceTimersByTime(300); // the search reaches the API once it has settled
+    });
+    expect(lastParams()).toMatchObject({
+      status: "ISSUED",
+      dateFrom: "2026-11-01",
+      dateTo: "2026-11-30",
+      search: "acme",
+    });
+  });
+
+  it("a view applied and a chip clicked before the URL has caught up both reach the URL", () => {
+    mockPrefs = stored([VIEW]);
+    mockLag = true;
+    renderList();
+    fireEvent.click(screen.getByRole("button", { name: "Views" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open acme" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Void/ }));
+    const last = mockReplace.mock.calls.at(-1)![0] as string;
+    expect(Object.fromEntries(new URLSearchParams(last.split("?")[1]))).toEqual({
+      status: "VOID",
+      dateFrom: "2026-11-01",
+      dateTo: "2026-11-30",
+      search: "acme",
+    });
+  });
+
+  it("Default clears all of them", () => {
+    mockPrefs = stored([VIEW], ["customer"]);
+    window.history.replaceState(
+      null,
+      "",
+      "/credit-notes?status=ISSUED&dateFrom=2026-11-01&dateTo=2026-11-30&search=acme",
+    );
+    renderList();
+    fireEvent.click(screen.getByRole("button", { name: "Views" }));
+    fireEvent.click(screen.getByRole("button", { name: "Default" }));
+    expect(mockReplace).toHaveBeenCalledTimes(1);
+    expect(query().toString()).toBe("");
+    expect(screen.getByRole("columnheader", { name: "Customer" })).toBeInTheDocument();
+  });
+
+  it("saves what is on screen: the status and dates in the URL go into the view", () => {
+    window.history.replaceState(null, "", "/credit-notes?status=VOID&dateFrom=2026-11-01");
+    renderList();
+    fireEvent.click(screen.getByRole("button", { name: "Views" }));
+    fireEvent.change(screen.getByLabelText("View name"), { target: { value: "Voids" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save view" }));
+    expect(screen.getByRole("button", { name: "Voids" })).toBeInTheDocument();
+    mockReplace.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Default" }));
+    fireEvent.click(screen.getByRole("button", { name: "Views" }));
+    fireEvent.click(screen.getByRole("button", { name: "Voids" }));
+    expect(Object.fromEntries(query())).toEqual({ status: "VOID", dateFrom: "2026-11-01" });
   });
 });
