@@ -6,6 +6,7 @@
 import { computeLineSubtotal } from "./pricing";
 import {
   billableDeliveredQty,
+  deliveredNotBilledQty,
   orderInvoiceMismatch,
   type MismatchInvoice,
   type MismatchOrder,
@@ -238,6 +239,13 @@ describe("orderInvoiceMismatch (B1659 PR-D)", () => {
       );
       expect(r?.high).toBe(false);
       expect(r!.findings.map((f) => f.code)).toEqual(["DELIVERED_NOT_BILLED"]);
+    });
+
+    it("deliveredNotBilledQty needs DELIVERED and a line billed to its qty", () => {
+      expect(deliveredNotBilledQty("DELIVERED", 23, 160, 23)).toBe(137);
+      expect(deliveredNotBilledQty("OUT_FOR_DELIVERY", 23, 160, 23)).toBe(0);
+      expect(deliveredNotBilledQty("DELIVERED", 23, 160, 20)).toBe(0);
+      expect(deliveredNotBilledQty("DELIVERED", 10, 10, 10)).toBe(0);
     });
 
     it("a real short bill still blocks", () => {

@@ -1,7 +1,7 @@
 import * as React from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { invoiceUpdateFromOrderHref } from "@/lib/invoice-update-link";
-import { OrderStaffFlags } from "./OrderStaffFlags";
+import { lineShortSentence, OrderStaffFlags } from "./OrderStaffFlags";
 
 /**
  * SA-1026 A: the staff order header's flags in one place: "Invoices need review" (B1116) and "To collect". The server sends
@@ -165,38 +165,63 @@ describe("OrderStaffFlags", () => {
       expect(status()).toHaveTextContent("Flagged at stop completion by Dana Driver");
     });
 
-    it("W-2142: handed over beyond the line's qty shows a non-blocking line, no update or split control", () => {
+    const cut = { id: "a", name: "Acme Widget B1", qty: 23, deliveredQty: 160, invoicedQty: 23 };
+    const render2 = (o: Record<string, unknown>) =>
+      render(<OrderStaffFlags order={{ invoicesNeedReview: { flagged: false }, ...o }} />);
+
+    it("W-2142: a delivered order cut below handed-over qty shows the non-blocking line", () => {
       render(
         <OrderStaffFlags
           order={{
+            status: "DELIVERED",
             invoicesNeedReview: { flagged: false },
             invoices: [{ id: "d1", status: "DRAFT" }],
-            lineItems: [
-              { id: "a", name: "Acme item", qty: 23, deliveredQty: 160, invoicedQty: 23 },
-            ],
+            lineItems: [cut],
           }}
           onSplit={() => undefined}
         />,
       );
       expect(screen.getByTestId("order-delivered-not-billed-line")).toHaveTextContent(
-        "137 Acme item handed over but not on an invoice: return them to stock, or keep as is.",
+        "137 Acme Widget B1 handed over, not billed",
       );
       expect(screen.queryByRole("link", { name: "Update from order" })).toBeNull();
       expect(screen.queryByTestId("order-invoices-review-line")).toBeNull();
     });
 
-    it("W-2142: nothing over-delivered, or no staff flag field, shows no such line", () => {
-      const lines = [{ id: "a", name: "Acme item", qty: 10, deliveredQty: 10, invoicedQty: 10 }];
-      const { container, rerender } = render(
-        <OrderStaffFlags order={{ invoicesNeedReview: { flagged: false }, lineItems: lines }} />,
+    it("W-2142: not DELIVERED, billed below qty, nothing over, or no staff field: no medium line", () => {
+      const { container, rerender } = render2({ status: "OUT_FOR_DELIVERY", lineItems: [cut] });
+      expect(container).toBeEmptyDOMElement();
+      rerender(
+        <OrderStaffFlags
+          order={{
+            status: "DELIVERED",
+            invoicesNeedReview: { flagged: false },
+            lineItems: [{ ...cut, invoicedQty: 20 }],
+          }}
+        />,
       );
       expect(container).toBeEmptyDOMElement();
       rerender(
         <OrderStaffFlags
-          order={{ lineItems: [{ id: "a", name: "x", qty: 1, deliveredQty: 5, invoicedQty: 1 }] }}
+          order={{
+            status: "DELIVERED",
+            invoicesNeedReview: { flagged: false },
+            lineItems: [{ id: "b", name: "x", qty: 10, deliveredQty: 10, invoicedQty: 10 }],
+          }}
         />,
       );
       expect(container).toBeEmptyDOMElement();
+      rerender(<OrderStaffFlags order={{ status: "DELIVERED", lineItems: [cut] }} />);
+      expect(container).toBeEmptyDOMElement();
+    });
+
+    it("W-2142: lineShortSentence names only the real short line, not a cut line", () => {
+      expect(
+        lineShortSentence([
+          cut,
+          { id: "r", name: "Acme Real Short", qty: 10, deliveredQty: 10, invoicedQty: 7 },
+        ]),
+      ).toBe("7 of 10 Acme Real Short delivered are on an invoice.");
     });
 
     it("a flag that is off shows no line", () => {

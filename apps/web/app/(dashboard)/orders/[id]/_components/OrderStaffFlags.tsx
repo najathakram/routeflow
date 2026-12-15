@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { billableDeliveredQty, deliveredNotBilledQty } from "@routeflow/pricing";
 import { Button } from "@routeflow/ui/web";
 import type { OrderInvoicesNeedReview, ToCollectState } from "@routeflow/types";
 import { ToCollectChip } from "@/components/ToCollectChip";
@@ -34,7 +35,8 @@ const liveLines = (lines?: ReadonlyArray<FlagLine> | null) =>
     .map((l) => ({
       name: orderLineName(l) ?? "item",
       qty: Number(l.qty ?? 0),
-      delivered: Number(l.deliveredQty ?? 0),
+      handedOver: Number(l.deliveredQty ?? 0),
+      delivered: billableDeliveredQty(l.qty, l.deliveredQty),
       billed: Number(l.invoicedQty ?? 0),
     }));
 
@@ -64,16 +66,22 @@ export function lineShortSentence(lines?: ReadonlyArray<FlagLine> | null): strin
 }
 
 /**
- * W-2142: handed over beyond the line's own qty (the line was cut after hand-over). It never blocks a send; the same finding
- * the server reads as DELIVERED_NOT_BILLED (medium), so the loss stays visible. Null when no line is over-delivered.
+ * W-2142: handed over beyond the line's own qty (the line was cut after hand-over). It never blocks a send. The rule is the
+ * pricing predicate's own (`deliveredNotBilledQty`: DELIVERED, line billed to its qty); the flag is off when this runs, so
+ * the line's invoicedQty is what the invoices bill. Null when no line qualifies.
  */
-export function notBilledSentence(lines?: ReadonlyArray<FlagLine> | null): string | null {
+export function notBilledSentence(
+  status: string | undefined,
+  lines?: ReadonlyArray<FlagLine> | null,
+): string | null {
   const over = liveLines(lines)
-    .map((l) => ({ name: l.name, extra: l.delivered - l.qty }))
-    .filter((l) => l.extra > SHORT_EPSILON);
+    .map((l) => ({
+      name: l.name,
+      extra: deliveredNotBilledQty(status ?? "", l.qty, l.handedOver, l.billed),
+    }))
+    .filter((l) => l.extra > 0);
   if (over.length === 0) return null;
-  const list = nameList(over.map((l) => `${formatQty(l.extra)} ${l.name}`));
-  return `${list} handed over but not on an invoice: return them to stock, or keep as is.`;
+  return `${nameList(over.map((l) => `${formatQty(l.extra)} ${l.name}`))} handed over, not billed`;
 }
 
 /**
@@ -87,6 +95,7 @@ export function OrderStaffFlags({
   onSplit,
 }: {
   order: {
+    status?: string;
     invoicesNeedReview?: OrderInvoicesNeedReview;
     toCollect?: ToCollectState;
     invoices?: Array<{
@@ -112,7 +121,8 @@ export function OrderStaffFlags({
           : (review?.reason ?? FALLBACK_REASON);
       })();
   // Staff only (the server sends `invoicesNeedReview` to staff alone); a blocking flag already owns the row.
-  const notBilled = review && !review.flagged ? notBilledSentence(order.lineItems) : null;
+  const notBilled =
+    review && !review.flagged ? notBilledSentence(order.status, order.lineItems) : null;
   const stopLine = lineShort ? null : flaggedAtStopLine(review);
   return (
     <>

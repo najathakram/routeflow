@@ -94,6 +94,21 @@ const EPS = 0.0005; // quantities are Decimal(10,3)
 const BILLING_MOMENT_STATUS = "DELIVERED";
 const n = (v: Num): number => Number(v ?? 0) || 0;
 
+/**
+ * W-2142: the DELIVERED_NOT_BILLED rule in one place (the predicate and the order page read it): at the billing moment, how
+ * many were handed over beyond the line's qty when the line is billed in full; 0 otherwise.
+ */
+export function deliveredNotBilledQty(
+  orderStatus: string,
+  qty: Num,
+  delivered: Num,
+  billed: Num,
+): number {
+  if (orderStatus !== BILLING_MOMENT_STATUS) return 0;
+  const extra = n(delivered) - n(qty);
+  return extra > EPS && n(billed) + EPS >= billableDeliveredQty(qty, delivered) ? extra : 0;
+}
+
 /** W-2142: the quantity of a delivered line that can be billed: what was handed over, never above the line's qty, never below 0. */
 export function billableDeliveredQty(qty: Num, delivered: Num): number {
   return Math.max(0, Math.min(n(qty), n(delivered)));
@@ -144,7 +159,8 @@ export function orderInvoiceMismatch(
     if (b.qty > qty + EPS) add("OVER_BILLED", at);
     if (atBillingMoment) {
       if (b.qty + EPS < billableDeliveredQty(qty, l.deliveredQty)) add("DELIVERED_UNBILLED", at);
-      else if (n(l.deliveredQty) > qty + EPS) add("DELIVERED_NOT_BILLED", at);
+      else if (deliveredNotBilledQty(order.status, qty, l.deliveredQty, b.qty) > 0)
+        add("DELIVERED_NOT_BILLED", at);
     }
     if (b.count > 0 && Math.abs(b.qty - qty) <= EPS) {
       if (Math.abs(roundMoney(b.money) - roundMoney(n(l.subtotal))) > 0.005)
