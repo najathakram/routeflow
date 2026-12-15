@@ -150,7 +150,9 @@ async function dryRun() {
   for (const l of plan.low.slice(0, 200)) {
     console.log(
       `  ${l.productId}  ${l.reasons.join("|")}` +
-        (l.detail ? `: ${l.detail}; check the Set cost in the app` : ""),
+        (l.detail
+          ? `: ${l.unitsPerBox} per box, typed ${l.typed}, bills' piece cost ${l.replayedPieceCost}, old average ${l.old}; ${l.detail}; check the Set cost in the app`
+          : ""),
     );
   }
   const bySkip = plan.skipped.reduce((m, s) => ({ ...m, [s.reason]: (m[s.reason] ?? 0) + 1 }), {});

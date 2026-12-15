@@ -531,6 +531,28 @@ describeDb("W-2135 unit-repair runner, real Postgres", () => {
     expect(pb).toMatchObject({ entries: [], kept: [], low: [], skipped: [], unaffected: 1 });
   }, 120_000);
 
+  it("16: a high-margin 5-pack (price 100) stays confirmable; a LOW row carries the figures to fix", async () => {
+    const w = await seed("sixteen", [COUNT, PACK_PIN(7.5), bill(40, 7.5), HAND(37.5)], {
+      avg: 37.5,
+      price: 100,
+    });
+    const p = await plan(w);
+    expect(p.low).toEqual([]);
+    expect(p.entries[0]).toMatchObject({ newAverageCost: "7.5", handSet: { perBox: "37.5" } });
+    const x = await seed("sixteen-b", [COUNT, PACK_PIN(7.25), HAND(36.25), bill(40, 36.25)], {
+      avg: 36.25,
+      price: 0,
+    });
+    expect((await plan(x)).low).toEqual([
+      expect.objectContaining({
+        detail: NO_BILL,
+        unitsPerBox: 5,
+        typed: "36.25",
+        replayedPieceCost: "no bill",
+      }),
+    ]);
+  }, 120_000);
+
   it("a product carrying another plan's UNIT-REPAIR row refuses before any write", async () => {
     const w = await boxAsPiece("older");
     const p = await plan(w);
