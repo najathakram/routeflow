@@ -24,7 +24,7 @@ import type { SettingEditableBy } from "@routeflow/types";
 
 export type { PolicyScopeType };
 
-export type PolicyArea = "orders" | "credit" | "invoicing" | "notifications";
+export type PolicyArea = "orders" | "credit" | "invoicing" | "notifications" | "pricing";
 export type PolicyKind = "enum" | "money" | "set";
 
 export interface PolicyEntry<T = unknown> {
@@ -68,6 +68,10 @@ export interface PolicyEntry<T = unknown> {
 function entry<T>(e: PolicyEntry<T>): PolicyEntry<T> {
   return e;
 }
+
+/** W-2207: how cost figures beside a product or sale line show on screen. Display only, never access control (maySeeCost is). */
+export const COST_DISPLAY_VALUES = ["off", "hidden", "visible"] as const;
+export type CostDisplay = (typeof COST_DISPLAY_VALUES)[number];
 
 export const AT_DOOR_EDIT_MODES = ["amend", "replace", "disabled"] as const;
 export type AtDoorEditMode = (typeof AT_DOOR_EDIT_MODES)[number];
@@ -387,6 +391,22 @@ export const POLICY_REGISTRY = [
       "How customer statements group invoices: 'status' = Unpaid, Partly paid, Paid (today); " +
       "'aging' = by days late, with delivered-not-yet-invoiced orders apart.",
     added: "2026-12-06",
+  }),
+  entry<CostDisplay>({
+    key: "pricing.costDisplay",
+    // W-2207: screen privacy for cost figures, one business-wide choice. maySeeCost stays the only access control.
+    group: "ADMIN",
+    editableBy: "tenant",
+    area: "pricing",
+    kind: "enum",
+    schema: z.enum(COST_DISPLAY_VALUES),
+    default: "visible",
+    scopes: ["TENANT"],
+    description:
+      "How cost shows beside products and sale lines: 'visible' = always shown (today); " +
+      "'hidden' = behind an eye the person taps; 'off' = not shown on those screens. " +
+      "This hides cost from people looking at the screen; it does not change who may see cost.",
+    added: "2026-12-15",
   }),
 ] as const;
 
