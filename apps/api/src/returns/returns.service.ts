@@ -148,7 +148,7 @@ import {
   splitReturnItems,
   overDeliveryLeft,
 } from "./never-billed-split";
-import { freezeFromGap, readNeverBilledGap } from "./never-billed-gap";
+import { freezeFromGap, gapFactorOf, readNeverBilledGap } from "./never-billed-gap";
 import { NO_PRIOR_BILLED, priorBilledOnOrder, type PriorBilled } from "./prior-billed";
 import {
   CHARGE_ITEM_SELECT,
@@ -1070,9 +1070,12 @@ export class ReturnsService {
     // F8: the ONE read of the order's gap, shared with the INLINE capture (`readNeverBilledGap`): the delivered basis, the
     // creditable invoices, the B1531 shelf gap, and the splits other live returns of either door froze (not this one's own).
     const gap = await readNeverBilledGap(tx, orderId, { excludeReturnId: ret.id, lines: rawLines });
-    // W-2146 O1e: a non-driver's receive takes a dropped product whole and, on a live line, only the COUNTED units above the
-    // ordered qty (`freezeFromGap(..., true)`, the same helper as the INLINE door); its billed units stay billed first.
-    const over = overDeliveryLeft(rawLines ?? [], gap.others, () => 1, gap.basis);
+    const over = overDeliveryLeft(
+      rawLines ?? [],
+      gap.others,
+      (p) => gapFactorOf(gap, p),
+      gap.basis,
+    );
     const scope = droppedOnly
       ? ret.items.filter((it) => gone.has(it.productId) || (over.get(it.productId) ?? 0) > 0)
       : ret.items;

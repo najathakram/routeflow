@@ -676,7 +676,7 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     });
   }, 60_000);
 
-  it("STANDARD scope reads evidence: counted 160 on column 160 freezes the 23 returned from the extras; column 160 with no rows freezes 0", async () => {
+  it("row 7 known limit, the column caps: counted 160 on column 160 freezes the 23 returned from the extras; column 160 with no rows freezes 0", async () => {
     const run = async (label: string, column: number, counted: number | null, qty: number) => {
       const b = await base(label);
       const o = await addOrder(b, {
@@ -706,14 +706,54 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
           b.operatorId,
           "OPERATOR",
         ),
-      ).catch(() => null);
-      if (!created) return -1; // the create cap refused a return above what was shipped
+      );
       await inTenant(b, () => returns.approve(created.id));
       await inTenant(b, () => returns.receive(created.id, b.operatorId));
       return frozenOf(created.id);
     };
     expect(await run("sc1", 160, 160, 23)).toBe(23);
     expect(await run("sc2", 160, null, 23)).toBe(0);
+  }, 60_000);
+
+  it("(f) two boxed office STANDARD returns: the second still takes the counted extras at 0.00 (pack 12, ordered 10, counted 15)", async () => {
+    const b = await base("f", 12);
+    const o = await addOrder(b, { ordered: 10, delivered: 15, invoiced: 10 }); // 5 boxes = 60 pieces over-delivered
+    const receive = async (qty: number) => {
+      const created: any = await inTenant(b, () =>
+        returns.create(
+          {
+            orderId: o.orderId,
+            reason: "EXCESS_ORDER",
+            items: [{ productId: b.productId, orderItemId: o.lineId, qty }],
+          } as any,
+          b.operatorId,
+          "OPERATOR",
+        ),
+      );
+      await inTenant(b, () => returns.approve(created.id));
+      await inTenant(b, () => returns.receive(created.id, b.operatorId));
+      return frozenOf(created.id);
+    };
+    expect([await receive(3), await receive(2)]).toEqual([3, 2]);
+  }, 60_000);
+
+  it("row 9 pin: a no-evidence line whose extras were kept (billOnly writes no evidence row), an office return of 23 is paid first", async () => {
+    const b = await base("kept");
+    const o = await addOrder(b, { ordered: 23, delivered: 160, invoiced: 23, evidence: false });
+    const q = await quote(b, 23);
+    const r = await capture(b, o.orderId, 23);
+    expect({ quoted: q.total, frozen: await frozenOf(retOf(r).id) }).toEqual({
+      quoted: 57.5,
+      frozen: 0,
+    });
+  }, 60_000);
+
+  it("row 11: a quote on the (b2) shape leaves the invoice, lines, payments and credit notes byte-identical", async () => {
+    const { b, edit } = await b2(false);
+    await edit();
+    const before = await money(b);
+    await quote(b, 137);
+    expect(await money(b)).toBe(before);
   }, 60_000);
 
   it("legacy column-only line, ordered 10, column 12, no rows: paid first (master)", async () => {
