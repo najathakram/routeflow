@@ -14,6 +14,7 @@
 - `apps/web/components/BillingShellBanner.tsx`: `BillingStripReserve({…})`, `BillingShellBanner({…})`
 - `apps/web/components/BlockedLinesDialog.tsx`: `BlockedLinesDialog({…})`
 - `apps/web/components/BulkDeleteSkipReport.tsx`: `interface SkippedProduct`, `skipCopy(code)`, `BulkDeleteSkipReport({…})`
+- `apps/web/components/BulkSetCostModal.tsx`: `BulkSetCostModal({…})`
 - `apps/web/components/CartMovableList.tsx`: `CartMovableList({…})`
 - `apps/web/components/CartRowMove.tsx`: `useCartRowMove(moveId)`
 - `apps/web/components/CasesPiecesInput.tsx`: `useLooseUnitsToggle(pieces)`, `interface CasesPiecesInputProps`, `CasesPiecesInput({…})`
@@ -23,6 +24,7 @@
 - `apps/web/components/ComponentSubLines.tsx`: `ComponentSubLines({…})`
 - `apps/web/components/ConfirmDialog.tsx`: `interface ConfirmDialogProps`, `ConfirmDialog({…})`
 - `apps/web/components/CopyButton.tsx`: `CopyButton({…})`
+- `apps/web/components/CostPerBox.tsx`: `CostPerBox({…})`, `avgCostText(value, unitsPerBox?, short)`
 - `apps/web/components/CreditLimitGuardDialog.tsx`: `CreditLimitGuardDialog({…})`, `useCreditLimitGuard(customerId?)`
 - `apps/web/components/CreditRefusalRecordPayment.tsx`: `CreditRefusalRecordPayment({…})`
 - `apps/web/components/CustomerAccountStrip.tsx`: `ACCOUNT_STRIP_FAILED_COPY`, `CustomerAccountStrip({…})`
@@ -101,7 +103,7 @@
 - `apps/web/components/SellerUnavailableLine.tsx`: `{sellerUnavailableCopy}`, `useSellerAcceptingOrders()`, `SellerUnavailableLine({…})`
 - `apps/web/components/SentryInit.tsx`: `SentryInit()`
 - `apps/web/components/ServiceWorkerRegistry.tsx`: `ServiceWorkerRegistry()`
-- `apps/web/components/SetCostModal.tsx`: `interface CostBasisTarget`, `SetCostModal({…})`
+- `apps/web/components/SetCostModal.tsx`: `interface CostBasisTarget`, `pieceCostFromEntered(entered, unitsPerBox?)`, `SetCostModal({…})`
 - `apps/web/components/ShipmentCard.tsx`: `interface ShipmentCardProps`, `ShipmentCard({…})`
 - `apps/web/components/SignOutUnsentGuard.tsx`: `useGuardedSignOut(signOut, user)`
 - `apps/web/components/SkipToContentLink.tsx`: `SkipToContentLink()`
