@@ -88,6 +88,8 @@ export async function settleOrderInvoice(
   logger: Logger,
   moment: "delivered" | "shipped",
   alreadySettledAtShipment = false,
+  /** W-2168: the counter hand-over (pickup complete) bills the full qty; an office "Delivered" keeps a driver's figure. */
+  handOver = false,
 ): Promise<ConflictException | undefined> {
   // DELIVERED after a shipment-time settle: the invoice was unlocked at shipment, so staff may have edited
   // it since. Reconciling it back to the order lines would silently wipe those edits: skip it (the
@@ -143,7 +145,9 @@ export async function settleOrderInvoice(
   for (let attempt = 0; attempt < MAX_INVOICE_ATTEMPTS; attempt++) {
     attemptsMade = attempt + 1;
     try {
-      await self.invoicesService.createInvoiceFromOrderWithTenant(id, capturedTenantId);
+      await self.invoicesService.createInvoiceFromOrderWithTenant(id, capturedTenantId, undefined, {
+        handOver,
+      });
       lastErr = undefined;
       break;
     } catch (err: any) {

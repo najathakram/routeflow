@@ -82,6 +82,7 @@ import {
   deliveredBasisByLine,
   deliveredQtyFromBasis,
 } from "./delivered-basis-by-line";
+import { readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
 import { assertOrderItemIdsBelongToOrder } from "./order-item-provenance";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PolicyService } from "../policy/policy.service";
@@ -621,10 +622,7 @@ export class InvoicesService {
     // bill (fully invoiced) ⇒ return the existing invoice(s).
     const deliveredBasis = await deliveredBasisByLine(db, orderId);
     const remainingItems = order.lineItems
-      .map((li: any) => ({
-        li,
-        remainingQty: billableQtyFromBasis(li, deliveredBasis) - Number(li.invoicedQty ?? 0),
-      }))
+      .map((li: any) => ({ li, remainingQty: remainingToBill(li, deliveredBasis, "evidence") }))
       .filter((x: any) => x.remainingQty > 0.001);
 
     if (remainingItems.length === 0) {
@@ -2193,6 +2191,7 @@ export class InvoicesService {
       depositPercent?: number;
       depositDueDate?: string;
     },
+    opts: { handOver?: boolean } = {},
   ) {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, ...(tenantId ? { tenantId } : {}) },
@@ -2202,10 +2201,11 @@ export class InvoicesService {
     });
     if (!order) throw new NotFoundException("Order not found");
 
+    const held = await readRouteHeldBasis(this.prisma, orderId, tenantId, opts.handOver);
     const remainingItems = order.lineItems
       .map((li: any) => ({
         li,
-        remainingQty: Number(li.qty) - Number(li.invoicedQty ?? 0),
+        remainingQty: remainingToBill(li, held.basis, "routeHeld", held.routeLines),
       }))
       .filter((x: any) => x.remainingQty > 0.001);
 
@@ -2419,7 +2419,7 @@ export class InvoicesService {
         );
       }
       const billable = billableQtyFromBasis(li, deliveredBasis);
-      const remaining = billable - Number(li.invoicedQty ?? 0);
+      const remaining = remainingToBill(li, deliveredBasis, "evidence");
       if (req.qty > remaining + 0.001) {
         // SA-106: when the delivered basis is what caps the line, say so.
         const delivered = billable < Number(li.qty) ? ` (delivered ${billable})` : "";

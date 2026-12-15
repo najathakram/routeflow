@@ -327,6 +327,7 @@ export class PickupCompleteService {
           silent: true,
           creditPaidNow,
           requireInvoiceInStep: true, // B1659: re-judged under the lock, in the status tx
+          handOver: true, // W-2168
         });
         // THIS call's gate counted the tender (a lost race, or goods already out, netted nothing of ours)
         if (gated) gateNetted = creditPaidNow;
@@ -343,7 +344,14 @@ export class PickupCompleteService {
     if (invoices.length === 0) {
       // Delivered with no invoice (the settle failed at the hand-over): create it through the SAME settle
       // changeStatus(DELIVERED) uses, so a retry never strands the order.
-      const failure = await settleOrderInvoice(this.orders, id, this.logger, "delivered");
+      const failure = await settleOrderInvoice(
+        this.orders,
+        id,
+        this.logger,
+        "delivered",
+        false,
+        true,
+      );
       if (failure) this.logger.warn(`pickup complete ${id}: invoice repair failed`);
       invoices = await this.readInvoices(id);
       if (invoices.length === 0) {

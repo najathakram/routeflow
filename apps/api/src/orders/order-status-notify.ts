@@ -25,6 +25,8 @@ export interface ChangeStatusOpts {
    * order's invoices are out of step, judged inside the status transaction under the billing lock, before the write.
    */
   requireInvoiceInStep?: boolean;
+  /** W-2168: the counter hand-over: the settle bills the full qty, not a route stop's short figure. */
+  handOver?: boolean;
   /** IF-1S.R PR 3: the oversell source of a DRAFT -> PENDING promote ("template_cron" for the recurring run); absent = "promotion". */
   oversellSource?: OversellSource;
 }
