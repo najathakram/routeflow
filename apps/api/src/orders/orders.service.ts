@@ -1243,8 +1243,7 @@ export class OrdersService implements OnApplicationBootstrap {
           "orders.create",
           async (tx) => {
             await inlineReturn.lockInlineReturnCustomer(tx, inlineRet, customerId); // advisory FIRST
-            if ((isDraft ||= await off.underHold(() => creditHold?.inTx(tx))))
-              restriction = undefined; // C3: lock, judge; offline refusal = DRAFT
+            isDraft ||= await off.underHold(() => creditHold?.inTx(tx)); // C3: lock, judge
             // RF-014: generate the order number inside the transaction so a P2002 on
             // @@unique([tenantId, orderNumber]) is retried with a fresh value. B587: the NUMERIC
             // maximum over conforming `ORD-<digits>` numbers only (see order-number.ts). Minted BEFORE the
@@ -1330,7 +1329,7 @@ export class OrdersService implements OnApplicationBootstrap {
             await this.syncCompositions(tx, created.id);
             const dated = { orderDate, zone: orderZone, options }; // one line: the order-date inventory counts `orderDate,` lines
             await od.recordOrderDatedAndOrigin(tx, user, created, dated);
-            await restriction?.stamp(tx, created.id);
+            await (isDraft ? undefined : restriction)?.stamp(tx, created.id); // DRAFT: never
             await off.writeFlags(tx, created, items, lineItemsData); // SA-1124: one createMany, never nested
             inlineMinted = await applyReturn(tx, inlineRet, {
               customerId,
