@@ -1243,7 +1243,8 @@ export class OrdersService implements OnApplicationBootstrap {
           "orders.create",
           async (tx) => {
             await inlineReturn.lockInlineReturnCustomer(tx, inlineRet, customerId); // advisory FIRST
-            await creditHold?.inTx(tx); // C3: customer-credit lock, then the judge on this tx (Block + a limit only)
+            if ((isDraft ||= await off.underHold(() => creditHold?.inTx(tx))))
+              restriction = undefined; // C3: lock, judge; offline refusal = DRAFT
             // RF-014: generate the order number inside the transaction so a P2002 on
             // @@unique([tenantId, orderNumber]) is retried with a fresh value. B587: the NUMERIC
             // maximum over conforming `ORD-<digits>` numbers only (see order-number.ts). Minted BEFORE the
