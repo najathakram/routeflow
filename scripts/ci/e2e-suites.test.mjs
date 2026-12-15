@@ -2,8 +2,8 @@
 //   1. ci.yml's after-deploy e2e step and post-deploy.yml's Playwright step run E2E_SUITE=app;
 //   2. e2e-marketing-nightly.yml is scheduled and runs E2E_SUITE=marketing, then (C5) the quarantined app tests
 //      with E2E_SUITE=app (pinned in e2e-quarantine-wiring.test.mjs);
-//   3. no other workflow step runs `playwright test` without an E2E_SUITE (nightly.yml, the disabled
-//      full regression, is the one deliberate exception and stays the full suite).
+//   3. no other workflow step runs `playwright test` without an E2E_SUITE; nightly.yml (W-2208, scheduled)
+//      runs the full app suite with E2E_SUITE=app. ci.yml's after-deploy run adds `--grep @smoke` via E2E_GREP.
 // Which spec files each suite holds is pinned in apps/web/lib/e2e-suites.test.ts (it loads the real
 // playwright.config.ts). Pure text checks, no YAML package: plain `node --test`, no install.
 
@@ -59,8 +59,9 @@ test("every other `playwright test` step is accounted for (no new unscoped after
     .filter((f) => /\.ya?ml$/.test(f) && !known.has(f))
     .filter((f) => playwrightSteps(read(f)).length > 0);
   assert.deepEqual(strays, []);
-  // nightly.yml is the disabled full regression (dispatch only): it stays the full suite.
-  assert.deepEqual(suites("nightly.yml"), [null]);
+  // W-2208: nightly.yml is the scheduled FULL app suite (the marketing projects have their own nightly).
+  assert.deepEqual(suites("nightly.yml"), ["app"]);
+  assert.match(read("nightly.yml"), /^on:\n\s{2}schedule:\n\s{4}- cron: "[^"]+"/m);
 });
 
 test("probe: the step parser reads the env of its own step only", () => {

@@ -108,7 +108,7 @@ test.describe("Operator — Tenant Dashboard", () => {
 
   // ── Auth ──────────────────────────────────────────────────────────────────
 
-  test("OP-01 login with company code → tenant branding shown on login page", async ({
+  test("OP-01 login with company code → tenant branding shown on login page @smoke", async ({
     page,
     context,
   }) => {
@@ -142,7 +142,7 @@ test.describe("Operator — Tenant Dashboard", () => {
 
   // ── Dashboard ─────────────────────────────────────────────────────────────
 
-  test("OP-03 dashboard loads — KPI cards and recent orders visible", async ({ page }) => {
+  test("OP-03 dashboard loads — KPI cards and recent orders visible @smoke", async ({ page }) => {
     await gotoOperatorRoute(page, "/dashboard");
     // At least one card/metric should be visible (inside the shell's <main>: the login page has cards too)
     const card = page
@@ -165,7 +165,7 @@ test.describe("Operator — Tenant Dashboard", () => {
 
   // ── Orders ────────────────────────────────────────────────────────────────
 
-  test("OP-04 orders list loads with search functionality", async ({ page }) => {
+  test("OP-04 orders list loads with search functionality @smoke", async ({ page }) => {
     await page.goto("/orders");
     // Table or empty state
     const content = page.locator("table, [class*='empty']").first();
@@ -200,7 +200,7 @@ test.describe("Operator — Tenant Dashboard", () => {
 
   // ── Customers ─────────────────────────────────────────────────────────────
 
-  test("OP-06 customers list loads", async ({ page }) => {
+  test("OP-06 customers list loads @smoke", async ({ page }) => {
     await gotoOperatorRoute(page, "/customers");
     const content = page.getByRole("main").locator("table, [class*='empty']").first();
     await expect(content).toBeVisible({ timeout: 15_000 });
@@ -236,7 +236,7 @@ test.describe("Operator — Tenant Dashboard", () => {
 
   // ── Products ──────────────────────────────────────────────────────────────
 
-  test("OP-09 products grid loads — SKU and price visible", async ({ page }) => {
+  test("OP-09 products grid loads — SKU and price visible @smoke", async ({ page }) => {
     await gotoOperatorRoute(page, "/products");
     const content = page
       .getByRole("main")
@@ -327,7 +327,7 @@ test.describe("Operator — Tenant Dashboard", () => {
 
   // ── Invoices ──────────────────────────────────────────────────────────────
 
-  test("OP-11 invoices list loads with status filter", async ({ page }) => {
+  test("OP-11 invoices list loads with status filter @smoke", async ({ page }) => {
     await page.goto("/invoices");
     const content = page.locator("table, [class*='invoice'], [class*='empty']").first();
     await expect(content).toBeVisible({ timeout: 15_000 });
@@ -1112,7 +1112,7 @@ test.describe("Operator — Tenant Dashboard", () => {
 
   // ── Logout ────────────────────────────────────────────────────────────────
 
-  test("OP-22 logout → redirect to /login", async ({ page }) => {
+  test("OP-22 logout → redirect to /login @smoke", async ({ page }) => {
     const logoutBtn = page
       .getByRole("button", { name: /log ?out|sign ?out/i })
       .or(page.getByText(/log ?out|sign ?out/i));
