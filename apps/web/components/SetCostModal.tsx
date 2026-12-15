@@ -44,8 +44,14 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
             : item.averageCost,
         );
   const [unitCost, setUnitCost] = React.useState(initial);
-  const perPiece =
-    unitCost === initial && item.averageCost != null
+  // W-2159: an unboxed product's cost is per piece; a box cost is entered as box / pieces and never sets the pack.
+  const [boxMode, setBoxMode] = React.useState(false);
+  const [boxCost, setBoxCost] = React.useState("");
+  const [boxCount, setBoxCount] = React.useState("");
+  const countOk = /^\d+$/.test(boxCount) && Number(boxCount) >= 2 && Number(boxCount) <= 1000;
+  const perPiece = boxMode
+    ? pieceCostFromSellingUnit(boxCost, countOk ? Number(boxCount) : null)
+    : unitCost === initial && item.averageCost != null
       ? Number(item.averageCost)
       : pieceCostFromSellingUnit(unitCost, item.unitsPerBox);
   const [notes, setNotes] = React.useState("");
@@ -53,6 +59,7 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (boxMode && (!countOk || boxCost === "")) return;
     setCostBasis.mutate(
       {
         productId: item.id,
@@ -88,21 +95,76 @@ export function SetCostModal({ item, onClose }: { item: CostBasisTarget; onClose
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
-          <label className="mb-1 block text-xs text-navy">
-            {boxed ? "Cost per box ($) *" : "Unit cost ($) *"}
-          </label>
-          <input
-            required
-            autoFocus
-            type="number"
-            min={0}
-            step={0.0001}
-            value={unitCost}
-            onChange={(e) => setUnitCost(e.target.value)}
-            className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-            placeholder="0.0000"
-          />
-          {boxed && (
+          {boxMode ? (
+            <>
+              <label className="mb-1 block text-xs text-navy" htmlFor="set-cost-box">
+                Box cost ($) *
+              </label>
+              <input
+                id="set-cost-box"
+                required
+                autoFocus
+                type="number"
+                min={0}
+                step={0.0001}
+                value={boxCost}
+                onChange={(e) => setBoxCost(e.target.value)}
+                className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+                placeholder="0.00"
+              />
+              <label className="mb-1 mt-2 block text-xs text-navy" htmlFor="set-cost-count">
+                Pieces in the box *
+              </label>
+              <input
+                id="set-cost-count"
+                required
+                type="number"
+                min={2}
+                max={1000}
+                step={1}
+                value={boxCount}
+                onChange={(e) => setBoxCount(e.target.value)}
+                className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
+              <p
+                className="mt-1 text-xs text-navy/70"
+                data-testid="cost-per-piece"
+                aria-live="polite"
+              >
+                {countOk &&
+                  boxCost !== "" &&
+                  `$${perPiece.toFixed(2)} per piece ($${Number(boxCost).toFixed(2)} ÷ ${boxCount}). Pack size stays as it is.`}
+              </p>
+            </>
+          ) : (
+            <>
+              <label className="mb-1 block text-xs text-navy" htmlFor="set-cost-unit">
+                {boxed ? "Cost per box ($) *" : "Cost per piece ($) *"}
+              </label>
+              <input
+                id="set-cost-unit"
+                required
+                autoFocus
+                type="number"
+                min={0}
+                step={0.0001}
+                value={unitCost}
+                onChange={(e) => setUnitCost(e.target.value)}
+                className="w-full rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+                placeholder="0.0000"
+              />
+              {!boxed && (
+                <button
+                  type="button"
+                  className="mt-1 text-xs text-brand-600 underline"
+                  onClick={() => setBoxMode(true)}
+                >
+                  I have a box cost
+                </button>
+              )}
+            </>
+          )}
+          {boxed && !boxMode && (
             <p
               className="mt-1 text-xs text-navy/70"
               data-testid="cost-per-piece"
