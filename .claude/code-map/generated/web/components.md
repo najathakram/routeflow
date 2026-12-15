@@ -98,6 +98,7 @@
 - `apps/web/components/RunSettlementForm.tsx`: `type RunSettlementMode`, `parseCount(raw)`, `RunSettlementForm({…})`
 - `apps/web/components/ScanCreateModeSelector.tsx`: `ScanCreateModeSelector({…})`
 - `apps/web/components/ScanInvoiceModal.tsx`: `ScanInvoiceModal({…})`
+- `apps/web/components/ScanLineUnitToggle.tsx`: `ScanLineUnitToggle({…})`
 - `apps/web/components/SearchableProductPicker.tsx`: `SearchableProductPicker({…})`
 - `apps/web/components/SelectionBar.tsx`: `SelectionBar({…})`, `SelectionBarSpacer({…})`
 - `apps/web/components/SellerUnavailableLine.tsx`: `{sellerUnavailableCopy}`, `useSellerAcceptingOrders()`, `SellerUnavailableLine({…})`
