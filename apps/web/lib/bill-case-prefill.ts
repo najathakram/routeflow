@@ -1,3 +1,5 @@
+import { costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
+
 /**
  * A picked product's case size and case cost for a bill line. `averageCost` is per PIECE and a boxed
  * product's bill line is priced per CASE, so the case cost is average x pieces per box (receive() divides
@@ -7,11 +9,16 @@ export function caseCostPrefill(p: {
   averageCost?: string | number | null;
   standardCost?: string | number | null;
   unitsPerBox?: number | null;
+  /** Price of one selling unit (a box when boxed): the sanity check for a stored average that is a box cost. */
+  pricePerUnit?: string | number | null;
 }): { packSize: number; unitCost: string } | null {
   const upb = Math.trunc(Number(p.unitsPerBox ?? 0));
   if (!(upb > 1)) return null;
   const perPiece = Number(p.averageCost ?? p.standardCost ?? 0);
-  return { packSize: upb, unitCost: perPiece > 0 ? (perPiece * upb).toFixed(4) : "" };
+  const caseCost = costPerSellingUnit(perPiece, upb);
+  // Above 2x the box price the average is really a box cost: leave the cost blank, never 5x it (W-2135).
+  const blank = !(perPiece > 0) || isCaseCostSuspect(caseCost, Number(p.pricePerUnit ?? 0));
+  return { packSize: upb, unitCost: blank ? "" : caseCost.toFixed(4) };
 }
 
 /**
@@ -47,8 +54,24 @@ const pieceCost = (p: Parameters<typeof caseCostPrefill>[0]) => {
  */
 export function pickLineUpdate(
   p: { id: string; name: string; unit: string } & Parameters<typeof caseCostPrefill>[0],
-  row: { touched?: boolean; unitLabel?: string },
+  row: {
+    touched?: boolean;
+    unitLabel?: string;
+    productId?: string;
+    unitCost?: string;
+    packSize?: number;
+  },
 ): { productId: string; description: string; unit: string; unitCost?: string; packSize?: number } {
+  // Same product re-picked on a PO lot line: the PO's own case cost and pack stay (W-2140).
+  if (row.unitLabel && row.productId === p.id) {
+    return {
+      productId: p.id,
+      description: p.name,
+      unit: p.unit,
+      ...(row.unitCost != null ? { unitCost: row.unitCost } : {}),
+      ...(row.packSize != null ? { packSize: row.packSize } : {}),
+    };
+  }
   const patch = linePrefillFor(p, { touched: row.touched && !row.unitLabel });
   const { packSize, ...rest } = patch;
   return {

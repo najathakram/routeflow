@@ -1,4 +1,4 @@
-import { linePrefillFor, pickLineUpdate, scanTarget } from "./bill-case-prefill";
+import { caseCostPrefill, linePrefillFor, pickLineUpdate, scanTarget } from "./bill-case-prefill";
 
 const cola = { id: "p5", name: "Acme Cola", averageCost: "8.25", unitsPerBox: 5 };
 const bag = { id: "p1", name: "Acme Bag", averageCost: "2.5", unitsPerBox: 1 };
@@ -50,5 +50,58 @@ describe("pickLineUpdate / scanTarget", () => {
       [],
     );
     expect(fresh.unitCost).toBe("3.0000");
+  });
+});
+
+describe("W-2135 PR-A2 box-cost guard", () => {
+  it("blanks the case cost above 2x the box selling price", () => {
+    expect(
+      caseCostPrefill({ averageCost: "37.50", unitsPerBox: 5, pricePerUnit: "37.50" }),
+    ).toEqual({
+      packSize: 5,
+      unitCost: "",
+    });
+  });
+  it("scan of a suspect boxed product leaves the case cost blank", () => {
+    const { fresh } = scanTarget(
+      { id: "p7", unit: "box", averageCost: "37.50", unitsPerBox: 5, pricePerUnit: "37.50" },
+      [],
+    );
+    expect(fresh).toMatchObject({ unitCost: "", packSize: 5 });
+  });
+  it("keeps today's prefill when the case cost is sane, a loss-leader, or the price is unknown", () => {
+    const base = { averageCost: "7.50", unitsPerBox: 5, pricePerUnit: "37.50" };
+    expect(caseCostPrefill(base)?.unitCost).toBe("37.5000");
+    expect(caseCostPrefill({ ...base, averageCost: "9.00" })?.unitCost).toBe("45.0000");
+    expect(caseCostPrefill({ ...base, averageCost: "37.50", pricePerUnit: null })?.unitCost).toBe(
+      "187.5000",
+    );
+    expect(caseCostPrefill({ ...base, averageCost: "37.50", pricePerUnit: "0" })?.unitCost).toBe(
+      "187.5000",
+    );
+  });
+  it("re-picking the same product on a PO line keeps the PO case cost (W-2140)", () => {
+    const u = pickLineUpdate(
+      { ...cola, unit: "piece" },
+      { unitLabel: "Lot", productId: "p5", unitCost: "39.00", packSize: 5 },
+    );
+    expect(u).toMatchObject({ productId: "p5", unitCost: "39.00", packSize: 5 });
+    const other = pickLineUpdate(
+      { ...cola, unit: "piece" },
+      { unitLabel: "Lot", productId: "p1", unitCost: "39.00", packSize: 5 },
+    );
+    expect(other).toMatchObject({ unitCost: "41.2500" });
+  });
+});
+
+describe("W-2135 PR-A2 one home for box-to-piece cost", () => {
+  it("both cost modals import pieceCostFromSellingUnit from @routeflow/pricing", () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require("fs") as typeof import("fs");
+    for (const f of ["SetCostModal.tsx", "BulkSetCostModal.tsx"]) {
+      const src = fs.readFileSync(`${__dirname}/../components/${f}`, "utf8");
+      expect(src).toMatch(/pieceCostFromSellingUnit[\s\S]*?from "@routeflow\/pricing"/);
+      expect(src).not.toMatch(/function pieceCostFromEntered/);
+    }
   });
 });
