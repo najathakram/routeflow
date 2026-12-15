@@ -16,6 +16,10 @@ import { fmt, todayLocalIso } from "@/lib/formatting";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
+import { useListKitEnabled } from "@/components/list-kit/switch";
+import CreditNotesKitList, {
+  type CreateCreditNoteModalProps,
+} from "./_components/CreditNotesKitList";
 
 // ─── Status filter chips (real statuses) ──────────────────────────────────────
 
@@ -57,7 +61,7 @@ function StatTile({
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
-export default function CreditNotesPage() {
+function LegacyCreditNotesPage() {
   const router = useRouter();
   const { setTitle } = usePageTitle();
   React.useEffect(() => {
@@ -456,5 +460,29 @@ export default function CreditNotesPage() {
         onSuccess={(id) => router.push(`/credit-notes/${id}`)}
       />
     </div>
+  );
+}
+
+// The kit list takes the create form as `isOpen`; this page's form says `open`.
+function KitCreateModal({ isOpen, onClose, onSuccess }: CreateCreditNoteModalProps) {
+  return <CreditMemoForm open={isOpen} onClose={onClose} onSuccess={onSuccess} />;
+}
+
+// The list kit shows only where `useListKitEnabled` says so; its registry row is still off.
+export default function CreditNotesPage() {
+  const kit = useListKitEnabled("creditNotes");
+  if (kit.loading) {
+    return (
+      <div className="space-y-2 p-6" aria-busy="true" data-testid="credit-notes-loading">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} className="h-10 animate-pulse rounded bg-surface-raised" />
+        ))}
+      </div>
+    );
+  }
+  return kit.enabled ? (
+    <CreditNotesKitList StatTile={StatTile} CreateCreditNoteModal={KitCreateModal} />
+  ) : (
+    <LegacyCreditNotesPage />
   );
 }
