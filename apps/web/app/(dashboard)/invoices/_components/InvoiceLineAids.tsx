@@ -6,6 +6,7 @@ import { formatDayLabel, useIsoDayLabel } from "@/lib/day-label";
 import { MarginHint } from "@/components/MarginHint";
 import { PriceHistoryButton, lineHistoryHints, usableChipRows } from "@/components/PriceHistory";
 import { isAboveListLine } from "@routeflow/pricing";
+import { avgCostText } from "@/components/CostPerBox";
 import {
   useAutoFetchSlot,
   usePriceSummary,
@@ -109,7 +110,7 @@ export function InvoiceLineAids({
       data-testid="avg-cost-line"
       className="hidden text-[11px] text-navy/60 md:block 2xl:hidden"
     >
-      Avg. cost {avgCost.value ? "$" + avgCost.value.toFixed(2) : "—"}
+      Avg cost {avgCostText(avgCost.value, item.unitsPerBox)}
     </span>
   ) : null;
   if (!customer || !item.productId || locked) return avgLine;

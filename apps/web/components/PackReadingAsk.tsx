@@ -25,9 +25,12 @@ export function packReadingCopy(stock: number, n: number) {
     question: `Your stock shows ${count(stock)}. Is that ${boxes(stock)} or ${pieces(stock)}?`,
     box: {
       label: "Boxes",
-      preview: `Stock will be ${pieces(after)} (${count(stock)} × ${n}), and cost is divided by ${n}.`,
+      preview: `Stock will be ${pieces(after)} (${count(stock)} × ${n}), and cost per piece is the cost divided by ${n}.`,
     },
-    piece: { label: "Pieces", preview: `Stock stays ${pieces(stock)}.` },
+    piece: {
+      label: "Pieces",
+      preview: `Stock stays ${pieces(stock)}, and cost per piece stays as it is.`,
+    },
   };
 }
 

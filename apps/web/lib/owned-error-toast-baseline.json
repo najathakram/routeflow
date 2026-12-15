@@ -74,7 +74,7 @@
     "app/(dashboard)/inventory/_components/PurchaseOrdersCreateModal.tsx": 1,
     "app/(dashboard)/inventory/_components/PurchaseOrdersTab.tsx": 1,
     "app/(dashboard)/inventory/_components/SendPurchaseOrderDialog.tsx": 1,
-    "app/(dashboard)/inventory/page.tsx": 5,
+    "app/(dashboard)/inventory/page.tsx": 4,
     "app/(dashboard)/invoices/[id]/AdjustPricesPanel.tsx": 1,
     "app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx": 3,
     "app/(dashboard)/invoices/[id]/edit/page.tsx": 3,

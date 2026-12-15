@@ -36,7 +36,8 @@ describe("ProductStockCostCard with pricesV2 (T36)", () => {
     renderCard(true);
     expect(screen.getByText("Stock & Cost")).toBeInTheDocument();
     expect(screen.getByText("Avg cost")).toBeInTheDocument();
-    expect(screen.getByText("$1.50")).toBeInTheDocument();
+    expect(screen.getByText("$18.00")).toBeInTheDocument();
+    expect(screen.getByText("$1.50 / pc")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Set cost" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /View stock movements/ })).toBeInTheDocument();
   });
