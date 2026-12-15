@@ -12,6 +12,7 @@ import {
   judgeCreditAt,
   recordCreditWatch,
   resolveCreditMode,
+  type CreditHold,
   type CreditModeDeps,
   type CreditWatchHit,
 } from "./credit-sites";
@@ -291,6 +292,8 @@ export interface CreditPointParams {
   principal?: ChannelPrincipal | null;
   /** The caller records the hit itself (a create: the order does not exist yet). Absent: recorded at the point. */
   onWatch?: (hit: CreditWatchHit) => void;
+  /** W-1963 C3: under Block, a write that passed the gate is handed the customer-credit lock (see `CreditHold`). */
+  lock?: (hold: CreditHold) => void;
 }
 
 /**

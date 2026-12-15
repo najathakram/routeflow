@@ -136,6 +136,11 @@ export const LOCK_FAMILIES = [
   // IF-7a 7a-2 (R-2553): `<tenantId>` serialises the sidebar-menu save with the undo check that reads the same audit trail
   // (session lock around `writeNavLayout`; a rare tenant-admin write, so a 2-slot pool like `fulfilment-settings`).
   "nav-layout",
+  // W-1963 C3: `<tenantId>:<customerId>` serialises the credit-limit judge with the write that makes the exposure real, for one
+  // customer under Block with a limit set. READ COMMITTED writes take it as an xact lock inside their own tx; Serializable
+  // writes (draft promotion, plain-invoice send) take the same key as a SESSION lock before their tx opens. One holder never
+  // takes both forms of one key (they conflict).
+  "customer-credit",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
 /**
@@ -145,8 +150,41 @@ export type LockFamily = (typeof LOCK_FAMILIES)[number];
 export const SHARED_LOCK_FAMILIES = ["counter-close"] as const;
 
 /**
+ * B135 (REG-B135), the approve-at-the-door note (`OrdersService.approveChangeRequestAtStop`; the call site points here).
+ * The ORDER row is locked first, then the stop, and the transaction NEVER waits on a stop row. Order -> stop is the acquisition
+ * order the rest of the repo already uses (reopenStop, routes.service.ts: order.update then routeRunStop.update; the
+ * customers.service merge and purge paths: order writes then routeRunStop writes), so taking a blocking stop lock first would
+ * invert it and could deadlock (40P01). The stop lock is NOWAIT: it is never a blocking wait, so it cannot close a cycle with
+ * the stop -> order writers (completeWithPayment / completeStop, which write the stop and then the orders). NO KEY UPDATE, not
+ * FOR UPDATE, so a transaction merely holding an FK KEY SHARE on the stop (a DeliveryMutation insert) does not trip it, while a
+ * stop completion's own UPDATE does: an in-flight completion surfaces as an immediate 409 instead of merging an edit into a
+ * delivered order, and a committed one is still caught by the `live` re-read. The refusal is CONCURRENT_UPDATE, not
+ * CHANGE_WINDOW_CLOSED: the stop is merely BUSY for this instant, so presenting it as a terminal "the window has closed" sent the
+ * resolver away from an edit that would succeed on a retry a second later.
+ * W-1963 C3 changes one fact: under Block the Order row is no longer that transaction's only blocking wait, because
+ * `customer-credit` is taken before it. That still cannot form a cycle: the credit lock is the transaction's FIRST statement
+ * (it holds nothing while it waits, so nothing can wait on it through that wait), and no holder of an Order row ever takes
+ * `customer-credit` (the stop -> order writers take none; reopen and invoice.raise are not wired to it). Pinned in
+ * order-lock-callers.guard.spec.ts: in each transaction that takes it (create, edit, at-door) it comes before the first Order,
+ * Stop or Invoice row lock, and every call site of it is classified, so a new one cannot appear unreviewed. The promote
+ * hold is a session lock taken before its transaction opens.
+ */
+/**
+ * W-1963 C3: the ADVISORY half of the one lock order, outermost first. A holder of one of these never takes an earlier one;
+ * `customer-credit` sits after `order-merge` (a merge may edit orders, which take it) and before `payment-ref`, and nothing that
+ * holds it takes `order-merge` or `invoice-first-sale`. `counter-close` is the shared form (`SHARED_LOCK_FAMILIES`).
+ */
+export const ADVISORY_LOCK_ORDER = [
+  "invoice-first-sale",
+  "order-merge",
+  "customer-credit",
+  "payment-ref",
+  "counter-tender",
+  "counter-close",
+] as const;
+/**
  * SA-893 (row 631, amends SA-821 MUST 1): THE ONE LOCK ORDER. A transaction takes its advisory locks first, in the order
- * invoice-first-sale (IF-1S.7, the outermost, session-scoped around the whole sale) -> order-merge -> payment-ref -> counter-tender -> counter-close (SA-851), and then its ROW locks in this order, each
+ * invoice-first-sale (IF-1S.7, the outermost, session-scoped around the whole sale) -> order-merge -> customer-credit (W-1963 C3) -> payment-ref -> counter-tender -> counter-close (SA-851), and then its ROW locks in this order, each
  * table's rows id-sorted: Return -> Order -> Invoice -> CreditNote -> AdvancePayment (SA-1552 PR1: a credit payout
  * locks the one advance row after any note; a path that also locks a CustomerRefund row takes it before either) -> PurchaseOrder (W-1482 C3: a PO charge locks the PO row in its own request; W-1483 P4a-2 inserts VendorBill directly before it). Two transactions that take two of these tables in
  * opposite orders deadlock (40P01), so every path follows it. That includes the implicit row lock of an UPDATE or DELETE:
@@ -216,6 +254,9 @@ const POOL_MAX: Record<string, number | undefined> = {
   billing: 4,
   // `credit-note-create`: request-path, one short Serializable tx per no-invoice credit note, per business; same size as `billing`.
   "credit-note-create": 4,
+  // `customer-credit` (W-1963 C3): staff request-path, held for one short write (a Serializable promotion holds one slot
+  // from judge to commit); waiters of one customer pin a slot each, so a loser that finds none is the coded 503 to retry.
+  "customer-credit": 4,
   // `invoice-first-sale` (IF-1S.7 7a): staff request-path, one checkout per keyed draft/finalize call, held across create -> invoice
   // (-> deliver -> send); waiters of one key pin a slot each, so the pool is sized above `billing`'s 4 (a loser that finds none is a 503 to retry).
   "invoice-first-sale": 8,
