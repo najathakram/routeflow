@@ -11,6 +11,9 @@ import {
 } from "@/lib/api/payment-preview";
 import { apiErrorCodeOf } from "@/lib/api/billing";
 import { useDebounce } from "@/lib/hooks/useDebounce";
+import { useToast } from "@routeflow/ui/web";
+import { useSendInvoice } from "@/lib/api/invoices";
+import { markSentErrorText } from "@/lib/order-error-text";
 import { PaymentPlanTable } from "@/components/PaymentPlanTable";
 import { fmt } from "@/lib/formatting";
 
@@ -28,12 +31,15 @@ export function usePaymentPlanForm({
   totalAmount,
   mayHand,
   scopeInvoiceIds,
+  maySend = false,
 }: {
   customerId: string;
   totalAmount: string;
   /** SPLIT_PAYMENT_BY_HAND */
   mayHand: boolean;
   scopeInvoiceIds?: string[];
+  /** W-2158: may mark an unsent post-delivery invoice sent (the invoice send door, FINANCE). Hidden when false. */
+  maySend?: boolean;
 }) {
   const [pins, setPins] = React.useState<Record<string, string>>({});
   const [fillRest, setFillRest] = React.useState(true);
@@ -79,6 +85,39 @@ export function usePaymentPlanForm({
   const ready =
     !!preview.data && !preview.isFetching && !preview.isPlaceholderData && settledInput === typed;
   const total = parseFloat(totalAmount) || 0;
+  // W-2158: "Mark sent and pay" = the existing no-email send, then this plan is read again with the typed amount kept.
+  const { toast } = useToast();
+  const toastRef = React.useRef(toast);
+  toastRef.current = toast;
+  const sendInvoice = useSendInvoice({ localErrorToast: true });
+  const [markErrors, setMarkErrors] = React.useState<Record<string, string>>({});
+  const marked = React.useRef<{ id: string; number: string }[]>([]);
+  const saved = React.useRef(false);
+  const markSent = (u: { invoiceId: string; invoiceNumber: string }) =>
+    sendInvoice.mutate(u.invoiceId, {
+      onSuccess: () => {
+        marked.current.push({ id: u.invoiceId, number: u.invoiceNumber });
+        setMarkErrors((m) => ({ ...m, [u.invoiceId]: "" }));
+        void preview.refetch();
+      },
+      onError: (e) => setMarkErrors((m) => ({ ...m, [u.invoiceId]: markSentErrorText(e) })),
+    });
+  /** A save happened: closing no longer leaves a sent-and-unpaid invoice unannounced. Returns what was marked sent. */
+  const finishMarked = () => {
+    saved.current = true;
+    return marked.current;
+  };
+  React.useEffect(
+    () => () => {
+      const m = marked.current;
+      if (saved.current || !m.length) return;
+      toastRef.current({
+        title: `${m.map((x) => x.number).join(", ")} ${m.length > 1 ? "are" : "is"} now sent and unpaid`,
+        variant: "info",
+      });
+    },
+    [],
+  );
   const pin = (invoiceId: string, value: string) =>
     setPins((prev) => ({ ...prev, [invoiceId]: value }));
   // W-2134: a field left empty (blur) hands its row back to the automatic spread.
@@ -102,6 +141,11 @@ export function usePaymentPlanForm({
     plan,
     refusal,
     ready,
+    maySend,
+    markSent,
+    markErrors,
+    marking: sendInvoice.isPending,
+    finishMarked,
     total,
     excess: plan?.excess ?? 0,
     overTotal: refusal?.code === "PINS_OVER_TOTAL",
@@ -201,6 +245,37 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
           refusedInvoiceId={refusal?.code === "PIN_OVER_BALANCE" ? refusal.invoiceId : undefined}
         />
       )}
+      {!!plan?.unsent?.length && (
+        <ul className="mt-2 space-y-2">
+          {plan.unsent.map((u) => (
+            <li key={u.invoiceId} className="text-sm text-navy">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {u.invoiceNumber} · Not sent yet · {fmt(u.balance)}
+                </span>
+                {form.maySend && (
+                  <button
+                    type="button"
+                    disabled={form.marking || preview.isFetching}
+                    onClick={() => form.markSent(u)}
+                    className="rounded border border-surface-border px-2 py-1 text-xs font-medium text-brand-600 hover:underline disabled:opacity-50"
+                  >
+                    Mark sent and pay
+                  </button>
+                )}
+              </div>
+              {form.maySend && (
+                <p className="text-xs text-navy/60">Marks it sent without emailing the customer.</p>
+              )}
+              {form.markErrors[u.invoiceId] && (
+                <p className="text-xs text-danger" role="alert">
+                  {form.markErrors[u.invoiceId]}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
       {plan?.unconfirmed.map((u) => (
         <p key={u.paymentId} className="mt-1 text-xs text-navy/60">
           A {u.status.toLowerCase()} payment of {fmt(u.amount)} on{" "}
@@ -233,6 +308,11 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
               <span>{fmt(excess)}</span>
             </div>
           )
+        )}
+        {excess > 0.001 && !!plan?.unsent?.length && (
+          <p className="text-xs text-navy/60">
+            Not applied to {plan.unsent.map((u) => u.invoiceNumber).join(", ")}: not sent yet.
+          </p>
         )}
       </div>
     </div>

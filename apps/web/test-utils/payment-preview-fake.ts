@@ -5,7 +5,7 @@ import {
   roundMoney,
   sortForAllocation,
 } from "@routeflow/pricing";
-import type { PaymentPreview } from "@routeflow/types";
+import type { PaymentPreview, PaymentPreviewUnsent } from "@routeflow/types";
 import { screen, waitFor } from "@testing-library/react";
 
 export interface FakeOpenInvoice {
@@ -28,7 +28,11 @@ export interface FakePreviewRequest {
  * What POST /invoices/payments/preview answers over these open invoices: the api's `planPayment`
  * (`apps/api/src/invoices/payment-allocation.service.ts`) over the same pricing planner, with no database.
  */
-export function previewOf(open: FakeOpenInvoice[], req: FakePreviewRequest): PaymentPreview {
+export function previewOf(
+  open: FakeOpenInvoice[],
+  req: FakePreviewRequest,
+  unsent: PaymentPreviewUnsent[] = [],
+): PaymentPreview {
   const scoped = req.scopeInvoiceIds
     ? open.filter((i) => req.scopeInvoiceIds!.includes(i.id))
     : open;
@@ -71,6 +75,7 @@ export function previewOf(open: FakeOpenInvoice[], req: FakePreviewRequest): Pay
     truncated: plan.truncated,
     placeable: roundMoney(rows.reduce((s, r) => s + r.balanceBefore, 0)),
     unconfirmed: [],
+    unsent,
   };
 }
 
@@ -78,13 +83,13 @@ export const PREVIEW_URL = "/invoices/payments/preview";
 
 /** An `apiClient.post` stand-in for the preview route alone: `(url, body) => { data: plan }` over `open()`. */
 export const previewRoute =
-  (open: () => FakeOpenInvoice[]) =>
+  (open: () => FakeOpenInvoice[], unsent: () => PaymentPreviewUnsent[] = () => []) =>
   async (
     _url: string,
     body?: unknown,
     ..._config: unknown[]
   ): Promise<{ data: PaymentPreview }> => ({
-    data: previewOf(open(), body as FakePreviewRequest),
+    data: previewOf(open(), body as FakePreviewRequest, unsent()),
   });
 
 /** The record form saves only the plan of what is on screen: wait until it has it (Save as paid enabled). */
