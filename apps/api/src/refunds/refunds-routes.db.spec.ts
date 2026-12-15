@@ -195,7 +195,7 @@ describeDb("SA-1552 PR3a: pay out and cancel routes (real Postgres)", () => {
     expect(send).toHaveBeenCalledTimes(2);
     const mail = send.mock.calls[0][0];
     expect(mail.text).toMatch(
-      /paid \$40\.00 to acme foods from credit memo CM-1552-\d+.* Paid by: Check 1042\. When: .+ \(.+\)\./,
+      /paid \$40\.00 to acme foods from credit memo CM-1552-[0-9a-f]{8}-\d+.* Paid by: Check 1042\. When: .+ \(.+\)\./,
     );
     expect(mail.delivery).toMatchObject({
       kind: "REFUND_PAID_NOTICE",
