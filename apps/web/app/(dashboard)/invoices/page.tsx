@@ -542,14 +542,14 @@ export default function InvoicesPage() {
   const pageSize = useListPageSize("invoices");
   const limit = pageSize.limit;
   // W-2143: the sort lives in the URL (Back, reload, opening an invoice keep it). With no URL sort the person's saved
-  // sort applies, else the newest invoice number first. A pick is saved for every device.
+  // sort applies, else the newest date then the newest made. A pick is saved for every device.
   const savePrefs = useSavePreferences();
   const savedSort = usePreferences().data?.[PREF.invoicesSort]?.split(":");
   const savedCol = INVOICE_SORT_COLUMNS.find((c) => c === savedSort?.[0]);
   const savedDir = savedSort?.[1] === "asc" || savedSort?.[1] === "desc" ? savedSort[1] : null;
   const [sortBy, sortOrder, setSort] = useUrlSort(
     INVOICE_SORT_COLUMNS,
-    savedCol && savedDir ? savedCol : "invoiceNumber",
+    savedCol && savedDir ? savedCol : "issueDate",
     savedCol && savedDir ? savedDir : "desc",
     writeParams,
     false,
@@ -568,9 +568,9 @@ export default function InvoicesPage() {
     if (sortBy !== col)
       return <ChevronsUpDown className="h-3.5 w-3.5 ml-0.5 text-navy/60 inline" />;
     return sortOrder === "asc" ? (
-      <ChevronUp className="h-3 w-3 ml-0.5 inline" />
+      <ChevronUp className="h-3.5 w-3.5 ml-0.5 inline" />
     ) : (
-      <ChevronDown className="h-3 w-3 ml-0.5 inline" />
+      <ChevronDown className="h-3.5 w-3.5 ml-0.5 inline" />
     );
   };
 

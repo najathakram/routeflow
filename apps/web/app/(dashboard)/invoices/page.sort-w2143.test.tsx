@@ -3,7 +3,7 @@ import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
 import InvoicesPage from "./page";
 
-// W-2143: the invoice list sorts by newest invoice number first, keeps the sort in the URL, and falls back to the
+// W-2143: the invoice list sorts by newest date first (then newest made), keeps the sort in the URL, and falls back to the
 // person's saved sort when the URL has none.
 
 let lastParams: any = {};
@@ -67,11 +67,11 @@ async function settled() {
 }
 
 describe("invoice list sort (W-2143)", () => {
-  it("no URL sort and no saved sort: newest invoice number first", async () => {
+  it("no URL sort and no saved sort: newest date first (then newest made)", async () => {
     mockQuery = "";
     renderWithProviders(<InvoicesPage />);
     const p = await settled();
-    expect([p.sortBy, p.sortOrder]).toEqual(["invoiceNumber", "desc"]);
+    expect([p.sortBy, p.sortOrder]).toEqual(["issueDate", "desc"]);
   });
 
   it("no URL sort, a saved sort: the saved sort", async () => {
@@ -87,7 +87,7 @@ describe("invoice list sort (W-2143)", () => {
     mockPrefs = { "list.invoices.sort": "foo:bar" };
     renderWithProviders(<InvoicesPage />);
     const p = await settled();
-    expect([p.sortBy, p.sortOrder]).toEqual(["invoiceNumber", "desc"]);
+    expect([p.sortBy, p.sortOrder]).toEqual(["issueDate", "desc"]);
   });
 
   it("a URL sort wins over the saved one, and survives a remount", async () => {
