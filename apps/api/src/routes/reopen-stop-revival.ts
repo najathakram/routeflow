@@ -6,7 +6,7 @@ import { assertCreditKeyCurrent, judgeCreditPoint, type CreditHold } from "../or
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 
 /** What the reopen's transaction runs for credit (the lock is taken in `inTx`, the key re-checked after the row locks). */
-export interface StopReopenCredit {
+export interface StopRevivalHold {
   inTx(tx: unknown, orderIds: readonly string[]): Promise<void>;
   keysCurrent(tx: unknown): Promise<void>;
 }
@@ -17,11 +17,11 @@ export interface StopReopenCredit {
  * before the transaction in customer-id order; under Block with a limit the hold's `inTx` runs after the returns lock and
  * before every row lock. A reopen that revives no REFUSED order judges nothing.
  */
-export async function reopenStopCredit(
+export async function stopRevivalHold(
   deps: CreditEnforcementDeps,
   orders: { id: string; customerId: string; total: unknown; status: string }[],
   user: JwtPayload,
-): Promise<StopReopenCredit | undefined> {
+): Promise<StopRevivalHold | undefined> {
   const byCustomer = new Map<string, { id: string; total: unknown }[]>();
   for (const o of orders.filter((x) => x.status === OrderStatus.REFUSED))
     byCustomer.set(o.customerId, [...(byCustomer.get(o.customerId) ?? []), o]);
