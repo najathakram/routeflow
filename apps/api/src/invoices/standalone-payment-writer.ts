@@ -92,6 +92,7 @@ export class StandalonePaymentWriter {
       totalAmount: dto.totalAmount,
       allocations: dto.allocations,
       scopeInvoiceIds: dto.scopeInvoiceIds,
+      firstInvoiceId: dto.firstInvoiceId,
     };
 
     // #2472 (1): a multi-invoice payment can deadlock (40P01) with completeWithPayment — re-run it.

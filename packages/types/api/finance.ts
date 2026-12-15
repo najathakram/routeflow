@@ -134,6 +134,8 @@ export interface StandalonePaymentDto<TMethod = string> {
   allocations: { invoiceId: string; amount: number; seenBalance?: number; handSet?: boolean }[];
   /** W-1503 A3: the invoices the person picked (absent = every open invoice). */
   scopeInvoiceIds?: string[];
+  /** W-2139: this invoice is paid first; the rest goes to the oldest invoices. */
+  firstInvoiceId?: string;
 }
 
 export interface PaymentListParams {
