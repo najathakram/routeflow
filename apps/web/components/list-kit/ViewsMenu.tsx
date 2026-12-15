@@ -37,11 +37,11 @@ export function ViewsMenu(kit: ViewsMenuProps) {
   const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
   const [opener, setOpener] = React.useState<HTMLButtonElement | null>(null);
-  const [name, setName] = React.useState("");
-  const [error, setError] = React.useState<string | null>(null);
-  const [saved, setSaved] = React.useState<string | null>(null);
   const latest = React.useRef(kit);
   latest.current = kit;
+  const [name, setName] = React.useState("");
+  // The one line under the box: why a save was refused, or that it worked.
+  const [note, setNote] = React.useState<{ error?: string; saved?: string }>({});
 
   // A refused or oversized write says so once, panel open or not. A "full" from Save view is shown
   // inline and cleared in the same handler, so it never reaches this effect.
@@ -58,13 +58,11 @@ export function ViewsMenu(kit: ViewsMenuProps) {
     event.preventDefault();
     const result = kit.saveView(name);
     if (!result.ok) {
-      setSaved(null);
-      setError(NAME_ERRORS[result.error]);
+      setNote({ error: NAME_ERRORS[result.error] });
       if (result.error === "full") clearSaveError();
       return;
     }
-    setError(null);
-    setSaved(`View "${result.view.name}" saved.`);
+    setNote({ saved: `View "${result.view.name}" saved.` });
     setName("");
   }
 
@@ -162,11 +160,10 @@ export function ViewsMenu(kit: ViewsMenuProps) {
             <input
               id="views-menu-name"
               value={name}
-              aria-invalid={error ? true : undefined}
+              aria-invalid={note.error ? true : undefined}
               onChange={(e) => {
                 setName(e.target.value);
-                setError(null);
-                setSaved(null);
+                setNote({});
               }}
               className="h-8 min-w-0 flex-1 rounded-lg border border-surface-border bg-white px-2 text-xs text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
@@ -174,14 +171,14 @@ export function ViewsMenu(kit: ViewsMenuProps) {
               Save view
             </Button>
           </div>
-          {error && (
+          {note.error && (
             <p role="alert" className="text-xs text-danger">
-              {error}
+              {note.error}
             </p>
           )}
-          {saved && (
+          {note.saved && (
             <p role="status" className="text-xs text-navy/70">
-              {saved}
+              {note.saved}
             </p>
           )}
         </form>
