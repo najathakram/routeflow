@@ -126,7 +126,7 @@ describe("customer-credit lock, session form (W-1963 C3)", () => {
   const deps = (limit: number | null = 100) => {
     const db = Object.assign(fakeTx(limit), {
       invoice: { findMany: jest.fn().mockResolvedValue([]) },
-    });
+    }) as any;
     db.order.findMany = jest.fn().mockResolvedValue([]);
     return { db, deps: { prisma: { forTenant: () => db }, logger } as never };
   };
@@ -177,7 +177,7 @@ describe("customer-credit lock, session form (W-1963 C3)", () => {
     );
     const run = jest.fn();
     const err = await underCreditSession(d, "order.promote", block, TENANT, facts, run).catch(
-      (e) => e,
+      (e: any) => e,
     );
     expect(err).toBeInstanceOf(ServiceUnavailableException);
     expect(err.getResponse()).toMatchObject({ code: "LOCK_UNAVAILABLE" });
