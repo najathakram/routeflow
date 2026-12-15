@@ -123,6 +123,7 @@ export function CustomerRecordPaymentModal({
     customerId,
     totalAmount,
     mayHand,
+    maySend: !deniedGroups.includes("FINANCE"), // the send door is FINANCE-gated
     scopeInvoiceIds: invoiceIds ?? (focusInvoiceId && !mayHand ? [focusInvoiceId] : undefined),
   });
   const { plan, request, excess, setPins } = form;
@@ -174,6 +175,18 @@ export function CustomerRecordPaymentModal({
     try {
       const res = await record.mutateAsync({ ...dto, submitKey: paymentKey });
       forgetPaymentProof(keyScope);
+      // Only a paid save settles it; a draft payment leaves the invoice sent and unpaid (the close toast says so).
+      if (status === "PAID")
+        for (const m of form.finishMarked()) {
+          toast({
+            title: `${m.number} was marked sent without an email`,
+            variant: "info",
+            action: {
+              label: `Open ${m.number} to email it`,
+              onClick: () => router.push(`/invoices/${m.id}`),
+            },
+          });
+        }
       // Best-effort: the payment already succeeded — an image-upload failure
       // must never look like the payment itself failed.
       const createdPaymentId = res.payments[0]?.id;

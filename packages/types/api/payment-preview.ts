@@ -36,6 +36,14 @@ export interface PaymentPreviewPlan {
   truncated: boolean;
   placeable: number;
   unconfirmed: PaymentPreviewUnconfirmed[];
+  /** Post-delivery drafts not yet sent (W-2158): listed, never allocated; "Mark sent and pay" sends them first. */
+  unsent?: PaymentPreviewUnsent[];
+}
+
+export interface PaymentPreviewUnsent {
+  invoiceId: string;
+  invoiceNumber: string;
+  balance: number;
 }
 
 /** A plan that cannot be made (a pin over its balance, ...): shown on that invoice's row. */
