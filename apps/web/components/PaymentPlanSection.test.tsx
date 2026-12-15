@@ -60,7 +60,7 @@ function Host() {
 }
 const renderModal = () =>
   renderWithProviders(<CustomerRecordPaymentModal customerId="c1" onClose={jest.fn()} />);
-const markButton = () => screen.findByRole("button", { name: "Mark sent and pay" });
+const markButton = () => screen.findByRole("button", { name: "Mark INV-123 sent and pay" });
 
 describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
   beforeEach(() => {
@@ -127,6 +127,56 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     mockDenied = ["FINANCE"];
     renderModal();
     await screen.findByText("INV-123 · Not sent yet · $45.00");
-    expect(screen.queryByRole("button", { name: "Mark sent and pay" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Mark INV-123 sent and pay" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("the money goes to the tapped invoice, not the older INV-A: $45 typed, INV-A owes $100", async () => {
+    renderModal();
+    await markButton();
+    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "45" } });
+    await waitFor(() =>
+      expect(mockPreview).toHaveBeenCalledWith(
+        "/invoices/payments/preview",
+        expect.objectContaining({ totalAmount: 45 }),
+      ),
+    );
+    fireEvent.click(await markButton());
+    await waitFor(() =>
+      expect(mockPreview).toHaveBeenLastCalledWith(
+        "/invoices/payments/preview",
+        expect.objectContaining({ totalAmount: 45, pinned: [{ invoiceId: "d", amount: 45 }] }),
+      ),
+    );
+    expect(await screen.findByLabelText("Apply to INV-123")).toHaveValue(45);
+    expect(screen.getByLabelText("Apply to INV-A")).toHaveValue(null);
+  });
+
+  it("Save is disabled while the mark-sent call runs, and the button is gone after the first tap", async () => {
+    let finish!: () => void;
+    mockSend.mockImplementation(
+      () =>
+        new Promise((r) => {
+          finish = () => {
+            sent = true;
+            r({ data: {} });
+          };
+        }),
+    );
+    renderModal();
+    await markButton();
+    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "45" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save as paid" })).toBeEnabled());
+    fireEvent.click(await markButton());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save as paid" })).toBeDisabled(),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Mark INV-123 sent and pay" }),
+    ).not.toBeInTheDocument();
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    finish();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save as paid" })).toBeEnabled());
   });
 });

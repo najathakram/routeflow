@@ -43,6 +43,8 @@ export function usePaymentPlanForm({
 }) {
   const [pins, setPins] = React.useState<Record<string, string>>({});
   const [fillRest, setFillRest] = React.useState(true);
+  // W-2158: the invoice just marked sent; the payment goes to it first (a pin, or the scope without hand-split)
+  const [focusId, setFocusId] = React.useState<string | null>(null);
   const typed = React.useMemo(
     () => ({ customerId, totalAmount, pins }),
     [customerId, totalAmount, pins],
@@ -59,7 +61,7 @@ export function usePaymentPlanForm({
         amount: roundMoney(parseFloat(v) || 0),
       })),
     fillRest: mayHand ? fillRest : true,
-    scopeInvoiceIds,
+    scopeInvoiceIds: scopeInvoiceIds ?? (focusId && !mayHand ? [focusId] : undefined),
   };
   const preview = usePaymentPreview(request, { enabled: !!settledInput.customerId });
   const redraw = useRedrawFromConflict();
@@ -91,18 +93,35 @@ export function usePaymentPlanForm({
   toastRef.current = toast;
   const sendInvoice = useSendInvoice({ localErrorToast: true });
   const [markErrors, setMarkErrors] = React.useState<Record<string, string>>({});
-  const marked = React.useRef<{ id: string; number: string }[]>([]);
+  const marked = React.useRef<{ id: string; number: string; balance: number }[]>([]);
   const saved = React.useRef(false);
-  const markSent = (u: { invoiceId: string; invoiceNumber: string }) =>
+  const [tapped, setTapped] = React.useState<Record<string, true>>({});
+  const planRef = React.useRef(plan);
+  planRef.current = plan;
+  const focusRef = React.useRef<HTMLDivElement>(null);
+  const markSent = (u: { invoiceId: string; invoiceNumber: string; balance: number }) => {
+    setTapped((t) => ({ ...t, [u.invoiceId]: true })); // one tap: the button is gone until a refusal
     sendInvoice.mutate(u.invoiceId, {
       onSuccess: () => {
-        marked.current.push({ id: u.invoiceId, number: u.invoiceNumber });
+        marked.current.push({ id: u.invoiceId, number: u.invoiceNumber, balance: u.balance });
         setMarkErrors((m) => ({ ...m, [u.invoiceId]: "" }));
-        void preview.refetch();
+        // The money goes to the invoice the person tapped: the existing hand-split pin, or its scope without it.
+        if (mayHand) {
+          const amount = roundMoney(Math.min(parseFloat(totalAmount) || 0, u.balance));
+          if (amount > 0) setPins((prev) => ({ ...prev, [u.invoiceId]: String(amount) }));
+        } else setFocusId(u.invoiceId);
+        void preview.refetch().then(() => focusRef.current?.focus());
       },
-      onError: (e) => setMarkErrors((m) => ({ ...m, [u.invoiceId]: markSentErrorText(e) })),
+      onError: (e) => {
+        setTapped((t) => {
+          const { [u.invoiceId]: _gone, ...rest } = t;
+          return rest;
+        });
+        setMarkErrors((m) => ({ ...m, [u.invoiceId]: markSentErrorText(e) }));
+      },
     });
-  /** A save happened: closing no longer leaves a sent-and-unpaid invoice unannounced. Returns what was marked sent. */
+  };
+  /** A paid save happened: closing no longer leaves a sent-and-unpaid invoice unannounced. Returns what was marked sent. */
   const finishMarked = () => {
     saved.current = true;
     return marked.current;
@@ -111,10 +130,14 @@ export function usePaymentPlanForm({
     () => () => {
       const m = marked.current;
       if (saved.current || !m.length) return;
-      toastRef.current({
-        title: `${m.map((x) => x.number).join(", ")} ${m.length > 1 ? "are" : "is"} now sent and unpaid`,
-        variant: "info",
-      });
+      // Credit auto-apply may have paid part of it on send: the plan's balance is the real figure.
+      const line = (x: { number: string; balance: number }) => {
+        const left = planRef.current?.rows.find((r) => r.invoiceNumber === x.number)?.balanceBefore;
+        return left != null && left < x.balance - 0.001
+          ? `${x.number} is now sent, ${fmt(left)} still due`
+          : `${x.number} is now sent and unpaid`;
+      };
+      toastRef.current({ title: m.map(line).join(". "), variant: "info" });
     },
     [],
   );
@@ -145,6 +168,8 @@ export function usePaymentPlanForm({
     markSent,
     markErrors,
     marking: sendInvoice.isPending,
+    tapped,
+    focusRef,
     finishMarked,
     total,
     excess: plan?.excess ?? 0,
@@ -160,7 +185,12 @@ export type PaymentPlanForm = ReturnType<typeof usePaymentPlanForm>;
  * typed, a refusal, or more rows than one payment can list.
  */
 export const planBlocked = (form: PaymentPlanForm) =>
-  roundMoney(form.total) <= 0 || !form.ready || !form.plan || !!form.refusal || form.needsTwo;
+  roundMoney(form.total) <= 0 ||
+  form.marking ||
+  !form.ready ||
+  !form.plan ||
+  !!form.refusal ||
+  form.needsTwo;
 
 /** The save sends the current answer itself (ready: nothing newer is loading), never a plan from an earlier render. */
 export const shownPlan = (form: PaymentPlanForm) =>
@@ -193,7 +223,7 @@ export function handlePlanSaveError(form: PaymentPlanForm, err: unknown, toast: 
 export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
   const { plan, pins, mayHand, refusal, preview, needsTwo, overTotal, excess, total } = form;
   return (
-    <div>
+    <div ref={form.focusRef} tabIndex={-1} className="outline-none">
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-sm font-semibold text-navy">Apply to Invoices</h3>
         {mayHand && (
@@ -253,12 +283,13 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
                 <span>
                   {u.invoiceNumber} · Not sent yet · {fmt(u.balance)}
                 </span>
-                {form.maySend && (
+                {form.maySend && !form.tapped[u.invoiceId] && (
                   <button
                     type="button"
                     disabled={form.marking || preview.isFetching}
+                    aria-label={`Mark ${u.invoiceNumber} sent and pay`}
                     onClick={() => form.markSent(u)}
-                    className="rounded border border-surface-border px-2 py-1 text-xs font-medium text-brand-600 hover:underline disabled:opacity-50"
+                    className="min-h-[44px] min-w-[44px] rounded border border-surface-border px-3 py-1 text-xs font-medium text-brand-600 hover:underline disabled:opacity-50"
                   >
                     Mark sent and pay
                   </button>
