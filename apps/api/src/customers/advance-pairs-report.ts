@@ -1,14 +1,17 @@
 import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { confirmedBalance } from "../invoices/invoice-balance-classify";
+import { POST_DELIVERY_ORDER_STATUSES } from "../common/terminal-order-statuses";
 import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import type { TxOrClient } from "../prisma/prisma.service";
 import { filterAvailableAdvances } from "./available-credit";
 
 /**
  * W-2158 (panel 2026-12-15-w2168-w2158, PR B2), DRY RUN: reads only. A customer with an AVAILABLE advance
- * (`filterAvailableAdvances`, the one spendability rule) and a post-delivery invoice (on a DELIVERED order, created at or
- * after its delivery) that is DRAFT or open (OPEN_INVOICE_STATUSES: SENT, VIEWED, PARTIAL, OVERDUE). Nothing names the draft an
+ * (`filterAvailableAdvances`, the one spendability rule) and an invoice on a post-delivery order (the app's own
+ * POST_DELIVERY_ORDER_STATUSES: DELIVERED and REFUSED, asked of the order's status, never of a date, so the pending-mirror
+ * DRAFT made at placement and rebuilt at delivery counts) that is DRAFT or open (OPEN_INVOICE_STATUSES: SENT, VIEWED,
+ * PARTIAL, OVERDUE). The dates only feed the confidence. Nothing names the draft an
  * advance was meant for, so each pair is matched by customer, amount and date: HIGH = advance equals the amount still due and
  * the two dates are within DATE_WINDOW_DAYS; MEDIUM = equal amount (dates far apart) or the advance fits in the amount due with
  * close dates; LOW = same customer only.
@@ -36,7 +39,18 @@ export interface AdvancePair {
   invoiceNumber: string;
   invoiceStatus: string;
   amountDue: number;
+  advanceReceivedAt: string;
+  invoiceCreatedAt: string;
   confidence: (typeof ORDER)[number];
+}
+
+/** The owner's counts per confidence, and the warning that an advance repeats once per open invoice. */
+export function summarizePairs(pairs: AdvancePair[]): string[] {
+  const n = (c: (typeof ORDER)[number]) => pairs.filter((p) => p.confidence === c).length;
+  return [
+    `pairs by confidence: ${ORDER.map((c) => `${c}=${n(c)}`).join("  ")}`,
+    "one advance repeats once per open invoice of its customer: do not sum advanceBalance.",
+  ];
 }
 
 export async function findAdvanceInvoicePairs(db: TxOrClient) {
@@ -57,7 +71,7 @@ export async function findAdvanceInvoicePairs(db: TxOrClient) {
     where: {
       customerId: { in: [...new Set(advances.map((a) => a.customerId))] },
       status: { in: [InvoiceStatus.DRAFT, ...OPEN_INVOICE_STATUSES] },
-      order: { status: "DELIVERED" },
+      order: { status: { in: [...POST_DELIVERY_ORDER_STATUSES] } },
     },
     select: {
       id: true,
@@ -66,13 +80,11 @@ export async function findAdvanceInvoicePairs(db: TxOrClient) {
       status: true,
       total: true,
       createdAt: true,
-      order: { select: { deliveredAt: true } },
       payments: { select: { amount: true, status: true } },
     },
   });
   const pairs: AdvancePair[] = [];
   for (const inv of invoices) {
-    if (inv.order?.deliveredAt && inv.createdAt < inv.order.deliveredAt) continue; // billed before the delivery
     const due = confirmedBalance(inv.total, inv.payments);
     for (const a of advances.filter((x) => x.customerId === inv.customerId)) {
       const advance = { balance: Number(a.balance), receivedAt: a.receivedAt };
@@ -85,6 +97,8 @@ export async function findAdvanceInvoicePairs(db: TxOrClient) {
         invoiceNumber: inv.invoiceNumber,
         invoiceStatus: inv.status,
         amountDue: due,
+        advanceReceivedAt: a.receivedAt.toISOString().slice(0, 10),
+        invoiceCreatedAt: inv.createdAt.toISOString().slice(0, 10),
         confidence,
       });
     }

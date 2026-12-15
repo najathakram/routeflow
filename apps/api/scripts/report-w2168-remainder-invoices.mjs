@@ -4,7 +4,8 @@ import { runDryReport } from "./lib/dry-run-report.mjs";
 
 process.exitCode = await runDryReport({
   tag: "report-w2168-remainder-invoices",
-  help: "Per invoice: number, status, extra quantity and amount; pickupHandOver=true marks an order handed over at the counter (not a repair).",
+  help: "Per invoice: number, status, line status, extra quantity and extraAmountBeforeTax (the line's stored subtotal prorated, before tax); pickupHandOver=true marks an order handed over at the counter (not a repair).",
   core: "invoices/remainder-overbill-report",
   entry: "findRemainderOverbills",
+  summary: "summarizeRemainders",
 });

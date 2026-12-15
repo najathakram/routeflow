@@ -4,7 +4,8 @@ import { runDryReport } from "./lib/dry-run-report.mjs";
 
 process.exitCode = await runDryReport({
   tag: "report-w2158-advance-pairs",
-  help: "Per (advance, invoice) pair: ids, amounts and a confidence HIGH, MEDIUM or LOW from amount and date.",
+  help: "Per (advance, invoice) pair: ids, amounts, the advance received date, the invoice created date and a confidence HIGH, MEDIUM or LOW from amount and date.",
   core: "customers/advance-pairs-report",
   entry: "findAdvanceInvoicePairs",
+  summary: "summarizePairs",
 });

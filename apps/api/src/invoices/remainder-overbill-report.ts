@@ -6,18 +6,20 @@ import { basisFromRows, evidenceOrigin } from "./delivered-basis-by-line";
 /**
  * W-2168 (panel 2026-12-15-w2168-w2158, PR A3), DRY RUN, reads only: a DELIVERED order's route-origin line (a stop or driver
  * wrote its delivery evidence) that live (non-VOID) invoice lines bill above min(qty, its route delivery rows). One row per
- * invoice carrying the extra, newest first, priced by that line's stored subtotal (never qty x price). `pickupHandOver`: the
+ * invoice carrying the extra, newest first, priced by that line's stored subtotal (never qty x price), before tax. A CANCELLED
+ * line (qty 0) a live invoice still bills is over-billed by definition, so it is listed (`lineStatus`). `pickupHandOver`: the
  * order also went through the pickup hand-over (its PICKUP path, or Complete at counter took it off the run): those
  * units left at the counter, so it is not a repair.
  */
 const q3 = (n: number) => Math.round(n * 1000) / 1000;
 const ON_ROUTE = { OR: [{ routeRunStopId: { not: null } }, { driverId: { not: null } }] };
 
-/** Pure: the quantity billed above `entitled` falls on the newest lines first (`lines` oldest first). */
+/** Pure: the quantity billed above `entitled` falls on the newest lines first (`lines` oldest first); a line of qty <= 0 bills nothing. */
 export function allocateExtra<T extends { qty: number; subtotal: number }>(
-  lines: T[],
+  all: T[],
   entitled: number,
 ) {
+  const lines = all.filter((l) => l.qty > 0);
   let left = q3(lines.reduce((s, l) => s + l.qty, 0) - entitled);
   const out: Array<T & { extraQty: number; extraAmount: number }> = [];
   for (const l of [...lines].reverse()) {
@@ -35,9 +37,24 @@ export interface RemainderRow {
   orderItemId: string;
   invoiceNumber: string;
   invoiceStatus: string;
+  lineStatus: string;
   extraQty: number;
-  extraAmount: number;
+  extraAmountBeforeTax: number;
   pickupHandOver: boolean;
+}
+
+/** The owner's totals: the extra (before tax) split by the pickup flag, and what the flag means. */
+export function summarizeRemainders(rows: RemainderRow[]): string[] {
+  const part = (flag: boolean) => {
+    const mine = rows.filter((r) => r.pickupHandOver === flag);
+    const sum = roundMoney(mine.reduce((s, r) => s + r.extraAmountBeforeTax, 0));
+    return `total extra (before tax) pickupHandOver=${flag}: ${sum.toFixed(2)} in ${mine.length} row(s)`;
+  };
+  return [
+    part(false),
+    part(true),
+    "pickupHandOver=true means the order was handed over at the counter (PICKUP path, or taken off the run): those units left, so it is not a repair.",
+  ];
 }
 
 export async function findRemainderOverbills(db: TxOrClient) {
@@ -57,9 +74,9 @@ export async function findRemainderOverbills(db: TxOrClient) {
         },
       },
       lineItems: {
-        where: { status: { not: "CANCELLED" } },
         select: {
           id: true,
+          status: true,
           qty: true,
           invoiceItems: {
             where: { invoice: { status: { not: "VOID" } } },
@@ -103,8 +120,9 @@ export async function findRemainderOverbills(db: TxOrClient) {
           orderItemId: l.id,
           invoiceNumber,
           invoiceStatus,
+          lineStatus: l.status,
           extraQty,
-          extraAmount,
+          extraAmountBeforeTax: extraAmount,
           pickupHandOver,
         });
       }

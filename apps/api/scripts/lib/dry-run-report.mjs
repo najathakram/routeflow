@@ -22,8 +22,8 @@ export const rowLine = (row) =>
     .map(([k, v]) => `${k}=${v}`)
     .join("  ");
 
-/** `core` is the compiled reader under dist/ (and src/), `entry` its export; it gets the tenant-scoped client. */
-export async function runDryReport({ tag, help, core, entry }) {
+/** `core` is the compiled reader under dist/ (and src/), `entry` its export; it gets the tenant-scoped client. `summary` names its export that turns the rows into the owner's totals. */
+export async function runDryReport({ tag, help, core, entry, summary }) {
   if (process.argv.includes("--self-test")) {
     const ok = rowLine({ a: 1, b: "x", c: null }) === "a=1  b=x  c=null";
     console.log(ok ? "self-test ok" : "self-test FAILED");
@@ -43,7 +43,8 @@ export async function runDryReport({ tag, help, core, entry }) {
     const fp = await fingerprint(url, tenant);
     console.log(`${tag}: target ${redactUrl(url)} DRY-RUN (tenant ${fp.tenantId})`);
     process.env.DATABASE_URL = readOnlyUrl(url);
-    const read = (await import(pathToFileURL(file).href))[entry];
+    const mod = await import(pathToFileURL(file).href);
+    const read = mod[entry];
     const { withTenantApp } = await import(
       pathToFileURL(resolve(API, "dist/inventory/b562-repair/d2-runner.js")).href
     );
@@ -53,6 +54,7 @@ export async function runDryReport({ tag, help, core, entry }) {
     const out = resolve(dir, `${tag}-${Date.now()}.json`);
     writeFileSync(out, JSON.stringify({ generatedAt: new Date().toISOString(), rows }, null, 2));
     console.log(`${tag}: ${rows.length} row(s)`);
+    for (const line of mod[summary](rows)) console.log(`  ${line}`);
     for (const r of rows.slice(0, 200)) console.log(`  ${rowLine(r)}`);
     console.log(`saved: ${out}`);
     return 0;
