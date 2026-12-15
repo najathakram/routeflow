@@ -931,7 +931,7 @@ test("start-gate: a money or db decision folder needs 5 seat files; tenancy and 
     });
     const out = hookOut(gate.run(start, c));
     assert.equal(out.permissionDecision, "deny", risk);
-    assert.match(out.permissionDecisionReason, /panel-x has 0 of 5 seat-\*\.md files/, risk);
+    assert.match(out.permissionDecisionReason, /panel-x has 0 of 5 seat-\* files/, risk);
     seatFiles(dir, 4);
     assert.match(hookOut(gate.run(start, c)).permissionDecisionReason, /has 4 of 5 seat/, risk);
     seatFiles(dir);
@@ -1000,4 +1000,75 @@ test("start-gate: an item already on origin/master is refused without follow-up-
   );
   assert.equal(gate.run(start("follow-up-of: #77"), c), "", "with the follow-up line");
   assert.equal(gate.run(rawSession({ prompt: `role: builder\nbuild bk-2\n${S0}` }), c), "");
+});
+
+// ---- W-2154 fix round (R-3376): seat layouts, grandfather cutoff, all risk classes, subject-only shipped match.
+test("start-gate: seat layouts, tier: Full header, grandfather cutoff, every risk class (W-2154 F1, F2)", () => {
+  const c = mk({ modes: { "start-gate": "enforce" } });
+  panelSeats(c.home);
+  const start = rawSession({ prompt: `role: builder\nbuild bk-12\n${S0}## Variation map\nr1\nr2` });
+  const fresh = (name, files, head = "ruling") => {
+    const dir = join(c.home, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "decision.md"), head);
+    for (const f of files) {
+      mkdirSync(dirname(join(dir, f)), { recursive: true });
+      writeFileSync(join(dir, f), "x");
+    }
+    return join(dir, "decision.md");
+  };
+  const rank = (decision, risk = "money") =>
+    jf(c.home, "ranked.json", { items: [{ id: "bk-12", risk, decision }] });
+  const five = (ext) => [1, 2, 3, 4, 5].map((i) => `seat-${i}.${ext}`);
+  rank(fresh("json", five("json")));
+  assert.equal(gate.run(start, c), "", "seat-*.json layout");
+  rank(
+    fresh(
+      "sub",
+      [1, 2, 3, 4, 5].map((i) => `seats/a${i}.txt`),
+    ),
+  );
+  assert.equal(gate.run(start, c), "", "seats/ subfolder");
+  rank(fresh("full", [], "# Decision\ntier: Full\nruling"));
+  assert.equal(gate.run(start, c), "", "tier: Full header");
+  const lens = fresh("lens", [], "# Decision\ntier: Lens\nruling");
+  rank(lens);
+  assert.match(
+    hookOut(gate.run(start, c)).permissionDecisionReason,
+    /has 0 of 5 seat/,
+    "fresh Lens",
+  );
+  utimesSync(lens, new Date("2026-12-10T00:00:00Z"), new Date("2026-12-10T00:00:00Z"));
+  assert.equal(gate.run(start, c), "", "decision older than the cutoff is grandfathered");
+  rank(fresh("both", []), ["signin", "money"]);
+  assert.match(
+    hookOut(gate.run(start, c)).permissionDecisionReason,
+    /is money: .*has 0 of 5/,
+    "F2",
+  );
+  assert.deepEqual(gate.riskOf(["signin", "money"]).risks, ["signin", "money"]);
+});
+
+test("start-gate: shippedOn matches the commit subject only (W-2154 F3)", () => {
+  const repo = mkdtempSync(join(tmpdir(), "rf-git-"));
+  const git = (...a) =>
+    spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], {
+      encoding: "utf8",
+    });
+  git("init", "-q");
+  git(
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "feat: other thing",
+    "-m",
+    "mentions W-77 in the body",
+  );
+  git("update-ref", "refs/remotes/origin/master", "HEAD");
+  assert.equal(gate.shippedOn(repo, "W-77"), null, "body mention does not count");
+  git("commit", "-q", "--allow-empty", "-m", "feat: do W-77 (#9)");
+  git("update-ref", "refs/remotes/origin/master", "HEAD");
+  assert.match(gate.shippedOn(repo, "W-77"), /feat: do W-77 \(#9\)/);
+  assert.equal(gate.shippedOn(repo, "W-7"), null, "word-bounded");
 });

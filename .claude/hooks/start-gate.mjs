@@ -155,11 +155,15 @@ const riskWord = (w) =>
     .trim()
     .toLowerCase()
     .replace(/[\s_]+/g, " ");
-/** { risk: the first panel class among the item's risk word(s) or null, unknown: other non-empty words }. */
+/** { risk: the first panel class among the item's risk word(s) or null, risks: all of them, unknown: other non-empty words }. */
 export function riskOf(raw) {
   const words = (Array.isArray(raw) ? raw : [raw]).map(riskWord).filter(Boolean);
   const classes = words.map((w) => RISK_ALIAS[w]).filter(Boolean);
-  return { risk: classes[0] ?? null, unknown: words.filter((w) => !Object.hasOwn(RISK_ALIAS, w)) };
+  return {
+    risk: classes[0] ?? null,
+    risks: classes,
+    unknown: words.filter((w) => !Object.hasOwn(RISK_ALIAS, w)),
+  };
 }
 /** A ranked item whose brief must carry a variation map: a panel risk class, or a screen item. */
 export function needsVariationMap(item) {
@@ -201,9 +205,12 @@ const isFile = (p) => {
   }
 };
 
+// Decision records written before this date are grandfathered (no seat check).
+const SEAT_CUTOFF_MS = Date.parse("2026-12-15T00:00:00Z");
+
 /** { problem, note } for one ranked item: a risky item needs a decision path to an existing file. */
 export function panelCheck(item, home) {
-  const { risk, unknown } = riskOf(item?.risk);
+  const { risk, risks, unknown } = riskOf(item?.risk);
   if (!risk)
     return unknown.length
       ? {
@@ -218,17 +225,25 @@ export function panelCheck(item, home) {
     };
   if (!isFile(isAbsolute(rel) ? rel : join(home, rel)))
     return { problem: `${item.id} decision record ${rel} not found: ${run}` };
-  if (risk === "money" || risk === "db") {
-    const dir = dirname(isAbsolute(rel) ? rel : join(home, rel));
-    let seats = 0;
-    try {
-      seats = readdirSync(dir).filter((f) => /^seat-.+\.md$/i.test(f)).length;
-    } catch {
-      /* counted as 0 */
-    }
-    if (seats < 5)
+  const seatClass = risks.find((r) => r === "money" || r === "db");
+  const file = isAbsolute(rel) ? rel : join(home, rel);
+  if (seatClass && statSync(file).mtimeMs >= SEAT_CUTOFF_MS) {
+    const dir = dirname(file);
+    const count = (d, re) => {
+      try {
+        return readdirSync(d, { withFileTypes: true }).filter((e) => e.isFile() && re.test(e.name))
+          .length;
+      } catch {
+        return 0;
+      }
+    };
+    const full = readFileSync(file, "utf8")
+      .split(/\r?\n/, 5)
+      .some((l) => /^\W*tier:\s*Full\b/i.test(l));
+    const seats = count(dir, /^seat-/i) + count(join(dir, "seats"), /./);
+    if (!full && seats < 5)
       return {
-        problem: `${item.id} is ${risk}: decision folder ${dir} has ${seats} of 5 seat-*.md files (a lead-only ruling is not a panel run): ${run}`,
+        problem: `${item.id} is ${seatClass}: decision folder ${dir} has ${seats} of 5 seat-* files (or a seats/ folder, or "tier: Full" in the first 5 lines; a Lens or lead-only ruling is not a full panel run): ${run}`,
       };
   }
   return {};
@@ -278,25 +293,23 @@ export function boardEligible(home, brief, ranked) {
     }));
 }
 
-/** The newest origin/master commit naming `id` ("<sha> <subject>"), or null (none, or no git here). Squash subjects carry the PR title and number. */
+const wordRe = (id) => `(^|[^A-Za-z0-9-])${esc(id)}($|[^A-Za-z0-9-])`;
+/** The newest origin/master commit whose SUBJECT names `id` ("<sha> <subject>"), or null (none, or no git here). Squash subjects carry the PR title and number. */
 export function shippedOn(root, id) {
   try {
     const out = execFileSync(
       "git",
-      [
-        "-C",
-        root,
-        "log",
-        "origin/master",
-        "-i",
-        "-E",
-        `--grep=(^|[^A-Za-z0-9-])${esc(id)}($|[^A-Za-z0-9-])`,
-        "-n1",
-        "--format=%h %s",
-      ],
+      ["-C", root, "log", "origin/master", "-i", "-E", `--grep=${wordRe(id)}`, "--format=%h %s"],
       { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] },
-    ).trim();
-    return out || null;
+    );
+    const re = new RegExp(wordRe(id), "i");
+    // --grep also reads bodies; only the subject (a squash title) counts.
+    return (
+      out
+        .split(/\r?\n/)
+        .find((l) => re.test(l.slice(l.indexOf(" ") + 1)))
+        ?.trim() ?? null
+    );
   } catch {
     return null;
   }
