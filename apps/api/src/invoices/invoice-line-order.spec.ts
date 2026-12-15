@@ -1,4 +1,6 @@
 import { NSF_FEE_DESCRIPTION_PREFIX, invoiceTaxSplit } from "@routeflow/pricing";
+import { invoiceLinesInOrder } from "./invoice-line-position";
+import { withFamilyNames } from "./invoice-line-name";
 import { sortInvoiceLines, type InvoiceLineOrderFacts } from "./invoice-line-order";
 
 /** SA-1058 R1-R4, R6, R10, R11: the order, its stability, and that it never moves a figure. */
@@ -104,5 +106,48 @@ describe("sortInvoiceLines (SA-1058)", () => {
     for (const input of shuffles(rows)) {
       expect(invoiceTaxSplit(5, sortInvoiceLines(input).map(asCharge))).toEqual(base);
     }
+  });
+});
+
+/** W-2167: Family A (Strawberry, Mango) and family B (Strawberry); one A line is legacy, stored as the bare "Mango". */
+const famLine = (id: string, description: string, parent: string, variant: string) => ({
+  id,
+  description,
+  productId: `p-${id}`,
+  product: {
+    name: description,
+    variantName: variant,
+    parentProductId: `fam-${parent}`,
+    parent: { name: parent },
+  },
+});
+
+describe("sortInvoiceLines family grouping (W-2167)", () => {
+  const rows = () => [
+    famLine("1", "Bravo - Strawberry", "Bravo", "Strawberry"),
+    famLine("2", "Mango", "Alpha", "Mango"), // legacy bare name, family Alpha
+    famLine("3", "Alpha - Strawberry", "Alpha", "Strawberry"),
+    famLine("4", "Bravo - Mango", "Bravo", "Mango"),
+  ];
+
+  it("keeps a family together, a legacy bare-name line included, and never interleaves families", () => {
+    for (const input of [rows(), ...shuffles(rows())]) {
+      expect(ids(sortInvoiceLines(input as any))).toEqual(["2", "3", "4", "1"]);
+    }
+  });
+
+  it("returns the stored rows untouched (no composed text written back)", () => {
+    const out = sortInvoiceLines(rows() as any);
+    expect(out.find((r) => r.id === "2")?.description).toBe("Mango");
+  });
+
+  it("the invoice read (order, then compose) shows the family together on a legacy invoice", () => {
+    const shown = withFamilyNames(invoiceLinesInOrder(rows() as any[]));
+    expect(shown.map((r: any) => r.description)).toEqual([
+      "Alpha - Mango",
+      "Alpha - Strawberry",
+      "Bravo - Mango",
+      "Bravo - Strawberry",
+    ]);
   });
 });

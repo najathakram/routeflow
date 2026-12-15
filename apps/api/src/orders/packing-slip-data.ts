@@ -9,6 +9,11 @@ import { FulfillPath, OrderStatus } from "@prisma/client";
 import { carrierLabel } from "../common/shipping";
 import type { BatchShipOutcome } from "./order-batch-ship";
 import { LIVE_BACKORDER_ORDER_STATUSES } from "./backorder-marker";
+import {
+  LINE_NAME_PRODUCT_SELECT,
+  displayLineDescription,
+  type LooseLineProduct,
+} from "../invoices/invoice-line-name";
 import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
 import type { InvoiceLineOrderFacts } from "../invoices/invoice-line-order";
 
@@ -52,7 +57,7 @@ export interface PackingSlipOrderLike {
     status: string;
     /** SA-714 R1: pieces sold past stock; > 0 prints the "Backorder" tag. Display only. */
     backorderedPieces?: unknown;
-    product?: { name?: string | null; sku?: string | null; unitSku?: string | null } | null;
+    product?: (LooseLineProduct & { sku?: string | null; unitSku?: string | null }) | null;
   }[];
 }
 
@@ -72,7 +77,7 @@ export const PACKING_SLIP_LINE_SELECT = {
   unitLabel: true,
   status: true,
   backorderedPieces: true, // SA-714 R1: the "Backorder" tag (display only)
-  product: { select: { name: true, sku: true, unitSku: true } },
+  product: { select: { ...LINE_NAME_PRODUCT_SELECT, sku: true, unitSku: true } }, // W-2167: + the family facts a variant line reads
 } as const;
 
 /**
@@ -102,7 +107,7 @@ export interface PackingSlipInvoiceLike {
     unitLabel: string | null;
     /** A system-written line (a bounce fee, an imported summary) is not a thing to pack. */
     systemKind: string | null;
-    product?: { name?: string | null; sku?: string | null; unitSku?: string | null } | null;
+    product?: (LooseLineProduct & { sku?: string | null; unitSku?: string | null }) | null;
   }[];
 }
 
@@ -119,7 +124,7 @@ export const PACKING_SLIP_INVOICE_LINE_SELECT = {
   pieces: true,
   unitLabel: true,
   systemKind: true,
-  product: { select: { name: true, sku: true, unitSku: true } },
+  product: { select: { ...LINE_NAME_PRODUCT_SELECT, sku: true, unitSku: true } }, // W-2167: + the family facts a variant line reads
 } as const;
 
 export type PackingSlipDocument =
@@ -188,7 +193,7 @@ export function packLinesFor(
     return invoiceLinesInOrder(doc.invoice.items as Line[])
       .filter((i) => !i.systemKind)
       .map((i) => ({
-        name: i.description?.trim() || i.product?.name || "Item",
+        name: displayLineDescription(i.description?.trim(), i.product) || i.product?.name || "Item",
         sku: i.product?.unitSku ?? i.product?.sku ?? null,
         qtyText: invoiceLineQtyText({
           qty: num(i.qty),
@@ -203,7 +208,7 @@ export function packLinesFor(
   return o.items
     .filter((i) => i.status !== "CANCELLED")
     .map((i) => ({
-      name: i.name ?? i.product?.name ?? "Item",
+      name: displayLineDescription(i.name, i.product) ?? i.product?.name ?? "Item",
       sku: i.product?.unitSku ?? i.product?.sku ?? null,
       qtyText: invoiceLineQtyText({
         qty: num(i.qty),

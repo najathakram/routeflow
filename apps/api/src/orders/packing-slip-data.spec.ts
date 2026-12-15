@@ -347,3 +347,41 @@ describe("IF-6a invoice slip line order = the invoice PDF's", () => {
     expect(slip).toEqual(["Mango slices", "Zebra crackers", "Apple juice"]);
   });
 });
+
+describe("W-2167 slip names and order", () => {
+  it("a legacy bare-name variant line prints with its family, grouped with it", () => {
+    const fam = (parent: string, variant: string) => ({
+      name: variant,
+      variantName: variant,
+      parentProductId: `fam-${parent}`,
+      parent: { name: parent },
+    });
+    const inv = invoice({
+      items: [
+        invItem({
+          id: "x1",
+          productId: "p1",
+          description: "Bravo - Strawberry",
+          product: fam("Bravo", "Strawberry"),
+        }),
+        invItem({
+          id: "x2",
+          productId: "p2",
+          description: "Mango",
+          product: fam("Alpha", "Mango"),
+        }),
+        invItem({
+          id: "x3",
+          productId: "p3",
+          description: "Alpha - Strawberry",
+          product: fam("Alpha", "Strawberry"),
+        }),
+      ],
+    });
+    expect(packLinesFor({ kind: "invoice", invoice: inv }).map((l) => l.name)).toEqual([
+      "Alpha - Mango",
+      "Alpha - Strawberry",
+      "Bravo - Strawberry",
+    ]);
+  });
+});

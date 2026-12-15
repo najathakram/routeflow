@@ -663,7 +663,10 @@ describe("InvoicesService — update() line preservation", () => {
       const reads = prisma.invoiceItem.findMany.mock.calls.map(([args]: any[]) => args.where);
       expect(reads.length).toBeGreaterThan(0);
       for (const where of reads) expect(where).toEqual({ invoiceId: "inv-box" });
-      expect(prisma.invoiceItem.findMany).toHaveBeenCalledWith({ where: { invoiceId: "inv-box" } });
+      // W-2167: the locked read also carries the product family fields (include), still keyed on this invoice alone.
+      expect(prisma.invoiceItem.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { invoiceId: "inv-box" }, include: expect.any(Object) }),
+      );
     });
 
     it("a stored row the payload drops is deleted; a brand-new line is created", async () => {
