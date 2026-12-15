@@ -59,6 +59,7 @@ import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
 import { linePrefillFor } from "@/lib/bill-case-prefill";
+import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import {
@@ -563,6 +564,8 @@ interface EditLineItemRow {
   packSize: string;
   /** Typed by the operator, or loaded from the saved bill: a re-pick keeps the cost and pack. */
   touched?: boolean;
+  /** The 2x box-price rule left the case cost blank (CaseCostHint). */
+  suspectCost?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
   id?: string;
   /** The line's own unit, if it states one; a lot or split child edits its price only. */
@@ -683,9 +686,11 @@ function EditLineItems({
               // MONEY_INVARIANT check catches a bill that nets negative overall.
               step="0.0001"
               value={row.unitCost}
+              {...caseCostHintProps(row, i)}
               onChange={(e) => update(i, { unitCost: e.target.value, touched: true })}
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
             />
+            <CaseCostHint row={row} i={i} />
           </div>
           <button
             type="button"

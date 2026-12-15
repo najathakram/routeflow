@@ -21,6 +21,10 @@ export function caseCostPrefill(p: {
   return { packSize: upb, unitCost: blank ? "" : caseCost.toFixed(4) };
 }
 
+/** The 2x rule blanked a positive case cost (a costless product is blank for another reason): the bill line says so. */
+const suspectBlank = (p: Parameters<typeof caseCostPrefill>[0]) =>
+  caseCostPrefill(p)?.unitCost === "" && Number(p.averageCost ?? p.standardCost ?? 0) > 0;
+
 /**
  * Prefill for a product picked on a bill line: COST-side truth, never the selling price. A row the
  * operator touched (typed a cost or Pcs/case, or loaded from a saved bill) keeps its own cost and pack
@@ -30,7 +34,13 @@ export function caseCostPrefill(p: {
 export function linePrefillFor(
   p: { id: string; name: string } & Parameters<typeof caseCostPrefill>[0],
   row: { touched?: boolean },
-): { productId: string; description: string; packSize?: string; unitCost?: string } {
+): {
+  productId: string;
+  description: string;
+  packSize?: string;
+  unitCost?: string;
+  suspectCost?: boolean;
+} {
   const patch = { productId: p.id, description: p.name };
   if (row.touched) return patch;
   const boxed = caseCostPrefill(p);
@@ -39,6 +49,7 @@ export function linePrefillFor(
     ...patch,
     packSize: boxed ? String(boxed.packSize) : "",
     unitCost: boxed?.unitCost ?? piece,
+    suspectCost: suspectBlank(p),
   };
 }
 
@@ -61,7 +72,14 @@ export function pickLineUpdate(
     unitCost?: string;
     packSize?: number;
   },
-): { productId: string; description: string; unit: string; unitCost?: string; packSize?: number } {
+): {
+  productId: string;
+  description: string;
+  unit: string;
+  unitCost?: string;
+  packSize?: number;
+  suspectCost?: boolean;
+} {
   // Same product re-picked on a PO lot line: the PO's own case cost and pack stay (W-2140).
   if (row.unitLabel && row.productId === p.id) {
     return {
@@ -102,6 +120,7 @@ export function scanTarget(
     qty: "1",
     unitCost: boxed?.unitCost ?? pieceCost(p),
     ...(boxed ? { packSize: boxed.packSize } : {}),
+    ...(boxed && suspectBlank(p) ? { suspectCost: true } : {}),
   };
   return { existing, fresh };
 }
