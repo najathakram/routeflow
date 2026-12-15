@@ -73,7 +73,7 @@ import { RegulatedScopeTabs } from "@/components/RegulatedScopeTabs";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { QuickEditCell, type CellEdit, type EditRecord } from "./_components/QuickEditCell";
 import { quickPackEdit } from "@/lib/quick-edit-pack";
-import { usePackReadingSave } from "@/components/PackReadingAsk";
+import { packHeld, usePackReadingSave } from "@/components/PackReadingAsk";
 import { CostPerBox } from "@/components/CostPerBox";
 import { SectionEditCell } from "./_components/SectionEditCell";
 import {
@@ -894,8 +894,10 @@ export default function ProductsPage() {
           return false;
         }
         // SA-946: closed: nothing saved, the cell stays open. Answered: Undo can't take a conversion back, so no record.
-        const stock = Number(product.currentStock ?? 0);
-        const saved = await packSave.mutateAsync({ id: product.id, ...pack.save }, stock);
+        const saved = await packSave.mutateAsync(
+          { id: product.id, ...pack.save },
+          packHeld(product),
+        );
         if (!saved) return false;
         toast({ title: `${field} updated`, variant: "success" });
         if (saved.answered) return;
