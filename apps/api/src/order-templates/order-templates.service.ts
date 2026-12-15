@@ -869,9 +869,12 @@ export class OrderTemplatesService {
           else if (r.outcome === "skipped") totalSkipped++;
           else if (r.outcome === "held") {
             totalSkipped++; // never counted failed: the day is placed by "Generate now"
-            await (r.busy
-              ? this.notifyStandingOrderCreditBusy(held.template)
-              : this.notifyStandingOrderHeldForPrices(held.template));
+            await this.notifyStandingOrderHeld(
+              held.template,
+              r.busy
+                ? "the customer's credit was being updated"
+                : "the customer's prices could not be loaded",
+            );
           } else {
             // The retry failed for another reason: one failed notice (the first attempt said nothing).
             totalFailed++;
@@ -1456,34 +1459,20 @@ export class OrderTemplatesService {
   }
 
   /**
-   * SA-812a G-1: the cron re-attempted a standing order once and the customer's prices still could not be loaded, so it
-   * was NOT placed (never priced at the tier instead). Tell the operators, with what to do. Best-effort: never fails a run.
+   * The cron re-attempted a standing order once and it was still held, so it was NOT placed. Tell the operators why, with what
+   * to do. Best-effort: never fails a run.
+   * SA-812a G-1: the customer's prices could not be loaded (never priced at the tier instead).
+   * W-2197: the customer's credit lock stayed busy ("the customer's credit was being updated").
    */
-  private async notifyStandingOrderHeldForPrices(template: {
-    name: string;
-    customer?: { businessName?: string | null } | null;
-  }): Promise<void> {
+  private async notifyStandingOrderHeld(
+    template: { name: string; customer?: { businessName?: string | null } | null },
+    reason: string,
+  ): Promise<void> {
     const who = template.customer?.businessName ? ` for ${template.customer.businessName}` : "";
     try {
       await this.notifyOperators(
-        `Standing order "${template.name}"${who} was held and not placed: the customer's prices could not be loaded. ` +
+        `Standing order "${template.name}"${who} was held and not placed: ${reason}. ` +
           `Nothing was ordered or charged. Open the template and use "Generate now" to place it.`,
-      );
-    } catch {
-      /* best-effort */
-    }
-  }
-
-  /** W-2197: the customer's credit lock stayed busy through the cron's retry, so the order was NOT placed. Best-effort. */
-  private async notifyStandingOrderCreditBusy(template: {
-    name: string;
-    customer?: { businessName?: string | null } | null;
-  }): Promise<void> {
-    const who = template.customer?.businessName ? ` for ${template.customer.businessName}` : "";
-    try {
-      await this.notifyOperators(
-        `Standing order "${template.name}"${who} was not placed: the customer's credit was being updated. ` +
-          `Nothing was ordered or charged. Open the template and use Generate now to place it.`,
       );
     } catch {
       /* best-effort */

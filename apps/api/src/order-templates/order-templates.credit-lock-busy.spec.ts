@@ -125,7 +125,7 @@ describe("OrderTemplatesService.generateDailyOrders: credit lock busy (W-2197)",
     expect(sendToUser).toHaveBeenCalledTimes(2); // one notice, delivered to each of the two operators
     for (const body of bodies()) {
       expect(body).toContain('Standing order "Weekly" for Acme Foods');
-      expect(body).toContain("use Generate now");
+      expect(body).toContain('use "Generate now"');
       expect(body).toContain("credit was being updated");
       expect(body).not.toMatch(/prices|failed/i);
     }
