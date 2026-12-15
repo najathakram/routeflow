@@ -101,7 +101,7 @@ export function assertFreshBuild(
     throw refuse(`the build is older than ${stale.length} source file(s): rebuild first`);
 }
 
-async function resolveTarget() {
+export async function resolveTarget() {
   const local = process.argv.includes("--local");
   const url = resolveDatabaseUrl(process.env, { requireProxy: !local });
   if (local && !isLocalDbTarget(url))
@@ -110,7 +110,7 @@ async function resolveTarget() {
 }
 
 /** The database name and the tenant id behind a slug (read-only). */
-async function fingerprint(url, tenantSlug) {
+export async function fingerprint(url, tenantSlug) {
   const client = new pg.Client({ connectionString: readOnlyUrl(url) });
   await client.connect();
   try {
@@ -188,7 +188,7 @@ async function dryRun() {
   return 0;
 }
 
-function verifyGuardSha(guardSha) {
+export function verifyGuardSha(guardSha) {
   const head = execFileSync("git", ["-C", REPO_ROOT, "rev-parse", "HEAD"], {
     encoding: "utf8",
   }).trim();
