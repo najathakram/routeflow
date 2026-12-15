@@ -5,8 +5,15 @@ import { Plus, X } from "lucide-react";
 import { formatMoney } from "@/lib/format";
 import { unitsLabel } from "@/lib/stock-label";
 import { linePack, resolvePOLine, resolvePOLineAmounts } from "./purchase-orders-shared";
-import { bulkRemove, bulkSetQuantity, emptyEditLine, type EditLine } from "./purchase-orders-edit";
-import { PurchaseOrderBulkBar } from "./PurchaseOrderBulkBar";
+import {
+  bulkChangeCost,
+  bulkRemove,
+  bulkSetCost,
+  bulkSetQuantity,
+  emptyEditLine,
+  type EditLine,
+} from "./purchase-orders-edit";
+import { PurchaseOrderBulkBar, type CostKind } from "./PurchaseOrderBulkBar";
 import { billLineUnit, unitWords } from "@routeflow/pricing";
 import type { StockPositionItem } from "@routeflow/types";
 import { POLineStock } from "./POLineStock";
@@ -105,6 +112,9 @@ export function PurchaseOrderLinesTable({
     if (!keep) setPicked(new Set());
   };
 
+  const costAction = (kind: CostKind, n: number) =>
+    (kind === "cost" ? bulkSetCost : bulkChangeCost)(lines, pickedNow, n);
+
   const total = lines.reduce(
     (sum, l) => sum + resolvePOLineAmounts(l, linePack(l, unitsPerBoxFor(l.productId))).totalCost,
     0,
@@ -139,6 +149,21 @@ export function PurchaseOrderLinesTable({
             (l, i) => pickedNow.has(i) && linePack(l, unitsPerBoxFor(l.productId)) > 1,
           )}
           onSetQuantity={(q) => bulk(bulkSetQuantity(lines, pickedNow, q, unitsPerBoxFor), true)}
+          onCost={(kind, n) => bulk(costAction(kind, n), true)}
+          previewCost={(kind, n) => {
+            const done = costAction(kind, n).lines;
+            return lines.flatMap((l, i) =>
+              pickedNow.has(i)
+                ? [
+                    {
+                      line: i + 1,
+                      now: l.unitCost.trim(),
+                      after: done[i] === l ? null : done[i].unitCost,
+                    },
+                  ]
+                : [],
+            );
+          }}
           onRemove={() => bulk(bulkRemove(lines, pickedNow), false)}
           onClear={() => choose(new Set())}
         />
