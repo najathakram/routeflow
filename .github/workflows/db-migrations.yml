@@ -120,9 +120,17 @@ env:
   NODE_VERSION: "24"
 
 jobs:
-  replay:
-    name: Replay migrations on a fresh database
+  # W-2205: the DB specs run as two jest shards, each on its own runner and database, each under the 40 min
+  # cap. Every step (squawk, migrate deploy, drift, build) runs in both shards: each needs a fresh database
+  # and a built api anyway, and the runs are parallel, so it costs runner minutes, not wall time.
+  # The check named "Replay migrations on a fresh database" is the `replay` fan-in job below.
+  replay-shard:
+    name: Replay migrations shard ${{ matrix.shard }}/2
     if: github.event.pull_request.draft != true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     runs-on: ubuntu-latest
     # 30, not 15: a schema PR runs the FULL DB-spec step, which alone takes over 13 min. #3626's
     # replay was cancelled twice at the 15-min mark mid-pass with every spec green so far
@@ -212,7 +220,24 @@ jobs:
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/routeflow_test
           RUN_DB_SPECS: ci
-          # W-723: a hung run is killed (whole process tree) at the ceiling. W-1348: 2026-11-24 passing
-          # runs took 22.9, 23.7 and 24.1 min and #4483 was killed at 25 while passing, so 40 here and
-          # 50 on the job (lane + setup). Stopgap; sharding the DB lane is the class fix.
+          # jest --shard=<i>/2, read by apps/api/scripts/run-db-tests.mjs.
+          RF_DB_LANE_SHARD: ${{ matrix.shard }}/2
+          # W-723: a hung run is killed (whole process tree) at the ceiling, per shard. W-1348: 40 here and
+          # 50 on the job (lane + setup). W-2205: one serial run passed 40 min (#5616 killed at 743/768), so the
+          # lane is sharded in two; the ceiling stays as the hung-run guard and is not raised.
           RF_DB_LANE_TIMEOUT_MIN: 40
+
+  # The required check. Passes only when both shards pass. A draft PR skips the shards, so this skips too
+  # (a skipped check is no verdict, as before: scripts/ci/master-green.mjs NO_VERDICT).
+  replay:
+    name: Replay migrations on a fresh database
+    needs: [replay-shard]
+    if: always() && github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.replay-shard.result }}
+        run: |
+          echo "replay-shard: $RESULT"
+          test "$RESULT" = success
