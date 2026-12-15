@@ -29,6 +29,8 @@ function makeDb(
     invoice: {
       findMany: jest.fn(async ({ where }: any) => (over.invoices ?? (() => []))(where.customerId)),
     },
+    advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
   };
 }
 const sent = (total: number) => ({

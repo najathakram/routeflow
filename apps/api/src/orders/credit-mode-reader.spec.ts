@@ -40,6 +40,8 @@ function build(over: { stored?: unknown; oldKeyValue?: string } = {}) {
     customer: { findFirst: jest.fn().mockResolvedValue({ creditLimit: 100 }) },
     invoice: { findMany: jest.fn().mockResolvedValue([sent(60)]) },
     order: { findMany: jest.fn().mockResolvedValue([]) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
     // A stale value of an OLD key: it must never be read again.
     systemConfig: {
       findFirst: jest.fn().mockResolvedValue(over.oldKeyValue ? { value: over.oldKeyValue } : null),

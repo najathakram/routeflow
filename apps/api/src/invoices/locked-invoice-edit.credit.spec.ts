@@ -70,6 +70,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   (loadCreditExposure as jest.Mock).mockResolvedValue({
     counted: 950,
+    openAdvances: 0,
     excludedOrderPaid: 0,
     excludedOrderUnsettledOutstanding: 0,
   });
