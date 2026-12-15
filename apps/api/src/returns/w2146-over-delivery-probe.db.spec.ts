@@ -438,6 +438,91 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     }).toEqual({ quoted: 0, neverBilledQty: 12 });
   }, 60_000);
 
+  it("(e) a second return on the same line honours the first one's frozen split: 100 then 37 at 0.00, then billed", async () => {
+    const b = await base("e");
+    const o = await addOrder(b, { ordered: 23, delivered: 160, invoiced: 23 });
+    await capture(b, o.orderId, 100);
+    const second = await capture(b, o.orderId, 37);
+    const third = await quote(b, 1); // the 137 extras are gone: a paid unit comes back billed
+    expect({
+      secondCredit: Number(retOf(second).creditSubtotal),
+      secondFrozen: await frozenOf(retOf(second).id),
+      third: third.total,
+    }).toEqual({ secondCredit: 0, secondFrozen: 37, third: PRICE });
+  }, 60_000);
+
+  // W-2146 owner rule 1: a return quote changes no existing invoice, invoice line, credit note or payment.
+  const money = async (b: Base) =>
+    JSON.stringify({
+      invoices: await prisma.invoice.findMany({
+        where: { tenantId: b.tenantId },
+        orderBy: { id: "asc" },
+      }),
+      items: await prisma.invoiceItem.findMany({
+        where: { tenantId: b.tenantId },
+        orderBy: { id: "asc" },
+      }),
+      payments: await prisma.invoicePayment.findMany({
+        where: { tenantId: b.tenantId },
+        orderBy: { id: "asc" },
+      }),
+      notes: await prisma.creditNote.findMany({
+        where: { tenantId: b.tenantId },
+        orderBy: { id: "asc" },
+      }),
+    });
+
+  it("guard: a quote leaves the invoice, its lines, payments and credit notes byte-identical", async () => {
+    const b = await base("bytes");
+    await addOrder(b, { ordered: 23, delivered: 160, invoiced: 23 });
+    const before = await money(b);
+    const q = await quote(b, 137);
+    expect(q.total).toBe(0);
+    expect(await money(b)).toBe(before);
+  }, 60_000);
+
+  it("guard: a payment recorded while the invoice was still a draft (the workaround) changes neither the quote nor the freeze, and its rows stay", async () => {
+    const run = async (label: string, withPayment: boolean) => {
+      const b = await base(label);
+      const o = await addOrder(b, {
+        ordered: 23,
+        delivered: 160,
+        invoiced: 23,
+        invoiceStatus: "DRAFT",
+      });
+      if (withPayment)
+        await prisma.invoicePayment.create({
+          data: {
+            tenantId: b.tenantId,
+            invoiceId: o.invoiceId,
+            amount: 57.5,
+            method: "CASH",
+            status: "PAID",
+          },
+        });
+      const q = await quote(b, 137);
+      const payments = JSON.stringify(
+        await prisma.invoicePayment.findMany({ where: { tenantId: b.tenantId } }),
+      );
+      const r = await capture(b, o.orderId, 137);
+      return {
+        shape: {
+          quoted: q.total,
+          neverBilled: neverBilledChunks(q).map((c) => c.pieces),
+          frozen: await frozenOf(retOf(r).id),
+        },
+        paymentsKept:
+          JSON.stringify(
+            await prisma.invoicePayment.findMany({ where: { tenantId: b.tenantId } }),
+          ) === payments,
+      };
+    };
+    const without = await run("wp0", false);
+    const withPay = await run("wp1", true);
+    expect(withPay.shape).toEqual(without.shape);
+    expect(withPay.paymentsKept).toBe(true);
+  }, 60_000);
+
   // B1659 guard: with a delivery evidence row the draft cannot be cut below what was delivered; (b2) is the office-marked
   // delivery (no evidence row), the only shape where the back-sync rewrites the order line.
   async function b2(evidence: boolean) {
@@ -535,7 +620,7 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
     return { b, line, invoice, edit };
   }
 
-  it("(b2) ordered 160, delivered 160, draft invoice edited to 23 (office-marked delivery): the order line is rewritten to 23, indistinguishable from (a)", async () => {
+  it("(b2) ordered 160, delivered 160, draft invoice edited to 23 (office-marked delivery): the order line is rewritten to 23, so O1 reads it as (a): 137 extras at no credit", async () => {
     const { b, line, invoice, edit } = await b2(false);
     await edit();
     const after = await prisma.orderItem.findUniqueOrThrow({ where: { id: line.id } });
@@ -547,7 +632,7 @@ describeDb("W-2146 probe: a clerk return of over-delivered pieces, real Postgres
       deliveredQty: Number(after.deliveredQty),
       draftQuote: draftQuote.total,
       sentQuote: sentQuote.total,
-    }).toEqual({ storedQty: 23, deliveredQty: 160, draftQuote: 57.5, sentQuote: 57.5 });
+    }).toEqual({ storedQty: 23, deliveredQty: 160, draftQuote: 0, sentQuote: 0 });
   }, 60_000);
 
   it("(b2) guard: with a delivery evidence row the same cut is refused (409 LINE_ALREADY_DELIVERED), nothing is rewritten", async () => {

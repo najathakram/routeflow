@@ -28,6 +28,7 @@ import {
   freezeNeverBilled,
   frozenPiecesOf,
   neverBilledPools,
+  overDeliveryLeft,
   type FreezeItem,
   type FreezeLine,
   type FrozenElsewhere,
@@ -262,6 +263,7 @@ export function takeNeverBilledPieces(
   gap: NeverBilledGap,
   productId: string,
   pieces: number,
+  overDeliveryOnly = false,
 ): number {
   if (!(pieces > EPS)) return 0;
   const f = gapFactorOf(gap, productId);
@@ -279,7 +281,13 @@ export function takeNeverBilledPieces(
     (p) => gapFactorOf(gap, p),
     gap.priorOnLine,
   );
-  const avail = r3(productPool.get(productId) ?? 0);
+  let avail = r3(productPool.get(productId) ?? 0);
+  // W-2146 O1: a non-driver first takes only the units handed over above the ordered qty, from this order alone
+  if (overDeliveryOnly)
+    avail = Math.min(
+      avail,
+      overDeliveryLeft(gap.lines, gap.others, (p) => gapFactorOf(gap, p)).get(productId) ?? 0,
+    );
   if (!(avail > EPS)) return 0;
   const taken = Math.min(pieces, f > 1 ? Math.floor(avail) : avail);
   if (!(taken > EPS)) return 0;
@@ -307,6 +315,7 @@ export function frozenPiecesByProduct(gap: NeverBilledGap): Map<string, number> 
 export function freezeFromGap(
   gap: NeverBilledGap,
   items: readonly FreezeItem[],
+  overDeliveryOnly = false,
 ): Map<string, number> {
   return freezeNeverBilled(
     items,
@@ -317,6 +326,7 @@ export function freezeFromGap(
     gap.offLine,
     gap.priorOnLine,
     (p) => gapFactorOf(gap, p) ?? (isSingleUnitUnknown(gap, p) ? 1 : null),
+    overDeliveryOnly,
   );
 }
 

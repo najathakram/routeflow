@@ -815,6 +815,9 @@ function ReturnLine({
   ].filter(Boolean);
 
   const flagWords = [
+    facts && facts.extraDeliveryPieces > 0
+      ? `${facts.extraDeliveryPieces} from extra delivery · no credit`
+      : null,
     hasAlreadyReturned ? ALREADY_RETURNED_LABEL : null,
     hasExcess
       ? `${facts!.notOnInvoicePieces} not on any invoice · ${

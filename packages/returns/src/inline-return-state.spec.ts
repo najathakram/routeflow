@@ -1064,6 +1064,21 @@ describe("R-1 M6/M8: lineQuoteFacts, what the quote says about one product", () 
     expect(facts.spansOrders).toBe(false);
   });
 
+  it("W-2146 O1: pieces the server took from extra delivery are counted, other never-billed pieces are not", () => {
+    const quote = quoteResponse([
+      chunk({
+        productId: "prod-1",
+        pieces: 137,
+        neverBilled: true,
+        overDelivery: true,
+        subtotal: 0,
+        taxAmount: 0,
+      }),
+      chunk({ productId: "prod-1", pieces: 4, neverBilled: true, subtotal: 0, taxAmount: 0 }),
+    ]);
+    expect(pkg.lineQuoteFacts(quote, "prod-1").extraDeliveryPieces).toBe(137);
+  });
+
   it("NS-22 (SA-1060 A-6): a chunk both already returned and never sold says never sold, and stays already returned", () => {
     const quote = quoteResponse([
       chunk({

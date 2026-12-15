@@ -1066,7 +1066,16 @@ export class ReturnsService {
       select: PACK_LINE_SELECT,
     });
     const gone = noLiveLineProducts(rawLines ?? []);
-    const scope = droppedOnly ? ret.items.filter((it) => gone.has(it.productId)) : ret.items;
+    // W-2146 O1: a non-driver's receive takes a dropped product whole and, on a live line, only the units handed over above the
+    // ordered qty (`freezeFromGap(..., true)`); its billed units stay billed first.
+    const over = new Set(
+      (rawLines ?? [])
+        .filter((l) => Number(l.deliveredQty ?? 0) > Number(l.qty ?? 0))
+        .map((l) => l.productId),
+    );
+    const scope = droppedOnly
+      ? ret.items.filter((it) => gone.has(it.productId) || over.has(it.productId))
+      : ret.items;
     if (scope.length === 0) return ret.items;
     // F8: the ONE read of the order's gap, shared with the INLINE capture (`readNeverBilledGap`): the delivered basis, the
     // creditable invoices, the B1531 shelf gap, and the splits other live returns of either door froze (not this one's own).
@@ -1074,7 +1083,7 @@ export class ReturnsService {
     if (droppedOnly)
       for (const productId of [...gap.offLine.keys()])
         if (!gone.has(productId)) gap.offLine.delete(productId);
-    const frozen = freezeFromGap(gap, scope);
+    const frozen = freezeFromGap(gap, scope, droppedOnly);
     // B1531b F3b: a product with no live line is wholly never billed or refused, so no billed piece of it reaches the
     // LINE_UNIT reversal. The throw rolls the claim back: the return stays as it was, stock +0.
     for (const it of scope) {
