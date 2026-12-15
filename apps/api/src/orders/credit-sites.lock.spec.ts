@@ -1,10 +1,12 @@
 import { ConflictException, ServiceUnavailableException } from "@nestjs/common";
+import { holdSendCredit } from "../invoices/invoice-credit-gate";
 import { LockTimeoutError, withAdvisoryLock } from "../common/db-locks";
 import {
   assertCreditKeyCurrent,
   judgeCreditPoint,
   judgeCreditUnderLock,
   lockCreditInTx,
+  underCreditAfterDelivery,
   underCreditSession,
   underHold,
   type CreditHold,
@@ -225,5 +227,237 @@ describe("the hold the gate hands a write (W-1963 C3)", () => {
   it("a write with no hold simply runs", async () => {
     const hold: CreditHold | undefined = undefined;
     expect(await underHold(hold, async () => 7)).toBe(7);
+  });
+});
+
+describe("customer-credit lock, after the email went (W-1963 C3 amendment 1)", () => {
+  const facts = {
+    customerId: CUSTOMER,
+    projectedTotal: 60,
+    entity: { type: "Invoice" as const, id: "inv-1" },
+  };
+  const make = (counted: number) => {
+    const db = {
+      ...fakeTx(100),
+      invoice: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { total: counted, status: "SENT", orderId: null, order: null, payments: [] },
+          ]),
+      },
+      order: { findMany: jest.fn().mockResolvedValue([]) },
+      auditLog: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn() },
+    };
+    const tx = { ...db, $executeRaw: jest.fn().mockResolvedValue(1) };
+    const prisma = {
+      forTenant: () => db,
+      tenantTransaction: jest.fn(async (fn: any) => fn(tx)),
+    };
+    return { db, tx, deps: { prisma, logger } as never };
+  };
+  beforeEach(() => (withAdvisoryLock as jest.Mock).mockReset());
+  const free = () =>
+    (withAdvisoryLock as jest.Mock).mockImplementation(async (_o, fn) => ({
+      acquired: true,
+      value: await fn(),
+    }));
+
+  it.each(others)("mode $mode: runs the write, no lock, no read, no record", async (check) => {
+    const { db, deps } = make(60);
+    expect(
+      await underCreditAfterDelivery(deps, "invoice.issue", check, TENANT, facts, async () => 1),
+    ).toBe(1);
+    expect(withAdvisoryLock).not.toHaveBeenCalled();
+    expect(db.invoice.findMany).not.toHaveBeenCalled();
+  });
+
+  it("block, over the limit, lock free: the write runs, the overrun is recorded once, nothing is thrown", async () => {
+    free();
+    const { tx, deps } = make(60);
+    const run = jest.fn().mockResolvedValue("sent");
+    expect(await underCreditAfterDelivery(deps, "invoice.issue", block, TENANT, facts, run)).toBe(
+      "sent",
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+    expect(tx.auditLog.create.mock.calls[0][0].data.meta).toMatchObject({
+      site: "invoice.issue",
+      limit: 100,
+      counted: 120,
+    });
+  });
+
+  it("block, under the limit: the write runs and nothing is recorded", async () => {
+    free();
+    const { tx, deps } = make(10);
+    await underCreditAfterDelivery(deps, "invoice.issue", block, TENANT, facts, async () => 1);
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("block, lock busy: the write still runs once, judged without the lock, an overrun recorded", async () => {
+    (withAdvisoryLock as jest.Mock).mockRejectedValue(
+      new LockTimeoutError("customer-credit", "k", 5000),
+    );
+    const { tx, deps } = make(60);
+    const run = jest.fn().mockResolvedValue("sent");
+    expect(await underCreditAfterDelivery(deps, "invoice.issue", block, TENANT, facts, run)).toBe(
+      "sent",
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failure of the write itself (not credit) is thrown as it is, and nothing is recorded", async () => {
+    free();
+    const { tx, deps } = make(60);
+    const boom = new Error("void committed meanwhile");
+    await expect(
+      underCreditAfterDelivery(deps, "invoice.issue", block, TENANT, facts, async () => {
+        throw boom;
+      }),
+    ).rejects.toBe(boom);
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("a failed record never fails the send", async () => {
+    free();
+    const { tx, deps } = make(60);
+    tx.auditLog.create.mockRejectedValue(new Error("insert failed"));
+    await expect(
+      underCreditAfterDelivery(deps, "invoice.issue", block, TENANT, facts, async () => "sent"),
+    ).resolves.toBe("sent");
+  });
+});
+
+describe("after the email went, a credit failure is no verdict and never stops the write (W-1963 C3)", () => {
+  const facts = {
+    customerId: CUSTOMER,
+    projectedTotal: 60,
+    entity: { type: "Invoice" as const, id: "inv-1" },
+  };
+  const errLogger = { error: jest.fn(), warn: jest.fn() };
+  const mk = () => {
+    const db = {
+      customer: { findFirst: jest.fn().mockResolvedValue({ creditLimit: 100 }) },
+      invoice: {
+        findMany: jest
+          .fn()
+          .mockResolvedValue([
+            { total: 60, status: "SENT", orderId: null, order: null, payments: [] },
+          ]),
+      },
+      order: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    return { db, deps: { prisma: { forTenant: () => db }, logger: errLogger } as never };
+  };
+  const free = () =>
+    (withAdvisoryLock as jest.Mock).mockImplementation(async (_o, fn) => ({
+      acquired: true,
+      value: await fn(),
+    }));
+  const after = (deps: never, run: () => Promise<unknown>) =>
+    underCreditAfterDelivery(deps, "invoice.issue", block, TENANT, facts, run);
+  beforeEach(() => {
+    (withAdvisoryLock as jest.Mock).mockReset();
+    errLogger.error.mockClear();
+    errLogger.warn.mockReset();
+  });
+
+  it("the limit read rejects: the write runs once, its value is returned, one line is logged", async () => {
+    const { db, deps } = mk();
+    db.customer.findFirst.mockRejectedValue(new Error("connection reset"));
+    const run = jest.fn().mockResolvedValue("sent");
+    expect(await after(deps, run)).toBe("sent");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(errLogger.error).toHaveBeenCalledTimes(1);
+    const line = String(errLogger.error.mock.calls[0][0]);
+    expect(line).toContain("invoice.issue");
+    expect(line).toContain("Invoice:inv-1");
+    expect(line).not.toMatch(/60|100/); // no figures
+  });
+
+  it("the judge's exposure read rejects: the write runs once and its value is returned", async () => {
+    free();
+    const { db, deps } = mk();
+    db.invoice.findMany.mockRejectedValue(new Error("statement timeout"));
+    const run = jest.fn().mockResolvedValue("sent");
+    expect(await after(deps, run)).toBe("sent");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("the lock fails with an error that is not a lock timeout: the write still runs once", async () => {
+    (withAdvisoryLock as jest.Mock).mockRejectedValue(new Error("pool exhausted"));
+    const { deps } = mk();
+    const run = jest.fn().mockResolvedValue("sent");
+    expect(await after(deps, run)).toBe("sent");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("the lock release fails after the write succeeded: the caller gets the result, the write ran once", async () => {
+    (withAdvisoryLock as jest.Mock).mockImplementation(async (_o, fn) => {
+      await fn();
+      throw new Error("unlock failed");
+    });
+    const { deps } = mk();
+    const run = jest.fn().mockResolvedValue("sent");
+    expect(await after(deps, run)).toBe("sent");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("the write's own error is final: thrown as it is, the write ran once", async () => {
+    free();
+    const { deps } = mk();
+    const boom = new Error("void committed meanwhile");
+    const run = jest.fn().mockRejectedValue(boom);
+    await expect(after(deps, run)).rejects.toBe(boom);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  describe("through the invoice send gate (the mode and facts reads)", () => {
+    const inv = { id: "inv-1", status: "DRAFT", orderId: null };
+    beforeEach(() => free());
+    const gateDeps = (over: { mode?: boolean; row?: boolean } = {}) => {
+      const db = {
+        customer: { findFirst: jest.fn().mockResolvedValue({ creditLimit: 100 }) },
+        order: { findMany: jest.fn().mockResolvedValue([]) },
+        invoice: {
+          findMany: jest.fn().mockResolvedValue([]),
+          findFirst: over.row
+            ? jest.fn().mockRejectedValue(new Error("statement timeout"))
+            : jest.fn().mockResolvedValue({ customerId: CUSTOMER, total: 60, payments: [] }),
+        },
+      };
+      return {
+        prisma: { getTenantId: () => TENANT, forTenant: () => db },
+        entitlements: {
+          hasFlag: over.mode
+            ? jest.fn().mockRejectedValue(new Error("pool timeout"))
+            : jest.fn().mockResolvedValue(true),
+        },
+        logger: errLogger,
+        policies: { resolve: jest.fn().mockResolvedValue("block") },
+      } as never;
+    };
+    it("the mode read rejects: the write runs once", async () => {
+      const run = jest.fn().mockResolvedValue("sent");
+      expect(await holdSendCredit(gateDeps({ mode: true }), inv, undefined, run, true)).toBe(
+        "sent",
+      );
+      expect(run).toHaveBeenCalledTimes(1);
+    });
+    it("the invoice facts read rejects: the write runs once, one line is logged", async () => {
+      const run = jest.fn().mockResolvedValue("sent");
+      expect(await holdSendCredit(gateDeps({ row: true }), inv, undefined, run, true)).toBe("sent");
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(errLogger.error).toHaveBeenCalledTimes(1);
+    });
+    it("the refusing form is unchanged: a facts read failure before the email still throws", async () => {
+      const run = jest.fn();
+      await expect(holdSendCredit(gateDeps({ row: true }), inv, undefined, run)).rejects.toThrow(
+        "statement timeout",
+      );
+      expect(run).not.toHaveBeenCalled();
+    });
   });
 });

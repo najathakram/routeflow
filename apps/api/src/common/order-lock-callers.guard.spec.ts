@@ -835,13 +835,17 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
   /** `underCreditSession` (the session form): around a Serializable attempt loop. */
   const SESSION_CALLERS: Record<string, string> = {
     "orders/credit-sites.ts#creditHoldOf": "CreditHold.session: draft promotion",
+    "invoices/invoice-credit-gate.ts#holdSend": "plain-invoice send (markSent)",
+  };
+  /** `underCreditAfterDelivery`: the session form after the email went (never refuses for credit). */
+  const AFTER_CALLERS: Record<string, string> = {
+    "invoices/invoice-credit-gate.ts#holdSend": "plain-invoice send after the email (markSent)",
   };
   /** Every take site of the credit site table and what the lock does for it. A new take site fails here until classified. */
   const TAKE_SITES: Record<string, string> = {
     "order.create": "xact, through the hold the gate hands create()",
     "order.promote": "session, through the hold the gate hands changeStatus()",
-    "invoice.issue":
-      "not wired in this change: the plain-invoice send keeps its gate only (next change)",
+    "invoice.issue": "session, holdSendCredit around markSent (send and sendEmail)",
     "order.edit": "xact, updateOrderItems inside dl.lockFirst",
     "order.atDoorChange": "xact, approveChangeRequestAtStop before the Order row",
     "invoice.raise":
@@ -854,6 +858,7 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
     expect(callers("lockCreditInTx")).toEqual(Object.keys(XACT_CALLERS).sort());
     expect(callers("judgeCreditUnderLock")).toEqual(Object.keys(JUDGE_CALLERS).sort());
     expect(callers("underCreditSession")).toEqual(Object.keys(SESSION_CALLERS).sort());
+    expect(callers("underCreditAfterDelivery")).toEqual(Object.keys(AFTER_CALLERS).sort());
   });
 
   it("every take site of the credit site table is classified", () => {
@@ -867,8 +872,11 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
   it("a holder of the session form never takes the xact form of the same key", () => {
     const gate = strip(fs.readFileSync(path.join(SRC, "invoices/invoice-credit-gate.ts"), "utf8"));
     expect(gate).not.toMatch(/lockCreditInTx\(|judgeCreditUnderLock\(|\.inTx\(/);
-    // changeStatus (the promotion) holds the session form: it never takes the xact form
-    for (const [rel, head] of [["orders/orders.service.ts", "async changeStatus("]]) {
+    // changeStatus (the promotion) and send (the invoice) hold the session form: neither takes the xact form
+    for (const [rel, head] of [
+      ["orders/orders.service.ts", "async changeStatus("],
+      ["invoices/invoices.service.ts", "async send("],
+    ]) {
       const src = strip(fs.readFileSync(path.join(SRC, rel), "utf8"));
       const start = src.indexOf(head);
       expect(start).toBeGreaterThan(-1);
@@ -878,12 +886,27 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
     }
     // the session form itself never takes the xact form
     const sites = strip(fs.readFileSync(path.join(SRC, "orders/credit-sites.ts"), "utf8"));
-    for (const fn of ["underCreditSession"]) {
-      const from = sites.indexOf(`export async function ${fn}`);
+    for (const fn of ["underCreditSession", "underCreditAfterDelivery"]) {
+      const from = sites.indexOf(
+        `export ${fn === "underCreditSession" ? "async " : ""}function ${fn}`,
+      );
       expect(from).toBeGreaterThan(-1);
       const body = sites.slice(from, sites.indexOf("\n}\n", from));
       expect(body).not.toMatch(/advisoryXactLock\(|lockCreditInTx\(|judgeCreditUnderLock\(/);
     }
+  });
+
+  it("deliverEmail judges before the email and never refuses after it", () => {
+    const src = strip(fs.readFileSync(path.join(SRC, "invoices/invoices.service.ts"), "utf8"));
+    const from = src.indexOf("private async deliverEmail(");
+    const body = src.slice(from, src.indexOf("\n  }\n", from));
+    const gate = body.indexOf("credit.gateEmailSend(");
+    const send = body.indexOf("emailService.sendInvoice(");
+    const after = body.indexOf("credit.holdSendCredit(");
+    expect(gate).toBeGreaterThan(-1);
+    expect(send).toBeGreaterThan(gate); // the late judge sits before the transport ...
+    expect(after).toBeGreaterThan(send); // ... and the hold around markSent only after it
+    expect(body.slice(after, after + 400)).toMatch(/markSent\([^)]*true\)[\s\S]*true,/); // afterDelivery
   });
 
   /** Any Order, Stop, Invoice or Return-draft ROW lock: `customer-credit` is outermost of these in its transaction. */

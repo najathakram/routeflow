@@ -166,8 +166,8 @@ export const SHARED_LOCK_FAMILIES = ["counter-close"] as const;
  * (it holds nothing while it waits, so nothing can wait on it through that wait), and no holder of an Order row ever takes
  * `customer-credit` (the stop -> order writers take none; reopen and invoice.raise are not wired to it). Pinned in
  * order-lock-callers.guard.spec.ts: in each transaction that takes it (create, edit, at-door) it comes before the first Order,
- * Stop or Invoice row lock, and every call site of it is classified, so a new one cannot appear unreviewed. The promote
- * hold is a session lock taken before its transaction opens.
+ * Stop or Invoice row lock, and every call site of it is classified, so a new one cannot appear unreviewed. The promote and
+ * send holds are session locks taken before their transaction opens.
  */
 /**
  * W-1963 C3: the ADVISORY half of the one lock order, outermost first. A holder of one of these never takes an earlier one;
@@ -254,7 +254,7 @@ const POOL_MAX: Record<string, number | undefined> = {
   billing: 4,
   // `credit-note-create`: request-path, one short Serializable tx per no-invoice credit note, per business; same size as `billing`.
   "credit-note-create": 4,
-  // `customer-credit` (W-1963 C3): staff request-path, held for one short write (a Serializable promotion holds one slot
+  // `customer-credit` (W-1963 C3): staff request-path, held for one short write (a Serializable promotion or send holds one slot
   // from judge to commit); waiters of one customer pin a slot each, so a loser that finds none is the coded 503 to retry.
   "customer-credit": 4,
   // `invoice-first-sale` (IF-1S.7 7a): staff request-path, one checkout per keyed draft/finalize call, held across create -> invoice

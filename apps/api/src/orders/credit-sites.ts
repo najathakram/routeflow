@@ -542,6 +542,104 @@ export async function underCreditSession<T>(
   throw creditLockBusy();
 }
 
+/** What Watch does at a site, used to look at an overrun without refusing it. */
+const WATCH_LOOK = { stored: "watch", applied: true, mode: "watch" } as const;
+
+/**
+ * After something that cannot be taken back (the invoice email went) only the write's OWN error may stop it. Any credit failure
+ * (mode, facts, limit, lock, judge, record) is "no verdict": one line (site, entity, tenant, error kind, no figures), and the
+ * write runs, exactly once. If it already started, its result or its error is final (a failed lock release after its success
+ * still returns the result). `credit` gets a once-only `run`.
+ */
+export async function afterDeliveryNoVerdict<T>(
+  deps: Pick<CreditEnforcementDeps, "logger">,
+  at: { site: CreditSiteName; entity?: CreditEntity; tenantId?: string | null },
+  run: () => Promise<T>,
+  credit: (once: () => Promise<T>) => Promise<T>,
+): Promise<T> {
+  const s: { ok?: { v: T }; err?: { e: unknown } } = {};
+  const once = async () => {
+    try {
+      return (s.ok = { v: await run() }).v;
+    } catch (e) {
+      s.err = { e };
+      throw e;
+    }
+  };
+  try {
+    return await credit(once);
+  } catch (e) {
+    if (s.err) throw s.err.e;
+    deps.logger.error(
+      `credit check failed after delivery, the write went ahead: site=${at.site} ` +
+        `entity=${at.entity ? `${at.entity.type}:${at.entity.id}` : "-"} tenant=${at.tenantId ?? "-"} error=${errorKindOf(e)}`,
+    );
+    return s.ok ? s.ok.v : once();
+  }
+}
+
+/**
+ * The session form for a write that runs AFTER something that cannot be taken back (the invoice email went): it never
+ * refuses for credit, and no credit failure stops it (`afterDeliveryNoVerdict`). Tries the lock; a busy lock, like a free one,
+ * still judges (as Watch would: silent, so no response block and the figures stay with the record), runs the write, then
+ * records a real overrun once (the record's own key). Not held across the email: the caller takes this only once it is delivered.
+ */
+export function underCreditAfterDelivery<T>(
+  deps: CreditEnforcementDeps,
+  site: CreditSiteName,
+  check: CreditCheck,
+  tenantId: string,
+  facts: CreditFacts,
+  run: () => Promise<T>,
+): Promise<T> {
+  return afterDeliveryNoVerdict(
+    deps,
+    { site, entity: facts.entity, tenantId },
+    run,
+    async (once) => {
+      const db = deps.prisma.forTenant();
+      if (!creditLockApplies(site, check) || !(await hasCreditLimit(db, facts.customerId)))
+        return once();
+      const seen: { hit?: CreditWatchHit; started?: boolean } = {};
+      const judge = () =>
+        judgeCreditAt(
+          site,
+          {
+            db,
+            check: WATCH_LOOK,
+            logger: deps.logger,
+            tenantId,
+            silent: true,
+            onWatch: (h) => (seen.hit = h),
+          },
+          facts,
+        );
+      let out: { value: T } | undefined;
+      try {
+        const key = creditLockKey(tenantId, facts.customerId);
+        const held = await withAdvisoryLock(
+          { family: "customer-credit", key, mode: "wait", waitMs: CREDIT_LOCK_WAIT_MS },
+          async () => {
+            await judge();
+            seen.started = true;
+            return once();
+          },
+        );
+        if (held.acquired) out = { value: held.value };
+      } catch (e) {
+        if (seen.started || !(e instanceof LockTimeoutError || e instanceof LockUnavailableError))
+          throw e;
+      }
+      if (!out) {
+        await judge(); // no verdict under the lock, but a real overrun is still recorded
+        out = { value: await once() };
+      }
+      await recordCreditWatch(deps.prisma, seen.hit, seen.hit?.entity, { bestEffort: true });
+      return out.value;
+    },
+  );
+}
+
 /** What a site that passed its gate under Block is handed: the two forms of the lock, bound to its facts. */
 export interface CreditHold {
   /** In the write's own transaction: lock, then judge on it. */
