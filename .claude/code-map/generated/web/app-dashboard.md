@@ -138,6 +138,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/InventoryCards.tsx`: `{stockState, StockState}`, `interface InventoryCardItem`, `STOCK_TEXT_CLASS`, `InventoryCards({…})`, `InventorySortControl({…})`
 - `apps/web/app/(dashboard)/inventory/_components/InventoryPhoneActions.tsx`: `InventoryPhoneActions({…})`
 - `apps/web/app/(dashboard)/inventory/_components/POLineStock.tsx`: `POLineStock({…})`
+- `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderBulkBar.tsx`: `PurchaseOrderBulkBar({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderLinesTable.tsx`: `type CatalogProduct`, `PurchaseOrderLinesTable({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderReadOnlyLines.tsx`: `PurchaseOrderReadOnlyLines({…})`
 - `apps/web/app/(dashboard)/inventory/_components/PurchaseOrderScanBar.tsx`: `PurchaseOrderScanBar({…})`
@@ -151,7 +152,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/inventory-tabs.ts`: `type InventoryTab`, `PURCHASE_ORDERS_HREF`, `INVENTORY_TABS`, `resolveInventoryTab(params)`, `inventoryTabHref(value)`
 - `apps/web/app/(dashboard)/inventory/_components/modal-panel.ts`: `MODAL_PANEL`, `MODAL_FORM`, `MODAL_BODY`, `MODAL_FOOTER`
 - `apps/web/app/(dashboard)/inventory/_components/po-scan-lines.ts`: `interface CatalogMeta`, `catalogMetaById(rows)`, `interface POProductRow`, `rowsCarryCatalogMeta(rows)`, `rowMetaById(rows)`, `interface POSelectProduct`, `poSelectOptions(products, meta)`, `addEntryUnit(lines, product, unitsPerBox, level?, makeLine)`, `poScanCue(r)`
-- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-edit.ts`: `interface EditLine`, `emptyEditLine()`, `toEditLine(item, livePack)`, `validateEditLines(lines, unitsPerBoxFor)`, `buildUpdateItems(lines, unitsPerBoxFor)`, `linesChanged(po, items)`, `isReceived(po)`, `isEditable(po)`, `explainEditError(err)`
+- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-edit.ts`: `MIN_QTY`, `MAX_QTY`, `interface EditLine`, `emptyEditLine()`, `toEditLine(item, livePack)`, `validateEditLines(lines, unitsPerBoxFor)`, `buildUpdateItems(lines, unitsPerBoxFor)`, `linesChanged(po, items)`, `interface BulkResult`, `bulkSetQuantity(lines, picked, qty, unitsPerBoxFor)`, `bulkRemove(lines, picked)`, `isReceived(po)`, `isEditable(po)`, `explainEditError(err)`
 - `apps/web/app/(dashboard)/inventory/_components/purchase-orders-shared.ts`: `interface Supplier`, `type POStatus`, `interface POItem`, `interface PurchaseOrder`, `interface POLineItem`, `emptyPOLine()`, `interface POLineResolved`, `resolvePOLineAmounts(line, unitsPerBox)`, `{linePack}`, `resolveStoredPOLineAmounts(item, livePack)`, `resolvePOLine(line, unitsPerBox)`, `toCreateItem(line, unitsPerBox)`, `onHandOf(v)`, `onHandLabel(raw, livePack)`, `poLineName(item, catalogName?)`, `costlessLineIndexes(lines, packFor)`, `costlessLineMessage(index)`, `outstandingQty(item)`, `sayQty(n, unitsPerBox)`, `overReceiptMessage(qty, item, unitsPerBox)`
 - `apps/web/app/(dashboard)/inventory/_components/stock-kpis.ts`: `stockKpis(rows)`, `visibleStockRows(rows, showInactive)`
 - `apps/web/app/(dashboard)/inventory/_components/use-inventory-tab.ts`: `useInventoryTab()`
@@ -200,7 +201,10 @@
 - `apps/web/app/(dashboard)/invoices/_components/useLastGivenStart.ts`: `interface InvoiceStartInput`, `interface InvoiceStart`, `useLastGivenStart(o)`
 - `apps/web/app/(dashboard)/invoices/create/page.tsx`: `InvoiceCreatePage()`
 - `apps/web/app/(dashboard)/invoices/follow-up-answer.tsx`: `MAX_MATCH_CANDIDATES`, `interface AnswerTarget`, `FollowUpAnswer({…})`
-- `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `FollowUpView({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-collector.tsx`: `useCollectors()`, `CollectorFilter({…})`, `CollectorPicker({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-dispute.tsx`: `DisputeLine({…})`, `FollowUpDispute({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-promise.tsx`: `PromiseLine({…})`, `FollowUpPromise({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `DUPLICATE_OUTREACH_DAYS`, `recentContactLine(last, ctx)`, `FollowUpView({…})`
 - `apps/web/app/(dashboard)/invoices/invoice-list-balance.ts`: `resolveInvoiceListBalance(inv)`, `isInvoiceOverdue(inv)`, `resolveInvoiceListBalanceTone(inv)`
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
 - `apps/web/app/(dashboard)/invoices/new/InvoiceDraftBanner.tsx`: `DRAFT_BANNER_TITLE`, `DRAFT_BANNER_LABEL`, `DRAFT_KIND_LABEL`, `DRAFT_CANCELLED_COPY`, `DRAFT_RESTORED_COPY`, `DRAFT_BANNER_WARNING`, `draftNoticeCopy(droppedLines, customerCleared, pricesUpdated, unitsDropped, pricesUnchecked)`, `draftSummary(snapshot, savedAt)`, `InvoiceDraftBanner({…})`
@@ -552,6 +556,7 @@
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutPreview.tsx`: `interface InvoiceLayoutFlags`, `InvoiceLayoutPreview({…})`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceNumberingCard.tsx`: `STALE_SEQUENCE_COPY`, `InvoiceNumberingCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceStartModeCard.tsx`: `InvoiceStartModeCard()`
+- `apps/web/app/(dashboard)/settings/_components/InvoicingPolicyCards.tsx`: `InvoicingPolicyCards({…})`
 - `apps/web/app/(dashboard)/settings/_components/ListDefaultPageSizeCard.tsx`: `ListDefaultPageSizeCard()`
 - `apps/web/app/(dashboard)/settings/_components/LowStockDigestToggle.tsx`: `LowStockDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/MailboxCard.tsx`: `EMAIL_CONNECTED_MAILBOX_ADDON`, `CONNECT_SECRET_STORAGE_KEY`, `MailboxCard()`
@@ -560,6 +565,7 @@
 - `apps/web/app/(dashboard)/settings/_components/NotificationRulesCard.tsx`: `NotificationRulesCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/NotificationsSettingsTab.tsx`: `NotificationsSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/PackingSlipCard.tsx`: `PACKING_SLIP_COPY`, `PackingSlipCard({…})`
+- `apps/web/app/(dashboard)/settings/_components/PaymentMethodsCard.tsx`: `PAYMENT_METHODS_COPY`, `PaymentMethodsCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/RailBoundary.tsx`: `RailBoundary`
 - `apps/web/app/(dashboard)/settings/_components/RegulatedSettingsTab.tsx`: `RegulatedSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/RouteDefaultsCard.tsx`: `RouteDefaultsCard()`

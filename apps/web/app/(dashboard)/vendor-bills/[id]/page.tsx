@@ -58,6 +58,8 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { PackSizeUnknownModal } from "@/components/PackSizeUnknownModal";
 import { useProduct } from "@/lib/api/products";
 import { billLineLocked, billLineUnit, roundMoney } from "@routeflow/pricing";
+import { linePrefillFor } from "@/lib/bill-case-prefill";
+import { CaseCostHint, caseCostHintProps } from "../_components/CaseCostHint";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import {
@@ -560,6 +562,10 @@ interface EditLineItemRow {
   /** Units per box/case — when set (>1), unitCost is the CASE cost and the
    *  receive converts to pieces + per-piece cost. */
   packSize: string;
+  /** Typed by the operator, or loaded from the saved bill: a re-pick keeps the cost and pack. */
+  touched?: boolean;
+  /** The 2x box-price rule left the case cost blank (CaseCostHint). */
+  suspectCost?: boolean;
   /** The stored line this row edits; echoed on save so the server pairs rows by id (SA-1207 S2b). */
   id?: string;
   /** The line's own unit, if it states one; a lot or split child edits its price only. */
@@ -578,59 +584,28 @@ const emptyRow = (): EditLineItemRow => ({
   packSize: "",
 });
 
-/** What a picked catalog product contributes to the line's cost fields. */
-interface PickableCostProduct {
-  id: string;
-  name: string;
-  averageCost?: string | number | null;
-  standardCost?: string | number | null;
-  unitsPerBox?: number | null;
-}
-
-/**
- * Prefill for a linked line — COST-side truth, never the selling price.
- * `averageCost`/`standardCost` are per PIECE; a boxed product's invoice line
- * is priced per CASE, so a boxed product prefills the CASE cost
- * (avg × unitsPerBox) and the case size together — receive() converts back
- * to pieces at unitCost ÷ packSize (`lineInventoryDelta` in
- * vendor-bills.service.ts). Mirrors mobile's `linePrefillFor`
- * (apps/mobile/app/(operator)/vendor-bills/new.tsx). The old prefill here put
- * a PIECE cost straight into the CASE cost field for any boxed product —
- * over-costing every linked case line by a factor of `unitsPerBox`.
- *
- * Unlike mobile (a NEW bill, rows start blank), this is the EDIT screen: rows
- * are seeded from the saved bill, so a product that declares no `unitsPerBox`
- * must leave the row's own `packSize`/case cost alone — clearing them would
- * silently re-denominate an already-boxed line into pieces.
- */
-function linePrefillFor(p: PickableCostProduct, row: EditLineItemRow): Partial<EditLineItemRow> {
-  const perPiece = Number(p.averageCost ?? p.standardCost ?? 0);
-  const upb = Number(p.unitsPerBox ?? 0);
-  const patch: Partial<EditLineItemRow> = { productId: p.id, description: p.name };
-  if (upb > 1) {
-    patch.packSize = String(upb);
-    if (perPiece > 0) patch.unitCost = (perPiece * upb).toFixed(4);
-  } else if (perPiece > 0 && !rowUnit(row).boxed) {
-    // No catalog case size: only prefill when the row itself is priced per
-    // piece — never overwrite a case cost with a per-piece one.
-    patch.unitCost = perPiece.toFixed(4);
-  }
-  return patch;
-}
-
 /** The unit an edit row is in, read the one way (`billLineUnit`). */
 const rowUnit = (row: EditLineItemRow) =>
   billLineUnit({ packSize: parseInt(row.packSize, 10), unitLabel: row.unitLabel });
+
+/** A line that will be saved (named, qty above 0) but has no cost: Save refuses it, as New bill does. */
+const costMissing = (row: EditLineItemRow) =>
+  row.description.trim() !== "" &&
+  parseFloat(row.qty) > 0 &&
+  (row.unitCost === "" || Number.isNaN(parseFloat(row.unitCost)));
 
 function EditLineItems({
   items,
   onChange,
   supplierName,
+  costRequired,
 }: {
   items: EditLineItemRow[];
   onChange: (items: EditLineItemRow[]) => void;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
+  /** Save was refused for a blank cost: show it under each such line. */
+  costRequired?: boolean;
 }) {
   const saveMapping = useSaveProductMapping();
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
@@ -695,11 +670,11 @@ function EditLineItems({
             <label className="mb-0.5 block text-[10px] text-navy/70">Pcs/case</label>
             <input
               type="number"
-              min="0"
+              min="1"
               step="1"
               value={row.packSize}
               disabled={row.locked}
-              onChange={(e) => update(i, { packSize: e.target.value })}
+              onChange={(e) => update(i, { packSize: e.target.value, touched: true })}
               placeholder="—"
               title="Units per case. Leave blank when the line is priced per unit."
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy placeholder:text-navy/30 focus:outline-none focus:ring-1 focus:ring-brand-500"
@@ -720,9 +695,16 @@ function EditLineItems({
               // MONEY_INVARIANT check catches a bill that nets negative overall.
               step="0.0001"
               value={row.unitCost}
-              onChange={(e) => update(i, { unitCost: e.target.value })}
+              {...caseCostHintProps(row, i)}
+              onChange={(e) => update(i, { unitCost: e.target.value, touched: true })}
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
             />
+            <CaseCostHint row={row} i={i} />
+            {costRequired && costMissing(row) && (
+              <p role="alert" className="mt-1 text-xs text-danger">
+                Cost is required.
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -832,6 +814,7 @@ export default function VendorBillDetailPage() {
 
   // Edit mode state
   const [isEditing, setIsEditing] = React.useState(false);
+  const [costRequired, setCostRequired] = React.useState(false);
   const [editSupplierId, setEditSupplierId] = React.useState("");
   const [editBillDate, setEditBillDate] = React.useState("");
   const [editDueDate, setEditDueDate] = React.useState("");
@@ -856,6 +839,7 @@ export default function VendorBillDetailPage() {
         locked: billLineLocked(item),
         productId: item.productId ?? "",
         description: item.description,
+        touched: true,
         qty: String(item.qty),
         unitCost: String(item.unitCost),
         packSize: billLineUnit(item).boxed ? String(billLineUnit(item).factor) : "",
@@ -863,6 +847,7 @@ export default function VendorBillDetailPage() {
         lineTotal: item.lineTotal != null ? Number(item.lineTotal) : null,
       })),
     );
+    setCostRequired(false);
     setIsEditing(true);
   }, [bill]);
 
@@ -1044,6 +1029,11 @@ export default function VendorBillDetailPage() {
   };
 
   const handleSaveEdit = () => {
+    // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
+    if (editItems.some(costMissing)) {
+      setCostRequired(true);
+      return;
+    }
     const items: CreateVendorBillItem[] = editItems
       .filter((row) => row.description.trim() && parseFloat(row.qty) > 0)
       .map((row) => {
@@ -1399,6 +1389,7 @@ export default function VendorBillDetailPage() {
                   items={editItems}
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}
+                  costRequired={costRequired}
                 />
                 <div className="mt-3 flex justify-end">
                   <span className="text-sm font-bold text-navy">Total: {fmt(editTotal)}</span>

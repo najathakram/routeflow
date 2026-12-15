@@ -129,13 +129,17 @@ export function CustomerRecordPaymentModal({
 
   // Row 661: once the first plan lands, the amount starts at the focused invoice's balance (a later edit is the user's).
   const focusSeeded = React.useRef(false);
+  const focusPin = React.useRef<{ id: string; value: string } | null>(null);
   React.useEffect(() => {
     if (focusSeeded.current || !focusInvoiceId || !plan) return;
     focusSeeded.current = true;
     const focus = plan.rows.find((r) => r.invoiceId === focusInvoiceId);
     if (!focus) return;
     setTotalAmount(String(focus.balanceBefore));
-    if (mayHand) setPins({ [focus.invoiceId]: String(focus.balanceBefore) });
+    if (mayHand) {
+      focusPin.current = { id: focus.invoiceId, value: String(focus.balanceBefore) };
+      setPins({ [focus.invoiceId]: String(focus.balanceBefore) });
+    }
   }, [plan, focusInvoiceId, mayHand, setPins]);
 
   const { total } = form;
@@ -244,7 +248,17 @@ export function CustomerRecordPaymentModal({
                 step="0.01"
                 min="0"
                 value={totalAmount}
-                onChange={(e) => setTotalAmount(e.target.value)}
+                onChange={(e) => {
+                  setTotalAmount(e.target.value);
+                  // W-2134: the focus invoice only suggested the first amount; a new amount spreads oldest first again.
+                  const seeded = focusPin.current;
+                  focusPin.current = null;
+                  if (seeded)
+                    setPins((prev) => {
+                      const { [seeded.id]: kept, ...rest } = prev;
+                      return kept === seeded.value ? rest : prev;
+                    });
+                }}
                 placeholder="0.00"
                 className={fieldCls}
               />

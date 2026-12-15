@@ -97,7 +97,7 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
     expect(reissueMutate).not.toHaveBeenCalled();
   });
 
-  it("an amount change confirms 'This voids CN-X and issues a new credit note … un-applies $Y from INV-…', then reissues", async () => {
+  it("an amount change confirms 'This voids CN-X and issues a new credit memo … un-applies $Y from INV-…', then reissues", async () => {
     const user = userEvent.setup();
     open(note());
     const dialog = within(await screen.findByRole("dialog"));
@@ -109,7 +109,7 @@ describe("EditCreditNoteModal (#2648 / SA-535(c))", () => {
 
     const text = await screen.findByTestId("reissue-confirm-text");
     expect(text).toHaveTextContent(
-      /This voids CN-2026-0007 and issues a new credit note for \$20\.00 and un-applies \$30\.00 from INV-9\./,
+      /This voids CN-2026-0007 and issues a new credit memo for \$20\.00 and un-applies \$30\.00 from INV-9\./,
     );
     expect(updateMutate).not.toHaveBeenCalled();
 

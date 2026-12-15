@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { AgingBucket } from "@routeflow/pricing";
 import type { FollowUpPage, FollowUpRow } from "@routeflow/types/api/follow-up";
+import type { ContactChannelValue } from "@routeflow/types/api/enums";
+import { tenantTodayDay } from "../common/calendar-date";
 import { pendingAmountOf } from "../invoices/invoice-pending-amount";
 import type { RawSqlDb } from "../invoices/invoice-balance-sql";
 import {
@@ -54,6 +56,19 @@ async function dailyBatch(
   return (FOLLOW_UP_DAILY_BATCH_VALUES as readonly unknown[]).includes(raw) ? (raw as number) : 10;
 }
 
+/** One read of two text columns as a map (rows with either empty are skipped): the collector and opener lookups. */
+async function readPairs(
+  db: RawSqlDb,
+  sql: Prisma.Sql,
+  key: string,
+  value: string,
+): Promise<Map<string, string>> {
+  const rows = (await db.$queryRaw(sql)) as Array<Record<string, string | null | undefined>>;
+  const out = new Map<string, string>();
+  for (const r of rows) if (r[key] && r[value]) out.set(r[key] as string, r[value] as string);
+  return out;
+}
+
 export async function followUpWorklist(
   deps: {
     db: RawSqlDb;
@@ -62,7 +77,18 @@ export async function followUpWorklist(
     tenantContext: ReceivablesScope["tenantContext"];
   },
   tenantId: string,
-  opts: { timeZone?: string | null; limit?: number; offset?: number; now?: Date } = {},
+  opts: {
+    timeZone?: string | null;
+    limit?: number;
+    offset?: number;
+    now?: Date;
+    /** W-1983: list the invoices a live promise holds off the list instead of the rest. */
+    promised?: boolean;
+    /** W-1984: list the invoices an open dispute holds off the list instead of the rest (oldest dispute first). */
+    disputed?: boolean;
+    /** W-1985: only this collector's customers: a staff user id or "unassigned" (the controller turns "me" into the id). */
+    collector?: string;
+  } = {},
 ): Promise<FollowUpPage> {
   if (!tenantId)
     throw new Error("the follow-up worklist needs a tenant id (never an unscoped read)");
@@ -76,7 +102,65 @@ export async function followUpWorklist(
     zone: opts.timeZone ?? null,
     tenantContext: deps.tenantContext,
   });
-  const ordered = followUpOrder(read);
+
+  // W-1983: a live promise (its date today or later, the tenant's day) holds the invoice off the list; once the date
+  // has passed the invoice is back, flagged missed. One tenant-scoped read, bound to the invoices in hand.
+  const today = tenantTodayDay(opts.timeZone ?? null, opts.now);
+  const candidates = followUpOrder(read);
+  const promises = new Map<string, { amount: number; date: string }>();
+  // W-1984: an open dispute (same state row) wins over a promise: the invoice is listed under Disputed only.
+  const disputes = new Map<string, { reason: string; openedAt: string }>();
+  if (candidates.length) {
+    const promised = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT "invoiceId", "promiseAmount", "promiseDate", "disputeOpenedAt", "disputeReason" FROM "InvoiceFollowUpState" WHERE "tenantId" = ${tenantId} AND ("promiseDate" IS NOT NULL OR "disputeOpenedAt" IS NOT NULL) AND "invoiceId" = ANY(${candidates.map((r) => r.invoiceId)}::text[])`,
+    )) as Array<{
+      invoiceId?: string;
+      promiseAmount?: unknown;
+      promiseDate?: Date | null;
+      disputeOpenedAt?: Date | null;
+      disputeReason?: string | null;
+    }>;
+    for (const p of promised) {
+      if (!p.invoiceId) continue;
+      if (p.promiseDate)
+        promises.set(p.invoiceId, {
+          amount: roundMoney(Number(p.promiseAmount)),
+          date: p.promiseDate.toISOString().slice(0, 10),
+        });
+      if (p.disputeOpenedAt)
+        disputes.set(p.invoiceId, {
+          reason: p.disputeReason ?? "",
+          openedAt: p.disputeOpenedAt.toISOString(),
+        });
+    }
+  }
+  // W-1985: each customer's collector (one tenant-scoped read); no state row or a null collector = Unassigned.
+  const collectors = candidates.length
+    ? await readPairs(
+        deps.db,
+        Prisma.sql`SELECT "customerId", "collectorUserId" FROM "CustomerCollectionState" WHERE "tenantId" = ${tenantId} AND "collectorUserId" IS NOT NULL AND "customerId" = ANY(${[...new Set(candidates.map((r) => r.customerId))]}::text[])`,
+        "customerId",
+        "collectorUserId",
+      )
+    : new Map<string, string>();
+  const byCollector = (r: ReceivableRow) =>
+    !opts.collector ||
+    (opts.collector === "unassigned"
+      ? !collectors.has(r.customerId)
+      : collectors.get(r.customerId) === opts.collector);
+  const live = (id: string) => (promises.get(id)?.date ?? "") >= today;
+  const earliest = (key: (id: string) => string) => (x: ReceivableRow, y: ReceivableRow) =>
+    key(x.invoiceId).localeCompare(key(y.invoiceId));
+  const mine = candidates.filter(byCollector);
+  const ordered = opts.disputed
+    ? mine
+        .filter((r) => disputes.has(r.invoiceId))
+        .sort(earliest((id) => disputes.get(id)?.openedAt ?? ""))
+    : opts.promised
+      ? mine
+          .filter((r) => live(r.invoiceId) && !disputes.has(r.invoiceId))
+          .sort(earliest((id) => promises.get(id)?.date ?? ""))
+      : mine.filter((r) => !live(r.invoiceId) && !disputes.has(r.invoiceId));
   const page = ordered.slice(offset, offset + limit);
 
   // One read of the page's customer names (never per row).
@@ -99,16 +183,63 @@ export async function followUpWorklist(
       if (p.invoiceId) pending.set(p.invoiceId, [...(pending.get(p.invoiceId) ?? []), p]);
   }
 
+  // W-1984: who opened each dispute on the page: the latest DISPUTE_OPENED entry's user, one read (only when a dispute is listed).
+  const disputedIds = page.filter((r) => disputes.has(r.invoiceId)).map((r) => r.invoiceId);
+  const openers = disputedIds.length
+    ? await readPairs(
+        deps.db,
+        Prisma.sql`SELECT DISTINCT ON (e."invoiceId") e."invoiceId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'DISPUTE_OPENED' AND e."invoiceId" = ANY(${disputedIds}::text[]) ORDER BY e."invoiceId", e."createdAt" DESC, e."id" DESC`,
+        "invoiceId",
+        "username",
+      )
+    : new Map<string, string>();
+
+  // W-1986: each page customer's latest CONTACT (when, who, channel): one tenant-scoped read, only for the page.
+  const lastContacts = new Map<string, NonNullable<FollowUpRow["lastContact"]>>();
+  if (ids.length) {
+    const found = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT DISTINCT ON (e."customerId") e."customerId", e."createdAt", e."channel", e."userId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'CONTACT' AND e."customerId" = ANY(${ids}::text[]) ORDER BY e."customerId", e."createdAt" DESC, e."id" DESC`,
+    )) as Array<{
+      customerId: string;
+      createdAt: Date;
+      channel: string | null;
+      username: string | null;
+      userId: string | null;
+    }>;
+    for (const c of found)
+      if (c.customerId)
+        lastContacts.set(c.customerId, {
+          at: c.createdAt.toISOString(),
+          by: c.username,
+          byId: c.userId,
+          channel: c.channel as ContactChannelValue | null,
+        });
+  }
+
   return {
     rows: page.map((r) => ({
       invoiceId: r.invoiceId,
       invoiceNumber: r.invoiceNumber || null,
       customerId: r.customerId,
       customerName: names.get(r.customerId) ?? "",
+      collectorUserId: collectors.get(r.customerId) ?? null,
+      lastContact: lastContacts.get(r.customerId) ?? null,
       dueDate: (r.dueDate as Date).toISOString().slice(0, 10),
       balanceDue: roundMoney(r.balance),
       pendingAmount: pendingAmountOf(pending.get(r.invoiceId)),
       daysOverdue: r.daysPastDue,
+      promise: promises.has(r.invoiceId)
+        ? {
+            ...(promises.get(r.invoiceId) as { amount: number; date: string }),
+            missed: !live(r.invoiceId),
+          }
+        : null,
+      dispute: disputes.has(r.invoiceId)
+        ? {
+            ...(disputes.get(r.invoiceId) as { reason: string; openedAt: string }),
+            by: openers.get(r.invoiceId) ?? null,
+          }
+        : null,
     })),
     batch,
     hasMore: ordered.length > offset + limit,

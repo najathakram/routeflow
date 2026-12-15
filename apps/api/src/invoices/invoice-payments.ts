@@ -21,7 +21,7 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { givenPaidInstant, settledInstantOf } from "../common/paid-instant";
 import { resolveEditedPaymentDates } from "./payment-edit-dates";
 import { roundMoney } from "@routeflow/pricing";
-import { CONFIRMED_PAYMENT, sumConfirmed } from "./payment-predicates";
+import { CONFIRMED_PAYMENT, CONFIRMED_STATUS, sumConfirmed } from "./payment-predicates";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
 import { CheckStatus, InvoiceStatus } from "@prisma/client";
 import { CHECK_TRANSITIONS } from "../common/check-transitions";
@@ -369,8 +369,9 @@ export async function voidPayment(
     paymentId,
     user,
     { body, door: "payment-void" },
-    async (_tx, undone) => ({
+    async (_tx, undone, storedReason) => ({
       success: true as const,
+      ...(body?.reason && { reason: storedReason }), // what was stored, which may not be what was sent
       ...undone,
     }),
   );
@@ -619,7 +620,11 @@ export async function runStaffVoid<T>(
   paymentId: string,
   user: TillUser,
   opts: { body?: StaffVoidBody; door: "payment-void" | "payment-delete" },
-  finish: (tx: any, undone: PaymentVoidUndoResult | null) => Promise<T>,
+  finish: (
+    tx: any,
+    undone: PaymentVoidUndoResult | null,
+    storedReason?: PaymentVoidClientReason,
+  ) => Promise<T>,
 ): Promise<T> {
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
   const customerId = await customerOfPayment(deps.prisma.forTenant(), invoiceId, paymentId);
@@ -651,6 +656,16 @@ export async function runStaffVoid<T>(
           // scan-ok: draft-payment-not-void — a same-row already-VOID no-op of a delete, never a sibling sum/capacity check.
           if (opts.door === "payment-delete" && payment.status === "VOID") return finish(tx, null);
           await counterPay.assertPaymentOpen(tx, till, invoiceId, paymentId);
+          // W-1503 K2b: a check is PAID when recorded, so MISAPPLIED waits for the bank to clear it
+          if (
+            reason === "MISAPPLIED" &&
+            payment.status !== "VOID" &&
+            payment.method === "CHECK" &&
+            payment.checkStatus !== CheckStatus.CLEARED
+          )
+            throw new ConflictException(
+              "This check hasn't cleared yet. Mark it cleared, or void it as a staff void.",
+            );
           const impact = keptCreditImpact(await readKeptCreditFacts(tx, plan.set), payment.status);
           let undone: PaymentVoidUndoResult | null = null;
           if (impact.reasonRequired) {
@@ -699,17 +714,24 @@ export async function runStaffVoid<T>(
               };
             }
           }
+          // W-1503 K2b: MISAPPLIED says the money arrived, so a row that never cleared is never stamped with it
+          const storedReason: PaymentVoidClientReason =
+            (payment.status === CONFIRMED_STATUS && reason) || "STAFF_VOID";
+          const why = {
+            reason: storedReason,
+            ...(reason && reason !== storedReason && { requestedReason: reason }),
+          };
           await deps.svc.voidPaymentInTx(
             tx,
             after,
             invoiceId,
             paymentId,
             tz,
-            { ...payAudit.staffVoid(user), reason: reason ?? "STAFF_VOID" },
+            { ...payAudit.staffVoid(user), ...why },
             opts.door,
             opts.body,
           );
-          return finish(tx, undone);
+          return finish(tx, undone, storedReason);
         },
         { timeout: KEPT_CREDIT_TX_BUDGET_MS },
       ),

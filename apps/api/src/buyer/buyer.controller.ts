@@ -332,7 +332,14 @@ export class BuyerController {
   @ApiOperation({ summary: "Get buyer's account statement at the selected seller" })
   async getStatement(@CurrentBuyerCustomer() ctx: any) {
     // SA-1214: the buyer reads the credit TOTAL and the credit list (never the staff notes-only tile).
-    return toBuyerStatement(await this.customersService.getStatementForOperator(ctx.customerId));
+    const statement = toBuyerStatement(
+      await this.customersService.getStatementForOperator(ctx.customerId),
+    );
+    // PR5 (owner Q4): the portal lists each refund too, with no staff name.
+    return {
+      ...statement,
+      recentRefunds: await this.customersService.getRecentRefunds(ctx.customerId),
+    };
   }
 
   @Get("account-statement")

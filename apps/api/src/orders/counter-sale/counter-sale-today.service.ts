@@ -40,6 +40,7 @@ import {
   type TodayOrderRecord,
 } from "./counter-sale-today";
 import { groupWindowPayments } from "./window-payment-groups";
+import { paidPayoutsInWindow, tillCashPayoutTotal } from "../../refunds/refund-reader";
 
 /**
  * The zone the window is cut in: the tenant's, or UTC when it has none or an unknown one. Delegates to the one
@@ -223,6 +224,9 @@ export class CounterSaleTodayService {
         paidOnSales,
         returns,
         handOvers,
+        cashPayouts: tillCashPayoutTotal(
+          await paidPayoutsInWindow(db, tenantId, { from: window.start, to: window.end }),
+        ),
       }),
       handOverRows: toHandOverRows(handOvers),
     };

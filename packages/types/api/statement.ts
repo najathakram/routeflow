@@ -92,7 +92,11 @@ export interface AccountStatement {
   recentPayments: AccountStatementPayment[];
   /** true when more than 50 payments fell in the last 30 days and the list was cut */
   recentPaymentsTruncated: boolean;
+  /** PR5: refunds paid in the same window, newest first; empty when none */
+  recentRefunds?: AccountStatementRefund[];
   credits: AccountStatementCredit[];
+  /** W-1475: the grouped view, present only when the request carried a statement option (`StatementOptions`) */
+  statement?: StatementViewDto;
 }
 
 /** `POST /customers/:id/account-statement/email` body. Omit `email` to use the address on file; the statement options pick the kind and period or day. */
@@ -179,4 +183,48 @@ export interface StatementSectionDto<Row> {
   key: StatementSectionKey;
   rows: Row[];
   totals: StatementSectionTotals;
+}
+
+/** One invoice row of a grouped statement, in dollars; `paidShown` is what the Paid column prints. */
+export interface StatementViewRowDto {
+  invoiceId: string;
+  invoiceNumber: string;
+  dueDay: string | null;
+  total: number;
+  paidShown: number;
+  balance: number;
+}
+
+/** `GET /customers/:id/account-statement` with options: the sections and, for `ACTIVITY`, the period's ledger. All figures server-summed. */
+export interface StatementViewDto {
+  kind: StatementKind;
+  /** `OPEN` */
+  asOf?: string;
+  /** `ACTIVITY`, inclusive days */
+  from?: string;
+  to?: string;
+  grouping: StatementGrouping;
+  sections: StatementSectionDto<StatementViewRowDto>[];
+  totalDue: number;
+  overdue: number;
+  /** Σ overpayments, shown as credit and never taken off `totalDue` */
+  overpaid: number;
+  /** `ACTIVITY` only; `opening` + `charges` - `payments` - `credits` + `adjustments.returnedPayments` - `adjustments.writtenOff` + `adjustments.overpaid` = `closing` */
+  ledger?: {
+    opening: number;
+    closing: number;
+    charges: number;
+    payments: number;
+    credits: number;
+    adjustments: { returnedPayments: number; writtenOff: number; overpaid: number };
+  };
+}
+
+/** PR5 (owner Q4): one PAID refund in the last 30 days, one line each. No staff name: the customer sees this read too. */
+export interface AccountStatementRefund {
+  /** the tenant-zone day it was paid, "YYYY-MM-DD" */
+  date: string;
+  amount: number;
+  tender: string | null;
+  reference: string | null;
 }

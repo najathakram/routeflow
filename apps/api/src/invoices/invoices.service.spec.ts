@@ -4104,7 +4104,7 @@ describe("InvoicesService", () => {
   // a single-key orderBy leaves page order unstable across identical requests —
   // a row can silently repeat or vanish across pages.
   describe("REG-B169 — orderBy carries an id tiebreaker", () => {
-    it("findAll: default sort orders by issueDate desc, id desc", async () => {
+    it("findAll: default sort orders by issueDate desc, createdAt desc, id desc", async () => {
       prisma.invoice.findMany.mockResolvedValue([]);
       prisma.invoice.count.mockResolvedValue(0);
 
@@ -4112,11 +4112,12 @@ describe("InvoicesService", () => {
 
       expect(prisma.invoice.findMany.mock.calls[0][0].orderBy).toEqual([
         { issueDate: "desc" },
+        { createdAt: "desc" },
         { id: "desc" },
       ]);
     });
 
-    it("findAll: sortBy=total&sortOrder=asc orders by total asc, id asc", async () => {
+    it("findAll: sortBy=total&sortOrder=asc orders by total asc, createdAt asc, id asc", async () => {
       prisma.invoice.findMany.mockResolvedValue([]);
       prisma.invoice.count.mockResolvedValue(0);
 
@@ -4124,6 +4125,7 @@ describe("InvoicesService", () => {
 
       expect(prisma.invoice.findMany.mock.calls[0][0].orderBy).toEqual([
         { total: "asc" },
+        { createdAt: "asc" },
         { id: "asc" },
       ]);
     });
@@ -4156,6 +4158,7 @@ describe("InvoicesService", () => {
 
         expect(prisma.invoice.findMany.mock.calls[0][0].orderBy).toEqual([
           { issueDate: "desc" },
+          { createdAt: "desc" },
           { id: "desc" },
         ]);
       },

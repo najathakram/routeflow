@@ -1,15 +1,84 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FollowUpPage } from "@routeflow/types/api/follow-up";
 import { apiClient } from "../api-client";
 
 /** W-1490: the Follow up worklist (read only). Omit `limit` to get the tenant's daily batch. */
 export function useFollowUpWorklist(
-  params: { limit?: number; offset?: number } = {},
+  params: {
+    limit?: number;
+    offset?: number;
+    promised?: boolean;
+    disputed?: boolean;
+    collector?: string;
+  } = {},
   enabled = true,
 ) {
   return useQuery<FollowUpPage>({
-    queryKey: ["collections", "follow-up", params.limit ?? null, params.offset ?? 0],
+    queryKey: [
+      "collections",
+      "follow-up",
+      params.limit ?? null,
+      params.offset ?? 0,
+      params.promised ?? false,
+      params.disputed ?? false,
+      params.collector ?? null,
+    ],
     enabled,
     queryFn: () => apiClient.get("/collections/follow-up", { params }).then((r) => r.data),
+  });
+}
+
+/** W-1983: record a promise to pay (replaces the live one), or clear it. Both refresh the worklist. */
+export function useRecordPromise() {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, { invoiceId: string; amount: number; date: string }>({
+    mutationFn: (body) => apiClient.post("/collections/promises", body).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
+  });
+}
+
+export function useClearPromise() {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, string>({
+    mutationFn: (invoiceId) =>
+      apiClient.delete(`/collections/promises/${invoiceId}`).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
+  });
+}
+
+/** W-1984: open a dispute (a flag only) or resolve it. Both refresh the worklist. */
+function useDisputeWrite<V>(send: (v: V) => Promise<{ data: unknown }>) {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, V>({
+    mutationFn: (v) => send(v).then((r) => r.data),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
+  });
+}
+
+export const useOpenDispute = () =>
+  useDisputeWrite((b: { invoiceId: string; reason: string }) =>
+    apiClient.post("/collections/disputes", b),
+  );
+
+export const useResolveDispute = () =>
+  useDisputeWrite(({ invoiceId, note }: { invoiceId: string; note: string }) =>
+    apiClient.post(`/collections/disputes/${invoiceId}/resolve`, { note }),
+  );
+
+/** W-1985: assign, change or clear (null) a customer's collector. Refreshes the worklist and the invoice list. */
+export function useSetCollector() {
+  const qc = useQueryClient();
+  return useMutation<unknown, Error, { customerId: string; collectorUserId: string | null }>({
+    mutationFn: ({ customerId, collectorUserId }) =>
+      apiClient
+        .put(`/collections/customers/${customerId}/collector`, { collectorUserId })
+        .then((r) => r.data),
+    // The screen shows its own sentence for a lost race (the picker's onError), not the app-wide toast.
+    meta: { localErrorToast: true },
+    // Success or error (a 409 means the row is stale): reload both lists.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ["collections", "follow-up"] });
+      void qc.invalidateQueries({ queryKey: ["invoices"] });
+    },
   });
 }

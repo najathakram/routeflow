@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import type { AxiosInstance } from "axios";
+import type { StatementOptions } from "@routeflow/types";
 import { Printer } from "lucide-react";
 import { Button, useToast } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
@@ -93,7 +94,16 @@ export function StatementPrintControl({
   );
 }
 
-export function StatementPrintButton({ customerId }: { customerId: string }) {
-  const getUrl = React.useCallback(() => fetchAccountStatementPdfUrl(customerId), [customerId]);
+export function StatementPrintButton({
+  customerId,
+  options,
+}: {
+  customerId: string;
+  options?: StatementOptions;
+}) {
+  const getUrl = React.useCallback(
+    () => fetchAccountStatementPdfUrl(customerId, options),
+    [customerId, options],
+  );
   return <StatementPrintControl getUrl={getUrl} client={apiClient} />;
 }

@@ -50,6 +50,7 @@ const FILES: Record<string, Role> = {
   "messaging/providers/email-notification-template.ts": "layout",
   "messaging/staff-order-email.ts": "layout",
   "orders/counter-sale/day-close/z-report-email.ts": "layout",
+  "refunds/refunds.service.ts": "layout", // SA-1552 PR3a: the admin payout notice
   // Hand the finished mail to a provider
   "billing/billing-notification.service.ts": "transport",
   "customers/customers.service.ts": "transport",

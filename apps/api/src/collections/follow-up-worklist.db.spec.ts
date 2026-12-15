@@ -53,6 +53,7 @@ describeDb(
     });
 
     async function cleanup(tenantId: string): Promise<void> {
+      await prisma.collectionEntry.deleteMany({ where: { tenantId } });
       await prisma.invoicePayment.deleteMany({ where: { tenantId } });
       await prisma.invoice.deleteMany({ where: { tenantId } });
       await prisma.customer.deleteMany({ where: { tenantId } });
@@ -133,6 +134,51 @@ describeDb(
       expect(page.rows[0]).toMatchObject({ invoiceId: id, balanceDue: 60, daysOverdue: 10 });
       expect(page.batch).toBe(10);
       expect(page.hasMore).toBe(false);
+    });
+
+    it("W-1986: the row carries the latest CONTACT (when, who, channel); another tenant's contact and no contact read null", async () => {
+      const s = await seedTenant("lastcontact");
+      const other = await seedTenant("lastcontact-other");
+      await seedInvoice(s, { key: "lc", total: 100, due: "2026-11-25" });
+      const user = await prisma.user.findFirstOrThrow({ where: { tenantId: s.tenantId } });
+      const entry = (
+        t: { tenantId: string; customerId: string },
+        channel: "CALL" | "EMAIL",
+        at: string,
+      ) =>
+        prisma.collectionEntry.create({
+          data: {
+            tenantId: t.tenantId,
+            customerId: t.customerId,
+            kind: "CONTACT",
+            channel,
+            userId: user.id,
+            createdAt: new Date(at),
+          },
+        });
+      const read = () =>
+        followUpWorklist({ db: prisma, policies, tenantContext: null }, s.tenantId, { now: NOW });
+      expect((await read()).rows[0].lastContact).toBeNull();
+      // A stray entry stamped with ANOTHER tenant's id on THIS tenant's customer must not count (the tenantId filter).
+      await entry(
+        { tenantId: other.tenantId, customerId: s.customerId },
+        "CALL",
+        "2026-12-04T09:00:00.000Z",
+      );
+      expect((await read()).rows[0].lastContact).toBeNull();
+      await entry(s, "CALL", "2026-12-01T09:00:00.000Z");
+      await entry(s, "EMAIL", "2026-12-04T09:00:00.000Z");
+      expect((await read()).rows[0].lastContact).toEqual({
+        at: "2026-12-04T09:00:00.000Z",
+        by: user.username,
+        byId: user.id,
+        channel: "EMAIL",
+      });
+      // Same instant: the larger id wins, so a re-read never flips.
+      const a = await entry(s, "CALL", "2026-12-05T09:00:00.000Z");
+      const b = await entry(s, "EMAIL", "2026-12-05T09:00:00.000Z");
+      const winner = a.id > b.id ? a : b;
+      expect((await read()).rows[0].lastContact?.channel).toBe(winner.channel);
     });
 
     it("priority: 90+ before 31-60, then higher balance, then dueDate, then id", async () => {

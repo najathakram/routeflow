@@ -131,10 +131,10 @@ describe("judgeCreditPoint at order.create", () => {
 
     expect(d.logger.warn).toHaveBeenCalledTimes(1);
     const line = d.logger.warn.mock.calls[0][0] as string;
-    expect(line).toContain("would DENY a new order (dark)");
+    expect(line).toContain("over the limit at order.create");
     expect(line).toContain(`tenant=${TENANT}`);
     expect(line).toContain(`customer=${CUSTOMER}`);
-    expect(line).toContain("exposure=100.01");
+    expect(line).toContain("counted=100.01");
     expect(line).toContain("limit=100");
   });
 

@@ -604,6 +604,8 @@ export const API_ERROR_CODES = {
   INVENTORY_LEDGER_GAP: "INVENTORY_LEDGER_GAP",
   /** W-1483 P3 (SA-1540 §3.3): a replay reached a LANDED_COST row at stock <= 0; refused, nothing written. */
   LANDED_COST_UNPLACEABLE: "LANDED_COST_UNPLACEABLE",
+  /** W-1483 P4b-2 (SA-1540 A3 D4): a PO edit or bill reversal while a charge on the PO is posted to stock. "Void the charge first." */
+  PO_HAS_POSTED_CHARGES: "PO_HAS_POSTED_CHARGES",
   /** B297 PR5: a money-bearing edit to a line whose regulated SALE rows sit in a LOCKED filing period. */
   FILED_PERIOD_LOCKED: "FILED_PERIOD_LOCKED",
   /** B297 PR5: the last-line ledger guard: a row would be booked into a LOCKED filing's period. */
@@ -934,6 +936,23 @@ export const API_ERROR_CODES = {
    * again. Every other field still saves. Nothing written.
    */
   KEPT_CREDIT_AMOUNT_LOCKED: "KEPT_CREDIT_AMOUNT_LOCKED",
+  /**
+   * SA-1552 PR1 (customer credit refund writer): 400 when the request itself is wrong (`reason` names the field: AMOUNT,
+   * AMOUNT_ABOVE_CREDIT, REASON, REFERENCE, TENDER, KEY). Nothing written.
+   */
+  REFUND_REQUEST_INVALID: "REFUND_REQUEST_INVALID",
+  /**
+   * SA-1552 PR1: 409, this credit cannot be paid out (void, expired, frozen, not confirmed, or the refund was already
+   * decided). The refusals that already have a code (walk-in, unpaid invoice) keep it. Nothing written.
+   */
+  REFUND_NOT_AVAILABLE: "REFUND_NOT_AVAILABLE",
+  /**
+   * SA-1552 PR1: 409, the credit holds less than the payout asks (it was spent, or paid out, after the request). On an
+   * approval the row stays REQUESTED. Nothing written.
+   */
+  REFUND_CREDIT_CHANGED: "REFUND_CREDIT_CHANGED",
+  REFUND_REGISTER_UNKNOWN: "REFUND_REGISTER_UNKNOWN",
+  REFUND_NOT_PERMITTED: "REFUND_NOT_PERMITTED",
   /**
    * W-1899: PATCH /invoices/:id/payments/:paymentId, 409: status VOID was sent together with a changed amount, method
    * or any other edit field. Void and edit are separate. Nothing written.

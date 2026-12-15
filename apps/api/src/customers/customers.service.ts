@@ -9,7 +9,7 @@ import {
 } from "../buyer/link-state";
 import { restoredUsernameFor } from "./restore-username";
 import { resumeSchedulesOnRestore } from "../recurring-invoices/recurring-schedule";
-import { buildAccountStatement } from "./account-statement";
+import { buildAccountStatement, recentRefundsOf } from "./account-statement";
 import { buildMyStatement, buildOperatorStatement } from "./customer-statement";
 import {
   BadRequestException,
@@ -102,6 +102,14 @@ import { UserRole } from "@prisma/client";
 import { MeterService, MeterReading } from "../billing/meter.service";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
+import { EntitlementsService } from "../billing/entitlements.service";
+import { PolicyService } from "../policy/policy.service";
+import {
+  creditCountedOf,
+  creditSiteActs,
+  judgeCreditAt,
+  resolveCreditModeIfWired,
+} from "../orders/credit-sites";
 import { buildPlanGateBody, PlanGateUpgrade } from "../billing/plan-gate";
 import { EmailService } from "../email/email.service";
 import { addressStateFields } from "./address-state";
@@ -121,6 +129,7 @@ import { lockInvoiceRowsInOrder } from "../regulated/ledger-locks";
 import { advancePaymentData } from "./advance-payment-data";
 import { isLicenceExpired, licenceZone } from "../authorizations/licence-validity";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
+import { repointCustomerRefundsInTx } from "../refunds/refund-writer";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -145,6 +154,9 @@ export class CustomersService {
     private readonly ledger: RegulatedLedgerService,
     private readonly email: EmailService,
     @Optional() private readonly audit?: AuditService,
+    /** W-1963 C2: the credit mode, so a merge that takes the kept customer over the limit is recorded (never refused). */
+    @Optional() private readonly policies?: PolicyService,
+    @Optional() private readonly entitlements?: EntitlementsService,
   ) {}
 
   /**
@@ -968,6 +980,12 @@ export class CustomersService {
     return buildAccountStatement(this.prisma, await this.findCustomerOrThrow(customerId), opts);
   }
 
+  /** PR5: the buyer portal's statement lines of refunds (no staff name), the same 30-day read as the account statement. */
+  async getRecentRefunds(customerId: string, now = new Date()) {
+    const customer = await this.findCustomerOrThrow(customerId);
+    return recentRefundsOf(this.prisma, customer, now, await tenantTimeZone(this.prisma));
+  }
+
   // ─── Advance payments ──────────────────────────────────────────────────────
 
   async createAdvancePayment(
@@ -1713,6 +1731,15 @@ export class CustomersService {
     // B330: rank a licence by the one validity rule (the printed day in THIS business's zone).
     const licenceNow = new Date();
     const zone = await licenceZone(this.prisma, primary.tenantId);
+    const creditCheck = await resolveCreditModeIfWired(
+      {
+        prisma: this.prisma,
+        entitlements: this.entitlements,
+        logger: this.logger,
+        policies: this.policies,
+      },
+      primary.tenantId,
+    );
 
     try {
       return await this.prisma.tenantTransaction(
@@ -1723,18 +1750,38 @@ export class CustomersService {
           // NULL-safe tenant filter (SA-900): a SUPER_ADMIN merge runs with no tenant and must still lock the Returns.
           const tenantId = this.prisma.getTenantId() ?? null;
           await tx.$queryRaw`SELECT id FROM "Return" WHERE "customerId" IN (${primaryId}, ${secondaryId}) AND (${tenantId}::text IS NULL OR "tenantId" = ${tenantId}) ORDER BY id FOR UPDATE`;
+          const movedIn =
+            creditCheck && creditSiteActs("customer.merge", creditCheck)
+              ? await creditCountedOf(tx, secondaryId)
+              : 0; // W-1963 C2: before the move
           // Move orders FIRST, then invoices (SA-218, house lock order: Order before Invoice).
           // Invoices first was an Invoice → Order edge: 40P01 against any Order → Invoice writer.
           await tx.order.updateMany({
             where: { customerId: secondaryId },
             data: { customerId: primaryId },
           });
+          // SA-1552: refund rows lock before notes and advances, the refund writer's order.
+          await repointCustomerRefundsInTx(tx, tenantId, secondaryId, primaryId);
 
           // Move invoices
           await tx.invoice.updateMany({
             where: { customerId: secondaryId },
             data: { customerId: primaryId },
           });
+
+          if (creditCheck) {
+            await judgeCreditAt(
+              "customer.merge",
+              { db: tx, check: creditCheck, logger: this.logger, tenantId, record: true },
+              {
+                customerId: primaryId,
+                projectedTotal: movedIn,
+                moved: true,
+                ref: secondaryId,
+                entity: { type: "Customer", id: primaryId },
+              },
+            );
+          }
 
           // Move estimates
           await tx.estimate.updateMany({

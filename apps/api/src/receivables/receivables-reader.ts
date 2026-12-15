@@ -35,7 +35,8 @@ import { CONFIRMED_STATUS } from "../invoices/payment-predicates";
  * - The balance is `confirmedBalance` (clamped at 0); every total is `summarizeReceivables` in `@routeflow/pricing`.
  * - `now` and `zone` are captured once and bound; SQL never calls `NOW()`. Buckets are on the tenant's day.
  * - Kind follows the invoice status only: SENT / VIEWED / PARTIAL / OVERDUE are OWED; a DRAFT on a DELIVERED or REFUSED
- *   order is DELIVERED_NOT_INVOICED (the SA-1164 `RECEIVABLE_DRAFT_WHERE` set); every other DRAFT is OTHER_DRAFT.
+ *   order, or with no order and `sentAt` set (issued, then reopened or unvoided, W-1552), is DELIVERED_NOT_INVOICED (the
+ *   SA-1164 `RECEIVABLE_DRAFT_WHERE` set); every other DRAFT is OTHER_DRAFT.
  * - PENDING and DRAFT payments never lower a balance. Unapplied credit is never subtracted (SA-1197): it is its own
  *   read (`customers/available-credit.ts`), shown beside. `invoices/credit-exposure.ts` keeps its own basis (owner 11-30).
  * - `db` may be a transaction client, so a caller can read this and the credit in one snapshot.
@@ -101,6 +102,7 @@ interface SqlRow {
   customerId: string;
   status: string;
   orderStatus: string | null;
+  orderId: string | null;
   total: string;
   confirmedPaid: string;
   dueDate: Date | null;
@@ -128,7 +130,7 @@ export function receivablesSql(
   order: ReceivablesScope["order"] = "due",
 ): Prisma.Sql {
   return Prisma.sql`SELECT "i"."id" AS "id", "i"."invoiceNumber" AS "invoiceNumber", "i"."customerId" AS "customerId",
-      "i"."status"::text AS "status", "o"."status"::text AS "orderStatus",
+      "i"."status"::text AS "status", "o"."status"::text AS "orderStatus", "i"."orderId" AS "orderId",
       "i"."total"::text AS "total", (${confirmedPaidSql("i")})::text AS "confirmedPaid",
       "i"."dueDate" AS "dueDate", "i"."issueDate" AS "issueDate", "i"."sentAt" AS "sentAt",
       "i"."depositPercent"::text AS "depositPercent", "i"."depositDueDate" AS "depositDueDate",
@@ -173,8 +175,8 @@ export function receivablesAtCut(at: Date, zone: string | null): ReceivablesAtCu
  * W-1475 S1 (SA-B B1, spec §5): the historical body, what was owed at the end of the statement's day. Same columns and
  * order as `receivablesSql`, so the one mapper reads both. Issued on or before the day; a VOID invoice is out at every
  * date (A2); WRITTEN_OFF is open until `writtenOffAt`, out at every date when it has none (A3); a DRAFT only on a
- * post-delivery order (the `RECEIVABLE_DRAFT_WHERE` set; another draft never was a receivable); paid at `at` is
- * `confirmedPaidAtSql`; today's total (A4). Tenant-bound on the invoice and the order join, every value bound, no `NOW()`.
+ * post-delivery order or with no order and `sentAt` set (the `RECEIVABLE_DRAFT_WHERE` set; another draft never was a
+ * receivable); paid at `at` is `confirmedPaidAtSql`; today's total (A4). Tenant-bound on the invoice and the order join, every value bound, no `NOW()`.
  */
 export function receivablesAtSql(
   tenantId: string,
@@ -186,7 +188,7 @@ export function receivablesAtSql(
   const t = Prisma.sql`${cut.at.toISOString()}::timestamp`;
   const paid = confirmedPaidAtSql("i", cut);
   return Prisma.sql`SELECT "i"."id" AS "id", "i"."invoiceNumber" AS "invoiceNumber", "i"."customerId" AS "customerId",
-      "i"."status"::text AS "status", "o"."status"::text AS "orderStatus",
+      "i"."status"::text AS "status", "o"."status"::text AS "orderStatus", "i"."orderId" AS "orderId",
       "i"."total"::text AS "total", (${paid})::text AS "confirmedPaid",
       "i"."dueDate" AS "dueDate", "i"."issueDate" AS "issueDate", "i"."sentAt" AS "sentAt",
       "i"."depositPercent"::text AS "depositPercent", "i"."depositDueDate" AS "depositDueDate",
@@ -198,7 +200,8 @@ export function receivablesAtSql(
       AND "i"."issueDate" < ${cut.issuedBefore.toISOString()}::timestamp
       AND ("i"."status" IN (${statusIn(AT_OWED_STATUSES)})
         OR ("i"."status" = ${InvoiceStatus.WRITTEN_OFF}::"InvoiceStatus" AND "i"."writtenOffAt" >= ${t})
-        OR ("i"."status" = ${InvoiceStatus.DRAFT}::"InvoiceStatus" AND "o"."status"::text IN (${Prisma.join([...POST_DELIVERY])})))
+        OR ("i"."status" = ${InvoiceStatus.DRAFT}::"InvoiceStatus" AND ("o"."status"::text IN (${Prisma.join([...POST_DELIVERY])})
+          OR ("i"."orderId" IS NULL AND "i"."sentAt" IS NOT NULL))))
       ${customerIds ? Prisma.sql`AND "i"."customerId" = ANY(${[...customerIds]}::text[])` : Prisma.empty}
       AND "i"."total" - ${paid} > 0.005
     ORDER BY "i"."customerId", "i"."dueDate" ASC NULLS FIRST, "i"."id"`;
@@ -214,12 +217,14 @@ const money = (v: string | null, field: string, id: string): number => {
 /** Which body a row came from: `at` reads PAID and WRITTEN_OFF as owed then, and never an OTHER_DRAFT. */
 export type ReceivablesBody = "today" | "at";
 
-function kindOf(status: string, orderStatus: string | null, body: ReceivablesBody): ReceivableKind {
+function kindOf(r: SqlRow, body: ReceivablesBody): ReceivableKind {
+  const { status, orderStatus } = r;
   if (OWED_STATUSES.includes(status)) return "OWED";
   if (body === "at" && (status === InvoiceStatus.PAID || status === InvoiceStatus.WRITTEN_OFF))
     return "OWED";
   if (status === InvoiceStatus.DRAFT) {
     if (orderStatus && POST_DELIVERY.includes(orderStatus)) return "DELIVERED_NOT_INVOICED";
+    if (r.orderId == null && r.sentAt != null) return "DELIVERED_NOT_INVOICED"; // W-1552: issued, then back to DRAFT
     if (body === "today") return "OTHER_DRAFT";
   }
   throw new Error(`receivables: status ${status} is not read`);
@@ -232,7 +237,7 @@ export function toReceivableRow(
   intervalDays: number,
   body: ReceivablesBody = "today",
 ): ReceivableRow {
-  const kind = kindOf(r.status, r.orderStatus, body);
+  const kind = kindOf(r, body);
   const total = money(r.total, "total", r.id);
   const confirmedPaid = money(r.confirmedPaid, "confirmedPaid", r.id);
   const daysPastDue = daysLateOn(todayDay, r.dueDate);

@@ -46,9 +46,14 @@ describe("po charge writer sites", () => {
   it("C3: each charge write takes the PurchaseOrder row lock first, and ROW_LOCK_ORDER names PurchaseOrder", () => {
     expect(ROW_LOCK_ORDER).toContain("PurchaseOrder");
     const src = strip(read("inventory.service.ts"));
-    for (const fn of ["async createPoCharge", "async voidPoCharge"]) {
+    // W-1483 P4b-3: Post and void run through `chargeTx`, which takes the lock (after the bill row).
+    for (const fn of ["async createPoCharge", "private chargeTx"]) {
       const body = src.slice(src.indexOf(fn), src.indexOf(fn) + 1500);
       expect(body.indexOf("lockPurchaseOrder(")).toBeGreaterThan(-1);
+    }
+    for (const fn of ["voidPoCharge(", "postPoCharge("]) {
+      const at = src.indexOf(`${fn}poId: string`);
+      expect(src.slice(at, at + 300)).toContain("this.chargeTx(");
     }
   });
 

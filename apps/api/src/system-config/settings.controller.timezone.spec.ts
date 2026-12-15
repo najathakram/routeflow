@@ -83,6 +83,7 @@ describe("GET /settings: tenant timezone (SA-738, one resolver)", () => {
       invoicePayment: prisma.invoicePayment,
       return: prisma.return,
       creditNote: prisma.creditNote,
+      customerRefund: { findMany: jest.fn().mockResolvedValue([]) },
     }));
     prisma.creditNote.findMany.mockResolvedValue([]);
     prisma.order.findMany.mockResolvedValue([]);

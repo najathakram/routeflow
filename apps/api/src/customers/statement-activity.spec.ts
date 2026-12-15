@@ -319,9 +319,10 @@ describe("activityEvents: the tie-out opening + activity = closing", () => {
     const today = statement(invoices, "2026-11-01", "2026-12-01", { current: true });
     expect(footed(today.ledger)).toBe(true);
     expect(today.ledger).toMatchObject({ opening: 40, closing: 0 });
-    expect(today.events.filter((e) => e.kind === "written_off")).toEqual([
+    expect(today.events.filter((e) => e.kind === "marked_paid")).toEqual([
       expect.objectContaining({ amount: 40, day: "2026-12-01" }),
     ]);
+    expect(today.events.some((e) => e.kind === "written_off")).toBe(false);
     // a past period reads it as the historical body does: still owed
     expect(statement(invoices, "2026-11-01", "2026-11-30").ledger.closing).toBe(40);
   });

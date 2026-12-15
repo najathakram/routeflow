@@ -7,7 +7,7 @@ import {
   type AuditEvent,
 } from "./audit-event";
 import { AUDIT_REASON_MAX } from "./audit-event-registry";
-import { SECRET_KEYS } from "../system-config/system-config.service";
+import { SECRET_KEYS } from "../system-config/secret-keys";
 
 /**
  * W-1504 PR-1 (R1, R2; T1, T2): `writeAuditEvent` is the one writer of the v1 audit envelope. It writes exactly one
@@ -190,7 +190,7 @@ describe("writeAuditEvent: refusals write nothing (T1, R2; L-202 no fail-open)",
     await refused(
       {
         tenantId: "t-acme",
-        action: "refund.requested", // still reserved for SA-1552 (W-1503 K2a flipped payment.recorded-by-support)
+        action: "refund.voided", // still reserved (SA-1552 row 39; PR1 flipped requested, decided and paid)
         entity: { type: "payment", id: "p-1" },
         actor: staff,
         before: null,
@@ -342,6 +342,26 @@ describe("writeAuditEvent: a secret setting records only that it changed", () =>
       expect(JSON.stringify(data)).not.toMatch(/old-v|new-v/);
     },
   );
+
+  it.each([...SECRET_KEYS])("entity id %s: extra carries no value either", async (key) => {
+    const { tx, create } = fakeTx();
+    await writeAuditEvent(
+      tx,
+      settings({
+        entity: { type: "SystemConfig", id: key },
+        before: { value: "old-v" },
+        after: { value: "new-v" },
+        extra: { note: "extra-v", nested: { deep: "extra-v" } },
+      }),
+    );
+    expect(JSON.stringify(written(create))).not.toMatch(/extra-v/);
+  });
+
+  it("an ordinary setting keeps its extra", async () => {
+    const { tx, create } = fakeTx();
+    await writeAuditEvent(tx, settings({ extra: { note: "kept" } }));
+    expect(written(create).meta).toMatchObject({ extra: { note: "kept" } });
+  });
 
   it("an ordinary setting keeps its before and after values", async () => {
     const { tx, create } = fakeTx();

@@ -118,6 +118,8 @@ describe("dayCloseWindowIsEmpty", () => {
     notAtTill: 0,
   };
   it("is true only when nothing happened", () => {
+    expect(dayCloseWindowIsEmpty({ ...empty, creditPayoutCash: 50 })).toBe(false);
+    expect(dayCloseWindowIsEmpty({ ...empty, creditPayoutCash: 0 })).toBe(true);
     expect(dayCloseWindowIsEmpty(empty)).toBe(true);
     expect(dayCloseWindowIsEmpty({ ...empty, salesCount: 1 })).toBe(false);
     expect(
@@ -199,6 +201,29 @@ describe("dayCloseZSections (SA-750r3 §4 order)", () => {
     expect(z.groups[0].rows[2]).toMatchObject({ label: "Expected cash", bold: true });
     expect(z).not.toHaveProperty("notTakenAtTill");
     expect(z.refundsTenderKnown).toBe(true);
+  });
+  it("a 50.00 CASH credit payout keeps Cash from sales at the cash taken and gets its own row (SA-1552)", () => {
+    const z = dayCloseZSections({
+      ...input,
+      openingFloat: 1000,
+      expectedCash: 1150,
+      totals: {
+        ...input.totals,
+        moneyIn: { cash: 200, card: 0, check: 0, other: 0, total: 200 },
+        refunds: { cash: 0, card: 0, check: 0, other: 0, total: 0, tenderKnown: true },
+        creditPayoutCash: 50,
+      },
+    });
+    const rows = z.groups[0].rows;
+    expect(rows.find((r) => r.label === "Cash from sales")?.amount).toBe(200);
+    expect(rows.find((r) => r.label === "Credit paid out (cash)")?.amount).toBe(50);
+  });
+  it("a stored close without creditPayoutCash reads exactly as before: no payout row, same Cash from sales", () => {
+    const rows = dayCloseZSections(input).groups[0].rows;
+    expect(rows.some((r) => r.label === "Credit paid out (cash)")).toBe(false);
+    expect(rows.find((r) => r.label === "Cash from sales")?.amount).toBe(
+      dayCloseCashFromSales(input.expectedCash, input.openingFloat, 15),
+    );
   });
   it("every row is present at zero, over/even verdicts, and a close without handOver is 'never recorded' (null), not zero", () => {
     const zero = {

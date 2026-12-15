@@ -86,7 +86,19 @@ describe("mergeCustomers — Order rows before Invoice rows (SA-218 (1), #2116)"
       expect(ops.indexOf("order.updateMany")).toBeLessThan(ops.indexOf("invoice.updateMany"));
       // Nothing else moved: invoices, then estimates and credit notes, exactly as before the swap.
       const moves = ops.filter((op) => op.endsWith(".updateMany")).map((op) => op.split(".")[0]);
-      expect(moves.slice(0, 4)).toEqual(["order", "invoice", "estimate", "creditNote"]);
+      // SA-1552 PR1: the customer's refund rows move right after the orders (before any note, the refund writer's order).
+      expect(moves.slice(0, 5)).toEqual([
+        "order",
+        "customerRefund",
+        "invoice",
+        "estimate",
+        "creditNote",
+      ]);
+      // SA-1552 PR1: the refund rows move to the primary too (tenant-scoped when the merge has a tenant).
+      expect(log.find((e) => e.op === "customerRefund.updateMany")?.args).toEqual({
+        where: { customerId: SECONDARY.id, ...(tenant ? { tenantId: tenant } : {}) },
+        data: { customerId: PRIMARY.id },
+      });
       // Every move re-points secondary → primary (the swap changed the order, not the writes).
       for (const model of ["order", "invoice"]) {
         expect(log.find((e) => e.op === `${model}.updateMany`)?.args).toEqual({

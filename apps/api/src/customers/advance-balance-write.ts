@@ -36,7 +36,10 @@ export type AdvanceCreditAudit = AdvanceAudit & {
   action: "customer-credit.released" | "customer-credit.recredited";
 };
 type CreditAction =
-  AdvanceCreditAudit["action"] | "customer-credit.applied" | "customer-credit.reversed";
+  | AdvanceCreditAudit["action"]
+  | "customer-credit.applied"
+  | "customer-credit.reversed"
+  | "customer-credit.refunded";
 
 /** The refs of a driver's at-door over-collection advance (`RUN:<runId>:STOP:<stopId>`). */
 export const runStopRefs = (
@@ -186,7 +189,8 @@ export async function debitAdvanceBalanceInTx(
   tx: any,
   advanceId: string,
   amount: number,
-  audit: AdvanceAudit,
+  /** `action`: a payout to the customer names itself (SA-1552 PR3a); the default is `customer-credit.applied`. */
+  audit: AdvanceAudit & { action?: "customer-credit.refunded" },
 ): Promise<number> {
   const amt = roundMoney(amount);
   const before = await lockedBalance(tx, advanceId);
@@ -205,7 +209,7 @@ export async function debitAdvanceBalanceInTx(
       message: `Advance ${advanceId} comes from a payment that is not confirmed, so it cannot be spent. Nothing was applied.`,
     });
   }
-  await auditAdvance(tx, "customer-credit.applied", advanceId, before, audit);
+  await auditAdvance(tx, audit.action ?? "customer-credit.applied", advanceId, before, audit);
   return amt;
 }
 

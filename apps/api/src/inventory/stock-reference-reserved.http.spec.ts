@@ -5,6 +5,7 @@ import { type CanActivate, type ExecutionContext, type INestApplication } from "
 import { Test } from "@nestjs/testing";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
+import { AddonGuard } from "../billing/addon.guard";
 import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { buildGlobalValidationPipe } from "../common/global-validation-pipe";
 import { listenOnLoopback } from "../common/testing/listen-loopback";
@@ -53,6 +54,8 @@ describe("a reserved stock reference over HTTP (B640)", () => {
       .overrideGuard(RolesGuard)
       .useValue({ canActivate: () => true })
       .overrideGuard(PlanFlagGuard)
+      .useValue({ canActivate: () => true })
+      .overrideGuard(AddonGuard)
       .useValue({ canActivate: () => true })
       .compile();
     app = moduleRef.createNestApplication({ logger: false });

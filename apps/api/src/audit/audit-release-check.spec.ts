@@ -11,7 +11,7 @@ describe("audit release check (T25)", () => {
     const { lines, missing } = auditReleaseReport([]);
     expect(lines.map((l) => l.id)).toEqual(live.map(([id]) => id));
     expect(missing).toEqual(live.map(([id]) => id));
-    expect(lines.some((l) => l.id === "refund.requested")).toBe(false); // reserved for SA-1552
+    expect(lines.some((l) => l.id === "refund.voided")).toBe(false); // reserved (row 39)
   });
 
   it("one row per live action: nothing missing", () => {

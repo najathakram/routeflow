@@ -185,7 +185,7 @@ describe("SA-1208 D7: one available-credit figure ($300 note + $200 advance)", (
     const prisma = arrange(NOTE_300_ADVANCE_200);
     const stmt = await buildAccountStatement(
       prisma as any,
-      { id: CUSTOMER, businessName: "Acme Corp" },
+      { id: CUSTOMER, businessName: "Acme Corp", tenantId: "t-acme" },
       { staff: false, now: NOW },
     );
     expect(stmt.creditAvailable).toBe(500);
@@ -243,7 +243,7 @@ describe("SA-1208 D7: credit stays one customer's and one tenant's", () => {
   it("the account statement never counts another customer's or another tenant's credit", async () => {
     const stmt = await buildAccountStatement(
       arrange(world) as any,
-      { id: CUSTOMER, businessName: "Acme Corp" },
+      { id: CUSTOMER, businessName: "Acme Corp", tenantId: "t-acme" },
       { staff: false, now: NOW },
     );
     expect(stmt.creditAvailable).toBe(500);
@@ -388,7 +388,7 @@ describe("B839 read half: an advance counts only with no source or a PAID source
   const accountOf = (rows: Parameters<typeof arrange>[0]) =>
     buildAccountStatement(
       arrange(rows) as any,
-      { id: CUSTOMER, businessName: "Acme Corp" },
+      { id: CUSTOMER, businessName: "Acme Corp", tenantId: "t-acme" },
       { staff: false, now: NOW },
     );
 
@@ -507,7 +507,7 @@ describe("SA-1214 A1: the account statement keeps credit on its own row", () => 
     prisma.invoice.findMany.mockResolvedValue([OPEN]);
     return buildAccountStatement(
       prisma as any,
-      { id: CUSTOMER, businessName: "Acme Corp" },
+      { id: CUSTOMER, businessName: "Acme Corp", tenantId: "t-acme" },
       { staff, now: NOW },
     );
   };

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { renderWithProviders, screen, fireEvent, within } from "@/test-utils/render";
+import { renderWithProviders, screen, fireEvent, within, cleanup } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
 import { FollowUpView, FOLLOW_UP_BATCH_KEY } from "./follow-up-view";
@@ -12,12 +12,18 @@ import { FollowUpView, FOLLOW_UP_BATCH_KEY } from "./follow-up-view";
  */
 const mockUseInvoices = jest.fn();
 const mockToast = jest.fn();
+const mockSendReminder = jest.fn();
 const mockReplace = jest.fn();
 let mockQuery = "";
 let mockRows: unknown[] = [];
 let mockTotal = 0;
 const modalProps = jest.fn();
 const mockUseWorklist = jest.fn();
+const mockRecord = jest.fn();
+const mockClearPromise = jest.fn();
+const mockOpenDispute = jest.fn();
+const mockResolveDispute = jest.fn();
+const mockSetCollector = jest.fn();
 let mockWorklist: { rows: unknown[]; batch: number; hasMore: boolean } = {
   rows: [],
   batch: 10,
@@ -46,19 +52,39 @@ jest.mock("@/lib/api/invoices", () => ({
     mockUsePayments(...args);
     return { data: { data: mockDrafts, meta: { total: mockDrafts.length } }, isLoading: false };
   },
-  useSendInvoiceReminder: () => ({ mutate: jest.fn(), isPending: false }),
+  useSendInvoiceReminder: () => ({ mutate: mockSendReminder, isPending: false }),
 }));
 jest.mock("@/lib/api/follow-up", () => ({
   useFollowUpWorklist: (...args: unknown[]) => {
     mockUseWorklist(...args);
     return { data: mockWorklist, isLoading: false };
   },
+  useRecordPromise: () => ({ mutate: mockRecord, isPending: false }),
+  useClearPromise: () => ({ mutate: mockClearPromise, isPending: false }),
+  useOpenDispute: () => ({ mutate: mockOpenDispute, isPending: false }),
+  useResolveDispute: () => ({ mutate: mockResolveDispute, isPending: false }),
+  useSetCollector: () => ({ mutate: mockSetCollector, isPending: false }),
+}));
+jest.mock("@/lib/api/users", () => ({
+  ...jest.requireActual("@/lib/api/users"),
+  useAllUsers: () => ({
+    data: [
+      { id: "s1", username: "pat", role: "OPERATOR", status: "ACTIVE" },
+      { id: "s2", username: "lee", role: "TENANT_ADMIN", status: "ACTIVE" },
+      { id: "s3", username: "old", role: "OPERATOR", status: "INACTIVE" },
+      { id: "d1", username: "dan", role: "DRIVER", status: "ACTIVE" },
+    ],
+  }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
   useCustomerAdvanceHistory: () => ({ data: mockAdvances, isLoading: false }),
 }));
-jest.mock("@/lib/tenant-timezone", () => ({ useTenantToday: () => "2026-12-05" }));
+jest.mock("@/lib/tenant-timezone", () => ({
+  ...jest.requireActual("@/lib/tenant-timezone"),
+  useTenantToday: () => "2026-12-05",
+  useTenantTimeZone: () => "UTC",
+}));
 jest.mock("@/components/CustomerRecordPaymentModal", () => ({
   CustomerRecordPaymentModal: (props: unknown) => {
     modalProps(props);
@@ -94,6 +120,8 @@ beforeEach(() => {
   mockRows = [];
   mockTotal = 0;
   mockUseWorklist.mockClear();
+  mockRecord.mockClear();
+  mockClearPromise.mockClear();
   mockWorklist = { rows: [], batch: 10, hasMore: false };
   mockAdvances = [];
   mockDrafts = [];
@@ -108,6 +136,8 @@ const wl = (id: string, customerId: string, extra: Record<string, unknown> = {})
   balanceDue: 60,
   pendingAmount: 0,
   daysOverdue: 10,
+  promise: null,
+  dispute: null,
   ...extra,
 });
 afterEach(() => seedSession(null));
@@ -211,6 +241,166 @@ describe("FollowUpView pending hint on the Overdue lens", () => {
     const r = screen.getByRole("row", { name: /INV-a/ });
     expect(within(r).getByText("$60.00")).toBeTruthy();
     expect(within(r).getByText("$25.50 pending")).toBeTruthy();
+  });
+});
+
+describe("FollowUpView promise to pay (W-1983)", () => {
+  const missed = { amount: 40, date: "2026-12-04", missed: true };
+  const open = (id = "a") => {
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: new RegExp(`INV-${id}`) });
+    fireEvent.click(within(r).getByRole("button", { name: `Promise to pay for INV-${id}` }));
+    return r;
+  };
+
+  it("shows the missed promise on the row with a way to clear it", () => {
+    mockWorklist = { rows: [wl("a", "c1", { promise: missed })], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(r).getByText("Promise missed: $40.00 for Dec 4, 2026")).toBeTruthy();
+    fireEvent.click(within(r).getByRole("button", { name: "Clear promise for INV-a" }));
+    expect(mockClearPromise).toHaveBeenCalledWith("a", expect.anything());
+  });
+
+  it("opens with Amount focused, saves the body, and Cancel closes", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    const r = open();
+    const toggle = within(r).getByRole("button", { name: "Promise to pay for INV-a" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement).toBe(within(r).getByLabelText("Amount"));
+    const date = within(r).getByLabelText("Pays by") as HTMLInputElement;
+    expect(date.min).toBe("2026-12-05");
+    expect(date.max).toBe("2027-12-05");
+    fireEvent.change(within(r).getByLabelText("Amount"), { target: { value: "25.5" } });
+    fireEvent.change(date, { target: { value: "2026-12-20" } });
+    fireEvent.click(within(r).getByRole("button", { name: "Save promise" }));
+    expect(mockRecord).toHaveBeenCalledWith(
+      { invoiceId: "a", amount: 25.5, date: "2026-12-20" },
+      expect.anything(),
+    );
+    fireEvent.click(within(r).getByRole("button", { name: "Cancel" }));
+    expect(within(r).queryByRole("button", { name: "Save promise" })).toBeNull();
+  });
+
+  it("a past day is refused at the field in plain words, nothing is sent", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    const r = open();
+    const field = within(r).getByLabelText("Pays by");
+    fireEvent.change(field, { target: { value: "2026-12-01" } });
+    fireEvent.submit(within(r).getByRole("button", { name: "Save promise" }).closest("form")!);
+    expect(within(r).getByRole("alert").textContent).toBe("Pick today or a later day.");
+    expect(field.getAttribute("aria-describedby")).toBe(within(r).getByRole("alert").id);
+    expect(mockRecord).not.toHaveBeenCalled();
+  });
+
+  it("warns, but does not refuse, an amount above what is owed", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    const r = open();
+    fireEvent.change(within(r).getByLabelText("Amount"), { target: { value: "6000" } });
+    expect(within(r).getByText("More than the $60.00 owed.")).toBeTruthy();
+  });
+
+  it("the Promised lens lists live promises from the worklist, with Change and Clear", () => {
+    mockQuery = "lens=promised";
+    mockWorklist = {
+      rows: [wl("a", "c1", { promise: { amount: 40, date: "2026-12-10", missed: false } })],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 10, promised: true }, true);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(r).getByText("Promised $40.00 for Dec 10, 2026")).toBeTruthy();
+    expect(within(r).getByRole("button", { name: "Clear promise for INV-a" })).toBeTruthy();
+    expect(within(r).getByRole("button", { name: "Promise to pay for INV-a" }).textContent).toBe(
+      "Change",
+    );
+  });
+});
+
+describe("FollowUpView disputes (W-1984)", () => {
+  const dispute = { reason: "Short shipped", openedAt: "2026-12-01T10:00:00.000Z", by: "pat" };
+
+  it("Dispute on an Overdue row asks for a reason and sends it", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    fireEvent.click(within(r).getByRole("button", { name: "Dispute INV-a" }));
+    expect(within(r).getByRole("button", { name: "Save dispute" }).hasAttribute("disabled")).toBe(
+      true,
+    );
+    fireEvent.change(within(r).getByLabelText("Reason"), { target: { value: " Short shipped " } });
+    fireEvent.click(within(r).getByRole("button", { name: "Save dispute" }));
+    expect(mockOpenDispute).toHaveBeenCalledWith(
+      { invoiceId: "a", reason: "Short shipped" },
+      expect.anything(),
+    );
+  });
+
+  it("a long reason is capped at a fixed width so the table does not widen", () => {
+    mockQuery = "lens=disputed";
+    mockWorklist = {
+      rows: [wl("a", "c1", { dispute: { ...dispute, reason: "x".repeat(100) } })],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const line = within(screen.getByRole("row", { name: /INV-a/ })).getByText(/^Disputed: x+/);
+    expect(line.className).toContain("max-w-[16rem]");
+    expect(line.className).toContain("truncate");
+    expect(line.getAttribute("title")).toContain("x".repeat(100));
+  });
+
+  it("the Disputed lens says so when it is empty", () => {
+    mockQuery = "lens=disputed";
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(screen.getByText("No open disputes.")).toBeTruthy();
+  });
+
+  it("the To collect lens shows a disputed invoice's line and offers no reminder for it", () => {
+    mockQuery = "lens=to-collect";
+    mockRows = [row("a", "c1", { dispute }), row("b", "c1")];
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const a = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(a).getByText("Disputed: Short shipped (pat, Dec 1, 2026)")).toBeTruthy();
+    expect(within(a).queryByRole("button", { name: /Send reminder/ })).toBeNull();
+    const b = screen.getByRole("row", { name: /INV-b/ });
+    expect(within(b).getByRole("button", { name: /Send reminder/ })).toBeTruthy();
+  });
+
+  it("Resolve says so plainly when it was already resolved", () => {
+    mockQuery = "lens=disputed";
+    mockWorklist = { rows: [wl("a", "c1", { dispute })], batch: 10, hasMore: false };
+    mockResolveDispute.mockImplementation((_v, opts) => opts.onSuccess({ resolved: false }));
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    fireEvent.click(within(r).getByRole("button", { name: "Resolve dispute for INV-a" }));
+    fireEvent.change(within(r).getByLabelText("Resolution note"), { target: { value: "ok" } });
+    fireEvent.click(within(r).getByRole("button", { name: "Save resolution" }));
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "This dispute was already resolved. Nothing changed.",
+    });
+    mockResolveDispute.mockReset();
+  });
+
+  it("the Disputed lens asks for disputed rows, shows the line and Resolve, and no reminder or chase", () => {
+    mockQuery = "lens=disputed";
+    mockWorklist = { rows: [wl("a", "c1", { dispute })], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 10, disputed: true }, true);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(r).getByText("Disputed: Short shipped (pat, Dec 1, 2026)")).toBeTruthy();
+    expect(within(r).queryByRole("button", { name: /Send reminder/ })).toBeNull();
+    expect(within(r).queryByRole("button", { name: "Dispute INV-a" })).toBeNull();
+    fireEvent.click(within(r).getByRole("button", { name: "Resolve dispute for INV-a" }));
+    fireEvent.change(within(r).getByLabelText("Resolution note"), {
+      target: { value: "Credit sent" },
+    });
+    fireEvent.click(within(r).getByRole("button", { name: "Save resolution" }));
+    expect(mockResolveDispute).toHaveBeenCalledWith(
+      { invoiceId: "a", note: "Credit sent" },
+      expect.anything(),
+    );
   });
 });
 
@@ -370,5 +560,198 @@ describe("FollowUpView Record payment (F-R4)", () => {
     expect(button.disabled).toBe(true);
     fireEvent.click(button);
     expect(modalProps).not.toHaveBeenCalled();
+  });
+});
+
+describe("FollowUpView collector (W-1985)", () => {
+  it("the filter lists All, Mine, Unassigned and eligible staff only, and writes the URL", () => {
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const filter = screen.getByLabelText("Collector:") as HTMLSelectElement;
+    expect([...filter.options].map((o) => o.text)).toEqual([
+      "All collectors",
+      "Mine",
+      "Unassigned",
+      "pat",
+      "lee",
+    ]);
+    fireEvent.change(filter, { target: { value: "me" } });
+    expect(mockReplace).toHaveBeenLastCalledWith(
+      expect.stringContaining("collector=me"),
+      expect.anything(),
+    );
+  });
+
+  it("collector=me in the URL asks the worklist for me; All sends nothing", () => {
+    mockQuery = "collector=me";
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 10, collector: "me" }, true);
+  });
+
+  it("the list lenses send it too", () => {
+    mockQuery = "lens=to-collect&collector=unassigned";
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(lastParams()).toEqual(
+      expect.objectContaining({ toCollect: true, collector: "unassigned" }),
+    );
+  });
+
+  it("each row shows its collector; picking another or Unassigned writes it", () => {
+    mockWorklist = {
+      rows: [wl("a", "c1", { collectorUserId: "s1" }), wl("b", "c2")],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const [first] = screen.getAllByLabelText("Collector for Customer c1") as HTMLSelectElement[];
+    expect(first.value).toBe("s1");
+    fireEvent.change(first, { target: { value: "s2" } });
+    expect(mockSetCollector.mock.calls.at(-1)?.[0]).toEqual({
+      customerId: "c1",
+      collectorUserId: "s2",
+    });
+    fireEvent.change(first, { target: { value: "" } });
+    expect(mockSetCollector.mock.calls.at(-1)?.[0]).toEqual({
+      customerId: "c1",
+      collectorUserId: null,
+    });
+    expect(
+      (screen.getAllByLabelText("Collector for Customer c2")[0] as HTMLSelectElement).value,
+    ).toBe("");
+  });
+
+  it("the row picker offers eligible staff only (no driver, no inactive) and a toast confirms a change", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const sel = screen.getAllByLabelText("Collector for Customer c1")[0] as HTMLSelectElement;
+    expect([...sel.options].map((o) => o.text)).toEqual(["Unassigned", "pat", "lee"]);
+    fireEvent.change(sel, { target: { value: "s2" } });
+    mockSetCollector.mock.calls.at(-1)?.[1].onSuccess();
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Collector set to lee.",
+      variant: "success",
+    });
+    fireEvent.change(sel, { target: { value: "" } });
+    mockSetCollector.mock.calls.at(-1)?.[1].onSuccess();
+    expect(mockToast).toHaveBeenLastCalledWith({ title: "Collector removed.", variant: "success" });
+  });
+
+  it("a lost race (409) shows the screen sentence, not the generic conflict text", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    fireEvent.change(screen.getAllByLabelText("Collector for Customer c1")[0], {
+      target: { value: "s2" },
+    });
+    mockSetCollector.mock.calls
+      .at(-1)?.[1]
+      .onError(Object.assign(new Error("x"), { response: { status: 409, data: {} } }));
+    expect(mockToast).toHaveBeenLastCalledWith({
+      title: "Someone else just changed this collector. The list is updated: pick again.",
+      variant: "error",
+    });
+  });
+
+  it("a collector no longer on the staff list reads Former staff", () => {
+    mockWorklist = {
+      rows: [wl("a", "c1", { collectorUserId: "gone" })],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const sel = screen.getAllByLabelText("Collector for Customer c1")[0] as HTMLSelectElement;
+    expect(sel.selectedOptions[0].text).toBe("Former staff");
+  });
+
+  it("a deactivated collector stays shown with (inactive)", () => {
+    mockWorklist = { rows: [wl("a", "c1", { collectorUserId: "s3" })], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const sel = screen.getAllByLabelText("Collector for Customer c1")[0] as HTMLSelectElement;
+    expect(sel.selectedOptions[0].text).toBe("old (inactive)");
+  });
+
+  describe("W-1986 duplicate outreach warning", () => {
+    // The clock reads 2026-12-05 09:00Z, which is the mocked tenant day.
+    const at = (iso: string) => `${iso}Z`;
+    beforeEach(() => {
+      jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-05T09:00:00Z"));
+    });
+    afterEach(() => jest.restoreAllMocks());
+    const sendBtn = () =>
+      within(screen.getByRole("row", { name: /INV-a/ })).getByRole("button", {
+        name: "Send reminder for INV-a",
+      });
+    const open = (lastContact: unknown) => {
+      mockSendReminder.mockClear();
+      mockWorklist = { rows: [wl("a", "c1", { lastContact })], batch: 10, hasMore: false };
+      renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+      fireEvent.click(sendBtn());
+    };
+    const line = () => screen.queryByRole("alert")?.textContent ?? null;
+
+    it("inside 3 days names who, when and the channel, and Contact anyway sends once", () => {
+      open({ at: at("2026-12-03T08:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
+      expect(screen.getByText("pat contacted this customer 2 days ago (email).")).toBeTruthy();
+      expect(mockSendReminder).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Contact anyway for INV-a" }));
+      expect(mockSendReminder).toHaveBeenCalledTimes(1);
+    });
+
+    it("focus goes to Cancel when the warning opens; Cancel sends nothing and returns focus to Send reminder", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "CALL" });
+      const cancel = screen.getByRole("button", { name: "Cancel reminder for INV-a" });
+      expect(document.activeElement).toBe(cancel);
+      fireEvent.click(cancel);
+      expect(mockSendReminder).not.toHaveBeenCalled();
+      expect(screen.queryByText(/contacted this customer/)).toBeNull();
+      expect(document.activeElement).toBe(sendBtn());
+    });
+
+    it("Escape acts as Cancel and returns focus to Send reminder", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "CALL" });
+      fireEvent.keyDown(screen.getByRole("button", { name: "Cancel reminder for INV-a" }), {
+        key: "Escape",
+      });
+      expect(mockSendReminder).not.toHaveBeenCalled();
+      expect(screen.queryByText(/contacted this customer/)).toBeNull();
+      expect(document.activeElement).toBe(sendBtn());
+    });
+
+    it("the words count tenant calendar days: 17:00 yesterday seen at 09:00 is 1 day ago, not today", () => {
+      open({ at: at("2026-12-04T17:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
+      expect(line()).toBe("pat contacted this customer 1 day ago (email).");
+    });
+
+    it("the same day reads today, with a non-email channel", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "SMS" });
+      expect(line()).toBe("pat contacted this customer today (text).");
+    });
+
+    it("your own contact reads You", () => {
+      open({
+        at: at("2026-12-05T02:00:00"),
+        by: "operator1",
+        byId: "user-operator",
+        channel: "VISIT",
+      });
+      expect(line()).toBe("You contacted this customer today (visit).");
+    });
+
+    it("a contact whose user is gone reads Former staff", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: null, byId: null, channel: "EMAIL" });
+      expect(line()).toBe("Former staff contacted this customer today (email).");
+    });
+
+    it("a contact with no channel names none", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: null });
+      expect(line()).toBe("pat contacted this customer today.");
+    });
+
+    it("72 hours or more, or never contacted, sends at once with no warning", () => {
+      open({ at: at("2026-12-02T08:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
+      expect(mockSendReminder).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText(/contacted this customer/)).toBeNull();
+      cleanup();
+      open(null);
+      expect(mockSendReminder).toHaveBeenCalledTimes(1);
+    });
   });
 });

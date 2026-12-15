@@ -196,6 +196,9 @@ function Summary({
         ]
       : []),
     row("store-credit-issued", "Store credit issued", s.storeCreditIssued.amount),
+    ...(s.creditPaidOutCash
+      ? [row("credit-paid-out", "Credit paid out (cash)", s.creditPaidOutCash)]
+      : []),
     row("net-collected", "Net collected", s.netCollected),
     row(
       "cash-expected",

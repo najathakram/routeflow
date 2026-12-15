@@ -191,6 +191,10 @@ async function main() {
       .filter(Boolean);
     const opUids = [m.adminUserId, m.ownerUserId].filter(Boolean);
 
+    // 0. Refunds: their FKs to everything below are RESTRICT
+    step("0. Refunds");
+    total += await del(pg, "CustomerRefund", "customerId", custIds, "refunds");
+
     // 1. Returns
     step("1. Returns");
     if (returnIds.length) {

@@ -451,7 +451,7 @@ describe("PKG-4 Change customer + Undo (F11, K6/K7)", () => {
     rerender(<CreateOrderModal isOpen onClose={onClose} />);
     expect(
       await screen.findByText(
-        "A credit note you picked is no longer available. Remove it and try again.",
+        "A credit memo you picked is no longer available. Remove it and try again.",
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText(/has expired/)).toBeNull(); // never the raw server text
@@ -471,7 +471,7 @@ describe("PKG-4 negative: an unrelated refusal is not mislabeled as a stale cred
     };
     rerender(<CreateOrderModal isOpen onClose={jest.fn()} />);
     await screen.findByRole("dialog"); // the refusal has been rendered by now; assert only what must NOT show
-    expect(screen.queryByText(/credit note you picked/i)).toBeNull();
+    expect(screen.queryByText(/credit memo you picked/i)).toBeNull();
   });
 });
 

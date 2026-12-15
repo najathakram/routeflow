@@ -244,6 +244,18 @@ export function AccountStatementPdfTemplate({
             ) : null}
           </>
         ) : null}
+        {m.refunds.length > 0 ? (
+          <>
+            <Text style={styles.sectionTitle}>Refunded in the last 30 days</Text>
+            {m.refunds.map((r, idx) => (
+              <Row key={r.key} idx={idx}>
+                <Text style={[styles.cellText, styles.colDate]}>{r.date}</Text>
+                <Text style={[styles.cellText, styles.colDescription]}>{r.what}</Text>
+                <Text style={[styles.cellTextRight, styles.colAmount]}>{r.amount}</Text>
+              </Row>
+            ))}
+          </>
+        ) : null}
 
         {m.credits.length > 0 ? (
           <>

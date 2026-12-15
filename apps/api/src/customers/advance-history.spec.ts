@@ -85,7 +85,7 @@ describe("B1397: the advance history lists every advance with an available flag"
     prisma.advancePayment.findMany.mockResolvedValue([sourced()]);
     sourceStatusIs("DRAFT");
     expect(await service.getAdvancePaymentHistory("cust-1")).toEqual([
-      { ...sourced(), available: false, unavailableReason: "pending" },
+      { ...sourced(), available: false, unavailableReason: "pending", refunds: [] },
     ]);
   });
 
@@ -123,7 +123,12 @@ describe("B1397: the advance history lists every advance with an available flag"
     sourceStatusIs("DRAFT");
     const rows = await service.getAdvancePaymentHistory("cust-1");
     expect(rows).toEqual([
-      { ...sourced("ap-spent", "pay-src", 0), available: false, unavailableReason: "pending" },
+      {
+        ...sourced("ap-spent", "pay-src", 0),
+        available: false,
+        unavailableReason: "pending",
+        refunds: [],
+      },
     ]);
   });
 
