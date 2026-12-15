@@ -1,5 +1,5 @@
 import { ForbiddenException } from "@nestjs/common";
-import { ChangeRequestStatus, UserRole } from "@prisma/client";
+import { ChangeRequestStatus, OrderReviewFlagKind, OrderStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { JwtPayload } from "../auth/jwt-payload.interface";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -96,5 +96,21 @@ export async function findAllOrdersImpl(
   ]);
 
   const rows = ordersFor(user, data); // customer-facing fields only for the customer
-  return { data: rows, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+  const meta = { total, page, limit, totalPages: Math.ceil(total / limit) };
+  // W-1963 C4: the review list also says how many standing orders the credit limit is holding as drafts (staff only).
+  if (!where.reviewFlags) return { data: rows, meta };
+  const heldForCredit = await prisma.forTenant().order.count({
+    where: {
+      templateId: { not: null },
+      status: OrderStatus.DRAFT,
+      reviewFlags: {
+        some: {
+          tenantId: where.reviewFlags.some.tenantId,
+          kind: OrderReviewFlagKind.CREDIT_BLOCKED,
+          resolvedAt: null,
+        },
+      },
+    },
+  });
+  return { data: rows, meta: { ...meta, heldForCredit } };
 }

@@ -103,6 +103,8 @@ export interface CreditSiteRow {
   off: CreditAct;
   watch: CreditAct;
   block: CreditAct;
+  /** The write judges an existing order's own total: re-read it (and its customer) under the lock, not the pre-lock read (W-2151). */
+  fresh?: true;
 }
 
 /** New credit under a chosen mode only: nothing stored and "off" are not judged (today: a new order is not checked). */
@@ -119,11 +121,14 @@ const CREDIT_MODES = ["unset", "off", "watch", "block"] as const;
 
 /**
  * One row per credit-taking or credit-leaving site that exists at this slice (a new site is a new row, never a new
- * guard call). Standing orders, reopen and Deliver again join in C4.
+ * guard call). Standing orders, reopen and Deliver again joined in C4.
  */
 export const CREDIT_SITES = {
   "order.create": { kind: "take", action: "order", ...NEW_CREDIT },
-  "order.promote": { kind: "take", action: "order", ...NEW_CREDIT },
+  "order.promote": { kind: "take", action: "order", fresh: true, ...NEW_CREDIT },
+  "standing.create": { kind: "take", action: "order", ...NEW_CREDIT },
+  "order.reopen": { kind: "take", action: "order", fresh: true, ...NEW_CREDIT },
+  "order.deliverAgain": { kind: "take", action: "delivery", fresh: true, ...NEW_CREDIT },
   "invoice.issue": { kind: "take", action: "invoice", ...NEW_CREDIT },
   "order.edit": { kind: "take", action: "edit", ...EDIT_CREDIT },
   "order.atDoorChange": { kind: "take", action: "edit", ...EDIT_CREDIT },
@@ -481,6 +486,22 @@ export async function assertCreditKeyCurrent(tx: any, orderId: string, customerI
   if (row && row.customerId !== customerId) throw concurrentUpdateConflict("CREDIT_CUSTOMER_MOVED");
 }
 
+/**
+ * A `fresh` site judges the order's total and customer as they are NOW, under the lock: an edit that committed between the
+ * pre-lock read and the lock is judged at its new total. A customer that moved means the lock guards the wrong key: the
+ * retryable conflict (the retry locks and judges the new one).
+ */
+async function freshFacts(db: any, site: CreditSiteName, facts: CreditFacts): Promise<CreditFacts> {
+  if (!siteRow(site).fresh || !facts.excludeOrderId) return facts;
+  const row = await db.order.findUnique({
+    where: { id: facts.excludeOrderId },
+    select: { customerId: true, total: true },
+  });
+  if (!row) return facts; // gone: the write's own claim answers it
+  if (row.customerId !== facts.customerId) throw concurrentUpdateConflict("CREDIT_CUSTOMER_MOVED");
+  return { ...facts, projectedTotal: roundMoney(Number(row.total)) };
+}
+
 /** Lock, then judge on the same transaction (L-301): the read that decides is taken after the lock, the write follows it. */
 export async function judgeCreditUnderLock(
   tx: any,
@@ -502,7 +523,7 @@ export async function judgeCreditUnderLock(
   await judgeCreditAt(
     site,
     { db: tx, check: ctx.check, logger: ctx.logger, tenantId: ctx.tenantId },
-    facts,
+    await freshFacts(tx, site, facts),
   );
 }
 
@@ -531,7 +552,11 @@ export async function underCreditSession<T>(
         waitMs: CREDIT_LOCK_WAIT_MS,
       },
       async () => {
-        await judgeCreditAt(site, { db, check, logger: deps.logger, tenantId }, facts);
+        await judgeCreditAt(
+          site,
+          { db, check, logger: deps.logger, tenantId },
+          await freshFacts(db, site, facts),
+        );
         return run();
       },
     );

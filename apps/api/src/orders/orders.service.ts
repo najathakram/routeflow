@@ -276,6 +276,7 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import { PromotionsService } from "../promotions/promotions.service";
 import { MessagingService } from "../messaging/messaging.service";
 import { updateStatusWithShipMarker } from "./order-ship-state";
+import { reopenCreditHold } from "./reopen-credit";
 import { assertStopDoneForOfficeDelivered } from "./office-delivered-route-stop";
 import {
   heldAtBookedFloor,
@@ -1909,10 +1910,12 @@ export class OrdersService implements OnApplicationBootstrap {
         channel: "STAFF", // a staff-only route; the principal below decides who may override
       }),
     );
+    const creditHold = await reopenCreditHold(this, order, target, user); // W-1963 C4: a take site
     return this.stockTx(
       "orders.reopen",
       async (tx) => {
-        await claimReopenInTx(tx, id, target, user); // B695: Order lock + CANCELLED -> target CAS; the loser gets the 409
+        await creditHold?.inTx(tx); // C4: customer-credit lock first, then the judge (Block + a limit only)
+        await claimReopenInTx(tx, id, target, user, order.customerId); // B695: Order lock + CANCELLED -> target CAS; the loser gets the 409
         // Row 510: under that lock, the override re-judged against the locked lines (every line goes live).
         const judged = new Set(order.lineItems.map((li) => li.productId as string));
         const stamped = await rGate.recheck(tx, restriction, id, judged, { allLive: true });
@@ -3673,7 +3676,7 @@ export class OrdersService implements OnApplicationBootstrap {
   }
 
   /** B585: the credit check at a named site; MUST run before any write / stock tx. */
-  private async creditGate(site: CreditSiteName, p: CreditPointParams): Promise<void> {
+  async creditGate(site: CreditSiteName, p: CreditPointParams): Promise<void> {
     await judgeCreditPoint(
       site,
       {

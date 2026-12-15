@@ -26,12 +26,11 @@ const SITES: Record<string, keyof typeof CREDIT_SITES> = {
   "invoices/invoice-customer-move.ts invoice.update": "order.rehome",
   "customers/customers.service.ts order.updateMany": "customer.merge",
   "customers/customers.service.ts invoice.updateMany": "customer.merge",
+  "order-templates/order-templates.service.ts order.create": "standing.create",
 };
 
 /** Not a take of credit, or judged elsewhere; each line says why. */
 const EXEMPT: Record<string, string> = {
-  "order-templates/order-templates.service.ts order.create":
-    "standing order: the template path joins the table as `standing.create` in C4",
   "invoices/invoices.service.ts invoice.create":
     "a DRAFT, or an invoice of an order already judged; the send is judged at `invoice.issue`",
   "estimates/estimates.service.ts invoice.create":
@@ -128,5 +127,170 @@ describe("credit site census: customerId writes (W-1963 C2)", () => {
       expect(row.kind).toBe("correction");
       expect([row.unset, row.off, row.watch, row.block]).not.toContain("refuse");
     }
+  });
+});
+
+// ─── W-1963 C4: every creator and every way into a live order ──────────────────────────────────────
+
+type Site = keyof typeof CREDIT_SITES;
+/** What an Order write is, and how many of them a file holds (a new one in a classified file changes the count and fails). */
+type Classified = { n: number; sites: Site[] } | { n: number; exempt: string };
+
+/** Every `order.create(` (the only creators of an Order): each is a take of credit, so each is a site row. */
+const ORDER_CREATES: Record<string, Classified> = {
+  "orders/orders.service.ts order.create": { n: 1, sites: ["order.create"] },
+  "order-templates/order-templates.service.ts order.create": { n: 1, sites: ["standing.create"] },
+};
+
+/**
+ * Every write whose `data` names `status` or is a `claimData(...)` (a promotion, a reopen, a revival, or something else that
+ * moves an order's status). Listing the revivals is the point: an order that comes back to life with full value is a take.
+ */
+const STATUS_WRITES: Record<string, Classified> = {
+  "orders/deliver-again.ts order.updateMany": { n: 1, sites: ["order.deliverAgain"] },
+  "orders/order-reopen-claim.ts order.updateMany": { n: 1, sites: ["order.reopen"] },
+  "orders/order-status-claim.ts order.update": { n: 1, sites: ["order.promote"] }, // changeStatus gates every draft's way out first
+  "orders/orders.service.ts order.updateMany": { n: 2, sites: ["order.promote"] }, // the promotion claim and its mirror demotion
+  "orders/orders.service.ts order.update": {
+    n: 3,
+    sites: ["order.create", "order.reopen", "order.edit"], // a driver's stop link on a new order, reopen, an edit's revert to PENDING
+  },
+  "orders/delivered-stamp.ts order.update": {
+    n: 1,
+    exempt: "stamps the delivery on an order already out",
+  },
+  "orders/driver-edit-access.ts order.updateMany": {
+    n: 1,
+    exempt: "a driver's PENDING to CONFIRMED: the order is live and already counted",
+  },
+  "orders/order-cancel-tx.ts order.updateMany": { n: 1, exempt: "a cancel gives credit back" },
+  "routes/routes.service.ts order.updateMany": {
+    n: 1,
+    exempt:
+      "an order back from OUT_FOR_DELIVERY to CONFIRMED when its stop is released: already counted",
+  },
+  "routes/routes.service.ts order.update": {
+    n: 1,
+    exempt:
+      "KNOWN GAP (reported with W-1963 C4): reopening a stop returns a REFUSED order to CONFIRMED, the same revival as Deliver again with no credit check; its own board item",
+  },
+  "routes/stop-outcome.ts order.updateMany": {
+    n: 2,
+    exempt:
+      "a stop's close (delivered, refused): goods out or back; an operator close is B783's own bug",
+  },
+};
+
+function orderWrites(methods: Set<string>, onlyStatus: boolean): Record<string, number> {
+  const found: Record<string, number> = {};
+  const statusData = (arg: ts.Expression | undefined): boolean =>
+    !!arg &&
+    ts.isObjectLiteralExpression(arg) &&
+    arg.properties.some(
+      (p) =>
+        ts.isPropertyAssignment(p) &&
+        /^(data|create|update)$/.test(p.name.getText()) &&
+        (namesProperty(p.initializer, "status") || /claimData\(/.test(p.initializer.getText())),
+    );
+  for (const file of sources(SRC)) {
+    const text = readFileSync(file, "utf8");
+    const rel = relative(SRC, file).split("\\").join("/");
+    const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+    const walk = (n: ts.Node): void => {
+      if (
+        ts.isCallExpression(n) &&
+        ts.isPropertyAccessExpression(n.expression) &&
+        methods.has(n.expression.name.text) &&
+        ts.isPropertyAccessExpression(n.expression.expression) &&
+        n.expression.expression.name.text === "order" &&
+        (!onlyStatus || statusData(n.arguments[0]))
+      ) {
+        const key = `${rel} order.${n.expression.name.text}`;
+        found[key] = (found[key] ?? 0) + 1;
+      }
+      ts.forEachChild(n, walk);
+    };
+    walk(sf);
+  }
+  return found;
+}
+
+/** `{ <name>: ... }` anywhere inside `n` (a nested object counts: a write's data names it where the compiler sees it). */
+function namesProperty(n: ts.Node, name: string): boolean {
+  let found = false;
+  const visit = (x: ts.Node): void => {
+    if (found) return;
+    if (
+      (ts.isPropertyAssignment(x) || ts.isShorthandPropertyAssignment(x)) &&
+      x.name.getText() === name
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(x, visit);
+  };
+  visit(n);
+  return found;
+}
+
+describe("credit site census: every creator and every way into a live order (W-1963 C4)", () => {
+  const check = (found: Record<string, number>, table: Record<string, Classified>) => {
+    const wrong = [...new Set([...Object.keys(found), ...Object.keys(table)])]
+      .filter((k) => found[k] !== table[k]?.n)
+      .map((k) => `${k}: found ${found[k] ?? 0}, classified ${table[k]?.n ?? 0}`);
+    for (const c of Object.values(table)) {
+      if ("sites" in c) for (const site of c.sites) expect(site in CREDIT_SITES).toBe(true);
+      else expect(c.exempt.length).toBeGreaterThan(10);
+    }
+    return wrong;
+  };
+
+  it("every order.create( and every promotion to a live order is classified", () => {
+    expect(
+      check(
+        orderWrites(new Set(["create", "createMany", "createManyAndReturn"]), false),
+        ORDER_CREATES,
+      ),
+    ).toEqual([]);
+    expect(
+      check(orderWrites(new Set(["update", "updateMany", "upsert"]), true), STATUS_WRITES),
+    ).toEqual([]);
+  });
+
+  /** Every `<x>.creditGate("<site>", ...)` call with a literal site, by file: a new caller must name a table row here. */
+  it('every this.creditGate("site") caller names a site of the table', () => {
+    const found: string[] = [];
+    for (const file of sources(SRC)) {
+      const rel = relative(SRC, file).split("\\").join("/");
+      const sf = ts.createSourceFile(
+        file,
+        readFileSync(file, "utf8"),
+        ts.ScriptTarget.Latest,
+        true,
+      );
+      const walk = (n: ts.Node): void => {
+        if (
+          ts.isCallExpression(n) &&
+          ts.isPropertyAccessExpression(n.expression) &&
+          n.expression.name.text === "creditGate" &&
+          n.arguments[0] &&
+          ts.isStringLiteralLike(n.arguments[0])
+        )
+          found.push(`${rel} ${n.arguments[0].text}`);
+        ts.forEachChild(n, walk);
+      };
+      walk(sf);
+    }
+    expect([...new Set(found)].sort()).toEqual(
+      [
+        "order-templates/standing-credit.ts standing.create",
+        "orders/orders.service.ts order.create",
+        "orders/orders.service.ts order.promote",
+        "orders/deliver-again.ts order.deliverAgain",
+        "orders/reopen-credit.ts order.reopen",
+      ].sort(),
+    );
+    // the unattended creator the W-2058 note names: the NSF fee invoice is judged by no site, and the census above says why
+    expect(customerIdWrites()).toContain("invoices/nsf-fee-invoice.ts invoice.create");
   });
 });
