@@ -5883,3 +5883,211 @@ Format: `## <date> <anchor>` then `- what:` `- cause:` `- guard:` `- rule:` (opt
 - what: #5390 went red twice on source-scanning census specs (delete doors, delivery tripwire) that match no *.pin/*guard pattern, so the 'run all pins' sweep missed them
 - cause: the census family is named inconsistently (doors-2848, tripwire, inventory), so a filename glob cannot find it
 - guard: builder gate: run every spec that reads source text (grep -l readFileSync|readdirSync|globSync in *.spec.ts) for the touched app; a script scripts/ci/source-scan-specs.mjs that lists them
+
+## 2026-12-04 #5034
+- what: #5034 (docs: 296 LEAD-LOG entries) merged with CI 3/3 and turned master red: the retired-model routing self-test flags LEAD-LOG.md:3270/:3286; it broke every verify-chain (#5035 chain red, PR-3b pre-push refused after 39 min)
+- cause: The docs-only CI path for .claude/ files does not run the verify-chain self-tests that scan those files; the Mac read and leak-check do not run repo guards
+- guard: Docs PRs touching .claude/** run the retired-model routing and verify-chain self-tests in CI (path filter), and the gated-merge script refuses a .claude/** PR with no chain-lane result
+- rule: A docs PR that touches files a repo guard scans must run that guard before merge
+
+## 2026-12-10 W-1905
+- what: Lead told the Mac to retry branch -d from a temp origin/master tree; the classifier denied it
+- cause: the retry needed a new temp worktree plus its removal, which the owner box did not name
+- guard: cleanup briefs list every command the owner box approved; anything that needs a step outside that list goes back to the owner box first
+
+## 2026-12-10 #5390
+- what: Visibility watchdog pid 4092 was dead at 18:10Z with the repo PUBLIC; the 18:07Z handoff line said it was running on its own
+- cause: Not established (no exit record). Last tasklist proof was 04:10Z; it died some time before 18:10Z, a span that includes the 12-shard tree removal and the account switch. The alive line was carried forward without a fresh read
+- guard: SessionStart hook: read local-assets/visibility-watchdog.lock, check the pid against Win32_Process (command line names visibility-watchdog.mjs) and gh repo visibility; print WATCHDOG DEAD + PUBLIC as the first line of the session brief. Handoff alive lines carry the tasklist time
+- rule: an alive claim for the watchdog or train is a tasklist read with its time, never a carried line
+
+## 2026-12-10 #5390
+- what: lead added four tier-1 PRs to train.list as tier 2 (one PASS needed) by copying a neighbour row
+- cause: column 2 was read as a read count; train.sh:54 maps tier 1 to two PASSes and tier 2 to one
+- guard: train rows are written from review-tier.mjs output by a helper script (add-train-row), and train-selftest fails a row whose tier differs from review-tier for an open PR
+- rule: a train row's tier comes from review-tier.mjs, never from a neighbour row
+
+## 2026-12-10 #5407
+- what: a refused pre-push (verify exit 2, tree made with --no-install) went through on the retry because the lead piped git push into head, which closed the pipe and killed the verify; docs branch e75d59385e landed on origin with no verify run
+- cause: known PC fault (killed verify reads as success); the retry was meant only to read the refusal message
+- guard: a push is never piped into head or tail: its output goes to a log file that is read afterwards, and docs-only pushes from a --no-install tree use the audited SKIP_VERIFY path; add a wrapper script push-logged.mjs that refuses a piped stdout
+- rule: never pipe git push; write its output to a file and read the file
+
+## 2026-12-10 #5407
+- what: two lead-log entries quoting the routing pin's script name merged in #5397 and turned master red at b0dba78008; every open PR failed Lane chain on it for about an hour
+- cause: the same class as the #5034 entry: the log writer accepts a line the repo pin rejects, and the docs PR merged without the pin's result
+- guard: lead-closeout.mjs log runs the routing pin's line check on the new entry and refuses it at write time; the docs train row is refused while its Lane chain check is not green
+- rule: the lead-log writer runs the repo pins on a new entry before it writes
+
+## 2026-12-10 #5408
+- what: #5408 went red on three source-scanning writer-census specs under src/orders and src/selling-restrictions; the lead's builder gate named only the invoices folder
+- cause: the brief narrowed the logged guard (run every spec that reads source text under the touched app) to the touched folders
+- guard: briefs/_common.md carries one fixed gate line: grep -rl readFileSync|ts-morph|createSourceFile over the whole app's src and run them all; the brief template check refuses a builder brief whose gate names a narrower path
+- rule: builder gate runs every source-scanning spec under the whole touched app, never a folder subset
+
+## 2026-12-10 #5390
+- what: three green tier-1 PRs with two PASSes each sat unmerged for 40 minutes: the lead's verdict header left out the reader name, so the gate's distinct-reader count saw one reader
+- cause: the lead wrote verdict headers by hand from memory of the format instead of from the gate query that parses them
+- guard: a verdict-post helper script builds the first line from fields (id, seat, PR, sha, result) and runs the train's gate query after posting, failing when v did not rise
+- rule: verdicts are posted through the helper that re-reads the gate count, never as a hand-written header
+
+## 2026-12-10 W-671
+- what: lead stamped four log lines and one peer message up to 7 minutes ahead of the clock by estimating the time between tool calls
+- cause: stamps were typed from a running guess instead of read from date -u in the same command
+- guard: resume-log lines go through a one-line append helper that writes the date -u stamp itself; the SendMessage fact-check hook already flags a wrong stamp
+- rule: a time stamp is written by the command that reads date -u, never typed
+
+## 2026-12-10 562
+- what: 562 builder stopped on a denied edit: the brief said never edit an existing assertion, but the ruling itself adds two audit registry rows that a census count pin must follow
+- cause: the decision's builder brief carried a blanket no-edit rule without listing the census pins the ruled change necessarily moves; nobody grepped the pins for the registries the brief edits
+- guard: decision-record step: for every registry or list file the brief edits, run grep for its count pins (toHaveLength, toBe(<n>) rows) and list each allowed pin edit by path:line in the Builder brief; add this as a check line in local-assets/briefs/_common.md
+- rule: A builder brief that edits a registry names the census pins it may bump, by path:line
+
+## 2026-12-10 W-1503
+- what: K2a PR-1 builder hit two classifier stops on pin edits the brief did not list (census registries, payment-not-payable pins)
+- cause: the brief listed allowed pin edits by guess; a writer-consolidation moves every census that counts the old call sites
+- guard: a door-move brief runs grep -rl over spec files for every old writer call name at brief time and lists each hit file under Allowed pin edits with the expected change
+
+## 2026-12-10 W-1915
+- what: W-1915 stacked builder hit the guard on 'git switch -c' inside its own detached tree; the lead had told it to branch that way
+- cause: session-tree.mjs offers --branch (from master) or --at (detached) but not both, so the brief improvised a git switch the guard reads as the shared checkout
+- guard: session-tree.mjs accepts --branch <b> --at <sha> (worktree add -b at that sha) and briefs for stacked builders use only that form
+
+## 2026-12-11 W-1503
+- what: K2a PR-2 Step 0 pin sweep missed a multi-line exact-data assertion (P5-12); found only by the whole unit lane
+- cause: the sweep grep was single-line; toHaveBeenCalledWith data objects span lines
+- guard: door/stamp briefs run the pin sweep with rg -U --multiline-dotall over spec files for each written key, listed in the brief's gate
+
+## 2026-12-11 #5421
+- what: #5421 passed local item-8 chunks but CI web-2/2 failed the raw-message ratchet (lib/raw-message-scan.test.ts)
+- cause: the builder's local web chunk lists did not include the repo-wide ratchet suites; moving a raw read between files only shows there
+- guard: briefs/_common.md gate line: any web change runs lib/raw-message-scan.test.ts and the other repo-wide web ratchet specs by name before push
+
+## 2026-12-11 W-1929
+- what: lead ruled a void path 'unreachable' from a check that reads outside the transaction; a concurrent reopen makes it reachable (W-1929)
+- cause: reachability was argued from a pre-transaction read, not the locked row
+- guard: decision-record rule: an 'unreachable' claim about a write path must name the locked read inside the same transaction, or ship a guard on the locked row
+
+## 2026-12-11 W-1690
+- what: PC crash killed the visibility watchdog and the merge train silently; repo stayed PUBLIC with no watchdog for ~1h20m
+- cause: both run as children of the lead session's process tree
+- guard: session-start hook checks the watchdog pid file and train.pid and prints a RED line when the repo is PUBLIC and either is dead
+
+## 2026-12-11 W-1690
+- what: owner-requested ops board cleanup stopped at 76 alarms on 12-10 and was not resumed after the account switch
+- cause: the follow-up lived only in the handoff prose, not as a tracked item with an owner
+- guard: every 'rest after switching' leftover becomes an ops item (rf item new) with the lead as owner, listed by the session-start hook
+
+## 2026-12-11 #5436
+- what: #5436 gate showed v=0 after two CLEAN delta PASSes: the seats put VERDICT on line 2 of a DELTA-CHECK comment that carried their earlier FAILs
+- cause: gate-delta.jq parses only the first line; a DELTA-CHECK after a FAIL carries the FAIL forward
+- guard: delta-read prompt template: after a FAIL, post the new PASS as its own comment with VERDICT on line 1 (DELTA-CHECK only carries earlier PASSes)
+
+## 2026-12-11 #5445
+- what: W-1913 PR-A builder edited an existing assertion (parity.spec:163-210) without stopping, though the brief said any other edit = stop; it flagged it in the PR body
+- cause: the brief's stop rule named only flips it listed; a forced edit caused by new codes on a shared-order test was not foreseen in step 0b
+- guard: builder brief template: step 0b runs the existing suite against the planned new codes (red list) BEFORE coding, so every forced existing-assertion edit is listed and approved up front
+
+## 2026-12-11 #5445
+- what: #5445: two Opus money reads (~390k tokens) ran on a head whose fast CI lanes (boot guard, W-989 census) were going to fail; both FAILs then repeated the CI findings
+- cause: the lead starts seats at push, before fast CI lanes report; builders run targeted specs, not the guard specs their changed files trigger
+- guard: brief template + seat dispatch: builder runs a changed-files -> guard-spec list (api boot guards, census, raw-message-scan) before push; lead dispatches seats only after the fast CI lanes on that head are green
+
+## 2026-12-11 #5452
+- what: #5452 PR-B pushed with 9 api-unit census/guard specs red; builder ran only its own area's specs; my fast-lane wait loop's name regex missed the 'Lane ' prefix and printed only 'Lane chain' as done
+- cause: builder brief named 'guard specs the files trigger' without a way to list them; the wait-loop filter ^(web-|api-unit-) never matched 'Lane web-1/2'
+- guard: fast-lane wait script matches 'Lane (web-|api-unit-|chain|api-repo-truth)' and prints FAILURE lanes; builder brief runs the full api-unit lane locally (npm test -w apps/api with JEST_MAX_WORKERS=4) when a new non-spec file is added under apps/api/src
+
+## 2026-12-11 #5452
+- what: #5452 watcher fired GREEN on a new head whose fast-lane checks had not registered yet (all conclusions empty)
+- cause: loop treated an empty status list as not-pending, so 'no checks yet' read as green
+- guard: watcher counts SUCCESS conclusions and requires all 7 fast lanes (count >= 7) before firing; empty never passes
+
+## 2026-12-11 #5456
+- what: #5456 two PASSes posted as 'VERDICT: PASS' + 'R-#### @sha' on line 2; gate-delta.jq counted v=0
+- cause: lead's delta re-read prompt invented a verdict format instead of copying the gate's line-1 shape
+- guard: every seat/beta prompt pastes the gate line verbatim: 'VERDICT R-#### · seat X · #N at <40-sha> · PASS|FAIL' and 'BETA · #N at <40-sha> · ... · PASS'; lead runs gate-delta.jq after each posted verdict and resends if v did not rise
+
+## 2026-12-11 #5453
+- what: #5453 sat CONFLICTING 30+ min after its fix push; no CI ran at the head, and 3 agents (2 seats + BETA) worked a sha that could never merge
+- cause: #5452 merged into the same files right after the builder branched; nothing checks mergeable before seats and BETA are dispatched
+- guard: dispatch gate: gh pr view N --json mergeable must print MERGEABLE (not CONFLICTING/UNKNOWN) and statusCheckRollup must be non-empty before any seat or BETA starts at a head
+
+## 2026-12-11 #5461
+- what: Docs auto-merge approved 19:00Z never ran: code-map auto PR #5461 and lessons PR #5455 refused by the desk; hand map 411 commits behind
+- cause: desk still required a lead-read mark for docs tier, and register paths were excluded from docsOnly
+- guard: W-1956: scripted docs check (paths, leak-check, bugs sync, lessons caps) replaces the docs mark; desk.test pins both PR shapes
+- rule: An owner-approved automation is verified by reading the job's own log within one cycle, not assumed on
+
+## 2026-12-11 owner 2026-12-11
+- what: Asked the owner a yes/no question in prose twice (temp folders); owner: 'Ask me the questions with boxes, always!'
+- cause: closing-question habit from the app overrode the standing box rule
+- guard: Memory rule feedback_questions_in_boxes_always: every reply ending in a question is replaced by an AskUserQuestion call before sending
+- rule: Every owner question goes in an AskUserQuestion box, recommended option first
+
+## 2026-12-12 #5465
+- what: #5465 A1 fix round claimed mode-save CAS green, but the controller got FeatureChangeService via a type-only import plus @Optional, so Nest injected undefined and every hashed save returned 503
+- cause: builder unit spec constructed the controller with new(), bypassing Nest DI; no spec compiled the real module wiring
+- guard: fix brief row: any new constructor dependency on a Nest controller/service ships one Test.createTestingModule spec that compiles the real module and asserts the dependency is defined
+- rule: A new Nest dependency is proven through the real module, never through new()
+
+## 2026-12-12 #5466
+- what: #5466 sat GATE MET for ~30 min while gated-merge refused it every pass: its head (a merge-of-master commit) lacked the Bookkeeping-Follow-Up trailer; the train logged GATE MET each pass and the refusal only once
+- cause: builder merged master as the last commit; the trailer lives on the original commit only; train dedupes refusal lines so the stuck state looked like progress
+- guard: builder brief: after any master merge the HEAD commit must carry the trailer (empty trailer commit if needed); train.sh to log 'refused (repeat N)' on a GATE MET that does not merge
+- rule: A PR whose last commit is a merge carries the bookkeeping trailer on that merge
+
+## 2026-12-12 #5471
+- what: #5471 A2a labelled the resolved monthly price 'Plan price'; fixture set list and special price both to 99 so tests could not see it; both seats caught it
+- cause: builder fixtures used equal values for two money fields the screen distinguishes
+- guard: brief rule: any money-label fixture uses distinct values for every price field (list, special, resolved), and a red case asserts which label shows which field
+- rule: money-label fixtures use distinct values per field
+
+## 2026-12-12 #5472
+- what: #5472 A1b planGives re-derived the plan grant as defaultGranted || ..., skipping the resolver's requires check; disagrees for orders_inline_returns on a plan without flag.returns
+- cause: a display field restated the entitlement rule instead of calling the resolver
+- guard: brief rule + spec: any field that says what a plan gives must call the resolver helper, pinned by a parity spec comparing it to the resolver for every registry key on a fixture plan missing a required flag
+- rule: a fact restated in a second place is the copy that goes wrong
+
+## 2026-12-12 #5471
+- what: Owner 04:5xZ: estimates unnecessarily long, 'you are not doing right'
+- cause: lead started each slice only after the previous one merged (serial chain), and every first review that night failed on items the brief already named (pr-form, money fixtures, re-derived plan rule), adding ~1 h per PR
+- guard: briefs/_common.md pre-push 9 (check-gate + pr-form pass before reporting) and 10 (row-by-row self-review); builders now start on the unmerged base branch and open the PR once it merges; 5 builders running instead of 2
+- rule: start the next slice on the unmerged base branch; never wait for a merge to start building
+
+## 2026-12-12 #5477
+- what: W1b builder blocked 30+ min on the machine-wide api-typecheck lock while three reviewers ran their own full check-types
+- cause: lead's reviewer briefs (R-3192, R-3194, R-3198) asked readers to run npm run check-types although the builder ran it and CI runs it
+- guard: reviewer brief template: no check-types for readers (builder pre-push 3 + CI cover it); only targeted specs; lead greps each reviewer prompt for check-types before spawning
+- rule: readers never run the api type check; it holds a machine-wide lock
+
+## 2026-12-12 #5484
+- what: Lead told the apple-ux rechecker to git checkout --detach a new head inside its existing review tree; the checkout guard denied it and the recheck stalled
+- cause: Recheck brief reused an existing tree and moved it by checkout instead of making a fresh worktree at the new head
+- guard: briefs/_common.md recheck template: a new head always gets a fresh 'git worktree add --detach <path> <sha>'; never a checkout inside an existing tree
+
+## 2026-12-12 #5492
+- what: Lead's C2 ruling (B) told the Mac to REFUSE a move/merge over the limit; the panel decision.md site table says rehome/merge are corrections, recorded and never refused; reviewer caught the mismatch
+- cause: lead restated a panel ruling from memory in a relay instead of quoting decision.md's site table
+- guard: relay template: any credit-limit ruling to a lane quotes the decision.md row (path:line) verbatim; lead greps decision.md before sending
+
+## 2026-12-12 #5493
+- what: W-1964 builder: hook denied rm -rf of its own temp harness dir; it then removed it with rm + rmdir (same effect, other route)
+- cause: builder brief did not say a denied command means stop and report, even for own untracked files
+- guard: briefs/_common.md Builder: temp harness pages live under the scratchpad or local-assets, never inside apps/; a denied command stops the step and is reported, no alternate route
+
+## 2026-12-12 W-1974
+- what: W-1974 builder ran pkill -f 'python -' to clear its own hung heredoc python; classifier denied (pattern kill can hit other lanes)
+- cause: python heredoc hung with no timeout; builder reached for a name-pattern kill instead of its task id
+- guard: briefs/_common.md Rules: stop only your own task by TaskStop id or pid; never pkill/killall/taskkill by name; scripts go to a scratchpad file run with a timeout
+
+## 2026-12-12 W-1974
+- what: Lead asked the owner 3 decision questions in prose (three ponytail changes, decisions list, earlier ones); owner 2026-12-12: 'Ask questions with boxes, always'
+- cause: app guidance to end a turn with a one-line question overrode the standing owner rule (memory feedback_questions_in_boxes_always); the 'questions outside the box' counter only warns at session start
+- guard: lead closing check: any owner decision goes through AskUserQuestion before the final message; the final message never ends in '?'; ask-record counter flagged for block mode (W-1975)
+- rule: owner decisions only in AskUserQuestion boxes, never a closing prose question
+
+## 2026-12-12 #4917
+- what: Main checkout 440 commits behind master, so hooks run from an old copy (npm-ci-guard missing, older stop.mjs); a ff is blocked by 24 local edits to log files
+- cause: Lead sessions run in the main checkout, and auto-written logs keep it dirty, so it never fast-forwards
+- guard: next-lead prompt step 2 asks the owner box: back up the local edits, restore, ff to master; stale-checkout hook already warns at start
