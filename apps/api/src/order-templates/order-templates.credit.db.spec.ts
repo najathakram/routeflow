@@ -42,6 +42,7 @@ describeDb("W-1963 C4: standing orders meet the credit limit, real Postgres", ()
   let tenantCtx: TenantContextService;
   let policies: PolicyService;
   let templates: OrderTemplatesService;
+  let ordersSvc: OrdersService;
   let cronTemplates: OrderTemplatesService;
   const sendToUser = jest.fn().mockResolvedValue(1);
   const run = randomUUID().slice(0, 8);
@@ -159,6 +160,7 @@ describeDb("W-1963 C4: standing orders meet the credit limit, real Postgres", ()
       inlineReturns: {},
       oversellReader: { read: async () => "off" },
     }) as OrdersService;
+    ordersSvc = ordersService;
     templates = buildTemplatesService(prisma, ordersService);
     tenantId = (await raw.tenant.create({ data: { slug, name: `C4 standing ${slug}` } })).id;
     const scoped = new Proxy(prisma, {
@@ -307,6 +309,96 @@ describeDb("W-1963 C4: standing orders meet the credit limit, real Postgres", ()
       expect(sendToUser.mock.calls[0][1].body).toMatch(/held for credit/);
     } finally {
       await raw.orderTemplate.update({ where: { id: templateIds[1] }, data: { isActive: false } });
+    }
+  });
+
+  /** A 60.00 standing order (6 x 10.00) on its own product: two of them fit a limit of 100.00 only one at a time. */
+  async function sixtyTemplate(tag: string) {
+    const p = await raw.product.create({
+      data: {
+        tenantId,
+        name: `w2191 ${tag} ${run}`,
+        unit: "each",
+        pricePerUnit: 10,
+        currentStock: START_STOCK,
+      },
+    });
+    const t = await raw.orderTemplate.create({
+      data: {
+        tenantId,
+        customerId,
+        name: `W2191 ${tag} ${run}`,
+        daysOfWeek: ALL_WEEKDAYS,
+        isActive: true,
+        createdByRole: UserRole.OPERATOR,
+        itemsEditedByRole: UserRole.OPERATOR,
+        items: { create: [{ tenantId, productId: p.id, qty: 6 }] },
+      },
+    });
+    return { templateId: t.id, productId: p.id };
+  }
+  const dropSixty = async (made: { templateId: string; productId: string }[]) => {
+    await raw.orderTemplateItem.deleteMany({
+      where: { templateId: { in: made.map((m) => m.templateId) } },
+    });
+    await raw.orderTemplate.deleteMany({ where: { id: { in: made.map((m) => m.templateId) } } });
+    await raw.stockMovement.deleteMany({
+      where: { productId: { in: made.map((m) => m.productId) } },
+    });
+    await raw.product.deleteMany({ where: { id: { in: made.map((m) => m.productId) } } });
+  };
+
+  it("W-2191: of two standing orders that pass the early check, only one lands under the limit", async () => {
+    const made = [await sixtyTemplate("a"), await sixtyTemplate("b")];
+    const gate = ordersSvc.creditGate.bind(ordersSvc);
+    let arrived = 0;
+    let open: () => void = () => undefined;
+    const both = new Promise<void>((r) => (open = r));
+    ordersSvc.creditGate = async (...a: Parameters<typeof gate>) => {
+      await gate(...a);
+      arrived += 1;
+      if (arrived >= 2) open();
+      await both;
+    };
+    try {
+      const outcomes = await Promise.all(
+        made.map((m) => outcome(generateAs(operator, m.templateId))),
+      );
+      expect(outcomes.filter((o) => o.ok)).toHaveLength(1);
+      expect(outcomes.find((o) => !o.ok)).toMatchObject({
+        status: 409,
+        body: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100 },
+      });
+      expect(await orders()).toHaveLength(1);
+    } finally {
+      ordersSvc.creditGate = gate;
+      await reset();
+      await dropSixty(made);
+    }
+  });
+
+  it("W-2191: the cron holds an order refused only in the transaction as a DRAFT with the CREDIT_BLOCKED flag", async () => {
+    const made = [await sixtyTemplate("held")];
+    await raw.orderTemplate.update({ where: { id: templateIds[0] }, data: { isActive: false } });
+    const gate = ordersSvc.creditGate.bind(ordersSvc);
+    ordersSvc.creditGate = async (...a: Parameters<typeof gate>) => {
+      await gate(...a); // passed: now another writer's 60.00 order lands before this one's transaction
+      await raw.order.create({
+        data: { customerId, status: "PENDING", subtotal: "60.00", total: "60.00", tenantId },
+      });
+    };
+    try {
+      await cronTemplates.generateDailyOrders();
+      const mine = (await orders()).filter((o) => o.templateId === made[0].templateId);
+      expect(mine).toHaveLength(1);
+      expect(mine[0].status).toBe("DRAFT");
+      expect(mine[0].reviewFlags.map((f) => f.kind)).toEqual(["CREDIT_BLOCKED"]);
+      expect(mine[0].reviewFlags[0].detail).toMatchObject({ limit: 100 });
+    } finally {
+      ordersSvc.creditGate = gate;
+      await raw.orderTemplate.update({ where: { id: templateIds[0] }, data: { isActive: true } });
+      await reset();
+      await dropSixty(made);
     }
   });
 });

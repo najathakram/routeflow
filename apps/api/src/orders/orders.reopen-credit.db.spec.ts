@@ -95,6 +95,36 @@ async function creditBlockFixture(tag: string, specName: string) {
     });
     return { customerId: c.id, orderId: o.id };
   }
+  /** A second order of an existing customer (the other half of a race for one limit). */
+  async function moreOf(customerId: string, status: string, total: number) {
+    const o = await raw.order.create({
+      data: {
+        customerId,
+        status: status as never,
+        subtotal: total.toFixed(2),
+        total: total.toFixed(2),
+        tenantId,
+      },
+    });
+    return o.id;
+  }
+  /**
+   * Both writers pass the early check before either enters its transaction: the gate of each waits here for the other. Only the
+   * in-transaction lock and re-judge can then keep the pair under the limit.
+   */
+  function bothPassGateFirst() {
+    const gate = orders.creditGate.bind(orders);
+    let arrived = 0;
+    let open: () => void = () => undefined;
+    const both = new Promise<void>((r) => (open = r));
+    orders.creditGate = async (...a: Parameters<typeof gate>) => {
+      await gate(...a);
+      arrived += 1;
+      if (arrived >= 2) open();
+      await both;
+    };
+    return () => (orders.creditGate = gate);
+  }
   const statusOf = async (id: string) =>
     (await raw.order.findUniqueOrThrow({ where: { id } })).status;
   const outcome = async (p: Promise<unknown>) => {
@@ -120,7 +150,19 @@ async function creditBlockFixture(tag: string, specName: string) {
     await raw.$disconnect();
     await pool.end();
   }
-  return { raw, orders, staff, inTenant, setMode, orderOf, statusOf, outcome, cleanup };
+  return {
+    raw,
+    orders,
+    staff,
+    inTenant,
+    setMode,
+    orderOf,
+    moreOf,
+    bothPassGateFirst,
+    statusOf,
+    outcome,
+    cleanup,
+  };
 }
 
 describeDb("W-1963 C4: reopen is judged by the credit limit, real Postgres", () => {
@@ -204,3 +246,53 @@ describeDb("W-1963 C4: Deliver again is judged by the credit limit, real Postgre
     expect((await again(orderId)).status).toBe("CONFIRMED");
   });
 });
+
+describeDb(
+  "W-2191: the in-transaction credit lock of reopen and Deliver again, real Postgres",
+  () => {
+    let f: Awaited<ReturnType<typeof creditBlockFixture>>;
+
+    beforeAll(async () => {
+      f = await creditBlockFixture("txlock", "orders.reopen-credit.db.spec.ts");
+    }, 120_000);
+    afterAll(() => f?.cleanup(), 120_000);
+
+    /** Two 60.00 orders of one customer, limit 100.00: each passes the early check alone, together they do not fit. */
+    async function race(status: string, act: (id: string) => Promise<unknown>) {
+      await f.setMode("block");
+      const a = await f.orderOf(`tl${status}`, status, 60);
+      const b = await f.moreOf(a.customerId, status, 60);
+      const restore = f.bothPassGateFirst();
+      try {
+        const outcomes = await Promise.all([f.outcome(act(a.orderId)), f.outcome(act(b))]);
+        return { outcomes, ids: [a.orderId, b] };
+      } finally {
+        restore();
+      }
+    }
+
+    it("reopen: of two writers that pass the early check, only one lands under the limit", async () => {
+      const { outcomes, ids } = await race("CANCELLED", (id) =>
+        f.inTenant(() => f.orders.reopenOrder(id, f.staff)),
+      );
+      expect(outcomes.filter((o) => o.ok)).toHaveLength(1);
+      expect(outcomes.find((o) => !o.ok)).toMatchObject({
+        status: 409,
+        body: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100 },
+      });
+      expect((await Promise.all(ids.map(f.statusOf))).sort()).toEqual(["CANCELLED", "PENDING"]);
+    });
+
+    it("deliver again: of two writers that pass the early check, only one lands under the limit", async () => {
+      const { outcomes, ids } = await race("REFUSED", (id) =>
+        f.inTenant(() => f.orders.changeStatus(id, { status: "CONFIRMED" }, f.staff)),
+      );
+      expect(outcomes.filter((o) => o.ok)).toHaveLength(1);
+      expect(outcomes.find((o) => !o.ok)).toMatchObject({
+        status: 409,
+        body: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100 },
+      });
+      expect((await Promise.all(ids.map(f.statusOf))).sort()).toEqual(["CONFIRMED", "REFUSED"]);
+    });
+  },
+);

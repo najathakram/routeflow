@@ -121,7 +121,7 @@ const CREDIT_MODES = ["unset", "off", "watch", "block"] as const;
 
 /**
  * One row per credit-taking or credit-leaving site that exists at this slice (a new site is a new row, never a new
- * guard call). Standing orders, reopen and Deliver again joined in C4.
+ * guard call). Standing orders, reopen and Deliver again joined in C4, reopening a stop in W-2191.
  */
 export const CREDIT_SITES = {
   "order.create": { kind: "take", action: "order", ...NEW_CREDIT },
@@ -383,8 +383,7 @@ export async function judgeCreditAt(
  * caller. Runs BEFORE any write / stock transaction, so nothing is half-committed and no second pooled connection is taken
  * inside a tx.
  *
- * ⚠ `block` cannot be stored yet (`CREDIT_LIMIT_MODE_WRITABLE`): the standing-order cron, reopen and Deliver again still
- * bypass this point (C4), and an OPERATOR-role `completeStop` marks orders DELIVERED ungated.
+ * ⚠ `block` cannot be stored yet (`CREDIT_LIMIT_MODE_WRITABLE`); an OPERATOR-role `completeStop` marks orders DELIVERED ungated.
  * The gate itself takes no lock (it is the cheap early refusal). Under Block with a limit set, a write that passes it hands its
  * caller a `CreditHold` (`p.lock`): the caller takes the customer-credit lock and judges again inside its own write (C3).
  */
