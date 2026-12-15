@@ -575,4 +575,119 @@ describe("cost actions on the bulk bar (W-1991 PR3b)", () => {
       "Boxed lines take this as the cost of a whole box.",
     );
   });
+
+  // ---- fix round 1 (R-reads of #5594) ----
+  const three = () => withItems([priced("i1", "3"), priced("i2", "3"), priced("i3", "3")]);
+  const preview = () =>
+    within(bar())
+      .queryAllByRole("listitem")
+      .map((li) => li.textContent);
+
+  it("Set cost writes only the picked line, at the typed 4 dp, and Save sends it", () => {
+    open(three());
+    pick(2);
+    setCostTo("0.0833");
+    expect(costs()).toEqual(["3", "0.0833", "3"]);
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const sent = mockMutate.mock.calls[0][0].items;
+    expect(sent.map((i: { unitCost: number }) => i.unitCost)).toEqual([3, 0.0833, 3]);
+  });
+
+  it("the preview lists only the picked lines, by their own number, and follows the form", () => {
+    open(three());
+    pick(3);
+    byPercent("10", false);
+    expect(preview()).toEqual(["Line 3: now 3, after 3.3"]);
+    pick(2);
+    fireEvent.change(screen.getAllByLabelText(/^Cost per /)[2], { target: { value: "7" } });
+    expect(preview()).toEqual(["Line 2: now 3, after 3.3", "Line 3: now 7, after 7.7"]);
+  });
+
+  it("an arrived line is changed by Set cost and by a percent (cost restates, quantity stays)", () => {
+    open(make("PARTIAL", "8"));
+    pick(3);
+    setCostTo("5");
+    expect(costs()).toEqual(["3", "3", "5"]);
+    byPercent("10");
+    expect(costs()).toEqual(["3", "3", "5.5"]);
+  });
+
+  it("a percent is applied to the cost whole: 3.333 percent of 99999 is 103331.9667", () => {
+    open(withItems([priced("i1", "99999")]));
+    pick(1);
+    byPercent("3.333"); // a factor cut to 4 dp (1.0333) would give 103328.9667
+    expect(costs()).toEqual(["103331.9667"]);
+  });
+
+  it("a cost of 0 plus 10% is now 0, after 0: changed, not skipped", () => {
+    open(withItems([priced("i1", "0")]));
+    pick(1);
+    byPercent("10", false);
+    expect(preview()).toEqual(["Line 1: now 0, after 0"]);
+    fireEvent.click(within(bar()).getByRole("button", { name: "Apply" }));
+    expect(costs()).toEqual(["0"]);
+    expect(screen.queryByText(/skipped/)).toBeNull();
+  });
+
+  it("Enter in the box applies; a refusal is an alert and goes when the value changes", () => {
+    open(three());
+    pick(1);
+    byPercent("-101");
+    expect(within(bar()).getByRole("alert")).toHaveTextContent("Enter a percent of -100 or more.");
+    const box = within(bar()).getByLabelText("Percent");
+    fireEvent.change(box, { target: { value: "10" } });
+    expect(within(bar()).queryByRole("alert")).toBeNull();
+    expect(preview()).toEqual(["Line 1: now 3, after 3.3"]);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(costs()).toEqual(["3.3", "3", "3"]);
+  });
+
+  it("the open action closes when pressed again; switching empties the box and focuses it", () => {
+    open(three());
+    pick(1);
+    const cost = within(bar()).getByRole("button", { name: "Set cost" });
+    const pct = within(bar()).getByRole("button", { name: "Change cost by %" });
+    fireEvent.click(cost);
+    expect(within(bar()).getByLabelText("Cost")).toHaveFocus();
+    fireEvent.change(within(bar()).getByLabelText("Cost"), { target: { value: "9" } });
+    pct.focus(); // a real click moves focus to the button first
+    fireEvent.click(pct);
+    expect(within(bar()).getByLabelText("Percent")).toHaveValue(null);
+    expect(within(bar()).getByLabelText("Percent")).toHaveFocus();
+    fireEvent.click(pct);
+    expect(within(bar()).queryByLabelText("Percent")).toBeNull();
+    expect(pct).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("a line above the list says how many change and how many are skipped", () => {
+    open(withItems([priced("i1", "5"), priced("i2", "5"), priced("i3", "5"), priced("i4", "5")]));
+    clearCost(1);
+    clearCost(2);
+    pick(3);
+    byPercent("10", false);
+    const say = (t: string) => {
+      const line = within(bar()).getByText(t);
+      expect(line).toHaveAttribute("role", "status");
+      return line;
+    };
+    const first = say("1 line will change");
+    const list = within(bar()).getByRole("list", { name: "Cost before and after" });
+    expect(list).toHaveAttribute("tabindex", "0");
+    expect(first.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    pick(4);
+    say("2 lines will change");
+    pick(1);
+    say("2 lines will change, 1 skipped");
+    pick(3);
+    pick(4);
+    say("No line will change, 1 skipped");
+    pick(2);
+    say("No line will change, 2 skipped");
+  });
+
+  it("a percent so large the product overflows skips the line as out of range, never writes 0", () => {
+    const done = bulkChangeCost([line({ unitCost: "200" })], all(1), 1e308);
+    expect(done.lines[0].unitCost).toBe("200");
+    expect(done.skipped).toEqual(["1 line skipped: the new cost would be outside 0 to 999,999."]);
+  });
 });
