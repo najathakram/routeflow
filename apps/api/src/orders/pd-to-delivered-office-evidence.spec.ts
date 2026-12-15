@@ -29,7 +29,7 @@ const order = (db: ReturnType<typeof makeStampDb>) => ({
 const deliver = (db: ReturnType<typeof makeStampDb>, from: OrderStatus) =>
   updateStatusWithShipMarker(
     { prisma: db.prisma },
-    { ...order(db), status: from },
+    { ...order(db), status: from, customerId: "c1" },
     { status: OrderStatus.DELIVERED },
     undefined,
     buildStatusUpdateData(order(db) as never, OrderStatus.DELIVERED, {
@@ -86,7 +86,7 @@ describe("row 587: PD -> DELIVERED completes the office-evidenced lines", () => 
     });
     const res: any = await updateStatusWithShipMarker(
       { prisma: db.prisma },
-      { ...order(db), status: OrderStatus.PARTIALLY_DELIVERED },
+      { ...order(db), status: OrderStatus.PARTIALLY_DELIVERED, customerId: "c1" },
       { status: OrderStatus.DELIVERED },
       { sub: "u1", impersonatedBy: "sa1" } as never,
       buildStatusUpdateData(order(db) as never, OrderStatus.DELIVERED, {

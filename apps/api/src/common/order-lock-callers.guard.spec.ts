@@ -844,6 +844,11 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
   /** Every take site of the credit site table and what the lock does for it. A new take site fails here until classified. */
   const TAKE_SITES: Record<string, string> = {
     "order.create": "xact, through the hold the gate hands create()",
+    "standing.create":
+      "xact, StandingCredit.inTx in the template create tx, after the replay check (W-1963 C4)",
+    "order.reopen": "xact, reopenOrder's stock tx before claimReopenInTx (W-1963 C4)",
+    "order.deliverAgain":
+      "xact, deliverAgainInTx after the returns lock, before the Order row (W-1963 C4)",
     "order.promote": "session, through the hold the gate hands changeStatus()",
     "invoice.issue": "session, holdSendCredit around markSent (send and sendEmail)",
     "order.edit": "xact, updateOrderItems inside dl.lockFirst",

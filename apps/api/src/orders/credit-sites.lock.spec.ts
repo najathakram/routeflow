@@ -319,6 +319,31 @@ describe("customer-credit lock, after the email went (W-1963 C3 amendment 1)", (
     expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
   });
 
+  it("block, a busy lock is not waited for: the after-delivery lock is a try-lock (W-2161)", async () => {
+    (withAdvisoryLock as jest.Mock).mockResolvedValue({ acquired: false });
+    const { tx, deps } = make(60);
+    const run = jest.fn().mockResolvedValue("sent");
+    await underCreditAfterDelivery(deps, "invoice.issue", block, TENANT, facts, run);
+    expect((withAdvisoryLock as jest.Mock).mock.calls[0][0]).toMatchObject({ mode: "try" });
+    expect((withAdvisoryLock as jest.Mock).mock.calls[0][0]).not.toHaveProperty("waitMs");
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(tx.auditLog.create).toHaveBeenCalledTimes(1); // judged without the lock, the overrun recorded
+  });
+
+  it("block, releasing the lock throws after the write: the write stands once and the overrun is recorded (W-2161)", async () => {
+    (withAdvisoryLock as jest.Mock).mockImplementation(async (_o, fn) => {
+      await fn();
+      throw new Error("unlock failed");
+    });
+    const { tx, deps } = make(60);
+    const run = jest.fn().mockResolvedValue("sent");
+    expect(await underCreditAfterDelivery(deps, "invoice.issue", block, TENANT, facts, run)).toBe(
+      "sent",
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(tx.auditLog.create).toHaveBeenCalledTimes(1);
+  });
+
   it("a failure of the write itself (not credit) is thrown as it is, and nothing is recorded", async () => {
     free();
     const { tx, deps } = make(60);

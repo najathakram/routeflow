@@ -286,6 +286,12 @@ describeDb(
       expect([Number(old.amountUsed), old.status]).toEqual([0, "ISSUED"]);
     }, 60_000);
 
+    it("the returns-customer lock sits before customer-credit (W-2153)", () => {
+      const at = (family: string) => (ADVISORY_LOCK_ORDER as readonly string[]).indexOf(family);
+      expect(at("returns-customer")).toBeGreaterThanOrEqual(0);
+      expect(at("returns-customer")).toBeLessThan(at("customer-credit"));
+    });
+
     it("customer-credit sits after order-merge and before payment-ref", () => {
       const at = (family: string) => (ADVISORY_LOCK_ORDER as readonly string[]).indexOf(family);
       expect(at("order-merge")).toBeGreaterThanOrEqual(0);
@@ -294,6 +300,7 @@ describeDb(
       expect([...ADVISORY_LOCK_ORDER]).toEqual([
         "invoice-first-sale",
         "order-merge",
+        "returns-customer",
         "customer-credit",
         "payment-ref",
         "counter-tender",
