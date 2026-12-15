@@ -1,6 +1,12 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
+import {
+  computeMarginFraction,
+  costPerSellingUnit,
+  pricedPerLabel,
+  roundMoney,
+  sumSignedMoney,
+} from "@routeflow/pricing";
 import { endOfCalendarDay } from "../common/calendar-date";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
 import { resolveZone, tenantTimeZone } from "../common/tenant-time-zone";
@@ -568,20 +574,28 @@ export class AnalyticsService {
     const products = await this.prisma.forTenant().product.findMany({
       where: { isActive: true, ...(excludeTobacco ? { isTobacco: false } : {}) },
     });
-    const alerts: { id: string; name: string; price: number; cost: number; marginPct: number }[] =
-      [];
+    const alerts: {
+      id: string;
+      name: string;
+      price: number;
+      cost: number;
+      marginPct: number;
+      per: string;
+    }[] = [];
     for (const p of products) {
       const price = Number(p.pricePerUnit);
-      const cost = Number(p.averageCost ?? 0);
-      if (price <= 0 || cost <= 0) continue;
-      const margin = ((price - cost) / price) * 100;
+      const avg = Number(p.averageCost ?? 0);
+      if (price <= 0 || avg <= 0) continue;
+      // W-2207: price is per selling unit (the box), averageCost per piece: compare them in one unit.
+      const margin = (computeMarginFraction(price, avg, p.unitsPerBox) ?? 1) * 100;
       if (margin < 20)
         alerts.push({
           id: p.id,
           name: p.name,
           price,
-          cost,
+          cost: roundMoney(costPerSellingUnit(avg, p.unitsPerBox)),
           marginPct: Math.round(margin * 100) / 100,
+          per: pricedPerLabel(p).word,
         });
     }
     return alerts;

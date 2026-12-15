@@ -1,4 +1,5 @@
 import {
+  costPerSellingUnit,
   customerLinePrice,
   isPlanGateError,
   layerRowForLabel,
@@ -126,6 +127,10 @@ export function repriceLine(
       ...stored,
       ...common,
       listPrice: unitLine?.listPrice ?? opt.listPrice,
+      // W-2207: the line's cost is read at its level (piece cost x factor), like the price beside it
+      ...(common.avgCost != null
+        ? { avgCost: costPerSellingUnit(common.avgCost, opt.factorToBase) }
+        : {}),
     };
     if (!typed) {
       line.unitPrice = unitLine ? unitLine.price : opt.price;

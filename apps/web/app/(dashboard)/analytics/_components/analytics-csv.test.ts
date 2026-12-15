@@ -78,10 +78,10 @@ describe("analytics-csv column specs", () => {
 
   it("margin-alerts", () => {
     const s = ANALYTICS_CSV["margin-alerts"];
-    expect(s.headers).toEqual(["Product", "Price", "Cost", "Margin %"]);
-    expect(s.rows([{ id: "1", name: "A", price: 2, cost: 1.9, marginPct: 5 }])).toEqual([
-      ["A", 2, 1.9, 5],
-    ]);
+    expect(s.headers).toEqual(["Product", "Per", "Price", "Cost", "Margin %"]);
+    expect(s.rows([{ id: "1", name: "A", price: 2, cost: 1.9, marginPct: 5, per: "box" }])).toEqual(
+      [["A", "box", 2, 1.9, 5]],
+    );
   });
 
   it("top-customers adds the displayed rank", () => {

@@ -520,7 +520,7 @@ describe("AnalyticsService — invoiced-sales readers", () => {
       prisma.product.findMany.mockResolvedValue([boxed(3.6)]);
       const r = await service.getMarginAlerts();
       expect(r).toHaveLength(1);
-      expect(r[0]).toMatchObject({ price: 15, cost: 18, marginPct: -20, per: "box" });
+      expect(r[0]).toMatchObject({ price: 15, cost: 18, marginPct: -20, per: "Box" });
     });
 
     it("getMarginAlerts flags a box cost stored as a piece cost", async () => {
