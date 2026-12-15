@@ -125,7 +125,8 @@ async function creditBlockFixture(tag: string, specName: string) {
 
 describeDb("W-1963 C4: reopen is judged by the credit limit, real Postgres", () => {
   let f: Awaited<ReturnType<typeof creditBlockFixture>>;
-  const reopen = (id: string) => f.inTenant(() => f.orders.reopenOrder(id, f.staff));
+  const reopen = (id: string) =>
+    f.inTenant(() => f.orders.reopenOrder(id, f.staff)) as Promise<{ status: string }>;
 
   beforeAll(async () => {
     f = await creditBlockFixture("reopen", "orders.reopen-credit.db.spec.ts");
