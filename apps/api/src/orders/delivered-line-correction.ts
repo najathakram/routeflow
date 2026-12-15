@@ -35,6 +35,8 @@ import {
   entryChangesQuantity,
   entryTouchesLine,
   holdsLiveDeliveredLine,
+  STAMPED_NOT_STAMPED_MESSAGE,
+  isStampedAnswer,
   reduceDeliveredLineEntries,
   touchesFigurelessLine,
   type DeliveredLockEntry,
@@ -626,10 +628,10 @@ async function writeOfficeRow(
   ctx: { orderId: string; tenantId: string | null },
   line: { id: string; productId?: string | null },
   quantityDelivered: number,
-): Promise<void> {
+): Promise<string | null> {
   // P-3: DeliveryMutation.tenantId is nullable in the schema; a row this writer makes always names its tenant.
   if (!ctx.tenantId) throw new Error("writeOfficeRow: the order's tenantId is required");
-  await tx.deliveryMutation.create({
+  const row = await tx.deliveryMutation.create({
     data: {
       orderId: ctx.orderId,
       tenantId: ctx.tenantId,
@@ -642,6 +644,125 @@ async function writeOfficeRow(
       note: OFFICE_MARKED_NOTE,
     },
   });
+  return row?.id ?? null;
+}
+
+/** The one `order.line-corrected` row (actor, impersonator, order, line, then `meta`), written by every correction. */
+async function writeCorrectionAudit(
+  tx: any,
+  i: DeliveredLineEditInput,
+  lineId: string,
+  meta: Record<string, unknown>,
+): Promise<void> {
+  await tx.auditLog.create({
+    data: {
+      tenantId: i.order.tenantId ?? null,
+      userId: i.user?.sub ?? null,
+      impersonatedBy: i.user?.impersonatedBy ?? null,
+      action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED,
+      entityType: "Order",
+      entityId: i.order.id,
+      meta: {
+        actor: i.user?.sub ?? null,
+        impersonatedBy: i.user?.impersonatedBy ?? null,
+        orderId: i.order.id,
+        lineId,
+        ...meta,
+      },
+    },
+  });
+}
+
+/** W-2172: the line's latest stamped-line answer (`stampedAnswer` starting with `family`), newest first; null when none. */
+async function lastStampedAnswer(
+  tx: any,
+  i: DeliveredLineEditInput,
+  lineId: string,
+  family: "NEVER_LEFT" | "CUSTOMER_HAS",
+): Promise<Record<string, any> | null> {
+  const rows: Array<{ meta: any }> = await tx.auditLog.findMany({
+    where: { action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED, entityId: i.order.id },
+    orderBy: { createdAt: "desc" },
+    select: { meta: true },
+  });
+  const hit = rows.find(
+    (r) => r.meta?.lineId === lineId && String(r.meta?.stampedAnswer ?? "").startsWith(family),
+  );
+  return hit?.meta ?? null;
+}
+
+/**
+ * W-2172 (S1) "customer has them" and its undo: ONE office evidence row of the delivered figure (the line is then counted, so a
+ * return reads extras first) or that row removed again. Nothing else moves: no stock, no figure, no invoice, no Return.
+ * Repeating the answer writes nothing. The undo needs the row this answer wrote and refuses a line with other office rows.
+ */
+async function answerCustomerHas(
+  tx: any,
+  i: DeliveredLineEditInput,
+  h: CorrectionHeldLine,
+  entry: DeliveredLockEntry,
+  rows: ReadonlyArray<EvidenceRowRead>,
+): Promise<void> {
+  const figure = Number(h.deliveredQty ?? 0);
+  const sum = officeRowSum(rows, h.id);
+  let answer = "CUSTOMER_HAS";
+  let moved: RestatedRow;
+  if (entry.customerHas === true) {
+    if (sum > EPS) return; // already counted
+    const id = await writeOfficeRow(
+      tx,
+      { orderId: i.order.id, tenantId: i.order.tenantId ?? null },
+      h,
+      figure,
+    );
+    moved = { id: id ?? "", before: 0, after: figure };
+  } else {
+    answer = "CUSTOMER_HAS_UNDO";
+    const prior = await lastStampedAnswer(tx, i, h.id, "CUSTOMER_HAS");
+    const rowId = prior?.stampedAnswer === "CUSTOMER_HAS" ? prior.evidenceRows?.[0]?.id : null;
+    const row = rowId
+      ? await tx.deliveryMutation.findFirst({
+          where: { id: rowId, orderId: i.order.id, orderItemId: h.id },
+          select: { id: true, quantityDelivered: true },
+        })
+      : null;
+    if (!row || Math.abs(Number(row.quantityDelivered) - sum) > EPS)
+      throw new ConflictException({
+        code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
+        message: STAMPED_NOT_STAMPED_MESSAGE,
+      });
+    await tx.deliveryMutation.delete({ where: { id: row.id } });
+    moved = { id: row.id, before: Number(row.quantityDelivered), after: 0 };
+  }
+  await writeCorrectionAudit(tx, i, h.id, {
+    taken_off: false,
+    qty: { before: Number(h.qty), after: Number(h.qty) },
+    deliveredQty: { before: figure, after: figure },
+    evidenceRows: [moved],
+    stockDeltaPieces: 0,
+    stampedAnswer: answer,
+    reason: entry.deliveredReason?.trim() ?? null,
+  });
+}
+
+/** W-2172: an undo of "never left" is a raise back to the figure that answer lowered from, and only while that answer stands. */
+async function assertRaiseUndoesNeverLeft(
+  tx: any,
+  i: DeliveredLineEditInput,
+  lineId: string,
+  column: number,
+  next: number,
+): Promise<void> {
+  const prior = await lastStampedAnswer(tx, i, lineId, "NEVER_LEFT");
+  const ok =
+    prior?.stampedAnswer === "NEVER_LEFT" &&
+    Math.abs(Number(prior.deliveredQty?.after) - column) <= EPS &&
+    next <= Number(prior.deliveredQty?.before) + EPS;
+  if (!ok)
+    throw new ConflictException({
+      code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
+      message: STAMPED_NOT_STAMPED_MESSAGE,
+    });
 }
 
 async function applyLineCorrections(
@@ -672,14 +793,29 @@ async function applyLineCorrections(
     // split is rewritten by the write loop, so the after row can differ although the entry named only a price).
     const entry = (i.dto.items ?? []).find((e) => (e.id ?? e.orderItemId) === h.id);
     if (entry?.billOnly === true) continue; // IF-1S PR 2: "kept": billed less, the delivered figure and evidence stay
-    const quantityChanged = struck || (entry != null && entryChangesQuantity(entry, h));
+    if (entry?.customerHas != null) {
+      await answerCustomerHas(tx, i, h, entry, loaded.rows);
+      continue;
+    }
+    const neverLeft = entry != null && isStampedAnswer(entry); // W-2172: only `deliveredTo` is left once `customerHas` is handled
+    const quantityChanged =
+      struck || neverLeft || (entry != null && entryChangesQuantity(entry, h));
     if (!quantityChanged && money(a.unitPrice) === money(h.unitPrice)) continue;
     const heldD = Number(h.deliveredQty ?? 0);
     const figure = heldDeliveredFor({ id: h.id, qty: h.qty }, basis);
     const nextD = correctedDeliveredFor(
       { deliveredQty: figure, qty: h.qty, bookedDelivered: h.deliveredQty },
-      { finalQty: Number(a.qty), struck, deliveredTo: deliveredToOf(i.dto.items, h.id) },
+      {
+        // W-2172: an undo raises the figure above the quantity, back to what the stamp was
+        finalQty: neverLeft ? Math.max(Number(a.qty), Number(entry?.deliveredTo)) : Number(a.qty),
+        struck,
+        deliveredTo: deliveredToOf(i.dto.items, h.id),
+      },
     );
+    if (neverLeft) {
+      if (Math.abs(nextD - heldD) <= EPS) continue; // a second click: nothing to write
+      if (nextD > heldD) await assertRaiseUndoesNeverLeft(tx, i, h.id, heldD, nextD);
+    }
     let restated: RestatedRow[] = [];
     if (quantityChanged && (Math.abs(nextD - heldD) > EPS || Math.abs(nextD - figure) > EPS)) {
       await tx.orderItem.update({
@@ -714,29 +850,21 @@ async function applyLineCorrections(
       "stable",
       corrected,
     );
-    await tx.auditLog.create({
-      data: {
-        tenantId: i.order.tenantId ?? null,
-        userId: i.user?.sub ?? null,
-        impersonatedBy: i.user?.impersonatedBy ?? null,
-        action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED,
-        entityType: "Order",
-        entityId: i.order.id,
-        meta: {
-          actor: i.user?.sub ?? null,
-          impersonatedBy: i.user?.impersonatedBy ?? null,
-          orderId: i.order.id,
-          lineId: h.id,
-          taken_off: struck,
-          qty: { before: Number(h.qty), after: Number(a.qty) },
-          boxes: { before: h.boxes ?? null, after: a.boxes ?? null },
-          pieces: { before: h.pieces ?? null, after: a.pieces ?? null },
-          unitPrice: { before: money(h.unitPrice), after: money(a.unitPrice) },
-          deliveredQty: { before: heldD, after: corrected.get(h.id) ?? heldD },
-          evidenceRows: restated,
-          stockDeltaPieces: r3(booked.before - booked.after),
-        },
-      },
+    await writeCorrectionAudit(tx, i, h.id, {
+      taken_off: struck,
+      qty: { before: Number(h.qty), after: Number(a.qty) },
+      boxes: { before: h.boxes ?? null, after: a.boxes ?? null },
+      pieces: { before: h.pieces ?? null, after: a.pieces ?? null },
+      unitPrice: { before: money(h.unitPrice), after: money(a.unitPrice) },
+      deliveredQty: { before: heldD, after: corrected.get(h.id) ?? heldD },
+      evidenceRows: restated,
+      stockDeltaPieces: r3(booked.before - booked.after),
+      ...(neverLeft
+        ? {
+            stampedAnswer: nextD > heldD ? "NEVER_LEFT_UNDO" : "NEVER_LEFT",
+            reason: entry?.deliveredReason?.trim() ?? null,
+          }
+        : {}),
     });
   }
   await assertInvoiceKeepsALine(tx, i.order.id);

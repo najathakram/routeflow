@@ -311,4 +311,24 @@ describe("assertDeliveredToShape (SA-1533 (s))", () => {
     expect(code([{ id: "L1", qty: 4, deliveredTo: 0 }])).toBe(400);
     expect(code([{ id: "L1", action: "UPDATE", deliveredTo: 0 }])).toBe(400);
   });
+
+  // W-2172 (S1): the stamped-line answers are alone on their entry and carry a note.
+  it("a stamped-line answer passes with a note, alone on its entry", () => {
+    expect(
+      code([{ id: "L1", deliveredTo: 10, deliveredReason: "Checked with the customer" }]),
+    ).toBeNull();
+    expect(code([{ id: "L1", customerHas: true, deliveredReason: "Counter pickup" }])).toBeNull();
+    expect(code([{ id: "L1", customerHas: false, deliveredReason: "Undo" }])).toBeNull();
+  });
+
+  it("a stamped-line answer with no note, a blank note, a new quantity or both answers is a 400", () => {
+    expect(code([{ id: "L1", deliveredTo: 10 }])).toBe(400);
+    expect(code([{ id: "L1", customerHas: true, deliveredReason: "  " }])).toBe(400);
+    expect(code([{ id: "L1", qty: 4, deliveredTo: 4, deliveredReason: "x" }])).toBe(400);
+    expect(code([{ id: "L1", unitPrice: 2, customerHas: true, deliveredReason: "x" }])).toBe(400);
+    expect(code([{ id: "L1", deliveredTo: 4, customerHas: true, deliveredReason: "x" }])).toBe(400);
+    expect(code([{ id: "L1", action: "CANCEL", customerHas: true, deliveredReason: "x" }])).toBe(
+      400,
+    );
+  });
 });

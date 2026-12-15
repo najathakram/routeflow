@@ -60,8 +60,12 @@ export interface DeliveredLockEntry {
   substituteProductId?: string;
   unitLabel?: string | null;
   qty?: number;
-  /** SA-1533 (s): 0 only, with a take-off only. */
+  /** SA-1533 (s): 0 with a take-off; W-2172: without one, "never left us" on a stamped-then-cut line (or its undo). */
   deliveredTo?: number;
+  /** W-2172: "the customer has them" (true) on a stamped-then-cut line, and its undo (false). */
+  customerHas?: boolean;
+  /** W-2172: the required note of either answer. */
+  deliveredReason?: string | null;
   /** SA-1546 M2: an admin's opt-in to apply the server's delivered correction to a quantity, box or piece change (true only). */
   correctDelivered?: true;
   /** IF-1S PR 2: the "kept" answer on an invoice-led sale (true only): billed less, nothing came back. */
@@ -99,6 +103,7 @@ const QTY_EPS = 0.0005;
  */
 export function entryTouchesLine(entry: DeliveredLockEntry, held: DeliveredLockLine): boolean {
   if (entry.action === "CANCEL" || entry.action === "DELETE") return true;
+  if (isStampedAnswer(entry)) return true;
   if (entry.substituteProductId != null) return true;
   if (entry.productId != null && entry.productId !== (held.productId ?? null)) return true;
   // `unitLabel: null` (clearing a unit) is not read as a change here: it is refused later, whatever the line's
@@ -164,6 +169,8 @@ export function assertDeliveredLinesUntouched(
     for (const entry of dto.items ?? []) {
       const id = entry.id ?? entry.orderItemId;
       const line = id ? deliveredById.get(id) : undefined;
+      if (isStampedAnswer(entry))
+        assertStampedEntry(entry, line, line ? decisionOf(line.id) : EDIT);
       if (line && isCorrect(line.id)) assertCorrectEntry(entry, line, dto, keptOk(line.id, entry));
     }
   }
@@ -300,13 +307,77 @@ function assertCorrectEntry(
     throw conflict(CORRECT_WITH_RETURN_MESSAGE);
 }
 
-/** SA-1533 (s): `deliveredTo` is 0 and only with a take-off; anything else is a 400 before any read or write. */
+const DELIVERED_TO_SHAPE_MESSAGE = "Delivered can only be set to 0, when taking a line off.";
+const STAMPED_ALONE_MESSAGE = "Answer this line on its own, without a new quantity, price or unit.";
+const STAMPED_REASON_MESSAGE = "Say why in a short note.";
+export const STAMPED_NO_FIGURE_MESSAGE = "This line has no delivered quantity on record.";
+export const STAMPED_COUNTED_MESSAGE = "This line's delivery was counted, so it can't be set here.";
+export const STAMPED_BELOW_MESSAGE = "Delivered can't be less than the quantity.";
+export const STAMPED_NOT_STAMPED_MESSAGE = "This line has nothing delivered above its quantity.";
+
+/** W-2172: an entry that answers a stamped-then-cut line: "never left us" (`deliveredTo` with no take-off) or "customer has them". */
+export const isStampedAnswer = (entry: DeliveredLockEntry): boolean =>
+  entry.customerHas != null || (entry.deliveredTo != null && !entryRemovesLine(entry));
+
+function pickStampedAnswer(entry: DeliveredLockEntry): DeliveredLockEntry {
+  const { id, orderItemId, deliveredTo, customerHas, deliveredReason } = entry;
+  return { id, orderItemId, deliveredTo, customerHas, deliveredReason };
+}
+
+/**
+ * SA-1533 (s) + W-2172: `deliveredTo` is 0 with a take-off; without one it answers a stamped line, alone on its entry and with
+ * a note; `customerHas` is the other answer, same rules. Anything else is a 400 before any read or write.
+ */
 export function assertDeliveredToShape(items: ReadonlyArray<DeliveredLockEntry> | undefined): void {
   for (const entry of items ?? []) {
-    if (entry.deliveredTo == null) continue;
-    if (entry.deliveredTo !== 0 || !(entry.action === "CANCEL" || entry.action === "DELETE"))
-      throw new BadRequestException("Delivered can only be set to 0, when taking a line off.");
+    if (entry.deliveredTo == null && entry.customerHas == null) continue;
+    if (entry.action === "CANCEL" || entry.action === "DELETE") {
+      if (entry.customerHas != null || entry.deliveredTo !== 0)
+        throw new BadRequestException(DELIVERED_TO_SHAPE_MESSAGE);
+      continue;
+    }
+    const alone =
+      !(entry.deliveredTo != null && entry.customerHas != null) &&
+      entry.substituteProductId == null &&
+      entry.qty == null &&
+      entry.boxes == null &&
+      entry.pieces == null &&
+      entry.unitPrice == null &&
+      entry.unitLabel == null &&
+      entry.productId == null;
+    if (!alone) throw new BadRequestException(STAMPED_ALONE_MESSAGE);
+    if (typeof entry.deliveredReason !== "string" || entry.deliveredReason.trim() === "")
+      throw new BadRequestException(STAMPED_REASON_MESSAGE);
   }
+}
+
+/**
+ * W-2172: the judgement of one stamped-line answer on the locked line (pure; `line` is undefined when the line holds nothing
+ * delivered). Only a CORRECT line takes it; "never left" needs a no-evidence line and a figure between the quantity and the
+ * stamp (a figure above the stamp is an undo, judged against its audit row in the transaction); "customer has them" needs a
+ * figure above the quantity to confirm, and its undo needs the office row that answer wrote.
+ */
+function assertStampedEntry(
+  entry: DeliveredLockEntry,
+  line: DeliveredLockLine | undefined,
+  decision: LineEditDecision,
+): void {
+  if (!line) throw conflict(STAMPED_NO_FIGURE_MESSAGE);
+  if (decision.mode !== "CORRECT") throw deliveredLineLocked(decision);
+  const qty = Number(line.qty ?? 0);
+  const column = Number(line.deliveredQty ?? 0);
+  if (entry.customerHas === false) {
+    if (decision.basis !== "OFFICE") throw conflict(STAMPED_NOT_STAMPED_MESSAGE);
+    return;
+  }
+  if (entry.customerHas === true) {
+    if (decision.basis === "OFFICE") return; // already counted: a second click is a no-op
+    if (decision.basis !== "NONE") throw conflict(STAMPED_COUNTED_MESSAGE);
+    if (column <= qty + QTY_EPS) throw conflict(STAMPED_NOT_STAMPED_MESSAGE);
+    return;
+  }
+  if (decision.basis !== "NONE") throw conflict(STAMPED_COUNTED_MESSAGE);
+  if ((entry.deliveredTo ?? 0) < qty - QTY_EPS) throw conflict(STAMPED_BELOW_MESSAGE);
 }
 
 const conflict = (message: string) =>
@@ -451,6 +522,8 @@ function reduceRestatedEntries<T extends DeliveredLockEntry>(
       // SA-1514 A3 LOW 9 (A1 B10): a price the entry only restates is dropped on EVERY CORRECT entry, so it never
       // reprices a sent invoice from a stale price. A restated unit is dropped too, except on a unit line (IF-1S PR 6):
       // its writer needs the label, and the held unit keeps its own snapshot, so it never reprices.
+      // W-2172: a stamped-line answer keeps only its own fields (`applyCorrections` reads them), nothing the write loop reprices.
+      if (isStampedAnswer(entry)) return pickStampedAnswer(entry) as T;
       if (entryTouchesLine(entry, line))
         return withHeldQtyWhenPriceOnly(withoutUnchangedPriceAndUnit(entry, line), line);
     } else if (entry.billOnly === true) {
