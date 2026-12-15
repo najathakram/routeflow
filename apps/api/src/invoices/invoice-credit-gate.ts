@@ -34,6 +34,21 @@ const logger = new Logger("InvoiceCreditGate");
  * order-linked raise through the order's edit guard; the max rule makes a raw raise over-judge it).
  */
 
+/** The draft's customer and the figures its exposure balance is read from; shared by the gate and the send hold. */
+function readSendRow(
+  deps: CreditEnforcementDeps,
+  id: string,
+): Promise<{
+  customerId: string;
+  total: unknown;
+  payments: { amount: unknown; status: string }[];
+} | null> {
+  return deps.prisma.forTenant().invoice.findFirst({
+    where: { id },
+    select: { customerId: true, total: true, payments: { select: { amount: true, status: true } } },
+  });
+}
+
 /**
  * Judge a plain invoice's issue. Called by `send()` and by `deliverEmail()` with its fast guards, BEFORE the PDF and the
  * email (Lens fix 1). Outside any transaction, like an order create (the guard's known limit: no customer lock). The
@@ -56,14 +71,7 @@ export async function assertPlainInvoiceSendCredit(
     return; // unreadable: not judged (an unreadable mode is off)
   }
   if (!creditSiteActs("invoice.issue", check)) return;
-  const row: {
-    customerId: string;
-    total: unknown;
-    payments: { amount: unknown; status: string }[];
-  } | null = await deps.prisma.forTenant().invoice.findFirst({
-    where: { id: inv.id },
-    select: { customerId: true, total: true, payments: { select: { amount: true, status: true } } },
-  });
+  const row = await readSendRow(deps, inv.id);
   if (!row) return;
   // The exposure's own balance (total less non-VOID payments), so the draft is judged as it will be counted once sent.
   const projectedTotal = roundMoney(Math.max(0, invoiceBalance(row)));
@@ -119,14 +127,7 @@ async function holdSend<T>(
     return run(); // unreadable: not judged, as the gate above
   }
   if (!creditSiteActs("invoice.issue", check) || check.mode !== "block") return run();
-  const row: {
-    customerId: string;
-    total: unknown;
-    payments: { amount: unknown; status: string }[];
-  } | null = await deps.prisma.forTenant().invoice.findFirst({
-    where: { id: inv.id },
-    select: { customerId: true, total: true, payments: { select: { amount: true, status: true } } },
-  });
+  const row = await readSendRow(deps, inv.id);
   if (!row) return run();
   const facts = {
     customerId: row.customerId,
