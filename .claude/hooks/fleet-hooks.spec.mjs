@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { scrubbedGitEnv } from "../../scripts/lib/check-git-hooks.mjs";
 import * as ask from "./ask-record.mjs";
 import * as assign from "./assign-guard.mjs";
 import { HOUR, REPO_ROOT, readJsonl, verdict } from "./lib/rf.mjs";
@@ -1052,6 +1053,7 @@ test("start-gate: shippedOn matches the commit subject only (W-2154 F3)", () => 
   const git = (...a) =>
     spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], {
       encoding: "utf8",
+      env: scrubbedGitEnv(),
     });
   git("init", "-q");
   git(
