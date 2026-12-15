@@ -1803,6 +1803,7 @@ export class OrdersService implements OnApplicationBootstrap {
         this.logger,
         "delivered",
         await settledAtShipment(this.featureConfig, this.prisma.getTenantId(), order),
+        opts.handOver, // W-2168
       );
 
       // B108 (REG-B108): retry transient contention (serializable-isolation

@@ -78,7 +78,14 @@ describe("settleOrderInvoice", () => {
     const { self, invoicesService } = harness();
     await expect(settleOrderInvoice(self, "ord-1", logger, "shipped")).resolves.toBeUndefined();
     expect(invoicesService.createInvoiceFromOrderWithTenant).toHaveBeenCalledTimes(1);
-    expect(invoicesService.createInvoiceFromOrderWithTenant).toHaveBeenCalledWith("ord-1", "t1");
+    expect(invoicesService.createInvoiceFromOrderWithTenant).toHaveBeenCalledWith(
+      "ord-1",
+      "t1",
+      undefined,
+      {
+        handOver: false,
+      },
+    );
     expect(invoicesService.reconcileOrderDraftInvoice).not.toHaveBeenCalled();
   });
 
@@ -99,7 +106,14 @@ describe("settleOrderInvoice", () => {
     invoicesService.reconcileOrderDraftInvoice.mockResolvedValue("partials");
     await expect(settleOrderInvoice(self, "ord-1", logger, "delivered")).resolves.toBeUndefined();
     expect(invoicesService.createInvoiceFromOrderWithTenant).toHaveBeenCalledTimes(1);
-    expect(invoicesService.createInvoiceFromOrderWithTenant).toHaveBeenCalledWith("ord-1", "t1");
+    expect(invoicesService.createInvoiceFromOrderWithTenant).toHaveBeenCalledWith(
+      "ord-1",
+      "t1",
+      undefined,
+      {
+        handOver: false,
+      },
+    );
   });
 
   it('SA-687: "partials" beside an ORPHANED invoice line (replace-all reset invoicedQty) returns the review conflict and creates nothing', async () => {
