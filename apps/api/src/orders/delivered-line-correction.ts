@@ -37,6 +37,7 @@ import {
   holdsLiveDeliveredLine,
   STAMPED_NOT_STAMPED_MESSAGE,
   isStampedAnswer,
+  isStampedAnswerOnly,
   reduceDeliveredLineEntries,
   touchesFigurelessLine,
   type DeliveredLockEntry,
@@ -171,7 +172,7 @@ export interface DeliveredLineEdit {
   /** W-1763: the rows the restating attempt rebuilt (carrying `restatedFrom`), for the edit response's notice; [] otherwise. */
   restatedRows(): any[];
   /** The post-commit routing's view of this attempt's in-tx restatement: `restatedInTx` with `restatedRows`. */
-  restatement(): { restatedInTx: boolean; restatedRows: any[] };
+  restatement(): { restatedInTx: boolean; restatedRows: any[]; skipInvoiceSync: boolean };
   /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
   txOptions(): { timeout: number };
   /** Send the invoice-updated emits `restateInvoices` queued; call once, after the edit transaction has committed. */
@@ -294,7 +295,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     },
     restatedInTx: () => restated || restatedByEdit,
     restatedRows: () => restatedRows,
-    restatement: () => ({ restatedInTx: restated || restatedByEdit, restatedRows }),
+    restatement: () => ({
+      restatedInTx: restated || restatedByEdit,
+      restatedRows,
+      skipInvoiceSync: isStampedAnswerOnly(i.dto),
+    }),
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
@@ -328,6 +333,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       after.reset();
       restated = false; // one answer per attempt: a retried callback starts clean
       restatedRows = [];
+      if (isStampedAnswerOnly(i.dto)) return ended(tx); // W-2172: no money moves, so no invoice is restated and no credit settled
       // IF-1S PR 2: an invoice-led edit always restates in this tx (the invoice is the sale); any other only for a correction.
       if (projectedPass) {
         // a2: the WRITTEN rows must still satisfy the pass the decider gave, or nothing is rebuilt
@@ -681,7 +687,11 @@ async function lastStampedAnswer(
   family: "NEVER_LEFT" | "CUSTOMER_HAS",
 ): Promise<Record<string, any> | null> {
   const rows: Array<{ meta: any }> = await tx.auditLog.findMany({
-    where: { action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED, entityId: i.order.id },
+    where: {
+      action: AUDIT_ACTIONS.ORDER_LINE_CORRECTED,
+      entityId: i.order.id,
+      ...(i.order.tenantId ? { tenantId: i.order.tenantId } : {}),
+    },
     orderBy: { createdAt: "desc" },
     select: { meta: true },
   });

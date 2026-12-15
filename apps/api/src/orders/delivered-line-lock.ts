@@ -325,6 +325,31 @@ function pickStampedAnswer(entry: DeliveredLockEntry): DeliveredLockEntry {
 }
 
 /**
+ * W-2172: the whole edit is stamped-line answers and nothing else. Such an edit moves no money, so it restates no invoice
+ * and settles no credit (R-3402): the decision says no invoice, payment or credit row changes.
+ */
+export function isStampedAnswerOnly(dto: {
+  items?: ReadonlyArray<DeliveredLockEntry>;
+  orderNotes?: unknown;
+  shippingFee?: unknown;
+  appliedCreditNotes?: unknown;
+  invoiceUpdate?: unknown;
+  inlineReturn?: unknown;
+  replaceAll?: unknown;
+}): boolean {
+  return (
+    (dto.items?.length ?? 0) > 0 &&
+    dto.items!.every(isStampedAnswer) &&
+    dto.orderNotes == null &&
+    dto.shippingFee == null &&
+    dto.appliedCreditNotes == null &&
+    dto.invoiceUpdate == null &&
+    dto.inlineReturn == null &&
+    dto.replaceAll !== true
+  );
+}
+
+/**
  * SA-1533 (s) + W-2172: `deliveredTo` is 0 with a take-off; without one it answers a stamped line, alone on its entry and with
  * a note; `customerHas` is the other answer, same rules. Anything else is a 400 before any read or write.
  */

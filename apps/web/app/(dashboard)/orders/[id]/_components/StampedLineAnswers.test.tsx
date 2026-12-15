@@ -1,6 +1,6 @@
 import * as React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { StampedLineAnswers, stampedLinesOf } from "./StampedLineAnswers";
+import { StampedLineAnswers, reopenFirstLinesOf, stampedLinesOf } from "./StampedLineAnswers";
 
 const mutateAsync = jest.fn();
 jest.mock("@/lib/api/orders", () => ({
@@ -32,6 +32,16 @@ describe("stampedLinesOf", () => {
       stamped({ id: "L5", status: "CANCELLED" }),
     ];
     expect(stampedLinesOf(lines).map((l) => l.id)).toEqual(["L1"]);
+  });
+});
+
+describe("a delivered order the server says to reopen first", () => {
+  it("shows one line and no control", () => {
+    const lines = [stamped({ lineEditMode: "LOCKED", lockedReason: "REOPEN_FIRST" })];
+    expect(reopenFirstLinesOf(lines).map((l) => l.id)).toEqual(["L1"]);
+    render(<StampedLineAnswers orderId="o1" lines={lines} />);
+    expect(screen.getByTestId("stamped-line-reopen")).toHaveTextContent("Reopen the order first");
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });
 
@@ -70,11 +80,15 @@ describe("StampedLineAnswers", () => {
     expect(await screen.findByTestId("stamped-line-answered")).toHaveTextContent(
       "the customer has 2 Cola",
     );
+    expect(screen.getByRole("button", { name: "Undo" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Why undo, for Cola"), {
+      target: { value: "Mis-click" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() =>
       expect(mutateAsync).toHaveBeenLastCalledWith({
         id: "o1",
-        items: [{ id: "L1", customerHas: false, deliveredReason: "Undone" }],
+        items: [{ id: "L1", customerHas: false, deliveredReason: "Mis-click" }],
       }),
     );
   });
@@ -89,11 +103,14 @@ describe("StampedLineAnswers", () => {
         items: [{ id: "L1", deliveredTo: 10, deliveredReason: "Never left" }],
       }),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    fireEvent.change(await screen.findByLabelText("Why undo, for Cola"), {
+      target: { value: "Mis-click" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() =>
       expect(mutateAsync).toHaveBeenLastCalledWith({
         id: "o1",
-        items: [{ id: "L1", deliveredTo: 12, deliveredReason: "Undone" }],
+        items: [{ id: "L1", deliveredTo: 12, deliveredReason: "Mis-click" }],
       }),
     );
   });
