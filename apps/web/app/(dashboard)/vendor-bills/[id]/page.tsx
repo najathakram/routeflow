@@ -588,15 +588,24 @@ const emptyRow = (): EditLineItemRow => ({
 const rowUnit = (row: EditLineItemRow) =>
   billLineUnit({ packSize: parseInt(row.packSize, 10), unitLabel: row.unitLabel });
 
+/** A line that will be saved (named, qty above 0) but has no cost: Save refuses it, as New bill does. */
+const costMissing = (row: EditLineItemRow) =>
+  row.description.trim() !== "" &&
+  parseFloat(row.qty) > 0 &&
+  (row.unitCost === "" || Number.isNaN(parseFloat(row.unitCost)));
+
 function EditLineItems({
   items,
   onChange,
   supplierName,
+  costRequired,
 }: {
   items: EditLineItemRow[];
   onChange: (items: EditLineItemRow[]) => void;
   /** Bill supplier — used to teach the scan matcher when a product is created/linked here. */
   supplierName?: string;
+  /** Save was refused for a blank cost: show it under each such line. */
+  costRequired?: boolean;
 }) {
   const saveMapping = useSaveProductMapping();
   const [createFromRow, setCreateFromRow] = React.useState<number | null>(null);
@@ -691,6 +700,11 @@ function EditLineItems({
               className="h-9 w-full rounded border border-surface-border bg-white px-2 text-sm text-right text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
             />
             <CaseCostHint row={row} i={i} />
+            {costRequired && costMissing(row) && (
+              <p role="alert" className="mt-1 text-xs text-danger">
+                Cost is required.
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -800,6 +814,7 @@ export default function VendorBillDetailPage() {
 
   // Edit mode state
   const [isEditing, setIsEditing] = React.useState(false);
+  const [costRequired, setCostRequired] = React.useState(false);
   const [editSupplierId, setEditSupplierId] = React.useState("");
   const [editBillDate, setEditBillDate] = React.useState("");
   const [editDueDate, setEditDueDate] = React.useState("");
@@ -832,6 +847,7 @@ export default function VendorBillDetailPage() {
         lineTotal: item.lineTotal != null ? Number(item.lineTotal) : null,
       })),
     );
+    setCostRequired(false);
     setIsEditing(true);
   }, [bill]);
 
@@ -1013,6 +1029,11 @@ export default function VendorBillDetailPage() {
   };
 
   const handleSaveEdit = () => {
+    // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
+    if (editItems.some(costMissing)) {
+      setCostRequired(true);
+      return;
+    }
     const items: CreateVendorBillItem[] = editItems
       .filter((row) => row.description.trim() && parseFloat(row.qty) > 0)
       .map((row) => {
@@ -1368,6 +1389,7 @@ export default function VendorBillDetailPage() {
                   items={editItems}
                   onChange={setEditItems}
                   supplierName={bill.supplier?.name}
+                  costRequired={costRequired}
                 />
                 <div className="mt-3 flex justify-end">
                   <span className="text-sm font-bold text-navy">Total: {fmt(editTotal)}</span>

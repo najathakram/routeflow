@@ -84,9 +84,20 @@ describe("W-2135 PR-A2 box-cost guard", () => {
   it("re-picking the same product on a PO line keeps the PO case cost (W-2140)", () => {
     const u = pickLineUpdate(
       { ...cola, unit: "piece" },
-      { unitLabel: "Lot", productId: "p5", unitCost: "39.00", packSize: 5 },
+      {
+        unitLabel: "Lot",
+        unit: "2 Boxes + 2 Pieces",
+        productId: "p5",
+        unitCost: "39.00",
+        packSize: 5,
+      },
     );
-    expect(u).toMatchObject({ productId: "p5", unitCost: "39.00", packSize: 5 });
+    expect(u).toMatchObject({
+      productId: "p5",
+      unitCost: "39.00",
+      packSize: 5,
+      unit: "2 Boxes + 2 Pieces",
+    });
     const other = pickLineUpdate(
       { ...cola, unit: "piece" },
       { unitLabel: "Lot", productId: "p1", unitCost: "39.00", packSize: 5 },

@@ -68,6 +68,7 @@ export function pickLineUpdate(
   row: {
     touched?: boolean;
     unitLabel?: string;
+    unit?: string;
     productId?: string;
     unitCost?: string;
     packSize?: number;
@@ -85,7 +86,7 @@ export function pickLineUpdate(
     return {
       productId: p.id,
       description: p.name,
-      unit: p.unit,
+      unit: row.unit ?? p.unit,
       ...(row.unitCost != null ? { unitCost: row.unitCost } : {}),
       ...(row.packSize != null ? { packSize: row.packSize } : {}),
     };
