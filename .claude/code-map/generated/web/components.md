@@ -103,7 +103,7 @@
 - `apps/web/components/SellerUnavailableLine.tsx`: `{sellerUnavailableCopy}`, `useSellerAcceptingOrders()`, `SellerUnavailableLine({…})`
 - `apps/web/components/SentryInit.tsx`: `SentryInit()`
 - `apps/web/components/ServiceWorkerRegistry.tsx`: `ServiceWorkerRegistry()`
-- `apps/web/components/SetCostModal.tsx`: `interface CostBasisTarget`, `pieceCostFromEntered(entered, unitsPerBox?)`, `SetCostModal({…})`
+- `apps/web/components/SetCostModal.tsx`: `interface CostBasisTarget`, `SetCostModal({…})`
 - `apps/web/components/ShipmentCard.tsx`: `interface ShipmentCardProps`, `ShipmentCard({…})`
 - `apps/web/components/SignOutUnsentGuard.tsx`: `useGuardedSignOut(signOut, user)`
 - `apps/web/components/SkipToContentLink.tsx`: `SkipToContentLink()`
