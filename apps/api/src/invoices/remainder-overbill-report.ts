@@ -47,8 +47,8 @@ export interface RemainderRow {
 export function summarizeRemainders(rows: RemainderRow[]): string[] {
   const part = (flag: boolean) => {
     const mine = rows.filter((r) => r.pickupHandOver === flag);
-    const sum = roundMoney(mine.reduce((s, r) => s + r.extraAmountBeforeTax, 0));
-    return `total extra (before tax) pickupHandOver=${flag}: ${sum.toFixed(2)} in ${mine.length} row(s)`;
+    const sum = roundMoney(mine.reduce((s, r) => s + r.extraAmountBeforeTax, 0)).toFixed(2);
+    return `total extra (before tax) pickupHandOver=${flag}: ${sum} in ${mine.length} row(s)`;
   };
   return [
     part(false),
