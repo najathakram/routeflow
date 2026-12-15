@@ -2,7 +2,11 @@ import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { ConflictException, Logger } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
 import type { EntitlementsService } from "../billing/entitlements.service";
-import { editedOrderContribution, loadCreditExposure } from "../invoices/credit-exposure";
+import {
+  editedOrderContribution,
+  judgedExposure,
+  loadCreditExposure,
+} from "../invoices/credit-exposure";
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 import type { PolicyService } from "../policy/policy.service";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -122,8 +126,9 @@ export async function isCreditLimitCheckEnabled(
  *     already paid. Invoices that SURVIVE the edit (`invoicesSurviveEdit`)
  *     keep their balance as a floor; ones the edit REWRITES count only up to
  *     the projected total (B577 follow-up);
- *   • UNAPPLIED credit notes / advance balances are NOT netted (netting loosens
- *     a money guard) — only what was already APPLIED to this order's invoices;
+ *   • W-2174: the customer's spendable ADVANCES are netted (`judgedExposure`: money paid ahead is not
+ *     owed) — except opening-balance advances; UNAPPLIED credit notes are NOT (B421);
+ *     only what was already APPLIED counts for this order's invoices;
  *   • the Transaction model is NOT read — delivered orders have BOTH a
  *     Transaction and an invoice, so mixing the two double-counts.
  *
@@ -187,11 +192,11 @@ export async function assertWithinCreditLimit(
 
   // `db` is the caller's (transaction) client. The edited order is excluded from
   // every bucket and represented by projectedOrderTotal below.
-  const { counted, excludedOrderPaid, excludedOrderUnsettledOutstanding } =
+  const { counted, openAdvances, excludedOrderPaid, excludedOrderUnsettledOutstanding } =
     await loadCreditExposure(db, customerId, { excludeOrderId: currentOrderId });
 
   if (movedIn !== undefined) {
-    const after = roundMoney(counted);
+    const after = judgedExposure(counted, 0, openAdvances);
     if (movedIn > 0 && after > limit)
       throw buildCreditRefusal({ action, limit, exposure: after }, true);
     return;
@@ -210,7 +215,7 @@ export async function assertWithinCreditLimit(
   // paid in full at the till, a prepaid edit). Only this comparison is skipped; a positive contribution
   // is still compared exactly as before.
   if (contribution <= 0) return;
-  const exposure = roundMoney(counted + contribution);
+  const exposure = judgedExposure(counted, contribution, openAdvances);
   // The raw guard's refusal carries the figures: only `judgeCreditAt` (credit-sites.ts) decides who may see them.
   if (exposure > limit) throw buildCreditRefusal({ action, limit, exposure }, true);
 }

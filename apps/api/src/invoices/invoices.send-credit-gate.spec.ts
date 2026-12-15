@@ -8,6 +8,7 @@ jest.mock("./credit-exposure", () => ({
   ...jest.requireActual("./credit-exposure"),
   loadCreditExposure: jest.fn().mockResolvedValue({
     counted: 900,
+    openAdvances: 0,
     excludedOrderPaid: 0,
     excludedOrderUnsettledOutstanding: 0,
   }),

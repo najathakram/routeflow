@@ -18,6 +18,8 @@ function deps(mode: Mode, opts: { limit?: number | null; audited?: boolean } = {
     },
     invoice: { findMany: jest.fn(async () => []) },
     order: { findMany: jest.fn(async () => []) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
     auditLog: {
       findFirst: jest.fn(async () => audits[0] ?? null),
       create: jest.fn(async ({ data }: any) => {

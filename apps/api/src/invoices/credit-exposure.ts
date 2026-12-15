@@ -1,5 +1,6 @@
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
 import { roundMoney, splitConfirmed } from "@routeflow/pricing";
+import { filterAvailableAdvances, type AvailableCreditDb } from "../customers/available-credit";
 import { EXCLUDE_OPENING_INVOICES } from "../common/invoiced-sales";
 import { CREDIT_EXPOSURE_EXCLUDED, CREDIT_NOT_APPLICABLE } from "./invoice-status-sets";
 
@@ -189,6 +190,9 @@ export interface ExposureOrder {
 export interface ExposureDb {
   invoice: { findMany(args: any): PromiseLike<any[]> };
   order: { findMany(args: any): PromiseLike<any[]> };
+  /** W-2174: the spendable-advance read (`filterAvailableAdvances` reads the source statuses off `invoicePayment`). */
+  advancePayment: { findMany(args: any): PromiseLike<any[]> };
+  invoicePayment: AvailableCreditDb["invoicePayment"];
 }
 
 export interface CreditExposure {
@@ -366,6 +370,25 @@ export function computeCreditExposure(input: {
 }
 
 /**
+ * W-2174: an advance that nets against the limit. Opening-balance credit never counts (same as opening invoices).
+ * Owner box 13: a check recorded with no invoice DOES net now. Credit notes are never netted (B421).
+ */
+const nettableAdvance = (a: { legacyDocumentId?: string | null }): boolean =>
+  a.legacyDocumentId == null;
+
+/**
+ * W-2174: the ONE figure the credit limit is judged on: counted exposure plus what the action adds, less the customer's
+ * spendable advances, floored at 0. The guard and the statement panel both call it (L-119); never subtract at a call site.
+ */
+export function judgedExposure(
+  counted: number,
+  contribution: number,
+  openAdvances: number,
+): number {
+  return Math.max(0, roundMoney(counted + contribution - openAdvances));
+}
+
+/**
  * The ONLY reader. `db` is the (tenant-scoped) client the caller passes — the hard
  * block passes its transaction client, the statement passes `prisma.forTenant()`.
  * Reads non-settled invoices INCLUDING drafts, each with its order (the pure core splits
@@ -379,6 +402,8 @@ export async function loadCreditExposure(
   opts?: { excludeOrderId?: string | null },
 ): Promise<
   CreditExposure & {
+    /** W-2174: Σ spendable, nettable advance balances (not in `counted`, which stays gross). */
+    openAdvances: number;
     excludedOrderPaid?: number;
     excludedOrderUnsettledOutstanding?: number;
   }
@@ -419,7 +444,27 @@ export async function loadCreditExposure(
       payments: { select: { amount: true, status: true, method: true } },
     },
   })) as ExposureInvoice[];
-  const exposure = computeCreditExposure({ invoices, openOrders, excludeOrderId });
+  // W-2174: advances AFTER invoices, so an advance applied between the reads is still counted as a balance (errs toward
+  // counting, never toward loosening).
+  const advances = await filterAvailableAdvances(
+    db,
+    (await db.advancePayment.findMany({
+      where: { customerId, balance: { gt: 0 } },
+      select: { balance: true, sourcePaymentId: true, method: true, legacyDocumentId: true },
+    })) as Array<{
+      balance: unknown;
+      sourcePaymentId: string | null;
+      method: string | null;
+      legacyDocumentId: string | null;
+    }>,
+  );
+  const openAdvances = roundMoney(
+    advances.filter(nettableAdvance).reduce((sum, a) => sum + toNumber(a.balance), 0),
+  );
+  const exposure = {
+    ...computeCreditExposure({ invoices, openOrders, excludeOrderId }),
+    openAdvances,
+  };
   // Present ONLY when an order is being edited; every other caller gets the four figures it
   // always did.
   return excludeOrderId != null

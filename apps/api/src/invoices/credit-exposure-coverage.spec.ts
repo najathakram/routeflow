@@ -263,9 +263,11 @@ describe("credit-exposure coverage (D6 / B462, L-119)", () => {
         "assertWithinCreditLimit",
       );
       expect(callsFunction(fn, "loadCreditExposure")).toBe(true);
+      // W-2174: the netting has one home too; the guard judges through it, never by subtracting here.
+      expect(callsFunction(fn, "judgedExposure")).toBe(true);
       // One collection, one reader (L-119): the block must not grow a second invoice/order
       // derivation next to the shared one — via ANY read shape, not just findMany.
-      for (const model of ["invoice", "order"]) {
+      for (const model of ["invoice", "order", "advancePayment"]) {
         for (const read of [
           "findMany",
           "findFirst",
@@ -315,6 +317,8 @@ describe("credit-exposure coverage (D6 / B462, L-119)", () => {
         "buildOperatorStatement",
       );
       expect(callsFunction(builder, "loadCreditExposure")).toBe(true);
+      // W-2174: the panel figure is the guard's judged figure (L-119), through the one helper.
+      expect(callsFunction(builder, "judgedExposure")).toBe(true);
     });
 
     it("the shared module exports the reader, the pure core and the draft predicate", () => {
@@ -334,6 +338,7 @@ describe("credit-exposure coverage (D6 / B462, L-119)", () => {
       for (const name of [
         "computeCreditExposure",
         "loadCreditExposure",
+        "judgedExposure",
         "isUnbackedDraft",
         "OPEN_ORDER_STATUSES",
       ]) {
