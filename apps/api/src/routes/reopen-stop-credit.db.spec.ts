@@ -236,6 +236,23 @@ describeDb("W-2191: reopening a stop is judged by the credit limit, real Postgre
     return { runId: runRow.id, stopId: stop.id, orderId: order.id };
   }
 
+  /** A second order of the stop's customer on the same stop. */
+  async function addOrder(stopId: string, status: string, total: number) {
+    const stop = await prisma.routeRunStop.findUniqueOrThrow({ where: { id: stopId } });
+    const o = await prisma.order.create({
+      data: {
+        customerId: stop.customerId!,
+        status: status as never,
+        subtotal: total.toFixed(2),
+        total: total.toFixed(2),
+        routeRunId: stop.routeRunId,
+        routeRunStopId: stopId,
+        tenantId,
+      },
+    });
+    return o.id;
+  }
+
   const reopen = (s: { runId: string; stopId: string }) =>
     tenantCtx.run(tenantId, () => routes.reopenStop(s.runId, s.stopId, staff));
   const statusOf = async (id: string) =>
@@ -285,5 +302,27 @@ describeDb("W-2191: reopening a stop is judged by the credit limit, real Postgre
     const s = await stopWith("REFUSED", 500);
     await reopen(s);
     expect(await statusOf(s.orderId)).toBe("CONFIRMED");
+  });
+
+  it("block: two refused orders whose sum is over the limit (each alone under it) are a 409 and both stay REFUSED", async () => {
+    await setMode("block");
+    const s = await stopWith("REFUSED", 60);
+    const second = await addOrder(s.stopId, "REFUSED", 60);
+    await expect(reopen(s)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "CREDIT_LIMIT_EXCEEDED", limit: 100 },
+    });
+    expect(await statusOf(s.orderId)).toBe("REFUSED");
+    expect(await statusOf(second)).toBe("REFUSED");
+    expect(await stopStatusOf(s.stopId)).toBe("COMPLETED");
+  });
+
+  it("block: two refused orders whose sum fits both come back CONFIRMED", async () => {
+    await setMode("block");
+    const s = await stopWith("REFUSED", 40);
+    const second = await addOrder(s.stopId, "REFUSED", 40);
+    await reopen(s);
+    expect(await statusOf(s.orderId)).toBe("CONFIRMED");
+    expect(await statusOf(second)).toBe("CONFIRMED");
   });
 });
