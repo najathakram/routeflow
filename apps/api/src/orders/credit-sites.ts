@@ -258,6 +258,8 @@ export interface CreditWatchHit {
   limit: number;
   counted: number;
   entity?: CreditEntity;
+  /** The other orders a grouped write revived (the entity is the first): written to the row's meta only when present. */
+  orderIds?: string[];
   ref?: string;
   actor?: { userId?: string | null; impersonatedBy?: string | null };
   /** For the one error line a failed record writes. */
@@ -290,6 +292,8 @@ export interface CreditFacts {
   preview?: boolean;
   /** What a record is filed against. Absent: the order being edited or sent out (`excludeOrderId`), else nothing is filed. */
   entity?: CreditEntity;
+  /** The other orders a grouped write revived, named in the watch row's meta (see `CreditWatchHit.orderIds`). */
+  orderIds?: string[];
   /** Tells apart two hits at one site on one entity (a move onto customer B is not a move onto customer C). */
   ref?: string;
   /** A move: `projectedTotal` is what it just ADDED; judged like a new order (adds a positive amount and the customer is over the limit after). */
@@ -351,6 +355,7 @@ export async function judgeCreditAt(
       entity:
         facts.entity ??
         (facts.excludeOrderId ? { type: "Order", id: facts.excludeOrderId } : undefined),
+      ...(facts.orderIds ? { orderIds: facts.orderIds } : {}),
       ref: facts.ref,
       actor: facts.actor,
       tenantId: ctx.tenantId,
@@ -390,7 +395,11 @@ export async function judgeCreditAt(
 export async function judgeCreditPoint(
   site: CreditSiteName,
   deps: CreditEnforcementDeps,
-  p: CreditPointParams & { tenantId: string | null | undefined },
+  p: CreditPointParams & {
+    tenantId: string | null | undefined;
+    entity?: CreditEntity;
+    orderIds?: string[];
+  },
 ): Promise<CreditVerdict> {
   const { onWatch, lock, ...facts } = p; // onWatch set: the caller records the hit; absent: recorded here against `excludeOrderId`
   const row = siteRow(site);
@@ -753,6 +762,7 @@ export async function recordCreditWatch(
           customerId: hit.customerId,
           limit: hit.limit,
           counted: hit.counted,
+          ...(hit.orderIds ? { orderIds: hit.orderIds } : {}),
         },
       },
     });

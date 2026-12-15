@@ -297,6 +297,26 @@ describeDb("W-2191: reopening a stop is judged by the credit limit, real Postgre
     expect(rows).toHaveLength(1);
   });
 
+  it("watch: two refused orders of one customer revive and write ONE watch row, naming both orders", async () => {
+    await setMode("watch");
+    const s = await stopWith("REFUSED", 60);
+    const second = await addOrder(s.stopId, "REFUSED", 60);
+    await reopen(s);
+    expect(await statusOf(s.orderId)).toBe("CONFIRMED");
+    expect(await statusOf(second)).toBe("CONFIRMED");
+    const [first, other] = [s.orderId, second].sort();
+    const rows = await prisma.auditLog.findMany({
+      where: {
+        action: "credit-limit.watch",
+        entityType: "Order",
+        entityId: { in: [first, other] },
+      },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].entityId).toBe(first);
+    expect(rows[0].meta).toMatchObject({ site: "stop.reopen", orderIds: [other] });
+  });
+
   it("unset: the over-limit reopen is not judged, exactly as today", async () => {
     await setMode(null);
     const s = await stopWith("REFUSED", 500);

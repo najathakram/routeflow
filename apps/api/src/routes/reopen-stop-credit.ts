@@ -29,10 +29,16 @@ export async function reopenStopCredit(
   const holds: CreditHold[] = [];
   for (const customerId of [...byCustomer.keys()].sort()) {
     const group = byCustomer.get(customerId)!;
+    const ids = group.map((o) => o.id).sort();
     await judgeCreditPoint("stop.reopen", deps, {
       customerId,
       projectedTotal: roundMoney(group.reduce((s, o) => s + Number(o.total), 0)),
       excludeOrderId: group.length === 1 ? group[0].id : null,
+      // A group of 2+ is filed against its first order (sorted), the rest named in meta, so Watch never loses the row.
+      ...(group.length > 1 && {
+        entity: { type: "Order" as const, id: ids[0] },
+        orderIds: ids.slice(1),
+      }),
       principal: user,
       lock: (h) => holds.push(h),
       tenantId: deps.prisma.getTenantId(),
