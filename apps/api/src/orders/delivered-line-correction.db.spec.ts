@@ -1160,4 +1160,171 @@ describeDb("SA-1506 PR-1a: an admin corrects a delivered line of a reopened orde
       }),
     ).rejects.toMatchObject(conflict());
   });
+
+  // W-2172 (S1): a stamped-then-cut line {qty 10, delivered column 12, no evidence rows} gets one answer from a person.
+  describe("W-2172 S1: the stamped-then-cut line answer", () => {
+    const REASON = "Counter pickup, checked with the customer";
+    const stamped = async (tag: string) => {
+      const p = await product(tag);
+      const o = await reopened([plain(p, 10, 12)]);
+      return { p, o, id: o.lineItems[0].id as string };
+    };
+    const answer = (orderId: string, item: any, who: JwtPayload = admin()) =>
+      edit(orderId, { replaceAll: false, items: [item] }, who);
+    const answersOf = async (orderId: string) =>
+      (
+        await raw.auditLog.findMany({
+          where: { tenantId, action: "order.line-corrected", entityId: orderId },
+          orderBy: { createdAt: "asc" },
+        })
+      ).map((r) => (r.meta as any).stampedAnswer);
+    const untouched = async (s: { p: string; o: any; id: string }) => {
+      expect(Number((await line(s.o.id)).deliveredQty)).toBe(12);
+      expect(await stock(s.p)).toBe(90);
+      expect(await ledgerNet(s.p)).toBe(0);
+      expect(await officeSum(s.o.id)).toBe(0);
+      expect(await audits(s.o.id)).toHaveLength(0);
+    };
+
+    it("never left: column 12 to 10, +2 back in stock through one SALE row, one audit row with actor and reason, no Return, no row; a second click moves nothing", async () => {
+      const s = await stamped("w2172-nl");
+      const item = { id: s.id, deliveredTo: 10, correctDelivered: true, deliveredReason: REASON };
+      await answer(s.o.id, item);
+      await answer(s.o.id, item); // idempotent
+      const a = await line(s.o.id);
+      expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 10, d: 10 });
+      expect(await stock(s.p)).toBe(92);
+      expect(await saleRows(s.o.id, s.p)).toEqual([2]);
+      expect(await officeSum(s.o.id)).toBe(0);
+      expect(await raw.return.count({ where: { orderId: s.o.id } })).toBe(0);
+      const rows = await audits(s.o.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].meta).toMatchObject({
+        actor: adminUserId,
+        lineId: s.id,
+        stampedAnswer: "NEVER_LEFT",
+        reason: REASON,
+        deliveredQty: { before: 12, after: 10 },
+        stockDeltaPieces: 2,
+      });
+    });
+
+    it("never left: no reason, or below the quantity, or a figure above the stamp is refused with nothing written", async () => {
+      const s = await stamped("w2172-nl-bad");
+      for (const [item, status] of [
+        [{ id: s.id, deliveredTo: 10, correctDelivered: true }, 400],
+        [{ id: s.id, deliveredTo: 10, deliveredReason: "  " }, 400],
+        [{ id: s.id, deliveredTo: 9, deliveredReason: REASON }, 409],
+        [{ id: s.id, deliveredTo: 13, deliveredReason: REASON }, 409],
+      ] as const)
+        await expect(answer(s.o.id, item)).rejects.toMatchObject({ status });
+      await untouched(s);
+    });
+
+    it("never left is refused on a counted line (office evidence) and for an operator", async () => {
+      const s = await stamped("w2172-nl-role");
+      const item = { id: s.id, deliveredTo: 10, deliveredReason: REASON };
+      await expect(answer(s.o.id, item, operator())).rejects.toMatchObject(conflict());
+      await untouched(s);
+      const c = await product("w2172-nl-counted");
+      const o = await reopened([plain(c, 10, 12)]);
+      await officeRow(o.id, { id: o.lineItems[0].id, productId: c }, 12);
+      await expect(answer(o.id, { ...item, id: o.lineItems[0].id })).rejects.toMatchObject(
+        conflict(),
+      );
+      expect(Number((await line(o.id)).deliveredQty)).toBe(12);
+      expect(await stock(c)).toBe(90);
+    });
+
+    it("never left, undone: the raise takes the pieces back out of stock; a raise nobody lowered is refused", async () => {
+      const s = await stamped("w2172-nl-undo");
+      await answer(s.o.id, { id: s.id, deliveredTo: 12, deliveredReason: REASON }); // already 12: nothing to do
+      await untouched(s);
+      await answer(s.o.id, { id: s.id, deliveredTo: 10, deliveredReason: REASON });
+      expect(await stock(s.p)).toBe(92);
+      await answer(s.o.id, { id: s.id, deliveredTo: 12, deliveredReason: "Undo" });
+      expect(Number((await line(s.o.id)).deliveredQty)).toBe(12);
+      expect(await stock(s.p)).toBe(90);
+      expect(await ledgerNet(s.p)).toBe(0);
+      expect(await answersOf(s.o.id)).toEqual(["NEVER_LEFT", "NEVER_LEFT_UNDO"]);
+      const o2 = await stamped("w2172-raise");
+      await expect(
+        answer(o2.o.id, { id: o2.id, deliveredTo: 13, deliveredReason: REASON }),
+      ).rejects.toMatchObject({ status: 409 });
+    });
+
+    it("customer has them: one office row of the delivered figure, stock and column unmoved, one audit row; a second click writes no second row", async () => {
+      const s = await stamped("w2172-ch");
+      const item = { id: s.id, customerHas: true, deliveredReason: REASON };
+      await answer(s.o.id, item);
+      await answer(s.o.id, item);
+      expect(await officeSum(s.o.id)).toBe(12);
+      expect(await raw.deliveryMutation.count({ where: { orderId: s.o.id } })).toBe(1);
+      expect(Number((await line(s.o.id)).deliveredQty)).toBe(12);
+      expect(await stock(s.p)).toBe(90);
+      expect(await ledgerNet(s.p)).toBe(0);
+      expect(await raw.return.count({ where: { orderId: s.o.id } })).toBe(0);
+      const basis = await deliveredBasisByLine(raw as any, s.o.id);
+      expect(basis.byLineId.get(s.id)).toBe(12); // counted: the return reader takes extras first
+      const rows = await audits(s.o.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].meta).toMatchObject({
+        actor: adminUserId,
+        stampedAnswer: "CUSTOMER_HAS",
+        reason: REASON,
+      });
+    });
+
+    it("customer has them, undone: the row goes; with no row of this answer the undo is refused", async () => {
+      const s = await stamped("w2172-ch-undo");
+      await expect(
+        answer(s.o.id, { id: s.id, customerHas: false, deliveredReason: "Undo" }),
+      ).rejects.toMatchObject({ status: 409 });
+      await answer(s.o.id, { id: s.id, customerHas: true, deliveredReason: REASON });
+      await answer(s.o.id, { id: s.id, customerHas: false, deliveredReason: "Undo" });
+      expect(await raw.deliveryMutation.count({ where: { orderId: s.o.id } })).toBe(0);
+      expect(Number((await line(s.o.id)).deliveredQty)).toBe(12);
+      expect(await stock(s.p)).toBe(90);
+      expect(await answersOf(s.o.id)).toEqual(["CUSTOMER_HAS", "CUSTOMER_HAS_UNDO"]);
+    });
+
+    it("customer has them needs a reason (400) and a line stamped above its quantity (409)", async () => {
+      const s = await stamped("w2172-ch-bad");
+      await expect(answer(s.o.id, { id: s.id, customerHas: true })).rejects.toMatchObject({
+        status: 400,
+      });
+      await untouched(s);
+      const p = await product("w2172-ch-plain");
+      const o = await reopened([plain(p, 10)]);
+      await expect(
+        answer(o.id, { id: o.lineItems[0].id, customerHas: true, deliveredReason: REASON }),
+      ).rejects.toMatchObject({ status: 409 });
+      expect(await raw.deliveryMutation.count({ where: { orderId: o.id } })).toBe(0);
+    });
+
+    it("a line a live return already used refuses both answers and both undos", async () => {
+      const s = await stamped("w2172-ret");
+      await raw.return.create({
+        data: {
+          tenantId,
+          orderId: s.o.id,
+          customerId,
+          kind: "STANDARD",
+          reason: "DAMAGED",
+          status: "IN_TRANSIT",
+          returnNumber: `RET-W2172-${run}`,
+          items: { create: [{ tenantId, productId: s.p, qty: 1 }] },
+        } as any,
+      });
+      for (const item of [
+        { id: s.id, deliveredTo: 10, deliveredReason: REASON },
+        { id: s.id, customerHas: true, deliveredReason: REASON },
+        { id: s.id, customerHas: false, deliveredReason: REASON },
+      ])
+        await expect(answer(s.o.id, item)).rejects.toMatchObject(conflict());
+      await untouched(s);
+      await raw.returnItem.deleteMany({ where: { return: { orderId: s.o.id } } });
+      await raw.return.deleteMany({ where: { orderId: s.o.id } });
+    });
+  });
 });

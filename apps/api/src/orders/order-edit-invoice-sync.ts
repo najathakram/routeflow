@@ -68,11 +68,14 @@ export async function syncInvoicesAfterEdit(
     skipInPlaceResync: boolean;
     restatedInTx?: boolean;
     restatedRows?: any[]; // W-1763: the in-tx restatement's rebuilt rows
+    /** W-2172: a stamped-line answer moves no money: no resync, no price follow. */
+    skipInvoiceSync?: boolean;
   },
   actor: string | null,
   staffEdit: boolean,
   report?: InvoiceSyncReport,
 ): Promise<InvoiceSyncResult> {
+  if (routing.skipInvoiceSync) return { issuedPartialsUnchanged: [] };
   let rebuilt = true; // did a rebuild path restate the invoices? (else the partials follow price edits)
   let invoiceOutOfStep: InvoiceOutOfStep | undefined;
   let invoicesRestated: InvoiceRestated[] = [];

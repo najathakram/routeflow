@@ -44,6 +44,8 @@ const EXEMPT: Record<string, string> = {
   // SA-837b "Record anyway" (#3611): the resend of a sale that already rang
   "app/(dashboard)/orders/_components/CounterPaymentNotRecorded.tsx":
     "re-sends the SAME rung sale (same key, the remembered dto that succeeded, which already carries any restriction ack) only to record its refused payment",
+  "app/(dashboard)/orders/[id]/_components/StampedLineAnswers.tsx":
+    "W-2172: a line-answer write (customerHas / deliveredTo with a note) that adds no line and sells nothing, so no restriction can apply",
   "lib/counter-last-sale.ts":
     "names useCreateCounterSale in a comment only: it stores the last sale for the Record-anyway resend and calls no hook",
 };

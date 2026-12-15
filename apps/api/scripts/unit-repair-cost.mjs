@@ -77,6 +77,16 @@ export function idsAfter(argv, flag) {
   return out;
 }
 
+/** Pure: the reverse line for one product (W-2190: a dry run appends nothing, so it must not say "append 0"). */
+export function reverseLine(r, dry) {
+  const what = r.alreadyReversed
+    ? "already reversed, nothing to append"
+    : dry
+      ? "would append 1 mirror row, plus 1 correction row if the replay needs one"
+      : `appended ${r.appendedIds.length} row(s)`;
+  return `  ${r.productId}  ${what}, average back to ${r.averageCost}`;
+}
+
 async function loadRunner() {
   assertFreshBuild(RUNNER, RUNNER_SOURCES, statSync);
   return import(pathToFileURL(RUNNER).href);
@@ -126,8 +136,10 @@ async function dryRun() {
     `\nhand-set, read as box price: ${hand.length} (written only with --confirm-hand-set <id>)`,
   );
   for (const e of hand) {
+    const h = e.handSet;
     console.log(
-      `  ${e.productId}  old ${e.handSet.old}  new per piece ${e.newAverageCost}  per box ${e.handSet.perBox}`,
+      `  ${e.productId}, ${e.unitsPerBox} per box: typed ${h.perBox} (per box), bills' piece cost ${h.replayedPieceCost}, old average ${h.old}, new per piece ${e.newAverageCost}` +
+        `\n    typed ${h.perBox} = ${e.unitsPerBox} x bills' ${h.replayedPieceCost}, read as a box price`,
     );
   }
   console.log(`\nkept (a hand-set cost that is not close to a box price): ${plan.kept.length}`);
@@ -135,10 +147,17 @@ async function dryRun() {
     console.log(`  ${k.productId}  kept ${k.value}  (replayed piece cost ${k.replayedPieceCost})`);
   }
   console.log(`\nLOW confidence, listed and never written: ${plan.low.length}`);
-  for (const l of plan.low.slice(0, 200)) console.log(`  ${l.productId}  ${l.reasons.join("|")}`);
+  for (const l of plan.low.slice(0, 200)) {
+    console.log(
+      `  ${l.productId}  ${l.reasons.join("|")}` +
+        (l.detail
+          ? `: ${l.unitsPerBox} per box, typed ${l.typed}, bills' piece cost ${l.replayedPieceCost}, old average ${l.old}; ${l.detail}; check the Set cost in the app`
+          : ""),
+    );
+  }
   const bySkip = plan.skipped.reduce((m, s) => ({ ...m, [s.reason]: (m[s.reason] ?? 0) + 1 }), {});
   console.log(
-    `\nskipped: ${JSON.stringify(bySkip)}; boxed products with no box-cost row: ${plan.unaffected}`,
+    `\nskipped: ${JSON.stringify(bySkip)}; boxed products with no box-cost row and no box-price Set cost: ${plan.unaffected}`,
   );
   console.log(`\nplan: ${file}\nplan hash: ${plan.planHash}`);
   if (plan.entries.length > 0) {
@@ -268,10 +287,7 @@ async function reverse() {
     applied: saved.applied.rows,
     dryRun: dry,
   });
-  for (const r of out)
-    console.log(
-      `  ${r.productId}  ${r.alreadyReversed ? "already reversed" : `append ${r.appendedIds.length} mirror row(s)`}, average back to ${r.averageCost}`,
-    );
+  for (const r of out) console.log(reverseLine(r, dry));
   if (dry) {
     console.log(`${TAG}: reverse dry run, ${out.length} product(s) checked; nothing written`);
   } else {
@@ -293,6 +309,30 @@ function selfTest() {
     ],
     ["no flag, no ids", idsAfter(["--x"], "--confirm-hand-set").length, 0],
     ["type-back phrase", livePhrase(3), "APPLY 3 PRODUCTS"],
+    [
+      "reverse line: dry",
+      reverseLine(
+        { productId: "p", alreadyReversed: false, appendedIds: [], averageCost: "1" },
+        true,
+      ),
+      "  p  would append 1 mirror row, plus 1 correction row if the replay needs one, average back to 1",
+    ],
+    [
+      "reverse line: already",
+      reverseLine(
+        { productId: "p", alreadyReversed: true, appendedIds: [], averageCost: "1" },
+        true,
+      ),
+      "  p  already reversed, nothing to append, average back to 1",
+    ],
+    [
+      "reverse line: real",
+      reverseLine(
+        { productId: "p", alreadyReversed: false, appendedIds: ["a", "b"], averageCost: "1" },
+        false,
+      ),
+      "  p  appended 2 row(s), average back to 1",
+    ],
   ];
   let failed = 0;
   for (const [name, got, want] of cases) {

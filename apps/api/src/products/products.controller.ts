@@ -202,6 +202,7 @@ export class ProductsController {
       actorId: user.sub ?? null,
       actorName: user.username ?? null,
       impersonatedBy: user.impersonatedBy ?? null,
+      viewer: user, // W-2159: who may pin a cost
     });
   }
 

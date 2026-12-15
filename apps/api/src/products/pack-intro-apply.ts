@@ -1,7 +1,8 @@
 import { ConflictException } from "@nestjs/common";
-import { AdjustmentReason, MovementType, Prisma } from "@prisma/client";
+import { AdjustmentReason, CostingMethod, MovementType, Prisma } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import { advisoryXactLock } from "../common/db-locks";
 import { lockProductsForStock } from "../common/product-locks";
 import {
@@ -11,10 +12,14 @@ import {
 import { findOpenCountConflicts } from "../inventory/stock-count-seed";
 import { needsLivePack, STOCK_LINE_UNIT_SELECT } from "../orders/order-stock";
 import { CANCEL_CREDITS_FROM } from "../orders/order-status-transitions";
+import { auditIdentity } from "../audit/request-actor";
+import { currentRequestRole } from "../tenant/impersonation-context";
+import { writeCostChanged } from "./cost-audit";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import {
   holdsStockOrCost,
   packConversionTooLargeError,
+  packCostPin,
   packIntroChanges,
   packReadingRequiredError,
   type PackReading,
@@ -84,8 +89,13 @@ export async function applyPackIntroduction(
     from: number | null | undefined;
     to: number;
     reading: PackReading | undefined;
+    /** W-2159: what the cost was entered for; a differing answer writes one hand-set COST_BASIS. */
+    costAnswer?: PackReading;
+    /** Whether the caller may see cost (the one rule, maySeeCost); a pinning costAnswer is refused without it. */
+    mayPinCost?: boolean;
     data: Record<string, unknown>;
     actorId: string | null | undefined;
+    impersonatedBy?: string | null;
   },
 ): Promise<void> {
   const { tenantId, productId, from, to, data } = input;
@@ -105,6 +115,7 @@ export async function applyPackIntroduction(
       reorderQty: true,
       averageCost: true,
       standardCost: true,
+      costingMethod: true,
     },
   });
   const stockLots = await tx.stockLot.findMany({
@@ -117,6 +128,10 @@ export async function applyPackIntroduction(
   const reading = input.reading ?? "piece";
   const changes = packIntroChanges(held, to, reading);
   if (changes && changes.overflow.length > 0) throw packConversionTooLargeError();
+
+  // W-2159: the customer's own cost answer, judged on the cost read under the lock; refused before any write.
+  const pin = packCostPin(stored, to, reading, input.costAnswer);
+  if (pin !== null && !input.mayPinCost) throw permissionDeniedException(["PRICING"]);
 
   const stockBefore = Number(stored.currentStock);
   const costBefore = stored.averageCost == null ? null : Number(stored.averageCost);
@@ -153,7 +168,45 @@ export async function applyPackIntroduction(
     }
     for (const field of TYPED_WINS) {
       const scaled = changes.product[field];
+      // A pinned STANDARD cost is written by the pin row below: the scaled figure must not overwrite it.
+      if (
+        field === "standardCost" &&
+        pin !== null &&
+        stored.costingMethod === CostingMethod.STANDARD
+      )
+        continue;
       if (scaled !== undefined && data[field] === undefined) data[field] = scaled;
+    }
+  }
+  if (pin !== null) {
+    const cost = new Prisma.Decimal(pin);
+    // The shape setCostBasisInTx writes (inventory.service.ts): the customer's own hand-set cost, never "Units per box set to".
+    await applyStockMovements(tx, tenantId, [
+      {
+        productId,
+        type: MovementType.COST_BASIS,
+        quantity: 0,
+        unitCost: cost,
+        average: { set: cost, standard: true },
+        notes: `Cost per box entered at pack of ${to}`,
+        performedById: input.actorId ?? null,
+      },
+    ]);
+    if (stored.costingMethod === CostingMethod.STANDARD) {
+      await writeCostChanged(tx, {
+        tenantId,
+        productId,
+        before: stored.standardCost,
+        after: cost,
+        actor: {
+          ...auditIdentity(
+            input.actorId ?? null,
+            currentRequestRole(),
+            input.impersonatedBy ?? null,
+          ),
+          via: "STAFF",
+        },
+      });
     }
   }
 
@@ -164,7 +217,16 @@ export async function applyPackIntroduction(
       action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
       entityType: "Product",
       entityId: productId,
-      meta: { from: from ?? null, to, reading, stockBefore, stockAfter, costBefore, costAfter },
+      meta: {
+        from: from ?? null,
+        to,
+        reading,
+        stockBefore,
+        stockAfter,
+        costBefore,
+        costAfter,
+        ...(input.costAnswer ? { costAnswer: input.costAnswer, costPinned: pin } : {}),
+      },
     },
   });
 }

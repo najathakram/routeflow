@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { billableDeliveredQty, deliveredNotBilledQty } from "@routeflow/pricing";
 import { Button } from "@routeflow/ui/web";
-import type { OrderInvoicesNeedReview, ToCollectState } from "@routeflow/types";
+import type { LineEditModeFields, OrderInvoicesNeedReview, ToCollectState } from "@routeflow/types";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { formatQty } from "@/lib/format";
 import { invoiceUpdateFromOrderHref } from "@/lib/invoice-update-link";
@@ -12,8 +12,9 @@ import {
   newestDraftId,
 } from "./InvoicesNeedReviewBadge";
 import { OUT_OF_STEP_BADGE_COPY, outOfStepOf } from "./invoice-out-of-step";
+import { StampedLineAnswers } from "./StampedLineAnswers";
 
-type FlagLine = {
+export type FlagLine = {
   id?: string;
   status?: string;
   name?: string | null;
@@ -95,6 +96,7 @@ export function OrderStaffFlags({
   onSplit,
 }: {
   order: {
+    id?: string;
     status?: string;
     invoicesNeedReview?: OrderInvoicesNeedReview;
     toCollect?: ToCollectState;
@@ -104,7 +106,7 @@ export function OrderStaffFlags({
       invoiceNumber?: string;
       payments?: ReadonlyArray<unknown>;
     }>;
-    lineItems?: ReadonlyArray<FlagLine>;
+    lineItems?: ReadonlyArray<FlagLine & Partial<LineEditModeFields>>;
   };
   /** Opens the page's split-invoice modal; absent where this viewer cannot split (a customer, or an edit in progress). */
   onSplit?: (open: boolean) => void;
@@ -133,6 +135,7 @@ export function OrderStaffFlags({
         invoices={order.invoices}
       />
       <ToCollectChip state={order.toCollect} />
+      {order.id && <StampedLineAnswers orderId={order.id} lines={order.lineItems} />}
       {notBilled && (
         <div
           role="status"

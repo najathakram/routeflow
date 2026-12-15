@@ -124,6 +124,25 @@ export function packIntroChanges(
   return out;
 }
 
+/**
+ * W-2159: the cost the customer's own answer wants when it differs from what the stock answer leaves. The cost basis is the
+ * method's cost (STANDARD: standardCost, else averageCost), read under the lock. After the stock reading the cost is c / n for
+ * Boxes and c for Pieces; the wanted cost is c / n when the cost was entered per box, else c, taken from the stored c (never
+ * re-multiplied from a rounded figure). Null: no answer, no cost, or the two agree (nothing to pin).
+ */
+export function packCostPin(
+  held: PackIntroProduct & { costingMethod?: string | null },
+  n: number,
+  reading: PackReading,
+  costAnswer: PackReading | undefined,
+): number | null {
+  const c = num(held.costingMethod === "STANDARD" ? held.standardCost : held.averageCost);
+  if (!costAnswer || !c) return null;
+  const after = reading === "box" ? round4(c / n) : c;
+  const wanted = costAnswer === "box" ? round4(c / n) : c;
+  return wanted === after ? null : wanted;
+}
+
 /** 409: the save introduces a pack on a product that holds stock or cost and does not say what the stock number meant. */
 export function packReadingRequiredError(): ConflictException {
   return new ConflictException({

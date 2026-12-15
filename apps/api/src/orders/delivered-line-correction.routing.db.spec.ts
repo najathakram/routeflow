@@ -69,6 +69,8 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
     qty?: number;
     paid?: number;
     officeRow?: boolean;
+    /** W-2172: the stored delivered column when it differs from qty (a stamped-then-cut line). */
+    delivered?: number;
   }) {
     const qty = opts.qty ?? 10;
     const u = await raw.user.create({
@@ -108,7 +110,7 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
               tenantId,
               productId: p.id,
               qty,
-              deliveredQty: qty,
+              deliveredQty: opts.delivered ?? qty,
               unitPrice: "10.00",
               subtotal: total,
             },
@@ -168,7 +170,7 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
           status: "PAID",
         } as any,
       });
-    return { o, li, inv, productId: p.id };
+    return { o, li, inv, productId: p.id, customerId: c.id };
   }
   const invoiceOf = (id: string) => raw.invoice.findUniqueOrThrow({ where: { id } });
   const invoiceQty = async (id: string) =>
@@ -1029,5 +1031,61 @@ describeDb("SA-1506 PR-1a: a delivered-line correction restates the real invoice
       ),
     ).rejects.toMatchObject({ status: 400, response: { code: "ORDER_EDIT_INVOICE_HAS_PAYMENTS" } }); // wrong value: accepted in place
     expect(await paymentRows(fx.inv.id)).toEqual(paymentsBefore);
+  }, 60_000);
+
+  // W-2172 (R-3402): the stamped-line answers move no money, with the REAL invoice resync and credit settle in the tx.
+  const money = async (f: { o: { id: string }; inv: { id: string }; customerId: string }) => ({
+    invoices: await raw.invoice.findMany({ where: { orderId: f.o.id }, orderBy: { id: "asc" } }),
+    items: await raw.invoiceItem.findMany({
+      where: { invoice: { orderId: f.o.id } },
+      orderBy: { id: "asc" },
+    }),
+    payments: await raw.invoicePayment.findMany({
+      where: { invoice: { orderId: f.o.id } },
+      orderBy: { id: "asc" },
+    }),
+    creditNotes: await raw.creditNote.findMany({
+      where: { customerId: f.customerId },
+      orderBy: { id: "asc" },
+    }),
+    advances: await raw.advancePayment.findMany({
+      where: { customerId: f.customerId },
+      orderBy: { id: "asc" },
+    }),
+  });
+  const REASON = "Counter pickup, checked with the customer";
+  const answer = (orderId: string, item: any) =>
+    edit(orderId, { replaceAll: false, items: [item] });
+
+  it.each([
+    ["SENT", 40],
+    ["PAID", 100],
+  ] as const)(
+    "W-2172 (a): a %s invoice paid %d: never left, then its undo, leaves invoice, lines, payment and credit rows byte-identical",
+    async (status, paid) => {
+      const f = await fixture({ status, paid, delivered: 12, officeRow: false });
+      const before = await money(f);
+      await answer(f.o.id, { id: f.li.id, deliveredTo: 10, deliveredReason: REASON });
+      expect(
+        Number((await raw.orderItem.findUniqueOrThrow({ where: { id: f.li.id } })).deliveredQty),
+      ).toBe(10);
+      expect(await money(f)).toEqual(before);
+      await answer(f.o.id, { id: f.li.id, deliveredTo: 12, deliveredReason: "Undo" });
+      expect(
+        Number((await raw.orderItem.findUniqueOrThrow({ where: { id: f.li.id } })).deliveredQty),
+      ).toBe(12);
+      expect(await money(f)).toEqual(before);
+    },
+    60_000,
+  );
+
+  it("W-2172: customer has them, then its undo, leaves the paid invoice and credit rows byte-identical", async () => {
+    const f = await fixture({ status: "SENT", paid: 40, delivered: 12, officeRow: false });
+    const before = await money(f);
+    await answer(f.o.id, { id: f.li.id, customerHas: true, deliveredReason: REASON });
+    expect(await raw.deliveryMutation.count({ where: { orderId: f.o.id } })).toBe(1);
+    expect(await money(f)).toEqual(before);
+    await answer(f.o.id, { id: f.li.id, customerHas: false, deliveredReason: "Undo" });
+    expect(await money(f)).toEqual(before);
   }, 60_000);
 });
