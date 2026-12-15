@@ -626,3 +626,86 @@ describe("W-1503 A1 voidDateOf", () => {
     expect(voidDateOf({ voidedAt: "2026-11-20T00:00:00Z" })).toEqual(v);
   });
 });
+
+describe("W-2139 planAllocation: firstId (a focus is a server first invoice)", () => {
+  const FA = t("a", "INV-A", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 100);
+  const FB = t("b", "INV-B", "2026-11-02T00:00:00Z", "2026-11-02T00:00:00Z", 200);
+  const FC = t("c", "INV-C", "2026-11-03T00:00:00Z", "2026-11-03T00:00:00Z", 50);
+
+  it("firstId pays that target first, the rest oldest first [firstId ignored: A100/B150]", () => {
+    const p = ok(
+      planAllocation({ total: 250, targets: [FA, FB, FC], firstId: "b", fillRest: true }),
+    );
+    expect(p.rows).toEqual([
+      { id: "b", amount: 200 },
+      { id: "a", amount: 50 },
+    ]);
+    expect(p.excess).toBe(0);
+  });
+
+  it("a total below the first target's balance goes only to it [firstId ignored: A50]", () => {
+    const p = ok(
+      planAllocation({ total: 50, targets: [FA, FB, FC], firstId: "b", fillRest: true }),
+    );
+    expect(p.rows).toEqual([{ id: "b", amount: 50 }]);
+  });
+
+  it("firstId already pinned: the hand pin wins; firstId not a target: plain plan, never PIN_UNKNOWN_TARGET", () => {
+    const pinned = ok(
+      planAllocation({
+        total: 250,
+        targets: [FA, FB, FC],
+        pinned: [{ id: "b", amount: 30 }],
+        firstId: "b",
+        fillRest: true,
+      }),
+    );
+    expect(amounts(pinned.rows)).toEqual({ b: 30, a: 100, c: 50 });
+    const stray = ok(
+      planAllocation({ total: 250, targets: [FA, FB, FC], firstId: "zzz", fillRest: true }),
+    );
+    expect(amounts(stray.rows)).toEqual({ a: 100, b: 150 });
+  });
+
+  it("pins already equal the total: firstId adds no zero pin and stays in the fill [a zero row for b]", () => {
+    const p = ok(
+      planAllocation({
+        total: 100,
+        targets: [FA, FB, FC],
+        pinned: [{ id: "a", amount: 100 }],
+        firstId: "b",
+        fillRest: true,
+      }),
+    );
+    expect(p.rows).toEqual([{ id: "a", amount: 100 }]);
+  });
+
+  it("firstId on the newest of 201 targets is placed first [TARGET_CAP]", () => {
+    const many = Array.from({ length: 201 }, (_, i) =>
+      t(
+        `t${String(i).padStart(3, "0")}`,
+        `INV-${i}`,
+        `2026-01-01T00:00:${String(i % 60).padStart(2, "0")}Z`,
+        `2026-02-01T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}Z`,
+        10,
+      ),
+    );
+    const newest = sortForAllocation(many)[200]!.id;
+    const p = ok(planAllocation({ total: 25, targets: many, firstId: newest, fillRest: true }));
+    expect(p.rows[0]).toEqual({ id: newest, amount: 10 });
+    expect(p.allocated).toBe(25);
+    expect(p.rows.length).toBeLessThanOrEqual(MAX_ALLOCATION_ROWS);
+  });
+
+  it("excess is credit only when nothing else is owed", () => {
+    const p = ok(
+      planAllocation({ total: 400, targets: [FA, FB, FC], firstId: "c", fillRest: true }),
+    );
+    expect(p.rows).toEqual([
+      { id: "c", amount: 50 },
+      { id: "a", amount: 100 },
+      { id: "b", amount: 200 },
+    ]);
+    expect(p.excess).toBe(50);
+  });
+});

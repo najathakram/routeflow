@@ -32,6 +32,7 @@ export function usePaymentPlanForm({
   totalAmount,
   mayHand,
   scopeInvoiceIds,
+  firstInvoiceId,
   maySend = false,
 }: {
   customerId: string;
@@ -39,6 +40,8 @@ export function usePaymentPlanForm({
   /** SPLIT_PAYMENT_BY_HAND */
   mayHand: boolean;
   scopeInvoiceIds?: string[];
+  /** W-2139: paid first by the server (a focus the person may not split by hand). */
+  firstInvoiceId?: string;
   /** W-2158: may mark an unsent post-delivery invoice sent (the invoice send door, FINANCE). Hidden when false. */
   maySend?: boolean;
 }) {
@@ -62,7 +65,9 @@ export function usePaymentPlanForm({
         amount: roundMoney(parseFloat(v) || 0),
       })),
     fillRest: mayHand ? fillRest : true,
-    scopeInvoiceIds: scopeInvoiceIds ?? (focus && !mayHand ? [focus] : undefined),
+    scopeInvoiceIds,
+    // W-2139: the tapped (or opened-from) invoice is paid first by the server, for every role; never a pin or a scope.
+    firstInvoiceId: (focus ?? firstInvoiceId) || undefined,
   };
   const preview = usePaymentPreview(request, { enabled: !!settledInput.customerId });
   const redraw = useRedrawFromConflict();
@@ -83,6 +88,9 @@ export function usePaymentPlanForm({
     );
   }, [preview.data, preview.isPlaceholderData, answeredFor]);
   const plan = held && held.customerId === customerId ? held.plan : null;
+  const firstNumber = request.firstInvoiceId
+    ? plan?.rows.find((r) => r.invoiceId === request.firstInvoiceId)?.invoiceNumber
+    : undefined;
   const refusal = preview.data && !preview.data.ok ? preview.data : null;
   // A save sends the plan of exactly what is on screen: never while a newer one is still loading.
   const ready =
@@ -106,7 +114,7 @@ export function usePaymentPlanForm({
       onSuccess: () => {
         marked.current.push({ id: u.invoiceId, number: u.invoiceNumber, balance: u.balance });
         setMarkErrors((m) => ({ ...m, [u.invoiceId]: "" }));
-        // The money goes to the tapped invoice (the effect below): a pin, or the scope without hand-split.
+        // The money goes to the tapped invoice first: the request's `firstInvoiceId` (the server plans the rest).
         setFocus(u.invoiceId);
         void preview.refetch().then(() => focusRef.current?.focus());
       },
@@ -122,22 +130,6 @@ export function usePaymentPlanForm({
       },
     });
   };
-  // With hand-split the tapped invoice is pinned for min(amount, its balance AFTER the send, from the plan row; credit
-  // on the send may have paid part), again on every amount change and refetch of that balance. No row yet (or paid
-  // in full by credit) means no pin, so the planner never sees a pin above what is due.
-  const focusBalance = focus
-    ? (plan?.rows.find((r) => r.invoiceId === focus)?.balanceBefore ?? null)
-    : null;
-  React.useEffect(() => {
-    if (!focus || !mayHand || focusBalance == null) return;
-    const amount = roundMoney(Math.min(parseFloat(totalAmount) || 0, focusBalance));
-    setPins((prev) => {
-      if (amount > 0)
-        return prev[focus] === String(amount) ? prev : { ...prev, [focus]: String(amount) };
-      const { [focus]: _gone, ...rest } = prev;
-      return rest;
-    });
-  }, [focus, mayHand, totalAmount, focusBalance]);
   /** A paid save happened: closing no longer leaves a sent-and-unpaid invoice unannounced. Returns what was marked sent. */
   const finishMarked = () => {
     setFocus(null); // the narrowed scope ends with the save: the other unsent drafts show again
@@ -192,6 +184,7 @@ export function usePaymentPlanForm({
     marking: sendInvoice.isPending,
     tapped,
     focused: !!focus,
+    firstNumber,
     focusRef,
     finishMarked,
     total,
@@ -273,7 +266,12 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
           Spread the rest oldest first
         </label>
       ) : (
-        <p className="mb-2 text-xs text-navy/70">{NO_HAND_SPLIT_COPY}</p>
+        !form.firstNumber && <p className="mb-2 text-xs text-navy/70">{NO_HAND_SPLIT_COPY}</p>
+      )}
+      {form.firstNumber && (
+        <p className="mb-2 text-xs text-navy/70">
+          {form.firstNumber} is paid first. The rest goes to the oldest invoices.
+        </p>
       )}
       {mayHand && !!plan?.rows.length && (
         <p className="mb-2 text-xs text-navy/70">
