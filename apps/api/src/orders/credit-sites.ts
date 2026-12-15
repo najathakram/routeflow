@@ -121,7 +121,7 @@ const CREDIT_MODES = ["unset", "off", "watch", "block"] as const;
 
 /**
  * One row per credit-taking or credit-leaving site that exists at this slice (a new site is a new row, never a new
- * guard call). Standing orders, reopen and Deliver again joined in C4.
+ * guard call). Standing orders, reopen and Deliver again joined in C4, reopening a stop in W-2191.
  */
 export const CREDIT_SITES = {
   "order.create": { kind: "take", action: "order", ...NEW_CREDIT },
@@ -129,6 +129,7 @@ export const CREDIT_SITES = {
   "standing.create": { kind: "take", action: "order", ...NEW_CREDIT },
   "order.reopen": { kind: "take", action: "order", fresh: true, ...NEW_CREDIT },
   "order.deliverAgain": { kind: "take", action: "delivery", fresh: true, ...NEW_CREDIT },
+  "stop.reopen": { kind: "take", action: "order", fresh: true, ...NEW_CREDIT },
   "invoice.issue": { kind: "take", action: "invoice", ...NEW_CREDIT },
   "order.edit": { kind: "take", action: "edit", ...EDIT_CREDIT },
   "order.atDoorChange": { kind: "take", action: "edit", ...EDIT_CREDIT },
@@ -257,6 +258,8 @@ export interface CreditWatchHit {
   limit: number;
   counted: number;
   entity?: CreditEntity;
+  /** The other orders a grouped write revived (the entity is the first): written to the row's meta only when present. */
+  orderIds?: string[];
   ref?: string;
   actor?: { userId?: string | null; impersonatedBy?: string | null };
   /** For the one error line a failed record writes. */
@@ -289,6 +292,8 @@ export interface CreditFacts {
   preview?: boolean;
   /** What a record is filed against. Absent: the order being edited or sent out (`excludeOrderId`), else nothing is filed. */
   entity?: CreditEntity;
+  /** The other orders a grouped write revived, named in the watch row's meta (see `CreditWatchHit.orderIds`). */
+  orderIds?: string[];
   /** Tells apart two hits at one site on one entity (a move onto customer B is not a move onto customer C). */
   ref?: string;
   /** A move: `projectedTotal` is what it just ADDED; judged like a new order (adds a positive amount and the customer is over the limit after). */
@@ -350,6 +355,7 @@ export async function judgeCreditAt(
       entity:
         facts.entity ??
         (facts.excludeOrderId ? { type: "Order", id: facts.excludeOrderId } : undefined),
+      ...(facts.orderIds ? { orderIds: facts.orderIds } : {}),
       ref: facts.ref,
       actor: facts.actor,
       tenantId: ctx.tenantId,
@@ -382,15 +388,18 @@ export async function judgeCreditAt(
  * caller. Runs BEFORE any write / stock transaction, so nothing is half-committed and no second pooled connection is taken
  * inside a tx.
  *
- * ⚠ `block` cannot be stored yet (`CREDIT_LIMIT_MODE_WRITABLE`): the standing-order cron, reopen and Deliver again still
- * bypass this point (C4), and an OPERATOR-role `completeStop` marks orders DELIVERED ungated.
+ * ⚠ `block` cannot be stored yet (`CREDIT_LIMIT_MODE_WRITABLE`); an OPERATOR-role `completeStop` marks orders DELIVERED ungated.
  * The gate itself takes no lock (it is the cheap early refusal). Under Block with a limit set, a write that passes it hands its
  * caller a `CreditHold` (`p.lock`): the caller takes the customer-credit lock and judges again inside its own write (C3).
  */
 export async function judgeCreditPoint(
   site: CreditSiteName,
   deps: CreditEnforcementDeps,
-  p: CreditPointParams & { tenantId: string | null | undefined },
+  p: CreditPointParams & {
+    tenantId: string | null | undefined;
+    entity?: CreditEntity;
+    orderIds?: string[];
+  },
 ): Promise<CreditVerdict> {
   const { onWatch, lock, ...facts } = p; // onWatch set: the caller records the hit; absent: recorded here against `excludeOrderId`
   const row = siteRow(site);
@@ -753,6 +762,7 @@ export async function recordCreditWatch(
           customerId: hit.customerId,
           limit: hit.limit,
           counted: hit.counted,
+          ...(hit.orderIds ? { orderIds: hit.orderIds } : {}),
         },
       },
     });

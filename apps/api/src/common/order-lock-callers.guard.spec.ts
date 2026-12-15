@@ -851,6 +851,8 @@ describe("order-lock callers: the customer-credit lock (W-1963 C3)", () => {
     "order.reopen": "xact, reopenOrder's stock tx before claimReopenInTx (W-1963 C4)",
     "order.deliverAgain":
       "xact, deliverAgainInTx after the returns lock, before the Order row (W-1963 C4)",
+    "stop.reopen":
+      "xact, reopenStop's tx after the returns lock, before lockThenAssertNoLiveReturn's row locks (W-2191)",
     "order.promote": "session, through the hold the gate hands changeStatus()",
     "invoice.issue": "session, holdSendCredit around markSent (send and sendEmail)",
     "order.edit": "xact, updateOrderItems inside dl.lockFirst",

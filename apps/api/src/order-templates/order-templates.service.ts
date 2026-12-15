@@ -10,6 +10,7 @@ import {
 import type { JwtPayload } from "../auth/jwt-payload.interface"; // discount-source: exempt (creates a NEW document (own createdAt via stampDiscountMode))
 import { OrderStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
 import { LeaderCron } from "../common/cron-lock";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -100,6 +101,17 @@ function isCustomerPricesUnavailable(err: unknown): boolean {
   return (
     typeof body === "object" &&
     (body as { code?: unknown }).code === API_ERROR_CODES.CUSTOMER_PRICES_UNAVAILABLE
+  );
+}
+
+/** The coded 503 a busy `customer-credit` lock answers (`creditLockBusy`): nothing was saved, so the day can be retried. */
+function isCreditLockBusy(err: unknown): boolean {
+  if (!(err instanceof ServiceUnavailableException)) return false;
+  const body = err.getResponse() as { code?: unknown; message?: unknown } | string;
+  return (
+    typeof body === "object" &&
+    body.code === LOCK_UNAVAILABLE_BODY.code &&
+    body.message === LOCK_UNAVAILABLE_BODY.message
   );
 }
 
@@ -712,7 +724,7 @@ export class OrderTemplatesService {
       template: DueTemplate;
       ban: { count: number; names: string } | null;
     }> = [];
-    // One unattended attempt for one template. "held" = the coded customer-prices 503 (the caller re-attempts it once);
+    // One unattended attempt for one template. "held" = the coded customer-prices 503 or a busy credit lock (`busy`), which the caller re-attempts once;
     // any other failure is logged, counted as failed and announced to the tenant's operators (B340). `retry` (the second attempt) carries the first
     // attempt's ban note and tells createOrderFromTemplate its pre-pricing side effects already ran.
     const attemptOne = async (
@@ -722,6 +734,7 @@ export class OrderTemplatesService {
     ): Promise<{
       outcome: "created" | "skipped" | "held" | "failed";
       ban: { count: number; names: string } | null;
+      busy?: true;
     }> => {
       // F-05: the ban notice is sent AFTER the attempt, whatever its outcome (the suspension already
       // committed, so a throw past it must not lose the one notice for good).
@@ -753,19 +766,26 @@ export class OrderTemplatesService {
         // ctx.replayed = a concurrent manual run placed today's order first → nothing created here.
         return { outcome: order && !ctx.replayed ? "created" : "skipped", ban: null };
       } catch (err) {
-        const pricesDown = isCustomerPricesUnavailable(err);
+        const busy = isCreditLockBusy(err);
+        const pricesDown = isCustomerPricesUnavailable(err) || busy;
         // Only the FIRST attempt hands a held template to the retry; the second one gives up.
         held = pricesDown && retry == null;
         this.logger.error(
           `[tenant:${tenantId}] Failed to generate order for template ${template.id} (${template.name})` +
-            (held ? " (customer prices unavailable; will retry once)" : ""),
+            (held
+              ? ` (${busy ? "credit lock busy" : "customer prices unavailable"}; will retry once)`
+              : ""),
           err instanceof Error ? err.stack : String(err),
         );
         // B340: the order tx committed (placed) or a concurrent run placed it (replayed) before this threw, so
         // the order EXISTS: it is not "failed" and gets no "not placed" notice (same test as the ban notice below).
         if (ctx.placed || ctx.replayed)
           return { outcome: ctx.placed ? "created" : "skipped", ban: ctx.ban };
-        return { outcome: pricesDown ? "held" : "failed", ban: ctx.ban };
+        return {
+          outcome: pricesDown ? "held" : "failed",
+          ban: ctx.ban,
+          ...(busy && { busy: true as const }),
+        };
       } finally {
         // A replay means today's order exists (a manual run placed it; that path sends no ban
         // notice), so the customer is told it went ahead, not that it was held. A first attempt
@@ -848,8 +868,13 @@ export class OrderTemplatesService {
           if (r.outcome === "created") totalCreated++;
           else if (r.outcome === "skipped") totalSkipped++;
           else if (r.outcome === "held") {
-            totalSkipped++;
-            await this.notifyStandingOrderHeldForPrices(held.template);
+            totalSkipped++; // never counted failed: the day is placed by "Generate now"
+            await this.notifyStandingOrderHeld(
+              held.template,
+              r.busy
+                ? "the customer's credit was being updated"
+                : "the customer's prices could not be loaded",
+            );
           } else {
             // The retry failed for another reason: one failed notice (the first attempt said nothing).
             totalFailed++;
@@ -1434,17 +1459,19 @@ export class OrderTemplatesService {
   }
 
   /**
-   * SA-812a G-1: the cron re-attempted a standing order once and the customer's prices still could not be loaded, so it
-   * was NOT placed (never priced at the tier instead). Tell the operators, with what to do. Best-effort: never fails a run.
+   * The cron re-attempted a standing order once and it was still held, so it was NOT placed. Tell the operators why, with what
+   * to do. Best-effort: never fails a run.
+   * SA-812a G-1: the customer's prices could not be loaded (never priced at the tier instead).
+   * W-2197: the customer's credit lock stayed busy ("the customer's credit was being updated").
    */
-  private async notifyStandingOrderHeldForPrices(template: {
-    name: string;
-    customer?: { businessName?: string | null } | null;
-  }): Promise<void> {
+  private async notifyStandingOrderHeld(
+    template: { name: string; customer?: { businessName?: string | null } | null },
+    reason: string,
+  ): Promise<void> {
     const who = template.customer?.businessName ? ` for ${template.customer.businessName}` : "";
     try {
       await this.notifyOperators(
-        `Standing order "${template.name}"${who} was held and not placed: the customer's prices could not be loaded. ` +
+        `Standing order "${template.name}"${who} was held and not placed: ${reason}. ` +
           `Nothing was ordered or charged. Open the template and use "Generate now" to place it.`,
       );
     } catch {
