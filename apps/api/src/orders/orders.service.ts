@@ -3536,7 +3536,8 @@ export class OrdersService implements OnApplicationBootstrap {
       staffEdit,
       { db: this.prisma.forTenant(), logger: this.logger }, // B1659: a bailed update is reported
     );
-    await this.syncAndSettleOrderCredits(orderId, customerId, appliedCreditNotes);
+    if (!routing.skipInvoiceSync)
+      await this.syncAndSettleOrderCredits(orderId, customerId, appliedCreditNotes); // W-2172: an answer moves no money
     return synced;
   }
 

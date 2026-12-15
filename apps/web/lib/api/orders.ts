@@ -580,8 +580,11 @@ export interface ItemUpdate {
    *  Cases) — never expanded to base pieces client-side, and boxes/pieces must be
    *  omitted (assertUnitLabelNamed refuses an unnamed qty/price edit of a unit line). */
   qty?: number;
-  /** SA-1533 (s): an admin's take-off of a delivered line (CANCEL / DELETE) says nothing was delivered. 0 only. */
-  deliveredTo?: 0;
+  /** SA-1533 (s): an admin's take-off of a delivered line (CANCEL / DELETE) says nothing was delivered (0). W-2172: alone with `deliveredReason`, "never left us" on a stamped-then-cut line. */
+  deliveredTo?: number;
+  /** W-2172: "the customer has them" (true) on a stamped-then-cut line, or its undo (false); needs `deliveredReason`. */
+  customerHas?: boolean;
+  deliveredReason?: string;
   /** SA-1546 M2: the admin's opt-in to the server's delivered-line correction of a quantity change (server derives the figure). */
   correctDelivered?: true;
   /** Boxed split so the server prorates by BOX price (unitPrice is the box price).
