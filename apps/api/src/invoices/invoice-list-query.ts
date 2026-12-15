@@ -154,12 +154,16 @@ export function invoiceListOrderBy(sortBy?: string, sortOrder?: string): any {
   // m9: Object.hasOwn (not a bare index) so prototype keys — `constructor`,
   // `__proto__`, `toString`, `valueOf`… — can't resolve to an INHERITED value
   // and reach Prisma as a malformed orderBy (→ 500). Unknown OR inherited
-  // falls back to the safe issueDate default.
+  // falls back to the invoiceNumber default (W-2143).
   const orderField =
-    sortBy && Object.hasOwn(validSortFields, sortBy) ? validSortFields[sortBy] : "issueDate";
+    sortBy && Object.hasOwn(validSortFields, sortBy) ? validSortFields[sortBy] : "invoiceNumber";
   const orderDir = sortOrder === "asc" ? "asc" : "desc";
   // B169: `id` tiebreaker — issueDate/createdAt ties are STRUCTURAL (bulk
   // imports, UTC-midnight stamps sharing a value), so a single-key orderBy
   // leaves page order unstable across identical requests.
-  return [{ [orderField]: orderDir }, { id: orderDir }];
+  // W-2143: issueDate is a start-of-day stamp, so same-day invoices tie; the number (zero-padded, same width) orders
+  // them. Skipped when it is already the sort key.
+  const keys: Record<string, string>[] = [{ [orderField]: orderDir }];
+  if (orderField !== "invoiceNumber") keys.push({ invoiceNumber: orderDir });
+  return [...keys, { id: orderDir }];
 }

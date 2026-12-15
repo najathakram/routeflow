@@ -162,6 +162,7 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
     invoiceEmailCopy: "true", // W-1443 (SA-1516 T16/T17): opt-in, absent = off
     "list.customers.pageSize": "100", // IF-9b
     "list.invoices.pageSize": "10",
+    "list.invoices.sort": "invoiceNumber:desc", // W-2143
     "list.products.pageSize": "200", // IF-9b PR 2: Products alone offers 200
     "list.customerInvoices.pageSize": "50",
     "list.creditNotes": '{"v":1,"hidden":["email"],"views":[]}', // W-1374 P-61c
@@ -333,6 +334,9 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
     ["list.customers.pageSize", 100],
     ["list.customers.pageSize", "100.0"],
     ["list.customers.pageSize", null],
+    ["list.invoices.sort", "foo:bar"], // W-2143
+    ["list.invoices.sort", "invoiceNumber"],
+    ["list.invoices.sort", "invoiceNumber:up"],
     ["list.invoices.pageSize", "0"],
     ["list.invoices.pageSize", "1000"],
     ["list.invoices.pageSize", "200"], // 200 is Products' only
