@@ -21,9 +21,20 @@
  *   ranked.json {"items":["bk-01","W-1437",...]} or {"items":[{"id":"bk-01","risk":"money","decision":"<path>"}]}
  * A missing or unreadable file never refuses; it prints one note.
  */
-import { readFileSync, statSync } from "node:fs";
-import { isAbsolute, resolve } from "node:path";
-import { isEntry, isLead, join, main, readJson, seatsAgeLine, verdict } from "./lib/rf.mjs";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, resolve } from "node:path";
+import {
+  REPO_ROOT,
+  isEntry,
+  isLead,
+  join,
+  localHome,
+  main,
+  readJson,
+  seatsAgeLine,
+  verdict,
+} from "./lib/rf.mjs";
 import { recordFireOnExit } from "../../scripts/lib/hook-fired.mjs";
 
 export const ID = "start-gate";
@@ -48,6 +59,27 @@ export function hasSection(text, re) {
     if (body.length >= 2 && !body.some((l) => PLACEHOLDER.test(l))) return true;
   }
   return false;
+}
+/** null when `re`'s section is fine, else why the first matching heading fails: "line N: ...". No heading: "no heading". */
+export function sectionIssue(text, re) {
+  const lines = String(text).split(/\r?\n/);
+  const at = lines.findIndex((l) => re.test(l.trim()));
+  if (at < 0) return "no heading";
+  const body = [];
+  let closer = 0;
+  for (let j = at + 1; j < lines.length; j++) {
+    if (HEADING.test(lines[j])) {
+      closer = j + 1;
+      break;
+    }
+    if (lines[j].trim()) body.push({ n: j + 1, l: lines[j] });
+  }
+  const ph = body.find((b) => PLACEHOLDER.test(b.l));
+  if (ph) return `line ${ph.n}: placeholder \`${ph.l.trim().slice(0, 40)}\``;
+  if (body.length >= 2) return null;
+  return closer
+    ? `line ${closer}: a heading closes the section after ${body.length} real line(s), need 2`
+    : `line ${at + 1}: only ${body.length} real line(s), need 2`;
 }
 const BRIEF_PATH = /[\w./\\:~-]*briefs[\\/][\w.-]+\.md/gi;
 const TYPE_ROLE = { builder: "builder", "feature-reviewer": "reviewer", "qa-engineer": "reviewer" };
@@ -139,15 +171,20 @@ export function needsVariationMap(item) {
 }
 
 /** The text of every brief file the prompt names (`...briefs/<name>.md`, not _common.md), tried against each base dir. */
-export function namedBriefText(p, bases) {
+export const namedBriefText = (p, bases) =>
+  namedBriefs(p, bases)
+    .map((b) => "\n" + b.text)
+    .join("");
+/** [{ name, text }] for every named brief file that could be read. */
+export function namedBriefs(p, bases) {
   const text = briefOf(p);
-  let out = "";
+  const out = [];
   for (const m of text.match(BRIEF_PATH) ?? []) {
     if (/_common\.md$/i.test(m)) continue;
     for (const b of bases) {
       try {
         const file = isAbsolute(m) ? m : resolve(b, m);
-        out += "\n" + readFileSync(file, "utf8").slice(0, 400_000);
+        out.push({ name: m, text: readFileSync(file, "utf8").slice(0, 400_000) });
         break;
       } catch {
         /* try the next base */
@@ -181,6 +218,19 @@ export function panelCheck(item, home) {
     };
   if (!isFile(isAbsolute(rel) ? rel : join(home, rel)))
     return { problem: `${item.id} decision record ${rel} not found: ${run}` };
+  if (risk === "money" || risk === "db") {
+    const dir = dirname(isAbsolute(rel) ? rel : join(home, rel));
+    let seats = 0;
+    try {
+      seats = readdirSync(dir).filter((f) => /^seat-.+\.md$/i.test(f)).length;
+    } catch {
+      /* counted as 0 */
+    }
+    if (seats < 5)
+      return {
+        problem: `${item.id} is ${risk}: decision folder ${dir} has ${seats} of 5 seat-*.md files (a lead-only ruling is not a panel run): ${run}`,
+      };
+  }
   return {};
 }
 const names = (id, text) => new RegExp(`(^|[^\\w-])${esc(id)}($|[^\\w-])`, "i").test(text);
@@ -228,7 +278,42 @@ export function boardEligible(home, brief, ranked) {
     }));
 }
 
-export function problems(p, home, bases = []) {
+/** The newest origin/master commit naming `id` ("<sha> <subject>"), or null (none, or no git here). Squash subjects carry the PR title and number. */
+export function shippedOn(root, id) {
+  try {
+    const out = execFileSync(
+      "git",
+      [
+        "-C",
+        root,
+        "log",
+        "origin/master",
+        "-i",
+        "-E",
+        `--grep=(^|[^A-Za-z0-9-])${esc(id)}($|[^A-Za-z0-9-])`,
+        "-n1",
+        "--format=%h %s",
+      ],
+      { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+const FOLLOW_UP = /follow-up-of:\s*#\d+/i;
+
+/** Why a required section fails, per source ("prompt" or a named brief file), with the line number. */
+function sectionProblem(label, sources, re, tail) {
+  if (sources.some((x) => hasSection(x.text, re))) return null;
+  const why = sources
+    .map((x) => [x.name, sectionIssue(x.text, re)])
+    .filter(([, w]) => w && w !== "no heading")
+    .map(([n, w]) => `${n} ${w}`);
+  return `${label}${why.length ? ` (${why.join("; ")})` : ""}${tail}`;
+}
+
+export function problems(p, home, bases = [], shipped = (id) => null) {
   const out = [];
   const notes = [];
   const seats = readJson(join(home, "seats.json"));
@@ -257,16 +342,32 @@ export function problems(p, home, bases = []) {
     if (problem) out.push(problem);
     if (note) notes.push(note);
   }
-  const body = brief + namedBriefText(p, bases);
-  if (!hasSection(body, STEP0))
-    out.push(
-      "the brief has no `## Step 0 (KNOW)` section with content (2 or more real lines of graph radius output and code-map rows, no <placeholder> or TODO)",
-    );
+  const sources = [{ name: "prompt", text: brief }, ...namedBriefs(p, bases)];
+  const s0 = sectionProblem(
+    "the brief has no `## Step 0 (KNOW)` section with content",
+    sources,
+    STEP0,
+    " (2 or more real lines of graph radius output and code-map rows, no <placeholder> or TODO)",
+  );
+  if (s0) out.push(s0);
   const mapItem = named.find(needsVariationMap);
-  if (mapItem && !hasSection(body, VARMAP))
-    out.push(
-      `${mapItem.id} is a risky or screen item and the brief has no \`## Variation map\` with content (entry points x roles x undo/repeat/twice x phone width x old data)`,
+  const vm =
+    mapItem &&
+    sectionProblem(
+      `${mapItem.id} is a risky or screen item and the brief has no \`## Variation map\` with content`,
+      sources,
+      VARMAP,
+      " (entry points x roles x undo/repeat/twice x phone width x old data)",
     );
+  if (vm) out.push(vm);
+  if (!FOLLOW_UP.test(sources.map((x) => x.text).join("\n")))
+    for (const item of named) {
+      const hit = shipped(item.id);
+      if (hit)
+        out.push(
+          `${item.id} already shipped (${hit}): add "follow-up-of: #N" to the brief if this is a follow-up, else the item is done`,
+        );
+    }
   return { out, notes };
 }
 
@@ -284,7 +385,12 @@ export function run(p, ctx) {
       ? note(`names ${item} but has no \`role: builder\` / \`role: reviewer\` line: not counted`)
       : "";
   }
-  const { out, notes } = problems(p, ctx.home, [ctx.cwd, ctx.root].filter(Boolean));
+  const { out, notes } = problems(
+    p,
+    ctx.home,
+    [ctx.cwd, ctx.root].filter(Boolean),
+    ctx.shipped ?? ((id) => shippedOn(ctx.root, id)),
+  );
   const age = seatsAgeLine(ctx.home, ctx.now);
   if (age) notes.push(age);
   if (out.length)
@@ -299,7 +405,21 @@ export function run(p, ctx) {
   return notes.length ? note(notes.join("; ")) : "";
 }
 
+/** Dry run: `start-gate.mjs --check <brief file>` prints PASS or FAIL with reasons, starts nothing. Returns the exit code. */
+export function check(file, home = localHome(), root = REPO_ROOT, write = console.log) {
+  const text = readFileSync(file, "utf8");
+  const p = { tool_name: "Agent", tool_input: { prompt: text, subagent_type: "builder" } };
+  const { out, notes } = problems(p, home, [process.cwd(), root], (id) => shippedOn(root, id));
+  write(out.length ? `FAIL ${file}\n- ${out.join("\n- ")}` : `PASS ${file}`);
+  for (const n of notes) write(`note: ${n}`);
+  return out.length ? 1 : 0;
+}
+
 if (isEntry(import.meta.url)) {
-  recordFireOnExit("start-gate");
-  main("start-gate", run);
+  const at = process.argv.indexOf("--check");
+  if (at > 0) process.exitCode = check(process.argv[at + 1]);
+  else {
+    recordFireOnExit("start-gate");
+    main("start-gate", run);
+  }
 }
