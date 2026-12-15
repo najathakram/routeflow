@@ -356,6 +356,39 @@ describeDb("W-2191: reopening a stop is judged by the credit limit, real Postgre
     expect(rows[0].meta).toMatchObject({ site: "stop.reopen", orderIds: [other] });
   });
 
+  it("watch: a group reopen is not hidden by an earlier single reopen of its first order", async () => {
+    await setMode("watch");
+    const s = await stopWith("REFUSED", 500);
+    const b = await addOrder(s.stopId, "DELIVERED", 500);
+    const [first, other] = [s.orderId, b].sort();
+    // Only `first` is REFUSED the first time, so that reopen is a single-order one (no ref in its key).
+    await prisma.order.updateMany({ where: { id: other }, data: { status: "DELIVERED" } });
+    await prisma.order.updateMany({ where: { id: first }, data: { status: "REFUSED" } });
+    await reopen(s);
+    const watchRows = (id: string) =>
+      prisma.auditLog.findMany({
+        where: { action: "credit-limit.watch", entityType: "Order", entityId: id },
+      });
+    const single = await watchRows(first);
+    expect(single).toHaveLength(1);
+    expect(single[0].meta).toMatchObject({ key: "stop.reopen" });
+    // Both refused again on a completed stop, then reopened together.
+    await prisma.order.updateMany({
+      where: { id: { in: [first, other] } },
+      data: { status: "REFUSED" },
+    });
+    await prisma.routeRunStop.update({ where: { id: s.stopId }, data: { status: "COMPLETED" } });
+    await reopen(s);
+    const rows = await watchRows(first);
+    expect(rows).toHaveLength(2);
+    expect(rows.map((r) => (r.meta as { key: string }).key).sort()).toEqual([
+      "stop.reopen",
+      `stop.reopen:${first},${other}`,
+    ]);
+    const group = rows.find((r) => (r.meta as { key: string }).key !== "stop.reopen")!;
+    expect((group.meta as { orderIds: string[] }).orderIds).toContain(other);
+  });
+
   it("unset: the over-limit reopen is not judged, exactly as today", async () => {
     await setMode(null);
     const s = await stopWith("REFUSED", 500);

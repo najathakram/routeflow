@@ -38,6 +38,7 @@ export async function reopenStopCredit(
       ...(group.length > 1 && {
         entity: { type: "Order" as const, id: ids[0] },
         orderIds: ids.slice(1),
+        ref: ids.join(","), // a group's key is its ids, so an earlier single reopen of the first order never hides it
       }),
       principal: user,
       lock: (h) => holds.push(h),
