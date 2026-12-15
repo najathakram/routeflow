@@ -3,7 +3,8 @@
  *
  * World (every row carries a stop-less driver as the route evidence): a 10-piece line the route delivered 6 of, billed
  * 6 on the mirror and 4 on a remainder invoice. Listed: that remainder (4, $40.00); the same on an order on the PICKUP path and
- * one Complete at counter took off the run (both flagged); a boxed line (24 pieces, $60 billed, 12 delivered: $30.00, never qty x price).
+ * one Complete at counter took off the run (both flagged); a boxed line (24 pieces, $60 billed, 12 delivered: $30.00, never qty x price);
+ * a DRAFT remainder (a draft is live); a CANCELLED line (qty 0) a live invoice still bills, listed with its line status.
  * Not listed: billed = min(qty, delivered); a VOID remainder; delivered above qty billed at qty; an office-origin delivery;
  * an order that is not DELIVERED.
  *
@@ -94,6 +95,7 @@ describeDb("W-2168 A3: remainder invoices dry run, real Postgres", () => {
     status?: "DELIVERED" | "PENDING";
     fulfillPath?: "ROUTE" | "PICKUP";
     qty: number;
+    lineStatus?: "CANCELLED";
     unitsPerBox?: number;
     delivered: number;
     office?: boolean;
@@ -118,6 +120,7 @@ describeDb("W-2168 A3: remainder invoices dry run, real Postgres", () => {
         orderId: order.id,
         name: "Acme widget",
         qty: w.qty,
+        ...(w.lineStatus ? { status: w.lineStatus } : {}),
         unitPrice: 10,
         subtotal: w.qty * 10,
         unitsPerBox: w.unitsPerBox,
@@ -207,6 +210,20 @@ describeDb("W-2168 A3: remainder invoices dry run, real Postgres", () => {
       delivered: 12,
       invoices: [{ qty: 24, subtotal: 60 }],
     });
+    const draftRemainder = await seed({
+      qty: 10,
+      delivered: 6,
+      invoices: [
+        { qty: 6, subtotal: 60 },
+        { qty: 4, subtotal: 40, status: "DRAFT" },
+      ],
+    });
+    const cancelled = await seed({
+      qty: 0,
+      delivered: 0,
+      lineStatus: "CANCELLED",
+      invoices: [{ qty: 4, subtotal: 40 }],
+    });
     const missed = [
       await seed({ qty: 10, delivered: 6, invoices: [{ qty: 6, subtotal: 60 }] }), // billed = min(qty, delivered)
       await seed({
@@ -234,16 +251,26 @@ describeDb("W-2168 A3: remainder invoices dry run, real Postgres", () => {
 
     expect(reads).toBeGreaterThan(0); // the report performs no write: any write verb threw, and it did read
     expect(
-      rows.map((r) => [r.invoiceNumber, r.extraQty, r.extraAmount, r.pickupHandOver]).sort(),
+      rows
+        .map((r) => [
+          r.invoiceNumber,
+          r.extraQty,
+          r.extraAmountBeforeTax,
+          r.pickupHandOver,
+          r.lineStatus,
+        ])
+        .sort(),
     ).toEqual(
       [
-        [listed.numbers[1], 4, 40, false],
-        [pickupPath.numbers[1], 4, 40, true],
-        [handed.numbers[1], 4, 40, true],
-        [boxed.numbers[0], 12, 30, false],
+        [listed.numbers[1], 4, 40, false, "PENDING"],
+        [pickupPath.numbers[1], 4, 40, true, "PENDING"],
+        [handed.numbers[1], 4, 40, true, "PENDING"],
+        [boxed.numbers[0], 12, 30, false, "PENDING"],
+        [draftRemainder.numbers[1], 4, 40, false, "PENDING"],
+        [cancelled.numbers[0], 4, 40, false, "CANCELLED"],
       ].sort(),
     );
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(6);
     for (const m of missed) expect(rows.some((r) => r.orderId === m.orderId)).toBe(false);
   });
 });

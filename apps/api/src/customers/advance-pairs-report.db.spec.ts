@@ -1,11 +1,14 @@
 /**
  * W-2158 PR B2 — the advance and post-delivery invoice dry run against real Postgres, on a throwaway qa-* tenant.
  *
- * World: one customer per case, each holding a $100 advance received on day 0 and one invoice on a DELIVERED order.
+ * World: one customer per case, each holding a $100 advance received on day 0 and one invoice on an order. Post-delivery is the
+ * app's own set (POST_DELIVERY_ORDER_STATUSES: DELIVERED and REFUSED) asked of the order's status, never of a date.
  * Listed: a post-delivery SENT, PARTIAL (150 less 50 paid), OVERDUE, VIEWED and DRAFT invoice (HIGH: $100 due, close in
- * date); an equal amount far apart (MEDIUM); an unrelated larger amount far apart (LOW).
- * Not listed: a PAID invoice, a VOID invoice, a DRAFT written before the delivery, an advance whose source payment is
- * still a DRAFT (`filterAvailableAdvances`), an emptied advance.
+ * date); the pending-mirror DRAFT made at placement (day 0) and rebuilt at delivery (day 1); an invoice on a REFUSED order;
+ * an invoice on a DELIVERED order with no deliveredAt (the app's rule is the status); an equal amount far apart (MEDIUM);
+ * an unrelated larger amount far apart (LOW).
+ * Not listed: a PAID, VOID or WRITTEN_OFF invoice, a DRAFT mirror on a PENDING order (not delivered yet), an advance whose
+ * source payment is still a DRAFT (`filterAvailableAdvances`), an emptied advance.
  *
  * Collected only by `jest.db.config.js`. `requireLocalDatabaseUrl()` refuses any non-local host.
  */
@@ -58,14 +61,16 @@ describeDb("W-2158 B2: advance pairs dry run, real Postgres", () => {
   });
 
   interface Case {
-    status: "DRAFT" | "SENT" | "VIEWED" | "PARTIAL" | "OVERDUE" | "PAID" | "VOID";
+    status: "DRAFT" | "SENT" | "VIEWED" | "PARTIAL" | "OVERDUE" | "PAID" | "VOID" | "WRITTEN_OFF";
+    orderStatus?: "DELIVERED" | "REFUSED" | "PENDING";
+    noDeliveredAt?: boolean;
     total?: number;
     paid?: number;
     invoiceDay?: number; // days after the advance
     advanceBalance?: number;
     pendingSource?: boolean;
   }
-  /** One customer with an advance and one invoice on a DELIVERED order (delivered on day 1). */
+  /** One customer with an advance and one invoice on an order (DELIVERED on day 1 unless the case says otherwise). */
   async function seed(c: Case) {
     seq += 1;
     const user = await prisma.user.create({
@@ -90,8 +95,8 @@ describeDb("W-2158 B2: advance pairs dry run, real Postgres", () => {
         tenantId,
         customerId: customer.id,
         orderNumber: `W2158-${RUN}-${seq}`,
-        status: "DELIVERED",
-        deliveredAt: at(1),
+        status: c.orderStatus ?? "DELIVERED",
+        deliveredAt: c.noDeliveredAt || c.orderStatus === "PENDING" ? null : at(1),
       },
     });
     const invoice = await prisma.invoice.create({
@@ -150,13 +155,17 @@ describeDb("W-2158 B2: advance pairs dry run, real Postgres", () => {
       await seed({ status: "OVERDUE" }),
       await seed({ status: "VIEWED" }),
       await seed({ status: "DRAFT" }),
+      await seed({ status: "DRAFT", invoiceDay: 0 }), // made at placement, rebuilt at delivery (day 1)
+      await seed({ status: "SENT", orderStatus: "REFUSED" }),
+      await seed({ status: "SENT", noDeliveredAt: true }), // the status decides, not the date
     ];
     const medium = await seed({ status: "SENT", invoiceDay: 120 });
     const low = await seed({ status: "SENT", total: 400, invoiceDay: 120 });
     const missed = [
       await seed({ status: "PAID" }),
       await seed({ status: "VOID" }),
-      await seed({ status: "DRAFT", invoiceDay: 0 }), // written before the delivery (day 1)
+      await seed({ status: "WRITTEN_OFF" }),
+      await seed({ status: "DRAFT", orderStatus: "PENDING" }), // a pending mirror: not delivered yet
       await seed({ status: "SENT", pendingSource: true }),
       await seed({ status: "SENT", advanceBalance: 0 }),
     ];
@@ -176,7 +185,7 @@ describeDb("W-2158 B2: advance pairs dry run, real Postgres", () => {
       });
     expect(by(medium.invoiceNumber)?.confidence).toBe("MEDIUM");
     expect(by(low.invoiceNumber)?.confidence).toBe("LOW");
-    expect(pairs).toHaveLength(7);
+    expect(pairs).toHaveLength(10);
     for (const m of missed) expect(by(m.invoiceNumber)).toBeUndefined();
   });
 });
