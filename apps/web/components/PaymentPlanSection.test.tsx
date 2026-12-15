@@ -33,10 +33,15 @@ const DRAFT = {
   balanceDue: 45,
 };
 let sent = false;
+let unsentBalance = 45; // what the draft shows before the send
+let afterBalance: number | null = 45; // what is due after it (credit on the send lowers it; null = paid in full)
 const mockPreview = jest.fn(
   previewRoute(
-    () => (sent ? [OPEN_A, DRAFT] : [OPEN_A]),
-    () => (sent ? [] : [{ invoiceId: "d", invoiceNumber: "INV-123", balance: 45 }]),
+    () =>
+      sent
+        ? [OPEN_A, ...(afterBalance == null ? [] : [{ ...DRAFT, balanceDue: afterBalance }])]
+        : [OPEN_A],
+    () => (sent ? [] : [{ invoiceId: "d", invoiceNumber: "INV-123", balance: unsentBalance }]),
   ),
 );
 const mockSend = jest.fn();
@@ -66,6 +71,8 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
   beforeEach(() => {
     clearPaymentKeyRegistry();
     sent = false;
+    unsentBalance = 45;
+    afterBalance = 45;
     mockDenied = [];
     mockPreview.mockClear();
     mockSend.mockReset().mockImplementation(async () => {
@@ -178,5 +185,49 @@ describe("PaymentPlanSection: unsent post-delivery drafts (W-2158)", () => {
     expect(mockSend).toHaveBeenCalledTimes(1);
     finish();
     await waitFor(() => expect(screen.getByRole("button", { name: "Save as paid" })).toBeEnabled());
+  });
+
+  it("tap first, then type 45: the amount still goes to the tapped invoice", async () => {
+    renderModal();
+    fireEvent.click(await markButton());
+    await waitFor(() => expect(screen.queryByText(/Not sent yet/)).not.toBeInTheDocument());
+    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "45" } });
+    await waitFor(() =>
+      expect(mockPreview).toHaveBeenLastCalledWith(
+        "/invoices/payments/preview",
+        expect.objectContaining({ totalAmount: 45, pinned: [{ invoiceId: "d", amount: 45 }] }),
+      ),
+    );
+  });
+
+  it("an $80 draft with $30 credit on the send: the pin is 50 (the balance after the send) and Save is enabled", async () => {
+    unsentBalance = 80;
+    afterBalance = 50;
+    renderModal();
+    await markButton();
+    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "80" } });
+    await waitFor(() =>
+      expect(mockPreview).toHaveBeenCalledWith(
+        "/invoices/payments/preview",
+        expect.objectContaining({ totalAmount: 80 }),
+      ),
+    );
+    fireEvent.click(await markButton());
+    await waitFor(() =>
+      expect(mockPreview).toHaveBeenLastCalledWith(
+        "/invoices/payments/preview",
+        expect.objectContaining({ pinned: [{ invoiceId: "d", amount: 50 }] }),
+      ),
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save as paid" })).toBeEnabled());
+  });
+
+  it("an invoice the credit paid in full says so, not unpaid", async () => {
+    afterBalance = null;
+    renderWithProviders(<Host />);
+    fireEvent.click(await markButton());
+    await waitFor(() => expect(screen.queryByText(/Not sent yet/)).not.toBeInTheDocument());
+    fireEvent.click(screen.getByText("Close it"));
+    expect(await screen.findByText("INV-123 is now sent and paid by credit")).toBeInTheDocument();
   });
 });

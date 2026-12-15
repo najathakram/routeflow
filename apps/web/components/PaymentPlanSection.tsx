@@ -44,7 +44,7 @@ export function usePaymentPlanForm({
   const [pins, setPins] = React.useState<Record<string, string>>({});
   const [fillRest, setFillRest] = React.useState(true);
   // W-2158: the invoice just marked sent; the payment goes to it first (a pin, or the scope without hand-split)
-  const [focusId, setFocusId] = React.useState<string | null>(null);
+  const [focus, setFocus] = React.useState<string | null>(null);
   const typed = React.useMemo(
     () => ({ customerId, totalAmount, pins }),
     [customerId, totalAmount, pins],
@@ -61,7 +61,7 @@ export function usePaymentPlanForm({
         amount: roundMoney(parseFloat(v) || 0),
       })),
     fillRest: mayHand ? fillRest : true,
-    scopeInvoiceIds: scopeInvoiceIds ?? (focusId && !mayHand ? [focusId] : undefined),
+    scopeInvoiceIds: scopeInvoiceIds ?? (focus && !mayHand ? [focus] : undefined),
   };
   const preview = usePaymentPreview(request, { enabled: !!settledInput.customerId });
   const redraw = useRedrawFromConflict();
@@ -105,11 +105,8 @@ export function usePaymentPlanForm({
       onSuccess: () => {
         marked.current.push({ id: u.invoiceId, number: u.invoiceNumber, balance: u.balance });
         setMarkErrors((m) => ({ ...m, [u.invoiceId]: "" }));
-        // The money goes to the invoice the person tapped: the existing hand-split pin, or its scope without it.
-        if (mayHand) {
-          const amount = roundMoney(Math.min(parseFloat(totalAmount) || 0, u.balance));
-          if (amount > 0) setPins((prev) => ({ ...prev, [u.invoiceId]: String(amount) }));
-        } else setFocusId(u.invoiceId);
+        // The money goes to the tapped invoice (the effect below): a pin, or the scope without hand-split.
+        setFocus(u.invoiceId);
         void preview.refetch().then(() => focusRef.current?.focus());
       },
       onError: (e) => {
@@ -121,8 +118,25 @@ export function usePaymentPlanForm({
       },
     });
   };
+  // With hand-split the tapped invoice is pinned for min(amount, its balance AFTER the send, from the plan row; credit
+  // on the send may have paid part), again on every amount change and refetch of that balance. No row yet (or paid
+  // in full by credit) means no pin, so the planner never sees a pin above what is due.
+  const focusBalance = focus
+    ? (plan?.rows.find((r) => r.invoiceId === focus)?.balanceBefore ?? null)
+    : null;
+  React.useEffect(() => {
+    if (!focus || !mayHand || focusBalance == null) return;
+    const amount = roundMoney(Math.min(parseFloat(totalAmount) || 0, focusBalance));
+    setPins((prev) => {
+      if (amount > 0)
+        return prev[focus] === String(amount) ? prev : { ...prev, [focus]: String(amount) };
+      const { [focus]: _gone, ...rest } = prev;
+      return rest;
+    });
+  }, [focus, mayHand, totalAmount, focusBalance]);
   /** A paid save happened: closing no longer leaves a sent-and-unpaid invoice unannounced. Returns what was marked sent. */
   const finishMarked = () => {
+    setFocus(null); // the narrowed scope ends with the save: the other unsent drafts show again
     saved.current = true;
     return marked.current;
   };
@@ -132,10 +146,14 @@ export function usePaymentPlanForm({
       if (saved.current || !m.length) return;
       // Credit auto-apply may have paid part of it on send: the plan's balance is the real figure.
       const line = (x: { number: string; balance: number }) => {
-        const left = planRef.current?.rows.find((r) => r.invoiceNumber === x.number)?.balanceBefore;
-        return left != null && left < x.balance - 0.001
-          ? `${x.number} is now sent, ${fmt(left)} still due`
-          : `${x.number} is now sent and unpaid`;
+        const p = planRef.current;
+        const left = p?.rows.find((r) => r.invoiceNumber === x.number)?.balanceBefore;
+        if (left != null && left < x.balance - 0.001)
+          return `${x.number} is now sent, ${fmt(left)} still due`;
+        // Not a row and not unsent any more: credit on the send paid all of it.
+        if (p && left == null && !p.unsent?.some((u) => u.invoiceNumber === x.number))
+          return `${x.number} is now sent and paid by credit`;
+        return `${x.number} is now sent and unpaid`;
       };
       toastRef.current({ title: m.map(line).join(". "), variant: "info" });
     },
@@ -169,6 +187,7 @@ export function usePaymentPlanForm({
     markErrors,
     marking: sendInvoice.isPending,
     tapped,
+    focused: !!focus,
     focusRef,
     finishMarked,
     total,
@@ -339,6 +358,9 @@ export function PaymentPlanSection({ form }: { form: PaymentPlanForm }) {
               <span>{fmt(excess)}</span>
             </div>
           )
+        )}
+        {excess > 0.001 && form.focused && !mayHand && (
+          <p className="text-xs text-navy/60">The rest stays as credit.</p>
         )}
         {excess > 0.001 && !!plan?.unsent?.length && (
           <p className="text-xs text-navy/60">
