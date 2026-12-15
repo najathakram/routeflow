@@ -266,7 +266,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderReturnsPanel.tsx`: `interface OrderReturnsPanelProps`, `OrderReturnsPanel({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderRevisionLog.tsx`: `OrderRevisionLog({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderShipmentSection.tsx`: `showsShipment(order)`, `OrderShipmentSection({…})`
-- `apps/web/app/(dashboard)/orders/[id]/_components/OrderStaffFlags.tsx`: `lineShortSentence(lines?)`, `OrderStaffFlags({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/OrderStaffFlags.tsx`: `lineShortSentence(lines?)`, `notBilledSentence(status, lines?)`, `OrderStaffFlags({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderStaleNotice.tsx`: `ORDER_STALE_COPY`, `interface Snapshot`, `useOrderStaleRevision(order, editing, onRebase?)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/PickupCompleteDialog.tsx`: `type HeldPickupKey`, `PickupCompleteDialog({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/PickupHandOver.tsx`: `PickupHandOverButton({…})`, `PickupHandOverDialog({…})`
