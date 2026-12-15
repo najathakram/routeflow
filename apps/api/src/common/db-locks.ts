@@ -164,7 +164,7 @@ export const SHARED_LOCK_FAMILIES = ["counter-close"] as const;
  * W-1963 C3 changes one fact: under Block the Order row is no longer that transaction's only blocking wait, because
  * `customer-credit` is taken before it. That still cannot form a cycle: the credit lock comes before any row lock
  * (it holds no row lock while it waits, so nothing can wait on it through that wait), and no holder of an Order row ever takes
- * `customer-credit` (the stop -> order writers take none; reopen is not wired to it, and the invoice raise takes it BEFORE its Order and Invoice row locks, W-2009). Pinned in
+ * `customer-credit` (the other stop -> order writers take none; the order reopen, Deliver again and the stop reopen take it after the returns lock and before their row locks, and the invoice raise takes it BEFORE its Order and Invoice row locks, W-2009). Pinned in
  * order-lock-callers.guard.spec.ts: in each transaction that takes it (create, edit, at-door) it comes before the first Order,
  * Stop or Invoice row lock, and every call site of it is classified, so a new one cannot appear unreviewed. The promote and
  * send holds are session locks taken before their transaction opens.
