@@ -40,6 +40,7 @@ import { ImportProductsDto } from "./dto/import-products.dto";
 import { BulkAssignParentDto } from "./dto/bulk-assign-parent.dto";
 import { BulkDeleteProductsDto } from "./dto/bulk-delete-products.dto";
 import { BulkSetMsrpDto } from "./dto/bulk-set-msrp.dto";
+import { redactProductCost } from "../common/cost-fields";
 import { MB, uploadLimits } from "../common/upload-limits";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
@@ -56,8 +57,12 @@ export class ProductsController {
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
   @Get()
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
-  findAll(@Query() query: ListProductsDto) {
-    return this.productsService.findAll(query);
+  async findAll(@Query() query: ListProductsDto, @CurrentUser() user: JwtPayload) {
+    const [page, costVisible] = await Promise.all([
+      this.productsService.findAll(query),
+      this.productsService.costVisibleFor(user),
+    ]);
+    return { ...page, data: page.data.map((p) => redactProductCost(p, costVisible)) };
   }
 
   // Must be declared before :id to avoid route collision.
@@ -75,6 +80,7 @@ export class ProductsController {
     const { csv, filename } = await this.exporter.prepare(query, {
       userId: user?.sub ?? null,
       ip: req?.ip ?? null,
+      costVisible: await this.productsService.costVisibleFor(user),
     });
     await streamCsv(res, filename, csv);
   }
@@ -99,8 +105,9 @@ export class ProductsController {
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
   @Get("barcode/:barcode")
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
-  findByBarcode(@Param("barcode") barcode: string) {
-    return this.productsService.findByBarcode(barcode);
+  async findByBarcode(@Param("barcode") barcode: string, @CurrentUser() user: JwtPayload) {
+    const product = await this.productsService.findByBarcode(barcode);
+    return redactProductCost(product, await this.productsService.costVisibleFor(user));
   }
 
   /** Open orders still to be billed for this product (the product page's "Open orders" card).
@@ -114,8 +121,9 @@ export class ProductsController {
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
   @Get(":id")
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
-  findOne(@Param("id") id: string) {
-    return this.productsService.findOne(id);
+  async findOne(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
+    const product = await this.productsService.findOne(id);
+    return redactProductCost(product, await this.productsService.costVisibleFor(user));
   }
 
   @Post()

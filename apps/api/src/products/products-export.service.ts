@@ -90,7 +90,7 @@ export class ProductsExportService {
   /** Validates the window BEFORE any byte is streamed (a refused request stays a JSON 400). */
   async prepare(
     query: ExportProductsDto,
-    actor: { userId: string | null; ip?: string | null },
+    actor: { userId: string | null; ip?: string | null; costVisible?: boolean },
   ): Promise<{ csv: AsyncIterable<string>; filename: string }> {
     const tenantId = this.facts.requireTenantId();
     const timezone = await this.facts.tenantTimezone(tenantId);
@@ -123,7 +123,7 @@ export class ProductsExportService {
     timezone: string | null,
     range: { fromDay: string; toDay: string },
     query: ExportProductsDto,
-    actor: { userId: string | null; ip?: string | null },
+    actor: { userId: string | null; ip?: string | null; costVisible?: boolean },
   ): AsyncGenerator<string> {
     const lowStockIds = needsLowStockIds(query) ? await lowStockProductIds(this.prisma) : undefined;
     const base = buildProductListWhere(query, { lowStockIds, tenantId });
@@ -188,7 +188,10 @@ export class ProductsExportService {
               r.category,
               r.unit,
               roundMoney(Number(r.pricePerUnit)),
-              r.averageCost == null ? null : round4(Number(r.averageCost)),
+              // W-2207: blank unless the caller may see cost (fails closed when not passed)
+              actor.costVisible !== true || r.averageCost == null
+                ? null
+                : round4(Number(r.averageCost)),
               r.unitsPerBox,
               roundQty(Number(r.currentStock ?? 0)),
               yesNo(r.isActive),

@@ -154,8 +154,8 @@ function build(opts: {
   return { svc, prisma, scoped, audit, productCalls, itemCalls };
 }
 
-async function run(svc: ProductsExportService, query: any = {}) {
-  const { csv, filename } = await svc.prepare(query, { userId: "u1", ip: "1.2.3.4" });
+async function run(svc: ProductsExportService, query: any = {}, costVisible = true) {
+  const { csv, filename } = await svc.prepare(query, { userId: "u1", ip: "1.2.3.4", costVisible });
   let out = "";
   for await (const chunk of csv) out += chunk;
   return { out, filename };
@@ -277,6 +277,14 @@ describe("products export.csv", () => {
     expect(r2.split(",")[12]).toBe("Own Family");
     expect(out).not.toContain("Foreign Family");
     expect(productCalls[0].select.parent).toEqual({ select: { name: true, tenantId: true } });
+  });
+
+  it("W-2207: Avg cost is blank when the caller may not see cost", async () => {
+    const { svc } = build({
+      products: [product({ id: "p1", tenantId: TENANT_A, name: "Costed", averageCost: 4.5 })],
+    });
+    const { out } = await run(svc, WINDOW, false);
+    expect(rows(out)[1].split(",")[7]).toBe("");
   });
 
   it("Avg cost uses @routeflow/pricing round4 (half away from zero; L-248), not a local Math.round nudge", async () => {
@@ -667,7 +675,11 @@ describe("ProductsController.exportCsv — route contract", () => {
         })(),
       }),
     };
-    const ctl = new ProductsController({} as any, exporter as any, {} as any);
+    const ctl = new ProductsController(
+      { costVisibleFor: jest.fn().mockResolvedValue(true) } as any,
+      exporter as any,
+      {} as any,
+    );
     const res: any = {
       headers: {} as Record<string, string>,
       body: "",
@@ -687,7 +699,7 @@ describe("ProductsController.exportCsv — route contract", () => {
     );
     expect(exporter.prepare).toHaveBeenCalledWith(
       { category: "a" },
-      { userId: "u1", ip: "9.9.9.9" },
+      { userId: "u1", ip: "9.9.9.9", costVisible: true },
     );
     expect(res.headers["content-type"]).toBe("text/csv; charset=utf-8");
     expect(res.headers["content-disposition"]).toBe(
