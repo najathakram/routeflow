@@ -95,7 +95,7 @@ const run = (
 ) =>
   updateStatusWithShipMarker(
     { prisma: db.prisma, featureConfig: cfg(mode) },
-    order(from, over),
+    { ...order(from, over), customerId: "c1" },
     { status: to, reason: "r" },
     undefined,
     { status: to },

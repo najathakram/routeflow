@@ -170,7 +170,9 @@ describeDb("W-1963 C4: reopen is judged by the credit limit, real Postgres", () 
 describeDb("W-1963 C4: Deliver again is judged by the credit limit, real Postgres", () => {
   let f: Awaited<ReturnType<typeof creditBlockFixture>>;
   const again = (id: string) =>
-    f.inTenant(() => f.orders.changeStatus(id, { status: "CONFIRMED" }, f.staff));
+    f.inTenant(() => f.orders.changeStatus(id, { status: "CONFIRMED" }, f.staff)) as Promise<{
+      status: string;
+    }>;
 
   beforeAll(async () => {
     f = await creditBlockFixture("again", "orders.reopen-credit.db.spec.ts");
