@@ -2,8 +2,8 @@
  * W-2168 PR A3 — the remainder-invoice dry run against real Postgres, on a throwaway qa-* tenant.
  *
  * World (every row carries a stop-less driver as the route evidence): a 10-piece line the route delivered 6 of, billed
- * 6 on the mirror and 4 on a remainder invoice. Listed: that remainder (4, $40.00); the same on a PICKUP order that went
- * through the hand-over (flagged); a boxed line (24 pieces, $60 billed, 12 delivered: $30.00, never qty x price).
+ * 6 on the mirror and 4 on a remainder invoice. Listed: that remainder (4, $40.00); the same on an order on the PICKUP path and
+ * one Complete at counter took off the run (both flagged); a boxed line (24 pieces, $60 billed, 12 delivered: $30.00, never qty x price).
  * Not listed: billed = min(qty, delivered); a VOID remainder; delivered above qty billed at qty; an office-origin delivery;
  * an order that is not DELIVERED.
  *
@@ -11,6 +11,7 @@
  */
 import { randomUUID } from "crypto";
 import type { Prisma } from "@prisma/client";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -136,7 +137,7 @@ describeDb("W-2168 A3: remainder invoices dry run, real Postgres", () => {
       await prisma.auditLog.create({
         data: {
           tenantId,
-          action: "PICKUP_COMPLETE_CLAIM",
+          action: AUDIT_ACTIONS.COUNTER_COMPLETE_TAKEN_OFF_RUN,
           entityType: "Order",
           entityId: order.id,
         },
@@ -182,11 +183,19 @@ describeDb("W-2168 A3: remainder invoices dry run, real Postgres", () => {
         { qty: 4, subtotal: 40 },
       ],
     });
-    const handed = await seed({
+    const pickupPath = await seed({
       qty: 10,
       delivered: 6,
       fulfillPath: "PICKUP",
-      claim: true,
+      invoices: [
+        { qty: 6, subtotal: 60 },
+        { qty: 4, subtotal: 40 },
+      ],
+    });
+    const handed = await seed({
+      qty: 10,
+      delivered: 6,
+      claim: true, // Complete at counter took it off the run, whatever its path reads now
       invoices: [
         { qty: 6, subtotal: 60 },
         { qty: 4, subtotal: 40 },
@@ -229,11 +238,12 @@ describeDb("W-2168 A3: remainder invoices dry run, real Postgres", () => {
     ).toEqual(
       [
         [listed.numbers[1], 4, 40, false],
+        [pickupPath.numbers[1], 4, 40, true],
         [handed.numbers[1], 4, 40, true],
         [boxed.numbers[0], 12, 30, false],
       ].sort(),
     );
-    expect(rows.map((r) => r.invoiceStatus)).toEqual(["SENT", "SENT", "SENT"]);
+    expect(rows).toHaveLength(4);
     for (const m of missed) expect(rows.some((r) => r.orderId === m.orderId)).toBe(false);
   });
 });

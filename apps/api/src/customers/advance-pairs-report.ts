@@ -1,5 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
+import { confirmedBalance } from "../invoices/invoice-balance-classify";
 import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import type { TxOrClient } from "../prisma/prisma.service";
 import { filterAvailableAdvances } from "./available-credit";
@@ -25,6 +26,17 @@ export function pairConfidence(
     Math.abs(inv.createdAt.getTime() - adv.receivedAt.getTime()) <= DATE_WINDOW_DAYS * 86_400_000;
   if (exact && close) return "HIGH";
   return exact || (close && adv.balance <= inv.due) ? "MEDIUM" : "LOW";
+}
+
+export interface AdvancePair {
+  customerId: string;
+  advanceId: string;
+  advanceBalance: number;
+  invoiceId: string;
+  invoiceNumber: string;
+  invoiceStatus: string;
+  amountDue: number;
+  confidence: (typeof ORDER)[number];
 }
 
 export async function findAdvanceInvoicePairs(db: TxOrClient) {
@@ -55,15 +67,13 @@ export async function findAdvanceInvoicePairs(db: TxOrClient) {
       total: true,
       createdAt: true,
       order: { select: { deliveredAt: true } },
-      payments: { where: { status: "PAID" }, select: { amount: true } },
+      payments: { select: { amount: true, status: true } },
     },
   });
-  const pairs = [];
+  const pairs: AdvancePair[] = [];
   for (const inv of invoices) {
     if (inv.order?.deliveredAt && inv.createdAt < inv.order.deliveredAt) continue; // billed before the delivery
-    const due = roundMoney(
-      Number(inv.total) - inv.payments.reduce((s, p) => s + Number(p.amount), 0),
-    );
+    const due = confirmedBalance(inv.total, inv.payments);
     for (const a of advances.filter((x) => x.customerId === inv.customerId)) {
       const advance = { balance: Number(a.balance), receivedAt: a.receivedAt };
       const confidence = pairConfidence(advance, { due, createdAt: inv.createdAt });

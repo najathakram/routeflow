@@ -140,7 +140,7 @@ describe("the reports' own rules, on canned rows", () => {
       total: 150,
       createdAt,
       order: { deliveredAt: day(1) },
-      payments: paid ? [{ amount: paid }] : [],
+      payments: paid ? [{ amount: paid, status: "PAID" }] : [],
     });
     const db = {
       advancePayment: {
