@@ -32,6 +32,8 @@ const deps = (mode: "block" | "watch", invoiceTotal = 90) => {
         ]),
     },
     order: { findMany: jest.fn().mockResolvedValue([]) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
   };
   return {
     prisma: { getTenantId: jest.fn().mockReturnValue(TENANT), forTenant: jest.fn(() => db) },

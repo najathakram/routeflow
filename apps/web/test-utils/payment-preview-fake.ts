@@ -22,6 +22,7 @@ export interface FakePreviewRequest {
   pinned?: { invoiceId: string; amount: number }[];
   fillRest?: boolean;
   scopeInvoiceIds?: string[];
+  firstInvoiceId?: string;
 }
 
 /**
@@ -45,6 +46,7 @@ export function previewOf(
     targets,
     pinned: pins,
     fillRest: req.fillRest ?? true,
+    firstId: req.firstInvoiceId,
   });
   if (!plan.ok)
     return { ok: false, code: plan.code, ...(plan.pinId ? { invoiceId: plan.pinId } : {}) };

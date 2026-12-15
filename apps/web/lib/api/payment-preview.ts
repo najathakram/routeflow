@@ -12,6 +12,8 @@ export interface PaymentPreviewRequest {
   fillRest: boolean;
   /** The invoices the person picked; absent = every open invoice. */
   scopeInvoiceIds?: string[];
+  /** W-2139: paid first; the rest goes to the oldest invoices. */
+  firstInvoiceId?: string;
 }
 
 export const paymentPreviewKey = (req: PaymentPreviewRequest) =>

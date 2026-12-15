@@ -32,7 +32,7 @@
 - `apps/api/src/customers/customer-price-layer.controller.ts`: `CustomerPriceLayerController{layer(customerId)}`
   - routes: `GET /customers/:customerId/price-layer layer`
 - `apps/api/src/customers/customer-price-layer.ts`: `PRICE_LAYER_TYPED_ROWS_CAP`, `buildCustomerPriceLayer(svc, customerId)`
-- `apps/api/src/customers/customer-statement-email.ts`: `interface StatementEmailDeps`, `interface StatementEmail`, `buildStatementEmail(statement, businessName, view)`, `sendCustomerStatementEmail(deps, customerId, overrideEmail?, opts)`, `CustomerStatementEmailService{send(customerId, overrideEmail?, opts?, userId?)}`
+- `apps/api/src/customers/customer-statement-email.ts`: `interface StatementEmailDeps`, `interface StatementEmail`, `buildStatementEmail(statement, businessName, view, howToPay?)`, `sendCustomerStatementEmail(deps, customerId, overrideEmail?, opts)`, `CustomerStatementEmailService{send(customerId, overrideEmail?, opts?, userId?)}`
 - `apps/api/src/customers/customer-statement.ts`: `BUYER_CREDIT_ITEMS_CAP`, `statementOutstandingAmount(open, timeZone, now)`, `statementOverdueAmount(open, timeZone, now)`, `buildMyStatement(prisma, user)`, `buildOperatorStatement(prisma, customerId, opts?)`, `loadActivityInvoices(prisma, customerId, toDay, current)`
 - `apps/api/src/customers/customer-unit-prices.controller.ts`: `CustomerUnitPricesController{list(customerId, query)}`
   - routes: `GET /customers/:customerId/unit-prices list`

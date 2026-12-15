@@ -213,6 +213,33 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
       expect(res).toMatchObject({ allocated: 50, excess: 70, placeable: 50 });
     });
 
+    it("W-2139: firstInvoiceId pays that invoice first and its row is not hand-set [firstId ignored: old 100 / new 20]", async () => {
+      const res: any = await preview({ totalAmount: 120, firstInvoiceId: "inv-new" });
+      expect(res.rows.map((r: any) => [r.invoiceId, r.amount, r.handSet])).toEqual([
+        ["inv-old", 70, false],
+        ["inv-new", 50, false],
+      ]);
+      const small: any = await preview({ totalAmount: 30, firstInvoiceId: "inv-new" });
+      expect(small.rows.map((r: any) => [r.invoiceId, r.amount, r.handSet])).toEqual([
+        ["inv-old", 0, false],
+        ["inv-new", 30, false],
+      ]);
+    });
+
+    it("W-2139: a firstInvoiceId of another customer, a PAID or an unknown invoice is ignored: the plain plan", async () => {
+      invoices["inv-paid"] = inv("inv-paid", "INV-0", "2026-08-01T12:00:00Z", 40, [
+        { id: "p-1", paymentNumber: "PAY-T-0009", amount: 40, status: "PAID" },
+      ]);
+      for (const firstInvoiceId of ["inv-paid", "inv-other-customer", "inv-nope"]) {
+        const res: any = await preview({ totalAmount: 120, firstInvoiceId });
+        expect(res.ok).toBe(true);
+        expect(res.rows.map((r: any) => [r.invoiceId, r.amount])).toEqual([
+          ["inv-old", 100],
+          ["inv-new", 20],
+        ]);
+      }
+    });
+
     it("R15 (W-769, B839): an unconfirmed row for the full balance is listed, never counted", async () => {
       invoices["inv-old"].payments = [
         { id: "p-d", paymentNumber: "PAY-T-0001", amount: 100, status: "DRAFT" },
@@ -246,7 +273,12 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
         seenBalance?: number;
         handSet?: boolean;
       }>,
-      extra: { scopeInvoiceIds?: string[]; mode?: "shadow" | "live"; principal?: any } = {},
+      extra: {
+        scopeInvoiceIds?: string[];
+        firstInvoiceId?: string;
+        mode?: "shadow" | "live";
+        principal?: any;
+      } = {},
       totalAmount = allocations.reduce((s, a) => s + a.amount, 0),
     ) =>
       service.recordStandalonePayment(
@@ -256,6 +288,7 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
           method: "CASH",
           allocations,
           scopeInvoiceIds: extra.scopeInvoiceIds,
+          firstInvoiceId: extra.firstInvoiceId,
         } as any,
         {
           ...({
@@ -281,6 +314,44 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
         scopeInvoiceIds: ["inv-new"],
       });
       expect(res.payments).toHaveLength(1);
+    });
+
+    it("W-2139: a no-grant save with firstInvoiceId equals the plan: written in live, no would-refuse line in shadow [field dropped: ALLOCATION_PLAN_CHANGED]", async () => {
+      const list = [
+        { invoiceId: "inv-new", amount: 50, seenBalance: 50 },
+        { invoiceId: "inv-old", amount: 20, seenBalance: 100 },
+      ];
+      const live: any = await record(list, { firstInvoiceId: "inv-new" });
+      expect(live.payments).toHaveLength(2);
+      const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+      try {
+        await record(list, { firstInvoiceId: "inv-new", mode: "shadow" });
+        expect(
+          warn.mock.calls.map((c) => String(c[0])).filter((l) => /would refuse/.test(l)),
+        ).toHaveLength(0);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("W-2139: the 409 redraw re-plans with firstInvoiceId at the fresh balance", async () => {
+      invoices["inv-older"] = inv("inv-older", "INV-0", "2026-09-01T12:00:00Z", 30);
+      const e = await record(
+        [
+          { invoiceId: "inv-new", amount: 50, seenBalance: 50 },
+          { invoiceId: "inv-old", amount: 20, seenBalance: 100 },
+        ],
+        { firstInvoiceId: "inv-new" },
+      ).catch((x) => x);
+      expect(e).toBeInstanceOf(ConflictException);
+      expect(e.getResponse().plan.rows.map((r: any) => [r.invoiceId, r.amount, r.handSet])).toEqual(
+        [
+          ["inv-older", 20, false],
+          ["inv-old", 0, false],
+          ["inv-new", 50, false],
+        ],
+      );
+      expect(created()).toBe(0);
     });
 
     it("R5: an earlier invoice added after the preview gives 409 ALLOCATION_PLAN_CHANGED with the fresh plan, nothing written", async () => {
@@ -466,6 +537,18 @@ describe("W-1503 A3: payment preview and hand-split check", () => {
       );
       expect(openSetReads).toHaveLength(0);
       expect(denied).not.toHaveBeenCalled();
+    });
+
+    it("W-2139 (GUARD): firstInvoiceId stays out of the Idempotency-Key request hash", () => {
+      const base = {
+        customerId: "cust-1",
+        totalAmount: 50,
+        method: "CASH",
+        allocations: [{ invoiceId: "inv-new", amount: 50 }],
+      } as any;
+      expect(paymentRequestHash({ ...base, firstInvoiceId: "inv-new" })).toBe(
+        paymentRequestHash(base),
+      );
     });
 
     it("handSet and scopeInvoiceIds stay out of the Idempotency-Key request hash", () => {

@@ -1,6 +1,6 @@
 /** W-1504 PR-5b: the actor of a row written deep in a service comes from the request context, never a guess. */
 import { runWithImpersonation } from "../tenant/impersonation-context";
-import { auditIdentity, requestAuditActor } from "./request-actor";
+import { auditActorOf, auditIdentity, requestAuditActor } from "./request-actor";
 
 describe("requestAuditActor (W-1504 PR-5b)", () => {
   it("outside a request: SYSTEM with no user", () => {
@@ -51,5 +51,20 @@ describe("requestAuditActor (W-1504 PR-5b)", () => {
       userId: null,
       impersonatedBy: null,
     });
+  });
+});
+
+describe("auditActorOf via (W-2050)", () => {
+  it.each([
+    ["DRIVER", "DRIVER"],
+    ["CUSTOMER", "BUYER_ONLINE"],
+    ["OPERATOR", "STAFF"],
+    [null, "STAFF"],
+  ])("role %s names via %s", (role, via) => {
+    expect(auditActorOf({ sub: "u-1", role }).via).toBe(via);
+  });
+  it("an explicit via wins; no user is SYSTEM", () => {
+    expect(auditActorOf({ sub: "u-1", role: "DRIVER" }, "IMPORT").via).toBe("IMPORT");
+    expect(auditActorOf(null).via).toBe("SYSTEM");
   });
 });

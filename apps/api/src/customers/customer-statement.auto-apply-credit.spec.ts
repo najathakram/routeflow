@@ -5,7 +5,10 @@ jest.mock("../common/tenant-time-zone", () => ({
 }));
 jest.mock("../invoices/credit-exposure", () => ({
   OPEN_ORDER_STATUSES: [],
-  loadCreditExposure: jest.fn().mockResolvedValue({ counted: 0, pendingExposure: 0 }),
+  judgedExposure: jest.requireActual("../invoices/credit-exposure").judgedExposure,
+  loadCreditExposure: jest
+    .fn()
+    .mockResolvedValue({ counted: 0, openAdvances: 0, pendingExposure: 0 }),
 }));
 
 /**

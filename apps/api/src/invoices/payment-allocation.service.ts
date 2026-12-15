@@ -36,6 +36,8 @@ export interface PaymentPlanRequest {
   fillRest?: boolean;
   /** Absent: every open invoice of the customer. */
   scopeInvoiceIds?: readonly string[];
+  /** W-2139: paid first (when it is open and in scope); the rest follows oldest first. Not in the key hash. */
+  firstInvoiceId?: string;
 }
 
 type Db = RawSqlDb & { invoice: { findMany(args: unknown): Promise<any[]> } };
@@ -105,13 +107,17 @@ export async function planPayment(
     targets,
     pinned: pins,
     fillRest: req.fillRest ?? true,
+    firstId: req.firstInvoiceId,
   });
   if (!plan.ok)
     return { ok: false, code: plan.code, ...(plan.pinId ? { invoiceId: plan.pinId } : {}) };
 
   const placed = new Map(plan.rows.map((r) => [r.id, r.amount]));
   const pinIds = new Set(pins.map((p) => p.id));
-  const listed = sortForAllocation(targets).slice(0, MAX_ALLOCATION_ROWS);
+  const inCap = sortForAllocation(targets).slice(0, MAX_ALLOCATION_ROWS);
+  // W-2139: a first invoice from past the cap is listed (first) and takes the last slot; the planner left room.
+  const late = targets.filter((t) => placed.has(t.id) && !inCap.some((c) => c.id === t.id));
+  const listed = [...late, ...inCap.slice(0, MAX_ALLOCATION_ROWS - late.length)];
   const rows = listed.map(({ id }) => {
     const r = byId.get(id)!;
     const amount = placed.get(id) ?? 0;
@@ -196,6 +202,7 @@ export async function checkHandSplit(
     totalAmount: number;
     allocations: ReadonlyArray<{ invoiceId: string; amount: number; handSet?: boolean }>;
     scopeInvoiceIds?: readonly string[];
+    firstInvoiceId?: string;
   },
   ctx: { at: PlanScope; mayHand: boolean; mode: HandSplitMode; label: string },
 ): Promise<void> {

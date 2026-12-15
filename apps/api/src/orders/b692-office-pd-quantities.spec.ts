@@ -50,7 +50,7 @@ const manualPd = (
   if (from === OrderStatus.DELIVERED) dto.reason = "wasn't all delivered";
   return updateStatusWithShipMarker(
     { prisma: db.prisma, featureConfig: opts.featureConfig as never },
-    { ...header(db, opts.path), status: from },
+    { ...header(db, opts.path), status: from, customerId: "c1" },
     dto as never,
     undefined,
     buildStatusUpdateData(header(db, opts.path) as never, OrderStatus.PARTIALLY_DELIVERED, {
@@ -339,7 +339,7 @@ describe("(d) control: the DELIVERED path is unchanged", () => {
     const db = makeStampDb({ status: "CONFIRMED", lines: THREE_LINES });
     await updateStatusWithShipMarker(
       { prisma: db.prisma },
-      { ...header(db), status: OrderStatus.CONFIRMED },
+      { ...header(db), status: OrderStatus.CONFIRMED, customerId: "c1" },
       { status: OrderStatus.DELIVERED },
       undefined,
       buildStatusUpdateData(header(db) as never, OrderStatus.DELIVERED, {
@@ -356,7 +356,7 @@ describe("(d) control: the DELIVERED path is unchanged", () => {
     const db = makeStampDb({ status: "CONFIRMED", lines: THREE_LINES });
     await updateStatusWithShipMarker(
       { prisma: db.prisma },
-      { ...header(db), status: OrderStatus.CONFIRMED },
+      { ...header(db), status: OrderStatus.CONFIRMED, customerId: "c1" },
       { status: OrderStatus.OUT_FOR_DELIVERY },
       undefined,
       buildStatusUpdateData(header(db) as never, OrderStatus.OUT_FOR_DELIVERY, {
@@ -377,7 +377,7 @@ describe("(e) a legacy PARTIALLY_DELIVERED cannot step back to OUT_FOR_DELIVERY 
     if (deliveries) dto.deliveries = deliveries;
     return updateStatusWithShipMarker(
       { prisma: db.prisma },
-      { ...header(db), status: OrderStatus.PARTIALLY_DELIVERED },
+      { ...header(db), status: OrderStatus.PARTIALLY_DELIVERED, customerId: "c1" },
       dto as never,
       undefined,
       buildStatusUpdateData(header(db) as never, OrderStatus.OUT_FOR_DELIVERY, {

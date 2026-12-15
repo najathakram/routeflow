@@ -75,6 +75,8 @@ export function PurchaseOrderBulkBar({
   };
   const typed = asking && asking !== "qty" ? accepted(asking, value) : null;
   const rows = asking && asking !== "qty" && typed !== null ? previewCost(asking, typed) : [];
+  const changing = rows.filter((r) => r.after !== null).length;
+  const skipping = rows.length - changing;
 
   return (
     <div
@@ -111,12 +113,16 @@ export function PurchaseOrderBulkBar({
           <label className="flex items-center gap-1 text-xs">
             {FORM[asking].label}
             <input
+              key={asking}
               type="number"
               step={asking === "qty" ? 0.001 : "any"}
               autoFocus
               aria-describedby={boxed ? hintId : undefined}
               value={value}
-              onChange={(e) => setValue(e.target.value)}
+              onChange={(e) => {
+                setValue(e.target.value);
+                setProblem("");
+              }}
               onKeyDown={(e) => e.key === "Enter" && apply()}
               className="w-28 rounded border border-white/30 bg-white px-2 py-1 text-sm text-navy"
             />
@@ -134,7 +140,17 @@ export function PurchaseOrderBulkBar({
             </span>
           )}
           {rows.length > 0 && (
-            <ul className="m-0 max-h-28 basis-full list-none overflow-y-auto p-0 text-xs">
+            <b role="status" className="basis-full text-xs">
+              {changing === 0 ? "No line" : `${changing} line${changing === 1 ? "" : "s"}`} will
+              change{skipping > 0 && `, ${skipping} skipped`}
+            </b>
+          )}
+          {rows.length > 0 && (
+            <ul
+              aria-label="Cost before and after"
+              tabIndex={0}
+              className="m-0 max-h-28 basis-full list-none overflow-y-auto p-0 text-xs"
+            >
               {rows.map((r) => (
                 <li key={r.line}>
                   {r.after === null

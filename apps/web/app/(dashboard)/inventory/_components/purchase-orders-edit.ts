@@ -300,7 +300,8 @@ export function bulkChangeCost(
       hit.none++;
       return l;
     }
-    const cost = roundUnitCost(was * (1 + percent / 100));
+    const product = was * (1 + percent / 100);
+    const cost = Number.isFinite(product) ? roundUnitCost(product) : NaN; // an overflow is out of range, not 0
     if (!costInRange(cost)) {
       hit.range++;
       return l;

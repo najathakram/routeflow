@@ -177,6 +177,9 @@ export const SHARED_LOCK_FAMILIES = ["counter-close"] as const;
 export const ADVISORY_LOCK_ORDER = [
   "invoice-first-sale",
   "order-merge",
+  // W-2153: the customer's returns lock (`returns.customer`, return-customer-lock.ts; a transaction advisory lock in the idempotency
+  // namespace, not a session family), the first statement of every transaction that takes it, so it precedes `customer-credit`.
+  "returns-customer",
   "customer-credit",
   "payment-ref",
   "counter-tender",

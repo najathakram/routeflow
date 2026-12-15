@@ -28,6 +28,8 @@ const makeDeps = (
     },
     invoice: { findMany: jest.fn().mockResolvedValue(over.invoices ?? []) },
     order: { findMany: jest.fn().mockResolvedValue(over.orders ?? []) },
+    advancePayment: { findMany: jest.fn().mockResolvedValue([]) },
+    invoicePayment: { findMany: jest.fn().mockResolvedValue([]), findFirst: jest.fn() },
     // The retired SystemConfig switches: nothing may read them any more.
     systemConfig: { findFirst: jest.fn().mockResolvedValue({ value: "true" }) },
   };
