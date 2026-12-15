@@ -57,7 +57,7 @@
 - `apps/web/components/NumberWheelGuard.tsx`: `isFocusedNumberInput(target)`, `NumberWheelGuard()`
 - `apps/web/components/OrderLineUnitPicker.tsx`: `interface OrderLineUnitPickerLine`, `OrderLineUnitPicker(props)`
 - `apps/web/components/OrderStatusBadge.tsx`: `{useFulfilmentCaps, useOrderStatusLabel}`, `OrderStatusBadge({…})`
-- `apps/web/components/PackReadingAsk.tsx`: `type PackReading`, `packReadingCopy(stock, n)`, `usePackReadingSave(mutation)`
+- `apps/web/components/PackReadingAsk.tsx`: `type PackReading`, `type PackHeld`, `packHeld(p)`, `packReadingCopy(stock, n, cost)`, `type PackAnswer`, `usePackReadingSave(mutation)`
 - `apps/web/components/PackSizePrompt.tsx`: `interface PackSizePromptProps`, `PackSizePrompt({…})`
 - `apps/web/components/PackSizeUnknownModal.tsx`: `LOOSE_PIECES_CONSEQUENCE`, `PackSizeUnknownModal({…})`
 - `apps/web/components/PackingSlipButton.tsx`: `PackingSlipButton({…})`
