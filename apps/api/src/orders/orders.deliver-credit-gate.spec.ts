@@ -275,7 +275,8 @@ describe("OrdersService.changeStatus — B585 credit check at delivery", () => {
     const creditImports = [...routes.matchAll(/import\s*\{([^}]*)\}\s*from\s*"([^"]*)"/g)]
       .filter(([, names, from]) => /credit|exposure/i.test(`${names} ${from}`))
       .map(([, names]) => names.replace(/\s+/g, " ").trim());
-    expect(creditImports).toEqual(["observeRunCredit"]);
+    // W-2191: only reopenStop's revival of a REFUSED order is judged; a completion still only observes
+    expect(creditImports).toEqual(["observeRunCredit", "reopenStopCredit"]);
     const code = read("../routes/run-credit-observation.ts").replace(
       /\/\*[\s\S]*?\*\/|\/\/.*/g,
       "",
