@@ -110,6 +110,10 @@ describe("bill-line-pack: knownPackHint — informational only, NEVER applied to
 });
 
 describe("bill-line-pack: a stated unit is known (SA-1207 S2b spec 4)", () => {
+  it("a Pieces line with unitLabel on a boxed product classifies loose, not unknown", () => {
+    expect(classifyBillLinePack(null, { unitsPerBox: 24 }, "Piece")).toBe("loose");
+  });
+
   it("a stated piece is loose for a boxed product, never B743-unknown", () => {
     expect(classifyBillLinePack(null, { unitsPerBox: 10 }, "1 Piece")).toBe("loose");
   });

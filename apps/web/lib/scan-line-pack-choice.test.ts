@@ -49,3 +49,20 @@ describe("scan line pack choice (W-2149)", () => {
     expect(scanLinePackFields({ productUnitsPerBox: 1, choice: "pieces" })).toEqual({});
   });
 });
+
+describe("scan line pack choice, unknown product and typed cost (W-2149)", () => {
+  it("a linked line whose product is unknown stays undecided, even after a Pieces tap", () => {
+    const u = { productUnknown: true, packSize: null, choice: "pieces" as const };
+    expect(scanLinePackChoice(u).decided).toBe(false);
+    expect(scanLinePackFields(u)).toEqual({});
+    expect(scanLinePackChoice({ productUnknown: true, packSize: 12 }).decided).toBe(true);
+  });
+
+  it("a typed unit cost is unchanged by a Boxes or Pieces tap", () => {
+    const line = { qty: 5, unitCost: 3.1 };
+    const boxes = { ...line, ...scanLinePackFields({ ...boxed, packSize: boxesTapPack(boxed) }) };
+    const pieces = { ...line, ...scanLinePackFields({ ...boxed, choice: "pieces" }) };
+    expect(boxes).toMatchObject({ qty: 5, unitCost: 3.1, packSize: 24 });
+    expect(pieces).toMatchObject({ qty: 5, unitCost: 3.1 });
+  });
+});

@@ -8,6 +8,8 @@
  *   read as unstated (billLineUnit), and `null` is stored as 0 (bill-item-data.ts).
  * - A tap never touches qty or unitCost.
  */
+import { PIECE_LABEL } from "@routeflow/pricing";
+
 export type PackChoice = "boxes" | "pieces";
 
 export interface PackChoiceInput {
@@ -19,9 +21,9 @@ export interface PackChoiceInput {
   choice?: PackChoice;
   /** The editable "Boxes of N" number. */
   ppb?: number | null;
+  /** The product pack could not be read (loading, failed, or missing): never treated as loose. */
+  productUnknown?: boolean;
 }
-
-export const PIECE_LABEL = "Piece";
 
 const isBoxed = (n?: number | null): n is number => typeof n === "number" && n > 1;
 
@@ -32,6 +34,7 @@ export function scanLinePackChoice(i: PackChoiceInput): {
 } {
   const hint = isBoxed(i.productUnitsPerBox) ? i.productUnitsPerBox : null;
   if (isBoxed(i.packSize)) return { decided: true, hint, choice: "boxes" };
+  if (i.productUnknown) return { decided: false, hint, choice: i.choice };
   if (hint === null) return { decided: true, hint };
   return { decided: i.choice === "pieces", hint, choice: i.choice };
 }

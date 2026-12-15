@@ -19,6 +19,7 @@ export function ScanLineUnitToggle({
 }: {
   item: {
     ppbDraft?: number | null;
+    ppbError?: boolean;
     preConvert?: PieceSnapshot;
     unitWarning?: BillLineDenomination["warning"];
   };
@@ -81,6 +82,11 @@ export function ScanLineUnitToggle({
       {undecided && (
         <span className="max-w-[9rem] text-right text-[10px] font-medium text-amber-600">
           Choose Boxes or Pieces (units per case{hint ? `: ${hint}` : ""})
+        </span>
+      )}
+      {item.ppbError && (
+        <span className="text-[10px] font-medium text-red-600">
+          Units per case must be 2 or more
         </span>
       )}
       {unit === "boxes" && item.preConvert && (

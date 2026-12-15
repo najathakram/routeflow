@@ -34,10 +34,9 @@ import {
   type BillLineDenomination,
 } from "@/lib/scan-line-units";
 import { useSuppliers } from "@/lib/api/inventory";
-import { useProductsByIds } from "@/lib/api/products";
+import { useScanPackChoice } from "@/lib/use-scan-pack-choice";
 import {
   boxesTapPack,
-  scanLinePackChoice,
   scanLinePackFields,
   undecidedCount,
   type PackChoice,
@@ -144,6 +143,8 @@ interface ReviewItem {
   ppbDraft?: number | null;
   /** W-2149: set once the user taps Pieces on a boxed product's line. */
   packChoice?: PackChoice;
+  /** A case size under 2 was typed or a Boxes tap had no pack to use. */
+  ppbError?: boolean;
   /** The linked product's own units-per-box, if any — flags a mismatch
    *  against the on-screen case size (the on-screen value always wins). */
   catalogUnitsPerBox?: number | null;
@@ -442,18 +443,11 @@ export function ScanInvoiceModal({
     setInvoices((prev) => prev.map((inv) => (inv.id === id ? { ...inv, ...patch } : inv)));
 
   const active: InvoiceGroup | undefined = invoices[activeIndex];
-  // W-2149: a scanned match carries no unitsPerBox, so read the linked products' packs.
-  const packByProduct = new Map(
-    useProductsByIds(invoices.flatMap((inv) => inv.reviewItems.map((r) => r.productId))).data.map(
-      (p) => [p.id as string, p.unitsPerBox as number | null | undefined] as const,
+  const { inputOf, inputsOf, hintOf, loadFailed } = useScanPackChoice(
+    invoices.flatMap((inv) =>
+      inv.reviewItems.flatMap((r) => [r.productId, ...(r.splits ?? []).map((x) => x.productId)]),
     ),
   );
-  const packInput = (item: ReviewItem) => ({
-    productUnitsPerBox: item.catalogUnitsPerBox ?? packByProduct.get(item.productId),
-    packSize: item.packSize,
-    choice: item.packChoice,
-    ppb: item.ppbDraft,
-  });
   const updateActive = (patch: Partial<InvoiceGroup>) =>
     setInvoices((prev) => prev.map((inv, i) => (i === activeIndex ? { ...inv, ...patch } : inv)));
 
@@ -957,11 +951,12 @@ export function ScanInvoiceModal({
    */
   const tapUndecidedUnit = (i: number, unit: ScanLineUnit) => {
     const item = reviewItems[i];
-    if (unit === "pieces") return updateItem(i, { packChoice: "pieces", unitWarning: undefined });
-    const pack = boxesTapPack(packInput(item));
-    if (pack === null) return;
+    if (unit === "pieces")
+      return updateItem(i, { packChoice: "pieces", packSize: null, ppbError: undefined });
+    const pack = boxesTapPack({ ...inputOf(item), productUnitsPerBox: hintOf(item) });
+    if (pack === null) return updateItem(i, { ppbError: true });
     updateLineValue(i, { packSize: pack });
-    updateItem(i, { ppbDraft: pack, packChoice: undefined });
+    updateItem(i, { ppbDraft: pack, packChoice: undefined, ppbError: undefined });
   };
 
   /**
@@ -975,7 +970,7 @@ export function ScanInvoiceModal({
     if (unitOfItem(item) !== "boxes") {
       // Just arming the draft — no conversion attempted yet, so any warning
       // from a PRIOR attempt no longer describes this (unattempted) value.
-      updateItem(i, { ppbDraft: ppb, unitWarning: undefined });
+      updateItem(i, { ppbDraft: ppb, unitWarning: undefined, ppbError: ppb !== null && ppb < 2 });
       return;
     }
     const snap =
@@ -1032,6 +1027,8 @@ export function ScanInvoiceModal({
         splits: undefined,
         // A manual pick is no longer a "remembered" match.
         matchSource: null,
+        packChoice: undefined,
+        ppbError: undefined,
         catalogUnitsPerBox,
         // Arm the Boxes draft from the catalog when the line doesn't already
         // have one of its own — but NEVER touch `packSize` here: linking a
@@ -1044,6 +1041,8 @@ export function ScanInvoiceModal({
         description: item.extractedName,
         splits: undefined,
         matchSource: null,
+        packChoice: undefined,
+        ppbError: undefined,
         catalogUnitsPerBox: null,
       });
     }
@@ -1318,7 +1317,7 @@ export function ScanInvoiceModal({
             description: s.name ?? item.description,
             qty: parseFloat(s.qty) || 0,
             unitCost: parseFloat(item.unitCost) || 0,
-            packSize: item.packSize ?? undefined,
+            ...scanLinePackFields(inputOf(item, s.productId)),
           }));
       }
       return [
@@ -1331,7 +1330,7 @@ export function ScanInvoiceModal({
           // qty/unitCost doesn't rewrite them — the document still says what it
           // says, and `sku` is what matches this line next time.
           sku: item.sku?.trim() || undefined,
-          ...scanLinePackFields(packInput(item)),
+          ...scanLinePackFields(inputOf(item)),
           lineTotal: item.lineTotal ?? undefined,
         },
       ];
@@ -1656,16 +1655,7 @@ export function ScanInvoiceModal({
   ).length;
   const undecidedLines = creatable
     .filter((inv) => inv.createMode === "bill" || inv.createMode === "both")
-    .reduce(
-      (n, inv) =>
-        n +
-        undecidedCount(
-          validItemsOf(inv)
-            .filter((r) => !r.splits?.length)
-            .map(packInput),
-        ),
-      0,
-    );
+    .reduce((n, inv) => n + undecidedCount(validItemsOf(inv).flatMap(inputsOf)), 0);
   const batchTotal = roundMoney(creatable.reduce((s, inv) => s + invoiceTotalOf(inv), 0));
   // Only invoices that will actually raise a PO (raise on, nothing blocking it) count in PO intent.
   const creatablePos = creatable.filter(
@@ -2278,9 +2268,21 @@ export function ScanInvoiceModal({
                                   // unit is DERIVED from packSize > 1 — the Boxes/Pieces toggle
                                   // reads/writes packSize via toBillLine, never a separate field.
                                   const unit = unitOfItem(item);
-                                  const packState = scanLinePackChoice(packInput(item));
-                                  const undecided = !isSplit && !packState.decided;
-                                  const packHint = packState.hint;
+                                  const undecided = undecidedCount(inputsOf(item)) > 0;
+                                  const unitToggle = (
+                                    <ScanLineUnitToggle
+                                      item={item}
+                                      unit={unit}
+                                      undecided={undecided}
+                                      hint={hintOf(item)}
+                                      onUnit={(u) =>
+                                        undecided || isSplit
+                                          ? tapUndecidedUnit(i, u)
+                                          : setLineUnit(i, u)
+                                      }
+                                      onPpb={(n) => setLinePpb(i, n)}
+                                    />
+                                  );
                                   return (
                                     <React.Fragment key={i}>
                                       <tr className="group align-top transition-colors hover:bg-brand-50/30">
@@ -2410,19 +2412,7 @@ export function ScanInvoiceModal({
                                                   AI: {item.extractedQty}
                                                 </div>
                                               )}
-                                              {/* Boxes/Pieces toggle (unit is DERIVED from packSize > 1; see ScanLineUnitToggle). */}
-                                              <ScanLineUnitToggle
-                                                item={item}
-                                                unit={unit}
-                                                undecided={undecided}
-                                                hint={packHint}
-                                                onUnit={(u) =>
-                                                  undecided
-                                                    ? tapUndecidedUnit(i, u)
-                                                    : setLineUnit(i, u)
-                                                }
-                                                onPpb={(n) => setLinePpb(i, n)}
-                                              />
+                                              {unitToggle}
                                               {canSplit && (
                                                 <button
                                                   type="button"
@@ -2529,6 +2519,7 @@ export function ScanInvoiceModal({
                                                     — same unit price ({fmt(cost)} ea)
                                                   </span>
                                                 </div>
+                                                {unitToggle}
                                                 <button
                                                   type="button"
                                                   onClick={() => cancelSplit(i)}
@@ -2671,7 +2662,12 @@ export function ScanInvoiceModal({
                 ← Scan again
               </button>
               <div className="flex items-center gap-3">
-                {undecidedLines > 0 && (
+                {loadFailed && (
+                  <span className="text-xs text-red-600">
+                    Could not load product details, try again
+                  </span>
+                )}
+                {undecidedLines > 0 && !loadFailed && (
                   <span className="text-xs text-amber-600">
                     {undecidedLines} {undecidedLines === 1 ? "line needs" : "lines need"} Boxes or
                     Pieces
