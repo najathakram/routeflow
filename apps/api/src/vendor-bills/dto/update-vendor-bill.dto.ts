@@ -1,6 +1,7 @@
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsNumber,
   IsOptional,
   IsString,
@@ -27,6 +28,8 @@ export class UpdateVendorBillDto {
   @IsOptional() @IsString() notes?: string;
   /** The supplier's own invoice number; stored normalized and used for dedup. */
   @IsOptional() @IsString() supplierInvoiceNumber?: string;
+  /** Operator override after the duplicate warning (same as create). */
+  @IsOptional() @IsBoolean() allowDuplicate?: boolean;
   /** Sales tax as printed. Omit to keep the stored tax; totalOwed refolds it. */
   @IsOptionalNotNull() @IsNumber() @Min(0) taxAmount?: number;
 

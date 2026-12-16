@@ -1840,6 +1840,129 @@ describe("VendorBillsService", () => {
     });
   });
 
+  // ─── W-2214: the supplier's invoice number on edit, search and read ─────────
+
+  describe("supplier's invoice number (W-2214)", () => {
+    const stored = (overrides: Record<string, unknown> = {}) =>
+      bill({
+        supplierInvoiceNumber: "INV1001",
+        totalOwed: D(100),
+        totalPaid: D(0),
+        notes: null,
+        ...overrides,
+      });
+
+    it("update keeps a bill's own supplier invoice number without a 409", async () => {
+      prisma.vendorBill.findUnique.mockResolvedValue(stored() as any);
+      prisma.vendorBill.update.mockResolvedValue({ id: "bill-1", status: "DRAFT" } as any);
+
+      await expect(
+        service.update("bill-1", { supplierInvoiceNumber: "inv 1001", notes: "x" }),
+      ).resolves.toBeDefined();
+      // Same number as stored: no check at all; a changed number excludes the bill itself.
+      expect(dupMatch.findVendorBillDuplicate).not.toHaveBeenCalled();
+
+      await service.update("bill-1", { supplierInvoiceNumber: "inv 2002" });
+      expect(dupMatch.findVendorBillDuplicate).toHaveBeenCalledWith(
+        expect.objectContaining({ number: "INV2002", supplierId: "sup-1", excludeId: "bill-1" }),
+      );
+    });
+
+    it("update to another bill's number for the same supplier answers 409 DUPLICATE_VENDOR_BILL", async () => {
+      prisma.vendorBill.findUnique.mockResolvedValue(stored() as any);
+      prisma.vendorBill.update.mockResolvedValue({ id: "bill-1", status: "DRAFT" } as any);
+      dupMatch.findVendorBillDuplicate.mockResolvedValue(duplicateMatch());
+      prisma.supplier.findFirst.mockResolvedValue({ name: "Acme Foods" });
+
+      await expect(
+        service.update("bill-1", { supplierInvoiceNumber: "INV-9" }),
+      ).rejects.toMatchObject({
+        response: { code: "DUPLICATE_VENDOR_BILL", duplicate: { billId: "vb-9" } },
+      });
+      expect(prisma.vendorBill.update).not.toHaveBeenCalled();
+
+      await expect(
+        service.update("bill-1", { supplierInvoiceNumber: "INV-9", allowDuplicate: true }),
+      ).resolves.toBeDefined();
+    });
+
+    it("update that moves a bill to a supplier already holding that number answers 409; a VOID twin does not", async () => {
+      prisma.vendorBill.findUnique.mockResolvedValue(stored() as any);
+      prisma.vendorBill.update.mockResolvedValue({ id: "bill-1", status: "DRAFT" } as any);
+      dupMatch.findVendorBillDuplicate.mockResolvedValueOnce(duplicateMatch());
+      prisma.supplier.findFirst.mockResolvedValue({ name: "Acme Foods" });
+      prisma.supplier.findMany.mockImplementation(async (args: any) =>
+        (args?.where?.id?.in ?? []).map((id: string) => ({ id })),
+      );
+
+      await expect(service.update("bill-1", { supplierId: "sup-2" })).rejects.toMatchObject({
+        response: { code: "DUPLICATE_VENDOR_BILL" },
+      });
+      expect(dupMatch.findVendorBillDuplicate).toHaveBeenCalledWith(
+        expect.objectContaining({ number: "INV1001", supplierId: "sup-2", excludeId: "bill-1" }),
+      );
+      // The matcher skips VOID rows, so a VOID twin comes back as null: the move saves.
+      dupMatch.findVendorBillDuplicate.mockResolvedValueOnce(null);
+      await expect(service.update("bill-1", { supplierId: "sup-2" })).resolves.toBeDefined();
+    });
+
+    it("a RECEIVED bill accepts a patch of only supplierInvoiceNumber and refuses any other key", async () => {
+      prisma.vendorBill.findUnique.mockResolvedValue(stored({ status: "RECEIVED" }) as any);
+      prisma.vendorBill.update.mockResolvedValue({ id: "bill-1", status: "RECEIVED" } as any);
+
+      await expect(
+        service.update("bill-1", { supplierInvoiceNumber: "inv 2002" }),
+      ).resolves.toBeDefined();
+      expect(prisma.vendorBill.update).toHaveBeenCalledTimes(1);
+      expect(prisma.vendorBill.update.mock.calls[0][0].data).toEqual({
+        supplierInvoiceNumber: "INV2002",
+      });
+      expect(prisma.billPayment.create).not.toHaveBeenCalled();
+
+      prisma.vendorBill.update.mockClear();
+      await expect(
+        service.update("bill-1", { supplierInvoiceNumber: "INV-3", notes: "x" }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.update("bill-1", { notes: "x" })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(prisma.vendorBill.update).not.toHaveBeenCalled();
+
+      prisma.vendorBill.findUnique.mockResolvedValue(stored({ status: "VOID" }) as any);
+      await expect(
+        service.update("bill-1", { supplierInvoiceNumber: "INV-3" }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it("findAll search 'inv 1001' finds a bill stored as INV1001", async () => {
+      prisma.vendorBill.findMany.mockResolvedValue([]);
+
+      await service.findAll(undefined, undefined, undefined, undefined, "inv 1001");
+
+      expect(prisma.vendorBill.findMany.mock.calls[0][0].where.OR).toContainEqual({
+        supplierInvoiceNumber: { contains: "INV1001" },
+      });
+    });
+
+    it("findOne returns the notes-phrase number when the column is null", async () => {
+      prisma.vendorBill.findUnique.mockResolvedValue(
+        bill({
+          supplierInvoiceNumber: null,
+          notes: "Batch import — Supplier invoice #1001",
+        }) as any,
+      );
+      await expect(service.findOne("bill-1")).resolves.toMatchObject({
+        supplierInvoiceNumber: "1001",
+      });
+      prisma.vendorBill.findUnique.mockResolvedValue(
+        bill({ supplierInvoiceNumber: "INV7", notes: "Supplier invoice #1001" }) as any,
+      );
+      await expect(service.findOne("bill-1")).resolves.toMatchObject({
+        supplierInvoiceNumber: "INV7",
+      });
+    });
+  });
+
   // ─── saveProductMapping ─────────────────────────────────────────────────────
   // ProductMapping's compound key (supplierName, rawDescription) has NO tenantId
   // — it is GLOBAL. These pin the tenant-safe findFirst→update/create rewrite

@@ -124,6 +124,30 @@ describe("DuplicateMatchService", () => {
       expect(match).toMatchObject({ id: "vb-legacy", matchedBy: "number" });
     });
 
+    it("findVendorBillDuplicate ignores the bill named by excludeId", async () => {
+      const own = billRow({ id: "vb-own" });
+      // Honour the id filter the way the database does.
+      prisma.vendorBill.findMany.mockImplementation((args: any) =>
+        Promise.resolve([own].filter((r) => r.id !== args.where.id?.not)),
+      );
+
+      const base = { supplierId: "sup-1", number: "INV-1", total: 100 };
+      await expect(service.findVendorBillDuplicate(base)).resolves.toMatchObject({
+        id: "vb-own",
+      });
+      await expect(
+        service.findVendorBillDuplicate({ ...base, excludeId: "vb-own" }),
+      ).resolves.toBeNull();
+      await expect(
+        service.findVendorBillDuplicate({
+          ...base,
+          number: null,
+          issueDate: new Date("2026-07-01"),
+          excludeId: "vb-own",
+        }),
+      ).resolves.toBeNull();
+    });
+
     it("excludes VOID bills in both the column and the notes layer", async () => {
       respond([], []);
 
