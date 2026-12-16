@@ -504,6 +504,43 @@ describe("AnalyticsService — invoiced-sales readers", () => {
     });
   });
 
+  describe("getMarginAlerts (W-2207: cost read in the price's unit)", () => {
+    const boxed = (avg: number) => ({
+      id: "p-1",
+      name: "Cola",
+      pricePerUnit: D("15.00"),
+      averageCost: D(avg),
+      unitsPerBox: 5,
+      unit: "Box",
+      packLabel: null,
+      baseUnitLabel: null,
+    });
+
+    it("getMarginAlerts compares the box price with the box cost", async () => {
+      prisma.product.findMany.mockResolvedValue([boxed(3.6)]);
+      const r = await service.getMarginAlerts();
+      expect(r).toHaveLength(1);
+      expect(r[0]).toMatchObject({ price: 15, cost: 18, marginPct: -20, per: "Box" });
+    });
+
+    it("getMarginAlerts flags a box cost stored as a piece cost", async () => {
+      prisma.product.findMany.mockResolvedValue([boxed(12)]);
+      const r = await service.getMarginAlerts();
+      expect(r).toHaveLength(1);
+      expect(r[0]).toMatchObject({ cost: 60, marginPct: -300 });
+    });
+
+    it("a single-piece product keeps its figures (jobber, upb 1)", async () => {
+      prisma.product.findMany.mockResolvedValue([
+        { ...boxed(14), unitsPerBox: 1, unit: "each" },
+        { ...boxed(1), unitsPerBox: 1, unit: "each" },
+      ]);
+      const r = await service.getMarginAlerts();
+      expect(r).toHaveLength(1);
+      expect(r[0]).toMatchObject({ cost: 14, marginPct: 6.67 });
+    });
+  });
+
   describe("tobacco exclusion toggle", () => {
     const tobaccoInvoice = {
       total: D(110),

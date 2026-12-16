@@ -100,6 +100,7 @@ interface MarginAlert {
   price: number;
   cost: number;
   marginPct: number;
+  per: string;
 }
 
 interface TopCustomer {
@@ -739,12 +740,20 @@ function ProductsInventoryTab({ from, to }: { from: string; to: string }) {
     },
     {
       header: "Price",
-      accessor: (row) => <span className="text-navy/80">{usd(row.price)}</span>,
+      accessor: (row) => (
+        <span className="text-navy/80">
+          {usd(row.price)} / {row.per}
+        </span>
+      ),
       align: "right",
     },
     {
       header: "Cost",
-      accessor: (row) => <span className="text-navy/80">{usd(row.cost)}</span>,
+      accessor: (row) => (
+        <span className="text-navy/80">
+          {usd(row.cost)} / {row.per}
+        </span>
+      ),
       align: "right",
     },
     {

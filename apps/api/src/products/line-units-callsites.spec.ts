@@ -192,6 +192,9 @@ const NON_WRITERS = new Set([
   // W-1483 P4b-2: the landed-cost k read takes the live pack only as the same `toPieces` fallback for a legacy boxed
   // invoice line. Read-only piece count: no line, no write.
   "inventory/landed-cost-posting.ts",
+  // W-2207: the margin-alert report reads the live pack ONLY to put the piece cost on the box price's basis
+  // (computeMarginFraction / costPerSellingUnit). Read-only figure: no line, no write.
+  "analytics/analytics.service.ts",
 ]);
 
 const strip = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");

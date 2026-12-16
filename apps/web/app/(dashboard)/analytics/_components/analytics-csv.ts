@@ -45,6 +45,8 @@ export interface MarginAlertRow {
   price: number;
   cost: number;
   marginPct: number;
+  /** The unit word the price and cost are quoted in: "box", "each". */
+  per: string;
 }
 export interface TopCustomerRow {
   id: string;
@@ -123,8 +125,8 @@ export const ANALYTICS_CSV = {
     ["Product", "Stock", "Last movement", "Days inactive"],
     (d) => d.map((r) => [r.name, r.currentStock, csvDate(r.lastMovement), blank(r.daysInactive)]),
   ),
-  "margin-alerts": section<MarginAlertRow[]>(["Product", "Price", "Cost", "Margin %"], (d) =>
-    d.map((r) => [r.name, r.price, r.cost, r.marginPct]),
+  "margin-alerts": section<MarginAlertRow[]>(["Product", "Per", "Price", "Cost", "Margin %"], (d) =>
+    d.map((r) => [r.name, r.per, r.price, r.cost, r.marginPct]),
   ),
   "top-customers": section<TopCustomerRow[]>(["#", "Customer", "Total revenue", "Orders"], (d) =>
     d.map((r, i) => [i + 1, r.name, r.totalRevenue, r.orderCount]),
