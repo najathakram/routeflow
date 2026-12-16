@@ -13,6 +13,7 @@ import {
 import { clearPaymentKeyRegistry } from "@routeflow/types/payment-submit-key";
 import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
+import { pickPaymentCustomer } from "./pick-customer.helper";
 
 /**
  * Row 348: a payment refused for a closed day raised TWO toasts on this page: the app-wide error toast AND the
@@ -103,7 +104,7 @@ const CLOSED_DAY = [
 
 const openRecordModal = async () => {
   fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
-  fireEvent.change(screen.getByDisplayValue("Select customer…"), { target: { value: "cust-1" } });
+  await pickPaymentCustomer();
   fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
   await planReady();
   fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));

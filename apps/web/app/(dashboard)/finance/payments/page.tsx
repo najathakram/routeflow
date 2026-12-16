@@ -3,7 +3,9 @@
 import React from "react";
 import { roundMoney } from "@routeflow/pricing";
 import { useRouter } from "next/navigation";
-import { Paperclip, ArrowUp, ArrowDown } from "lucide-react";
+import { Paperclip, ArrowUp, ArrowDown, ChevronRight } from "lucide-react";
+import { CustomerSearchPicker } from "../../orders/_components/CustomerSearchPicker";
+import { useDebounce } from "@/lib/hooks/useDebounce";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -33,7 +35,7 @@ import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { withWriteOffGrowConfirm, writtenOffLockedCopy } from "@/lib/written-off-locked";
 import { useCustomers } from "@/lib/api/customers";
-import { useToast, EmptyState, Button, Badge, Select, cn } from "@routeflow/ui/web";
+import { useToast, EmptyState, Button, Badge, Select, Modal, cn } from "@routeflow/ui/web";
 import Link from "next/link";
 import { fmt, fmtDate } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
@@ -116,7 +118,18 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
     }
     onClose();
   });
-  const { data: customersData } = useCustomers({ limit: 200 });
+  // W-2084: the house search picker (as Create order), not a 200-row select. Payments keep `useCustomers`: an inactive
+  // customer still pays and holds credit.
+  const [customerSearch, setCustomerSearch] = React.useState("");
+  const [customerListOpen, setCustomerListOpen] = React.useState(true);
+  const [pickedName, setPickedName] = React.useState("");
+  const debouncedCustomerSearch = useDebounce(customerSearch.trim(), 300);
+  const customersRead = useCustomers(
+    { search: debouncedCustomerSearch || undefined, limit: 20 },
+    { enabled: !!debouncedCustomerSearch },
+  );
+  const customerInputRef = React.useRef<HTMLInputElement>(null);
+  const [showMore, setShowMore] = React.useState(false);
   // An attempt for this customer is unknown or in flight: never re-scope it to another customer.
   const customerLocked = paymentKey.hasUnknown();
   const [totalAmount, setTotalAmount] = React.useState("");
@@ -140,7 +153,27 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   const { total, excess } = form;
   const blocked = planBlocked(form) || statusCheck.unknown;
 
-  const customers = customersData?.data ?? [];
+  const customers: Array<{ id: string; businessName: string; contactName?: string | null }> =
+    customersRead.data?.data ?? [];
+  const customersAnswered =
+    debouncedCustomerSearch.length > 0 &&
+    customersRead.data !== undefined &&
+    !customersRead.isFetching;
+  const pickCustomer = (c: { id: string; businessName: string }) => {
+    if (paymentKey.hasUnknown()) return; // SA-824: never re-scope an unknown attempt
+    setCustomerId(c.id);
+    setPickedName(c.businessName);
+    setCustomerListOpen(false);
+    form.setPins({}); // amounts set for one customer's invoices never carry to another's
+  };
+  const changeCustomer = () => {
+    if (paymentKey.hasUnknown()) return;
+    setCustomerId("");
+    setPickedName("");
+    setCustomerSearch("");
+    setCustomerListOpen(true);
+    form.setPins({});
+  };
 
   const handleSave = async (status: "DRAFT" | "PAID", recordAnyway = false) => {
     if (paymentKey.hasUnknown()) return; // SA-824: the status check comes before any new attempt
@@ -223,186 +256,214 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-2xl rounded-2xl bg-white shadow-modal flex flex-col max-h-[90vh]">
-        <div className="flex items-center justify-between border-b border-surface-border px-6 py-4">
-          <h2 className="text-lg font-semibold text-navy">Record payment</h2>
-          <button onClick={onClose} className="text-navy/70 hover:text-navy text-xl">
-            ×
-          </button>
-        </div>
-        <div className="overflow-y-auto px-6 py-4 space-y-4">
-          {/* Customer */}
-          <div className="grid grid-cols-2 gap-4">
-            <div className="col-span-2">
-              <label className="mb-1.5 block text-sm font-medium text-navy">Customer *</label>
-              <select
-                value={customerId}
-                onChange={(e) => {
-                  if (paymentKey.hasUnknown()) return; // SA-824: never re-scope an unknown attempt
-                  setCustomerId(e.target.value);
-                  form.setPins({}); // amounts set for one customer's invoices never carry to another's
-                }}
-                disabled={customerLocked}
-                className={fieldCls}
-              >
-                <option value="">Select customer…</option>
-                {customers.map((c: { id: string; businessName: string }) => (
-                  <option key={c.id} value={c.id}>
-                    {c.businessName}
-                  </option>
-                ))}
-              </select>
-              {customerLocked && (
-                <p className="mt-1 text-xs text-navy/70">{PAYMENT_STATUS_COPY.customerLocked}</p>
-              )}
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy">
-                Amount received *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={totalAmount}
-                onChange={(e) => setTotalAmount(e.target.value)}
-                placeholder="0.00"
-                className={fieldCls}
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy">Bank charges</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={bankCharges}
-                onChange={(e) => setBankCharges(e.target.value)}
-                placeholder="0.00"
-                className={fieldCls}
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy">Payment date *</label>
-              <input
-                type="date"
-                value={paidAt}
-                onChange={(e) => setPaidAt(e.target.value)}
-                className={fieldCls}
-              />
-              <label className="mb-1.5 mt-3 block text-sm font-medium text-navy/60">
-                {BANK_DATE_LABEL}
-              </label>
-              <input
-                type="date"
-                value={settledAt}
-                onChange={(e) => setSettledAt(e.target.value)}
-                className={fieldCls}
-              />
-              <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
-            </div>
-            <PaymentMethodPicker
-              method={method}
-              onMethodChange={setMethod}
-              check={check}
-              onCheckChange={setCheck}
-              applyDefault
-            />
-            {method !== "CHECK" && (
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy">Reference #</label>
-                <input
-                  type="text"
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value)}
-                  placeholder="Transaction ID…"
-                  className={fieldCls}
-                />
-              </div>
-            )}
-            <div className="col-span-2">
-              <label className="mb-1.5 block text-sm font-medium text-navy">Notes (internal)</label>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={2}
-                className={`${fieldCls} resize-none`}
-                placeholder="Internal notes…"
-              />
-            </div>
-            <div className="col-span-2">
-              <label className="mb-1.5 block text-sm font-medium text-navy">
-                Attach image (optional)
-              </label>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
-              {file ? (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-navy">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <Paperclip className="h-3.5 w-3.5 shrink-0 text-navy/70" />
-                    <span className="truncate">{file.name}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setFile(null)}
-                    className="shrink-0 text-navy/50 transition-colors hover:text-danger"
-                    title="Remove attachment"
-                  >
-                    ×
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-surface-border bg-white px-3 py-2 text-sm text-navy/70 transition-colors hover:bg-surface-raised"
-                >
-                  <Paperclip className="h-3.5 w-3.5" />
-                  Attach receipt / check photo
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Invoice allocation: the server's plan (W-1503 A5c) */}
-          {customerId && <PaymentPlanSection form={form} />}
-        </div>
-
-        <div className="px-6 pb-2">
-          <PaymentStatusCheck status={statusCheck} />
-        </div>
-        <div className="flex items-center justify-end gap-3 border-t border-surface-border px-6 py-4">
-          <button
-            onClick={onClose}
-            className="rounded-lg border border-surface-border px-4 py-2 text-sm text-navy/70 hover:bg-surface-raised"
-          >
+    // W-2088: the shared Radix dialog (role=dialog, focus trap, Escape, header X), not a hand-rolled overlay.
+    <Modal
+      open
+      onClose={onClose}
+      title="Record payment"
+      className="max-w-2xl"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
             Cancel
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="secondary"
             onClick={() => handleSave("DRAFT")}
             // B1385: a draft cannot carry a leftover (it would become spendable credit); save as paid, or allocate it all
             disabled={record.isPending || blocked || excess > 0.001}
             title={excess > 0.001 ? "Allocate the full amount to save as a draft" : undefined}
-            className="rounded-lg border border-surface-border px-4 py-2 text-sm text-navy hover:bg-surface-raised disabled:opacity-50"
           >
             Save as draft
-          </button>
-          <button
+          </Button>
+          <Button
             onClick={() => handleSave("PAID")}
             disabled={record.isPending || blocked}
-            className="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-50"
+            loading={record.isPending}
           >
             {record.isPending ? "Saving…" : "Save as paid"}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="col-span-2">
+            <label
+              htmlFor="payment-customer-search"
+              className="mb-1.5 block text-sm font-medium text-navy"
+            >
+              Customer *
+            </label>
+            {customerId ? (
+              <div className="flex min-h-[44px] items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-navy">
+                <span className="min-w-0 truncate font-medium">{pickedName}</span>
+                <button
+                  type="button"
+                  onClick={changeCustomer}
+                  disabled={customerLocked}
+                  className="min-h-[44px] shrink-0 px-2 text-xs font-medium text-brand-600 hover:underline disabled:opacity-50"
+                >
+                  Change customer
+                </button>
+              </div>
+            ) : (
+              <CustomerSearchPicker
+                inputRef={customerInputRef}
+                value={customerSearch}
+                onValueChange={setCustomerSearch}
+                results={customers}
+                searched={customersAnswered}
+                listOpen={customerListOpen}
+                onListOpenChange={setCustomerListOpen}
+                onPick={pickCustomer}
+              />
+            )}
+            {customerLocked && (
+              <p className="mt-1 text-xs text-navy/70">{PAYMENT_STATUS_COPY.customerLocked}</p>
+            )}
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy">Amount received *</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={totalAmount}
+              onChange={(e) => setTotalAmount(e.target.value)}
+              placeholder="0.00"
+              className={fieldCls}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy">Payment date *</label>
+            <input
+              type="date"
+              value={paidAt}
+              onChange={(e) => setPaidAt(e.target.value)}
+              className={fieldCls}
+            />
+          </div>
+          <PaymentMethodPicker
+            method={method}
+            onMethodChange={setMethod}
+            check={check}
+            onCheckChange={setCheck}
+            applyDefault
+          />
+        </div>
+
+        {/* W-2084: the optional fields. A later optional field is one more cell in this grid. */}
+        <div>
+          <button
+            type="button"
+            aria-expanded={showMore}
+            aria-controls="payment-more-details"
+            onClick={() => setShowMore((v) => !v)}
+            className="flex min-h-[44px] items-center gap-1 text-sm font-medium text-brand-600 hover:underline"
+          >
+            <ChevronRight
+              aria-hidden="true"
+              className={cn("h-4 w-4 transition-transform", showMore && "rotate-90")}
+            />
+            More details
           </button>
         </div>
+        <div
+          id="payment-more-details"
+          hidden={!showMore}
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+        >
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy">Bank charges</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={bankCharges}
+              onChange={(e) => setBankCharges(e.target.value)}
+              placeholder="0.00"
+              className={fieldCls}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy/60">
+              {BANK_DATE_LABEL}
+            </label>
+            <input
+              type="date"
+              value={settledAt}
+              onChange={(e) => setSettledAt(e.target.value)}
+              className={fieldCls}
+            />
+            <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
+          </div>
+          {method !== "CHECK" && (
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-navy">Reference #</label>
+              <input
+                type="text"
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                placeholder="Transaction ID…"
+                className={fieldCls}
+              />
+            </div>
+          )}
+          <div className="sm:col-span-2">
+            <label className="mb-1.5 block text-sm font-medium text-navy">Notes (internal)</label>
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={2}
+              className={`${fieldCls} resize-none`}
+              placeholder="Internal notes…"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1.5 block text-sm font-medium text-navy">
+              Attach image (optional)
+            </label>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            />
+            {file ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-navy">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Paperclip className="h-3.5 w-3.5 shrink-0 text-navy/70" />
+                  <span className="truncate">{file.name}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFile(null)}
+                  className="shrink-0 text-navy/50 transition-colors hover:text-danger"
+                  title="Remove attachment"
+                >
+                  ×
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-surface-border bg-white px-3 py-2 text-sm text-navy/70 transition-colors hover:bg-surface-raised"
+              >
+                <Paperclip className="h-3.5 w-3.5" />
+                Attach receipt / check photo
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Invoice allocation: the server's plan (W-1503 A5c) */}
+        {customerId && <PaymentPlanSection form={form} />}
+        <PaymentStatusCheck status={statusCheck} />
       </div>
-    </div>
+    </Modal>
   );
 }
 
