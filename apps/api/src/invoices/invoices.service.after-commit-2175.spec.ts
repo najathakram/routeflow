@@ -270,7 +270,8 @@ describe("InvoicesService — #2175 realtime emits leave the transaction only af
     {
       name: "deleteInvoice",
       arrange: () => {
-        prisma.invoice.findUnique.mockResolvedValue(invoiceRow());
+        // W-1504 PR-6: only a DRAFT is deleted; an issued invoice is voided.
+        prisma.invoice.findUnique.mockResolvedValue(invoiceRow({ status: InvoiceStatus.DRAFT }));
         prisma.creditNote.findMany.mockResolvedValue([]);
         prisma.invoice.delete.mockResolvedValue({});
       },

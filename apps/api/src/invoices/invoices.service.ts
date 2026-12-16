@@ -3898,18 +3898,24 @@ export class InvoicesService {
           message: "The invoice changed while it was being deleted. Try again.",
         });
       await assertNoCashRefundOnInvoice(tx, id, inv.orderId); // 409: cash already refunded
+      // B214 (REG-B214): refuse while a credit note this invoice sourced still has spendable balance
+      // (deleting would orphan it as provenance-less wallet money). Before any write, via this tx (L-081).
+      await assertNoUnspentSourcedCredits(tx, [id]);
+      // SA-1050 A-1 (REFUSE): a bad-debt history is a past period's ledger and its FK is RESTRICT — 409, before any write.
+      await assertNoWriteOffHistory(tx, [id]);
+      // W-1504 PR-6 R15 (owner Q-A): an issued invoice (anything past DRAFT, VOID included) is voided, never deleted.
+      // After the specific refusals above, so they keep their own answer; before the payment-history 400, so a paid one gets this 409.
+      if (inv.status !== InvoiceStatus.DRAFT)
+        throw new ConflictException({
+          code: API_ERROR_CODES.INVOICE_ISSUED_USE_VOID,
+          message: "This invoice has been issued, so it can't be deleted. Void it instead.",
+        });
       if (inv.payments.length > 0) {
         // W-1503 H-3 R1 (Amendment 1): VOID rows count. A voided payment is an audit record and its FK is RESTRICT.
         throw new BadRequestException(
           "This invoice has payment history (voided payments count), so it can't be deleted. Void the invoice instead; void any live payment on it first.",
         );
       }
-
-      // B214 (REG-B214): refuse while a credit note this invoice sourced still has spendable balance
-      // (deleting would orphan it as provenance-less wallet money). Before any write, via this tx (L-081).
-      await assertNoUnspentSourcedCredits(tx, [id]);
-      // SA-1050 A-1 (REFUSE): a bad-debt history is a past period's ledger and its FK is RESTRICT — 409, before any write.
-      await assertNoWriteOffHistory(tx, [id]);
       await invAudit.auditInvoiceDeleted(tx, inv, auditActorOf(user)); // W-1504 PR-2: before the delete, in its tx
 
       // F2 (F-4): re-derive from the invoices left, BEFORE its lines go; a VOID one was released by its void (R-1572 m1)

@@ -654,6 +654,8 @@ describeDb("#2648 credit-note reissue (SA-535b)", () => {
         data: { expiresAt: new Date("2020-01-01T00:00:00Z") },
       });
 
+      // W-1504 PR-6: only a DRAFT is deleted (an issued invoice is 409 INVOICE_ISSUED_USE_VOID).
+      await prisma.invoice.update({ where: { id: invSrc }, data: { status: "DRAFT" } });
       await tenantCtx.run(tenantId, () => invoices.deleteInvoice(invSrc));
 
       const marks = await prisma.auditLog.findMany({

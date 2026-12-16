@@ -80,6 +80,7 @@ describe("deleteInvoice: refuses a cash-refunded sale before any write", () => {
   });
 
   it("asks the guard about this invoice's lines (INLINE) and its order (STANDARD), under both locks", async () => {
+    prisma.invoice.findUnique.mockResolvedValue({ ...inv, status: "DRAFT" });
     await run();
     const where = prisma.return.findFirst.mock.calls[0][0].where;
     expect(where.OR).toEqual([

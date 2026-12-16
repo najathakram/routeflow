@@ -134,7 +134,9 @@ describe("H-3 review fixes (R1, R2, M2)", () => {
       "This invoice has payment history (voided payments count), so it can't be deleted. Void the invoice instead; void any live payment on it first.";
 
     it("(a) the only payment is VOID: refused with the history copy; nothing deleted", async () => {
-      const inv = invoiceRow([payRow({ status: "VOID", voidedAt: new Date() })]);
+      const inv = invoiceRow([payRow({ status: "VOID", voidedAt: new Date() })], {
+        status: InvoiceStatus.DRAFT, // W-1504 PR-6: an issued invoice is refused earlier (INVOICE_ISSUED_USE_VOID)
+      });
       prisma.invoice.findUnique.mockResolvedValue(inv);
       await expect(service.deleteInvoice("inv-1")).rejects.toThrow(R1_COPY);
       expect(prisma.invoice.delete).not.toHaveBeenCalled();

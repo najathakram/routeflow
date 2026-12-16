@@ -40,6 +40,17 @@ describe("genericToastCopy: SA-1050 A-1 delete refusal", () => {
   });
 });
 
+describe("genericToastCopy: W-1504 PR-6 void instead of delete", () => {
+  it.each([
+    [API_ERROR_CODES.INVOICE_ISSUED_USE_VOID, "This invoice has been issued"],
+    [API_ERROR_CODES.BILL_POSTED_USE_VOID, "This bill has been received or paid"],
+  ])("%s tells the person to void it", (code, start) => {
+    const copy = genericToastCopy(err(409, { code }));
+    expect(copy).toContain(start);
+    expect(copy).toContain("Void it instead.");
+  });
+});
+
 describe("genericToastCopy: status class", () => {
   it.each([
     [400, "Some details aren't valid. Check what you entered and try again."],

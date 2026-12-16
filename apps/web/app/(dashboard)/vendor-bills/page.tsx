@@ -1035,7 +1035,7 @@ function InventoryPurchasesTab() {
     if (selectedBills.size === 0) return;
     if (
       !confirm(
-        `Delete ${selectedBills.size} selected ${selectedBills.size === 1 ? "bill" : "bills"}? Only draft and void bills can be deleted.`,
+        `Delete ${selectedBills.size} selected ${selectedBills.size === 1 ? "bill" : "bills"}? Only draft bills can be deleted. A bill that was received or paid is voided instead.`,
       )
     )
       return;
@@ -1046,6 +1046,7 @@ function InventoryPurchasesTab() {
       const skippedForCash = skippedFor(API_ERROR_CODES.BILL_HAS_PAYMENTS);
       const skippedForCharges = skippedFor(API_ERROR_CODES.BILL_HAS_PO_CHARGES);
       const skippedForStatus = result.skipped.length - skippedForCash - skippedForCharges;
+      const skippedForPosted = skippedFor(API_ERROR_CODES.BILL_POSTED_USE_VOID); // W-1504 PR-6: void it instead
       const skipReasons = [
         skippedForCash > 0 ? "has payments" : null,
         skippedForCharges > 0 ? "backs PO charges" : null,
@@ -1060,6 +1061,9 @@ function InventoryPurchasesTab() {
           [
             skippedForCash > 0
               ? "Some bills have payments. Open each one and move its payments to a supplier credit first."
+              : null,
+            skippedForPosted > 0
+              ? "Received or paid bills are voided, not deleted. Open each one and use Void."
               : null,
             skippedForCharges > 0
               ? "Some bills back purchase order charges and cannot be deleted. Void the charges, then void the bill; a voided bill is kept for the record."

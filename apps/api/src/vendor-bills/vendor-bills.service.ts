@@ -20,7 +20,13 @@ import {
   assertBillHasNoLiveCharges,
   billsWithChargeRows,
 } from "./bill-charge-guard";
-import { billCashPaidRefusal, isCashBillPayment, type BillPaymentLike } from "./bill-cash-guard";
+import {
+  BILL_POSTED_USE_VOID_MESSAGE,
+  billCashPaidRefusal,
+  isCashBillPayment,
+  isPostedBill,
+  type BillPaymentLike,
+} from "./bill-cash-guard";
 import { billLinesTotal } from "./bill-lines-total";
 import {
   auditBillEvent,
@@ -3888,10 +3894,11 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       // refusal follows it, so a part-paid PARTIAL/PAID bill gets the 409 that says how to proceed.
       await this.lockBillAndAssertReceiptState(tx, bill, true);
       await assertBillHasNoChargeRows(tx, this.prisma.getTenantId() as string, id); // W-1483 P4a-2: any charge row
-      if (bill.status === "RECEIVED" || bill.status === "PAID" || bill.status === "PARTIAL") {
-        throw new BadRequestException(
-          "Cannot delete a bill that has been received or paid. Void it instead.",
-        );
+      if (isPostedBill(bill)) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.BILL_POSTED_USE_VOID,
+          message: BILL_POSTED_USE_VOID_MESSAGE,
+        });
       }
       // A DRAFT bill can legitimately carry auto-applied credit draws — give
       // that money back before its payment rows are destroyed with the bill.
@@ -3924,9 +3931,17 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       await lockBillRows(tx, this.prisma.getTenantId(), ids);
       const bills = await tx.vendorBill.findMany({
         where: { id: { in: ids } },
-        select: { id: true, status: true, billNumber: true, totalOwed: true, totalPaid: true },
+        select: {
+          id: true,
+          status: true,
+          billNumber: true,
+          totalOwed: true,
+          totalPaid: true,
+          receivedDate: true,
+        },
       });
-      const byStatus = bills.filter((b) => b.status === "DRAFT" || b.status === "VOID");
+      // W-1504 PR-6 R15: posted bills (received, part-paid, paid, or voided after a receipt) are skipped and named.
+      const byStatus = bills.filter((b) => !isPostedBill(b));
       const skipped: {
         id: string;
         billNumber: string;
@@ -3934,11 +3949,12 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         code?: string;
         amount?: number;
       }[] = bills
-        .filter((b) => b.status !== "DRAFT" && b.status !== "VOID")
+        .filter((b) => !byStatus.includes(b))
         .map((b) => ({
           id: b.id,
           billNumber: b.billNumber,
-          reason: "Cannot delete received/paid/partial bills",
+          reason: BILL_POSTED_USE_VOID_MESSAGE,
+          code: API_ERROR_CODES.BILL_POSTED_USE_VOID,
         }));
       // B288: per-bill outcome, as for status — a bill carrying CASH payments is skipped (BILL_HAS_PAYMENTS +
       // amount), the rest of the batch still goes. Decided under the row locks, before any write.

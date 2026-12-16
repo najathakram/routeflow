@@ -1,4 +1,4 @@
-import { PaymentMethod } from "@prisma/client";
+import { PaymentMethod, VendorBillStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { formatMoney } from "../messaging/messaging.helpers";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -48,4 +48,17 @@ export function billCashPaidRefusal(
   return amount > 0.001
     ? { code: API_ERROR_CODES.BILL_HAS_PAYMENTS, message: billHasPaymentsMessage(amount), amount }
     : null;
+}
+
+export const BILL_POSTED_USE_VOID_MESSAGE =
+  "This bill has been received or paid, so it can't be deleted. Void it instead.";
+
+/**
+ * W-1504 PR-6 R15 (owner Q-A): a bill that was ever posted is voided, never deleted. Posted = received, part-paid or paid,
+ * or VOID with a receipt on it (`receivedDate`; a revert to draft clears it). A DRAFT, and a VOID that was never received, still go.
+ */
+export function isPostedBill(bill: { status: string; receivedDate?: Date | null }): boolean {
+  return bill.status === VendorBillStatus.VOID
+    ? bill.receivedDate != null
+    : bill.status !== VendorBillStatus.DRAFT;
 }
