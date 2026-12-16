@@ -453,7 +453,7 @@ describe("SA-1224 MED-1 and MED-2", () => {
         [echo(piece, { packSize: 6, qty: 0.5, unitLabel: "6 Pieces" })],
       );
       // W-2213 P2: the labelled re-pack is a minted lot, refused before the whole-lot check.
-      expect(res).toEqual({ status: 400, code: undefined });
+      expect(res).toEqual({ status: 400, code: "BILL_LINE_LOT_ON_EDIT" });
       expect(prisma.vendorBill.update).not.toHaveBeenCalled();
     });
 
@@ -488,7 +488,7 @@ describe("SA-1224 MED-1 and MED-2", () => {
         [piece],
         [echo(piece, { packSize: 6, qty: 2, unitLabel: "6 Pieces" })],
       );
-      expect(res).toEqual({ status: 400, code: undefined });
+      expect(res).toEqual({ status: 400, code: "BILL_LINE_LOT_ON_EDIT" });
       expect(prisma.vendorBill.update).not.toHaveBeenCalled();
     });
 
@@ -636,7 +636,7 @@ describe("SA-1207 P2b: a bill made from a purchase order keeps the whole-lot rul
       }),
     );
     // W-2213 P2: an edit never mints a lot, so the labelled re-pack is refused before the whole-lot check.
-    expect(res).toEqual({ status: 400, code: undefined });
+    expect(res).toEqual({ status: 400, code: "BILL_LINE_LOT_ON_EDIT" });
     expect(prisma.vendorBill.update).not.toHaveBeenCalled();
   });
 });

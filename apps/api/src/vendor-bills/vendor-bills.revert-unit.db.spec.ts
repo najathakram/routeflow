@@ -22,12 +22,12 @@ describeDb("W-2213 switch, receive, revert — real Postgres", () => {
       ),
     );
 
-  // Stock is exact. The average is 4 dp: reversing a rounded 9.7143 lands on 9.0001, the existing
-  // reversal rounding, so the pin is "within a hundredth of a cent", not equality.
-  const expectRestored = async (w: any) => {
+  // Stock is exact. Reversing the rounded 9.7143 lands on 9.0001, not 9.0000: the existing revert
+  // rounding (W-2224). Pinned exactly so a change to that rounding turns this red.
+  const expectRestored = async (w: any, averageCost = 9) => {
     const p = await rig.product(w);
     expect(p.stock).toBe(20);
-    expect(p.averageCost).toBeCloseTo(9, 3);
+    expect(p.averageCost).toBe(averageCost);
   };
 
   it("switch, receive, revert restores", async () => {
@@ -38,7 +38,7 @@ describeDb("W-2213 switch, receive, revert — real Postgres", () => {
     await rig.receive(w, bill.id);
     expect(await rig.product(w)).toEqual({ stock: 70, averageCost: 9.7143 });
     await rig.inTenant(w, () => rig.bills.revertToDraft(bill.id, w.userId));
-    await expectRestored(w);
+    await expectRestored(w, 9.0001);
   });
 
   it("an unstated draft line switched to Piece receives its pieces and reverts", async () => {

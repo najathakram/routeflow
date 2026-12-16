@@ -77,7 +77,7 @@ describe("a draft bill line switches its unit (W-2213 P2)", () => {
     const r = refusal(() =>
       carry(stored({ unitLabel: "Piece" }), incoming({ packSize: 5, unitLabel: "Piece" })),
     );
-    expect(r?.status).toBe(400);
+    expect(r).toMatchObject({ status: 400, code: API_ERROR_CODES.BILL_LINE_LOT_ON_EDIT });
   });
 
   it("a received line's unit cannot change", () => {

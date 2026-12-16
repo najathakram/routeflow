@@ -189,9 +189,10 @@ function editedUnitLabel(s: StoredLine, i: any): string | null {
   const label =
     i.unitLabel !== undefined ? next.label : unitFactor(i) === unitFactor(s) ? s.unitLabel : null;
   if (label && unitFactor(i) > 1) {
-    throw new BadRequestException(
-      "A line is billed in pieces or in boxes, not both. Choose Piece or a box size.",
-    );
+    throw new BadRequestException({
+      code: API_ERROR_CODES.BILL_LINE_LOT_ON_EDIT,
+      message: "To change this line into a lot, remove it and add it again.",
+    });
   }
   const was = billLineUnit({ packSize: billItemPack(s), unitLabel: s.unitLabel });
   const now = billLineUnit({ packSize: billItemPack(i), unitLabel: label });

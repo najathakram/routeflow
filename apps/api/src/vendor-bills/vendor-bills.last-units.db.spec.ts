@@ -91,6 +91,60 @@ describeDb("W-2213 last billed unit per supplier — real Postgres", () => {
     );
   });
 
+  it("a line with a NULL tenantId is found through its bill's tenant", async () => {
+    const w = await rig.seedWorld("nulltenant");
+    const bill = await receivedBill(w, [rig.line(w, { packSize: 5 })], "2026-01-10");
+    await rig.prisma.vendorBillItem.updateMany({
+      where: { vendorBillId: bill.id },
+      data: { tenantId: null },
+    });
+    expect(await lastUnits(w, [w.productId])).toEqual([
+      { productId: w.productId, packSize: 5, unitLabel: null, pieceCost: 10 },
+    ]);
+  });
+
+  it("another tenant's bill is never returned", async () => {
+    const a = await rig.seedWorld("tenant-a");
+    const b = await rig.seedWorld("tenant-b");
+    await receivedBill(a, [rig.line(a, { packSize: 5 })], "2026-01-10");
+    // Tenant B asks with tenant A's supplier and product ids.
+    expect(await lastUnits(b, [a.productId], a.supplierId)).toEqual([]);
+  });
+
+  it("a never-received line of a partly received bill does not count; the later receipt wins", async () => {
+    const w = await rig.seedWorld("partial");
+    const second = await rig.prisma.product.create({
+      data: {
+        name: "Gadget",
+        unit: "ea",
+        pricePerUnit: 5,
+        currentStock: 0,
+        costingMethod: "AVCO",
+        tenantId: w.tenantId,
+      },
+    });
+    const bill = await receivedBill(
+      w,
+      [
+        rig.line(w, { packSize: 5 }),
+        rig.line(w, { productId: second.id, unitCost: 2, unitLabel: "Piece" }),
+      ],
+      "2026-01-10",
+    );
+    await rig.prisma.vendorBillItem.updateMany({
+      where: { vendorBillId: bill.id, productId: second.id },
+      data: { qtyReceived: null },
+    });
+    expect((await lastUnits(w, [w.productId, second.id])).map((r) => r.productId)).toEqual([
+      w.productId,
+    ]);
+    // Two received bills for one product: the one received later wins.
+    await receivedBill(w, [rig.line(w, { unitCost: 10, unitLabel: "Piece" })], "2026-01-10");
+    expect(await lastUnits(w, [w.productId])).toEqual([
+      { productId: w.productId, packSize: null, unitLabel: "Piece", pieceCost: 10 },
+    ]);
+  });
+
   it("more than 200 products is refused", async () => {
     const w = await rig.seedWorld("cap");
     const ids = Array.from({ length: 201 }, (_, n) => `p-${n}`);
