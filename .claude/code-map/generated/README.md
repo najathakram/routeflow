@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4303 files in 138 modules.
+4308 files in 138 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -30,7 +30,7 @@
 - api `apps/api/src/estimates/`: 7 files, [estimates](api/estimates.md)
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 45 files, [import](api/import.md)
-- api `apps/api/src/inventory/`: 71 files, [inventory](api/inventory.md)
+- api `apps/api/src/inventory/`: 72 files, [inventory](api/inventory.md)
 - api `apps/api/src/invoices/`: 203 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 61 files, [legacy-import](api/legacy-import.md)
@@ -83,7 +83,7 @@
 - api `apps/api/src/vendor-bills/`: 26 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 15 files, [app-auth](web/app-auth.md)
-- web `apps/web/app/(dashboard)/`: 626 files, [app-dashboard](web/app-dashboard.md)
+- web `apps/web/app/(dashboard)/`: 629 files, [app-dashboard](web/app-dashboard.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
 - web `apps/web/app/(platform-admin)/`: 86 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
@@ -142,5 +142,5 @@
 - packages `packages/pricing/`: 107 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
-- packages `packages/types/`: 155 files, [types](packages/types.md)
+- packages `packages/types/`: 156 files, [types](packages/types.md)
 - packages `packages/ui/`: 42 files, [ui](packages/ui.md)
