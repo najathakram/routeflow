@@ -3931,7 +3931,14 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       await lockBillRows(tx, this.prisma.getTenantId(), ids);
       const bills = await tx.vendorBill.findMany({
         where: { id: { in: ids } },
-        select: { id: true, status: true, billNumber: true, receivedDate: true },
+        select: {
+          id: true,
+          status: true,
+          billNumber: true,
+          totalOwed: true,
+          totalPaid: true,
+          receivedDate: true,
+        },
       });
       // W-1504 PR-6 R15: posted bills (received, part-paid, paid, or voided after a receipt) are skipped and named.
       const byStatus = bills.filter((b) => !isPostedBill(b));

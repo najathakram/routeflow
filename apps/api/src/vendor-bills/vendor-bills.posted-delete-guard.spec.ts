@@ -17,6 +17,7 @@ import { StorageService } from "../storage/storage.service";
 import { InventoryService } from "../inventory/inventory.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import * as supplierAudit from "./supplier-audit";
 import { wireStockHelper } from "../inventory/testing/stock-helper-mock";
 
 jest.mock("@anthropic-ai/sdk", () => ({ __esModule: true, default: jest.fn(() => ({})) }));
@@ -139,6 +140,23 @@ describe("W-1504 PR-6: posted supplier bills are voided, not deleted", () => {
     seed(bill({ status: "RECEIVED" }));
     const err: any = await service.delete("bill-1").catch((e) => e);
     expect(err.getResponse().message).toContain("Void it instead.");
+  });
+
+  it("bulkDelete reads the bill totals and the deleted-bill audit row's before carries them (R-3479)", async () => {
+    const audit = jest.spyOn(supplierAudit, "auditBillEvent");
+    prisma.vendorBill.findMany.mockResolvedValue([
+      bill({ status: "DRAFT", receivedDate: null, totalOwed: D("125.50"), totalPaid: D(0) }),
+    ] as any);
+    prisma.billPayment.findMany.mockResolvedValue([] as any);
+    await expect(service.bulkDelete(["bill-1"])).resolves.toEqual({ deleted: 1, skipped: [] });
+    expect(prisma.vendorBill.findMany.mock.calls[0][0].select).toMatchObject({
+      totalOwed: true,
+      totalPaid: true,
+    });
+    const call = audit.mock.calls.find(([, ev]) => ev.action === "supplier-bill.deleted");
+    expect(Number(call![1].before!.totalOwed)).toBe(125.5);
+    expect(Number(call![1].before!.totalPaid)).toBe(0);
+    audit.mockRestore();
   });
 
   it("a DRAFT bill still deletes", async () => {
