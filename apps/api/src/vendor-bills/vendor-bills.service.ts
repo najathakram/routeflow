@@ -46,6 +46,7 @@ import {
   packFactor,
   packVoidClosingRows,
   receivedBeforePackError,
+  revertPackOf,
   type BoxIntro,
 } from "../products/pack-intro-undo";
 import {
@@ -1758,6 +1759,8 @@ export class VendorBillsService {
     },
     performedById: string | undefined,
     action: BillReversalAction,
+    /** W-2212 (revert only): filled with the products whose lines the caller stamps with `factor` AFTER this reversal. */
+    packStamps: { productId: string; factor: number }[] = [],
   ) {
     // Guard (e): a PO-linked bill never posted stock (receive skips it), so there is nothing to
     // reverse — the PO owns its own movements and lots.
@@ -1798,15 +1801,20 @@ export class VendorBillsService {
       plan.map((p) => ({ productId: p.item.productId as string, name: p.name, qty: p.qty })),
       action,
     );
-    // SA-1093: one read of each product's Boxes answers. A revert of a receipt older than one is refused before any write.
+    // SA-1093: one read of each product's Boxes answers. W-2212: a revert of a receipt older than one goes through at the
+    // receipt's own factor when its lines are plain (the caller stamps it after this reversal); else refused before any write.
     const introsOf = new Map<string, BoxIntro[]>();
     for (const productId of new Set(plan.map((p) => p.item.productId as string))) {
       const intros = await boxIntrosOf(tx, productId);
       introsOf.set(productId, intros);
-      const older = receiptsByProduct
-        .get(productId)
-        ?.rows.some((r) => packFactor(introsAfter(intros, r.createdAt as Date)) > 1);
-      if (older && action === "reverted to draft") throw receivedBeforePackError("bill");
+      if (action !== "reverted to draft") continue;
+      const rows = receiptsByProduct.get(productId)?.rows ?? [];
+      const pack = revertPackOf(
+        rows.map((r) => packFactor(introsAfter(intros, r.createdAt as Date))),
+        bill.items.filter((i) => i.productId === productId),
+      );
+      if (!pack) throw receivedBeforePackError("bill");
+      if (pack.factor > 1) packStamps.push({ productId, factor: pack.factor });
     }
     const now = new Date();
     const tenantId = this.prisma.getTenantId();
@@ -2113,18 +2121,38 @@ export class VendorBillsService {
       await this.assertBillPoHasNoPostedCharges(tx, bill);
       // B285: the reversal below read-modify-writes the product's average — lock it first.
       await this.inventory.lockProducts(tx, this.productIdsOf(bill.items));
-      const rev = await this.appendBillReversals(tx, bill, performedById, "reverted to draft");
+      const packStamps: { productId: string; factor: number }[] = [];
+      const rev = await this.appendBillReversals(
+        tx,
+        bill,
+        performedById,
+        "reverted to draft",
+        packStamps,
+      );
 
       // Revert bill status to DRAFT and clear per-line receipt progress — the
       // bill is back to never-received. Nested updateMany, not a direct
       // vendorBillItem call: nested-created items have null tenantId, so the
       // tenant-scoped model method can't see them; the parent's scope can.
+      // W-2212: AFTER the reversal (it reads `packSize`), the lines of a product received before its Boxes answer take
+      // that pack, so Receive posts qty x factor again. qty, unitCost and lineTotal never move.
       const updatedBill = await tx.vendorBill.update({
         where: { id },
         data: {
           status: "DRAFT",
           receivedDate: null,
-          items: { updateMany: { where: {}, data: { qtyReceived: null } } },
+          items: {
+            updateMany:
+              packStamps.length === 0
+                ? { where: {}, data: { qtyReceived: null } }
+                : [
+                    { where: {}, data: { qtyReceived: null } },
+                    ...packStamps.map((s) => ({
+                      where: { productId: s.productId, OR: [{ packSize: null }, { packSize: 1 }] },
+                      data: { packSize: s.factor },
+                    })),
+                  ],
+          },
         },
         include: {
           supplier: { select: { id: true, name: true } },
@@ -2142,6 +2170,14 @@ export class VendorBillsService {
         actor: staffActor(performedById),
         before: bill,
         after: updatedBill,
+        ...(packStamps.length > 0 && {
+          extra: {
+            packStamped: packStamps.map((s) => ({
+              ...s,
+              lines: bill.items.filter((i) => i.productId === s.productId).length,
+            })),
+          },
+        }),
       });
       return { updatedBill, ...rev };
     };
