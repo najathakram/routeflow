@@ -90,10 +90,25 @@ describe("deleteInvoice: refuses a cash-refunded sale before any write", () => {
     expect(log.indexOf("lock:Order:ord-1")).toBeLessThan(log.indexOf("lock:Invoice:inv-1"));
   });
 
-  it("a sale with no cash refund still deletes", async () => {
+  it("a DRAFT sale with no cash refund still deletes", async () => {
+    prisma.invoice.findUnique.mockResolvedValue({ ...inv, status: "DRAFT" });
     await expect(run()).resolves.toMatchObject({ id: "inv-1" });
     expect(prisma.invoice.delete).toHaveBeenCalledTimes(1);
   });
+
+  // W-1504 PR-6 R15 (owner Q-A, 2026-12-16): an issued invoice is voided, never deleted.
+  it.each(["SENT", "VIEWED", "OVERDUE", "PARTIAL", "PAID", "VOID", "WRITTEN_OFF"])(
+    "409 INVOICE_ISSUED_USE_VOID for a %s invoice; nothing is written",
+    async (status) => {
+      prisma.invoice.findUnique.mockResolvedValue({ ...inv, status });
+      const err = await run().catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({ code: API_ERROR_CODES.INVOICE_ISSUED_USE_VOID });
+      expect(prisma.invoiceItem.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.invoice.delete).not.toHaveBeenCalled();
+      expect(self.gateway.emitInvoiceUpdated).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("deleteOrder: refuses a cash-refunded order before any write", () => {
