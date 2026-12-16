@@ -8,7 +8,7 @@
 - `packages/pricing/src/b681-correction.ts`: `type B681PackResult`, `interface B681Line`, `deriveLinePack(line, sourceLine, productPackNow?)`, `interface B681ReturnEvidence`, `interface B681Row`, `type B681LineCategory`, `interface B681RowCorrection`, `interface B681ParkedReversal`, `interface B681LineCorrectionResult`, `computeLineCorrection(rows, line, sourceLine, productPackNow, priorCorrections)`
 - `packages/pricing/src/bad-debt-pre-tax.ts`: `badDebtPreTax(amount, total, taxAmount)`, `badDebtPreTaxGrowth(newBalance, total, taxAmount, openPreTax)`
 - `packages/pricing/src/bill-line-amount.ts`: `interface BillLineAmounts`, `billLineAmount(item)`
-- `packages/pricing/src/bill-line-unit.ts`: `type BillLineUnitKind`, `interface BillLineUnit`, `billLineUnit(item)`, `billLineLocked(item)`
+- `packages/pricing/src/bill-line-unit.ts`: `type BillLineUnitKind`, `interface BillLineUnit`, `billLineUnit(item)`, `interface BillLinePieceView`, `billLinePieceView(item)`, `billLineLocked(item)`
 - `packages/pricing/src/build-line.ts`: `interface PackAxis`, `interface UnitAxis`, `interface BuildLineInput`, `interface BuiltLine`, `buildLine(input)`
 - `packages/pricing/src/buyer-edit-line.ts`: `type EditRowUnit`, `interface EditRow`, `seedEditRowUnit(row)`, `editRowUnit(row)`, `editRowCount(row)`, `editRowMax(row)`, `setEditRowCount(row, count)`, `editRowLimitLine(row, product)`
 - `packages/pricing/src/cashier-name.ts`: `cashierNameOf(user)`
