@@ -302,7 +302,12 @@ function BillRow({ bill }: { bill: VendorBill }) {
   return (
     <tr className="border-b border-surface-border last:border-0 hover:bg-surface-raised/40 transition-colors">
       <td className="px-5 py-3">
-        <span className="font-mono text-sm text-navy">{bill.billNumber}</span>
+        <Link
+          href={`/vendor-bills/${bill.id}`}
+          className="font-mono text-sm text-navy hover:text-brand-600 hover:underline"
+        >
+          {bill.billNumber}
+        </Link>
       </td>
       <td className="px-5 py-3 text-sm text-navy/70">{fmtCalendarDate(bill.billDate)}</td>
       <td className="px-5 py-3">
@@ -382,6 +387,16 @@ function SupplierDetailPageInner() {
   const { data: supplier, isLoading, isError } = useSupplier(params.id);
   const { data: billsResult } = useVendorBills({ supplierId: params.id, limit: 50 });
   const { data: statement } = useSupplierStatement(params.id);
+  // B1677: the table read stops at 50 rows, so the header money comes from the statement and the open-bill
+  // count from one count read (limit 1, meta.total) per open status.
+  const openCount = [
+    useVendorBills({ supplierId: params.id, status: "DRAFT", limit: 1 }),
+    useVendorBills({ supplierId: params.id, status: "RECEIVED", limit: 1 }),
+    useVendorBills({ supplierId: params.id, status: "PARTIAL", limit: 1 }),
+    useVendorBills({ supplierId: params.id, status: "OVERDUE", limit: 1 }),
+  ].reduce((n, q) => n + (q.data?.meta?.total ?? 0), 0);
+  const paidCount =
+    useVendorBills({ supplierId: params.id, status: "PAID", limit: 1 }).data?.meta?.total ?? 0;
   const updateSupplier = useUpdateSupplier();
   const deactivateSupplier = useDeactivateSupplier();
 
@@ -429,14 +444,14 @@ function SupplierDetailPageInner() {
   }
 
   const bills: VendorBill[] = billsResult?.data ?? [];
-  const totalOwed = bills
-    .filter((b) => b.status !== "VOID")
-    .reduce((s, b) => s + Number(b.totalOwed), 0);
-  const totalPaid = bills
-    .filter((b) => b.status !== "VOID")
-    .reduce((s, b) => s + Number(b.totalPaid), 0);
-  const outstanding = Math.max(0, totalOwed - totalPaid);
-  const openBills = bills.filter((b) => b.status !== "PAID" && b.status !== "VOID");
+  const billCount = billsResult?.meta?.total ?? bills.length;
+  const totalOwed =
+    statement?.totalOwed ??
+    bills.filter((b) => b.status !== "VOID").reduce((s, b) => s + Number(b.totalOwed), 0);
+  const totalPaid =
+    statement?.totalPaid ??
+    bills.filter((b) => b.status !== "VOID").reduce((s, b) => s + Number(b.totalPaid), 0);
+  const outstanding = statement?.outstanding ?? Math.max(0, totalOwed - totalPaid);
 
   const handleSave = async (data: Partial<Supplier>) => {
     try {
@@ -584,7 +599,7 @@ function SupplierDetailPageInner() {
           </p>
           {outstanding > 0 && (
             <p className="mt-1 text-xs text-navy/70">
-              {openBills.length} open bill{openBills.length !== 1 ? "s" : ""}
+              {openCount} open bill{openCount !== 1 ? "s" : ""}
             </p>
           )}
         </div>
@@ -598,9 +613,7 @@ function SupplierDetailPageInner() {
             </span>
           </div>
           <p className="text-2xl font-bold text-navy">{totalOwed > 0 ? fmt(totalOwed) : "—"}</p>
-          <p className="mt-1 text-xs text-navy/70">
-            {bills.filter((b) => b.status !== "VOID").length} bills
-          </p>
+          <p className="mt-1 text-xs text-navy/70">{openCount + paidCount} bills</p>
         </div>
 
         {/* Total paid */}
@@ -612,9 +625,7 @@ function SupplierDetailPageInner() {
             </span>
           </div>
           <p className="text-2xl font-bold text-navy">{totalPaid > 0 ? fmt(totalPaid) : "—"}</p>
-          <p className="mt-1 text-xs text-navy/70">
-            {bills.filter((b) => b.status === "PAID").length} paid bills
-          </p>
+          <p className="mt-1 text-xs text-navy/70">{paidCount} paid bills</p>
         </div>
       </div>
 
@@ -722,12 +733,20 @@ function SupplierDetailPageInner() {
               <div className="flex items-center gap-2">
                 <FileText className="h-4 w-4 text-navy/70" />
                 <h2 className="text-sm font-semibold text-navy">Supplier bills</h2>
-                {bills.length > 0 && (
+                {billCount > 0 && (
                   <span className="rounded-full bg-surface-raised px-2 py-0.5 text-xs font-medium text-navy/70">
-                    {bills.length}
+                    {billCount}
                   </span>
                 )}
               </div>
+              {billCount > 0 && (
+                <Link
+                  href={`/vendor-bills?supplier=${params.id}`}
+                  className="text-sm font-medium text-brand-600 hover:underline"
+                >
+                  See all bills
+                </Link>
+              )}
             </div>
 
             {bills.length === 0 ? (
