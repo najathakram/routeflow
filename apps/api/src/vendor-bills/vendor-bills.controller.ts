@@ -136,6 +136,14 @@ export class VendorBillsController {
     return this.vendorBillsService.getScan(id);
   }
 
+  // W-2213: the unit this supplier last billed each product in (comma list, at most 200). Before :id.
+  @Get("last-units") lastUnits(
+    @Query("supplierId") supplierId?: string,
+    @Query("productIds") productIds?: string,
+  ) {
+    return this.vendorBillsService.lastBilledUnits(supplierId ?? "", (productIds ?? "").split(","));
+  }
+
   // Product mapping memory — must be before :id routes
   @Post("product-mappings")
   saveProductMapping(@Body() dto: SaveProductMappingDto) {

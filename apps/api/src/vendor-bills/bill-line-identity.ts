@@ -73,6 +73,7 @@ interface StoredLine extends StoredBillItemIdentity {
   productId: string | null;
   qty: Prisma.Decimal | number | string;
   packSize: number | null;
+  qtyReceived?: Prisma.Decimal | number | string | null;
   description?: string | null;
   sku?: string | null;
   lineTotal?: Prisma.Decimal | number | string | null;
@@ -176,6 +177,37 @@ export async function resolveEditIdentities(
   return out;
 }
 
+/**
+ * W-2213 P2: the label an edit of an unlocked line writes. A row that names a unit (`unitLabel` present, even
+ * null) says what it is: Piece = label with no pack, Box = no label with a pack. A row that names none keeps the
+ * stored label while its pack is unchanged. A label with a pack above 1 is a lot, and an edit never makes one (400).
+ * A line with receipts keeps its unit: the revert or void must reverse at the factor the stock came in at (409).
+ */
+function editedUnitLabel(s: StoredLine, i: any): string | null {
+  if (billLineLocked(s)) return s.unitLabel; // a lot or split child: the lock compare already proved its unit
+  const next = billLineUnit({ packSize: billItemPack(i), unitLabel: i.unitLabel });
+  const label =
+    i.unitLabel !== undefined ? next.label : unitFactor(i) === unitFactor(s) ? s.unitLabel : null;
+  if (label && unitFactor(i) > 1) {
+    throw new BadRequestException(
+      "A line is billed in pieces or in boxes, not both. Choose Piece or a box size.",
+    );
+  }
+  const was = billLineUnit({ packSize: billItemPack(s), unitLabel: s.unitLabel });
+  const now = billLineUnit({ packSize: billItemPack(i), unitLabel: label });
+  if (
+    s.qtyReceived != null &&
+    new Prisma.Decimal(s.qtyReceived).gt(0) &&
+    (was.kind !== now.kind || was.factor !== now.factor)
+  ) {
+    throw new ConflictException({
+      code: API_ERROR_CODES.BILL_LINE_UNIT_RECEIVED,
+      message: "This line was already received, so its unit can't change. Revert the bill first.",
+    });
+  }
+  return label;
+}
+
 /** Pair an edit's rows with the stored lines by id; one identity per incoming row, from the stored row. */
 export function carryStoredIdentities(
   stored: StoredLine[],
@@ -206,8 +238,7 @@ export function carryStoredIdentities(
           : s.lineTotal != null && w.lineTotal.eq(new Prisma.Decimal(s.lineTotal)));
       if (!same) throw locked("A split line can change its price only.");
     }
-    // The stored label names the stored pack: a re-packed row takes the label the create rule gives it.
-    const unitLabel = unitFactor(i) === unitFactor(s) ? s.unitLabel : billLineUnit(i).label;
+    const unitLabel = editedUnitLabel(s, i);
     return {
       unitLabel,
       familyProductId: s.familyProductId,

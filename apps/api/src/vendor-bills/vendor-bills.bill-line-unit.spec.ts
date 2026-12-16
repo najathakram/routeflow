@@ -452,7 +452,8 @@ describe("SA-1224 MED-1 and MED-2", () => {
         [piece],
         [echo(piece, { packSize: 6, qty: 0.5, unitLabel: "6 Pieces" })],
       );
-      expect(res).toEqual(NOT_WHOLE);
+      // W-2213 P2: the labelled re-pack is a minted lot, refused before the whole-lot check.
+      expect(res).toEqual({ status: 400, code: undefined });
       expect(prisma.vendorBill.update).not.toHaveBeenCalled();
     });
 
@@ -482,13 +483,13 @@ describe("SA-1224 MED-1 and MED-2", () => {
       expect(updateRows(prisma)[0]).toMatchObject({ packSize: 6, unitLabel: null });
     });
 
-    it("R3: a labelled re-pack at qty 2 is stored as 6 Pieces, not 1 Piece", async () => {
+    it("R3: a labelled re-pack at qty 2 is 400 (W-2213 P2: an edit never mints a lot), writes nothing", async () => {
       const { res, prisma } = await edit(
         [piece],
         [echo(piece, { packSize: 6, qty: 2, unitLabel: "6 Pieces" })],
       );
-      expect(res).toBeNull();
-      expect(updateRows(prisma)[0]).toMatchObject({ packSize: 6, unitLabel: "6 Pieces" });
+      expect(res).toEqual({ status: 400, code: undefined });
+      expect(prisma.vendorBill.update).not.toHaveBeenCalled();
     });
 
     it("M3 control: a price-only edit keeps the stored label", async () => {
@@ -634,7 +635,8 @@ describe("SA-1207 P2b: a bill made from a purchase order keeps the whole-lot rul
         ],
       }),
     );
-    expect(res).toEqual({ status: 400, code: "LOT_QTY_NOT_WHOLE" });
+    // W-2213 P2: an edit never mints a lot, so the labelled re-pack is refused before the whole-lot check.
+    expect(res).toEqual({ status: 400, code: undefined });
     expect(prisma.vendorBill.update).not.toHaveBeenCalled();
   });
 });
