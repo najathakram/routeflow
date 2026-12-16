@@ -9,6 +9,7 @@
 - `apps/api/src/inventory/b562-repair/d2-runner.ts`: `open()`, `withTenantApp(tenantId, fn)`, `runD2Plan(args)`, `runD2Apply(args)`, `{planHashOf}`
 - `apps/api/src/inventory/bill-revert.ts`: `BILL_REVERTED_NOTE`, `billReceiptNote(billNumber)`, `billReversalNote(originalId, filedThroughLabel?)`, `billReversalTargetId(notes)`, `PO_REVERSAL_NOTE`, `BILL_VOID_SHORTFALL_NOTE`, `poReversalNote(originalId, filedThroughLabel?)`, `poReversalOf(row)`, `pairedReceiptIds(db, productId)`
 - `apps/api/src/inventory/cost-basis-duplicates.ts`: `COST_BASIS_UNIQUE_PRODUCT_CONSTRAINT`, `setCostDuplicateProduct()`, `assertUniqueCostBasisProducts(items)`, `UniqueCostBasisProducts(options?)`
+- `apps/api/src/inventory/cost-unit.ts`: `CostUnitDto`, `pieceCostForWrite(db, p)`
 - `apps/api/src/inventory/costing-method-policy.ts`: `RETIRED_COSTING_METHODS`, `isRetiredCostingMethod(method)`, `assertCostingMethodAllowed(method, stored?)`, `effectiveCostingMethod(method)`
 - `apps/api/src/inventory/costing.ts`: `COST_DP`, `costDecimal(n)`, `nextAverageCost(currentStock, currentAvg, qty, unitCost)`, `capitaliseIntoAverage(currentStock, currentAvg, value)`, `reverseAverageCost(currentStock, currentAvg, qty, unitCost)`, `interface LotLike`, `interface LotConsumptionPlan`, `planLotConsumption(lots, qty, fallbackUnitCost)`
 - `apps/api/src/inventory/dto/adjustment-reason.dto.ts`: `ADJUSTMENT_REASON_NOTE_MIN`, `ADJUSTMENT_REASON_NOTE_MAX`, `AdjustmentReasonDto`, `OptionalAdjustmentReasonDto`
