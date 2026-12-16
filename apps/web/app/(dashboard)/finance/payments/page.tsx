@@ -83,6 +83,32 @@ function SortIcon({ col, sortBy, sortDir }: { col: string; sortBy: string; sortD
 
 // ─── Record Payment Modal ──────────────────────────────────────────────────────
 
+/** A labelled amount input (the two money fields of the Record payment form). */
+function MoneyField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div>
+      <label className="mb-1.5 block text-sm font-medium text-navy">{label}</label>
+      <input
+        type="number"
+        step="0.01"
+        min="0"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="0.00"
+        className={fieldCls}
+      />
+    </div>
+  );
+}
+
 function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   const { toast } = useToast();
   const router = useRouter();
@@ -323,18 +349,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
               <p className="mt-1 text-xs text-navy/70">{PAYMENT_STATUS_COPY.customerLocked}</p>
             )}
           </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium text-navy">Amount received *</label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={totalAmount}
-              onChange={(e) => setTotalAmount(e.target.value)}
-              placeholder="0.00"
-              className={fieldCls}
-            />
-          </div>
+          <MoneyField label="Amount received *" value={totalAmount} onChange={setTotalAmount} />
           <div>
             <label className="mb-1.5 block text-sm font-medium text-navy">Payment date *</label>
             <input
@@ -374,18 +389,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
           hidden={!showMore}
           className="grid grid-cols-1 gap-4 sm:grid-cols-2"
         >
-          <div>
-            <label className="mb-1.5 block text-sm font-medium text-navy">Bank charges</label>
-            <input
-              type="number"
-              step="0.01"
-              min="0"
-              value={bankCharges}
-              onChange={(e) => setBankCharges(e.target.value)}
-              placeholder="0.00"
-              className={fieldCls}
-            />
-          </div>
+          <MoneyField label="Bank charges" value={bankCharges} onChange={setBankCharges} />
           <div>
             <label className="mb-1.5 block text-sm font-medium text-navy/60">
               {BANK_DATE_LABEL}
