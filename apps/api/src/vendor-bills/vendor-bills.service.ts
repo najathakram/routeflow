@@ -65,6 +65,7 @@ import { documentStockDate, type DocumentStockDate } from "../inventory/stock-wr
 import { qtyUsedSinceReceipt } from "../inventory/po-use-since-receipt";
 import { assertBillWithinPo, type BillLinePieces } from "./po-bill-match";
 import { assertPackSizeKnownOrLog } from "./pack-size-gate";
+import { lastBilledUnits } from "./last-bill-units";
 import { billLineUnit, roundMoney, toCents } from "@routeflow/pricing";
 import {
   billItemData,
@@ -535,6 +536,11 @@ export class VendorBillsService {
         missingProductIds: missing,
       });
     }
+  }
+
+  /** W-2213: the unit this supplier last billed each product in (received, non-void, non-lot lines). */
+  lastBilledUnits(supplierId: string, productIds: string[]) {
+    return lastBilledUnits(this.prisma, supplierId, productIds);
   }
 
   async create(dto: any, performedById?: string) {
