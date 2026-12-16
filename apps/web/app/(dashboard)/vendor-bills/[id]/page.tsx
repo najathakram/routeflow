@@ -52,6 +52,7 @@ import {
   type ReceiveVendorBillLine,
 } from "@/lib/api/vendor-bills";
 import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { SupplierSelect } from "@/components/SupplierSelect";
@@ -1044,7 +1045,11 @@ export default function VendorBillDetailPage() {
       setDuplicate(dup.duplicate);
       return;
     }
-    toast({ title: "Failed to update bill", description: genericToastCopy(err), variant: "error" });
+    ownedErrorToast(toast, err, () => ({
+      title: "Failed to update bill",
+      description: genericToastCopy(err),
+      variant: "error",
+    }));
   };
 
   const handleSaveNumber = (allowDuplicate = false) => {
