@@ -2,7 +2,8 @@
 
 import { API_ERROR_CODES, PREF } from "@routeflow/types";
 import * as React from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import * as SBF from "./_components/SupplierBillsFilter";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Plus,
@@ -982,23 +983,8 @@ function InventoryPurchasesTab() {
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("desc");
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
   // SA-1207 P2b: /vendor-bills?fromPo=<id> opens the bill form filled from that purchase order.
-  const searchParams = useSearchParams();
-  const fromPoId = searchParams.get("fromPo");
-  // W-2214 B: ?supplier=<id> shows one supplier's bills. A push, so Back restores the previous filter.
-  const supplierId = searchParams.get("supplier") ?? "";
-  const pathname = usePathname();
-  const { data: supplierList } = useInventorySuppliers();
-  const supplierOptions: Array<{ id: string; name: string }> = Array.isArray(supplierList)
-    ? supplierList
-    : [];
-  const setSupplier = (id: string) => {
-    const params = new URLSearchParams(window.location.search);
-    params.delete("page");
-    if (id) params.set("supplier", id);
-    else params.delete("supplier");
-    const qs = params.toString();
-    router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-  };
+  const fromPoId = useSearchParams().get("fromPo");
+  const { supplierId, setSupplier } = SBF.useSupplierFilter();
   const { data: fromPoData } = usePurchaseOrder(fromPoId);
   const fromPo = (fromPoId ? fromPoData : null) as PurchaseOrder | null;
   React.useEffect(() => {
@@ -1139,8 +1125,7 @@ function InventoryPurchasesTab() {
     }
   };
 
-  const { data, isLoading, isError } = useVendorBills({
-    supplierId: supplierId || undefined,
+  const { data, isLoading, isError } = SBF.useSupplierBills({
     status: statusFilter || undefined,
     search: debouncedSearch || undefined,
     dateFrom: dateFrom || undefined,
@@ -1155,12 +1140,8 @@ function InventoryPurchasesTab() {
   useClampPage(setPage, page, meta?.totalPages);
   const needsMappingCount = meta?.needsMappingCount ?? 0;
 
-  const { data: allData } = useVendorBills({ supplierId: supplierId || undefined, limit: 999 });
+  const { data: allData } = SBF.useSupplierBills({ limit: 999 });
   const all = allData?.data ?? [];
-  const supplierName =
-    supplierOptions.find((s) => s.id === supplierId)?.name ??
-    bills[0]?.supplier?.name ??
-    "Supplier";
 
   const today = useTenantToday();
   const kpis = React.useMemo(() => {
@@ -1432,23 +1413,7 @@ function InventoryPurchasesTab() {
           }
         >
           <div className="flex flex-col gap-2 md:contents">
-            <div className="flex flex-col gap-1 md:w-52">
-              <label
-                htmlFor="bills-supplier-filter"
-                className="text-xs font-medium text-navy/70 md:sr-only"
-              >
-                Supplier
-              </label>
-              <SupplierSelect
-                id="bills-supplier-filter"
-                value={supplierId}
-                onChange={setSupplier}
-                suppliers={supplierOptions}
-                placeholder="All suppliers"
-                hideCreate
-                className="h-11 md:h-10"
-              />
-            </div>
+            <SBF.SupplierFilterSelect />
             <div className="flex flex-col gap-1 md:contents">
               <label
                 htmlFor="bills-status-filter"
@@ -1533,27 +1498,7 @@ function InventoryPurchasesTab() {
         </FiltersDisclosure>
       </div>
 
-      {supplierId && (
-        <div data-supplier-chip className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="inline-flex min-w-0 items-center gap-1 rounded-full bg-surface-raised py-1 pl-3 pr-1 text-navy">
-            <span className="min-w-0 break-words">
-              Supplier: <span className="font-medium">{supplierName}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setSupplier("")}
-              aria-label="Remove supplier filter"
-              className="grid h-8 w-8 shrink-0 place-items-center rounded-full text-navy/70 hover:text-danger"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </span>
-          <Link href={`/suppliers/${supplierId}`} className="text-brand-600 hover:underline">
-            View supplier
-          </Link>
-        </div>
-      )}
-
+      <SBF.SupplierFilterChip fallbackName={bills[0]?.supplier?.name} />
       {/* Phone cards below md; the table takes over from md up. Loading, error and empty keep the
           table's own state rows at every width. Same balance rule and selection as the table. */}
       {!isLoading && !isError && bills.length > 0 && (
@@ -1695,8 +1640,7 @@ function InventoryPurchasesTab() {
                               setStatusFilter("");
                               setDateFrom("");
                               setDateTo("");
-                              if (supplierId) setSupplier("");
-                              else setPage(1);
+                              setSupplier("");
                             }}
                           >
                             Clear filters
@@ -1752,17 +1696,7 @@ function InventoryPurchasesTab() {
                           )}
                       </td>
                       <td className="px-4 py-3 font-medium text-navy">
-                        {bill.supplier?.id ? (
-                          <Link
-                            href={`/suppliers/${bill.supplier.id}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="hover:text-brand-600 hover:underline"
-                          >
-                            {bill.supplier.name}
-                          </Link>
-                        ) : (
-                          (bill.supplier?.name ?? "—")
-                        )}
+                        <SBF.SupplierNameLink supplier={bill.supplier} />
                       </td>
                       <td className="px-4 py-3 text-navy font-mono text-xs">
                         {(bill as any).purchaseOrder?.poNumber ?? "—"}
