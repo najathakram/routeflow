@@ -30,10 +30,13 @@ export function billLineUnit(item: {
   return { kind, factor: boxed ? pack : 1, label, boxed, stated: label !== null };
 }
 
+const round3 = (n: number): number =>
+  ((n < 0 ? -1 : 1) * Math.round(Number((Math.abs(n) * 1000).toFixed(4)))) / 1000;
+
 export interface BillLinePieceView {
   kind: BillLineUnitKind;
   factor: number;
-  /** Pieces received: qty x the line's own factor, 3 dp. */
+  /** Pieces received: qty (3 dp, as stored) x the line's own factor. */
   pieces: number;
   /** Cost of one piece, 4 dp; equals api `costDecimal(costDecimal(unitCost).div(factor))`. */
   pieceCost: number;
@@ -60,8 +63,9 @@ export function billLinePieceView(item: {
   return {
     kind,
     factor,
-    // 3 dp: the stored quantity scale; hides float noise such as 0.1 x 3.
-    pieces: Math.round(qty * factor * 1000) / 1000,
+    // Receipt reads qty from a 3 dp column: round qty first (half away from zero, as Postgres
+    // does), then multiply; the second round only hides float noise such as 0.1 x 3.
+    pieces: round3(round3(qty) * factor),
     // Receipt rounds the typed cost to 4 dp first, then divides (api costDecimal(costDecimal(u).div(f))).
     pieceCost: round4(round4(unitCost) / factor),
     lineTotal: roundMoney(qty * unitCost),

@@ -49,6 +49,24 @@ describe("web piece cost equals costDecimal", () => {
     expect(new Prisma.Decimal(web.pieces).equals(api.qty)).toBe(true);
   });
 
+  // Receipt reads qty from a Decimal(…,3) column: the api side gets the stored 3 dp qty.
+  it.each([
+    [0.0005, 12],
+    [1.2345, 7],
+    [0.1, 3],
+    [2.0004, 24],
+    [0.0014, 5],
+  ])("qty %s over a pack of %s is stored at 3 dp first", (qty, pack) => {
+    const stored = new Prisma.Decimal(qty).toDecimalPlaces(3, Prisma.Decimal.ROUND_HALF_UP);
+    const api = receiveDelta({ qty: stored.toNumber(), unitCost: 10, packSize: pack });
+    const web = billLinePieceView({ qty, unitCost: 10, packSize: pack });
+    expect(new Prisma.Decimal(web.pieces).equals(api.qty)).toBe(true);
+  });
+
+  it("qty 0.0005 over a pack of 12 is 0.012, not 0.006", () => {
+    expect(billLinePieceView({ qty: 0.0005, unitCost: 1, packSize: 12 }).pieces).toBe(0.012);
+  });
+
   it("double rounding is the receipt's: 5 dp costs", () => {
     expect(billLinePieceView({ qty: 1, unitCost: 0.00005, packSize: 2 }).pieceCost).toBe(0.0001);
     expect(billLinePieceView({ qty: 1, unitCost: 0.00026, packSize: 2 }).pieceCost).toBe(0.0002);
