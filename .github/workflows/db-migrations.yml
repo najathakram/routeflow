@@ -125,7 +125,7 @@ jobs:
   # and a built api anyway, and the runs are parallel, so it costs runner minutes, not wall time.
   # The check named "Replay migrations on a fresh database" is the `replay` fan-in job below.
   replay-shard:
-    name: Replay migrations shard ${{ matrix.shard }}/2
+    name: Replay migrations shard ${{ matrix.shard }}/${{ strategy.job-total }}
     if: github.event.pull_request.draft != true
     strategy:
       fail-fast: false
@@ -220,20 +220,23 @@ jobs:
         env:
           DATABASE_URL: postgresql://test:test@localhost:5432/routeflow_test
           RUN_DB_SPECS: ci
-          # jest --shard=<i>/2, read by apps/api/scripts/run-db-tests.mjs.
-          RF_DB_LANE_SHARD: ${{ matrix.shard }}/2
+          # jest --shard=<i>/<n>, read by apps/api/scripts/run-db-tests.mjs.
+          RF_DB_LANE_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           # W-723: a hung run is killed (whole process tree) at the ceiling, per shard. W-1348: 40 here and
           # 50 on the job (lane + setup). W-2205: one serial run passed 40 min (#5616 killed at 743/768), so the
           # lane is sharded in two; the ceiling stays as the hung-run guard and is not raised.
           RF_DB_LANE_TIMEOUT_MIN: 40
 
   # The required check. Passes only when both shards pass. A draft PR skips the shards, so this skips too
-  # (a skipped check is no verdict, as before: scripts/ci/master-green.mjs NO_VERDICT).
+  # (a skipped check is no verdict, as before: scripts/ci/master-green.mjs NO_VERDICT). `!cancelled()`, not
+  # `always()`: a run cancelled as superseded drops this check instead of posting a failure that holds the
+  # replacement run pending (the ci.yml Verify precedent, run 47039983845).
   replay:
     name: Replay migrations on a fresh database
     needs: [replay-shard]
-    if: always() && github.event.pull_request.draft != true
+    if: "!cancelled() && github.event.pull_request.draft != true"
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Every shard passed
         env:
