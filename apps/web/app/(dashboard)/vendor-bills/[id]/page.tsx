@@ -1427,7 +1427,18 @@ export default function VendorBillDetailPage() {
                   <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-navy/70">
                     Supplier
                   </p>
-                  <p className="text-sm font-semibold text-navy">{bill.supplier?.name ?? "—"}</p>
+                  <p className="text-sm font-semibold text-navy">
+                    {bill.supplier?.id ? (
+                      <Link
+                        href={`/suppliers/${bill.supplier.id}`}
+                        className="hover:text-brand-600 hover:underline"
+                      >
+                        {bill.supplier.name}
+                      </Link>
+                    ) : (
+                      "—"
+                    )}
+                  </p>
                   {bill.supplier?.contactName && (
                     <p className="text-sm text-navy/70">{bill.supplier.contactName}</p>
                   )}

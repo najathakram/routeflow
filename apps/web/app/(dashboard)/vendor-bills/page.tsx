@@ -3,6 +3,13 @@
 import { API_ERROR_CODES, PREF } from "@routeflow/types";
 import * as React from "react";
 import { useRouter, useSearchParams } from "next/navigation";
+import {
+  SupplierFilterChip,
+  SupplierFilterSelect,
+  SupplierNameLink,
+  useSupplierBills,
+  useSupplierFilter,
+} from "./_components/SupplierBillsFilter";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Plus,
@@ -89,38 +96,16 @@ import {
   useTenantTimeZone,
   useTenantToday,
 } from "@/lib/tenant-timezone";
-import { calendarDateFromIso } from "@/lib/calendar-date";
-import { daysPastDue } from "@/lib/days-past-due";
+import { billBalance, dueThisWeek, isOverdue } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
   paymentMethodLabel,
 } from "@/lib/payment-methods";
-import { DEFAULT_PACK_LABEL, addDays, billLineUnit, roundMoney } from "@routeflow/pricing";
+import { DEFAULT_PACK_LABEL, billLineUnit, roundMoney } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-// Both judge the due day on the business's day (`today`); unknown yet (zone loading) claims nothing.
-function isOverdue(bill: VendorBill, today: string | undefined) {
-  return (
-    !!today &&
-    bill.status !== "PAID" &&
-    bill.status !== "VOID" &&
-    daysPastDue(today, bill.dueDate) > 0
-  );
-}
-
-/** Remaining balance on a bill — arithmetic, never status (PARTIAL is overloaded). */
-function billBalance(bill: VendorBill) {
-  return Math.max(0, Number(bill.totalOwed ?? 0) - Number(bill.totalPaid ?? 0));
-}
-
-function dueThisWeek(bill: VendorBill, today: string | undefined) {
-  if (!today || bill.status === "PAID" || bill.status === "VOID") return false;
-  const due = calendarDateFromIso(bill.dueDate);
-  return !!due && due >= today && due <= addDays(today, 7);
-}
 
 // ─── Stat tile (Ledger idiom: overline · value · hint) ──────────────────────────
 
@@ -969,6 +954,7 @@ function InventoryPurchasesTab() {
   const [isCreateOpen, setIsCreateOpen] = React.useState(false);
   // SA-1207 P2b: /vendor-bills?fromPo=<id> opens the bill form filled from that purchase order.
   const fromPoId = useSearchParams().get("fromPo");
+  const { supplierId, setSupplier } = useSupplierFilter();
   const { data: fromPoData } = usePurchaseOrder(fromPoId);
   const fromPo = (fromPoId ? fromPoData : null) as PurchaseOrder | null;
   React.useEffect(() => {
@@ -1109,7 +1095,7 @@ function InventoryPurchasesTab() {
     }
   };
 
-  const { data, isLoading, isError } = useVendorBills({
+  const { data, isLoading, isError } = useSupplierBills({
     status: statusFilter || undefined,
     search: debouncedSearch || undefined,
     dateFrom: dateFrom || undefined,
@@ -1124,7 +1110,7 @@ function InventoryPurchasesTab() {
   useClampPage(setPage, page, meta?.totalPages);
   const needsMappingCount = meta?.needsMappingCount ?? 0;
 
-  const { data: allData } = useVendorBills({ limit: 999 });
+  const { data: allData } = useSupplierBills({ limit: 999 });
   const all = allData?.data ?? [];
 
   const today = useTenantToday();
@@ -1359,7 +1345,7 @@ function InventoryPurchasesTab() {
         />
         <FiltersDisclosure
           layout="contents"
-          count={activeFilterCount({ statusFilter, dateFrom, dateTo })}
+          count={activeFilterCount({ statusFilter, dateFrom, dateTo, supplierId })}
           toolbar={
             !isLoading && !isError && bills.length > 0 ? (
               <div className="flex min-w-0 flex-1 items-center gap-1.5 md:hidden">
@@ -1397,6 +1383,7 @@ function InventoryPurchasesTab() {
           }
         >
           <div className="flex flex-col gap-2 md:contents">
+            <SupplierFilterSelect />
             <div className="flex flex-col gap-1 md:contents">
               <label
                 htmlFor="bills-status-filter"
@@ -1481,6 +1468,7 @@ function InventoryPurchasesTab() {
         </FiltersDisclosure>
       </div>
 
+      <SupplierFilterChip fallbackName={bills[0]?.supplier?.name} />
       {/* Phone cards below md; the table takes over from md up. Loading, error and empty keep the
           table's own state rows at every width. Same balance rule and selection as the table. */}
       {!isLoading && !isError && bills.length > 0 && (
@@ -1608,7 +1596,7 @@ function InventoryPurchasesTab() {
               ) : bills.length === 0 ? (
                 <tr>
                   <td colSpan={11} className="p-0">
-                    {search || statusFilter || dateFrom || dateTo ? (
+                    {search || statusFilter || dateFrom || dateTo || supplierId ? (
                       <EmptyState
                         variant="data"
                         title="No matching bills"
@@ -1622,7 +1610,7 @@ function InventoryPurchasesTab() {
                               setStatusFilter("");
                               setDateFrom("");
                               setDateTo("");
-                              setPage(1);
+                              setSupplier("");
                             }}
                           >
                             Clear filters
@@ -1678,7 +1666,7 @@ function InventoryPurchasesTab() {
                           )}
                       </td>
                       <td className="px-4 py-3 font-medium text-navy">
-                        {bill.supplier?.name ?? "—"}
+                        <SupplierNameLink supplier={bill.supplier} />
                       </td>
                       <td className="px-4 py-3 text-navy font-mono text-xs">
                         {(bill as any).purchaseOrder?.poNumber ?? "—"}
