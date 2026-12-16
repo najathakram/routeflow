@@ -631,7 +631,10 @@ describe("ci-freshness-guard.mjs contract", () => {
     const doc0 = loadWorkflow();
     expect(doc0.jobs.e2e.needs).toBe("e2e-gate");
     expect(doc0.jobs.e2e.if).toBe("needs.e2e-gate.outputs.run == 'true'");
-    expect(doc0.jobs["e2e-gate"].outputs.run).toBe("${{ steps.freshness.outputs.run }}");
+    // W-2208: the once-per-sha step runs after freshness and its verdict wins; freshness is the fallback.
+    expect(doc0.jobs["e2e-gate"].outputs.run).toBe(
+      "${{ steps.once.outputs.run || steps.freshness.outputs.run }}",
+    );
     expect((raw.match(/steps\.freshness\.outputs\.run == 'true'/g) ?? []).length).toBe(0);
     // Exit 3 (superseded, no later run confirmed) must reach the job as a failure, not be
     // swallowed by the crash fallback that publishes run=true.
