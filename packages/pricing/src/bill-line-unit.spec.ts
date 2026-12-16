@@ -63,6 +63,20 @@ describe("billLinePieceView (W-2213 P1)", () => {
     });
   });
 
+  it("pieces carry no float noise, and bad input is 0 like roundMoney", () => {
+    expect(billLinePieceView({ qty: 0.1, unitCost: 1, packSize: 3 }).pieces).toBe(0.3);
+    expect(billLinePieceView({ qty: "abc", unitCost: 5, packSize: 2 })).toMatchObject({
+      pieces: 0,
+      pieceCost: 2.5,
+      lineTotal: 0,
+    });
+    expect(billLinePieceView({ qty: NaN, unitCost: "x", packSize: 2 })).toMatchObject({
+      pieces: 0,
+      pieceCost: 0,
+      lineTotal: 0,
+    });
+  });
+
   it("a lot converts at its own pack, and the total stays as typed (cents rounded)", () => {
     expect(
       billLinePieceView({ qty: "2", unitCost: "33.335", packSize: 7, unitLabel: "7 Pieces" }),

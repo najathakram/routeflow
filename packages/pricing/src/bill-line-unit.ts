@@ -33,9 +33,9 @@ export function billLineUnit(item: {
 export interface BillLinePieceView {
   kind: BillLineUnitKind;
   factor: number;
-  /** Pieces received: qty x the line's own factor. */
+  /** Pieces received: qty x the line's own factor, 3 dp. */
   pieces: number;
-  /** Cost of one piece, 4 dp (the stored cost scale); equals api `costDecimal(unitCost / factor)`. */
+  /** Cost of one piece, 4 dp; equals api `costDecimal(costDecimal(unitCost).div(factor))`. */
   pieceCost: number;
   /** The bill's money as typed: qty x unitCost in the line's unit, cents. */
   lineTotal: number;
@@ -53,13 +53,17 @@ export function billLinePieceView(item: {
   unitLabel?: string | null;
 }): BillLinePieceView {
   const { kind, factor } = billLineUnit(item);
-  const qty = Number(item.qty);
-  const unitCost = Number(item.unitCost);
+  // Bad input is 0, like roundMoney and round4.
+  const num = (v: number | string): number => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const qty = num(item.qty);
+  const unitCost = num(item.unitCost);
   return {
     kind,
     factor,
-    pieces: qty * factor,
-    pieceCost: round4(unitCost / factor),
+    // 3 dp: the stored quantity scale; hides float noise such as 0.1 x 3.
+    pieces: Math.round(qty * factor * 1000) / 1000,
+    // Receipt rounds the typed cost to 4 dp first, then divides (api costDecimal(costDecimal(u).div(f))).
+    pieceCost: round4(round4(unitCost) / factor),
     lineTotal: roundMoney(qty * unitCost),
   };
 }
