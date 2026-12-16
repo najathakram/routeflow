@@ -15,7 +15,10 @@ export function assertInvoiceDeletable(inv: {
   if (inv.status !== InvoiceStatus.DRAFT)
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_ISSUED_USE_VOID,
-      message: "This invoice has been issued, so it can't be deleted. Void it instead.",
+      message:
+        inv.status === InvoiceStatus.VOID
+          ? "This invoice is void and is kept for the record, so it can't be deleted."
+          : "This invoice has been issued, so it can't be deleted. Void it instead.",
     });
   if (inv.payments.length > 0) {
     // W-1503 H-3 R1 (Amendment 1): VOID rows count. A voided payment is an audit record and its FK is RESTRICT.

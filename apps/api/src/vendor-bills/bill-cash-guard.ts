@@ -50,8 +50,12 @@ export function billCashPaidRefusal(
     : null;
 }
 
-export const BILL_POSTED_USE_VOID_MESSAGE =
-  "This bill has been received or paid, so it can't be deleted. Void it instead.";
+/** An already-VOID bill is never told to "void it": it is void, and kept for the record. */
+export function billPostedUseVoidMessage(status: string): string {
+  return status === VendorBillStatus.VOID
+    ? "This bill is void and is kept for the record, so it can't be deleted."
+    : "This bill has been received or paid, so it can't be deleted. Void it instead.";
+}
 
 /**
  * W-1504 PR-6 R15 (owner Q-A): a bill that was ever posted is voided, never deleted. Posted = received, part-paid or paid,

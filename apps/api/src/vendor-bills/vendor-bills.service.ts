@@ -21,7 +21,7 @@ import {
   billsWithChargeRows,
 } from "./bill-charge-guard";
 import {
-  BILL_POSTED_USE_VOID_MESSAGE,
+  billPostedUseVoidMessage,
   billCashPaidRefusal,
   isCashBillPayment,
   isPostedBill,
@@ -3897,7 +3897,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       if (isPostedBill(bill)) {
         throw new ConflictException({
           code: API_ERROR_CODES.BILL_POSTED_USE_VOID,
-          message: BILL_POSTED_USE_VOID_MESSAGE,
+          message: billPostedUseVoidMessage(bill.status),
         });
       }
       // A DRAFT bill can legitimately carry auto-applied credit draws — give
@@ -3931,14 +3931,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       await lockBillRows(tx, this.prisma.getTenantId(), ids);
       const bills = await tx.vendorBill.findMany({
         where: { id: { in: ids } },
-        select: {
-          id: true,
-          status: true,
-          billNumber: true,
-          totalOwed: true,
-          totalPaid: true,
-          receivedDate: true,
-        },
+        select: { id: true, status: true, billNumber: true, receivedDate: true },
       });
       // W-1504 PR-6 R15: posted bills (received, part-paid, paid, or voided after a receipt) are skipped and named.
       const byStatus = bills.filter((b) => !isPostedBill(b));
@@ -3948,13 +3941,15 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         reason: string;
         code?: string;
         amount?: number;
+        status?: string;
       }[] = bills
         .filter((b) => !byStatus.includes(b))
         .map((b) => ({
           id: b.id,
           billNumber: b.billNumber,
-          reason: BILL_POSTED_USE_VOID_MESSAGE,
+          reason: billPostedUseVoidMessage(b.status),
           code: API_ERROR_CODES.BILL_POSTED_USE_VOID,
+          status: b.status,
         }));
       // B288: per-bill outcome, as for status — a bill carrying CASH payments is skipped (BILL_HAS_PAYMENTS +
       // amount), the rest of the batch still goes. Decided under the row locks, before any write.

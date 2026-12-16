@@ -151,11 +151,19 @@ function files(dir: string): string[] {
 }
 
 describe("posted-record delete inventory (W-1504 R14)", () => {
-  const found: Record<string, Record<string, number>> = {};
-  for (const f of files(SRC)) {
-    const hits = scan(fs.readFileSync(f, "utf8"));
-    if (Object.keys(hits).length) found[path.relative(SRC, f).split(path.sep).join("/")] = hits;
-  }
+  /** The inventory of a set of files (relative path -> source): the one function the real test and the probe both use. */
+  const inventoryOf = (sources: Record<string, string>) => {
+    const out: Record<string, Record<string, number>> = {};
+    for (const [rel, src] of Object.entries(sources)) {
+      const hits = scan(src);
+      if (Object.keys(hits).length) out[rel] = hits;
+    }
+    return out;
+  };
+  const sources: Record<string, string> = {};
+  for (const f of files(SRC))
+    sources[path.relative(SRC, f).split(path.sep).join("/")] = fs.readFileSync(f, "utf8");
+  const found = inventoryOf(sources);
   const expected = Object.fromEntries(
     Object.entries(INVENTORY).map(([f, es]) => [
       f,
@@ -199,8 +207,11 @@ describe("posted-record delete inventory (W-1504 R14)", () => {
     expect(scan(code)).toEqual(want);
   });
 
-  it("probe: a fixture with tx.creditNote.delete( would fail the inventory (watched red once)", () => {
-    const withRogue = { ...found, "credit-notes/rogue.ts": scan("tx.creditNote.delete({});") };
-    expect(withRogue).not.toEqual(expected);
+  it("probe: an unguarded delete dropped into a new file, or into a listed file, makes the inventory differ", () => {
+    expect(inventoryOf(sources)).toEqual(expected); // the control: the real sources match
+    const rogue = "\nawait tx.creditNote.delete({ where: { id } });\n";
+    expect(inventoryOf({ ...sources, "credit-notes/rogue.ts": rogue })).not.toEqual(expected);
+    const listed = "invoices/invoices.service.ts";
+    expect(inventoryOf({ ...sources, [listed]: sources[listed] + rogue })).not.toEqual(expected);
   });
 });

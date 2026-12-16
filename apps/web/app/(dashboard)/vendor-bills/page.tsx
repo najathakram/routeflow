@@ -1045,12 +1045,18 @@ function InventoryPurchasesTab() {
       const skippedFor = (code: string) => result.skipped.filter((b) => b.code === code).length;
       const skippedForCash = skippedFor(API_ERROR_CODES.BILL_HAS_PAYMENTS);
       const skippedForCharges = skippedFor(API_ERROR_CODES.BILL_HAS_PO_CHARGES);
-      const skippedForStatus = result.skipped.length - skippedForCash - skippedForCharges;
-      const skippedForPosted = skippedFor(API_ERROR_CODES.BILL_POSTED_USE_VOID); // W-1504 PR-6: void it instead
+      // W-1504 PR-6: a posted bill is voided instead; one that is already void is kept for the record (never told "void").
+      const skippedForVoid = result.skipped.filter(
+        (b) => b.code === API_ERROR_CODES.BILL_POSTED_USE_VOID && b.status === "VOID",
+      ).length;
+      const skippedForPosted = skippedFor(API_ERROR_CODES.BILL_POSTED_USE_VOID) - skippedForVoid;
+      const skippedForStatus =
+        result.skipped.length - skippedForCash - skippedForCharges - skippedForVoid;
       const skipReasons = [
         skippedForCash > 0 ? "has payments" : null,
         skippedForCharges > 0 ? "backs PO charges" : null,
         skippedForStatus > 0 ? "received/paid" : null,
+        skippedForVoid > 0 ? "already void" : null,
       ]
         .filter(Boolean)
         .join(", ");
@@ -1065,6 +1071,7 @@ function InventoryPurchasesTab() {
             skippedForPosted > 0
               ? "Received or paid bills are voided, not deleted. Open each one and use Void."
               : null,
+            skippedForVoid > 0 ? "Void bills are kept for the record and cannot be deleted." : null,
             skippedForCharges > 0
               ? "Some bills back purchase order charges and cannot be deleted. Void the charges, then void the bill; a voided bill is kept for the record."
               : null,

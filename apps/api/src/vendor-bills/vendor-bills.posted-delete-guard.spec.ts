@@ -124,6 +124,23 @@ describe("W-1504 PR-6: posted supplier bills are voided, not deleted", () => {
     });
   });
 
+  it("an already-VOID bill is told it is kept for the record, never to void it (single and bulk)", async () => {
+    seed(bill({ status: "VOID" }));
+    const err: any = await service.delete("bill-1").catch((e) => e);
+    expect(err.getResponse().message).toBe(
+      "This bill is void and is kept for the record, so it can't be deleted.",
+    );
+    const result: any = await service.bulkDelete(["bill-1"]);
+    expect(result.skipped[0]).toMatchObject({ status: "VOID" });
+    expect(result.skipped[0].reason).not.toMatch(/void it/i);
+  });
+
+  it("a RECEIVED bill is still told to void it", async () => {
+    seed(bill({ status: "RECEIVED" }));
+    const err: any = await service.delete("bill-1").catch((e) => e);
+    expect(err.getResponse().message).toContain("Void it instead.");
+  });
+
   it("a DRAFT bill still deletes", async () => {
     seed(bill({ status: "DRAFT", receivedDate: null }));
     await expect(service.delete("bill-1")).resolves.toEqual({ success: true });

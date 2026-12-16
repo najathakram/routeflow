@@ -97,6 +97,17 @@ describe("deleteInvoice: refuses a cash-refunded sale before any write", () => {
     expect(prisma.invoice.delete).toHaveBeenCalledTimes(1);
   });
 
+  it("an already-VOID invoice is told it is kept for the record; a SENT one is told to void it", async () => {
+    prisma.invoice.findUnique.mockResolvedValue({ ...inv, status: "VOID" });
+    const voided: any = await run().catch((e) => e);
+    expect(voided.getResponse().message).toBe(
+      "This invoice is void and is kept for the record, so it can't be deleted.",
+    );
+    prisma.invoice.findUnique.mockResolvedValue({ ...inv, status: "SENT" });
+    const sent: any = await run().catch((e) => e);
+    expect(sent.getResponse().message).toContain("Void it instead.");
+  });
+
   // W-1504 PR-6 R15 (owner Q-A, 2026-12-16): an issued invoice is voided, never deleted.
   it.each(["SENT", "VIEWED", "OVERDUE", "PARTIAL", "PAID", "VOID", "WRITTEN_OFF"])(
     "409 INVOICE_ISSUED_USE_VOID for a %s invoice; nothing is written",
