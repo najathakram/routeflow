@@ -75,5 +75,6 @@ describe("Supplier bills: one supplier's bills (W-2214 B)", () => {
     mockQuery = "supplier=nope";
     renderWithProviders(<ExpensesPage />);
     expect(screen.getByText("No matching bills")).toBeInTheDocument();
+    expect(screen.getByText("Unknown supplier")).toBeInTheDocument();
   });
 });

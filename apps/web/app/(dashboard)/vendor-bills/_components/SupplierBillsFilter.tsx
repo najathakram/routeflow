@@ -60,7 +60,11 @@ export function SupplierFilterSelect() {
 export function SupplierFilterChip({ fallbackName }: { fallbackName?: string }) {
   const { supplierId, setSupplier, options } = useSupplierFilter();
   if (!supplierId) return null;
-  const name = options.find((s) => s.id === supplierId)?.name ?? fallbackName ?? "Supplier";
+  // A bad id has no name anywhere (list empty, supplier list loaded): say so, not "Supplier: Supplier".
+  const name =
+    options.find((s) => s.id === supplierId)?.name ??
+    fallbackName ??
+    (options.length > 0 ? "Unknown supplier" : "…");
   return (
     <div data-supplier-chip className="flex flex-wrap items-center gap-2 text-sm">
       <span className="inline-flex min-w-0 items-center gap-1 rounded-full bg-surface-raised py-1 pl-3 pr-1 text-navy">

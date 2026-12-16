@@ -445,13 +445,10 @@ function SupplierDetailPageInner() {
 
   const bills: VendorBill[] = billsResult?.data ?? [];
   const billCount = billsResult?.meta?.total ?? bills.length;
-  const totalOwed =
-    statement?.totalOwed ??
-    bills.filter((b) => b.status !== "VOID").reduce((s, b) => s + Number(b.totalOwed), 0);
-  const totalPaid =
-    statement?.totalPaid ??
-    bills.filter((b) => b.status !== "VOID").reduce((s, b) => s + Number(b.totalPaid), 0);
-  const outstanding = statement?.outstanding ?? Math.max(0, totalOwed - totalPaid);
+  // The statement covers every bill; no fallback over the loaded rows (B1677).
+  const totalOwed = statement?.totalOwed ?? 0;
+  const totalPaid = statement?.totalPaid ?? 0;
+  const outstanding = statement?.outstanding ?? 0;
 
   const handleSave = async (data: Partial<Supplier>) => {
     try {

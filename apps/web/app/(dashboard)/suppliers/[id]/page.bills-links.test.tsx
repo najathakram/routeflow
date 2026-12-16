@@ -42,16 +42,19 @@ jest.mock("@/lib/api/vendor-bills", () => ({
     return { data: { data: [bill], meta: { total: 120, page: 1, limit: 50, totalPages: 3 } } };
   },
 }));
+let mockStatementLoading = false;
 jest.mock("@/lib/api/supplier-payments", () => ({
   useSupplierStatement: () => ({
-    data: {
-      supplierId: "s1",
-      timeline: [],
-      totalOwed: 9999,
-      totalPaid: 8764.5,
-      outstanding: 1234.5,
-      creditBalance: 0,
-    },
+    data: mockStatementLoading
+      ? undefined
+      : {
+          supplierId: "s1",
+          timeline: [],
+          totalOwed: 9999,
+          totalPaid: 8764.5,
+          outstanding: 1234.5,
+          creditBalance: 0,
+        },
   }),
 }));
 
@@ -73,5 +76,18 @@ describe("W-2214 B supplier page bills", () => {
     expect(screen.getAllByText("$1,234.50").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText("$9,999.00")).toBeInTheDocument();
     expect(screen.getByText("37 open bills")).toBeInTheDocument();
+  });
+
+  it("B1677: while the statement loads (120 bills, 1 row read) the header shows no 50-row sum", () => {
+    mockStatementLoading = true;
+    try {
+      renderWithProviders(<SupplierDetailPage />);
+      const card = (label: string) => screen.getByText(label).closest("div.rounded-xl");
+      expect(card("Total billed")).toHaveTextContent("—");
+      expect(card("Total paid")).toHaveTextContent("—");
+      expect(card("Outstanding")).toHaveTextContent("—");
+    } finally {
+      mockStatementLoading = false;
+    }
   });
 });
