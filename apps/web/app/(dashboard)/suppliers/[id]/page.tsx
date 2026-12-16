@@ -819,7 +819,7 @@ function SupplierDetailPageInner() {
             <span className="text-navy/70">
               Outstanding:{" "}
               <span className="font-semibold text-warning">
-                {fmt(statement?.outstanding ?? outstanding)}
+                {statement ? fmt(statement.outstanding) : "—"}
               </span>
             </span>
             {(statement?.creditBalance ?? 0) > 0 && (

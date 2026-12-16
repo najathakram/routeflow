@@ -86,6 +86,8 @@ describe("W-2214 B supplier page bills", () => {
       expect(card("Total billed")).toHaveTextContent("—");
       expect(card("Total paid")).toHaveTextContent("—");
       expect(card("Outstanding")).toHaveTextContent("—");
+      // Account activity header: no $0.00 before the statement arrives.
+      expect(screen.getByText(/^Outstanding:/)).toHaveTextContent("Outstanding: —");
     } finally {
       mockStatementLoading = false;
     }
