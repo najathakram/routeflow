@@ -163,7 +163,9 @@ test.describe("Critical Paths — Money Math & Core Integrity", () => {
 
   // ── Invoice detail: total = subtotal + tax ────────────────────────────────
 
-  test("CP-03 invoice detail — total equals subtotal + tax (within $0.01)", async ({ page }) => {
+  test("CP-03 invoice detail — total equals subtotal + tax (within $0.01) @smoke", async ({
+    page,
+  }) => {
     await page.goto("/invoices");
 
     // Target a real DATA row (one carrying a $ amount), not a loading skeleton

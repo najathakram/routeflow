@@ -153,6 +153,10 @@ on:
         type: choice
         options: [hosted, self-hosted, self-hosted-lanes]
         default: hosted
+      full:
+        description: "Run the FULL Playwright suite against the live site (W-2208). Off by default: a dispatch runs the @smoke subset like a deploy does."
+        type: boolean
+        default: false
 
 # PR runs group per-ref (a new push cancels the stale run). Deploy-driven runs
 # group per DEPLOYED SHA with cancellation OFF — `github.ref` is empty/constant
@@ -726,7 +730,8 @@ jobs:
       github.event_name == 'repository_dispatch' ||
       (github.event_name == 'workflow_dispatch' && !startsWith(inputs.runner, 'self-hosted'))
     outputs:
-      run: ${{ steps.freshness.outputs.run }}
+      # `once` is empty when its step is skipped (not a deployment_status run, or already not running), so `||` falls back to the guard's answer.
+      run: ${{ steps.once.outputs.run || steps.freshness.outputs.run }}
       reason: ${{ steps.freshness.outputs.reason }}
     steps:
       # A minimal, unconditional checkout — just `scripts/` — so the freshness
@@ -800,6 +805,19 @@ jobs:
             echo "::warning::freshness guard crashed (exit $rc) — proceeding rather than skipping"
             echo "run=true" >> "$GITHUB_OUTPUT"
           }
+
+      # W-2208: ONE after-deploy run per merge commit. Railway posts a `success` per service (api, web,
+      # mobile, root) plus echoes, so a sha used to start several full suites against production (27 runs
+      # on 2026-12-15 = about 17 GB of egress and a hit spend limit). The lowest run id of the sha tests it;
+      # the others skip here. Only a deployment_status run that survived the guard above gets this far.
+      - name: One E2E run per sha
+        id: once
+        if: github.event_name == 'deployment_status' && steps.freshness.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_SHA: ${{ github.event.deployment.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/ci/e2e-once-per-sha.mjs
 
   e2e:
     name: E2E (Playwright)
@@ -1122,8 +1140,13 @@ jobs:
       - name: Run Playwright tests
         working-directory: apps/web
         timeout-minutes: 40
-        run: npx playwright test --global-timeout=2280000
+        run: npx playwright test $E2E_GREP --global-timeout=2280000
         env:
+          # W-2208 (owner 12-15, "Smoke per deploy, full nightly"): a deploy runs only the @smoke titles
+          # (sign-in via the setup project, login pages, dashboard, orders, customers, products, invoices,
+          # one invoice view, logout: ~10 tests). The full suite runs in nightly.yml, or here on a manual
+          # dispatch with full=true. Smoke is the default for every other trigger.
+          E2E_GREP: ${{ (github.event_name != 'workflow_dispatch' || !inputs.full) && '--grep @smoke' || '' }}
           # P6: app health only. The marketing-site projects run nightly in e2e-marketing-nightly.yml
           # (apps/web/lib/e2e-suites.ts; scripts/ci/e2e-suites.test.mjs pins both sides).
           E2E_SUITE: app

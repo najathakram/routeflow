@@ -73,7 +73,7 @@ test.describe("T5 — desktop (1280x800) auth chrome, copy and labels (R6 R7 R10
     });
   }
 
-  test("T5b — /login labels resolve: Workspace, Username or email, Password, Sign in", async ({
+  test("T5b — /login labels resolve: Workspace, Username or email, Password, Sign in @smoke", async ({
     page,
   }) => {
     await page.goto("/login");
@@ -86,7 +86,7 @@ test.describe("T5 — desktop (1280x800) auth chrome, copy and labels (R6 R7 R10
     await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
   });
 
-  test("T5b — /buyer/login labels resolve: Email, Password, Sign in", async ({ page }) => {
+  test("T5b — /buyer/login labels resolve: Email, Password, Sign in @smoke", async ({ page }) => {
     await page.goto("/buyer/login");
     await expect(page.getByLabel("Email")).toBeVisible();
     await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
