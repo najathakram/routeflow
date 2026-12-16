@@ -34,6 +34,8 @@ import {
   useMoveVendorBillPaymentToCredit,
   isMovableBillPayment,
   useUpdateVendorBill,
+  getDuplicateVendorBillError,
+  type DuplicateVendorBillInfo,
   useSaveProductMapping,
   getUnlinkedItemsError,
   type UnlinkedItemsError,
@@ -49,6 +51,8 @@ import {
   type CreateVendorBillItem,
   type ReceiveVendorBillLine,
 } from "@/lib/api/vendor-bills";
+import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { SupplierSelect } from "@/components/SupplierSelect";
@@ -819,6 +823,10 @@ export default function VendorBillDetailPage() {
   const [editBillDate, setEditBillDate] = React.useState("");
   const [editDueDate, setEditDueDate] = React.useState("");
   const [editNotes, setEditNotes] = React.useState("");
+  // W-2214: the supplier's invoice no. — edited with the rest on a DRAFT, on its own once posted.
+  const [editInvoiceNo, setEditInvoiceNo] = React.useState("");
+  const [isEditingNumber, setIsEditingNumber] = React.useState(false);
+  const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
   const [editItems, setEditItems] = React.useState<EditLineItemRow[]>([]);
 
   React.useEffect(() => {
@@ -832,6 +840,8 @@ export default function VendorBillDetailPage() {
     setEditBillDate(bill.billDate ? bill.billDate.slice(0, 10) : "");
     setEditDueDate(bill.dueDate ? bill.dueDate.slice(0, 10) : "");
     setEditNotes(bill.notes ?? "");
+    setEditInvoiceNo(bill.supplierInvoiceNumber ?? "");
+    setDuplicate(null);
     setEditItems(
       (bill.items ?? []).map((item) => ({
         id: item.id,
@@ -1028,7 +1038,49 @@ export default function VendorBillDetailPage() {
     );
   };
 
-  const handleSaveEdit = () => {
+  // The duplicate 409 is recoverable on the page (open that bill, or save anyway); other errors toast.
+  const onNumberError = (err: any) => {
+    const dup = getDuplicateVendorBillError(err);
+    if (dup) {
+      setDuplicate(dup.duplicate);
+      return;
+    }
+    ownedErrorToast(toast, err, () => ({
+      title: "Failed to update bill",
+      description: genericToastCopy(err),
+      variant: "error",
+    }));
+  };
+
+  const handleSaveNumber = (allowDuplicate = false) => {
+    const typed = editInvoiceNo.trim();
+    // Nothing changed: close without a request or a "saved" toast.
+    if (typed === (bill.supplierInvoiceNumber ?? "")) {
+      setIsEditingNumber(false);
+      setDuplicate(null);
+      return;
+    }
+    updateBill.mutate(
+      {
+        id: bill.id,
+        supplierInvoiceNumber: editInvoiceNo.trim(),
+        ...(allowDuplicate ? { allowDuplicate: true } : {}),
+      },
+      {
+        onSuccess: (saved) => {
+          setIsEditingNumber(false);
+          setDuplicate(null);
+          // A number that only lives in Notes can't be cleared here: the bill still shows it, so say nothing.
+          if ((saved?.supplierInvoiceNumber ?? "") === typed.toUpperCase().replace(/\s+/g, "")) {
+            toast({ title: "Supplier's invoice no. saved", variant: "success" });
+          }
+        },
+        onError: onNumberError,
+      },
+    );
+  };
+
+  const handleSaveEdit = (allowDuplicate = false) => {
     // Nothing is sent while a saved line has no cost: a blank is never booked as 0.
     if (editItems.some(costMissing)) {
       setCostRequired(true);
@@ -1060,6 +1112,8 @@ export default function VendorBillDetailPage() {
         billDate: editBillDate || undefined,
         dueDate: editDueDate || undefined,
         notes: editNotes.trim() || undefined,
+        supplierInvoiceNumber: editInvoiceNo.trim(),
+        ...(allowDuplicate ? { allowDuplicate: true } : {}),
         // B292: a header-only bill with no added line leaves `items` out (an empty list is refused).
         ...editItemsField(items, (bill.items ?? []).length),
       },
@@ -1069,6 +1123,7 @@ export default function VendorBillDetailPage() {
           toast({ title: "Bill updated", variant: "success" });
         },
         onError: (err: any) => {
+          if (getDuplicateVendorBillError(err)) return onNumberError(err);
           // B469: a negative-cost (discount/deposit) line is allowed, but the
           // bill as a whole still can't net negative — surface that specific
           // server refusal in plain language instead of its raw message.
@@ -1199,7 +1254,7 @@ export default function VendorBillDetailPage() {
               <Button
                 size="sm"
                 leftIcon={<Save className="h-4 w-4" />}
-                onClick={handleSaveEdit}
+                onClick={() => handleSaveEdit()}
                 loading={updateBill.isPending}
               >
                 Save changes
@@ -1278,21 +1333,55 @@ export default function VendorBillDetailPage() {
         {/* ── Bill detail (2/3) ── */}
         <div className="space-y-5 lg:col-span-2">
           <Card>
+            {duplicate && (
+              <div className="mb-4">
+                <DuplicateBillBanner
+                  duplicate={duplicate}
+                  disabled={updateBill.isPending}
+                  invoiceNumber={editInvoiceNo}
+                  actionLabel="Save anyway"
+                  onCreateAnyway={() => (isEditing ? handleSaveEdit(true) : handleSaveNumber(true))}
+                />
+              </div>
+            )}
             {/* Supplier info & dates — view or edit mode */}
             {isEditing ? (
               <div className="mb-6 space-y-4">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-navy/70">
-                      Supplier
-                    </label>
-                    <SupplierSelect
-                      value={editSupplierId}
-                      onChange={setEditSupplierId}
-                      suppliers={suppliers}
-                      placeholder="Select supplier…"
-                      className="h-10"
-                    />
+                  <div className="space-y-4">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-navy/70">
+                        Supplier
+                      </label>
+                      <SupplierSelect
+                        value={editSupplierId}
+                        onChange={setEditSupplierId}
+                        suppliers={suppliers}
+                        placeholder="Select supplier…"
+                        className="h-10"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="bill-edit-supplier-invoice-no"
+                        className="mb-1 block text-xs font-semibold uppercase tracking-wider text-navy/70"
+                      >
+                        Supplier&apos;s invoice no.
+                      </label>
+                      <input
+                        id="bill-edit-supplier-invoice-no"
+                        type="text"
+                        value={editInvoiceNo}
+                        onChange={(e) => {
+                          setEditInvoiceNo(e.target.value);
+                          setDuplicate(null);
+                        }}
+                        className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+                      />
+                      <p className="mt-1 text-xs normal-case text-navy/60">
+                        The number printed on their invoice
+                      </p>
+                    </div>
                   </div>
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <div>
@@ -1345,6 +1434,60 @@ export default function VendorBillDetailPage() {
                   {bill.supplier?.address && (
                     <p className="mt-1 text-xs text-navy/70 whitespace-pre-line">
                       {bill.supplier.address}
+                    </p>
+                  )}
+                  {/* W-2214: the number printed on the supplier's invoice; editable on its own once posted. */}
+                  {isEditingNumber ? (
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <label htmlFor="bill-number-inline" className="sr-only">
+                        Supplier&apos;s invoice no.
+                      </label>
+                      <input
+                        id="bill-number-inline"
+                        type="text"
+                        value={editInvoiceNo}
+                        onChange={(e) => {
+                          setEditInvoiceNo(e.target.value);
+                          setDuplicate(null);
+                        }}
+                        className="h-9 w-44 rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
+                      />
+                      <Button
+                        size="sm"
+                        onClick={() => handleSaveNumber()}
+                        loading={updateBill.isPending}
+                      >
+                        Save
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={updateBill.isPending}
+                        onClick={() => {
+                          setIsEditingNumber(false);
+                          setDuplicate(null);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="mt-3 text-sm text-navy/70">
+                      <span className="font-medium text-navy">Supplier&apos;s invoice no.:</span>{" "}
+                      {bill.supplierInvoiceNumber || "—"}
+                      {status !== "DRAFT" && status !== "VOID" && (
+                        <button
+                          type="button"
+                          className="ml-2 text-xs font-medium text-brand-600 hover:underline"
+                          onClick={() => {
+                            setEditInvoiceNo(bill.supplierInvoiceNumber ?? "");
+                            setDuplicate(null);
+                            setIsEditingNumber(true);
+                          }}
+                        >
+                          Edit
+                        </button>
+                      )}
                     </p>
                   )}
                 </div>

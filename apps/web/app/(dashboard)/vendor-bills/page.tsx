@@ -9,7 +9,6 @@ import {
   Eye,
   Calendar,
   X,
-  AlertCircle,
   Loader2,
   FileText,
   Trash2,
@@ -38,6 +37,7 @@ import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import {
   useVendorBills,
   useCreateVendorBill,
+  useCheckVendorBillDuplicate,
   useBulkDeleteVendorBills,
   getDuplicateVendorBillError,
   type VendorBill,
@@ -58,6 +58,7 @@ import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
+import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts } from "@/lib/api/products";
@@ -254,80 +255,6 @@ const emptyLineItem = (): LineItemRow => ({
   unitCost: "",
 });
 
-// ─── Duplicate bill banner ────────────────────────────────────────────────────
-
-/**
- * Shown when `POST /vendor-bills` answers 409 DUPLICATE_VENDOR_BILL. Two shapes,
- * because the recovery differs: a DRAFT match is resumable (finish that bill), an
- * already-received match is not (a second one would double stock). Mirrors the
- * banner in ScanInvoiceModal so both entry points read the same.
- */
-function DuplicateBillBanner({
-  duplicate,
-  disabled,
-  onCreateAnyway,
-}: {
-  duplicate: DuplicateVendorBillInfo;
-  disabled?: boolean;
-  onCreateAnyway: () => void;
-}) {
-  const resumable = duplicate.resumable;
-  const seenOn = duplicate.receivedDate ?? duplicate.billDate;
-  return (
-    <div
-      className={cn(
-        "flex items-start gap-2 rounded-lg border p-2.5",
-        resumable ? "border-amber-200 bg-amber-50" : "border-danger/30 bg-danger-bg",
-      )}
-      data-testid="duplicate-banner"
-    >
-      <AlertCircle
-        className={cn("mt-0.5 h-4 w-4 shrink-0", resumable ? "text-amber-600" : "text-danger")}
-      />
-      <div className="min-w-0 flex-1">
-        <p className={cn("text-xs", resumable ? "text-amber-800" : "text-danger")}>
-          {resumable ? (
-            <>
-              <span className="font-semibold">
-                A draft bill for this invoice already exists — {duplicate.billNumber},{" "}
-                {fmt(duplicate.totalOwed)}.
-              </span>{" "}
-              Finish that one instead of creating a second bill.
-            </>
-          ) : (
-            <>
-              <span className="font-semibold">
-                Already recorded as {duplicate.billNumber}
-                {seenOn ? ` on ${fmtCalendarDate(seenOn)}` : ""}.
-              </span>{" "}
-              Creating it again would double stock and the amount owed.
-            </>
-          )}
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <a
-            href={`/vendor-bills/${duplicate.billId}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1.5 rounded-lg border border-surface-border bg-white px-2.5 py-1 text-xs font-medium text-navy transition-colors hover:border-brand-300 hover:text-brand-600"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            View existing bill
-          </a>
-          <button
-            type="button"
-            onClick={onCreateAnyway}
-            disabled={disabled}
-            className="rounded-lg border border-surface-border bg-white px-2.5 py-1 text-xs font-medium text-navy transition-colors hover:border-brand-300 hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Create anyway
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ─── Create Bill Modal ────────────────────────────────────────────────────────
 
 function CreateBillModal({
@@ -342,6 +269,7 @@ function CreateBillModal({
 }) {
   const { toast } = useToast();
   const createBill = useCreateVendorBill();
+  const checkDuplicate = useCheckVendorBillDuplicate();
   const { data: prefs } = usePreferences();
   const savePrefs = useSavePreferences();
 
@@ -362,6 +290,8 @@ function CreateBillModal({
   // re-picking the same supplier doesn't clobber a term the operator changed.
   const seededSupplierRef = React.useRef<string | null>(null);
   const [notes, setNotes] = React.useState("");
+  // W-2214: the number printed on the supplier's invoice (optional; the server normalizes it).
+  const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
   const [lineItems, setLineItems] = React.useState<LineItemRow[]>([emptyLineItem()]);
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   // The bill the server matched this one against (409). Cleared on every submit so
@@ -446,6 +376,7 @@ function CreateBillModal({
       dueDateEditedRef.current = false;
       seededSupplierRef.current = null;
       setNotes("");
+      setSupplierInvoiceNumber("");
       setLineItems([emptyLineItem()]);
       setErrors({});
       setDuplicate(null);
@@ -572,6 +503,7 @@ function CreateBillModal({
         termsLabel: termsLabel || undefined,
         items,
         notes: notes.trim() || undefined,
+        supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
       },
       {
@@ -615,6 +547,27 @@ function CreateBillModal({
             description: (Array.isArray(raw) ? raw.join(" ") : raw) || "Please try again.",
             variant: "error",
           });
+        },
+      },
+    );
+  }
+
+  // W-2214: show a duplicate before 40-60 lines are typed. A hint only; the save stays the authority.
+  const currentRef = React.useRef({ supplierId, number: supplierInvoiceNumber });
+  currentRef.current = { supplierId, number: supplierInvoiceNumber };
+  function precheckSupplierInvoiceNumber(forSupplier = supplierId) {
+    const number = supplierInvoiceNumber.trim();
+    if (!number || !forSupplier) return;
+    checkDuplicate.mutate(
+      { supplierId: forSupplier, supplierInvoiceNumber: number },
+      {
+        // A reply for what was typed or picked before the latest change is stale: drop it.
+        onSuccess: (r) => {
+          if (
+            currentRef.current.supplierId === forSupplier &&
+            currentRef.current.number.trim() === number
+          )
+            setDuplicate(r.duplicate);
         },
       },
     );
@@ -683,7 +636,13 @@ function CreateBillModal({
             <DuplicateBillBanner
               duplicate={duplicate}
               disabled={createBill.isPending}
-              onCreateAnyway={() => postBill(true)}
+              invoiceNumber={supplierInvoiceNumber}
+              onCreateAnyway={() => {
+                // The blur pre-check can show this banner before the form is complete.
+                const errs = validate();
+                setErrors(errs);
+                if (Object.keys(errs).length === 0) postBill(true);
+              }}
             />
           )}
           {poRefusal && (
@@ -721,17 +680,44 @@ function CreateBillModal({
               className="flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
             />
           </div>
-          <div>
-            <label className="mb-1.5 block text-sm font-medium text-navy/80">Supplier</label>
-            <SupplierSelect
-              value={supplierId}
-              onChange={setSupplierId}
-              disabled={!!fromPo}
-              suppliers={suppliers}
-              placeholder="Select supplier…"
-              className={cn("h-10", errors.supplierId ? "border-danger" : undefined)}
-            />
-            {errors.supplierId && <p className="mt-1 text-xs text-danger">{errors.supplierId}</p>}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-navy/80">Supplier</label>
+              <SupplierSelect
+                value={supplierId}
+                onChange={(id: string) => {
+                  setSupplierId(id);
+                  setDuplicate(null);
+                  precheckSupplierInvoiceNumber(id);
+                }}
+                disabled={!!fromPo}
+                suppliers={suppliers}
+                placeholder="Select supplier…"
+                className={cn("h-10", errors.supplierId ? "border-danger" : undefined)}
+              />
+              {errors.supplierId && <p className="mt-1 text-xs text-danger">{errors.supplierId}</p>}
+            </div>
+            <div>
+              <label
+                htmlFor="bill-supplier-invoice-no"
+                className="mb-1.5 block text-sm font-medium text-navy/80"
+              >
+                Supplier&apos;s invoice no.{" "}
+                <span className="text-navy/70 font-normal">(optional)</span>
+              </label>
+              <input
+                id="bill-supplier-invoice-no"
+                type="text"
+                value={supplierInvoiceNumber}
+                onChange={(e) => {
+                  setSupplierInvoiceNumber(e.target.value);
+                  setDuplicate(null);
+                }}
+                onBlur={() => precheckSupplierInvoiceNumber()}
+                className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+              />
+              <p className="mt-1 text-xs text-navy/60">The number printed on their invoice</p>
+            </div>
           </div>
           <div>
             <label className="mb-1.5 block text-sm font-medium text-navy/80">

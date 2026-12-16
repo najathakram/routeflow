@@ -179,8 +179,11 @@ export class DuplicateMatchService {
     number?: string | null;
     total?: number | null;
     issueDate?: Date | null;
+    /** An edit names its own bill so it never matches itself (W-2214). */
+    excludeId?: string | null;
   }): Promise<VendorBillDuplicateMatch | null> {
     this.requireTenant();
+    const excludeId = params.excludeId ?? null;
     const target = params.number ? this.normalizeNumber(params.number) : "";
     const total = params.total ?? null;
     const supplierId = params.supplierId ?? null;
@@ -192,6 +195,7 @@ export class DuplicateMatchService {
         where: {
           supplierInvoiceNumber: target,
           status: { not: "VOID" },
+          ...(excludeId ? { id: { not: excludeId } } : {}),
           ...this.supplierScope(supplierId, true),
         },
         select: VENDOR_BILL_DUP_SELECT,
@@ -202,7 +206,13 @@ export class DuplicateMatchService {
       if (hit) return this.toVendorBillMatch(hit, "number", total);
 
       if (total != null && issueDate) {
-        const legacy = await this.fuzzyVendorBillCandidates(supplierId, total, issueDate, true);
+        const legacy = await this.fuzzyVendorBillCandidates(
+          supplierId,
+          total,
+          issueDate,
+          true,
+          excludeId,
+        );
         const numbered = legacy.filter((c) => {
           const embedded = extractSupplierInvoiceNumber(c.notes);
           return embedded ? this.normalizeNumber(embedded) === target : false;
@@ -214,7 +224,13 @@ export class DuplicateMatchService {
     }
 
     if (!supplierId || !issueDate || total == null) return null;
-    const candidates = await this.fuzzyVendorBillCandidates(supplierId, total, issueDate, false);
+    const candidates = await this.fuzzyVendorBillCandidates(
+      supplierId,
+      total,
+      issueDate,
+      false,
+      excludeId,
+    );
     return candidates.length ? this.toVendorBillMatch(candidates[0], "fuzzy", total) : null;
   }
 
@@ -337,6 +353,7 @@ export class DuplicateMatchService {
     total: number,
     issueDate: Date,
     includeUnassignedSupplier: boolean,
+    excludeId: string | null = null,
   ) {
     const from = new Date(issueDate);
     from.setDate(from.getDate() - 1);
@@ -348,6 +365,7 @@ export class DuplicateMatchService {
         billDate: { gte: from, lte: to },
         totalOwed: { gte: total - TOTAL_TOLERANCE, lte: total + TOTAL_TOLERANCE },
         status: { not: "VOID" },
+        ...(excludeId ? { id: { not: excludeId } } : {}),
         ...this.supplierScope(supplierId, includeUnassignedSupplier),
       },
       select: VENDOR_BILL_DUP_SELECT,

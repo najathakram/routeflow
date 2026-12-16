@@ -146,6 +146,15 @@ export interface PriorScanSummary {
 }
 
 /** Extension per accepted upload type — the stored key keeps the original bytes readable. */
+/** The bill shape every bill write returns: supplier, lines with their product, newest payment first. */
+const BILL_WITH_PAYMENTS_INCLUDE = {
+  supplier: { select: { id: true, name: true } },
+  items: {
+    include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
+  },
+  payments: { orderBy: { createdAt: "desc" as const } },
+};
+
 const SCAN_FILE_EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -1105,6 +1114,99 @@ export class VendorBillsService {
     return normalized.length > 0 ? normalized : null;
   }
 
+  /**
+   * W-2214 C2: an edit that sets the number or moves the supplier answers the same 409 as create
+   * when another live bill of the effective supplier holds the number. The bill itself is excluded
+   * (saving its own number again is fine) and `allowDuplicate` is the operator's override.
+   */
+  private async assertEditKeepsNumberUnique(
+    bill: {
+      id: string;
+      supplierId: string | null;
+      supplierInvoiceNumber?: string | null;
+      totalOwed: unknown;
+      billDate: Date | null;
+    },
+    dto: { supplierId?: string; supplierInvoiceNumber?: string; allowDuplicate?: boolean },
+  ): Promise<void> {
+    if (dto.allowDuplicate) return;
+    const stored = bill.supplierInvoiceNumber ?? null;
+    const next =
+      dto.supplierInvoiceNumber !== undefined
+        ? this.resolveSupplierInvoiceNumber({ supplierInvoiceNumber: dto.supplierInvoiceNumber })
+        : stored;
+    const numberChanged = next !== stored;
+    const supplierChanged = dto.supplierId !== undefined && dto.supplierId !== bill.supplierId;
+    if (!next || !(numberChanged || supplierChanged)) return;
+    const match = await this.duplicateMatch.findVendorBillDuplicate({
+      supplierId: dto.supplierId ?? bill.supplierId,
+      number: next,
+      total: Number(bill.totalOwed),
+      issueDate: bill.billDate,
+      excludeId: bill.id,
+    });
+    if (match?.matchedBy !== "number") return;
+    throw new ConflictException({
+      code: API_ERROR_CODES.DUPLICATE_VENDOR_BILL,
+      message: this.duplicateMessage(next, match),
+      duplicate: await this.toDuplicatePayload(match),
+    });
+  }
+
+  /**
+   * W-2214 C1: the only write a RECEIVED, PARTIAL or PAID bill accepts. It touches the one column
+   * and writes the audit row; totals, lines, stock, credits and payments are never read or moved.
+   */
+  private async updateSupplierInvoiceNumber(
+    bill: {
+      id: string;
+      billNumber: string;
+      status: string;
+      supplierId: string | null;
+      supplierInvoiceNumber?: string | null;
+      totalOwed: unknown;
+      totalPaid?: unknown;
+      billDate: Date | null;
+    },
+    dto: { supplierInvoiceNumber?: string; allowDuplicate?: boolean },
+    performedById?: string,
+  ) {
+    await this.assertEditKeepsNumberUnique(bill, dto);
+    const next = this.resolveSupplierInvoiceNumber({
+      supplierInvoiceNumber: dto.supplierInvoiceNumber,
+    });
+    if (next === (bill.supplierInvoiceNumber ?? null)) return this.findOne(bill.id);
+    return this.prisma.tenantTransaction(async (tx) => {
+      await lockBillRows(tx, this.prisma.getTenantId(), [bill.id]);
+      // A void that landed after the read above closes the bill: it takes no edit.
+      const fresh = await tx.vendorBill.findUnique({
+        where: { id: bill.id },
+        select: { status: true },
+      });
+      if (!fresh || fresh.status === "VOID") {
+        throw new BadRequestException({
+          code: API_ERROR_CODES.BILL_NOT_EDITABLE,
+          message: "Only DRAFT bills can be edited. Revert to draft first.",
+        });
+      }
+      const updated = await tx.vendorBill.update({
+        where: { id: bill.id },
+        data: { supplierInvoiceNumber: next },
+        include: BILL_WITH_PAYMENTS_INCLUDE,
+      });
+      await auditBillEvent(tx, {
+        tenantId: this.prisma.getTenantId(),
+        action: "supplier-bill.invoice-number-edited",
+        bill,
+        actor: staffActor(performedById),
+        before: bill,
+        after: updated,
+        extra: { from: bill.supplierInvoiceNumber ?? null, to: next },
+      });
+      return updated;
+    });
+  }
+
   private parseDate(value?: string | Date | null): Date | null {
     if (!value) return null;
     const date = value instanceof Date ? value : new Date(value);
@@ -1184,10 +1286,16 @@ export class VendorBillsService {
     });
     if (!bill) throw new NotFoundException("Bill not found");
     if (bill.status !== "DRAFT") {
-      throw new BadRequestException({
-        code: API_ERROR_CODES.BILL_NOT_EDITABLE,
-        message: "Only DRAFT bills can be edited. Revert to draft first.",
-      });
+      // W-2214 C1: a posted (not VOID) bill may take ONLY the supplier's invoice number. Any other
+      // key keeps today's refusal; no stock, money, credit or line path runs.
+      const keys = Object.keys(dto).filter((k) => dto[k] !== undefined && k !== "allowDuplicate");
+      if (bill.status === "VOID" || keys.length !== 1 || keys[0] !== "supplierInvoiceNumber") {
+        throw new BadRequestException({
+          code: API_ERROR_CODES.BILL_NOT_EDITABLE,
+          message: "Only DRAFT bills can be edited. Revert to draft first.",
+        });
+      }
+      return this.updateSupplierInvoiceNumber(bill, dto, performedById);
     }
     if (
       bill.purchaseOrderId &&
@@ -1202,6 +1310,7 @@ export class VendorBillsService {
 
     // R5-5: a changed supplier must be this tenant's before anything is written (it also moves credit draws).
     if (dto.supplierId) await assertRefsInTenant(this.prisma, { supplierIds: [dto.supplierId] });
+    await this.assertEditKeepsNumberUnique(bill, dto);
     if (Array.isArray(dto.items)) await this.assertLineProductsInCatalog(dto.items);
     // S2b spec 6: rows pair with the stored lines by id; label and family come from the STORED row.
     const identities: StoredBillItemIdentity[] = Array.isArray(dto.items)
@@ -1246,13 +1355,7 @@ export class VendorBillsService {
       }
     }
 
-    const billInclude = {
-      supplier: { select: { id: true, name: true } },
-      items: {
-        include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-      },
-      payments: { orderBy: { createdAt: "desc" as const } },
-    };
+    const billInclude = BILL_WITH_PAYMENTS_INCLUDE;
 
     return this.prisma.tenantTransaction(async (tx) => {
       // B285: the DRAFT check above ran outside this tx. Lock the bill first (the order receive,
@@ -2561,7 +2664,10 @@ export class VendorBillsService {
       if (dateTo) where.billDate.lte = new Date(dateTo + "T23:59:59.999Z");
     }
     if (search) {
+      // W-2214: the supplier's number is stored normalized (uppercase, no spaces), so "inv 1001" finds INV1001.
+      const numberTerm = this.duplicateMatch.normalizeNumber(search);
       where.OR = [
+        ...(numberTerm ? [{ supplierInvoiceNumber: { contains: numberTerm } }] : []),
         { billNumber: { contains: search, mode: "insensitive" } },
         { supplier: { name: { contains: search, mode: "insensitive" } } },
         { notes: { contains: search, mode: "insensitive" } },
@@ -2627,7 +2733,12 @@ export class VendorBillsService {
       },
     });
     if (!bill) throw new NotFoundException("Vendor bill not found");
-    return bill;
+    // W-2214 C3: rows written before the column keep the number only in the notes phrase; show it.
+    return {
+      ...bill,
+      supplierInvoiceNumber:
+        bill.supplierInvoiceNumber ?? extractSupplierInvoiceNumber(bill.notes) ?? null,
+    };
   }
 
   // ─── Product Mapping Memory ───────────────────────────────────────────────────

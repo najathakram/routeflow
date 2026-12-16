@@ -163,6 +163,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["supplier-bill.reverted", "optional", "Supplier bill returned to draft"],
     ["supplier-bill.deleted", "optional", "Supplier bill deleted"],
     ["supplier-bill.payment-recorded", "optional", "Supplier bill payment recorded"],
+    ["supplier-bill.invoice-number-edited", "none", "Supplier's invoice number changed"],
     [
       "supplier-payment.recorded",
       "optional",

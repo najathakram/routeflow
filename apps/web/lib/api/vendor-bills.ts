@@ -84,6 +84,8 @@ export interface VendorBill {
   /** Net-terms label as entered on the bill ("Net 30", "Due on Receipt", …).
    *  Persisted verbatim — the server never derives dueDate from it. */
   termsLabel?: string;
+  /** The number printed on the supplier's invoice (normalized: uppercase, no spaces). */
+  supplierInvoiceNumber?: string | null;
   receivedDate?: string;
   totalOwed: number;
   totalPaid: number;
@@ -291,6 +293,10 @@ export interface UpdateVendorBillDto {
   dueDate?: string;
   termsLabel?: string;
   notes?: string;
+  /** Empty string clears it. A received or paid bill accepts only this field. */
+  supplierInvoiceNumber?: string;
+  /** Operator override after a duplicate 409. */
+  allowDuplicate?: boolean;
   items?: CreateVendorBillItem[];
 }
 
