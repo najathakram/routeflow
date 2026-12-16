@@ -84,6 +84,19 @@ export const redactMovement = <T extends object>(m: T, costVisible: boolean): T 
 export const redactMovementsPage = <T extends { data: object[] }>(page: T, costVisible: boolean) =>
   redactPage(page, costVisible, (m) => redactMovement(m, costVisible));
 
+/**
+ * W-2207: product reads (list, detail, barcode) follow the shared cost rule. A caller `maySeeCost` refuses gets `null`
+ * `averageCost` and `standardCost` on the row, its parent and its variants; prices and pack size stay.
+ */
+export function redactProductCost<T extends object>(product: T, costVisible: boolean): T {
+  if (costVisible) return product;
+  const keys = ["averageCost", "standardCost"] as const;
+  const row = nullKeys(product as Row, keys);
+  if (row.parent && typeof row.parent === "object") row.parent = nullKeys(row.parent as Row, keys);
+  if ("variants" in row) row.variants = mapRows(row.variants, keys);
+  return row as T;
+}
+
 const costNeeded = (message: string): ForbiddenException =>
   new ForbiddenException({
     statusCode: 403,

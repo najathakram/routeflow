@@ -432,6 +432,21 @@ export class ProductsService {
     return tenantId;
   }
 
+  /** W-2207: may this caller see product cost (`maySeeCost`, the one rule)? A deny list that cannot be read hides it. */
+  async costVisibleFor(viewer: PermissionPrincipal): Promise<boolean> {
+    try {
+      return maySeeCost({
+        role: viewer.role,
+        deniedGroups: await operatorDeniedGroups(this.prisma, viewer),
+      });
+    } catch (err) {
+      this.logger.warn(
+        `costVisibleFor: deny list not read, cost hidden (${(err as Error)?.message})`,
+      );
+      return false;
+    }
+  }
+
   async findAll(
     query: ListProductsDto,
     opts?: { excludeTrackedCategoryIds?: string[]; andWhere?: Record<string, unknown>[] },
