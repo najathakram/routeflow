@@ -65,6 +65,26 @@ describe("Record payment dialog (W-1502)", () => {
     expect(screen.getByRole("dialog", { name: "Record payment" })).toBeInTheDocument();
   });
 
+  it("Escape with the customer list open closes only the list; a second Escape closes the dialog", () => {
+    open();
+    fireEvent.change(screen.getByLabelText("Search customers"), { target: { value: "Acme" } });
+    expect(screen.getByRole("option", { name: /Acme Foods/ })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByLabelText("Search customers"), { key: "Escape" });
+    expect(screen.queryByRole("option", { name: /Acme Foods/ })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Record payment" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a click outside the dialog keeps a half-filled payment open", () => {
+    open();
+    fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "42" } });
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(document.body);
+    expect(screen.getByRole("dialog", { name: "Record payment" })).toBeInTheDocument();
+    expect(screen.getAllByPlaceholderText("0.00")[0]).toHaveValue(42);
+  });
+
   it("W-2084: the optional fields are under More details, closed by default", () => {
     open();
     const toggle = screen.getByRole("button", { name: "More details" });

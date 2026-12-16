@@ -160,6 +160,8 @@ export function CreatePOModal({
       onClose={onClose}
       title="Create purchase order"
       className="max-w-2xl"
+      // A stray click (the backdrop, a toast) never discards a half-filled order.
+      onInteractOutside={(e) => e.preventDefault()}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} type="button">

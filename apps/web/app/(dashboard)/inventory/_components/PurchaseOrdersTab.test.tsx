@@ -486,6 +486,15 @@ describe("CreatePOModal", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("W-2088: a click outside the dialog does not discard the order", () => {
+    const onClose = jest.fn();
+    render(<CreatePOModal suppliers={[supplier]} products={products} onClose={onClose} />);
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(document.body);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Create purchase order" })).toBeInTheDocument();
+  });
+
   it("warns and does not submit with no valid line", () => {
     render(
       <CreatePOModal

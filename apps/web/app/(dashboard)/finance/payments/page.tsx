@@ -288,6 +288,20 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       onClose={onClose}
       title="Record payment"
       className="max-w-2xl"
+      // A stray click (the backdrop, the "Record anyway" toast) never discards a half-filled payment.
+      onInteractOutside={(e) => e.preventDefault()}
+      onEscapeKeyDown={(e) => {
+        // Escape with the customer list OPEN closes just the list (typed text kept), as in Create order (K3).
+        if (
+          customerListOpen &&
+          !customerId &&
+          customerSearch &&
+          (customers.length > 0 || customersAnswered)
+        ) {
+          e.preventDefault();
+          setCustomerListOpen(false);
+        }
+      }}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -314,7 +328,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
     >
       <div className="space-y-4">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div className="col-span-2">
+          <div className="sm:col-span-2">
             <label
               htmlFor="payment-customer-search"
               className="mb-1.5 block text-sm font-medium text-navy"
