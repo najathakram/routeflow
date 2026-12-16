@@ -81,6 +81,12 @@ describe("costUnitAsk", () => {
     expect(costUnitAsk({ ...base, pieceCost: 6 })).toBeNull(); // 30 = exactly 2x
     expect(costUnitAsk({ ...base, pieceCost: 12 })).toEqual({ asTyped: 12, alt: 2.4 });
   });
+  it("fires the last-bill sides with no level price (a per-pack write passes none)", () => {
+    const noPrice = { factor: 5, lastReceivePieceCost: 3 };
+    expect(costUnitAsk({ ...noPrice, pieceCost: 15 })).toEqual({ asTyped: 15, alt: 3 });
+    expect(costUnitAsk({ ...noPrice, pieceCost: 0.6 })).toEqual({ asTyped: 0.6, alt: 3 });
+    expect(costUnitAsk({ factor: 5, pieceCost: 200 })).toBeNull(); // no price, no bill: nothing to compare
+  });
   it("ignores a suspect last bill", () => {
     expect(costUnitAsk({ ...base, pieceCost: 2.4, lastReceivePieceCost: 12 })).toBeNull();
   });

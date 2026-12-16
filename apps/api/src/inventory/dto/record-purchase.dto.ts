@@ -9,8 +9,9 @@ import {
 } from "class-validator";
 import { Type } from "class-transformer";
 import { IsNotReservedStockReference } from "../reserved-reference";
+import { CostUnitDto } from "../cost-unit";
 
-export class RecordPurchaseDto {
+export class RecordPurchaseDto extends CostUnitDto {
   @IsString()
   productId: string;
 

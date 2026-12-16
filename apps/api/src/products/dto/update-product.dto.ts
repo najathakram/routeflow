@@ -13,6 +13,7 @@ import {
   Min,
 } from "class-validator";
 import { Transform } from "class-transformer";
+import { CostUnitDto } from "../../inventory/cost-unit";
 import { PACK_READINGS, type PackReading } from "../pack-intro";
 import { CostingMethod } from "@prisma/client";
 import {
@@ -33,7 +34,8 @@ const toOptionalMsrp = ({ value }: { value: unknown }) =>
       ? String(value)
       : value;
 
-export class UpdateProductDto {
+// W-2207: `per` names the unit `standardCost` is typed in (CostUnitDto).
+export class UpdateProductDto extends CostUnitDto {
   /**
    * SA-1082 A-1: the variants the person saving a family's price chose to move. No list means nothing moves. The server
    * re-checks each one under the family's lock and moves only those still at the family's price.
