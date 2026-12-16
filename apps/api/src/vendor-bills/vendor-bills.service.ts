@@ -146,6 +146,15 @@ export interface PriorScanSummary {
 }
 
 /** Extension per accepted upload type — the stored key keeps the original bytes readable. */
+/** The bill shape every bill write returns: supplier, lines with their product, newest payment first. */
+const BILL_WITH_PAYMENTS_INCLUDE = {
+  supplier: { select: { id: true, name: true } },
+  items: {
+    include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
+  },
+  payments: { orderBy: { createdAt: "desc" as const } },
+};
+
 const SCAN_FILE_EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -1183,13 +1192,7 @@ export class VendorBillsService {
       const updated = await tx.vendorBill.update({
         where: { id: bill.id },
         data: { supplierInvoiceNumber: next },
-        include: {
-          supplier: { select: { id: true, name: true } },
-          items: {
-            include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-          },
-          payments: { orderBy: { createdAt: "desc" as const } },
-        },
+        include: BILL_WITH_PAYMENTS_INCLUDE,
       });
       await auditBillEvent(tx, {
         tenantId: this.prisma.getTenantId(),
@@ -1352,13 +1355,7 @@ export class VendorBillsService {
       }
     }
 
-    const billInclude = {
-      supplier: { select: { id: true, name: true } },
-      items: {
-        include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-      },
-      payments: { orderBy: { createdAt: "desc" as const } },
-    };
+    const billInclude = BILL_WITH_PAYMENTS_INCLUDE;
 
     return this.prisma.tenantTransaction(async (tx) => {
       // B285: the DRAFT check above ran outside this tx. Lock the bill first (the order receive,

@@ -1048,6 +1048,13 @@ export default function VendorBillDetailPage() {
   };
 
   const handleSaveNumber = (allowDuplicate = false) => {
+    const typed = editInvoiceNo.trim();
+    // Nothing changed: close without a request or a "saved" toast.
+    if (typed === (bill.supplierInvoiceNumber ?? "")) {
+      setIsEditingNumber(false);
+      setDuplicate(null);
+      return;
+    }
     updateBill.mutate(
       {
         id: bill.id,
@@ -1055,10 +1062,13 @@ export default function VendorBillDetailPage() {
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
       },
       {
-        onSuccess: () => {
+        onSuccess: (saved) => {
           setIsEditingNumber(false);
           setDuplicate(null);
-          toast({ title: "Supplier's invoice no. saved", variant: "success" });
+          // A number that only lives in Notes can't be cleared here: the bill still shows it, so say nothing.
+          if ((saved?.supplierInvoiceNumber ?? "") === typed.toUpperCase().replace(/\s+/g, "")) {
+            toast({ title: "Supplier's invoice no. saved", variant: "success" });
+          }
         },
         onError: onNumberError,
       },

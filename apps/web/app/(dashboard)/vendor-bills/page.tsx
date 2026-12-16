@@ -553,12 +553,23 @@ function CreateBillModal({
   }
 
   // W-2214: show a duplicate before 40-60 lines are typed. A hint only; the save stays the authority.
-  function precheckSupplierInvoiceNumber() {
+  const currentRef = React.useRef({ supplierId, number: supplierInvoiceNumber });
+  currentRef.current = { supplierId, number: supplierInvoiceNumber };
+  function precheckSupplierInvoiceNumber(forSupplier = supplierId) {
     const number = supplierInvoiceNumber.trim();
-    if (!number || !supplierId) return;
+    if (!number || !forSupplier) return;
     checkDuplicate.mutate(
-      { supplierId, supplierInvoiceNumber: number },
-      { onSuccess: (r) => setDuplicate(r.duplicate) },
+      { supplierId: forSupplier, supplierInvoiceNumber: number },
+      {
+        // A reply for what was typed or picked before the latest change is stale: drop it.
+        onSuccess: (r) => {
+          if (
+            currentRef.current.supplierId === forSupplier &&
+            currentRef.current.number.trim() === number
+          )
+            setDuplicate(r.duplicate);
+        },
+      },
     );
   }
 
@@ -674,7 +685,11 @@ function CreateBillModal({
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Supplier</label>
               <SupplierSelect
                 value={supplierId}
-                onChange={setSupplierId}
+                onChange={(id: string) => {
+                  setSupplierId(id);
+                  setDuplicate(null);
+                  precheckSupplierInvoiceNumber(id);
+                }}
                 disabled={!!fromPo}
                 suppliers={suppliers}
                 placeholder="Select supplier…"
@@ -698,7 +713,7 @@ function CreateBillModal({
                   setSupplierInvoiceNumber(e.target.value);
                   setDuplicate(null);
                 }}
-                onBlur={precheckSupplierInvoiceNumber}
+                onBlur={() => precheckSupplierInvoiceNumber()}
                 className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
               <p className="mt-1 text-xs text-navy/60">The number printed on their invoice</p>
@@ -706,7 +721,7 @@ function CreateBillModal({
           </div>
           <div>
             <label className="mb-1.5 block text-sm font-medium text-navy/80">
-              PO #<span className="text-navy/70 font-normal">(optional)</span>
+              PO # <span className="text-navy/70 font-normal">(optional)</span>
             </label>
             <select
               value={purchaseOrderId}

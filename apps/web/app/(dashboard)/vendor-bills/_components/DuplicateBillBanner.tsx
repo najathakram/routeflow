@@ -67,7 +67,7 @@ export function DuplicateBillBanner({
             href={`/vendor-bills/${duplicate.billId}`}
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1.5 rounded-lg border border-surface-border bg-white px-2.5 py-1 text-xs font-medium text-navy transition-colors hover:border-brand-300 hover:text-brand-600"
+            className="flex items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-brand-700"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             View existing bill
