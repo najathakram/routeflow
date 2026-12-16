@@ -1,3 +1,5 @@
+import { round4, roundMoney } from "./pricing";
+
 /**
  * SA-1207 S2b: the ONE reader of a bill (or PO) line's own unit (the census spec pins every `packSize` reader).
  * `case`: no label, pack above 1. `lot`: a label and pack above 1 (`factor` pieces per qty, never the catalog box).
@@ -26,6 +28,40 @@ export function billLineUnit(item: {
   const boxed = Number.isFinite(pack) && pack > 1;
   const kind: BillLineUnitKind = label ? (boxed ? "lot" : "piece") : boxed ? "case" : "unstated";
   return { kind, factor: boxed ? pack : 1, label, boxed, stated: label !== null };
+}
+
+export interface BillLinePieceView {
+  kind: BillLineUnitKind;
+  factor: number;
+  /** Pieces received: qty x the line's own factor. */
+  pieces: number;
+  /** Cost of one piece, 4 dp (the stored cost scale); equals api `costDecimal(unitCost / factor)`. */
+  pieceCost: number;
+  /** The bill's money as typed: qty x unitCost in the line's unit, cents. */
+  lineTotal: number;
+}
+
+/**
+ * W-2213: what a bill line means in pieces. Pure: it reads only the line's own unit via
+ * `billLineUnit`, never the product's current box size, so a case of 12 on a product sold in
+ * boxes of 5 converts at 12. `lineTotal` is the typed money; only pieces and pieceCost depend on the unit.
+ */
+export function billLinePieceView(item: {
+  qty: number | string;
+  unitCost: number | string;
+  packSize?: number | string | null;
+  unitLabel?: string | null;
+}): BillLinePieceView {
+  const { kind, factor } = billLineUnit(item);
+  const qty = Number(item.qty);
+  const unitCost = Number(item.unitCost);
+  return {
+    kind,
+    factor,
+    pieces: qty * factor,
+    pieceCost: round4(unitCost / factor),
+    lineTotal: roundMoney(qty * unitCost),
+  };
 }
 
 /**
