@@ -338,5 +338,6 @@
 - `apps/web/lib/useCustomerLinePricing.ts`: `type SpecialLine`, `useCustomerLinePricing(customerId, tierForProductId)`
 - `apps/web/lib/user-status-refusal.ts`: `USER_STATUS_REFUSAL_COPY`, `userStatusRefusalCopy(error)`
 - `apps/web/lib/vendor-bill-edit-items.ts`: `editItemsField(items, originalLineCount)`
+- `apps/web/lib/void-reason-required.ts`: `isVoidReasonRequired(err)`, `voidReasonRequiredCopy(err)`
 - `apps/web/lib/write-off-replay.ts`: `isWriteOffReplay(err)`
 - `apps/web/lib/written-off-locked.ts`: `isWrittenOffLocked(err)`, `writtenOffLockedCopy(err)`, `writtenOffBannerCopy(writtenOffAt, reason)`, `writtenOffGrowAsk(err)`, `withWriteOffGrowConfirm(attempt, confirmLine)`
