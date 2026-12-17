@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4319 files in 138 modules.
+4323 files in 138 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -80,10 +80,10 @@
 - api `apps/api/src/units/`: 9 files, [units](api/units.md)
 - api `apps/api/src/uploads/`: 3 files, [uploads](api/uploads.md)
 - api `apps/api/src/users/`: 15 files, [users](api/users.md)
-- api `apps/api/src/vendor-bills/`: 27 files, [vendor-bills](api/vendor-bills.md)
+- api `apps/api/src/vendor-bills/`: 28 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 15 files, [app-auth](web/app-auth.md)
-- web `apps/web/app/(dashboard)/`: 633 files, [app-dashboard](web/app-dashboard.md)
+- web `apps/web/app/(dashboard)/`: 634 files, [app-dashboard](web/app-dashboard.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
 - web `apps/web/app/(platform-admin)/`: 86 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
@@ -117,7 +117,7 @@
 - web `apps/web/components/site-frame/`: 3 files, [components-site-frame](web/components-site-frame.md)
 - web `apps/web/hooks/`: 2 files, [hooks](web/hooks.md)
 - web `apps/web/lib/`: 337 files, [lib](web/lib.md)
-- web `apps/web/lib/api/`: 119 files, [lib-api](web/lib-api.md)
+- web `apps/web/lib/api/`: 120 files, [lib-api](web/lib-api.md)
 - web `apps/web/lib/hooks/`: 13 files, [lib-hooks](web/lib-hooks.md)
 - web `apps/web/lib/i18n/`: 2 files, [lib-i18n](web/lib-i18n.md)
 - web `apps/web/lib/order-draft/`: 7 files, [lib-order-draft](web/lib-order-draft.md)
@@ -142,5 +142,5 @@
 - packages `packages/pricing/`: 107 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
-- packages `packages/types/`: 157 files, [types](packages/types.md)
+- packages `packages/types/`: 158 files, [types](packages/types.md)
 - packages `packages/ui/`: 42 files, [ui](packages/ui.md)
