@@ -17,6 +17,7 @@ import {
   readUserForAudit,
 } from "../../users/people-audit";
 import { OPERATOR_GRANT_REQUIRED_GROUPS } from "./operator-default-denied";
+import { ENFORCED_NOW } from "./enforced-now";
 import { permissionsVersionConflictException } from "./permission-errors";
 import {
   ALL_PERMISSION_GROUPS,
@@ -37,6 +38,11 @@ export const NON_EDITABLE_PERMISSION_GROUPS: readonly OperatorPermissionGroup[] 
 ];
 
 const LOCKED_ON: OperatorPermissionGroup = "ORDERS";
+
+/** The groups a write may change now: every group except the locked one and the non-editable ones. */
+const EDITABLE_GROUPS = ALL_PERMISSION_GROUPS.filter(
+  (g) => g !== LOCKED_ON && !NON_EDITABLE_PERMISSION_GROUPS.includes(g),
+);
 
 /**
  * W-1496 T0: an account admin reads and writes one operator's feature groups. The ONLY writer of `deniedPermissionGroups`
@@ -62,9 +68,16 @@ export class OperatorPermissionsWriter {
 
   async write(
     userId: string,
-    body: { granted: OperatorPermissionGroup[]; expectedVersion: number },
+    body: {
+      granted: OperatorPermissionGroup[];
+      drawn: OperatorPermissionGroup[];
+      expectedVersion: number;
+    },
   ): Promise<OperatorPermissionsView> {
-    if (!body.granted.includes(LOCKED_ON)) {
+    if (body.granted.some((g) => !body.drawn.includes(g))) {
+      throw new BadRequestException("granted must be a subset of drawn");
+    }
+    if (body.drawn.includes(LOCKED_ON) && !body.granted.includes(LOCKED_ON)) {
       throw new ConflictException({
         statusCode: 409,
         code: API_ERROR_CODES.PERMISSION_GROUP_LOCKED,
@@ -83,11 +96,11 @@ export class OperatorPermissionsWriter {
       if (before.permissionsVersion !== body.expectedVersion) {
         throw permissionsVersionConflictException(before.permissionsVersion);
       }
-      // A group a switch list does not draw (non-editable) keeps its stored state: `granted` cannot move it.
+      // Only a group the client drew AND the server lists as editable can move; every other group keeps its stored state.
       const denied = ALL_PERMISSION_GROUPS.filter((g) =>
-        NON_EDITABLE_PERMISSION_GROUPS.includes(g)
-          ? before.deniedPermissionGroups.includes(g)
-          : !body.granted.includes(g),
+        body.drawn.includes(g) && EDITABLE_GROUPS.includes(g)
+          ? !body.granted.includes(g)
+          : before.deniedPermissionGroups.includes(g),
       );
       const same =
         denied.length === before.deniedPermissionGroups.length &&
@@ -140,6 +153,9 @@ export class OperatorPermissionsWriter {
       groups: groupsFromDenied(row.deniedPermissionGroups as OperatorPermissionGroup[]),
       version: row.permissionsVersion,
       mode: PERMISSIONS_MODE,
+      editable: [...EDITABLE_GROUPS],
+      locked: [LOCKED_ON],
+      enforcedNow: ENFORCED_NOW,
     };
   }
 }
