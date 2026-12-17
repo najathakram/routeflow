@@ -211,7 +211,7 @@ import {
 import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
 import { loadLiveTrioByProduct } from "./fold-target";
 import { carriedLineFor } from "./carry-line-category";
-import { assertLockedEditLines, assertRevisionCurrent } from "./locked-edit-guards";
+import { assertLockedEditLines, assertRevisionCurrent, heldLineOf } from "./locked-edit-guards";
 import { denominationGate, guardBuyerEditLineIds, pairEditLines } from "./buyer-edit-lines";
 import * as keep from "./buyer-replace-keep"; // row 497 / 496
 import type { SplitPromoGroup } from "./split-promo-group";
@@ -3052,12 +3052,8 @@ export class OrdersService implements OnApplicationBootstrap {
                 // still reach the fast path below (a name on a LISTED line is filtered out there, never written).
                 item.name !== undefined
               ) {
-                const li = item.id ? heldById.get(item.id) : undefined;
-                if (!li) {
-                  // #2604: a named line that is not on this order is a 404 (as #2563/#2577), never a silent 200.
-                  if (item.id) throw new NotFoundException("That line is not on this order");
-                  continue;
-                }
+                const li = heldLineOf(heldById, item.id); // #2604: a named foreign line is a 404
+                if (!li) continue;
 
                 // N4 (independent review round 2, PR-2): a payload carrying ONLY
                 // overrideReason/notes (no qty/boxes/pieces/unitPrice at all) must never fall
