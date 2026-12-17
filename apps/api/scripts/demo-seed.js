@@ -62,6 +62,7 @@ const { Pool } = require("pg");
 const bcrypt = require("bcrypt");
 const { assertTestTenant } = require("../../../scripts/lib/test-tenants.cjs");
 const { DEMO_SLUG: DEMO_SLUG_RAW, stableId } = require("./lib/demo-ids");
+const { planPastRunEvidence } = require("./lib/demo-delivery-evidence.cjs");
 
 // The money helpers are the single source of truth for line math (CLAUDE.md
 // "Money discipline"). `@routeflow/pricing` ships compiled CommonJS (its dist is
@@ -796,7 +797,7 @@ async function ensureRoutes(customers, driverIds) {
  * tomorrow. The dashboard's route panel queries SCHEDULED runs with no date
  * filter, so without these it renders an empty "no runs scheduled" card.
  */
-async function writeRouteRuns(routes) {
+async function writeRouteRuns(routes, orders) {
   let count = 0;
   for (const route of routes) {
     if (route.stops.length === 0) continue;
@@ -844,6 +845,16 @@ async function writeRouteRuns(routes) {
       });
       count += 1;
     }
+  }
+  // B828: COMPLETED run pages list only orders with delivery-evidence rows.
+  const evidence = planPastRunEvidence({
+    routes,
+    orders,
+    pastRunKeys: ["past-2", "past-1"],
+    stableId,
+  });
+  if (evidence.length > 0) {
+    await prisma.deliveryMutation.createMany({ data: evidence.map((r) => scoped(r)) });
   }
   return count;
 }
@@ -1889,7 +1900,7 @@ async function main() {
   console.log(`   ${movementCount} opening PURCHASE movements`);
 
   console.log("🚚 Route runs…");
-  const runCount = await writeRouteRuns(routes);
+  const runCount = await writeRouteRuns(routes, orders);
   console.log(`   ${runCount} runs across ${routes.length} routes`);
 
   console.log("💵 Invoices + payments…");
