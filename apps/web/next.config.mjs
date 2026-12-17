@@ -246,6 +246,21 @@ const LEGACY_ALIASES = [
   { source: "/quickbooks", destination: "/#faq", permanent: false },
 ];
 
+// Dashboard and sign-in addresses that used to be redirect()-only pages (W-2267, class of #665): a
+// prerendered redirect page can lose its Location header from the ISR cache. Temporary, like the
+// guessed aliases above. Exact sources, so /finance never covers /finance/dashboard; the query on
+// /finance/expenses is carried by Next. Pinned by app/legacy-stub-redirects.static.test.ts.
+const LEGACY_STUB_REDIRECTS = [
+  { source: "/routes/trips", destination: "/deliveries", permanent: false },
+  { source: "/routes/trips/new", destination: "/deliveries/new", permanent: false },
+  { source: "/products/create", destination: "/products?action=new", permanent: false },
+  { source: "/invoices/create", destination: "/invoices/new", permanent: false },
+  { source: "/finance", destination: "/finance/dashboard", permanent: false },
+  { source: "/finance/expenses", destination: "/vendor-bills", permanent: false },
+  { source: "/customers/create", destination: "/customers?action=new", permanent: false },
+  { source: "/admin/login", destination: "/admin-login", permanent: false },
+];
+
 // Every page's raw file address, which on the old host goes straight to the new host's page too.
 const RAW_PAGE_ALIASES = Object.entries(SITE_PAGES).map(([page, destination]) => ({
   source: `/site/${page}.html`,
@@ -285,6 +300,7 @@ export function buildRedirects(hosts) {
       permanent: false,
     },
     ...LEGACY_ALIASES,
+    ...LEGACY_STUB_REDIRECTS,
     // The raw file address of a tokenised page (see tokenisedPages).
     ...tokenisedPages.map((page) => ({
       source: `/site/${page}.html`,

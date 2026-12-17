@@ -38,13 +38,6 @@ const SERVER_SYNC_ANNOTATION = /\b(params|searchParams)\s*\??\s*:(?!\s*Promise<)
 const SERVER_AWAIT =
   /\bawait\s+(?:props\.)?(params|searchParams)\b|\buse\(\s*(?:props\.)?(params|searchParams)\s*\)/;
 
-/** A prop type wrapped as `Promise<...>` is the Next 15 async-prop shape and has already been
- *  converted; only a plain (non-Promise) type annotation is the stale sync shape. Matches the
- *  ANNOTATION key (`searchParams: Promise<…>`), not the destructure, so it is satisfied by both
- *  idiomatic conversions: the inline `({ searchParams }: { searchParams: Promise<…> })` form and
- *  a hoisted `type Props = { searchParams: Promise<…> }`. */
-const PROMISE_WRAPPED = /\b(?:params|searchParams)\s*:\s*Promise</;
-
 function toPosix(p: string): string {
   return p.split(sep).join("/");
 }
@@ -176,8 +169,7 @@ describe("Next 15 async route-param props (T3, R3)", () => {
 
   it("no Server Component page.tsx reads params/searchParams without the Next 15 Promise shape", () => {
     // Tree-wide R3 for server pages: every `params`/`searchParams` annotation must be
-    // `Promise<…>`, and the file must await (or `use()`) the prop. Red at base on
-    // finance/expenses/page.tsx (plain-object searchParams, never awaited). The walk guard keeps
+    // `Promise<…>`, and the file must await (or `use()`) the prop. The walk guard keeps
     // an empty offender list from meaning "nothing was read".
     expect(pageFiles.length).toBeGreaterThan(0);
     const offenders: string[] = [];
@@ -192,24 +184,6 @@ describe("Next 15 async route-param props (T3, R3)", () => {
       if (!SERVER_AWAIT.test(source)) offenders.push(`${rel}:1 (never awaited)`);
     }
     expect(offenders).toEqual([]);
-  });
-
-  it("the Server Component reading searchParams (finance/expenses redirect) awaits it before use", () => {
-    // Red today: apps/web/app/(dashboard)/finance/expenses/page.tsx destructures
-    // `{ searchParams }: { searchParams: { ... } }` as a plain (non-Promise) prop and never
-    // awaits it — the Next 15 shape is `{ searchParams }: { searchParams: Promise<{ ... }> }`
-    // with `const params = await searchParams;` (or equivalent) before use.
-    const target = filesWithSource.find(({ file }) =>
-      toPosix(file).endsWith("apps/web/app/(dashboard)/finance/expenses/page.tsx"),
-    );
-    expect(target).toBeDefined();
-    const { source } = target!;
-    expect(isClientComponent(source)).toBe(false);
-    // Both remain red today: the prop is annotated as a plain object, not a Promise, and the
-    // file never awaits it. Deliberately does NOT also require a prop-destructure site — that
-    // would reject an equally correct `type Props = { searchParams: Promise<…> }` conversion.
-    expect(PROMISE_WRAPPED.test(source)).toBe(true);
-    expect(/\bawait\s+searchParams\b/.test(source)).toBe(true);
   });
 
   it("next.config.mjs no longer declares experimental.serverComponentsExternalPackages (R4)", () => {
