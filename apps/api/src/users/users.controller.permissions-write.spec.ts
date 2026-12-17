@@ -9,6 +9,8 @@ import {
   NON_EDITABLE_PERMISSION_GROUPS,
   OperatorPermissionsWriter,
 } from "../auth/permissions/operator-permissions-write";
+import { ENFORCED_NOW } from "../auth/permissions/enforced-now";
+import { ALL_PERMISSION_GROUPS } from "../auth/permissions/operator-permissions.service";
 import { GROUP_INTRODUCED } from "@routeflow/types";
 import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { PrismaService } from "../prisma/prisma.service";
@@ -21,6 +23,10 @@ const ALL = [
   "ORDERS", "DISPATCH", "CUSTOMERS", "CATALOG", "PRICING", "REGULATED", "FINANCE",
   "NOTIFICATIONS", "REPORTS", "BAD_DEBT", "COUNTER",
 ]; // prettier-ignore
+const EDITABLE = ALL_PERMISSION_GROUPS.filter(
+  (g) => !["ORDERS", "COUNTER", "PAYMENT_SPLIT"].includes(g),
+);
+const VIEW_EXTRA = { editable: EDITABLE, locked: ["ORDERS"], enforcedNow: ENFORCED_NOW };
 const without = (...off: string[]) => ALL.filter((g) => !off.includes(g));
 const row = (denied: string[] = [], version = 0) => ({
   role: "OPERATOR", status: "ACTIVE", isAdmin: false, canActAsDriver: false,
@@ -75,10 +81,13 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
 
   it("an admin switches Reports and Bad debts off: CAS write, version bumped, one audit row", async () => {
     stored(row([]), row(["REPORTS", "BAD_DEBT"], 1));
-    const res = await put({ granted: without("REPORTS", "BAD_DEBT"), expectedVersion: 0 }).expect(
-      200,
-    );
+    const res = await put({
+      drawn: ALL,
+      granted: without("REPORTS", "BAD_DEBT"),
+      expectedVersion: 0,
+    }).expect(200);
     expect(res.body).toEqual({
+      ...VIEW_EXTRA,
       groups: without("REPORTS", "BAD_DEBT"),
       version: 1,
       mode: "shadow",
@@ -99,7 +108,9 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
 
   it("a stale expectedVersion is a 409 carrying the current version; nothing written, no audit row", async () => {
     stored(row([], 3));
-    const res = await put({ granted: without("REPORTS"), expectedVersion: 0 }).expect(409);
+    const res = await put({ drawn: ALL, granted: without("REPORTS"), expectedVersion: 0 }).expect(
+      409,
+    );
     expect(res.body).toMatchObject({ code: "PERMISSIONS_VERSION_CONFLICT", version: 3 });
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
@@ -108,12 +119,14 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
   it("a write that loses the CAS race (count 0) is a 409", async () => {
     stored(row([]));
     prisma.user.updateMany.mockResolvedValue({ count: 0 });
-    await put({ granted: without("REPORTS"), expectedVersion: 0 }).expect(409);
+    await put({ drawn: ALL, granted: without("REPORTS"), expectedVersion: 0 }).expect(409);
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
 
   it("switching Selling & orders off is a 409 PERMISSION_GROUP_LOCKED with no read, write or audit", async () => {
-    const res = await put({ granted: without("ORDERS"), expectedVersion: 0 }).expect(409);
+    const res = await put({ drawn: ALL, granted: without("ORDERS"), expectedVersion: 0 }).expect(
+      409,
+    );
     expect(res.body.code).toBe("PERMISSION_GROUP_LOCKED");
     expect(prisma.user.findFirst).not.toHaveBeenCalled();
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
@@ -123,6 +136,7 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
   it("a group the editor does not draw (COUNTER) keeps its stored state, whatever granted says", async () => {
     stored(row(["COUNTER"]), row(["COUNTER", "REPORTS"], 1));
     await put({
+      drawn: ALL,
       granted: without("REPORTS", "COUNTER").concat("COUNTER"),
       expectedVersion: 0,
     }).expect(200);
@@ -134,7 +148,7 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
 
   it("PAYMENT_SPLIT (not drawn) keeps its stored state: a save that omits it does not deny it", async () => {
     stored(row(), row(["REPORTS"], 1));
-    await put({ granted: without("REPORTS"), expectedVersion: 0 }).expect(200);
+    await put({ drawn: ALL, granted: without("REPORTS"), expectedVersion: 0 }).expect(200);
     expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
       "REPORTS",
     ]);
@@ -142,28 +156,30 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
 
   it("a write that changes nothing writes nothing and keeps the version", async () => {
     stored(row(["REPORTS"], 2));
-    const res = await put({ granted: without("REPORTS"), expectedVersion: 2 }).expect(200);
+    const res = await put({ drawn: ALL, granted: without("REPORTS"), expectedVersion: 2 }).expect(
+      200,
+    );
     expect(res.body.version).toBe(2);
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
 
   it("an unknown or duplicate group is a 400 with no write", async () => {
-    await put({ granted: [...ALL, "WAREHOUSE"], expectedVersion: 0 }).expect(400);
-    await put({ granted: [...ALL, "ORDERS"], expectedVersion: 0 }).expect(400);
+    await put({ drawn: ALL, granted: [...ALL, "WAREHOUSE"], expectedVersion: 0 }).expect(400);
+    await put({ drawn: ALL, granted: [...ALL, "ORDERS"], expectedVersion: 0 }).expect(400);
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
   });
 
   it("an admin, driver or customer target is a 400 PERMISSIONS_TARGET_NOT_OPERATOR; no write", async () => {
     prisma.user.findFirst.mockResolvedValue({ role: "TENANT_ADMIN" });
-    const res = await put({ granted: ALL, expectedVersion: 0 }).expect(400);
+    const res = await put({ drawn: ALL, granted: ALL, expectedVersion: 0 }).expect(400);
     expect(res.body.code).toBe("PERMISSIONS_TARGET_NOT_OPERATOR");
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
   });
 
   it("tenant scope: a user the tenant proxy cannot see is a 404 on both verbs; no write", async () => {
     prisma.user.findFirst.mockResolvedValue(null);
-    await put({ granted: ALL, expectedVersion: 0 }).expect(404);
+    await put({ drawn: ALL, granted: ALL, expectedVersion: 0 }).expect(404);
     await request(app.getHttpServer()).get("/users/other-tenant-user/permissions").expect(404);
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
     // the lookups ran through the tenant-scoped client, never the bare model with an id alone
@@ -173,7 +189,7 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
 
   it("admin-only: an operator gets 403 on GET and PUT, and nothing is read or written", async () => {
     caller = { sub: "op9", username: "op", role: "OPERATOR", tenantId: "t1" };
-    await put({ granted: ALL, expectedVersion: 0 }).expect(403);
+    await put({ drawn: ALL, granted: ALL, expectedVersion: 0 }).expect(403);
     await request(app.getHttpServer()).get("/users/op1/permissions").expect(403);
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
     expect(prisma.tenantTransaction).not.toHaveBeenCalled();
@@ -186,11 +202,18 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
       permissionsVersion: 4,
     });
     const res = await request(app.getHttpServer()).get("/users/op1/permissions").expect(200);
-    expect(res.body).toEqual({ groups: without("REPORTS"), version: 4, mode: "shadow" });
+    expect(res.body).toEqual({
+      ...VIEW_EXTRA,
+      groups: without("REPORTS"),
+      version: 4,
+      mode: "shadow",
+    });
   });
   it("a stale expectedVersion with a body that changes nothing is still a 409, not a silent 200", async () => {
     stored(row(["REPORTS"], 5));
-    const res = await put({ granted: without("REPORTS"), expectedVersion: 4 }).expect(409);
+    const res = await put({ drawn: ALL, granted: without("REPORTS"), expectedVersion: 4 }).expect(
+      409,
+    );
     expect(res.body).toMatchObject({ code: "PERMISSIONS_VERSION_CONFLICT", version: 5 });
     expect(prisma.user.updateMany).not.toHaveBeenCalled();
   });
@@ -198,10 +221,66 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
   it("no tenant context (a platform super admin) is a clean 403 on both verbs; nothing read or written", async () => {
     prisma.getTenantId.mockReturnValue(null);
     caller = { sub: "sa1", username: "root", role: "SUPER_ADMIN", tenantId: null };
-    await put({ granted: ALL, expectedVersion: 0 }).expect(403);
+    await put({ drawn: ALL, granted: ALL, expectedVersion: 0 }).expect(403);
     await request(app.getHttpServer()).get("/users/op1/permissions").expect(403);
     expect(prisma.tenantTransaction).not.toHaveBeenCalled();
     expect(prisma.user.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("a write keeps the stored state of every group the client did not draw", async () => {
+    stored(row([]), row(["BAD_DEBT"], 1));
+    await put({
+      drawn: without("REPORTS"),
+      granted: without("REPORTS", "BAD_DEBT"),
+      expectedVersion: 0,
+    }).expect(200);
+    expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
+      "BAD_DEBT",
+    ]);
+  });
+
+  it("a write whose granted omits COUNTER from a client that never drew it keeps COUNTER held", async () => {
+    stored(row([]), row(["REPORTS"], 1));
+    await put({
+      drawn: without("COUNTER"),
+      granted: without("COUNTER", "REPORTS"),
+      expectedVersion: 0,
+    }).expect(200);
+    expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
+      "REPORTS",
+    ]);
+  });
+
+  it("a body with no drawn list is a 400 with no read, write or audit", async () => {
+    await put({ granted: ALL, expectedVersion: 0 }).expect(400);
+    expect(prisma.user.findFirst).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("a granted group outside drawn is a 400 with no read, write or audit", async () => {
+    await put({ drawn: without("REPORTS"), granted: ALL, expectedVersion: 0 }).expect(400);
+    expect(prisma.user.findFirst).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it("GET returns the server's editable and locked lists; with the non-editable groups they cover every group once", async () => {
+    prisma.user.findFirst.mockResolvedValue(row());
+    const { body } = await request(app.getHttpServer()).get("/users/op1/permissions").expect(200);
+    expect(body.editable).toEqual(EDITABLE);
+    expect(body.locked).toEqual(["ORDERS"]);
+    const all = [...body.editable, ...body.locked, ...NON_EDITABLE_PERMISSION_GROUPS];
+    expect([...all].sort()).toEqual([...ALL_PERMISSION_GROUPS].sort());
+  });
+
+  it("GET and PUT return enforcedNow from the one constant", async () => {
+    prisma.user.findFirst.mockResolvedValue(row());
+    const got = await request(app.getHttpServer()).get("/users/op1/permissions").expect(200);
+    expect(got.body.enforcedNow).toEqual(ENFORCED_NOW);
+    stored(row([]), row([]));
+    const put1 = await put({ drawn: ALL, granted: ALL, expectedVersion: 0 }).expect(200);
+    expect(put1.body.enforcedNow).toEqual(ENFORCED_NOW);
   });
 
   it("the API's non-editable set equals the groups the shared registry marks editable: false", () => {
@@ -210,5 +289,43 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
       .map(([k]) => k)
       .sort();
     expect([...NON_EDITABLE_PERMISSION_GROUPS].sort()).toEqual(shared);
+  });
+
+  it("a stored ORDERS denial is cleared by a save that draws and grants ORDERS (W-2228 repair)", async () => {
+    stored(row(["ORDERS", "REPORTS"]), row(["REPORTS"], 1));
+    await put({ drawn: ALL, granted: without("REPORTS"), expectedVersion: 0 }).expect(200);
+    expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
+      "REPORTS",
+    ]);
+  });
+
+  it("PAYMENT_SPLIT drawn but not granted stays ON: a non-editable group is never moved", async () => {
+    stored(row(), row(["REPORTS"], 1));
+    await put({
+      drawn: ALL_PERMISSION_GROUPS,
+      granted: ALL_PERMISSION_GROUPS.filter((g) => g !== "REPORTS" && g !== "PAYMENT_SPLIT"),
+      expectedVersion: 0,
+    }).expect(200);
+    expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
+      "REPORTS",
+    ]);
+  });
+
+  it("an unknown value in drawn is a 400 with no write", async () => {
+    await put({ drawn: [...ALL, "WAREHOUSE"], granted: ALL, expectedVersion: 0 }).expect(400);
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("granted naming a group that drawn does not is a 400 PERMISSIONS_GRANTED_NOT_DRAWN in plain words", async () => {
+    const res = await put({
+      drawn: ["REPORTS"],
+      granted: ["REPORTS", "BAD_DEBT"],
+      expectedVersion: 0,
+    }).expect(400);
+    expect(res.body).toMatchObject({
+      code: "PERMISSIONS_GRANTED_NOT_DRAWN",
+      message: "Turn on only the groups shown on the screen.",
+    });
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
   });
 });

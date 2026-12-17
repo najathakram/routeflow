@@ -8,6 +8,12 @@ export class SetOperatorPermissionsDto {
   @IsEnum(OperatorPermissionGroup, { each: true })
   granted: OperatorPermissionGroup[];
 
+  /** The groups the client drew; a group outside it keeps its stored state. `granted` is the ones ON among them. */
+  @IsArray()
+  @ArrayUnique()
+  @IsEnum(OperatorPermissionGroup, { each: true })
+  drawn: OperatorPermissionGroup[];
+
   @IsInt()
   @Min(0)
   expectedVersion: number;
