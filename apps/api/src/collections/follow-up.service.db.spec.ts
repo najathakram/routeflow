@@ -188,9 +188,11 @@ describeDb("contact log (W-1982), real Postgres", () => {
     await as(b.tenantId, () =>
       svc.logContact("u", { customerId: b.customerId, invoiceId: bInvoice, channel: "SMS" }),
     );
+    // W-1493 PR-3: a customer read carries lastContact; tenant B's contact reads as none (null) from tenant A.
     expect(await as(a.tenantId, () => svc.list({ customerId: b.customerId }))).toEqual({
       rows: [],
       hasMore: false,
+      lastContact: null,
     });
     expect(await as(a.tenantId, () => svc.list({ invoiceId: bInvoice }))).toEqual({
       rows: [],
