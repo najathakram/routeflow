@@ -203,17 +203,17 @@ test("parked, dropped and blocked items are skipped", () => {
   assert.deepEqual(statusesOf(plan(blocked, { merged: [merged(12, NOW - 9 * H)] })), []);
 });
 
-test("2 h grace: an item a lane touched inside the window waits; after it, it moves", () => {
+test("10 min grace (W-2314): an item a lane touched inside the window waits; after it, it moves", () => {
   const touched = [
     ...item("5", { status: "building", prs: [11] }),
-    ev("note", "5", { text: "still going" }, { at: NOW - 1 * H }),
+    ev("note", "5", { text: "still going" }, { at: NOW - 5 * 60_000 }),
   ];
   const facts = { merged: [merged(11, NOW - 3 * H)] };
-  assert.equal(GRACE_MS, 2 * H);
+  assert.equal(GRACE_MS, 10 * 60_000);
   assert.deepEqual(statusesOf(plan(touched, facts)), []);
   const quiet = [
     ...item("6", { status: "building", prs: [12] }),
-    ev("note", "6", { text: "done" }, { at: NOW - 3 * H }),
+    ev("note", "6", { text: "done" }, { at: NOW - 15 * 60_000 }),
   ];
   assert.deepEqual(statusesOf(plan(quiet, { merged: [merged(12, NOW - 4 * H)] })), ["6:shipping"]);
 });
@@ -411,4 +411,268 @@ test("the monitor server runs the step inside the specs pass", () => {
   const src = readFileSync(fileURLToPath(new URL("../server.mjs", import.meta.url)), "utf8");
   assert.match(src, /lib\/auto-status\.mjs/);
   assert.match(src, /name:\s*"auto-status"/);
+  assert.match(src, /lookup: \(n\) => collector\.lookupPrs\(n\)/);
+});
+
+// ---------- W-2314: real-time board ----------
+
+const planWith = (events, prs) =>
+  planAutoStatus({
+    state: fold(events),
+    events,
+    prs,
+    deploys: [],
+    master: null,
+    now: NOW,
+    machine: "box",
+  });
+
+test("W-2314 cause 2: a linked PR closed unmerged is ignored while another linked PR exists", () => {
+  const events = item("5", { status: "review", prs: [11, 12] });
+  const m = [merged(12, NOW - 3 * H)];
+  assert.deepEqual(statusesOf(planWith(events, { open: [], merged: m })), []); // #11 unknown: blocks
+  const closed = planWith(events, { open: [], merged: m, closed: [11] });
+  assert.deepEqual(statusesOf(closed), ["5:shipping"]);
+  assert.match(closed.events[0].data.note, /^auto-status: PR #12 /);
+  // every linked PR closed: no move
+  assert.deepEqual(statusesOf(planWith(events, { open: [], merged: [], closed: [11, 12] })), []);
+});
+
+/** runAutoStatus with a fake store and an injected lookup. */
+async function runWithLookup(events, lookup, { merged: m = [] } = {}) {
+  const appended = [];
+  const store = {
+    readAllEvents: () => events,
+    syncSpecs: async () => ({ ok: true }),
+    appendEvents: async (evs) => (appended.push(...evs), { events: evs, pushed: true }),
+  };
+  const res = await runAutoStatus({
+    dir: "/d",
+    home: "/h",
+    machine: "box",
+    now: NOW,
+    sources: { github: { data: { open: [], merged: m, master: null } }, railway: { data: {} } },
+    store,
+    lookup,
+  });
+  return { res, appended };
+}
+
+test("W-2314 cause 1: a linked PR outside the polled merged window is looked up by number", async () => {
+  const events = item("5", { status: "review", prs: [4696, 12] });
+  const asked = [];
+  const { res, appended } = await runWithLookup(
+    events,
+    async (nums) => (asked.push(nums), { merged: [merged(4696, NOW - 30 * H)], closed: [] }),
+    { merged: [merged(12, NOW - 3 * H)] },
+  );
+  assert.deepEqual(asked, [[4696]]);
+  assert.equal(res.appended, 1);
+  assert.equal(appended[0].data.status, "shipping");
+  assert.match(appended[0].data.note, /PR #4696, #12/);
+});
+
+test("W-2314: a failed lookup writes nothing and says why (fail open)", async () => {
+  const events = item("5", { status: "review", prs: [4696] });
+  const { res, appended } = await runWithLookup(events, async () => {
+    throw new Error("rate limited");
+  });
+  assert.equal(res.appended, 0);
+  assert.match(res.lookupError, /rate limited/);
+  assert.equal(appended.length, 0);
+});
+
+test("W-2314: no lookup when every linked PR is already in the polled facts", async () => {
+  const events = item("5", { status: "review", prs: [11] });
+  let calls = 0;
+  const { res } = await runWithLookup(events, async () => (calls++, { merged: [], closed: [] }), {
+    merged: [merged(11, NOW - 3 * H)],
+  });
+  assert.equal(calls, 0);
+  assert.equal(res.appended, 1);
+});
+
+test("W-2314 --catch-up: plans past the 20-event cap and looks up what the window lost", async () => {
+  const events = [];
+  for (let i = 1; i <= 25; i++)
+    events.push(...item(String(100 + i), { status: "review", prs: [i] }));
+  const mk = (extra) =>
+    autoStatusOnce({
+      dir: "/d",
+      home: "/h",
+      machine: "box",
+      now: NOW,
+      store: onceStore(events),
+      poll: async () => ({
+        github: { ok: true, data: { open: [], merged: [], master: null } },
+        railway: { data: { deploys: [] } },
+      }),
+      lookup: async (nums) => ({ merged: nums.map((n) => merged(n, NOW - 5 * H)), closed: [] }),
+      ...extra,
+    });
+  assert.equal((await mk({})).planned.length, MAX_EVENTS_PER_RUN);
+  const all = await mk({ catchUp: true });
+  assert.equal(all.planned.length, 25);
+  assert.equal(all.capped, 0);
+  // a failed lookup on a dry pass is reported, not read as nothing to move
+  const bad = await mk({
+    lookup: async () => {
+      throw new Error("boom");
+    },
+  });
+  assert.equal(bad.ran, false);
+  assert.match(bad.reason, /boom/);
+});
+
+test("W-2314 review MUST: gh exits 1 on a not-found PR yet prints the data; the lookup uses it", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createCollector } = await import("../lib/collector.mjs");
+  const fix = readFileSync(
+    fileURLToPath(new URL("./fixtures/collector-graphql.json", import.meta.url)),
+    "utf8",
+  );
+  const exec = async (cmd, args) => {
+    const q = args.find((a) => a.startsWith("query=")) ?? "";
+    if (/p5: pullRequest/.test(q))
+      return {
+        code: 1,
+        stderr: "gh: Could not resolve to a PullRequest with the number of 5.",
+        stdout: JSON.stringify({
+          data: { repository: { p5: null, p6: { number: 6, state: "CLOSED" } } },
+          errors: [{ type: "NOT_FOUND", path: ["repository", "p5"], message: "not found" }],
+        }),
+      };
+    return { code: 0, stdout: fix, stderr: "" };
+  };
+  const home = mkdtempSync(join(tmpdir(), "ops-"));
+  const c = createCollector({ repoRoot: "/r", specsDir: "/s", exec, env: { RF_OPS_HOME: home } });
+  await c.runOnce("github");
+  const r = await c.lookupPrs([5, 6]);
+  assert.deepEqual(r.closed.sort(), [5, 6]); // not found and closed are both ignored by the plan
+  // a gh failure with no data still throws
+  const bad = createCollector({
+    repoRoot: "/r",
+    specsDir: "/s",
+    exec: async (cmd, args) =>
+      args.some((a) => /p7: pullRequest/.test(a))
+        ? { code: 1, stdout: "", stderr: "gh: rate limit" }
+        : { code: 0, stdout: fix, stderr: "" },
+    env: { RF_OPS_HOME: home },
+  });
+  await bad.runOnce("github");
+  await assert.rejects(bad.lookupPrs([7]), /rate limit/);
+});
+
+test("W-2314 review: CLOSED and NOT_FOUND expire after a day, MERGED never", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { lookupPrs, NEGATIVE_TTL_MS } = await import("../lib/pr-lookup.mjs");
+  const cacheFile = join(mkdtempSync(join(tmpdir(), "prl-")), "c.json");
+  let asked = 0;
+  const ask = async () => (
+    asked++,
+    {
+      data: {
+        repository: {
+          p1: { number: 1, state: "CLOSED" },
+          p2: null,
+          p3: { number: 3, state: "MERGED", mergedAt: iso(NOW), mergeCommit: { oid: "a" } },
+        },
+      },
+    }
+  );
+  const o = { numbers: [1, 2, 3], ask, cacheFile, owner: "o", repo: "r" };
+  await lookupPrs({ ...o, now: NOW });
+  await lookupPrs({ ...o, now: NOW + NEGATIVE_TTL_MS - 1 });
+  assert.equal(asked, 1);
+  const later = await lookupPrs({ ...o, now: NOW + NEGATIVE_TTL_MS + 1 });
+  assert.equal(asked, 2);
+  assert.equal(later.merged.length, 1);
+  // a reply with no repository is an error, never "not found"
+  await assert.rejects(
+    lookupPrs({ ...o, numbers: [9], ask: async () => ({ data: {} }), now: NOW }),
+    /no repository/,
+  );
+});
+
+test("W-2314 review SHOULD 1: the dry pass says when no api/web deploy row means nothing can go live", async () => {
+  const store = onceStore(item("5", { status: "building", prs: [11] }));
+  const res = await once(store);
+  assert.match(res.deployNote, /no SUCCESS deploy row for api and web/);
+  const withDeploys = await once(store, {
+    poll: async () => ({
+      ...onceSources(),
+      railway: { data: { deploys: [deploy("api", NOW - H), deploy("web", NOW - H)] } },
+    }),
+  });
+  assert.equal(withDeploys.deployNote, null);
+});
+
+test("pr-lookup: batches, caches MERGED for good, CLOSED and NOT_FOUND for a day, never OPEN", async () => {
+  const { mkdtempSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { lookupPrs, buildLookupQuery, LOOKUP_BATCH } = await import("../lib/pr-lookup.mjs");
+  const cacheFile = join(mkdtempSync(join(tmpdir(), "prl-")), "sub", "pr-facts.json");
+  const queries = [];
+  const ask = async (q) => {
+    queries.push(q);
+    const repository = {};
+    for (const m of q.matchAll(/p(\d+): pullRequest/g)) {
+      const n = Number(m[1]);
+      repository[`p${n}`] =
+        n === 7
+          ? { number: 7, state: "OPEN" }
+          : n === 8
+            ? { number: 8, state: "CLOSED" }
+            : n === 9
+              ? null
+              : {
+                  number: n,
+                  state: "MERGED",
+                  title: "t",
+                  headRefName: `b${n}`,
+                  baseRefName: "master",
+                  mergedAt: iso(NOW),
+                  url: "u",
+                  mergeCommit: { oid: "abc" },
+                };
+    }
+    return { data: { repository } };
+  };
+  const nums = Array.from({ length: LOOKUP_BATCH + 3 }, (_, i) => 100 + i);
+  const all = [...nums, 7, 8, 9];
+  const o = { cacheFile, owner: "o", repo: "r" };
+  const r1 = await lookupPrs({ numbers: all, ask, ...o });
+  assert.equal(queries.length, 2);
+  assert.equal(r1.merged.length, nums.length);
+  assert.deepEqual(r1.closed, [8, 9]); // closed and not-found (9 came back null)
+  assert.equal(r1.merged[0].mergeSha, "abc");
+  assert.ok(existsSync(cacheFile));
+  queries.length = 0;
+  const r2 = await lookupPrs({ numbers: all, ask, ...o });
+  assert.equal(queries.length, 1);
+  assert.match(queries[0], /p7:/);
+  assert.doesNotMatch(queries[0], /p100:/);
+  assert.equal(r2.merged.length, nums.length);
+  assert.match(buildLookupQuery([5], "o", "r"), /pullRequest\(number: 5\)/);
+  await assert.rejects(
+    lookupPrs({
+      numbers: [500],
+      ask: async () => {
+        throw new Error("boom");
+      },
+      ...o,
+    }),
+    /boom/,
+  );
+});
+
+test("W-2314: rf wires --catch-up and the collector's lookup", () => {
+  const rf = readFileSync(fileURLToPath(new URL("../bin/rf.mjs", import.meta.url)), "utf8");
+  assert.match(rf, /catch-up/);
+  assert.match(rf, /lookupPrs/);
 });

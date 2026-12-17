@@ -4,7 +4,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileToArea, areaDomain, buildAreaTree, guessDomainFromText } from "./areas.mjs";
-import { GITHUB_REPO } from "./config.mjs";
+import { GITHUB_REPO, opsHome } from "./config.mjs";
+import { lookupPrs } from "./pr-lookup.mjs";
 import { registryDir } from "./registry.mjs";
 import { parseRegisterReport } from "./backfill.mjs";
 import { cloudSyncSpecs, readOnlyExec, redact } from "./cloud.mjs";
@@ -930,6 +931,7 @@ export function createCollector({
   const pendingBlobCache = new Map(); // `<sha>:<path>` → masked bug | null
   let bugsKey = null;
   let areasSha = null;
+  let githubAsk = null; // set by the first github poll
 
   const git = (args) => exec("git", args, { cwd: repoRoot });
   const fail = (msg) => {
@@ -1072,17 +1074,22 @@ export function createCollector({
         const r = await exec("gh", ["api", "graphql", "-f", `query=${query}`, ...vars], {
           cwd: repoRoot,
         });
-        if (r.code !== 0)
-          fail(`gh failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+        // gh exits 1 when any alias errors (a PR number that is not found) yet still prints the data,
+        // so JSON with data wins over the exit code, as on the token path.
         try {
           json = JSON.parse(r.stdout);
         } catch {
+          if (r.code !== 0)
+            fail(`gh failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
           fail("gh returned invalid JSON");
         }
+        if (r.code !== 0 && !json?.data)
+          fail(`gh failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
         if (json.errors?.length && !json.data)
           fail(`gh graphql: ${json.errors[0].message ?? "error"}`);
         return json;
       };
+      githubAsk = ask; // lookupPrs reuses the same transport
       const json = await ask(GRAPHQL_QUERY);
       const open = json?.data?.repository?.open;
       const seen = new Set((open?.nodes ?? []).map((n) => n?.number));
@@ -1393,7 +1400,8 @@ export function createCollector({
         process.platform === "win32"
           ? ["cmd.exe", ["/d", "/s", "/c", "railway", "status", "--json"]]
           : ["railway", ["status", "--json"]];
-      const r = await exec(rwCmd, rwArgs, { cwd: repoRoot });
+      // RF_RAILWAY_CWD: a tree linked to the Railway project (a fresh worktree is not), e.g. the one the monitor runs from
+      const r = await exec(rwCmd, rwArgs, { cwd: env.RF_RAILWAY_CWD || repoRoot });
       if (
         r.code === 127 ||
         /is not recognized as an internal or external command/i.test(r.stderr || "")
@@ -1458,6 +1466,17 @@ export function createCollector({
     sources,
     guardedExec,
     runOnce,
+    /** PRs by number past the polled window (auto-status); merged/closed facts cached in the ops home. */
+    async lookupPrs(numbers) {
+      if (!githubAsk) throw new Error("github not polled yet");
+      return lookupPrs({
+        numbers,
+        ask: githubAsk,
+        cacheFile: join(opsHome(env), "pr-facts.json"),
+        owner: OWNER,
+        repo: REPO,
+      });
+    },
     start() {
       for (const name of Object.keys(runners)) {
         runOnce(name).catch(() => {});
