@@ -26,19 +26,37 @@ const pay = (id: string, over: Record<string, unknown> = {}) => ({
 });
 
 function makeDb(
-  opts: { payments?: any[]; logs?: any[]; users?: any[]; advances?: any[]; sources?: any[] } = {},
+  opts: {
+    payments?: any[];
+    logs?: any[];
+    released?: any[];
+    users?: any[];
+    advances?: any[];
+    sources?: any[];
+    uses?: any[];
+    invoices?: any[];
+  } = {},
 ) {
   return {
     invoicePayment: {
-      // first call: the history rows; second call: the advance source statuses
+      // the history rows first; then, by its `where`, the credit uses (an advance id) or the advance source statuses
+      findMany: jest.fn().mockImplementation(async (args: any) => {
+        if (args.where?.invoice?.customerId) return opts.payments ?? [];
+        if (args.where?.advancePaymentId) return opts.uses ?? [];
+        return opts.sources ?? [];
+      }),
+    },
+    // the released rows are asked for by action; the per-payment events by entity id
+    auditLog: {
       findMany: jest
         .fn()
-        .mockResolvedValueOnce(opts.payments ?? [])
-        .mockResolvedValue(opts.sources ?? []),
+        .mockImplementation(async (args: any) =>
+          args.where?.action === "payment.released" ? (opts.released ?? []) : (opts.logs ?? []),
+        ),
     },
-    auditLog: { findMany: jest.fn().mockResolvedValue(opts.logs ?? []) },
     user: { findMany: jest.fn().mockResolvedValue(opts.users ?? []) },
     advancePayment: { findMany: jest.fn().mockResolvedValue(opts.advances ?? []) },
+    invoice: { findMany: jest.fn().mockResolvedValue(opts.invoices ?? []) },
   } as any;
 }
 
@@ -133,6 +151,131 @@ describe("loadPaymentHistory", () => {
         available: false,
         unavailableReason: "pending",
       }),
+    ]);
+  });
+
+  it("names who recorded a payment, how, who voided it and why, from the row's own columns", async () => {
+    const db = makeDb({
+      payments: [
+        pay("p1", {
+          status: "VOID",
+          recordedById: "u1",
+          recordedVia: "COUNTER",
+          voidedById: "u2",
+          voidReason: "MISAPPLIED",
+        }),
+        pay("p2"), // an old row: nothing recorded
+      ],
+      users: [
+        { id: "u1", username: "acme-cashier" },
+        { id: "u2", username: "acme-clerk" },
+      ],
+    });
+    const out = await loadPaymentHistory(db, "cust-1");
+    const sel = db.invoicePayment.findMany.mock.calls[0][0].select;
+    expect(sel).toMatchObject({
+      recordedById: true,
+      recordedVia: true,
+      voidedById: true,
+      voidReason: true,
+    });
+    expect(out.payments[0]).toMatchObject({
+      recordedBy: "acme-cashier",
+      recordedVia: "COUNTER",
+      voidedBy: "acme-clerk",
+      voidReason: "MISAPPLIED",
+    });
+    expect(out.payments[1]).toMatchObject({
+      recordedBy: null,
+      recordedVia: null,
+      voidedBy: null,
+      voidReason: null,
+    });
+    expect(JSON.stringify(out)).not.toContain('"u1"'); // names, never user ids
+  });
+
+  it("lists a released payment row, which no longer exists, with who released it", async () => {
+    const db = makeDb({
+      invoices: [{ id: "inv-1" }, { id: "inv-2" }],
+      released: [
+        {
+          entityId: "gone-1",
+          action: "payment.released",
+          createdAt: new Date("2026-12-03T09:00:00Z"),
+          userId: "u1",
+          impersonatedBy: null,
+          meta: {
+            via: "STAFF",
+            before: { amount: 40, method: "CASH" },
+            refs: [{ type: "Invoice", id: "inv-2" }],
+          },
+        },
+      ],
+      users: [{ id: "u1", username: "acme-clerk" }],
+    });
+    const out = await loadPaymentHistory(db, "cust-1");
+    const args = db.auditLog.findMany.mock.calls.find(
+      (c: any[]) => c[0].where.action === "payment.released",
+    )![0];
+    expect(args.where.entityType).toBe("payment");
+    expect(JSON.stringify(args.where)).toContain("inv-2");
+    expect(out.released).toEqual([
+      {
+        paymentId: "gone-1",
+        at: new Date("2026-12-03T09:00:00Z"),
+        actor: "acme-clerk",
+        bySupport: false,
+        via: "STAFF",
+        invoiceId: "inv-2",
+        amount: 40,
+        method: "CASH",
+      },
+    ]);
+  });
+
+  it("shows how a payment's kept credit was used later, with each use's status", async () => {
+    const db = makeDb({
+      payments: [pay("p1")],
+      advances: [
+        {
+          id: "ap-1",
+          customerId: "cust-1",
+          amount: "30.00",
+          balance: "10.00",
+          method: "CHECK",
+          reference: null,
+          receivedAt: new Date("2026-12-01T10:00:00Z"),
+          sourcePaymentId: "p1",
+        },
+      ],
+      sources: [{ id: "p1", status: "PAID", paymentGroupId: null }],
+      uses: [
+        {
+          id: "use-1",
+          advancePaymentId: "ap-1",
+          invoiceId: "inv-9",
+          invoice: { invoiceNumber: "INV-9" },
+          amount: "20.00",
+          status: "VOID",
+          paidAt: new Date("2026-12-04T10:00:00Z"),
+        },
+      ],
+    });
+    const out = await loadPaymentHistory(db, "cust-1");
+    const usesArgs = db.invoicePayment.findMany.mock.calls
+      .map((c: any[]) => c[0])
+      .find((a: any) => a.where?.advancePaymentId);
+    expect(usesArgs.where.advancePaymentId).toEqual({ in: ["ap-1"] });
+    expect(out.payments[0].creditUses).toEqual([
+      {
+        id: "use-1",
+        advancePaymentId: "ap-1",
+        invoiceId: "inv-9",
+        invoiceNumber: "INV-9",
+        amount: 20,
+        status: "VOID",
+        paidAt: new Date("2026-12-04T10:00:00Z"),
+      },
     ]);
   });
 
