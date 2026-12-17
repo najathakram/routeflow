@@ -83,6 +83,20 @@ describe("supplier-audit: one row per event, through the one writer", () => {
     });
   });
 
+  it("W-1504 PR-8a: a bill void's typed reason is stored trimmed on the row", async () => {
+    const { tx: t, create } = tx();
+    await auditBillEvent(t, {
+      tenantId: T,
+      action: "supplier-bill.voided",
+      bill: { id: "bill-1", billNumber: "BILL-0001" },
+      actor: staffActor("u-1"),
+      before: { status: "RECEIVED", totalOwed: 500, totalPaid: 0 },
+      after: { status: "VOID", totalOwed: 500, totalPaid: 0 },
+      reason: "  Duplicate bill  ",
+    });
+    expect(metaOf(create)).toMatchObject({ meta: { reason: "Duplicate bill" } });
+  });
+
   it("an adopted bill row keeps its stored action and its old keys in `extra`", async () => {
     const { tx: t, create } = tx();
     await auditBillEvent(t, {

@@ -696,10 +696,15 @@ export function useSendInvoiceReminder() {
 /** `localErrorToast`: the invoice page words every void failure itself (one toast, B1664), so the app-wide one stays off. */
 export function useVoidInvoice(options?: { localErrorToast?: boolean }) {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, string>({
+  return useMutation<Invoice, Error, { id: string; reason?: string }>({
     meta: options?.localErrorToast ? { localErrorToast: true } : undefined,
-    mutationFn: (id) => apiClient.post(`/invoices/${id}/void`).then((r) => r.data),
-    onSuccess: (_, id) => {
+    // W-1504 PR-8a: the reason rides along when typed; with none the call is the old bodyless one.
+    mutationFn: ({ id, reason }) =>
+      (reason
+        ? apiClient.post(`/invoices/${id}/void`, { reason })
+        : apiClient.post(`/invoices/${id}/void`)
+      ).then((r) => r.data),
+    onSuccess: (_, { id }) => {
       // Voiding releases OrderItem.invoicedQty, so the source order's
       // "Split into invoice…" button should reappear immediately.
       invalidateInvoiceMoney(qc, id);
@@ -1176,14 +1181,20 @@ export function useRevertInvoiceToDraft(options?: { localErrorToast?: boolean })
 
 export function useUnvoidInvoice() {
   const qc = useQueryClient();
-  return useMutation<any, Error, IdWithAck>({
+  return useMutation<any, Error, IdWithAck | (Exclude<IdWithAck, string> & { reason?: string })>({
     // SA-814: the invoice page toasts every unvoid refusal itself (copy from the body's `reason`): no second, global one.
     meta: { localErrorToast: true },
     mutationFn: (v) => {
-      const { id, ack } = splitIdAck(v); // row 460: an unvoid re-sells the whole invoice, so it can carry an ack
+      // W-1504 PR-8a: `reason` is the staff member's words for the audit row; it is not part of the ack.
+      const { reason, ...target } = (typeof v === "string" ? { id: v } : v) as Exclude<
+        IdWithAck,
+        string
+      > & { reason?: string };
+      const { id, ack } = splitIdAck(target); // row 460: an unvoid re-sells the whole invoice, so it can carry an ack
+      const body = ack || reason ? { ...ack, ...(reason ? { reason } : {}) } : undefined;
       return (
-        ack
-          ? apiClient.post(`/invoices/${id}/unvoid`, ack)
+        body
+          ? apiClient.post(`/invoices/${id}/unvoid`, body)
           : apiClient.post(`/invoices/${id}/unvoid`)
       ).then((r) => r.data);
     },

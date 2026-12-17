@@ -29,6 +29,7 @@ import { RecordVendorBillPaymentDto } from "./dto/record-vendor-bill-payment.dto
 import { CheckVendorBillDuplicateDto } from "./dto/check-vendor-bill-duplicate.dto";
 import { ReceiveVendorBillDto } from "./dto/receive-vendor-bill.dto";
 import { SaveProductMappingDto } from "./dto/save-product-mapping.dto";
+import { VoidVendorBillDto } from "./dto/void-vendor-bill.dto";
 import { RecordSupplierPaymentDto } from "./dto/supplier-payment.dto";
 import { MB, uploadLimits } from "../common/upload-limits";
 
@@ -200,8 +201,12 @@ export class VendorBillsController {
     return this.vendorBillsService.revertToDraft(id, user.id);
   }
 
-  @Post(":id/void") voidBill(@Param("id") id: string, @CurrentUser() user: { id: string }) {
-    return this.vendorBillsService.voidBill(id, user.id);
+  @Post(":id/void") voidBill(
+    @Param("id") id: string,
+    @Body() dto: VoidVendorBillDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    return this.vendorBillsService.voidBill(id, user.id, dto?.reason);
   }
 
   @Post(":id/payments") recordPayment(

@@ -102,7 +102,7 @@ const CASES: Array<[string, () => { mutateAsync: (v: any) => Promise<unknown> },
     useAdjustInvoicePrices,
     { id: "inv-1", scope: "SINGLE", items: [{ itemId: "i-1", newUnitPrice: 3 }] },
   ],
-  ["void invoice", useVoidInvoice, "inv-1"],
+  ["void invoice", useVoidInvoice, { id: "inv-1" }],
   ["delete invoice", useDeleteInvoice, "inv-1"],
   // The API's updateTerms recomputes the status from the new due date (OVERDUE <-> SENT) and emits no
   // invoice.updated, and the order card shows the due date.
