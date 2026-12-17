@@ -554,7 +554,10 @@ describe("the delete paths ask the same guards (a cash-refunded sale cannot be d
     expect(body.match(/assertNoCashRefundOnInvoice\(/g)).toHaveLength(1);
     const guard = body.indexOf("await assertNoCashRefundOnInvoice(tx, id, inv.orderId);");
     expect(guard).toBeGreaterThan(body.indexOf('FROM "Invoice" WHERE id = ${id} FOR UPDATE'));
-    expect(guard).toBeLessThan(body.indexOf("inv.payments.length > 0"));
+    // W-1504 PR-6: the payments refusal moved into assertInvoiceDeletable (invoice-delete-guard.ts); same position
+    const refusal = body.indexOf("assertInvoiceDeletable(inv)");
+    expect(refusal).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(refusal);
     expect(guard).toBeLessThan(body.indexOf("rederiveInvoicedQty(tx"));
     expect(guard).toBeLessThan(body.indexOf("tx.invoiceItem.deleteMany"));
     expect(guard).toBeLessThan(body.indexOf("tx.invoice.delete("));
