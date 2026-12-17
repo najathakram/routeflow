@@ -1,5 +1,9 @@
 import { BadRequestException } from "@nestjs/common";
-import { median, reminderEmailHtml } from "./onboarding-lifecycle.service";
+import {
+  OnboardingLifecycleService,
+  median,
+  reminderEmailHtml,
+} from "./onboarding-lifecycle.service";
 import { OnboardingController } from "./onboarding.controller";
 
 describe("onboarding lifecycle (#2159 S5) — pure parts", () => {
@@ -26,6 +30,29 @@ describe("onboarding lifecycle (#2159 S5) — pure parts", () => {
     expect(html).toContain("2030-01-02");
     expect(html).toContain("2030-02-01");
     expect(html).not.toMatch(/href=|token=|https?:\/\//);
+  });
+
+  it("#2688: the purge never passes a key outside the case's own intake prefix to storage.delete", async () => {
+    const CASE = "case-1";
+    const rows = [
+      { id: "f1", caseId: CASE, storageKey: `onboarding/${CASE}/aaa-products.csv` },
+      { id: "f2", caseId: CASE, storageKey: "tenants/t1/logo.png" },
+      { id: "f3", caseId: CASE, storageKey: `onboarding/other-case/aaa-x.csv` },
+    ];
+    const prisma = {
+      intakeFile: {
+        findMany: jest.fn().mockResolvedValue(rows),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      onboardingEvent: { create: jest.fn().mockResolvedValue({}) },
+    };
+    const storage = { delete: jest.fn().mockResolvedValue(undefined) };
+    const svc = new OnboardingLifecycleService(prisma as never, {} as never, storage as never);
+    const r = await svc.purgeIntakeFiles(new Date("2030-03-01T00:00:00Z"));
+    expect(storage.delete).toHaveBeenCalledTimes(1);
+    expect(storage.delete).toHaveBeenCalledWith(rows[0].storageKey);
+    expect(prisma.intakeFile.update).toHaveBeenCalledTimes(1);
+    expect(r).toMatchObject({ purged: 1, failed: 2 });
   });
 
   it("the funnel route refuses a window whose `from` is not before `to`", () => {

@@ -176,6 +176,12 @@ export class OnboardingLifecycleService {
     let failed = 0;
     const perCase = new Map<string, number>();
     for (const f of files) {
+      // #2688: defence in depth, a corrupt key must never delete a non-intake object.
+      if (!f.storageKey.startsWith(`onboarding/${f.caseId}/`)) {
+        failed++;
+        this.logger.warn(`intake file ${f.id} purge refused: key is outside its case prefix`);
+        continue;
+      }
       try {
         await this.storage.delete(f.storageKey);
       } catch (err) {

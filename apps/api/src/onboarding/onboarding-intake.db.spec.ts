@@ -398,7 +398,12 @@ describeDb("onboarding intake link (#2159 S2) — real Postgres", () => {
       c.id,
       "ACCOUNT",
       "logo",
-      { originalname: "logo.png", mimetype: "image/png", size: 3, buffer: Buffer.from("png") },
+      {
+        originalname: "logo.png",
+        mimetype: "image/png",
+        size: 4,
+        buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+      },
       ADMIN,
     );
     const adminFile = await prisma.intakeFile.findFirstOrThrow({

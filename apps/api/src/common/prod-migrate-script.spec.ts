@@ -45,15 +45,28 @@ function prependToPath(env: NodeJS.ProcessEnv, dir: string): void {
 }
 
 function run(env: NodeJS.ProcessEnv, timeout = 30_000) {
-  return spawnSync(process.execPath, [SCRIPT], {
+  const res = spawnSync(process.execPath, [SCRIPT], {
     cwd: API_DIR,
     encoding: "utf8",
     env,
     timeout,
   });
+  // #1646: a timeout-kill leaves status null, which a bare toBe(n) reports as a wrong exit code.
+  // Fail here instead, saying the harness (host load) killed the child, not the script.
+  if (res.error || res.signal) {
+    throw new Error(
+      `harness timeout: prod-migrate.mjs was killed after ${timeout} ms ` +
+        `(signal ${res.signal}, ${res.error?.message ?? "no error"}); host load, not a script exit code`,
+    );
+  }
+  return res;
 }
 
 describe("prod-migrate.mjs contract (R4)", () => {
+  it("#1646: a timeout-kill is reported as a harness timeout, not as a null exit status", () => {
+    expect(() => run(scrubbedEnv(), 1)).toThrow(/harness timeout/);
+  });
+
   it("refuses to run when every Railway proxy var is missing, even with DATABASE_URL set", () => {
     const res = run(scrubbedEnv({ DATABASE_URL: "postgresql://u:p@127.0.0.1:1/nope" }));
 

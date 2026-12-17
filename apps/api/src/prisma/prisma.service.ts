@@ -429,7 +429,7 @@ export class PrismaService
 
             // Fail closed. A Prisma upgrade that adds a model verb — or a typo'd
             // one — must not slip past the tenant guard unscoped and unnoticed,
-            // which is precisely how `findUniqueOrThrow` went unguarded (L-055).
+            // which is precisely how `findUniqueOrThrow` went unguarded (L-060).
             // Thrown when the operation is CALLED, not when it is read, so the
             // failure lands exactly where the unscoped query would have run.
             return () => {
@@ -516,7 +516,7 @@ export class PrismaService
               // scope — today only MongoDB's `aggregateRaw`/`findRaw`, and tomorrow
               // whatever a Prisma upgrade adds, which must then be scoped deliberately
               // rather than inherited unscoped (how `findUniqueOrThrow` slipped through
-              // in the first place — L-055).
+              // in the first place — L-060).
               default:
                 throw new Error(
                   `tenant guard: unhandled Prisma operation "${operation}" on ${model}`,

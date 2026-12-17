@@ -40,7 +40,7 @@
 //   tenant; requires --live-tenant-override (see SAFETY above)
 //   ... --since <ISO-8601>   # override the cutoff instant (default: the migration's own timestamp)
 //   ... --tenant-id <id>     # scope the scan/apply to one tenant — for a db spec or a one-tenant
-//   rehearsal (L-129: never let a spec run an unscoped --apply against a shared database).
+//   rehearsal (L-234: never let a spec run an unscoped --apply against a shared database).
 //   ... --apply --tenant-id <id> [--live-tenant-override --confirm-tenant-id=<id>]  # scoped apply
 //   — the override + type-back are required only when that tenant is not an approved test tenant.
 

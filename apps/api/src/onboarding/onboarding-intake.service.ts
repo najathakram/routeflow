@@ -414,6 +414,13 @@ export class OnboardingIntakeService {
     const kind = kindRaw as IntakeFileKind;
     if (!FILE_KINDS.has(kind)) throw new BadRequestException("Unknown file kind");
     assertAllowedUpload(file);
+    assertFileSignature(file);
+    const used = await this.prisma.intakeFile.aggregate({
+      where: { caseId, deletedAt: null, purgedAt: null },
+      _count: { _all: true },
+      _sum: { sizeBytes: true },
+    });
+    assertCaseQuota({ files: used._count._all, bytes: used._sum.sizeBytes ?? 0 }, file.size);
     const safeName = safeFileName(file.originalname);
     const storageKey = `onboarding/${caseId}/${randomUUID()}-${safeName}`;
     const sha256 = createHash("sha256").update(file.buffer).digest("hex");
@@ -722,6 +729,37 @@ export function assertAllowedUpload(file: {
   if (!types || !types.includes((file.mimetype ?? "").toLowerCase())) {
     throw new BadRequestException("Only CSV, XLSX, PDF, PNG or JPG files can be uploaded");
   }
+}
+
+/** #2534 c: per-case ceilings over live (non-deleted, non-purged) files. */
+export const INTAKE_CASE_MAX_FILES = 50;
+export const INTAKE_CASE_MAX_BYTES = 250 * 1024 * 1024;
+
+export function assertCaseQuota(used: { files: number; bytes: number }, incoming: number): void {
+  if (used.files + 1 > INTAKE_CASE_MAX_FILES || used.bytes + incoming > INTAKE_CASE_MAX_BYTES) {
+    throw new ConflictException(
+      "This case has reached its file limit. Delete a file or contact support.",
+    );
+  }
+}
+
+const SIGNATURES: Record<string, number[][]> = {
+  ".pdf": [[0x25, 0x50, 0x44, 0x46]],
+  ".png": [[0x89, 0x50, 0x4e, 0x47]],
+  ".jpg": [[0xff, 0xd8, 0xff]],
+  ".jpeg": [[0xff, 0xd8, 0xff]],
+  ".xlsx": [[0x50, 0x4b, 0x03, 0x04]],
+};
+
+/** #2534 b: sniff the signature, the client-declared MIME and extension are not proof. CSV = no NUL byte. */
+export function assertFileSignature(file: { originalname: string; buffer: Buffer }): void {
+  const dot = file.originalname.lastIndexOf(".");
+  const ext = dot >= 0 ? file.originalname.slice(dot).toLowerCase() : "";
+  const sigs = SIGNATURES[ext];
+  const ok = sigs
+    ? sigs.some((s) => s.every((b, i) => file.buffer[i] === b))
+    : ext === ".csv" && !file.buffer.includes(0);
+  if (!ok) throw new BadRequestException("The file's contents do not match its type");
 }
 
 export function safeFileName(name: string): string {

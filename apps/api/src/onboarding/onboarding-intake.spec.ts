@@ -1,7 +1,12 @@
 import * as fs from "fs";
 import * as path from "path";
 import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
-import { ConflictException, NotFoundException, RequestMethod } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+  RequestMethod,
+} from "@nestjs/common";
 import { INTAKE_ERROR_CODES, INTAKE_LINK_NOT_FOUND } from "@routeflow/types";
 import { validateSectionAnswers, INTAKE_RESERVED_SLUGS } from "./dto/intake-sections.dto";
 import {
@@ -10,6 +15,10 @@ import {
   PRIVACY_VERSION,
   TERMS_VERSION,
   assertAllowedUpload,
+  assertCaseQuota,
+  assertFileSignature,
+  INTAKE_CASE_MAX_BYTES,
+  INTAKE_CASE_MAX_FILES,
   safeFileName,
   sameOrder,
 } from "./onboarding-intake.service";
@@ -162,6 +171,46 @@ describe("intake uploads", () => {
     ]) {
       expect(() => assertAllowedUpload(f)).not.toThrow();
     }
+  });
+
+  it("#2534 b: the file's first bytes must match its extension (nothing stored on a mismatch)", () => {
+    const f = (originalname: string, mimetype: string, bytes: number[] | string) => ({
+      originalname,
+      mimetype,
+      size: 8,
+      buffer: Buffer.from(bytes as never),
+    });
+    const good = [
+      f("a.pdf", "application/pdf", "%PDF-1.7"),
+      f("a.png", "image/png", [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      f("a.jpg", "image/jpeg", [0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0]),
+      f(
+        "a.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        [0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0],
+      ),
+      f("a.csv", "text/csv", "sku,name\n"),
+    ];
+    for (const g of good) expect(() => assertFileSignature(g)).not.toThrow();
+    const bad = [
+      f("a.pdf", "application/pdf", "<html>x"),
+      f("a.png", "image/png", "%PDF-1.7"),
+      f("a.jpeg", "image/jpeg", "notajpeg"),
+      f("a.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "sku,name"),
+      f("a.csv", "text/csv", [0x61, 0x00, 0x62]),
+    ];
+    for (const b of bad) expect(() => assertFileSignature(b)).toThrow(BadRequestException);
+  });
+
+  it("#2534 c: a case is capped on files and total bytes, with fixed 409 copy", () => {
+    expect(() => assertCaseQuota({ files: 0, bytes: 0 }, 10)).not.toThrow();
+    expect(() => assertCaseQuota({ files: INTAKE_CASE_MAX_FILES, bytes: 0 }, 1)).toThrow(
+      ConflictException,
+    );
+    expect(() => assertCaseQuota({ files: 1, bytes: INTAKE_CASE_MAX_BYTES }, 1)).toThrow(
+      ConflictException,
+    );
+    expect(() => assertCaseQuota({ files: 1, bytes: INTAKE_CASE_MAX_BYTES - 5 }, 5)).not.toThrow();
   });
 
   it("refuses other types, a mismatched content type, and anything over 25 MB", () => {
