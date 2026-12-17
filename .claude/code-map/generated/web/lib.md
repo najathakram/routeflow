@@ -234,6 +234,7 @@
 - `apps/web/lib/ready-for-pickup-copy.ts`: `readyForPickupCopy(done, customerName)`, `readyWhen(iso, timeZone?)`, `toldOnceCopy(done, customerName)`, `interface ReadyLine`, `type ReadyStage`, `readyStageOf(status)`, `readyLineCopy(record, stage, timeZone?)`
 - `apps/web/lib/reason-copy.ts`: `DELIVERY_REASON_CODE_VALUES`, `type DeliveryReasonCode`, `DELIVERY_FIX_LINK_VALUES`, `type DeliveryFixLink`, `interface DeliveryHealth`, `describeDeliveryReason(code)`, `describeDeliveryOutcome(code, count)`, `deliveryFixTarget(link)`, `describeRunFailure(lastError)`, `describeReturnReason(reason)`, `type ReturnReasonContext`, `returnReasonOptions(context)`, `describeSaveError(err)`, `SCAN_FAILED_COPY`, `RECORDS_FAILED_COPY`, `isAiCapRefusal(err)`, `scanPausedCopy(resetsAt?)`, `scanCapPausedCopy(err)`
 - `apps/web/lib/receivable-summary-total.ts`: `receivableSummaryBalanceTotal(rows)`, `receivableSummaryBreakdown(rows)`
+- `apps/web/lib/recent-contact.ts`: `DUPLICATE_OUTREACH_DAYS`, `CONTACT_NOT_RECORDED`, `recentContactLine(last, ctx)`, `isOwnEmailToday(last, ctx)`
 - `apps/web/lib/refocus-scanner.ts`: `insideClosingDialog(el)`, `isTextEntryElement(el)`, `isTextEntryActive(doc)`, `scheduleScannerRefocus(ref, delaysMs, opts)`
 - `apps/web/lib/refund-line.ts`: `refundLineText(l, zone)`, `appliedMemoWords(paidOut, applied)`
 - `apps/web/lib/refund-slip.ts`: `interface RefundSlipProfile`, `interface RefundSlipLine`, `type RefundSlipPayout`, `interface RefundSlipModel`, `buildRefundSlip(input)`
