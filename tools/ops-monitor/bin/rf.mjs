@@ -1104,7 +1104,13 @@ export async function cmdAutoStatus(flags, env, { poll } = {}) {
       flags,
       res,
       `auto-status (dry): ${res.planned.length} status move(s)${more}` +
-        (lines.length ? `\n${lines.join("\n")}\n(re-run with --apply to write them)` : "") +
+        (lines.length
+          ? `\n${lines.join("\n")}\n(re-run with --apply to write them)\n` +
+            ["review", "shipping", "live"]
+              .map((s) => `${s}: ${res.planned.filter((e) => e.data.status === s).length}`)
+              .join(", ")
+          : "") +
+        (res.deployNote ? `\nNOTE: ${res.deployNote}` : "") +
         "\n(read from the local specs clone without pulling; --apply pulls first and skips moves already written)",
     );
     return 0;
@@ -1124,7 +1130,8 @@ export async function cmdAutoStatus(flags, env, { poll } = {}) {
       ? `, NOT pushed yet (${(res.warnings ?? []).join("; ").slice(0, 160) || "push failed"}); the next pass pushes them`
       : "";
   const left = res.capped ? `, ${res.capped} left (capped)` : "";
-  print(flags, res, `auto-status: appended ${res.appended} status event(s)${pushed}${left}`);
+  const note = res.deployNote ? `\nNOTE: ${res.deployNote}` : "";
+  print(flags, res, `auto-status: appended ${res.appended} status event(s)${pushed}${left}${note}`);
   return 0;
 }
 

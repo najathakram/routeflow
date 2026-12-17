@@ -524,7 +524,94 @@ test("W-2314 --catch-up: plans past the 20-event cap and looks up what the windo
   assert.match(bad.reason, /boom/);
 });
 
-test("pr-lookup: batches, caches MERGED and CLOSED for good, never OPEN or missing", async () => {
+test("W-2314 review MUST: gh exits 1 on a not-found PR yet prints the data; the lookup uses it", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { createCollector } = await import("../lib/collector.mjs");
+  const fix = readFileSync(
+    fileURLToPath(new URL("./fixtures/collector-graphql.json", import.meta.url)),
+    "utf8",
+  );
+  const exec = async (cmd, args) => {
+    const q = args.find((a) => a.startsWith("query=")) ?? "";
+    if (/p5: pullRequest/.test(q))
+      return {
+        code: 1,
+        stderr: "gh: Could not resolve to a PullRequest with the number of 5.",
+        stdout: JSON.stringify({
+          data: { repository: { p5: null, p6: { number: 6, state: "CLOSED" } } },
+          errors: [{ type: "NOT_FOUND", path: ["repository", "p5"], message: "not found" }],
+        }),
+      };
+    return { code: 0, stdout: fix, stderr: "" };
+  };
+  const home = mkdtempSync(join(tmpdir(), "ops-"));
+  const c = createCollector({ repoRoot: "/r", specsDir: "/s", exec, env: { RF_OPS_HOME: home } });
+  await c.runOnce("github");
+  const r = await c.lookupPrs([5, 6]);
+  assert.deepEqual(r.closed.sort(), [5, 6]); // not found and closed are both ignored by the plan
+  // a gh failure with no data still throws
+  const bad = createCollector({
+    repoRoot: "/r",
+    specsDir: "/s",
+    exec: async (cmd, args) =>
+      args.some((a) => /p7: pullRequest/.test(a))
+        ? { code: 1, stdout: "", stderr: "gh: rate limit" }
+        : { code: 0, stdout: fix, stderr: "" },
+    env: { RF_OPS_HOME: home },
+  });
+  await bad.runOnce("github");
+  await assert.rejects(bad.lookupPrs([7]), /rate limit/);
+});
+
+test("W-2314 review: CLOSED and NOT_FOUND expire after a day, MERGED never", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { lookupPrs, NEGATIVE_TTL_MS } = await import("../lib/pr-lookup.mjs");
+  const cacheFile = join(mkdtempSync(join(tmpdir(), "prl-")), "c.json");
+  let asked = 0;
+  const ask = async () => (
+    asked++,
+    {
+      data: {
+        repository: {
+          p1: { number: 1, state: "CLOSED" },
+          p2: null,
+          p3: { number: 3, state: "MERGED", mergedAt: iso(NOW), mergeCommit: { oid: "a" } },
+        },
+      },
+    }
+  );
+  const o = { numbers: [1, 2, 3], ask, cacheFile, owner: "o", repo: "r" };
+  await lookupPrs({ ...o, now: NOW });
+  await lookupPrs({ ...o, now: NOW + NEGATIVE_TTL_MS - 1 });
+  assert.equal(asked, 1);
+  const later = await lookupPrs({ ...o, now: NOW + NEGATIVE_TTL_MS + 1 });
+  assert.equal(asked, 2);
+  assert.equal(later.merged.length, 1);
+  // a reply with no repository is an error, never "not found"
+  await assert.rejects(
+    lookupPrs({ ...o, numbers: [9], ask: async () => ({ data: {} }), now: NOW }),
+    /no repository/,
+  );
+});
+
+test("W-2314 review SHOULD 1: the dry pass says when no api/web deploy row means nothing can go live", async () => {
+  const store = onceStore(item("5", { status: "building", prs: [11] }));
+  const res = await once(store);
+  assert.match(res.deployNote, /no SUCCESS deploy row for api and web/);
+  const withDeploys = await once(store, {
+    poll: async () => ({
+      ...onceSources(),
+      railway: { data: { deploys: [deploy("api", NOW - H), deploy("web", NOW - H)] } },
+    }),
+  });
+  assert.equal(withDeploys.deployNote, null);
+});
+
+test("pr-lookup: batches, caches MERGED for good, CLOSED and NOT_FOUND for a day, never OPEN", async () => {
   const { mkdtempSync, existsSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
@@ -562,7 +649,7 @@ test("pr-lookup: batches, caches MERGED and CLOSED for good, never OPEN or missi
   const r1 = await lookupPrs({ numbers: all, ask, ...o });
   assert.equal(queries.length, 2);
   assert.equal(r1.merged.length, nums.length);
-  assert.deepEqual(r1.closed, [8]);
+  assert.deepEqual(r1.closed, [8, 9]); // closed and not-found (9 came back null)
   assert.equal(r1.merged[0].mergeSha, "abc");
   assert.ok(existsSync(cacheFile));
   queries.length = 0;

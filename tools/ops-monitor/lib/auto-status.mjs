@@ -137,6 +137,17 @@ export function planAutoStatus({
   return { events: out, capped: Math.max(0, due.length - max) };
 }
 
+/** Why no item can go `live` this pass (no SUCCESS api AND web deploy row), or null. A silent 0 reads as "all fine". */
+function deployNoteOf(sources, gh) {
+  const rows = sources.railway?.data?.deploys ?? [];
+  if (deployCut(rows, gh.data.merged ?? [], gh.data.master ?? null, { strict: true }) !== -Infinity)
+    return null;
+  const why = sources.railway?.error
+    ? ` (railway: ${String(sources.railway.error).slice(0, 120)})`
+    : "";
+  return `no SUCCESS deploy row for api and web${why}: nothing can go live in this pass`;
+}
+
 /**
  * The polled PR facts plus, via `lookup(numbers)`, every linked PR of a movable item the poll does not hold
  * (the merged window is only the newest 50). Throws when the lookup does; callers skip the pass.
@@ -204,7 +215,8 @@ export async function runAutoStatus({
     rand,
     ...(catchUp ? { max: CATCH_UP_MAX } : {}),
   });
-  if (planned.length === 0) return { ran: true, appended: 0, pushed: false, capped };
+  const deployNote = deployNoteOf(sources, gh);
+  if (planned.length === 0) return { ran: true, appended: 0, pushed: false, capped, deployNote };
   const res = await store.appendEvents(planned, { dir, home, push, lockHeld: true });
   return {
     ran: true,
@@ -212,6 +224,7 @@ export async function runAutoStatus({
     pushed: res.pushed,
     warnings: res.warnings,
     capped,
+    deployNote,
   };
 }
 
@@ -265,7 +278,7 @@ export async function autoStatusOnce({
       machine: me,
       ...(catchUp ? { max: CATCH_UP_MAX } : {}),
     });
-    return { ran: true, dry: true, planned, capped };
+    return { ran: true, dry: true, planned, capped, deployNote: deployNoteOf(sources, gh) };
   }
   const work = async () => {
     const pulled = await store.syncSpecs(dir);

@@ -100,7 +100,7 @@ for the lane version; `rf --help` for every flag.
 
 Auto-status (W-2314): `rf auto-status --catch-up` lifts the 20-move cap so one pass fixes every stale item. A linked PR outside the polled merged window is looked up by number (merged and
 closed facts cached for good in `pr-facts.json` in the ops home); a PR closed unmerged is ignored while
-another linked PR exists; a lane touch delays a move 10 min; a failed lookup skips the pass and logs one line.
+another linked PR exists; a lane touch delays a move 10 min; a failed lookup skips the pass and logs one line. A number GitHub cannot find (an issue, a typo) is cached as NOT_FOUND for a day, like CLOSED, and ignored. Nothing goes `live` without a SUCCESS api and web deploy row, and the dry output says so; run `rf auto-status` with `RF_RAILWAY_CWD` set to a tree linked to Railway (a fresh worktree is not) to read the same deploys as the server.
 
 Comments: the text is scrubbed before it is written (client names from `client-names.json`,
 emails outside the safe domains, and anything that looks like a token), and a mask list that does

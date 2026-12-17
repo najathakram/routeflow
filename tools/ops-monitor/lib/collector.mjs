@@ -1074,13 +1074,17 @@ export function createCollector({
         const r = await exec("gh", ["api", "graphql", "-f", `query=${query}`, ...vars], {
           cwd: repoRoot,
         });
-        if (r.code !== 0)
-          fail(`gh failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+        // gh exits 1 when any alias errors (a PR number that is not found) yet still prints the data,
+        // so JSON with data wins over the exit code, as on the token path.
         try {
           json = JSON.parse(r.stdout);
         } catch {
+          if (r.code !== 0)
+            fail(`gh failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
           fail("gh returned invalid JSON");
         }
+        if (r.code !== 0 && !json?.data)
+          fail(`gh failed (${r.code}): ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
         if (json.errors?.length && !json.data)
           fail(`gh graphql: ${json.errors[0].message ?? "error"}`);
         return json;
@@ -1396,7 +1400,8 @@ export function createCollector({
         process.platform === "win32"
           ? ["cmd.exe", ["/d", "/s", "/c", "railway", "status", "--json"]]
           : ["railway", ["status", "--json"]];
-      const r = await exec(rwCmd, rwArgs, { cwd: repoRoot });
+      // RF_RAILWAY_CWD: a tree linked to the Railway project (a fresh worktree is not), e.g. the one the monitor runs from
+      const r = await exec(rwCmd, rwArgs, { cwd: env.RF_RAILWAY_CWD || repoRoot });
       if (
         r.code === 127 ||
         /is not recognized as an internal or external command/i.test(r.stderr || "")
