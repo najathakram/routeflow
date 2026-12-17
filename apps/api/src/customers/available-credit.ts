@@ -349,6 +349,7 @@ export async function loadAvailableCredit(
         sourcePaymentId: true,
         method: true,
         legacyDocumentId: true,
+        balance: true,
       },
     }),
     // W-1473 PR-A: the notes a live return backs, read beside the others (the shared rule, never a copy).

@@ -97,8 +97,12 @@ describe("isFrozenByBouncedCheck", () => {
   // W-1649: a sourceless CHECK advance (kept whole as credit) that is reversed was bounced; nothing else reverses one.
   it("a reversed sourceless CHECK advance is frozen by a bounced check; RUN:, CASH, imported and unreversed are not", async () => {
     const d = db(grouped);
-    const base = { method: "CHECK", sourcePaymentId: null, legacyDocumentId: null };
+    const base = { method: "CHECK", sourcePaymentId: null, legacyDocumentId: null, balance: 0 };
     expect(await isFrozenByBouncedCheck(d, { ...base, reference: "1234:REVERSED" })).toBe(true);
+    // a staff-typed ":REVERSED" on a live advance (balance left) is not the writer's reversal
+    expect(
+      await isFrozenByBouncedCheck(d, { ...base, balance: 50, reference: "1234:REVERSED" }),
+    ).toBe(false);
     expect(await isFrozenByBouncedCheck(d, { ...base, reference: ":REVERSED" })).toBe(true);
     expect(await isFrozenByBouncedCheck(d, { ...base, reference: "1234" })).toBe(false);
     expect(await isFrozenByBouncedCheck(d, { ...base, reference: "RUN:r1:STOP:s1:REVERSED" })).toBe(

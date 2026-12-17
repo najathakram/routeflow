@@ -96,6 +96,29 @@ describe("BounceAdvanceAction", () => {
     expect(mutate).not.toHaveBeenCalled();
   });
 
+  it("a partly refunded advance says the refunded amount is not recovered", () => {
+    impact = { data: { ...IMPACT, paidOut: 200 } };
+    renderWithProviders(<BounceAdvanceAction customerId="c-1" advance={row()} />);
+    fireEvent.click(screen.getByRole("button", { name: /mark check 1234 bounced/i }));
+    expect(screen.getByText(/\$200\.00 of this credit was already paid back/)).toBeInTheDocument();
+    expect(screen.getByText(/not recovered/)).toBeInTheDocument();
+  });
+
+  it("a failed bounce toasts the server's own sentence", () => {
+    renderWithProviders(<BounceAdvanceAction customerId="c-1" advance={row()} />);
+    fireEvent.click(screen.getByRole("button", { name: /mark check 1234 bounced/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark bounced" }));
+    mutate.mock.calls[0][1].onError({
+      response: { status: 409, data: { message: "This check was already bounced." } },
+    });
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        description: "This check was already bounced.",
+        variant: "error",
+      }),
+    );
+  });
+
   it("Mark bounced sends once and the toast names the reopened invoices", async () => {
     renderWithProviders(<BounceAdvanceAction customerId="c-1" advance={row()} />);
     fireEvent.click(screen.getByRole("button", { name: /mark check 1234 bounced/i }));

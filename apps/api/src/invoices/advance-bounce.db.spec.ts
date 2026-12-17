@@ -415,6 +415,7 @@ describeDb("W-1649 bounce a check kept whole as credit — real Postgres", () =>
           selfApprove: true,
         }),
       );
+      expect(await s.impact()).toMatchObject({ credit: 500, unspent: 100, paidOut: 200 });
       const res: any = await s.bounce();
       expect(n((await s.ap()).balance)).toBe(0);
       expect(res.advances[0]).toMatchObject({ reconciled: false }); // reported, never refused
@@ -444,6 +445,7 @@ describeDb("W-1649 bounce a check kept whole as credit — real Postgres", () =>
     const imp: any = await s.impact();
     expect(imp).toMatchObject({ credit: 500, unspent: 300, useCount: 1, invoiceCount: 1 });
     expect(imp.uses.map((u: any) => [u.paymentId, u.amount])).toEqual([[use.id, 200]]);
+    expect(imp.paidOut).toBeUndefined(); // nothing left the credit but its use
     expect(n((await s.ap()).balance)).toBe(300); // read-only
   }, 60_000);
 });

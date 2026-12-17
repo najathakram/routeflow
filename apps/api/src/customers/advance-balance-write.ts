@@ -132,6 +132,7 @@ export type KeptWholeCheckShape = {
   reference?: string | null;
   sourcePaymentId?: string | null;
   legacyDocumentId?: string | null;
+  balance?: unknown;
 };
 
 /**
@@ -168,7 +169,9 @@ export async function isFrozenByBouncedCheck(
 ): Promise<boolean> {
   if (!isReversedAdvance(advance) || (advance.reference ?? "").startsWith("RUN:")) return false;
   // W-1649: a sourceless CHECK advance has no payment row; the only reverser of one is its own bounce (pinned).
-  if (!advance.sourcePaymentId) return isBounceableKeptWholeCheck(advance);
+  // The writer's own mark is a reversal: the suffix AND a zero balance (a staff-typed ":REVERSED" reference on a live advance is not one).
+  if (!advance.sourcePaymentId)
+    return isBounceableKeptWholeCheck(advance) && Number(advance.balance ?? 0) === 0;
   const source: { paymentGroupId: string | null; checkStatus: string | null } | null =
     await db.invoicePayment.findFirst({
       where: { id: advance.sourcePaymentId },

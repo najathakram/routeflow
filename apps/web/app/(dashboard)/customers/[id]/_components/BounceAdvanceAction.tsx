@@ -12,6 +12,9 @@ import {
   type AdvancePaymentHistoryRow,
 } from "@/lib/api/customers";
 import { useMayRefundMoney } from "@/lib/api/refunds";
+import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
+import { WriteButton } from "@/lib/read-only-gate";
 import { fmt, fmtDate } from "@/lib/formatting";
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
@@ -91,12 +94,16 @@ export function BounceAdvanceAction({
           });
           close();
         },
-        onError: () => {
+        onError: (err) => {
           sent.current = false;
-          toast({
-            title: "Couldn't mark the check bounced. Nothing was changed. Try again.",
+          // The server's own sentence (for example the 409 "already bounced") beats the house fallback.
+          const said = (err as { response?: { data?: { message?: unknown } } })?.response?.data
+            ?.message;
+          ownedErrorToast(toast, err, () => ({
+            title: "Couldn't mark the check bounced",
+            description: typeof said === "string" ? said : genericToastCopy(err),
             variant: "error",
-          });
+          }));
         },
       },
     );
@@ -104,7 +111,7 @@ export function BounceAdvanceAction({
 
   return (
     <>
-      <Button
+      <WriteButton
         size="sm"
         variant="danger-outline"
         className="mt-2"
@@ -112,7 +119,7 @@ export function BounceAdvanceAction({
         onClick={() => setOpen(true)}
       >
         Mark check bounced
-      </Button>
+      </WriteButton>
       <Modal
         open={open}
         onClose={close}
@@ -122,9 +129,14 @@ export function BounceAdvanceAction({
             <Button variant="secondary" autoFocus onClick={close} disabled={bounce.isPending}>
               Cancel
             </Button>
-            <Button variant="danger" loading={bounce.isPending} disabled={!data} onClick={confirm}>
+            <WriteButton
+              variant="danger"
+              loading={bounce.isPending}
+              disabled={!data}
+              onClick={confirm}
+            >
               Mark bounced
-            </Button>
+            </WriteButton>
           </>
         }
       >
@@ -150,6 +162,12 @@ export function BounceAdvanceAction({
                 again.
               </p>
             )}
+            {data.paidOut ? (
+              <p>
+                {fmt(data.paidOut)} of this credit was already paid back to the customer. That money
+                is not recovered.
+              </p>
+            ) : null}
             {writtenOff > 0 && (
               <p>
                 {writtenOff} written-off {plural(writtenOff, "invoice stays", "invoices stay")} as{" "}

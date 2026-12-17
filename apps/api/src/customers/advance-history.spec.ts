@@ -106,13 +106,15 @@ describe("B1397: the advance history lists every advance with an available flag"
     });
     prisma.advancePayment.findMany.mockResolvedValue([
       whole("ap-live", "1234"),
-      whole("ap-gone", "1234:REVERSED"),
+      { ...whole("ap-gone", "1234:REVERSED"), balance: 0 },
+      { ...whole("ap-typed", "1234:REVERSED"), balance: 500 }, // staff-typed suffix, balance left: not a bounce
       { ...whole("ap-cash", "1234"), method: "CASH" },
     ]);
     const rows: any[] = await service.getAdvancePaymentHistory("cust-1");
     expect(rows.map((r) => [r.id, r.checkBounced, r.bounceable])).toEqual([
       ["ap-live", false, true],
       ["ap-gone", true, false],
+      ["ap-typed", false, false],
       ["ap-cash", false, false],
     ]);
   });

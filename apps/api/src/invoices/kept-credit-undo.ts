@@ -502,13 +502,19 @@ export async function readKeptCreditFacts(db: any, set: KeptCreditSet): Promise<
 export function keptCreditImpact(facts: KeptCreditFacts, status: string): PaymentVoidImpact {
   const kept = facts.advances.filter((a) => !a.reversed);
   const reopening = facts.uses.filter((u) => !u.writtenOff);
+  const credit = kept.reduce((s, a) => roundMoney(s + a.amount), 0);
+  const unspent = kept.reduce((s, a) => roundMoney(s + a.balance), 0);
+  // W-1649: what left the credit some other way (a cash refund): credit less its uses less what is still unspent.
+  const used = facts.uses.reduce((s, u) => roundMoney(s + u.amount), 0);
+  const paidOut = roundMoney(credit - used - unspent);
   return {
     reasonRequired: status === "PAID" && kept.length > 0,
     useCount: facts.uses.length,
     invoiceCount: new Set(reopening.map((u) => u.invoiceId)).size,
     uses: facts.uses,
-    credit: kept.reduce((s, a) => roundMoney(s + a.amount), 0),
-    unspent: kept.reduce((s, a) => roundMoney(s + a.balance), 0),
+    credit,
+    unspent,
+    ...(paidOut > 0 && { paidOut }),
     receiptLegs: facts.legs,
     tooWide: facts.uses.length > KEPT_CREDIT_UNDO_MAX_USES,
     reconciled: facts.reconciled,
