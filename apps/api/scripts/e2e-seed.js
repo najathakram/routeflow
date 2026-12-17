@@ -624,6 +624,8 @@ const BETA_DELIVERED_INVOICE_NUMBER = "E2E-FIX-INV-DELIVERED";
 const BETA_BILLED_PO_NUMBER = "E2E-FIX-PO-BILLED";
 const BETA_BILL_NUMBER = "E2E-FIX-BILL-001";
 const BETA_PAYMENT_NUMBER = "E2E-FIX-PAY-001";
+const BETA_PARTIAL_INVOICE_NUMBER = "E2E-FIX-INV-PARTIAL";
+const BETA_PARTIAL_PAYMENT_NUMBER = "E2E-FIX-PAY-002";
 
 // The app invoices every order at DELIVERED, so each fixture order gets its invoice (same shape as the fixtures above).
 async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoiceNumber) {
@@ -776,6 +778,49 @@ async function ensureBetaStateFixtures(tenantId, customers, products, supplier) 
             status: "PAID",
             paymentNumber: BETA_PAYMENT_NUMBER,
             recordedById: null, // W-1503 K2a: a seed is SYSTEM
+            recordedVia: "SYSTEM",
+          },
+        ],
+      },
+    },
+    update: {},
+  });
+
+  // 2b. invoice.partPaid (W-1503): SENT-then-partly-paid, one CASH payment below the total, status PARTIAL, so the row's
+  //     Void payment button shows (isPaymentEditable hides it on PAID). Same nested create as above; upsert keeps a re-run at one payment.
+  const partPaidTotalCents = BOX_PRICE_CENTS;
+  const partPaidCents = BOX_PRICE_CENTS / 2;
+  await prisma.invoice.upsert({
+    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: BETA_PARTIAL_INVOICE_NUMBER } },
+    create: {
+      tenantId,
+      customerId: customers[0].id,
+      invoiceNumber: BETA_PARTIAL_INVOICE_NUMBER,
+      status: "PARTIAL",
+      sentAt: new Date(),
+      subtotal: cents(partPaidTotalCents),
+      total: cents(partPaidTotalCents),
+      items: {
+        create: [
+          {
+            tenantId,
+            position: 0,
+            description: "E2E Fixture Partly Paid Line",
+            qty: 1,
+            unitPrice: cents(partPaidTotalCents),
+            subtotal: cents(partPaidTotalCents),
+          },
+        ],
+      },
+      payments: {
+        create: [
+          {
+            tenantId,
+            amount: cents(partPaidCents),
+            method: "CASH",
+            status: "PAID",
+            paymentNumber: BETA_PARTIAL_PAYMENT_NUMBER,
+            recordedById: null,
             recordedVia: "SYSTEM",
           },
         ],

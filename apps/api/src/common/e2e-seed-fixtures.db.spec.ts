@@ -157,6 +157,25 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
   }, 300_000);
 
+  // W-1503: a partly-paid invoice, so a beta can reach "Void payment" (the PAID fixture hides it).
+  it("W-1503: seeds E2E-FIX-INV-PARTIAL as PARTIAL with one cash payment below the total, and a re-run adds none", async () => {
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const load = () =>
+      prisma.invoice.findMany({
+        where: { tenantId: tenant.id, invoiceNumber: "E2E-FIX-INV-PARTIAL" },
+        include: { payments: true },
+      });
+    runSeed(dbUrl);
+    runSeed(dbUrl);
+    const rows = await load();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("PARTIAL");
+    expect(rows[0].payments).toHaveLength(1);
+    expect(rows[0].payments[0].method).toBe("CASH");
+    expect(Number(rows[0].payments[0].amount)).toBeGreaterThan(0);
+    expect(Number(rows[0].payments[0].amount)).toBeLessThan(Number(rows[0].total));
+  }, 300_000);
+
   // W-1816: the past-due manual-invoice business the beta runner signs in to (the W-1812 banner needs a past-due
   // tenant). Found by fixed keys; a reseed adds nothing and moves pastDueSince back to "3 days ago".
   it("W-1816: seeds e2e-pastdue once: manual subscription past due, one open invoice it points at, one admin login", async () => {
