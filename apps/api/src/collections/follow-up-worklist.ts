@@ -69,6 +69,38 @@ async function readPairs(
   return out;
 }
 
+/** The `by` of a contact with no sender user (a send made inside a support session). */
+export const SUPPORT_SENDER = "RouteFlow support";
+
+/** W-1986 / W-1493 PR-3: each customer's latest CONTACT (when, who, channel): one read, scoped to the tenant (the user name join too). */
+export async function lastContactsOf(
+  db: RawSqlDb,
+  tenantId: string,
+  customerIds: string[],
+): Promise<Map<string, NonNullable<FollowUpRow["lastContact"]>>> {
+  const out = new Map<string, NonNullable<FollowUpRow["lastContact"]>>();
+  const found = (await db.$queryRaw(
+    Prisma.sql`SELECT DISTINCT ON (e."customerId") e."customerId", e."invoiceId", e."createdAt", e."channel", e."userId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" AND u."tenantId" = ${tenantId} WHERE e."tenantId" = ${tenantId} AND e."kind" = 'CONTACT' AND e."customerId" = ANY(${customerIds}::text[]) ORDER BY e."customerId", e."createdAt" DESC, e."id" DESC`,
+  )) as Array<{
+    customerId: string;
+    invoiceId: string | null;
+    createdAt: Date;
+    channel: string | null;
+    username: string | null;
+    userId: string | null;
+  }>;
+  for (const c of found)
+    if (c.customerId)
+      out.set(c.customerId, {
+        at: c.createdAt.toISOString(),
+        by: c.userId === null ? SUPPORT_SENDER : c.username,
+        byId: c.userId,
+        invoiceId: c.invoiceId ?? null,
+        channel: c.channel as ContactChannelValue | null,
+      });
+  return out;
+}
+
 export async function followUpWorklist(
   deps: {
     db: RawSqlDb;
@@ -195,28 +227,7 @@ export async function followUpWorklist(
     : new Map<string, string>();
 
   // W-1986: each page customer's latest CONTACT (when, who, channel): one tenant-scoped read, only for the page.
-  const lastContacts = new Map<string, NonNullable<FollowUpRow["lastContact"]>>();
-  if (ids.length) {
-    const found = (await deps.db.$queryRaw(
-      Prisma.sql`SELECT DISTINCT ON (e."customerId") e."customerId", e."invoiceId", e."createdAt", e."channel", e."userId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'CONTACT' AND e."customerId" = ANY(${ids}::text[]) ORDER BY e."customerId", e."createdAt" DESC, e."id" DESC`,
-    )) as Array<{
-      customerId: string;
-      invoiceId: string | null;
-      createdAt: Date;
-      channel: string | null;
-      username: string | null;
-      userId: string | null;
-    }>;
-    for (const c of found)
-      if (c.customerId)
-        lastContacts.set(c.customerId, {
-          at: c.createdAt.toISOString(),
-          by: c.username,
-          byId: c.userId,
-          invoiceId: c.invoiceId ?? null,
-          channel: c.channel as ContactChannelValue | null,
-        });
-  }
+  const lastContacts = ids.length ? await lastContactsOf(deps.db, tenantId, ids) : new Map();
 
   return {
     rows: page.map((r) => ({

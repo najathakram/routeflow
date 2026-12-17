@@ -14,6 +14,7 @@ import {
 import { roundMoney } from "@routeflow/pricing";
 import { parseCalendarDay } from "../common/calendar-date";
 import { PrismaService } from "../prisma/prisma.service";
+import { lastContactsOf, SUPPORT_SENDER } from "./follow-up-worklist";
 
 /** Matches the raw CHECK "CollectionEntry_note_length". */
 export const COLLECTION_NOTE_MAX = 1000;
@@ -351,6 +352,27 @@ export class FollowUpService {
       skip: input.offset ?? 0,
       take: limit + 1,
     });
-    return { rows: rows.slice(0, limit), hasMore: rows.length > limit };
+    const page = rows.slice(0, limit);
+    // W-1493 PR-3: the senders' usernames, read within this tenant only (an id from another business reads null).
+    const senderIds = [...new Set(page.map((r) => r.userId).filter((id): id is string => !!id))];
+    const users = senderIds.length
+      ? await this.prisma.user.findMany({
+          where: { tenantId, id: { in: senderIds } },
+          select: { id: true, username: true },
+        })
+      : [];
+    const names = new Map(users.map((u) => [u.id, u.username]));
+    const lastContact = input.customerId
+      ? ((await lastContactsOf(this.prisma, tenantId, [input.customerId])).get(input.customerId) ??
+        null)
+      : undefined;
+    return {
+      rows: page.map((r) => ({
+        ...r,
+        by: r.userId ? (names.get(r.userId) ?? null) : SUPPORT_SENDER,
+      })),
+      hasMore: rows.length > limit,
+      ...(lastContact === undefined ? {} : { lastContact }),
+    };
   }
 }
