@@ -53,11 +53,14 @@ export function InterfacePresetSheet({
   onClose,
   setup,
   suggested,
+  returnFocusTo,
 }: {
   open: boolean;
   onClose: () => void;
   setup: InterfaceSetup;
   suggested: InterfacePresetId;
+  /** Where focus goes on closing when that element exists (the card's result line); else the trigger as usual. */
+  returnFocusTo?: React.RefObject<HTMLElement | null>;
 }) {
   const phone = useBelowBreakpoint("sm");
   const [picked, setPicked] = React.useState<InterfacePresetId>(suggested);
@@ -111,6 +114,12 @@ export function InterfacePresetSheet({
       title="Set up your screens"
       description="Choose where to start. Nothing is hidden, and you can change anything afterwards."
       placement={phone ? "bottom" : "right"}
+      onCloseAutoFocus={(e) => {
+        const target = returnFocusTo?.current;
+        if (!target) return;
+        e.preventDefault();
+        target.focus();
+      }}
       footer={
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>

@@ -268,8 +268,10 @@ const navCtx: OperatorNavContext = {
 const ready: FirstRunStatus = { ...base, state: "answered", delivery: true };
 const rows: Record<string, { version: number; doc: unknown } | null> = {};
 let menuReadFails = false;
+let rolesFail = false;
 const answerGets = () => {
   menuReadFails = false;
+  rolesFail = false;
   for (const k of ["builtin:TENANT_ADMIN", "builtin:OPERATOR"]) rows[k] = null;
   mockGet.mockImplementation((url: string) => {
     if (url === "/settings") {
@@ -283,6 +285,7 @@ const answerGets = () => {
       });
     }
     const role = /roles\/(.+)$/.exec(url)?.[1] ?? "";
+    if (rolesFail) return Promise.reject(new Error("down"));
     return Promise.resolve({
       data: { roleScopeId: role, role: rows[role] ?? null, personalCount: 0 },
     });
@@ -301,6 +304,74 @@ const renderReady = (status: FirstRunStatus = ready) =>
 
 describe("FirstRunCard screen setup offer", () => {
   beforeEach(answerGets);
+
+  const notNow = async () => {
+    await userEvent.click(screen.getByRole("button", { name: "Not now" }));
+    expect(screen.queryByText("Set up your screens")).not.toBeInTheDocument();
+  };
+
+  it("Not now works after Undo", async () => {
+    mockRole = "TENANT_ADMIN";
+    renderReady();
+    await userEvent.click(await screen.findByRole("button", { name: "Use this" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await screen.findByText("Screen setup undone.");
+    await notNow();
+  });
+
+  it("Not now works on 'Already set up this way'", async () => {
+    mockRole = "TENANT_ADMIN";
+    renderReady({ ...ready, delivery: false, counter: true }); // Standard: nothing to change
+    await userEvent.click(await screen.findByRole("button", { name: "Use this" }));
+    await screen.findByText("Already set up this way. Nothing changed.");
+    await notNow();
+  });
+
+  it("Not now works after the could-not-save message", async () => {
+    mockRole = "TENANT_ADMIN";
+    renderReady();
+    await screen.findByRole("button", { name: "Use this" });
+    rolesFail = true;
+    await userEvent.click(screen.getByRole("button", { name: "Use this" }));
+    await screen.findByText("Couldn't save your setup. Nothing changed. Try again.");
+    await notNow();
+  });
+
+  it("Not now works next to Try again", async () => {
+    mockRole = "TENANT_ADMIN";
+    mockPatch.mockRejectedValueOnce({
+      response: { status: 409, data: { code: "NAV_LAYOUT_CHANGED" } },
+    });
+    renderReady();
+    await userEvent.click(await screen.findByRole("button", { name: "Use this" }));
+    await screen.findByRole("button", { name: "Try again" });
+    await notNow();
+  });
+
+  it("Use this stays off until the answered ticks are known", async () => {
+    mockRole = "TENANT_ADMIN";
+    renderReady({ ...ready, delivery: undefined as unknown as boolean });
+    expect(await screen.findByRole("button", { name: "Use this" })).toBeDisabled();
+  });
+
+  it("buttons are 44 px tall at phone width", async () => {
+    mockRole = "TENANT_ADMIN";
+    renderReady();
+    for (const name of ["Use this", "See other setups", "Not now"]) {
+      expect((await screen.findByRole("button", { name })).className).toContain("min-h-[44px]");
+    }
+  });
+
+  it("applying from the sheet and closing it puts focus on the card's result line", async () => {
+    mockRole = "TENANT_ADMIN";
+    renderReady();
+    await userEvent.click(await screen.findByRole("button", { name: "See other setups" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    await screen.findByRole("button", { name: "Undo screen setup" });
+    await userEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+    const line = await screen.findByText("Your menu and dashboard are set up for Delivery first.");
+    await waitFor(() => expect(line).toHaveFocus());
+  });
 
   it("an admin on the ready state sees Set up your screens with the suggested setup, Use this, See other setups and Not now", async () => {
     mockRole = "TENANT_ADMIN";

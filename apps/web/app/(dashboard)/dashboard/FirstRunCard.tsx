@@ -53,25 +53,38 @@ function NextStep({ href, children }: { href: string; children: React.ReactNode 
   );
 }
 
+/** A finger target at phone width (44 px); the normal button height from `sm` up. */
+const TOUCH = "min-h-[44px] sm:min-h-0";
+
 /**
  * W-1501 P4: the offer to set up the menu and dashboard for this business, on the ready card. Admins only (the writers are
- * admin-only), only when the menu read answered, never on the "kept" outcome. One suggested setup, one tap (Use this); the
- * other setups open the same sheet as Settings. Optional: Not now closes it and nothing changes. After use the card says
- * what was done and keeps one Undo that reverses both halves.
+ * admin-only), only when the menu read answered, never on the "kept" outcome. One suggested setup, one tap (Use this, off
+ * until the answered ticks are known); the other setups open the same sheet as Settings. Optional: Not now always closes
+ * it (this visit only) and nothing changes. After use the card says what was done and keeps one Undo for both halves.
  */
-function ScreenSetupOffer({ delivers, counter }: { delivers: boolean; counter: boolean }) {
+function ScreenSetupOffer({
+  delivers,
+  counter,
+  known,
+}: {
+  delivers: boolean;
+  counter: boolean;
+  known: boolean;
+}) {
   const setup = useInterfaceSetup();
   const menuRead = useNavLayout();
   const actions = React.useRef<HTMLDivElement>(null);
+  const lineRef = React.useRef<HTMLParagraphElement>(null);
   const [state, setState] = React.useState({ open: false, dismissed: false });
   const { open, dismissed } = state;
   const { result, undone, canUndo } = setup;
   // Focus follows the control the person just used: Undo appears where Use this was, and Use this returns after Undo.
+  // While the sheet is open it holds focus; closing it hands focus to the result line (see `returnFocusTo`).
   React.useEffect(() => {
-    if (canUndo || undone) actions.current?.querySelector("button")?.focus();
-  }, [canUndo, undone]);
+    if (!open && (canUndo || undone)) actions.current?.querySelector("button")?.focus();
+  }, [canUndo, undone, open]);
 
-  if (!setup.navCtx || !menuRead.isSuccess || (dismissed && !result)) return null;
+  if (!setup.navCtx || !menuRead.isSuccess || dismissed) return null;
   const suggested = suggestInterfacePreset({ delivery: delivers, counter });
   const preset = interfacePresetById(suggested);
   const applied = result && !undone;
@@ -93,25 +106,48 @@ function ScreenSetupOffer({ delivers, counter }: { delivers: boolean; counter: b
         Suggested for you: <span className="font-medium">{preset.name}</span>. {preset.blurb}
       </p>
       {line && (
-        <p role="status" className="mt-2 text-sm text-navy">
+        <p
+          ref={lineRef}
+          role="status"
+          tabIndex={-1}
+          className="mt-2 text-sm text-navy outline-none"
+        >
           {line}
         </p>
       )}
       <div ref={actions} className="mt-2 flex flex-wrap items-center gap-2">
         {canUndo && (
-          <Button variant="secondary" onClick={() => void setup.undo()} disabled={setup.busy}>
+          <Button
+            variant="secondary"
+            className={TOUCH}
+            onClick={() => void setup.undo()}
+            disabled={setup.busy}
+          >
             Undo
           </Button>
         )}
         {(!canUndo || retry) && (
           <>
-            <Button onClick={() => void setup.apply(suggested)} loading={setup.busy}>
+            <Button
+              className={TOUCH}
+              onClick={() => void setup.apply(suggested)}
+              loading={setup.busy}
+              disabled={!known || setup.busy}
+            >
               {retry ? "Try again" : "Use this"}
             </Button>
-            <Button variant="ghost" onClick={() => setState((s) => ({ ...s, open: true }))}>
+            <Button
+              variant="ghost"
+              className={TOUCH}
+              onClick={() => setState((s) => ({ ...s, open: true }))}
+            >
               See other setups
             </Button>
-            <Button variant="ghost" onClick={() => setState((s) => ({ ...s, dismissed: true }))}>
+            <Button
+              variant="ghost"
+              className={TOUCH}
+              onClick={() => setState((s) => ({ ...s, dismissed: true }))}
+            >
               Not now
             </Button>
           </>
@@ -122,6 +158,7 @@ function ScreenSetupOffer({ delivers, counter }: { delivers: boolean; counter: b
         onClose={() => setState((s) => ({ ...s, open: false }))}
         setup={setup}
         suggested={suggested}
+        returnFocusTo={lineRef}
       />
     </section>
   );
@@ -227,7 +264,11 @@ export function FirstRunCard({ status }: { status: FirstRunStatus | undefined })
         You&apos;ll need it to sign in.
       </p>
       {result !== "kept" && isAccountAdmin(user) && (
-        <ScreenSetupOffer delivers={!!delivers} counter={!!counter} />
+        <ScreenSetupOffer
+          delivers={!!delivers}
+          counter={!!counter}
+          known={typeof delivers === "boolean" && typeof counter === "boolean"}
+        />
       )}
       <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
         <NextStep href="/products">Add your products</NextStep>
