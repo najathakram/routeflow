@@ -635,6 +635,14 @@ const config = defineConfig({
       use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "tenant-admin.json") },
     },
 
+    // ── Feature access on a phone (W-2228): the sheet and its Save at 390 x 844. READ-ONLY (the permissions read is mocked).
+    {
+      name: "feature-access-phone",
+      testMatch: /feature-access-phone\.spec\.ts/,
+      dependencies: ["setup"],
+      use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "tenant-admin.json") },
+    },
+
     // ── #2791: /invoices/[id]/edit redirects a pending-mirror draft to its order (spec 64).
     {
       name: "invoice-edit-pending-mirror",
