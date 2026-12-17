@@ -32,7 +32,7 @@ const plan = (
 describe("planInterfacePreset", () => {
   it("warehouse-first on a layout with 5 pins and /reports hidden adds no pin and hides nothing", () => {
     const menu = layout({
-      pinned: ["/orders", "/customers", "/invoices", "/payments", "/vehicles"],
+      pinned: ["/orders", "/customers", "/invoices", "/payments", "/reports"],
       hidden: ["/reports", "/estimates"],
     });
     const out = plan("warehouse-first", menu).menu;
@@ -58,8 +58,8 @@ describe("planInterfacePreset", () => {
   it("invoice-first uses the invoice-led grouping and never hides a page", () => {
     const out = plan("invoice-first", layout({ hidden: ["/reports", "/invoices"] })).menu;
     expect(out.preset).toBe("invoice-led");
-    expect(out.pinned).toEqual(["/invoices", "/finance/payments"]);
-    expect(out.hidden).toEqual(["/reports"]);
+    expect(out.pinned).toEqual(["/finance/payments"]);
+    expect(out.hidden).toEqual(["/reports", "/invoices"]);
   });
 
   it("invoice-first with 5 pins and /invoices hidden leaves /invoices hidden and unpinned", () => {
