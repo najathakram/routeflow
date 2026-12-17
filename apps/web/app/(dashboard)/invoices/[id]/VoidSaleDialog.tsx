@@ -60,7 +60,7 @@ export function VoidSaleDialog({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (sending.current || unanswered) return;
+    if (sending.current || unanswered || !reason.trim()) return; // Enter in the form must not skip the disabled button
     sending.current = true;
     setError("");
     const text = reason.trim();
@@ -131,7 +131,7 @@ export function VoidSaleDialog({
             form="void-sale-form"
             variant="danger"
             className="min-h-11"
-            disabled={voidSale.isPending || unanswered}
+            disabled={voidSale.isPending || unanswered || !reason.trim()}
           >
             {voidSale.isPending ? "Voiding" : "Void sale"}
           </Button>
@@ -183,6 +183,7 @@ export function VoidSaleDialog({
           value={reason}
           onChange={setReason}
           disabled={voidSale.isPending}
+          required
         />
         {error ? (
           <p role="alert" className="text-red-700">

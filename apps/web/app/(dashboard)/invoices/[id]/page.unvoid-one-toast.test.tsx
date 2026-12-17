@@ -113,6 +113,9 @@ describe("invoices/[id]: a refused unvoid raises exactly one toast (SA-814)", ()
       queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
     });
     fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
+    fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice?"), {
+      target: { value: "Voided by mistake" }, // W-1504 Flip: Unvoid stays off until a reason is typed
+    });
     const buttons = screen.getAllByRole("button", { name: "Unvoid" });
     fireEvent.click(buttons[buttons.length - 1]);
     await expectOnlyThePageToasted(mockToast, mockGlobalToast, {
@@ -133,6 +136,9 @@ describe("invoices/[id]: a refused unvoid raises exactly one toast (SA-814)", ()
       queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
     });
     fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
+    fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice?"), {
+      target: { value: "Voided by mistake" }, // W-1504 Flip: Unvoid stays off until a reason is typed
+    });
     const buttons = screen.getAllByRole("button", { name: "Unvoid" });
     fireEvent.click(buttons[buttons.length - 1]);
     await waitFor(() => expect(mockToast).toHaveBeenCalled());
@@ -152,6 +158,9 @@ describe("invoices/[id]: a refused unvoid raises exactly one toast (SA-814)", ()
       queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
     });
     fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
+    fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice?"), {
+      target: { value: "Voided by mistake" }, // W-1504 Flip: Unvoid stays off until a reason is typed
+    });
     expect(screen.getByText("Unvoid invoice?")).toBeInTheDocument();
     const buttons = screen.getAllByRole("button", { name: "Unvoid" });
     fireEvent.click(buttons[buttons.length - 1]);
@@ -167,6 +176,9 @@ describe("invoices/[id]: a refused unvoid raises exactly one toast (SA-814)", ()
       queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
     });
     fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
+    fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice?"), {
+      target: { value: "Voided by mistake" }, // W-1504 Flip: Unvoid stays off until a reason is typed
+    });
     const buttons = screen.getAllByRole("button", { name: "Unvoid" });
     fireEvent.click(buttons[buttons.length - 1]);
     await expectOnlyThePageToasted(mockToast, mockGlobalToast, {

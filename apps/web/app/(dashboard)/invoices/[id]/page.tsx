@@ -2023,7 +2023,13 @@ export default function InvoiceDetailPage() {
                     }}
                     onVoid={() => setIsVoidOpen(true)}
                     onReopen={() => setIsReopenOpen(true)}
-                    onUnvoid={(v) => unvoid.mutateAsync(v)} // W-1909: Unvoid now, after a void invoice moved
+                    // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
+                    onUnvoid={(v) =>
+                      unvoid.mutateAsync({
+                        ...(typeof v === "string" ? { id: v } : v),
+                        reason: "Unvoided after the customer change",
+                      })
+                    }
                   />
                 </p>
                 <p className="text-sm font-semibold text-navy">

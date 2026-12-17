@@ -253,7 +253,12 @@ function VoidConfirmModal({
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>
-          <Button variant="danger" onClick={() => onConfirm(reason.trim())} loading={isPending}>
+          <Button
+            variant="danger"
+            onClick={() => onConfirm(reason.trim())}
+            loading={isPending}
+            disabled={!reason.trim()}
+          >
             Void bill
           </Button>
         </>
@@ -274,6 +279,7 @@ function VoidConfirmModal({
           value={reason}
           onChange={setReason}
           disabled={isPending}
+          required
         />
       </div>
     </Modal>

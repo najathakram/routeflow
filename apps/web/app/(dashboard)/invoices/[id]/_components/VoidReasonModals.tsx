@@ -1,8 +1,8 @@
 "use client";
 
 // W-1504 PR-8a: the invoice page's Void and Unvoid confirm dialogs, each with the shared reason field. They live here
-// (not in the page body) so the page stays under its size ratchet. The reason is sent when typed and still optional
-// server-side; the registry's later Flip makes it required in ReasonField alone.
+// (not in the page body) so the page stays under its size ratchet. The reason is required (W-1504 Flip): Confirm stays
+// off until one is typed, and the API refuses a blank one at the same door.
 import * as React from "react";
 import { RotateCcw } from "lucide-react";
 import { Button, Modal } from "@routeflow/ui/web";
@@ -42,6 +42,7 @@ export function VoidConfirmModal({
             variant="danger"
             onClick={() => onConfirm(reason.trim())}
             loading={isPending}
+            disabled={!reason.trim()}
           >
             Void invoice
           </WriteButton>
@@ -56,6 +57,7 @@ export function VoidConfirmModal({
         value={reason}
         onChange={setReason}
         disabled={isPending}
+        required
       />
     </Modal>
   );
@@ -80,7 +82,12 @@ export function UnvoidConfirmModal({
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={() => onConfirm(reason.trim())} loading={isPending}>
+          <Button
+            variant="primary"
+            onClick={() => onConfirm(reason.trim())}
+            loading={isPending}
+            disabled={!reason.trim()}
+          >
             <RotateCcw className="mr-1.5 h-4 w-4" />
             Unvoid
           </Button>
@@ -96,6 +103,7 @@ export function UnvoidConfirmModal({
         value={reason}
         onChange={setReason}
         disabled={isPending}
+        required
       />
     </Modal>
   );

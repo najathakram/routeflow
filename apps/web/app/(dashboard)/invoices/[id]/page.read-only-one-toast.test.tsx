@@ -224,6 +224,10 @@ describe("invoices/[id]: a READ_ONLY refusal is one toast with Pay now (W-1942b)
     await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(await screen.findByRole("menuitem", { name: /void invoice/i }));
     const dialog = await screen.findByRole("dialog");
+    await user.type(
+      within(dialog).getByLabelText("Why are you voiding this invoice?"),
+      "Duplicate",
+    );
     await user.click(
       Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "Void invoice")!,
     );
@@ -256,6 +260,10 @@ describe("invoices/[id]: a live-return void refusal is one toast with View retur
     await user.click(screen.getByRole("button", { name: "More actions" }));
     await user.click(await screen.findByRole("menuitem", { name: /void invoice/i }));
     const dialog = await screen.findByRole("dialog");
+    await user.type(
+      within(dialog).getByLabelText("Why are you voiding this invoice?"),
+      "Duplicate",
+    );
     await user.click(
       Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "Void invoice")!,
     );

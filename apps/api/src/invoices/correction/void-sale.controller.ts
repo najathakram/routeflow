@@ -1,5 +1,6 @@
 import { Body, Controller, Headers, Param, Post, UseGuards } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
+import { assertReasonGiven } from "../../audit/audit-event";
 import { CurrentUser } from "../../auth/decorators/current-user.decorator";
 import { Roles } from "../../auth/decorators/roles.decorator";
 import { JwtAuthGuard } from "../../auth/guards/jwt-auth.guard";
@@ -29,6 +30,7 @@ export class InvoiceVoidSaleController {
     // Optional: a retry with the same key and invoice replays the committed void instead of answering 409.
     @Headers("idempotency-key") rawKey?: string,
   ) {
+    assertReasonGiven(dto?.reason); // a helper does not inherit through VoidSaleDto: its own call
     return this.voider.voidSale(id, dto, user, optionalIdempotencyKey(rawKey));
   }
 }

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
+import { ReasonField } from "@/components/audit/ReasonField";
 import { fmt } from "@/lib/formatting";
 import { creditNoteErrorCopy, refusalCopy } from "@/lib/credit-note-error-copy";
 import { useVoidPreview, useVoidWithReversal } from "@/lib/api/credit-notes";
@@ -103,7 +104,7 @@ export function VoidCreditNoteDialog({
             variant="danger"
             onClick={confirm}
             loading={voidIt.isPending}
-            disabled={preview.isLoading || preview.isError || refused}
+            disabled={preview.isLoading || preview.isError || refused || !reason.trim()}
           >
             Void credit memo
           </Button>
@@ -147,19 +148,13 @@ export function VoidCreditNoteDialog({
             {refusalCopy(preview.data?.refusalCode)}
           </p>
         )}
-        <label className="block">
-          <span className="mb-1 block text-xs font-medium uppercase tracking-wide text-navy/60">
-            Reason (optional)
-          </span>
-          <textarea
-            value={reason}
-            onChange={(e) => setReason(e.target.value.slice(0, 500))}
-            maxLength={500}
-            rows={2}
-            className="w-full rounded-lg border border-surface-border bg-surface px-3 py-2 text-sm"
-            data-testid="void-reason"
-          />
-        </label>
+        <ReasonField
+          question="Why are you voiding this credit memo?"
+          value={reason}
+          onChange={setReason}
+          disabled={voidIt.isPending}
+          required
+        />
       </div>
     </Modal>
   );

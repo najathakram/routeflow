@@ -127,6 +127,19 @@ function settingSnapshots(
   };
 }
 
+/**
+ * The ONE "a reason is required here" check for a staff door (W-1504 Flip): blank or whitespace counts as none. The
+ * registry rows stay `optional` so system writers (order cancel, corrections, reissue, the cascade note void) pass
+ * with no reason; the doors that require one are pinned by `reason-doors.spec.ts`.
+ */
+export function assertReasonGiven(reason: string | undefined | null): void {
+  if (reason?.trim()) return;
+  throw new BadRequestException({
+    code: API_ERROR_CODES.AUDIT_REASON_REQUIRED,
+    message: "Add a reason for this change.",
+  });
+}
+
 export async function writeAuditEvent(tx: AuditTx, ev: AuditEvent): Promise<void> {
   // L-202: no fail-open. Anything the row cannot record honestly is refused before the insert.
   const rule = Object.prototype.hasOwnProperty.call(AUDIT_EVENT_REGISTRY, ev.action)

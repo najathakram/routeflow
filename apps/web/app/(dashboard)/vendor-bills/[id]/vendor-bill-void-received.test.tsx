@@ -62,9 +62,17 @@ describe("VendorBillDetailPage: void a received bill (W-2212)", () => {
     expect(
       screen.getByText(/supplier credit stays on the supplier's account/i),
     ).toBeInTheDocument();
+    // W-1504 Flip: Void bill stays off, and says why, until a reason is typed
+    expect(screen.getByRole("button", { name: "Void bill" })).toBeDisabled();
+    expect(screen.getByText("Add a reason to continue.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Void bill" }));
+    expect(mockPost).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Why are you voiding this bill?"), "Entered twice");
     await user.click(screen.getByRole("button", { name: "Void bill" }));
     await waitFor(() =>
-      expect(mockPost).toHaveBeenCalledWith("/vendor-bills/bill-1/void", undefined),
+      expect(mockPost).toHaveBeenCalledWith("/vendor-bills/bill-1/void", {
+        reason: "Entered twice",
+      }),
     );
   });
 

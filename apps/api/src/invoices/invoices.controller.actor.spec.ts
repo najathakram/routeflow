@@ -52,7 +52,11 @@ describe("InvoicesController — the acting user reaches create/update (H3b)", (
   });
 
   it("unvoid passes the id, the actor AND the ack body (row 460: without them the unvoid is judged for nobody and a warned one can never be acknowledged)", async () => {
-    const dto = { warningHash: "rw1:abc", restrictionOverrides: [] } as never;
+    const dto = {
+      warningHash: "rw1:abc",
+      restrictionOverrides: [],
+      reason: "typed by staff",
+    } as never;
     await controller.unvoid("inv-1", dto, user);
     expect(service.unvoidInvoice).toHaveBeenCalledWith("inv-1", user, dto);
   });
