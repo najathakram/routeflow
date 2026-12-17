@@ -581,6 +581,7 @@
 - `apps/web/app/(dashboard)/settings/_components/SettingsShell.tsx`: `SettingsShell({…})`
 - `apps/web/app/(dashboard)/settings/_components/SidebarEditor.tsx`: `SidebarEditor()`
 - `apps/web/app/(dashboard)/settings/_components/StaffOrderEmailCard.tsx`: `StaffOrderEmailCard()`
+- `apps/web/app/(dashboard)/settings/_components/StatementGroupingCard.tsx`: `STATEMENT_GROUPING_COPY`, `SAVED_TOAST`, `StatementGroupingCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/StripeConnectCard.tsx`: `StripeConnectCard()`
 - `apps/web/app/(dashboard)/settings/_components/UndoLastNavChange.tsx`: `NAV_CHANGED_COPY`, `NAV_BUSY_COPY`, `navWriteErrorLine(err, fallback)`, `UndoLastNavChange({…})`
 - `apps/web/app/(dashboard)/settings/_components/invoice-template-draft.ts`: `type TemplateValues`, `savedValues(sections, invoice, settings)`, `switchChecked(c, stored)`, `switchStored(c, checked)`, `editedFields(saved, edits)`, `interface PatchBodies`, `toPatchBodies(sections, saved, edits)`
