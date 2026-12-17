@@ -312,6 +312,20 @@ export function collectedDayOf(value: Date, zone: string | null | undefined): st
 }
 
 /**
+ * W-2099, the TS twin of `settledByCutSql` (invoices/invoice-balance-sql.ts): a PAID invoice's settle day, the LATER of its
+ * `paidAt` and the collection day of its last CONFIRMED payment (`collected`: each one's `collectedDateOf`; undated ones
+ * never count). Null when it has neither: settled at every date.
+ */
+export function settleDayOf(
+  paidAt: Date | null | undefined,
+  collected: readonly (Date | null | undefined)[],
+  zone: string | null | undefined,
+): string | null {
+  const days = [paidAt, ...collected].flatMap((d) => (d ? [collectedDayOf(d, zone)] : []));
+  return days.length ? days.reduce((a, b) => (a > b ? a : b)) : null;
+}
+
+/**
  * Whole calendar days past the due date on the tenant's own calendar. `tenantDay` is the tenant's "today"
  * (YYYY-MM-DD) and `dueDate` the stored UTC-midnight calendar date. 0 = due today, not yet due, or no due date.
  * Same count as web's `daysPastDue` (apps/web/lib/days-past-due.ts).

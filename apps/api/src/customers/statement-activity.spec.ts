@@ -310,20 +310,44 @@ describe("activityEvents: the tie-out opening + activity = closing", () => {
     expect(past.ends.some((e) => e.invoiceId === "fut")).toBe(false);
   });
 
-  it("a PAID invoice paid short leaves today's balance on the last day, as the reader's today body has it", () => {
+  it("a PAID invoice paid short closes on its settle day (W-2099), never on today", () => {
     const invoices = [
       inv("p", 100, "2026-10-10", [pay({ amount: 60, paidAt: at("2026-10-20T15:00:00Z") })], {
         status: "PAID",
+        paidAt: day("2026-11-15"),
       }),
     ];
-    const today = statement(invoices, "2026-11-01", "2026-12-01", { current: true });
-    expect(footed(today.ledger)).toBe(true);
-    expect(today.ledger).toMatchObject({ opening: 40, closing: 0 });
-    expect(today.events.filter((e) => e.kind === "marked_paid")).toEqual([
-      expect.objectContaining({ amount: 40, day: "2026-12-01" }),
+    const nov = statement(invoices, "2026-11-01", "2026-11-30");
+    expect(footed(nov.ledger)).toBe(true);
+    expect(nov.ledger).toMatchObject({ opening: 40, closing: 0 });
+    expect(nov.events.filter((e) => e.kind === "marked_paid")).toEqual([
+      expect.objectContaining({ amount: 40, day: "2026-11-15" }),
     ]);
-    expect(today.events.some((e) => e.kind === "written_off")).toBe(false);
-    // a past period reads it as the historical body does: still owed
-    expect(statement(invoices, "2026-11-01", "2026-11-30").ledger.closing).toBe(40);
+    // before the settle day it is still owed, as the reader's historical body reads it
+    expect(statement(invoices, "2026-11-01", "2026-11-10").ledger.closing).toBe(40);
+    const today = statement(invoices, "2026-12-01", "2026-12-16", { current: true });
+    expect(today.ledger).toMatchObject({ opening: 0, closing: 0 });
+    expect(today.events.some((e) => e.kind === "marked_paid" && e.day >= "2026-12-01")).toBe(false);
+  });
+
+  it("an imported PAID whose payment is collected after paidAt settles on the payment day, no Overpaid line", () => {
+    const invoices = [
+      inv("i", 100, "2026-10-10", [pay({ amount: 100, paidAt: at("2026-12-03T09:00:00Z") })], {
+        status: "PAID",
+        paidAt: day("2026-11-15"),
+      }),
+    ];
+    const s = statement(invoices, "2026-11-01", "2026-12-16", { current: true });
+    expect(footed(s.ledger)).toBe(true);
+    expect(s.events.some((e) => e.kind === "overpaid" || e.kind === "marked_paid")).toBe(false);
+    expect(statement(invoices, "2026-11-01", "2026-11-30").ledger.closing).toBe(100);
+  });
+
+  it("a PAID invoice with no paidAt and no payment is out at every date (A3)", () => {
+    const invoices = [inv("n", 100, "2026-10-10", [], { status: "PAID", paidAt: null })];
+    expect(activityEvents(invoices, { zone: "UTC", toDay: "2026-11-30", current: false })).toEqual({
+      events: [],
+      ends: [],
+    });
   });
 });
