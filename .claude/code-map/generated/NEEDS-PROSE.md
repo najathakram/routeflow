@@ -27,7 +27,7 @@
 - api `apps/api/src/selling-restrictions/` (15 files)
 - api `apps/api/src/selling-restrictions-admin/` (19 files)
 - api `apps/api/src/settings-fulfilment/` (6 files)
-- api `apps/api/src/settings-inventory/` (5 files)
+- api `apps/api/src/settings-inventory/` (4 files)
 - api `apps/api/src/stock-alerts/` (2 files)
 - api `apps/api/src/storage/` (3 files)
 - api `apps/api/src/stripe-connect/` (5 files)

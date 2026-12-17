@@ -21,6 +21,5 @@
 - `apps/api/src/messaging/providers/email-notification-template.ts`: `{escapeHtml}`, `buildNotificationEmailBody(bodyText)`
 - `apps/api/src/messaging/providers/message-provider.interface.ts`: `interface SendInput`, `interface MessageEntity`, `interface SendResult`, `MESSAGE_PROVIDER`, `interface MessageProvider`
 - `apps/api/src/messaging/providers/stub.provider.ts`: `StubProvider{send(input), transports(_channel)}`
-- `apps/api/src/messaging/require-tenant-context.ts`: `requireTenantContext(prisma)`
 - `apps/api/src/messaging/staff-email-settings.service.ts`: `STAFF_CC_MAX`, `StaffEmailSettingsService{get(role), update(body, user?)}`
 - `apps/api/src/messaging/staff-order-email.ts`: `type StaffOrderEmailMode`, `toStaffOrderEmailMode(v)`, `effectiveStaffOrderEmailMode(env, policy)`, `shouldNotifyStaffOfOrder(input)`, `BUYER_EDIT_EMAIL_WINDOW_MS`, `PENDING_ORDERS_READ_MAX`, `interface PendingOrderRef`, `StaffOrderEmailService{getEffectiveMode(tenantId), resolveRecipients(tenantId), notifyStaffEvent(event, ctx), orderIsDraft(orderId), pendingOrdersOf(customerId), pendingOrdersForUser(userId), notifyBuyerOrderPlaced(orderId, opts), notifyBuyerOrderEdited(orderId), notifyBuyerOrderCancelled(orderId, opts)}`
