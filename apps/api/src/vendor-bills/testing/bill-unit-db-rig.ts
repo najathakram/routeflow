@@ -17,7 +17,7 @@ import { ProductAliasService } from "../../import/product-alias.service";
 import { requireLocalDatabaseUrl } from "../../common/testing/db-spec";
 import { assertSafeTextCell } from "../../common/safe-text-cell";
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
 
 const RUN_SUFFIX = randomUUID().slice(0, 8);
