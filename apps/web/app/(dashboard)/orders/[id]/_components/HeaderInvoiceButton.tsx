@@ -14,12 +14,14 @@ export function HeaderInvoiceButton({
   loading,
   onGenerate,
 }: {
-  order: Parameters<typeof isPosOrder>[0] & { invoices?: unknown[] };
+  order: Parameters<typeof isPosOrder>[0] & { invoices?: unknown[]; status?: string };
   allowed: boolean;
   loading: boolean;
   onGenerate: () => void;
 }) {
   // A POS order has its own Create invoice in PosOrderActions.
+  // Same gate as the Invoice card: no invoice from a draft or cancelled order.
+  if (order.status === "DRAFT" || order.status === "CANCELLED") return null;
   if (!allowed || isPosOrder(order) || order.invoices?.length) return null;
   return (
     <Button

@@ -12,18 +12,13 @@ import {
   Printer,
   CheckCircle2,
   AlertCircle,
-  ChevronDown,
-  ChevronRight,
   X,
   Save,
   MapPin,
-  Clock,
   Sparkles,
-  DoorOpen,
   ExternalLink,
-  Phone,
 } from "lucide-react";
-import { Badge, Button, Skeleton, cn, useToast, badgeStatusLabel } from "@routeflow/ui/web";
+import { Badge, Button, Skeleton, useToast } from "@routeflow/ui/web";
 import { RequiredStopCard } from "./_components/RequiredStopCard";
 import { usePageTitle } from "@/lib/page-title-context";
 import { LONG_TOAST_MS, codedToastCopy, genericToastCopy } from "@/lib/generic-toast-copy";
@@ -492,7 +487,7 @@ export default function DispatchPage() {
               </p>
             </div>
 
-            <div className="flex shrink-0 flex-wrap items-center gap-2 self-center">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 self-center">
               {/* Open in Google Maps — always available, not operator-gated */}
               <GmapsExportButton points={gmapsPoints} />
 

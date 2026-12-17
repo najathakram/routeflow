@@ -449,7 +449,7 @@ describe("CreateOrderModal - saved, credits not applied (B1201)", () => {
     await flush();
   };
 
-  it("W-2082: a plain create opens the new order, and the toast still offers View order", async () => {
+  it("W-2082: a plain create opens the new order through onViewOrder", async () => {
     post.mockResolvedValue({ data: { id: "ord-91", orderNumber: "ORD-91" } });
     const onViewOrder = jest.fn();
     await fillAndCreate(jest.fn(), onViewOrder);
