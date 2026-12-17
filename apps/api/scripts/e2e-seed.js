@@ -745,89 +745,62 @@ async function ensureBetaStateFixtures(tenantId, customers, products, supplier) 
   );
 
   // 2. invoice.paid: SENT-then-fully-paid, one line, one PAID payment for the whole total (Void disabled with its reason).
-  const paidCents = BOX_PRICE_CENTS;
-  await prisma.invoice.upsert({
-    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: BETA_PAID_INVOICE_NUMBER } },
-    create: {
-      tenantId,
-      customerId: customers[0].id,
-      invoiceNumber: BETA_PAID_INVOICE_NUMBER,
-      status: "PAID",
-      sentAt: new Date(),
-      paidAt: new Date(),
-      subtotal: cents(paidCents),
-      total: cents(paidCents),
-      items: {
-        create: [
-          {
-            tenantId,
-            position: 0,
-            description: "E2E Fixture Paid Line",
-            qty: 1,
-            unitPrice: cents(paidCents),
-            subtotal: cents(paidCents),
-          },
-        ],
+  // 2b. invoice.partPaid (W-1503): the same fixture, PARTIAL with one CASH payment of half the total, so the row's Void
+  //     payment button shows (isPaymentEditable hides it on PAID). One create site serves both; the upsert keeps a re-run at one payment.
+  const ensurePaidFixture = (invoiceNumber, status, description, paymentNumber, paymentCents) =>
+    prisma.invoice.upsert({
+      where: { tenantId_invoiceNumber: { tenantId, invoiceNumber } },
+      create: {
+        tenantId,
+        customerId: customers[0].id,
+        invoiceNumber,
+        status,
+        sentAt: new Date(),
+        paidAt: status === "PAID" ? new Date() : null,
+        subtotal: cents(BOX_PRICE_CENTS),
+        total: cents(BOX_PRICE_CENTS),
+        items: {
+          create: [
+            {
+              tenantId,
+              position: 0,
+              description,
+              qty: 1,
+              unitPrice: cents(BOX_PRICE_CENTS),
+              subtotal: cents(BOX_PRICE_CENTS),
+            },
+          ],
+        },
+        payments: {
+          create: [
+            {
+              tenantId,
+              amount: cents(paymentCents),
+              method: "CASH",
+              status: "PAID",
+              paymentNumber,
+              recordedById: null, // W-1503 K2a: a seed is SYSTEM
+              recordedVia: "SYSTEM",
+            },
+          ],
+        },
       },
-      payments: {
-        create: [
-          {
-            tenantId,
-            amount: cents(paidCents),
-            method: "CASH",
-            status: "PAID",
-            paymentNumber: BETA_PAYMENT_NUMBER,
-            recordedById: null, // W-1503 K2a: a seed is SYSTEM
-            recordedVia: "SYSTEM",
-          },
-        ],
-      },
-    },
-    update: {},
-  });
-
-  // 2b. invoice.partPaid (W-1503): SENT-then-partly-paid, one CASH payment below the total, status PARTIAL, so the row's
-  //     Void payment button shows (isPaymentEditable hides it on PAID). Same nested create as above; upsert keeps a re-run at one payment.
-  const partPaidTotalCents = BOX_PRICE_CENTS;
-  const partPaidCents = BOX_PRICE_CENTS / 2;
-  await prisma.invoice.upsert({
-    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: BETA_PARTIAL_INVOICE_NUMBER } },
-    create: {
-      tenantId,
-      customerId: customers[0].id,
-      invoiceNumber: BETA_PARTIAL_INVOICE_NUMBER,
-      status: "PARTIAL",
-      sentAt: new Date(),
-      subtotal: cents(partPaidTotalCents),
-      total: cents(partPaidTotalCents),
-      items: {
-        create: [
-          {
-            tenantId,
-            position: 0,
-            description: "E2E Fixture Partly Paid Line",
-            qty: 1,
-            unitPrice: cents(partPaidTotalCents),
-            subtotal: cents(partPaidTotalCents),
-          },
-        ],
-      },
-      payments: {
-        create: [
-          {
-            tenantId,
-            amount: cents(partPaidCents),
-            method: "CASH",
-            status: "PAID",
-            paymentNumber: BETA_PARTIAL_PAYMENT_NUMBER,
-            recordedById: null,
-            recordedVia: "SYSTEM",
-          },
-        ],
-      },
-    },
-    update: {},
-  });
+      update: {},
+    });
+  await ensurePaidFixture(
+    BETA_PAID_INVOICE_NUMBER,
+    "PAID",
+    "E2E Fixture Paid Line",
+    BETA_PAYMENT_NUMBER,
+    BOX_PRICE_CENTS,
+  );
+  await ensurePaidFixture(
+    BETA_PARTIAL_INVOICE_NUMBER,
+    "PARTIAL",
+    "E2E Fixture Partly Paid Line",
+    BETA_PARTIAL_PAYMENT_NUMBER,
+    BOX_PRICE_CENTS / 2,
+  );
 
   // 3. invoice.shippedLine: an issued invoice billed from a DELIVERED order line (the correction sheet asks "What happened to them?").
   await ensureDeliveredOrder(
