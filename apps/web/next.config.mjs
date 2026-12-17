@@ -310,14 +310,11 @@ const nextConfig = {
   // Transpile monorepo packages so Next.js can compile their TypeScript/JSX
   transpilePackages: ["@routeflow/ui", "@routeflow/types", "@routeflow/scanning"],
 
-  // Skip ESLint + TypeScript checks during production builds — both run
-  // separately in CI. Without this, stale type mismatches and missing ESLint
-  // plugin configs from the monorepo lockfile block the Docker build.
+  // Skip ESLint during production builds — it runs separately in CI. Without this, missing
+  // ESLint plugin configs from the monorepo lockfile block the Docker build. Type errors DO fail
+  // the build (#1672; check-types is clean).
   eslint: {
     ignoreDuringBuilds: true,
-  },
-  typescript: {
-    ignoreBuildErrors: true,
   },
 
   // Disable source maps in production — prevents attackers from reading
