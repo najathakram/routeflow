@@ -55,6 +55,7 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/prisma/publish-plan-catalog-v11.ts": "global-catalog",
   "apps/api/prisma/publish-plan-catalog-v12.ts": "global-catalog",
   "apps/api/prisma/publish-plan-catalog-v13.ts": "global-catalog",
+  "apps/api/prisma/publish-plan-catalog-v13-1.ts": "global-catalog",
   "apps/api/prisma/publish-plan-catalog-v8.ts": "global-catalog",
   "apps/api/prisma/publish-plan-catalog-v9.ts": "global-catalog",
   "apps/api/prisma/report-product-barcode-conflicts.ts": "read-only",

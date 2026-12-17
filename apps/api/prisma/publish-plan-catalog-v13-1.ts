@@ -76,8 +76,8 @@ export async function publishV13_1(
     const drift = diffPublishedAgainstV13(published);
     if (drift.length > 0) {
       throw new Error(
-        `The PUBLISHED plan version v${published.version} is not v13 (ignoring STARTER's and ` +
-          "GROWTH's flags), so publishing v13-1 would revert these differences, refusing:\n  " +
+        `The PUBLISHED plan version v${published.version} is not v13, ` +
+          "so publishing v13-1 would revert these differences, refusing:\n  " +
           drift.join("\n  "),
       );
     }

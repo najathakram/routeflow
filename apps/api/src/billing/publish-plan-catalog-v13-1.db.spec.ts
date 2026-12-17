@@ -246,7 +246,21 @@ describeDb("publish-plan-catalog-v13-1 publishV13_1() (db)", () => {
       });
       const before = await counts();
       await expect(publishV13_1(prisma, { apply: true })).rejects.toThrow(
-        /is not v13 .*SCALE\.monthlyPrice/s,
+        /is not v13.*SCALE\.monthlyPrice/s,
+      );
+      expect(await counts()).toEqual(before);
+    });
+  });
+
+  it("refuses, writing nothing, when the published STARTER flags were edited after v13", async () => {
+    await withPublishedV13(async (v13Id) => {
+      await prisma.planDefinition.updateMany({
+        where: { planVersionId: v13Id, planKey: "STARTER" },
+        data: { featureFlags: ["flag.edited_in_plans_editor"] },
+      });
+      const before = await counts();
+      await expect(publishV13_1(prisma, { apply: true })).rejects.toThrow(
+        /is not v13.*STARTER\.featureFlags/s,
       );
       expect(await counts()).toEqual(before);
     });

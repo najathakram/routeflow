@@ -160,15 +160,15 @@ describe("diffPublishedAgainstV13 (W-2255)", () => {
     };
   };
 
-  it("lists a post-v13 edit and ignores STARTER/GROWTH featureFlags", () => {
+  it("lists a post-v13 edit, including STARTER/GROWTH featureFlags", () => {
     expect(diffPublishedAgainstV13(published() as never)).toEqual([]);
 
-    const flagsOnly = published();
-    for (const d of flagsOnly.definitions) {
-      if (d.planKey === "STARTER") d.featureFlags = ["flag.something_else"];
-      if (d.planKey === "GROWTH") d.featureFlags = [];
-    }
-    expect(diffPublishedAgainstV13(flagsOnly as never)).toEqual([]);
+    const flagsEdited = published();
+    flagsEdited.definitions.find((d) => d.planKey === "STARTER")!.featureFlags = ["flag.x"];
+    flagsEdited.definitions.find((d) => d.planKey === "GROWTH")!.featureFlags = [];
+    const flagDrift = diffPublishedAgainstV13(flagsEdited as never);
+    expect(flagDrift.some((l) => l.startsWith("PlanDefinition STARTER.featureFlags"))).toBe(true);
+    expect(flagDrift.some((l) => l.startsWith("PlanDefinition GROWTH.featureFlags"))).toBe(true);
 
     const edited = published();
     edited.definitions.find((d) => d.planKey === "SCALE")!.monthlyPrice = dec(1);

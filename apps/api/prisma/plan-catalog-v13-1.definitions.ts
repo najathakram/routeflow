@@ -123,8 +123,8 @@ function norm(v: unknown): unknown {
 
 /**
  * v13-1 is "v13 + wider STARTER/GROWTH flags" ONLY IF what is PUBLISHED in the target DB is v13.
- * Diffs that catalog against buildV13Rows, ignoring STARTER's and GROWTH's featureFlags only; any
- * other difference (a post-v13 Plans-editor edit, a missing or extra plan or SKU) is listed and
+ * Diffs that catalog against buildV13Rows, every field including every plan's featureFlags; any
+ * difference (a post-v13 Plans-editor edit, a missing or extra plan or SKU) is listed and
  * the publisher REFUSES, so a live edit is never silently reverted. `[]` = safe to publish.
  */
 export function diffPublishedAgainstV13(published: PublishedCatalogRows): string[] {
@@ -139,7 +139,6 @@ export function diffPublishedAgainstV13(published: PublishedCatalogRows): string
     else if (!want) out.push(`PlanDefinition ${key}: not in v13 (published has it)`);
     else
       for (const f of DEF_FIELDS) {
-        if ((key === "STARTER" || key === "GROWTH") && f === "featureFlags") continue;
         const a = JSON.stringify(norm(got[f]));
         const b = JSON.stringify(norm((want as unknown as Record<string, unknown>)[f]));
         if (a !== b) out.push(`PlanDefinition ${key}.${f}: published ${a}, v13 ${b}`);
