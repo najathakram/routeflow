@@ -206,3 +206,26 @@ describe("SettingsPage — User management: phone-width actions column", () => {
     }
   });
 });
+
+describe("SettingsPage — User management: phone-width role and status", () => {
+  it("shows role and status badges under the username below sm", async () => {
+    renderWithProviders(<SettingsPage />);
+    const usernameCell = (await screen.findByText("jdoe")).closest("td") as HTMLElement;
+    const phoneBadges = usernameCell.querySelector(".sm\\:hidden") as HTMLElement;
+    expect(phoneBadges).not.toBeNull();
+    expect(within(phoneBadges).getByText("Driver")).toBeInTheDocument();
+    expect(within(phoneBadges).getByText(/^active$/i)).toBeInTheDocument();
+  });
+
+  it("hides the Role and Status columns below sm", async () => {
+    renderWithProviders(<SettingsPage />);
+    const usernameCell = (await screen.findByText("jdoe")).closest("td") as HTMLElement;
+    const cells = Array.from((usernameCell.closest("tr") as HTMLElement).children);
+    const headers = screen.getAllByRole("columnheader");
+    for (const i of [2, 3]) {
+      expect(headers[i]).toHaveClass("hidden", "sm:table-cell");
+      expect(cells[i]).toHaveClass("hidden", "sm:table-cell");
+    }
+    expect(headers[4]).not.toHaveClass("hidden");
+  });
+});
