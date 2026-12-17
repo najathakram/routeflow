@@ -21,7 +21,7 @@ export function UserRowActions({
   onToggleStatus: (user: AppUser) => void;
 }) {
   return (
-    <td className="px-4 py-3">
+    <td className="px-4 py-3 sticky right-0 shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.25)] bg-white">
       <div className="flex items-center gap-1 justify-end">
         {(isAdmin || user.id === viewerId) && (
           <button

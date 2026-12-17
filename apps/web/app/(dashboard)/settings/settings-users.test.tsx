@@ -193,3 +193,16 @@ describe("SettingsPage — User management: Edit User", () => {
     });
   });
 });
+
+describe("SettingsPage — User management: phone-width actions column", () => {
+  it("pins the actions header and row cells to the right edge with a left shadow", async () => {
+    renderWithProviders(<SettingsPage />);
+    const edit = await screen.findByRole("button", { name: /edit user/i });
+    const bodyCell = edit.closest("td") as HTMLElement;
+    const headerCell = screen.getAllByRole("columnheader").at(-1) as HTMLElement;
+    for (const cell of [headerCell, bodyCell]) {
+      expect(cell).toHaveClass("sticky", "right-0");
+      expect(cell.className).toContain("shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.25)]");
+    }
+  });
+});

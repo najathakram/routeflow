@@ -1030,7 +1030,7 @@ function UserManagementTab() {
               <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Role</th>
               <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Status</th>
               <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Created</th>
-              <th className="px-4 py-3" />
+              <th className="px-4 py-3 sticky right-0 shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.25)] bg-surface-raised" />
             </tr>
           </thead>
           <tbody className="divide-y divide-surface-border">
