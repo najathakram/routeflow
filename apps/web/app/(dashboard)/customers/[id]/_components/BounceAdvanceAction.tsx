@@ -5,6 +5,7 @@
 // removed and the invoices it paid reopen. Every figure comes from the server (`bounce-impact`); no money math here.
 import * as React from "react";
 import { roundMoney } from "@routeflow/pricing";
+import { API_ERROR_CODES } from "@routeflow/types";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import {
   useAdvanceBounceImpact,
@@ -96,12 +97,14 @@ export function BounceAdvanceAction({
         },
         onError: (err) => {
           sent.current = false;
-          // The server's own sentence (for example the 409 "already bounced") beats the house fallback.
-          const said = (err as { response?: { data?: { message?: unknown } } })?.response?.data
-            ?.message;
+          // The one code the bounce endpoint throws (409): fixed words. Anything else: the house copy.
+          const code = (err as { response?: { data?: { code?: unknown } } })?.response?.data?.code;
           ownedErrorToast(toast, err, () => ({
             title: "Couldn't mark the check bounced",
-            description: typeof said === "string" ? said : genericToastCopy(err),
+            description:
+              code === API_ERROR_CODES.ADVANCE_REVERSED
+                ? "This check is already marked bounced."
+                : genericToastCopy(err),
             variant: "error",
           }));
         },

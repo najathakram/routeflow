@@ -104,16 +104,19 @@ describe("BounceAdvanceAction", () => {
     expect(screen.getByText(/not recovered/)).toBeInTheDocument();
   });
 
-  it("a failed bounce toasts the server's own sentence", () => {
+  it("an already-bounced refusal (409 ADVANCE_REVERSED) toasts fixed copy, not the server text", () => {
     renderWithProviders(<BounceAdvanceAction customerId="c-1" advance={row()} />);
     fireEvent.click(screen.getByRole("button", { name: /mark check 1234 bounced/i }));
     fireEvent.click(screen.getByRole("button", { name: "Mark bounced" }));
     mutate.mock.calls[0][1].onError({
-      response: { status: 409, data: { message: "This check was already bounced." } },
+      response: {
+        status: 409,
+        data: { code: "ADVANCE_REVERSED", message: "raw server text" },
+      },
     });
     expect(toast).toHaveBeenCalledWith(
       expect.objectContaining({
-        description: "This check was already bounced.",
+        description: "This check is already marked bounced.",
         variant: "error",
       }),
     );
