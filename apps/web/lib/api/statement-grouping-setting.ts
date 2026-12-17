@@ -50,6 +50,6 @@ export function useSetStatementGrouping() {
         value,
         reason: STATEMENT_GROUPING_REASON,
       }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["policies"] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["policies"] }),
   });
 }

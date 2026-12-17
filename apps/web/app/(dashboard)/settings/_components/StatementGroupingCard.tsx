@@ -22,8 +22,12 @@ export const STATEMENT_GROUPING_COPY = {
   readOnly: "Only a business admin can change this setting.",
   loadFailed: "Couldn't load the statement grouping setting.",
   saveFailed: "Couldn't save the statement grouping setting",
-  saved: "Statement grouping saved",
 } as const;
+
+export const SAVED_TOAST: Record<StatementGrouping, string> = {
+  status: "Statements now group by status.",
+  aging: "Statements now group by days late.",
+};
 
 const LABELS: Record<StatementGrouping, string> = {
   status: "By status: Unpaid, Partly paid, Paid",
@@ -38,7 +42,7 @@ export function StatementGroupingCard({ canEdit }: { canEdit: boolean }) {
   function choose(next: StatementGrouping) {
     if (!canEdit || next === view?.current) return;
     save.mutate(next, {
-      onSuccess: () => toast({ variant: "success", title: STATEMENT_GROUPING_COPY.saved }),
+      onSuccess: () => toast({ variant: "success", title: SAVED_TOAST[next] }),
       onError: (err) =>
         ownedErrorToast(toast, err, () => ({
           variant: "error",

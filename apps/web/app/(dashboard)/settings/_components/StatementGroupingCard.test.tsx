@@ -63,6 +63,20 @@ describe("StatementGroupingCard", () => {
     expect(typeof mockPut.mock.calls[0][1].reason).toBe("string");
   });
 
+  it("the saved toast names the new value: days late", async () => {
+    mockGet.mockResolvedValue(policies([]));
+    renderWithProviders(<StatementGroupingCard canEdit />);
+    fireEvent.click(await screen.findByRole("radio", { name: /By days late/ }));
+    expect(await screen.findByText("Statements now group by days late.")).toBeInTheDocument();
+  });
+
+  it("the saved toast names the new value: status", async () => {
+    mockGet.mockResolvedValue(policies([tenantRow("aging")]));
+    renderWithProviders(<StatementGroupingCard canEdit />);
+    fireEvent.click(await screen.findByRole("radio", { name: /By status/ }));
+    expect(await screen.findByText("Statements now group by status.")).toBeInTheDocument();
+  });
+
   it("choosing the value already saved sends nothing", async () => {
     mockGet.mockResolvedValue(policies([tenantRow("aging")]));
     renderWithProviders(<StatementGroupingCard canEdit />);
