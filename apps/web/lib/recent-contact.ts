@@ -38,16 +38,25 @@ export function recentContactLine(last: FollowUpRow["lastContact"], ctx: Ctx = {
   );
   const when = days === 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
   const how = last.channel ? ` (${CHANNEL_WORD[last.channel]})` : "";
-  const who = ctx.userId && last.byId === ctx.userId ? "You" : (last.by ?? "Former staff");
+  // No sender id at all = sent inside a support session; a sender id with no name = a user who is gone.
+  const who =
+    ctx.userId && last.byId === ctx.userId
+      ? "You"
+      : (last.by ?? (last.byId ? "Former staff" : "RouteFlow support"));
   return `${who} contacted this customer ${when}${how}.`;
 }
 
 /**
- * W-1493: your own email contact today (a batch of reminders sent this morning) is information, not a reason to confirm.
- * Anyone else's contact, an earlier day, or a call, text or visit still asks first.
+ * W-1493: your own email contact today about ANOTHER invoice (a batch of reminders sent this morning) is information,
+ * not a reason to confirm. The same invoice, a statement email (no invoice), anyone else's contact, an earlier day, or a
+ * call, text or visit still asks first.
  */
-export function isOwnEmailToday(last: FollowUpRow["lastContact"], ctx: Ctx = {}): boolean {
+export function isOwnEmailToday(
+  last: FollowUpRow["lastContact"],
+  ctx: Ctx & { invoiceId?: string } = {},
+): boolean {
   if (!last || !ctx.userId || last.byId !== ctx.userId || last.channel !== "EMAIL") return false;
+  if (!last.invoiceId || last.invoiceId === ctx.invoiceId) return false;
   const now = ctx.now ?? Date.now();
   return tenantDateOf(last.at, ctx.zone) === (ctx.today ?? tenantTodayIso(ctx.zone, new Date(now)));
 }

@@ -81,7 +81,9 @@ function ReminderButton({
   const returnFocus = React.useRef(false);
   const ctx = { zone, today, userId: user?.id };
   // W-1493: your own email today is information, so the reminder goes at once (no extra tap).
-  const warning = isOwnEmailToday(lastContact, ctx) ? null : recentContactLine(lastContact, ctx);
+  const warning = isOwnEmailToday(lastContact, { ...ctx, invoiceId: invoice.id })
+    ? null
+    : recentContactLine(lastContact, ctx);
   // Focus follows the choice: Cancel when the warning opens, the Send reminder button when it closes by Cancel.
   React.useEffect(() => {
     if (confirming) cancelRef.current?.focus();

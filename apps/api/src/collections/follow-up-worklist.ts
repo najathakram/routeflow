@@ -198,9 +198,10 @@ export async function followUpWorklist(
   const lastContacts = new Map<string, NonNullable<FollowUpRow["lastContact"]>>();
   if (ids.length) {
     const found = (await deps.db.$queryRaw(
-      Prisma.sql`SELECT DISTINCT ON (e."customerId") e."customerId", e."createdAt", e."channel", e."userId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'CONTACT' AND e."customerId" = ANY(${ids}::text[]) ORDER BY e."customerId", e."createdAt" DESC, e."id" DESC`,
+      Prisma.sql`SELECT DISTINCT ON (e."customerId") e."customerId", e."invoiceId", e."createdAt", e."channel", e."userId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'CONTACT' AND e."customerId" = ANY(${ids}::text[]) ORDER BY e."customerId", e."createdAt" DESC, e."id" DESC`,
     )) as Array<{
       customerId: string;
+      invoiceId: string | null;
       createdAt: Date;
       channel: string | null;
       username: string | null;
@@ -212,6 +213,7 @@ export async function followUpWorklist(
           at: c.createdAt.toISOString(),
           by: c.username,
           byId: c.userId,
+          invoiceId: c.invoiceId ?? null,
           channel: c.channel as ContactChannelValue | null,
         });
   }

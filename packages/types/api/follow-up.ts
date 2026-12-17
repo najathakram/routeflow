@@ -14,6 +14,8 @@ export interface FollowUpRow {
     /** The staff username, null when the user is gone. */
     by: string | null;
     byId: string | null;
+    /** W-1493: the invoice the contact was about (a reminder), null for a call or a statement; the web sends at once only for ANOTHER invoice. */
+    invoiceId?: string | null;
     channel: ContactChannelValue | null;
   } | null;
   /** The stored due day, YYYY-MM-DD. */

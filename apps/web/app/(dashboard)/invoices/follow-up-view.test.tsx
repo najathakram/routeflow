@@ -740,10 +740,25 @@ describe("FollowUpView collector (W-1985)", () => {
         at: at("2026-12-05T02:00:00"),
         by: "operator1",
         byId: "user-operator",
+        invoiceId: "inv-other",
         channel: "EMAIL",
       });
       expect(mockSendReminder).toHaveBeenCalledTimes(1);
       expect(line()).toBeNull();
+    });
+
+    it.each([
+      ["the same invoice", { byId: "user-operator", channel: "EMAIL", invoiceId: "a" }],
+      [
+        "a statement email (no invoice)",
+        { byId: "user-operator", channel: "EMAIL", invoiceId: null },
+      ],
+      ["your own call", { byId: "user-operator", channel: "CALL", invoiceId: "inv-other" }],
+      ["someone else's email", { byId: "s9", channel: "EMAIL", invoiceId: "inv-other" }],
+    ])("%s today still asks first (W-1493)", (_name, c) => {
+      open({ at: at("2026-12-05T02:00:00"), by: "pat", ...c });
+      expect(mockSendReminder).not.toHaveBeenCalled();
+      expect(line()).toMatch(/contacted this customer today/);
     });
 
     it("your own email from yesterday still asks first (W-1493)", () => {
@@ -758,8 +773,13 @@ describe("FollowUpView collector (W-1985)", () => {
     });
 
     it("a contact whose user is gone reads Former staff", () => {
-      open({ at: at("2026-12-05T02:00:00"), by: null, byId: null, channel: "EMAIL" });
+      open({ at: at("2026-12-05T02:00:00"), by: null, byId: "s-gone", channel: "EMAIL" });
       expect(line()).toBe("Former staff contacted this customer today (email).");
+    });
+
+    it("a contact with no sender (sent inside a support session) reads RouteFlow support", () => {
+      open({ at: at("2026-12-05T02:00:00"), by: null, byId: null, channel: "EMAIL" });
+      expect(line()).toBe("RouteFlow support contacted this customer today (email).");
     });
 
     it("a contact with no channel names none", () => {

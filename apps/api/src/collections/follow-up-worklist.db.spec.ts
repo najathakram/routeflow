@@ -172,6 +172,7 @@ describeDb(
         at: "2026-12-04T09:00:00.000Z",
         by: user.username,
         byId: user.id,
+        invoiceId: null,
         channel: "EMAIL",
       });
       // Same instant: the larger id wins, so a re-read never flips.
