@@ -37,6 +37,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "N/A",
     why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
   },
+  "customers/advance-pairs-report.ts": {
+    v: "N/A",
+    why: "W-2158 dry run, order-bound: reads invoices on DELIVERED orders, and a marked invoice has no order",
+  },
   "customers/account-statement.ts": { v: "I", why: "account statement" },
   "customers/customer-price-history.service.ts": {
     v: "X",

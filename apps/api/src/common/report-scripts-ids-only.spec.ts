@@ -97,12 +97,15 @@ describe.each(REPORTS)("$name", ({ file }) => {
  * live) but never print one, a business name or a product name, nor store one in a plan file: every console line, every
  * report row and every file they write carries ids and counts only.
  */
-const WRITERS = ["b562-d1-ledger-gap-backfill", "b562-d2-average-repair", "unit-repair-cost"].map(
-  (n) => ({
-    name: n,
-    file: path.resolve(API_DIR, "scripts", `${n}.mjs`),
-  }),
-);
+const WRITERS = [
+  "b562-d1-ledger-gap-backfill",
+  "b562-d2-average-repair",
+  "unit-repair-cost",
+  "lib/dry-run-report", // W-2168 / W-2158: the two dry-run reports print ids and amounts only
+].map((n) => ({
+  name: n,
+  file: path.resolve(API_DIR, "scripts", `${n}.mjs`),
+}));
 const SLUG_OR_NAME = /\bslug\b|tenantSlug|\.name\b|\bname\s*:|businessName|\bemail\b/;
 /** The source text of every call to `callee(`, comments stripped, by balanced parentheses. */
 function callTexts(src: string, callee: RegExp): string[] {
