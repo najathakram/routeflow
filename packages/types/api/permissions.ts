@@ -86,7 +86,7 @@ export const PERMISSION_GROUPS: readonly PermissionGroupInfo[] = [
   {
     key: "PAYMENT_SPLIT",
     label: "Split payments by hand",
-    description: "Split one payment across invoices by hand (applies once hand splitting ships).",
+    description: "Split one payment across invoices by hand.",
     order: 12,
   },
 ];
