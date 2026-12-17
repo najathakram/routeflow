@@ -3,8 +3,18 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button, Card } from "@routeflow/ui/web";
-import { API_ERROR_CODES } from "@routeflow/types";
+import { API_ERROR_CODES, interfacePresetById, suggestInterfacePreset } from "@routeflow/types";
 import { STORE_STATE_HREF } from "@/components/RestrictionRemedyActions";
+import { isAccountAdmin } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
+import {
+  applyLine,
+  setupNeedsRetry,
+  undoLine,
+  useInterfaceSetup,
+} from "@/lib/api/interface-preset";
+import { useNavLayout } from "@/lib/api/nav-layout";
+import { InterfacePresetSheet } from "../settings/_components/InterfacePresetSheet";
 import {
   firstRunErrorCode,
   useAnswerFirstRun,
@@ -44,6 +54,89 @@ function NextStep({ href, children }: { href: string; children: React.ReactNode 
 }
 
 /**
+ * W-1501 P4: the offer to set up the menu and dashboard for this business, on the ready card. Admins only (the writers are
+ * admin-only), only when the menu read answered, never on the "kept" outcome. One suggested setup, one tap (Use this); the
+ * other setups open the same sheet as Settings. Optional: Not now closes it and nothing changes. After use the card says
+ * what was done and keeps one Undo that reverses both halves.
+ */
+function ScreenSetupOffer({ delivers, counter }: { delivers: boolean; counter: boolean }) {
+  const setup = useInterfaceSetup();
+  const menuRead = useNavLayout();
+  const [open, setOpen] = React.useState(false);
+  const [dismissed, setDismissed] = React.useState(false);
+  const primaryRef = React.useRef<HTMLButtonElement>(null);
+  const undoRef = React.useRef<HTMLButtonElement>(null);
+  const { result, undone, canUndo } = setup;
+  // Focus follows the control the person just used: Undo appears where Use this was, and Use this returns after Undo.
+  React.useEffect(() => {
+    if (canUndo) undoRef.current?.focus();
+    else if (undone) primaryRef.current?.focus();
+  }, [canUndo, undone]);
+
+  if (!setup.navCtx || !menuRead.isSuccess || (dismissed && !result)) return null;
+  const suggested = suggestInterfacePreset({ delivery: delivers, counter });
+  const preset = interfacePresetById(suggested);
+  const applied = result && !undone;
+  const noChange = result?.menu === "same" && result.dashboard === "same";
+  const line = undone
+    ? undoLine(undone)
+    : applied
+      ? setupNeedsRetry(result) || noChange
+        ? applyLine(result)
+        : `Your menu and dashboard are set up for ${interfacePresetById(result.presetId).name}.`
+      : null;
+  return (
+    <section aria-labelledby="screen-setup-title" className="mt-4 border-t border-line pt-3">
+      <h3 id="screen-setup-title" className="text-sm font-semibold text-navy">
+        Set up your screens
+      </h3>
+      <p className="mt-1 text-sm text-navy/70">
+        Suggested for you: <span className="font-medium">{preset.name}</span>. {preset.blurb}
+      </p>
+      {line && (
+        <p role="status" className="mt-2 text-sm text-navy">
+          {line}
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {canUndo ? (
+          <Button
+            ref={undoRef}
+            variant="secondary"
+            onClick={() => void setup.undo()}
+            disabled={setup.busy}
+          >
+            Undo
+          </Button>
+        ) : (
+          <>
+            <Button
+              ref={primaryRef}
+              onClick={() => void setup.apply(suggested)}
+              loading={setup.busy}
+            >
+              {result && setupNeedsRetry(result) && !undone ? "Try again" : "Use this"}
+            </Button>
+            <Button variant="ghost" onClick={() => setOpen(true)}>
+              See other setups
+            </Button>
+            <Button variant="ghost" onClick={() => setDismissed(true)}>
+              Not now
+            </Button>
+          </>
+        )}
+      </div>
+      <InterfacePresetSheet
+        open={open}
+        onClose={() => setOpen(false)}
+        setup={setup}
+        suggested={suggested}
+      />
+    </section>
+  );
+}
+
+/**
  * W1 (COPY 2p): the first question on a new account. Three ticks, one button. Nothing else on the page asks
  * until it is answered, and it never shows on an account that already has a setup (the API sends no state).
  * After the answer it turns into the next steps and the Workspace ID, which is what a person types to sign in.
@@ -53,6 +146,7 @@ export function FirstRunCard({ status }: { status: FirstRunStatus | undefined })
   const [ticks, setTicks] = React.useState<FirstRunAnswer>({});
   const [tried, setTried] = React.useState(false);
   const [result, setResult] = React.useState<"applied" | "kept" | null>(null);
+  const { user } = useAuth();
 
   if (!status?.state) return null;
   const pending = status.state === "pending" && result === null;
@@ -141,6 +235,9 @@ export function FirstRunCard({ status }: { status: FirstRunStatus | undefined })
         Your Workspace ID is <span className="font-mono font-medium">{status.workspaceId}</span>.
         You&apos;ll need it to sign in.
       </p>
+      {result !== "kept" && isAccountAdmin(user) && (
+        <ScreenSetupOffer delivers={!!delivers} counter={!!counter} />
+      )}
       <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
         <NextStep href="/products">Add your products</NextStep>
         <NextStep href="/customers">Add your customers</NextStep>
