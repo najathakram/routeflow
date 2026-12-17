@@ -2243,7 +2243,7 @@ export class ImportService {
       const supplierId = vendorName ? (vendorMap[vendorName.toLowerCase()] ?? null) : null;
 
       const dayStart = new Date(date);
-      dayStart.setHours(0, 0, 0, 0);
+      dayStart.setUTCHours(0, 0, 0, 0);
       planned.push({
         rowNumber: rowIdx + 1,
         key: `${dayStart.getTime()}|${amount}|${categoryId}|${supplierId}`,
@@ -2265,7 +2265,7 @@ export class ImportService {
     for (const [key, idx] of groups) {
       const p = planned[idx[0]];
       const dayEnd = new Date(p.dayStart.getTime());
-      dayEnd.setHours(23, 59, 59, 999);
+      dayEnd.setUTCHours(23, 59, 59, 999);
       const history = await this.prisma.forTenant().expense.findMany({
         where: {
           deletedAt: null,
@@ -2437,19 +2437,16 @@ export class ImportService {
     // active tenant's records here (that was a cross-tenant disclosure), so we match
     // tenantId: null only, never `NOT: { tenantId }`. The current tenantId is the
     // destination the caller would adopt into, not a filter exclusion.
-    const orphans = await this.prisma.customer.findMany({
-      where: {
-        zohoContactId: { not: null },
-        tenantId: null,
-      },
-      select: { id: true, businessName: true, tenantId: true },
-      take: 100,
-    });
-    return {
-      orphanCount: orphans.length,
-      tenantId,
-      sample: orphans.slice(0, 5),
-    };
+    const where = { zohoContactId: { not: null }, tenantId: null };
+    const [orphanCount, sample] = await Promise.all([
+      this.prisma.customer.count({ where }),
+      this.prisma.customer.findMany({
+        where,
+        select: { id: true, businessName: true, tenantId: true },
+        take: 5,
+      }),
+    ]);
+    return { orphanCount, tenantId, sample };
   }
 
   /**
