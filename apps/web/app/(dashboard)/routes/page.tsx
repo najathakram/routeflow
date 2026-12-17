@@ -582,7 +582,7 @@ export default function RoutesPage() {
             {[1, 2, 3].map((i) => (
               <div
                 key={i}
-                className="h-40 animate-pulse rounded-lg border border-surface-border bg-surface-raised"
+                className="h-[200px] animate-pulse rounded-lg border border-surface-border bg-surface-raised"
               />
             ))}
           </div>
@@ -734,7 +734,7 @@ export default function RoutesPage() {
         )}
 
         {routesLoading ? (
-          <div className="h-32 animate-pulse rounded-lg border border-surface-border bg-surface-raised" />
+          <div className="h-64 animate-pulse rounded-lg border border-surface-border bg-surface-raised" />
         ) : routesError ? (
           <div className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger-bg px-4 py-3">
             <span className="text-sm text-danger">Failed to load data. Please try refreshing.</span>

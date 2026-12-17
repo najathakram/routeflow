@@ -31,6 +31,7 @@ import {
   cn,
   useToast,
   EmptyState,
+  Skeleton,
 } from "@routeflow/ui/web";
 import { useAuth } from "@/lib/auth-context";
 import { staffMay } from "@routeflow/types";
@@ -1284,8 +1285,19 @@ export default function OrdersPage() {
           </Button>
         </div>
       ) : isLoading ? (
-        <div className="flex items-center justify-center rounded-lg border border-surface-border bg-white py-16 shadow-card">
-          <Loader2 className="h-6 w-6 animate-spin text-navy/70" />
+        // W-2085: row-height placeholders, so the list does not jump when the orders arrive.
+        <div
+          role="status"
+          aria-label="Loading orders"
+          className="divide-y divide-surface-border overflow-hidden rounded-lg border border-surface-border bg-white shadow-card"
+        >
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+            <div key={i} className="flex items-center gap-4 px-4 py-4">
+              <Skeleton width={96} />
+              <Skeleton width="30%" />
+              <Skeleton className="ml-auto" width={72} />
+            </div>
+          ))}
         </div>
       ) : isError ? (
         <div className="rounded-lg border border-surface-border bg-white py-16 text-center text-sm text-danger shadow-card">

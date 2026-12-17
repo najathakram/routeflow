@@ -128,7 +128,7 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
         ) : (
           <Link href="/routes" className="block">
             <StatCard
-              label="Scheduled routes"
+              label="Active routes"
               value={routesToday ?? UNKNOWN_KPI}
               icon={<MapPin className="h-5 w-5" />}
               className={cn(

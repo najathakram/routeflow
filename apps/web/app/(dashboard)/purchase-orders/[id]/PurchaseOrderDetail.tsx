@@ -242,9 +242,12 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
               </Button>
             )}
             {actions.send && !editing && (
-              <Button size="sm" variant="secondary" loading={sendPO.isPending} onClick={markSent}>
-                {PO_SEND_WORDS.markSent}
-              </Button>
+              <>
+                <Button size="sm" variant="secondary" loading={sendPO.isPending} onClick={markSent}>
+                  {PO_SEND_WORDS.markSent}
+                </Button>
+                <span className="text-xs text-navy/70">{PO_SEND_WORDS.markSentNote}</span>
+              </>
             )}
             {actions.receive && !editing && (
               <Button

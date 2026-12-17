@@ -243,6 +243,63 @@ describe("F07: Generate Invoice says the draft was not sent", () => {
     expect(text.closest('[role="status"]')).toBeInTheDocument();
   });
 
+  it("W-2082: the header offers Generate invoice while there is no invoice, runs the same create, then goes", async () => {
+    await open({ status: "CONFIRMED" });
+    const bar = screen.getByTestId("order-actions");
+    fireEvent.click(within(bar).getByRole("button", { name: "Generate invoice" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/invoices/from-order/o1"));
+    await screen.findByText("INV-2026-0003 created as a draft. Not sent to the customer.");
+    await waitFor(() =>
+      expect(within(bar).queryByRole("button", { name: "Generate invoice" })).toBeNull(),
+    );
+  });
+
+  it("the header has no Generate invoice for a DRAFT order, once out of edit mode", async () => {
+    wire({ status: "DRAFT" });
+    render(
+      <Providers>
+        <OrderDetailPage />
+      </Providers>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^cancel$/i }));
+    await screen.findByRole("button", { name: /edit items/i });
+    const bar = screen.getByTestId("order-actions");
+    expect(within(bar).queryByRole("button", { name: "Generate invoice" })).toBeNull();
+  });
+
+  it("the header has no Generate invoice for a CANCELLED order", async () => {
+    wire({ status: "CANCELLED" });
+    render(
+      <Providers>
+        <OrderDetailPage />
+      </Providers>,
+    );
+    const bar = await screen.findByTestId("order-actions");
+    await screen.findByText("ORD-1");
+    expect(within(bar).queryByRole("button", { name: "Generate invoice" })).toBeNull();
+  });
+
+  it("the header still offers Generate invoice for a CONFIRMED order", async () => {
+    await open({ status: "CONFIRMED" });
+    const bar = screen.getByTestId("order-actions");
+    expect(within(bar).getByRole("button", { name: "Generate invoice" })).toBeInTheDocument();
+  });
+
+  it("the header drops Generate invoice as soon as the page cancels the order, without a refetch", async () => {
+    patch.mockResolvedValue({ data: { ...baseOrder, status: "CANCELLED" } });
+    await open({ status: "CONFIRMED" });
+    const bar = screen.getByTestId("order-actions");
+    expect(within(bar).getByRole("button", { name: "Generate invoice" })).toBeInTheDocument();
+    fireEvent.click(within(bar).getByRole("button", { name: /^cancel order$/i }));
+    const yes = await screen.findByRole("button", { name: "Yes, cancel order" });
+    await waitFor(() => expect(yes).toBeEnabled()); // the cancel-impact preview has loaded
+    fireEvent.click(yes);
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(within(bar).queryByRole("button", { name: "Generate invoice" })).toBeNull(),
+    );
+  });
+
   it("the status region sits in the Invoice card and is there before the text, so it is read out", async () => {
     await open({ status: "CONFIRMED" });
     const card = screen.getByRole("heading", { name: "Invoice" }).parentElement as HTMLElement;
