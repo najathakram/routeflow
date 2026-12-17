@@ -70,10 +70,23 @@ describe("StatementGroupingCard", () => {
     expect(mockPut).not.toHaveBeenCalled();
   });
 
-  it("offers the values the policy allows: a new value needs no UI change", async () => {
+  it("never shows a raw key: a value with no words is not offered", async () => {
     mockGet.mockResolvedValue(policies([], ["status", "aging", "kind"]));
+    const { container } = renderWithProviders(<StatementGroupingCard canEdit />);
+    await screen.findByRole("radio", { name: /By status/ });
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(container.textContent).not.toMatch(/kind/);
+  });
+
+  it("a READ_ONLY refusal gives exactly one toast, the shared read-only line", async () => {
+    mockGet.mockResolvedValue(policies([]));
+    mockPut.mockRejectedValue({ response: { status: 403, data: { code: "READ_ONLY" } } });
     renderWithProviders(<StatementGroupingCard canEdit />);
-    expect(await screen.findByRole("radio", { name: /kind/ })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("radio", { name: /By days late/ }));
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getAllByRole("status").length).toBeGreaterThan(0));
+    expect(screen.queryByText(STATEMENT_GROUPING_COPY.saveFailed)).toBeNull();
+    expect(screen.getAllByText(/read-only|read only/i)).toHaveLength(1);
   });
 
   it("a non-admin sees the choice read-only and cannot save", async () => {

@@ -2,6 +2,8 @@
 
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
+import type { StatementGrouping } from "@routeflow/types";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 import {
   useSetStatementGrouping,
   useStatementGrouping,
@@ -11,9 +13,8 @@ import { SettingsCardLoadState } from "./SettingsCardLoadState";
 /**
  * Settings -> Statements. How a customer statement groups its invoices, one choice for the whole
  * business over the tenant policy `invoicing.statementGrouping`. A TENANT_ADMIN edits, anyone else
- * reads. The values on offer come from the policy registry; a value this file has no words for
- * shows as its own name, so a new grouping needs no UI change. Help text and toasts are fixed
- * copy, never the server's text.
+ * reads. The values on offer are the registry's, narrowed to the ones with words below (a new
+ * grouping needs one label). Help text and toasts are fixed copy, never the server's text.
  */
 export const STATEMENT_GROUPING_COPY = {
   title: "Statement grouping",
@@ -24,7 +25,7 @@ export const STATEMENT_GROUPING_COPY = {
   saved: "Statement grouping saved",
 } as const;
 
-const LABELS: Record<string, string> = {
+const LABELS: Record<StatementGrouping, string> = {
   status: "By status: Unpaid, Partly paid, Paid",
   aging: "By days late: current, then how many days past due",
 };
@@ -34,11 +35,15 @@ export function StatementGroupingCard({ canEdit }: { canEdit: boolean }) {
   const { view, isLoading, isError, refetch } = useStatementGrouping();
   const save = useSetStatementGrouping();
 
-  function choose(next: string) {
+  function choose(next: StatementGrouping) {
     if (!canEdit || next === view?.current) return;
     save.mutate(next, {
       onSuccess: () => toast({ variant: "success", title: STATEMENT_GROUPING_COPY.saved }),
-      onError: () => toast({ variant: "error", title: STATEMENT_GROUPING_COPY.saveFailed }),
+      onError: (err) =>
+        ownedErrorToast(toast, err, () => ({
+          variant: "error",
+          title: STATEMENT_GROUPING_COPY.saveFailed,
+        })),
     });
   }
 
@@ -64,7 +69,7 @@ export function StatementGroupingCard({ canEdit }: { canEdit: boolean }) {
               checked={view.current === value}
               onChange={() => choose(value)}
             />
-            <span>{LABELS[value] ?? value}</span>
+            <span>{LABELS[value]}</span>
           </label>
         ))}
         {!canEdit && <p className="text-xs text-navy/55">{STATEMENT_GROUPING_COPY.readOnly}</p>}
