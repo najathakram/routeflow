@@ -36,6 +36,7 @@ import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-at
 import { apiClient } from "../api-client";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
+import { isVoidReasonRequired } from "../void-reason-required";
 import { isWrittenOffLocked } from "../written-off-locked";
 import { isWriteOffReplay } from "../write-off-replay";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
@@ -914,6 +915,13 @@ export function useDeleteInvoicePayment() {
     },
     // R-1311: the invoice page renders every refusal of a staff void itself (one toast).
     meta: { localErrorToast: true },
+    // W-1503 K2w: the credit changed after the dialog read it: read again, so the dialog shows the reason choice.
+    onError: (err, { invoiceId, paymentId }) => {
+      if (isVoidReasonRequired(err))
+        qc.invalidateQueries({
+          queryKey: ["invoices", invoiceId, "payments", paymentId, "void-impact"],
+        });
+    },
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
     },

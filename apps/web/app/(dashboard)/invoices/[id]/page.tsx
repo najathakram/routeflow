@@ -161,6 +161,7 @@ import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
+import { voidReasonRequiredCopy } from "@/lib/void-reason-required";
 import { payEditCopy } from "@/lib/payment-changed-copy";
 import {
   writtenOffBannerCopy,
@@ -1456,7 +1457,7 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           ownedErrorToast(toast, err, () => ({
             title: "Couldn't void this payment",
-            description: dayClosedCopy(err) ?? genericToastCopy(err),
+            description: voidReasonRequiredCopy(err) ?? dayClosedCopy(err) ?? genericToastCopy(err),
             variant: "error",
           }));
         },

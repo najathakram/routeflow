@@ -30,6 +30,10 @@ export const PAYMENT_VOID_MISAPPLIED_UNCLEARED_COPY =
 export const PAYMENT_VOID_IMPACT_FAILED_COPY =
   "We couldn't check whether this payment left credit. Try again before voiding it.";
 
+/** The server said 409 VOID_REASON_REQUIRED after the dialog opened: the dialog stays open and now shows the choice. */
+export const PAYMENT_VOID_NOW_NEEDS_REASON_COPY =
+  "This payment now needs a reason. Pick one and void again.";
+
 /** The sentence above the choice: what the void touches. `credit` is already formatted by the caller. */
 export const paymentVoidReasonIntro = (credit: string) =>
   `This payment left ${credit} of credit. Say why you are voiding it.`;

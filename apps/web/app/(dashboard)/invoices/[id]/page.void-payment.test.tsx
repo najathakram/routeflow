@@ -131,6 +131,27 @@ describe("invoices/[id]: staff void a payment (W-1503 H-3w)", () => {
     mockImpact = undefined;
   });
 
+  it("W-1503 K2w: a 409 VOID_REASON_REQUIRED keeps the dialog open and says a reason is now needed", async () => {
+    seedSession("OPERATOR");
+    mockImpact = { reasonRequired: false, credit: 0 }; // the read was taken before the credit was kept
+    mockDelete.mockRejectedValue({
+      response: { status: 409, data: { code: "VOID_REASON_REQUIRED", message: "x" } },
+    });
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByText("4410", { exact: false });
+    fireEvent.click(screen.getByTitle("Void payment"));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Void payment" }));
+    await waitFor(() =>
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({
+          description: "This payment now needs a reason. Pick one and void again.",
+        }),
+      ),
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument(); // still open
+  });
+
   it("W-1503 K2w: a payment that kept credit asks why, and the DELETE carries the chosen reason", async () => {
     seedSession("OPERATOR");
     mockImpact = { reasonRequired: true, credit: 30 };

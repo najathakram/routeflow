@@ -55,6 +55,18 @@ describe("staff void passes the reason (W-1503 K2w)", () => {
     expect(apiClient.patch).toHaveBeenLastCalledWith("/invoices/inv-1/payments/pay-1/void");
   });
 
+  it("a 409 VOID_REASON_REQUIRED on the void makes the dialog read its impact again", async () => {
+    const spy = jest.spyOn(client, "invalidateQueries");
+    (apiClient.delete as jest.Mock).mockRejectedValueOnce({
+      response: { status: 409, data: { code: "VOID_REASON_REQUIRED" } },
+    });
+    const { result } = renderHook(() => useDeleteInvoicePayment(), { wrapper: Wrapper });
+    await act(async () => void (await result.current.mutateAsync(ids).catch(() => null)));
+    expect(spy).toHaveBeenCalledWith({
+      queryKey: ["invoices", "inv-1", "payments", "pay-1", "void-impact"],
+    });
+  });
+
   it("reads the void impact only when asked", async () => {
     (apiClient.get as jest.Mock).mockResolvedValue({ data: { reasonRequired: true } });
     const off = renderHook(() => usePaymentVoidImpact("inv-1", undefined), { wrapper: Wrapper });
