@@ -14,7 +14,11 @@ import { emailParagraph, type EmailLayoutSpec } from "../email/email-layout";
 import { StatementPdfService } from "../buyer/statement-pdf.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { escapeHtml } from "../common/html-escape";
-import { resolveRecipientEmail } from "../invoices/invoice-reminder-email";
+import {
+  contactLogFailedAfterSend,
+  resolveRecipientEmail,
+  sentResult,
+} from "../invoices/invoice-reminder-email";
 import { dayOf, fmtMoney, sectionTitle, sectionTotalWords } from "./account-statement-pdf-model";
 import type { HowToPayRow } from "../system-config/how-to-pay";
 import { StatementViewService, type StatementView } from "./statement-view";
@@ -187,23 +191,12 @@ export async function sendCustomerStatementEmail(
 
   // The email is out and cannot be called back: a log failure must not turn it into an error the person retries.
   // W-1493: it is still a success; the flag tells the screen the contact was not recorded.
-  const contactLogFailed = await deps.onSent?.(customer.id).then(
-    () => false,
-    (e: unknown) => {
-      new Logger("StatementEmail").warn(
-        `contact log failed: ${e instanceof Error ? e.message : String(e)}`,
-      );
-      return true;
-    },
+  const contactLogFailed = await contactLogFailedAfterSend(
+    new Logger("StatementEmail"),
+    deps.onSent && (() => deps.onSent!(customer.id)),
   );
 
-  return {
-    success: true as const,
-    sentTo: recipientEmail,
-    ...(contactLogFailed ? { contactLogFailed: true as const } : {}),
-    ...(result.smtpFallbackReason ? { warning: result.smtpFallbackReason } : {}),
-    ...(result.fromAddress ? { fromAddress: result.fromAddress } : {}),
-  };
+  return sentResult(recipientEmail, result, contactLogFailed);
 }
 
 /** The injectable face of `sendCustomerStatementEmail` (the customers module owns it; no module cycle with the buyer one). */

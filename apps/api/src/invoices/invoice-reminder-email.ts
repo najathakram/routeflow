@@ -64,6 +64,39 @@ export function resolveRecipientEmail(
   return recipientEmail;
 }
 
+/**
+ * W-1493: writes the contact after a delivered email. Returns true only when the write threw (logged as a warning):
+ * the email cannot be called back, so a log failure is a flag for the screen and never an error. Shared with the statement email.
+ */
+export async function contactLogFailedAfterSend(
+  logger: Pick<Logger, "warn">,
+  log?: () => Promise<unknown>,
+): Promise<boolean> {
+  if (!log) return false;
+  try {
+    await log();
+    return false;
+  } catch (e) {
+    logger.warn(`contact log failed: ${e instanceof Error ? e.message : String(e)}`);
+    return true;
+  }
+}
+
+/** The success body of a delivered reminder or statement email (the flag only when its contact row was not written). */
+export function sentResult(
+  sentTo: string,
+  r: { smtpFallbackReason?: string; fromAddress?: string },
+  contactLogFailed: boolean,
+) {
+  return {
+    success: true as const,
+    sentTo,
+    ...(contactLogFailed ? { contactLogFailed: true as const } : {}),
+    ...(r.smtpFallbackReason ? { warning: r.smtpFallbackReason } : {}),
+    ...(r.fromAddress ? { fromAddress: r.fromAddress } : {}),
+  };
+}
+
 /** The reminder's one invoice read. Pinned by invoice-reminder-email.unit-select.spec.ts: `product.unit` names a plain line in the "Items" count. */
 export const REMINDER_INVOICE_INCLUDE = {
   customer: {
@@ -149,23 +182,14 @@ export async function sendReminder(deps: ReminderEmailDeps, id: string, override
   }
 
   // The email is out and cannot be called back: a log failure is a flag, never an error the person retries (L-301).
-  const contactLogFailed = await deps.onSent?.(inv.customerId, id).then(
-    () => false,
-    (e: unknown) => {
-      deps.logger.warn(`contact log failed: ${e instanceof Error ? e.message : String(e)}`);
-      return true;
-    },
+  const contactLogFailed = await contactLogFailedAfterSend(
+    deps.logger,
+    deps.onSent && (() => deps.onSent!(inv.customerId, id)),
   );
 
   // Non-blocking: see the matching comment in sendEmail() above — Resend rescued a
   // failing tenant SMTP attempt, so tell the operator without blocking the reminder.
-  return {
-    success: true,
-    sentTo: recipientEmail,
-    ...(contactLogFailed ? { contactLogFailed: true as const } : {}),
-    ...(sendResult.smtpFallbackReason ? { warning: sendResult.smtpFallbackReason } : {}),
-    ...(sendResult.fromAddress ? { fromAddress: sendResult.fromAddress } : {}),
-  };
+  return sentResult(recipientEmail, sendResult, contactLogFailed);
 }
 
 /**
