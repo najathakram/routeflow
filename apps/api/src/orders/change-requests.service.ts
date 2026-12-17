@@ -760,7 +760,7 @@ export class ChangeRequestsService {
    * staff) of a resolution outcome. Push via NotificationsService — the
    * mechanism completeStop already uses. Never fails the resolution.
    * Distinct from the customer-facing MessagingService.notifyEvent
-   * (ORDER_CHANGED_AT_DOOR), which fires at request creation, above (P6-5).
+   * (ORDER_CHANGED_AT_DOOR), which fires once a change is applied at the stop (APPROVE_AT_STOP, B162).
    */
   private async notifyRequester(cr: any, order: any, outcome: string, detail: string) {
     const title = `Change request ${outcome}`;

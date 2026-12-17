@@ -15,12 +15,12 @@ function make(tenantIds: string[], batches: string[][] = []) {
 }
 
 describe("DriverLocationPruneService.prune (B184)", () => {
-  it("deletes breadcrumbs older than 30 days, per tenant, always carrying the tenantId", async () => {
+  it("deletes breadcrumbs older than 90 days, per tenant, always carrying the tenantId", async () => {
     const { svc, findMany, deleteMany } = make(["t1"], [["a", "b"]]);
     await expect(svc.prune(NOW)).resolves.toEqual({ deleted: 2 });
     const where = (findMany.mock.calls[0] as any[])[0].where;
     expect(where.tenantId).toBe("t1");
-    expect(Math.round((NOW.getTime() - where.recordedAt.lt.getTime()) / DAY)).toBe(30);
+    expect(Math.round((NOW.getTime() - where.recordedAt.lt.getTime()) / DAY)).toBe(90);
     expect(deleteMany).toHaveBeenCalledWith({ where: { tenantId: "t1", id: { in: ["a", "b"] } } });
   });
 

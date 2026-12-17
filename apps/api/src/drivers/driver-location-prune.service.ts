@@ -3,8 +3,8 @@ import { PrismaService } from "../prisma/prisma.service";
 import { LeaderCron } from "../common/cron-lock";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** B184: the live map reads the last 5 minutes; a month of breadcrumbs is ample for dispute lookups. */
-const RETENTION_DAYS = 30;
+/** B184: the live map reads the last 5 minutes; 90 days of breadcrumbs is ample for dispute lookups. */
+const RETENTION_DAYS = 90;
 const BATCH = 5000;
 
 @Injectable()
