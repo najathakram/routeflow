@@ -9,6 +9,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import type { PayOutRefundDto } from "./dto/pay-out-refund.dto";
 import { methodWords } from "../customers/account-statement-pdf-model";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { readRefundPaidStamp } from "./refund-reader";
 import { cancelRefundInTx, recordRefund, type RefundResult } from "./refund-writer";
 
 /** The house tender labels (the statement's words); an OTHER payout reads "Other", not "Payment". */
@@ -91,10 +92,7 @@ export class RefundsService {
           ? db.creditNote.findFirst({ where: { id: dto.sourceId, tenantId } })
           : null,
         // The payout's own time and payer: a late retry must not report the retry's time or name.
-        db.customerRefund.findFirst({
-          where: { id: result.id, tenantId },
-          select: { refundedAt: true, paidById: true },
-        }),
+        readRefundPaidStamp(db, tenantId, result.id),
       ]);
       const paidAt = refund?.refundedAt ?? new Date();
       const payerId = refund?.paidById ?? user.sub;
