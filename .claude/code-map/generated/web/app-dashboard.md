@@ -554,6 +554,7 @@
 - `apps/web/app/(dashboard)/settings/_components/DeliveryHealthStrip.tsx`: `DeliveryHealthStrip({…})`
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`
+- `apps/web/app/(dashboard)/settings/_components/InterfacePresetSheet.tsx`: `InterfacePresetSheet({…})`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceCcCard.tsx`: `CC_ADDRESS_RE`, `ccRowErrors(rows)`, `InvoiceCcCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceCopyCard.tsx`: `InvoiceCopyCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutCard.tsx`: `InvoiceLayoutCard({…})`
