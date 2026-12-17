@@ -8,15 +8,12 @@ import type { OperatorPermissionGroup } from "@prisma/client";
 export const ENFORCED_NOW: { group: OperatorPermissionGroup; actions: string[] }[] = [
   {
     group: "PRICING",
-    actions: [
-      "Type a custom line price",
-      "See item costs on products, stock, purchase orders and stock movements",
-    ],
+    actions: ["Type a custom line price"],
   },
   {
     group: "ORDERS",
     actions: [
-      "Void a sale",
+      "Void a counter sale",
       "Use the counter till",
       "Sell a restricted product with a reason",
       "Set an order date",
