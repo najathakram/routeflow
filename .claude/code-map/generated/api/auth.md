@@ -39,6 +39,8 @@
 - `apps/api/src/auth/login-eligibility.ts`: `interface LoginSubject`, `isSignInBlocked(subject, now)`, `isLoginEligible(subject, now)`
 - `apps/api/src/auth/login-throttle.config.ts`: `loginThrottleConfig(env)`, `resolveLoginThrottle()`, `__resetLoginThrottleCache()`
 - `apps/api/src/auth/oauth-account-link.ts`: `type OAuthProviderColumn`, `resolveBySubThenEmail(args)`, `casLinkProviderId(args)`
+- `apps/api/src/auth/permissions/enforced-now.ts`: `ENFORCED_NOW`
+- `apps/api/src/auth/permissions/inventory-helpers.ts`: `stripComments(src)`, `callArgs(src, name)`
 - `apps/api/src/auth/permissions/operator-default-denied.ts`: `OPERATOR_DEFAULT_DENIED_GROUPS`, `OPERATOR_GRANT_REQUIRED_GROUPS`, `operatorEntryStamp(deniedNow)`
 - `apps/api/src/auth/permissions/operator-denied-groups.ts`: `operatorDeniedGroups(prisma, user)`
 - `apps/api/src/auth/permissions/operator-permissions-write.ts`: `NON_EDITABLE_PERMISSION_GROUPS`, `OperatorPermissionsWriter{read(userId), write(userId, body)}`
@@ -56,6 +58,7 @@
 - `apps/api/src/auth/refresh-credential.ts`: `REFRESH_COOKIE`, `RefreshRowMissingError`, `readRefreshCookie(req)`, `resolveRefreshCredential(auth, bodyToken, req, deviceInfo?)`
 - `apps/api/src/auth/session-token.ts`: `isStaffSessionPayload(payload)`, `STAFF_ACCESS_AUDIENCE`, `BUYER_ACCESS_AUDIENCE`, `STAFF_REFRESH_AUDIENCE`, `BUYER_REFRESH_AUDIENCE`, `hasForeignAudience(payload, realm)`
 - `apps/api/src/auth/staff-account-mail.processor.ts`: `type StaffPasswordResetJob`, `StaffAccountMailProcessor{passwordReset(job)}`
+- `apps/api/src/auth/staff-claims.ts`: `interface StaffClaimsUser`, `buildStaffClaims(user, tenantSlug, hasPassword)`
 - `apps/api/src/auth/strategies/jwt.strategy.ts`: `JwtStrategy{validate(payload)}`
 - `apps/api/src/auth/strategies/local.strategy.ts`: `LocalStrategy{validate(req, username, password)}`
 - `apps/api/src/auth/verification-link-eligibility.ts`: `SIGN_IN_TIMESTAMP_RELIABLE_FROM`, `SIGNUP_LINK_ROWS_FROM`, `SIGNUP_LINK_TTL_MS`, `VERIFICATION_REFUSED`, `interface VerificationCandidate`, `interface VerificationDb`, `type SignupLinkState`, `hashSignupLinkId(jti)`, `signupLinkState(db, user)`, `hasNeverSignedIn(db, user)`, `verificationLinkState(db, user)`, `mayUseVerificationLink(db, user)`, `issueSignupLink(tx, userId, now)`, `claimSignupLink(tx, userId, jti, now)`

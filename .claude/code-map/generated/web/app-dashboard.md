@@ -56,7 +56,6 @@
 - `apps/web/app/(dashboard)/customers/_components/CustomersMoreMenu.tsx`: `CustomersMoreMenu({…})`
 - `apps/web/app/(dashboard)/customers/_components/authorizations-expiry.logic.ts`: `renderLicenceExpiry(expiresAt?)`
 - `apps/web/app/(dashboard)/customers/_components/walk-in-protection.tsx`: `WALK_IN_PROTECTED_COPY`, `STATUS_CYCLE`, `type CustomerStatus`, `AccountStatusControls({…})`
-- `apps/web/app/(dashboard)/customers/create/page.tsx`: `CustomerCreatePage()`
 - `apps/web/app/(dashboard)/customers/page.tsx`: `CustomersPage()`
 - `apps/web/app/(dashboard)/dashboard/FirstRunCard.tsx`: `firstRunErrorLine(error)`, `FirstRunCard({…})`
 - `apps/web/app/(dashboard)/dashboard/GetTheAppStrip.tsx`: `GET_THE_APP_DISMISSED_KEY`, `GetTheAppStrip({…})`
@@ -117,8 +116,6 @@
 - `apps/web/app/(dashboard)/finance/dashboard/_components/ar-rank-cards.tsx`: `ArDeliveredLine({…})`, `ArRankCards({…})`
 - `apps/web/app/(dashboard)/finance/dashboard/page.tsx`: `FinanceDashboardPage()`
 - `apps/web/app/(dashboard)/finance/expenses/new/page.tsx`: `NewExpensePage()`
-- `apps/web/app/(dashboard)/finance/expenses/page.tsx`: `LegacyExpensesHubRedirect({…})`
-- `apps/web/app/(dashboard)/finance/page.tsx`: `FinancePage()`
 - `apps/web/app/(dashboard)/finance/payment-requests/page.tsx`: `PaymentRequestsPage()`
 - `apps/web/app/(dashboard)/finance/payments/[id]/page.tsx`: `PaymentDetailPage()`
 - `apps/web/app/(dashboard)/finance/payments/page.tsx`: `FinancePaymentsPage()`
@@ -202,7 +199,6 @@
 - `apps/web/app/(dashboard)/invoices/_components/InvoiceLineAids.tsx`: `useInvoiceLineSummary(customerId, items)`, `interface InvoiceHistoryLine`, `formatLastDay`, `interface InvoiceSummaryState`, `interface InvoiceStartedLine`, `InvoiceLineAids({…})`, `InvoiceLineCost({…})`, `StruckRegularPrice({…})`, `SaleReasonInput({…})`
 - `apps/web/app/(dashboard)/invoices/_components/invoice-line-start.tsx`: `interface StartedFrom`, `pickStart(startFor, customerId, i)`, `startedView(item)`, `useInvoiceLineStock(items, customerId)`, `useInvoiceLineStart(items, customerId)`
 - `apps/web/app/(dashboard)/invoices/_components/useLastGivenStart.ts`: `interface InvoiceStartInput`, `interface InvoiceStart`, `useLastGivenStart(o)`
-- `apps/web/app/(dashboard)/invoices/create/page.tsx`: `InvoiceCreatePage()`
 - `apps/web/app/(dashboard)/invoices/follow-up-answer.tsx`: `MAX_MATCH_CANDIDATES`, `interface AnswerTarget`, `FollowUpAnswer({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-collector.tsx`: `useCollectors()`, `CollectorFilter({…})`, `CollectorPicker({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-dispute.tsx`: `DisputeLine({…})`, `FollowUpDispute({…})`
@@ -492,7 +488,6 @@
 - `apps/web/app/(dashboard)/products/_components/QuickEditCell.tsx`: `interface EditRecord`, `type CellEdit`, `QuickEditCell`
 - `apps/web/app/(dashboard)/products/_components/SectionEditCell.tsx`: `SectionEditCell({…})`
 - `apps/web/app/(dashboard)/products/_components/product-status.tsx`: `type ProductStatus`, `type ProductStockFilter`, `getProductStatus(p)`, `getDetailStockStatus(currentStock, isActive, kind?, reorderPoint?)`, `initialStockFilter(lowStockParam)`, `STATUS_CHIP_CLASS`, `STOCK_FILTER_CHIPS`, `stockFilterParams(filter)`, `stockCountLabel(currentStock)`, `ProductStatusBadge({…})`
-- `apps/web/app/(dashboard)/products/create/page.tsx`: `ProductCreatePage()`
 - `apps/web/app/(dashboard)/products/page.tsx`: `ProductsPage()`
 - `apps/web/app/(dashboard)/promotions/page.tsx`: `PromotionsPage()`
 - `apps/web/app/(dashboard)/purchase-orders/ScanPoButton.tsx`: `ScanPoButton({…})`
@@ -542,8 +537,6 @@
 - `apps/web/app/(dashboard)/routes/page.tsx`: `RoutesPage()`
 - `apps/web/app/(dashboard)/routes/templates/[id]/TemplateRouteMap.tsx`: `interface VariantOverlay`, `EncodedPolylineLayer({…})`, `interface TemplateRouteMapProps`, `TemplateRouteMap({…})`
 - `apps/web/app/(dashboard)/routes/templates/[id]/page.tsx`: `RouteTemplateDetailPage()`
-- `apps/web/app/(dashboard)/routes/trips/new/page.tsx`: `LegacyTripBuilderRedirect()`
-- `apps/web/app/(dashboard)/routes/trips/page.tsx`: `LegacyTripsListRedirect()`
 - `apps/web/app/(dashboard)/sales-agents/[id]/page.tsx`: `SalesAgentDetailPage()`
 - `apps/web/app/(dashboard)/sales-agents/_components/AgentFormModal.tsx`: `interface AgentFormModalProps`, `AgentFormModal({…})`
 - `apps/web/app/(dashboard)/sales-agents/_components/AssignCustomersModal.tsx`: `interface AssignCustomersModalProps`, `AssignCustomersModal({…})`
