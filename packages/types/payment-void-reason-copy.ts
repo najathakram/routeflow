@@ -22,6 +22,14 @@ export const PAYMENT_VOID_REASON_COPY: Record<
   },
 };
 
+/** Under "wrong invoice" when the payment is a check that has not cleared (the server refuses it: the money may not arrive). */
+export const PAYMENT_VOID_MISAPPLIED_UNCLEARED_COPY =
+  "This check hasn't cleared yet. Mark it cleared first, or void it as never arrived.";
+
+/** The void read failed: no void until it works, so the answer the server needs is never skipped. */
+export const PAYMENT_VOID_IMPACT_FAILED_COPY =
+  "We couldn't check whether this payment left credit. Try again before voiding it.";
+
 /** The sentence above the choice: what the void touches. `credit` is already formatted by the caller. */
 export const paymentVoidReasonIntro = (credit: string) =>
   `This payment left ${credit} of credit. Say why you are voiding it.`;

@@ -1005,6 +1005,8 @@ export function usePaymentVoidImpact(invoiceId: string, paymentId: string | unde
       apiClient.get(`/invoices/${invoiceId}/payments/${paymentId}/void-impact`).then((r) => r.data),
     enabled: !!invoiceId && !!paymentId,
     staleTime: 0,
+    gcTime: 0, // never reuse an old answer: a reopened dialog reads again
+    retry: false, // a failed read shows its Try again at once
   });
 }
 

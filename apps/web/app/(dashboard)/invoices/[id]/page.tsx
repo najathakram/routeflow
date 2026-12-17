@@ -45,7 +45,6 @@ import {
   useWriteOffInvoice,
   useUpdateInvoicePayment,
   useDeleteInvoicePayment,
-  usePaymentVoidImpact,
   useUploadPaymentImage,
   useGetPaymentImageUrl,
   useDownloadInvoicePdf,
@@ -954,7 +953,6 @@ export default function InvoiceDetailPage() {
   >(null);
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
-  const voidImpact = usePaymentVoidImpact(id, deletingPayment?.id);
   const [bouncingPayment, setBouncingPayment] = React.useState<InvoicePayment | null>(null);
   // Explicit Draft/Final PDF-stage override; null = follow the smart default.
   const [pdfVariantOverride, setPdfVariant] = React.useState<InvoicePdfVariant | null>(null);
@@ -2648,10 +2646,9 @@ export default function InvoiceDetailPage() {
         isOpen={!!deletingPayment}
         onClose={() => setDeletingPayment(null)}
         onConfirm={handleDeletePayment}
-        amount={Number(deletingPayment?.amount ?? 0)}
+        payment={deletingPayment}
+        invoiceId={id}
         isPending={deletePayment.isPending}
-        impact={voidImpact.data}
-        impactLoading={!!deletingPayment && voidImpact.isLoading}
       />
 
       <MarkBouncedModal

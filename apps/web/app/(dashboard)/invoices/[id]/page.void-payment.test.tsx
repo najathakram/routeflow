@@ -67,7 +67,7 @@ jest.mock("@/lib/api/invoices", () => {
     ...actual,
     ...hooks,
     useDeleteInvoicePayment: actual.useDeleteInvoicePayment, // the REAL hook: the void goes through the DELETE route
-    usePaymentVoidImpact: () => ({ data: mockImpact, isLoading: false }), // W-1503 K2w
+    usePaymentVoidImpact: () => ({ data: mockImpact, isFetching: false, isError: false }), // W-1503 K2w
     useInvoice: () => ({
       data: {
         id: "inv-1",
@@ -165,6 +165,7 @@ describe("invoices/[id]: staff void a payment (W-1503 H-3w)", () => {
 
   it("the confirm says the row stays struck through, asks no reason, and voids through the payment route", async () => {
     seedSession("OPERATOR");
+    mockImpact = { reasonRequired: false, credit: 0 }; // the read says no credit was kept
     mockDelete.mockResolvedValue({ data: { id: "inv-1" } });
     renderWithProviders(<InvoiceDetailPage />);
     await screen.findByText("4410", { exact: false });
@@ -173,6 +174,7 @@ describe("invoices/[id]: staff void a payment (W-1503 H-3w)", () => {
     expect(within(dialog).getByText("Void payment?")).toBeInTheDocument();
     expect(dialog.textContent).toMatch(/stays on the invoice, struck through/i);
     expect(within(dialog).queryByRole("textbox")).toBeNull();
+    expect(within(dialog).queryAllByRole("radio")).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole("button", { name: "Void payment" }));
     await waitFor(() =>
       expect(mockDelete).toHaveBeenCalledWith("/invoices/inv-1/payments/pay-live"),
