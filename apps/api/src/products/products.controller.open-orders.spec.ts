@@ -5,6 +5,7 @@ import { OrderStatus, UserRole } from "@prisma/client";
 import { ROLES_KEY } from "../auth/decorators/roles.decorator";
 import { ACCRUAL_REVENUE_STATUSES } from "../common/invoiced-sales";
 import { OPEN_ORDER_STATUSES } from "../invoices/credit-exposure";
+import { openOrderLinesForProduct } from "../orders/open-order-lines";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { ProductsController } from "./products.controller";
@@ -200,6 +201,22 @@ describe("ProductOpenOrdersService", () => {
       prisma.product.findFirst.mockResolvedValue({ id: "p1", unitsPerBox: 10 });
       const res = await one([unaware("l1", 5, { unitsPerBox: 12 })]);
       expect(res.summary.totalQty).toBe(60);
+      expect(res.lines[0]).toEqual(
+        expect.objectContaining({ boxes: 5, pieces: 0, unitsPerBox: 12 }),
+      );
+    });
+
+    it("the shared reader keeps the raw line qty (price history reads it per selling unit)", async () => {
+      prisma.order.findMany.mockResolvedValue([
+        ord("o1", "c1", "Acme Foods", OrderStatus.PENDING, [unaware("l1", 5)]),
+      ]);
+      const raw = await openOrderLinesForProduct(prisma as never, {
+        tenantId: "test-tenant",
+        productId: "p1",
+        statuses: CARD_OPEN_STATUSES,
+        take: 10,
+      });
+      expect(raw.map((l) => l.qty)).toEqual([5]);
     });
 
     it("mixed box-split and box-unaware total", async () => {

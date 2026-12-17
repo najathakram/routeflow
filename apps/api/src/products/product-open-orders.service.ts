@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { normalizeBoxesPieces, toPieces } from "@routeflow/pricing";
+import { normalizeBoxesPieces, regulatedUnitBasis, toPieces } from "@routeflow/pricing";
 import type {
   OpenOrderStatusValue,
   ProductOpenOrderLine,
@@ -81,9 +81,9 @@ export class ProductOpenOrdersService {
       // B1521: qty is in the line's OWN unit (BOXES on a box-unaware boxed line), so both figures go
       // through the one conversion (SA-1086 `toPieces`) before any split or sum.
       const remainingPieces = toPieces(l, l.remainingQty, livePack);
-      const boxUnaware = l.boxes == null && l.pieces == null && !(l.unitLabel ?? "").trim();
+      // `warn` is set only on the box-unaware branch: the pack the conversion used is the live one.
       const pack =
-        l.unitsPerBox ?? (boxUnaware && livePack != null && livePack > 1 ? livePack : null);
+        l.unitsPerBox ?? (regulatedUnitBasis(l, livePack).warn !== undefined ? livePack : null);
       const split = normalizeBoxesPieces({ qty: remainingPieces, unitsPerBox: pack });
       return {
         orderId: l.orderId,
