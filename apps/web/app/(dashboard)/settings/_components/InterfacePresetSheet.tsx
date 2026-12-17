@@ -25,6 +25,9 @@ const ROLE_SLOTS_BLANK = INTERFACE_PRESET_ROLE_SLOTS.map((roleScopeId) => ({
   row: null,
 }));
 
+/** Plainer names for the preview only; the dashboard keeps its own widget titles. */
+const PREVIEW_TITLE: Record<string, string> = { "ar-aging": "Unpaid invoices by age" };
+
 function List({ heading, items }: { heading: string; items: string[] }) {
   if (!items.length) return null;
   return (
@@ -50,17 +53,24 @@ export function InterfacePresetSheet({
   onClose,
   setup,
   suggested,
+  returnFocusTo,
 }: {
   open: boolean;
   onClose: () => void;
   setup: InterfaceSetup;
   suggested: InterfacePresetId;
+  /** Where focus goes on closing when that element exists (the card's result line); else the trigger as usual. */
+  returnFocusTo?: React.RefObject<HTMLElement | null>;
 }) {
   const phone = useBelowBreakpoint("sm");
   const [picked, setPicked] = React.useState<InterfacePresetId>(suggested);
   const saved = useNavLayout().data;
   const { index, canOpen } = setup;
   const lineRef = React.useRef<HTMLParagraphElement>(null);
+  // Each opening starts on the suggested setup, not on the one picked last time.
+  React.useEffect(() => {
+    if (open) setPicked(suggested);
+  }, [open, suggested]);
 
   // Labels come from the one menu index the hook builds (group ids and page hrefs), never from raw ids.
   const preview = React.useMemo(() => {
@@ -104,6 +114,12 @@ export function InterfacePresetSheet({
       title="Set up your screens"
       description="Choose where to start. Nothing is hidden, and you can change anything afterwards."
       placement={phone ? "bottom" : "right"}
+      onCloseAutoFocus={(e) => {
+        const target = returnFocusTo?.current;
+        if (!target) return;
+        e.preventDefault();
+        target.focus();
+      }}
       footer={
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>
@@ -164,7 +180,10 @@ export function InterfacePresetSheet({
           <div className="space-y-3 rounded-lg bg-surface-raised p-3">
             <List heading="Menu order" items={preview.order} />
             <List heading="Pinned at the top" items={preview.pinned} />
-            <List heading="Dashboard shows first" items={preset.dashboardFirst.map(widgetTitle)} />
+            <List
+              heading="Dashboard shows first"
+              items={preset.dashboardFirst.map((id) => PREVIEW_TITLE[id] ?? widgetTitle(id))}
+            />
           </div>
         )}
         <p className="text-xs text-navy/70">
@@ -183,12 +202,8 @@ export function InterfacePresetSheet({
               {line}
             </p>
           )}
-          {(setup.canUndo || setup.undone) && (
-            <Button
-              variant="secondary"
-              onClick={() => void setup.undo()}
-              disabled={setup.busy || !!setup.undone}
-            >
+          {setup.canUndo && (
+            <Button variant="secondary" onClick={() => void setup.undo()} disabled={setup.busy}>
               Undo screen setup
             </Button>
           )}

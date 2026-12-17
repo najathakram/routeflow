@@ -3,8 +3,18 @@
 import * as React from "react";
 import Link from "next/link";
 import { Button, Card } from "@routeflow/ui/web";
-import { API_ERROR_CODES } from "@routeflow/types";
+import { API_ERROR_CODES, interfacePresetById, suggestInterfacePreset } from "@routeflow/types";
 import { STORE_STATE_HREF } from "@/components/RestrictionRemedyActions";
+import { isAccountAdmin } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
+import {
+  applyLine,
+  setupNeedsRetry,
+  undoLine,
+  useInterfaceSetup,
+} from "@/lib/api/interface-preset";
+import { useNavLayout } from "@/lib/api/nav-layout";
+import { InterfacePresetSheet } from "../settings/_components/InterfacePresetSheet";
 import {
   firstRunErrorCode,
   useAnswerFirstRun,
@@ -43,6 +53,117 @@ function NextStep({ href, children }: { href: string; children: React.ReactNode 
   );
 }
 
+/** A finger target at phone width (44 px); the normal button height from `sm` up. */
+const TOUCH = "min-h-[44px] sm:min-h-0";
+
+/**
+ * W-1501 P4: the offer to set up the menu and dashboard for this business, on the ready card. Admins only (the writers are
+ * admin-only), only when the menu read answered, never on the "kept" outcome. One suggested setup, one tap (Use this, off
+ * until the answered ticks are known); the other setups open the same sheet as Settings. Optional: Not now always closes
+ * it (this visit only) and nothing changes. After use the card says what was done and keeps one Undo for both halves.
+ */
+function ScreenSetupOffer({
+  delivers,
+  counter,
+  known,
+}: {
+  delivers: boolean;
+  counter: boolean;
+  known: boolean;
+}) {
+  const setup = useInterfaceSetup();
+  const menuRead = useNavLayout();
+  const actions = React.useRef<HTMLDivElement>(null);
+  const lineRef = React.useRef<HTMLParagraphElement>(null);
+  const [state, setState] = React.useState({ open: false, dismissed: false });
+  const { open, dismissed } = state;
+  const { result, undone, canUndo } = setup;
+  // Focus follows the control the person just used: Undo appears where Use this was, and Use this returns after Undo.
+  // While the sheet is open it holds focus; closing it hands focus to the result line (see `returnFocusTo`).
+  React.useEffect(() => {
+    if (!open && (canUndo || undone)) actions.current?.querySelector("button")?.focus();
+  }, [canUndo, undone, open]);
+
+  if (!setup.navCtx || !menuRead.isSuccess || dismissed) return null;
+  const suggested = suggestInterfacePreset({ delivery: delivers, counter });
+  const preset = interfacePresetById(suggested);
+  const applied = result && !undone;
+  const retry = !!applied && setupNeedsRetry(result);
+  const noChange = result?.menu === "same" && result.dashboard === "same";
+  const line = undone
+    ? undoLine(undone)
+    : applied
+      ? setupNeedsRetry(result) || noChange
+        ? applyLine(result)
+        : `Your menu and dashboard are set up for ${interfacePresetById(result.presetId).name}.`
+      : null;
+  return (
+    <section aria-labelledby="screen-setup-title" className="mt-4 border-t border-line pt-3">
+      <h3 id="screen-setup-title" className="text-sm font-semibold text-navy">
+        Set up your screens
+      </h3>
+      <p className="mt-1 text-sm text-navy/70">
+        Suggested for you: <span className="font-medium">{preset.name}</span>. {preset.blurb}
+      </p>
+      {line && (
+        <p
+          ref={lineRef}
+          role="status"
+          tabIndex={-1}
+          className="mt-2 text-sm text-navy outline-none"
+        >
+          {line}
+        </p>
+      )}
+      <div ref={actions} className="mt-2 flex flex-wrap items-center gap-2">
+        {canUndo && (
+          <Button
+            variant="secondary"
+            className={TOUCH}
+            onClick={() => void setup.undo()}
+            disabled={setup.busy}
+          >
+            Undo
+          </Button>
+        )}
+        {(!canUndo || retry) && (
+          <>
+            <Button
+              className={TOUCH}
+              onClick={() => void setup.apply(suggested)}
+              loading={setup.busy}
+              disabled={!known || setup.busy}
+            >
+              {retry ? "Try again" : "Use this"}
+            </Button>
+            <Button
+              variant="ghost"
+              className={TOUCH}
+              onClick={() => setState((s) => ({ ...s, open: true }))}
+            >
+              See other setups
+            </Button>
+            <Button
+              variant="ghost"
+              className={TOUCH}
+              onClick={() => setState((s) => ({ ...s, dismissed: true }))}
+            >
+              Not now
+            </Button>
+          </>
+        )}
+      </div>
+      <InterfacePresetSheet
+        open={open}
+        onClose={() => setState((s) => ({ ...s, open: false }))}
+        setup={setup}
+        suggested={suggested}
+        returnFocusTo={lineRef}
+      />
+    </section>
+  );
+}
+
 /**
  * W1 (COPY 2p): the first question on a new account. Three ticks, one button. Nothing else on the page asks
  * until it is answered, and it never shows on an account that already has a setup (the API sends no state).
@@ -53,6 +174,7 @@ export function FirstRunCard({ status }: { status: FirstRunStatus | undefined })
   const [ticks, setTicks] = React.useState<FirstRunAnswer>({});
   const [tried, setTried] = React.useState(false);
   const [result, setResult] = React.useState<"applied" | "kept" | null>(null);
+  const { user } = useAuth();
 
   if (!status?.state) return null;
   const pending = status.state === "pending" && result === null;
@@ -141,6 +263,13 @@ export function FirstRunCard({ status }: { status: FirstRunStatus | undefined })
         Your Workspace ID is <span className="font-mono font-medium">{status.workspaceId}</span>.
         You&apos;ll need it to sign in.
       </p>
+      {result !== "kept" && isAccountAdmin(user) && (
+        <ScreenSetupOffer
+          delivers={!!delivers}
+          counter={!!counter}
+          known={typeof delivers === "boolean" && typeof counter === "boolean"}
+        />
+      )}
       <ul className="mt-3 list-disc space-y-1 pl-5 text-sm">
         <NextStep href="/products">Add your products</NextStep>
         <NextStep href="/customers">Add your customers</NextStep>
