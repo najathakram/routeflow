@@ -242,6 +242,22 @@ describe("PurchaseOrderLinesTable line notes", () => {
     line({ id: "l1", productId: "p-each", qty: "2", unitCost: "1", ...over }),
   ];
 
+  it("a new line not saved yet offers no Add note (the save would drop it)", () => {
+    const seen = { lines: [] as EditLine[] };
+    render(
+      <Harness seen={seen} initial={[line({ productId: "p-each", qty: "2", unitCost: "1" })]} />,
+    );
+    expect(screen.queryByRole("button", { name: "Add note" })).toBeNull();
+  });
+
+  it("changing a saved line's product clears its note on screen, as the server does", () => {
+    const seen = { lines: [] as EditLine[] };
+    render(<Harness seen={seen} initial={one({ note: "check dates" })} />);
+    fireEvent.change(screen.getByLabelText("Product"), { target: { value: "p-box" } });
+    expect(seen.lines[0].note).toBeUndefined();
+    expect(screen.queryByRole("textbox", { name: "Internal note for line 1" })).toBeNull();
+  });
+
   it("Add note opens an Internal note input that is not a grid cell", () => {
     const seen = { lines: [] as EditLine[] };
     render(<Harness seen={seen} initial={one()} />);

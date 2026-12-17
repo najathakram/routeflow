@@ -233,7 +233,9 @@ export function PurchaseOrderLinesTable({
                     aria-label="Product"
                     value={line.productId}
                     disabled={locked || keepsProduct}
-                    onChange={(e) => updateLine(i, { productId: e.target.value, packSize: null })}
+                    onChange={(e) =>
+                      updateLine(i, { productId: e.target.value, packSize: null, note: undefined })
+                    }
                     className={inputCls}
                   >
                     <option value="">Select…</option>
@@ -361,7 +363,7 @@ export function PurchaseOrderLinesTable({
                   </div>
                 </div>
                 <div role="cell" className="col-span-full min-w-0">
-                  {line.note === undefined ? (
+                  {!line.id ? null : line.note === undefined ? (
                     <button
                       type="button"
                       onClick={() => updateLine(i, { note: "" })}
