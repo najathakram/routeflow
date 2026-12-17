@@ -1,7 +1,11 @@
 /**
  * W-1469 H-6a: the customer payment-history reader. Mocked at the db boundary; every figure must be the stored value.
  */
-import { loadPaymentHistory, PAYMENT_HISTORY_LIMIT } from "./payment-history-query";
+import {
+  loadPaymentHistory,
+  PAYMENT_HISTORY_LIMIT,
+  RELEASED_INVOICE_SCAN_MAX,
+} from "./payment-history-query";
 
 const pay = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -235,6 +239,60 @@ describe("loadPaymentHistory", () => {
         method: "CASH",
       },
     ]);
+  });
+
+  it("still lists a payment released by an order delete, whose invoice is gone, by its Customer ref", async () => {
+    const db = makeDb({
+      invoices: [], // the order delete removed every invoice
+      released: [
+        {
+          entityId: "gone-2",
+          action: "payment.released",
+          createdAt: new Date("2026-12-03T09:00:00Z"),
+          userId: null,
+          impersonatedBy: null,
+          meta: {
+            via: "STAFF",
+            before: { amount: 15, method: "CASH" },
+            refs: [
+              { type: "Invoice", id: "deleted-inv" },
+              { type: "Customer", id: "cust-1" },
+            ],
+          },
+        },
+      ],
+    });
+    const out = await loadPaymentHistory(db, "cust-1");
+    const args = db.auditLog.findMany.mock.calls.find(
+      (c: any[]) => c[0].where.action === "payment.released",
+    )![0];
+    expect(JSON.stringify(args.where.OR)).toContain('"type":"Customer","id":"cust-1"');
+    expect(out.released).toHaveLength(1);
+    expect(out.released[0]).toMatchObject({
+      paymentId: "gone-2",
+      invoiceId: "deleted-inv",
+      amount: 15,
+    });
+    expect(out.releasedHasMore).toBe(false);
+  });
+
+  it("says there is more released history when the invoice search or the row list hits its cap", async () => {
+    const manyInvoices = Array.from({ length: RELEASED_INVOICE_SCAN_MAX + 1 }, (_, i) => ({
+      id: `inv-${i}`,
+    }));
+    const a = await loadPaymentHistory(makeDb({ invoices: manyInvoices }), "cust-1");
+    expect(a.releasedHasMore).toBe(true);
+    const row = (i: number) => ({
+      entityId: `g${i}`,
+      createdAt: new Date("2026-12-03T09:00:00Z"),
+      userId: null,
+      impersonatedBy: null,
+      meta: {},
+    });
+    const manyRows = Array.from({ length: PAYMENT_HISTORY_LIMIT + 1 }, (_, i) => row(i));
+    const b = await loadPaymentHistory(makeDb({ released: manyRows }), "cust-1");
+    expect(b.released).toHaveLength(PAYMENT_HISTORY_LIMIT);
+    expect(b.releasedHasMore).toBe(true);
   });
 
   it("shows how a payment's kept credit was used later, with each use's status", async () => {

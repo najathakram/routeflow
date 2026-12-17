@@ -83,35 +83,40 @@ export async function loadPaymentHistory(db: Db, customerId: string) {
         },
       })
     : [];
-  // W-1503 K3: a released row's payment is deleted, so it is found by its Invoice ref, over this customer's invoices.
-  const invoiceIds = (
-    await db.invoice.findMany({
-      where: { customerId },
-      select: { id: true },
-      orderBy: { createdAt: "desc" },
-      take: RELEASED_INVOICE_SCAN_MAX,
-    })
-  ).map((i) => i.id);
-  const releasedLogs = invoiceIds.length
-    ? await db.auditLog.findMany({
-        where: {
-          entityType: "payment",
-          action: "payment.released",
-          OR: invoiceIds.map((id) => ({
-            meta: { path: ["refs"], array_contains: [{ type: "Invoice", id }] },
-          })),
-        },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: PAYMENT_HISTORY_LIMIT,
-        select: {
-          entityId: true,
-          createdAt: true,
-          userId: true,
-          impersonatedBy: true,
-          meta: true,
-        },
-      })
-    : [];
+  // W-1503 K3: a released row's payment is deleted. K4: it carries a Customer ref (found even after an order delete
+  // removed the invoice); an older row has only its Invoice ref, found over this customer's newest invoices.
+  const invoiceRows = await db.invoice.findMany({
+    where: { customerId },
+    select: { id: true },
+    orderBy: { createdAt: "desc" },
+    take: RELEASED_INVOICE_SCAN_MAX + 1,
+  });
+  const invoiceIds = invoiceRows.slice(0, RELEASED_INVOICE_SCAN_MAX).map((i) => i.id);
+  const releasedAll = await db.auditLog.findMany({
+    where: {
+      entityType: "payment",
+      action: "payment.released",
+      OR: [
+        { meta: { path: ["refs"], array_contains: [{ type: "Customer", id: customerId }] } },
+        ...invoiceIds.map((id) => ({
+          meta: { path: ["refs"], array_contains: [{ type: "Invoice", id }] },
+        })),
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: PAYMENT_HISTORY_LIMIT + 1,
+    select: {
+      entityId: true,
+      createdAt: true,
+      userId: true,
+      impersonatedBy: true,
+      meta: true,
+    },
+  });
+  const releasedLogs = releasedAll.slice(0, PAYMENT_HISTORY_LIMIT);
+  // A cap was hit: more invoices than were searched, or more released rows than are listed.
+  const releasedHasMore =
+    invoiceRows.length > RELEASED_INVOICE_SCAN_MAX || releasedAll.length > PAYMENT_HISTORY_LIMIT;
 
   const userIds = [
     ...new Set(
@@ -205,6 +210,7 @@ export async function loadPaymentHistory(db: Db, customerId: string) {
   return {
     hasMore,
     released,
+    releasedHasMore,
     payments: payments.map(({ invoice, amount, recordedById, voidedById, ...p }) => ({
       ...p,
       invoiceNumber: invoice?.invoiceNumber ?? null,
