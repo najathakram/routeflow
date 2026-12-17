@@ -38,6 +38,11 @@ describe("former `@Body() dto: any` routes", () => {
     await expect(
       run(CustomersController, "updateContact", 2, { lastName: "Lee" }),
     ).resolves.toMatchObject({ lastName: "Lee" });
+    // a long value an import stored is re-sent by the web edit: it must not 400
+    const longStored = "5".repeat(200);
+    await expect(
+      run(CustomersController, "updateContact", 2, { phone: longStored, salutation: longStored }),
+    ).resolves.toMatchObject({ phone: longStored });
   });
 
   it("PATCH inventory reorder-settings takes whole non-negative counts only", async () => {
