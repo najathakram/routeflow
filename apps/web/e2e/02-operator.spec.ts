@@ -437,7 +437,6 @@ test.describe("Operator — Tenant Dashboard", () => {
   test("OP-17b vendor-bill scan surfaces unmatched lines: banner + create-product prefill + explicit acknowledge", async ({
     page,
   }) => {
-    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
     // Canned AI extraction: two lines, neither matches a product. Unmatched
     // lines must be SURFACED (banner + per-line create), never silently dropped.
     await page.route("**/vendor-bills/scan-invoice", (route) =>
@@ -648,7 +647,6 @@ test.describe("Operator — Tenant Dashboard", () => {
   test("OP-17c batch scan: two PDFs → two scans, navigator switches form, two distinct bills", async ({
     page,
   }) => {
-    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
     // Each PDF gets its OWN scan call; payload keyed off the uploaded filename.
     let scanCalls = 0;
     await page.route("**/vendor-bills/scan-invoice", (route) => {
@@ -727,7 +725,6 @@ test.describe("Operator — Tenant Dashboard", () => {
   });
 
   test("OP-17d batch scan: one failed PDF is retryable while the other posts", async ({ page }) => {
-    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
     // First scan of invoice-b.pdf fails; the retry succeeds.
     let bAttempts = 0;
     let scanCalls = 0;
@@ -810,7 +807,6 @@ test.describe("Operator — Tenant Dashboard", () => {
   test("OP-17f batch scan: skip an already-recorded invoice, the other posts, modal closes", async ({
     page,
   }) => {
-    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
     await page.route("**/vendor-bills/scan-invoice", (route) => {
       const body = route.request().postData() ?? "";
       const key = body.includes("invoice-b.pdf") ? "B" : "A";
@@ -900,7 +896,6 @@ test.describe("Operator — Tenant Dashboard", () => {
   test("OP-17e both-mode partial failure: created bill is never re-posted on retry", async ({
     page,
   }) => {
-    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
     // Non-zero tax exercises the money-critical path: the scanned tax must be
     // forwarded to BOTH the vendor bill's taxAmount AND folded into the
     // paired expense's amount (apps/web/components/ScanInvoiceModal.tsx
