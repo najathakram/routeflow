@@ -23,7 +23,7 @@ export class RefundsService {
     private readonly email: EmailService,
   ) {}
 
-  /** Record and pay in ONE step (`selfApprove`, no threshold), then tell the admins. A replay pays and tells nothing again. */
+  /** Record and pay in ONE step (`selfApprove`, no threshold), then tell the admins once per refund (W-1495 N1). */
   async payOut(
     user: JwtPayload,
     tenantId: string,
@@ -45,7 +45,8 @@ export class RefundsService {
       threshold: 0,
       selfApprove: true,
     });
-    if (!result.replayed) await this.tellAdmins(user, tenantId, dto, result);
+    // A replay tells the admins too, but only those not yet told (the first call's mail may never have gone out).
+    if (result.status === "PAID") await this.tellAdmins(user, tenantId, dto, result);
     return result;
   }
 
@@ -69,10 +70,21 @@ export class RefundsService {
   ): Promise<void> {
     try {
       const db = this.prisma.forTenant();
-      const [admins, customer, note] = await Promise.all([
+      const [admins, told, customer, note] = await Promise.all([
         db.user.findMany({
           where: { tenantId, role: "TENANT_ADMIN", status: "ACTIVE", deletedAt: null },
           select: { email: true },
+        }),
+        // Once per refund and admin: a mail that went out is never repeated, one that failed is retried on a replay.
+        this.prisma.emailDelivery.findMany({
+          where: {
+            tenantId,
+            kind: "REFUND_PAID_NOTICE",
+            entityType: "CustomerRefund",
+            entityId: result.id,
+            status: "SENT",
+          },
+          select: { toAddress: true },
         }),
         db.customer.findFirst({ where: { id: dto.customerId, tenantId } }),
         dto.sourceKind === "CREDIT_NOTE"
@@ -89,9 +101,27 @@ export class RefundsService {
         timeStyle: "short",
       }).format(new Date());
       const from = note ? `credit memo ${note.creditNoteNumber}` : "an advance payment";
-      const line = `${user.username || "A staff member"} paid ${money} to ${name} from ${from}. Paid by: ${how}. When: ${when} (${zone}).`;
+      const who = user.username || "A staff member";
+      const day = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(d);
+      const made = note
+        ? await this.prisma.auditLog.findFirst({
+            where: {
+              tenantId,
+              entityType: "CreditNote",
+              entityId: note.id,
+              action: "credit-note.created",
+              userId: user.sub,
+            },
+            select: { createdAt: true },
+          })
+        : null;
+      const sameDay = made != null && day(made.createdAt) === day(new Date());
+      const line =
+        `${who} paid ${money} to ${name} from ${from}. Paid by: ${how}. When: ${when} (${zone}).` +
+        (sameDay ? ` The credit memo was made by the same person today (${who}).` : "");
+      const alreadyTold = new Set(told.map((t) => t.toAddress.trim().toLowerCase()));
       for (const a of admins) {
-        if (isInternalEmail(a.email)) continue;
+        if (isInternalEmail(a.email) || alreadyTold.has(a.email.trim().toLowerCase())) continue;
         const sent = await this.email.send({
           to: a.email,
           subject: `Credit paid out: ${money} to ${name}`,
