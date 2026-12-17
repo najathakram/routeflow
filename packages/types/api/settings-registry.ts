@@ -307,10 +307,6 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
         "invoicing.dueAlertOffsets",
         "Settings > Notifications: the invoices-due digest (no screen yet)",
       ],
-      [
-        "invoicing.statementGrouping",
-        "Settings > Invoicing: how statements group invoices (no screen yet)",
-      ],
     ] as const
   ).map(([key, plannedSurface]): SettingRow => ({
     key,
@@ -336,6 +332,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     [
       ["orders.buyerBackorderVisibility", "#out-of-stock-ordering"],
       ["orders.packingSlipAllPaths", "/settings"],
+      ["invoicing.statementGrouping", "/settings#statement-grouping"],
     ] as const
   ).map(([key, screen]): SettingRow => ({
     key,

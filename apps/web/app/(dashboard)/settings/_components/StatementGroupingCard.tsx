@@ -1,0 +1,74 @@
+"use client";
+
+import * as React from "react";
+import { useToast } from "@routeflow/ui/web";
+import {
+  useSetStatementGrouping,
+  useStatementGrouping,
+} from "@/lib/api/statement-grouping-setting";
+import { SettingsCardLoadState } from "./SettingsCardLoadState";
+
+/**
+ * Settings -> Statements. How a customer statement groups its invoices, one choice for the whole
+ * business over the tenant policy `invoicing.statementGrouping`. A TENANT_ADMIN edits, anyone else
+ * reads. The values on offer come from the policy registry; a value this file has no words for
+ * shows as its own name, so a new grouping needs no UI change. Help text and toasts are fixed
+ * copy, never the server's text.
+ */
+export const STATEMENT_GROUPING_COPY = {
+  title: "Statement grouping",
+  help: "How the invoices on a customer's statement are grouped. This applies to every customer.",
+  readOnly: "Only a business admin can change this setting.",
+  loadFailed: "Couldn't load the statement grouping setting.",
+  saveFailed: "Couldn't save the statement grouping setting",
+  saved: "Statement grouping saved",
+} as const;
+
+const LABELS: Record<string, string> = {
+  status: "By status: Unpaid, Partly paid, Paid",
+  aging: "By days late: current, then how many days past due",
+};
+
+export function StatementGroupingCard({ canEdit }: { canEdit: boolean }) {
+  const { toast } = useToast();
+  const { view, isLoading, isError, refetch } = useStatementGrouping();
+  const save = useSetStatementGrouping();
+
+  function choose(next: string) {
+    if (!canEdit || next === view?.current) return;
+    save.mutate(next, {
+      onSuccess: () => toast({ variant: "success", title: STATEMENT_GROUPING_COPY.saved }),
+      onError: () => toast({ variant: "error", title: STATEMENT_GROUPING_COPY.saveFailed }),
+    });
+  }
+
+  return (
+    <SettingsCardLoadState
+      title={STATEMENT_GROUPING_COPY.title}
+      query={{ isLoading, isError, refetch }}
+      ready={!!view}
+      failedText={STATEMENT_GROUPING_COPY.loadFailed}
+    >
+      <fieldset className="space-y-2" disabled={!canEdit || save.isPending}>
+        <legend className="sr-only">{STATEMENT_GROUPING_COPY.title}</legend>
+        <p className="text-xs text-navy/55">{STATEMENT_GROUPING_COPY.help}</p>
+        {view?.options.map((value) => (
+          <label
+            key={value}
+            className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm text-navy"
+          >
+            <input
+              type="radio"
+              name="statement-grouping"
+              value={value}
+              checked={view.current === value}
+              onChange={() => choose(value)}
+            />
+            <span>{LABELS[value] ?? value}</span>
+          </label>
+        ))}
+        {!canEdit && <p className="text-xs text-navy/55">{STATEMENT_GROUPING_COPY.readOnly}</p>}
+      </fieldset>
+    </SettingsCardLoadState>
+  );
+}
