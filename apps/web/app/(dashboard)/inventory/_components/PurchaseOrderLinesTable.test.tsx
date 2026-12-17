@@ -235,3 +235,45 @@ describe("PurchaseOrderLinesTable", () => {
     });
   });
 });
+
+// W-1484: an internal note per line, opened by a text button, never a cell of the keyboard grid.
+describe("PurchaseOrderLinesTable line notes", () => {
+  const one = (over: Partial<EditLine> = {}) => [
+    line({ id: "l1", productId: "p-each", qty: "2", unitCost: "1", ...over }),
+  ];
+
+  it("Add note opens an Internal note input that is not a grid cell", () => {
+    const seen = { lines: [] as EditLine[] };
+    render(<Harness seen={seen} initial={one()} />);
+    expect(screen.queryByRole("textbox", { name: "Internal note for line 1" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    const input = screen.getByRole("textbox", { name: "Internal note for line 1" });
+    expect(input).toHaveFocus();
+    // gridCell() tags data-grid-row / data-grid-col: the note must carry neither, so grid order stays qty / cost
+    expect(input).not.toHaveAttribute("data-grid-row");
+    expect(input).not.toHaveAttribute("data-grid-col");
+    expect(input).not.toHaveAttribute("data-grid-cell");
+    expect(input).toHaveAttribute("maxlength", "500");
+    expect(screen.getByText("Not printed on the PO sent to the supplier.")).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "check dates" } });
+    expect(seen.lines[0].note).toBe("check dates");
+    expect(screen.queryByRole("button", { name: "Add note" })).toBeNull();
+  });
+
+  it("a line with a stored note shows the input open", () => {
+    render(<Harness seen={{ lines: [] }} initial={one({ note: "check dates" })} />);
+    expect(screen.getByRole("textbox", { name: "Internal note for line 1" })).toHaveValue(
+      "check dates",
+    );
+    expect(screen.queryByRole("button", { name: "Add note" })).toBeNull();
+  });
+
+  it("the character counter appears from 450 characters", () => {
+    render(<Harness seen={{ lines: [] }} initial={one({ note: "x".repeat(449) })} />);
+    expect(screen.queryByText("449/500")).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: "Internal note for line 1" }), {
+      target: { value: "x".repeat(450) },
+    });
+    expect(screen.getByText("450/500")).toBeInTheDocument();
+  });
+});

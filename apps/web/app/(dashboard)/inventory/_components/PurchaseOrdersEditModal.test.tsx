@@ -526,3 +526,77 @@ describe("Escape (the modal is a hand-rolled overlay, so it must handle the key 
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
+
+// W-1484: an internal note on a line rides its own `lineNotes` writer, never `items`.
+describe("W-1484 line notes", () => {
+  const addNote = (text: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Internal note for line 1" }), {
+      target: { value: text },
+    });
+  };
+
+  it("a note-only edit sends PATCH {lineNotes} and nothing else", () => {
+    const onClose = renderModal(draft());
+    addNote("check dates");
+    save();
+    expect(mutate).toHaveBeenCalledTimes(1);
+    expect(mutate.mock.calls[0][0]).toEqual({
+      id: "po1",
+      lineNotes: [{ id: "i1", note: "check dates" }],
+    });
+    expect(onClose).toHaveBeenCalledTimes(1); // after the save lands (mock onSuccess), not instead of it
+  });
+
+  it("a note-only edit of a RECEIVED order asks no re-apply question", () => {
+    renderModal(po());
+    addNote("check dates");
+    save();
+    expect(screen.queryByRole("dialog", { name: "Re-apply to inventory?" })).toBeNull();
+    expect(mutate.mock.calls[0][0]).toEqual({
+      id: "po1",
+      lineNotes: [{ id: "i1", note: "check dates" }],
+    });
+  });
+
+  it("a note-only save is not stopped by a costless line", () => {
+    renderModal(
+      po({
+        status: "DRAFT",
+        items: [{ id: "i1", productId: "p1", qtyOrdered: "10", qtyReceived: "0", unitCost: "0" }],
+      }),
+    );
+    addNote("ask for a price");
+    save();
+    expect(mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("clearing a stored note sends note: null", () => {
+    const stored = draft();
+    stored.items = [{ ...stored.items[0], note: "check dates" }];
+    renderModal(stored);
+    fireEvent.change(screen.getByRole("textbox", { name: "Internal note for line 1" }), {
+      target: { value: "" },
+    });
+    save();
+    expect(mutate.mock.calls[0][0]).toEqual({ id: "po1", lineNotes: [{ id: "i1", note: null }] });
+  });
+
+  it("the billed-PO banner says line notes are locked, and the note controls are disabled", () => {
+    const stored = draft();
+    stored.items = [{ ...stored.items[0], note: "check dates" }];
+    renderModal({ ...stored, vendorBill: { id: "b1", billNumber: "BILL-1", status: "OPEN" } });
+    expect(
+      screen.getByText("This PO has a bill, so its lines, line notes and supplier are locked."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Internal note for line 1" })).toBeDisabled();
+  });
+
+  it("the order Notes field says it prints for the supplier", () => {
+    renderModal(draft());
+    expect(screen.getByText("Printed on the PO sent to the supplier.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Notes")).toHaveAccessibleDescription(
+      "Printed on the PO sent to the supplier.",
+    );
+  });
+});

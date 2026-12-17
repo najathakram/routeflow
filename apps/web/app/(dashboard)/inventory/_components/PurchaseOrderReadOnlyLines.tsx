@@ -80,6 +80,11 @@ export function PurchaseOrderReadOnlyLines({
               <tr key={item.id}>
                 <td className="px-3 py-2 font-medium text-navy">
                   {poLineName(item, catalogById.get(item.productId)?.name)}
+                  {item.note && (
+                    <p className="mt-0.5 whitespace-pre-wrap break-words text-[10px] font-normal text-navy/50">
+                      Note: {item.note}
+                    </p>
+                  )}
                 </td>
                 <td className="px-3 py-2 text-right text-navy/70">{qtyText(ordered)}</td>
                 <td className="px-3 py-2 text-right text-navy/70">
