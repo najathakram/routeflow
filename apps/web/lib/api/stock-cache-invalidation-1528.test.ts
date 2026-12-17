@@ -68,7 +68,7 @@ describe("#1528 web vendor-bill hooks", () => {
     "%s invalidates products + inventory (both decrement stock server-side)",
     async (hook) => {
       const { mod, run } = load("./vendor-bills");
-      const keys = await run(mod[hook], "vb1");
+      const keys = await run(mod[hook], hook === "useVoidVendorBill" ? { id: "vb1" } : "vb1");
       expect(keys).toContainEqual(["vendor-bills", "vb1"]);
       expect(hasAll(keys, STOCK)).toBe(true);
     },

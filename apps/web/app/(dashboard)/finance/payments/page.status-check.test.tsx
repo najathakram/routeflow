@@ -7,6 +7,7 @@ import {
 } from "@routeflow/types/payment-submit-key";
 import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
+import { pickPaymentCustomer } from "./pick-customer.helper";
 
 /**
  * SA-824 (SA conditions a/b + race ruling 5): the Payments page's Record Payment dialog. After an unknown
@@ -62,18 +63,12 @@ const routes = async (url: string) => {
 async function openModal() {
   renderWithProviders(<FinancePaymentsPage />);
   fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
-  await screen.findAllByRole("option", { name: /Acme Foods/ });
-  fireEvent.change(screen.getByDisplayValue("Select customer…"), {
-    target: { value: "cust-1" },
-  });
+  await pickPaymentCustomer();
   fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
   await planReady();
 }
 // the scope is the customer (writer + target): a reopened dialog resolves it when the customer is chosen
-const pickCustomer = async () => {
-  await screen.findAllByRole("option", { name: /Acme Foods/ });
-  fireEvent.change(screen.getByDisplayValue("Select customer…"), { target: { value: "cust-1" } });
-};
+const pickCustomer = () => pickPaymentCustomer();
 const save = () => fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
 const checkBtn = () => screen.getByRole("button", { name: "Check payment status" });
 const goUnknown = async () => {

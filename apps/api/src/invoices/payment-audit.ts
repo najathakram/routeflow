@@ -97,6 +97,8 @@ export async function auditPaymentEvent(
     paymentId: string;
     invoiceId: string;
     groupId?: string | null;
+    /** K4: a released row names its customer, so the history finds it after the invoice is deleted. */
+    customerId?: string | null;
     actor: AuditActor;
     reason?: PaymentVoidReason | null;
     /** W-1503 K2b: kept in the row beside the stored reason when the two differ. */
@@ -134,6 +136,7 @@ export async function auditPaymentEvent(
     refs: [
       { type: "Invoice", id: input.invoiceId },
       ...(input.groupId ? [{ type: "PaymentGroup", id: input.groupId }] : []),
+      ...(input.customerId ? [{ type: "Customer", id: input.customerId }] : []),
     ],
     ...(input.requestedReason && { extra: { requestedReason: input.requestedReason } }),
   });

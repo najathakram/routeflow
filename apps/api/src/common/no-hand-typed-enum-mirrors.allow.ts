@@ -107,7 +107,7 @@ apps/api/src/supplier-statements/supplier-statements.service.ts | SupplierStatem
 apps/api/src/trips/dto/create-trip.dto.ts | RouteOriginKind | 1 | pending:B7 | enum {TENANT,DRIVER,ADDRESS}
 apps/api/src/trips/dto/route-planning.dto.ts | RouteEndKind | 1 | pending:B7 | enum {NONE,RETURN_TO_START,DRIVER_HOME,ADDRESS}
 apps/api/src/vendor-bills/vendor-bills.service.ts | InvoiceScanStatus | 1 | pending:B7 | array {SCANNED,POSTED,DISCARDED,DUPLICATE}
-apps/api/src/vendor-bills/vendor-bills.service.ts | VendorBillStatus | 2 | pending:B7 | chain {RECEIVED,PARTIAL,PAID}
+apps/api/src/vendor-bills/vendor-bills.service.ts | VendorBillStatus | 1 | pending:B7 | array {RECEIVED,PARTIAL}
 apps/web/app/(dashboard)/invoices/[id]/InvoiceLinePrice.tsx | PriceType | 1 | pending:B6 | object {SPECIAL,DISCOUNTED,PROMO,MANUAL}
 apps/web/app/(dashboard)/settings/billing/page.tsx | TenantStatus | 1 | pending:B5 | object {TRIAL,ACTIVE,READ_ONLY,SUSPENDED,CANCELLED}
 apps/web/app/(dashboard)/settings/import/page.tsx | DocumentNumberType | 1 | pending:B5 | object {INVOICE,ESTIMATE,CREDIT_NOTE}

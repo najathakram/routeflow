@@ -26,10 +26,15 @@ const invoice = {
     { id: "l3", orderItemId: "oi-3", description: "Plums" },
   ],
 };
-const open = (onVoided = jest.fn(), onClose = jest.fn()) => {
+const open = (onVoided = jest.fn(), onClose = jest.fn(), reasonText = "Rang it twice") => {
   renderWithProviders(
     <VoidSaleDialog open invoice={invoice as any} onClose={onClose} onVoided={onVoided} />,
   );
+  // W-1504 Flip: the reason is required, so every attempt below starts with one typed (the no-reason test opts out).
+  if (reasonText)
+    fireEvent.change(screen.getByLabelText(/why are you voiding/i), {
+      target: { value: reasonText },
+    });
   return { onVoided, onClose };
 };
 const voidBtn = () => screen.getByRole("button", { name: /^void sale$/i });
@@ -45,11 +50,22 @@ describe("VoidSaleDialog", () => {
     await waitFor(() => expect(onVoided).toHaveBeenCalledTimes(1));
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0][0]).toBe("/invoices/inv-1/void-sale");
-    expect(post.mock.calls[0][1]).toEqual({});
+    expect(post.mock.calls[0][1]).toEqual({ reason: "Rang it twice" });
     expect(typeof keyOf(0)).toBe("string");
   });
 
-  it("the reason is optional, and when typed it is sent trimmed", async () => {
+  it("with no reason the button is off, says why, and a form submit sends nothing", () => {
+    open(undefined, undefined, "");
+    expect(voidBtn()).toBeDisabled();
+    expect(screen.getByText("Add a reason to continue.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Why are you voiding this sale?")).toBeInTheDocument(); // no "(optional)"
+    fireEvent.submit(document.getElementById("void-sale-form")!);
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText(/why are you voiding/i), { target: { value: "  " } });
+    expect(voidBtn()).toBeDisabled(); // spaces are not a reason
+  });
+
+  it("the reason is required, and when typed it is sent trimmed", async () => {
     post.mockResolvedValue({ data: {} });
     open();
     fireEvent.change(screen.getByLabelText(/why are you voiding/i), {
@@ -84,6 +100,7 @@ describe("VoidSaleDialog", () => {
     fireEvent.click(voidBtn());
     await waitFor(() => expect(onVoided).toHaveBeenCalled());
     expect(post.mock.calls[1][1]).toEqual({
+      reason: "Rang it twice",
       shippedLines: [
         { orderItemId: "oi-1", answer: "KEPT" },
         { orderItemId: "oi-2", answer: "CAME_BACK" },
@@ -152,7 +169,7 @@ describe("VoidSaleDialog", () => {
     rerender(<VoidSaleDialog open {...props} />);
     expect(screen.queryByText("Apples 10kg")).toBeNull();
     expect(screen.getByLabelText(/why are you voiding/i)).toHaveValue("");
-    expect(voidBtn()).toBeEnabled();
+    expect(voidBtn()).toBeDisabled(); // clean again: the reason is empty, so Void sale is off
   });
 
   it("shows fixed copy, never the server's message, for a refusal (a paid sale), and stays open", async () => {

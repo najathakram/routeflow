@@ -52,7 +52,7 @@ describe("void feedback", () => {
     const { result } = renderHook(() => useVoidVendorBill(), { wrapper: Wrapper });
     let caught: unknown;
     await act(async () => {
-      await result.current.mutateAsync("bill-1").catch((e) => (caught = e));
+      await result.current.mutateAsync({ id: "bill-1" }).catch((e) => (caught = e));
     });
     expect(voidFailureToast(caught)).toEqual({
       title: "Failed to void bill",
@@ -116,7 +116,7 @@ describe("void feedback", () => {
     );
     const { result } = renderHook(() => useVoidVendorBill(), { wrapper });
     await act(async () => {
-      result.current.mutate("bill-1", { onError: () => undefined });
+      result.current.mutate({ id: "bill-1" }, { onError: () => undefined });
     });
     expect(qc.getMutationCache().getAll()[0]?.meta).toEqual({ localErrorToast: true });
   });
@@ -139,7 +139,7 @@ describe("void feedback", () => {
     const { result } = renderHook(() => useVoidVendorBill(), { wrapper: Wrapper });
     let updated: Awaited<ReturnType<typeof result.current.mutateAsync>> | undefined;
     await act(async () => {
-      updated = await result.current.mutateAsync("bill-1");
+      updated = await result.current.mutateAsync({ id: "bill-1" });
     });
     const toast = costHistoryGapToast(updated?.gapsDetected, "voided");
     expect(toast).toMatchObject({

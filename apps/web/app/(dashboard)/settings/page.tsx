@@ -90,6 +90,7 @@ import { changePassword, setPassword } from "@/lib/auth";
 import { RegulatedSettingsTab } from "./_components/RegulatedSettingsTab";
 import { NotificationsSettingsTab } from "./_components/NotificationsSettingsTab";
 import { PackingSlipCard } from "./_components/PackingSlipCard";
+import { StatementGroupingCard } from "./_components/StatementGroupingCard";
 import { InvoicingPolicyCards } from "./_components/InvoicingPolicyCards";
 import { SettingsHub } from "./_components/SettingsHub";
 import { SendingDomainCard } from "./_components/SendingDomainCard";
@@ -3103,6 +3104,7 @@ function SettingsPageInner() {
               { id: "card-payments", node: <StripeConnectCard /> },
               { id: "tier-names", node: <TierLabelsCard /> },
               { id: "packing-slips", node: <PackingSlipCard canEdit={isAdmin} /> },
+              { id: "statement-grouping", node: <StatementGroupingCard canEdit={isAdmin} /> },
             ]}
           />
         </>

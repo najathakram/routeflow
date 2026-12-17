@@ -25,6 +25,7 @@ import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { refDedupeFromRequest } from "./payment-ref-dedupe";
+import { assertReasonGiven } from "../audit/audit-event";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
 import { UpdateFromOrderService } from "./update-from-order";
@@ -323,6 +324,7 @@ export class InvoicesController {
     @Body() dto: VoidInvoiceDto,
     @CurrentUser() user: JwtPayload,
   ) {
+    assertReasonGiven(dto?.reason); // W-1504 Flip: a staff void says why; order cancel's in-tx void does not
     return this.invoicesService.voidInvoice(id, user, dto);
   }
   @Post(":id/revert-to-draft")
@@ -345,6 +347,7 @@ export class InvoicesController {
   @Post(":id/unvoid")
   @Roles(UserRole.OPERATOR)
   unvoid(@Param("id") id: string, @Body() dto: UnvoidInvoiceDto, @CurrentUser() user: JwtPayload) {
+    assertReasonGiven(dto?.reason);
     return this.invoicesService.unvoidInvoice(id, user, dto);
   }
 

@@ -7,6 +7,7 @@
 - `apps/web/app/(dashboard)/_components/gates/PlanGateBoundary.tsx`: `PlanGateBoundary({…})`
 - `apps/web/app/(dashboard)/_components/gates/PlanGates.tsx`: `LockedPage({…})`, `GraceBanner({…})`, `InlineResolveModal({…})`
 - `apps/web/app/(dashboard)/_components/gates/RouteGuard.tsx`: `RouteGuard({…})`
+- `apps/web/app/(dashboard)/_components/interface-preset-plan.ts`: `interface RoleDefaultRead`, `interface DashboardWrite`, `interface InterfacePresetPlan`, `planInterfacePreset(input)`
 - `apps/web/app/(dashboard)/_components/nav-active.ts`: `activeLeafHref(leaves, pathname)`
 - `apps/web/app/(dashboard)/_components/nav-config.ts`: `type NavLeaf`, `type NavGroup`, `type NavSkeleton`, `type NavEntry`, `OPERATOR_NAV`, `INSIGHTS_LEAF`, `SALES_FIRST_NAV`, `invoiceLedNav()`, `CUSTOMER_NAV`, `DRIVER_NAV`, `defaultOpenGroup(nav, pathname)`, `navLabelForPath(rawPathname)`
 - `apps/web/app/(dashboard)/_components/nav-index.ts`: `navLeaves(nav)`, `activeNavLeaf(nav, pathname)`, `activeNavGroup(nav, pathname)`, `SHORTCUT_KEYS`, `type NavShortcut`, `navShortcuts(nav)`, `navShortcutTargets(nav)`, `NAV_ALIASES`, `type QuickAction`, `quickActions(nav, opts)`, `quickActionHref(action)`
@@ -121,6 +122,7 @@
 - `apps/web/app/(dashboard)/finance/payment-requests/page.tsx`: `PaymentRequestsPage()`
 - `apps/web/app/(dashboard)/finance/payments/[id]/page.tsx`: `PaymentDetailPage()`
 - `apps/web/app/(dashboard)/finance/payments/page.tsx`: `FinancePaymentsPage()`
+- `apps/web/app/(dashboard)/finance/payments/pick-customer.helper.tsx`: `pickPaymentCustomer(name)`
 - `apps/web/app/(dashboard)/finance/reports/_components/ApAgingReport.tsx`: `ApAgingReport()`
 - `apps/web/app/(dashboard)/finance/reports/_components/BadDebtsReport.tsx`: `UNDATED_NOTE`, `BadDebtsReport({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/CustomerCreditHeldReport.tsx`: `CustomerCreditHeldReport()`
@@ -183,6 +185,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderAction.tsx`: `UpdateFromOrderAction(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderSheet.tsx`: `interface UpdateFromOrderSheetProps`, `UpdateFromOrderSheet(props)`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/VoidReasonModals.tsx`: `VoidConfirmModal({…})`, `UnvoidConfirmModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/WhatsNextBanner.tsx`: `WhatsNextBanner({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/invoice-bar-fold.tsx`: `SHOW_OTHER_ACTIONS`, `HIDE_OTHER_ACTIONS`, `interface FoldContext`, `useAdjustFromMenu(panelOpen)`, `foldedBarItems(c)`, `OtherAction({…})`, `BarButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/payment-form.ts`: `interface PaymentFormState`, `BANK_DATE_LABEL`, `BANK_DATE_HELP`
@@ -551,6 +554,7 @@
 - `apps/web/app/(dashboard)/settings/_components/DeliveryHealthStrip.tsx`: `DeliveryHealthStrip({…})`
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`
+- `apps/web/app/(dashboard)/settings/_components/InterfacePresetSheet.tsx`: `InterfacePresetSheet({…})`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceCcCard.tsx`: `CC_ADDRESS_RE`, `ccRowErrors(rows)`, `InvoiceCcCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceCopyCard.tsx`: `InvoiceCopyCard()`
 - `apps/web/app/(dashboard)/settings/_components/InvoiceLayoutCard.tsx`: `InvoiceLayoutCard({…})`
@@ -578,6 +582,7 @@
 - `apps/web/app/(dashboard)/settings/_components/SettingsShell.tsx`: `SettingsShell({…})`
 - `apps/web/app/(dashboard)/settings/_components/SidebarEditor.tsx`: `SidebarEditor()`
 - `apps/web/app/(dashboard)/settings/_components/StaffOrderEmailCard.tsx`: `StaffOrderEmailCard()`
+- `apps/web/app/(dashboard)/settings/_components/StatementGroupingCard.tsx`: `STATEMENT_GROUPING_COPY`, `SAVED_TOAST`, `StatementGroupingCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/StripeConnectCard.tsx`: `StripeConnectCard()`
 - `apps/web/app/(dashboard)/settings/_components/UndoLastNavChange.tsx`: `NAV_CHANGED_COPY`, `NAV_BUSY_COPY`, `navWriteErrorLine(err, fallback)`, `UndoLastNavChange({…})`
 - `apps/web/app/(dashboard)/settings/_components/invoice-template-draft.ts`: `type TemplateValues`, `savedValues(sections, invoice, settings)`, `switchChecked(c, stored)`, `switchStored(c, checked)`, `editedFields(saved, edits)`, `interface PatchBodies`, `toPatchBodies(sections, saved, edits)`

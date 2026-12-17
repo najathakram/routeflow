@@ -2900,7 +2900,12 @@ async function section7() {
       },
       state.operatorToken,
     );
-    const r = await api("POST", `/invoices/${inv.id}/void`, {}, state.operatorToken);
+    const r = await api(
+      "POST",
+      `/invoices/${inv.id}/void`,
+      { reason: "qa-run void check" },
+      state.operatorToken,
+    );
     assert(r.status === "VOID" || r.invoiceStatus === "VOID", `status=${r.status}`);
   });
 

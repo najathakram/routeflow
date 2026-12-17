@@ -182,6 +182,7 @@ describe("settings registry — rules", () => {
       "orders.buyerOversell",
       "orders.buyerBackorderVisibility",
       "orders.packingSlipAllPaths",
+      "invoicing.statementGrouping",
     ];
     for (const r of policy) {
       const want = live.includes(r.key) ? "live" : "pending screen";

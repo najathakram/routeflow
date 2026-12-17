@@ -29,6 +29,8 @@ import { RecordVendorBillPaymentDto } from "./dto/record-vendor-bill-payment.dto
 import { CheckVendorBillDuplicateDto } from "./dto/check-vendor-bill-duplicate.dto";
 import { ReceiveVendorBillDto } from "./dto/receive-vendor-bill.dto";
 import { SaveProductMappingDto } from "./dto/save-product-mapping.dto";
+import { VoidVendorBillDto } from "./dto/void-vendor-bill.dto";
+import { assertReasonGiven } from "../audit/audit-event";
 import { RecordSupplierPaymentDto } from "./dto/supplier-payment.dto";
 import { MB, uploadLimits } from "../common/upload-limits";
 
@@ -136,6 +138,14 @@ export class VendorBillsController {
     return this.vendorBillsService.getScan(id);
   }
 
+  // W-2213: the unit this supplier last billed each product in (comma list, at most 200). Before :id.
+  @Get("last-units") lastUnits(
+    @Query("supplierId") supplierId?: string,
+    @Query("productIds") productIds?: string,
+  ) {
+    return this.vendorBillsService.lastBilledUnits(supplierId ?? "", (productIds ?? "").split(","));
+  }
+
   // Product mapping memory — must be before :id routes
   @Post("product-mappings")
   saveProductMapping(@Body() dto: SaveProductMappingDto) {
@@ -200,8 +210,13 @@ export class VendorBillsController {
     return this.vendorBillsService.revertToDraft(id, user.id);
   }
 
-  @Post(":id/void") voidBill(@Param("id") id: string, @CurrentUser() user: { id: string }) {
-    return this.vendorBillsService.voidBill(id, user.id);
+  @Post(":id/void") voidBill(
+    @Param("id") id: string,
+    @Body() dto: VoidVendorBillDto,
+    @CurrentUser() user: { id: string },
+  ) {
+    assertReasonGiven(dto?.reason); // W-1504 Flip
+    return this.vendorBillsService.voidBill(id, user.id, dto?.reason);
   }
 
   @Post(":id/payments") recordPayment(

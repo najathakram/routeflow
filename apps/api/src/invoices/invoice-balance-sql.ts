@@ -72,8 +72,25 @@ export interface ReceivablesAtCut {
 export function collectedBeforeSql(alias: string, cut: ReceivablesAtCut): Prisma.Sql {
   if (!IDENTIFIER.test(alias))
     throw new Error(`collectedBeforeSql: "${alias}" is not a plain SQL alias`);
-  const c = Prisma.raw(`COALESCE("${alias}"."settledAt", "${alias}"."paidAt")`);
+  return dayBeforeCutSql(Prisma.raw(`COALESCE("${alias}"."settledAt", "${alias}"."paidAt")`), cut);
+}
+
+function dayBeforeCutSql(c: Prisma.Sql, cut: ReceivablesAtCut): Prisma.Sql {
   return Prisma.sql`CASE WHEN ${c} = date_trunc('day', ${c}) THEN ${c} < ${cutoffSql(cut.issuedBefore)} ELSE ${c} < ${cutoffSql(cut.at)} END`;
+}
+
+/**
+ * W-2099, the SQL twin of `settleDayOf`: the PAID `"Invoice"` row `alias` is settled on or before the cut's day. Its settle
+ * day is the LATER of `Invoice.paidAt` and the collected day of its last CONFIRMED payment, each cut by the one day-or-time
+ * rule above. No `paidAt` and no payment: nothing to wait for, settled at every date (A3). Never `paidAt` alone: an import's
+ * payments can be collected after it, a restate leaves it stale.
+ */
+export function settledByCutSql(alias: string, cut: ReceivablesAtCut): Prisma.Sql {
+  if (!IDENTIFIER.test(alias))
+    throw new Error(`settledByCutSql: "${alias}" is not a plain SQL alias`);
+  const a = Prisma.raw(`"${alias}"`);
+  const q = Prisma.raw(`"${alias}_q"`);
+  return Prisma.sql`(${a}."paidAt" IS NULL OR ${dayBeforeCutSql(Prisma.sql`${a}."paidAt"`, cut)}) AND NOT EXISTS (SELECT 1 FROM "InvoicePayment" ${q} WHERE ${q}."invoiceId" = ${a}."id" AND ${q}."status" = ${CONFIRMED_STATUS}::"PaymentStatus" AND NOT ${collectedBeforeSql(`${alias}_q`, cut)})`;
 }
 
 /**

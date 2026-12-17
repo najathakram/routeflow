@@ -303,6 +303,7 @@ import {
 import { assertNoWriteOffHistory } from "./invoice-write-off-history";
 import { revertLinkedInvoicesToDraft } from "./order-edit-revert-set";
 import { assertNoCashRefundOnInvoice } from "./invoice-cash-refund-guard";
+import { assertInvoiceDeletable } from "./invoice-delete-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
 import { orderInvoiceIssueDate } from "./invoice-issue-date";
 import { SYSTEM_RECORDER, type PaymentRecorder } from "./payment-row-writer";
@@ -3898,22 +3899,16 @@ export class InvoicesService {
           message: "The invoice changed while it was being deleted. Try again.",
         });
       await assertNoCashRefundOnInvoice(tx, id, inv.orderId); // 409: cash already refunded
-      if (inv.payments.length > 0) {
-        // W-1503 H-3 R1 (Amendment 1): VOID rows count. A voided payment is an audit record and its FK is RESTRICT.
-        throw new BadRequestException(
-          "This invoice has payment history (voided payments count), so it can't be deleted. Void the invoice instead; void any live payment on it first.",
-        );
-      }
-
       // B214 (REG-B214): refuse while a credit note this invoice sourced still has spendable balance
       // (deleting would orphan it as provenance-less wallet money). Before any write, via this tx (L-081).
       await assertNoUnspentSourcedCredits(tx, [id]);
       // SA-1050 A-1 (REFUSE): a bad-debt history is a past period's ledger and its FK is RESTRICT — 409, before any write.
       await assertNoWriteOffHistory(tx, [id]);
+      assertInvoiceDeletable(inv); // W-1504 PR-6 R15: only a DRAFT (409 INVOICE_ISSUED_USE_VOID), then the payment-history 400
       await invAudit.auditInvoiceDeleted(tx, inv, auditActorOf(user)); // W-1504 PR-2: before the delete, in its tx
 
-      // F2 (F-4): re-derive from the invoices left, BEFORE its lines go; a VOID one was released by its void (R-1572 m1)
-      if (inv.status !== InvoiceStatus.VOID) await rederiveInvoicedQty(tx, inv.orderId, id);
+      // F2 (F-4): re-derive from the invoices left, BEFORE its lines go (only a DRAFT reaches here; a VOID is kept, R-1572 m1)
+      await rederiveInvoicedQty(tx, inv.orderId, id);
       // W5: reverse this invoice's regulated ledger rows before the invoice + its
       // items are deleted (the ledger keeps its own snapshot; append-only, no FK).
       await this.ledger.settleRegulatedLedger(tx, { kind: "INVOICE_ZEROED", invoiceId: id });
@@ -3938,7 +3933,7 @@ export class InvoicesService {
       await tx.invoice.delete({ where: { id } });
 
       // #2142 W1: a deleted DRAFT was never issued, so its number and total stay on the
-      // operators' feed; the customer's room (the buyer portal) hears only of issued invoices.
+      // operators' feed; the customer's room (the buyer portal) never hears of it (W-1504 PR-6: only a DRAFT is deleted).
       after.defer(this.gateway).emitInvoiceUpdated(
         this.prisma.getTenantId(),
         {
@@ -3948,7 +3943,7 @@ export class InvoicesService {
           status: "DELETED" as any,
           total: Number(inv.total),
         },
-        { customerRoom: inv.status !== InvoiceStatus.DRAFT },
+        { customerRoom: false },
       );
 
       return { id, message: "Invoice deleted successfully" };

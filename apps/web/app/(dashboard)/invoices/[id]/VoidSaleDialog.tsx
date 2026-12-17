@@ -10,8 +10,7 @@ import { useVoidSale, type Invoice } from "@/lib/api/invoices";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
-
-const REASON_MAX = 500; // the API's AUDIT_REASON_MAX; the server still judges it
+import { ReasonField } from "@/components/audit/ReasonField";
 
 type Err = {
   response?: { status?: unknown; data?: { code?: unknown; orderItemIds?: unknown } };
@@ -61,7 +60,7 @@ export function VoidSaleDialog({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (sending.current || unanswered) return;
+    if (sending.current || unanswered || !reason.trim()) return; // Enter in the form must not skip the disabled button
     sending.current = true;
     setError("");
     const text = reason.trim();
@@ -132,7 +131,7 @@ export function VoidSaleDialog({
             form="void-sale-form"
             variant="danger"
             className="min-h-11"
-            disabled={voidSale.isPending || unanswered}
+            disabled={voidSale.isPending || unanswered || !reason.trim()}
           >
             {voidSale.isPending ? "Voiding" : "Void sale"}
           </Button>
@@ -179,17 +178,13 @@ export function VoidSaleDialog({
             ))}
           </fieldset>
         ) : null}
-        <label className="block">
-          Why are you voiding this sale? <span className="text-slate-600">(optional)</span>
-          <textarea
-            aria-label="Why are you voiding this sale? (optional)"
-            className="mt-1 min-h-[88px] w-full rounded border px-3 py-2"
-            maxLength={REASON_MAX}
-            value={reason}
-            disabled={voidSale.isPending}
-            onChange={(e) => setReason(e.target.value)}
-          />
-        </label>
+        <ReasonField
+          question="Why are you voiding this sale?"
+          value={reason}
+          onChange={setReason}
+          disabled={voidSale.isPending}
+          required
+        />
         {error ? (
           <p role="alert" className="text-red-700">
             {error}

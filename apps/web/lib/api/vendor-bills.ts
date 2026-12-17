@@ -480,11 +480,20 @@ export function useRevertVendorBillToDraft() {
 export function useVoidVendorBill() {
   const qc = useQueryClient();
   // gapsDetected is additive (B846 sibling): products whose cost history the void could not replay.
-  return useMutation<VendorBill & { gapsDetected?: VendorBillReceiveGap[] }, Error, string>({
-    mutationFn: (id) => apiClient.post(`/vendor-bills/${id}/void`).then((r) => r.data),
+  return useMutation<
+    VendorBill & { gapsDetected?: VendorBillReceiveGap[] },
+    Error,
+    { id: string; reason?: string }
+  >({
+    // W-1504 PR-8a: the reason rides along when typed; with none the call is the old bodyless one.
+    mutationFn: ({ id, reason }) =>
+      (reason
+        ? apiClient.post(`/vendor-bills/${id}/void`, { reason })
+        : apiClient.post(`/vendor-bills/${id}/void`)
+      ).then((r) => r.data),
     // The bill page toasts a refused void itself (voidFailureToast): one toast, not that plus the app-wide one.
     meta: { localErrorToast: true },
-    onSuccess: (_, id) => {
+    onSuccess: (_, { id }) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
       qc.invalidateQueries({ queryKey: ["vendor-bills", id] });
       qc.invalidateQueries({ queryKey: auditHistoryKey("VendorBill", id) }); // W-1504 PR1: History shows the write
@@ -550,7 +559,10 @@ export function useDeleteVendorBill() {
 export function useBulkDeleteVendorBills() {
   const qc = useQueryClient();
   return useMutation<
-    { deleted: number; skipped: Array<{ id: string; billNumber: string; code?: string }> },
+    {
+      deleted: number;
+      skipped: Array<{ id: string; billNumber: string; code?: string; status?: string }>;
+    },
     Error,
     string[]
   >({

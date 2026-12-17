@@ -116,6 +116,7 @@ const RESERVED = { status: "reserved" } as const;
 
 export const AUDIT_EVENT_REGISTRY = {
   ...area("INVOICES", "invoice", FINANCE, [
+    // optional here: the staff doors (invoices.controller void/unvoid, void-sale) call assertReasonGiven; order cancel does not
     ["invoice.voided", "optional", "Invoice voided"],
     ["invoice.unvoided", "optional", "Void undone"],
     ["invoice.reverted-to-draft", "optional", "Invoice returned to draft"],
@@ -136,6 +137,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["credit-note.unapplied", "optional", "Credit note taken off an invoice"],
     ["credit-note.cancelled", "optional", "Credit note cancelled"],
     ["credit-note.capped", "none", "Credit note reduced to what was used"], // W-1504 PR-3b: invoice void, used note
+    // optional here: both credit-notes.controller void routes call assertReasonGiven; the cascade void with an invoice does not
     ["credit-note.voided", "optional", "Credit note voided", { action: "VOIDED" }],
     ["credit-note.edited", "none", "Credit note edited", { action: "EDITED" }],
     ["credit-note.reissued", "optional", "Credit note reissued", { action: "REISSUED" }],
@@ -151,6 +153,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["customer-credit.refunded", "none", "Customer credit paid out"],
   ]),
   ...area("SUPPLIER_BILLS", "VendorBill", FINANCE, [
+    // optional here: vendor-bills.controller void calls assertReasonGiven
     ["supplier-bill.voided", "optional", "Supplier bill voided"],
     ["supplier-bill.reverted", "optional", "Supplier bill returned to draft"],
     ["supplier-bill.deleted", "optional", "Supplier bill deleted"],

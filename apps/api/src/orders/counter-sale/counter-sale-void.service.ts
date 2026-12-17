@@ -305,6 +305,7 @@ export class CounterSaleVoidService {
       user,
       notes: "CANCEL",
       bookedFloor,
+      voidReason: reason, // the cashier's typed reason lands on the invoice.voided row (was dropped)
       skipDeliveryStateCheck: true, // SA-814h: step 9 above already undid the hand-over
     });
 

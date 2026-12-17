@@ -197,12 +197,18 @@ export async function releasePaymentRowInTx(
   actor: AuditActor,
   stored: StoredRow,
 ): Promise<void> {
+  // K4: the invoice is still there now; an order delete removes it next, so the row keeps the customer.
+  const inv = await tx.invoice.findUnique({
+    where: { id: stored.invoiceId },
+    select: { customerId: true },
+  });
   await auditPaymentEvent(tx, {
     tenantId,
     kind: "released",
     paymentId: stored.id,
     invoiceId: stored.invoiceId,
     groupId: stored.paymentGroupId ?? null,
+    customerId: inv?.customerId ?? null,
     actor,
     before: stored,
     after: {},

@@ -16,7 +16,7 @@ import type {
   InvoiceCustomerMoveRefusalBody,
   InvoiceCustomerMovePaidBy,
 } from "@routeflow/types";
-import { writeAuditEvent } from "../audit/audit-event";
+import { assertReasonGiven, writeAuditEvent } from "../audit/audit-event";
 import { auditActorOf } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
@@ -468,15 +468,6 @@ export const UNDO_REASON = "Undo of the earlier move";
 /** What an audit row stores as the reason: the typed one, else the Undo sentence for an exact Undo. */
 const moveReason = (f: CustomerMoveFacts, typed: string | undefined | null) =>
   typed?.trim() ? typed : f.undoExempt ? UNDO_REASON : (typed ?? null);
-
-/** The one-step move needs a reason (the existing audit-reason refusal); the DRAFT and VOID moves keep it optional. */
-function assertOneStepReason(reason: string | undefined | null): void {
-  if (reason?.trim()) return;
-  throw new BadRequestException({
-    code: API_ERROR_CODES.AUDIT_REASON_REQUIRED,
-    message: "Add a reason for this change.",
-  });
-}
 
 /**
  * THE refusal rule, one pure function (L-081): run on the pre-read and again on the row read under the lock. First hit
@@ -1017,7 +1008,7 @@ export class InvoiceCustomerMove {
     const refused = customerMoveRefusal(pre.facts);
     if (refused) refusalError(refused, pre.inv.status, pre.facts);
     // W-1913 S4: a route order's move marks its stop, and that audit row needs the reason, so it is asked for first.
-    if (moveNeedsReason(pre.facts)) assertOneStepReason(dto.reason); // before any write
+    if (moveNeedsReason(pre.facts)) assertReasonGiven(dto.reason); // before any write
     // The new customer's selling restrictions: the same gate a duplicate runs (its own 409 and acknowledgement).
     const restriction = await this.sellingRestrictions.assertLinesSellable({
       ...iGate.copy(tenantId, pre.targetId, pre.inv.items, user, dto, {
@@ -1098,12 +1089,12 @@ export class InvoiceCustomerMove {
       // W-1909 PR-3: a sent invoice admitted above is un-issued first, under the same row lock, so the writes below see a
       // DRAFT. One transaction: any later refusal or failure leaves it SENT. Its sync is the single one below.
       if (oneStepAdmits(now.facts)) {
-        if (moveNeedsReason(now.facts)) assertOneStepReason(dto.reason);
+        if (moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
         await returnToDraftInTx(tx, id, auditActorOf(user));
       }
       // W-1913: a PAID invoice moves in place; no payment, advance or ledger row is written.
       const paidMove = paidAdmits(now.facts);
-      if (paidMove && moveNeedsReason(now.facts)) assertOneStepReason(dto.reason);
+      if (paidMove && moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
       const fromCustomerId: string = now.inv.customerId;
       if (now.inv.orderId) {
         await tx.order.update({
@@ -1203,7 +1194,7 @@ export class InvoiceCustomerMove {
   ) {
     const stopId = now.facts.order?.routeRunStopId ?? null;
     if (!now.inv.orderId || !stopId) return;
-    if (moveNeedsReason(now.facts)) assertOneStepReason(dto.reason);
+    if (moveNeedsReason(now.facts)) assertReasonGiven(dto.reason);
     await tx.routeRunStop.update({ where: { id: stopId }, data: { customerId: now.targetId } });
     await writeAuditEvent(tx, {
       tenantId,

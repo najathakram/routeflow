@@ -34,7 +34,7 @@ const keys = () => spy.mock.calls.map((c) => (c[0] as { queryKey: unknown[] }).q
 describe("bill hooks invalidate the bill's History", () => {
   it("void", async () => {
     const { result } = renderHook(() => useVoidVendorBill(), { wrapper: Wrapper });
-    await act(async () => void (await result.current.mutateAsync("bill-1")));
+    await act(async () => void (await result.current.mutateAsync({ id: "bill-1" })));
     expect(keys()).toContainEqual(HISTORY);
   });
   it("revert to draft", async () => {

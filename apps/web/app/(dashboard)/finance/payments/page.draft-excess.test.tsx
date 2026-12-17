@@ -2,6 +2,7 @@ import * as React from "react";
 import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
 import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
+import { pickPaymentCustomer } from "./pick-customer.helper";
 
 // B1385: a draft payment cannot carry a leftover (it would become spendable credit), so "Save as draft" is
 // disabled while an excess exists, with a hint; "Save as paid" stays enabled.
@@ -39,15 +40,15 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: [{ id: "cust-1", businessName: "Acme Foods" }] } }),
 }));
 
-function open() {
+async function open() {
   renderWithProviders(<FinancePaymentsPage />);
   fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
-  fireEvent.change(screen.getByDisplayValue("Select customer…"), { target: { value: "cust-1" } });
+  await pickPaymentCustomer();
 }
 
 describe("finance/payments modal: no draft with a leftover (B1385)", () => {
   it("a $150 payment against a $100 invoice (a $50 leftover) disables Save as draft (with the hint); Save as paid stays enabled", async () => {
-    open();
+    await open();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "150" } });
     await planReady();
     const draft = screen.getByRole("button", { name: "Save as draft" });
@@ -57,7 +58,7 @@ describe("finance/payments modal: no draft with a leftover (B1385)", () => {
   });
 
   it("control: a $50 payment against the $100 invoice leaves no excess and Save as draft is enabled", async () => {
-    open();
+    await open();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
     await planReady(); // the plan puts all $50 on INV-1: nothing is left over
     expect(screen.getByRole("button", { name: "Save as draft" })).toBeEnabled();

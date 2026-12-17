@@ -526,7 +526,9 @@ async function s4(ctx) {
     // VOID they're eligible for the normal bulk-delete endpoint.
     for (const bill of [bill1, bill2]) {
       if (!bill?.id) continue;
-      const voided = await post(`/api/v1/vendor-bills/${bill.id}/void`, {});
+      const voided = await post(`/api/v1/vendor-bills/${bill.id}/void`, {
+        reason: "feature-smoke cleanup",
+      });
       assert(voided.ok, `Cleanup — void bill ${bill.id}`);
     }
     const toDelete = [bill1, bill2].filter((b) => b?.id).map((b) => b.id);
@@ -579,7 +581,9 @@ async function s5(ctx) {
     assert(b6.ok, `Create bill F (5, to be voided) — ${b6.status}`);
     bill6 = b6.body;
     if (bill6?.id) {
-      const voided = await post(`/api/v1/vendor-bills/${bill6.id}/void`, {});
+      const voided = await post(`/api/v1/vendor-bills/${bill6.id}/void`, {
+        reason: "feature-smoke cleanup",
+      });
       assert(voided.ok, `Void bill F before the bulk call — ${voided.status}`);
     }
 
@@ -613,7 +617,9 @@ async function s5(ctx) {
   } finally {
     for (const bill of [bill4, bill5]) {
       if (!bill?.id) continue;
-      const voided = await post(`/api/v1/vendor-bills/${bill.id}/void`, {});
+      const voided = await post(`/api/v1/vendor-bills/${bill.id}/void`, {
+        reason: "feature-smoke cleanup",
+      });
       assert(voided.ok, `Cleanup — void bill ${bill.id}`);
     }
     const toDelete = [bill4, bill5, bill6].filter((b) => b?.id).map((b) => b.id);
@@ -665,7 +671,9 @@ async function s6(ctx) {
     );
   } finally {
     if (invoiceId) {
-      const voided = await post(`/api/v1/invoices/${invoiceId}/void`, {});
+      const voided = await post(`/api/v1/invoices/${invoiceId}/void`, {
+        reason: "feature-smoke cleanup",
+      });
       assert(voided.ok, `Cleanup — void the created invoice ${invoiceId}`);
     }
     if (estimateId) {

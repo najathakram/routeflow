@@ -136,6 +136,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "I",
     why: "oldest-first allocation pays opening invoices too",
   },
+  "invoices/payment-history-query.ts": {
+    v: "I",
+    why: "reads only the customer's invoice ids to find released payment rows: a marked invoice's payments count",
+  },
   "invoices/payment-void-tx.ts": {
     v: "N/A",
     why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",

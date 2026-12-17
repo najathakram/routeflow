@@ -38,6 +38,7 @@ jest.mock("@/lib/api/my-permissions", () => ({
   useDeniedGroups: () => mockDenied,
 }));
 
+const WHY = "Why are you voiding this credit memo?";
 const SECRET = "RAW SERVER TEXT cn=CN-2026-0042 cust=Acme Mart";
 const openDialog = (onClose = jest.fn()) =>
   renderWithProviders(
@@ -72,7 +73,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       /un-applies \$30\.00 from INV-9, which reopens that invoice/,
     );
 
-    await user.type(dialog.getByTestId("void-reason"), "  duplicate of CN-0042  ");
+    await user.type(dialog.getByLabelText(WHY), "  duplicate of CN-0042  ");
     await user.click(dialog.getByRole("button", { name: "Void credit memo" }));
 
     expect(voidMutate).toHaveBeenCalledWith(
@@ -90,12 +91,17 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
     previewError = false;
   });
 
-  it("sends no reason when the field is empty", async () => {
+  it("with no reason the button is off, says why, and nothing is sent (W-1504 Flip)", async () => {
     const user = userEvent.setup();
     openDialog();
     const dialog = within(await screen.findByRole("dialog"));
-    await user.click(dialog.getByRole("button", { name: "Void credit memo" }));
-    expect(voidMutate).toHaveBeenCalledWith({ id: "cn-1" }, expect.anything());
+    const btn = dialog.getByRole("button", { name: "Void credit memo" });
+    expect(btn).toBeDisabled();
+    expect(dialog.getByText("Add a reason to continue.")).toBeInTheDocument();
+    await user.type(dialog.getByLabelText(WHY), "   ");
+    expect(btn).toBeDisabled(); // spaces are not a reason
+    await user.click(btn);
+    expect(voidMutate).not.toHaveBeenCalled();
   });
 
   it("a preview refusal shows FIXED copy by code (never the server text) and blocks the void", async () => {
@@ -135,6 +141,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       const user = userEvent.setup();
       openDialog();
       const dialog = within(await screen.findByRole("dialog"));
+      await user.type(dialog.getByLabelText(WHY), "duplicate");
       await user.click(dialog.getByRole("button", { name: "Void credit memo" }));
 
       if (code) {
@@ -164,6 +171,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
     const user = userEvent.setup();
     openDialog();
     const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByLabelText(WHY), "duplicate");
     await user.click(dialog.getByRole("button", { name: "Void credit memo" }));
     expect(
       await screen.findByText(
@@ -179,6 +187,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
     const user = userEvent.setup();
     openDialog();
     const dialog = within(await screen.findByRole("dialog"));
+    await user.type(dialog.getByLabelText(WHY), "duplicate");
     await user.click(dialog.getByRole("button", { name: "Void credit memo" }));
     expect(await screen.findByText("CN-2026-0007 has been voided.")).toBeInTheDocument();
   });
@@ -206,7 +215,7 @@ describe("VoidCreditNoteDialog (#2418 U1)", () => {
       expect(dialog.getByRole("link", { name: "RET-7" })).toHaveAttribute("href", "/returns/ret-7");
       expect(await dialog.findByRole("button", { name: "Undo" })).toBeEnabled();
       expect(dialog.queryByRole("button", { name: "Void credit memo" })).not.toBeInTheDocument();
-      expect(dialog.queryByTestId("void-reason")).not.toBeInTheDocument();
+      expect(dialog.queryByLabelText(WHY)).not.toBeInTheDocument();
       expect(dialog.queryByTestId("void-refusal")).not.toBeInTheDocument();
       expect(screen.queryByText(/RAW SERVER TEXT/)).not.toBeInTheDocument();
       // Memo side: the sheet opens from="memo", so it reads "Undo credit memo ...?".
