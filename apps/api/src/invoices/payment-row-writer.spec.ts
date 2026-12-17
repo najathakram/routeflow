@@ -276,6 +276,7 @@ describe("releasePaymentRowInTx (W-1503 K3)", () => {
         delete: jest.fn().mockImplementation(async () => order.push("delete")),
       },
       auditLog: { create: jest.fn().mockImplementation(async () => order.push("audit")) },
+      invoice: { findUnique: jest.fn().mockResolvedValue({ customerId: "cust-1" }) },
     };
   };
 
@@ -290,6 +291,8 @@ describe("releasePaymentRowInTx (W-1503 K3)", () => {
     expect(text).toMatch(/"before":\{"amount":10,"method":"CASH","status":"PAID"\}/);
     expect(text).toContain("inv-1");
     expect(text).toContain("grp-1");
+    // K4: the customer is named, so the history still finds the row after an order delete removes the invoice
+    expect(data.meta.refs).toContainEqual({ type: "Customer", id: "cust-1" });
   });
 
   it("an order delete with no business in context (a platform admin) files the row under the payment's own tenant", async () => {
@@ -313,6 +316,11 @@ describe("releasePaymentRowInTx (W-1503 K3)", () => {
     ).rejects.toBe(stop);
     expect(tx.order).toEqual(["audit", "delete"]);
     expect(tx.auditLog.create.mock.calls[0][0].data.tenantId).toBe("t-acme");
+    // K4: an order delete releases before it deletes the invoice, and the row names the customer then
+    expect(tx.auditLog.create.mock.calls[0][0].data.meta.refs).toContainEqual({
+      type: "Customer",
+      id: "cust-1",
+    });
   });
 
   it("recorderActor: a platform admin acting directly is the support admin, never also the tenant user", () => {
