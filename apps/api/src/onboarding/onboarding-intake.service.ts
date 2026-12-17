@@ -756,6 +756,15 @@ export function assertFileSignature(file: { originalname: string; buffer: Buffer
   const dot = file.originalname.lastIndexOf(".");
   const ext = dot >= 0 ? file.originalname.slice(dot).toLowerCase() : "";
   const sigs = SIGNATURES[ext];
+  // An Excel "Unicode text" export is UTF-16 (BOM FF FE / FE FF, NUL bytes); the intake reader is UTF-8 only.
+  const b = file.buffer;
+  if (
+    ext === ".csv" &&
+    b.length >= 2 &&
+    ((b[0] === 0xff && b[1] === 0xfe) || (b[0] === 0xfe && b[1] === 0xff))
+  ) {
+    throw new BadRequestException("Save the file as CSV UTF-8 and upload again");
+  }
   const ok = sigs
     ? sigs.some((s) => s.every((b, i) => file.buffer[i] === b))
     : ext === ".csv" && !file.buffer.includes(0);

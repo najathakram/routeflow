@@ -200,6 +200,57 @@ describe("intake uploads", () => {
       f("a.csv", "text/csv", [0x61, 0x00, 0x62]),
     ];
     for (const b of bad) expect(() => assertFileSignature(b)).toThrow(BadRequestException);
+    for (const bom of [
+      [0xff, 0xfe, 0x61, 0x00],
+      [0xfe, 0xff, 0x00, 0x61],
+    ])
+      expect(() => assertFileSignature(f("a.csv", "text/csv", bom))).toThrow(
+        "Save the file as CSV UTF-8 and upload again",
+      );
+  });
+
+  it("#2534: storeFile sniffs and checks quota BEFORE anything is uploaded or written", async () => {
+    const prisma = {
+      intakeFile: {
+        aggregate: jest
+          .fn()
+          .mockResolvedValue({ _count: { _all: INTAKE_CASE_MAX_FILES }, _sum: { sizeBytes: 0 } }),
+        create: jest.fn(),
+      },
+      onboardingEvent: { create: jest.fn() },
+    };
+    const storage = { upload: jest.fn() };
+    const svc = new OnboardingIntakeService(
+      prisma as never,
+      {} as never,
+      {} as never,
+      storage as never,
+      {} as never,
+      {} as never,
+    );
+    const store = (file: object) =>
+      (svc as any).storeFile("case-1", "DATA_FILES", "products", file, "customer");
+    // wrong signature: 400, quota not even queried
+    await expect(
+      store({
+        originalname: "a.pdf",
+        mimetype: "application/pdf",
+        size: 6,
+        buffer: Buffer.from("<html>"),
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.intakeFile.aggregate).not.toHaveBeenCalled();
+    // good signature, case full: 409
+    await expect(
+      store({
+        originalname: "a.pdf",
+        mimetype: "application/pdf",
+        size: 5,
+        buffer: Buffer.from("%PDF-"),
+      }),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(storage.upload).not.toHaveBeenCalled();
+    expect(prisma.intakeFile.create).not.toHaveBeenCalled();
   });
 
   it("#2534 c: a case is capped on files and total bytes, with fixed 409 copy", () => {

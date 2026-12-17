@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { Injectable, Logger } from "@nestjs/common";
 import type { IntakeSectionKey, OnboardingStage } from "@prisma/client";
 import type { OnboardingFunnel, OnboardingFunnelStageDays } from "@routeflow/types";
@@ -19,6 +20,16 @@ export const REMINDER_QUIET_DAYS = 3;
 export const REMINDER_MAX_PER_LINK = 3;
 /** Raw intake files are deleted this long after a case goes LIVE (plan §6 S5). */
 export const PURGE_AFTER_LIVE_DAYS = 30;
+/** #2688: a key is the case's own only under its prefix with no `..` segment, backslash or percent-encoding. */
+function isOwnIntakeKey(caseId: string, key: string): boolean {
+  return (
+    key.startsWith(`onboarding/${caseId}/`) &&
+    !/[\\%]/.test(key) &&
+    !key.split("/").includes("..") &&
+    posix.normalize(key) === key
+  );
+}
+
 /** Bounded work per cron run. */
 const PURGE_BATCH = 500;
 
@@ -177,9 +188,11 @@ export class OnboardingLifecycleService {
     const perCase = new Map<string, number>();
     for (const f of files) {
       // #2688: defence in depth, a corrupt key must never delete a non-intake object.
-      if (!f.storageKey.startsWith(`onboarding/${f.caseId}/`)) {
+      if (!isOwnIntakeKey(f.caseId, f.storageKey)) {
         failed++;
         this.logger.warn(`intake file ${f.id} purge refused: key is outside its case prefix`);
+        // Stamped so it stops re-entering the oldest-first batch; no object was deleted.
+        await this.prisma.intakeFile.update({ where: { id: f.id }, data: { purgedAt: now } });
         continue;
       }
       try {
