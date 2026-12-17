@@ -422,7 +422,11 @@ export function useBounceAdvance(customerId: string) {
         .post(`/customers/${customerId}/advance-payments/${advanceId}/bounce`)
         .then((r) => r.data),
     onSettled: () => {
-      qc.invalidateQueries({ queryKey: ["customers", customerId] });
+      // Not the open dialog's own impact read: re-reading it after the bounce answers 409 (already bounced).
+      qc.invalidateQueries({
+        queryKey: ["customers", customerId],
+        predicate: (q) => q.queryKey[q.queryKey.length - 1] !== "bounce-impact",
+      });
       qc.invalidateQueries({ queryKey: ["invoices"] });
     },
   });
