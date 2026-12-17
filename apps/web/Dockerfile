@@ -71,7 +71,12 @@ ENV NEXT_PUBLIC_UMAMI_WEBSITE_ID=$NEXT_PUBLIC_UMAMI_WEBSITE_ID
 # Purge any Next.js build cache to ensure a completely fresh build.
 # Then build the Next.js application (output: standalone is set in next.config.mjs)
 WORKDIR /app/apps/web
-RUN rm -rf .next && npm run build
+# Optional heap for `next build`, which type-checks since #5671 and runs out of memory in a small Docker
+# VM. Empty by default, so the Railway build is unchanged; local compose passes 4096. A build ARG, so it
+# never reaches the runner image.
+ARG NODE_BUILD_HEAP_MB=
+RUN if [ -n "$NODE_BUILD_HEAP_MB" ]; then export NODE_OPTIONS="--max-old-space-size=$NODE_BUILD_HEAP_MB"; fi \
+    && rm -rf .next && npm run build
 
 # ─── Stage 2: Runner ──────────────────────────────────────────────────────────
 FROM node:24-alpine AS runner

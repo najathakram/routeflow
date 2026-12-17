@@ -224,6 +224,7 @@ services:
       dockerfile: apps/web/Dockerfile
       args:
         NEXT_PUBLIC_API_URL: http://localhost:3000/api/v1
+        NODE_BUILD_HEAP_MB: "4096"
       labels: *build-sha-labels
     image: routeflow-web:local
     container_name: routeflow_web
