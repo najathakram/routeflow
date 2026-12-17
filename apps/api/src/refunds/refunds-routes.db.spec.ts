@@ -271,6 +271,38 @@ describeDb("SA-1552 PR3a: pay out and cancel routes (real Postgres)", () => {
     expect(send.mock.calls[0][0].text).not.toContain("same person");
   });
 
+  it("a late replay by another user reports the payout's own time and payer, and keeps the memo line", async () => {
+    const w = await world();
+    const m = await memo(w);
+    const then = new Date(Date.now() - 2 * 24 * HOUR);
+    await raw.auditLog.create({
+      data: {
+        tenantId: w.tenantId,
+        userId: w.operator.sub,
+        action: "credit-note.created",
+        entityType: "CreditNote",
+        entityId: m.id,
+        createdAt: then,
+      },
+    });
+    const key = randomUUID();
+    const dto = body(w, m.id, { sourceKind: "CREDIT_NOTE" });
+    send.mockImplementation(sends(false));
+    await payAs(w, w.operator, dto, key);
+    await raw.$executeRaw`UPDATE "CustomerRefund" SET "refundedAt" = ${then} WHERE "tenantId" = ${w.tenantId}`;
+    send.mockClear();
+    send.mockImplementation(sends(true));
+    await payAs(w, w.admin, dto, key);
+    const text: string = send.mock.calls[0][0].text;
+    const year = new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      dateStyle: "medium",
+    }).format(then);
+    expect(text).toContain(`${w.operator.username} paid`);
+    expect(text).toContain(`When: ${year}`);
+    expect(text).toContain("made by the same person today");
+  });
+
   it("a send failure never undoes the payout", async () => {
     const w = await world();
     const ap = await advance(w);

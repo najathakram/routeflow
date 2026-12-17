@@ -70,7 +70,7 @@ export class RefundsService {
   ): Promise<void> {
     try {
       const db = this.prisma.forTenant();
-      const [admins, told, customer, note] = await Promise.all([
+      const [admins, told, customer, note, refund] = await Promise.all([
         db.user.findMany({
           where: { tenantId, role: "TENANT_ADMIN", status: "ACTIVE", deletedAt: null },
           select: { email: true },
@@ -90,7 +90,23 @@ export class RefundsService {
         dto.sourceKind === "CREDIT_NOTE"
           ? db.creditNote.findFirst({ where: { id: dto.sourceId, tenantId } })
           : null,
+        // The payout's own time and payer: a late retry must not report the retry's time or name.
+        db.customerRefund.findFirst({
+          where: { id: result.id, tenantId },
+          select: { refundedAt: true, paidById: true },
+        }),
       ]);
+      const paidAt = refund?.refundedAt ?? new Date();
+      const payerId = refund?.paidById ?? user.sub;
+      const payer =
+        payerId === user.sub
+          ? user.username
+          : (
+              await db.user.findFirst({
+                where: { id: payerId, tenantId },
+                select: { username: true },
+              })
+            )?.username;
       const name = String(customer?.businessName ?? "a customer");
       const money = `$${roundMoney(result.amount).toFixed(2)}`;
       const how = [tenderWords(dto.tender), dto.reference?.trim()].filter(Boolean).join(" ");
@@ -99,9 +115,9 @@ export class RefundsService {
         timeZone: zone,
         dateStyle: "medium",
         timeStyle: "short",
-      }).format(new Date());
+      }).format(paidAt);
       const from = note ? `credit memo ${note.creditNoteNumber}` : "an advance payment";
-      const who = user.username || "A staff member";
+      const who = payer || "A staff member";
       const day = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: zone }).format(d);
       const made = note
         ? await this.prisma.auditLog.findFirst({
@@ -110,12 +126,12 @@ export class RefundsService {
               entityType: "CreditNote",
               entityId: note.id,
               action: "credit-note.created",
-              userId: user.sub,
+              userId: payerId,
             },
             select: { createdAt: true },
           })
         : null;
-      const sameDay = made != null && day(made.createdAt) === day(new Date());
+      const sameDay = made != null && day(made.createdAt) === day(paidAt);
       const line =
         `${who} paid ${money} to ${name} from ${from}. Paid by: ${how}. When: ${when} (${zone}).` +
         (sameDay ? ` The credit memo was made by the same person today (${who}).` : "");
