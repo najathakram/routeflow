@@ -114,12 +114,8 @@ import { CategorySummary, UngroupedInvoiceNote } from "./CategorySummary";
 import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
-import {
-  CHECK_TRANSITIONS,
-  PAYMENT_NO_LONGER_FITS_COPY,
-  withRecordAnyway,
-  type PaymentVoidClientReason,
-} from "@routeflow/types";
+import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
+import type { PaymentVoidClientReason } from "@routeflow/types";
 import { unvoidAmendedPeriodNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
@@ -958,7 +954,6 @@ export default function InvoiceDetailPage() {
   >(null);
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
-  // W-1503 K2w: read when the Void dialog opens; a payment whose receipt kept credit gets the reason choice
   const voidImpact = usePaymentVoidImpact(id, deletingPayment?.id);
   const [bouncingPayment, setBouncingPayment] = React.useState<InvoicePayment | null>(null);
   // Explicit Draft/Final PDF-stage override; null = follow the smart default.
