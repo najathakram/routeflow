@@ -79,6 +79,8 @@ interface InvoiceSeed {
   /** Link the invoice to an order of ANOTHER tenant (the R1 order-join guard). */
   foreignOrderId?: string;
   sentAt?: Date | null;
+  /** `Invoice.paidAt` (W-2099: with the last confirmed payment's day, a PAID invoice's settle day) */
+  paidAt?: Date | null;
   payments?: PaymentSeed[];
 }
 
@@ -92,6 +94,7 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
   let tenantP = "";
   let tenantE = "";
   let tenantC = "";
+  let tenantS = "";
   let customerB = "";
   let foreignDeliveredOrder = "";
 
@@ -143,6 +146,7 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
         dueDate: s.dueDate ?? null,
         writtenOffAt: s.writtenOffAt ?? null,
         sentAt: s.sentAt ?? null,
+        paidAt: s.paidAt ?? null,
       },
     });
     ids.set(s.number, inv.id);
@@ -436,6 +440,38 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
       ],
     });
 
+    // Tenant S: W-2099, a PAID invoice is owed at a past date only before its settle day.
+    const s = await makeTenant("s");
+    tenantS = s.tenantId;
+    const paidBase = {
+      status: InvoiceStatus.PAID,
+      total: 100,
+      issueDate: day("2026-10-10"),
+      dueDate: day("2026-11-10"),
+    };
+    const part60 = { amount: 60, status: "PAID" as const, paidAt: inst("2026-10-20") };
+    const settleSeeds: InvoiceSeed[] = [
+      { ...paidBase, number: "S-SHORT", paidAt: day("2026-11-15"), payments: [part60] },
+      {
+        ...paidBase, // a payment voided after paidAt: its day never moves the settle day
+        number: "S-VOID",
+        paidAt: day("2026-11-15"),
+        payments: [
+          part60,
+          { amount: 30, status: "VOID", paidAt: inst("2026-12-03"), voidedAt: inst("2026-12-04") },
+        ],
+      },
+      {
+        ...paidBase, // import: the payment is collected after paidAt
+        number: "S-IMPORT",
+        paidAt: day("2026-11-15"),
+        payments: [{ amount: 100, status: "PAID", paidAt: inst("2026-12-03") }],
+      },
+      { ...paidBase, number: "S-MARKED", paidAt: day("2026-11-15") },
+      { ...paidBase, number: "S-NULL" },
+    ];
+    for (const seed of settleSeeds) await seedInvoice(tenantS, s.customerId, seed);
+
     // Tenant P: the T12 parity matrix, consistent data (every date in the past, a PAID invoice is paid in full,
     // a write-off is dated, a voided payment's reversal date is in the past).
     const p = await makeTenant("p");
@@ -609,6 +645,32 @@ describeDb("readReceivables historical mode (`at`), W-1475 S1, real Postgres", (
     expect((await readC(startOfLocalDay("2026-11-02", ZONE))).rows.map((r) => r.balance)).toEqual([
       100 - 15 - 25 - 6 - 8,
     ]);
+  });
+
+  it("W-2099: a PAID invoice is owed at a past date only before its settle day (paidAt or its last confirmed payment)", async () => {
+    const readS = async (endOfDay: string) =>
+      (
+        await readReceivables(prisma, {
+          tenantId: tenantS,
+          now: new Date("2026-12-20T18:00:00.000Z"),
+          zone: ZONE,
+          tenantContext: null,
+          at: startOfLocalDay(endOfDay, ZONE),
+        })
+      ).rows
+        .map((r) => [num(r.invoiceId), r.balance] as const)
+        .sort((x, y) => x[0].localeCompare(y[0]));
+    // end of 11-10, before paidAt 11-15: owed as the payments leave it (S-NULL has no day to wait for: out at every date)
+    expect(await readS("2026-11-11")).toEqual([
+      ["S-IMPORT", 100],
+      ["S-MARKED", 100],
+      ["S-SHORT", 40],
+      ["S-VOID", 40],
+    ]);
+    // end of 11-30: settled on paidAt 11-15 (the void collected 12-03 never moves it); only the import, whose payment
+    // is collected 12-03, still reads owed (its payment does not count yet)
+    expect(await readS("2026-12-01")).toEqual([["S-IMPORT", 100]]);
+    expect(await readS("2026-12-04")).toEqual([]);
   });
 
   it("ruling (c): the SQL cut and collectedDayOf agree (typed 11-01, 23:30 CDT on 10-31, the DST day)", async () => {
