@@ -9,11 +9,13 @@ import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useAuth } from "@/lib/auth-context";
 import { useFollowUpWorklist } from "@/lib/api/follow-up";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
 import type { FollowUpRow } from "@routeflow/types/api/follow-up";
 import { CONTACT_NOT_RECORDED, isOwnEmailToday, recentContactLine } from "@/lib/recent-contact";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
 import { useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
+import { FollowUpLogContact } from "./follow-up-log-contact";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
 import { DisputeLine, FollowUpDispute } from "./follow-up-dispute";
 import { CollectorFilter, CollectorPicker } from "./follow-up-collector";
@@ -152,6 +154,15 @@ function ReminderButton({
   );
 }
 
+const LogContact = ({ row }: { row: Row }) => (
+  <FollowUpLogContact
+    invoiceId={row.id}
+    invoiceNumber={row.invoiceNumber}
+    customerId={row.customerId}
+    lastContact={row.lastContact}
+  />
+);
+
 export function FollowUpView({ onExit }: { onExit: () => void }) {
   const { toast } = useToast();
   const [filters, setFilter] = useUrlFilters({ lens: "", collector: "" });
@@ -163,6 +174,8 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   // Answer, Promise and Dispute chase an invoice; a disputed one is not chased (no reminders) until it is resolved.
   const canChase = isOverdueLens && !isDisputedLens;
   const { user } = useAuth();
+  // W-1351: Send reminder and Log contact are FINANCE calls; without FINANCE they are not offered (never a 403).
+  const financeOk = !useDeniedGroups().includes("FINANCE");
   const userId = user?.id ?? "anon";
   const tenantDay = useTenantToday();
   const [batch, setBatch] = React.useState(DEFAULT_BATCH);
@@ -419,9 +432,10 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     <DisputeLine dispute={row.dispute} />
                   </td>
                   <td className="space-x-2 text-right">
-                    {!isDisputedLens && !row.dispute && (
+                    {financeOk && !isDisputedLens && !row.dispute && (
                       <ReminderButton invoice={row} lastContact={row.lastContact} />
                     )}
+                    {financeOk && <LogContact row={row} />}
                     {canChase && (
                       <FollowUpAnswer
                         target={{
@@ -500,9 +514,10 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                   {row.overdue?.label ?? fmtCalendarDate(row.dueDate)}
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {!isDisputedLens && !row.dispute && (
+                  {financeOk && !isDisputedLens && !row.dispute && (
                     <ReminderButton invoice={row} lastContact={row.lastContact} />
                   )}
+                  {financeOk && <LogContact row={row} />}
                   {canChase && (
                     <FollowUpAnswer
                       target={{

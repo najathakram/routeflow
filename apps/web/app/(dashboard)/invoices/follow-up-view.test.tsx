@@ -1,7 +1,9 @@
 import * as React from "react";
 import { renderWithProviders, screen, fireEvent, within, cleanup } from "@/test-utils/render";
+import { act, waitFor } from "@testing-library/react";
 import { seedSession } from "@/test-utils/session";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
+import { apiClient } from "@/lib/api-client";
 import { FollowUpView, FOLLOW_UP_BATCH_KEY } from "./follow-up-view";
 
 /**
@@ -24,6 +26,7 @@ const mockClearPromise = jest.fn();
 const mockOpenDispute = jest.fn();
 const mockResolveDispute = jest.fn();
 const mockSetCollector = jest.fn();
+let mockDeniedGroups: string[] = [];
 let mockWorklist: { rows: unknown[]; batch: number; hasMore: boolean } = {
   rows: [],
   batch: 10,
@@ -64,6 +67,12 @@ jest.mock("@/lib/api/follow-up", () => ({
   useOpenDispute: () => ({ mutate: mockOpenDispute, isPending: false }),
   useResolveDispute: () => ({ mutate: mockResolveDispute, isPending: false }),
   useSetCollector: () => ({ mutate: mockSetCollector, isPending: false }),
+  // W-1493 PR-2: the real hook, so the POST body, the double-click guard and the refresh are what runs.
+  useLogContact: jest.requireActual("@/lib/api/follow-up").useLogContact,
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDeniedGroups,
 }));
 jest.mock("@/lib/api/users", () => ({
   ...jest.requireActual("@/lib/api/users"),
@@ -126,6 +135,7 @@ beforeEach(() => {
   mockAdvances = [];
   mockDrafts = [];
   mockUsePayments.mockClear();
+  mockDeniedGroups = [];
 });
 const wl = (id: string, customerId: string, extra: Record<string, unknown> = {}) => ({
   invoiceId: id,
@@ -794,6 +804,117 @@ describe("FollowUpView collector (W-1985)", () => {
       cleanup();
       open(null);
       expect(mockSendReminder).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+describe("FollowUpView Log contact (W-1493 PR-2)", () => {
+  const NOT_RECORDED = "It wasn't recorded as a contact. No need to send it again.";
+  let post: jest.SpyInstance;
+  beforeEach(() => {
+    jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-05T09:00:00Z"));
+    post = jest.spyOn(apiClient, "post").mockResolvedValue({ data: { id: "e1" } });
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+  });
+  afterEach(() => jest.restoreAllMocks());
+  const inRow = () => within(screen.getByRole("row", { name: /INV-a/ }));
+  const openForm = () => {
+    const view = renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    fireEvent.click(inRow().getByRole("button", { name: "Log contact for INV-a" }));
+    return view;
+  };
+  const save = () => fireEvent.click(inRow().getByRole("button", { name: "Save contact" }));
+
+  it("Log contact saves Call with No answer and a note once", async () => {
+    const { queryClient } = openForm();
+    const refresh = jest.spyOn(queryClient, "invalidateQueries");
+    fireEvent.change(inRow().getByLabelText("Result (optional)"), {
+      target: { value: "NO_ANSWER" },
+    });
+    fireEvent.change(inRow().getByLabelText("Note (optional)"), { target: { value: "Rings out" } });
+    save();
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post).toHaveBeenCalledWith("/collections/contacts", {
+      customerId: "c1",
+      invoiceId: "a",
+      channel: "CALL",
+      outcome: "NO_ANSWER",
+      note: "Rings out",
+    });
+    expect(mockToast).toHaveBeenCalledWith({ title: "Contact saved.", variant: "success" });
+    expect(refresh).toHaveBeenCalledWith({ queryKey: ["collections", "follow-up"] });
+    expect(inRow().queryByRole("button", { name: "Save contact" })).toBeNull();
+  });
+
+  it("Log contact double click posts once", async () => {
+    post.mockReturnValue(new Promise(() => {})); // never settles: the first save stays pending
+    openForm();
+    save();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    save();
+    await act(async () => {});
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("Log contact offers only No answer and Left a message as results", () => {
+    openForm();
+    const result = inRow().getByLabelText("Result (optional)") as HTMLSelectElement;
+    expect(
+      Array.from(result.options)
+        .filter((o) => o.value)
+        .map((o) => o.text),
+    ).toEqual(["No answer", "Left a message"]);
+    const how = inRow().getByLabelText("How") as HTMLSelectElement;
+    expect(Array.from(how.options).map((o) => o.text)).toEqual(["Call", "Email", "Text", "Visit"]);
+  });
+
+  it("Log contact shows a recent contact as information with no confirm", async () => {
+    mockWorklist = {
+      rows: [
+        wl("a", "c1", {
+          lastContact: { at: "2026-12-05T02:00:00Z", by: "pat", byId: "s9", channel: "CALL" },
+        }),
+      ],
+      batch: 10,
+      hasMore: false,
+    };
+    openForm();
+    expect(inRow().getByText("pat contacted this customer today (call).")).toBeTruthy();
+    save();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  });
+
+  it("a failed save says so and keeps the form open", async () => {
+    post.mockRejectedValue(new Error("boom"));
+    openForm();
+    save();
+    expect(await inRow().findByText("Couldn't save the contact. Try again.")).toBeTruthy();
+    expect(inRow().getByRole("button", { name: "Save contact" })).toBeTruthy();
+  });
+
+  it("Send reminder and Log contact are hidden when FINANCE is denied (W-1351)", () => {
+    mockDeniedGroups = ["FINANCE"];
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(screen.queryAllByRole("button", { name: /Send reminder for/ })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: /Log contact for/ })).toHaveLength(0);
+    expect(screen.getAllByRole("button", { name: "Answer for INV-a" }).length).toBeGreaterThan(0);
+  });
+
+  it("a reminder with contactLogFailed says it was sent and not recorded", () => {
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    mockSendReminder.mockClear();
+    fireEvent.click(inRow().getByRole("button", { name: "Send reminder for INV-a" }));
+    mockSendReminder.mock.calls[0][1].onSuccess({
+      success: true,
+      sentTo: "a@acme.test",
+      contactLogFailed: true,
+    });
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "Reminder sent.",
+      description: NOT_RECORDED,
+      variant: "success",
     });
   });
 });

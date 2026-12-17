@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FollowUpPage } from "@routeflow/types/api/follow-up";
+import type { CollectionOutcomeValue, ContactChannelValue } from "@routeflow/types/api/enums";
 import { apiClient } from "../api-client";
 
 /** W-1490: the Follow up worklist (read only). Omit `limit` to get the tenant's daily batch. */
@@ -25,6 +26,26 @@ export function useFollowUpWorklist(
     ],
     enabled,
     queryFn: () => apiClient.get("/collections/follow-up", { params }).then((r) => r.data),
+  });
+}
+
+/** W-1493: log a call, text or visit (POST /collections/contacts, FINANCE). Refreshes the worklist; the screen words a failure itself. */
+export function useLogContact() {
+  const qc = useQueryClient();
+  return useMutation<
+    unknown,
+    Error,
+    {
+      customerId: string;
+      invoiceId?: string;
+      channel: ContactChannelValue;
+      outcome?: CollectionOutcomeValue;
+      note?: string;
+    }
+  >({
+    mutationFn: (body) => apiClient.post("/collections/contacts", body).then((r) => r.data),
+    meta: { localErrorToast: true },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
   });
 }
 

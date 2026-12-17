@@ -195,6 +195,7 @@ import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 import { LineNote } from "@/components/LineNote";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
+import { CONTACT_NOT_RECORDED } from "@/lib/recent-contact";
 
 // ─── Credit-note relation on a payment row ─────────────────────────────────────
 // WP2 (invoices.service.ts findOne) includes `creditNote: {id, creditNoteNumber,
@@ -1200,7 +1201,7 @@ export default function InvoiceDetailPage() {
           }
           toast({
             title: "Reminder sent",
-            description: `Reminder emailed to ${res.sentTo}.`,
+            description: `Reminder emailed to ${res.sentTo}.${res.contactLogFailed ? ` ${CONTACT_NOT_RECORDED}` : ""}`,
             variant: "success",
           });
         },
