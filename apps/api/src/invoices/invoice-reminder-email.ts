@@ -1,10 +1,17 @@
-import { BadRequestException, NotFoundException } from "@nestjs/common";
-import type { Logger } from "@nestjs/common";
-import type { PrismaService } from "../prisma/prisma.service";
-import type { StorageService } from "../storage/storage.service";
-import type { EmailService } from "../email/email.service";
-import type { SystemConfigService } from "../system-config/system-config.service";
-import type { InvoicePdfService } from "./invoice-pdf.service";
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from "@nestjs/common";
+import { ContactChannel } from "@prisma/client";
+import { PrismaService } from "../prisma/prisma.service";
+import { StorageService } from "../storage/storage.service";
+import { EmailService } from "../email/email.service";
+import { SystemConfigService } from "../system-config/system-config.service";
+import { InvoicePdfService } from "./invoice-pdf.service";
+import { FollowUpService } from "../collections/follow-up.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
 import { isInternalEmail } from "../common/internal-email";
@@ -31,6 +38,8 @@ export interface ReminderEmailDeps {
   storage: StorageService;
   systemConfig: SystemConfigService;
   logger: Logger;
+  /** W-1493: called once after a delivered reminder so it counts as a contact (never on a failed send). */
+  onSent?: (customerId: string, invoiceId: string) => Promise<unknown>;
 }
 
 /**
@@ -55,9 +64,44 @@ export function resolveRecipientEmail(
   return recipientEmail;
 }
 
+/**
+ * W-1493: writes the contact after a delivered email. Returns true only when the write threw (logged as a warning):
+ * the email cannot be called back, so a log failure is a flag for the screen and never an error. Shared with the statement email.
+ */
+export async function contactLogFailedAfterSend(
+  logger: Pick<Logger, "warn">,
+  log?: () => Promise<unknown>,
+): Promise<boolean> {
+  if (!log) return false;
+  try {
+    await log();
+    return false;
+  } catch (e) {
+    logger.warn(`contact log failed: ${e instanceof Error ? e.message : String(e)}`);
+    return true;
+  }
+}
+
+/** The success body of a delivered reminder or statement email (the flag only when its contact row was not written). */
+export function sentResult(
+  sentTo: string,
+  r: { smtpFallbackReason?: string; fromAddress?: string },
+  contactLogFailed: boolean,
+) {
+  return {
+    success: true as const,
+    sentTo,
+    ...(contactLogFailed ? { contactLogFailed: true as const } : {}),
+    ...(r.smtpFallbackReason ? { warning: r.smtpFallbackReason } : {}),
+    ...(r.fromAddress ? { fromAddress: r.fromAddress } : {}),
+  };
+}
+
 /** The reminder's one invoice read. Pinned by invoice-reminder-email.unit-select.spec.ts: `product.unit` names a plain line in the "Items" count. */
 export const REMINDER_INVOICE_INCLUDE = {
-  customer: { select: { id: true, businessName: true, contactName: true, email: true } },
+  customer: {
+    select: { id: true, businessName: true, contactName: true, email: true, deletedAt: true },
+  },
   // SA-1029 A-1: the product's base word for a legacy line that never froze one (no per-item query)
   items: {
     include: {
@@ -80,6 +124,8 @@ export async function sendReminder(deps: ReminderEmailDeps, id: string, override
     include: REMINDER_INVOICE_INCLUDE,
   });
   if (!inv) throw new NotFoundException("Invoice not found");
+  // W-1110: an email cannot be called back; same rule and words as the statement email.
+  if (inv.customer?.deletedAt) throw new ConflictException("Restore the customer first");
   assertReminderIssued(inv.status); // row 318a: only SENT / VIEWED / PARTIAL / OVERDUE
   assertReminderNotOpening(inv); // IF-3c: opening balances get no reminder by default
   // SA-1124 PR-1b: driver cash at the door (exempt) can issue a flagged order's invoice; no dunning for the unreviewed price
@@ -135,12 +181,54 @@ export async function sendReminder(deps: ReminderEmailDeps, id: string, override
     });
   }
 
+  // The email is out and cannot be called back: a log failure is a flag, never an error the person retries (L-301).
+  const contactLogFailed = await contactLogFailedAfterSend(
+    deps.logger,
+    deps.onSent && (() => deps.onSent!(inv.customerId, id)),
+  );
+
   // Non-blocking: see the matching comment in sendEmail() above — Resend rescued a
   // failing tenant SMTP attempt, so tell the operator without blocking the reminder.
-  return {
-    success: true,
-    sentTo: recipientEmail,
-    ...(sendResult.smtpFallbackReason ? { warning: sendResult.smtpFallbackReason } : {}),
-    ...(sendResult.fromAddress ? { fromAddress: sendResult.fromAddress } : {}),
-  };
+  return sentResult(recipientEmail, sendResult, contactLogFailed);
+}
+
+/**
+ * W-1493: the route's reminder sender. A delivered reminder is logged as one EMAIL contact for its invoice. A separate
+ * service (as the statement's is) so `InvoicesService` takes no new dependency (size ratchet).
+ */
+@Injectable()
+export class InvoiceReminderEmailService {
+  private readonly logger = new Logger("ReminderEmail");
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly emailService: EmailService,
+    private readonly pdfService: InvoicePdfService,
+    private readonly storage: StorageService,
+    private readonly systemConfig: SystemConfigService,
+    private readonly followUp: FollowUpService,
+  ) {}
+
+  /** `userId` null = a support session (the contact is logged with no staff sender). */
+  send(id: string, overrideEmail: string | undefined, userId: string | null) {
+    return sendReminder(
+      {
+        prisma: this.prisma,
+        emailService: this.emailService,
+        pdfService: this.pdfService,
+        storage: this.storage,
+        systemConfig: this.systemConfig,
+        logger: this.logger,
+        onSent: (customerId, invoiceId) =>
+          this.followUp.logContact(userId, {
+            customerId,
+            invoiceId,
+            channel: ContactChannel.EMAIL,
+            note: "Reminder emailed",
+          }),
+      },
+      id,
+      overrideEmail,
+    );
+  }
 }

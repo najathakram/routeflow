@@ -71,7 +71,8 @@ export class FollowUpService {
     return id;
   }
 
-  async logContact(userId: string, input: LogContactInput) {
+  /** `userId` null: a send made inside a support session carries no staff sender (as the send-email route does). */
+  async logContact(userId: string | null, input: LogContactInput) {
     const tenantId = this.tenantId();
     const note = input.note ?? "";
     if (note.length > COLLECTION_NOTE_MAX)

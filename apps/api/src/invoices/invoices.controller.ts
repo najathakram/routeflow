@@ -34,6 +34,7 @@ import { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto";
 import { UpdateFromOrderApplyDto, UpdateFromOrderPreviewDto } from "./dto/update-from-order.dto";
 import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
 import { InvoicePdfService } from "./invoice-pdf.service";
+import { InvoiceReminderEmailService } from "./invoice-reminder-email";
 import {
   CreateInvoiceDto,
   RecordInvoicePaymentDto,
@@ -66,6 +67,7 @@ export class InvoicesController {
     private readonly invoicePdfService: InvoicePdfService,
     private readonly fromOrder: UpdateFromOrderService,
     private readonly customerMove: InvoiceCustomerMove,
+    private readonly reminderEmail: InvoiceReminderEmailService,
   ) {}
 
   @Post()
@@ -316,8 +318,17 @@ export class InvoicesController {
 
   /** Send a payment reminder email (does not change invoice status). */
   @Post(":id/send-reminder")
-  sendReminder(@Param("id") id: string, @Body() body: { email?: string }) {
-    return this.invoicesService.sendReminder(id, body?.email);
+  sendReminder(
+    @Param("id") id: string,
+    @Body() body: { email?: string },
+    @CurrentUser() user: JwtPayload,
+  ) {
+    // W-1493: a delivered reminder is logged as a contact; in a support session it carries no staff sender.
+    return this.reminderEmail.send(
+      id,
+      body?.email,
+      user?.impersonatedBy ? null : (user?.sub ?? null),
+    );
   }
   @Post(":id/void") void(
     @Param("id") id: string,

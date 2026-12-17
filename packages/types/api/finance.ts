@@ -89,6 +89,8 @@ export interface SendInvoiceEmailResult {
   warning?: string;
   /** The platform address the email actually went out from when `warning` is set. */
   fromAddress?: string;
+  /** W-1493: set ONLY when the email went out but writing it to the contact log failed (never an error; never retried). */
+  contactLogFailed?: true;
 }
 
 export interface SetCheckStatusDto {

@@ -110,6 +110,8 @@ export interface SendAccountStatementEmailResult {
   sentTo: string;
   warning?: string;
   fromAddress?: string;
+  /** W-1493: set ONLY when the email went out but writing it to the contact log failed. */
+  contactLogFailed?: true;
 }
 
 // ─── W-1475 (row 09): statement options, groupings and sections ─────────────────────────────────────────────────────

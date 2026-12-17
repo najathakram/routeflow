@@ -23,6 +23,8 @@ import { EntitlementsModule } from "../billing/entitlements.module";
 import { CommissionsModule } from "../sales-agents/commissions.module";
 import { NumberingModule } from "../import/numbering.module";
 import { PolicyModule } from "../policy/policy.module";
+import { CollectionsModule } from "../collections/collections.module";
+import { InvoiceReminderEmailService } from "./invoice-reminder-email";
 
 import { UpdateFromOrderService } from "./update-from-order";
 import { InvoiceCustomerMove } from "./invoice-customer-move";
@@ -45,6 +47,7 @@ import { InvoiceCustomerMove } from "./invoice-customer-move";
     // shared NumberingService.
     NumberingModule,
     PolicyModule, // W-1474 R3: the payment-method list for the staff forms
+    CollectionsModule, // W-1493: a delivered reminder is logged as a contact (it imports only PolicyModule)
   ],
   // Order matters (W-1869): InvoicesController's `GET payments/:paymentId` would take `GET payments/methods`
   // as an id, so every controller with a literal `payments/<word>` route is registered before it.
@@ -59,6 +62,7 @@ import { InvoiceCustomerMove } from "./invoice-customer-move";
     PaymentAllocationService,
     UpdateFromOrderService,
     InvoiceCustomerMove, // W-1850: POST /invoices/:id/change-customer
+    InvoiceReminderEmailService, // W-1493: POST /invoices/:id/send-reminder
   ],
   exports: [InvoicesService, InvoicePdfService, UpdateFromOrderService],
 })

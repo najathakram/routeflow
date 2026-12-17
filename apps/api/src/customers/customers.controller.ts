@@ -257,7 +257,8 @@ export class CustomersController {
     @Body() dto: SendStatementEmailDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    return this.statementEmail.send(id, dto?.email, dto, user.sub);
+    // W-1493: inside a support session the contact carries no staff sender (as the send-email route does).
+    return this.statementEmail.send(id, dto?.email, dto, user.impersonatedBy ? null : user.sub);
   }
 
   // Operator twins of the buyer statement-PDF endpoints (P5-15) — same

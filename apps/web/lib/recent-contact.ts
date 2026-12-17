@@ -1,0 +1,62 @@
+import type { FollowUpRow } from "@routeflow/types/api/follow-up";
+import type { ContactChannelValue } from "@routeflow/types/api/enums";
+import { tenantDateOf, tenantTodayIso } from "@/lib/tenant-timezone";
+
+/** W-1986: a customer contacted within this many days is warned about before another touch. */
+export const DUPLICATE_OUTREACH_DAYS = 3;
+
+/** W-1493: said (success style, never red) when an email went out but its contact row could not be written. */
+export const CONTACT_NOT_RECORDED = "It wasn't recorded as a contact. No need to send it again.";
+
+const CHANNEL_WORD: Record<ContactChannelValue, string> = {
+  CALL: "call",
+  EMAIL: "email",
+  SMS: "text",
+  VISIT: "visit",
+};
+
+/** The calendar days between two YYYY-MM-DD days. */
+const daysBetween = (from: string, to: string) =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+type Ctx = { zone?: string; today?: string; userId?: string; now?: number };
+
+/**
+ * "Pat contacted this customer 2 days ago (email)." when the contact is inside the 72 hours, else null (never
+ * contacted = no warning). The words count the tenant's calendar days (yesterday evening is "1 day ago" this morning).
+ */
+export function recentContactLine(last: FollowUpRow["lastContact"], ctx: Ctx = {}): string | null {
+  if (!last) return null;
+  const now = ctx.now ?? Date.now();
+  if (now - new Date(last.at).getTime() >= DUPLICATE_OUTREACH_DAYS * 86_400_000) return null;
+  const days = Math.max(
+    0,
+    daysBetween(
+      tenantDateOf(last.at, ctx.zone),
+      ctx.today ?? tenantTodayIso(ctx.zone, new Date(now)),
+    ),
+  );
+  const when = days === 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
+  const how = last.channel ? ` (${CHANNEL_WORD[last.channel]})` : "";
+  // No sender id at all = sent inside a support session; a sender id with no name = a user who is gone.
+  const who =
+    ctx.userId && last.byId === ctx.userId
+      ? "You"
+      : (last.by ?? (last.byId ? "Former staff" : "RouteFlow support"));
+  return `${who} contacted this customer ${when}${how}.`;
+}
+
+/**
+ * W-1493: your own email contact today about ANOTHER invoice (a batch of reminders sent this morning) is information,
+ * not a reason to confirm. The same invoice, a statement email (no invoice), anyone else's contact, an earlier day, or a
+ * call, text or visit still asks first.
+ */
+export function isOwnEmailToday(
+  last: FollowUpRow["lastContact"],
+  ctx: Ctx & { invoiceId?: string } = {},
+): boolean {
+  if (!last || !ctx.userId || last.byId !== ctx.userId || last.channel !== "EMAIL") return false;
+  if (!last.invoiceId || last.invoiceId === ctx.invoiceId) return false;
+  const now = ctx.now ?? Date.now();
+  return tenantDateOf(last.at, ctx.zone) === (ctx.today ?? tenantTodayIso(ctx.zone, new Date(now)));
+}

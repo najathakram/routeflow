@@ -222,6 +222,19 @@ describe("sendCustomerStatementEmail (SA-1078 PR-4)", () => {
     ).resolves.toMatchObject({ success: true });
   });
 
+  it("a contact-log failure after a delivered statement returns contactLogFailed: true (W-2126); absent when the log succeeds", async () => {
+    const a = arrange();
+    const broken = jest.fn().mockRejectedValue(new Error("db down"));
+    await expect(
+      sendCustomerStatementEmail({ ...a.deps, onSent: broken }, "cust-1"),
+    ).resolves.toMatchObject({ success: true, contactLogFailed: true });
+    const ok = await sendCustomerStatementEmail(
+      { ...a.deps, onSent: jest.fn().mockResolvedValue({}) },
+      "cust-1",
+    );
+    expect(ok).not.toHaveProperty("contactLogFailed");
+  });
+
   it("W-1986: the service logs an EMAIL contact 'Statement emailed' as the sending user, in the customer's tenant path", async () => {
     const a = arrange();
     const logContact = jest.fn().mockResolvedValue({});
