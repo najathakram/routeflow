@@ -80,9 +80,9 @@ export class AuthController {
     private readonly staffHandoff: StaffHandoffService,
     private readonly appleOAuth: AppleOAuthService,
   ) {
-    this.webUrl = AuthController.normalizeOrigin(
-      configService.get<string>("WEB_URL") || "http://localhost:3001",
-    );
+    const rawWebUrl = configService.get<string>("WEB_URL") || "http://localhost:3001";
+    // WEB_URL is the one origin that always exists, so it keeps its raw value when unparseable.
+    this.webUrl = AuthController.normalizeOrigin(rawWebUrl) ?? rawWebUrl;
     // SA-132: `||` (not `??`) so a blank MOBILE_WEB_URL="" (the .env.example
     // default) is treated the same as unset, not as a configured empty origin.
     const rawMobileWebUrl = configService.get<string>("MOBILE_WEB_URL") || undefined;
@@ -112,14 +112,16 @@ export class AuthController {
    * `return_origin` candidate itself — `resolveReturnOrigin` keeps an exact
    * `===` there, so a candidate with a trailing slash, different case, or a
    * userinfo/downgrade trick is still rejected rather than leniently matched.
-   * Falls back to the raw value if it isn't a parseable absolute URL, so a
-   * malformed env var can never crash boot.
+   * Returns undefined (value dropped, a warning logged) if it isn't a parseable
+   * absolute URL, so a malformed env var can never crash boot nor be matched as
+   * an allowed origin.
    */
-  private static normalizeOrigin(url: string): string {
+  private static normalizeOrigin(url: string): string | undefined {
     try {
       return new URL(url).origin;
     } catch {
-      return url;
+      console.warn("[GoogleAuth] A configured origin is not a valid URL and was ignored.");
+      return undefined;
     }
   }
 

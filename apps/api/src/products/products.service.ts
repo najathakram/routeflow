@@ -530,6 +530,7 @@ export class ProductsService {
             : synthesizeLegacyBarcodes({ barcode: p.barcode, unitsPerBox: p.unitsPerBox });
         return {
           ...p,
+          imageKeys: signableImageKeys(p.id, p.imageKeys),
           parent: tenantSafeParentView(p.parent, readTenantId),
           thumbnailUrl,
           barcodes,
