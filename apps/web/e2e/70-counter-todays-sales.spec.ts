@@ -23,11 +23,8 @@ let before: FulfilmentSnapshot | null = null;
 const target = () => localTarget(apiBase(BASE));
 
 // A deployed tenant has counter sales off and this spec never writes there, so there is no sheet to test.
-test.skip(
-  // tamper-ok: counter is off on a deployed tenant; skips with a reason
-  !LOCAL,
-  "counter sales are off on a deployed tenant; this spec only turns them on for a local target",
-);
+const NOT_LOCAL = "counter sales are off on a deployed tenant; only a local target turns them on";
+test.skip(!LOCAL, NOT_LOCAL); // tamper-ok: counter is off on a deployed tenant; skips with a reason
 
 test.beforeAll(async () => {
   if (!LOCAL) return;
