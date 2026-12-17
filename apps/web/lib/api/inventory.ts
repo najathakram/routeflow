@@ -11,6 +11,7 @@ import type {
   ChargeRow,
   ProductCountRequest,
   ProductCountResult,
+  PurchaseOrderLineNoteInput,
   PurchaseOrderPdfResponse,
   RecomputeCostsResult,
   SendPurchaseOrderRequest,
@@ -487,6 +488,8 @@ export interface UpdatePurchaseOrderInput {
   expectedDate?: string | null;
   notes?: string | null;
   items?: UpdatePurchaseOrderItemInput[];
+  /** W-1484: internal line notes, the ONLY writer of one (never inside `items`); header-class, no re-apply question. */
+  lineNotes?: PurchaseOrderLineNoteInput[];
   /**
    * Required by the API when `items` (or the supplier) changes a PARTIAL/RECEIVED order:
    * `true` restates the COST (and supplier) of what was already received in stock and

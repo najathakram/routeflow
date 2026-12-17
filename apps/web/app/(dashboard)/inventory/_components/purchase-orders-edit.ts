@@ -5,6 +5,7 @@ import {
   normalizeBoxesPieces,
   roundUnitCost,
 } from "@routeflow/pricing";
+import type { PurchaseOrderLineNoteInput } from "@routeflow/types";
 import type { UpdatePurchaseOrderItemInput } from "@/lib/api/inventory";
 import {
   resolvePOLine,
@@ -45,6 +46,8 @@ export interface EditLine extends POLineItem {
   packSize?: number | null;
   /** The stored line's own unit name; read-only here (the save never sends it). */
   unitLabel?: string | null;
+  /** W-1484: undefined = the note is closed (none stored); a string = its input is open. */
+  note?: string;
 }
 
 export const emptyEditLine = (): EditLine => ({
@@ -72,6 +75,7 @@ export function toEditLine(item: POItem, livePack: number): EditLine {
     sku: item.sku ?? null,
     packSize: item.packSize ?? null,
     unitLabel: item.unitLabel ?? null,
+    note: item.note || undefined,
     stored: storedRowOf(item),
   };
   if (unitsPerBox > 1) {
@@ -161,6 +165,23 @@ export function buildUpdateItems(
         ...(l.id ? { sku: l.sku ?? null, packSize: l.packSize ?? null } : {}),
       };
     });
+}
+
+/**
+ * W-1484: the `lineNotes` of a save: each kept line with an id whose trimmed note differs from the stored one. A
+ * cleared note goes as `note: null` (the key is always sent). Notes are not money: they never count as a line change.
+ */
+export function lineNotesOf(
+  po: { items: POItem[] },
+  lines: EditLine[],
+): PurchaseOrderLineNoteInput[] {
+  const was = new Map(po.items.map((i) => [i.id, i.note ?? ""]));
+  return lines.flatMap((l) => {
+    const note = l.note?.trim();
+    return l.id && note !== undefined && note !== was.get(l.id)
+      ? [{ id: l.id, note: note || null }]
+      : [];
+  });
 }
 
 /** A stored line's row as the kept-line rule reads it (W-1756). */

@@ -5,6 +5,7 @@ import {
   isEditable,
   isReceived,
   linesChanged,
+  lineNotesOf,
   toEditLine,
   validateEditLines,
 } from "./purchase-orders-edit";
@@ -320,5 +321,58 @@ describe("W-1756: an untouched loose-piece case line is the stored row, in the s
   it("a different product on the same line id is not the stored row: built from the shown figure", () => {
     const line = { ...toEditLine(stored, 3), productId: "p2", boxes: "1001", pieces: "0" };
     expect(resolvePOLineAmounts(line, 3).totalCost).toBe(10007.5);
+  });
+});
+
+// W-1484: a line note is not money. It rides its own lineNotes writer and never counts as a line change.
+describe("W-1484: line notes", () => {
+  const stored = item({ id: "l1", note: "check dates" });
+  const none = item({ id: "l2", productId: "p2" });
+  const order = { items: [stored, none] };
+  const toLines = () => [toEditLine(stored, 0), toEditLine(none, 0)];
+
+  it("toEditLine carries the stored note", () => {
+    expect(toEditLine(stored, 0).note).toBe("check dates");
+    expect(toEditLine(none, 0).note).toBeUndefined();
+  });
+
+  it("lineNotesOf sends only kept lines with an id whose note changed", () => {
+    const [a, b] = toLines();
+    expect(lineNotesOf(order, [a, b])).toEqual([]);
+    // trimmed it is the stored note; blank is the stored null; a new line has no id
+    const same = [
+      { ...a, note: " check dates " },
+      { ...b, note: "  " },
+      { ...emptyEditLine(), note: "x" },
+    ];
+    expect(lineNotesOf(order, same)).toEqual([]);
+    expect(
+      lineNotesOf(order, [
+        { ...a, note: "call first" },
+        { ...b, note: "new" },
+      ]),
+    ).toEqual([
+      { id: "l1", note: "call first" },
+      { id: "l2", note: "new" },
+    ]);
+    // a removed line is simply not in the form's lines
+    expect(lineNotesOf(order, [{ ...b, note: "new" }])).toEqual([{ id: "l2", note: "new" }]);
+  });
+
+  it("a cleared note is sent as an explicit null, never by leaving the key out", () => {
+    const [a] = toLines();
+    const out = lineNotesOf(order, [{ ...a, note: "" }]);
+    expect(out).toEqual([{ id: "l1", note: null }]);
+    expect(Object.keys(out[0])).toContain("note");
+  });
+
+  it("a note-only change is not a line change", () => {
+    const lines = toLines().map((l) => ({ ...l, note: "something else" }));
+    expect(
+      linesChanged(
+        order,
+        buildUpdateItems(lines, () => 0),
+      ),
+    ).toBe(false);
   });
 });

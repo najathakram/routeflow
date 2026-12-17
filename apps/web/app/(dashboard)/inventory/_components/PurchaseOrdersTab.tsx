@@ -381,6 +381,7 @@ export function PurchaseOrdersTab({
                         <button
                           onClick={() => toggleExpand(po.id)}
                           title="View details"
+                          aria-label={`View details for ${po.poNumber}`}
                           className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy"
                         >
                           <Eye className="h-4 w-4" />
@@ -389,6 +390,7 @@ export function PurchaseOrdersTab({
                           <button
                             onClick={() => setEditPO(po)}
                             title="Edit"
+                            aria-label={`Edit ${po.poNumber}`}
                             className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy"
                           >
                             <Pencil className="h-4 w-4" />
