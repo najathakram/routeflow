@@ -57,7 +57,7 @@ const config = defineConfig({
   expect: { timeout: 15_000 }, // 15 s per assertion
 
   reporter: [
-    ["list"],
+    [process.env.E2E_REPORTER === "line" ? "line" : "list"], // the nightly sets line: errors print as they happen
     ["html", { outputFolder: "playwright-report", open: "never" }],
     // Machine-readable results for scripts/campaign-check.mjs (the bug-register
     // campaign's gate reads passed/skipped per REG-B### title). Path is relative

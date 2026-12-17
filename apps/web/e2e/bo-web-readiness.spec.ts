@@ -15,6 +15,9 @@
  */
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { mockOverviewReads, mockUnmockedBackoffice } from "./helpers/bo-api-mocks";
+import { HAS_SUPER_ADMIN_CREDS } from "./helpers/constants";
+
+test.skip(!HAS_SUPER_ADMIN_CREDS, "PLAYWRIGHT_SA_USERNAME / PLAYWRIGHT_SA_PASSWORD not set"); // tamper-ok: SA-only spec, same guard as its siblings
 
 function baseUrl(): string {
   const value = process.env.PLAYWRIGHT_BASE_URL;
