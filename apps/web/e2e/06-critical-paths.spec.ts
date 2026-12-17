@@ -17,7 +17,7 @@
 
 import { test, expect } from "@playwright/test";
 import { setTenantCookie } from "./helpers/auth";
-import { TENANT_SLUG } from "./helpers/constants";
+import { TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 
 // Matches a properly-formatted monetary amount: $1,234.56 or $0.00
 const MONEY_RE = /^\$[\d,]+\.\d{2}$/;
@@ -448,6 +448,7 @@ test.describe("Critical Paths — Money Math & Core Integrity", () => {
     page,
     request,
   }) => {
+    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
     await page.goto("/invoices");
     const token = await page.evaluate(
       () => localStorage.getItem("rf:op:accessToken") || localStorage.getItem("accessToken") || "",

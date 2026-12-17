@@ -41,7 +41,7 @@
 
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 import { setTenantCookie } from "./helpers/auth";
-import { TENANT_SLUG } from "./helpers/constants";
+import { TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { apiBase, operatorAccessToken } from "./helpers/api";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "https://routeflowweb-production.up.railway.app";
@@ -292,6 +292,7 @@ async function createCaseOrder(page: Page, request: APIRequestContext) {
 }
 
 test.describe("Units v1 — order → edit → invoice lane (#2233 / SA-390)", () => {
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
   // Serial: every test sets and restores the same product's tier ladder.
   test.describe.configure({ mode: "serial" });
   let saved: SavedLadder | null = null;

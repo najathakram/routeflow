@@ -50,6 +50,18 @@ export const CREDENTIALS = {
 export const HAS_SUPER_ADMIN_CREDS =
   CREDENTIALS.superAdmin.username.length > 0 && CREDENTIALS.superAdmin.password.length > 0;
 
+/**
+ * False only when global.setup skipped the seed: a CI run with neither E2E_SEED_DATABASE_URL nor DATABASE_URL
+ * (the nightly against production). Fixture-dependent specs skip with SEED_SKIP_REASON then. Local and PR CI
+ * runs have a DB URL (or no CI flag), so they are unchanged. Mirrors the check in setup/global.setup.ts.
+ */
+export const HAS_E2E_SEED =
+  process.env.SKIP_E2E_SEED === "true" || // the operator says the tenant is already seeded
+  process.env.CI !== "true" ||
+  [process.env.E2E_SEED_DATABASE_URL, process.env.DATABASE_URL].some((v) => !!v && v.trim() !== "");
+export const SEED_SKIP_REASON =
+  "e2e seed did not run (no E2E_SEED_DATABASE_URL in CI): fixture rows are missing";
+
 // A unique-enough email for the buyer register test (timestamp suffix)
 export function uniqueBuyerEmail(): string {
   return `e2e_buyer_${Date.now()}@example.com`;

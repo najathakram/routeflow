@@ -137,6 +137,10 @@ jobs:
           # The app suite; the marketing projects run in e2e-marketing-nightly.yml (pinned in e2e-suites.test.mjs).
           E2E_SUITE: app
           E2E_WORKERS: "2" # lib/e2e-run-options.ts
+          # No retries on the nightly: the 2026-12-17 run spent 83% of its worker time re-running broken tests.
+          E2E_RETRIES: "0"
+          # Print each failure as it happens (the list reporter only prints errors in the end summary, lost on a cancel).
+          E2E_REPORTER: line
           PLAYWRIGHT_BASE_URL: ${{ env.WEB_URL }}
           PLAYWRIGHT_TENANT_SLUG: ${{ secrets.PLAYWRIGHT_TENANT_SLUG || 'e2e-routeflow' }}
           # Optional — when set, global.setup re-seeds `e2e-routeflow` (failure

@@ -21,7 +21,7 @@
 
 import { test, expect, type Page, type Locator } from "@playwright/test";
 import { setTenantCookie } from "./helpers/auth";
-import { TENANT_SLUG } from "./helpers/constants";
+import { TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { apiBase, operatorAccessToken } from "./helpers/api";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "https://routeflowweb-production.up.railway.app";
@@ -32,6 +32,7 @@ const MISSING_FIXTURE =
   "seeds one (B566); run it, then re-run.";
 
 test.describe("Operator — Boxed order entry (WP2-13)", () => {
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
   // Escaping a started order (customer selected) auto-parks a real draft on
   // the tenant — same mechanism 08-create-order-escape.spec.ts's afterEach
   // cleans up. Capture the id from the builder's POST /drafts and delete it,

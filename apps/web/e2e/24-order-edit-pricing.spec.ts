@@ -51,7 +51,7 @@
 
 import { test, expect, type Page } from "@playwright/test";
 import { setTenantCookie } from "./helpers/auth";
-import { TENANT_SLUG } from "./helpers/constants";
+import { TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { apiBase, operatorAccessToken } from "./helpers/api";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "https://routeflowweb-production.up.railway.app";
@@ -66,6 +66,7 @@ async function apiHeaders(
 }
 
 test.describe("Order-edit pricing readiness (F06)", () => {
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
   test.beforeEach(async ({ context }) => {
     await setTenantCookie(context, BASE);
   });

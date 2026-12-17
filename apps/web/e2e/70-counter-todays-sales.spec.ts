@@ -22,6 +22,12 @@ const LOCAL = isLocalOnlyLane(process.env);
 let before: FulfilmentSnapshot | null = null;
 const target = () => localTarget(apiBase(BASE));
 
+// A deployed tenant has counter sales off and this spec never writes there, so there is no sheet to test.
+test.skip(
+  !LOCAL,
+  "counter sales are off on a deployed tenant; this spec only turns them on for a local target",
+);
+
 test.beforeAll(async () => {
   if (!LOCAL) return;
   before = await snapshotFulfilmentConfig(target());
