@@ -12,7 +12,7 @@
 - `apps/api/src/collections/dto/dispute.dto.ts`: `OpenDisputeDto`, `ResolveDisputeDto`
 - `apps/api/src/collections/dto/follow-up-list.dto.ts`: `FollowUpListDto`
 - `apps/api/src/collections/dto/promise.dto.ts`: `RecordPromiseDto`
-- `apps/api/src/collections/follow-up-worklist.ts`: `followUpOrder(rows)`, `MAX_FOLLOW_UP_PAGE`, `{FollowUpRow, FollowUpPage}`, `followUpWorklist(deps, tenantId, opts)`
+- `apps/api/src/collections/follow-up-worklist.ts`: `followUpOrder(rows)`, `MAX_FOLLOW_UP_PAGE`, `{FollowUpRow, FollowUpPage}`, `SUPPORT_SENDER`, `lastContactsOf(db, tenantId, customerIds)`, `followUpWorklist(deps, tenantId, opts)`
 - `apps/api/src/collections/follow-up.controller.ts`: `FollowUpController{list(query, user), recordPromise(dto, user), clearPromise(invoiceId, user), openDispute(dto, user), resolveDispute(invoiceId, dto, user), setCollector(customerId, dto, user)}`
   - routes: `GET /collections/follow-up list`, `POST /collections/promises recordPromise`, `DELETE /collections/promises/:invoiceId clearPromise`, `POST /collections/disputes openDispute`, `POST /collections/disputes/:invoiceId/resolve resolveDispute`, `PUT /collections/customers/:customerId/collector setCollector`
 - `apps/api/src/collections/follow-up.service.ts`: `COLLECTION_NOTE_MAX`, `CONTACT_CHANNELS`, `CONTACT_OUTCOMES`, `DEFAULT_CONTACT_PAGE`, `DISPUTE_TEXT_MAX`, `promiseLatestDay(today)`, `interface LogContactInput`, `interface RecordPromiseInput`, `interface ContactListInput`, `FollowUpService{logContact(userId, input), recordPromise(userId, input, today), clearPromise(userId, invoiceId), openDispute(userId, input), resolveDispute(userId, invoiceId, note), setCollector(userId, customerId, collectorUserId), list(input)}`
