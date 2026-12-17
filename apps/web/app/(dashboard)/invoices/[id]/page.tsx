@@ -115,6 +115,7 @@ import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
+import type { PaymentVoidClientReason } from "@routeflow/types";
 import { unvoidAmendedPeriodNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
@@ -161,6 +162,7 @@ import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
+import { voidReasonRequiredCopy } from "@/lib/void-reason-required";
 import { payEditCopy } from "@/lib/payment-changed-copy";
 import {
   writtenOffBannerCopy,
@@ -1407,10 +1409,10 @@ export default function InvoiceDetailPage() {
     );
   };
 
-  const handleDeletePayment = () => {
+  const handleDeletePayment = (reason?: PaymentVoidClientReason) => {
     if (!deletingPayment) return;
     deletePayment.mutate(
-      { invoiceId: invoice.id, paymentId: deletingPayment.id },
+      { invoiceId: invoice.id, paymentId: deletingPayment.id, reason },
       {
         onSuccess: () => {
           setDeletingPayment(null);
@@ -1419,7 +1421,7 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           ownedErrorToast(toast, err, () => ({
             title: "Couldn't void this payment",
-            description: dayClosedCopy(err) ?? genericToastCopy(err),
+            description: voidReasonRequiredCopy(err) ?? dayClosedCopy(err) ?? genericToastCopy(err),
             variant: "error",
           }));
         },
@@ -2618,7 +2620,8 @@ export default function InvoiceDetailPage() {
         isOpen={!!deletingPayment}
         onClose={() => setDeletingPayment(null)}
         onConfirm={handleDeletePayment}
-        amount={Number(deletingPayment?.amount ?? 0)}
+        payment={deletingPayment}
+        invoiceId={id}
         isPending={deletePayment.isPending}
       />
 
