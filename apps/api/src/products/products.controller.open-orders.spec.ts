@@ -57,10 +57,11 @@ describe("ProductOpenOrdersService", () => {
     customer: { id: customerId, businessName: name },
     lineItems: lines,
   });
+  // A box-split line by default (qty is pieces); the box-unaware cases override `boxes: null`.
   const ln = (id: string, qty: number, over: any = {}) => ({
     id,
     qty,
-    boxes: null,
+    boxes: 0,
     pieces: null,
     unitsPerBox: 12,
     unitLabel: null,
@@ -71,7 +72,7 @@ describe("ProductOpenOrdersService", () => {
 
   beforeEach(async () => {
     prisma = createMockPrisma();
-    prisma.product.findFirst.mockResolvedValue({ id: "p1" });
+    prisma.product.findFirst.mockResolvedValue({ id: "p1", unitsPerBox: 12 });
     prisma.invoice.findMany.mockResolvedValue([]);
     prisma.order.findMany.mockResolvedValue([]);
     const mod = await Test.createTestingModule({
@@ -171,6 +172,55 @@ describe("ProductOpenOrdersService", () => {
       }),
     );
     expect(res.lines[0].orderDate).toBe("2026-10-10T00:00:00.000Z");
+  });
+
+  describe("B1521 units: every figure is in pieces", () => {
+    const unaware = (id: string, qty: number, over: any = {}) =>
+      ln(id, qty, { boxes: null, unitsPerBox: null, ...over });
+    const one = async (lines: any[], status = OrderStatus.PENDING) => {
+      prisma.order.findMany.mockResolvedValue([ord("o1", "c1", "Acme Foods", status, lines)]);
+      return service.getOpenOrders("p1", 200);
+    };
+
+    it("box-unaware line counts pack pieces", async () => {
+      const res = await one([unaware("l1", 5)]);
+      expect(res.summary.totalQty).toBe(60);
+      expect(res.lines[0]).toEqual(
+        expect.objectContaining({
+          qty: 60,
+          remainingQty: 60,
+          boxes: 5,
+          pieces: 0,
+          unitsPerBox: 12,
+        }),
+      );
+    });
+
+    it("snapshot pack on a box-unaware line beats the live pack", async () => {
+      prisma.product.findFirst.mockResolvedValue({ id: "p1", unitsPerBox: 10 });
+      const res = await one([unaware("l1", 5, { unitsPerBox: 12 })]);
+      expect(res.summary.totalQty).toBe(60);
+    });
+
+    it("mixed box-split and box-unaware total", async () => {
+      const res = await one([ln("l1", 24), unaware("l2", 5)]);
+      expect(res.summary.totalQty).toBe(84);
+    });
+
+    it("part-delivered box-unaware line", async () => {
+      const res = await one(
+        [unaware("l1", 5, { deliveredQty: 2 })],
+        OrderStatus.PARTIALLY_DELIVERED,
+      );
+      expect(res.lines[0].remainingQty).toBe(36);
+      expect(res.summary.totalQty).toBe(36);
+    });
+
+    it("Units and split lines are not multiplied", async () => {
+      const res = await one([unaware("l1", 2.5, { unitLabel: "kg" }), ln("l2", 30)]);
+      expect(res.lines.map((l) => l.remainingQty).sort((a, b) => a - b)).toEqual([2.5, 30]);
+      expect(res.summary.totalQty).toBe(32.5);
+    });
   });
 
   it("truncated is true past the cap and the lines are cut to the cap", async () => {
