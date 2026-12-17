@@ -11,7 +11,6 @@ import {
   Upload,
   CheckCircle2,
   Bell,
-  Pencil,
   ToggleLeft,
   ToggleRight,
   Copy,
@@ -59,6 +58,7 @@ import {
   cn,
 } from "@routeflow/ui/web";
 import { useToast } from "@routeflow/ui/web";
+import { UserRowActions } from "./_components/UserRowActions";
 import { usePageTitle } from "@/lib/page-title-context";
 import {
   useUsers,
@@ -1063,39 +1063,14 @@ function UserManagementTab() {
                       year: "numeric",
                     })}
                   </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-1 justify-end">
-                      {(isAdmin || user.id === viewer?.id) && (
-                        <button
-                          title="Edit user"
-                          onClick={() => setEditingUser(user)}
-                          className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                      )}
-                      {/* SA #3412: no Deactivate on your own row (the API refuses it too) */}
-                      {isAdmin && user.id !== viewer?.id && (
-                        <button
-                          title={user.status === "ACTIVE" ? "Deactivate" : "Activate"}
-                          onClick={() => toggleStatus(user)}
-                          disabled={changeStatus.isPending}
-                          className={cn(
-                            "rounded p-1.5 transition-colors disabled:opacity-50",
-                            user.status === "ACTIVE"
-                              ? "text-success hover:bg-success-bg"
-                              : "text-navy/30 hover:bg-surface-raised hover:text-navy",
-                          )}
-                        >
-                          {user.status === "ACTIVE" ? (
-                            <ToggleRight className="h-4 w-4" />
-                          ) : (
-                            <ToggleLeft className="h-4 w-4" />
-                          )}
-                        </button>
-                      )}
-                    </div>
-                  </td>
+                  <UserRowActions
+                    user={user}
+                    viewerId={viewer?.id}
+                    isAdmin={isAdmin}
+                    statusPending={changeStatus.isPending}
+                    onEdit={setEditingUser}
+                    onToggleStatus={toggleStatus}
+                  />
                 </tr>
               ))
             )}
