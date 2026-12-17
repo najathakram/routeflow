@@ -486,12 +486,14 @@ describe("CreatePOModal", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it("the line table sits in a sideways-scrolling, keyboard-reachable region with a phone hint", () => {
+  it("the line table sits in the shared ScrollShadow scroller with a phone hint", () => {
     render(<CreatePOModal suppliers={[supplier]} products={products} onClose={jest.fn()} />);
-    const region = screen.getByRole("region", { name: "Order lines" });
-    expect(region.className).toMatch(/overflow-x-auto/);
-    expect(region).toHaveAttribute("tabindex", "0");
-    expect(region.querySelector("table")?.className).toMatch(/min-w-\[640px\]/);
+    const scroller = screen.getByTestId("po-lines-scroll");
+    expect(scroller.className).toMatch(/overflow-x-auto/);
+    expect(scroller.querySelector("table")?.className).toMatch(/min-w-\[640px\]/);
+    expect(scroller.parentElement?.querySelector("[data-scroll-hint='right']")).not.toBeNull();
+    // it is a tab stop only while it overflows (jsdom has no layout, so it does not here)
+    expect(scroller).not.toHaveAttribute("tabindex");
     expect(screen.getByText(/Swipe the table sideways/)).toBeInTheDocument();
   });
 

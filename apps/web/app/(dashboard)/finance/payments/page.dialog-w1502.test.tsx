@@ -80,7 +80,7 @@ describe("Record payment dialog (W-1502)", () => {
     open();
     expect(screen.getByLabelText("Search customers")).toHaveFocus();
     fireEvent.click(screen.getByRole("button", { name: "More details" }));
-    expect(screen.getByLabelText("Search customers")).toBeInTheDocument();
+    expect(screen.getByLabelText("Search customers")).toHaveFocus(); // the toggle moves no focus
   });
 
   it("a click outside the dialog keeps a half-filled payment open", () => {

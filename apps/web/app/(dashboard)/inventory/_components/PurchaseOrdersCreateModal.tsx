@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Plus, X } from "lucide-react";
-import { Button, Modal, useToast } from "@routeflow/ui/web";
+import { Button, Modal, ScrollShadow, useToast } from "@routeflow/ui/web";
 import { formatMoney } from "@/lib/format";
 import { useCreatePurchaseOrder, useStockPositions } from "@/lib/api/inventory";
 import { POLineStock } from "./POLineStock";
@@ -241,12 +241,12 @@ export function CreatePOModal({
             <p className="text-xs text-navy/70 md:hidden">
               Swipe the table sideways to see cost and totals.
             </p>
-            <div
-              role="region"
-              aria-label="Order lines"
-              data-testid="po-lines-scroll"
-              tabIndex={0}
-              className="overflow-x-auto rounded-lg border border-surface-border focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            <ScrollShadow
+              className="rounded-lg border border-surface-border"
+              scrollLabel="Order lines"
+              scrollerProps={
+                { "data-testid": "po-lines-scroll" } as React.HTMLAttributes<HTMLDivElement>
+              }
             >
               <table className="min-w-[640px] w-full text-sm">
                 <thead className="bg-surface-raised text-xs text-navy/70">
@@ -400,7 +400,7 @@ export function CreatePOModal({
                   </tr>
                 </tfoot>
               </table>
-            </div>
+            </ScrollShadow>
           </div>
 
           <div>
