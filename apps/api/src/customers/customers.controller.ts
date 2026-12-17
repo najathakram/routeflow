@@ -47,6 +47,7 @@ import { CreateAddressDto } from "./dto/create-address.dto";
 import { UpdateAddressDto } from "./dto/update-address.dto";
 import { ListCustomersDto } from "./dto/list-customers.dto";
 import { UpsertCustomerPriceDto } from "./dto/customer-price.dto";
+import { CreateContactPersonDto, UpdateContactPersonDto } from "./dto/contact-person.dto";
 import { CreateAdvancePaymentDto, ApplyAdvancePaymentDto } from "./dto/advance-payment.dto";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
@@ -416,13 +417,17 @@ export class CustomersController {
 
   @Post(":id/contacts")
   @Roles(UserRole.OPERATOR)
-  addContact(@Param("id") id: string, @Body() dto: any) {
+  addContact(@Param("id") id: string, @Body() dto: CreateContactPersonDto) {
     return this.customersService.addContactPerson(id, dto);
   }
 
   @Patch(":id/contacts/:cid")
   @Roles(UserRole.OPERATOR)
-  updateContact(@Param("id") id: string, @Param("cid") cid: string, @Body() dto: any) {
+  updateContact(
+    @Param("id") id: string,
+    @Param("cid") cid: string,
+    @Body() dto: UpdateContactPersonDto,
+  ) {
     return this.customersService.updateContactPerson(id, cid, dto);
   }
 

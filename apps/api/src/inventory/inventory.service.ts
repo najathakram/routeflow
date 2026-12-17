@@ -3311,7 +3311,7 @@ export class InventoryService {
     });
   }
 
-  async setReorderPoint(productId: string, reorderPoint: number, reorderQty: number) {
+  async setReorderPoint(productId: string, reorderPoint?: number, reorderQty?: number) {
     // B1238: an id that does not resolve in the caller's catalog is a 404, not a raw Prisma error.
     const exists = await this.prisma
       .forTenant()

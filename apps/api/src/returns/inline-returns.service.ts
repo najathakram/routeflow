@@ -1368,7 +1368,11 @@ export class InlineReturnsService {
       },
     });
     if (linked.count === 0) {
-      throw new ConflictException("Return changed state during credit issue — retry");
+      // B765: the message stays byte for byte (the mobile queue still matches its suffix); the code is the new machine key.
+      throw new ConflictException({
+        code: API_ERROR_CODES.INLINE_RETURN_STATE_RACE_RETRY,
+        message: "Return changed state during credit issue — retry",
+      });
     }
 
     // §2.1/§6.3: the one explicit, SYSTEM-OWNED intent on the carrying order.

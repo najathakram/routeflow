@@ -240,6 +240,7 @@ module.exports = {
     INLINE_RETURN_PACK_CONFLICT: "INLINE_RETURN_PACK_CONFLICT",
     INLINE_RETURN_PACK_UNKNOWN: "INLINE_RETURN_PACK_UNKNOWN",
     INLINE_RETURN_USE_INLINE_ENDPOINTS: "INLINE_RETURN_USE_INLINE_ENDPOINTS",
+    INLINE_RETURN_STATE_RACE_RETRY: "INLINE_RETURN_STATE_RACE_RETRY",
     /** SA-740: a walk-in return names the sale it is from (the quote requires it; the capture defaults to the carrying order). 400. */
     SOURCE_SALE_REQUIRED: "SOURCE_SALE_REQUIRED",
     /** SA-740: the named source sale is not this customer's counter sale or delivered order in this tenant (or is cancelled). 400. */

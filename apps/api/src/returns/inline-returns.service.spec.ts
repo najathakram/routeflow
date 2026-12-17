@@ -1275,9 +1275,10 @@ describe("InlineReturnsService", () => {
     // FOR-UPDATE re-read and its own updateMany — the guarded link matches 0 rows.
     prisma.return.updateMany.mockResolvedValue({ count: 0 });
 
-    await expect(service.capture(CAPTURE_DTO as any, OPERATOR)).rejects.toThrow(
-      "Return changed state during credit issue — retry",
-    );
+    const err: any = await service.capture(CAPTURE_DTO as any, OPERATOR).catch((e) => e);
+    expect(err.message).toBe("Return changed state during credit issue — retry");
+    // W-2258 (#1742 / B765): the same 409 now carries a machine code, so a client no longer needs the message suffix.
+    expect(err.getResponse()).toMatchObject({ code: "INLINE_RETURN_STATE_RACE_RETRY" });
     expect(creditNotes.mintStandaloneInTx).toHaveBeenCalled();
   });
 
