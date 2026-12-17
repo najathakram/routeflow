@@ -101,6 +101,23 @@ function undoOfOf(raw: unknown): string | null {
   return v;
 }
 
+/**
+ * W-1501 `expected` on the body: the menu the caller read before it saved. Absent is null (today's behaviour); present
+ * must be a layout (else 400). Read through the tolerant reader so it compares like the stored value.
+ */
+function expectedOf(raw: unknown): NavLayout | null {
+  if (!raw || typeof raw !== "object" || !("expected" in raw)) return null;
+  const v = (raw as { expected: unknown }).expected;
+  if (!shapeOf(v)) throw new BadRequestException("expected must be a menu layout");
+  return parseNavLayoutSettings(JSON.stringify(v));
+}
+
+/** A missing preset and `classic` are the same menu. */
+const withoutClassic = (l: NavLayout): NavLayout => {
+  const { preset, ...rest } = l;
+  return preset && preset !== "classic" ? l : rest;
+};
+
 // ── W-1499 S1 (item 34 S1): the ONE writer of the layout, audited ─────────────────────────────────────────
 // The PATCH and (later) the W-1501 presets both call this, so the shape check and the audit row never fork.
 
@@ -175,6 +192,14 @@ async function writeNavLayoutLocked(
     }
   }
   const before = parseNavLayoutSettings(await deps.svc.get(NAV_LAYOUT_CONFIG_KEY));
+  const expected = expectedOf(raw);
+  // W-1501 C6: a caller that names the menu it read gets a 409 when the stored menu moved since (checked under the lock).
+  if (expected && !sameMenu(withoutClassic(expected), withoutClassic(before))) {
+    throw new ConflictException({
+      code: API_ERROR_CODES.NAV_LAYOUT_CHANGED,
+      message: "The menu changed since you opened this page. Reload to see the latest.",
+    });
+  }
   const stored = JSON.stringify(layout);
   await deps.svc.set(NAV_LAYOUT_CONFIG_KEY, stored, "customer");
   const after = parseNavLayoutSettings(stored);

@@ -29,7 +29,8 @@ export function useUpdateNavLayout() {
   const qc = useQueryClient();
   return useMutation({
     meta: { localErrorToast: true },
-    mutationFn: (layout: NavLayout & { undoOf?: string }) =>
+    // `expected` (W-1501): the menu the caller read; the server answers 409 NAV_LAYOUT_CHANGED if it moved since.
+    mutationFn: (layout: NavLayout & { undoOf?: string; expected?: NavLayout }) =>
       apiClient.patch("/settings/nav-layout", layout).then((r) => r.data as NavLayout),
     onSuccess: (saved) => {
       qc.setQueryData(["settings"], (old: Record<string, unknown> | undefined) =>
