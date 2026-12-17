@@ -197,6 +197,7 @@ import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 import { LineNote } from "@/components/LineNote";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
 import { useInvoiceCc } from "@/lib/api/invoice-cc"; // IF-8b
+import { CONTACT_NOT_RECORDED } from "@/lib/recent-contact";
 
 // ─── Credit-note relation on a payment row ─────────────────────────────────────
 // WP2 (invoices.service.ts findOne) includes `creditNote: {id, creditNoteNumber,
@@ -1190,19 +1191,20 @@ export default function InvoiceDetailPage() {
           // Same disclosure as the send path — a reminder rescued by Resend must
           // not stay silent about the operator's own mail being broken, or the
           // warning would depend on which button they happened to press.
+          const notRecorded = res.contactLogFailed ? ` ${CONTACT_NOT_RECORDED}` : "";
           if (res.warning) {
             toast({
               title: "Reminder sent",
               description: `Sent via RouteFlow's mail service${
                 res.fromAddress ? ` (from ${res.fromAddress})` : ""
-              } — your own email couldn't send: ${res.warning}.`,
+              } — your own email couldn't send: ${res.warning}.${notRecorded}`,
               variant: "warning",
             });
             return;
           }
           toast({
             title: "Reminder sent",
-            description: `Reminder emailed to ${res.sentTo}.`,
+            description: `Reminder emailed to ${res.sentTo}.${notRecorded}`,
             variant: "success",
           });
         },

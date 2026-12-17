@@ -693,6 +693,8 @@ export function useSendInvoiceReminder() {
   return useMutation<SendInvoiceEmailResult, Error, { id: string; email?: string }>({
     mutationFn: ({ id, email }) =>
       apiClient.post(`/invoices/${id}/send-reminder`, { email }).then((r) => r.data),
+    // W-1493: the server logs the reminder as a contact, so an open Follow up list re-reads.
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
   });
 }
 
