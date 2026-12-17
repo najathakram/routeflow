@@ -22,6 +22,10 @@ const pay = (id: string, over: Record<string, unknown> = {}) => ({
   bouncedAt: null,
   paymentGroupId: "grp-1",
   replacesPaymentId: null,
+  recordedById: null,
+  recordedVia: null,
+  voidedById: null,
+  voidReason: null,
   ...over,
 });
 
