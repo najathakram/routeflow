@@ -54,6 +54,7 @@
 - `apps/web/lib/api/notifications.ts`: `interface NotificationsStatus`, `interface TestNotificationResult`, `useNotificationsStatus()`, `useSendTestNotification()`
 - `apps/web/lib/api/numbering.ts`: `type DocumentNumberType`, `interface NumberingSetting`, `interface UpdateNumberingInput`, `formatDocumentNumber(prefix, nextNumber, padding)`, `interface NumberingPrefixPreview`, `previewNumberingPrefix(docType, prefix)`, `NUMBERING_QUERY_KEY`, `useNumberingSettings({…})`, `useUpdateNumbering()`
 - `apps/web/lib/api/onboarding.ts`: `useTenantOnboarding(enabled)`, `useOnboardingSignOff()`, `{onboardingInProgress, signOffErrorCopy} from @routeflow/types`
+- `apps/web/lib/api/operator-permissions.ts`: `operatorPermissionsKey(userId)`, `useOperatorPermissions(userId, enabled)`, `useSetOperatorPermissions(userId)`
 - `apps/web/lib/api/ops-dashboard.ts`: `OPS_FIGURE_PATHS`, `type OpsFigureId`, `opsFigureKey(id)`, `useOpsFigure(id, enabled)`
 - `apps/web/lib/api/order-suggestions.ts`: `useOrderSuggestions(customerId)`
 - `apps/web/lib/api/order-templates.ts`: `{OrderTemplateItem} from @routeflow/types`, `interface OrderTemplate`, `useOrderTemplates(customerId?)`, `useOrderTemplate(id)`, `useCreateOrderTemplate(options?)`, `useUpdateOrderTemplate(options?)`, `useDeleteOrderTemplate()`, `useAddTemplateItem()`, `useRemoveTemplateItem()`, `useGenerateTemplateOrder()`

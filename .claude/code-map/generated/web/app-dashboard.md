@@ -565,6 +565,7 @@
 - `apps/web/app/(dashboard)/settings/_components/NeedsAttention.tsx`: `NeedsAttention({…})`
 - `apps/web/app/(dashboard)/settings/_components/NotificationRulesCard.tsx`: `NotificationRulesCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/NotificationsSettingsTab.tsx`: `NotificationsSettingsTab()`
+- `apps/web/app/(dashboard)/settings/_components/OperatorPermissionsDialog.tsx`: `OperatorPermissionsDialog({…})`
 - `apps/web/app/(dashboard)/settings/_components/PackingSlipCard.tsx`: `PACKING_SLIP_COPY`, `PackingSlipCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/PaymentMethodsCard.tsx`: `PAYMENT_METHODS_COPY`, `PaymentMethodsCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/RailBoundary.tsx`: `RailBoundary`
