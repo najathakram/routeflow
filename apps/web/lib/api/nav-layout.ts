@@ -61,13 +61,16 @@ export const NOTHING: PreviousNavLayout = {
  * offers it only for the newest save when that save is not itself an undo. Applying it is a normal save through
  * `useUpdateNavLayout` that names `undoOf`; the server checks it again.
  */
+export const PREVIOUS_NAV_KEY = ["settings", "nav-layout", "previous"];
+export const fetchPreviousNavLayout = () =>
+  apiClient
+    .get("/settings/nav-layout/previous")
+    .then((r) => ({ ...NOTHING, ...(r.data as Partial<PreviousNavLayout> | undefined) }));
+
 export function usePreviousNavLayout() {
   return useQuery({
-    queryKey: ["settings", "nav-layout", "previous"],
-    queryFn: () =>
-      apiClient
-        .get("/settings/nav-layout/previous")
-        .then((r) => ({ ...NOTHING, ...(r.data as Partial<PreviousNavLayout> | undefined) })),
+    queryKey: PREVIOUS_NAV_KEY,
+    queryFn: fetchPreviousNavLayout,
     staleTime: 0,
     retry: false,
   });
