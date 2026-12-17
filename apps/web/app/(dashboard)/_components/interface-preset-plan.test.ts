@@ -32,7 +32,7 @@ const plan = (
 describe("planInterfacePreset", () => {
   it("warehouse-first on a layout with 5 pins and /reports hidden adds no pin and hides nothing", () => {
     const menu = layout({
-      pinned: ["/orders", "/customers", "/invoices", "/payments", "/reports"],
+      pinned: ["/orders", "/customers", "/invoices", "/payments", "/vehicles"],
       hidden: ["/reports", "/estimates"],
     });
     const out = plan("warehouse-first", menu).menu;
@@ -60,6 +60,20 @@ describe("planInterfacePreset", () => {
     expect(out.preset).toBe("invoice-led");
     expect(out.pinned).toEqual(["/invoices", "/finance/payments"]);
     expect(out.hidden).toEqual(["/reports"]);
+  });
+
+  it("invoice-first with 5 pins and /invoices hidden leaves /invoices hidden and unpinned", () => {
+    const menu = layout({ pinned: ["/a", "/b", "/c", "/d", "/e"], hidden: ["/invoices"] });
+    const out = plan("invoice-first", menu).menu;
+    expect(out.pinned).toEqual(menu.pinned);
+    expect(out.hidden).toEqual(["/invoices"]);
+  });
+
+  it("invoice-first does not pin or unhide /invoices when the business cannot open it", () => {
+    const menu = layout({ pinned: ["/a"], hidden: ["/invoices"] });
+    const out = plan("invoice-first", menu, blank, (h) => h !== "/invoices").menu;
+    expect(out.pinned).toEqual(["/a", "/finance/payments"]);
+    expect(out.hidden).toEqual(["/invoices"]);
   });
 
   it("standard changes nothing and writes no dashboard row", () => {

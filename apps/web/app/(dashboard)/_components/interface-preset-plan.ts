@@ -56,13 +56,16 @@ export function planInterfacePreset(input: {
     : base.order;
 
   // Its pins come after the admin's, skip a page already pinned, hidden or not openable, and stop at the cap.
-  const pinned = [...base.pinned];
+  // `applyNavPreset` may add /invoices (and unhide it): keep that only when the page can be opened.
+  const pinned = base.pinned.filter((h) => input.menu.pinned.includes(h) || input.canOpen(h));
   for (const href of preset.pins) {
     if (pinned.length >= NAV_LAYOUT_MAX_PINNED) break;
-    if (pinned.includes(href) || base.hidden.includes(href) || !input.canOpen(href)) continue;
+    if (pinned.includes(href) || input.menu.hidden.includes(href) || !input.canOpen(href)) continue;
     pinned.push(href);
   }
-  const menu: NavLayout = { ...base, pinned, order };
+  // Only a page the setup pins may leave `hidden`; nothing is ever added to it.
+  const hidden = input.menu.hidden.filter((h) => !pinned.includes(h));
+  const menu: NavLayout = { ...base, pinned, order, hidden };
 
   const widgets = [
     ...preset.dashboardFirst,
