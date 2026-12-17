@@ -993,6 +993,8 @@ export const API_ERROR_CODES = {
    * the Counter switch exists, W-1496 T3b). Nothing was written.
    */
   PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
+  /** 400 from PUT /users/:id/permissions: `granted` names a group `drawn` does not. */
+  PERMISSIONS_GRANTED_NOT_DRAWN: "PERMISSIONS_GRANTED_NOT_DRAWN",
   /** 400 from GET and PUT /users/:id/permissions: the person is not an operator, so they have no switches. */
   PERMISSIONS_TARGET_NOT_OPERATOR: "PERMISSIONS_TARGET_NOT_OPERATOR",
   /**

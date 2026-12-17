@@ -75,7 +75,11 @@ export class OperatorPermissionsWriter {
     },
   ): Promise<OperatorPermissionsView> {
     if (body.granted.some((g) => !body.drawn.includes(g))) {
-      throw new BadRequestException("granted must be a subset of drawn");
+      throw new BadRequestException({
+        statusCode: 400,
+        code: API_ERROR_CODES.PERMISSIONS_GRANTED_NOT_DRAWN,
+        message: "Turn on only the groups shown on the screen.",
+      });
     }
     if (body.drawn.includes(LOCKED_ON) && !body.granted.includes(LOCKED_ON)) {
       throw new ConflictException({
@@ -96,9 +100,10 @@ export class OperatorPermissionsWriter {
       if (before.permissionsVersion !== body.expectedVersion) {
         throw permissionsVersionConflictException(before.permissionsVersion);
       }
-      // Only a group the client drew AND the server lists as editable can move; every other group keeps its stored state.
+      // Only a drawn group the server lists as editable (or the locked-on one, which is granted by now, so a stored denial
+      // clears) can move; every other group keeps its stored state.
       const denied = ALL_PERMISSION_GROUPS.filter((g) =>
-        body.drawn.includes(g) && EDITABLE_GROUPS.includes(g)
+        body.drawn.includes(g) && (EDITABLE_GROUPS.includes(g) || g === LOCKED_ON)
           ? !body.granted.includes(g)
           : before.deniedPermissionGroups.includes(g),
       );

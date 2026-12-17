@@ -25,7 +25,7 @@ export const ENFORCED_NOW: { group: OperatorPermissionGroup; actions: string[] }
       "Edit an order after its invoice is final",
       "Split a payment by hand",
       "Pay out a customer's credit as money",
-      "See customer balances",
+      "See customer balances, once Customers is off too",
     ],
   },
 ];

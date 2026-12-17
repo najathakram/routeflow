@@ -290,4 +290,42 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
       .sort();
     expect([...NON_EDITABLE_PERMISSION_GROUPS].sort()).toEqual(shared);
   });
+
+  it("a stored ORDERS denial is cleared by a save that draws and grants ORDERS (W-2228 repair)", async () => {
+    stored(row(["ORDERS", "REPORTS"]), row(["REPORTS"], 1));
+    await put({ drawn: ALL, granted: without("REPORTS"), expectedVersion: 0 }).expect(200);
+    expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
+      "REPORTS",
+    ]);
+  });
+
+  it("PAYMENT_SPLIT drawn but not granted stays ON: a non-editable group is never moved", async () => {
+    stored(row(), row(["REPORTS"], 1));
+    await put({
+      drawn: ALL_PERMISSION_GROUPS,
+      granted: ALL_PERMISSION_GROUPS.filter((g) => g !== "REPORTS" && g !== "PAYMENT_SPLIT"),
+      expectedVersion: 0,
+    }).expect(200);
+    expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
+      "REPORTS",
+    ]);
+  });
+
+  it("an unknown value in drawn is a 400 with no write", async () => {
+    await put({ drawn: [...ALL, "WAREHOUSE"], granted: ALL, expectedVersion: 0 }).expect(400);
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("granted naming a group that drawn does not is a 400 PERMISSIONS_GRANTED_NOT_DRAWN in plain words", async () => {
+    const res = await put({
+      drawn: ["REPORTS"],
+      granted: ["REPORTS", "BAD_DEBT"],
+      expectedVersion: 0,
+    }).expect(400);
+    expect(res.body).toMatchObject({
+      code: "PERMISSIONS_GRANTED_NOT_DRAWN",
+      message: "Turn on only the groups shown on the screen.",
+    });
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+  });
 });
