@@ -6,7 +6,7 @@
 #   api-smoke   — authenticated post-deploy-check.mjs (login, list endpoints,
 #                 float-artifact scan, invoice math assertion) followed by
 #                 feature-smoke.mjs (write-path smoke of the 2026-08-20 batch)
-#   playwright  — full Playwright e2e suite against the production web URL
+#   playwright  — full Playwright e2e suite against the production web URL, in 3 shards
 #
 # Required GitHub secrets:
 #   SMOKE_BASE_URL        — API URL  (e.g. https://routeflowapi-production.up.railway.app)
@@ -23,13 +23,15 @@
 #
 # The reason the cron was commented out rather than left to recover on its own
 # was a budget one. A private repo draws on a metered allowance (GitHub Free:
-# 2,000 min/mo), and this workflow costs roughly 11 billed minutes a night —
-# api-smoke ~2 plus a full Playwright suite ~9 — about 330 min/month, a sixth of
-# the entire Free allowance, for a run nobody was reading. Turning it back on is
-# a deliberate decision with a price tag, not a default.
+# 2,000 min/mo). The old estimate of 11 billed minutes a night (api-smoke ~2 plus
+# Playwright ~9) was wrong: the full app suite is ~489 tests at ~6.7 tests/min on one
+# worker, ~73 min. Sharded 3 x 2 workers (W-2251) it is ~45 min plus ~2 for api-smoke,
+# so ~47 billed min a night, ~1,400 min/month. Turning it on is a deliberate decision
+# with a price tag, not a default.
 #
 # ⚠️ RE-ENABLED 2026-12-15 (W-2208, owner ruling "Smoke per deploy, full nightly").
-# That is the decision the paragraph above asked for, with its price: ~330 min/mo.
+# That is the decision the paragraph above asked for, with its price (corrected by W-2251
+# from ~330 to ~1,400 min/mo).
 # It pays for itself: ci.yml's after-deploy e2e job no longer runs the full suite on
 # every deploy (it runs ~10 @smoke tests, once per merge commit), and on 2026-12-15
 # the old per-deploy full runs (27 that day) cost far more than 11 min a night, plus
@@ -96,10 +98,18 @@ jobs:
           SMOKE_TENANT_SLUG: ${{ secrets.PLAYWRIGHT_TENANT_SLUG || 'e2e-routeflow' }}
 
   # ─── Playwright E2E ──────────────────────────────────────────────────────────
+  # W-2251: the first run (2026-12-16) did 148 of 489 tests in 25 min on one worker (~6.7 tests/min,
+  # so ~73 min end to end) and was cancelled by its own timeout. Now 3 shards x 2 workers: about 12 min
+  # of tests plus ~3 min setup per shard, ~15 min wall, ~45 billed min a night (the old "~9" was wrong).
+  # Estimate from that one partial run; read the first sharded run's real minutes and update this.
   playwright:
-    name: Playwright E2E
+    name: Playwright E2E (shard ${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false # a red shard must not hide the other two
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -127,10 +137,13 @@ jobs:
       # nightly result — green or red — as a signal without checking it ran.
       - name: Run Playwright tests
         working-directory: apps/web
-        run: npx playwright test
+        run: npx playwright test --shard=${{ matrix.shard }}/3
         env:
           # The app suite; the marketing projects run in e2e-marketing-nightly.yml (pinned in e2e-suites.test.mjs).
           E2E_SUITE: app
+          E2E_WORKERS: "2" # a sharded run uses 2 (lib/e2e-run-options.ts)
+          # Only shard 1 may re-seed: three global setups seeding one tenant at once would race.
+          SKIP_E2E_SEED: ${{ matrix.shard == 1 && 'false' || 'true' }}
           PLAYWRIGHT_BASE_URL: ${{ env.WEB_URL }}
           PLAYWRIGHT_TENANT_SLUG: ${{ secrets.PLAYWRIGHT_TENANT_SLUG || 'e2e-routeflow' }}
           # Optional — when set, global.setup re-seeds `e2e-routeflow` (failure
@@ -148,6 +161,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-nightly-${{ github.run_number }}
+          name: playwright-report-nightly-${{ github.run_number }}-shard-${{ matrix.shard }}
           path: apps/web/playwright-report/
           retention-days: 14
