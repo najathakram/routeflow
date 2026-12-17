@@ -1,3 +1,4 @@
+import { round3 } from "./po-line";
 import { round4, roundMoney } from "./pricing";
 
 /**
@@ -29,9 +30,6 @@ export function billLineUnit(item: {
   const kind: BillLineUnitKind = label ? (boxed ? "lot" : "piece") : boxed ? "case" : "unstated";
   return { kind, factor: boxed ? pack : 1, label, boxed, stated: label !== null };
 }
-
-const round3 = (n: number): number =>
-  ((n < 0 ? -1 : 1) * Math.round(Number((Math.abs(n) * 1000).toFixed(4)))) / 1000;
 
 export interface BillLinePieceView {
   kind: BillLineUnitKind;
