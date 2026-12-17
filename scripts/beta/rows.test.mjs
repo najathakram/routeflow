@@ -78,3 +78,17 @@ test("expect: every malformed declaration is refused with the row name", () => {
   ])
     assert.throws(ex(bad), /row exp/, JSON.stringify(bad));
 });
+test("select needs a non-empty label and a non-empty string value", () => {
+  const v = (s) => validateRows([{ name: "s", path: "/x", steps: [{ select: s }] }], SEED);
+  assert.doesNotThrow(() => v({ label: "Status", value: "paid" }));
+  assert.doesNotThrow(() => v({ label: "Status", value: "Paid", exact: true }));
+  for (const bad of [
+    { value: "paid" },
+    { label: "", value: "paid" },
+    { label: "Status" },
+    { label: "Status", value: "" },
+    { label: "Status", value: 3 },
+    "paid",
+  ])
+    assert.throws(() => v(bad), /not in the vocabulary/);
+});
