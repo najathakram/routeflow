@@ -1,0 +1,160 @@
+import * as React from "react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
+import type { NavLayout } from "@routeflow/types";
+import { renderWithProviders } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
+import { useInterfaceSetup } from "@/lib/api/interface-preset";
+import type { OperatorNavContext } from "../../_components/build-operator-nav";
+import { OperatorNavContextProvider } from "../../_components/operator-nav-context";
+import { InterfacePresetSheet } from "./InterfacePresetSheet";
+
+jest.mock("@/lib/api-client", () => ({
+  apiClient: { get: jest.fn(), patch: jest.fn(), put: jest.fn() },
+}));
+const get = apiClient.get as jest.Mock;
+const patch = apiClient.patch as jest.Mock;
+const put = apiClient.put as jest.Mock;
+
+/** W-1501 P3: the screen setup sheet. Tenants and people here are placeholders. */
+const ctx: OperatorNavContext = {
+  role: "TENANT_ADMIN",
+  canActAsDriver: false,
+  routesAccess: true,
+  deliveryAccess: true,
+  addonsLoading: false,
+  hasSalesAgents: false,
+  counterEnabled: false,
+  regulatedLoading: false,
+  regulatedSections: [],
+  insightsAccess: false,
+  plan: { flags: undefined, resolved: true, failed: false },
+  modes: undefined,
+};
+const empty: NavLayout = { pinned: [], order: [], hidden: [] };
+const conflict = (code: string) => ({ response: { status: 409, data: { code } } });
+
+let saved: NavLayout;
+let roleRows: Record<string, { version: number; doc: unknown } | null>;
+let navFails: unknown[];
+beforeEach(() => {
+  get.mockReset();
+  patch.mockReset();
+  put.mockReset();
+  saved = empty;
+  roleRows = { "builtin:TENANT_ADMIN": null, "builtin:OPERATOR": null };
+  navFails = [];
+  get.mockImplementation((url: string) => {
+    if (url === "/settings/nav-layout/previous") {
+      return Promise.resolve({
+        data: { previous: empty, undoOf: "row-9", savedBy: "Pat", savedAt: "2026-12-17T10:00:00Z" },
+      });
+    }
+    const role = /\/layouts\/dashboard\/roles\/(.+)$/.exec(url)?.[1];
+    if (role) {
+      const row = roleRows[role];
+      return Promise.resolve({
+        data: { roleScopeId: role, role: row ? { ...row, scopeId: role } : null, personalCount: 0 },
+      });
+    }
+    return Promise.resolve({ data: { navLayout: saved } });
+  });
+  put.mockImplementation((url: string, body: { doc: unknown; expectedVersion: number }) => {
+    const role = /roles\/(.+)$/.exec(url)![1];
+    const row = { version: body.expectedVersion + 1, doc: body.doc ?? { reset: true } };
+    roleRows[role] = row;
+    return Promise.resolve({ data: { scopeId: role, ...row } });
+  });
+  patch.mockImplementation((_u: string, body: NavLayout & { undoOf?: string }) => {
+    const fail = navFails.shift();
+    if (fail) return Promise.reject(fail);
+    const { undoOf, expected, ...layout } = body as NavLayout & {
+      undoOf?: string;
+      expected?: NavLayout;
+    };
+    void undoOf;
+    void expected;
+    saved = layout;
+    return Promise.resolve({ data: layout });
+  });
+});
+
+function Harness() {
+  const setup = useInterfaceSetup();
+  return <InterfacePresetSheet open onClose={() => {}} setup={setup} suggested="delivery-first" />;
+}
+const renderSheet = (over: Partial<OperatorNavContext> = {}) =>
+  renderWithProviders(
+    <OperatorNavContextProvider value={{ ...ctx, ...over }}>
+      <Harness />
+    </OperatorNavContextProvider>,
+  );
+const settingsReads = () => get.mock.calls.filter(([u]) => u === "/settings").length;
+
+describe("InterfacePresetSheet", () => {
+  it("dashboard saved, menu 409: says which half applied and Try again re-plans from a fresh read", async () => {
+    navFails = [conflict("NAV_LAYOUT_CHANGED")];
+    renderSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    expect(
+      await screen.findByText(/Menu not changed: someone changed it\. Dashboard set\. Try again\./),
+    ).toBeTruthy();
+    expect(put).toHaveBeenCalledTimes(2);
+    const readsBefore = settingsReads();
+    saved = { pinned: ["/customers"], order: [], hidden: [] }; // someone saved a menu meanwhile
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/Menu set\. Dashboard kept as it is\./)).toBeTruthy();
+    expect(settingsReads()).toBeGreaterThan(readsBefore);
+    const second = patch.mock.calls[1][1] as NavLayout & { expected: NavLayout };
+    expect(second.expected.pinned).toEqual(["/customers"]);
+    expect(second.pinned.slice(0, 1)).toEqual(["/customers"]);
+    expect(put).toHaveBeenCalledTimes(2); // the rows now saved are kept
+  });
+
+  it("Undo screen setup resets the role rows it created at their versions and sends the menu undoOf", async () => {
+    renderSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo screen setup" }));
+    expect(await screen.findByText("Screen setup undone.")).toBeTruthy();
+    const resets = put.mock.calls.filter(([, b]) => b.doc === null);
+    expect(resets.map(([u]) => u).sort()).toEqual([
+      "/layouts/dashboard/roles/builtin:OPERATOR",
+      "/layouts/dashboard/roles/builtin:TENANT_ADMIN",
+    ]);
+    expect(resets.every(([, b]) => b.expectedVersion === 1)).toBe(true);
+    const undoCall = patch.mock.calls[1][1] as NavLayout & { undoOf?: string };
+    expect(undoCall.undoOf).toBe("row-9");
+    expect(undoCall.pinned).toEqual([]);
+  });
+
+  it("a half that changed since is kept and said so on Undo", async () => {
+    renderSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    const undo = await screen.findByRole("button", { name: "Undo screen setup" });
+    navFails = [conflict("NAV_LAYOUT_CHANGED")];
+    fireEvent.click(undo);
+    expect(await screen.findByText(/Menu changed since, kept\./)).toBeTruthy();
+  });
+
+  it("preview says nothing is hidden and people on custom roles keep their own dashboard", async () => {
+    renderSheet();
+    await screen.findByText(/People on custom roles keep their own dashboard\./);
+    expect(screen.getByText(/Nothing is hidden\./)).toBeTruthy();
+    expect(screen.getByText("Dashboard shows first")).toBeTruthy();
+    expect(screen.getByText("Scheduled route runs")).toBeTruthy();
+    expect(screen.getByRole("dialog").textContent).not.toMatch(/preset|\bhide\b/i);
+    expect(screen.getAllByRole("radio")).toHaveLength(4);
+  });
+
+  it("pins a page the business can open", async () => {
+    renderSheet();
+    expect(await screen.findByText("Pinned at the top")).toBeTruthy();
+    expect(screen.getAllByText("Routes").length).toBeGreaterThan(0);
+  });
+
+  it("leaves out a page the business cannot open", async () => {
+    renderSheet({ routesAccess: false, deliveryAccess: false });
+    await waitFor(() => expect(screen.getByRole("radiogroup", { name: "Setup" })).toBeTruthy());
+    await screen.findByText("Dashboard shows first");
+    expect(screen.queryByText("Routes")).toBeNull();
+  });
+});

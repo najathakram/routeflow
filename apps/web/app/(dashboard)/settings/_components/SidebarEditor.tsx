@@ -5,13 +5,16 @@ import { ArrowDown, ArrowUp, Eye, EyeOff, Pin, PinOff } from "lucide-react";
 import {
   NAV_LAYOUT_MAX_PINNED,
   NAV_LAYOUT_NEVER_HIDDEN,
+  suggestInterfacePreset,
   type NavLayout,
   type NavPreset,
 } from "@routeflow/types";
 import { Button, Card, cn, useToast } from "@routeflow/ui/web";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { SortableLines, useSortableLine, type LineMove } from "@/components/SortableLines";
+import { useInterfaceSetup } from "@/lib/api/interface-preset";
 import { useNavLayout, useUpdateNavLayout } from "@/lib/api/nav-layout";
+import { InterfacePresetSheet } from "./InterfacePresetSheet";
 import { buildOperatorNavIndex } from "../../_components/build-operator-nav";
 import { applyNavLayout } from "../../_components/nav-layout";
 import type { NavEntry } from "../../_components/nav-config";
@@ -48,6 +51,8 @@ export function SidebarEditor() {
   const update = useUpdateNavLayout();
   const { toast } = useToast();
   const [draft, setDraft] = React.useState<NavLayout | null>(null);
+  const setup = useInterfaceSetup();
+  const [setupOpen, setSetupOpen] = React.useState(false);
 
   const saved = savedQuery.data ?? DEFAULT_NAV_LAYOUT;
   const current = draft ?? saved;
@@ -128,6 +133,31 @@ export function SidebarEditor() {
         your team doesn&apos;t use. Hiding a page only takes it out of the menu. It doesn&apos;t
         change who can open it.
       </p>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          onClick={() => setSetupOpen(true)}
+          disabled={dirty || update.isPending}
+          aria-describedby={dirty ? "start-setup-hint" : undefined}
+        >
+          Start from a setup
+        </Button>
+        {dirty && (
+          <p id="start-setup-hint" className="text-xs text-navy/60">
+            Save or discard your changes to choose a setup.
+          </p>
+        )}
+      </div>
+      <InterfacePresetSheet
+        open={setupOpen}
+        onClose={() => setSetupOpen(false)}
+        setup={setup}
+        suggested={suggestInterfacePreset({
+          delivery: navCtx.routesAccess || navCtx.deliveryAccess,
+          counter: navCtx.counterEnabled,
+        })}
+      />
 
       <PresetChooser
         value={preset}
