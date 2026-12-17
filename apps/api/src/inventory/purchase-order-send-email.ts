@@ -8,6 +8,7 @@ import { isInternalEmail } from "../common/internal-email";
 import { fmtPdfDate } from "../common/pdf-date";
 import { InventoryService } from "./inventory.service";
 import { PurchaseOrderPdfService } from "./purchase-order-pdf.service";
+import { withPoSendLock } from "./po-send-lock";
 
 /**
  * W-1477 S3a (row 11 step 2, "submit: send or confirm with supplier"): email the purchase order to its supplier with
@@ -17,7 +18,8 @@ import { PurchaseOrderPdfService } from "./purchase-order-pdf.service";
  * The status moves only on a delivered email (FIX 7209030264: `EmailService.send` never throws, it returns
  * `delivered:false`): the flip is `InventoryService.sendPurchaseOrder`, which re-reads the PO under its row lock, so a
  * PO someone else sent meanwhile is a 400 there. Two people emailing one draft at the same moment could both email
- * before one wins the flip; that is accepted (spec, Risks), a pre-send claim would need a column.
+ * before one wins the flip; B1549 closes that: the whole send runs under the `po-send` advisory lock (po-send-lock.ts), the
+ * same lock the cancel and the draft edit take, so a second send is a coded 409 and a cancel waits for the flip.
  *
  * R-610: an email is never sent twice for one draft. A delivered PURCHASE_ORDER_SENT row for this PO while it is still a
  * DRAFT can only mean the flip failed after the send (nothing moves a PO back to DRAFT), so a retry skips the render and
@@ -75,7 +77,14 @@ function poRecipient(entered: string | undefined, onFile: string | null | undefi
   return to;
 }
 
-export async function sendPurchaseOrderEmail(deps: PoSendEmailDeps, id: string, to?: string) {
+export { withPoSendLock };
+
+/** B1549: the whole send, status read to flip, runs under the `po-send` lock, so a cancel or edit cannot land between them. */
+export function sendPurchaseOrderEmail(deps: PoSendEmailDeps, id: string, to?: string) {
+  return withPoSendLock(deps.prisma.getTenantId(), id, "send", () => sendLocked(deps, id, to));
+}
+
+async function sendLocked(deps: PoSendEmailDeps, id: string, to?: string) {
   const po = await deps.inventory.getPurchaseOrder(id);
   // The same refusal the plain send gives, before anything leaves the building.
   if (po.status !== "DRAFT")

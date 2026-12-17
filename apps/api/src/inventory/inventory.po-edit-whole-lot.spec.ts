@@ -1,3 +1,11 @@
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (_o: unknown, fn: () => Promise<unknown>) => ({
+    acquired: true,
+    value: await fn(),
+  }),
+}));
+
 import { Test } from "@nestjs/testing";
 import { Prisma } from "@prisma/client";
 import { InventoryService } from "./inventory.service";

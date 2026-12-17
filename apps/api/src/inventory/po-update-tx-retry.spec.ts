@@ -1,3 +1,11 @@
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (_o: unknown, fn: () => Promise<unknown>) => ({
+    acquired: true,
+    value: await fn(),
+  }),
+}));
+
 import * as fs from "fs";
 import * as path from "path";
 import { Test } from "@nestjs/testing";

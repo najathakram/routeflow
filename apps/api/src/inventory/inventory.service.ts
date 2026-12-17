@@ -131,6 +131,7 @@ import { BulkSetCostBasisDto } from "./dto/bulk-set-cost-basis.dto";
 import { RecomputeCostsDto } from "./dto/recompute-costs.dto";
 import { VariantAssignDto } from "./dto/variant-assign.dto";
 import { retryStockTx, stockTxRetryState } from "../common/tx-retry";
+import { withPoSendLock } from "./po-send-lock";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import {
   advisoryXactLock,
@@ -3063,7 +3064,10 @@ export class InventoryService {
 
       return { po: await this.loadPoForResponse(tx, id), gapsDetected, landedCostUnplaceable };
     };
-    const result = await retryStockTx("inventory.updatePurchaseOrder", () => this.stockTx(runBody));
+    // B1549: po-send outside the retried transaction, so a draft edit cannot change the PO while its PDF is being emailed.
+    const result = await withPoSendLock(this.prisma.getTenantId(), id, "edit", () =>
+      retryStockTx("inventory.updatePurchaseOrder", () => this.stockTx(runBody)),
+    );
 
     this.fireStockAlerts([...new Set(restockedProductIds)]);
     // gapsDetected is additive (as in a bill receive): products whose cost history could not be replayed.
@@ -3232,6 +3236,14 @@ export class InventoryService {
    * refuses every later transition (send, receive, edit, close, bill).
    */
   async cancelPurchaseOrder(id: string) {
+    const tenantId = this.prisma.getTenantId();
+    // B1549: po-send first (it waits out an email in flight), then the PO row inside the transaction; never the other way round.
+    return withPoSendLock(tenantId, id, "cancel", () =>
+      this.cancelPurchaseOrderLocked(id, tenantId!),
+    );
+  }
+
+  private async cancelPurchaseOrderLocked(id: string, tenantId: string) {
     return this.stockTx(async (tx) => {
       await this.lockPurchaseOrder(tx, id);
       const po = await tx.purchaseOrder.findUnique({
@@ -3257,10 +3269,26 @@ export class InventoryService {
         throw new BadRequestException(
           `Supplier bill ${liveBill.billNumber} is linked to this purchase order. Void the bill first.`,
         );
-      return tx.purchaseOrder.update({
+      // B1549: the supplier already has it when the PO was SENT, or was a DRAFT whose email was delivered but whose flip failed (R-610).
+      const supplierEmailed =
+        po.status === PurchaseOrderStatus.SENT ||
+        Boolean(
+          await tx.emailDelivery.findFirst({
+            where: {
+              tenantId,
+              kind: "PURCHASE_ORDER_SENT",
+              entityType: "PurchaseOrder",
+              entityId: id,
+              status: "SENT",
+            },
+            select: { id: true },
+          }),
+        );
+      const cancelled = await tx.purchaseOrder.update({
         where: { id },
         data: { status: PurchaseOrderStatus.CANCELLED, cancelledAt: new Date() },
       });
+      return { ...cancelled, supplierEmailed };
     });
   }
 
