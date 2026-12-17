@@ -15,6 +15,7 @@ import { DuplicateMatchService } from "../../import/duplicate-match.service";
 import { StorageService } from "../../storage/storage.service";
 import { ProductAliasService } from "../../import/product-alias.service";
 import { requireLocalDatabaseUrl } from "../../common/testing/db-spec";
+import { assertSafeTextCell } from "../../common/safe-text-cell";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
@@ -86,6 +87,8 @@ export async function setupBillUnitRig(createWidget: CreateWidget) {
   async function seedWorld(label: string): Promise<BillUnitWorld> {
     seq += 1;
     const slug = assertTestTenant(`qa-w2213-${RUN_SUFFIX}-${seq}-${label}`, "bill-unit");
+    // The names below are built from this slug; the shared text-cell guard sees them like any writer's.
+    assertSafeTextCell({ name: slug, username: slug });
     const tenant = await prisma.tenant.create({ data: { slug, name: `Bill unit ${slug}` } });
     tenantIds.push(tenant.id);
     const user = await prisma.user.create({
