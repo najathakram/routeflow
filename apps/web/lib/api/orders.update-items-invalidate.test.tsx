@@ -39,3 +39,23 @@ describe("useUpdateOrderItems — invoice caches (B1659 MF1)", () => {
     expect(keys()).not.toContain("invoices");
   });
 });
+
+// #1531 (B93): the edit response is the order + lines, not the detail read's full shape; it must not
+// replace what the detail page already cached (the fields it lacks stay until the refetch lands).
+describe("useUpdateOrderItems — order cache (B93)", () => {
+  it("merges the response over the cached order, keeping fields the response lacks", async () => {
+    patch.mockReset().mockResolvedValue({ data: { id: "o1", total: 20, revisionNumber: 3 } });
+    const qc = new QueryClient();
+    qc.setQueryData(["orders", "o1"], { id: "o1", total: 10, deliveryInstructions: "back door" });
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useUpdateOrderItems(), { wrapper });
+    result.current.mutate({ id: "o1", items: [] } as any);
+    await waitFor(() => expect((qc.getQueryData(["orders", "o1"]) as any).total).toBe(20));
+    expect(qc.getQueryData(["orders", "o1"])).toMatchObject({
+      revisionNumber: 3,
+      deliveryInstructions: "back door",
+    });
+  });
+});
