@@ -8,7 +8,10 @@ import type { OperatorPermissionGroup } from "@prisma/client";
 export const ENFORCED_NOW: { group: OperatorPermissionGroup; actions: string[] }[] = [
   {
     group: "PRICING",
-    actions: ["Type a custom line price", "See costs and margins"],
+    actions: [
+      "Type a custom line price",
+      "See item costs on products, stock, purchase orders and stock movements",
+    ],
   },
   {
     group: "ORDERS",
@@ -23,9 +26,8 @@ export const ENFORCED_NOW: { group: OperatorPermissionGroup; actions: string[] }
     group: "FINANCE",
     actions: [
       "Edit an order after its invoice is final",
-      "Split a payment by hand",
       "Pay out a customer's credit as money",
-      "See customer balances, once Customers is off too",
+      "See balances on the customer list and its export, once Customers & buyer portal is off too",
     ],
   },
 ];
