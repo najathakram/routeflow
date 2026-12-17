@@ -405,7 +405,7 @@ test.describe("Operator — Orders list delivery date-range filter, mobile (B506
 // ─── BUG-A (A6): a double click on Create Order writes ONE order ───────────────────────────────
 
 test.describe("Operator — Create Order double click (BUG-A)", () => {
-  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   for (const [label, size] of [
     ["1440", { width: 1440, height: 900 }],
     ["768", { width: 768, height: 1024 }],

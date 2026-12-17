@@ -14,6 +14,7 @@
  * every test skips rather than fails, so the prod-pointed nightly stays green.
  */
 import { test, expect, type Page, type Route } from "@playwright/test";
+import { HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 
 const PRODUCT_ID = "e2e-demand-1";
 
@@ -157,6 +158,7 @@ async function gotoCard(page: Page): Promise<boolean> {
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 test.describe("Product detail — Sales Demand", () => {
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   test("renders real invoiced sales, defaulting to the 6-month window", async ({ page }) => {
     const seen = await mockProductPage(page);
     test.skip(!(await gotoCard(page)), SKIP_REASON);

@@ -51,7 +51,7 @@ async function apiHeaders(
 }
 
 test.describe("Vendor-bill web line entry allows negative cost (B469)", () => {
-  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   test.beforeEach(async ({ context }) => {
     await setTenantCookie(context, BASE);
   });

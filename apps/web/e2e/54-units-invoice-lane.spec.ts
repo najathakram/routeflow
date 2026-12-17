@@ -65,7 +65,7 @@ async function invoicesOfCustomer(request: APIRequestContext, page: Page) {
 }
 
 test.describe("Units v1 — the invoice unit picker (VU-4a)", () => {
-  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   test.describe.configure({ mode: "serial" });
 
   test.beforeEach(async ({ context, page, request }) => {

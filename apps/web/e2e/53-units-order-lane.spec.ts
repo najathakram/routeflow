@@ -292,7 +292,7 @@ async function createCaseOrder(page: Page, request: APIRequestContext) {
 }
 
 test.describe("Units v1 — order → edit → invoice lane (#2233 / SA-390)", () => {
-  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   // Serial: every test sets and restores the same product's tier ladder.
   test.describe.configure({ mode: "serial" });
   let saved: SavedLadder | null = null;

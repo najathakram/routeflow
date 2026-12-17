@@ -96,7 +96,7 @@ async function readAwaitingCount(page: Page): Promise<number> {
 }
 
 test.describe("Payment-status truth (F03 / P4)", () => {
-  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   test.beforeEach(async ({ context }) => {
     await setTenantCookie(context, BASE);
   });

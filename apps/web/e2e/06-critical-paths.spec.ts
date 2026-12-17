@@ -448,7 +448,7 @@ test.describe("Critical Paths — Money Math & Core Integrity", () => {
     page,
     request,
   }) => {
-    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
+    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
     await page.goto("/invoices");
     const token = await page.evaluate(
       () => localStorage.getItem("rf:op:accessToken") || localStorage.getItem("accessToken") || "",

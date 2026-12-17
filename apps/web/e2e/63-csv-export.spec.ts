@@ -14,6 +14,7 @@
  */
 import * as fs from "fs";
 import { test, expect, type Page, type Route } from "@playwright/test";
+import { HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 
 const PRODUCT_ID = "e2e-csv-1";
 const EVIL = "=cmd|' /C calc'!A0";
@@ -106,6 +107,7 @@ for (const vp of [
   { name: "phone 390", width: 390, height: 844 },
 ]) {
   test.describe(`CSV export — ${vp.name}`, () => {
+    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
     test.use({ viewport: { width: vp.width, height: vp.height } });
 
     test("products: filtered export sends filter + range, downloads a BOM'd CSV", async ({

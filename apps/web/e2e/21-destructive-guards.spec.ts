@@ -65,7 +65,7 @@ interface ApiProduct {
 }
 
 test.describe("Destructive-write guards (F02b / P4)", () => {
-  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   test.beforeEach(async ({ context }) => {
     await setTenantCookie(context, BASE);
   });

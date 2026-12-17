@@ -32,7 +32,7 @@ const MISSING_FIXTURE =
   "seeds one (B566); run it, then re-run.";
 
 test.describe("Operator — Boxed order entry (WP2-13)", () => {
-  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON);
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   // Escaping a started order (customer selected) auto-parks a real draft on
   // the tenant — same mechanism 08-create-order-escape.spec.ts's afterEach
   // cleans up. Capture the id from the builder's POST /drafts and delete it,
