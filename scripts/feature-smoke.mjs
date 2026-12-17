@@ -60,9 +60,19 @@ function assert(cond, msg) {
   if (cond) {
     pass(msg);
   } else {
-    fail(msg);
+    fail(msg + lastErrorSuffix());
     failures++;
   }
+}
+
+// W-2251: a failed assert used to print only its name. When the most recent request was refused,
+// say so: its HTTP status and the API's message (the cause of most cleanup failures).
+let lastRes = null;
+function lastErrorSuffix() {
+  if (!lastRes || lastRes.ok) return "";
+  const m = lastRes.body?.message ?? lastRes.raw ?? "";
+  const text = (Array.isArray(m) ? m.join("; ") : String(m)).replace(/\s+/g, " ").slice(0, 200);
+  return ` [last request refused: HTTP ${lastRes.status}${text ? ` ${text}` : ""}]`;
 }
 
 function assertMoney(actual, expected, msg) {
@@ -103,7 +113,8 @@ async function req(method, path, body) {
       json = null;
     }
   }
-  return { status: res.status, ok: res.ok, body: json, raw: text };
+  lastRes = { status: res.status, ok: res.ok, body: json, raw: text };
+  return lastRes;
 }
 
 const get = (path) => req("GET", path);
@@ -522,22 +533,16 @@ async function s4(ctx) {
       "SupplierCredit balance = 0 after the drain bill",
     );
   } finally {
-    // Bills A/B drew no credit, so voiding them is a clean no-op refund; once
-    // VOID they're eligible for the normal bulk-delete endpoint.
+    // W-2251: bills A/B carry CASH payments, and the API refuses to void or delete such a bill
+    // (409 BILL_HAS_PAYMENTS, B288) — the only exit is move-to-credit, which would put $80 of
+    // on-account credit on the supplier and poison the next run (see bill C below). So A/B are
+    // kept as PAID history, like bill C.
     for (const bill of [bill1, bill2]) {
-      if (!bill?.id) continue;
-      const voided = await post(`/api/v1/vendor-bills/${bill.id}/void`, {
-        reason: "feature-smoke cleanup",
-      });
-      assert(voided.ok, `Cleanup — void bill ${bill.id}`);
-    }
-    const toDelete = [bill1, bill2].filter((b) => b?.id).map((b) => b.id);
-    if (toDelete.length > 0) {
-      const bulk = await del("/api/v1/vendor-bills", { ids: toDelete });
-      assert(
-        bulk.ok && Number(bulk.body?.deleted ?? 0) === toDelete.length,
-        `Cleanup — bulk-delete bills A/B (${toDelete.length})`,
-      );
+      if (bill?.id) {
+        pass(
+          `Cleanup — bill ${bill.id} intentionally kept as PAID history (cash-paid bills cannot be voided or deleted)`,
+        );
+      }
     }
     // Bill C is deliberately LEFT ALONE — DRAFT, totalPaid=10, history on the
     // test tenant. Voiding OR deleting it calls refundDrawnSupplierCredits,
@@ -615,19 +620,31 @@ async function s5(ctx) {
       `Rerun skips both bills, each with a nothing-owed reason — got ${JSON.stringify(secondSkipped)}`,
     );
   } finally {
+    // W-2251: D/E are cash-paid by the bulk call (or were left unpaid if it failed). The API refuses
+    // to void or delete a cash-paid bill (409 BILL_HAS_PAYMENTS), so a PAID one stays as history.
+    // Anything still unpaid is voided, and F (voided, never paid or received) is deleted.
+    const toDelete = [];
     for (const bill of [bill4, bill5]) {
       if (!bill?.id) continue;
+      const now = await get(`/api/v1/vendor-bills/${bill.id}`);
+      if (now.body?.status === "PAID") {
+        pass(
+          `Cleanup — bill ${bill.id} intentionally kept as PAID history (cash-paid bills cannot be voided or deleted)`,
+        );
+        continue;
+      }
       const voided = await post(`/api/v1/vendor-bills/${bill.id}/void`, {
         reason: "feature-smoke cleanup",
       });
-      assert(voided.ok, `Cleanup — void bill ${bill.id}`);
+      assert(voided.ok, `Cleanup — void bill ${bill.id} — ${voided.status}`);
+      toDelete.push(bill.id);
     }
-    const toDelete = [bill4, bill5, bill6].filter((b) => b?.id).map((b) => b.id);
+    if (bill6?.id) toDelete.push(bill6.id);
     if (toDelete.length > 0) {
       const bulk = await del("/api/v1/vendor-bills", { ids: toDelete });
       assert(
         bulk.ok && Number(bulk.body?.deleted ?? 0) === toDelete.length,
-        `Cleanup — bulk-delete bills D/E/F (${toDelete.length})`,
+        `Cleanup — bulk-delete unpaid bills and F (${toDelete.length}) — ${bulk.status}`,
       );
     }
   }
