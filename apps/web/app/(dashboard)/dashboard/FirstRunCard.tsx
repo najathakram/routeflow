@@ -62,21 +62,20 @@ function NextStep({ href, children }: { href: string; children: React.ReactNode 
 function ScreenSetupOffer({ delivers, counter }: { delivers: boolean; counter: boolean }) {
   const setup = useInterfaceSetup();
   const menuRead = useNavLayout();
-  const [open, setOpen] = React.useState(false);
-  const [dismissed, setDismissed] = React.useState(false);
-  const primaryRef = React.useRef<HTMLButtonElement>(null);
-  const undoRef = React.useRef<HTMLButtonElement>(null);
+  const actions = React.useRef<HTMLDivElement>(null);
+  const [state, setState] = React.useState({ open: false, dismissed: false });
+  const { open, dismissed } = state;
   const { result, undone, canUndo } = setup;
   // Focus follows the control the person just used: Undo appears where Use this was, and Use this returns after Undo.
   React.useEffect(() => {
-    if (canUndo) undoRef.current?.focus();
-    else if (undone) primaryRef.current?.focus();
+    if (canUndo || undone) actions.current?.querySelector("button")?.focus();
   }, [canUndo, undone]);
 
   if (!setup.navCtx || !menuRead.isSuccess || (dismissed && !result)) return null;
   const suggested = suggestInterfacePreset({ delivery: delivers, counter });
   const preset = interfacePresetById(suggested);
   const applied = result && !undone;
+  const retry = !!applied && setupNeedsRetry(result);
   const noChange = result?.menu === "same" && result.dashboard === "same";
   const line = undone
     ? undoLine(undone)
@@ -98,29 +97,21 @@ function ScreenSetupOffer({ delivers, counter }: { delivers: boolean; counter: b
           {line}
         </p>
       )}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {canUndo ? (
-          <Button
-            ref={undoRef}
-            variant="secondary"
-            onClick={() => void setup.undo()}
-            disabled={setup.busy}
-          >
+      <div ref={actions} className="mt-2 flex flex-wrap items-center gap-2">
+        {canUndo && (
+          <Button variant="secondary" onClick={() => void setup.undo()} disabled={setup.busy}>
             Undo
           </Button>
-        ) : (
+        )}
+        {(!canUndo || retry) && (
           <>
-            <Button
-              ref={primaryRef}
-              onClick={() => void setup.apply(suggested)}
-              loading={setup.busy}
-            >
-              {result && setupNeedsRetry(result) && !undone ? "Try again" : "Use this"}
+            <Button onClick={() => void setup.apply(suggested)} loading={setup.busy}>
+              {retry ? "Try again" : "Use this"}
             </Button>
-            <Button variant="ghost" onClick={() => setOpen(true)}>
+            <Button variant="ghost" onClick={() => setState((s) => ({ ...s, open: true }))}>
               See other setups
             </Button>
-            <Button variant="ghost" onClick={() => setDismissed(true)}>
+            <Button variant="ghost" onClick={() => setState((s) => ({ ...s, dismissed: true }))}>
               Not now
             </Button>
           </>
@@ -128,7 +119,7 @@ function ScreenSetupOffer({ delivers, counter }: { delivers: boolean; counter: b
       </div>
       <InterfacePresetSheet
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => setState((s) => ({ ...s, open: false }))}
         setup={setup}
         suggested={suggested}
       />
