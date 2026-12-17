@@ -333,6 +333,32 @@ describeDb(
       },
     );
 
+    // #2604: the qty/price UPDATE and the notes-only branches answered a foreign id with a silent 200.
+    it.each([
+      ["OPERATOR", "qty", { qty: 12 }],
+      ["DRIVER", "qty", { qty: 12 }],
+      ["OPERATOR", "notes", { notes: "x" }],
+      ["DRIVER", "notes", { notes: "x" }],
+    ] as const)(
+      "%s %s edit naming ANOTHER order's line is a 404; both orders byte-identical",
+      async (role, kind, patch) => {
+        const cola = await product(`upd-${role}-${kind}`);
+        const { who, stop } = await as(role);
+        const mine = await order(packLine(cola), stop);
+        const other = await order(packLine(cola));
+        const [mineBefore, otherBefore] = [await snapshot(mine.id), await snapshot(other.id)];
+        await expect(
+          edit(
+            mine.id,
+            { replaceAll: false, items: [{ id: other.lineItems[0].id, ...patch }] },
+            who,
+          ),
+        ).rejects.toMatchObject({ status: 404 });
+        expect(await snapshot(other.id)).toEqual(otherBefore);
+        expect(await snapshot(mine.id)).toEqual(mineBefore);
+      },
+    );
+
     it("an id-less substitute is a 400 and writes nothing", async () => {
       const cola = await product("sub-idless");
       const chips = await product("sub-idless2");

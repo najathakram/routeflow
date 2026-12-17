@@ -3053,7 +3053,11 @@ export class OrdersService implements OnApplicationBootstrap {
                 item.name !== undefined
               ) {
                 const li = item.id ? heldById.get(item.id) : undefined;
-                if (!li) continue;
+                if (!li) {
+                  // #2604: a named line that is not on this order is a 404 (as #2563/#2577), never a silent 200.
+                  if (item.id) throw new NotFoundException("That line is not on this order");
+                  continue;
+                }
 
                 // N4 (independent review round 2, PR-2): a payload carrying ONLY
                 // overrideReason/notes (no qty/boxes/pieces/unitPrice at all) must never fall
