@@ -13,7 +13,7 @@ import { DuplicateMatchService, formatSupplierInvoiceNote } from "./duplicate-ma
 import { matchSupplier } from "./supplier-match";
 import type { UpdateBatchItemDto } from "./dto/update-batch-item.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { requireTenantContext } from "../messaging/require-tenant-context";
+import { requireTenantContext } from "../common/require-tenant-context";
 
 /** The actual shape vendor-bills.scanInvoice returns (see its prompt schema + line matcher). */
 type ScanConfidence = "high" | "medium" | "low" | "none";
