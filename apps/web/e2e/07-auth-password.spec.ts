@@ -12,11 +12,12 @@
 
 import path from "path";
 import { test, expect } from "@playwright/test";
+import { e2eAuthDir } from "../lib/e2e-auth-dir";
 import { loginAsOperator, logout } from "./helpers/auth";
 import { TENANT_SLUG } from "./helpers/constants";
 
 /** Operator storage state written by the setup project (cookies + localStorage). */
-const OPERATOR_STATE = path.join(__dirname, "setup/.auth/operator.json");
+const OPERATOR_STATE = path.join(e2eAuthDir(), "operator.json");
 
 test.describe("Auth & password flows", () => {
   // NOTE: unlike other suites, no setTenantCookie(context) here. That helper

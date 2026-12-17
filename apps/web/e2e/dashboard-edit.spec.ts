@@ -4,6 +4,7 @@
  */
 import path from "path";
 import { test, expect } from "@playwright/test";
+import { e2eAuthDir } from "../lib/e2e-auth-dir";
 import { setTenantCookie } from "./helpers/auth";
 import { TENANT_SLUG } from "./helpers/constants";
 import { waitForDataLoaded } from "./helpers/overflow";
@@ -118,7 +119,7 @@ test.describe("Dashboard edit mode", () => {
   // after a real change event show the choice never switches and focus stays on the select. Reads and saves are stubbed;
   // nothing presses Done, so no layout is stored.
   test.describe("Edit for (tenant admin)", () => {
-    test.use({ storageState: path.join(__dirname, "setup/.auth/tenant-admin.json") });
+    test.use({ storageState: path.join(e2eAuthDir(), "tenant-admin.json") });
 
     test("while the draft is dirty, choosing Operators never switches the target, and focus stays", async ({
       page,
