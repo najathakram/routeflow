@@ -9,6 +9,7 @@ import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { UpdateFromOrderService } from "./update-from-order";
 import { InvoiceCustomerMove } from "./invoice-customer-move";
+import { InvoiceReminderEmailService } from "./invoice-reminder-email";
 import { CreateInvoiceDto } from "./dto/create-invoice.dto";
 import { UpdateInvoiceDto } from "./dto/update-invoice.dto";
 
@@ -39,6 +40,7 @@ describe("POST /invoices: carrier / tracking text (controller level)", () => {
         { provide: InvoicesService, useValue: invoices },
         { provide: InvoicePdfService, useValue: {} },
         { provide: InvoiceCustomerMove, useValue: {} },
+        { provide: InvoiceReminderEmailService, useValue: {} },
         { provide: UpdateFromOrderService, useValue: {} },
       ],
     })
