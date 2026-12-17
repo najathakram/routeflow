@@ -98,6 +98,10 @@ for the lane version; `rf --help` for every flag.
 | `rf auto-status [--apply] [--no-push]`                                                                | one auto-status pass outside the server: polls GitHub + Railway once, prints the status moves (linked PRs merged → shipping, in the latest deploy → live, open → review); `--apply` pulls under the specs lock and writes them. For the lead's hourly cycle when no local monitor runs                                                                                                                                                                                                                     |
 | `rf whoami [--machine M] [--lane L] [--member <id>]` / `rf doctor`                                    | identity and health. `--member` (a team member on their own computer) records the member in the ops home: their id becomes the name every event is written under (`RF_ACTOR` still wins), their first lane the default lane, and claims show their display name; `--member -` clears it. `RF_MEMBER` overrides the file                                                                                                                                                                                    |
 
+Auto-status (W-2314): `rf auto-status --catch-up` lifts the 20-move cap so one pass fixes every stale item. A linked PR outside the polled merged window is looked up by number (merged and
+closed facts cached for good in `pr-facts.json` in the ops home); a PR closed unmerged is ignored while
+another linked PR exists; a lane touch delays a move 10 min; a failed lookup skips the pass and logs one line.
+
 Comments: the text is scrubbed before it is written (client names from `client-names.json`,
 emails outside the safe domains, and anything that looks like a token), and a mask list that does
 not parse refuses the comment. Read state is kept by event id, so a comment that reaches this clone

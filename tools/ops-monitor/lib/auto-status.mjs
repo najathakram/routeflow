@@ -6,7 +6,8 @@
 //   an open (non-draft) linked PR                                -> review
 //
 // Guards: forward-only (a status is never lowered, and live/verified/parked/dropped never move);
-// blocked items are skipped; an item a lane touched within GRACE_MS waits (the lane may be about to
+// blocked items are skipped; a linked PR closed unmerged is ignored while another linked PR exists;
+// an item a lane touched within GRACE_MS (10 min) waits (the lane may be about to
 // write its own status); a status the lane wrote AFTER the merge (work reopened) is never overridden;
 // the same item + status + PR set is written once; only PRs linked to the item by an event count
 // (never a branch or title that merely names it). Events carry actor `auto-status` and a note
@@ -19,7 +20,8 @@ import { deployCut } from "./snapshot.mjs";
 import { machineId, loadConfig, opsHome, specsDir as defaultSpecsDir } from "./config.mjs";
 
 export const AUTO_STATUS_ACTOR = "auto-status";
-export const GRACE_MS = 2 * 3600_000;
+export const GRACE_MS = 10 * 60_000;
+export const CATCH_UP_MAX = 1000;
 export const MAX_EVENTS_PER_RUN = 20;
 
 const rank = (s) => STATUSES.indexOf(s);
@@ -62,13 +64,17 @@ export function planAutoStatus({
   const openRaw = prs?.open ?? [];
   const mergedBy = new Map(mergedRaw.map((p) => [p.number, p]));
   const openBy = new Map(openRaw.map((p) => [p.number, p]));
+  const closedSet = new Set(prs?.closed ?? []); // closed without merging (superseded)
   // strict: every api/web service needs a SUCCESS deploy covering the merge (live never moves back)
   const cut = deployCut(deploys, mergedRaw, master, { strict: true });
   const written = writtenKeys(events);
   const due = [];
 
   for (const it of state.items.values()) {
-    const linked = it.links?.prs ?? [];
+    const all = it.links?.prs ?? [];
+    // A closed-unmerged PR is ignored while another linked PR exists; all closed -> nothing lands, no move.
+    const live = all.filter((n) => !closedSet.has(n));
+    const linked = live.length ? live : all;
     if (linked.length === 0 || FROZEN.has(it.status) || it.blocked) continue;
     const history = (it.history ?? []).filter((h) => h.actor !== AUTO_STATUS_ACTOR);
     const lastTouch = Math.max(0, ...history.map((h) => toMs(h.ts) ?? h.ts ?? 0));
@@ -132,6 +138,25 @@ export function planAutoStatus({
 }
 
 /**
+ * The polled PR facts plus, via `lookup(numbers)`, every linked PR of a movable item the poll does not hold
+ * (the merged window is only the newest 50). Throws when the lookup does; callers skip the pass.
+ */
+async function withLookups(state, gh, lookup) {
+  const open = gh.data.open ?? [];
+  const merged = gh.data.merged ?? [];
+  if (!lookup) return { open, merged, closed: [] };
+  const known = new Set([...open, ...merged].map((p) => p.number));
+  const want = new Set();
+  for (const it of state.items.values()) {
+    if (FROZEN.has(it.status) || it.blocked) continue;
+    for (const n of it.links?.prs ?? []) if (!known.has(n)) want.add(n);
+  }
+  if (want.size === 0) return { open, merged, closed: [] };
+  const found = await lookup([...want]);
+  return { open, merged: [...merged, ...(found.merged ?? [])], closed: found.closed ?? [] };
+}
+
+/**
  * IO, run inside the collector's specs pass (`lockHeld`: the lock is held and the clone was just pulled).
  * `sources` = the collector sources with the github + railway deploy rows merged. A missing or failing
  * github source plans nothing (never write from a stale picture). `store` is injectable for tests.
@@ -147,6 +172,8 @@ export async function runAutoStatus({
   sources,
   store,
   rand,
+  lookup,
+  catchUp = false,
 } = {}) {
   const gh = sources?.github;
   if (!gh?.data || gh.ok === false) return { ran: true, appended: 0, pushed: false };
@@ -158,15 +185,24 @@ export async function runAutoStatus({
     return { ran: true, appended: 0, pushed: false, pullError: pulled.error };
   }
   const events = store.readAllEvents(dir);
+  const state = fold(events);
+  let prs;
+  try {
+    prs = await withLookups(state, gh, lookup);
+  } catch (err) {
+    // fail open: a wrong status is worse than a late one
+    return { ran: true, appended: 0, pushed: false, lookupError: String(err?.message ?? err) };
+  }
   const { events: planned, capped } = planAutoStatus({
-    state: fold(events),
+    state,
     events,
-    prs: { open: gh.data.open ?? [], merged: gh.data.merged ?? [] },
+    prs,
     deploys: sources.railway?.data?.deploys ?? [],
     master: gh.data.master ?? null,
     now,
     machine: me,
     rand,
+    ...(catchUp ? { max: CATCH_UP_MAX } : {}),
   });
   if (planned.length === 0) return { ran: true, appended: 0, pushed: false, capped };
   const res = await store.appendEvents(planned, { dir, home, push, lockHeld: true });
@@ -199,6 +235,8 @@ export async function autoStatusOnce({
   poll,
   store,
   lockWaitMs = 5000,
+  lookup,
+  catchUp = false,
 } = {}) {
   store = store ?? (await import("./store.mjs"));
   home = home ?? opsHome(env);
@@ -210,14 +248,22 @@ export async function autoStatusOnce({
   const me = machine ?? machineId(loadConfig(dir), env);
   if (!apply) {
     const events = store.readAllEvents(dir);
+    const state = fold(events);
+    let prs;
+    try {
+      prs = await withLookups(state, gh, lookup);
+    } catch (err) {
+      return { ran: false, reason: `PR lookup failed: ${String(err?.message ?? err)}` };
+    }
     const { events: planned, capped } = planAutoStatus({
-      state: fold(events),
+      state,
       events,
-      prs: { open: gh.data.open ?? [], merged: gh.data.merged ?? [] },
+      prs,
       deploys: sources.railway?.data?.deploys ?? [],
       master: gh.data.master ?? null,
       now,
       machine: me,
+      ...(catchUp ? { max: CATCH_UP_MAX } : {}),
     });
     return { ran: true, dry: true, planned, capped };
   }
@@ -235,6 +281,8 @@ export async function autoStatusOnce({
       lockHeld: true,
       sources,
       store,
+      lookup,
+      catchUp,
     });
   };
   try {

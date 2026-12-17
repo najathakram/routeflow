@@ -4,7 +4,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileToArea, areaDomain, buildAreaTree, guessDomainFromText } from "./areas.mjs";
-import { GITHUB_REPO } from "./config.mjs";
+import { GITHUB_REPO, opsHome } from "./config.mjs";
+import { lookupPrs } from "./pr-lookup.mjs";
 import { registryDir } from "./registry.mjs";
 import { parseRegisterReport } from "./backfill.mjs";
 import { cloudSyncSpecs, readOnlyExec, redact } from "./cloud.mjs";
@@ -930,6 +931,7 @@ export function createCollector({
   const pendingBlobCache = new Map(); // `<sha>:<path>` → masked bug | null
   let bugsKey = null;
   let areasSha = null;
+  let githubAsk = null; // set by the first github poll
 
   const git = (args) => exec("git", args, { cwd: repoRoot });
   const fail = (msg) => {
@@ -1083,6 +1085,7 @@ export function createCollector({
           fail(`gh graphql: ${json.errors[0].message ?? "error"}`);
         return json;
       };
+      githubAsk = ask; // lookupPrs reuses the same transport
       const json = await ask(GRAPHQL_QUERY);
       const open = json?.data?.repository?.open;
       const seen = new Set((open?.nodes ?? []).map((n) => n?.number));
@@ -1458,6 +1461,17 @@ export function createCollector({
     sources,
     guardedExec,
     runOnce,
+    /** PRs by number past the polled window (auto-status); merged/closed facts cached in the ops home. */
+    async lookupPrs(numbers) {
+      if (!githubAsk) throw new Error("github not polled yet");
+      return lookupPrs({
+        numbers,
+        ask: githubAsk,
+        cacheFile: join(opsHome(env), "pr-facts.json"),
+        owner: OWNER,
+        repo: REPO,
+      });
+    },
     start() {
       for (const name of Object.keys(runners)) {
         runOnce(name).catch(() => {});

@@ -91,6 +91,7 @@ const BOOLEAN_FLAGS = new Set([
   "no-push",
   "dry",
   "apply",
+  "catch-up",
   "open",
   "help",
   "no-sync",
@@ -159,7 +160,7 @@ const USAGE = `usage: rf <command> [args]
   triage reject <id> --reason R                    closes the draft with the reason, tells the reporter (lead, coordinator only)
   triage pull [--dry] [--json] [--no-push]         tester reports from the Ops inbox become drafts, then are acknowledged (lead, coordinator only)
   status-sync [--no-push]                                          lane status files -> heartbeat events
-  auto-status [--apply] [--no-push]   linked PRs merged/live/open -> item statuses, one pass (dry run by default)
+  auto-status [--apply] [--catch-up] [--no-push]   linked PRs merged/live/open -> item statuses, one pass (dry run by default; --catch-up lifts the per-pass cap)
   brief [--lane L] [--since <eventId|iso>] [--refresh] [--json]   what the monitor says, in plain words
   whoami [--machine M] [--lane L] [--member <id>|-]   backfill [--dry]   views [--dry] [--no-push]   doctor   hash-password
 global: --json  --no-push  --no-sync  --quiet (no stdout on success)`;
@@ -1080,13 +1081,17 @@ async function cmdViews(flags, env) {
 export async function cmdAutoStatus(flags, env, { poll } = {}) {
   const ctx = ctxFor(env);
   const { autoStatusOnce } = await import("../lib/auto-status.mjs");
+  let collector = null;
   const res = await autoStatusOnce({
     dir: ctx.dir,
     home: ctx.home,
     env,
     apply: Boolean(flags.apply),
+    catchUp: Boolean(flags["catch-up"]),
     push: !flags["no-push"],
-    poll: poll ?? (() => pollOnce(env, ctx.dir)),
+    poll: poll ?? (async () => pollOnce((collector = await makeCollector(env, ctx.dir)))),
+    // PRs past the polled merged window, by number (cached on disk); injected polls bring none
+    lookup: poll ? undefined : (n) => collector.lookupPrs(n),
   });
   if (!res.ran) {
     print(flags, res, `auto-status skipped: ${res.reason}`);
@@ -1124,13 +1129,13 @@ export async function cmdAutoStatus(flags, env, { poll } = {}) {
 }
 
 /** The collector's github + railway sources, polled once (no timers), with deploy rows merged as the server does. */
-async function pollOnce(env, dir) {
-  const { createCollector, withMergedDeploys } = await import("../lib/collector.mjs");
-  const collector = createCollector({
-    repoRoot: env.RF_REPO_ROOT || REPO_ROOT,
-    specsDir: dir,
-    env,
-  });
+async function makeCollector(env, dir) {
+  const { createCollector } = await import("../lib/collector.mjs");
+  return createCollector({ repoRoot: env.RF_REPO_ROOT || REPO_ROOT, specsDir: dir, env });
+}
+
+async function pollOnce(collector) {
+  const { withMergedDeploys } = await import("../lib/collector.mjs");
   await collector.runOnce("github");
   await collector.runOnce("railway");
   return withMergedDeploys(collector.sources);
