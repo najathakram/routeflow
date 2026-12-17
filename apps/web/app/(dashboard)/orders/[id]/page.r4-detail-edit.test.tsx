@@ -285,6 +285,21 @@ describe("F07: Generate Invoice says the draft was not sent", () => {
     expect(within(bar).getByRole("button", { name: "Generate invoice" })).toBeInTheDocument();
   });
 
+  it("the header drops Generate invoice as soon as the page cancels the order, without a refetch", async () => {
+    patch.mockResolvedValue({ data: { ...baseOrder, status: "CANCELLED" } });
+    await open({ status: "CONFIRMED" });
+    const bar = screen.getByTestId("order-actions");
+    expect(within(bar).getByRole("button", { name: "Generate invoice" })).toBeInTheDocument();
+    fireEvent.click(within(bar).getByRole("button", { name: /^cancel order$/i }));
+    const yes = await screen.findByRole("button", { name: "Yes, cancel order" });
+    await waitFor(() => expect(yes).toBeEnabled()); // the cancel-impact preview has loaded
+    fireEvent.click(yes);
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(within(bar).queryByRole("button", { name: "Generate invoice" })).toBeNull(),
+    );
+  });
+
   it("the status region sits in the Invoice card and is there before the text, so it is read out", async () => {
     await open({ status: "CONFIRMED" });
     const card = screen.getByRole("heading", { name: "Invoice" }).parentElement as HTMLElement;

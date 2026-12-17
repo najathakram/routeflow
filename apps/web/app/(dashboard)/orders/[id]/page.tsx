@@ -1057,7 +1057,7 @@ export default function OrderDetailPage() {
 
           {!isEditing && <PackingSlipButton orderId={order.id} />}
           <HeaderInvoiceButton
-            order={order}
+            order={{ ...order, status: localStatus }}
             allowed={access.invoiceActions && !phone && !isEditing}
             loading={createInvoiceFromOrder.isPending}
             onGenerate={generateInvoice}
