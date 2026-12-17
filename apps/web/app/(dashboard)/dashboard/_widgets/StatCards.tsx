@@ -47,7 +47,7 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
         (financeLoading ? (
           <StatSkeleton />
         ) : (
-          <Link href="/finance" className="block">
+          <Link href="/finance/dashboard" className="block">
             <StatCard
               stacked
               label="Today's revenue"
