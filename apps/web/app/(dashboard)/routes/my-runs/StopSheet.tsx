@@ -39,7 +39,10 @@ function isApplePhoneOrTablet(): boolean {
 /** Builds a maps search URL for a stop. Prefers "Business Name, Address" so the
  *  maps app matches the real place listing, same preference order as the
  *  native app's stopToWaypoint/openInMaps. Returns null with nothing to search. */
-function stopMapsUrl(stop: RouteRunStop): string | null {
+export function stopMapsUrl(stop: {
+  customer?: { businessName: string } | null;
+  customerAddress?: { line1: string; city: string; state: string } | null;
+}): string | null {
   const address = stop.customerAddress
     ? `${stop.customerAddress.line1}, ${stop.customerAddress.city}, ${stop.customerAddress.state}`
     : undefined;

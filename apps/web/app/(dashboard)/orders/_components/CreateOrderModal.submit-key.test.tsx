@@ -449,6 +449,15 @@ describe("CreateOrderModal - saved, credits not applied (B1201)", () => {
     await flush();
   };
 
+  it("W-2082: a plain create opens the new order, and the toast drops its duplicate View order", async () => {
+    post.mockResolvedValue({ data: { id: "ord-91", orderNumber: "ORD-91" } });
+    const onViewOrder = jest.fn();
+    await fillAndCreate(jest.fn(), onViewOrder);
+    await waitFor(() => expect(onViewOrder).toHaveBeenCalledWith("ord-91"));
+    expect(onViewOrder).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(mockToast.mock.calls)).not.toMatch(/View order/);
+  });
+
   it("a 503 ORDER_SAVED_CREDITS_PENDING opens the saved order with the exact copy and never resubmits", async () => {
     post.mockRejectedValue({
       response: { status: 503, data: { code: "ORDER_SAVED_CREDITS_PENDING", orderId: "ord-88" } },

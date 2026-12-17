@@ -243,6 +243,17 @@ describe("F07: Generate Invoice says the draft was not sent", () => {
     expect(text.closest('[role="status"]')).toBeInTheDocument();
   });
 
+  it("W-2082: the header offers Generate invoice while there is no invoice, runs the same create, then goes", async () => {
+    await open({ status: "CONFIRMED" });
+    const bar = screen.getByTestId("order-actions");
+    fireEvent.click(within(bar).getByRole("button", { name: "Generate invoice" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/invoices/from-order/o1"));
+    await screen.findByText("INV-2026-0003 created as a draft. Not sent to the customer.");
+    await waitFor(() =>
+      expect(within(bar).queryByRole("button", { name: "Generate invoice" })).toBeNull(),
+    );
+  });
+
   it("the status region sits in the Invoice card and is there before the text, so it is read out", async () => {
     await open({ status: "CONFIRMED" });
     const card = screen.getByRole("heading", { name: "Invoice" }).parentElement as HTMLElement;
