@@ -11,7 +11,6 @@ export type ParityRow = { mobile: readonly string[] } | { webOnly: string } | { 
 export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
   // ─── Auth / shared (plan §1.4) ───
   "(auth)/admin-login": { mobile: ["(auth)/login", "(auth)/sign-in"] },
-  "(auth)/admin/login": { mobile: ["(auth)/login", "(auth)/sign-in"] },
   "(auth)/auth/google/callback": { mobile: ["(auth)/auth/google/callback"] },
   "(auth)/callback": { mobile: ["(auth)/google-callback"] },
   "(auth)/choose-role": {
@@ -62,8 +61,6 @@ export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
   "(dashboard)/routes/templates/[id]": {
     missing: "route-templates parity is TO VERIFY — no mobile screen yet",
   },
-  "(dashboard)/routes/trips/new": { mobile: ["(operator)/trips/new"] },
-  "(dashboard)/routes/trips": { mobile: ["(operator)/trips/index"] },
   "(dashboard)/deliveries/new": { mobile: ["(operator)/trips/new"] },
   "(dashboard)/deliveries": { mobile: ["(operator)/trips/index"] },
   "(dashboard)/drivers/[id]": { mobile: ["(operator)/drivers/[id]/edit"] },
@@ -71,7 +68,6 @@ export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
 
   // ─── Operator dashboard: customers, warehouse (plan §1.3) ───
   "(dashboard)/customers/[id]": { mobile: ["(operator)/customers/[id]"] },
-  "(dashboard)/customers/create": { mobile: ["(operator)/customers/create"] },
   "(dashboard)/customers": { mobile: ["(operator)/customers/index"] },
   "(dashboard)/statements": {
     missing:
@@ -89,7 +85,6 @@ export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
     missing: "full-page PO receiving is web-first; mobile parity is a later owner call",
   },
   "(dashboard)/products/[id]": { mobile: ["(operator)/products/[id]"] },
-  "(dashboard)/products/create": { mobile: ["(operator)/products/create"] },
   "(dashboard)/products": { mobile: ["(operator)/products/index"] },
   "(dashboard)/promotions": { missing: "W>M, no mobile screen" },
   "(dashboard)/suppliers/[id]": { mobile: ["(operator)/suppliers/[id]"] },
@@ -102,10 +97,8 @@ export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
   "(dashboard)/compliance": { mobile: ["(operator)/compliance/index"] },
 
   // ─── Operator dashboard: finance (plan §1.3) ───
-  "(dashboard)/finance": { mobile: ["(operator)/(tabs)/finance"] },
   "(dashboard)/finance/dashboard": { mobile: ["(operator)/(tabs)/finance"] },
   "(dashboard)/finance/expenses/new": { mobile: ["(operator)/expenses/new"] },
-  "(dashboard)/finance/expenses": { mobile: ["(operator)/expenses/index"] },
   "(dashboard)/finance/payments/[id]": { mobile: ["(operator)/payments/[id]"] },
   "(dashboard)/finance/payments": { mobile: ["(operator)/payments/index"] },
   "(dashboard)/finance/payment-requests": { missing: "W>M, no mobile screen" },
@@ -126,7 +119,6 @@ export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
   // ─── Operator dashboard: invoices, estimates, credit notes, shipments ───
   "(dashboard)/invoices/[id]/edit": { mobile: ["(operator)/(tabs)/invoices/[id]/edit"] },
   "(dashboard)/invoices/[id]": { mobile: ["(operator)/(tabs)/invoices/[id]"] },
-  "(dashboard)/invoices/create": { mobile: ["(operator)/(tabs)/invoices/create"] },
   "(dashboard)/invoices/new": { mobile: ["(operator)/(tabs)/invoices/new"] },
   "(dashboard)/invoices": { mobile: ["(operator)/(tabs)/invoices/index"] },
   "(dashboard)/invoices/payments": {

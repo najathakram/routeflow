@@ -190,7 +190,7 @@ test.describe("Super Admin — Platform Admin Panel", () => {
     // handleLogout() removes superAdminToken and calls router.push("/admin/login")
     const logoutBtn = page.getByRole("button", { name: "Sign out", exact: true });
     await logoutBtn.click();
-    // App redirects to /admin/login (the client-side route, not /admin-login)
+    // Lands on /admin-login (next.config redirects the old /admin/login)
     await page.waitForURL(/\/admin[\-\/]login/, { timeout: 15_000 });
     await expect(page).toHaveURL(/\/admin[\-\/]login/);
   });
