@@ -23,12 +23,13 @@
 
 import { execSync } from "child_process";
 import path from "path";
+import { e2eAuthDir } from "../../lib/e2e-auth-dir";
 import { startOperatorStateRefresher } from "../../lib/e2e-operator-state";
 import { CREDENTIALS } from "../helpers/constants";
 import { apiBase } from "../helpers/api";
 
 // Same file auth.setup.ts writes (not imported: that module registers the setup tests at load).
-const OPERATOR_AUTH = path.join(__dirname, ".auth", "operator.json");
+const OPERATOR_AUTH = path.join(e2eAuthDir(), "operator.json");
 
 /**
  * B1528 / W-1526: the `setup` project mints operator.json once, but the access token in it lives

@@ -13,7 +13,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { setTenantCookie, fillWorkspaceIfShown } from "./helpers/auth";
-import { TENANT_SLUG, LITE_TENANT_SLUG } from "./helpers/constants";
+import { TENANT_SLUG, LITE_TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { waitForDataLoaded } from "./helpers/overflow";
 import { apiBase, operatorAccessToken } from "./helpers/api";
 
@@ -88,6 +88,7 @@ for (const leg of LEGS) {
     [390, 844],
   ] as const) {
     test.describe(`Dashboard CLS @ ${width} - ${leg.name}`, () => {
+      test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
       if (leg.login) test.use({ storageState: { cookies: [], origins: [] } });
       test.beforeEach(async ({ context }) => {
         await setTenantCookie(context, BASE, leg.slug);

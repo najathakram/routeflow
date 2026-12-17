@@ -29,7 +29,7 @@
 - `apps/api/src/inventory/dto/stock-count-session.dto.ts`: `StartStockCountDto`, `UpsertStockCountLineDto`, `CommitStockCountSessionDto`, `ListStockCountSessionsDto`
 - `apps/api/src/inventory/dto/stock-position-query.dto.ts`: `StockPositionQueryDto`
 - `apps/api/src/inventory/dto/stock-reset.dto.ts`: `StockResetScopeDto`, `StockResetTargetDto`, `StockResetPreviewDto`, `StockResetApplyDto`
-- `apps/api/src/inventory/dto/update-purchase-order.dto.ts`: `UpdatePurchaseOrderItemDto`, `UpdatePurchaseOrderDto`
+- `apps/api/src/inventory/dto/update-purchase-order.dto.ts`: `UpdatePurchaseOrderItemDto`, `PO_LINE_NOTE_MAX`, `PurchaseOrderLineNoteDto`, `UpdatePurchaseOrderDto`
 - `apps/api/src/inventory/dto/update-supplier.dto.ts`: `UpdateSupplierDto`
 - `apps/api/src/inventory/dto/variant-assign.dto.ts`: `NewVariantDto`, `VariantAssignmentDto`, `VariantAssignDto`
 - `apps/api/src/inventory/effective-unit-cost.ts`: `interface UnitCostFacts`, `standardUnitCost(p)`, `effectiveUnitCost(p)`

@@ -661,7 +661,8 @@ export function useUpdateOrderItems(options?: LocalErrorToastOption) {
         })
         .then((r) => r.data),
     onSuccess: (data, variables) => {
-      qc.setQueryData(["orders", data.id], data);
+      // B93: the response lacks fields the detail read has; merge, never replace (the refetch below completes it).
+      qc.setQueryData<Order>(["orders", data.id], (old) => ({ ...old, ...data }));
       qc.invalidateQueries({ queryKey: ["orders"] });
       // #2406: this write carried an inline return — refresh the order-detail "Returns on
       // this order" panel (GET /returns?orderId=), which reads the server's own figures.

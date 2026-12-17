@@ -7,7 +7,7 @@
 
 import { test, expect, type Page, type APIRequestContext } from "@playwright/test";
 import { setTenantCookie, loginAsOperator, logout, fillWorkspaceIfShown } from "./helpers/auth";
-import { TENANT_SLUG } from "./helpers/constants";
+import { TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { apiBase, operatorAccessToken } from "./helpers/api";
 import { scanCreateLabel } from "../lib/scan-create-label";
 import { scanFailureCopy } from "../lib/scan-failure-copy";
@@ -998,6 +998,7 @@ test.describe("Operator — Tenant Dashboard", () => {
   test("OP-18b quick restock — type-ahead picks a product and records the purchase", async ({
     page,
   }) => {
+    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
     await page.goto("/inventory");
     await page.getByRole("button", { name: /quick restock/i }).click();
 

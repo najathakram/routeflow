@@ -21,6 +21,7 @@ import { newLoginMessage, passwordResetMessage, passwordSetMessage } from "../em
 import { OwnerAlertService } from "../email/owner-alert.service";
 import { AppConfig } from "../config/configuration";
 import { JwtPayload } from "./jwt-payload.interface";
+import { buildStaffClaims } from "./staff-claims";
 import { EntitlementsService } from "../billing/entitlements.service";
 import {
   DERIVED_JWT_AUDIENCES,
@@ -231,18 +232,7 @@ export class AuthService {
     const hasPassword =
       "password" in user ? !!(user as { password?: string | null }).password : true;
 
-    const payload: JwtPayload = {
-      sub: user.id,
-      username: user.username,
-      role: user.role,
-      status: user.status,
-      forcePasswordChange: user.forcePasswordChange,
-      tenantId: user.tenantId ?? null,
-      tenantSlug,
-      isAdmin: user.isAdmin || user.role === "TENANT_ADMIN",
-      canActAsDriver: user.canActAsDriver,
-      hasPassword,
-    };
+    const payload: JwtPayload = buildStaffClaims(user, tenantSlug, hasPassword);
 
     // Plans & Billing: embed a compact entitlement snapshot (plan/flags/addons/
     // seats/trialEnds) so the client can render plan gates without a round-trip.
@@ -390,18 +380,7 @@ export class AuthService {
       tenantSlug = tenant?.slug ?? null;
     }
 
-    const newPayload: JwtPayload = {
-      sub: user.id,
-      username: user.username,
-      role: user.role,
-      status: user.status,
-      forcePasswordChange: user.forcePasswordChange,
-      tenantId: user.tenantId ?? null,
-      tenantSlug,
-      isAdmin: user.isAdmin || user.role === "TENANT_ADMIN",
-      canActAsDriver: user.canActAsDriver,
-      hasPassword: !!user.password,
-    };
+    const newPayload: JwtPayload = buildStaffClaims(user, tenantSlug, !!user.password);
 
     // Plans & Billing: refresh re-snapshots entitlement claims into the token.
     const claims = await this.entitlements.claimsFor(newPayload.tenantId);
@@ -1022,18 +1001,7 @@ export class AuthService {
       tenantSlug = tenant?.slug ?? null;
     }
 
-    const payload: JwtPayload = {
-      sub: user.id,
-      username: user.username,
-      role: user.role,
-      status: user.status,
-      forcePasswordChange: user.forcePasswordChange,
-      tenantId: user.tenantId ?? null,
-      tenantSlug,
-      isAdmin: user.isAdmin || user.role === "TENANT_ADMIN",
-      canActAsDriver: user.canActAsDriver,
-      hasPassword: !!user.password,
-    };
+    const payload: JwtPayload = buildStaffClaims(user, tenantSlug, !!user.password);
 
     // Plans & Billing: re-snapshot entitlement claims into the fresh token.
     const claims = await this.entitlements.claimsFor(payload.tenantId);

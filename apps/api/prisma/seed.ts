@@ -1,4 +1,5 @@
 import { Pool } from "pg";
+import { parse as parseConnectionString } from "pg-connection-string";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
 import * as bcrypt from "bcrypt";
@@ -49,7 +50,9 @@ function assertSafeTarget(): void {
   const url = process.env.DATABASE_URL ?? "";
   let host = "";
   try {
-    host = new URL(url).hostname;
+    // The host pg dials (pg-connection-string honours `?host=`), not WHATWG's authority host (#2209).
+    host = localTarget?.host ?? parseConnectionString(url).host ?? "";
+    if (!host) throw new Error("no host");
   } catch {
     throw new Error("DATABASE_URL is missing or unparseable — refusing to seed.");
   }

@@ -23,6 +23,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { apiBase, operatorAccessToken } from "./helpers/api";
+import { HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 
 async function assertNoHorizontalScroll(page: Page) {
   const [scrollWidth, innerWidth] = await page.evaluate(() => [
@@ -46,6 +47,7 @@ async function requireOrderDeliveryAddon(page: Page) {
 }
 
 test.describe("deliveries/new — mobile bottom sheet (390px)", () => {
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   test.use({ viewport: { width: 390, height: 844 } });
 
   test("map-canvas layout: no horizontal scroll at any of the three detents", async ({ page }) => {

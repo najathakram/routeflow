@@ -16,7 +16,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { setTenantCookie } from "./helpers/auth";
-import { TENANT_SLUG } from "./helpers/constants";
+import { TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { apiBase, operatorAccessToken } from "./helpers/api";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "https://routeflowweb-production.up.railway.app";
@@ -112,6 +112,7 @@ async function buildFixture(page: Page, ctx: Ctx): Promise<Built> {
 }
 
 test.describe("Units ladder 10 / 200 / 4800 - order -> invoice at Case and Pallet (I-101 item 6)", () => {
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   test.describe.configure({ mode: "serial" });
   let built: Built;
   let ctx: Ctx;

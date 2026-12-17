@@ -154,8 +154,9 @@ export interface MyPermissions {
   priceEditAllowed: boolean;
 }
 
-/** Body of `PUT /users/:id/permissions`. `granted` is the full set of groups that are ON. */
+/** Body of `PUT /users/:id/permissions`. `drawn` is the groups the client showed; `granted` is the ones ON among them. */
 export interface SetOperatorPermissionsBody {
+  drawn: OperatorPermissionGroup[];
   granted: OperatorPermissionGroup[];
   expectedVersion: number;
 }
@@ -165,6 +166,12 @@ export interface OperatorPermissionsView {
   groups: OperatorPermissionGroup[];
   version: number;
   mode: PermissionsMode;
+  /** Groups a write may change now: one switch each. */
+  editable: OperatorPermissionGroup[];
+  /** Groups shown fixed on. A group in neither list is not shown. */
+  locked: OperatorPermissionGroup[];
+  /** What already takes effect in any mode, as plain phrases per group. */
+  enforcedNow: { group: OperatorPermissionGroup; actions: string[] }[];
 }
 
 /** Every group, in display order (a fresh array each call; safe to mutate). */
