@@ -12,7 +12,7 @@ import { maskEmail } from "./messaging-deliveries.service";
 import { PolicyService, type PolicyActor } from "../policy/policy.service";
 import { StaffOrderEmailService, toStaffOrderEmailMode } from "./staff-order-email";
 import { assertTenantWritable } from "../system-config/setting-editable-by";
-import { requireTenantContext } from "./require-tenant-context";
+import { requireTenantContext } from "../common/require-tenant-context";
 
 /** Local literal copy (the API never value-imports `@routeflow/types`); mirrors the shared
  *  `STAFF_CC_MAX`, pinned by the `staff-email-settings` spec and the parity spec. */

@@ -10,7 +10,7 @@ import { assertPackKeepsLevelsValid } from "../products/unit-pack-rules";
 import { lockProductPack } from "../units/tenant-units-lock";
 import { lockBarcodeCodes, syncProductBarcodesFromLegacy } from "../products/product-catalog-sync";
 import { labelNameKey, syncCategoryLabel } from "../product-categories/label-writer";
-import { requireTenantContext } from "../messaging/require-tenant-context";
+import { requireTenantContext } from "../common/require-tenant-context";
 
 /** Default gross margin for a brand-new product's list price: cost × (1 + margin). */
 const DEFAULT_MARGIN = 0.3;

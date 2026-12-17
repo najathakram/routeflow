@@ -10,7 +10,7 @@ import {
   type BuyerOversellMode,
 } from "../policy/policy-registry";
 import { PrismaService } from "../prisma/prisma.service";
-import { requireTenantContext } from "./require-tenant-context";
+import { requireTenantContext } from "../common/require-tenant-context";
 
 export const INVENTORY_SETTINGS_DEFAULT_REASON = "Changed in Settings → Inventory & ordering";
 export const INVENTORY_SETTINGS_INVALID_MESSAGE = 'buyerOversell must be "off" or "backorder".';

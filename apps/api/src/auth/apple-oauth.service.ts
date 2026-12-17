@@ -19,6 +19,7 @@ import { signInLinkedMessage } from "../email/routeflow-mail";
 import { EncryptionService } from "../common/encryption.service";
 import type { AppConfig } from "../config/configuration";
 import type { JwtPayload } from "./jwt-payload.interface";
+import { buildStaffClaims } from "./staff-claims";
 import type { BuyerJwtPayload } from "../buyer/interfaces/buyer-jwt-payload.interface";
 import { EntitlementsService } from "../billing/entitlements.service";
 import type { DeviceInfo } from "./auth.service";
@@ -761,22 +762,7 @@ export class AppleOAuthService {
       expiresIn: string;
       refreshExpiresIn: string;
     }>("jwt")!;
-    const payload: JwtPayload = {
-      sub: user.id,
-      username: user.username,
-      role: user.role,
-      status: user.status,
-      forcePasswordChange: user.forcePasswordChange ?? false,
-      tenantId: user.tenantId ?? null,
-      tenantSlug: tenantSlug ?? null,
-      hasPassword: !!user.password,
-      // #2495: mirror AuthService.login()'s claims exactly — an Apple-authenticated
-      // staff token must carry the same isAdmin claim a password login would.
-      isAdmin: user.isAdmin || user.role === "TENANT_ADMIN",
-      // #1534: the same capability claim password login and refresh mint (auth.service) — the
-      // staff socket re-check compares it with the user row.
-      canActAsDriver: user.canActAsDriver ?? false,
-    };
+    const payload: JwtPayload = buildStaffClaims(user, tenantSlug, !!user.password);
     const claims = await this.entitlements.claimsFor(payload.tenantId);
     if (claims) Object.assign(payload, claims);
     const accessToken = this.jwtService.sign(payload, {
