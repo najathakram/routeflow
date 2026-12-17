@@ -158,7 +158,10 @@ describe("DashboardPage — #2254 a DRIVER fires no operator-only reads", () => 
         .filter((r) => r.hook === hook && r.params && match(r.params))
         .map((r) => r.options?.enabled);
     // The key figures also read the SCHEDULED runs, so a disabled widget read shows as a false entry, not as a missing one.
-    const runs = enabledFor("useRouteRuns", (p) => p.status === "SCHEDULED");
+    const runs = enabledFor(
+      "useRouteRuns",
+      (p) => (p as { activeOnly?: boolean }).activeOnly === true,
+    );
     const drivers = enabledFor("useDrivers", (p) => p.limit === 20);
     const recent = enabledFor("useOrders", (p) => p.page === 1 && p.limit === 5 && !p.status);
     expect({
