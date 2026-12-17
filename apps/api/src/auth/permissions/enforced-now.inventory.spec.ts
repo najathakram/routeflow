@@ -3,7 +3,7 @@ import * as path from "path";
 import { ENFORCED_NOW } from "./enforced-now";
 import { STAFF_CAPABILITY_RULES } from "./staff-capabilities";
 import { ALL_PERMISSION_GROUPS } from "./operator-permissions.service";
-import { callArgs } from "./staff-may-denials.inventory.spec";
+import { callArgs } from "./inventory-helpers";
 
 /**
  * W-1496 T0-web (L-406): the permissions view tells the dialog what already takes effect in any mode (`ENFORCED_NOW`).
