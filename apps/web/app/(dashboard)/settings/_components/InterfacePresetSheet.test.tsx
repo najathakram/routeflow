@@ -37,7 +37,9 @@ let saved: NavLayout;
 let roleRows: Record<string, { version: number; doc: unknown } | null>;
 let navFails: unknown[];
 let previousFails = false;
+let replaced: NavLayout; // the menu the latest save replaced, as the server's undo offer says
 beforeEach(() => {
+  replaced = empty;
   get.mockReset();
   patch.mockReset();
   put.mockReset();
@@ -49,7 +51,12 @@ beforeEach(() => {
     if (url === "/settings/nav-layout/previous") {
       if (previousFails) return Promise.reject(new Error("down"));
       return Promise.resolve({
-        data: { previous: empty, undoOf: "row-9", savedBy: "Pat", savedAt: "2026-12-17T10:00:00Z" },
+        data: {
+          previous: replaced,
+          undoOf: "row-9",
+          savedBy: "Pat",
+          savedAt: "2026-12-17T10:00:00Z",
+        },
       });
     }
     const role = /\/layouts\/dashboard\/roles\/(.+)$/.exec(url)?.[1];
@@ -76,6 +83,7 @@ beforeEach(() => {
     };
     void undoOf;
     void expected;
+    replaced = saved;
     saved = layout;
     return Promise.resolve({ data: layout });
   });
@@ -178,6 +186,23 @@ describe("InterfacePresetSheet", () => {
     expect(back.order).toEqual([]);
     expect(back.expected.order).toEqual((patch.mock.calls[1][1] as NavLayout).order);
     expect(put.mock.calls.filter(([, b]) => b.doc === null)).toHaveLength(2);
+  });
+
+  it("setup A, someone else's save, setup B, then Undo puts back their menu, not the one before A", async () => {
+    renderSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    await screen.findByRole("button", { name: "Undo screen setup" });
+    const theirs: NavLayout = { ...saved, pinned: ["/customers", ...saved.pinned].slice(0, 5) };
+    saved = theirs; // another admin saves a menu
+    fireEvent.click(screen.getByRole("radio", { name: "Stock and purchasing first" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use this setup" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    await screen.findByText(/Menu set\./);
+    fireEvent.click(screen.getByRole("button", { name: "Undo screen setup" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(3));
+    const back = patch.mock.calls[2][1] as NavLayout & { undoOf?: string };
+    expect(back.pinned).toEqual(theirs.pinned);
+    expect(back.order).toEqual(theirs.order);
   });
 
   it("focus rests on the result line after a save", async () => {

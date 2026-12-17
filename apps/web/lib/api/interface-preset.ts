@@ -188,7 +188,12 @@ export function useInterfaceSetup() {
       if (!sameNavLayout(plan.menu, menu)) {
         try {
           const saved = await updateNav.mutateAsync({ ...plan.menu, expected: menu });
-          const prior = wrote.current.menu;
+          // The earlier record counts only while the menu is still the one this setup last saved; someone's save
+          // in between starts a new record, so Undo puts back their menu, not an older one.
+          const prior =
+            wrote.current.menu && sameNavLayout(wrote.current.menu.last, menu)
+              ? wrote.current.menu
+              : null;
           wrote.current.menu = {
             before: prior?.before ?? menu,
             last: saved,
