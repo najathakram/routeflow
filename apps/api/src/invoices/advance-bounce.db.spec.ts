@@ -276,7 +276,11 @@ describeDb("W-1649 bounce a check kept whole as credit — real Postgres", () =>
     expect(voids.map((v) => (v.meta as any)?.reason)).toEqual(["SOURCE_BOUNCED"]);
     expect(await s.audits("customer-credit.bounced")).toHaveLength(1);
     expect(await s.audits("customer-credit.reversed")).toHaveLength(0);
-    expect(res).toMatchObject({ voidedUseIds: [use.id], skippedUseIds: [] });
+    expect(res).toMatchObject({
+      voidedUseIds: [use.id],
+      skippedUseIds: [],
+      reopenedInvoiceCount: 1,
+    });
     // The frozen tile now reads the whole $500 (nothing of it is spendable, none of it was refunded).
     const credit = await s.asTenant(() => loadAvailableCredit(prisma.forTenant(), s.customer.id));
     expect(credit.frozenByBouncedCheck).toBe(500);
@@ -389,7 +393,7 @@ describeDb("W-1649 bounce a check kept whole as credit — real Postgres", () =>
     }
     expect(n((await s.ap()).balance)).toBe(500);
     for (const fn of [controller.bounce, controller.impact])
-      expect(Reflect.getMetadata(PERMISSION_KEY, fn)).toBeDefined();
+      expect(Reflect.getMetadata(PERMISSION_KEY, fn)).toEqual(["FINANCE"]);
   }, 60_000);
 
   it("T8 a partly refunded advance: the bounce reverses 300 to 0 and the frozen tile is what was not paid out", async () => {

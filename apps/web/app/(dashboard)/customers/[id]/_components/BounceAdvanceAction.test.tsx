@@ -103,9 +103,10 @@ describe("BounceAdvanceAction", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mark bounced" }));
     await waitFor(() => expect(mutate).toHaveBeenCalledTimes(1));
     expect(mutate.mock.calls[0][0]).toEqual({ advanceId: "ap-1" });
-    mutate.mock.calls[0][1].onSuccess();
+    // The count is the bounce's own result (2), not the earlier impact read (1).
+    mutate.mock.calls[0][1].onSuccess({ reopenedInvoiceCount: 2 });
     expect(toast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Check marked bounced. 1 invoice reopened." }),
+      expect.objectContaining({ title: "Check marked bounced. 2 invoices reopened." }),
     );
   });
 });

@@ -4,6 +4,7 @@
 // render call. "Mark check bounced" for a check kept whole as credit (an advance with no payment row): the credit is
 // removed and the invoices it paid reopen. Every figure comes from the server (`bounce-impact`); no money math here.
 import * as React from "react";
+import { roundMoney } from "@routeflow/pricing";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import {
   useAdvanceBounceImpact,
@@ -70,7 +71,7 @@ export function BounceAdvanceAction({
   const data = impact.data;
   const reopening = (data?.uses ?? []).filter((u) => !u.writtenOff);
   const writtenOff = (data?.uses ?? []).filter((u) => u.writtenOff).length;
-  const reopened = reopening.reduce((s, u) => s + u.amount, 0);
+  const reopened = reopening.reduce((s, u) => roundMoney(s + u.amount), 0);
 
   const close = () => {
     sent.current = false;
@@ -82,8 +83,8 @@ export function BounceAdvanceAction({
     bounce.mutate(
       { advanceId: advance.id },
       {
-        onSuccess: () => {
-          const n = data.invoiceCount;
+        onSuccess: (result) => {
+          const n = result.reopenedInvoiceCount; // what the bounce did, never the earlier read
           toast({
             title: `Check marked bounced.${n > 0 ? ` ${n} ${plural(n, "invoice", "invoices")} reopened.` : ""}`,
             variant: "success",

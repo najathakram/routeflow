@@ -7,7 +7,6 @@ import type {
   CustomerDocument,
   InvoiceUnitDefault,
   PaymentVoidImpact,
-  PaymentVoidUndoResult,
   RefundHistoryLine,
   StatementDueSoon,
 } from "@routeflow/types";
@@ -412,7 +411,11 @@ export function useAdvanceBounceImpact(customerId: string, advanceId: string, en
 /** W-1649: mark a kept-whole check bounced. The invoices it paid reopen, so every money read reloads. */
 export function useBounceAdvance(customerId: string) {
   const qc = useQueryClient();
-  return useMutation<PaymentVoidUndoResult, Error, { advanceId: string }>({
+  return useMutation<
+    { voidedUseIds: string[]; skippedUseIds: string[]; reopenedInvoiceCount: number },
+    Error,
+    { advanceId: string }
+  >({
     meta: { localErrorToast: true }, // the dialog owns its error sentence
     mutationFn: ({ advanceId }) =>
       apiClient

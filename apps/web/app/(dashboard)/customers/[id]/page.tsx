@@ -146,6 +146,7 @@ import { MSRP_ADDON, SALES_AGENTS_ADDON, useFleetAccess, useRoutesAccess } from 
 import { OrderStatusBadge, useOrderStatusLabel } from "@/components/OrderStatusBadge";
 import { AssignedRoutesCard } from "./_components/AssignedRoutesCard";
 import { AdvanceRowActions } from "./_components/BounceAdvanceAction";
+import { FormFieldLabel } from "./_components/FormFieldLabel";
 import { CustomerHeaderActions } from "./customer-header-actions";
 import {
   useCustomerCurrentAgent,
@@ -3659,10 +3660,9 @@ function CustomerDetailPageInner({ id }: { id: string }) {
             <div className="space-y-4">
               <PaymentStatusCheck status={advanceStatus} />
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy/80">
-                  Payment Method
-                </label>
+                <FormFieldLabel id="adv-method">Payment Method</FormFieldLabel>
                 <select
+                  id="adv-method"
                   value={advanceForm.method}
                   onChange={(e) =>
                     setAdvanceForm((f) => ({
@@ -3680,8 +3680,9 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                 </select>
               </div>
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy/80">Amount ($)</label>
+                <FormFieldLabel id="adv-amount">Amount ($)</FormFieldLabel>
                 <input
+                  id="adv-amount"
                   type="number"
                   step="0.01"
                   min="0.01"
@@ -3697,10 +3698,9 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy/80">
-                  Reference # (optional)
-                </label>
+                <FormFieldLabel id="adv-ref">Reference # (optional)</FormFieldLabel>
                 <input
+                  id="adv-ref"
                   type="text"
                   value={advanceForm.reference}
                   onChange={(e) =>
@@ -3713,10 +3713,9 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                 />
               </div>
               <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy/80">
-                  Notes (optional)
-                </label>
+                <FormFieldLabel id="adv-notes">Notes (optional)</FormFieldLabel>
                 <textarea
+                  id="adv-notes"
                   rows={2}
                   value={advanceForm.notes}
                   onChange={(e) =>

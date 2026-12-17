@@ -137,7 +137,7 @@ export async function runAdvanceBounce(
   prisma: PrismaService,
   deps: CheckBounceDeps,
   args: { customerId: string; advanceId: string; by: TillUser; tz: string | null },
-): Promise<KeptCreditUndoResult> {
+): Promise<KeptCreditUndoResult & { reopenedInvoiceCount: number }> {
   assertBounceableAdvance(await loadAdvanceOf(prisma, args.customerId, args.advanceId));
   return withKeptCreditLock(args.customerId, async () => {
     const set = await readKeptCreditSet(prisma.forTenant(), { advanceId: args.advanceId });
@@ -159,7 +159,17 @@ export async function runAdvanceBounce(
             door: "bounce",
             note: "check bounced",
           });
-          return done as KeptCreditUndoResult;
+          const voided = done?.voidedUseIds ?? [];
+          const reopened: Array<{ invoiceId: string }> = voided.length
+            ? await tx.invoicePayment.findMany({
+                where: { id: { in: voided } },
+                select: { invoiceId: true },
+              })
+            : [];
+          return {
+            ...(done as KeptCreditUndoResult),
+            reopenedInvoiceCount: new Set(reopened.map((r) => r.invoiceId)).size,
+          };
         },
         { timeout: KEPT_CREDIT_TX_BUDGET_MS },
       ),
