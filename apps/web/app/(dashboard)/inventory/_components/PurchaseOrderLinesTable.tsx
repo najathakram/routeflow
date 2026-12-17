@@ -367,6 +367,7 @@ export function PurchaseOrderLinesTable({
                     <button
                       type="button"
                       onClick={() => updateLine(i, { note: "" })}
+                      aria-label={`Add note to line ${i + 1}`}
                       className="rounded px-1 py-0.5 text-xs text-brand-600 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       Add note

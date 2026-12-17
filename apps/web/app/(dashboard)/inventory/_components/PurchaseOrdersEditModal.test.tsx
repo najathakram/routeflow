@@ -530,7 +530,7 @@ describe("Escape (the modal is a hand-rolled overlay, so it must handle the key 
 // W-1484: an internal note on a line rides its own `lineNotes` writer, never `items`.
 describe("W-1484 line notes", () => {
   const addNote = (text: string) => {
-    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add note to line 1" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Internal note for line 1" }), {
       target: { value: text },
     });

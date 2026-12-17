@@ -247,7 +247,7 @@ describe("PurchaseOrderLinesTable line notes", () => {
     render(
       <Harness seen={seen} initial={[line({ productId: "p-each", qty: "2", unitCost: "1" })]} />,
     );
-    expect(screen.queryByRole("button", { name: "Add note" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add note to line 1" })).toBeNull();
   });
 
   it("changing a saved line's product clears its note on screen, as the server does", () => {
@@ -262,7 +262,7 @@ describe("PurchaseOrderLinesTable line notes", () => {
     const seen = { lines: [] as EditLine[] };
     render(<Harness seen={seen} initial={one()} />);
     expect(screen.queryByRole("textbox", { name: "Internal note for line 1" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add note to line 1" }));
     const input = screen.getByRole("textbox", { name: "Internal note for line 1" });
     expect(input).toHaveFocus();
     // gridCell() tags data-grid-row / data-grid-col: the note must carry neither, so grid order stays qty / cost
@@ -273,7 +273,7 @@ describe("PurchaseOrderLinesTable line notes", () => {
     expect(screen.getByText("Not printed on the PO sent to the supplier.")).toBeInTheDocument();
     fireEvent.change(input, { target: { value: "check dates" } });
     expect(seen.lines[0].note).toBe("check dates");
-    expect(screen.queryByRole("button", { name: "Add note" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add note to line 1" })).toBeNull();
   });
 
   it("a line with a stored note shows the input open", () => {
@@ -281,7 +281,7 @@ describe("PurchaseOrderLinesTable line notes", () => {
     expect(screen.getByRole("textbox", { name: "Internal note for line 1" })).toHaveValue(
       "check dates",
     );
-    expect(screen.queryByRole("button", { name: "Add note" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add note to line 1" })).toBeNull();
   });
 
   it("the character counter appears from 450 characters", () => {
