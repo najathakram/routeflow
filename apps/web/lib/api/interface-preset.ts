@@ -72,6 +72,8 @@ const UNDO_DASH: Record<Half, string> = {
 };
 
 const bad = (h: Half) => h === "changed" || h === "failed";
+/** A half did not save: the screen offers Try again. */
+export const setupNeedsRetry = (r: SetupResult) => bad(r.menu) || bad(r.dashboard);
 
 /** The line under the buttons after an apply: names each half, and says when Try again is the way on. */
 export function applyLine(r: SetupResult): string {
@@ -79,7 +81,7 @@ export function applyLine(r: SetupResult): string {
   if (r.menu === "same" && r.dashboard === "same") {
     return "Already set up this way. Nothing changed.";
   }
-  const retry = bad(r.menu) || bad(r.dashboard) ? " Try again." : "";
+  const retry = setupNeedsRetry(r) ? " Try again." : "";
   return `${MENU_TEXT[r.menu]} ${DASH_TEXT[r.dashboard]}${retry}`;
 }
 
