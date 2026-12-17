@@ -164,7 +164,7 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
   "drivers.pruneLocations": {
     class: "HOUSEKEEPING",
     filter: "NONE",
-    reason: "30-day retention prune of the system's own driver GPS breadcrumbs",
+    reason: "90-day retention prune of the system's own driver GPS breadcrumbs",
   },
   "email.pruneDeliveries": {
     class: "HOUSEKEEPING",
