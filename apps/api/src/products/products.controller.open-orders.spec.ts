@@ -178,7 +178,7 @@ describe("ProductOpenOrdersService", () => {
   describe("B1521 units: every figure is in pieces", () => {
     const unaware = (id: string, qty: number, over: any = {}) =>
       ln(id, qty, { boxes: null, unitsPerBox: null, ...over });
-    const one = async (lines: any[], status = OrderStatus.PENDING) => {
+    const one = async (lines: any[], status: OrderStatus = OrderStatus.PENDING) => {
       prisma.order.findMany.mockResolvedValue([ord("o1", "c1", "Acme Foods", status, lines)]);
       return service.getOpenOrders("p1", 200);
     };
