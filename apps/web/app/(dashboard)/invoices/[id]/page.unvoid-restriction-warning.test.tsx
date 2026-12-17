@@ -112,6 +112,9 @@ const ack = {
 
 function openUnvoidAndConfirm() {
   fireEvent.click(screen.getByRole("button", { name: "Unvoid" }));
+  fireEvent.change(screen.getByLabelText("Why are you unvoiding this invoice?"), {
+    target: { value: "Voided by mistake" }, // W-1504 Flip: Unvoid stays off until a reason is typed
+  });
   const buttons = screen.getAllByRole("button", { name: "Unvoid" });
   fireEvent.click(buttons[buttons.length - 1]);
 }
@@ -136,8 +139,9 @@ describe("invoices/[id]: a warned unvoid (row 460)", () => {
     await user.type(screen.getByLabelText(/reason/i), "Owner approved");
     await user.click(screen.getByRole("button", { name: "Sell anyway" }));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
-    expect(mockPost.mock.calls[0]).toEqual(["/invoices/inv-1/unvoid"]);
-    expect(mockPost.mock.calls[1]).toEqual(["/invoices/inv-1/unvoid", ack]);
+    const reason = { reason: "Voided by mistake" }; // W-1504 Flip: the reason rides on every send
+    expect(mockPost.mock.calls[0]).toEqual(["/invoices/inv-1/unvoid", reason]);
+    expect(mockPost.mock.calls[1]).toEqual(["/invoices/inv-1/unvoid", { ...ack, ...reason }]);
     await waitFor(() =>
       expect(mockToast).toHaveBeenCalledWith(
         expect.objectContaining({ title: "Invoice unvoided — now a draft", variant: "success" }),
@@ -146,13 +150,16 @@ describe("invoices/[id]: a warned unvoid (row 460)", () => {
     expect(mockToast).not.toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
   });
 
-  it("an unvoid with nothing to warn about still posts with no body", async () => {
+  it("an unvoid with nothing to warn about posts the reason and no ack", async () => {
     mockPost.mockResolvedValue({ data: {} });
     renderWithProviders(<InvoiceDetailPage />, {
       queryClient: queryClientWithGlobalErrorToast(mockGlobalToast),
     });
     openUnvoidAndConfirm();
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-    expect(mockPost.mock.calls[0]).toEqual(["/invoices/inv-1/unvoid"]);
+    expect(mockPost.mock.calls[0]).toEqual([
+      "/invoices/inv-1/unvoid",
+      { reason: "Voided by mistake" },
+    ]);
   });
 });

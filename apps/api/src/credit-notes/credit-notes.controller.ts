@@ -1,3 +1,4 @@
+import { assertReasonGiven } from "../audit/audit-event";
 import { CreditNoteSummaryDto } from "./dto/credit-note-summary.dto";
 import {
   Body,
@@ -136,6 +137,7 @@ export class CreditNotesController {
     @CurrentUser() user: JwtPayload,
     @Body() dto?: VoidCreditNoteDto,
   ) {
+    assertReasonGiven(dto?.reason); // W-1504 Flip (a note voided with its invoice goes through the service, no reason)
     // the kept URL's response is still the voided credit-note row (old clients read `.status`); the reopened invoices are
     // what :id/void-with-reversal adds.
     return (
@@ -165,6 +167,7 @@ export class CreditNotesController {
     @CurrentUser() user: JwtPayload,
     @Body() dto?: VoidCreditNoteDto,
   ) {
+    assertReasonGiven(dto?.reason);
     return this.creditNotesService.voidWithReversal(id, user?.sub ?? null, dto?.reason);
   }
 

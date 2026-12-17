@@ -30,6 +30,7 @@ import { CheckVendorBillDuplicateDto } from "./dto/check-vendor-bill-duplicate.d
 import { ReceiveVendorBillDto } from "./dto/receive-vendor-bill.dto";
 import { SaveProductMappingDto } from "./dto/save-product-mapping.dto";
 import { VoidVendorBillDto } from "./dto/void-vendor-bill.dto";
+import { assertReasonGiven } from "../audit/audit-event";
 import { RecordSupplierPaymentDto } from "./dto/supplier-payment.dto";
 import { MB, uploadLimits } from "../common/upload-limits";
 
@@ -206,6 +207,7 @@ export class VendorBillsController {
     @Body() dto: VoidVendorBillDto,
     @CurrentUser() user: { id: string },
   ) {
+    assertReasonGiven(dto?.reason); // W-1504 Flip
     return this.vendorBillsService.voidBill(id, user.id, dto?.reason);
   }
 

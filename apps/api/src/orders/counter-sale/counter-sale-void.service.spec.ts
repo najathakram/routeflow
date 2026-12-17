@@ -204,13 +204,13 @@ describe("CounterSaleVoidService: a same-day cash + card sale (test 4)", () => {
       b.tx,
       "inv-1",
       ORDER_ID,
-      expect.objectContaining({ reason: null }),
+      expect.objectContaining({ reason: "rang the wrong item" }), // W-1504 Flip: the typed reason reaches the row
     );
     expect(voided.voidInvoiceInTx).toHaveBeenCalledWith(
       b.tx,
       "inv-2",
       ORDER_ID,
-      expect.objectContaining({ reason: null }),
+      expect.objectContaining({ reason: "rang the wrong item" }),
     );
     // SA-1136 O1-11: the cancel unwind records what the sale left (DELIVERED), then ONE void row with the reason, the
     // hand-back and the actor, both written in the tx

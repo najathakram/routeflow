@@ -145,13 +145,14 @@ describe("invoices/[id]: Void invoice asks why (W-1504 PR-8a)", () => {
     expect(mockPost.mock.calls[0]).toEqual(["/invoices/inv-1/void", { reason: "Duplicate order" }]);
   });
 
-  it("left empty, the call is the same as before (no body)", async () => {
+  it("left empty, Void invoice is off, says why, and nothing is sent (W-1504 Flip)", async () => {
     render();
     const u = user();
     const dialog = await openVoid(u);
+    expect(confirmIn(dialog, "Void invoice")).toBeDisabled();
+    expect(within(dialog).getByText("Add a reason to continue.")).toBeInTheDocument();
     await u.click(confirmIn(dialog, "Void invoice"));
-    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-    expect(mockPost.mock.calls[0]).toEqual(["/invoices/inv-1/void"]);
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it("a reason typed and then cancelled is gone the next time the dialog opens", async () => {
@@ -191,13 +192,14 @@ describe("invoices/[id]: Unvoid asks why (W-1504 PR-8a)", () => {
     ]);
   });
 
-  it("left empty, the call is the same as before (no body)", async () => {
+  it("left empty, Unvoid is off, says why, and nothing is sent (W-1504 Flip)", async () => {
     render();
     const u = user();
     const dialog = await openUnvoid(u);
+    expect(confirmIn(dialog, "Unvoid")).toBeDisabled();
+    expect(within(dialog).getByText("Add a reason to continue.")).toBeInTheDocument();
     await u.click(confirmIn(dialog, "Unvoid"));
-    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-    expect(mockPost.mock.calls[0]).toEqual(["/invoices/inv-1/unvoid"]);
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it("after a restriction warning, Sell anyway re-sends the SAME reason with the ack", async () => {

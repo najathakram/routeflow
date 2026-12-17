@@ -1,7 +1,7 @@
 "use client";
 
-// W-1504 R18: the ONE reason input behind every void and unvoid dialog (invoice, sale, supplier bill). `required` is the
-// seam for the registry's later Flip (reason "required"): it drops the "(optional)" word in this one place.
+// W-1504 R18: the ONE reason input behind every void and unvoid dialog (invoice, sale, credit memo, supplier bill).
+// `required` (the Flip, Q-B answer A) drops the "(optional)" word and says plainly why Confirm is off until it is typed.
 import * as React from "react";
 
 export const REASON_MAX = 500; // the API's AUDIT_REASON_MAX; the server still judges it
@@ -39,6 +39,9 @@ export function ReasonField({
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
       />
+      {required && !value.trim() ? (
+        <span className="mt-1 block text-slate-600">Add a reason to continue.</span>
+      ) : null}
     </label>
   );
 }
