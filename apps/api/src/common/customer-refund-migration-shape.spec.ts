@@ -36,9 +36,11 @@ describe("SA-1552 PR0 CustomerRefund migration folder", () => {
     expect(FOLDER > "20261201000900_counter_group_stamp").toBe(true);
     expect(FOLDER > "20261202000100_po_lifecycle_timestamps").toBe(true);
     expect(all.filter((n) => n.startsWith("20261209120000"))).toEqual([FOLDER]);
-    // Re-cut order: after the newest folder the original cut collided with, and after every other folder.
+    // Re-cut order: after the newest folder the original cut collided with, and after every folder cut before it
+    // (later sittings add newer folders, so "newest of all" cannot hold past the next migration).
     expect(FOLDER > "20261207163025_legacy_import_provenance_alias_kind_control").toBe(true);
-    for (const other of all.filter((n) => n !== FOLDER)) expect(FOLDER > other).toBe(true);
+    for (const other of all.filter((n) => n !== FOLDER && n < "20261210"))
+      expect(FOLDER > other).toBe(true);
     expect(sql).not.toContain("20261206000400");
   });
 

@@ -26,6 +26,13 @@ const po = () => ({
 });
 
 describe("purchase order and movement redactors (shared cost rule)", () => {
+  it("redaction keeps a line note for cost-hidden roles", () => {
+    const withNote = po();
+    (withNote.items[0] as Record<string, unknown>).note = "check dates";
+    const hidden = redactPurchaseOrder(withNote, false) as { items: { note?: string }[] };
+    expect(hidden.items[0].note).toBe("check dates");
+  });
+
   it("a visible order keeps every figure and says costVisible true", () => {
     expect(redactPurchaseOrder(po(), true)).toEqual({ ...po(), costVisible: true });
   });

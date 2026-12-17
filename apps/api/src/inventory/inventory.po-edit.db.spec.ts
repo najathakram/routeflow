@@ -800,4 +800,74 @@ describeDb("PO edit + re-apply — real Postgres (LANE-U step 6)", () => {
       await prisma.stockLot.count({ where: { tenantId: w.tenantId, reference: po.poNumber } }),
     ).toBe(1);
   });
+
+  // ── W-1484: internal notes on PO lines (header-class writer `lineNotes`) ─────────────────
+  const draftPo = (w: World) =>
+    inTenant(w, () =>
+      service.createPurchaseOrder(
+        { supplierId: w.supplierId, items: [{ productId: w.productId, qty: 5, unitCost: 2 }] },
+        w.userId,
+      ),
+    );
+  const noteOf = async (lineId: string) =>
+    (await prisma.purchaseOrderItem.findUniqueOrThrow({ where: { id: lineId } })).note;
+
+  it("W-1484: a legacy line with a null tenantId takes a note", async () => {
+    const w = await seedWorld("note-legacy", 0, 0);
+    const po = await draftPo(w);
+    const lineId = po.items[0].id;
+    await prisma.purchaseOrderItem.updateMany({ where: { id: lineId }, data: { tenantId: null } });
+
+    await inTenant(w, () =>
+      service.updatePurchaseOrder(
+        po.id,
+        { lineNotes: [{ id: lineId, note: "check dates" }] },
+        w.userId,
+      ),
+    );
+    expect(await noteOf(lineId)).toBe("check dates");
+  });
+
+  it("W-1484: a lineNotes id from another tenant's PO is 400 and writes nothing", async () => {
+    const a = await seedWorld("note-a", 0, 0);
+    const b = await seedWorld("note-b", 0, 0);
+    const poA = await draftPo(a);
+    const poB = await draftPo(b);
+
+    await expect(
+      inTenant(b, () =>
+        service.updatePurchaseOrder(
+          poB.id,
+          { lineNotes: [{ id: poA.items[0].id, note: "x" }] },
+          b.userId,
+        ),
+      ),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(await noteOf(poA.items[0].id)).toBeNull();
+    expect(await noteOf(poB.items[0].id)).toBeNull();
+  });
+
+  it("W-1484: saving lines and re-applying a received PO keep existing notes", async () => {
+    const w = await seedWorld("note-keep", 0, 0);
+    const po = await receivedPo(w, 10, 4);
+    const lineId = po.items[0].id;
+    await inTenant(w, () =>
+      service.updatePurchaseOrder(
+        po.id,
+        { lineNotes: [{ id: lineId, note: "check dates" }] },
+        w.userId,
+      ),
+    );
+    await inTenant(w, () =>
+      service.updatePurchaseOrder(
+        po.id,
+        {
+          reapplyInventory: true,
+          items: [{ id: lineId, productId: w.productId, qtyOrdered: 10, unitCost: 5 }],
+        },
+        w.userId,
+      ),
+    );
+    expect(await noteOf(lineId)).toBe("check dates");
+  });
 });

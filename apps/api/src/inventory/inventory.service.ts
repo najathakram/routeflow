@@ -123,6 +123,7 @@ import { buildMovementsWhere } from "./movements-where";
 import { ListMovementsDto } from "./dto/list-movements.dto";
 import { ListPurchaseOrdersDto } from "./dto/list-purchase-orders.dto";
 import { UpdatePurchaseOrderDto } from "./dto/update-purchase-order.dto";
+import type { PurchaseOrderLineNoteInput } from "@routeflow/types";
 import { CreateSupplierDto } from "./dto/create-supplier.dto";
 import { UpdateSupplierDto } from "./dto/update-supplier.dto";
 import { SetCostBasisDto } from "./dto/set-cost-basis.dto";
@@ -211,6 +212,24 @@ interface ReversedReceipt {
   effectiveAt: Date;
   /** True when that period is filed: the re-post books now (its own stamp), like its reversal. */
   moved: boolean;
+}
+
+/**
+ * W-1484: the line-note writes of a PO save, id -> trimmed note (blank = null). Every id must be unique and one of
+ * `lineIds` (the PO's lines, or only its KEPT lines when `items` is also sent), else 400 before anything is written.
+ */
+function lineNoteWrites(
+  lineNotes: PurchaseOrderLineNoteInput[] | undefined,
+  lineIds: ReadonlySet<string>,
+): Map<string, string | null> {
+  const writes = new Map<string, string | null>();
+  for (const { id, note } of lineNotes ?? []) {
+    if (!lineIds.has(id)) throw new BadRequestException("That line is not on this order.");
+    if (writes.has(id))
+      throw new BadRequestException("A line appears more than once in the notes.");
+    writes.set(id, note?.trim() || null);
+  }
+  return writes;
 }
 
 @Injectable()
@@ -2731,13 +2750,30 @@ export class InventoryService {
       if (dto.notes !== undefined) header.notes = dto.notes;
 
       if (!editsLines) {
-        if (Object.keys(header).length === 0)
+        // W-1484: line notes ride the parent update (a nested where reaches a legacy null-tenant line through its PO)
+        const notes = lineNoteWrites(dto.lineNotes, new Set(po.items.map((i) => i.id)));
+        if (Object.keys(header).length === 0 && notes.size === 0)
           return {
             po: await this.loadPoForResponse(tx, id),
             gapsDetected: [],
             landedCostUnplaceable: [],
           };
-        await tx.purchaseOrder.update({ where: { id }, data: header });
+        await tx.purchaseOrder.update({
+          where: { id },
+          data: {
+            ...header,
+            ...(notes.size > 0
+              ? {
+                  items: {
+                    update: [...notes].map(([lineId, note]) => ({
+                      where: { id: lineId },
+                      data: { note },
+                    })),
+                  },
+                }
+              : {}),
+          },
+        });
         return {
           po: await this.loadPoForResponse(tx, id),
           gapsDetected: [],
@@ -2780,6 +2816,14 @@ export class InventoryService {
           throw new BadRequestException(`Line ${line.id} appears more than once`);
         keptIds.add(line.id);
       }
+      const notes = lineNoteWrites(dto.lineNotes, keptIds); // W-1484: a note on a removed line is a 400, not a 500
+      // A kept line that swaps product starts without its old note, unless this save sets one.
+      const noteData = (line: (typeof items)[number]) =>
+        notes.has(line.id!)
+          ? { note: notes.get(line.id!) }
+          : existingById.get(line.id!)!.productId !== line.productId
+            ? { note: null }
+            : {};
       const products = await tx.product.findMany({
         where: { id: { in: [...new Set(items.map((l) => l.productId))] } },
       });
@@ -2921,6 +2965,7 @@ export class InventoryService {
                   totalCost: l.totalCost,
                   ...(l.line.sku !== undefined ? { sku: l.line.sku } : {}),
                   ...(l.line.packSize !== undefined ? { packSize: l.line.packSize } : {}),
+                  ...noteData(l.line),
                 },
               })),
             create: lineData
