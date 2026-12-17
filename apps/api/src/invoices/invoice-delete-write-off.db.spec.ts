@@ -294,14 +294,17 @@ describeDb("SA-1050 R-W2 / G-W4: invoice delete vs write-off history — real Po
     expect(await prisma.invoice.findUnique({ where: { id: inv.id } })).not.toBeNull();
   });
 
-  it("control: a legacy written-off invoice with NO event still deletes (the head behaviour, 200)", async () => {
+  it("control: a legacy written-off invoice with NO event is no longer deleted: 409 INVOICE_ISSUED_USE_VOID (W-1504 PR-6)", async () => {
     const t = await seedTenant("rw2c");
     const customer = await seedCustomer(t.id, "rw2c");
     const inv = await seedWrittenOff(t.id, customer.id, "rw2c", false);
 
-    await tenantCtx.run(t.id, () => invoicesService.deleteInvoice(inv.id));
+    const err = await tenantCtx
+      .run(t.id, () => invoicesService.deleteInvoice(inv.id))
+      .catch((e) => e);
 
-    expect(await prisma.invoice.findUnique({ where: { id: inv.id } })).toBeNull();
+    expect(err?.getResponse?.()).toMatchObject({ code: "INVOICE_ISSUED_USE_VOID" });
+    expect(await prisma.invoice.findUnique({ where: { id: inv.id } })).not.toBeNull();
   });
 
   it("G-W4: the customer delete's invoice door still deletes a DRAFT invoice (unchanged)", async () => {

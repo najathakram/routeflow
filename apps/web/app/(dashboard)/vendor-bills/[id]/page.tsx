@@ -55,6 +55,7 @@ import { DuplicateBillBanner } from "../_components/DuplicateBillBanner";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useSuppliers } from "@/lib/api/inventory";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
+import { ReasonField, useReasonText } from "@/components/audit/ReasonField";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
 import { SearchableProductPicker } from "@/components/SearchableProductPicker";
@@ -235,11 +236,12 @@ function VoidConfirmModal({
 }: {
   isOpen: boolean;
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: (reason: string) => void;
   billNumber: string;
   isPending: boolean;
   received?: boolean;
 }) {
+  const [reason, setReason] = useReasonText(isOpen);
   return (
     <Modal
       open={isOpen}
@@ -251,7 +253,12 @@ function VoidConfirmModal({
           <Button variant="secondary" onClick={onClose} disabled={isPending}>
             Cancel
           </Button>
-          <Button variant="danger" onClick={onConfirm} loading={isPending}>
+          <Button
+            variant="danger"
+            onClick={() => onConfirm(reason.trim())}
+            loading={isPending}
+            disabled={!reason.trim()}
+          >
             Void bill
           </Button>
         </>
@@ -266,6 +273,15 @@ function VoidConfirmModal({
           account for the next bill.
         </p>
       )}
+      <div className="mt-3">
+        <ReasonField
+          question="Why are you voiding this bill?"
+          value={reason}
+          onChange={setReason}
+          disabled={isPending}
+          required
+        />
+      </div>
     </Modal>
   );
 }
@@ -983,21 +999,24 @@ export default function VendorBillDetailPage() {
     );
   };
 
-  const handleVoid = () => {
-    voidBill.mutate(bill.id, {
-      onSuccess: (updated) => {
-        setIsVoidOpen(false);
-        toast(voidSuccessToast(bill.billNumber, updated?.gapsDetected));
-        // B846 sibling: a void's backdated reversal replays the product like receive does.
-        const gapsToast = costHistoryGapToast(updated?.gapsDetected, "voided");
-        if (gapsToast) toast(gapsToast);
+  const handleVoid = (reason: string) => {
+    voidBill.mutate(
+      { id: bill.id, reason },
+      {
+        onSuccess: (updated) => {
+          setIsVoidOpen(false);
+          toast(voidSuccessToast(bill.billNumber, updated?.gapsDetected));
+          // B846 sibling: a void's backdated reversal replays the product like receive does.
+          const gapsToast = costHistoryGapToast(updated?.gapsDetected, "voided");
+          if (gapsToast) toast(gapsToast);
+        },
+        onError: (err: any) => {
+          // A coded refusal (e.g. INVENTORY_LEDGER_GAP) shows fixed copy that says what happened; "try again" would not help.
+          setIsVoidOpen(false);
+          toast(voidFailureToast(err));
+        },
       },
-      onError: (err: any) => {
-        // A coded refusal (e.g. INVENTORY_LEDGER_GAP) shows fixed copy that says what happened; "try again" would not help.
-        setIsVoidOpen(false);
-        toast(voidFailureToast(err));
-      },
-    });
+    );
   };
 
   const handleRevertToDraft = () => {

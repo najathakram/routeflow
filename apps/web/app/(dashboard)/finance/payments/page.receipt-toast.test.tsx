@@ -2,6 +2,7 @@ import * as React from "react";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
+import { pickPaymentCustomer } from "./pick-customer.helper";
 
 /**
  * SA-1208 D1 / M1-03 (SA-1211 BF-6): "What did it pay for?" has one place, the receipt. The success toast of the
@@ -48,10 +49,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: [{ id: "cust-1", businessName: "Acme Foods" }] } }),
 }));
 
-function openModalWithCustomer() {
+async function openModalWithCustomer() {
   renderWithProviders(<FinancePaymentsPage />);
   fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
-  fireEvent.change(screen.getByDisplayValue("Select customer…"), { target: { value: "cust-1" } });
+  await pickPaymentCustomer();
 }
 
 describe("Payments page Record payment: the success toast links to the receipt", () => {
@@ -63,7 +64,7 @@ describe("Payments page Record payment: the success toast links to the receipt",
       paymentGroupId: "grp-1",
       excess: 0,
     });
-    openModalWithCustomer();
+    await openModalWithCustomer();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
     await planReady();
     fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
@@ -80,7 +81,7 @@ describe("Payments page Record payment: the success toast links to the receipt",
 
   it("a failed save has no View receipt link", async () => {
     recordMutateAsync.mockRejectedValue({ response: { status: 500, data: {} } });
-    openModalWithCustomer();
+    await openModalWithCustomer();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "50" } });
     await planReady();
     fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
@@ -93,7 +94,7 @@ describe("Payments page Record payment: the success toast links to the receipt",
   });
 
   it("calls the part of a payment no invoice took credit, not 'Unallocated (→ advance)'", async () => {
-    openModalWithCustomer();
+    await openModalWithCustomer();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "500" } });
     expect(await screen.findByText(/Kept as credit/)).toBeInTheDocument();
     expect(screen.queryByText(/Unallocated/)).not.toBeInTheDocument();

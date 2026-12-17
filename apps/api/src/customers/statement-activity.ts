@@ -4,7 +4,12 @@ import {
   toCents,
   type StatementLedgerEvent,
 } from "@routeflow/pricing";
-import { calendarDateFromIso, collectedDayOf, tenantTodayDay } from "../common/calendar-date";
+import {
+  calendarDateFromIso,
+  collectedDayOf,
+  settleDayOf,
+  tenantTodayDay,
+} from "../common/calendar-date";
 import {
   ADVANCE_METHOD,
   CONFIRMED_STATUS,
@@ -52,6 +57,8 @@ export interface ActivityInvoiceInput {
   issueDate: Date;
   dueDate: Date | null;
   writtenOffAt: Date | null;
+  /** W-2099: with the last confirmed payment's day, the day a PAID invoice settled (`settleDayOf`) */
+  paidAt?: Date | null;
   payments: readonly ActivityPaymentInput[];
 }
 
@@ -76,7 +83,7 @@ type Step =
   | { day: string; rank: 0 }
   | { day: string; rank: 1; cents: number; credit: boolean; p: ActivityPaymentInput }
   | { day: string; rank: 2; cents: number; p: ActivityPaymentInput }
-  | { day: string; rank: 3 };
+  | { day: string; rank: 3 | 4 };
 
 const WRITTEN_OFF = "WRITTEN_OFF";
 
@@ -97,6 +104,17 @@ export function activityEvents(
       issueDay = toDay;
     }
     const base = { invoiceId: inv.id, invoiceNumber: inv.invoiceNumber };
+    const settle =
+      inv.status === "PAID"
+        ? settleDayOf(
+            inv.paidAt,
+            inv.payments
+              .filter((p) => p.status === CONFIRMED_STATUS)
+              .map((p) => collectedDateOf(p) as Date | null),
+            zone,
+          )
+        : null;
+    if (inv.status === "PAID" && !settle) continue; // no paidAt and no payment: out at every date (A3)
 
     const steps: Step[] = [{ day: issueDay, rank: 0 }];
     for (const p of inv.payments) {
@@ -127,6 +145,11 @@ export function activityEvents(
     if (inv.status === WRITTEN_OFF) {
       wDay = statementEventDay(tenantTodayDay(zone, inv.writtenOffAt as Date), issueDay);
       if (wDay <= toDay) steps.push({ day: wDay, rank: 3 });
+    }
+    if (settle) {
+      const day = statementEventDay(settle, issueDay);
+      if (day <= toDay) steps.push({ day, rank: 4 });
+      else if (current) steps.push({ day: toDay, rank: 4 }); // today's body reads a PAID invoice as settled, post-dated or not
     }
     // stable on a tie: the invoice, its payments, the returns, then the write-off
     steps.sort((a, b) => (a.day === b.day ? a.rank - b.rank : a.day < b.day ? -1 : 1));
@@ -171,19 +194,17 @@ export function activityEvents(
             method: s.p.method,
             reference: s.p.reference,
           });
+      } else if (s.rank === 4) {
+        // PAID says settled: whatever its payments fall short of closes on the settle day, after that day's payments
+        if (balance > 0)
+          events.push({ ...base, kind: "marked_paid", amount: fromCents(balance), day: s.day });
+        balance = 0;
       } else {
         if (balance > 0)
           events.push({ ...base, kind: "written_off", amount: fromCents(balance), day: s.day });
         balance = 0;
         out = true;
       }
-    }
-    // The reader's today body never reads a PAID invoice (its status says settled, whatever its payments add to), while its
-    // historical body does. On a period that ends today the shortfall therefore leaves the balance on the last day, as a
-    // "marked paid" line (the reader is the truth and a gap is never plugged).
-    if (current && inv.status === "PAID" && balance > 0) {
-      events.push({ ...base, kind: "marked_paid", amount: fromCents(balance), day: toDay });
-      balance = 0;
     }
     ends.push({ invoiceId: inv.id, balance: fromCents(balance), paid: fromCents(net), out });
   }

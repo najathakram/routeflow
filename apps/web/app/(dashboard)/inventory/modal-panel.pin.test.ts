@@ -36,7 +36,8 @@ describe("hand-rolled overlays use the shared modal panel", () => {
     // Floor so the scanner cannot silently find nothing; was 8, now 7 because the purchase-order
     // receive modal became a full page (W-1482 D2); lead accepted the change 2026-12-06. Now 6: the PO
     // edit modal's two overlays (editor, loading) share one EditShell, which still renders MODAL_PANEL (W-1484).
-    expect(overlays.length).toBeGreaterThanOrEqual(6);
+    // Now 5: Create purchase order moved to the shared Radix Modal (role=dialog, W-2088).
+    expect(overlays.length).toBeGreaterThanOrEqual(5);
   });
 
   it.each(overlays.map((o) => [`${o.file}:${o.line}`, o.nextLines]))(

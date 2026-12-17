@@ -158,6 +158,7 @@ export * from "./api/invoice-template"; // W-1486: the one list of invoice templ
 export * from "./api/payment-receipt"; // SA-1208 D1: the read-only receipt view (types and one pure label helper)
 export * from "./api/product-count";
 export * from "./api/billing";
+export * from "./api/bill-units"; // W-2213: last billed unit per supplier
 export * from "./api/payables"; // W-2005: the A/P aging report shape
 export * from "./api/billing-status";
 export * from "./api/tenant-bucket";
@@ -225,6 +226,7 @@ export * from "./api/credit-words"; // SA-1211 A1.4: the one word for credit
 export * from "./api/receipt";
 export * from "./api/counter-quick-keys";
 export * from "./api/nav-layout";
+export * from "./api/interface-presets"; // W-1501: the screen setups table (menu order, pins, dashboard first)
 export * from "./api/list-screens"; // SA-1300: list kit registry and stored column choice
 export * from "./api/list-kit-rollout"; // W-1374 P-61d: the business list kit rollout map and its one parser
 export * from "./api/list-page-size"; // IF-9b: rows per page (person, then business default, then 20)

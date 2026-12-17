@@ -361,7 +361,10 @@ test.describe("Recurring template edit + standing-order item edit (F13)", () => 
     } finally {
       if (invoiceId) {
         await request
-          .post(`${api}/api/v1/invoices/${invoiceId}/void`, { headers: headers! })
+          .post(`${api}/api/v1/invoices/${invoiceId}/void`, {
+            headers: headers!,
+            data: { reason: "E2E cleanup" },
+          })
           .catch(() => undefined);
       }
       // DEACTIVATES the template (this DELETE maps to `deactivate()`); the row stays,

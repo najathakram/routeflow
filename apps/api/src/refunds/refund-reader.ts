@@ -11,6 +11,18 @@ export async function readRefundById(db: any, tenantId: string, id: string): Pro
   return db.customerRefund.findFirst({ where: { id, tenantId } });
 }
 
+/** When a payout was paid and by whom (W-1495 N1): the notice reports the payout's own time and payer, not a retry's. */
+export async function readRefundPaidStamp(
+  db: any,
+  tenantId: string,
+  id: string,
+): Promise<{ refundedAt: Date | null; paidById: string | null } | null> {
+  return db.customerRefund.findFirst({
+    where: { id, tenantId },
+    select: { refundedAt: true, paidById: true },
+  });
+}
+
 /** The row a retry's key claimed (a replay), or null. */
 export async function readRefundByKey(
   db: any,

@@ -18,6 +18,7 @@ import {
   confirmedPaidAtSql,
   confirmedPaidSql,
   type RawSqlDb,
+  settledByCutSql,
   type ReceivablesAtCut,
 } from "../invoices/invoice-balance-sql";
 import { OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
@@ -116,8 +117,6 @@ interface SqlRow {
 const OWED_STATUSES: readonly string[] = OPEN_INVOICE_STATUSES;
 const READ_STATUSES: readonly string[] = [...OPEN_INVOICE_STATUSES, InvoiceStatus.DRAFT];
 const POST_DELIVERY: readonly string[] = POST_DELIVERY_ORDER_STATUSES;
-/** W-1475 S1: the issued statuses the historical body reads as owed then (WRITTEN_OFF by date; VOID never, A2). */
-const AT_OWED_STATUSES: readonly string[] = [...OPEN_INVOICE_STATUSES, InvoiceStatus.PAID];
 
 function statusIn(statuses: readonly string[]): Prisma.Sql {
   return Prisma.join(statuses.map((s) => Prisma.sql`${s}::"InvoiceStatus"`));
@@ -198,7 +197,8 @@ export function receivablesAtSql(
       AND "i"."status" = ${InvoiceStatus.DRAFT}::"InvoiceStatus"
     WHERE "i"."tenantId" = ${tenantId}
       AND "i"."issueDate" < ${cut.issuedBefore.toISOString()}::timestamp
-      AND ("i"."status" IN (${statusIn(AT_OWED_STATUSES)})
+      AND ("i"."status" IN (${statusIn(OWED_STATUSES)})
+        OR ("i"."status" = ${InvoiceStatus.PAID}::"InvoiceStatus" AND NOT (${settledByCutSql("i", cut)}))
         OR ("i"."status" = ${InvoiceStatus.WRITTEN_OFF}::"InvoiceStatus" AND "i"."writtenOffAt" >= ${t})
         OR ("i"."status" = ${InvoiceStatus.DRAFT}::"InvoiceStatus" AND ("o"."status"::text IN (${Prisma.join([...POST_DELIVERY])})
           OR ("i"."orderId" IS NULL AND "i"."sentAt" IS NOT NULL))))

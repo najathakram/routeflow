@@ -1170,16 +1170,13 @@ describe("RouteFlowGateway on a live Socket.IO server", () => {
       ]);
     });
 
-    it("a deleted SENT invoice still reaches the buyer's room", async () => {
+    it("W-1504 PR-6: a SENT invoice is refused (void it instead), and the buyer hears nothing", async () => {
       const b = await connect(buyerToken("buyer-b"));
-      await deleteThrough("SENT");
+      await expect(deleteThrough("SENT")).rejects.toMatchObject({
+        response: { code: "INVOICE_ISSUED_USE_VOID" },
+      });
       await flush(b);
-      expect(b.events).toEqual([
-        {
-          event: "invoice.updated",
-          payload: expect.objectContaining({ invoiceNumber: "INV-SENT", status: "DELETED" }),
-        },
-      ]);
+      expect(b.events).toEqual([]);
     });
   });
 

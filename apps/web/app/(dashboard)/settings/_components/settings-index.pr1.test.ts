@@ -73,7 +73,12 @@ describe("PR1 groups (direction 2b)", () => {
       "sidebar",
       "activity",
     ]);
-    expect(rows("payments")).toEqual(["invoicing", "how-to-pay", "card-payments"]);
+    expect(rows("payments")).toEqual([
+      "invoicing",
+      "how-to-pay",
+      "card-payments",
+      "statement-grouping",
+    ]);
     // Units is flag-gated (flag.units_settings_v1): its place, third, is pinned in the Units block below.
     expect(rows("selling")).toEqual(["tier-names", "costing", "product-labels"]);
     expect(rows("notifications")).toEqual(["notifications", "email-smtp"]);

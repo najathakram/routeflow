@@ -1,0 +1,110 @@
+"use client";
+
+// W-1504 PR-8a: the invoice page's Void and Unvoid confirm dialogs, each with the shared reason field. They live here
+// (not in the page body) so the page stays under its size ratchet. The reason is required (W-1504 Flip): Confirm stays
+// off until one is typed, and the API refuses a blank one at the same door.
+import * as React from "react";
+import { RotateCcw } from "lucide-react";
+import { Button, Modal } from "@routeflow/ui/web";
+import { WriteButton } from "@/lib/read-only-gate";
+import { ReasonField, useReasonText } from "@/components/audit/ReasonField";
+
+type ConfirmProps = {
+  isOpen: boolean;
+  onClose: () => void;
+  /** The trimmed reason ("" when none was typed). */
+  onConfirm: (reason: string) => void;
+  invoiceNumber: string;
+  isPending: boolean;
+};
+
+export function VoidConfirmModal({
+  isOpen,
+  onClose,
+  onConfirm,
+  invoiceNumber,
+  isPending,
+}: ConfirmProps) {
+  const [reason, setReason] = useReasonText(isOpen);
+  // F3/F4: a void is a write: a WriteButton, disabled up front (with the shared line) while read-only.
+  return (
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title="Void invoice?"
+      description={`Invoice ${invoiceNumber} will be marked as void. This action cannot be undone.`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={isPending}>
+            Cancel
+          </Button>
+          <WriteButton
+            variant="danger"
+            onClick={() => onConfirm(reason.trim())}
+            loading={isPending}
+            disabled={!reason.trim()}
+          >
+            Void invoice
+          </WriteButton>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-navy/70">
+        Voiding this invoice will mark it as cancelled. No further payments can be recorded on it.
+      </p>
+      <ReasonField
+        question="Why are you voiding this invoice?"
+        value={reason}
+        onChange={setReason}
+        disabled={isPending}
+        required
+      />
+    </Modal>
+  );
+}
+
+export function UnvoidConfirmModal({
+  isOpen,
+  onClose,
+  onConfirm,
+  invoiceNumber,
+  isPending,
+}: ConfirmProps) {
+  const [reason, setReason] = useReasonText(isOpen);
+  return (
+    <Modal
+      open={isOpen}
+      onClose={onClose}
+      title="Unvoid invoice?"
+      description={`Invoice ${invoiceNumber} will be moved back to Draft status.`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={isPending}>
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => onConfirm(reason.trim())}
+            loading={isPending}
+            disabled={!reason.trim()}
+          >
+            <RotateCcw className="mr-1.5 h-4 w-4" />
+            Unvoid
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-navy/70">
+        Are you sure you want to unvoid this invoice? It will return to Draft status and can be
+        edited and re-sent.
+      </p>
+      <ReasonField
+        question="Why are you unvoiding this invoice?"
+        value={reason}
+        onChange={setReason}
+        disabled={isPending}
+        required
+      />
+    </Modal>
+  );
+}

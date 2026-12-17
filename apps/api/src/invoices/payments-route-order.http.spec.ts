@@ -22,6 +22,7 @@ import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { UpdateFromOrderService } from "./update-from-order";
 import { InvoiceCustomerMove } from "./invoice-customer-move";
+import { InvoiceReminderEmailService } from "./invoice-reminder-email";
 import { PaymentKeyStatusService } from "./payment-key-status.service";
 import { PaymentAllocationService } from "./payment-allocation.service";
 
@@ -52,6 +53,7 @@ describe("W-1869: GET /invoices/payments/<word> routes reach their own handler",
         { provide: InvoicePdfService, useValue: {} },
         { provide: UpdateFromOrderService, useValue: {} },
         { provide: InvoiceCustomerMove, useValue: {} },
+        { provide: InvoiceReminderEmailService, useValue: {} },
         { provide: PaymentKeyStatusService, useValue: {} },
         { provide: PaymentAllocationService, useValue: {} },
         { provide: PolicyService, useValue: { resolve } },

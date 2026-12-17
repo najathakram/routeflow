@@ -279,6 +279,10 @@ const CODE_COPY: Record<string, string> = {
     "A split line can change its price only. Edit this bill on the web.",
   [API_ERROR_CODES.RECEIVE_PARTIAL_UNIT]: "A lot is received whole, not in part.",
   [API_ERROR_CODES.LOT_QTY_NOT_WHOLE]: "A pack line needs a whole number of packs.",
+  [API_ERROR_CODES.BILL_LINE_LOT_ON_EDIT]:
+    "To change this line into a lot, remove it and add it again.",
+  [API_ERROR_CODES.BILL_LINE_UNIT_RECEIVED]:
+    "This line was already received, so its unit can't change. Revert the bill to draft first.",
   // Row 648: vendor bill refusals the page used to explain by rendering the server message.
   [API_ERROR_CODES.BILL_NOT_EDITABLE]:
     "Only draft bills can be edited. Revert the bill to draft first.",
@@ -288,6 +292,10 @@ const CODE_COPY: Record<string, string> = {
     "This bill's tax wasn't recorded separately, so it can't be changed on its own. Edit the lines and the tax together.",
   [API_ERROR_CODES.BILL_NEVER_RECEIVED]:
     "This bill was never received, so there is no stock or cost to revert. Its payments keep it out of draft.",
+  [API_ERROR_CODES.INVOICE_ISSUED_USE_VOID]:
+    "An issued invoice can't be deleted. Void it if it is still open; a void invoice is kept for the record.",
+  [API_ERROR_CODES.BILL_POSTED_USE_VOID]:
+    "A received or paid bill can't be deleted. Void it if it is still open; a void bill is kept for the record.",
   INVOICE_HAS_UNSPENT_CREDIT:
     "This invoice has unspent credit. Release or use it first, then try again.",
   // SA-1050 A-1 (draft copy, finished in the apple-write pass): the delete door's refusal of a written-off history.

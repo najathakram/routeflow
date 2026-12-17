@@ -850,9 +850,7 @@ async function phase6_invoices(adminToken, customers, orders, products) {
     },
     adminToken,
   );
-  await api("POST", `/invoices/${inv4.id}/void`, {}, adminToken).catch(() =>
-    api("PATCH", `/invoices/${inv4.id}/status`, { status: "VOID" }, adminToken),
-  );
+  await api("POST", `/invoices/${inv4.id}/void`, { reason: "ux-audit seed" }, adminToken);
   manifest.invoices.push(inv4.id);
   ok(`Invoice ${inv4.invoiceNumber} — VOID`);
 

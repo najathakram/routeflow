@@ -67,6 +67,21 @@ export function dbLaneTimeoutMs(env) {
   return Number(raw) * 60_000;
 }
 
+/**
+ * W-2205: CI splits the lane into jest shards. The workflow line stays exactly `npm run test:db -w apps/api`
+ * (scripts/ci-lanes.mjs pins it), so the shard arrives as RF_DB_LANE_SHARD="<i>/<n>". An explicit --shard
+ * argument wins; a malformed value throws (a typo must not silently run the whole lane).
+ */
+export function dbLaneShardArgs(env, args) {
+  const raw = env.RF_DB_LANE_SHARD;
+  if (raw === undefined || raw === "" || args.some((a) => /^--shard(=|$)/.test(a))) return [];
+  const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(raw);
+  if (!m || Number(m[1]) > Number(m[2])) {
+    throw new Error(`RF_DB_LANE_SHARD must look like "1/2" (index <= count), got "${raw}"`);
+  }
+  return [`--shard=${raw}`];
+}
+
 /** True while any process in POSIX process group `pgid` is still alive. */
 function groupAlive(pgid) {
   try {
@@ -190,6 +205,13 @@ export async function runDbTests({
     console.error(`run-db-tests: ${e.message}`);
     return 2;
   }
+  let shardArgs;
+  try {
+    shardArgs = dbLaneShardArgs(baseEnv, kept);
+  } catch (e) {
+    console.error(`run-db-tests: ${e.message}`);
+    return 2;
+  }
   const env = { ...baseEnv };
   if (dropped.length) {
     console.warn(
@@ -202,7 +224,7 @@ export async function runDbTests({
 
   const tmpDir = mkdtempSync(path.join(os.tmpdir(), "rf-db-tests-"));
   try {
-    const summary = withJsonSummary(kept, tmpDir);
+    const summary = withJsonSummary([...kept, ...shardArgs], tmpDir);
     const res = await run(
       process.execPath,
       [jestBin, "-c", "jest.db.config.js", "--maxWorkers=1", ...summary.args],

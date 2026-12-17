@@ -411,10 +411,12 @@ describeDb("W-1504 PR-2: invoice.voided audit rows (real Postgres)", () => {
 
   it("T9: a delete writes one invoice.deleted row before the delete; the row outlives the invoice and names it", async () => {
     const s = await seed("t9");
+    // W-1504 PR-6: only a DRAFT is deleted (an issued invoice is 409 INVOICE_ISSUED_USE_VOID).
+    await prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "DRAFT" } });
     await tenantCtx.run(s.tenantId, () => invoices.deleteInvoice(s.invoice.id, s.jwt as any));
     expect(await prisma.invoice.count({ where: { id: s.invoice.id } })).toBe(0);
     const meta = actorOf(await rowsOf(s.tenantId, s.invoice.id, "invoice.deleted"), s);
-    expect(meta.before).toEqual({ status: "SENT", total: 1250 });
+    expect(meta.before).toEqual({ status: "DRAFT", total: 1250 });
     expect(meta.after).toBeNull();
     expect(meta.refs).toEqual([
       { type: "Order", id: s.order.id },

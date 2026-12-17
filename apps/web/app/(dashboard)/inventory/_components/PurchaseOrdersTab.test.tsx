@@ -453,7 +453,7 @@ describe("PurchaseOrdersTab", () => {
 describe("CreatePOModal", () => {
   it("submits a boxed line as piece qty + per-piece cost", () => {
     const onClose = jest.fn();
-    const { container } = render(
+    render(
       <CreatePOModal
         suppliers={[supplier]}
         products={products}
@@ -461,7 +461,7 @@ describe("CreatePOModal", () => {
         defaultSupplierId="s1"
       />,
     );
-    const selects = container.querySelectorAll("select");
+    const selects = document.querySelectorAll("select"); // the dialog renders in a portal
     fireEvent.change(selects[1], { target: { value: "p2" } });
     fireEvent.change(screen.getByTitle("Boxes"), { target: { value: "2" } });
     fireEvent.change(screen.getByTitle("Extra pieces"), { target: { value: "3" } });
@@ -476,6 +476,34 @@ describe("CreatePOModal", () => {
       },
       expect.any(Object),
     );
+  });
+
+  it("W-2088: opens as a named dialog, and Escape closes it", () => {
+    const onClose = jest.fn();
+    render(<CreatePOModal suppliers={[supplier]} products={products} onClose={onClose} />);
+    const dialog = screen.getByRole("dialog", { name: "Create purchase order" });
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("the line table sits in the shared ScrollShadow scroller with a phone hint", () => {
+    render(<CreatePOModal suppliers={[supplier]} products={products} onClose={jest.fn()} />);
+    const scroller = screen.getByTestId("po-lines-scroll");
+    expect(scroller.className).toMatch(/overflow-x-auto/);
+    expect(scroller.querySelector("table")?.className).toMatch(/min-w-\[640px\]/);
+    expect(scroller.parentElement?.querySelector("[data-scroll-hint='right']")).not.toBeNull();
+    // it is a tab stop only while it overflows (jsdom has no layout, so it does not here)
+    expect(scroller).not.toHaveAttribute("tabindex");
+    expect(screen.getByText(/Swipe the table sideways/)).toBeInTheDocument();
+  });
+
+  it("W-2088: a click outside the dialog does not discard the order", () => {
+    const onClose = jest.fn();
+    render(<CreatePOModal suppliers={[supplier]} products={products} onClose={onClose} />);
+    fireEvent.pointerDown(document.body);
+    fireEvent.click(document.body);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Create purchase order" })).toBeInTheDocument();
   });
 
   it("warns and does not submit with no valid line", () => {

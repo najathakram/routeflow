@@ -2,6 +2,8 @@ import {
   NAV_GROUP_ID_ALIASES,
   NAV_LAYOUT_MAX_PINNED,
   NAV_LAYOUT_NEVER_HIDDEN,
+  interfacePresetById,
+  suggestInterfacePreset,
   type NavLayout,
   type NavPreset,
 } from "@routeflow/types";
@@ -145,5 +147,5 @@ export function applyNavPreset(layout: NavLayout, preset: NavPreset): NavLayout 
  * classic. A suggestion only: nothing changes until an admin chooses it and saves (owner question 1, W-1500).
  */
 export function suggestNavPreset(o: { delivery: boolean; counter: boolean }): NavPreset {
-  return !o.delivery && !o.counter ? "invoice-led" : "classic";
+  return interfacePresetById(suggestInterfacePreset(o)).navPreset ?? "classic"; // W-1501: the one rule is the table's
 }

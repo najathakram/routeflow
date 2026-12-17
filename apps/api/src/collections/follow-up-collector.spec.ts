@@ -192,6 +192,7 @@ describe("followUpWorklist collector filter", () => {
       at: "2026-12-04T10:00:00.000Z",
       by: "pat",
       byId: "s7",
+      invoiceId: null,
       channel: "EMAIL",
     });
     expect(p.rows.find((r) => r.invoiceId === "b")?.lastContact).toBeNull();

@@ -48,6 +48,7 @@ interface Seed {
   status?: InvoiceStatus;
   due?: string;
   writtenOffAt?: Date;
+  paidAt?: Date;
   order?: OrderStatus;
   pays?: Pay[];
 }
@@ -103,6 +104,7 @@ describeDb("activity statement (W-1989), real Postgres", () => {
         issueDate: day(s.issue),
         dueDate: day(s.due ?? "2026-12-31"),
         writtenOffAt: s.writtenOffAt ?? null,
+        paidAt: s.paidAt ?? null,
       },
     });
     for (const p of s.pays ?? [])
@@ -199,6 +201,7 @@ describeDb("activity statement (W-1989), real Postgres", () => {
     opts: Record<string, string>,
     grouping: "status" | "aging" = "status",
     who: Who = t1(),
+    zone = ZONE,
   ) =>
     ctx.run(who.tenantId, () =>
       buildStatementView(
@@ -208,11 +211,11 @@ describeDb("activity statement (W-1989), real Postgres", () => {
           activityInvoices: (id, toDay, current) =>
             loadActivityInvoices(prisma, id, toDay, current),
         },
-        { ...who, zone: ZONE, opts, grouping, now: NOW },
+        { ...who, zone, opts, grouping, now: NOW },
       ),
     ) as Promise<StatementView & { kind: "ACTIVITY"; ledger: any }>;
-  const asOf = (d: string, who: Who = t1()) =>
-    view({ asOf: d }, "status", who) as unknown as Promise<{ totalDue: number }>;
+  const asOf = (d: string, who: Who = t1(), zone = ZONE) =>
+    view({ asOf: d }, "status", who, zone) as unknown as Promise<{ totalDue: number }>;
 
   const foots = (l: any) =>
     cents(l.opening) +
@@ -418,6 +421,57 @@ describeDb("activity statement (W-1989), real Postgres", () => {
         const v = await view({ kind: "ACTIVITY", from }, "status", t2);
         expect(foots(v.ledger)).toBe(true);
         expect(v.ledger.closing).toBe((await asOf("2026-12-01", t2)).totalDue);
+      }
+    });
+
+    it("W-2099: the statement walk and the reader settle a PAID invoice on the same day (post-dated, stale, no paidAt, import), in both zones", async () => {
+      const shapes: Seed[] = [
+        // a payment settled after paidAt (post-dated settledAt)
+        {
+          n: "POST",
+          total: 100,
+          issue: "2026-10-10",
+          paidAt: day("2026-11-15"),
+          pays: [{ amount: 60, paidAt: inst("2026-10-20"), settledAt: day("2026-11-20") }],
+        },
+        // a stale paidAt, re-paid later
+        {
+          n: "STALE",
+          total: 100,
+          issue: "2026-10-10",
+          paidAt: day("2026-10-12"),
+          pays: [{ amount: 100, paidAt: inst("2026-11-18") }],
+        },
+        // no paidAt: the last payment's day
+        {
+          n: "NOPAIDAT",
+          total: 100,
+          issue: "2026-10-10",
+          pays: [{ amount: 60, paidAt: inst("2026-11-08") }],
+        },
+        // import: the payment is collected after paidAt; a marked-paid invoice with no payment at all
+        {
+          n: "IMPORT",
+          total: 100,
+          issue: "2026-10-10",
+          paidAt: day("2026-11-15"),
+          pays: [{ amount: 100, paidAt: inst("2026-11-28") }],
+        },
+        { n: "MARKED", total: 25, issue: "2026-10-10", paidAt: day("2026-11-12") },
+      ];
+      for (const zone of ["America/New_York", ZONE]) {
+        await clear();
+        for (const s of shapes) await seed({ ...s, status: InvoiceStatus.PAID }, t2);
+        const days = ["2026-11-01", "2026-11-12", "2026-11-15", "2026-11-18", "2026-11-30"];
+        for (const from of days)
+          for (const to of days.filter((d) => d >= from)) {
+            const v = await view({ kind: "ACTIVITY", from, to }, "status", t2, zone);
+            expect(foots(v.ledger)).toBe(true);
+            expect(v.ledger.closing).toBe((await asOf(to, t2, zone)).totalDue);
+          }
+        const today = await view({ kind: "ACTIVITY", from: "2026-11-01" }, "status", t2, zone);
+        expect(today.ledger.closing).toBe(0);
+        expect(today.ledger.lines.some((l: any) => l.day === "2026-12-01")).toBe(false);
       }
     });
 

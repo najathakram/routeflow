@@ -107,6 +107,34 @@ describe("W-699 the DB lane runner has a hard timeout", () => {
   });
 });
 
+// W-2205: CI runs the lane as jest shards under the same 40 min cap each.
+describe("W-2205 the DB lane runner passes a jest shard through", () => {
+  it("--shard passes untouched; RF_DB_LANE_SHARD becomes --shard; an explicit flag wins; junk exits 2", () => {
+    const probe = `
+      const m = await import(${JSON.stringify(pathToFileURL(path.join(API_DIR, "scripts/run-db-tests.mjs")).href)});
+      const seen = [];
+      const run = async (cmd, args) => { seen.push(args.filter((a) => a.startsWith("--shard"))); return { status: 1 }; };
+      const go = (argv, env) => m.runDbTests({ argv, env, cwd: ".", jestBin: "jest", run });
+      const codes = [
+        await go(["--shard=2/2"], {}),
+        await go([], { RF_DB_LANE_SHARD: "1/2" }),
+        await go(["--shard=2/2"], { RF_DB_LANE_SHARD: "1/2" }),
+        await go([], { RF_DB_LANE_SHARD: "3/2" }),
+        await go([], { RF_DB_LANE_SHARD: "x" }),
+        await go([], {}),
+      ];
+      console.log(JSON.stringify([m.serialDbArgs(["--shard=1/2", "-w", "4"]), seen, codes]));`;
+    const res = spawnSync(process.execPath, ["--input-type=module", "-e", probe], {
+      encoding: "utf8",
+    });
+    expect(JSON.parse(res.stdout)).toEqual([
+      { kept: ["--shard=1/2"], dropped: ["-w 4"] },
+      [["--shard=2/2"], ["--shard=1/2"], ["--shard=2/2"], []],
+      [1, 1, 1, 2, 2, 1],
+    ]);
+  });
+});
+
 // W-720: every DB spec ends the advisory-lock pools (and PrismaService ends its own pool on
 // $disconnect), so jest exits right after "Tests:" instead of ~10 s later.
 describe("W-720 the DB lane closes the advisory-lock pools after every spec", () => {

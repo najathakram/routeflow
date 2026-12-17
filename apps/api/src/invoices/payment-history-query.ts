@@ -9,11 +9,13 @@ import { loadAdvanceHistory } from "../customers/advance-history";
  * each amount is the stored cent value, there is no total and no group sum here. A credit-note or advance APPLICATION
  * row is not a receipt (the advance itself is listed), so those methods are left out.
  *
- * "Who": `payment.edited / voided / bounced` audit rows (payment-audit.ts) carry the actor. Creation is not audited
- * (no `payment.recorded` row yet, H-5), so a payment that was never edited has `events: []` and no recorder.
- * A support admin acting under impersonation is shown as `bySupport`, never by id.
+ * "Who": the row's own stamps (W-1503 K2a: `recordedBy` / `recordedVia`, `voidedBy` / `voidReason`; null on older rows)
+ * and the `payment.edited / voided / bounced` audit rows (payment-audit.ts). `released` lists rows deleted since
+ * (`payment.released`, K3); `creditUses` lists the later uses of the credit a payment kept. A support admin acting under impersonation is shown as `bySupport`, never by id.
  */
 export const PAYMENT_HISTORY_LIMIT = 200;
+/** How many of the customer's newest invoices are searched for released (deleted) payment rows. */
+export const RELEASED_INVOICE_SCAN_MAX = 500;
 
 const PAYMENT_EVENT_ACTIONS = ["payment.edited", "payment.voided", "payment.bounced"];
 
@@ -53,6 +55,11 @@ export async function loadPaymentHistory(db: Db, customerId: string) {
       bouncedAt: true,
       paymentGroupId: true,
       replacesPaymentId: true,
+      // W-1503 K2a stamps: who recorded it and on which surface, who voided it and why (null on older rows)
+      recordedById: true,
+      recordedVia: true,
+      voidedById: true,
+      voidReason: true,
     },
   });
   const hasMore = rows.length > PAYMENT_HISTORY_LIMIT;
@@ -76,7 +83,50 @@ export async function loadPaymentHistory(db: Db, customerId: string) {
         },
       })
     : [];
-  const userIds = [...new Set(logs.map((l) => l.userId).filter((u): u is string => !!u))];
+  // W-1503 K3: a released row's payment is deleted. K4: it carries a Customer ref (found even after an order delete
+  // removed the invoice); an older row has only its Invoice ref, found over this customer's newest invoices.
+  const invoiceRows = await db.invoice.findMany({
+    where: { customerId },
+    select: { id: true },
+    orderBy: { createdAt: "desc" },
+    take: RELEASED_INVOICE_SCAN_MAX + 1,
+  });
+  const invoiceIds = invoiceRows.slice(0, RELEASED_INVOICE_SCAN_MAX).map((i) => i.id);
+  const releasedAll = await db.auditLog.findMany({
+    where: {
+      entityType: "payment",
+      action: "payment.released",
+      OR: [
+        { meta: { path: ["refs"], array_contains: [{ type: "Customer", id: customerId }] } },
+        ...invoiceIds.map((id) => ({
+          meta: { path: ["refs"], array_contains: [{ type: "Invoice", id }] },
+        })),
+      ],
+    },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    take: PAYMENT_HISTORY_LIMIT + 1,
+    select: {
+      entityId: true,
+      createdAt: true,
+      userId: true,
+      impersonatedBy: true,
+      meta: true,
+    },
+  });
+  const releasedLogs = releasedAll.slice(0, PAYMENT_HISTORY_LIMIT);
+  // A cap was hit: more invoices than were searched, or more released rows than are listed.
+  const releasedHasMore =
+    invoiceRows.length > RELEASED_INVOICE_SCAN_MAX || releasedAll.length > PAYMENT_HISTORY_LIMIT;
+
+  const userIds = [
+    ...new Set(
+      [
+        ...logs.map((l) => l.userId),
+        ...releasedLogs.map((l) => l.userId),
+        ...payments.flatMap((p) => [p.recordedById, p.voidedById]),
+      ].filter((u): u is string => !!u),
+    ),
+  ];
   const users = userIds.length
     ? await db.user.findMany({
         where: { id: { in: userIds } },
@@ -100,14 +150,75 @@ export async function loadPaymentHistory(db: Db, customerId: string) {
     eventsOf.set(l.entityId as string, list);
   }
 
+  const released = releasedLogs.map((l) => {
+    const meta = (l.meta ?? {}) as {
+      via?: string;
+      before?: { amount?: number; method?: string };
+      refs?: { type: string; id: string }[];
+    };
+    return {
+      paymentId: l.entityId as string,
+      at: l.createdAt,
+      actor: l.userId ? (nameOf.get(l.userId) ?? null) : null,
+      bySupport: !!l.impersonatedBy,
+      via: meta.via ?? null,
+      invoiceId: meta.refs?.find((r) => r.type === "Invoice")?.id ?? null,
+      amount: meta.before?.amount == null ? null : roundMoney(Number(meta.before.amount)),
+      method: meta.before?.method ?? null,
+    };
+  });
+
   const advances = await loadAdvanceHistory(db, customerId);
+  // Later use of a payment's kept credit: payment -> the advance it created -> that advance's uses, with each status.
+  const advanceIdsOfPayment = new Map<string, string[]>();
+  for (const a of advances)
+    if (a.sourcePaymentId)
+      advanceIdsOfPayment.set(a.sourcePaymentId, [
+        ...(advanceIdsOfPayment.get(a.sourcePaymentId) ?? []),
+        a.id,
+      ]);
+  const useAdvanceIds = payments.flatMap((p) => advanceIdsOfPayment.get(p.id) ?? []);
+  const uses = useAdvanceIds.length
+    ? await db.invoicePayment.findMany({
+        where: { advancePaymentId: { in: useAdvanceIds } },
+        orderBy: [{ paidAt: "asc" }, { id: "asc" }],
+        select: {
+          id: true,
+          advancePaymentId: true,
+          invoiceId: true,
+          invoice: { select: { invoiceNumber: true } },
+          amount: true,
+          status: true,
+          paidAt: true,
+        },
+      })
+    : [];
+  const usesOf = new Map<string, unknown[]>();
+  for (const u of uses) {
+    const list = usesOf.get(u.advancePaymentId as string) ?? [];
+    list.push({
+      id: u.id,
+      advancePaymentId: u.advancePaymentId,
+      invoiceId: u.invoiceId,
+      invoiceNumber: u.invoice?.invoiceNumber ?? null,
+      amount: roundMoney(Number(u.amount)),
+      status: u.status,
+      paidAt: u.paidAt,
+    });
+    usesOf.set(u.advancePaymentId as string, list);
+  }
   return {
     hasMore,
-    payments: payments.map(({ invoice, amount, ...p }) => ({
+    released,
+    releasedHasMore,
+    payments: payments.map(({ invoice, amount, recordedById, voidedById, ...p }) => ({
       ...p,
       invoiceNumber: invoice?.invoiceNumber ?? null,
       amount: roundMoney(Number(amount)),
+      recordedBy: recordedById ? (nameOf.get(recordedById) ?? null) : null,
+      voidedBy: voidedById ? (nameOf.get(voidedById) ?? null) : null,
       events: eventsOf.get(p.id) ?? [],
+      creditUses: (advanceIdsOfPayment.get(p.id) ?? []).flatMap((id) => usesOf.get(id) ?? []),
     })),
     advances: advances.map((a) => ({
       id: a.id,

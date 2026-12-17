@@ -47,6 +47,7 @@ export function auditBillEvent(
     actor: SupplierAuditActor;
     before: BillState | null;
     after: BillState | null;
+    reason?: string | null;
     refs?: AuditRef[];
     extra?: Record<string, unknown>;
   },
@@ -58,6 +59,7 @@ export function auditBillEvent(
     actor: ev.actor,
     before: ev.before && billSnapshot(ev.before),
     after: ev.after && billSnapshot(ev.after),
+    reason: ev.reason,
     refs: [{ type: "VendorBill", id: ev.bill.id, label: ev.bill.billNumber }, ...(ev.refs ?? [])],
     ...(ev.extra ? { extra: ev.extra } : {}),
   });

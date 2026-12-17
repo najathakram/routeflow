@@ -499,6 +499,15 @@ const ENTRIES: IndexEntry[] = [
     keywords: ["packing slip", "slip", "pack", "route order", "pickup", "print"],
   },
   {
+    id: "statement-grouping",
+    kind: "item",
+    label: "Statement grouping",
+    desc: "How customer statements group invoices",
+    href: "/settings#statement-grouping",
+    groupKey: "payments",
+    keywords: ["statement", "grouping", "aging", "days late", "unpaid", "account statement"],
+  },
+  {
     id: "tier-names",
     kind: "item",
     label: "Pricing tier names",
@@ -975,7 +984,7 @@ export const GROUP_ROWS: Record<string, string[]> = {
   fulfilment: ["fulfillment", "out-of-stock-ordering", "packing-slips", "route-defaults"],
   counter: ["counter-sales", "counter-quick-keys", "day-close"],
   selling: ["tier-names", "costing", "units", "product-labels"],
-  payments: ["invoicing", "how-to-pay", "card-payments"],
+  payments: ["invoicing", "how-to-pay", "card-payments", "statement-grouping"],
   notifications: ["notifications", "email-smtp"],
   compliance: ["regulated-sections", "restrictions-selling", "restriction-rules"],
   integrations: [

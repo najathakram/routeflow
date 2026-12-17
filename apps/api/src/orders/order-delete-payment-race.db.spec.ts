@@ -312,6 +312,7 @@ describeDb("W-1897: order delete vs a payment committed by a second client", () 
     expect(JSON.stringify((byId[paid.id].meta as any).before)).toMatch(/"amount":40/);
     expect(JSON.stringify((byId[pending.id].meta as any).before)).toMatch(/"status":"PENDING"/);
     expect(JSON.stringify(byId[paid.id].meta)).toContain(inv.id); // the invoice ref
+    expect(JSON.stringify(byId[paid.id].meta)).toContain('"type":"Customer"'); // K4: survives the invoice delete
   }, 60_000);
 
   describe("A7: a held Invoice row is a coded retryable 409 at once, single and bulk", () => {

@@ -62,9 +62,35 @@ describe("VendorBillDetailPage: void a received bill (W-2212)", () => {
     expect(
       screen.getByText(/supplier credit stays on the supplier's account/i),
     ).toBeInTheDocument();
+    // W-1504 Flip: Void bill stays off, and says why, until a reason is typed
+    expect(screen.getByRole("button", { name: "Void bill" })).toBeDisabled();
+    expect(screen.getByText("Add a reason to continue.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Void bill" }));
+    expect(mockPost).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Why are you voiding this bill?"), "Entered twice");
     await user.click(screen.getByRole("button", { name: "Void bill" }));
     await waitFor(() =>
-      expect(mockPost).toHaveBeenCalledWith("/vendor-bills/bill-1/void", undefined),
+      expect(mockPost).toHaveBeenCalledWith("/vendor-bills/bill-1/void", {
+        reason: "Entered twice",
+      }),
+    );
+  });
+
+  it("W-1504 PR-8a: asks why, sends the typed reason trimmed, and forgets it when the dialog is cancelled", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<VendorBillDetailPage />);
+    await user.click(await screen.findByRole("button", { name: "Void" }));
+    const why = () => screen.getByRole("textbox", { name: /why are you voiding this bill/i });
+    await user.type(why(), "Typed then cancelled");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Void" }));
+    expect(why()).toHaveValue("");
+    await user.type(why(), "  Entered twice  ");
+    await user.click(screen.getByRole("button", { name: "Void bill" }));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith("/vendor-bills/bill-1/void", {
+        reason: "Entered twice",
+      }),
     );
   });
 });

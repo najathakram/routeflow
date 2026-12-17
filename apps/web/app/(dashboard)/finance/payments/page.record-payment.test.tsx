@@ -3,6 +3,7 @@ import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-
 import { clearPaymentKeyRegistry } from "@routeflow/types/payment-submit-key";
 import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
+import { pickPaymentCustomer } from "./pick-customer.helper";
 
 // REG-B1002 / REG-B838: the finance/payments "Record Payment" modal never lets an allocation pass the invoice's
 // balance, never saves amounts set above what was received, and never shows the server's raw `message` in its
@@ -51,12 +52,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: [{ id: "cust-1", businessName: "Acme Foods" }] } }),
 }));
 
-function openModalWithCustomer() {
+async function openModalWithCustomer() {
   renderWithProviders(<FinancePaymentsPage />);
   fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
-  fireEvent.change(screen.getByDisplayValue("Select customer…"), {
-    target: { value: "cust-1" },
-  });
+  await pickPaymentCustomer();
 }
 const typeTotal = (v: string) =>
   fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: v } });
@@ -72,14 +71,14 @@ describe("finance/payments RecordPaymentModal — over-allocation guards (REG-B1
   });
 
   it("clamps an allocation typed past the invoice's balance down to the balance", async () => {
-    openModalWithCustomer();
+    await openModalWithCustomer();
     fireEvent.change(await rowInput(), { target: { value: "500" } });
     // The invoice's balance is 100: a typed 500 never stands.
     expect((await rowInput()).value).toBe("100");
   });
 
   it("W-2134: a cleared field stays empty while typing 500 (clamped to the balance), and an empty field returns to auto on blur", async () => {
-    openModalWithCustomer();
+    await openModalWithCustomer();
     typeTotal("100");
     const field = await rowInput();
     await waitFor(() => expect(field.value).toBe("100"));
@@ -96,7 +95,7 @@ describe("finance/payments RecordPaymentModal — over-allocation guards (REG-B1
   });
 
   it("blocks Save when the amounts set add up to more than the amount received", async () => {
-    openModalWithCustomer();
+    await openModalWithCustomer();
     typeTotal("50");
     fireEvent.change(await rowInput(), { target: { value: "80" } });
 
@@ -113,7 +112,7 @@ describe("finance/payments RecordPaymentModal — over-allocation guards (REG-B1
     recordMutateAsync.mockRejectedValue({
       response: { status: 500, data: { message: "RAW-SERVER-TEXT prisma blew up" } },
     });
-    openModalWithCustomer();
+    await openModalWithCustomer();
     typeTotal("50");
     await planReady();
     fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
