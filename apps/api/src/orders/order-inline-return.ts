@@ -6,6 +6,7 @@ import {
   type InlineReturnReplayLines,
 } from "../returns/inline-return-fingerprint";
 import { stockTxBounded } from "../common/stock-tx";
+import { uniqueViolationOn } from "../common/prisma-unique";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { InlineReturnLinesDto } from "../returns/dto/capture-inline-return.dto";
 import { INLINE_RETURN_KEY_TAKEN } from "../returns/inline-returns.service";
@@ -310,6 +311,22 @@ export async function reserveEditReturnNumber(p: PreparedInlineReturn | null): P
  * idempotent: its revert and its replay key see to that). One call site in orders.service.ts, so the
  * retried callback carries no wrapper of its own.
  */
-export function runEditTx<T>(prisma: any, fn: (tx: any) => Promise<T>, opts?: any): Promise<T> {
-  return stockTxBounded(prisma, "orders.updateOrderItems", fn, opts);
+export async function runEditTx<T>(
+  prisma: any,
+  fn: (tx: any) => Promise<T>,
+  opts?: any,
+): Promise<T> {
+  try {
+    return await stockTxBounded(prisma, "orders.updateOrderItems", fn, opts);
+  } catch (e) {
+    // #2590: a retried edit whose returnKey was taken between the pre-check and the insert rolled back
+    // on the unique index (nothing written); the client gets a 409, not a raw 500.
+    if (uniqueViolationOn(e, "Return_tenantId_returnKey_key", { exact: true })) {
+      throw new ConflictException({
+        code: INLINE_RETURN_KEY_TAKEN,
+        message: "This return was already captured",
+      });
+    }
+    throw e;
+  }
 }

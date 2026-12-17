@@ -1,4 +1,4 @@
-import { ConflictException } from "@nestjs/common";
+import { ConflictException, NotFoundException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { latestEditRevisionNumber } from "./order-revisions";
 import { loadUnitLadders, requestsUnit } from "./unit-line-build";
@@ -44,6 +44,20 @@ function assertPayloadLinesHeld(
       });
     }
   }
+}
+
+/**
+ * #2604: the locked line a diff UPDATE / notes edit names. No id is no line (undefined, the caller skips it);
+ * an id the order does not hold is the same 404 as a removal or substitute of a foreign line (#2563/#2577).
+ */
+export function heldLineOf<T>(
+  heldById: ReadonlyMap<string, T>,
+  lineId: string | null | undefined,
+): T | undefined {
+  if (!lineId) return undefined;
+  const li = heldById.get(lineId);
+  if (!li) throw new NotFoundException("That line is not on this order");
+  return li;
 }
 
 /**

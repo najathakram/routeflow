@@ -350,6 +350,27 @@ describe("runEditTx (SA-340, SA-767 r-note 3)", () => {
     expect(run).toHaveBeenCalledTimes(3);
   });
 
+  it("#2590: a returnKey P2002 on the edit is a 409 INLINE_RETURN_KEY_TAKEN, never retried, not a raw 500", async () => {
+    const p2002 = Object.assign(new Error("unique"), {
+      code: "P2002",
+      meta: { target: "Return_tenantId_returnKey_key" },
+    });
+    const run = jest.fn().mockRejectedValue(p2002);
+    await expect(runEditTx(prismaOf(run), body)).rejects.toMatchObject({
+      status: 409,
+      response: { code: INLINE_RETURN_KEY_TAKEN },
+    });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("#2590: a P2002 on another constraint stays as it was", async () => {
+    const other = Object.assign(new Error("unique"), {
+      code: "P2002",
+      meta: { target: ["tenantId", "orderNumber"] },
+    });
+    await expect(runEditTx(prismaOf(jest.fn().mockRejectedValue(other)), body)).rejects.toBe(other);
+  });
+
   it("a non-conflict error is never retried", async () => {
     const run = jest.fn().mockRejectedValue(new Error("boom"));
     await expect(runEditTx(prismaOf(run), body)).rejects.toThrow("boom");
