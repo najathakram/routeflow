@@ -1,5 +1,6 @@
 import { Module } from "@nestjs/common";
 import { SellingRestrictionsModule } from "../selling-restrictions/selling-restrictions.module";
+import { AdvanceBounceController } from "./advance-bounce.controller";
 import { InvoicesController } from "./invoices.controller";
 import { InvoicesService } from "./invoices.service";
 import { OverdueSweepService } from "./overdue-sweep.service";
@@ -51,7 +52,12 @@ import { InvoiceCustomerMove } from "./invoice-customer-move";
   ],
   // Order matters (W-1869): InvoicesController's `GET payments/:paymentId` would take `GET payments/methods`
   // as an id, so every controller with a literal `payments/<word>` route is registered before it.
-  controllers: [PaymentAllocationController, PaymentKeyStatusController, InvoicesController],
+  controllers: [
+    PaymentAllocationController,
+    PaymentKeyStatusController,
+    AdvanceBounceController,
+    InvoicesController,
+  ],
   providers: [
     InvoicesService,
     InvoicePdfService,

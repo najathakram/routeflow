@@ -17,6 +17,7 @@ import { listenOnLoopback } from "../common/testing/listen-loopback";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { PolicyService } from "../policy/policy.service";
+import { PrismaService } from "../prisma/prisma.service";
 import { InvoicesModule } from "./invoices.module";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
@@ -57,6 +58,7 @@ describe("W-1869: GET /invoices/payments/<word> routes reach their own handler",
         { provide: PaymentKeyStatusService, useValue: {} },
         { provide: PaymentAllocationService, useValue: {} },
         { provide: PolicyService, useValue: { resolve } },
+        { provide: PrismaService, useValue: {} }, // W-1649: AdvanceBounceController reads and writes through it
       ],
     })
       .overrideGuard(JwtAuthGuard)

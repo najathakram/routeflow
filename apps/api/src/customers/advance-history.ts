@@ -1,5 +1,10 @@
 import { loadAdvanceSpendability, type AvailableCreditDb } from "./available-credit";
 import { refundHistoryOf } from "../refunds/refund-reader";
+import {
+  isBounceableKeptWholeCheck,
+  isFrozenByBouncedCheck,
+  isReversedAdvance,
+} from "./advance-balance-write";
 
 /**
  * B1397: the staff advance HISTORY lists every advance, spent or not, including one whose source payment is DRAFT,
@@ -21,10 +26,15 @@ export async function loadAdvanceHistory(
   const refunds = tenantId
     ? await refundHistoryOf(db, tenantId, { advanceIds: advances.map((a) => a.id) }, true)
     : new Map();
-  return advances.map((a) => ({
+  // W-1649: `checkBounced` is the one reader (a bounced payment's credit, or a kept-whole check marked bounced);
+  // `bounceable` offers the staff action on a kept-whole check that is still live.
+  const bounced = await Promise.all(advances.map((a) => isFrozenByBouncedCheck(db as any, a)));
+  return advances.map((a, i) => ({
     ...a,
     available: spendable(a),
     unavailableReason: reasonOf(a),
     refunds: refunds.get(a.id) ?? [],
+    checkBounced: bounced[i],
+    bounceable: isBounceableKeptWholeCheck(a) && !isReversedAdvance(a),
   }));
 }

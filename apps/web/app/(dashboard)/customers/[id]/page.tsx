@@ -145,6 +145,7 @@ import { useHasAddon } from "@/lib/api/tobacco";
 import { MSRP_ADDON, SALES_AGENTS_ADDON, useFleetAccess, useRoutesAccess } from "@/lib/api/addons";
 import { OrderStatusBadge, useOrderStatusLabel } from "@/components/OrderStatusBadge";
 import { AssignedRoutesCard } from "./_components/AssignedRoutesCard";
+import { AdvanceRowActions } from "./_components/BounceAdvanceAction";
 import { CustomerHeaderActions } from "./customer-header-actions";
 import {
   useCustomerCurrentAgent,
@@ -3596,17 +3597,12 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                           </p>
                         )}
                         <ReviewFlagNotice notes={ap.notes} role={user?.role} compact />
-                        {mayRefund && ap.available !== false && Number(ap.balance) > 0 && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            className="mt-2"
-                            aria-label={`Refund ${fmt(Number(ap.balance))} left on the advance of ${fmtDate(ap.createdAt)}`}
-                            onClick={() => setRefundAdvance(ap)}
-                          >
-                            Refund
-                          </Button>
-                        )}
+                        <AdvanceRowActions
+                          customerId={id}
+                          advance={ap}
+                          mayRefund={mayRefund}
+                          onRefund={setRefundAdvance}
+                        />
                       </li>
                     ))}
                   </ul>

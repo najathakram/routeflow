@@ -85,7 +85,35 @@ describe("B1397: the advance history lists every advance with an available flag"
     prisma.advancePayment.findMany.mockResolvedValue([sourced()]);
     sourceStatusIs("DRAFT");
     expect(await service.getAdvancePaymentHistory("cust-1")).toEqual([
-      { ...sourced(), available: false, unavailableReason: "pending", refunds: [] },
+      {
+        ...sourced(),
+        available: false,
+        unavailableReason: "pending",
+        refunds: [],
+        checkBounced: false,
+        bounceable: false,
+      },
+    ]);
+  });
+
+  // W-1649: a CHECK kept whole as credit is offered the bounce; once reversed it reads as bounced.
+  it("a row carries checkBounced and bounceable (a kept-whole check, live, then reversed)", async () => {
+    const whole = (id: string, reference: string) => ({
+      ...sourced(id, null, 500),
+      method: "CHECK",
+      reference,
+      legacyDocumentId: null,
+    });
+    prisma.advancePayment.findMany.mockResolvedValue([
+      whole("ap-live", "1234"),
+      whole("ap-gone", "1234:REVERSED"),
+      { ...whole("ap-cash", "1234"), method: "CASH" },
+    ]);
+    const rows: any[] = await service.getAdvancePaymentHistory("cust-1");
+    expect(rows.map((r) => [r.id, r.checkBounced, r.bounceable])).toEqual([
+      ["ap-live", false, true],
+      ["ap-gone", true, false],
+      ["ap-cash", false, false],
     ]);
   });
 
@@ -128,6 +156,8 @@ describe("B1397: the advance history lists every advance with an available flag"
         available: false,
         unavailableReason: "pending",
         refunds: [],
+        checkBounced: false,
+        bounceable: false,
       },
     ]);
   });

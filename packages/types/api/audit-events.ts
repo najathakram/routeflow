@@ -155,6 +155,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["customer-credit.applied", "none", "Customer credit applied"],
     ["customer-credit.released", "none", "Customer credit released"],
     ["customer-credit.reversed", "none", "Customer credit reversed"],
+    ["customer-credit.bounced", "none", "Customer check bounced"],
     ["customer-credit.recredited", "none", "Customer credit given back"],
     ["customer-credit.refunded", "none", "Customer credit paid out"],
   ]),

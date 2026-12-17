@@ -338,9 +338,18 @@ export async function loadAvailableCredit(
       where: {
         customerId,
         reference: { endsWith: REVERSED_SUFFIX },
-        sourcePaymentId: { not: null },
+        // W-1649: or a check kept whole as credit (no source row), judged by isBounceableKeptWholeCheck below
+        OR: [{ sourcePaymentId: { not: null } }, { sourcePaymentId: null, method: "CHECK" }],
       },
-      select: { id: true, tenantId: true, amount: true, reference: true, sourcePaymentId: true },
+      select: {
+        id: true,
+        tenantId: true,
+        amount: true,
+        reference: true,
+        sourcePaymentId: true,
+        method: true,
+        legacyDocumentId: true,
+      },
     }),
     // W-1473 PR-A: the notes a live return backs, read beside the others (the shared rule, never a copy).
     db.return.findMany({
@@ -354,6 +363,8 @@ export async function loadAvailableCredit(
     amount: unknown;
     reference: string | null;
     sourcePaymentId: string | null;
+    method: string | null;
+    legacyDocumentId: string | null;
   }>;
   const [sourceStatuses, frozenFlags] = await Promise.all([
     loadAdvanceSourceStatuses(db, advances),

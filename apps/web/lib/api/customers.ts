@@ -6,6 +6,8 @@ import type {
   CustomerComment,
   CustomerDocument,
   InvoiceUnitDefault,
+  PaymentVoidImpact,
+  PaymentVoidUndoResult,
   RefundHistoryLine,
   StatementDueSoon,
 } from "@routeflow/types";
@@ -386,6 +388,41 @@ export interface AdvancePaymentHistoryRow extends AdvancePayment {
   unavailableReason: AdvanceUnavailableReason | null;
   /** SA-1552 PR5: one line per refund of this advance, newest first */
   refunds?: RefundHistoryLine[];
+  /** W-1649: a check kept whole as credit that staff marked bounced (its credit is removed). */
+  checkBounced?: boolean;
+  /** W-1649: a kept-whole check that is still live: "Mark check bounced" is offered. */
+  bounceable?: boolean;
+}
+
+/** W-1649: what marking a kept-whole check bounced would reopen (read when the dialog opens). */
+export function useAdvanceBounceImpact(customerId: string, advanceId: string, enabled: boolean) {
+  return useQuery<PaymentVoidImpact>({
+    queryKey: ["customers", customerId, "advance-payments", advanceId, "bounce-impact"],
+    queryFn: () =>
+      apiClient
+        .get(`/customers/${customerId}/advance-payments/${advanceId}/bounce-impact`)
+        .then((r) => r.data),
+    enabled: enabled && !!customerId && !!advanceId,
+    staleTime: 0,
+    gcTime: 0, // a reopened dialog reads again
+    retry: false,
+  });
+}
+
+/** W-1649: mark a kept-whole check bounced. The invoices it paid reopen, so every money read reloads. */
+export function useBounceAdvance(customerId: string) {
+  const qc = useQueryClient();
+  return useMutation<PaymentVoidUndoResult, Error, { advanceId: string }>({
+    meta: { localErrorToast: true }, // the dialog owns its error sentence
+    mutationFn: ({ advanceId }) =>
+      apiClient
+        .post(`/customers/${customerId}/advance-payments/${advanceId}/bounce`)
+        .then((r) => r.data),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["customers", customerId] });
+      qc.invalidateQueries({ queryKey: ["invoices"] });
+    },
+  });
 }
 
 export function useCustomerAdvanceHistory(customerId: string) {

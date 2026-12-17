@@ -94,7 +94,9 @@ const ROW_SELECT = {
 
 /** The affected set of one undo: ids only, so the unlocked read and the locked re-read compare as one string. */
 export interface KeptCreditSet {
+  /** The root: a payment row, or (with `advanceRoot`) the advance itself (W-1649: a check kept whole has no row). */
   clickedId: string;
+  advanceRoot?: boolean;
   customerId: string;
   advanceIds: string[];
   /** The live ADVANCE rows that spend those advances. */
@@ -107,8 +109,37 @@ export interface KeptCreditSet {
 
 type Db = { invoicePayment: any; advancePayment: any };
 
-/** Read the affected set of `paymentId` (unlocked, or under the locks for the re-read). Null: no such row. */
-export async function readKeptCreditSet(db: Db, paymentId: string): Promise<KeptCreditSet | null> {
+/**
+ * Read the affected set of a payment row (a string, or `{ paymentId }`) or of an advance with no source row
+ * (`{ advanceId }`), unlocked or under the locks for the re-read. Null: no such row.
+ */
+export async function readKeptCreditSet(
+  db: Db,
+  root: string | { paymentId: string } | { advanceId: string },
+): Promise<KeptCreditSet | null> {
+  if (typeof root === "object" && "advanceId" in root) {
+    const advance: { id: string; customerId: string; tenantId: string } | null =
+      await db.advancePayment.findFirst({
+        where: { id: root.advanceId },
+        select: { id: true, customerId: true, tenantId: true },
+      });
+    if (!advance) return null;
+    const uses: Row[] = await db.invoicePayment.findMany({
+      where: { advancePaymentId: advance.id, ...LIVE_ADVANCE_USE_WHERE },
+      select: ROW_SELECT,
+      orderBy: { id: "asc" },
+    });
+    return {
+      clickedId: advance.id,
+      advanceRoot: true,
+      customerId: advance.customerId,
+      advanceIds: [advance.id],
+      useIds: uses.map((r) => r.id).sort(),
+      refundIds: await paidRefundIdsOfAdvances(db, advance.tenantId, [advance.id]),
+      invoiceIds: [...new Set(uses.map((r) => r.invoiceId))].sort(),
+    };
+  }
+  const paymentId = typeof root === "string" ? root : root.paymentId;
   const clicked: Row | null = await db.invoicePayment.findFirst({
     where: { id: paymentId },
     select: ROW_SELECT,
@@ -187,7 +218,15 @@ export async function planKeptCredit(
   by: TillUser,
 ): Promise<KeptCreditPlan | null> {
   const set = await readKeptCreditSet(prisma.forTenant(), paymentId);
-  if (!set) return null;
+  return set ? planOfKeptCreditSet(prisma, set, by) : null;
+}
+
+/** The plan of a set already read (the advance-rooted bounce reads its own). */
+export async function planOfKeptCreditSet(
+  prisma: PrismaService,
+  set: KeptCreditSet,
+  by: TillUser,
+): Promise<KeptCreditPlan> {
   const scopes = new Map<string, CounterPaymentScope | null>();
   for (const id of set.invoiceIds) scopes.set(id, await counterPay.voidScope(prisma, id, by));
   return { set, scopes };
@@ -236,10 +275,15 @@ export function distinctScopes(plan: KeptCreditPlan): CounterPaymentScope[] {
 export async function lockKeptCreditInTx(tx: any, plan: KeptCreditPlan): Promise<void> {
   for (const s of distinctScopes(plan)) await counterPay.lock(tx, s);
   const { invoiceIds, advanceIds } = plan.set;
-  await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id IN (${Prisma.join(invoiceIds)}) ORDER BY id FOR UPDATE`;
+  // An advance with no uses has no invoice to lock (and `Prisma.join([])` throws).
+  if (invoiceIds.length)
+    await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id IN (${Prisma.join(invoiceIds)}) ORDER BY id FOR UPDATE`;
   if (advanceIds.length)
     await tx.$executeRaw`SELECT id FROM "AdvancePayment" WHERE id IN (${Prisma.join(advanceIds)}) ORDER BY id FOR UPDATE`;
-  const again = await readKeptCreditSet(tx, plan.set.clickedId);
+  const again = await readKeptCreditSet(
+    tx,
+    plan.set.advanceRoot ? { advanceId: plan.set.clickedId } : plan.set.clickedId,
+  );
   if (!again || !sameSet(again, plan.set)) throw setChanged();
 }
 
@@ -343,7 +387,15 @@ export async function undoKeptCreditInTx(
     const count = await reverseAdvanceBalanceInTx(
       tx,
       { id: now.id, balance: now.balance, reference: now.reference },
-      { refs: [{ type: "InvoicePayment", id: plan.set.clickedId }] },
+      plan.set.advanceRoot
+        ? {
+            action: "customer-credit.bounced",
+            refs: [
+              { type: "AdvancePayment", id: advanceId },
+              ...voidedUseIds.map((id) => ({ type: "InvoicePayment", id })),
+            ],
+          }
+        : { refs: [{ type: "InvoicePayment", id: plan.set.clickedId }] },
     );
     if (count !== 1) throw setChanged();
     // W-1473 C3 trail: the freeze is noted on the advance itself, as the run reversal does. The note is appended to the
@@ -353,7 +405,7 @@ export async function undoKeptCreditInTx(
       where: { id: advanceId },
       select: { notes: true },
     });
-    const line = `REVERSED ${ctx.now.toISOString()}: ${ctx.note} (payment ${plan.set.clickedId})`;
+    const line = `REVERSED ${ctx.now.toISOString()}: ${ctx.note} (${plan.set.advanceRoot ? "advance" : "payment"} ${plan.set.clickedId})`;
     await tx.advancePayment.update({
       where: { id: advanceId },
       data: { notes: current?.notes ? `${current.notes}\n${line}` : line },

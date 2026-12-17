@@ -141,8 +141,8 @@ describe("audit registry rules (T4)", () => {
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    // 65 with W-2214's supplier-bill.invoice-number-edited.
-    expect(by("live")).toHaveLength(65);
+    // 66 with W-1649's customer-credit.bounced (65 with W-2214's supplier-bill.invoice-number-edited).
+    expect(by("live")).toHaveLength(66);
     expect(by("live")).toContain("invoice.terms-changed");
     expect(by("live")).toContain("invoice.customer-changed");
     expect(by("live")).toContain("credit-note.capped");
@@ -156,7 +156,7 @@ describe("audit registry rules (T4)", () => {
       "staff-role.updated",
       "user.capabilities-changed",
     ]);
-    expect(rows).toHaveLength(70);
+    expect(rows).toHaveLength(71);
   });
 
   it("the write-off keeps its required reason; void and unvoid stay optional until owner Q-B", () => {
