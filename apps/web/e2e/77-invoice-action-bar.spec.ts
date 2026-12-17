@@ -7,7 +7,6 @@
  * ends above the bar's top edge (the page pads itself from the measured bar height).
  */
 import { test, expect } from "@playwright/test";
-import { HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 
 const VIEWPORTS = [
   { width: 1440, height: 900 },
@@ -19,7 +18,6 @@ const CONTROLS = ["Preview", "Download", "Save as draft", "Save and Send", "Canc
 
 for (const vp of VIEWPORTS) {
   test.describe(`invoice action bar — ${vp.width}px`, () => {
-    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
     test.use({ viewport: { width: vp.width, height: vp.height } });
 
     test(`no overflow, Save and Send fully visible (${vp.width}px)`, async ({ page }) => {

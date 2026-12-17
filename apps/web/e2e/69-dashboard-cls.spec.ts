@@ -172,7 +172,6 @@ async function expectSavedOrder(page: Page) {
 }
 
 test.describe("Dashboard CLS, saved layout and no cached copy", () => {
-  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   test.beforeEach(async ({ context }) => {
     await setTenantCookie(context, BASE, TENANT_SLUG);
   });
