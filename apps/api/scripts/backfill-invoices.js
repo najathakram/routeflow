@@ -2,35 +2,52 @@
  * Backfill script: Generate Invoices for existing DELIVERED orders
  * that have Transactions but no linked Invoice.
  *
- * Prerequisites: API must be running on http://localhost:3000
- * Run from repo root: node apps/api/scripts/backfill-invoices.js
+ * Test tenants only (assertTestTenant). Reads DATABASE_URL from the environment.
+ * Safe to re-run: orders that already have an invoice are skipped.
+ * Run from repo root: DATABASE_URL=... node apps/api/scripts/backfill-invoices.js <tenant-slug>
  */
 
 const { PrismaClient } = require("../../../node_modules/@prisma/client");
 const { PrismaPg } = require("../../../node_modules/@prisma/adapter-pg");
 const { Pool } = require("../../../node_modules/pg");
+const { assertTestTenant } = require("../../../scripts/lib/test-tenants.cjs");
 
-const pool = new Pool({ connectionString: "postgresql://user:pass@localhost:5432/routeflow_dev" });
+const slug = process.argv[2];
+assertTestTenant(slug, "backfill-invoices.js");
+if (!process.env.DATABASE_URL) {
+  console.error("DATABASE_URL is required");
+  process.exit(1);
+}
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter });
 
-async function generateInvoiceNumber(db) {
-  const year = new Date().getFullYear();
-  const prefix = `INV-${year}-`;
-  const last = await db.invoice.findFirst({
-    where: { invoiceNumber: { startsWith: prefix } },
-    orderBy: { invoiceNumber: "desc" },
+// Next number within one tenant and year: numeric max + 1, so it keeps counting past 9999.
+async function generateInvoiceNumber(db, tenantId) {
+  const prefix = `INV-${new Date().getFullYear()}-`;
+  const rows = await db.invoice.findMany({
+    where: { tenantId, invoiceNumber: { startsWith: prefix } },
+    select: { invoiceNumber: true },
   });
-  const seq = last ? parseInt(last.invoiceNumber.split("-")[2], 10) + 1 : 1;
-  return `${prefix}${String(seq).padStart(4, "0")}`;
+  const max = rows.reduce(
+    (m, r) => Math.max(m, parseInt(r.invoiceNumber.slice(prefix.length), 10) || 0),
+    0,
+  );
+  return `${prefix}${String(max + 1).padStart(4, "0")}`;
 }
 
 async function main() {
   console.log("\n📋 Backfill — Creating Invoices for delivered orders without invoices...\n");
 
+  const tenant = await prisma.tenant.findUnique({ where: { slug }, select: { id: true } });
+  if (!tenant) throw new Error(`Tenant "${slug}" not found`);
+  const tenantId = tenant.id;
+
   // Find all DELIVERED orders that have no linked invoice
   const deliveredOrders = await prisma.order.findMany({
     where: {
+      tenantId,
       status: "DELIVERED",
       invoice: null, // no linked invoice
     },
@@ -49,7 +66,7 @@ async function main() {
 
   for (const order of deliveredOrders) {
     // Double-check no invoice exists for this order
-    const existing = await prisma.invoice.findFirst({ where: { orderId: order.id } });
+    const existing = await prisma.invoice.findFirst({ where: { tenantId, orderId: order.id } });
     if (existing) {
       console.log(`   ⏭  Order ${order.orderNumber} already has invoice ${existing.invoiceNumber}`);
       skipped++;
@@ -62,12 +79,13 @@ async function main() {
       continue;
     }
 
-    const invoiceNumber = await generateInvoiceNumber(prisma);
+    const invoiceNumber = await generateInvoiceNumber(prisma, tenantId);
     const dueDate = new Date(order.updatedAt);
     dueDate.setDate(dueDate.getDate() + 30);
 
     await prisma.invoice.create({
       data: {
+        tenantId,
         invoiceNumber,
         customerId: order.customerId,
         orderId: order.id,

@@ -257,6 +257,37 @@ describe("ImportService — import robustness (F17)", () => {
       ]);
     });
 
+    it("W-2269 (B239): the expense dedup window is the UTC calendar day on any host timezone", async () => {
+      const oldTz = process.env.TZ;
+      process.env.TZ = "America/Los_Angeles";
+      try {
+        prisma.expenseCategory.create.mockResolvedValue({ id: "cat-1" });
+        const csv = "Expense Category,Expense Date,Total\nFuel,2026-01-05,10.00\n";
+
+        await service.importExpenses(Buffer.from(csv), "user-1");
+
+        const where = (prisma.expense.findMany.mock.calls[0][0] as any).where;
+        expect(where.date.gte.toISOString()).toBe("2026-01-05T00:00:00.000Z");
+        expect(where.date.lte.toISOString()).toBe("2026-01-05T23:59:59.999Z");
+      } finally {
+        if (oldTz === undefined) delete process.env.TZ;
+        else process.env.TZ = oldTz;
+      }
+    });
+
+    it("W-2269 (B240): orphanCount is the true count, not the 100-row sample length", async () => {
+      prisma.customer.count.mockResolvedValue(150);
+      prisma.customer.findMany.mockResolvedValue(
+        Array.from({ length: 5 }, (_, i) => ({ id: `c${i}`, businessName: `Acme ${i}` })),
+      );
+
+      const res = await service.diagnoseOrphanedContacts("tenant-1");
+
+      expect(res.orphanCount).toBe(150);
+      expect(res.sample).toHaveLength(5);
+      expect((prisma.customer.count.mock.calls[0][0] as any).where.tenantId).toBeNull();
+    });
+
     it("REG-B98 (T-B98): importProducts stores a comma-thousands rate cent-exact", async () => {
       const csv = "Item Name,Rate\n" + 'Widget XL,"4,567.89"\n';
 
