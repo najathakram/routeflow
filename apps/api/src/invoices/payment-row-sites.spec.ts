@@ -326,7 +326,7 @@ const ROWS: Record<string, Row> = {
     kind: "create",
     removedBy: "kept: script, stamps SYSTEM (K2a)",
   },
-  [`${SC}/e2e-seed.js::ensureBetaStateFixtures::nested payments.create`]: {
+  [`${SC}/e2e-seed.js::ensurePaidFixture::nested payments.create`]: {
     kind: "create",
     removedBy: "kept: script, stamps SYSTEM (K2a)",
   },

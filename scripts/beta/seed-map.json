@@ -45,6 +45,11 @@
     "search": "E2E-FIX-INV-PAID",
     "field": "invoiceNumber"
   },
+  "invoice.partPaid": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-PARTIAL",
+    "field": "invoiceNumber"
+  },
   "invoice.shippedLine": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-SHIPPED",
