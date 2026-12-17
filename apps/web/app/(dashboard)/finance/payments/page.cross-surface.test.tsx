@@ -8,6 +8,7 @@ import {
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
 import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
+import { pickPaymentCustomer } from "./pick-customer.helper";
 
 /**
  * SA-824 (lead ruling, MUST 2): the holder scope is WRITER + TARGET, never the surface name. The Payments page
@@ -65,8 +66,7 @@ const amountField = () => screen.getAllByPlaceholderText("0.00")[0];
 async function openPaymentsPage(customer = "cust-1", { planned = true } = {}) {
   const view = renderWithProviders(<FinancePaymentsPage />);
   fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
-  await screen.findAllByRole("option", { name: /Acme Foods/ });
-  fireEvent.change(screen.getByDisplayValue("Select customer…"), { target: { value: customer } });
+  await pickPaymentCustomer(customer === "cust-2" ? "Beta Foods" : "Acme Foods");
   fireEvent.change(amountField(), { target: { value: "50" } });
   if (planned) await planReady(); // W-1503 A5c: the page's dialog saves only the plan of what is typed
   return view;
@@ -125,7 +125,7 @@ describe("one payment target, one holder, whichever dialog is open (SA-824)", ()
   it("no holder is minted before a customer is chosen: Save without one sends nothing", async () => {
     renderWithProviders(<FinancePaymentsPage />);
     fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
-    await screen.findAllByRole("option", { name: /Acme Foods/ });
+    await screen.findByLabelText("Search customers");
     fireEvent.change(amountField(), { target: { value: "50" } });
     save();
     await Promise.resolve();
@@ -139,11 +139,12 @@ describe("one payment target, one holder, whichever dialog is open (SA-824)", ()
     await openPaymentsPage("cust-1");
     save();
     await screen.findByRole("button", { name: "Check payment status" });
-    const picker = screen.getByDisplayValue("Acme Foods") as HTMLSelectElement;
-    expect(picker).toBeDisabled();
+    const change = screen.getByRole("button", { name: "Change customer" });
+    expect(change).toBeDisabled();
     expect(screen.getByText(PAYMENT_STATUS_COPY.customerLocked)).toBeTruthy();
-    fireEvent.change(picker, { target: { value: "cust-2" } });
-    expect(picker.value).toBe("cust-1");
+    fireEvent.click(change);
+    expect(screen.getByText("Acme Foods")).toBeTruthy();
+    expect(screen.queryByLabelText("Search customers")).toBeNull();
     expect(checkBtn()).toBeTruthy();
   });
 
@@ -153,7 +154,7 @@ describe("one payment target, one holder, whichever dialog is open (SA-824)", ()
     await openPaymentsPage("cust-1");
     save();
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-    expect(screen.getByDisplayValue("Acme Foods")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Change customer" })).toBeDisabled();
     await act(async () => {
       finish({ data: { payments: [{ id: "p1" }] } });
     });
@@ -166,6 +167,8 @@ describe("one payment target, one holder, whichever dialog is open (SA-824)", ()
     await screen.findByRole("button", { name: "Check payment status" });
     mockResolve.mockResolvedValue({ data: { state: "tombstoned" } });
     fireEvent.click(checkBtn()!);
-    await waitFor(() => expect(screen.getByDisplayValue("Acme Foods")).not.toBeDisabled());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Change customer" })).not.toBeDisabled(),
+    );
   });
 });

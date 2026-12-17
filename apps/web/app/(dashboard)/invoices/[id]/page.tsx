@@ -2356,7 +2356,10 @@ export default function InvoiceDetailPage() {
                 <p className="font-display text-base text-navy">No payments yet</p>
                 {isStaff && (
                   <p className="max-w-[240px] text-xs text-navy/70">
-                    Record a payment to apply it against this balance.
+                    {/* W-2079: a draft takes no payment (no Record payment button): point at the step that opens it */}
+                    {status === "DRAFT"
+                      ? "A draft cannot take a payment yet. Send the invoice first, then record the payment here."
+                      : "Record a payment to apply it against this balance."}
                   </p>
                 )}
               </div>

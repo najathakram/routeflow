@@ -2,6 +2,7 @@ import * as React from "react";
 import { act, fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { planReady, previewRoute } from "@/test-utils/payment-preview-fake";
 import FinancePaymentsPage from "./page";
+import { pickPaymentCustomer } from "./pick-customer.helper";
 
 // W-2078 / W-2077: Save as paid and Save as draft need an amount that rounds to at least 0.01.
 
@@ -41,7 +42,7 @@ jest.mock("@/lib/api/customers", () => ({
 async function open(amount?: string) {
   renderWithProviders(<FinancePaymentsPage />);
   fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
-  fireEvent.change(screen.getByDisplayValue("Select customer…"), { target: { value: "cust-1" } });
+  await pickPaymentCustomer();
   await waitFor(() => expect(screen.getAllByRole("row").length).toBeGreaterThan(1));
   if (amount !== undefined)
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: amount } });
