@@ -161,6 +161,11 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
     filter: "NONE",
     reason: "deletes the system's own expired parked carts; no business record changes",
   },
+  "drivers.pruneLocations": {
+    class: "HOUSEKEEPING",
+    filter: "NONE",
+    reason: "30-day retention prune of the system's own driver GPS breadcrumbs",
+  },
   "email.pruneDeliveries": {
     class: "HOUSEKEEPING",
     filter: "NONE",

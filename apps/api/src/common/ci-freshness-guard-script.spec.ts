@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawnSync as rawSpawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,6 +19,22 @@ import yaml from "js-yaml";
 //
 // A fake `gh` driver stands in for the real CLI, selected by FAKE_GH_MODE, so
 // every case here runs with no network access and no real GitHub token.
+
+// B225/B244: under full host load a child can die before it runs a line (spawn error, signal, or win32
+// STATUS_DLL_INIT_FAILED 0xC0000142 = 3221225794), leaving no outputs at all. That is the host, not the
+// guard, so such a launch failure is retried; a real script exit code (0, 2, 3) is never retried.
+const LAUNCH_FAILURE_STATUS = 3221225794;
+const spawnSync = ((...args: Parameters<typeof rawSpawnSync>) => {
+  let res = rawSpawnSync(...args);
+  for (
+    let i = 0;
+    i < 3 && (res.error || res.status === null || res.status === LAUNCH_FAILURE_STATUS);
+    i++
+  ) {
+    res = rawSpawnSync(...args);
+  }
+  return res;
+}) as typeof rawSpawnSync;
 
 const REPO_ROOT = path.resolve(__dirname, "../../../..");
 const SCRIPT = path.join(REPO_ROOT, "scripts/ci-freshness-guard.mjs");

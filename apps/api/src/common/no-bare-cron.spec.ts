@@ -57,6 +57,7 @@ const EXPECTED_NAMES = [
   "mailbox-alert.sweepPending",
   "email.pruneDeliveries",
   "counter.parkSweep",
+  "drivers.pruneLocations",
 ].sort();
 
 function collectSourceFiles(dir: string, out: string[] = [], includeSpecs = false): string[] {
@@ -159,7 +160,8 @@ describe("no bare @Cron in apps/api/src (T2, R2)", () => {
     // AUTOPAY-1 PR-N1 added billing.paymentDueNotice (hourly admin email: payment due / card needed), 37 -> 38.
     // B1659 PR-D added invoices.reportOutOfStep (daily read-only out-of-step report), 38 -> 39.
     // W-1489 PR-A added invoices.dueAlerts (daily staff digest of invoices coming due or late), 39 -> 40.
-    expect(declared).toBe(40);
+    // B184 added drivers.pruneLocations (30-day driver GPS breadcrumb retention), 40 -> 41.
+    expect(declared).toBe(41);
     // A site that does not match the full `(expr, "name")` shape would be invisible to the name
     // assertions below, so pin the two counts together.
     expect(wellFormed).toBe(declared);

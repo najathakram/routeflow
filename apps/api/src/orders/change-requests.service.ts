@@ -290,20 +290,8 @@ export class ChangeRequestsService {
       },
     });
 
-    // P6-5: customer notification via the rules matrix (fire-and-forget AFTER
-    // the write commits; notify() no-ops on a disabled cell + meters itself).
-    this.messaging
-      .notifyEvent(NotificationEvent.ORDER_CHANGED_AT_DOOR, {
-        customerId: order.customerId,
-        senderId: user.sub || null,
-        vars: {
-          orderNumber: order.orderNumber ?? "",
-          changeSummary: this.summarizeChange(dto.type, payload),
-          orderTotal: formatMoney(order.total),
-        },
-      })
-      .catch(() => {});
-
+    // B162: "Order changed at door" is NOT sent here: a request changes nothing yet. It fires once the
+    // change is applied at the stop (resolve APPROVE_AT_STOP), quoting the new total.
     return created;
   }
 
@@ -436,7 +424,27 @@ export class ChangeRequestsService {
       case ChangeRequestResolveAction.DECLINE:
         return this.decline(cr, order, dto.reason, user);
       case ChangeRequestResolveAction.APPROVE_AT_STOP: {
-        await this.ordersService.approveChangeRequestAtStop(cr.id, user, dto.reason ?? null, dto);
+        const applied = await this.ordersService.approveChangeRequestAtStop(
+          cr.id,
+          user,
+          dto.reason ?? null,
+          dto,
+        );
+        // P6-5 / B162: customer notification via the rules matrix, fire-and-forget AFTER the change is applied.
+        this.messaging
+          .notifyEvent(NotificationEvent.ORDER_CHANGED_AT_DOOR, {
+            customerId: order.customerId,
+            senderId: user.sub || null,
+            vars: {
+              orderNumber: order.orderNumber ?? "",
+              changeSummary: this.summarizeChange(
+                cr.type,
+                (cr.payload ?? {}) as Record<string, unknown>,
+              ),
+              orderTotal: formatMoney(applied.total),
+            },
+          })
+          .catch(() => {});
         await this.notifyRequester(
           cr,
           order,

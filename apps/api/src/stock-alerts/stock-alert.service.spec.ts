@@ -202,7 +202,7 @@ describe("StockAlertService (P5-03)", () => {
     expect(notifications.sendToCustomer).not.toHaveBeenCalled();
   });
 
-  it("fire: a push failure is swallowed and the entry is STILL cleared", async () => {
+  it("fire: a push failure is swallowed and the entry is re-armed to PENDING, not counted (B115)", async () => {
     prisma.product.findMany.mockResolvedValue([{ id: "p1", name: "Cola 24pk", currentStock: 3 }]);
     prisma.stockAlert.findMany.mockResolvedValue([
       { id: "a1", customerId: "c1", productId: "p1", status: "PENDING" },
@@ -210,11 +210,15 @@ describe("StockAlertService (P5-03)", () => {
     prisma.stockAlert.updateMany.mockResolvedValue({ count: 1 });
     notifications.sendToCustomer.mockRejectedValue(new Error("expo down"));
 
-    await expect(service.fireForProducts(["p1"])).resolves.toEqual({ notified: 1 });
-    // The entry is claimed (cleared) BEFORE the push, so a failed push still leaves it NOTIFIED.
-    expect(prisma.stockAlert.updateMany).toHaveBeenCalledWith({
+    await expect(service.fireForProducts(["p1"])).resolves.toEqual({ notified: 0 });
+    // Claimed BEFORE the push (one winner), then handed back so the buyer is told on the next restock.
+    expect(prisma.stockAlert.updateMany).toHaveBeenNthCalledWith(1, {
       where: { id: "a1", status: "PENDING" },
       data: { status: "NOTIFIED", notifiedAt: expect.any(Date) },
+    });
+    expect(prisma.stockAlert.updateMany).toHaveBeenNthCalledWith(2, {
+      where: { id: "a1", status: "NOTIFIED" },
+      data: { status: "PENDING", notifiedAt: null },
     });
   });
 
