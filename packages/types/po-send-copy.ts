@@ -9,7 +9,8 @@ import { API_ERROR_CODES } from "./api/error-codes";
  */
 export const PO_SEND_WORDS = {
   send: "Send to supplier",
-  markSent: "Mark as sent (no email)",
+  markSent: "Mark as sent",
+  markSentNote: "Mark as sent records it only. No email goes out.",
   downloadPdf: "Download PDF",
   sharePdf: "Share PDF",
   emailTo: "Email to",

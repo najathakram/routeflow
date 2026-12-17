@@ -165,6 +165,16 @@ describe("PurchaseOrderDetail", () => {
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
   });
 
+  it("W-2087: the Mark as sent caption shows with the button and not without it", () => {
+    const note = "Mark as sent records it only. No email goes out.";
+    const { unmount } = show(po());
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark as sent" })).not.toHaveTextContent(note);
+    unmount();
+    show(po({ status: "SENT" }));
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
   describe("W-1477 S3b: sending the PO to the supplier", () => {
     const withEmail = (over: Record<string, unknown> = {}) =>
       po({

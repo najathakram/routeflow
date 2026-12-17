@@ -75,7 +75,7 @@ const ALL_LABELS = [
   "Today's revenue",
   "Overdue invoices",
   "Active orders",
-  "Scheduled routes",
+  "Active routes",
   "Active drivers",
   "Low stock items",
 ];

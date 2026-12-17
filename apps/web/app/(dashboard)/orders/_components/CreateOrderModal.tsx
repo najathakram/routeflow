@@ -2162,14 +2162,14 @@ export function CreateOrderModal({
                 mergeChoice === "merge" ? { fromStatus: mergePrompt?.status } : undefined,
               );
             } else {
-              // W-2082: a plain create opens the new order itself, so the toast's "View order" would only repeat it.
+              // W-2082: a plain create also opens the new order; the toast keeps its View order action.
               const opensNew =
                 !asDraft && mergeChoice !== "merge" && !!created?.id && !created.creditsPending;
               showOrderCreatedToast(toastApi, {
                 mergeChoice,
                 asDraft,
                 created,
-                onViewOrder: opensNew ? undefined : onViewOrder,
+                onViewOrder,
                 // N01: what the merge added, in the lines' own words (the total comes from the response).
                 addedLines:
                   mergeChoice === "merge"
