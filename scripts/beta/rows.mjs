@@ -1,4 +1,4 @@
-// The capture-row contract: a ```beta-captures JSON block in a PR body. No arbitrary code: five step verbs only.
+// The capture-row contract: a ```beta-captures JSON block in a PR body. No arbitrary code: six step verbs only.
 import { BETA_LOGINS, BETA_MAX_ROWS } from "./config.mjs";
 
 /** One exhaustive map: verb -> shape check on its argument. A new verb is one entry here. */
@@ -6,6 +6,12 @@ export const STEP_VERBS = {
   goto: (a) => typeof a === "string" && a.startsWith("/"),
   click: (a) => a && typeof a.role === "string" && typeof a.name === "string",
   fill: (a) => a && typeof a.label === "string" && typeof a.value === "string",
+  select: (a) =>
+    a &&
+    typeof a.label === "string" &&
+    a.label &&
+    typeof a.value === "string" &&
+    a.value.length > 0,
   waitFor: (a) => {
     if (!a || typeof a !== "object") return false;
     const keys = Object.keys(a).sort().join();

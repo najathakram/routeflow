@@ -3,6 +3,6 @@
 export function locate(page, verb, arg) {
   const exact = arg.exact === true;
   if (verb === "click") return page.getByRole(arg.role, { name: arg.name, exact });
-  if (verb === "fill") return page.getByLabel(arg.label, { exact });
+  if (verb === "fill" || verb === "select") return page.getByLabel(arg.label, { exact });
   throw new Error(`no locator for step ${verb}`);
 }

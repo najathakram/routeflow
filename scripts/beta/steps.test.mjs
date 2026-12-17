@@ -26,3 +26,13 @@ test('"exact": true reaches getByLabel and getByRole; anything else stays loose'
     ["getByRole", "button", { name: "Copy address 1", exact: false }],
   ]);
 });
+
+test("select resolves through getByLabel with the same exact rule", () => {
+  const p = fakePage();
+  locate(p, "select", { label: "Status", value: "paid", exact: true });
+  locate(p, "select", { label: "Status", value: "paid" });
+  assert.deepEqual(p.calls, [
+    ["getByLabel", "Status", { exact: true }],
+    ["getByLabel", "Status", { exact: false }],
+  ]);
+});
