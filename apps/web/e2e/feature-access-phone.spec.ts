@@ -41,7 +41,7 @@ function fulfill(route: Route) {
 test.describe("Feature access @ 390 x 844", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("the sheet shows its list and keeps Save in view", async ({ page, context }) => {
+  test("the sheet shows its list and keeps Save in view @smoke", async ({ page, context }) => {
     await setTenantCookie(context, BASE);
     await page.route(/\/api\/v1\/users\/[^/]+\/permissions(\?.*)?$/, fulfill);
     await page.goto("/settings?tab=users");

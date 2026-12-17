@@ -9,7 +9,7 @@ import {
   type OperatorPermissionGroup as Group,
   type OperatorPermissionsView,
 } from "@routeflow/types";
-import { ownedErrorToast } from "@/lib/read-only-refusal";
+import { ownedErrorLine, ownedErrorToast } from "@/lib/read-only-refusal";
 import { useOperatorPermissions, useSetOperatorPermissions } from "@/lib/api/operator-permissions";
 import { MiniSwitch } from "./MiniSwitch";
 
@@ -80,7 +80,19 @@ export function OperatorPermissionsDialog({
   if (!view) {
     return (
       <Modal open onClose={onClose} title={`Feature access for ${user.username}`} {...SHEET}>
-        <p className="py-6 text-sm text-navy/70">{query.isError ? COPY.loadFailed : "Loading…"}</p>
+        <div className="py-6 text-sm text-navy/70">
+          <p>{query.isError ? COPY.loadFailed : "Loading…"}</p>
+          {query.isError && (
+            <Button
+              variant="secondary"
+              type="button"
+              className="mt-3"
+              onClick={() => void query.refetch()}
+            >
+              Try again
+            </Button>
+          )}
+        </div>
       </Modal>
     );
   }
@@ -134,7 +146,7 @@ export function OperatorPermissionsDialog({
           } else if (status === 400 && code === API_ERROR_CODES.PERMISSIONS_GRANTED_NOT_DRAWN) {
             setNotice(COPY.reload);
           } else {
-            setNotice(COPY.generic);
+            setNotice(ownedErrorLine(err, () => COPY.generic));
           }
         },
       },
@@ -168,7 +180,19 @@ export function OperatorPermissionsDialog({
             <p className="mt-1 text-xs text-navy/70">{COPY.recorded}</p>
           ) : null}
         </div>
-        {!fixed && <MiniSwitch checked={isOn(g)} onToggle={() => toggle(g)} ariaLabel={label(g)} />}
+        {!fixed && (
+          <MiniSwitch
+            checked={isOn(g)}
+            onToggle={() => toggle(g)}
+            ariaLabel={label(g)}
+            description={[
+              info?.description,
+              actions.length > 0 && `${COPY.stops} ${actions.join(", ")}`,
+            ]
+              .filter(Boolean)
+              .join(" ")}
+          />
+        )}
       </li>
     );
   };
@@ -181,6 +205,11 @@ export function OperatorPermissionsDialog({
       {...SHEET}
       footer={
         <div className="flex w-full flex-col gap-2">
+          {notice && (
+            <p role="alert" className="rounded-md bg-warning-bg px-3 py-2 text-sm text-navy">
+              {notice}
+            </p>
+          )}
           {(off.length > 0 || on.length > 0) && (
             <div className="text-xs text-navy/80">
               {off.length > 0 && <p>{`Turning off: ${off.join(", ")}`}</p>}
@@ -204,11 +233,6 @@ export function OperatorPermissionsDialog({
       }
     >
       <p className="text-sm text-navy/80">{view.mode === "live" ? COPY.live : COPY.shadow}</p>
-      {notice && (
-        <p role="alert" className="mt-3 rounded-md bg-warning-bg px-3 py-2 text-sm text-navy">
-          {notice}
-        </p>
-      )}
       <ul className="mt-2 divide-y divide-surface-border">
         {view.editable.map((g) => row(g, false))}
         {view.locked.map((g) => row(g, true))}

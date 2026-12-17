@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Pencil, SlidersHorizontal, ToggleLeft, ToggleRight } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
+import { getSessionTenantSlug } from "@/lib/auth";
 import type { AppUser } from "@/lib/api/users";
 import { OperatorPermissionsDialog } from "./OperatorPermissionsDialog";
 
@@ -57,7 +58,8 @@ export function UserRowActions({
             )}
           </button>
         )}
-        {isAdmin && user.role === "OPERATOR" && (
+        {/* a super admin with no business chosen has no tenant to set access in */}
+        {isAdmin && user.role === "OPERATOR" && getSessionTenantSlug() && (
           <button
             title="Feature access"
             aria-label={`Feature access for ${user.username}`}

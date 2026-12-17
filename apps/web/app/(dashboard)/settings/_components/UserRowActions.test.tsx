@@ -10,6 +10,9 @@ jest.mock("./OperatorPermissionsDialog", () => ({
   ),
 }));
 
+const mockSlug = jest.fn<string | null, []>(() => "acme");
+jest.mock("@/lib/auth", () => ({ getSessionTenantSlug: () => mockSlug() }));
+
 const row = (id: string, status = "ACTIVE", role = "DRIVER") =>
   ({ id, status, role, username: `${id}-name` }) as unknown as AppUser;
 
@@ -41,6 +44,20 @@ function renderCell(opts: {
 }
 
 describe("UserRowActions parity", () => {
+  beforeEach(() => mockSlug.mockReturnValue("acme"));
+
+  it("a super admin with no business chosen sees no Feature access", () => {
+    mockSlug.mockReturnValue(null);
+    renderCell({ user: row("op", "ACTIVE", "OPERATOR"), isAdmin: true });
+    expect(screen.queryByRole("button", { name: /Feature access/ })).toBeNull();
+  });
+
+  it("a super admin with a business chosen sees Feature access", () => {
+    mockSlug.mockReturnValue("acme");
+    renderCell({ user: row("op", "ACTIVE", "OPERATOR"), isAdmin: true });
+    expect(screen.getByRole("button", { name: "Feature access for op-name" })).toBeTruthy();
+  });
+
   it("shows Edit on your own row for a non-admin, with no Deactivate", () => {
     const { onEdit } = renderCell({ user: row("me"), isAdmin: false });
     fireEvent.click(screen.getByTitle("Edit user"));

@@ -2,6 +2,7 @@ import * as React from "react";
 import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { OperatorPermissionsView } from "@routeflow/types";
+import { readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 import { OperatorPermissionsDialog } from "./OperatorPermissionsDialog";
 
 // W-2228 PR c: the Feature access dialog. The server owns which groups are drawn (editable / locked); the dialog draws
@@ -232,5 +233,102 @@ describe("OperatorPermissionsDialog", () => {
     expect(sw("Dispatch & delivery").getAttribute("aria-checked")).toBe("false");
     expect((save() as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText(/RAW SERVER TEXT/)).toBeNull();
+  });
+
+  it("a read-only refusal shows the house read-only line, not the generic one", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(sw("Dispatch & delivery"));
+    mockPut.mockRejectedValue(refusal(403, "READ_ONLY"));
+    await user.click(save());
+    expect(await screen.findByText(readOnlyRefusalCopy())).toBeTruthy();
+    expect(screen.queryByText("Couldn't save. Try again.")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("the notice sits in the footer beside Save, in view on a phone", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(sw("Dispatch & delivery"));
+    mockPut.mockRejectedValue(refusal(500, "SOMETHING_ELSE"));
+    await user.click(save());
+    const alert = await screen.findByRole("alert");
+    const footer = save().closest(".border-t") as HTMLElement;
+    expect(footer).toBeTruthy();
+    expect(footer.contains(alert)).toBe(true);
+  });
+
+  it("a switch is described by its group text and what it already stops", async () => {
+    await open();
+    const describedBy = (name: string) =>
+      (sw(name).getAttribute("aria-describedby") ?? "")
+        .split(" ")
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ");
+    const dispatch = describedBy("Dispatch & delivery");
+    expect(dispatch).toContain("Routes, route runs, drivers, trips and delivery planning.");
+    expect(dispatch).toContain("Already stops today:");
+    expect(dispatch).toContain("Dispatch a route");
+    const customers = describedBy("Customers & buyer portal");
+    expect(customers.length).toBeGreaterThan(0);
+    expect(customers).not.toContain("Already stops today:");
+  });
+
+  it("an undone toggle is not replayed after a conflict: the fresh stored value stands", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(sw("Dispatch & delivery")); // off
+    await user.click(sw("Dispatch & delivery")); // back on: no longer a change
+    await user.click(sw("Write off bad debts")); // the one real change
+    mockPut.mockRejectedValue(refusal(409, "PERMISSIONS_VERSION_CONFLICT"));
+    // another admin switched Dispatch off meanwhile
+    mockGet.mockResolvedValue({ data: view({ version: 4, groups: ["ORDERS", "CUSTOMERS"] }) });
+    await user.click(save());
+    await screen.findByText(/Someone else changed this person's access/);
+    expect(sw("Dispatch & delivery").getAttribute("aria-checked")).toBe("false"); // fresh stands
+    expect(sw("Write off bad debts").getAttribute("aria-checked")).toBe("true"); // replayed
+  });
+
+  it.each([
+    ["404", refusal(404)],
+    ["not-an-operator", refusal(400, "PERMISSIONS_TARGET_NOT_OPERATOR")],
+  ])("a save refused with %s refreshes the users list", async (_n, err) => {
+    const user = userEvent.setup();
+    mockGet.mockResolvedValue({ data: view() });
+    const r = renderWithProviders(<OperatorPermissionsDialog user={USER} onClose={onClose} />);
+    const spy = jest.spyOn(r.queryClient, "invalidateQueries");
+    await screen.findByRole("switch", { name: "Dispatch & delivery" });
+    await user.click(sw("Dispatch & delivery"));
+    mockPut.mockRejectedValue(err);
+    await user.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["users"] });
+  });
+
+  it.each([
+    ["404", refusal(404), "This person is no longer on your team."],
+    [
+      "not-an-operator",
+      refusal(400, "PERMISSIONS_TARGET_NOT_OPERATOR"),
+      "This person is no longer an operator, so there are no feature switches to set.",
+    ],
+  ])("the first load refused with %s closes with its line", async (_n, err, line) => {
+    mockGet.mockRejectedValue(err);
+    const r = renderWithProviders(<OperatorPermissionsDialog user={USER} onClose={onClose} />);
+    const spy = jest.spyOn(r.queryClient, "invalidateQueries");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(await screen.findByText(line)).toBeTruthy();
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["users"] });
+  });
+
+  it("a failed load offers Try again, which reads again and draws the switches", async () => {
+    const user = userEvent.setup();
+    mockGet.mockRejectedValueOnce(refusal(500, "SOMETHING_ELSE"));
+    renderWithProviders(<OperatorPermissionsDialog user={USER} onClose={onClose} />);
+    expect(await screen.findByText("Couldn't load feature access. Try again.")).toBeTruthy();
+    mockGet.mockResolvedValue({ data: view() });
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("switch", { name: "Dispatch & delivery" })).toBeTruthy();
+    expect(mockGet).toHaveBeenCalledTimes(2);
   });
 });
