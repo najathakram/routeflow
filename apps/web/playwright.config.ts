@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import path from "path";
+import { e2eAuthDir } from "./lib/e2e-auth-dir";
 import { e2eRunOptions } from "./lib/e2e-run-options";
 import { requireBaseUrl } from "./lib/e2e-setup-guard";
 import { isLocalOnlyLane } from "./lib/local-fulfilment-guard";
@@ -36,7 +37,7 @@ const BASE_URL = requireBaseUrl();
 const RUN = e2eRunOptions(process.env);
 
 // Path to the pre-authenticated storage state files created by the setup project
-const AUTH_DIR = path.join(__dirname, "e2e/setup/.auth");
+const AUTH_DIR = e2eAuthDir();
 
 // P6: E2E_SUITE picks the app or the marketing projects (lib/e2e-suites.ts); unset runs every
 // project. The marketing suite is signed out, so it skips the global setup (operator sign-in, seed).

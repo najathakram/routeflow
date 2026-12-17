@@ -11,12 +11,13 @@
  */
 import path from "node:path";
 import { test, expect, type Page } from "@playwright/test";
+import { e2eAuthDir } from "../lib/e2e-auth-dir";
 import { setTenantCookie } from "./helpers/auth";
 import { UNITS_V2_IDS } from "./helpers/units-v2-ids";
 import { productBySku, requireUnitsV2Flag } from "./helpers/units-v2-support";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "";
-const OPERATOR_STATE = path.join(__dirname, "setup/.auth/operator.json");
+const OPERATOR_STATE = path.join(e2eAuthDir(), "operator.json");
 
 const SIZES = [
   { name: "1440", width: 1440, height: 900 },
