@@ -205,6 +205,55 @@ describe("InterfacePresetSheet", () => {
     expect(back.order).toEqual(theirs.order);
   });
 
+  it("W-2247 (a): after Undo the Undo button is gone, not left faded", async () => {
+    renderSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo screen setup" }));
+    expect(await screen.findByText("Screen setup undone.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo screen setup" })).toBeNull();
+  });
+
+  it("W-2247 (b): each opening starts on the suggested setup, not the last one picked", async () => {
+    function Toggle() {
+      const setup = useInterfaceSetup();
+      const [open, setOpen] = React.useState(true);
+      return (
+        <>
+          <button onClick={() => setOpen((o) => !o)}>toggle</button>
+          <InterfacePresetSheet
+            open={open}
+            onClose={() => setOpen(false)}
+            setup={setup}
+            suggested="delivery-first"
+          />
+        </>
+      );
+    }
+    renderWithProviders(
+      <OperatorNavContextProvider value={ctx}>
+        <Toggle />
+      </OperatorNavContextProvider>,
+    );
+    fireEvent.click(await screen.findByRole("radio", { name: "Invoices first" }));
+    expect(
+      (screen.getByRole("radio", { name: "Invoices first" }) as HTMLInputElement).checked,
+    ).toBe(true);
+    fireEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+    await waitFor(() => expect(screen.queryByRole("radiogroup")).toBeNull());
+    fireEvent.click(screen.getByText("toggle"));
+    const delivery = (await screen.findByRole("radio", {
+      name: "Delivery first",
+    })) as HTMLInputElement;
+    expect(delivery.checked).toBe(true);
+  });
+
+  it("W-2247 (c): the Invoices preview says Unpaid invoices by age, not AR aging", async () => {
+    renderSheet();
+    fireEvent.click(await screen.findByRole("radio", { name: "Invoices first" }));
+    expect(await screen.findByText("Unpaid invoices by age")).toBeTruthy();
+    expect(screen.queryByText("AR aging")).toBeNull();
+  });
+
   it("focus rests on the result line after a save", async () => {
     renderSheet();
     fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
