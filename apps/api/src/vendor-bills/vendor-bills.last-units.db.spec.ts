@@ -4,12 +4,31 @@
  * Collected only by `jest.db.config.js`; run with `npm run local:test:db`.
  */
 import { describeDb } from "../common/testing/db-spec";
-import { setupBillUnitRig, type BillUnitWorld } from "./testing/bill-unit-db-rig";
+import {
+  setupBillUnitRig,
+  type BillUnitWorld,
+  type CreateWidget,
+} from "./testing/bill-unit-db-rig";
+
+// Product A: 5 a box, 20 pieces at 9.0000.
+const WIDGET: CreateWidget = (prisma, name, tenantId) =>
+  prisma.product.create({
+    data: {
+      name,
+      tenantId,
+      unit: "ea",
+      unitsPerBox: 5,
+      pricePerUnit: 10,
+      currentStock: 20,
+      averageCost: 9,
+      costingMethod: "AVCO",
+    },
+  });
 
 describeDb("W-2213 last billed unit per supplier — real Postgres", () => {
   let rig: Awaited<ReturnType<typeof setupBillUnitRig>>;
   beforeAll(async () => {
-    rig = await setupBillUnitRig();
+    rig = await setupBillUnitRig(WIDGET);
   });
   afterAll(() => rig.cleanup());
 

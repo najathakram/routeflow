@@ -28,7 +28,13 @@ export interface BillUnitWorld {
   productId: string;
 }
 
-export async function setupBillUnitRig() {
+export type CreateWidget = (
+  prisma: PrismaService,
+  name: string,
+  tenantId: string,
+) => Promise<{ id: string }>;
+
+export async function setupBillUnitRig(createWidget: CreateWidget) {
   requireLocalDatabaseUrl();
   const tenantCtx = new TenantContextService();
   const prisma = new PrismaService(tenantCtx);
@@ -76,8 +82,8 @@ export async function setupBillUnitRig() {
   const tenantIds: string[] = [];
   let seq = 0;
 
-  /** A tenant with one supplier and one product: unit "ea", `unitsPerBox` 5, 20 pieces at 9.0000. */
-  async function seedWorld(label: string, unitsPerBox: number | null = 5): Promise<BillUnitWorld> {
+  /** A tenant with one supplier and one product made from the spec's `widget` columns. */
+  async function seedWorld(label: string): Promise<BillUnitWorld> {
     seq += 1;
     const slug = assertTestTenant(`qa-w2213-${RUN_SUFFIX}-${seq}-${label}`, "bill-unit");
     const tenant = await prisma.tenant.create({ data: { slug, name: `Bill unit ${slug}` } });
@@ -93,18 +99,8 @@ export async function setupBillUnitRig() {
     const supplier = await prisma.supplier.create({
       data: { name: `Supplier ${slug}`, tenantId: tenant.id },
     });
-    const product = await prisma.product.create({
-      data: {
-        name: `Widget ${slug}`,
-        unit: "ea",
-        unitsPerBox,
-        pricePerUnit: 10,
-        currentStock: 20,
-        averageCost: 9,
-        costingMethod: "AVCO",
-        tenantId: tenant.id,
-      },
-    });
+    // The spec writes the product's columns (specs are outside the writer censuses); the rig writes none.
+    const product = await createWidget(prisma, `Widget ${slug}`, tenant.id);
     return { tenantId: tenant.id, userId: user.id, supplierId: supplier.id, productId: product.id };
   }
 
@@ -124,7 +120,7 @@ export async function setupBillUnitRig() {
     inTenant(w, () => bills.receive(id, undefined, w.userId) as Promise<any>);
   const product = async (w: BillUnitWorld) => {
     const p = await prisma.product.findUniqueOrThrow({ where: { id: w.productId } });
-    return { stock: Number(p.currentStock), averageCost: Number(p.averageCost) };
+    return { stock: Number(p.currentStock), avg: Number(p.averageCost) };
   };
 
   async function cleanup() {

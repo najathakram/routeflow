@@ -4,12 +4,27 @@
  * Collected only by `jest.db.config.js`; run with `npm run local:test:db`.
  */
 import { describeDb } from "../common/testing/db-spec";
-import { setupBillUnitRig } from "./testing/bill-unit-db-rig";
+import { setupBillUnitRig, type CreateWidget } from "./testing/bill-unit-db-rig";
+
+// Product A: 5 a box, 20 pieces at 9.0000.
+const WIDGET: CreateWidget = (prisma, name, tenantId) =>
+  prisma.product.create({
+    data: {
+      name,
+      tenantId,
+      unit: "ea",
+      unitsPerBox: 5,
+      pricePerUnit: 10,
+      currentStock: 20,
+      averageCost: 9,
+      costingMethod: "AVCO",
+    },
+  });
 
 describeDb("W-2213 bill receive converts once — real Postgres", () => {
   let rig: Awaited<ReturnType<typeof setupBillUnitRig>>;
   beforeAll(async () => {
-    rig = await setupBillUnitRig();
+    rig = await setupBillUnitRig(WIDGET);
   });
   afterAll(() => rig.cleanup());
 
@@ -18,7 +33,7 @@ describeDb("W-2213 bill receive converts once — real Postgres", () => {
     const bill = await rig.createBill(w, [rig.line(w, { packSize: 5 })]);
     await rig.receive(w, bill.id);
     // +50 pieces at 10.0000: (20 x 9 + 50 x 10) / 70.
-    expect(await rig.product(w)).toEqual({ stock: 70, averageCost: 9.7143 });
+    expect(await rig.product(w)).toEqual({ stock: 70, avg: 9.7143 });
     expect(Number(bill.totalOwed)).toBe(500);
   });
 
@@ -26,7 +41,7 @@ describeDb("W-2213 bill receive converts once — real Postgres", () => {
     const w = await rig.seedWorld("piece");
     const bill = await rig.createBill(w, [rig.line(w, { unitCost: 10, unitLabel: "Piece" })]);
     await rig.receive(w, bill.id);
-    expect(await rig.product(w)).toEqual({ stock: 30, averageCost: 9.3333 });
+    expect(await rig.product(w)).toEqual({ stock: 30, avg: 9.3333 });
     expect(Number(bill.totalOwed)).toBe(100);
   });
 
@@ -34,6 +49,6 @@ describeDb("W-2213 bill receive converts once — real Postgres", () => {
     const w = await rig.seedWorld("unstated");
     const bill = await rig.createBill(w, [rig.line(w)]);
     await rig.receive(w, bill.id);
-    expect(await rig.product(w)).toEqual({ stock: 30, averageCost: 22.6667 });
+    expect(await rig.product(w)).toEqual({ stock: 30, avg: 22.6667 });
   });
 });
