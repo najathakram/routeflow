@@ -14,6 +14,7 @@ const mockToast = jest.fn();
 // R-1311: a test may change the invoice (status, balance, payments) and the read-only gate.
 let mockInvoiceOverride: Record<string, unknown> = {};
 let mockReadOnly = false;
+let mockImpact: Record<string, unknown> | undefined;
 jest.mock("@/lib/read-only-gate", () => {
   const actual = jest.requireActual("@/lib/read-only-gate");
   return {
@@ -66,6 +67,7 @@ jest.mock("@/lib/api/invoices", () => {
     ...actual,
     ...hooks,
     useDeleteInvoicePayment: actual.useDeleteInvoicePayment, // the REAL hook: the void goes through the DELETE route
+    usePaymentVoidImpact: () => ({ data: mockImpact, isLoading: false }), // W-1503 K2w
     useInvoice: () => ({
       data: {
         id: "inv-1",
@@ -126,6 +128,24 @@ describe("invoices/[id]: staff void a payment (W-1503 H-3w)", () => {
     jest.clearAllMocks();
     mockInvoiceOverride = {};
     mockReadOnly = false;
+    mockImpact = undefined;
+  });
+
+  it("W-1503 K2w: a payment that kept credit asks why, and the DELETE carries the chosen reason", async () => {
+    seedSession("OPERATOR");
+    mockImpact = { reasonRequired: true, credit: 30 };
+    mockDelete.mockResolvedValue({ data: { id: "inv-1" } });
+    renderWithProviders(<InvoiceDetailPage />);
+    await screen.findByText("4410", { exact: false });
+    fireEvent.click(screen.getByTitle("Void payment"));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("radio", { name: /wrong invoice/i }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Void payment" }));
+    await waitFor(() =>
+      expect(mockDelete).toHaveBeenCalledWith("/invoices/inv-1/payments/pay-live", {
+        data: { reason: "MISAPPLIED" },
+      }),
+    );
   });
   afterEach(() => seedSession(null));
 

@@ -8,6 +8,8 @@ import type {
   LineComponentView,
   OverrideStampView,
   PaymentListReceipt,
+  PaymentVoidClientReason,
+  PaymentVoidImpact,
   PerBaseUnit,
   ReceiptGroupView,
   RestrictionAck,
@@ -898,9 +900,18 @@ export function useUpdateInvoicePayment() {
 
 export function useDeleteInvoicePayment() {
   const qc = useQueryClient();
-  return useMutation<Invoice, Error, { invoiceId: string; paymentId: string }>({
-    mutationFn: ({ invoiceId, paymentId }) =>
-      apiClient.delete(`/invoices/${invoiceId}/payments/${paymentId}`).then((r) => r.data),
+  return useMutation<
+    Invoice,
+    Error,
+    { invoiceId: string; paymentId: string; reason?: PaymentVoidClientReason }
+  >({
+    mutationFn: ({ invoiceId, paymentId, reason }) => {
+      const url = `/invoices/${invoiceId}/payments/${paymentId}`;
+      // W-1503 K2w: the body is sent only with the staff's answer on a payment whose receipt kept credit.
+      return (reason ? apiClient.delete(url, { data: { reason } }) : apiClient.delete(url)).then(
+        (r) => r.data,
+      );
+    },
     // R-1311: the invoice page renders every refusal of a staff void itself (one toast).
     meta: { localErrorToast: true },
     onSuccess: (updated) => {
@@ -986,19 +997,40 @@ export function useRecordPaymentStandalone() {
   });
 }
 
+/** W-1899: what a staff void of this payment would undo, and whether it needs a reason (read when the dialog opens). */
+export function usePaymentVoidImpact(invoiceId: string, paymentId: string | undefined) {
+  return useQuery<PaymentVoidImpact>({
+    queryKey: ["invoices", invoiceId, "payments", paymentId, "void-impact"],
+    queryFn: () =>
+      apiClient.get(`/invoices/${invoiceId}/payments/${paymentId}/void-impact`).then((r) => r.data),
+    enabled: !!invoiceId && !!paymentId,
+    staleTime: 0,
+  });
+}
+
 export function useVoidPayment() {
   const qc = useQueryClient();
   return useMutation<
     { success: boolean },
     Error,
-    { invoiceId: string; paymentId: string; ackWriteOffGrow?: boolean }
+    {
+      invoiceId: string;
+      paymentId: string;
+      ackWriteOffGrow?: boolean;
+      reason?: PaymentVoidClientReason;
+    }
   >({
-    mutationFn: ({ invoiceId, paymentId, ackWriteOffGrow }) => {
+    mutationFn: ({ invoiceId, paymentId, ackWriteOffGrow, reason }) => {
       const url = `/invoices/${invoiceId}/payments/${paymentId}/void`;
       // W-1797: the body is sent only with the staff confirm that the amount joins a written-off invoice's write-off.
-      return (
-        ackWriteOffGrow ? apiClient.patch(url, { ackWriteOffGrow: true }) : apiClient.patch(url)
-      ).then((r) => r.data);
+      // W-1503 K2w: and with the staff's reason, when the payment's receipt kept credit.
+      const body = {
+        ...(ackWriteOffGrow ? { ackWriteOffGrow: true } : {}),
+        ...(reason ? { reason } : {}),
+      };
+      return (Object.keys(body).length ? apiClient.patch(url, body) : apiClient.patch(url)).then(
+        (r) => r.data,
+      );
     },
     // Row 348 and W-1797: both void surfaces toast a closed-day or written-off refusal themselves; the global toast stays quiet for it.
     meta: { localErrorToast: (e: unknown) => isDayClosedRefusal(e) || isWrittenOffLocked(e) },
