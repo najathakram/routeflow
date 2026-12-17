@@ -1,3 +1,5 @@
+import { readFileSync } from "fs";
+import { join } from "path";
 import { FollowUpService } from "./follow-up.service";
 
 /** W-1493 PR-3: the contact list carries who (`by`) and, for a customer, the last contact; names are read within the caller's business. */
@@ -27,8 +29,13 @@ function harness(entries: ReturnType<typeof entry>[], lastRows: unknown[] = []) 
     collectionEntry: { findMany: jest.fn().mockResolvedValue(entries) },
     // Behaves like the database: only the rows that match the asked-for where.
     user: {
-      findMany: jest.fn(async ({ where }: { where: { tenantId: string; id: { in: string[] } } }) =>
-        USERS.filter((u) => u.tenantId === where.tenantId && where.id.in.includes(u.id)),
+      findMany: jest.fn(async ({ where }: { where: { tenantId?: string; id: { in: string[] } } }) =>
+        // a lookup with no tenant filter finds every tenant's user, so a dropped filter shows up as a name
+        USERS.filter(
+          (u) =>
+            (where.tenantId === undefined || u.tenantId === where.tenantId) &&
+            where.id.in.includes(u.id),
+        ),
       ),
     },
     $queryRaw: jest.fn().mockResolvedValue(lastRows),
@@ -98,5 +105,14 @@ describe("FollowUpService.list (W-1493 PR-3)", () => {
       customerId: "c1",
     });
     expect(sys.lastContact).toMatchObject({ by: "RouteFlow support", byId: null });
+  });
+});
+
+describe("follow-up-worklist user joins (W-1493 PR-3)", () => {
+  it("every join to User is filtered by the caller's tenant", () => {
+    const src = readFileSync(join(__dirname, "follow-up-worklist.ts"), "utf8");
+    const joins = src.match(/JOIN "User" u ON [^W]*/g) ?? [];
+    expect(joins.length).toBeGreaterThanOrEqual(2);
+    for (const j of joins) expect(j).toMatch(/u\."tenantId" = \$\{tenantId\}/);
   });
 });

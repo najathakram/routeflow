@@ -220,7 +220,7 @@ export async function followUpWorklist(
   const openers = disputedIds.length
     ? await readPairs(
         deps.db,
-        Prisma.sql`SELECT DISTINCT ON (e."invoiceId") e."invoiceId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" WHERE e."tenantId" = ${tenantId} AND e."kind" = 'DISPUTE_OPENED' AND e."invoiceId" = ANY(${disputedIds}::text[]) ORDER BY e."invoiceId", e."createdAt" DESC, e."id" DESC`,
+        Prisma.sql`SELECT DISTINCT ON (e."invoiceId") e."invoiceId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" AND u."tenantId" = ${tenantId} WHERE e."tenantId" = ${tenantId} AND e."kind" = 'DISPUTE_OPENED' AND e."invoiceId" = ANY(${disputedIds}::text[]) ORDER BY e."invoiceId", e."createdAt" DESC, e."id" DESC`,
         "invoiceId",
         "username",
       )

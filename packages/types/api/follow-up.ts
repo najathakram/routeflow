@@ -1,4 +1,8 @@
-import type { CollectionOutcomeValue, ContactChannelValue } from "./enums";
+import type {
+  CollectionEntryKindValue,
+  CollectionOutcomeValue,
+  ContactChannelValue,
+} from "./enums";
 
 /** W-1490: the Follow up worklist, one shape for the API reader and the web view (GET /collections/follow-up). */
 export interface FollowUpRow {
@@ -40,14 +44,19 @@ export interface FollowUpPage {
   hasMore: boolean;
 }
 
-/** W-1493 PR-3: one entry of GET /collections/contacts (a contact the staff logged); `by` is the sender's username, "RouteFlow support" when no user sent it, null when the user is gone. */
+/** W-1493 PR-3: one entry of GET /collections/contacts (every kind: contacts, promises, disputes, notes); `by` is the sender's username, "RouteFlow support" when no user sent it, null when the user is gone. */
 export interface ContactEntryRow {
   id: string;
   customerId: string;
   invoiceId: string | null;
+  kind: CollectionEntryKindValue;
   channel: ContactChannelValue | null;
   outcome: CollectionOutcomeValue | null;
   note: string;
+  /** Decimal as a string, set on a promise entry. */
+  promiseAmount: string | null;
+  /** Calendar day, set on a promise entry. */
+  promiseDate: string | null;
   userId: string | null;
   by: string | null;
   createdAt: string;
