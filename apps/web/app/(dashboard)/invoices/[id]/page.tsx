@@ -105,6 +105,7 @@ import {
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { EditPaymentModal } from "./_components/EditPaymentModal";
+import { UnvoidConfirmModal, VoidConfirmModal } from "./_components/VoidReasonModals";
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
 import { BANK_DATE_HELP, BANK_DATE_LABEL, type PaymentFormState } from "./_components/payment-form";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
@@ -591,46 +592,6 @@ function ApplyAdvanceModal({
           })}
         </div>
       )}
-    </Modal>
-  );
-}
-
-// ─── Void confirm modal ───────────────────────────────────────────────────────
-
-function VoidConfirmModal({
-  isOpen,
-  onClose,
-  onConfirm,
-  invoiceNumber,
-  isPending,
-}: {
-  isOpen: boolean;
-  onClose: () => void;
-  onConfirm: () => void;
-  invoiceNumber: string;
-  isPending: boolean;
-}) {
-  // F3/F4: a void is a write: a WriteButton, disabled up front (with the shared line) while read-only.
-  return (
-    <Modal
-      open={isOpen}
-      onClose={onClose}
-      title="Void invoice?"
-      description={`Invoice ${invoiceNumber} will be marked as void. This action cannot be undone.`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
-          </Button>
-          <WriteButton variant="danger" onClick={onConfirm} loading={isPending}>
-            Void invoice
-          </WriteButton>
-        </>
-      }
-    >
-      <p className="text-sm text-navy/70">
-        Voiding this invoice will mark it as cancelled. No further payments can be recorded on it.
-      </p>
     </Modal>
   );
 }
@@ -1253,23 +1214,26 @@ export default function InvoiceDetailPage() {
     );
   };
 
-  const handleVoid = () => {
-    voidInvoice.mutate(invoice.id, {
-      onSuccess: () => {
-        setIsVoidOpen(false);
-        toast({
-          title: "Invoice voided",
-          description: `Invoice ${invoice.invoiceNumber} has been voided.`,
-          variant: "info",
-        });
+  const handleVoid = (reason: string) => {
+    voidInvoice.mutate(
+      { id: invoice.id, reason },
+      {
+        onSuccess: () => {
+          setIsVoidOpen(false);
+          toast({
+            title: "Invoice voided",
+            description: `Invoice ${invoice.invoiceNumber} has been voided.`,
+            variant: "info",
+          });
+        },
+        onError: (err: any) => {
+          // The server explains exactly what's in the way (e.g. "$80.00 in
+          // cash/check/card payments — reverse or refund those first"). Swallowing
+          // it behind "Please try again" left the operator with no way forward.
+          ownedErrorToast(toast, err, () => voidFailureToast(err, (href) => router.push(href)));
+        },
       },
-      onError: (err: any) => {
-        // The server explains exactly what's in the way (e.g. "$80.00 in
-        // cash/check/card payments — reverse or refund those first"). Swallowing
-        // it behind "Please try again" left the operator with no way forward.
-        ownedErrorToast(toast, err, () => voidFailureToast(err, (href) => router.push(href)));
-      },
-    });
+    );
   };
 
   const handleReopen = () => {
@@ -2782,64 +2746,41 @@ export default function InvoiceDetailPage() {
         </p>
       </Modal>
 
-      <Modal
-        open={isUnvoidOpen}
+      <UnvoidConfirmModal
+        isOpen={isUnvoidOpen}
         onClose={() => setIsUnvoidOpen(false)}
-        title="Unvoid invoice?"
-        description={`Invoice ${invoice.invoiceNumber} will be moved back to Draft status.`}
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setIsUnvoidOpen(false)}
-              disabled={unvoid.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => {
-                const run = () =>
-                  unvoid.mutate(rw.attach(invoice.id), {
-                    onSuccess: (res: UnvoidInvoiceResult | undefined) => {
-                      setIsUnvoidOpen(false);
-                      // SA-839 §3: one more line when the void sat in an already-filed month.
-                      const note = unvoidAmendedPeriodNote(res?.amendedPeriod);
-                      toast({
-                        title: "Invoice unvoided — now a draft",
-                        variant: "success",
-                        ...(note ? { description: note } : {}),
-                      });
-                    },
-                    onError: (e: any) => {
-                      if (rw.handle(e, run)) {
-                        setIsUnvoidOpen(false); // the warning dialog owns the screen; "Sell anyway" re-runs this
-                        return;
-                      }
-                      setIsUnvoidOpen(false); // one message on screen: the refusal, not a dialog behind it
-                      toast({
-                        title: "Failed to unvoid the invoice",
-                        description: e?.response?.data?.message ?? "Please try again.",
-                        ...unvoidToastFields(e, invoice.orderId, (href) => router.push(href)),
-                        variant: "error",
-                      });
-                    },
-                  });
-                run();
-              }}
-              loading={unvoid.isPending}
-            >
-              <RotateCcw className="mr-1.5 h-4 w-4" />
-              Unvoid
-            </Button>
-          </>
-        }
-      >
-        <p className="text-sm text-navy/70">
-          Are you sure you want to unvoid this invoice? It will return to Draft status and can be
-          edited and re-sent.
-        </p>
-      </Modal>
+        invoiceNumber={invoice.invoiceNumber}
+        isPending={unvoid.isPending}
+        onConfirm={(reason) => {
+          const run = () =>
+            unvoid.mutate(rw.attach({ id: invoice.id, ...(reason ? { reason } : {}) }), {
+              onSuccess: (res: UnvoidInvoiceResult | undefined) => {
+                setIsUnvoidOpen(false);
+                // SA-839 §3: one more line when the void sat in an already-filed month.
+                const note = unvoidAmendedPeriodNote(res?.amendedPeriod);
+                toast({
+                  title: "Invoice unvoided — now a draft",
+                  variant: "success",
+                  ...(note ? { description: note } : {}),
+                });
+              },
+              onError: (e: any) => {
+                if (rw.handle(e, run)) {
+                  setIsUnvoidOpen(false); // the warning dialog owns the screen; "Sell anyway" re-runs this
+                  return;
+                }
+                setIsUnvoidOpen(false); // one message on screen: the refusal, not a dialog behind it
+                toast({
+                  title: "Failed to unvoid the invoice",
+                  description: e?.response?.data?.message ?? "Please try again.",
+                  ...unvoidToastFields(e, invoice.orderId, (href) => router.push(href)),
+                  variant: "error",
+                });
+              },
+            });
+          run();
+        }}
+      />
 
       {credit.dialog}
       <NoEmailModal

@@ -52,12 +52,12 @@ describe("B1664 invoice void: one toast per refusal, with View return", () => {
 
   it("with localErrorToast the app-wide handler stays off; the default leaves it on", async () => {
     const quiet = runHook({ localErrorToast: true });
-    quiet.result.current.mutate("inv-1");
+    quiet.result.current.mutate({ id: "inv-1" });
     await waitForHook(() => expect(quiet.result.current.isError).toBe(true));
     expect(mockGlobalToast).not.toHaveBeenCalled();
 
     const loud = runHook();
-    loud.result.current.mutate("inv-1");
+    loud.result.current.mutate({ id: "inv-1" });
     await waitForHook(() => expect(loud.result.current.isError).toBe(true));
     expect(mockGlobalToast).toHaveBeenCalled();
   });

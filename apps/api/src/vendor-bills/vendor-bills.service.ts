@@ -2504,7 +2504,7 @@ export class VendorBillsService {
     });
   }
 
-  async voidBill(id: string, performedById?: string) {
+  async voidBill(id: string, performedById?: string, reason?: string | null) {
     const bill = await this.prisma.forTenant().vendorBill.findUnique({
       where: { id },
       include: { items: { include: { product: true } } },
@@ -2524,6 +2524,7 @@ export class VendorBillsService {
         actor,
         before: bill,
         after: voided,
+        reason,
         refs: bill.purchaseOrderId ? [{ type: "PurchaseOrder", id: bill.purchaseOrderId }] : [],
       });
 
