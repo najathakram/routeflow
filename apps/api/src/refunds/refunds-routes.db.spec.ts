@@ -40,7 +40,7 @@ describeDb("SA-1552 PR3a: pay out and cancel routes (real Postgres)", () => {
   }, 120_000);
 
   beforeEach(() => {
-    send = jest.fn(async () => ({ delivered: true }));
+    send = jest.fn(sends(true));
     controller = new RefundsController(new RefundsService(svc, { send } as any), svc);
   });
 
@@ -62,6 +62,21 @@ describeDb("SA-1552 PR3a: pay out and cancel routes (real Postgres)", () => {
     await raw?.$disconnect();
     await pool?.end();
   }, 120_000);
+
+  /** The real EmailService writes one EmailDelivery row per send (SENT or FAILED); the mock does the same. */
+  const sends = (delivered: boolean) => async (p: any) => {
+    await raw.emailDelivery.create({
+      data: {
+        tenantId: p.delivery.tenantId,
+        kind: p.delivery.kind,
+        toAddress: p.to,
+        entityType: p.delivery.entityType,
+        entityId: p.delivery.entityId,
+        status: delivered ? "SENT" : "FAILED",
+      },
+    });
+    return { delivered };
+  };
 
   async function world() {
     seq += 1;
@@ -207,6 +222,85 @@ describeDb("SA-1552 PR3a: pay out and cancel routes (real Postgres)", () => {
     expect(send).toHaveBeenCalledTimes(2);
     await status(payAs(w, w.operator, body(w, m.id, { sourceKind: "CREDIT_NOTE", amount: 500 })));
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("a replay whose first notice never went out sends it once", async () => {
+    const w = await world();
+    const ap = await advance(w);
+    const key = randomUUID();
+    const dto = body(w, ap.id);
+    send.mockImplementation(sends(false));
+    const first = await payAs(w, w.operator, dto, key);
+    expect(send).toHaveBeenCalledTimes(2);
+    send.mockImplementation(sends(true));
+    const again = await payAs(w, w.operator, dto, key);
+    expect(again).toMatchObject({ id: first.id, replayed: true });
+    expect(send).toHaveBeenCalledTimes(4);
+    const third = await payAs(w, w.operator, dto, key);
+    expect(third.replayed).toBe(true);
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it("a replay after a delivered notice sends nothing", async () => {
+    const w = await world();
+    const ap = await advance(w);
+    const key = randomUUID();
+    const dto = body(w, ap.id);
+    await payAs(w, w.operator, dto, key);
+    await payAs(w, w.operator, dto, key);
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("the notice names the payer when the payer made the credit memo today", async () => {
+    const w = await world();
+    const m = await memo(w);
+    await raw.auditLog.create({
+      data: {
+        tenantId: w.tenantId,
+        userId: w.operator.sub,
+        action: "credit-note.created",
+        entityType: "CreditNote",
+        entityId: m.id,
+      },
+    });
+    await payAs(w, w.operator, body(w, m.id, { sourceKind: "CREDIT_NOTE" }));
+    expect(send.mock.calls[0][0].text).toContain("made by the same person today");
+    send.mockClear();
+    const other = await memo(w);
+    await payAs(w, w.operator, body(w, other.id, { sourceKind: "CREDIT_NOTE" }));
+    expect(send.mock.calls[0][0].text).not.toContain("same person");
+  });
+
+  it("a late replay by another user reports the payout's own time and payer, and keeps the memo line", async () => {
+    const w = await world();
+    const m = await memo(w);
+    const then = new Date(Date.now() - 2 * 24 * HOUR);
+    await raw.auditLog.create({
+      data: {
+        tenantId: w.tenantId,
+        userId: w.operator.sub,
+        action: "credit-note.created",
+        entityType: "CreditNote",
+        entityId: m.id,
+        createdAt: then,
+      },
+    });
+    const key = randomUUID();
+    const dto = body(w, m.id, { sourceKind: "CREDIT_NOTE" });
+    send.mockImplementation(sends(false));
+    await payAs(w, w.operator, dto, key);
+    await raw.$executeRaw`UPDATE "CustomerRefund" SET "refundedAt" = ${then} WHERE "tenantId" = ${w.tenantId}`;
+    send.mockClear();
+    send.mockImplementation(sends(true));
+    await payAs(w, w.admin, dto, key);
+    const text: string = send.mock.calls[0][0].text;
+    const year = new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      dateStyle: "medium",
+    }).format(then);
+    expect(text).toContain(`${w.operator.username} paid`);
+    expect(text).toContain(`When: ${year}`);
+    expect(text).toContain("made by the same person today");
   });
 
   it("a send failure never undoes the payout", async () => {
