@@ -21,6 +21,7 @@ describe("InvoicesController — the acting user reaches create/update (H3b)", (
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   );
   const user = { sub: "user-1" } as JwtPayload;
 
@@ -76,6 +77,7 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   );
   beforeEach(() => jest.clearAllMocks());
 
@@ -105,6 +107,7 @@ describe("InvoicesController.recordStandalonePayment - handSplit (W-1503 A3)", (
   const service = { recordStandalonePayment: jest.fn() };
   const controller = new InvoicesController(
     service as never,
+    {} as never,
     {} as never,
     {} as never,
     {} as never,

@@ -10,14 +10,9 @@ import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useAuth } from "@/lib/auth-context";
 import { useFollowUpWorklist } from "@/lib/api/follow-up";
 import type { FollowUpRow } from "@routeflow/types/api/follow-up";
-import type { ContactChannelValue } from "@routeflow/types/api/enums";
+import { CONTACT_NOT_RECORDED, isOwnEmailToday, recentContactLine } from "@/lib/recent-contact";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
-import {
-  tenantDateOf,
-  tenantTodayIso,
-  useTenantTimeZone,
-  useTenantToday,
-} from "@/lib/tenant-timezone";
+import { useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
 import { DisputeLine, FollowUpDispute } from "./follow-up-dispute";
@@ -68,43 +63,6 @@ function readBatch(userId: string): number {
   return (FOLLOW_UP_BATCHES as readonly number[]).includes(kept) ? kept : DEFAULT_BATCH;
 }
 
-/** W-1986: a customer contacted within this many days is warned about before another touch. */
-export const DUPLICATE_OUTREACH_DAYS = 3;
-const CHANNEL_WORD: Record<ContactChannelValue, string> = {
-  CALL: "call",
-  EMAIL: "email",
-  SMS: "text",
-  VISIT: "visit",
-};
-
-/** The calendar days between two YYYY-MM-DD days. */
-const daysBetween = (from: string, to: string) =>
-  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
-
-/**
- * "Pat contacted this customer 2 days ago (email)." when the contact is inside the 72 hours, else null (never
- * contacted = no warning). The words count the tenant's calendar days (yesterday evening is "1 day ago" this morning).
- */
-export function recentContactLine(
-  last: FollowUpRow["lastContact"],
-  ctx: { zone?: string; today?: string; userId?: string; now?: number } = {},
-): string | null {
-  if (!last) return null;
-  const now = ctx.now ?? Date.now();
-  if (now - new Date(last.at).getTime() >= DUPLICATE_OUTREACH_DAYS * 86_400_000) return null;
-  const days = Math.max(
-    0,
-    daysBetween(
-      tenantDateOf(last.at, ctx.zone),
-      ctx.today ?? tenantTodayIso(ctx.zone, new Date(now)),
-    ),
-  );
-  const when = days === 0 ? "today" : days === 1 ? "1 day ago" : `${days} days ago`;
-  const how = last.channel ? ` (${CHANNEL_WORD[last.channel]})` : "";
-  const who = ctx.userId && last.byId === ctx.userId ? "You" : (last.by ?? "Former staff");
-  return `${who} contacted this customer ${when}${how}.`;
-}
-
 function ReminderButton({
   invoice,
   lastContact = null,
@@ -121,7 +79,9 @@ function ReminderButton({
   const cancelRef = React.useRef<HTMLButtonElement>(null);
   const sendRef = React.useRef<HTMLButtonElement>(null);
   const returnFocus = React.useRef(false);
-  const warning = recentContactLine(lastContact, { zone, today, userId: user?.id });
+  const ctx = { zone, today, userId: user?.id };
+  // W-1493: your own email today is information, so the reminder goes at once (no extra tap).
+  const warning = isOwnEmailToday(lastContact, ctx) ? null : recentContactLine(lastContact, ctx);
   // Focus follows the choice: Cancel when the warning opens, the Send reminder button when it closes by Cancel.
   React.useEffect(() => {
     if (confirming) cancelRef.current?.focus();
@@ -138,7 +98,14 @@ function ReminderButton({
     setConfirming(false);
     send.mutate(
       { id: invoice.id },
-      { onSuccess: () => toast({ title: "Reminder sent.", variant: "success" }) },
+      {
+        onSuccess: (res) =>
+          toast({
+            title: "Reminder sent.",
+            ...(res?.contactLogFailed ? { description: CONTACT_NOT_RECORDED } : {}),
+            variant: "success",
+          }),
+      },
     );
   };
   if (confirming && warning)

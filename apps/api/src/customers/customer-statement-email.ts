@@ -186,17 +186,21 @@ export async function sendCustomerStatementEmail(
   }
 
   // The email is out and cannot be called back: a log failure must not turn it into an error the person retries.
-  await deps
-    .onSent?.(customer.id)
-    .catch((e: unknown) =>
+  // W-1493: it is still a success; the flag tells the screen the contact was not recorded.
+  const contactLogFailed = await deps.onSent?.(customer.id).then(
+    () => false,
+    (e: unknown) => {
       new Logger("StatementEmail").warn(
         `contact log failed: ${e instanceof Error ? e.message : String(e)}`,
-      ),
-    );
+      );
+      return true;
+    },
+  );
 
   return {
     success: true as const,
     sentTo: recipientEmail,
+    ...(contactLogFailed ? { contactLogFailed: true as const } : {}),
     ...(result.smtpFallbackReason ? { warning: result.smtpFallbackReason } : {}),
     ...(result.fromAddress ? { fromAddress: result.fromAddress } : {}),
   };
@@ -213,21 +217,28 @@ export class CustomerStatementEmailService {
     private readonly followUp: FollowUpService,
   ) {}
 
-  send(customerId: string, overrideEmail?: string, opts?: StatementOptions, userId?: string) {
+  /** `userId` null = a support session (the contact is logged with no staff sender); undefined = no contact is logged. */
+  send(
+    customerId: string,
+    overrideEmail?: string,
+    opts?: StatementOptions,
+    userId?: string | null,
+  ) {
     return sendCustomerStatementEmail(
       {
         prisma: this.prisma,
         emailService: this.emailService,
         statementPdf: this.statementPdf,
         statementView: this.statementView,
-        onSent: userId
-          ? (id) =>
-              this.followUp.logContact(userId, {
-                customerId: id,
-                channel: ContactChannel.EMAIL,
-                note: "Statement emailed",
-              })
-          : undefined,
+        onSent:
+          userId !== undefined
+            ? (id) =>
+                this.followUp.logContact(userId, {
+                  customerId: id,
+                  channel: ContactChannel.EMAIL,
+                  note: "Statement emailed",
+                })
+            : undefined,
       },
       customerId,
       overrideEmail,

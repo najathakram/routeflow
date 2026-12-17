@@ -735,6 +735,28 @@ describe("FollowUpView collector (W-1985)", () => {
       expect(line()).toBe("You contacted this customer today (visit).");
     });
 
+    it("your own email contact today on another invoice of this customer sends at once and shows no confirm (W-1493)", () => {
+      open({
+        at: at("2026-12-05T02:00:00"),
+        by: "operator1",
+        byId: "user-operator",
+        channel: "EMAIL",
+      });
+      expect(mockSendReminder).toHaveBeenCalledTimes(1);
+      expect(line()).toBeNull();
+    });
+
+    it("your own email from yesterday still asks first (W-1493)", () => {
+      open({
+        at: at("2026-12-04T17:00:00"),
+        by: "operator1",
+        byId: "user-operator",
+        channel: "EMAIL",
+      });
+      expect(mockSendReminder).not.toHaveBeenCalled();
+      expect(line()).toBe("You contacted this customer 1 day ago (email).");
+    });
+
     it("a contact whose user is gone reads Former staff", () => {
       open({ at: at("2026-12-05T02:00:00"), by: null, byId: null, channel: "EMAIL" });
       expect(line()).toBe("Former staff contacted this customer today (email).");
