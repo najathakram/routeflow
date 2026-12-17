@@ -1189,19 +1189,20 @@ export default function InvoiceDetailPage() {
           // Same disclosure as the send path — a reminder rescued by Resend must
           // not stay silent about the operator's own mail being broken, or the
           // warning would depend on which button they happened to press.
+          const notRecorded = res.contactLogFailed ? ` ${CONTACT_NOT_RECORDED}` : "";
           if (res.warning) {
             toast({
               title: "Reminder sent",
               description: `Sent via RouteFlow's mail service${
                 res.fromAddress ? ` (from ${res.fromAddress})` : ""
-              } — your own email couldn't send: ${res.warning}.`,
+              } — your own email couldn't send: ${res.warning}.${notRecorded}`,
               variant: "warning",
             });
             return;
           }
           toast({
             title: "Reminder sent",
-            description: `Reminder emailed to ${res.sentTo}.${res.contactLogFailed ? ` ${CONTACT_NOT_RECORDED}` : ""}`,
+            description: `Reminder emailed to ${res.sentTo}.${notRecorded}`,
             variant: "success",
           });
         },

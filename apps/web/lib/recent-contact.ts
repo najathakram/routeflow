@@ -1,6 +1,8 @@
 import type { FollowUpRow } from "@routeflow/types/api/follow-up";
 import type { ContactChannelValue } from "@routeflow/types/api/enums";
+import { useAuth } from "@/lib/auth-context";
 import { tenantDateOf, tenantTodayIso } from "@/lib/tenant-timezone";
+import { useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
 
 /** W-1986: a customer contacted within this many days is warned about before another touch. */
 export const DUPLICATE_OUTREACH_DAYS = 3;
@@ -18,6 +20,12 @@ const CHANNEL_WORD: Record<ContactChannelValue, string> = {
 /** The calendar days between two YYYY-MM-DD days. */
 const daysBetween = (from: string, to: string) =>
   Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
+/** The who and when a recent contact is read against: this tenant's zone and day, and this user. */
+export function useRecentContactCtx() {
+  const { user } = useAuth();
+  return { zone: useTenantTimeZone(), today: useTenantToday(), userId: user?.id };
+}
 
 type Ctx = { zone?: string; today?: string; userId?: string; now?: number };
 

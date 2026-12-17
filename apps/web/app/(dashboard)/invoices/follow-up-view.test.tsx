@@ -3,6 +3,8 @@ import { renderWithProviders, screen, fireEvent, within, cleanup } from "@/test-
 import { act, waitFor } from "@testing-library/react";
 import { seedSession } from "@/test-utils/session";
 import { ReadOnlyGateProvider } from "@/lib/read-only-gate";
+import { readOnlyRefusalCopy } from "@/lib/read-only-refusal";
+import { API_ERROR_CODES } from "@routeflow/types";
 import { apiClient } from "@/lib/api-client";
 import { FollowUpView, FOLLOW_UP_BATCH_KEY } from "./follow-up-view";
 
@@ -892,6 +894,60 @@ describe("FollowUpView Log contact (W-1493 PR-2)", () => {
     save();
     expect(await inRow().findByText("Couldn't save the contact. Try again.")).toBeTruthy();
     expect(inRow().getByRole("button", { name: "Save contact" })).toBeTruthy();
+  });
+
+  it("two saves in one tick post once", async () => {
+    openForm();
+    const form = inRow().getByRole("button", { name: "Save contact" }).closest("form")!;
+    act(() => {
+      // one batch: no render in between, so the pending state has not reached the component yet
+      fireEvent.submit(form);
+      fireEvent.submit(form);
+    });
+    await act(async () => {});
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("a read-only workspace gets Log contact disabled", () => {
+    renderWithProviders(
+      <ReadOnlyGateProvider view={{ status: "READ_ONLY" } as never}>
+        <FollowUpView onExit={jest.fn()} />
+      </ReadOnlyGateProvider>,
+    );
+    const opener = inRow().getByRole("button", { name: "Log contact for INV-a" });
+    expect((opener as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("a read-only refusal says the read-only line, not Try again", async () => {
+    post.mockRejectedValue({ response: { data: { code: API_ERROR_CODES.READ_ONLY } } });
+    openForm();
+    save();
+    const line = await inRow().findByRole("alert");
+    expect(line.textContent).toBe(readOnlyRefusalCopy());
+    expect(inRow().queryByText(/Couldn't save the contact/)).toBeNull();
+  });
+
+  it("opening the form focuses How; Cancel and Escape close it and return focus to Log contact", () => {
+    openForm();
+    const opener = () => inRow().getByRole("button", { name: "Log contact for INV-a" });
+    expect(document.activeElement).toBe(inRow().getByLabelText("How"));
+    fireEvent.click(inRow().getByRole("button", { name: "Cancel" }));
+    expect(inRow().queryByRole("button", { name: "Save contact" })).toBeNull();
+    expect(document.activeElement).toBe(opener());
+    fireEvent.click(opener());
+    fireEvent.keyDown(inRow().getByLabelText("Note (optional)"), { key: "Escape" });
+    expect(inRow().queryByRole("button", { name: "Save contact" })).toBeNull();
+    expect(document.activeElement).toBe(opener());
+  });
+
+  it("a failed line does not come back when the form is reopened", async () => {
+    post.mockRejectedValue(new Error("boom"));
+    openForm();
+    save();
+    await inRow().findByText("Couldn't save the contact. Try again.");
+    fireEvent.click(inRow().getByRole("button", { name: "Cancel" }));
+    fireEvent.click(inRow().getByRole("button", { name: "Log contact for INV-a" }));
+    expect(inRow().queryByText("Couldn't save the contact. Try again.")).toBeNull();
   });
 
   it("Send reminder and Log contact are hidden when FINANCE is denied (W-1351)", () => {

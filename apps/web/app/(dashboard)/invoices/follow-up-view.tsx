@@ -12,8 +12,9 @@ import { useFollowUpWorklist } from "@/lib/api/follow-up";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import type { FollowUpRow } from "@routeflow/types/api/follow-up";
 import { CONTACT_NOT_RECORDED, isOwnEmailToday, recentContactLine } from "@/lib/recent-contact";
+import { useRecentContactCtx } from "@/lib/recent-contact";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
-import { useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
+import { useTenantToday } from "@/lib/tenant-timezone";
 import { FollowUpAnswer } from "./follow-up-answer";
 import { FollowUpLogContact } from "./follow-up-log-contact";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
@@ -73,15 +74,12 @@ function ReminderButton({
   lastContact?: FollowUpRow["lastContact"];
 }) {
   const { toast } = useToast();
-  const { user } = useAuth();
-  const zone = useTenantTimeZone();
-  const today = useTenantToday();
   const send = useSendInvoiceReminder();
   const [confirming, setConfirming] = React.useState(false);
   const cancelRef = React.useRef<HTMLButtonElement>(null);
   const sendRef = React.useRef<HTMLButtonElement>(null);
   const returnFocus = React.useRef(false);
-  const ctx = { zone, today, userId: user?.id };
+  const ctx = useRecentContactCtx();
   // W-1493: your own email today is information, so the reminder goes at once (no extra tap).
   const warning = isOwnEmailToday(lastContact, { ...ctx, invoiceId: invoice.id })
     ? null
