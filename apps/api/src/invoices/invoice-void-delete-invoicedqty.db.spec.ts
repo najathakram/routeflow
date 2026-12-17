@@ -617,8 +617,9 @@ describeDb("B1659 F2: void and delete re-derive the order's invoicedQty (real Po
     const b = await build("p7", bothUnlinkedSpec(6));
     await voidInv(b, "b");
     expect(await counts(b)).toEqual({ x1: 3, x2: 6 });
-    await deleteInv(b, "b");
-    expect(await counts(b)).toEqual({ x1: 3, x2: 6 }); // without the skip: {0, 6}, the group released twice
+    // W-1504 PR-6: a VOID invoice is kept, not deleted; the refusal releases nothing.
+    await expect(deleteInv(b, "b")).rejects.toMatchObject({ status: 409 });
+    expect(await counts(b)).toEqual({ x1: 3, x2: 6 });
   });
 
   /**
@@ -658,8 +659,8 @@ describeDb("B1659 F2: void and delete re-derive the order's invoicedQty (real Po
     const b = await build("m1-delete-void", groupSpec());
     await voidInv(b, "w");
     expect(await counts(b)).toEqual({ l1: 7, l2: 0 });
-    await deleteInv(b, "w"); // deleteInvoice has no status check: the VOID row's lines are still there
-    // 9b61425b20: the group's -1 release reads the deleted invoice's own lines again: {l1 4}
+    // W-1504 PR-6: a VOID invoice is kept, not deleted; the refusal releases nothing (9b61425b20 released it twice: {l1 4}).
+    await expect(deleteInv(b, "w")).rejects.toMatchObject({ status: 409 });
     expect(await counts(b)).toEqual({ l1: 7, l2: 0 });
   });
 
@@ -778,7 +779,7 @@ describeDb("B1659 F2: void and delete re-derive the order's invoicedQty (real Po
       invoices: {
         a: { status: "SENT", items: [{ line: "x1", description: "Setup fee", qty: 3 }] },
         c: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
-        b: { status: "SENT", items: [{ description: "Setup fee", qty: 3 }] },
+        b: { status: "DRAFT", items: [{ description: "Setup fee", qty: 3 }] }, // W-1504 PR-6: only a DRAFT is deleted
       },
     });
     await deleteInv(b, "b");

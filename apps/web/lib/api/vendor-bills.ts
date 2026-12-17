@@ -550,7 +550,10 @@ export function useDeleteVendorBill() {
 export function useBulkDeleteVendorBills() {
   const qc = useQueryClient();
   return useMutation<
-    { deleted: number; skipped: Array<{ id: string; billNumber: string; code?: string }> },
+    {
+      deleted: number;
+      skipped: Array<{ id: string; billNumber: string; code?: string; status?: string }>;
+    },
     Error,
     string[]
   >({

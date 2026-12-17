@@ -228,7 +228,7 @@ describeDb("B214 invoice delete vs sourced credit notes — real Postgres", () =
         tenantId,
         customerId,
         invoiceNumber: `INV-B214-${RUN_SUFFIX}-${label}`,
-        status: "SENT",
+        status: "DRAFT", // W-1504 PR-6: only a DRAFT is deleted (an issued invoice is 409 INVOICE_ISSUED_USE_VOID)
         subtotal: 50,
         total: 50,
       },
