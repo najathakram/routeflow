@@ -4,7 +4,7 @@
  * full-height sheet whose Save stays in view.
  *
  * Role: tenant admin (tenant-admin.json). Tenant: the approved test tenant via setTenantCookie (assertTestTenant at
- * import time in helpers/constants). READ-ONLY: GET /users/:id/permissions is mocked and nothing is saved.
+ * import time in helpers/constants). READ-ONLY: GET /users (the team list) and GET /users/:id/permissions are mocked and nothing is saved.
  */
 import { test, expect, type Route } from "@playwright/test";
 import { setTenantCookie } from "./helpers/auth";
@@ -38,15 +38,45 @@ function fulfill(route: Route) {
   });
 }
 
+const OPERATOR_ID = "00000000-0000-4000-8000-000000000a01";
+const USERS = {
+  data: [
+    {
+      id: OPERATOR_ID,
+      username: "acme-operator",
+      email: "acme-operator@example.com",
+      role: "OPERATOR",
+      status: "ACTIVE",
+      forcePasswordChange: false,
+      createdAt: "2026-01-01T00:00:00.000Z",
+    },
+  ],
+  meta: { total: 1, page: 1, limit: 20, totalPages: 1 },
+};
+
+// the team list (`GET /users`, with or without a query string); `/users/:id/...` is a different path
+function fulfillUsers(route: Route) {
+  if (route.request().method() === "OPTIONS") {
+    return route.fulfill({ status: 204, headers: CORS_HEADERS });
+  }
+  return route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    headers: CORS_HEADERS,
+    body: JSON.stringify(USERS),
+  });
+}
+
 test.describe("Feature access @ 390 x 844", () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test("the sheet shows its list and keeps Save in view @smoke", async ({ page, context }) => {
+  test("the sheet shows its list and keeps Save in view", async ({ page, context }) => {
     await setTenantCookie(context, BASE);
+    await page.route(/\/api\/v1\/users(\?.*)?$/, fulfillUsers);
     await page.route(/\/api\/v1\/users\/[^/]+\/permissions(\?.*)?$/, fulfill);
     await page.goto("/settings?tab=users");
 
-    const open = page.getByRole("button", { name: /^Feature access for / }).first();
+    const open = page.getByRole("button", { name: "Feature access for acme-operator" });
     await open.scrollIntoViewIfNeeded();
     await expect(open).toBeInViewport();
     await open.click();

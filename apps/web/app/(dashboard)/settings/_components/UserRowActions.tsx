@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Pencil, SlidersHorizontal, ToggleLeft, ToggleRight } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
-import { getSessionTenantSlug } from "@/lib/auth";
+import { useAuth } from "@/lib/auth-context";
 import type { AppUser } from "@/lib/api/users";
 import { OperatorPermissionsDialog } from "./OperatorPermissionsDialog";
 
@@ -24,6 +24,8 @@ export function UserRowActions({
   onToggleStatus: (user: AppUser) => void;
 }) {
   const [featureOpen, setFeatureOpen] = React.useState(false);
+  // cached auth state, not the stored token: it stays put after the access token expires
+  const hasTenant = !!useAuth().user?.tenantSlug;
   return (
     <td className="px-4 py-3 sticky right-0 shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.25)] bg-white">
       <div className="flex items-center gap-1 justify-end">
@@ -59,7 +61,7 @@ export function UserRowActions({
           </button>
         )}
         {/* a super admin with no business chosen has no tenant to set access in */}
-        {isAdmin && user.role === "OPERATOR" && getSessionTenantSlug() && (
+        {isAdmin && user.role === "OPERATOR" && hasTenant && (
           <button
             title="Feature access"
             aria-label={`Feature access for ${user.username}`}

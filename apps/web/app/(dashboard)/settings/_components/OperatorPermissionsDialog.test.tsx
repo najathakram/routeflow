@@ -2,7 +2,7 @@ import * as React from "react";
 import { renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { OperatorPermissionsView } from "@routeflow/types";
-import { readOnlyRefusalCopy } from "@/lib/read-only-refusal";
+import { markReadOnlyToasted, readOnlyRefusalCopy } from "@/lib/read-only-refusal";
 import { OperatorPermissionsDialog } from "./OperatorPermissionsDialog";
 
 // W-2228 PR c: the Feature access dialog. The server owns which groups are drawn (editable / locked); the dialog draws
@@ -330,5 +330,32 @@ describe("OperatorPermissionsDialog", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("switch", { name: "Dispatch & delivery" })).toBeTruthy();
     expect(mockGet).toHaveBeenCalledTimes(2);
+  });
+
+  it("while Try again reloads, the button is gone and Loading shows (no double click)", async () => {
+    const user = userEvent.setup();
+    mockGet.mockRejectedValueOnce(refusal(500, "SOMETHING_ELSE"));
+    renderWithProviders(<OperatorPermissionsDialog user={USER} onClose={onClose} />);
+    await screen.findByText("Couldn't load feature access. Try again.");
+    mockGet.mockReturnValue(new Promise(() => {}));
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Loading…")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("a refusal the app-wide handler already toasted shows no line and keeps the picks", async () => {
+    const user = userEvent.setup();
+    await open();
+    await user.click(sw("Dispatch & delivery"));
+    const err = refusal(403, "READ_ONLY");
+    markReadOnlyToasted(err);
+    mockPut.mockRejectedValue(err);
+    await user.click(save());
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect((save() as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText("Couldn't save. Try again.")).toBeNull();
+    expect(sw("Dispatch & delivery").getAttribute("aria-checked")).toBe("false");
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

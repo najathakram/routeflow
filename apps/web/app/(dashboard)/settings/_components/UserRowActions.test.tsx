@@ -10,8 +10,13 @@ jest.mock("./OperatorPermissionsDialog", () => ({
   ),
 }));
 
+// The cached auth state (survives an expired token); the stored-token path is mocked to null to prove it is not used.
 const mockSlug = jest.fn<string | null, []>(() => "acme");
-jest.mock("@/lib/auth", () => ({ getSessionTenantSlug: () => mockSlug() }));
+const mockRole = jest.fn<string, []>(() => "TENANT_ADMIN");
+jest.mock("@/lib/auth-context", () => ({
+  useAuth: () => ({ user: { id: "me", role: mockRole(), tenantSlug: mockSlug() } }),
+}));
+jest.mock("@/lib/auth", () => ({ getSessionTenantSlug: () => null, getStoredUser: () => null }));
 
 const row = (id: string, status = "ACTIVE", role = "DRIVER") =>
   ({ id, status, role, username: `${id}-name` }) as unknown as AppUser;
@@ -44,9 +49,18 @@ function renderCell(opts: {
 }
 
 describe("UserRowActions parity", () => {
-  beforeEach(() => mockSlug.mockReturnValue("acme"));
+  beforeEach(() => {
+    mockSlug.mockReturnValue("acme");
+    mockRole.mockReturnValue("TENANT_ADMIN");
+  });
+
+  it("a tenant admin keeps Feature access when the stored token has expired", () => {
+    renderCell({ user: row("op", "ACTIVE", "OPERATOR"), isAdmin: true });
+    expect(screen.getByRole("button", { name: "Feature access for op-name" })).toBeTruthy();
+  });
 
   it("a super admin with no business chosen sees no Feature access", () => {
+    mockRole.mockReturnValue("SUPER_ADMIN");
     mockSlug.mockReturnValue(null);
     renderCell({ user: row("op", "ACTIVE", "OPERATOR"), isAdmin: true });
     expect(screen.queryByRole("button", { name: /Feature access/ })).toBeNull();
