@@ -486,6 +486,15 @@ describe("CreatePOModal", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("the line table sits in a sideways-scrolling, keyboard-reachable region with a phone hint", () => {
+    render(<CreatePOModal suppliers={[supplier]} products={products} onClose={jest.fn()} />);
+    const region = screen.getByRole("region", { name: "Order lines" });
+    expect(region.className).toMatch(/overflow-x-auto/);
+    expect(region).toHaveAttribute("tabindex", "0");
+    expect(region.querySelector("table")?.className).toMatch(/min-w-\[640px\]/);
+    expect(screen.getByText(/Swipe the table sideways/)).toBeInTheDocument();
+  });
+
   it("W-2088: a click outside the dialog does not discard the order", () => {
     const onClose = jest.fn();
     render(<CreatePOModal suppliers={[supplier]} products={products} onClose={onClose} />);

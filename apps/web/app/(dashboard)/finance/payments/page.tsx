@@ -290,6 +290,11 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       className="max-w-2xl"
       // A stray click (the backdrop, the "Record anyway" toast) never discards a half-filled payment.
       onInteractOutside={(e) => e.preventDefault()}
+      // Open at the top on the customer field: focus without scrolling, so the body never starts scrolled.
+      onOpenAutoFocus={(e) => {
+        e.preventDefault();
+        customerInputRef.current?.focus({ preventScroll: true });
+      }}
       onEscapeKeyDown={(e) => {
         // Escape with the customer list OPEN closes just the list (typed text kept), as in Create order (K3).
         if (

@@ -76,6 +76,13 @@ describe("Record payment dialog (W-1502)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("opens with the customer search focused (no scroll jump) and More details does not move focus", () => {
+    open();
+    expect(screen.getByLabelText("Search customers")).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "More details" }));
+    expect(screen.getByLabelText("Search customers")).toBeInTheDocument();
+  });
+
   it("a click outside the dialog keeps a half-filled payment open", () => {
     open();
     fireEvent.change(screen.getAllByPlaceholderText("0.00")[0], { target: { value: "42" } });

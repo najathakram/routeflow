@@ -238,7 +238,16 @@ export function CreatePOModal({
               </button>
             </div>
 
-            <div className="rounded-lg border border-surface-border overflow-x-auto">
+            <p className="text-xs text-navy/70 md:hidden">
+              Swipe the table sideways to see cost and totals.
+            </p>
+            <div
+              role="region"
+              aria-label="Order lines"
+              data-testid="po-lines-scroll"
+              tabIndex={0}
+              className="overflow-x-auto rounded-lg border border-surface-border focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+            >
               <table className="min-w-[640px] w-full text-sm">
                 <thead className="bg-surface-raised text-xs text-navy/70">
                   <tr>
