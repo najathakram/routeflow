@@ -15,6 +15,7 @@ import {
   ValidateNested,
 } from "class-validator";
 import { Type } from "class-transformer";
+import type { PurchaseOrderLineNoteInput } from "@routeflow/types";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 
 /**
@@ -64,6 +65,15 @@ export class UpdatePurchaseOrderItemDto {
   @IsOptional() @IsInt() @Min(1) @Max(1_000_000) packSize?: number | null;
 }
 
+/** W-1484: literal copy of `PO_LINE_NOTE_MAX` in `@routeflow/types` (the API never value-imports it); the dto spec pins them equal. */
+export const PO_LINE_NOTE_MAX = 500;
+
+/** W-1484: one internal line note. A blank or null note clears it. */
+export class PurchaseOrderLineNoteDto implements PurchaseOrderLineNoteInput {
+  @IsUUID() id!: string;
+  @IsOptional() @IsString() @MaxLength(PO_LINE_NOTE_MAX) note!: string | null;
+}
+
 export class UpdatePurchaseOrderDto {
   /** Supplier change — DRAFT/SENT, or a received PO only together with `reapplyInventory: true`. */
   @IsOptional() @IsUUID() supplierId?: string;
@@ -82,6 +92,17 @@ export class UpdatePurchaseOrderDto {
   @ValidateNested({ each: true })
   @Type(() => UpdatePurchaseOrderItemDto)
   items?: UpdatePurchaseOrderItemDto[];
+  /**
+   * W-1484: internal notes on lines, the ONLY writer of a line note (a `note` inside `items` is a 400). Header-class: it
+   * is not a line edit, so it needs no re-apply answer, no cost permission and is not blocked by a linked bill. Each id
+   * must be a line of this order (and a kept one when `items` is sent).
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => PurchaseOrderLineNoteDto)
+  lineNotes?: PurchaseOrderLineNoteDto[];
   /**
    * Required when `items` changes a PARTIAL/RECEIVED order — the operator must
    * say what happens to stock. `true` = reverse this PO's stock movements, lots
