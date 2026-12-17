@@ -17,6 +17,7 @@ import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import * as carrierGuard from "../../orders/order-carrier-guard";
 import { assertNoWrittenOffInvoice } from "../../orders/edit-overpay-judge";
 import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
+import { counterPay } from "../counter-payment-guard";
 import {
   cancelBlockedMessage,
   cancelBlockers,
@@ -189,7 +190,7 @@ export async function voidSaleAccepts(
 }
 
 export interface VoidSaleDeps {
-  prisma: Pick<PrismaService, "forTenant" | "getTenantId" | "tenantTransaction">;
+  prisma: PrismaService;
   featureConfig: InvoiceLedConfig;
   orders: Pick<OrdersService, "cancelOrderInTx">;
   invoices: Pick<InvoicesService, "findOne">;
@@ -208,6 +209,7 @@ export async function voidSale(
 ) {
   const tenantId = deps.prisma.getTenantId();
   if (!tenantId) throw new NotFoundException("Invoice not found");
+  await counterPay.voidScope(deps.prisma, id, user); // W-2292: VOID_SALE on a till invoice, before any read
   const inv = (await deps.invoices.findOne(id, user)) as Record<string, any>; // 404 when missing
   const answers = new Map<string, ShippedLineAnswer>();
   for (const a of dto.shippedLines ?? []) {
