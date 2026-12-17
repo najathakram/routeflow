@@ -137,8 +137,8 @@ export function SidebarEditor() {
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="secondary"
-          onClick={() => setSetupOpen(true)}
-          disabled={dirty || update.isPending}
+          onClick={() => !dirty && !update.isPending && setSetupOpen(true)}
+          aria-disabled={dirty || update.isPending || undefined}
           aria-describedby={dirty ? "start-setup-hint" : undefined}
         >
           Start from a setup

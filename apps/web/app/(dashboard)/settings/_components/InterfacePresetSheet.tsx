@@ -6,16 +6,18 @@ import {
   INTERFACE_PRESET_ROLE_SLOTS,
   interfacePresetById,
   type InterfacePresetId,
-  type NavLayout,
 } from "@routeflow/types";
 import { Button, Modal, cn } from "@routeflow/ui/web";
-import { applyLine, undoLine, type InterfaceSetup } from "@/lib/api/interface-preset";
+import {
+  applyLine,
+  setupNeedsRetry,
+  undoLine,
+  type InterfaceSetup,
+} from "@/lib/api/interface-preset";
 import { useNavLayout } from "@/lib/api/nav-layout";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
-import { buildOperatorNavIndex } from "../../_components/build-operator-nav";
-import { applyNavLayout } from "../../_components/nav-layout";
 import { planInterfacePreset } from "../../_components/interface-preset-plan";
-import { DEFAULT_NAV_LAYOUT, navPresetOf } from "../../_components/nav-layout-editor";
+import { DEFAULT_NAV_LAYOUT } from "../../_components/nav-layout-editor";
 import { widgetTitle } from "../../dashboard/_widgets/registry";
 
 const ROLE_SLOTS_BLANK = INTERFACE_PRESET_ROLE_SLOTS.map((roleScopeId) => ({
@@ -57,34 +59,31 @@ export function InterfacePresetSheet({
   const phone = useBelowBreakpoint("sm");
   const [picked, setPicked] = React.useState<InterfacePresetId>(suggested);
   const saved = useNavLayout().data;
-  const { navCtx, canOpen } = setup;
+  const { index, canOpen } = setup;
+  const lineRef = React.useRef<HTMLParagraphElement>(null);
 
+  // Labels come from the one menu index the hook builds (group ids and page hrefs), never from raw ids.
   const preview = React.useMemo(() => {
-    if (!navCtx) return null;
-    const menu: NavLayout = saved ?? DEFAULT_NAV_LAYOUT;
+    if (!index) return null;
     const plan = planInterfacePreset({
       presetId: picked,
-      menu,
+      menu: saved ?? DEFAULT_NAV_LAYOUT,
       canOpen,
       roleDefaults: ROLE_SLOTS_BLANK,
-    });
-    const index = buildOperatorNavIndex({
-      ...navCtx,
-      navLayout: { ...DEFAULT_NAV_LAYOUT, preset: navPresetOf(plan.menu) },
     });
     const labelOf = new Map<string, string>();
     for (const e of index) {
       if (e.kind === "leaf") labelOf.set(e.href, e.label);
-      if (e.kind === "group") e.children.forEach((c) => labelOf.set(c.href, c.label));
+      if (e.kind === "group") {
+        labelOf.set(e.id, e.label);
+        e.children.forEach((c) => labelOf.set(c.href, c.label));
+      }
     }
-    const order = applyNavLayout(index, plan.menu).flatMap((e) =>
-      e.kind === "skeleton" || (e.kind === "group" && e.id === "pinned") ? [] : [e.label],
-    );
     return {
-      order: order.slice(0, 5),
+      order: plan.menu.order.flatMap((id) => labelOf.get(id) ?? []).slice(0, 5),
       pinned: plan.menu.pinned.flatMap((h) => labelOf.get(h) ?? []),
     };
-  }, [navCtx, saved, picked, canOpen]);
+  }, [index, saved, picked, canOpen]);
 
   const preset = interfacePresetById(picked);
   const line = setup.undone
@@ -92,7 +91,11 @@ export function InterfacePresetSheet({
     : setup.result
       ? applyLine(setup.result)
       : null;
-  const needsRetry = !!line && /Try again/.test(line);
+  const needsRetry = !!setup.result && !setup.undone && setupNeedsRetry(setup.result);
+  // After a save or an Undo the answer is read out and focus rests on it, not on a control that just changed.
+  React.useEffect(() => {
+    if (line) lineRef.current?.focus();
+  }, [line]);
 
   return (
     <Modal
@@ -138,7 +141,10 @@ export function InterfacePresetSheet({
                   className="mt-0.5 h-4 w-4 shrink-0 accent-brand-600"
                   checked={checked}
                   disabled={setup.busy}
-                  onChange={() => setPicked(p.id)}
+                  onChange={() => {
+                    setPicked(p.id);
+                    setup.clear();
+                  }}
                 />
                 <span>
                   <span className="block text-sm font-medium text-navy">
@@ -166,9 +172,16 @@ export function InterfacePresetSheet({
           keep their own dashboard.
         </p>
 
-        <div aria-live="polite" className="space-y-2">
+        <div className="space-y-2">
           {line && (
-            <p className={cn("text-sm", needsRetry ? "text-danger" : "text-navy")}>{line}</p>
+            <p
+              ref={lineRef}
+              role="status"
+              tabIndex={-1}
+              className={cn("text-sm outline-none", needsRetry ? "text-danger" : "text-navy")}
+            >
+              {line}
+            </p>
           )}
           {(setup.canUndo || setup.undone) && (
             <Button

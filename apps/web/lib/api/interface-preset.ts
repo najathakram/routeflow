@@ -31,8 +31,9 @@ import type { NavEntry } from "@/app/(dashboard)/_components/nav-config";
  * W-1501 P3: apply one screen setup and undo it, through the writers that already exist (no new writer, no new store).
  * Apply: read the menu and the two role slots fresh, plan (`planInterfacePreset`), write the dashboard slots first, the menu
  * last (always with `expected`, the menu just read). Undo reverses both halves with one click: the role rows this apply
- * wrote go back to blank at the version it created, the menu goes back through the audit row (`undoOf`). A half that
- * changed since is kept and said so; nothing is retried on its own.
+ * wrote go back to blank at the version it created, the menu goes back through the audit row (`undoOf`), read at undo
+ * time and used only while the menu is still the one this apply saved. A half that changed since is kept and said so;
+ * nothing is retried on its own. A retry keeps what the earlier try wrote, so one Undo reverses it all.
  */
 export type Half = "saved" | "same" | "changed" | "failed";
 export interface SetupResult {
@@ -46,32 +47,24 @@ export interface UndoResult {
 }
 
 const COULDNT = "Couldn't save your setup. Nothing changed. Try again.";
-const MENU_TEXT: Record<Half, string> = {
-  saved: "Menu set.",
-  same: "Menu already set.",
-  changed: "Menu not changed: someone changed it.",
-  failed: "Menu not changed: it couldn't be saved.",
+const NOT_SAVED = {
+  changed: "not changed: someone changed it",
+  failed: "not changed: it couldn't be saved",
 };
-const DASH_TEXT: Record<Half, string> = {
-  saved: "Dashboard set.",
-  same: "Dashboard kept as it is.",
-  changed: "Dashboard not changed: someone changed it.",
-  failed: "Dashboard not changed: it couldn't be saved.",
-};
-const UNDO_MENU: Record<Half, string> = {
-  saved: "Menu put back.",
-  same: "Menu put back.",
-  changed: "Menu changed since, kept.",
-  failed: "Menu couldn't be put back.",
-};
-const UNDO_DASH: Record<Half, string> = {
-  saved: "Dashboard put back.",
-  same: "Dashboard put back.",
-  changed: "Dashboard changed since, kept.",
-  failed: "Dashboard couldn't be put back.",
-};
+const half = (name: string, h: Half, same: string, more = "") =>
+  h === "saved" ? `${name} set.` : h === "same" ? same : `${name} ${NOT_SAVED[h]}${more}.`;
+const undoHalf = (name: string, h: Half | "none") =>
+  h === "none"
+    ? ""
+    : h === "changed"
+      ? `${name} changed since, kept.`
+      : h === "failed"
+        ? `${name} couldn't be put back.`
+        : `${name} put back.`;
 
 const bad = (h: Half) => h === "changed" || h === "failed";
+/** A half did not save: the screen offers Try again. */
+export const setupNeedsRetry = (r: SetupResult) => bad(r.menu) || bad(r.dashboard);
 
 /** The line under the buttons after an apply: names each half, and says when Try again is the way on. */
 export function applyLine(r: SetupResult): string {
@@ -79,22 +72,22 @@ export function applyLine(r: SetupResult): string {
   if (r.menu === "same" && r.dashboard === "same") {
     return "Already set up this way. Nothing changed.";
   }
-  const retry = bad(r.menu) || bad(r.dashboard) ? " Try again." : "";
-  return `${MENU_TEXT[r.menu]} ${DASH_TEXT[r.dashboard]}${retry}`;
+  return [
+    half("Menu", r.menu, "Menu already set.", ", so we reloaded it"),
+    half("Dashboard", r.dashboard, "Dashboard kept as it is."),
+    setupNeedsRetry(r) ? "Try again." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 export function undoLine(r: UndoResult): string {
-  const parts = [
-    r.menu === "none" ? "" : UNDO_MENU[r.menu],
-    r.dashboard === "none" ? "" : UNDO_DASH[r.dashboard],
-  ].filter(Boolean);
-  return parts.length && parts.every((p) => p.endsWith("put back."))
+  const whole = [r.menu, r.dashboard].every((h) => h === "none" || h === "saved");
+  return whole
     ? "Screen setup undone."
-    : parts.join(" ");
+    : [undoHalf("Menu", r.menu), undoHalf("Dashboard", r.dashboard)].filter(Boolean).join(" ");
 }
 
-const menuHalf = (e: unknown): Half =>
-  apiErrorCodeOf(e) === API_ERROR_CODES.NAV_LAYOUT_CHANGED ? "changed" : "failed";
 const dashHalf = (e: unknown): Half => (isLayoutConflict(e) ? "changed" : "failed");
 
 export function useInterfaceSetup() {
@@ -109,12 +102,11 @@ export function useInterfaceSetup() {
   const [busy, setBusy] = React.useState(false);
   const [result, setResult] = React.useState<SetupResult | null>(null);
   const [undone, setUndone] = React.useState<UndoResult | null>(null);
-  // What this apply wrote, so Undo reverses exactly that.
+  // What the applies since the last Undo wrote (a retry adds to it), so Undo reverses exactly that.
   const wrote = React.useRef<{
     roles: { roleScopeId: string; version: number }[];
-    undoOf: string | null;
-    previous: NavLayout | null;
-  } | null>(null);
+    menu: { before: NavLayout; last: NavLayout; saves: number } | null;
+  }>({ roles: [], menu: null });
 
   /** The menu as the viewer sees it before the layout: what a page needs to be openable (plan gates, mayUse). */
   const index: NavEntry[] | null = React.useMemo(
@@ -134,23 +126,31 @@ export function useInterfaceSetup() {
 
   const failToast = (err: unknown, title: string) =>
     ownedErrorToast(toast, err, () => ({ title, variant: "error" }));
+  // A refused menu write means the menu moved: reload it, so the editor and the preview show what is there now.
+  const menuHalf = (e: unknown): Half => {
+    if (apiErrorCodeOf(e) !== API_ERROR_CODES.NAV_LAYOUT_CHANGED) return "failed";
+    void qc.invalidateQueries({ queryKey: ["settings"] });
+    return "changed";
+  };
+  const readMenu = () =>
+    qc
+      .fetchQuery({
+        queryKey: ["settings"],
+        queryFn: () => apiClient.get("/settings").then((r) => r.data),
+        staleTime: 0,
+      })
+      .then((s) => (s as { navLayout?: NavLayout } | undefined)?.navLayout ?? DEFAULT_NAV_LAYOUT);
 
   const apply = async (presetId: InterfacePresetId) => {
     if (busy) return;
     setBusy(true);
     setUndone(null);
-    wrote.current = null;
     try {
       let menu: NavLayout;
       let roleDefaults: RoleDefaultRead[];
       try {
         // Always fresh: a stale read is how a plan re-adds what someone just changed.
-        const settings = await qc.fetchQuery({
-          queryKey: ["settings"],
-          queryFn: () => apiClient.get("/settings").then((r) => r.data),
-          staleTime: 0,
-        });
-        menu = (settings as { navLayout?: NavLayout } | undefined)?.navLayout ?? DEFAULT_NAV_LAYOUT;
+        menu = await readMenu();
         roleDefaults = await Promise.all(
           INTERFACE_PRESET_ROLE_SLOTS.map(async (roleScopeId) => {
             const r = await fetchRoleDefault(roleScopeId);
@@ -166,7 +166,6 @@ export function useInterfaceSetup() {
         return;
       }
       const plan = planInterfacePreset({ presetId, menu, canOpen, roleDefaults });
-      const written: { roleScopeId: string; version: number }[] = [];
       let dashboard: Half = "same";
       for (const w of plan.dashboardWrites) {
         try {
@@ -175,30 +174,33 @@ export function useInterfaceSetup() {
             doc: w.doc,
             expectedVersion: w.expectedVersion,
           });
-          written.push({ roleScopeId: w.roleScopeId, version: row.version });
-          if (dashboard !== "changed" && dashboard !== "failed") dashboard = "saved";
+          wrote.current.roles = [
+            ...wrote.current.roles.filter((r) => r.roleScopeId !== w.roleScopeId),
+            { roleScopeId: w.roleScopeId, version: row.version },
+          ];
+          if (!bad(dashboard)) dashboard = "saved";
         } catch (err) {
           dashboard = dashHalf(err);
-          if (dashboard === "failed") failToast(err, DASH_TEXT.failed);
+          if (dashboard === "failed") failToast(err, "Dashboard not saved.");
         }
       }
-      let menuHalfState: Half = "same";
-      let undoOf: string | null = null;
-      let previous: NavLayout | null = null;
+      let menuState: Half = "same";
       if (!sameNavLayout(plan.menu, menu)) {
         try {
-          await updateNav.mutateAsync({ ...plan.menu, expected: menu });
-          menuHalfState = "saved";
-          const offer = await fetchPreviousNavLayout().catch(() => null);
-          undoOf = offer?.undoOf ?? null;
-          previous = offer?.previous ?? null;
+          const saved = await updateNav.mutateAsync({ ...plan.menu, expected: menu });
+          const prior = wrote.current.menu;
+          wrote.current.menu = {
+            before: prior?.before ?? menu,
+            last: saved,
+            saves: (prior?.saves ?? 0) + 1,
+          };
+          menuState = "saved";
         } catch (err) {
-          menuHalfState = menuHalf(err);
-          if (menuHalfState === "failed") failToast(err, MENU_TEXT.failed);
+          menuState = menuHalf(err);
+          if (menuState === "failed") failToast(err, "Menu not saved.");
         }
       }
-      wrote.current = { roles: written, undoOf, previous };
-      setResult({ presetId, menu: menuHalfState, dashboard });
+      setResult({ presetId, menu: menuState, dashboard });
     } finally {
       setBusy(false);
     }
@@ -206,7 +208,7 @@ export function useInterfaceSetup() {
 
   const undo = async () => {
     const w = wrote.current;
-    if (busy || !w) return;
+    if (busy || (!w.roles.length && !w.menu)) return;
     setBusy(true);
     try {
       let dashboard: UndoResult["dashboard"] = "none";
@@ -217,29 +219,33 @@ export function useInterfaceSetup() {
             doc: null,
             expectedVersion: r.version,
           });
-          if (dashboard === "none") dashboard = "saved";
+          if (!bad(dashboard as Half)) dashboard = "saved";
         } catch (err) {
           dashboard = dashHalf(err);
-          if (dashboard === "failed") failToast(err, UNDO_DASH.failed);
+          if (dashboard === "failed") failToast(err, "Dashboard not put back.");
         }
       }
       let menu: UndoResult["menu"] = "none";
-      if (w.previous && w.undoOf) {
+      if (w.menu) {
         try {
-          await updateNav.mutateAsync({ ...w.previous, undoOf: w.undoOf });
-          qc.setQueryData(PREVIOUS_NAV_KEY, {
-            previous: null,
-            undoOf: null,
-            savedBy: null,
-            savedAt: null,
+          // One save: the audit row's own undo, read now. Several saves (a retry, another setup): back to the menu from
+          // before the first. Either way `expected` is the menu this setup left, so a menu changed since is kept (409).
+          const offer = w.menu.saves === 1 ? await fetchPreviousNavLayout() : null;
+          const target = offer ? offer.previous : w.menu.before;
+          if (!target || (offer && !offer.undoOf)) throw new Error("no menu to put back");
+          await updateNav.mutateAsync({
+            ...target,
+            expected: w.menu.last,
+            ...(offer ? { undoOf: offer.undoOf as string } : {}),
           });
           menu = "saved";
+          void qc.invalidateQueries({ queryKey: PREVIOUS_NAV_KEY });
         } catch (err) {
           menu = menuHalf(err);
-          if (menu === "failed") failToast(err, UNDO_MENU.failed);
+          if (menu === "failed") failToast(err, "Menu not put back.");
         }
       }
-      wrote.current = null;
+      wrote.current = { roles: [], menu: null };
       setUndone({ menu, dashboard });
     } finally {
       setBusy(false);
@@ -249,12 +255,18 @@ export function useInterfaceSetup() {
   return {
     apply,
     undo,
+    /** Forget the result line (a different card was picked); what was written stays undoable. */
+    clear: () => {
+      if (!busy) {
+        setResult(null);
+        setUndone(null);
+      }
+    },
     busy,
     result,
     undone,
-    /** Something this apply wrote can still be undone. */
-    canUndo:
-      !!wrote.current && (wrote.current.roles.length > 0 || !!wrote.current.undoOf) && !undone,
+    /** Something written since the last Undo can still be undone. */
+    canUndo: (wrote.current.roles.length > 0 || !!wrote.current.menu) && !undone,
     index,
     canOpen,
     navCtx,

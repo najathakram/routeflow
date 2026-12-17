@@ -36,15 +36,18 @@ const conflict = (code: string) => ({ response: { status: 409, data: { code } } 
 let saved: NavLayout;
 let roleRows: Record<string, { version: number; doc: unknown } | null>;
 let navFails: unknown[];
+let previousFails = false;
 beforeEach(() => {
   get.mockReset();
   patch.mockReset();
   put.mockReset();
+  previousFails = false;
   saved = empty;
   roleRows = { "builtin:TENANT_ADMIN": null, "builtin:OPERATOR": null };
   navFails = [];
   get.mockImplementation((url: string) => {
     if (url === "/settings/nav-layout/previous") {
+      if (previousFails) return Promise.reject(new Error("down"));
       return Promise.resolve({
         data: { previous: empty, undoOf: "row-9", savedBy: "Pat", savedAt: "2026-12-17T10:00:00Z" },
       });
@@ -96,7 +99,9 @@ describe("InterfacePresetSheet", () => {
     renderSheet();
     fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
     expect(
-      await screen.findByText(/Menu not changed: someone changed it\. Dashboard set\. Try again\./),
+      await screen.findByText(
+        /Menu not changed: someone changed it, so we reloaded it\. Dashboard set\. Try again\./,
+      ),
     ).toBeTruthy();
     expect(put).toHaveBeenCalledTimes(2);
     const readsBefore = settingsReads();
@@ -108,6 +113,78 @@ describe("InterfacePresetSheet", () => {
     expect(second.expected.pinned).toEqual(["/customers"]);
     expect(second.pinned.slice(0, 1)).toEqual(["/customers"]);
     expect(put).toHaveBeenCalledTimes(2); // the rows now saved are kept
+    // Undo after the retry reverses both halves: the rows the first try wrote and the menu the second saved
+    fireEvent.click(await screen.findByRole("button", { name: "Undo screen setup" }));
+    expect(await screen.findByText("Screen setup undone.")).toBeTruthy();
+    expect(put.mock.calls.filter(([, b]) => b.doc === null)).toHaveLength(2);
+    const undoCall = patch.mock.calls[2][1] as NavLayout & { undoOf?: string };
+    expect(undoCall.undoOf).toBe("row-9");
+  });
+
+  it("a menu 409 reloads the menu and says so", async () => {
+    navFails = [conflict("NAV_LAYOUT_CHANGED")];
+    const { queryClient } = renderSheet();
+    const spy = jest.spyOn(queryClient, "invalidateQueries");
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    expect(await screen.findByText(/someone changed it, so we reloaded it/)).toBeTruthy();
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["settings"] });
+  });
+
+  it("Undo when the menu history cannot be read says the menu was not put back, never undone", async () => {
+    renderSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    const undo = await screen.findByRole("button", { name: "Undo screen setup" });
+    previousFails = true;
+    fireEvent.click(undo);
+    expect(await screen.findByText("Menu couldn't be put back. Dashboard put back.")).toBeTruthy();
+    expect(screen.queryByText("Screen setup undone.")).toBeNull();
+  });
+
+  it("Undo is offered for the dashboard half alone when the menu did not save", async () => {
+    navFails = [new Error("down")];
+    renderSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo screen setup" }));
+    expect(await screen.findByText("Screen setup undone.")).toBeTruthy();
+    expect(put.mock.calls.filter(([, b]) => b.doc === null)).toHaveLength(2);
+    expect(patch).toHaveBeenCalledTimes(1);
+  });
+
+  it("the same setup applied twice: Undo is still offered and goes back to before the first", async () => {
+    renderSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    await screen.findByRole("button", { name: "Undo screen setup" });
+    fireEvent.click(screen.getByRole("button", { name: "Use this setup" }));
+    expect(await screen.findByText("Already set up this way. Nothing changed.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Undo screen setup" }));
+    expect(await screen.findByText("Screen setup undone.")).toBeTruthy();
+    expect(put.mock.calls.filter(([, b]) => b.doc === null)).toHaveLength(2);
+  });
+
+  it("setup A then setup B, then Undo: back to before A for both halves", async () => {
+    renderSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    await screen.findByRole("button", { name: "Undo screen setup" });
+    fireEvent.click(screen.getByRole("radio", { name: "Stock and purchasing first" }));
+    expect(screen.queryByText(/Menu set\./)).toBeNull(); // picking another card clears the old line
+    fireEvent.click(screen.getByRole("button", { name: "Use this setup" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    await screen.findByText(/Menu set\./);
+    fireEvent.click(screen.getByRole("button", { name: "Undo screen setup" }));
+    expect(await screen.findByText("Screen setup undone.")).toBeTruthy();
+    const back = patch.mock.calls[2][1] as NavLayout & { undoOf?: string; expected: NavLayout };
+    expect(back.undoOf).toBeUndefined();
+    expect(back.pinned).toEqual([]);
+    expect(back.order).toEqual([]);
+    expect(back.expected.order).toEqual((patch.mock.calls[1][1] as NavLayout).order);
+    expect(put.mock.calls.filter(([, b]) => b.doc === null)).toHaveLength(2);
+  });
+
+  it("focus rests on the result line after a save", async () => {
+    renderSheet();
+    fireEvent.click(await screen.findByRole("button", { name: "Use this setup" }));
+    const line = await screen.findByRole("status");
+    await waitFor(() => expect(document.activeElement).toBe(line));
   });
 
   it("Undo screen setup resets the role rows it created at their versions and sends the menu undoOf", async () => {
