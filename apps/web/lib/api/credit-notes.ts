@@ -11,6 +11,7 @@ import type {
   ReissueCreditNoteInput,
   ReissueCreditNoteResult,
   RefundHistoryLine,
+  CreditUseLine,
 } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 
@@ -49,6 +50,9 @@ export interface CreditNote {
   items?: Array<{ invoiceItemId: string | null; amount: number; qty: number }>;
   /** SA-1552 PR5: one line per refund of this memo, the PAID total, and what was applied to invoices (amountUsed less the payout). */
   refunds?: RefundHistoryLine[];
+  /** W-1473 U1: where the memo went (staff reads only; absent from an older api) */
+  uses?: CreditUseLine[];
+  usesMore?: number;
   paidOut?: number;
   amountApplied?: number;
   createdAt: string;

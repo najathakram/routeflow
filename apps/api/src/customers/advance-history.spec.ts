@@ -11,6 +11,7 @@ import { UserRole } from "@prisma/client";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { CustomersService } from "./customers.service";
+import { loadAdvanceHistory } from "./advance-history";
 import { CustomersController } from "./customers.controller";
 import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
@@ -182,6 +183,39 @@ describe("B1397: the advance history lists every advance with an available flag"
     prisma.advancePayment.findMany.mockResolvedValue([sourced()]);
     sourceStatusIs("DRAFT");
     expect(await service.getAdvancePayments("cust-1")).toEqual([]);
+  });
+
+  it("with uses on, each row carries its uses; without, the row is unchanged", async () => {
+    prisma.advancePayment.findMany.mockResolvedValue([sourced("ap-1", null)]);
+    prisma.invoicePayment.findMany.mockImplementation(async (args: any) =>
+      args.where?.advancePaymentId
+        ? [
+            {
+              id: "u-1",
+              advancePaymentId: "ap-1",
+              invoiceId: "inv-9",
+              invoice: { invoiceNumber: "INV-9" },
+              amount: 20,
+              status: "PAID",
+              paidAt: new Date("2026-12-03T15:00:00Z"),
+            },
+          ]
+        : [],
+    );
+    const [withUses]: any[] = await service.getAdvancePaymentHistory("cust-1");
+    expect(withUses.uses).toEqual([
+      {
+        id: "u-1",
+        invoiceId: "inv-9",
+        invoiceNumber: "INV-9",
+        amount: 20,
+        status: "LIVE",
+        at: "2026-12-03T15:00:00.000Z",
+      },
+    ]);
+    expect(withUses.usesMore).toBe(0);
+    const [plain]: any[] = await loadAdvanceHistory(prisma.forTenant(), "cust-1");
+    expect(plain).not.toHaveProperty("uses");
   });
 
   describe("controller metadata", () => {

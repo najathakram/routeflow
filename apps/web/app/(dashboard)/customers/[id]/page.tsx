@@ -134,7 +134,7 @@ import {
   type CustomerComment,
 } from "@/lib/api/customers";
 import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
-import { RefundLines } from "@/components/refunds/RefundLines";
+import { AdvanceCreditLines } from "./_components/AdvanceCreditLines";
 import { useMayRefundMoney, useMoneyTabRefund, useRefundSheetState } from "@/lib/api/refunds";
 import { useUndo } from "@/lib/undo";
 import { useProduct } from "@/lib/api/products";
@@ -3591,7 +3591,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                           {ap.reference ? ` \u00b7 ${ap.reference}` : ""} {"\u00b7"}{" "}
                           {fmtDate(ap.createdAt)}
                         </p>
-                        <RefundLines lines={ap.refunds} />
+                        <AdvanceCreditLines ap={ap} />
                         {ap.available === false && (
                           <p className="mt-0.5 text-xs text-amber-700">
                             {ADVANCE_UNAVAILABLE[ap.unavailableReason ?? "void"]}
