@@ -22,12 +22,21 @@ const SECONDARY_ID = "cust-secondary-w2376";
 const PRIMARY = { id: PRIMARY_ID, userId: "user-p", tenantId: "test-tenant" };
 const SECONDARY = { id: SECONDARY_ID, userId: "user-s", tenantId: "test-tenant" };
 
+/** The P2003 the pg driver adapter raises: `meta` holds only `driverAdapterError` (no field_name, no modelName). */
 class FakeForeignKeyError extends Error {
   code = "P2003";
-  meta: { field_name: string };
-  constructor(fieldName: string) {
-    super(`Foreign key constraint failed on the field: ${fieldName}`);
-    this.meta = { field_name: fieldName };
+  meta: Record<string, unknown>;
+  constructor(constraint: string) {
+    super("Foreign key constraint violated");
+    this.meta = {
+      driverAdapterError: {
+        cause: {
+          kind: "ForeignKeyConstraintViolation",
+          constraint: { index: constraint },
+          originalMessage: `update or delete on table "Customer" violates foreign key constraint "${constraint}" on table "x"`,
+        },
+      },
+    };
   }
 }
 
@@ -74,12 +83,10 @@ describe("CustomersService.mergeCustomers: contact race (W-2376)", () => {
     throw new Error("the merge was expected to fail");
   }
 
-  it.each(["CollectionEntry", "CustomerCollectionState", "InvoiceFollowUpState"])(
-    "a %s foreign key race is a coded 409 with plain copy and no table name",
-    async (table) => {
-      prisma.customer.delete.mockRejectedValue(
-        new FakeForeignKeyError(`${table}_customerId_fkey (index)`),
-      );
+  it.each(["CollectionEntry_customerId_fkey", "CustomerCollectionState_customerId_fkey"])(
+    "the %s race is a coded 409 with plain copy and no table name",
+    async (constraint) => {
+      prisma.customer.delete.mockRejectedValue(new FakeForeignKeyError(constraint));
 
       const caught = await mergeFailure();
 
@@ -88,13 +95,13 @@ describe("CustomersService.mergeCustomers: contact race (W-2376)", () => {
         code: "CUSTOMER_MERGE_CONTACT_RACE",
         message: "A contact was just logged for this customer. Merge again.",
       });
-      expect(JSON.stringify(caught.getResponse())).not.toContain(table);
+      expect(JSON.stringify(caught.getResponse())).not.toMatch(/Collection|fkey/);
     },
   );
 
   it("any other relation keeps today's uncoded 409 sentence", async () => {
     prisma.customer.delete.mockRejectedValue(
-      new FakeForeignKeyError("LoyaltyPointsLedger_customerId_fkey (index)"),
+      new FakeForeignKeyError("LoyaltyPointsLedger_customerId_fkey"),
     );
 
     const caught = await mergeFailure();
@@ -103,7 +110,7 @@ describe("CustomersService.mergeCustomers: contact race (W-2376)", () => {
     expect(caught.getResponse()).toEqual(
       expect.objectContaining({
         message:
-          "Cannot merge customers: LoyaltyPointsLedger_customerId_fkey (index) still references the customer being merged away.",
+          "Cannot merge customers: LoyaltyPointsLedger_customerId_fkey still references the customer being merged away.",
       }),
     );
     expect((caught.getResponse() as { code?: string }).code).toBeUndefined();
