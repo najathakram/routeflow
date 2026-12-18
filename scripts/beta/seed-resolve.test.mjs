@@ -187,3 +187,24 @@ test("W-2249 routeRun.dispatch resolves the fixture run by its notes marker from
     /routeRun\.dispatch/,
   );
 });
+
+test("W-2374 the dispatch run seeds its own CONFIRMED orders, never links the DELIVERED/SHIPPED beta orders, and guards its many-write", () => {
+  const seedSrc = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "../../apps/api/scripts/e2e-seed.js"),
+    "utf8",
+  );
+  const start = seedSrc.indexOf("async function ensureDispatchRunFixture");
+  const end = seedSrc.indexOf("// W-1816: fixtures in the states");
+  assert.ok(start > 0 && end > start, "ensureDispatchRunFixture not found");
+  const body = seedSrc.slice(start, end);
+  assert.doesNotMatch(body, /BETA_DELIVERED_ORDER|BETA_SHIPPED_ORDER/);
+  assert.match(body, /DISPATCH_ORDER_NUMBERS/);
+  assert.match(body, /status: "CONFIRMED"/);
+  assert.doesNotMatch(body, /status: "DELIVERED"/);
+  // unlink of any other order on this run, behind the id guard (Prisma drops undefined where keys)
+  assert.match(body, /orderNumber: \{ notIn: DISPATCH_ORDER_NUMBERS \}/);
+  assert.match(body, /routeRunId: null, routeRunStopId: null/);
+  const guard = body.indexOf("if (!tenantId");
+  const manyWrite = body.indexOf("prisma.order.updateMany");
+  assert.ok(guard > 0 && guard < manyWrite, "order.updateMany has no tenantId guard before it");
+});

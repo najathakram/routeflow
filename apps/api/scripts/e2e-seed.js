@@ -338,6 +338,9 @@ const RESTRICTED_FIXTURE_PRODUCT = {
 // `notes` and the key matches that field). Route + two template stops are found by name / stopNumber.
 const DISPATCH_RUN_MARKER = "E2E-FIX-RUN-DISPATCH";
 const DISPATCH_ROUTE_NAME = "E2E Fixture Dispatch Route";
+// W-2374: the run's stops carry their OWN CONFIRMED orders (the API never puts a DELIVERED order on an open run's stop), so
+// the DELIVERED / SHIPPED beta fixtures stay unlinked. Not ORD-<digits> (see FIXTURE_ORDER_KEY).
+const DISPATCH_ORDER_NUMBERS = ["E2E-FIX-ORD-DISPATCH-1", "E2E-FIX-ORD-DISPATCH-2"];
 
 const FIXTURE_INVOICE_NUMBER = "E2E-FIX-INV-001";
 // W-1482: one receivable purchase order (SENT, two lines, nothing received) so a BETA capture row can
@@ -658,7 +661,7 @@ async function ensureCommerceFixtures(tenantId) {
   });
 
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
-  await ensureDispatchRunFixture(tenantId, customers);
+  await ensureDispatchRunFixture(tenantId, customers, products);
 
   console.log(
     `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order, 1 receivable PO`,
@@ -678,10 +681,11 @@ function tenantTodayUtcMidnight(timezone) {
 }
 
 // W-2249: find-or-create the route, its two template stops and the run, then RESET the run on every seed: SCHEDULED, today,
-// the e2e driver (null when E2E_DRIVER_PASSWORD was unset), stops PENDING, both fixture DELIVERED orders re-attached. Stops are
+// the e2e driver (null when E2E_DRIVER_PASSWORD was unset), stops PENDING, its own two CONFIRMED orders re-attached, any other order unlinked. Stops are
 // upserted on the (routeRunId, stopNumber) / (routeId, stopNumber) uniques and the run is found by route + marker, so a
-// re-seed never adds a row. Stop 1 = the DELIVERED order's customer (customers[1]), stop 2 = the SHIPPED order's (customers[0]).
-async function ensureDispatchRunFixture(tenantId, customers) {
+// re-seed never adds a row. Stop 1 = customers[1], stop 2 = customers[0].
+async function ensureDispatchRunFixture(tenantId, customers, products) {
+  const widget = products.get("E2E-FIX-001");
   const [config, driverUser] = await Promise.all([
     prisma.tenantConfig.findFirst({ where: { tenantId }, select: { timezone: true } }),
     prisma.user.findFirst({ where: { tenantId, username: DRIVER_USERNAME }, select: { id: true } }),
@@ -691,8 +695,8 @@ async function ensureDispatchRunFixture(tenantId, customers) {
     : null;
   const scheduledDate = tenantTodayUtcMidnight(config?.timezone);
   const stopSpecs = [
-    { stopNumber: 1, customerId: customers[1].id, orderNumber: BETA_DELIVERED_ORDER.number },
-    { stopNumber: 2, customerId: customers[0].id, orderNumber: BETA_SHIPPED_ORDER.number },
+    { stopNumber: 1, customerId: customers[1].id, orderNumber: DISPATCH_ORDER_NUMBERS[0] },
+    { stopNumber: 2, customerId: customers[0].id, orderNumber: DISPATCH_ORDER_NUMBERS[1] },
   ];
 
   let route = await prisma.route.findFirst({ where: { tenantId, name: DISPATCH_ROUTE_NAME } });
@@ -748,12 +752,64 @@ async function ensureDispatchRunFixture(tenantId, customers) {
       },
       update: stopReset,
     });
-    // Scoped by tenant + the fixed order number, so it can only ever touch this tenant's own fixture order.
-    await prisma.order.updateMany({
-      where: { tenantId, orderNumber: spec.orderNumber },
-      data: { routeRunId: run.id, routeRunStopId: runStop.id },
+    const orderLinks = { routeRunId: run.id, routeRunStopId: runStop.id };
+    const lineCents = WIDGET_A_CENTS;
+    await prisma.order.upsert({
+      where: {
+        tenantId_idempotencyKey: { tenantId, idempotencyKey: `e2e-fixture-${spec.orderNumber}` },
+      },
+      create: {
+        tenantId,
+        customerId: spec.customerId,
+        orderNumber: spec.orderNumber,
+        idempotencyKey: `e2e-fixture-${spec.orderNumber}`,
+        skipAutoMerge: true,
+        source: "PHONE",
+        sourceRecorded: true,
+        status: "CONFIRMED",
+        subtotal: cents(lineCents),
+        total: cents(lineCents),
+        ...orderLinks,
+        lineItems: {
+          create: [
+            {
+              tenantId,
+              productId: widget.id,
+              status: "CONFIRMED",
+              authorChannel: "STAFF",
+              qty: 1,
+              unitPrice: cents(lineCents),
+              subtotal: cents(lineCents),
+            },
+          ],
+        },
+      },
+      update: {
+        status: "CONFIRMED",
+        skipAutoMerge: true,
+        ...orderLinks,
+        lineItems: { updateMany: { where: {}, data: { status: "CONFIRMED" } } },
+      },
     });
   }
+
+  // W-2374: an older seed (W-2249) linked the DELIVERED / SHIPPED beta orders to this run's stops. Unlink anything on this run
+  // that is not one of its own orders. The ids are asserted first: Prisma drops an undefined where key and a many-write would widen.
+  const stopIds = (
+    await prisma.routeRunStop.findMany({
+      where: { tenantId, routeRunId: run.id },
+      select: { id: true },
+    })
+  ).map((r) => r.id);
+  if (!tenantId || !run.id) throw new Error("dispatch run fixture ids missing");
+  await prisma.order.updateMany({
+    where: {
+      tenantId,
+      orderNumber: { notIn: DISPATCH_ORDER_NUMBERS },
+      OR: [{ routeRunId: run.id }, { routeRunStopId: { in: stopIds } }],
+    },
+    data: { routeRunId: null, routeRunStopId: null },
+  });
 }
 
 // W-1816: fixtures in the states the BETA captures need (scripts/beta/seed-map.json keys order.deliveredLine, invoice.paid,
