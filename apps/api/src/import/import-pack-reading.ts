@@ -12,7 +12,7 @@ export const IMPORT_PACK_READING: PackReading = "piece";
 
 /** Row warning (SA-961 R1): informational, shown in the dry run; nothing is blocked or written. */
 export const PACK_COST_ABOVE_PIECE_WARNING =
-  "Cost is above the price per piece (price divided by units per box), so it looks like a cost per box. Correct it in the product editor or with the next purchase.";
+  "Cost is above the price of one piece (Rate divided by Units Per Box), so it may be the cost of a whole box. If so, put it in the Cost per box column, or correct it in the product editor.";
 
 /** SA-961 R1: the one count the dry run adds, at the top of the warnings so it reads before a long list. */
 export const packCostAbovePieceCount = (n: number) =>

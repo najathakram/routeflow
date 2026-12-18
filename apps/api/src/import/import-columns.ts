@@ -142,6 +142,15 @@ const costParser: CellParser = withBlankGuard((raw) => {
   return { ok: true, value: roundUnitCost(n) };
 });
 
+/**
+ * W-2407: a "Cost per box" cell. Validated like any money cell (the Decimal(10,2) bound), but the cleaned cell STRING is
+ * kept unrounded: it is divided once, by the pack the row leaves with, in import-cost-per-box.ts.
+ */
+const boxCostParser: CellParser = withBlankGuard((raw) => {
+  const checked = parseStrictMoneyCell(raw, { max: MAX_MONEY_10_2 });
+  return checked.ok ? { ok: true, value: raw.replace(/[$,\s]/g, "") } : checked;
+});
+
 function intParser(min: number, max: number): CellParser {
   return withBlankGuard((raw) => {
     const trimmed = raw.trim();
@@ -271,6 +280,7 @@ export const PRODUCT_COLUMNS: ColumnDef[] = [
   "category",
   "description",
   "standardCost",
+  "costPerBox",
   "msrp",
   "isTobacco",
   "reorderPoint",
@@ -304,6 +314,8 @@ export const PRODUCT_COLUMNS: ColumnDef[] = [
     case "standardCost":
       // M2: Decimal(10,4) — its own parser (4dp, its own max bound), never the 2dp moneyParser.
       return { field, canonical, aliases, parse: costParser };
+    case "costPerBox":
+      return { field, canonical, aliases, parse: boxCostParser };
     case "msrp":
       return { field, canonical, aliases, parse: moneyParser, gate: "msrp" };
     case "isTobacco":
