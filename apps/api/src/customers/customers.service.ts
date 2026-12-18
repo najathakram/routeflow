@@ -46,6 +46,10 @@ import {
   readInvoicesAssertingNoneBlocking,
 } from "./customer-delete-preflight";
 import { assertOrdersUnchanged, releaseLiveOrderStockInTx } from "./customer-delete-stock";
+import {
+  moveCustomerCollectionsRows,
+  removeCustomerCollectionsRows,
+} from "../collections/collections-rows-lifecycle";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { roundMoney, remainingCapacity } from "@routeflow/pricing";
@@ -1928,6 +1932,8 @@ export class CustomersService {
             data: { customerId: primaryId },
           });
 
+          // W-2358: the secondary's contact log and collections state move to the primary first (RESTRICT FKs)
+          await moveCustomerCollectionsRows(tx, primary.tenantId, secondaryId, primaryId);
           // Delete secondary customer and their user
           await tx.customer.delete({ where: { id: secondaryId } });
           await tx.user.delete({ where: { id: secondary.userId } });
@@ -2313,6 +2319,7 @@ export class CustomersService {
       await tx.expense.updateMany({ where: { customerId: id }, data: { customerId: null } });
 
       // Finally delete customer + user
+      await removeCustomerCollectionsRows(tx, this.prisma.getTenantId(), [id]); // W-2358
       await deleteCustomerRowsFkRaceAs409(tx.customer.delete({ where: { id } })); // #2572
       await tx.user.delete({ where: { id: customer.userId } });
     });
@@ -2417,7 +2424,12 @@ export class CustomersService {
           await deleteMoneyRecordCas(tx.invoicePayment, { invoiceId: { in: invoiceIds } });
           await tx.invoiceItem.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
         }
-        await deleteNonBlockingInvoicesCas(tx, customerIds, invoiceIds.length); // SA-510a (2)
+        await deleteNonBlockingInvoicesCas(
+          tx,
+          customerIds,
+          invoiceIds.length,
+          this.prisma.getTenantId(),
+        ); // SA-510a (2)
 
         // #2587/SA-516: credit notes are never destroyed (so no order links to clear either)
         await deleteMoneyRecordCas(tx.creditNote, { customerId: { in: customerIds } });
@@ -2510,6 +2522,7 @@ export class CustomersService {
           data: { customerId: null },
         });
 
+        await removeCustomerCollectionsRows(tx, this.prisma.getTenantId(), customerIds); // W-2358
         await deleteCustomerRowsFkRaceAs409(
           tx.customer.deleteMany({ where: { id: { in: customerIds } } }),
         ); // #2572
@@ -2617,7 +2630,7 @@ export class CustomersService {
           await deleteMoneyRecordCas(tx.invoicePayment, { invoiceId: { in: invoiceIds } });
           await tx.invoiceItem.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
         }
-        await deleteNonBlockingInvoicesCas(tx, ids, invoiceIds.length);
+        await deleteNonBlockingInvoicesCas(tx, ids, invoiceIds.length, this.prisma.getTenantId());
 
         // #2587/SA-516: credit notes are never destroyed (so no order links to clear either)
         await deleteMoneyRecordCas(tx.creditNote, { customerId: { in: ids } });
@@ -2728,6 +2741,7 @@ export class CustomersService {
         await tx.customerLink.deleteMany({ where: { customerId: { in: ids } } });
 
         // Finally delete customer + user rows
+        await removeCustomerCollectionsRows(tx, this.prisma.getTenantId(), ids); // W-2358
         await deleteCustomerRowsFkRaceAs409(tx.customer.deleteMany({ where: { id: { in: ids } } })); // #2572
         await tx.user.deleteMany({ where: { id: { in: uids } } });
       },
