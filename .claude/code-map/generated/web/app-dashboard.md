@@ -550,6 +550,8 @@
 - `apps/web/app/(dashboard)/settings/_components/BuyerOversellCard.tsx`: `OVERSELL_COPY`, `BuyerOversellCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/CreditAutoApplyCard.tsx`: `CREDIT_AUTO_APPLY_HELPER`, `CreditAutoApplyCard()`
 - `apps/web/app/(dashboard)/settings/_components/DeliveryHealthStrip.tsx`: `DeliveryHealthStrip({…})`
+- `apps/web/app/(dashboard)/settings/_components/DueDigestCard.tsx`: `DUE_DIGEST_COPY`, `DueDigestCard({…})`
+- `apps/web/app/(dashboard)/settings/_components/DueDigestToggle.tsx`: `DueDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`
 - `apps/web/app/(dashboard)/settings/_components/InterfacePresetSheet.tsx`: `InterfacePresetSheet({…})`
