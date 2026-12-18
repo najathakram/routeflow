@@ -45,7 +45,8 @@ export interface TobaccoPurchase {
   reference: string | null;
   quantity: number;
   unitCost: number | null;
-  value: number;
+  /** null when the caller may not see cost (the panel shows a dash). */
+  value: number | null;
 }
 
 export interface TobaccoSale {

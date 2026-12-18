@@ -7,6 +7,8 @@ import { Download, FileText, RefreshCcw } from "lucide-react";
 import { Badge, Button, Card, cn, useToast } from "@routeflow/ui/web";
 import { isLicenceExpired } from "@routeflow/types";
 import { useAuth } from "@/lib/auth-context";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { HiddenCost } from "@/components/HiddenCost";
 import {
   useOnTenantToday,
   useTenantTimeZone,
@@ -93,6 +95,8 @@ export function CompliancePackPanel({ categoryId: _categoryId }: { categoryId: s
 
 function ReportsTab() {
   const { toast } = useToast();
+  // W-2234: stock and purchase values, and the generated files, need cost permission (the server refuses them too).
+  const noCost = useDeniedGroups().includes("PRICING");
   const { data: reports = [], isLoading } = useTobaccoReports();
   const generate = useGenerateTobaccoReport();
   // The tenant's own day (never the browser's or UTC's): Generate waits until it is known.
@@ -141,15 +145,17 @@ function ReportsTab() {
             className="h-9 w-36 rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
           />
         </div>
-        <Button
-          size="sm"
-          leftIcon={<RefreshCcw className="h-4 w-4" />}
-          onClick={handleGenerate}
-          disabled={!today || !period}
-          loading={generate.isPending}
-        >
-          Generate / Regenerate
-        </Button>
+        {!noCost && (
+          <Button
+            size="sm"
+            leftIcon={<RefreshCcw className="h-4 w-4" />}
+            onClick={handleGenerate}
+            disabled={!today || !period}
+            loading={generate.isPending}
+          >
+            Generate / Regenerate
+          </Button>
+        )}
         <p className="text-xs text-navy/70">
           Reports auto-generate on the 1st of each month for the month just ended.
         </p>
@@ -202,7 +208,7 @@ function ReportsTab() {
                     )}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums text-navy">
-                    {fmt(Number(r.totalPurchaseValue))}
+                    {noCost ? <HiddenCost /> : fmt(Number(r.totalPurchaseValue))}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums text-navy">
                     {fmt(Number(r.totalSalesValue))}
@@ -211,11 +217,11 @@ function ReportsTab() {
                     {fmt(Number(r.totalTaxCollected))}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums text-navy/70">
-                    {fmt(Number(r.endingStockValue))}
+                    {noCost ? <HiddenCost /> : fmt(Number(r.endingStockValue))}
                   </td>
                   <td className="px-4 py-3 text-navy/70">{fmtDate(r.generatedAt)}</td>
                   <td className="px-4 py-3">
-                    {r.status === "GENERATED" && (
+                    {r.status === "GENERATED" && !noCost && (
                       <div className="flex items-center justify-end gap-2">
                         <button
                           type="button"
@@ -248,6 +254,7 @@ function ReportsTab() {
 
 function InventoryTab() {
   const { data: items = [], isLoading } = useTobaccoInventory();
+  const noCost = useDeniedGroups().includes("PRICING");
   if (isLoading) return <div className="h-24 animate-pulse rounded-lg bg-surface-raised" />;
   if (items.length === 0)
     return (
@@ -283,14 +290,16 @@ function InventoryTab() {
                 {unitsLabel(p.currentStock, p.unitsPerBox, p.unit)}
               </td>
               <td className="px-4 py-3 text-right tabular-nums text-navy/70">
-                {p.averageCost != null ? (
+                {noCost ? (
+                  <HiddenCost />
+                ) : p.averageCost != null ? (
                   <CostPerBox averageCost={Number(p.averageCost)} unitsPerBox={p.unitsPerBox} />
                 ) : (
                   "—"
                 )}
               </td>
               <td className="px-4 py-3 text-right tabular-nums text-navy">
-                {p.totalValue != null ? fmt(p.totalValue) : "—"}
+                {noCost ? <HiddenCost /> : p.totalValue != null ? fmt(p.totalValue) : "—"}
               </td>
             </tr>
           ))}
@@ -377,6 +386,7 @@ function RangePicker(props: ReturnType<typeof useRangeState>) {
 
 function PurchasesTab() {
   const range = useRangeState();
+  const noCost = useDeniedGroups().includes("PRICING");
   const { data: purchases = [], isLoading } = useTobaccoPurchases(
     { from: range.from, to: range.to },
     { enabled: !!range.from && !!range.to },
@@ -419,10 +429,10 @@ function PurchasesTab() {
                   <td className="px-4 py-3 font-mono text-xs text-navy/70">{p.reference ?? "—"}</td>
                   <td className="px-4 py-3 text-right tabular-nums text-navy">{p.quantity}</td>
                   <td className="px-4 py-3 text-right tabular-nums text-navy/70">
-                    {p.unitCost != null ? fmt(p.unitCost) : "—"}
+                    {noCost ? <HiddenCost /> : p.unitCost != null ? fmt(p.unitCost) : "—"}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums font-medium text-navy">
-                    {fmt(p.value)}
+                    {noCost || p.value == null ? <HiddenCost /> : fmt(p.value)}
                   </td>
                 </tr>
               ))}
