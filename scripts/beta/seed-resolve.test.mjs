@@ -145,3 +145,45 @@ test("W-1816 state fixtures: each new key resolves by its fixed number and that 
   }
   assert.equal(MAP["purchaseOrder.billed"].searchParam, false);
 });
+
+test("W-2249 routeRun.dispatch resolves the fixture run by its notes marker from the run list, and e2e-seed.js seeds that marker", async () => {
+  const seedSrc = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "../../apps/api/scripts/e2e-seed.js"),
+    "utf8",
+  );
+  assert.deepEqual(
+    {
+      path: MAP["routeRun.dispatch"]?.path,
+      search: MAP["routeRun.dispatch"]?.search,
+      field: MAP["routeRun.dispatch"]?.field,
+      searchParam: MAP["routeRun.dispatch"]?.searchParam,
+    },
+    { path: "/route-runs", search: "E2E-FIX-RUN-DISPATCH", field: "notes", searchParam: false },
+  );
+  assert.ok(seedSrc.includes(`"E2E-FIX-RUN-DISPATCH"`), "E2E-FIX-RUN-DISPATCH is not seeded");
+  const calls = [];
+  const ids = await resolveSeedIds(
+    MAP,
+    ["routeRun.dispatch"],
+    cfg,
+    fakeFetch(
+      {
+        "/route-runs": [
+          { id: "run-x", notes: "other" },
+          { id: "run-5", notes: "E2E-FIX-RUN-DISPATCH" },
+        ],
+      },
+      calls,
+    ),
+  );
+  assert.deepEqual(ids, { "routeRun.dispatch": "run-5" });
+  assert.doesNotMatch(calls[1].url, /search=/);
+  assert.equal(
+    substitutePath("/routes/{seed.routeRun.dispatch}/dispatch", ids),
+    "/routes/run-5/dispatch",
+  );
+  await assert.rejects(
+    resolveSeedIds(MAP, ["routeRun.dispatch"], cfg, fakeFetch({ "/route-runs": [] })),
+    /routeRun\.dispatch/,
+  );
+});
