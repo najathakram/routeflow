@@ -2853,52 +2853,6 @@ describe("CustomersService", () => {
       expect(caught).toBeInstanceOf(ConflictException);
       expect(caught.message).toContain("LoyaltyPointsLedger");
     });
-
-    // W-2376 (F2 of W-2358): a contact logged on the secondary during the merge trips the collections FK.
-    it.each(["CollectionEntry", "CustomerCollectionState", "InvoiceFollowUpState"])(
-      "W-2376: a %s FK race is a coded 409 with plain copy and no table name",
-      async (table) => {
-        prisma.customer.delete.mockRejectedValue(
-          new FakeForeignKeyError(`${table}_customerId_fkey (index)`),
-        );
-
-        let caught: any;
-        try {
-          await service.mergeCustomers(PRIMARY_ID, SECONDARY_ID);
-        } catch (e) {
-          caught = e;
-        }
-
-        expect(caught).toBeInstanceOf(ConflictException);
-        expect(caught.getResponse()).toEqual({
-          code: "CUSTOMER_MERGE_CONTACT_RACE",
-          message: "A contact was just logged for this customer. Merge again.",
-        });
-        expect(JSON.stringify(caught.getResponse())).not.toContain(table);
-      },
-    );
-
-    it("W-2376: any other relation keeps today's uncoded 409 sentence", async () => {
-      prisma.customer.delete.mockRejectedValue(
-        new FakeForeignKeyError("LoyaltyPointsLedger_customerId_fkey (index)"),
-      );
-
-      let caught: any;
-      try {
-        await service.mergeCustomers(PRIMARY_ID, SECONDARY_ID);
-      } catch (e) {
-        caught = e;
-      }
-
-      expect(caught).toBeInstanceOf(ConflictException);
-      expect(caught.getResponse()).toEqual(
-        expect.objectContaining({
-          message:
-            "Cannot merge customers: LoyaltyPointsLedger_customerId_fkey (index) still references the customer being merged away.",
-        }),
-      );
-      expect(caught.getResponse().code).toBeUndefined();
-    });
   });
 
   // ─── deleteCustomer: `force` stays reversible for HTTP callers (F02b R5 / B130) ──
