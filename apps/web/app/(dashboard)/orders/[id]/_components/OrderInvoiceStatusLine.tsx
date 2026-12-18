@@ -9,7 +9,7 @@ import { useTenantToday } from "@/lib/tenant-timezone";
  */
 export function OrderInvoiceStatusLine({
   status,
-  dueDate,
+  dueDate: dueDateProp,
   staff,
   facts,
 }: {
@@ -21,8 +21,10 @@ export function OrderInvoiceStatusLine({
     total?: number | string | null;
     balanceDue?: number | string | null;
     isOverdue?: boolean | null;
+    dueDate?: string | null;
   };
 }) {
+  const dueDate = dueDateProp ?? facts?.dueDate;
   const tenantDay = useTenantToday(staff);
   const twoFact = invoiceTwoFactInput({ ...facts, dueDate }, tenantDay);
   return (
