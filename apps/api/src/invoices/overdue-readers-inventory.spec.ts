@@ -41,6 +41,8 @@ const USES_SQL_PREDICATE: Record<string, string> = {
 const USES_CLASSIFIER: Record<string, string> = {
   "invoices/invoice-detail-read.ts": "detail read: balanceDue / isOverdue",
   "invoices/invoice-list.ts": "list enrichment (findAll, moved here from invoices.service.ts)",
+  "orders/order-invoice-overdue.ts":
+    "W-1995: the staff order card's per-invoice dueDate / balanceDue / isOverdue: classifyInvoiceBalance at the tenant-zone cutoff, as the detail and list",
   "invoices/invoice-email-payload.ts":
     "the invoice email's and the reminder's balance due: emailPaidBasis (confirmedBalance), the one copy since W-680 (it was inline in sendEmail/sendReminder)",
   "invoices/invoice-pdf.service.ts":
@@ -280,6 +282,7 @@ describe("SA-770 — every overdue-cutoff reader is balance-aware or accounted f
   const REQUIRED_CALL: Record<string, RegExp> = {
     "invoices/invoice-detail-read.ts": /\bclassifyInvoiceBalance\(/,
     "invoices/invoice-list.ts": /\bclassifyInvoiceBalance\(/,
+    "orders/order-invoice-overdue.ts": /\bclassifyInvoiceBalance\(/,
     "invoices/invoice-pdf.service.ts": /\bclassifyInvoiceBalance\(/,
     "invoices/invoice-email-payload.ts": /\bconfirmedBalance\(/,
     "invoices/invoice-kpi-summary.ts": /\bclassifyInvoiceBalance\(/,
