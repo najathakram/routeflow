@@ -58,7 +58,7 @@
     "app/(dashboard)/customers/[id]/_components/CustomerInvoiceHistory.tsx": 2,
     "app/(dashboard)/customers/[id]/customer-oversell-override.tsx": 1,
     "app/(dashboard)/customers/[id]/page.tsx": 8,
-    "app/(dashboard)/customers/page.tsx": 3,
+    "app/(dashboard)/customers/page.tsx": 2,
     "app/(dashboard)/dashboard/_widgets/use-layout.ts": 2,
     "app/(dashboard)/deliveries/new/page.tsx": 5,
     "app/(dashboard)/deliveries/page.tsx": 1,

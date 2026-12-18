@@ -414,6 +414,9 @@ const CODE_COPY: Record<string, string> = {
     "The credit this payment left was used on too many invoices to undo in one step. Remove it from some of those invoices first.",
   [API_ERROR_CODES.ADVANCE_BALANCE_CHANGED]:
     "The customer's credit changed while you were working. Refresh the page and try again.",
+  // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
+  [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
+    "A contact was just logged for this customer. Merge again.",
   [API_ERROR_CODES.WALLET_LOCK_BUSY]:
     "Another change to this customer's credit is in progress. Try again in a moment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.
