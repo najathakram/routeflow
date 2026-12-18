@@ -10,6 +10,7 @@ import type {
 import { collectedDayOf } from "../common/calendar-date";
 import { MAX_FOLLOW_UP_PAGE } from "../collections/follow-up-worklist";
 import { filterAvailableAdvances } from "../customers/available-credit";
+import { customerNames } from "../invoices/invoice-moved-from";
 import {
   findExistingDuplicate,
   groupExcessAdvances,
@@ -255,14 +256,11 @@ export async function readPaymentReview(
   }
   // one read of the page's customer names (never per row)
   const shown = rows.slice(0, limit);
-  const ids = [...new Set(shown.map((r) => r.customerId))];
-  const named = ids.length
-    ? await deps.db.customer.findMany({
-        where: { tenantId, id: { in: ids } },
-        select: { id: true, businessName: true },
-      })
-    : [];
-  const names = new Map(named.map((c) => [c.id, c.businessName]));
+  const names = await customerNames(
+    deps.db as Parameters<typeof customerNames>[0], // reads the customer model only
+    tenantId,
+    shown.map((r) => r.customerId),
+  );
   for (const r of shown) {
     r.customerName = names.get(r.customerId) ?? "";
     r.customerOwes = owes[r.customerId]?.owed ?? 0;
