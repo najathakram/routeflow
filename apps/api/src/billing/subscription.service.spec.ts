@@ -124,7 +124,7 @@ describe("SubscriptionService.getRecommendation", () => {
       lite,
       starter,
       ...DEFS.slice(1),
-    ]).getRecommendation("t1");
+    ] as unknown as typeof DEFS).getRecommendation("t1");
     expect(r.recommendedPlanKey).toBe("STARTER");
   });
 
