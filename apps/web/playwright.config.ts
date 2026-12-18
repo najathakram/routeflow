@@ -1212,6 +1212,17 @@ const config = defineConfig({
     // and this is not GitHub Actions (the spec also refuses on its own: lib/local-fulfilment-guard.ts).
     ...(isLocalOnlyLane(process.env)
       ? [
+          // W-2356 (spec 99): the statement sheet prints the API's invoice, payment and closing balance. LOCAL LANE ONLY
+          // (lead 12-18): its sent invoice and payment have no delete or void path, so post-deploy would leave them on prod.
+          {
+            name: "statement-money",
+            testMatch: /99-statement-money\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: path.join(AUTH_DIR, "operator.json"),
+            },
+          },
           {
             name: "counter-ship-handoff",
             testMatch: /71-counter-ship-handoff\.spec\.ts/,
