@@ -177,7 +177,7 @@ describeDb("W-2358: deleting a draft invoice with collections rows - real Postgr
     return draft;
   }
 
-  it("deleting a draft invoice that has collections rows leaves none behind and does not fail", async () => {
+  it("deleting a draft invoice keeps its contact log as account history and does not fail", async () => {
     const draft = await seedDraftWithCollections("d1");
     expect(await prisma.collectionEntry.count({ where: { invoiceId: draft.id } })).toBe(2);
     expect(await prisma.invoiceFollowUpState.count({ where: { invoiceId: draft.id } })).toBe(1);
@@ -186,7 +186,14 @@ describeDb("W-2358: deleting a draft invoice with collections rows - real Postgr
     await tenantCtx.run(tenantId, () => invoicesService.deleteInvoice(draft.id));
 
     expect(await prisma.invoice.findUnique({ where: { id: draft.id } })).toBeNull();
-    expect(await prisma.collectionEntry.count({ where: { invoiceId: draft.id } })).toBe(0);
     expect(await prisma.invoiceFollowUpState.count({ where: { invoiceId: draft.id } })).toBe(0);
+    // The contact log stays: the entries are detached (invoiceId null), still on the customer, amounts as written.
+    const entries = await prisma.collectionEntry.findMany({
+      where: { tenantId, customerId: draft.customerId },
+    });
+    expect(entries).toHaveLength(2);
+    expect(entries.every((e) => e.invoiceId === null)).toBe(true);
+    const promise = entries.find((e) => e.kind === "PROMISE");
+    expect(Number(promise?.promiseAmount)).toBe(40);
   }, 60_000);
 });

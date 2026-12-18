@@ -134,4 +134,57 @@ describeDb("W-2358: a customer merge moves collections rows - real Postgres", ()
     expect(await raw.customerCollectionState.count({ where: { customerId: primary } })).toBe(1);
     expect(await raw.customerCollectionState.count({ where: { customerId: secondary } })).toBe(0);
   }, 60_000);
+
+  const seedStaff = (tag: string) =>
+    raw.user.create({
+      data: {
+        email: `${tag}-${run}@example.test`,
+        username: `w2358-${tag}-${run}`,
+        role: "OPERATOR",
+        status: "ACTIVE",
+        tenantId,
+      },
+    });
+
+  it("the merged state keeps the primary's collector, else the secondary's, and the later last contact", async () => {
+    const staffP = await seedStaff("collector-p");
+    const staffS = await seedStaff("collector-s");
+    // Case 1: only the secondary has a collector; the primary was contacted FIRST, the secondary LATER.
+    const p1 = await seedCustomer("p3");
+    const s1 = await seedCustomer("s3");
+    await tenantCtx.run(tenantId, async () => {
+      await followUp.logContact("staff-p", { customerId: p1, channel: "EMAIL" });
+      await followUp.logContact("staff-s", { customerId: s1, channel: "CALL" });
+      await followUp.setCollector("staff-s", s1, staffS.id);
+    });
+    const laterS = await raw.customerCollectionState.findFirstOrThrow({
+      where: { customerId: s1 },
+    });
+    await tenantCtx.run(tenantId, () => customers.mergeCustomers(p1, s1));
+    const merged1 = await raw.customerCollectionState.findMany({ where: { customerId: p1 } });
+    expect(merged1).toHaveLength(1);
+    expect(merged1[0].collectorUserId).toBe(staffS.id);
+    expect(merged1[0].lastContactAt?.toISOString()).toBe(laterS.lastContactAt?.toISOString());
+    expect(merged1[0].lastContactById).toBe("staff-s");
+
+    // Case 2: both have a collector; the secondary was contacted FIRST, the primary LATER.
+    const p2 = await seedCustomer("p4");
+    const s2 = await seedCustomer("s4");
+    await tenantCtx.run(tenantId, async () => {
+      await followUp.logContact("staff-s", { customerId: s2, channel: "CALL" });
+      await followUp.logContact("staff-p", { customerId: p2, channel: "EMAIL" });
+      await followUp.setCollector("staff-p", p2, staffP.id);
+      await followUp.setCollector("staff-s", s2, staffS.id);
+    });
+    const laterP = await raw.customerCollectionState.findFirstOrThrow({
+      where: { customerId: p2 },
+    });
+    await tenantCtx.run(tenantId, () => customers.mergeCustomers(p2, s2));
+    const merged2 = await raw.customerCollectionState.findMany({ where: { customerId: p2 } });
+    expect(merged2).toHaveLength(1);
+    expect(merged2[0].collectorUserId).toBe(staffP.id);
+    expect(merged2[0].lastContactAt?.toISOString()).toBe(laterP.lastContactAt?.toISOString());
+    expect(merged2[0].lastContactById).toBe("staff-p");
+    expect(await raw.customerCollectionState.count({ where: { customerId: s2 } })).toBe(0);
+  }, 60_000);
 });
