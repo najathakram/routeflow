@@ -16,7 +16,7 @@ describe("SA-1099 A-8: the dormant gaps in subscribe's target-plan judgement", (
   it("T-0: v13 is the newest plan-catalog definitions file, so T-1 reads the newest add-on seeds", () => {
     const versions = fs
       .readdirSync(path.join(__dirname, "../../prisma"))
-      .map((name) => /^plan-catalog-v(\d+)\.definitions\.ts$/.exec(name)?.[1])
+      .map((name) => /^plan-catalog-v(\d+)(?:-\d+)?\.definitions\.ts$/.exec(name)?.[1])
       .filter((v): v is string => v !== undefined)
       .map(Number);
     expect(versions).toContain(13); // not vacuous
