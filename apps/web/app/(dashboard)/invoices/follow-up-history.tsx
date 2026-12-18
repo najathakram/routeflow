@@ -3,7 +3,11 @@
 import * as React from "react";
 import { Button } from "@routeflow/ui/web";
 import type { ContactEntryRow } from "@routeflow/types/api/follow-up";
-import type { CollectionEntryKindValue, CollectionOutcomeValue } from "@routeflow/types/api/enums";
+import type {
+  CollectionEntryKindValue,
+  CollectionOutcomeValue,
+  ContactChannelValue,
+} from "@routeflow/types/api/enums";
 import { useContactHistory } from "@/lib/api/follow-up";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { tenantDateOf, useTenantTimeZone } from "@/lib/tenant-timezone";
@@ -20,7 +24,12 @@ const KIND: Record<CollectionEntryKindValue, string> = {
   COLLECTOR_ASSIGNED: "Collector changed",
   STATEMENT_SENT: "Statement emailed",
 };
-const CHANNEL = { CALL: "Call", EMAIL: "Email", SMS: "Text", VISIT: "Visit" } as const;
+const CHANNEL: Record<ContactChannelValue, string> = {
+  CALL: "Call",
+  EMAIL: "Email",
+  SMS: "Text",
+  VISIT: "Visit",
+};
 const OUTCOME: Record<CollectionOutcomeValue, string> = {
   NO_ANSWER: "no answer",
   LEFT_MESSAGE: "left a message",
