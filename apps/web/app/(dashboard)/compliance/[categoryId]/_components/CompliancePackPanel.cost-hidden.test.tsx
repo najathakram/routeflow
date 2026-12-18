@@ -15,7 +15,8 @@ jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { role: "OPERATOR" } }),
 }));
 jest.mock("@/lib/api/my-permissions", () => ({
-  useDeniedGroups: () => mockDenied,
+  useDeniedGroupsState: () => ({ denied: mockDenied, pending: false }),
+  usePermissionsReadFailed: () => false,
 }));
 const REPORT = {
   id: "r1",
