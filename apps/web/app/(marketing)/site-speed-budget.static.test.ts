@@ -12,6 +12,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import * as zlib from "zlib";
+import { SITE_BRAND } from "@routeflow/types/brand";
 import { readServedSitePage } from "@/lib/read-site-page";
 import {
   ANALYTICS_SRC,
@@ -265,10 +266,18 @@ describe("T43 site weight budget (gzip)", () => {
         },
       );
 
-      rule("logo-svg", page, `${page}: logo, symbol and end-mark are SVG, not png`, () => {
-        const raster = w.images.filter((u) => /\.png$/i.test(u));
-        expect(raster).toEqual([]);
-      });
+      // The site wears the RouteFlow mark it used before the planned rename (owner 2026-12-18): small png
+      // marks the brand file names. Any other png on a page is still red.
+      rule(
+        "logo-mark",
+        page,
+        `${page}: the only png images are the brand file's RouteFlow marks`,
+        () => {
+          const marks = new Set<string>([...Object.values(SITE_BRAND.logo), SITE_BRAND.symbol]);
+          const raster = w.images.filter((u) => /\.png$/i.test(u)).filter((u) => !marks.has(u));
+          expect(raster).toEqual([]);
+        },
+      );
 
       rule(
         "font",

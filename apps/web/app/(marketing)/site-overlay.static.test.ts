@@ -2,14 +2,15 @@
  * @jest-environment node
  */
 // SA-1178 A6 R1, SA-1253 C3: the inverted seam. The top level of brand.json keeps today's name, marks
-// and host for every reader; a `site` block holds the new ones, and an allowlist decides who reads it.
+// and host for every reader; a `site` block may hold other ones, and an allowlist decides who reads it.
 //   T1: every importer of the site view is on the list below; any other file is red.
-//   T2: the overlay differs from the top level. When phase A lifts it, `site.name === name` and this
-//       test goes red, so the overlay and its pins are deleted instead of left as a dead alias.
+//   T2: the owner took the site back to RouteFlow (2026-12-18), so the overlay and its pins are deleted
+//       instead of left as a dead alias: the site view is the top level.
 // The names are typed here on purpose: this is the one test that pins which name is which.
 import * as fs from "fs";
 import * as path from "path";
 import { BRAND, SITE_BRAND, loadSiteBrand } from "@routeflow/types/brand";
+import { PLANNED_NAME } from "@/lib/test-support/site-brand-exemptions";
 
 const REPO = path.resolve(__dirname, "../../../..");
 const raw = JSON.parse(
@@ -90,7 +91,7 @@ describe("T1: the site view has exactly the allowlisted readers", () => {
   });
 });
 
-describe("T2: the overlay differs from the top level (phase A deletes it)", () => {
+describe("T2: the overlay is lifted: the site view is the top level", () => {
   it("the top level keeps today's name, marks and host", () => {
     expect(raw.name).toBe("RouteFlow");
     expect(raw.officialName).toBe("RouteFlow");
@@ -110,43 +111,32 @@ describe("T2: the overlay differs from the top level (phase A deletes it)", () =
     expect(BRAND.name).toBe("RouteFlow");
   });
 
-  it("the site block holds the new name, marks and the main host", () => {
-    expect(raw.site).toEqual({
-      name: "Rovio",
-      officialName: "X-Rovio",
-      origin: "https://www.routeflow.info", // held until launch day (R-210 H1)
-      logo: {
-        onLight: "/site/img/brand/symbol.svg",
-        onDark: "/site/img/brand/symbol-reversed.svg",
-        small: "/site/img/brand/symbol.svg",
-      },
-      symbol: "/site/img/brand/symbol.svg",
-      symbolOnDark: "/site/img/brand/symbol-reversed.svg",
-      icon: {
-        favicon: "/site/img/brand/favicon-32.png",
-        apple: "/site/img/brand/apple-touch-icon.png",
-        "192": "/site/img/brand/icon-192.png",
-        "512": "/site/img/brand/icon-512.png",
-      },
-    });
+  it("there is no site block: the site carries the RouteFlow name and marks (owner 2026-12-18)", () => {
+    // The planned-name overlay was lifted: the site went back to RouteFlow and the RouteFlow mark it used
+    // before the rename. The site view is now the top level, so no dead alias is left behind.
+    expect(raw.site).toBeUndefined();
   });
 
-  it("SITE_BRAND is the top level with the site block laid over it", () => {
-    expect(SITE_BRAND.name).toBe("Rovio");
-    expect(SITE_BRAND.officialName).toBe("X-Rovio");
+  it("SITE_BRAND is the top level: name, marks, host, mailboxes and no former-name line", () => {
+    expect(SITE_BRAND.name).toBe("RouteFlow");
+    expect(SITE_BRAND.officialName).toBe("RouteFlow");
     expect(SITE_BRAND.origin).toBe("https://www.routeflow.info");
-    expect(SITE_BRAND.symbolOnDark).toBe("/site/img/brand/symbol-reversed.svg");
-    // not overlaid: the mailboxes, the legal entity, the old host and the former name
+    expect(SITE_BRAND.logo).toEqual(BRAND.logo);
+    expect(SITE_BRAND.symbol).toBe("/site/img/routeflow-mark-64.png");
+    expect(SITE_BRAND.symbolOnDark).toBe("/site/img/routeflow-mark-reversed.svg");
+    expect(SITE_BRAND.icon).toEqual(BRAND.icon);
     expect(SITE_BRAND.email).toBe(BRAND.email);
     expect(SITE_BRAND.securityEmail).toBe(BRAND.securityEmail);
     expect(SITE_BRAND.legalEntity).toBe(BRAND.legalEntity);
     expect(SITE_BRAND.oldOrigin).toBe(BRAND.oldOrigin);
-    expect(SITE_BRAND.formerly).toBe("RouteFlow");
+    expect(SITE_BRAND.formerly).toBe(SITE_BRAND.name);
+    expect(SITE_BRAND.bridgeLine).toBe("");
     expect(loadSiteBrand()).toBe(SITE_BRAND);
   });
 
-  it("the overlay must differ from the top level: when site.name === name it is a dead alias", () => {
-    expect(SITE_BRAND.name).not.toBe(BRAND.name);
-    // origin is held equal to the old host until launch day (R-210 H1); the name carries the difference
+  it("no planned name or mark is left in the brand file or the site's image folder", () => {
+    // The alias redirect host stays (aliasOrigins); nothing else in the brand file names the planned brand.
+    expect(JSON.stringify({ ...raw, aliasOrigins: [] })).not.toMatch(PLANNED_NAME);
+    expect(fs.existsSync(path.join(REPO, "apps/web/public/site/img/brand"))).toBe(false);
   });
 });

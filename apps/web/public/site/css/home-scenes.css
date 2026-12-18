@@ -95,6 +95,8 @@ html:not(.js-motion) .sc-ill{display:none}
 .js-motion .stx-steps li.on{background:var(--rf-white);box-shadow:var(--rf-ring);color:var(--rf-ink);font-size:15px;padding:6px 16px 6px 6px}
 .js-motion .stx-steps li.on i{background:var(--rf-line);color:var(--rf-ink)}
 @media (max-width:899.98px){.js-motion .stx-cap .does{display:none}}
+/* A tall caption on a short phone overflows its row: start it at the top of the row so it never slides under the header. */
+@media (max-width:899.98px){.js-motion .stx-caps{align-self:stretch}.js-motion .stx-cap{justify-content:safe center;padding-top:16px}}
 @media (min-width:900px){
   .js-motion .stx-grid{grid-template-rows:none;grid-template-columns:minmax(0,46fr) minmax(0,54fr)}
   .js-motion .stx-art{padding:40px 0 70px}

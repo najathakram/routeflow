@@ -376,15 +376,8 @@ const mkRed = (
 /** Reds the owner or lead has approved: file + form + text + ruling + the file's full sha256, each matching
  *  exactly once (the A21 shape). A one-byte change to the file breaks the hash and the red comes back. */
 type LegitRed = { file: string; form: string; text: string; ruling: string; sha256: string };
-const LEGIT_REDS: LegitRed[] = [
-  {
-    file: "public/site/img/brand/favicon.svg",
-    form: "svg-attr",
-    text: "#000000",
-    ruling: "SA-1203 A25 R-c",
-    sha256: "555edc8e719e0528173fd4c6e77624d569d6d8f538a23aa986ec251662277813",
-  },
-];
+// The one row (SA-1203 A25 R-c, the planned-name favicon) went with those marks on 2026-12-18.
+const LEGIT_REDS: LegitRed[] = [];
 const applyLegitReds = (
   reds: string[],
   hashOf: (file: string) => string | null,
@@ -1176,7 +1169,7 @@ const CENSUS_NOW: SourceCensus = {
   styleBlocks: 1,
   paletteBlocks: 10,
   styleAttrs: 24,
-  svgFiles: 8,
+  svgFiles: 1,
   templates: 0,
   svgStyles: 0,
   dataUrls: 1,
@@ -1407,7 +1400,7 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
 
   it("(a) the site css and html read clean: no unknown at-rule, nested rule, escape or unread container (R2, R3, M1-M3)", () => {
     expect(KNOWN_AT_RULES).toHaveLength(5);
-    expect(LEGIT_REDS).toHaveLength(1);
+    expect(LEGIT_REDS).toHaveLength(0);
     const realHash = (f: string) => sha256Of(fs.readFileSync(path.join(WEB, f)));
     expect(applyLegitReds(siteRead().problems, realHash)).toEqual([]);
   });
@@ -1573,7 +1566,7 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
       );
     });
     it("16: a style inside a brand svg file is an unread container", () => {
-      const inp = withSvg("img/brand/symbol.svg", (t) =>
+      const inp = withSvg("img/routeflow-mark-reversed.svg", (t) =>
         t.replace("</svg>", `<style>.a{fill:${COPPER}}</style></svg>`),
       );
       expect(rules(inp)).toContain("rule=unread-container");
@@ -1600,8 +1593,8 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
         "rule=unread-container",
       );
     });
-    it("21: a non-palette hex in symbol.svg is off the logo palette", () => {
-      const inp = withSvg("img/brand/symbol.svg", (t) =>
+    it("21: a non-palette hex in the reversed mark is off the logo palette", () => {
+      const inp = withSvg("img/routeflow-mark-reversed.svg", (t) =>
         t.replace(/(fill|stroke)="#[0-9a-fA-F]{3,6}"/, '$1="#123456"'),
       );
       expect(rules(inp)).toContain("rule=logo-off-palette");
@@ -1621,13 +1614,11 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
       );
       expect(auditSources(inp)).toEqual([]);
     });
-    it("25: the unchanged copper logos are green", () => {
+    it("25: the unchanged logo is green", () => {
       const out = auditSources(realInputs()).join("\n");
-      expect(out).not.toContain("symbol.svg");
       expect(out).not.toContain("routeflow-mark-reversed.svg");
       const files = realInputs().svgs.map((s) => s.path);
-      expect(files).toContain("public/site/img/brand/symbol.svg");
-      expect(files).toContain("public/site/img/routeflow-mark-reversed.svg");
+      expect(files).toEqual(["public/site/img/routeflow-mark-reversed.svg"]);
     });
     const dataSvg = (inner: string) =>
       `.zz{background:url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27%3E${inner}%3C/svg%3E")}`;
@@ -1652,9 +1643,19 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
         "rule=copper-not-allowed",
       );
     });
-    it("32: a one-byte edit of img/brand/favicon.svg is red by the hash", () => {
-      const inp = withSvg("img/brand/favicon.svg", (t) => t + "\n");
-      expect(rules(inp)).toContain("rule=legit-red-hash");
+    it("32: a one-byte edit of a file with an allowed red is red by the hash", () => {
+      const row: LegitRed = {
+        file: "public/site/img/brand/fixture.svg",
+        form: "svg-attr",
+        text: "#000000",
+        ruling: "fixture",
+        sha256: "a".repeat(64),
+      };
+      const red = mkRed(row.file, 1, 1, row.form, row.text, "logo-off-palette");
+      expect(applyLegitReds([red], () => row.sha256, [row])).toEqual([]);
+      expect(applyLegitReds([red], () => "b".repeat(64), [row]).join("\n")).toContain(
+        "rule=legit-red-hash",
+      );
     });
     it("33: an eighth colourless css data url is a census red only", () => {
       const out = auditSources(withSheet("css/home.css", dataSvg("%3Crect width=%271%27/%3E")));
@@ -1689,10 +1690,10 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
     it.each(PALETTE_PLANTS)("H1: %s inside the palette block is red", (_name, f) => {
       expect(rules(inPalette(f))).toContain("rule=palette-css-problem");
     });
-    it("26: a ninth palette-hex logo in img/brand is a census red only", () => {
+    it("26: a second palette-hex logo in img/brand is a census red only", () => {
       const inp = realInputs();
       inp.svgs.push({
-        path: "public/site/img/brand/ninth.svg",
+        path: "public/site/img/brand/second.svg",
         text: `<svg xmlns="http://www.w3.org/2000/svg"><path fill="${COPPER}" d="M0 0"/></svg>`,
       });
       const out = auditSources(inp);
