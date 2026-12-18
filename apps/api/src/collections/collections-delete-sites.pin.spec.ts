@@ -4,7 +4,7 @@
  * dies as a raw P2003 (a 500, or a script that stops). Walks `apps/api/src` (non-spec, test harnesses included) and
  * `apps/api/scripts`. A delete is a Prisma `invoice.delete(Many)(` / `customer.delete(Many)(` call, or raw SQL
  * `DELETE FROM "Invoice"` / `"Customer"` inside `$executeRaw`, `$queryRaw` or `.query(`. Two checks:
- *   1. exactly the files in COLLECTIONS_DELETE_SITES hold a delete (a new site fails until it is listed);
+ *   1. exactly the files in COLLECTIONS_DELETE_SITES and COLLECTIONS_TOOL_DELETE_SITES hold a delete (a new site fails until it is listed);
  *   2. per function: every delete is preceded, in the SAME function (or the file's top level), by a collections helper call or
  *      by the inline writes that do the same (entries updated or removed AND the state rows removed).
  * Fixture tests prove the scanner goes red on a function that deletes without handling the rows.
@@ -13,7 +13,10 @@
  */
 import * as fs from "fs";
 import * as path from "path";
-import { COLLECTIONS_DELETE_SITES } from "./collections-rows-lifecycle";
+import {
+  COLLECTIONS_DELETE_SITES,
+  COLLECTIONS_TOOL_DELETE_SITES,
+} from "./collections-rows-lifecycle";
 import { scanCollectionsDeletes } from "./collections-delete-scan";
 
 const API_ROOT = path.resolve(__dirname, "..", "..");
@@ -130,7 +133,12 @@ describe("W-2358 / W-2375: every Invoice and Customer delete site handles the co
   }
 
   it("exactly the listed files delete Invoice or Customer rows (a new site fails until it is listed)", () => {
-    expect([...found.keys()].sort()).toEqual(Object.keys(COLLECTIONS_DELETE_SITES).sort());
+    expect([...found.keys()].sort()).toEqual(
+      [
+        ...Object.keys(COLLECTIONS_DELETE_SITES),
+        ...Object.keys(COLLECTIONS_TOOL_DELETE_SITES),
+      ].sort(),
+    );
   });
 
   it.each([...found.keys()].sort())(
