@@ -46,7 +46,6 @@ import {
 } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { costNeededForItems, maySeeCost } from "../common/cost-fields";
-import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { mayReadCostRows } from "../audit/audit.controller";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
@@ -3357,31 +3356,16 @@ export class InventoryService {
    * W-2044: may this caller see cost figures (`maySeeCost`, the one rule)? Asked here, in the service, so it holds
    * whatever PERMISSIONS_MODE is. A deny list that cannot be read is a refusal (fail closed).
    */
-  async costVisibleFor(viewer: PermissionPrincipal): Promise<boolean> {
-    try {
-      return await mayReadCostRows(this.prisma, viewer as JwtPayload);
-    } catch (err) {
-      this.logger.warn(
-        `costVisibleFor: deny list not read, cost hidden (${(err as Error)?.message})`,
-      );
-      return false;
-    }
+  costVisibleFor(viewer: PermissionPrincipal): Promise<boolean> {
+    return mayReadCostRows(this.prisma, viewer);
   }
 
   /**
-   * W-2044: the valuation route's own pinned words (PRICING or REPORTS), enforced here whatever the permissions mode:
-   * an operator holding either group reads it; one holding neither is refused. Admins always read.
+   * The valuation is a cost figure: an operator reads it only while holding PRICING (W-2234; `@CostRead("refuse")` on
+   * the route says the same). Enforced here whatever the permissions mode. Admins always read.
    */
   async getValuationFor(viewer: PermissionPrincipal) {
-    let denied: string[];
-    try {
-      denied = await operatorDeniedGroups(this.prisma, viewer);
-    } catch (err) {
-      this.logger.warn(`getValuationFor: deny list not read, refused (${(err as Error)?.message})`);
-      throw permissionDeniedException(["PRICING", "REPORTS"]);
-    }
-    if (denied.includes("PRICING") && denied.includes("REPORTS"))
-      throw permissionDeniedException(["PRICING", "REPORTS"]);
+    if (!(await mayReadCostRows(this.prisma, viewer))) throw permissionDeniedException(["PRICING"]);
     return this.getValuation();
   }
 

@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Query, UseGuards } from "@nestjs/common";
+import { BadRequestException, Controller, Get, Logger, Query, UseGuards } from "@nestjs/common";
 import { UserRole, type OperatorPermissionGroup } from "@prisma/client";
 import type { AuditEntityType, AuditHistoryPage, AuditReadAccess } from "@routeflow/types";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
@@ -45,9 +45,39 @@ export async function assertMayReadHistory(
     throw permissionDeniedException([group]);
 }
 
-/** R13 (R-715): whether this caller may see cost rows: the one cost-access rule, the deny list read live. */
-export async function mayReadCostRows(prisma: PrismaService, user: JwtPayload): Promise<boolean> {
-  return maySeeCost({ role: user.role, deniedGroups: await operatorDeniedGroups(prisma, user) });
+/**
+ * R13 (R-715): whether this caller may see cost rows: the one cost-access rule, the deny list read live. A deny list that
+ * cannot be read hides cost (fail closed). W-2234: the inventory, product, uploads and `@CostRead` reads all ask here.
+ */
+export async function mayReadCostRows(
+  prisma: PrismaService,
+  user: Pick<JwtPayload, "sub" | "tenantId" | "role"> | undefined,
+): Promise<boolean> {
+  if (!user) return false;
+  try {
+    return maySeeCost({ role: user.role, deniedGroups: await operatorDeniedGroups(prisma, user) });
+  } catch (err) {
+    new Logger("mayReadCostRows").warn(
+      `deny list not read, cost hidden (${(err as Error)?.message})`,
+    );
+    return false;
+  }
+}
+
+/** W-2234: an admin, or an operator holding at least one of `groups`; a deny list that cannot be read refuses. */
+export async function mayHoldAnyOf(
+  prisma: PrismaService,
+  user: JwtPayload | undefined,
+  groups: readonly OperatorPermissionGroup[],
+): Promise<boolean> {
+  if (user?.role === UserRole.TENANT_ADMIN || user?.role === UserRole.SUPER_ADMIN) return true;
+  if (user?.role !== UserRole.OPERATOR) return false;
+  try {
+    const denied = await operatorDeniedGroups(prisma, user);
+    return groups.some((g) => !denied.includes(g));
+  } catch {
+    return false;
+  }
 }
 
 /**

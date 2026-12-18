@@ -1,6 +1,7 @@
 import { of } from "rxjs";
 import { UserRole } from "@prisma/client";
-import { CostRead, costVisibleFor } from "./cost-fields";
+import { mayReadCostRows as costVisibleFor } from "../audit/audit.controller";
+import { CostRead } from "./cost-fields";
 import { principal, prismaDenying, throughCostRead } from "./testing/cost-read-harness";
 
 const redact = (b: { amount: number | null }) => ({ ...b, amount: null, costVisible: false });
