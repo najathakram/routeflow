@@ -3,6 +3,7 @@ import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { UserRole } from "@prisma/client";
 import type { OrderSuggestionsResponse } from "@routeflow/types";
 import { Roles } from "../auth/decorators/roles.decorator";
+import { CostRead, redactOrderSuggestions } from "../common/cost-fields";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { CustomerOrderSuggestionsService } from "./customer-order-suggestions.service";
@@ -22,6 +23,7 @@ export class CustomerOrderSuggestionsController {
   constructor(private readonly suggestions: CustomerOrderSuggestionsService) {}
 
   @Get(":customerId/order-suggestions")
+  @CostRead(redactOrderSuggestions) // W-2210: the products map's averageCost
   @Roles(UserRole.OPERATOR)
   getSuggestions(@Param("customerId") customerId: string): Promise<OrderSuggestionsResponse> {
     return this.suggestions.getSuggestions(customerId);
