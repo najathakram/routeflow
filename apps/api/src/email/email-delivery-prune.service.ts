@@ -2,6 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { LeaderCron } from "../common/cron-lock";
+import { deleteInBatches, forEachTenantSafely } from "../common/batched-delete";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Non-invoice delivery rows live 90 days; invoice-send rows (proof of delivery) 2 years. */
@@ -26,9 +27,9 @@ export class EmailDeliveryPruneService {
     const cutoff = new Date(now.getTime() - RETENTION_DAYS * DAY_MS);
     const invoiceCutoff = new Date(now.getTime() - INVOICE_RETENTION_DAYS * DAY_MS);
     const tenants = await this.prisma.tenant.findMany({ select: { id: true } });
-    let deleted = 0;
-    for (const { id: tenantId } of tenants) {
-      try {
+    let deleted = await forEachTenantSafely(
+      tenants,
+      async (tenantId) => {
         const where = [
           {
             tenantId,
@@ -40,11 +41,13 @@ export class EmailDeliveryPruneService {
           },
           { tenantId, entityType: "Invoice", createdAt: { lt: invoiceCutoff } },
         ];
-        for (const w of where) deleted += await this.deleteAll(tenantId, w);
-      } catch (err) {
-        this.logger.warn(`EmailDelivery prune failed for a tenant: ${(err as Error)?.message}`);
-      }
-    }
+        let n = 0;
+        for (const w of where) n += await this.deleteAll(tenantId, w);
+        return n;
+      },
+      (err) =>
+        this.logger.warn(`EmailDelivery prune failed for a tenant: ${(err as Error)?.message}`),
+    );
     // C10 (W-1286): bounce-notice rows (a platform table, no ambient tenant) live 90 days like other delivery rows.
     try {
       deleted += await this.pruneNotices(cutoff);
@@ -56,19 +59,15 @@ export class EmailDeliveryPruneService {
 
   /** Same bounded loop as `deleteAll`: at most BATCH ids per statement, until a select comes back empty. */
   private async pruneNotices(cutoff: Date): Promise<number> {
-    let total = 0;
-    for (;;) {
-      const rows = await this.prisma.emailBounceNotice.findMany({
-        where: { processedAt: { lt: cutoff } },
-        select: { id: true },
-        take: BATCH,
-      });
-      if (rows.length === 0) return total;
-      const res = await this.prisma.emailBounceNotice.deleteMany({
-        where: { id: { in: rows.map((r) => r.id) } },
-      });
-      total += res.count;
-    }
+    return deleteInBatches(
+      () =>
+        this.prisma.emailBounceNotice.findMany({
+          where: { processedAt: { lt: cutoff } },
+          select: { id: true },
+          take: BATCH,
+        }),
+      (ids) => this.prisma.emailBounceNotice.deleteMany({ where: { id: { in: ids } } }),
+    );
   }
 
   /**
@@ -79,18 +78,9 @@ export class EmailDeliveryPruneService {
     tenantId: string,
     where: Prisma.EmailDeliveryWhereInput,
   ): Promise<number> {
-    let total = 0;
-    for (;;) {
-      const rows = await this.prisma.emailDelivery.findMany({
-        where,
-        select: { id: true },
-        take: BATCH,
-      });
-      if (rows.length === 0) return total;
-      const res = await this.prisma.emailDelivery.deleteMany({
-        where: { tenantId, id: { in: rows.map((r) => r.id) } },
-      });
-      total += res.count;
-    }
+    return deleteInBatches(
+      () => this.prisma.emailDelivery.findMany({ where, select: { id: true }, take: BATCH }),
+      (ids) => this.prisma.emailDelivery.deleteMany({ where: { tenantId, id: { in: ids } } }),
+    );
   }
 }

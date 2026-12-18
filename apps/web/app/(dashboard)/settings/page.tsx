@@ -91,6 +91,7 @@ import { RegulatedSettingsTab } from "./_components/RegulatedSettingsTab";
 import { NotificationsSettingsTab } from "./_components/NotificationsSettingsTab";
 import { PackingSlipCard } from "./_components/PackingSlipCard";
 import { StatementGroupingCard } from "./_components/StatementGroupingCard";
+import { DueDigestCard } from "./_components/DueDigestCard";
 import { InvoicingPolicyCards } from "./_components/InvoicingPolicyCards";
 import { SettingsHub } from "./_components/SettingsHub";
 import { SendingDomainCard } from "./_components/SendingDomainCard";
@@ -3105,6 +3106,7 @@ function SettingsPageInner() {
               { id: "tier-names", node: <TierLabelsCard /> },
               { id: "packing-slips", node: <PackingSlipCard canEdit={isAdmin} /> },
               { id: "statement-grouping", node: <StatementGroupingCard canEdit={isAdmin} /> },
+              { id: "due-digest", node: <DueDigestCard canEdit={isAdmin} /> },
             ]}
           />
         </>

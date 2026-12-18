@@ -22,17 +22,25 @@ export class RedisIoAdapter extends IoAdapter {
     pubClient.on("error", (err) => this.adapterLogger.error("Redis pub client error", err));
     subClient.on("error", (err) => this.adapterLogger.error("Redis sub client error", err));
 
-    Promise.all([pubClient.connect(), subClient.connect()])
-      .then(() => {
-        this.adapterConstructor = createAdapter(pubClient, subClient);
-        this.adapterLogger.log("Redis adapter connected");
-      })
-      .catch((err) => {
-        this.adapterLogger.error(
-          "Redis adapter connection failed — falling back to in-memory adapter",
-          err,
-        );
-      });
+    this.pubClient = pubClient;
+    this.subClient = subClient;
+  }
+
+  private readonly pubClient: Redis;
+  private readonly subClient: Redis;
+
+  /** Await before `app.useWebSocketAdapter`: createIOServer is synchronous and reads the adapter once. */
+  async connectToRedis(): Promise<void> {
+    try {
+      await Promise.all([this.pubClient.connect(), this.subClient.connect()]);
+      this.adapterConstructor = createAdapter(this.pubClient, this.subClient);
+      this.adapterLogger.log("Redis adapter connected");
+    } catch (err) {
+      this.adapterLogger.error(
+        "Redis adapter connection failed — falling back to in-memory adapter",
+        err,
+      );
+    }
   }
 
   // Must be synchronous — NestJS 11 calls .of() directly on the return value

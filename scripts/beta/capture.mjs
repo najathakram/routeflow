@@ -1,5 +1,6 @@
 // Mechanical captures: zero model tokens. Order matters: guards first, then the stack, then the image-sha proof, then the browser.
 import { createRequire } from "node:module";
+import { readFileSync } from "node:fs";
 import { BETA_MAX_ROWS } from "./config.mjs";
 
 const require = createRequire(import.meta.url);
@@ -19,6 +20,13 @@ export function loginTenant(env = {}) {
   const slug = env.BETA_LOGIN_TENANT || DEFAULT_LOGIN_TENANT;
   require("../lib/test-tenants.cjs").assertTestTenant(slug, "beta login");
   return slug;
+}
+export const SEED_FILE = new URL("../../apps/api/scripts/e2e-seed.js", import.meta.url);
+/** W-2348: a persona's password, read from the seed's `const NAME = "...";` at run time. Missing or empty fails closed. */
+export function readSeedConst(name, file = SEED_FILE) {
+  const m = new RegExp(`^const ${name} = "([^"\\n]+)";`, "m").exec(readFileSync(file, "utf8"));
+  if (!m) throw new Error(`seed const ${name} not found as a non-empty string in e2e-seed.js`);
+  return m[1];
 }
 /** First line of a setup error, with any credential value masked, so a setup failure is never silent. */
 export function setupError(err, secrets = []) {

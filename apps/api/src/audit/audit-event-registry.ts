@@ -149,6 +149,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["customer-credit.applied", "none", "Customer credit applied"],
     ["customer-credit.released", "none", "Customer credit released"],
     ["customer-credit.reversed", "none", "Customer credit reversed"],
+    ["customer-credit.bounced", "none", "Customer check bounced"],
     ["customer-credit.recredited", "none", "Customer credit given back"],
     ["customer-credit.refunded", "none", "Customer credit paid out"],
   ]),
@@ -230,6 +231,15 @@ export const AUDIT_EVENT_REGISTRY = {
     ["payment.bounced", "none", "Payment bounced"],
     ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support"],
     ["payment.released", "none", "Payment released"],
+    // W-1491 P2: the payment review writer (payment-review/payment-review-writer.ts). Marks and flags change no money.
+    ["payment.review-kept", "none", "Payment checked, kept"],
+    ["payment.review-restored", "none", "Payment brought back to review"],
+    ["payment.flagged", "required", "Payment flagged"],
+    ["payment.flag-cleared", "none", "Payment flag cleared"],
+  ]),
+  ...area("PAYMENTS", "advance", FINANCE, [
+    ["advance.review-kept", "none", "Advance checked, kept as credit"],
+    ["advance.review-restored", "none", "Advance brought back to review"],
   ]),
   ...area("REFUNDS", "CustomerRefund", FINANCE, [
     ["refund.requested", "optional", "Refund requested"],

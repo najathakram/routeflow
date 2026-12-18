@@ -7,7 +7,7 @@
 - `apps/api/src/customers/account-statement.ts`: `STATEMENT_RECENT_DAYS`, `STATEMENT_RECENT_PAYMENTS`, `type StatementCustomer`, `recentRefundsOf(prisma, customer, now, zone)`, `buildAccountStatement(prisma, customer, opts)`
 - `apps/api/src/customers/address-state-writes.ts`: `setChosenAddressState(tx, tenantId, addressIds, chosenState, customerId?)`, `interface MinimalAddressInput`, `createMinimalAddresses(tx, tenantId, rows, chosenState)`, `isBillingType(addressType)`, `defaultAddresses(tx, customerId)`, `restoreAddressState(tx, tenantId, addressId, untouchedSince, prior)`, `deleteUntouchedAddress(tx, tenantId, addressId, untouchedSince)`
 - `apps/api/src/customers/address-state.ts`: `addressStateFields(state, zip)`, `interface AddressStateSnapshot`, `restoredStateFields(snapshot)`
-- `apps/api/src/customers/advance-balance-write.ts`: `type AdvanceAudit`, `type AdvanceCreditAudit`, `runStopRefs(runId, stopId?)`, `doorAdvanceAudit(invoiceIds, run?)`, `createAdvanceInTx(tx, data, by, audit)`, `REVERSED_SUFFIX`, `LIVE_ADVANCE_USE_WHERE`, `isReversedAdvance(advance)`, `isFrozenByBouncedCheck(db, advance)`, `NOT_REVERSED_ADVANCE_WHERE`, `debitAdvanceBalanceInTx(tx, advanceId, amount, audit)`, `creditAdvanceBalanceInTx(tx, advanceId, amount, opts, audit)`, `reverseAdvanceBalanceInTx(tx, read, audit)`
+- `apps/api/src/customers/advance-balance-write.ts`: `type AdvanceAudit`, `type AdvanceCreditAudit`, `type AdvanceReverseAudit`, `runStopRefs(runId, stopId?)`, `doorAdvanceAudit(invoiceIds, run?)`, `createAdvanceInTx(tx, data, by, audit)`, `REVERSED_SUFFIX`, `LIVE_ADVANCE_USE_WHERE`, `isReversedAdvance(advance)`, `type KeptWholeCheckShape`, `isBounceableKeptWholeCheck(advance)`, `isFrozenByBouncedCheck(db, advance)`, `NOT_REVERSED_ADVANCE_WHERE`, `debitAdvanceBalanceInTx(tx, advanceId, amount, audit)`, `creditAdvanceBalanceInTx(tx, advanceId, amount, opts, audit)`, `reverseAdvanceBalanceInTx(tx, read, audit)`
 - `apps/api/src/customers/advance-history.ts`: `loadAdvanceHistory(db, customerId)`
 - `apps/api/src/customers/advance-pairs-report.ts`: `DATE_WINDOW_DAYS`, `pairConfidence(adv, inv)`, `interface AdvancePair`, `summarizePairs(pairs)`, `findAdvanceInvoicePairs(db)`
 - `apps/api/src/customers/advance-payment-data.ts`: `advancePaymentData(prisma, customerId, dto)`
@@ -48,6 +48,7 @@
 - `apps/api/src/customers/dto/address-state.dto.ts`: `AddressStateDto`, `MinimalAddressDto`
 - `apps/api/src/customers/dto/advance-payment.dto.ts`: `CreateAdvancePaymentDto`, `ApplyAdvancePaymentDto`
 - `apps/api/src/customers/dto/change-customer-status.dto.ts`: `ChangeCustomerStatusDto`
+- `apps/api/src/customers/dto/contact-person.dto.ts`: `CreateContactPersonDto`, `UpdateContactPersonDto`
 - `apps/api/src/customers/dto/create-address.dto.ts`: `CreateAddressDto`
 - `apps/api/src/customers/dto/create-customer.dto.ts`: `CreateCustomerDto`
 - `apps/api/src/customers/dto/customer-price.dto.ts`: `UpsertCustomerPriceDto`

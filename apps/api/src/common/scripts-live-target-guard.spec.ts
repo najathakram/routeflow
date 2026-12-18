@@ -55,6 +55,7 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/prisma/publish-plan-catalog-v11.ts": "global-catalog",
   "apps/api/prisma/publish-plan-catalog-v12.ts": "global-catalog",
   "apps/api/prisma/publish-plan-catalog-v13.ts": "global-catalog",
+  "apps/api/prisma/publish-plan-catalog-v13-1.ts": "global-catalog",
   "apps/api/prisma/publish-plan-catalog-v8.ts": "global-catalog",
   "apps/api/prisma/publish-plan-catalog-v9.ts": "global-catalog",
   "apps/api/prisma/report-product-barcode-conflicts.ts": "read-only",
@@ -86,6 +87,9 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/demo-verify.js": "read-only",
   "apps/api/scripts/e2e-seed.js": "test-slug-only",
   "apps/api/scripts/finance-audit.js": "read-only",
+  "apps/api/scripts/census-pricing-off-w2234.mjs": "read-only", // W-2357: counts only, runs through lib/count-report.mjs (read-only session, each query READ ONLY then ROLLBACK)
+  "apps/api/scripts/lib/count-report.mjs": "read-only", // W-2357: default_transaction_read_only = on confirmed with SHOW, each query READ ONLY then ROLLBACK
+  "apps/api/scripts/report-b1522-l2-standalone-methods.mjs": "read-only", // W-2357: counts only, runs through lib/count-report.mjs
   "apps/api/scripts/lib/live-target-guard.cjs": "guard-lib",
   "apps/api/scripts/lib/railway-db-url.mjs": "not-a-db-client",
   "apps/api/scripts/lib/report-db-url.mjs": "not-a-db-client",

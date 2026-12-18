@@ -1,6 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { capture, assertLocalBase, assertTenant, loginTenant, setupError } from "./capture.mjs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  capture,
+  assertLocalBase,
+  assertTenant,
+  loginTenant,
+  setupError,
+  readSeedConst,
+} from "./capture.mjs";
 
 const HEAD = "c".repeat(40);
 const mk = (over = {}) => {
@@ -85,4 +95,26 @@ test("setup error note: first line only, credential values masked", () => {
   const m = setupError(e, ["uSeR1", "pAss9", undefined]);
   assert.equal(m, "locator.fill: bad *** / ***");
   assert.equal(setupError("plain"), "plain");
+});
+
+test("W-2348: readSeedConst reads a string const by name from the seed file and fails closed", () => {
+  const f = path.join(mkdtempSync(path.join(tmpdir(), "seed-")), "seed.js");
+  writeFileSync(f, 'const A_PASSWORD = "Zz9!x";\nconst EMPTY = "";\nconst N = process.env.X;\n');
+  assert.equal(readSeedConst("A_PASSWORD", f), "Zz9!x");
+  assert.throws(() => readSeedConst("MISSING", f), /MISSING/);
+  assert.throws(() => readSeedConst("EMPTY", f), /EMPTY/);
+  assert.throws(() => readSeedConst("N", f), /N/);
+});
+test("W-2348: the real seed carries the pricing-off persona password the persona map names", async () => {
+  const { BETA_LOGINS } = await import("./config.mjs");
+  const p = BETA_LOGINS.pricingOff;
+  assert.equal(p.user, "e2e_pricing_off");
+  assert.match(readSeedConst(p.passConst), /\S/);
+});
+test("W-2353: the real seed carries the finance-off persona password the persona map names", async () => {
+  const { BETA_LOGINS } = await import("./config.mjs");
+  const p = BETA_LOGINS.financeOff;
+  assert.equal(p.tenant, "e2e-routeflow");
+  assert.equal(p.user, "e2e_finance_off");
+  assert.match(readSeedConst(p.passConst), /\S/);
 });

@@ -69,6 +69,7 @@ module.exports = {
   // apps/api/src/users/users.controller.preferences.spec.ts.
   PREF: {
     lowStockDigestEnabled: "lowStockDigestEnabled",
+    invoiceDueDigestEnabled: "invoiceDueDigestEnabled",
     pushEnabled: "pushEnabled",
     staffOrderEmail: "staffOrderEmail",
     staffBuyerChangeEmail: "staffBuyerChangeEmail",
@@ -80,6 +81,8 @@ module.exports = {
     customersPageSize: "list.customers.pageSize",
     invoicesPageSize: "list.invoices.pageSize",
     invoicesSort: "list.invoices.sort",
+    productsView: "list.products.view",
+    suppliersView: "list.suppliers.view",
     productsPageSize: "list.products.pageSize",
     customerInvoicesPageSize: "list.customerInvoices.pageSize",
   },
@@ -240,6 +243,7 @@ module.exports = {
     INLINE_RETURN_PACK_CONFLICT: "INLINE_RETURN_PACK_CONFLICT",
     INLINE_RETURN_PACK_UNKNOWN: "INLINE_RETURN_PACK_UNKNOWN",
     INLINE_RETURN_USE_INLINE_ENDPOINTS: "INLINE_RETURN_USE_INLINE_ENDPOINTS",
+    INLINE_RETURN_STATE_RACE_RETRY: "INLINE_RETURN_STATE_RACE_RETRY",
     /** SA-740: a walk-in return names the sale it is from (the quote requires it; the capture defaults to the carrying order). 400. */
     SOURCE_SALE_REQUIRED: "SOURCE_SALE_REQUIRED",
     /** SA-740: the named source sale is not this customer's counter sale or delivered order in this tenant (or is cancelled). 400. */
@@ -733,6 +737,7 @@ module.exports = {
     IMPORT_INVOICE_FILE_REFUSED: "IMPORT_INVOICE_FILE_REFUSED",
     LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
     AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
+    REVIEW_GROUP_TOO_WIDE: "REVIEW_GROUP_TOO_WIDE",
     INVOICE_CREATE_KEY_CONFLICT: "INVOICE_CREATE_KEY_CONFLICT",
     INVOICE_REPLAY_TARGET_REMOVED: "INVOICE_REPLAY_TARGET_REMOVED",
     INVOICE_TERMS_ADMIN_ONLY: "INVOICE_TERMS_ADMIN_ONLY",

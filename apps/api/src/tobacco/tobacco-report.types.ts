@@ -6,6 +6,8 @@ export interface TobaccoReportRow {
   unit: string;
   qtyPurchased: string;
   purchaseValue: string;
+  /** Freight and duty posted in the month, already inside `purchaseValue`. Absent when none (W-1483). */
+  purchaseCharges?: string;
   qtySold: string;
   salesValue: string;
   taxCollected: string;
@@ -16,6 +18,7 @@ export interface TobaccoReportRow {
 export interface TobaccoReportTotals {
   totalQtyPurchased: number;
   totalPurchaseValue: number;
+  totalPurchaseCharges: number;
   totalQtySold: number;
   totalSalesValue: number;
   totalTaxCollected: number;

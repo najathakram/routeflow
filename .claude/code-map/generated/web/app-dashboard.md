@@ -38,9 +38,11 @@
 - `apps/web/app/(dashboard)/customers/[id]/CustomerInvoiceUnitControl.tsx`: `CustomerInvoiceUnitControl({…})`
 - `apps/web/app/(dashboard)/customers/[id]/StandingOrderModal.tsx`: `interface StandingOrderModalProps`, `StandingOrderModal({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/AssignedRoutesCard.tsx`: `AssignedRoutesCard({…})`
+- `apps/web/app/(dashboard)/customers/[id]/_components/BounceAdvanceAction.tsx`: `AdvanceRowActions({…})`, `BounceAdvanceAction({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerInvoiceHistory.tsx`: `CustomerInvoiceHistory({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx`: `CustomerMoneyOverview({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerToCollectChip.tsx`: `CustomerToCollectChip({…})`
+- `apps/web/app/(dashboard)/customers/[id]/_components/FormFieldLabel.tsx`: `FormFieldLabel({…})`
 - `apps/web/app/(dashboard)/customers/[id]/credit-limit-panel.tsx`: `interface CreditLimitPanelProps`, `CreditLimitPanel({…})`
 - `apps/web/app/(dashboard)/customers/[id]/customer-header-actions.tsx`: `CustomerHeaderActions({…})`
 - `apps/web/app/(dashboard)/customers/[id]/customer-oversell-override.tsx`: `OVERRIDE_COPY`, `CustomerOversellOverride({…})`
@@ -548,6 +550,8 @@
 - `apps/web/app/(dashboard)/settings/_components/BuyerOversellCard.tsx`: `OVERSELL_COPY`, `BuyerOversellCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/CreditAutoApplyCard.tsx`: `CREDIT_AUTO_APPLY_HELPER`, `CreditAutoApplyCard()`
 - `apps/web/app/(dashboard)/settings/_components/DeliveryHealthStrip.tsx`: `DeliveryHealthStrip({…})`
+- `apps/web/app/(dashboard)/settings/_components/DueDigestCard.tsx`: `DUE_DIGEST_COPY`, `DueDigestCard({…})`
+- `apps/web/app/(dashboard)/settings/_components/DueDigestToggle.tsx`: `DueDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`
 - `apps/web/app/(dashboard)/settings/_components/InterfacePresetSheet.tsx`: `InterfacePresetSheet({…})`

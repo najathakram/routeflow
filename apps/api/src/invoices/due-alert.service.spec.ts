@@ -9,10 +9,13 @@ jest.mock("../common/db-locks", () => ({
 }));
 jest.mock("../receivables/receivables-reader", () => ({ readReceivables: jest.fn() }));
 
+import { DUE_ALERT_OFFSET_VALUES as SHARED_VALUES, PREF } from "@routeflow/types";
+import { DUE_ALERT_OFFSET_VALUES } from "../policy/policy-registry";
 import { readReceivables } from "../receivables/receivables-reader";
 import { DueAlertService } from "./due-alert.service";
 import {
   DUE_ALERT_OFFSETS,
+  DUE_ALERT_PRESETS,
   DUE_DIGEST_PREF_KEY,
   daysFromDue,
   selectDueAlertRows,
@@ -99,6 +102,13 @@ describe("due-alert-rules", () => {
     expect(daysFromDue("2026-09-16", day("2026-09-19"))).toBe(-3);
     expect(daysFromDue("2026-09-16", day("2026-09-16"))).toBe(0);
     expect(daysFromDue("2026-09-16", day("2026-09-09"))).toBe(7);
+  });
+
+  // W-2349: the api never value-imports @routeflow/types at runtime, so its copies are pinned to the shared ones.
+  it("the opt-out key and the cadence list equal the shared ones web writes and offers", () => {
+    expect(DUE_DIGEST_PREF_KEY).toBe(PREF.invoiceDueDigestEnabled);
+    expect([...DUE_ALERT_PRESETS]).toEqual([...SHARED_VALUES]);
+    expect([...DUE_ALERT_OFFSET_VALUES]).toEqual([...SHARED_VALUES]);
   });
 
   it("maps presets to offsets, off to none", () => {

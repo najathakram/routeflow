@@ -427,6 +427,8 @@ export const API_ERROR_CODES = {
   INLINE_RETURN_PACK_CONFLICT: "INLINE_RETURN_PACK_CONFLICT",
   INLINE_RETURN_PACK_UNKNOWN: "INLINE_RETURN_PACK_UNKNOWN",
   INLINE_RETURN_USE_INLINE_ENDPOINTS: "INLINE_RETURN_USE_INLINE_ENDPOINTS",
+  /** W-2258 (B765): the credit-issue link lost a race with another writer; nothing was written, retry with the same key. 409. */
+  INLINE_RETURN_STATE_RACE_RETRY: "INLINE_RETURN_STATE_RACE_RETRY",
   /** SA-740: a walk-in return names the sale it is from (the quote requires it; the capture defaults to the carrying order). 400. */
   SOURCE_SALE_REQUIRED: "SOURCE_SALE_REQUIRED",
   /** SA-740: the named source sale is not this customer's counter sale or delivered order in this tenant (or is cancelled). 400. */
@@ -1445,6 +1447,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */
   AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
+  /** 400 from POST /payment-review/keep (W-1491 P2): a "Not a duplicate" call whose targets span more than one duplicate group. Nothing was stored. */
+  REVIEW_GROUP_TOO_WIDE: "REVIEW_GROUP_TOO_WIDE",
   /** 409 from POST /invoices (IF-1a): this Idempotency-Key already created a DIFFERENT invoice (the key's first call landed). Nothing was written. */
   INVOICE_CREATE_KEY_CONFLICT: "INVOICE_CREATE_KEY_CONFLICT",
   /** 410 from POST /invoices (IF-1a, R-635 M1): this Idempotency-Key created an invoice that has since been deleted, so there is nothing to replay. Nothing was written and no number was reserved; retry with a new key. */

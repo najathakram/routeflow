@@ -122,9 +122,8 @@ describe("OperatorPermissionsDialog", () => {
     expect(within(dispatch).getByText("Already stops today:")).toBeTruthy();
     expect(within(dispatch).getByText("Dispatch a route")).toBeTruthy();
     const customers = screen.getByTestId("permission-row-CUSTOMERS");
-    expect(
-      within(customers).getByText("Recorded now. Applies when access control is switched on."),
-    ).toBeTruthy();
+    expect(within(customers).queryByText(/recorded now/i)).toBeNull();
+    expect(screen.getAllByText(/recorded now/i)).toHaveLength(1);
     expect(within(customers).queryByText("Already stops today:")).toBeNull();
     // a locked group is never offered the list, even when the server lists it
     const orders = screen.getByTestId("permission-row-ORDERS");

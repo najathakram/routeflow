@@ -177,6 +177,7 @@ export * from "./api/purchase-orders";
 export * from "./po-send-copy";
 export * from "./api/customers";
 export * from "./api/statement";
+export * from "./api/due-alert";
 export * from "./api/refund-history";
 export * from "./api/products";
 export * from "./api/stock-level";

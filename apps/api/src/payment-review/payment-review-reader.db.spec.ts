@@ -142,6 +142,7 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
 
   it("UNAPPLIED lists an advance that still has a balance, not a spent one", async () => {
     const s = await seedTenant("unapplied");
+    await seedInvoice(s, "owes", 500); // D3: an advance is listed only while its customer owes
     const open = await prisma.advancePayment.create({
       data: {
         tenantId: s.tenantId,
@@ -163,6 +164,78 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
     const page = await read(s.tenantId, "UNAPPLIED");
     expect(page.rows.map((r) => r.id)).toEqual([open.id]);
     expect(page.rows[0]).toMatchObject({ kind: "ADVANCE", amount: 60, customerId: s.customerId });
+  });
+
+  it("UNAPPLIED lists credit only for a customer who owes; names, customerOwes and the From an import filter (D2, D3)", async () => {
+    const s = await seedTenant("owes");
+    const quiet = await seedCustomer(s, "quiet");
+    const mk = (customerId: string, extra: Record<string, unknown> = {}) =>
+      prisma.advancePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId,
+          amount: 70,
+          balance: 70,
+          method: "CASH",
+          ...extra,
+        },
+      });
+    const owing = await mk(s.customerId, { legacyDocumentId: `opening-${RUN}` });
+    await mk(quiet);
+    await seedInvoice(s, "o1", 120);
+    const page = await read(s.tenantId, "UNAPPLIED");
+    expect(page.rows.map((r) => r.id)).toEqual([owing.id]);
+    expect(page.rows[0]).toMatchObject({ customerName: "Acme owes", customerOwes: 120 });
+    const imp = await readPaymentReview(
+      { db: prisma, tenantContext: null },
+      s.tenantId,
+      "UNAPPLIED",
+      {
+        now: NOW,
+        imported: true,
+      },
+    );
+    expect(imp.rows.map((r) => r.id)).toEqual([owing.id]);
+    const other = await readPaymentReview(
+      { db: prisma, tenantContext: null },
+      s.tenantId,
+      "UNAPPLIED",
+      {
+        now: NOW,
+        customerId: quiet,
+      },
+    );
+    expect(other.rows).toEqual([]);
+  });
+
+  it("From an import on payments: recordedVia IMPORT or an imported invoice; a typed payment stays out, in DISPUTED and POSSIBLE_DUPLICATE", async () => {
+    const s = await seedTenant("imp-pay");
+    const typed = await seedInvoice(s, "typed", 300);
+    const legacy = await prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        invoiceNumber: `INV-W1491-${RUN}-legacy`,
+        status: "SENT",
+        subtotal: 300,
+        total: 300,
+        legacyDocumentId: `legacy-${RUN}`,
+      },
+    });
+    const flag = { disputedAt: daysAgo(2) };
+    await pay(s, typed, { amount: 10, ...flag });
+    const viaImport = await pay(s, typed, { amount: 11, recordedVia: "IMPORT", ...flag });
+    const onLegacy = await pay(s, legacy.id, { amount: 12, ...flag });
+    const opts = { now: NOW, imported: true };
+    const deps = { db: prisma, tenantContext: null };
+    const page = await readPaymentReview(deps, s.tenantId, "DISPUTED", opts);
+    expect(page.rows.map((r) => r.id).sort()).toEqual([viaImport.id, onLegacy.id].sort());
+    // a typed payment repeats an imported one: the pair is judged, only the imported event is shown
+    await pay(s, typed, { amount: 40, reference: "R-1" });
+    const twin = await pay(s, legacy.id, { amount: 40, reference: "r1" });
+    const dup = await readPaymentReview(deps, s.tenantId, "POSSIBLE_DUPLICATE", opts);
+    expect(dup.rows.map((r) => r.id)).toEqual([twin.id]);
+    expect(dup.rows[0].groupKey).toMatch(/:R1:4000:\d{4}-\d{2}-\d{2}$/);
   });
 
   it("UNAPPLIED hides an advance whose source payment is DRAFT or PENDING, lists a PAID one (B1385)", async () => {
@@ -402,6 +475,7 @@ describeDb("payment review reader (W-1491 PR-1), real Postgres", () => {
 
   it("pages: limit and offset, with hasMore", async () => {
     const s = await seedTenant("page");
+    await seedInvoice(s, "owes", 500);
     for (let n = 0; n < 3; n += 1)
       await prisma.advancePayment.create({
         data: {

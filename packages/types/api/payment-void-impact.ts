@@ -36,6 +36,8 @@ export interface PaymentVoidImpact {
   /** The credit kept, summed over the receipt's live advances, and what is still unspent. */
   credit: number;
   unspent: number;
+  /** Credit that left some other way (a cash refund) and is not taken back by an undo; absent when none. */
+  paidOut?: number;
   receiptLegs: PaymentVoidImpactLeg[];
   /** More uses than a STAFF_VOID can undo in one step. */
   tooWide: boolean;

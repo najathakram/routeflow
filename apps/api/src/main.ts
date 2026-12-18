@@ -78,7 +78,9 @@ async function bootstrap() {
   app.useBodyParser("json", { limit: "2mb" });
 
   // ─── WebSocket adapter (Redis pub/sub) ──────────────────────────────────────
-  app.useWebSocketAdapter(new RedisIoAdapter(app));
+  const ioAdapter = new RedisIoAdapter(app);
+  await ioAdapter.connectToRedis();
+  app.useWebSocketAdapter(ioAdapter);
 
   // ─── Global prefix ──────────────────────────────────────────────────────────
   app.setGlobalPrefix("api/v1");

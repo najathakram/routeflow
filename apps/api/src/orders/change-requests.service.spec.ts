@@ -198,8 +198,8 @@ describe("ChangeRequestsService", () => {
       expect(prisma.changeRequest.create.mock.calls[0][0].data.status).toBeUndefined();
     });
 
-    // P6-5: transactional trigger — ORDER_CHANGED_AT_DOOR fires on creation.
-    it("fires ORDER_CHANGED_AT_DOOR via MessagingService on ADD_ITEM creation", async () => {
+    // B162: a filed request changes nothing yet, so no "changed at door" message on creation.
+    it("does NOT fire ORDER_CHANGED_AT_DOOR on ADD_ITEM creation", async () => {
       prisma.order.findUnique.mockResolvedValue(dispatchedOrder);
       prisma.customer.findFirst.mockResolvedValue({ id: "cust-1" });
       prisma.product.findFirst.mockResolvedValue({ ...VISIBLE_TOMATOES });
@@ -211,18 +211,7 @@ describe("ChangeRequestsService", () => {
         customerUser,
       );
 
-      expect(messaging.notifyEvent).toHaveBeenCalledWith(
-        "ORDER_CHANGED_AT_DOOR",
-        expect.objectContaining({
-          customerId: "cust-1",
-          senderId: customerUser.sub,
-          vars: expect.objectContaining({
-            orderNumber: "ORD-100",
-            changeSummary: expect.stringContaining("Tomatoes"),
-            orderTotal: "$16.47",
-          }),
-        }),
-      );
+      expect(messaging.notifyEvent).not.toHaveBeenCalled();
     });
 
     it("rejects with EDIT_WINDOW_OPEN while the run is still SCHEDULED", async () => {
@@ -527,6 +516,32 @@ describe("ChangeRequestsService", () => {
         expect.stringContaining("approved"),
         expect.any(String),
         expect.anything(),
+      );
+    });
+  });
+
+  describe("resolve — ORDER_CHANGED_AT_DOOR timing (B162)", () => {
+    it("fires after the change is applied, quoting the post-change total; never on decline", async () => {
+      prisma.changeRequest.findFirst.mockResolvedValue(PENDING_CR);
+      prisma.order.findUnique.mockResolvedValue({
+        ...dispatchedOrder,
+        routeRun: { driverId: "drv-1", status: "IN_PROGRESS" },
+      });
+      prisma.changeRequest.findUnique.mockResolvedValue({ ...PENDING_CR, status: "APPROVED" });
+
+      await service.resolve(
+        "ord-1",
+        "cr-1",
+        { action: ChangeRequestResolveAction.APPROVE_AT_STOP },
+        operatorUser,
+      );
+
+      expect(messaging.notifyEvent).toHaveBeenCalledWith(
+        "ORDER_CHANGED_AT_DOOR",
+        expect.objectContaining({
+          customerId: "cust-1",
+          vars: expect.objectContaining({ orderTotal: "$11.00" }),
+        }),
       );
     });
   });

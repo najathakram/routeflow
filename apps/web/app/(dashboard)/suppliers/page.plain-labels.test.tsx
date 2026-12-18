@@ -10,6 +10,13 @@ jest.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
+// W-2344: the saved view is read before the list shows; these tests are about the list, so prefs are answered.
+jest.mock("@/lib/api/users", () => ({
+  ...jest.requireActual("@/lib/api/users"),
+  usePreferences: () => ({ data: {}, isPending: false }),
+  useSavePreferences: () => ({ mutate: jest.fn() }),
+}));
+
 const rows = [
   {
     id: "s1",

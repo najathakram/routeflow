@@ -92,3 +92,17 @@ test("select needs a non-empty label and a non-empty string value", () => {
   ])
     assert.throws(() => v(bad), /not in the vocabulary/);
 });
+
+test("W-2348: a persona login is accepted; an unknown one names the known personas", () => {
+  const ok = validateRows([{ name: "po", path: "/x", login: "pricingOff" }], SEED);
+  assert.equal(ok[0].login, "pricingOff");
+  assert.throws(
+    () => validateRows([{ name: "bad", path: "/x", login: "nobody" }], SEED),
+    /row bad: unknown login "nobody" \(pastdue, pricingOff, financeOff\)/,
+  );
+});
+
+test("W-2353: the finance-off persona login is accepted", () => {
+  const ok = validateRows([{ name: "fo", path: "/x", login: "financeOff" }], SEED);
+  assert.equal(ok[0].login, "financeOff");
+});

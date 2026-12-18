@@ -55,7 +55,7 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
     id: "invoices/kept-credit-undo.ts#undoKeptCreditInTx",
     calls: 1,
     reason:
-      "W-1473 C3 + W-1899: a bounced check, or a staff void of money that never arrived, freezes the credit kept from the receipt (reverse to 0, :REVERSED), refused (409 ADVANCE_BALANCE_CHANGED) when it changed",
+      "W-1473 C3 + W-1899: a bounced check, or a staff void of money that never arrived, freezes the credit kept from the receipt (reverse to 0, :REVERSED), refused (409 ADVANCE_BALANCE_CHANGED) when it changed. W-1649: also the bounce of a sourceless CHECK advance, the ONLY reverser of one (with the run reversal, RUN: refs only): isFrozenByBouncedCheck derives 'bounced' from that, so a future reverser of a sourceless non-RUN advance must add a real marker column in its PR",
   },
   {
     id: "invoices/payment-void-tx.ts#voidPaymentInTx",

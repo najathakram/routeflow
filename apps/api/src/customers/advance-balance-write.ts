@@ -35,10 +35,13 @@ export type AdvanceAudit = {
 export type AdvanceCreditAudit = AdvanceAudit & {
   action: "customer-credit.released" | "customer-credit.recredited";
 };
+/** A reversal names a bounced kept-whole check (W-1649); the default row is "customer-credit.reversed". */
+export type AdvanceReverseAudit = AdvanceAudit & { action?: "customer-credit.bounced" };
 type CreditAction =
   | AdvanceCreditAudit["action"]
   | "customer-credit.applied"
   | "customer-credit.reversed"
+  | "customer-credit.bounced"
   | "customer-credit.refunded";
 
 /** The refs of a driver's at-door over-collection advance (`RUN:<runId>:STOP:<stopId>`). */
@@ -123,6 +126,29 @@ export function isReversedAdvance(advance: { reference?: string | null }): boole
   return (advance.reference ?? "").endsWith(REVERSED_SUFFIX);
 }
 
+/** The columns the kept-whole-check rule reads. */
+export type KeptWholeCheckShape = {
+  method?: string | null;
+  reference?: string | null;
+  sourcePaymentId?: string | null;
+  legacyDocumentId?: string | null;
+  balance?: unknown;
+};
+
+/**
+ * W-1649: a check kept whole as credit: CHECK, no source payment row (no allocation took part of it), not a driver's
+ * door advance (`RUN:`), not an imported opening balance. Staff may mark such an advance bounced; once reversed it
+ * IS bounced (the one reader is `isFrozenByBouncedCheck`).
+ */
+export function isBounceableKeptWholeCheck(advance: KeptWholeCheckShape): boolean {
+  return (
+    advance.method === "CHECK" &&
+    !advance.sourcePaymentId &&
+    !advance.legacyDocumentId &&
+    !(advance.reference ?? "").startsWith("RUN:")
+  );
+}
+
 /**
  * W-1473 (trail pick, plan-w1504): is this advance "Frozen: check returned"? Derived from DATA, never by parsing the
  * advance's note. True only when ALL hold:
@@ -139,10 +165,13 @@ export async function isFrozenByBouncedCheck(
       findMany: (args: any) => Promise<any[]>;
     };
   },
-  advance: { reference?: string | null; sourcePaymentId?: string | null },
+  advance: KeptWholeCheckShape,
 ): Promise<boolean> {
   if (!isReversedAdvance(advance) || (advance.reference ?? "").startsWith("RUN:")) return false;
-  if (!advance.sourcePaymentId) return false;
+  // W-1649: a sourceless CHECK advance has no payment row; the only reverser of one is its own bounce (pinned).
+  // The writer's own mark is a reversal: the suffix AND a zero balance (a staff-typed ":REVERSED" reference on a live advance is not one).
+  if (!advance.sourcePaymentId)
+    return isBounceableKeptWholeCheck(advance) && Number(advance.balance ?? 0) === 0;
   const source: { paymentGroupId: string | null; checkStatus: string | null } | null =
     await db.invoicePayment.findFirst({
       where: { id: advance.sourcePaymentId },
@@ -253,13 +282,14 @@ export async function creditAdvanceBalanceInTx(
 export async function reverseAdvanceBalanceInTx(
   tx: any,
   read: { id: string; balance: unknown; reference: string | null },
-  audit: AdvanceAudit,
+  audit: AdvanceReverseAudit,
 ): Promise<number> {
   const before = await lockedBalance(tx, read.id);
   const { count } = await tx.advancePayment.updateMany({
     where: { id: read.id, balance: read.balance, reference: read.reference },
     data: { balance: 0, reference: `${read.reference ?? ""}${REVERSED_SUFFIX}` }, // C3: a null reference stamps ":REVERSED"
   });
-  if (count === 1) await auditAdvance(tx, "customer-credit.reversed", read.id, before, audit);
+  if (count === 1)
+    await auditAdvance(tx, audit.action ?? "customer-credit.reversed", read.id, before, audit);
   return count;
 }

@@ -1,10 +1,19 @@
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import type { PaymentVoidImpact } from "@routeflow/types";
+import { isBounceableKeptWholeCheck, isReversedAdvance } from "../customers/advance-balance-write";
 import { type AfterCommit, withAfterCommit } from "../common/after-commit";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { retryOnTxConflict } from "../common/tx-retry";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { TillUser } from "./counter-payment-guard";
 import {
   KEPT_CREDIT_TX_BUDGET_MS,
+  keptCreditImpact,
+  lockKeptCreditInTx,
   planKeptCredit,
+  planOfKeptCreditSet,
+  readKeptCreditFacts,
+  readKeptCreditSet,
   undoKeptCreditInTx,
   withKeptCreditLock,
   type KeptCreditDeps,
@@ -94,4 +103,89 @@ export async function bounceCheckInTx(
     note: "check bounced",
   });
   return undone && plan ? { bouncedIds: [plan.set.clickedId], ...undone } : null;
+}
+
+/** Refuse an advance that is not a kept-whole check (400), or one already bounced (409). */
+function assertBounceableAdvance(advance: any): void {
+  if (!isBounceableKeptWholeCheck(advance))
+    throw new BadRequestException(
+      "Only a check kept whole as credit can be marked bounced here. A check that paid invoices is marked bounced on its payment.",
+    );
+  if (isReversedAdvance(advance))
+    throw new ConflictException({
+      code: API_ERROR_CODES.ADVANCE_REVERSED,
+      message:
+        "This credit was already removed (the check was marked bounced). Nothing was changed.",
+    });
+}
+
+/** The advance of customer `customerId`, or 404 (another customer's or another business's id is the same 404). */
+async function loadAdvanceOf(prisma: PrismaService, customerId: string, advanceId: string) {
+  const advance = await prisma.forTenant().advancePayment.findFirst({
+    where: { id: advanceId, customerId },
+  });
+  if (!advance) throw new NotFoundException("Advance payment not found");
+  return advance;
+}
+
+/**
+ * W-1649: mark a check kept whole as credit (an advance with no source payment row) bounced. The same undo as a
+ * bounced payment row (`undoKeptCreditInTx`, reason SOURCE_BOUNCED), rooted at the advance: the same customer lock, the
+ * same retry and budget. No fee line (it has no invoice; staff add the fee by hand).
+ */
+export async function runAdvanceBounce(
+  prisma: PrismaService,
+  deps: CheckBounceDeps,
+  args: { customerId: string; advanceId: string; by: TillUser; tz: string | null },
+): Promise<KeptCreditUndoResult & { reopenedInvoiceCount: number }> {
+  assertBounceableAdvance(await loadAdvanceOf(prisma, args.customerId, args.advanceId));
+  return withKeptCreditLock(args.customerId, async () => {
+    const set = await readKeptCreditSet(prisma.forTenant(), { advanceId: args.advanceId });
+    if (!set) throw new NotFoundException("Advance payment not found");
+    const plan = await planOfKeptCreditSet(prisma, set, args.by);
+    return retryOnTxConflict(`advance bounce ${args.advanceId}`, () =>
+      withAfterCommit(
+        prisma,
+        async (tx, after) => {
+          await lockKeptCreditInTx(tx, plan);
+          assertBounceableAdvance(
+            await tx.advancePayment.findUnique({ where: { id: args.advanceId } }),
+          );
+          const done = await undoKeptCreditInTx(deps, tx, after, plan, {
+            by: args.by,
+            now: new Date(),
+            tz: args.tz,
+            reason: "SOURCE_BOUNCED",
+            door: "bounce",
+            note: "check bounced",
+          });
+          const voided = done?.voidedUseIds ?? [];
+          const reopened: Array<{ invoiceId: string }> = voided.length
+            ? await tx.invoicePayment.findMany({
+                where: { id: { in: voided } },
+                select: { invoiceId: true },
+              })
+            : [];
+          return {
+            ...(done as KeptCreditUndoResult),
+            reopenedInvoiceCount: new Set(reopened.map((r) => r.invoiceId)).size,
+          };
+        },
+        { timeout: KEPT_CREDIT_TX_BUDGET_MS },
+      ),
+    );
+  });
+}
+
+/** `GET .../bounce-impact`: what marking this check bounced would reopen. Read-only. */
+export async function getAdvanceBounceImpact(
+  prisma: PrismaService,
+  customerId: string,
+  advanceId: string,
+): Promise<PaymentVoidImpact> {
+  const db = prisma.forTenant();
+  assertBounceableAdvance(await loadAdvanceOf(prisma, customerId, advanceId));
+  const set = await readKeptCreditSet(db, { advanceId });
+  if (!set) throw new NotFoundException("Advance payment not found");
+  return keptCreditImpact(await readKeptCreditFacts(db, set), "PAID");
 }

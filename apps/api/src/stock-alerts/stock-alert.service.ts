@@ -85,9 +85,8 @@ export class StockAlertService {
   /**
    * Restock fire. For each (deduped) product: if current on-hand > 0, send
    * exactly one push per PENDING alert, then flip it PENDING → NOTIFIED.
-   * A push failure is swallowed per-alert and the entry is STILL cleared
-   * ("fires exactly one notification and clears the entry" — a broken push
-   * channel must not turn into an infinite re-fire loop).
+   * A push failure is swallowed per-alert and the entry is re-armed to PENDING (B115), so the
+   * buyer is told on the next restock instead of losing the alert.
    */
   async fireForProducts(productIds: string[]): Promise<{ notified: number }> {
     const unique = [...new Set(productIds)];
@@ -163,9 +162,14 @@ export class StockAlertService {
             { type: "STOCK_ALERT", productId: product.id },
           );
         } catch {
-          // The entry is already claimed/cleared, so a broken push channel
-          // can't turn into an infinite re-fire loop.
-          this.logger.warn(`Stock-alert push failed for alert ${alert.id} (entry still cleared)`);
+          // B115: a push that never went out must not consume the buyer's alert. Hand it back; it re-fires
+          // on the next restock (not in a loop: this call has already moved past it).
+          this.logger.warn(`Stock-alert push failed for alert ${alert.id} (re-armed)`);
+          await this.prisma.forTenant().stockAlert.updateMany({
+            where: { id: alert.id, status: StockAlertStatus.NOTIFIED },
+            data: { status: StockAlertStatus.PENDING, notifiedAt: null },
+          });
+          continue;
         }
         notified += 1;
       }

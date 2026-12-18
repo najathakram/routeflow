@@ -13,6 +13,7 @@
 - `apps/api/src/common/barcode-bcid.ts`: `type BwipBcid`, `hasValidGs1CheckDigit(code)`, `bcidFor(symbology, code)`
 - `apps/api/src/common/barcode-normalize.ts`: `* from @routeflow/scanning`
 - `apps/api/src/common/barcode-symbology.ts`: `* from @routeflow/scanning`
+- `apps/api/src/common/batched-delete.ts`: `deleteInBatches(findIds, deleteIds)`, `forEachTenantSafely(tenants, fn, onError)`
 - `apps/api/src/common/brand-host.ts`: `brandHost(origin)`
 - `apps/api/src/common/brand.ts`: `interface ApiBrand`, `loadBrand(path)`, `BRAND`
 - `apps/api/src/common/calendar-date.ts`: `parseCalendarDay(value)`, `startOfLocalDay(day, timeZone?)`, `localInstantWindow(fromDay, toDay, timeZone?)`, `type PeriodRange`, `interface TenantPeriod`, `tenantPeriod(range, zone, now)`, `calendarDayRange(from?, to?)`, `calendarDateFromIso(iso)`, `isoFromCalendarDate(calendarDate)`, `calendarDayBounds(timeZone, now)`, `startOfCalendarDay(date, timeZone?)`, `tenantTodayDay(zone, now)`, `collectedDayOf(value, zone)`, `settleDayOf(paidAt, collected, zone)`, `daysLateOn(tenantDay, dueDate)`, `signedDaysAfter(tenantDay, dueDate)`, `calendarStampFromInput(raw)`, `calendarFieldStamp(raw, field)`, `issueDateStamp(raw)`, `endOfCalendarDay(date, timeZone?)`, `isOverdue(dueDate, now, timeZone?)`, `overdueCutoff(now, timeZone?)`, `addCalendarDays(date, days)`
@@ -45,7 +46,7 @@
 - `apps/api/src/common/is-tax-rate-fraction.validator.ts`: `isTaxRateFraction(value)`, `IsTaxRateFraction(validationOptions?)`
 - `apps/api/src/common/is-tenant-time-zone.validator.ts`: `IsTenantTimeZone(options?)`
 - `apps/api/src/common/is-whole-cents.validator.ts`: `IsWholeCents(validationOptions?)`
-- `apps/api/src/common/landed-cost-true-up.ts`: `landedCostTrueUp(db, {…})`
+- `apps/api/src/common/landed-cost-true-up.ts`: `landedCostTrueUp(db, {…})`, `tobaccoPurchaseCharges(db, {…})`
 - `apps/api/src/common/line-ambiguity-warn.ts`: `LINE_GUARD_SITES`, `type LineGuardSite`, `interface RawPackLine`, `warnLineAmbiguity(site, raw, ctx)`, `lineGuardCtx(prisma, user?, site?)`
 - `apps/api/src/common/line-pack-factors.ts`: `type PackFactor`, `interface PackLine`, `needsPackResolution(li)`, `resolvePackFactors(args)`
 - `apps/api/src/common/local-db-bypass-urls.ts`: `NON_LOCAL_DB_URLS`

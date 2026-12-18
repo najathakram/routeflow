@@ -273,6 +273,79 @@ test("W-1816: an unknown login is refused before the browser starts", async () =
   );
 });
 
+// W-2348: a persona row signs in as its own seeded user (password read from the seed by const name); other rows keep the admin
+const personaRun = async (rows, deps = {}) => {
+  const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
+  delete process.env.BETA_LOGIN_TENANT;
+  const logins = [];
+  let contexts = 0;
+  const ch = {
+    launch: async () => ({
+      close: async () => {},
+      newContext: async () => {
+        const id = ++contexts;
+        return {
+          close: async () => {},
+          newPage: async () => {
+            const v = {};
+            const loc = (k) => ({
+              fill: async (x) => (v[k] = x),
+              click: async () => logins.push({ ctx: id, ...v }),
+            });
+            return {
+              on: () => {},
+              goto: async () => {},
+              screenshot: async () => {},
+              getByLabel: loc,
+              getByPlaceholder: loc,
+              getByRole: loc,
+              waitForURL: async () => {},
+            };
+          },
+        };
+      },
+    }),
+  };
+  const spec = {
+    rows,
+    outDir,
+    baseUrl: "http://localhost:3001",
+    slug: "e2e-routeflow",
+    user: USER,
+    pass: PASS,
+  };
+  const r = await run(spec, { chromium: ch, readSeedConst: (n) => `pw-of-${n}`, ...deps });
+  return { r, logins };
+};
+test("W-2348: a persona row signs in as its own user and password; the admin session is never reused", async () => {
+  const { r, logins } = await personaRun([
+    { name: "po", path: "/x", steps: [], login: "pricingOff" },
+    { name: "plain", path: "/x", steps: [] },
+  ]);
+  assert.equal(r.failed, 0);
+  const u = (l) => [l["Workspace ID"], l["Username or email"], l["Enter your password"]];
+  assert.equal(logins.length, 6);
+  for (const l of logins.slice(0, 3))
+    assert.deepEqual(u(l), ["e2e-routeflow", "e2e_pricing_off", "pw-of-PRICING_OFF_PASSWORD"]);
+  for (const l of logins.slice(3)) assert.deepEqual(u(l), ["e2e-routeflow", USER, PASS]);
+  assert.equal(new Set(logins.map((l) => l.ctx)).size, 6); // one fresh context per row and width
+});
+test("W-2348: the persona password is not read for rows that do not use it; a missing const refuses before the browser", async () => {
+  let reads = 0;
+  await personaRun([{ name: "pd", path: "/x", steps: [], login: "pastdue" }], {
+    readSeedConst: () => reads++,
+  });
+  assert.equal(reads, 0);
+  await assert.rejects(
+    personaRun([{ name: "po", path: "/x", steps: [], login: "pricingOff" }], {
+      readSeedConst: (n) => {
+        throw new Error(`seed const ${n} missing`);
+      },
+    }),
+    /PRICING_OFF_PASSWORD missing/,
+  );
+});
+
 // A page that records its listeners; goto fires the scripted events, as the browser would.
 const evPage = (events) => {
   const h = {};

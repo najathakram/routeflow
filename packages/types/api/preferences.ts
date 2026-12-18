@@ -7,6 +7,8 @@ import { LIST_SCREEN_IDS, listPrefKey } from "./list-screens";
  */
 export const PREF = {
   lowStockDigestEnabled: "lowStockDigestEnabled",
+  /** W-2349: opt-out of the daily invoices-due email ("false" = off, absent = on). Read by the api's due-alert service. */
+  invoiceDueDigestEnabled: "invoiceDueDigestEnabled",
   pushEnabled: "pushEnabled",
   staffOrderEmail: "staffOrderEmail",
   staffBuyerChangeEmail: "staffBuyerChangeEmail",
@@ -25,6 +27,9 @@ export const PREF = {
   invoicesPageSize: "list.invoices.pageSize",
   /** W-2143: the invoice list's last sort, "<column>:<asc|desc>" (the column is one the list can sort by). */
   invoicesSort: "list.invoices.sort",
+  /** W-2344: the Products view, "grid" or "table"; the Suppliers view, "list" or "grid". */
+  productsView: "list.products.view",
+  suppliersView: "list.suppliers.view",
   /** IF-9b PR 2: Products (10, 20, 50, 100, 200) and a customer's invoice history (10, 20, 50, 100). */
   productsPageSize: "list.products.pageSize",
   customerInvoicesPageSize: "list.customerInvoices.pageSize",
@@ -34,6 +39,7 @@ type ListPrefKey = `list.${(typeof LIST_SCREEN_IDS)[number]}`;
 
 export const PREFERENCE_KEYS = [
   PREF.lowStockDigestEnabled,
+  PREF.invoiceDueDigestEnabled,
   PREF.pushEnabled,
   PREF.staffOrderEmail,
   PREF.staffBuyerChangeEmail,
@@ -45,6 +51,8 @@ export const PREFERENCE_KEYS = [
   PREF.customersPageSize,
   PREF.invoicesPageSize,
   PREF.invoicesSort,
+  PREF.productsView,
+  PREF.suppliersView,
   PREF.productsPageSize,
   PREF.customerInvoicesPageSize,
   /** W-1374 P-61c: `list.<screenId>` holds that list's JSON `ListPrefV1` (checkListPrefWrite), one key per kit screen. */
