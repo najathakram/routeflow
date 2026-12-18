@@ -81,7 +81,7 @@ import {
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
-  paymentMethodLabel,
+  paymentSourceLabel,
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
 import { useMarginConfig } from "@/lib/api/margin";
@@ -3587,7 +3587,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                           </span>
                         </div>
                         <p className="mt-0.5 text-xs text-navy/70">
-                          {paymentMethodLabel(ap.method)}
+                          {paymentSourceLabel(ap.method, ap.paidOnline)}
                           {ap.reference ? ` \u00b7 ${ap.reference}` : ""} {"\u00b7"}{" "}
                           {fmtDate(ap.createdAt)}
                         </p>

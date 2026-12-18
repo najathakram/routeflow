@@ -127,7 +127,7 @@ import { AdjustPricesPanel } from "./AdjustPricesPanel";
 import { BarEditLink } from "./_components/BarEditLink";
 import {
   PAYMENT_METHOD_COLORS,
-  paymentMethodLabel,
+  paymentSourceLabel,
   type AnyPaymentMethod,
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
@@ -214,8 +214,6 @@ function creditNoteOf(pmt: InvoicePayment): PaymentCreditNoteInfo | null {
   const withCn = pmt as unknown as { creditNote?: PaymentCreditNoteInfo | null };
   return withCn.creditNote ?? null;
 }
-
-const methodLabel = paymentMethodLabel;
 
 function methodBadgeClass(method: string) {
   return PAYMENT_METHOD_COLORS[method as AnyPaymentMethod] ?? "bg-gray-100 text-gray-600";
@@ -2417,7 +2415,7 @@ export default function InvoiceDetailPage() {
                               methodBadgeClass(pmt.method),
                             )}
                           >
-                            {methodLabel(pmt.method)}
+                            {paymentSourceLabel(pmt.method, pmt.paidOnline)}
                           </span>
                           {pmt.status === "DRAFT" && <DraftPaymentBadge />}
                           {checkStatusForRow && <CheckStatusBadge status={checkStatusForRow} />}

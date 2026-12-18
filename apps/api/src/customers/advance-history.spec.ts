@@ -92,6 +92,7 @@ describe("B1397: the advance history lists every advance with an available flag"
         refunds: [],
         checkBounced: false,
         bounceable: false,
+        paidOnline: false,
       },
     ]);
   });
@@ -160,6 +161,7 @@ describe("B1397: the advance history lists every advance with an available flag"
         refunds: [],
         checkBounced: false,
         bounceable: false,
+        paidOnline: false,
       },
     ]);
   });
