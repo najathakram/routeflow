@@ -38,9 +38,11 @@
 - `apps/web/app/(dashboard)/customers/[id]/CustomerInvoiceUnitControl.tsx`: `CustomerInvoiceUnitControl({…})`
 - `apps/web/app/(dashboard)/customers/[id]/StandingOrderModal.tsx`: `interface StandingOrderModalProps`, `StandingOrderModal({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/AssignedRoutesCard.tsx`: `AssignedRoutesCard({…})`
+- `apps/web/app/(dashboard)/customers/[id]/_components/BounceAdvanceAction.tsx`: `AdvanceRowActions({…})`, `BounceAdvanceAction({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerInvoiceHistory.tsx`: `CustomerInvoiceHistory({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx`: `CustomerMoneyOverview({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerToCollectChip.tsx`: `CustomerToCollectChip({…})`
+- `apps/web/app/(dashboard)/customers/[id]/_components/FormFieldLabel.tsx`: `FormFieldLabel({…})`
 - `apps/web/app/(dashboard)/customers/[id]/credit-limit-panel.tsx`: `interface CreditLimitPanelProps`, `CreditLimitPanel({…})`
 - `apps/web/app/(dashboard)/customers/[id]/customer-header-actions.tsx`: `CustomerHeaderActions({…})`
 - `apps/web/app/(dashboard)/customers/[id]/customer-oversell-override.tsx`: `OVERRIDE_COPY`, `CustomerOversellOverride({…})`
