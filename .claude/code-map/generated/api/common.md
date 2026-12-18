@@ -13,6 +13,7 @@
 - `apps/api/src/common/barcode-bcid.ts`: `type BwipBcid`, `hasValidGs1CheckDigit(code)`, `bcidFor(symbology, code)`
 - `apps/api/src/common/barcode-normalize.ts`: `* from @routeflow/scanning`
 - `apps/api/src/common/barcode-symbology.ts`: `* from @routeflow/scanning`
+- `apps/api/src/common/batched-delete.ts`: `deleteInBatches(findIds, deleteIds)`, `forEachTenantSafely(tenants, fn, onError)`
 - `apps/api/src/common/brand-host.ts`: `brandHost(origin)`
 - `apps/api/src/common/brand.ts`: `interface ApiBrand`, `loadBrand(path)`, `BRAND`
 - `apps/api/src/common/calendar-date.ts`: `parseCalendarDay(value)`, `startOfLocalDay(day, timeZone?)`, `localInstantWindow(fromDay, toDay, timeZone?)`, `type PeriodRange`, `interface TenantPeriod`, `tenantPeriod(range, zone, now)`, `calendarDayRange(from?, to?)`, `calendarDateFromIso(iso)`, `isoFromCalendarDate(calendarDate)`, `calendarDayBounds(timeZone, now)`, `startOfCalendarDay(date, timeZone?)`, `tenantTodayDay(zone, now)`, `collectedDayOf(value, zone)`, `settleDayOf(paidAt, collected, zone)`, `daysLateOn(tenantDay, dueDate)`, `signedDaysAfter(tenantDay, dueDate)`, `calendarStampFromInput(raw)`, `calendarFieldStamp(raw, field)`, `issueDateStamp(raw)`, `endOfCalendarDay(date, timeZone?)`, `isOverdue(dueDate, now, timeZone?)`, `overdueCutoff(now, timeZone?)`, `addCalendarDays(date, days)`

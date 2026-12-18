@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4332 files in 138 modules.
+4334 files in 138 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -17,7 +17,7 @@
 - api `apps/api/src/buyer/`: 53 files, [buyer](api/buyer.md)
 - api `apps/api/src/catalog-copy/`: 5 files, [catalog-copy](api/catalog-copy.md)
 - api `apps/api/src/collections/`: 12 files, [collections](api/collections.md)
-- api `apps/api/src/common/`: 109 files, [common](api/common.md)
+- api `apps/api/src/common/`: 110 files, [common](api/common.md)
 - api `apps/api/src/config/`: 2 files, [config](api/config.md)
 - api `apps/api/src/credit-notes/`: 22 files, [credit-notes](api/credit-notes.md)
 - api `apps/api/src/crm/`: 12 files, [crm](api/crm.md)
@@ -25,7 +25,7 @@
 - api `apps/api/src/demo-booking/`: 7 files, [demo-booking](api/demo-booking.md)
 - api `apps/api/src/documents/`: 9 files, [documents](api/documents.md)
 - api `apps/api/src/drafts/`: 4 files, [drafts](api/drafts.md)
-- api `apps/api/src/drivers/`: 8 files, [drivers](api/drivers.md)
+- api `apps/api/src/drivers/`: 9 files, [drivers](api/drivers.md)
 - api `apps/api/src/email/`: 22 files, [email](api/email.md)
 - api `apps/api/src/estimates/`: 7 files, [estimates](api/estimates.md)
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
