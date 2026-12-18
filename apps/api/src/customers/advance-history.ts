@@ -14,10 +14,10 @@ import {
  * SA-1552 PR5: each row also carries `refunds`, one line per refund of that advance (owner Q4).
  */
 
-// Empty means no key: a card with no uses reads exactly as it did (the web defaults both to nothing).
+// With `uses: true` every row carries both keys (a shape that depends on the data is a trap for readers).
 const usesFields = (rows: Parameters<typeof toCreditUseLines>[0]) => {
   const { lines, more } = toCreditUseLines(rows);
-  return lines.length ? { uses: lines, usesMore: more } : {};
+  return { uses: lines, usesMore: more };
 };
 
 export async function loadAdvanceHistory(
