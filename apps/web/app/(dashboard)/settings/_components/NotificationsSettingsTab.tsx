@@ -15,7 +15,9 @@ import {
 } from "@routeflow/ui/web";
 import { isAccountAdmin } from "@/lib/auth";
 import { useAuth } from "@/lib/auth-context";
+import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 import { LowStockDigestToggle } from "./LowStockDigestToggle";
+import { DueDigestToggle } from "./DueDigestToggle";
 import { StaffOrderEmailCard } from "./StaffOrderEmailCard";
 import { InvoiceCopyCard } from "./InvoiceCopyCard";
 import { useNotificationsStatus, useSendTestNotification } from "@/lib/api/notifications";
@@ -87,6 +89,10 @@ export function NotificationsSettingsTab() {
   const isAdmin = isAccountAdmin(user);
   // Owner 10-07 OK-6: operators receive the low-stock digest too (low-stock-digest.service.ts), so they get its opt-out.
   const getsLowStockDigest = isAdmin || user?.role === "OPERATOR";
+  // W-2349: the invoices-due email goes to active admins and to operators who keep the Finance group (due-alert.service.ts recipients()).
+  const { denied: deniedGroups, pending: permsPending } = useDeniedGroupsState();
+  const getsDueDigest =
+    isAdmin || (user?.role === "OPERATOR" && !permsPending && !deniedGroups.includes("FINANCE"));
   const { data, isLoading, isError, refetch } = useMessagingConfig();
   const { sender } = useEmailSender(isAdmin);
 
@@ -162,6 +168,8 @@ export function NotificationsSettingsTab() {
       <InvoiceCopyCard />
 
       {getsLowStockDigest && <LowStockDigestToggle />}
+
+      {getsDueDigest && <DueDigestToggle />}
 
       <PushStatusCard />
 
