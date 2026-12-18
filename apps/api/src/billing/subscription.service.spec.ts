@@ -51,13 +51,16 @@ const DEFS = [
   },
 ];
 
-function makeService(usage: {
-  SEATS: number;
-  ROUTES: number;
-  SCANS: number;
-  MSGS: number;
-  CUSTOMERS?: number;
-}) {
+function makeService(
+  usage: {
+    SEATS: number;
+    ROUTES: number;
+    SCANS: number;
+    MSGS: number;
+    CUSTOMERS?: number;
+  },
+  defs: typeof DEFS = DEFS,
+) {
   const readings = (["SEATS", "ROUTES", "SCANS", "MSGS", "CUSTOMERS"] as const).map((m) => ({
     meter: m,
     used: usage[m] ?? 0,
@@ -67,7 +70,7 @@ function makeService(usage: {
   }));
   const meters = { readAll: jest.fn().mockResolvedValue(readings) } as any;
   const catalog = {
-    getPublishedCatalog: jest.fn().mockResolvedValue({ definitions: DEFS, addonSkus: [] }),
+    getPublishedCatalog: jest.fn().mockResolvedValue({ definitions: defs, addonSkus: [] }),
   } as any;
   const entitlements = {
     resolve: jest.fn().mockResolvedValue({ planKey: "STARTER", addons: [] }),
@@ -112,6 +115,17 @@ describe("SubscriptionService.getRecommendation", () => {
     expect(starter.over).toMatchObject({ seats: 0, routes: 0, scans: 0, msgs: 0 });
     expect(r.recommendedPlanKey).toBe("STARTER");
     expect(r.usage.seats).toBe(40); // the live team count still shows, with no limit
+  });
+
+  it("getRecommendation never recommends an invite-only plan: LITE and STARTER both $99, 0 messages, 50 customers -> STARTER", async () => {
+    const lite = { ...DEFS[0], planKey: "LITE", name: "Lite", monthlyPrice: 99, sortOrder: 0 };
+    const starter = { ...DEFS[0], monthlyPrice: 99, sortOrder: 1 };
+    const r = await makeService({ SEATS: 1, ROUTES: 1, SCANS: 0, MSGS: 0, CUSTOMERS: 50 }, [
+      lite,
+      starter,
+      ...DEFS.slice(1),
+    ]).getRecommendation("t1");
+    expect(r.recommendedPlanKey).toBe("STARTER");
   });
 
   it("treats unlimited (null) caps as always-fitting and lands on Enterprise for huge usage", async () => {
