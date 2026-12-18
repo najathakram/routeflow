@@ -485,6 +485,10 @@ export const API_ERROR_CODES = {
   ADVANCE_NOT_AVAILABLE: "ADVANCE_NOT_AVAILABLE",
   /** W-1556: an advance changed between the read and the write (reversed, or drawn below the amount); nothing was applied (customers). 409. */
   ADVANCE_BALANCE_CHANGED: "ADVANCE_BALANCE_CHANGED",
+  /** W-1491 P3: a bulk match row would apply less than the preview showed (a draft or pending payment landed); nothing was applied (customers). 409. */
+  ADVANCE_APPLY_SHORT: "ADVANCE_APPLY_SHORT",
+  /** W-1491 P3: a bulk match row's invoice is in dispute; nothing was applied (customers). 409. */
+  MATCH_INVOICE_DISPUTED: "MATCH_INVOICE_DISPUTED",
   /** W-1556: money cannot be returned to a reversed (:REVERSED) advance; nothing was changed (invoices, credit notes). 409. */
   ADVANCE_REVERSED: "ADVANCE_REVERSED",
   /** B1385: a DRAFT payment cannot carry a leftover; it would become spendable credit (invoices). 400. */

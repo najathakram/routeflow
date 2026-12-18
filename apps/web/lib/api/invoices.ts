@@ -769,7 +769,14 @@ export function useApplyAdvanceToInvoice() {
   return useMutation<
     Invoice & { appliedAmount: number },
     Error,
-    { customerId: string; advancePaymentId: string; invoiceId: string; amount?: number }
+    {
+      customerId: string;
+      advancePaymentId: string;
+      invoiceId: string;
+      amount?: number;
+      /** W-1491 D11: the invoice balance the screen showed; the server refuses a changed balance. */
+      seenBalance?: number;
+    }
   >({
     mutationFn: ({ customerId, advancePaymentId, ...data }) =>
       apiClient

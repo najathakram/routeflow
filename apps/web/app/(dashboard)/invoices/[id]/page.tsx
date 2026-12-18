@@ -519,12 +519,15 @@ function ApplyAdvanceModal({
   customerId,
   invoiceId,
   invoiceNumber,
+  balanceDue,
 }: {
   isOpen: boolean;
   onClose: () => void;
   customerId: string;
   invoiceId: string;
   invoiceNumber: string;
+  /** The balance the page shows: sent back as `seenBalance`, so a resend after a change is refused (W-1491 D11). */
+  balanceDue: number;
 }) {
   const { toast } = useToast();
   const { data, isLoading } = useCustomerAdvancePayments(customerId);
@@ -544,7 +547,7 @@ function ApplyAdvanceModal({
       return;
     }
     applyAdvance.mutate(
-      { customerId, advancePaymentId, invoiceId },
+      { customerId, advancePaymentId, invoiceId, seenBalance: balanceDue },
       {
         onSuccess: (updated) => {
           toast({
@@ -2606,6 +2609,7 @@ export default function InvoiceDetailPage() {
           customerId={invoice.customerId}
           invoiceId={invoice.id}
           invoiceNumber={invoice.invoiceNumber}
+          balanceDue={balanceDue}
         />
       )}
 

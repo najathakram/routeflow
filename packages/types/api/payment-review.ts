@@ -55,3 +55,53 @@ export interface PaymentReviewFilters {
   customerId?: string;
   imported?: boolean;
 }
+
+// ─── W-1491 P3: use unused advances on invoices (D9, D10) ─────────────────────────────────────────────
+
+/** Rows per apply, and advances per preview: a named constant, never a literal at a call site. */
+export const MAX_MATCH_ROWS = 100;
+
+/** Why an invoice was left out of a preview. */
+export type MatchLeftOutReason = "UNCONFIRMED" | "IN_DISPUTE";
+
+/** One advance placed on one invoice. The apply sends all four fields back; `seenBalance` is the balance before it. */
+export interface MatchRow {
+  advanceId: string;
+  invoiceId: string;
+  invoiceNumber: string;
+  amount: number;
+  seenBalance: number;
+}
+
+export interface MatchCustomerPreview {
+  customerId: string;
+  customerName: string;
+  rows: MatchRow[];
+  leftOut: { invoiceId: string; invoiceNumber: string; reason: MatchLeftOutReason }[];
+  /** Invoice numbers of this customer's unsent or draft invoices: the advance may be a deposit for one. */
+  maybeDepositFor: string[];
+  /** False when `maybeDepositFor` is not empty. Never ticked across customers. */
+  selected: boolean;
+}
+
+export interface MatchPreview {
+  customers: MatchCustomerPreview[];
+  /** Advances asked for that are not offered (unknown, empty, not confirmed money, or their customer owes nothing). */
+  skipped: { advanceId: string; code: string }[];
+}
+
+export type MatchOutcome = "APPLIED" | "CHANGED" | "NOT_APPLIED";
+
+export interface MatchRowResult {
+  advanceId: string;
+  invoiceId: string;
+  outcome: MatchOutcome;
+  /** The server's applied amount when APPLIED, else the coded refusal. */
+  appliedAmount?: number;
+  code?: string;
+  message?: string;
+}
+
+export interface MatchApplyResult {
+  results: MatchRowResult[];
+}

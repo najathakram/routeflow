@@ -38,6 +38,8 @@ export interface PaymentPreviewPlan {
   unconfirmed: PaymentPreviewUnconfirmed[];
   /** Post-delivery drafts not yet sent (W-2158): listed, never allocated; "Mark sent and pay" sends them first. */
   unsent?: PaymentPreviewUnsent[];
+  /** W-1491 P3: the customer's other drafts (kind OTHER_DRAFT), listed beside `unsent`, never allocated. */
+  drafts?: PaymentPreviewUnsent[];
 }
 
 export interface PaymentPreviewUnsent {

@@ -136,6 +136,14 @@ describe("invoices/[id]: Apply advance failure shows one fixed-copy toast (W-194
     expect(mockGlobalToast).not.toHaveBeenCalled();
   });
 
+  it("T23 (W-1491 P3): Apply advance sends the balance it showed as seenBalance [body {invoiceId} only]", async () => {
+    await failApply(refusal(500, {}));
+    expect(mockPost).toHaveBeenCalledWith(
+      "/customers/c1/advance-payments/adv-1234567890/apply",
+      expect.objectContaining({ invoiceId: "inv-1", seenBalance: 35 }),
+    );
+  });
+
   it("a generic 500: the generic fixed line, never the server text, one toast", async () => {
     const toasts = await failApply(refusal(500, { message: "RAW server text" }));
     expect(toasts).toHaveLength(1);
