@@ -6,7 +6,7 @@
  * non-spec, outside `/testing/`), and each file calls its collections helper at least once per delete line. A NEW delete
  * site fails here until it is listed and calls a helper. (Scripts are follow-up F1.)
  *
- * Runs in the repo-truth lane (`jest -c jest.repo-truth.config.js`).
+ * Runs in the default unit lane; it reads only the api source tree.
  */
 import * as fs from "fs";
 import * as path from "path";
