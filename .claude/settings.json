@@ -111,7 +111,8 @@
       {
         "matcher": "Bash|PowerShell",
         "hooks": [
-          { "type": "command", "command": "node .claude/hooks/npm-ci-guard.mjs", "timeout": 5 }
+          { "type": "command", "command": "node .claude/hooks/npm-ci-guard.mjs", "timeout": 5 },
+          { "type": "command", "command": "node .claude/hooks/shell-write-guard.mjs", "timeout": 5 }
         ]
       }
     ],

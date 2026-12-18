@@ -7,7 +7,7 @@
 - `apps/web/lib/admin-api.ts`: `superAdminClient`
 - `apps/web/lib/after-menu-closes.ts`: `afterMenuCloses(fn)`
 - `apps/web/lib/ai-paused.ts`: `aiResetDay(iso?)`
-- `apps/web/lib/api-client.ts`: `apiClient`, `registerPlanGateListener(fn)`
+- `apps/web/lib/api-client.ts`: `apiClient`, `isOperatorSurface()`, `registerPlanGateListener(fn)`
 - `apps/web/lib/app-route-paths.mjs`: `NEXT_HELPERS`, `assertNextHelpers(mods)`, `APP_DIR`, `listAppRoutes(appDir, readdir, readSource)`, `placeStays(routes)`
 - `apps/web/lib/ar-aging-rows.ts`: `interface ArAgingCustomerRow`, `agingCustomerRows(list?)`, `agingColumnLabel(c)`, `agingCaption(intervalDays)`, `deliveredLine(amount, count, fmt)`, `toCollectLookup(list?)`, `depositOverdueLine(summary, fmt)`
 - `apps/web/lib/armed-enter.ts`: `useArmedEnter(key)`
@@ -131,7 +131,7 @@
 - `apps/web/lib/handoff.ts`: `interface HandoffDeps`, `type HandoffOutcome`, `runHandoff(d)`
 - `apps/web/lib/handover-stamp.ts`: `interface HandOverSoldBy`, `interface HandOverStampSource`, `seesHandOverStamp(role)`, `handOverStampName(order)`, `handOverStampLine(order, timeZone?)`, `isHandedOver(order)`
 - `apps/web/lib/image-focal.ts`: `interface FocalPoint`, `CENTER_FOCAL`, `parseFocalPoint(urlOrKey)`, `focalToObjectPosition(focal)`, `objectPositionForUrl(urlOrKey)`
-- `apps/web/lib/impersonation.ts`: `interface ImpersonationState`, `getImpersonation()`, `setImpersonation(token, slug, username?, sourceTenantId?)`, `clearImpersonation()`, `exitImpersonationTarget()`, `exitImpersonation()`, `subscribeImpersonation(onChange)`
+- `apps/web/lib/impersonation.ts`: `isImpersonationExpiring()`, `interface ImpersonationState`, `getImpersonation()`, `setImpersonation(token, slug, username?, sourceTenantId?)`, `clearImpersonation()`, `exitImpersonationTarget()`, `exitImpersonation()`, `endImpersonationSession()`, `IMPERSONATION_EXPIRED_URL`, `expireImpersonation()`, `subscribeImpersonation(onChange)`
 - `apps/web/lib/import-job-copy.ts`: `IMPORT_FAMILY_PRICING_ON_COPY`, `IMPORT_FAMILY_TOO_MANY_ROWS_COPY`, `IMPORT_JOB_FALLBACK_COPY`, `IMPORT_LOST_CONTACT_COPY`, `IMPORT_REFUSAL_COPY`, `importRefusalCopy(code)`, `importJobErrorCopy(code)`
 - `apps/web/lib/import-skipped-columns-copy.ts`: `IMPORT_REQUIREMENT_NEXT_STEP`, `IMPORT_SKIPPED_COLUMNS_TOAST`, `interface SkippedColumnsNotice`, `skippedColumnsNotice(skipped, done)`
 - `apps/web/lib/in-shell.ts`: `SHELL_ATTR`, `SHELL_MARK_SCRIPT`, `isInShell()`

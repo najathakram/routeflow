@@ -28,3 +28,24 @@ export async function landedCostTrueUp(
   });
   return sumSignedMoney(rows.map((r) => Number(r.toCogs)));
 }
+
+/**
+ * W-1483 PR A (SA decision 2026-12-14, owner D2): the freight and duty posted in a window against tobacco products,
+ * signed (a void is a negative row), as `{ productId, effectiveAt, allocated }`. A charge counts in the month it was
+ * posted, so a filed month never moves. Every costing mode counts it (`allocated`, not the stock/COGS split). One read
+ * per report: callers group the rows by product (report) or by month (chart).
+ */
+export async function tobaccoPurchaseCharges(
+  db: ReturnType<PrismaService["forTenant"]>,
+  { from, to }: { from: Date; to: Date },
+): Promise<{ productId: string; effectiveAt: Date; allocated: number }[]> {
+  const rows = await db.purchaseOrderChargePosting.findMany({
+    where: { effectiveAt: { gte: from, lte: to }, product: { isTobacco: true } },
+    select: { productId: true, effectiveAt: true, allocated: true },
+  });
+  return rows.map((r) => ({
+    productId: r.productId,
+    effectiveAt: r.effectiveAt,
+    allocated: Number(r.allocated),
+  }));
+}
