@@ -6,7 +6,13 @@ import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs"
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BETA_LOGINS, BETA_WIDTHS } from "./config.mjs";
-import { assertLocalBase, assertLogin, loginTenant, setupError } from "./capture.mjs";
+import {
+  assertLocalBase,
+  assertLogin,
+  loginTenant,
+  readSeedConst,
+  setupError,
+} from "./capture.mjs";
 import { createCollector } from "./flow.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -18,14 +24,20 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
   const defaultWorkspace = loginTenant({
     BETA_LOGIN_TENANT: process.env.BETA_LOGIN_TENANT || slug,
   });
-  // W-1816: a row's "login" picks its own workspace (still an approved test tenant); every row is approved before the browser starts
-  const workspaceOf = (row) => {
-    if (row.login === undefined) return defaultWorkspace;
+  // W-1816/W-2348: a row's "login" picks its own workspace and, for a persona with a user, its own seeded credentials;
+  // every row is approved (and every persona password read) before the browser starts
+  const readConst = deps.readSeedConst ?? readSeedConst;
+  const sessionOf = (row) => {
+    if (row.login === undefined) return { workspace: defaultWorkspace, user, pass };
     if (!Object.hasOwn(BETA_LOGINS, row.login))
       throw new Error(`row ${row.name}: unknown login ${JSON.stringify(row.login)}`);
-    return loginTenant({ BETA_LOGIN_TENANT: BETA_LOGINS[row.login] });
+    const p = BETA_LOGINS[row.login];
+    const workspace = loginTenant({ BETA_LOGIN_TENANT: p.tenant });
+    return p.user
+      ? { workspace, user: p.user, pass: readConst(p.passConst) }
+      : { workspace, user, pass };
   };
-  const workspaces = rows.map(workspaceOf);
+  const sessions = rows.map(sessionOf);
   const chromium =
     deps.chromium ??
     createRequire(path.join(HERE, "..", "..", "apps", "web", "package.json"))("@playwright/test")
@@ -36,7 +48,7 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
   const browser = await chromium.launch();
   let failed = 0;
   for (const [ri, row] of rows.entries()) {
-    const workspace = workspaces[ri];
+    const { workspace, user, pass } = sessions[ri];
     for (const width of BETA_WIDTHS) {
       const ctx = await browser.newContext({
         baseURL: baseUrl,
