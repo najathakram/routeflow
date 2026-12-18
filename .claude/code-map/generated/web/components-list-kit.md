@@ -12,3 +12,4 @@
 - `apps/web/components/list-kit/switch.ts`: `{ListKitBusinessEntry}`, `type ListKitView`, `resolveListKitView(registry, entry, mapLoading)`, `interface ListKitSwitch`, `useListKitEnabled(screenId)`
 - `apps/web/components/list-kit/useListKit.ts`: `interface ListKitColumn`, `interface ListSort`, `interface ColumnStore`, `useMemoryColumnStore(initialHidden)`, `useServerColumnStore(screenId)`, `interface UseListKitOptions`, `type SaveViewResult`, `type RestoreViewResult`, `interface RemovedView`, `useListKit({…})`, `type ListKit`
 - `apps/web/components/list-kit/useListPageSize.ts`: `interface ListPageSizeState`, `useListPageSize(screen)`
+- `apps/web/components/list-kit/useSavedView.ts`: `useSavedView(key, allowed, fallback)`

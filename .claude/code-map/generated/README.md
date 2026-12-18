@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4334 files in 138 modules.
+4338 files in 138 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -21,7 +21,7 @@
 - api `apps/api/src/config/`: 2 files, [config](api/config.md)
 - api `apps/api/src/credit-notes/`: 22 files, [credit-notes](api/credit-notes.md)
 - api `apps/api/src/crm/`: 12 files, [crm](api/crm.md)
-- api `apps/api/src/customers/`: 64 files, [customers](api/customers.md)
+- api `apps/api/src/customers/`: 65 files, [customers](api/customers.md)
 - api `apps/api/src/demo-booking/`: 7 files, [demo-booking](api/demo-booking.md)
 - api `apps/api/src/documents/`: 9 files, [documents](api/documents.md)
 - api `apps/api/src/drafts/`: 4 files, [drafts](api/drafts.md)
@@ -30,7 +30,7 @@
 - api `apps/api/src/estimates/`: 7 files, [estimates](api/estimates.md)
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 45 files, [import](api/import.md)
-- api `apps/api/src/inventory/`: 73 files, [inventory](api/inventory.md)
+- api `apps/api/src/inventory/`: 74 files, [inventory](api/inventory.md)
 - api `apps/api/src/invoices/`: 206 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 61 files, [legacy-import](api/legacy-import.md)
@@ -56,7 +56,7 @@
 - api `apps/api/src/refunds/`: 8 files, [refunds](api/refunds.md)
 - api `apps/api/src/regulated/`: 33 files, [regulated](api/regulated.md)
 - api `apps/api/src/restrictions-settings/`: 10 files, [restrictions-settings](api/restrictions-settings.md)
-- api `apps/api/src/returns/`: 42 files, [returns](api/returns.md)
+- api `apps/api/src/returns/`: 43 files, [returns](api/returns.md)
 - api `apps/api/src/route-hits/`: 6 files, [route-hits](api/route-hits.md)
 - api `apps/api/src/route-optimization/`: 6 files, [route-optimization](api/route-optimization.md)
 - api `apps/api/src/routes/`: 40 files, [routes](api/routes.md)
@@ -105,7 +105,7 @@
 - web `apps/web/components/insights/`: 6 files, [components-insights](web/components-insights.md)
 - web `apps/web/components/inventory/`: 4 files, [components-inventory](web/components-inventory.md)
 - web `apps/web/components/invoices/`: 7 files, [components-invoices](web/components-invoices.md)
-- web `apps/web/components/list-kit/`: 10 files, [components-list-kit](web/components-list-kit.md)
+- web `apps/web/components/list-kit/`: 11 files, [components-list-kit](web/components-list-kit.md)
 - web `apps/web/components/money/`: 1 files, [components-money](web/components-money.md)
 - web `apps/web/components/portal-limits/`: 2 files, [components-portal-limits](web/components-portal-limits.md)
 - web `apps/web/components/price-history/`: 2 files, [components-price-history](web/components-price-history.md)
