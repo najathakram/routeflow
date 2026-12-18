@@ -117,3 +117,46 @@ export function accessOf(h: Handler): string | null {
   if (admitsAdmin) return "ADMIN";
   return null;
 }
+
+/**
+ * W-2234: the `@CostRead` treatment each controller handler declares, keyed "Controller.method": `refuse`,
+ * `anyOf:A|B` or the redactor's name. Same static read as `handlersIn` (the AST, so a comment never counts).
+ */
+export function costReadsIn(file: string, source: string): Record<string, string> {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const out: Record<string, string> = {};
+  for (const cls of sf.statements.filter(ts.isClassDeclaration)) {
+    for (const m of cls.members.filter(ts.isMethodDeclaration)) {
+      const d = (ts.getDecorators(m) ?? []).find((x) => decoName(x) === "CostRead");
+      const arg = d && decoArgs(d)[0];
+      if (!arg) continue;
+      out[`${cls.name?.text ?? "?"}.${m.name.getText()}`] = ts.isStringLiteralLike(arg)
+        ? arg.text
+        : ts.isObjectLiteralExpression(arg)
+          ? `anyOf:${arg.properties
+              .flatMap((p) =>
+                ts.isPropertyAssignment(p) && ts.isArrayLiteralExpression(p.initializer)
+                  ? p.initializer.elements.map((e) => e.getText().replace(/^["']|["']$/g, ""))
+                  : [],
+              )
+              .join("|")}`
+          : arg.getText();
+    }
+  }
+  return out;
+}
+
+export function allCostReads(srcRoot: string): Record<string, string> {
+  const walk = (dir: string): string[] =>
+    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) return e.name === "node_modules" ? [] : walk(p);
+      return /\.controller\.ts$/.test(e.name) ? [p] : [];
+    });
+  return Object.assign(
+    {},
+    ...walk(srcRoot)
+      .sort()
+      .map((f) => costReadsIn(f, fs.readFileSync(f, "utf8"))),
+  );
+}

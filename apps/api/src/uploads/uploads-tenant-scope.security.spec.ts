@@ -84,7 +84,14 @@ describe("UploadsController — JWT-path tenant scoping", () => {
     ssNull: { tenantId: null },
   };
 
+  // W-2234: the deny list a caller's `x-test-sub` row carries (default: nothing denied).
+  const deniedBySub: Record<string, string[]> = { hidden: ["PRICING"] };
   const prismaMock = {
+    user: {
+      findFirst: jest.fn(({ where: { id } }) =>
+        Promise.resolve({ deniedPermissionGroups: deniedBySub[id] ?? [], permissionsVersion: 1 }),
+      ),
+    },
     product: { findUnique: jest.fn(({ where: { id } }) => Promise.resolve(owners[id] ?? null)) },
     customer: { findUnique: jest.fn(({ where: { id } }) => Promise.resolve(owners[id] ?? null)) },
     expense: { findUnique: jest.fn(({ where: { id } }) => Promise.resolve(expenses[id] ?? null)) },
@@ -156,7 +163,7 @@ describe("UploadsController — JWT-path tenant scoping", () => {
           const req = ctx.switchToHttp().getRequest();
           const tenantId = req.headers["x-test-tenant"] as string | undefined;
           const role = (req.headers["x-test-role"] as string) ?? "OPERATOR";
-          req.user = { tenantId, role };
+          req.user = { tenantId, role, sub: req.headers["x-test-sub"] ?? "u1" };
           // Simulate the signed-URL path (the real signature is verified by
           // UploadsAccessGuard itself, out of scope for this suite) so we can
           // prove it still exempts the new B12 owner-lookup check.
@@ -177,8 +184,9 @@ describe("UploadsController — JWT-path tenant scoping", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  const get = (key: string, tenant?: string, role?: string, signed?: boolean) => {
+  const get = (key: string, tenant?: string, role?: string, signed?: boolean, sub?: string) => {
     const r = request(app.getHttpServer()).get(`/uploads/${key}`);
+    if (sub) r.set("x-test-sub", sub);
     if (tenant) r.set("x-test-tenant", tenant);
     if (role) r.set("x-test-role", role);
     if (signed) r.set("x-test-signed", "1");
@@ -203,6 +211,13 @@ describe("UploadsController — JWT-path tenant scoping", () => {
 
   it("blocks a tobacco report for a different tenant (403)", async () => {
     expect((await get("tobacco-reports/t1/2026-01.csv", "t2")).status).toBe(403);
+  });
+
+  it("a same-tenant hidden caller fetching tobacco-reports/<tenant>/<YYYY-MM>.csv gets 403", async () => {
+    expect(
+      (await get("tobacco-reports/t1/2026-01.csv", "t1", "OPERATOR", false, "hidden")).status,
+    ).toBe(403);
+    expect((await get("tobacco-reports/t1/2026-01.csv", "t1", "TENANT_ADMIN")).status).toBe(200);
   });
 
   it("still blocks the pre-existing tenants/ prefix cross-tenant (403)", async () => {

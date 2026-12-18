@@ -1,5 +1,9 @@
-import { ForbiddenException } from "@nestjs/common";
+import { ForbiddenException, Logger, SetMetadata } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
+import type { OperatorPermissionGroup } from "@prisma/client";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import type { PrismaService } from "../prisma/prisma.service";
 import { API_ERROR_CODES } from "./api-error-codes";
 
 /**
@@ -26,6 +30,35 @@ export function maySeeCost(p: CostViewerPrincipal): boolean {
   }
   return false;
 }
+
+/**
+ * `maySeeCost` for a request's principal, the deny list read live (once per request, see `operatorDeniedGroups`).
+ * A deny list that cannot be read hides cost (fail closed).
+ */
+export async function costVisibleFor(
+  prisma: PrismaService,
+  user: Pick<JwtPayload, "sub" | "tenantId" | "role"> | undefined,
+): Promise<boolean> {
+  if (!user) return false;
+  try {
+    return maySeeCost({ role: user.role, deniedGroups: await operatorDeniedGroups(prisma, user) });
+  } catch (err) {
+    new Logger("costVisibleFor").warn(
+      `deny list not read, cost hidden (${(err as Error)?.message})`,
+    );
+    return false;
+  }
+}
+
+/**
+ * W-2234: how a handler's response follows the cost rule, enforced by the one `CostReadInterceptor`.
+ * "refuse" = the PRICING 403 before the handler runs; `{ anyOf }` = 403 unless the operator holds one of the groups;
+ * a redactor = runs on the body when the caller may not see cost (null amounts + `costVisible: false`).
+ */
+export type CostReadTreatment =
+  "refuse" | { anyOf: readonly OperatorPermissionGroup[] } | ((body: never) => unknown); // a redactor; `never` lets each declare its own body shape
+export const COST_READ_KEY = "cost-read";
+export const CostRead = (treatment: CostReadTreatment) => SetMetadata(COST_READ_KEY, treatment);
 
 /**
  * W-2044: purchase order and stock movement reads follow the shared cost rule. A caller `maySeeCost` refuses gets
