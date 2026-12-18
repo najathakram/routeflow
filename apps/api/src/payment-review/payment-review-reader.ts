@@ -49,7 +49,13 @@ export type { PaymentReviewPage, PaymentReviewRow };
 
 export type PaymentReviewDb = Pick<
   PrismaService,
-  "invoicePayment" | "advancePayment" | "customer" | "auditLog" | "$queryRaw" | "$executeRaw"
+  | "invoicePayment"
+  | "advancePayment"
+  | "paymentReviewDismissal"
+  | "customer"
+  | "auditLog"
+  | "$queryRaw"
+  | "$executeRaw"
 >;
 
 /**
@@ -126,8 +132,14 @@ export async function readPaymentReview(
   const now = opts.now ?? new Date();
   const page = { skip: offset, take: limit + 1 };
   const byPaidDate = [{ paidAt: "desc" as const }, { id: "asc" as const }];
-  const { customerId, imported } = opts;
+  const { customerId, imported, checked } = opts;
   const zone = opts.timeZone ?? null;
+  // W-1491 P2 (D7): rows staff marked "Checked, keep it" are hidden before paging (`checked` lists only those). The
+  // mark's own tenantId is in the filter, so another tenant's mark never hides this tenant's row.
+  const marked = (c: PaymentReviewCategory) => {
+    const mark = { tenantId, category: c };
+    return { reviewDismissals: checked ? { some: mark } : { none: mark } };
+  };
   // the filters, one shape per table (D2); a payment's tenant runs through its invoice (legacy rows lack a tenantId)
   const ofTenant = {
     invoice: { tenantId, ...(customerId ? { customerId } : {}) },
@@ -153,6 +165,7 @@ export async function readPaymentReview(
     const held: Prisma.AdvancePaymentWhereInput = {
       tenantId,
       balance: { gt: 0 },
+      ...marked("UNAPPLIED"),
       ...(customerId ? { customerId } : {}),
       ...(imported ? { AND: [importedReviewWhere("ADVANCE")] } : {}),
     };
@@ -206,6 +219,7 @@ export async function readPaymentReview(
         where: {
           ...ofTenant,
           status: PaymentStatus.DRAFT,
+          ...marked("STALE_DRAFT"),
           createdAt: { lte: new Date(now.getTime() - STALE_DRAFT_DAYS * DAY_MS) },
         },
         select: PAYMENT_SELECT,
@@ -220,6 +234,7 @@ export async function readPaymentReview(
           method: PaymentMethod.CHECK,
           status: { in: [...DEDUPE_STATUSES] },
           checkStatus: { in: ["RECORDED", "DEPOSITED"] },
+          ...marked("UNCLEARED_CHEQUE"),
           OR: [{ checkDate: { lte: cutoff } }, { checkDate: null, paidAt: { lte: cutoff } }],
         },
         select: PAYMENT_SELECT,
@@ -279,8 +294,18 @@ async function duplicates(
   db: PaymentReviewDb,
   tenantId: string,
   need: number,
-  { customerId, imported, timeZone }: PaymentReviewOpts,
+  { customerId, imported, timeZone, checked }: PaymentReviewOpts,
 ): Promise<{ records: PaymentRecord[]; keys: Map<string, string> }> {
+  // W-1491 P2 (D7): the marked payment ids, read once; an event with a marked leg is hidden BEFORE the `need` count
+  // (or, with `checked`, the only ones shown). Pairs are still judged together, so a mark never hides the partner.
+  const markedIds = new Set(
+    (
+      await db.paymentReviewDismissal.findMany({
+        where: { tenantId, category: "POSSIBLE_DUPLICATE", paymentId: { not: null } },
+        select: { paymentId: true },
+      })
+    ).map((m) => m.paymentId),
+  );
   const identified = { OR: [{ isWalkIn: null }, { isWalkIn: false }] };
   const shortlistWhere = {
     invoice: { tenantId, customer: identified, ...(customerId ? { customerId } : {}) },
@@ -344,6 +369,7 @@ async function duplicates(
     if (flagged.size >= need) break;
     if ((seen.get(e.key) ?? 0) < 2) continue;
     if (importedIds && !e.rows.some((r) => importedIds.has(r.id))) continue;
+    if (e.rows.some((r) => markedIds.has(r.id)) !== Boolean(checked)) continue;
     const first = e.rows[0];
     const groupId = first.paymentGroupId ?? undefined;
     const own = groupId

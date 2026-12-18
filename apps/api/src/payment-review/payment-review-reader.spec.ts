@@ -71,6 +71,7 @@ function makeDb(advances: Array<Adv & Record<string, unknown>> = [], payments: u
         ),
       },
       invoicePayment: { findMany: paymentFind },
+      paymentReviewDismissal: { findMany: jest.fn(async () => []) }, // W-1491 P2: no marks
       customer: {
         findMany: jest.fn(async ({ where }: { where: any }) =>
           where.id.in.map((id: string) => ({ id, businessName: `Acme ${id}` })),
