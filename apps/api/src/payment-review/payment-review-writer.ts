@@ -274,10 +274,11 @@ async function setFlag(
       return { changed: false };
     await tx.invoicePayment.update({
       where: { id: paymentId },
-      data:
-        reason === null
-          ? { disputedAt: null, disputedById: null, disputeReason: null }
-          : { disputedAt: new Date(), disputedById: ctx.userId, disputeReason: reason },
+      data: {
+        disputedAt: reason === null ? null : new Date(),
+        disputedById: reason === null ? null : ctx.userId,
+        disputeReason: reason,
+      },
     });
     await writeAuditEvent(tx, {
       tenantId: ctx.tenantId,
