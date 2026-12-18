@@ -1,5 +1,6 @@
-import { ForbiddenException } from "@nestjs/common";
+import { ForbiddenException, SetMetadata } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
+import type { OperatorPermissionGroup } from "@prisma/client";
 import { API_ERROR_CODES } from "./api-error-codes";
 
 /**
@@ -26,6 +27,16 @@ export function maySeeCost(p: CostViewerPrincipal): boolean {
   }
   return false;
 }
+
+/**
+ * W-2234: how a handler's response follows the cost rule, enforced by the one `CostReadInterceptor`.
+ * "refuse" = the PRICING 403 before the handler runs; `{ anyOf }` = 403 unless the operator holds one of the groups;
+ * a redactor = runs on the body when the caller may not see cost (null amounts + `costVisible: false`).
+ */
+export type CostReadTreatment =
+  "refuse" | { anyOf: readonly OperatorPermissionGroup[] } | ((body: never) => unknown); // a redactor; `never` lets each declare its own body shape
+export const COST_READ_KEY = "cost-read";
+export const CostRead = (treatment: CostReadTreatment) => SetMetadata(COST_READ_KEY, treatment);
 
 /**
  * W-2044: purchase order and stock movement reads follow the shared cost rule. A caller `maySeeCost` refuses gets
@@ -113,3 +124,37 @@ export const costNeededForItems = (): ForbiddenException => costNeeded(COST_NEED
 /** 403 for a document that prints cost (the PO PDF and email) asked for by a caller who may not see cost. */
 export const costNeededForDocument = (): ForbiddenException =>
   costNeeded("You need cost permission to print or email this purchase order. Ask an admin.");
+
+/** 403 for a report or file made of cost figures, asked for by a caller who may not see cost. */
+export const costNeededForReport = (): ForbiddenException =>
+  costNeeded("You need cost permission to see this report. Ask an admin.");
+
+/**
+ * W-2234: the tobacco reads. Value fields (stock, purchase, unit cost) out for a caller who may not see cost; quantity,
+ * sales and tax stay. Array bodies carry `costVisible: false` on each row.
+ */
+const hideRows =
+  (keys: readonly string[]) =>
+  (rows: Row[]): unknown =>
+    Array.isArray(rows) ? rows.map((r) => ({ ...nullKeys(r, keys), costVisible: false })) : rows;
+
+export const redactTobaccoInventory = hideRows(["averageCost", "totalValue"]);
+export const redactTobaccoPurchases = hideRows(["unitCost", "value"]);
+export const redactTobaccoMonthly = hideRows(["purchaseValue"]);
+
+export const redactTobaccoOverview = (o: Row): unknown => ({
+  ...o,
+  inventory: nullKeys(o.inventory as Row, ["totalValue"]),
+  purchases: nullKeys(o.purchases as Row, ["totalValue"]),
+  costVisible: false,
+});
+
+/** A stored monthly report: its two value totals, and the purchase and ending-stock value on each product row. */
+export const redactTobaccoReports = (reports: Row[]): unknown =>
+  Array.isArray(reports)
+    ? reports.map((r) => ({
+        ...nullKeys(r, ["totalPurchaseValue", "endingStockValue"]),
+        rows: mapRows(r.rows, ["purchaseValue", "endingStockValue"]),
+        costVisible: false,
+      }))
+    : reports;

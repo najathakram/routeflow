@@ -52,6 +52,17 @@ export function useDeniedGroupsState(): { denied: string[]; pending: boolean } {
 }
 
 /**
+ * True when the signed-in OPERATOR's permissions read FAILED. `useDeniedGroupsState` reads that as "hides nothing";
+ * a screen that must never print a withheld value ($0.00 for a null) treats it as hidden instead (W-2234).
+ */
+export function usePermissionsReadFailed(): boolean {
+  const user = useOptionalAuth()?.user;
+  const isOperator = user?.role === "OPERATOR";
+  const perms = useMyPermissions(user?.id, { enabled: isOperator });
+  return isOperator && perms.isError;
+}
+
+/**
  * W-1170 F6: may the signed-in user save or undo a price on the product page? The server refuses
  * `POST /products/:id/prices` and `/prices/undo` for an OPERATOR whose PRICING group is off, so every v2 price-edit entry
  * (Edit, Change prices, a price cell, Undo) reads this one answer. Admins, a pending read and a failed read are
