@@ -9,6 +9,24 @@ import { describeReturnReason } from "@/lib/reason-copy";
 import { invalidateInvoiceMoney } from "@/lib/api/invoices";
 import { ECHO_GRACE_MS, holdOrderEcho, wasCreatedHere } from "@/lib/order-created-echo";
 
+/**
+ * #1535: every query root the handlers below refresh. Events missed while the socket was down are never
+ * replayed, so a RE-connect refreshes all of them once ("invoices" and "collections" are what invalidateInvoiceMoney
+ * moves for invoice.updated).
+ */
+const REALTIME_QUERY_ROOTS = [
+  "routes",
+  "orders",
+  "invoices",
+  "collections",
+  "dashboard",
+  "drivers",
+  "returns",
+  "payment-requests",
+  "credit-notes",
+  "customers",
+] as const;
+
 export function useRealtimeUpdates() {
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -21,6 +39,16 @@ export function useRealtimeUpdates() {
 
     const echoTimers = new Set<ReturnType<typeof setTimeout>>();
     const socket = connectSocket(token);
+
+    // The first connect is covered by the page's own loads; only a later one has missed events to catch up on.
+    let hasConnected = socket.connected;
+    const onConnect = () => {
+      if (hasConnected) {
+        for (const root of REALTIME_QUERY_ROOTS) void qc.invalidateQueries({ queryKey: [root] });
+      }
+      hasConnected = true;
+    };
+    socket.on("connect", onConnect);
 
     socket.on("connect_error", (err) => {
       console.error("[WS] connect_error:", err.message);
@@ -142,6 +170,7 @@ export function useRealtimeUpdates() {
 
     return () => {
       echoTimers.forEach(clearTimeout);
+      socket.off("connect", onConnect); // not a blanket off: socket.ts keeps its own connect listener
       socket.off("connect_error");
       socket.off("route.stop.completed");
       socket.off("order.created");

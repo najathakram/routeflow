@@ -113,16 +113,40 @@ export function exitImpersonation(): void {
   doExitImpersonation();
 }
 
-function doExitImpersonation(): void {
-  // Read BEFORE clearing: clearImpersonation drops the stored source id.
-  const target = exitImpersonationTarget();
-  // B1304: the presence cookie was set for the impersonation. Drop it unless the browser holds an operator session of its
-  // own (then that session's tokens still back it, exactly as a sign-out would have left it).
+/**
+ * Everything ending an impersonation clears: the presence cookie (unless the browser holds an operator session of its
+ * own, B1304), the tenant cookie and the impersonation keys. Shared by Exit and by token expiry (#1544), so an expired
+ * impersonation can never leave the impersonated tenant pinned for the operator session. Idempotent (two tabs may expire
+ * at once).
+ */
+export function endImpersonationSession(): void {
+  if (typeof window === "undefined") return;
   if (!localStorage.getItem(OP_KEYS.accessToken) && !localStorage.getItem(OP_KEYS.refreshToken)) {
     clearOpPresenceCookie();
   }
   clearTenantCookie();
   clearImpersonation();
+}
+
+/** Where an expired impersonation lands, and the notice flag the tenants list reads once. */
+export const IMPERSONATION_EXPIRED_URL = `${TENANTS_LIST}?impersonation=expired`;
+
+/**
+ * An impersonation token expired (request interceptor or a 401): end it completely, and when the operator is on a
+ * tenant page, send them to the tenants list, which shows a one-line "Impersonation ended" notice (#1544).
+ */
+export function expireImpersonation(): void {
+  if (typeof window === "undefined") return;
+  endImpersonationSession();
+  if (!window.location.pathname.startsWith("/admin")) {
+    window.location.assign(IMPERSONATION_EXPIRED_URL);
+  }
+}
+
+function doExitImpersonation(): void {
+  // Read BEFORE clearing: clearImpersonation drops the stored source id.
+  const target = exitImpersonationTarget();
+  endImpersonationSession();
   window.location.href = target;
 }
 
