@@ -513,6 +513,22 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
     screen: "/invoices",
   },
   {
+    key: PREF.productsView,
+    home: "userPref",
+    editableBy: "tenant",
+    kind: "preference",
+    status: "live",
+    screen: "/products",
+  },
+  {
+    key: PREF.suppliersView,
+    home: "userPref",
+    editableBy: "tenant",
+    kind: "preference",
+    status: "live",
+    screen: "/suppliers",
+  },
+  {
     key: PREF.productsPageSize,
     home: "userPref",
     editableBy: "tenant",

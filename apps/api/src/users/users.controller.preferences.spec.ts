@@ -163,6 +163,8 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
     "list.customers.pageSize": "100", // IF-9b
     "list.invoices.pageSize": "10",
     "list.invoices.sort": "invoiceNumber:desc", // W-2143
+    "list.products.view": "table", // W-2344
+    "list.suppliers.view": "grid", // W-2344
     "list.products.pageSize": "200", // IF-9b PR 2: Products alone offers 200
     "list.customerInvoices.pageSize": "50",
     "list.creditNotes": '{"v":1,"hidden":["email"],"views":[]}', // W-1374 P-61c
@@ -350,6 +352,31 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
       .send({ [k]: v })
       .expect(400);
     expect(store.size).toBe(0);
+  });
+
+  it("W-2344: accepts both views of each screen and rejects a view the screen lacks, naming the values", async () => {
+    for (const [k, v] of [
+      ["list.products.view", "grid"],
+      ["list.products.view", "table"],
+      ["list.suppliers.view", "list"],
+      ["list.suppliers.view", "grid"],
+    ]) {
+      await request(app.getHttpServer())
+        .patch("/users/me/preferences")
+        .send({ [k]: v })
+        .expect(200);
+      expect(store.get(`caller-1|${k}`)).toBe(v);
+    }
+    for (const [k, v, names] of [
+      ["list.products.view", "tiles", "grid, table"],
+      ["list.suppliers.view", "table", "list, grid"],
+    ]) {
+      const res = await request(app.getHttpServer())
+        .patch("/users/me/preferences")
+        .send({ [k]: v })
+        .expect(400);
+      expect(JSON.stringify(res.body)).toContain(`${k} must be one of ${names}`);
+    }
   });
 
   it("rejects an unknown key with 400 and writes nothing (even beside valid keys)", async () => {

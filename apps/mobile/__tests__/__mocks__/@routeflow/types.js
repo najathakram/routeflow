@@ -80,6 +80,8 @@ module.exports = {
     customersPageSize: "list.customers.pageSize",
     invoicesPageSize: "list.invoices.pageSize",
     invoicesSort: "list.invoices.sort",
+    productsView: "list.products.view",
+    suppliersView: "list.suppliers.view",
     productsPageSize: "list.products.pageSize",
     customerInvoicesPageSize: "list.customerInvoices.pageSize",
   },

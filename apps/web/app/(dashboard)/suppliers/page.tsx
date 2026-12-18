@@ -27,6 +27,8 @@ import { AddressAutocomplete } from "@/components/AddressAutocomplete";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CopyButton } from "@/components/CopyButton";
 import { ClearFiltersButton } from "@/components/list-kit/ClearFiltersButton";
+import { useSavedView } from "@/components/list-kit/useSavedView";
+import { PREF } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
 import {
   useSuppliers,
@@ -744,7 +746,12 @@ export default function SuppliersPage() {
 
   const [search, setSearch, debouncedSearch] = useUrlSearch();
   const [activeFilter, setActiveFilter] = React.useState<"all" | "active" | "inactive">("all");
-  const [viewMode, setViewMode] = React.useState<"grid" | "list">("list");
+  // W-2344: the last list/grid pick is remembered per person.
+  const {
+    view: viewMode,
+    setView: setViewMode,
+    ready: viewReady,
+  } = useSavedView(PREF.suppliersView, ["list", "grid"] as const, "list");
   const [showModal, setShowModal] = React.useState(false);
   const [editTarget, setEditTarget] = React.useState<Supplier | undefined>(undefined);
   const [selectMode, setSelectMode] = React.useState(false);
@@ -1037,6 +1044,8 @@ export default function SuppliersPage() {
               viewMode === "list" ? "bg-navy text-white" : "text-navy/70 hover:text-navy",
             )}
             title="List view"
+            aria-label="List view"
+            aria-pressed={viewMode === "list"}
           >
             <LayoutList className="h-4 w-4" />
           </button>
@@ -1047,6 +1056,8 @@ export default function SuppliersPage() {
               viewMode === "grid" ? "bg-navy text-white" : "text-navy/70 hover:text-navy",
             )}
             title="Grid view"
+            aria-label="Grid view"
+            aria-pressed={viewMode === "grid"}
           >
             <LayoutGrid className="h-4 w-4" />
           </button>
@@ -1054,7 +1065,7 @@ export default function SuppliersPage() {
       </div>
 
       {/* Loading skeleton */}
-      {isLoading ? (
+      {isLoading || !viewReady ? (
         viewMode === "list" ? (
           <div className="overflow-hidden rounded-xl border border-surface-border bg-white">
             {Array.from({ length: 6 }).map((_, i) => (
