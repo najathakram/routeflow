@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FollowUpPage } from "@routeflow/types/api/follow-up";
+import type { ContactListPage, FollowUpPage } from "@routeflow/types/api/follow-up";
 import type { CollectionOutcomeValue, ContactChannelValue } from "@routeflow/types/api/enums";
 import { apiClient } from "../api-client";
 
@@ -27,6 +27,38 @@ export function useFollowUpWorklist(
     enabled,
     queryFn: () => apiClient.get("/collections/follow-up", { params }).then((r) => r.data),
   });
+}
+
+const lastContactKey = (customerId: string) => [
+  "collections",
+  "follow-up",
+  "last-contact",
+  customerId,
+];
+const readLastContact = (customerId: string) =>
+  apiClient
+    .get<ContactListPage>("/collections/contacts", { params: { customerId, limit: 1 } })
+    .then((r) => r.data.lastContact ?? null);
+
+/** W-1493 PR-4: a customer's latest contact (GET /collections/contacts, FINANCE). Pass `enabled` false without FINANCE: no read at all. */
+export function useCustomerLastContact(customerId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: lastContactKey(customerId),
+    enabled,
+    staleTime: 0,
+    queryFn: () => readLastContact(customerId),
+  });
+}
+
+/** W-1493 PR-4: read the latest contact NOW (never from cache), so a colleague's call from a minute ago is seen. */
+export function useFreshLastContact() {
+  const qc = useQueryClient();
+  return (customerId: string) =>
+    qc.fetchQuery({
+      queryKey: lastContactKey(customerId),
+      staleTime: 0,
+      queryFn: () => readLastContact(customerId),
+    });
 }
 
 /** W-1493: log a call, text or visit (POST /collections/contacts, FINANCE). Refreshes the worklist; the screen words a failure itself. */

@@ -8,7 +8,7 @@ import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentMo
 import { WriteButton } from "@/lib/read-only-gate";
 import { useUrlFilters } from "@/lib/hooks/useUrlFilters";
 import { useAuth } from "@/lib/auth-context";
-import { useFollowUpWorklist } from "@/lib/api/follow-up";
+import { useFollowUpWorklist, useFreshLastContact } from "@/lib/api/follow-up";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import type { FollowUpRow } from "@routeflow/types/api/follow-up";
 import { CONTACT_NOT_RECORDED, isOwnEmailToday, recentContactLine } from "@/lib/recent-contact";
@@ -68,9 +68,11 @@ function readBatch(userId: string): number {
 
 function ReminderButton({
   invoice,
+  customerId,
   lastContact = null,
 }: {
   invoice: { id: string; invoiceNumber: string };
+  customerId: string;
   lastContact?: FollowUpRow["lastContact"];
 }) {
   const { toast } = useToast();
@@ -80,10 +82,27 @@ function ReminderButton({
   const sendRef = React.useRef<HTMLButtonElement>(null);
   const returnFocus = React.useRef(false);
   const ctx = useRecentContactCtx();
+  const readFresh = useFreshLastContact();
+  const checking = React.useRef(false);
+  const [warning, setWarning] = React.useState<string | null>(null);
   // W-1493: your own email today is information, so the reminder goes at once (no extra tap).
-  const warning = isOwnEmailToday(lastContact, { ...ctx, invoiceId: invoice.id })
-    ? null
-    : recentContactLine(lastContact, ctx);
+  const warningFor = (last: FollowUpRow["lastContact"]) =>
+    isOwnEmailToday(last, { ...ctx, invoiceId: invoice.id }) ? null : recentContactLine(last, ctx);
+  // W-1493 PR-4: judge from a read made now, not the list as loaded (up to 30 s old); a failed read falls back to the list.
+  const check = async () => {
+    if (checking.current) return;
+    checking.current = true;
+    try {
+      const last = await readFresh(customerId).catch(() => lastContact);
+      const w = warningFor(last);
+      if (w) {
+        setWarning(w);
+        setConfirming(true);
+      } else go();
+    } finally {
+      checking.current = false;
+    }
+  };
   // Focus follows the choice: Cancel when the warning opens, the Send reminder button when it closes by Cancel.
   React.useEffect(() => {
     if (confirming) cancelRef.current?.focus();
@@ -145,7 +164,7 @@ function ReminderButton({
       size="sm"
       disabled={send.isPending}
       aria-label={`Send reminder for ${invoice.invoiceNumber}`}
-      onClick={() => (warning ? setConfirming(true) : go())}
+      onClick={() => void check()}
     >
       Send reminder
     </Button>
@@ -431,7 +450,11 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                   </td>
                   <td className="space-x-2 text-right">
                     {financeOk && !isDisputedLens && !row.dispute && (
-                      <ReminderButton invoice={row} lastContact={row.lastContact} />
+                      <ReminderButton
+                        invoice={row}
+                        customerId={row.customerId}
+                        lastContact={row.lastContact}
+                      />
                     )}
                     {financeOk && <LogContact row={row} />}
                     {canChase && (
@@ -513,7 +536,11 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {financeOk && !isDisputedLens && !row.dispute && (
-                    <ReminderButton invoice={row} lastContact={row.lastContact} />
+                    <ReminderButton
+                      invoice={row}
+                      customerId={row.customerId}
+                      lastContact={row.lastContact}
+                    />
                   )}
                   {financeOk && <LogContact row={row} />}
                   {canChase && (

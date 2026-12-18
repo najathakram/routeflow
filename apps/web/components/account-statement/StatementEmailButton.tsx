@@ -8,6 +8,9 @@ import { sendAccountStatementEmail } from "@/lib/api/account-statement";
 import { STATEMENT_COPY, sentToLabel } from "@/lib/account-statement-display";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
+import { useCustomerLastContact } from "@/lib/api/follow-up";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { CONTACT_NOT_RECORDED, recentContactLine, useRecentContactCtx } from "@/lib/recent-contact";
 
 /**
  * SA-1078 PR-4: Email in the statement sheet's footer. One tap opens "Send to", prefilled with the address on file (empty
@@ -52,7 +55,18 @@ export function StatementEmailButton({
   const [open, setOpen] = React.useState(false);
   const [address, setAddress] = React.useState(emailOnFile ?? "");
   const [busy, setBusy] = React.useState(() => sending.has(customerId));
-  const [sent, setSent] = React.useState<{ to: string; warning?: string } | null>(null);
+  const [sent, setSent] = React.useState<{
+    to: string;
+    warning?: string;
+    notRecorded?: true;
+  } | null>(null);
+  // W-1493 PR-4: without FINANCE there is no read at all (never a 403); the line sits above Send once a contact is inside 3 days.
+  const financeOk = !useDeniedGroups().includes("FINANCE");
+  const ctx = useRecentContactCtx();
+  const recent = recentContactLine(
+    useCustomerLastContact(customerId, financeOk && open).data ?? null,
+    ctx,
+  );
   const [problem, setProblem] = React.useState<Problem>(null);
   const alive = React.useRef(true);
   React.useEffect(() => {
@@ -75,11 +89,21 @@ export function StatementEmailButton({
         // An email can't be called back: a person who sees nothing may send it again.
         toast({
           title: sentToLabel(res.sentTo),
-          ...(res.warning ? { description: res.warning } : {}),
+          ...(res.warning || res.contactLogFailed
+            ? {
+                description: [res.warning, res.contactLogFailed && CONTACT_NOT_RECORDED]
+                  .filter(Boolean)
+                  .join(" "),
+              }
+            : {}),
         });
         return;
       }
-      setSent({ to: res.sentTo, ...(res.warning ? { warning: res.warning } : {}) });
+      setSent({
+        to: res.sentTo,
+        ...(res.warning ? { warning: res.warning } : {}),
+        ...(res.contactLogFailed ? { notRecorded: true as const } : {}),
+      });
       setOpen(false);
     } catch (err) {
       // Open sheet: the form stays open with what was typed, so one tap tries again. Closed sheet: nobody is looking at it.
@@ -153,6 +177,11 @@ export function StatementEmailButton({
               className="max-sm:h-11"
             />
           </div>
+          {recent ? (
+            <p data-testid="statement-email-recent" className="w-full text-xs text-navy/70">
+              {recent}
+            </p>
+          ) : null}
           <Button
             type="submit"
             size="sm"
@@ -160,7 +189,7 @@ export function StatementEmailButton({
             className="max-sm:min-h-11"
             disabled={busy || !looksLikeAddress(address)}
           >
-            {STATEMENT_COPY.send}
+            {recent ? "Send anyway" : STATEMENT_COPY.send}
           </Button>
         </form>
       ) : null}
@@ -173,6 +202,7 @@ export function StatementEmailButton({
         <div role="status" className="order-last w-full text-sm text-navy">
           <p>{sentToLabel(sent.to)}</p>
           {sent.warning ? <p className="text-xs text-navy/70">{sent.warning}</p> : null}
+          {sent.notRecorded ? <p className="text-xs text-navy/70">{CONTACT_NOT_RECORDED}</p> : null}
         </div>
       ) : null}
     </>

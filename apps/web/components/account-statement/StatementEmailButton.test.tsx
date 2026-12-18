@@ -16,8 +16,14 @@ import { StatementEmailButton } from "./StatementEmailButton";
  */
 
 const mockPost = jest.fn();
+const mockGet = jest.fn();
+let mockDenied: string[] = [];
 jest.mock("@/lib/api-client", () => ({
-  apiClient: { post: (...a: unknown[]) => mockPost(...a) },
+  apiClient: { post: (...a: unknown[]) => mockPost(...a), get: (...a: unknown[]) => mockGet(...a) },
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
 }));
 
 const apiError = (code: string, message = "server text") =>
@@ -26,6 +32,9 @@ const apiError = (code: string, message = "server text") =>
   });
 
 beforeEach(() => {
+  mockDenied = [];
+  mockGet.mockReset();
+  mockGet.mockResolvedValue({ data: { rows: [], hasMore: false, lastContact: null } });
   mockPost.mockReset();
   mockPost.mockResolvedValue({ data: { success: true, sentTo: "ap@acme.example" } });
 });
@@ -320,5 +329,66 @@ describe("the Email control", () => {
       });
       expect(await screen.findByText("Statement sent to ap@acme.example")).toBeInTheDocument();
     });
+  });
+});
+
+describe("W-1493 PR-4: the contacted-recently line and the unrecorded send", () => {
+  const recently = () => ({
+    data: {
+      rows: [],
+      hasMore: false,
+      lastContact: {
+        at: new Date(Date.now() - 3_600_000).toISOString(),
+        by: "pat",
+        byId: "u-pat",
+        channel: "CALL",
+      },
+    },
+  });
+
+  it("a contact inside 3 days shows the line above the button and the button reads Send anyway", async () => {
+    mockGet.mockResolvedValue(recently());
+    const user = userEvent.setup();
+    renderWithProviders(<StatementEmailButton customerId="c1" emailOnFile="ap@acme.example" />);
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    const line = await screen.findByText(/pat contacted this customer .* \(call\)\./);
+    const send = screen.getByRole("button", { name: "Send anyway" });
+    expect(line.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mockGet).toHaveBeenCalledWith("/collections/contacts", {
+      params: { customerId: "c1", limit: 1 },
+    });
+  });
+
+  it("a CUSTOMERS-only sender makes no contact read and the button reads Send", async () => {
+    mockDenied = ["FINANCE"];
+    mockGet.mockResolvedValue(recently());
+    const user = userEvent.setup();
+    renderWithProviders(<StatementEmailButton customerId="c1" emailOnFile="ap@acme.example" />);
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(screen.queryByText(/contacted this customer/)).toBeNull();
+    expect(mockGet).not.toHaveBeenCalledWith("/collections/contacts", expect.anything());
+  });
+
+  it("no recent contact keeps the button at Send", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<StatementEmailButton customerId="c1" emailOnFile="ap@acme.example" />);
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+  });
+
+  it("contactLogFailed adds It wasn't recorded as a contact. No need to send it again.", async () => {
+    mockPost.mockResolvedValue({
+      data: { success: true, sentTo: "ap@acme.example", contactLogFailed: true },
+    });
+    const user = userEvent.setup();
+    renderWithProviders(<StatementEmailButton customerId="c1" emailOnFile="ap@acme.example" />);
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    await user.click(screen.getByRole("button", { name: "Send" }));
+    expect(
+      await screen.findByText("It wasn't recorded as a contact. No need to send it again."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
