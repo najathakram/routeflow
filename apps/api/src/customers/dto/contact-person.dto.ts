@@ -1,4 +1,9 @@
+import { applyDecorators } from "@nestjs/common";
+import { PartialType } from "@nestjs/mapped-types";
 import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from "class-validator";
+
+/** An optional text field. The cap is a generous 255 so no stored (or imported) value can trip it. */
+const OptionalText = () => applyDecorators(IsOptional(), IsString(), MaxLength(255));
 
 /**
  * W-2258 (B360): replaces `@Body() dto: any` on the contact-person routes. Same fields the service reads.
@@ -7,20 +12,13 @@ import { IsBoolean, IsNotEmpty, IsOptional, IsString, MaxLength } from "class-va
  */
 export class CreateContactPersonDto {
   @IsString() @IsNotEmpty() @MaxLength(255) firstName!: string;
-  @IsOptional() @IsString() @MaxLength(255) salutation?: string;
-  @IsOptional() @IsString() @MaxLength(255) lastName?: string;
-  @IsOptional() @IsString() @MaxLength(255) email?: string;
-  @IsOptional() @IsString() @MaxLength(255) phone?: string;
-  @IsOptional() @IsString() @MaxLength(255) mobile?: string;
+  @OptionalText() salutation?: string;
+  @OptionalText() lastName?: string;
+  @OptionalText() email?: string;
+  @OptionalText() phone?: string;
+  @OptionalText() mobile?: string;
   @IsOptional() @IsBoolean() isPrimary?: boolean;
 }
 
-export class UpdateContactPersonDto {
-  @IsOptional() @IsString() @IsNotEmpty() @MaxLength(255) firstName?: string;
-  @IsOptional() @IsString() @MaxLength(255) salutation?: string;
-  @IsOptional() @IsString() @MaxLength(255) lastName?: string;
-  @IsOptional() @IsString() @MaxLength(255) email?: string;
-  @IsOptional() @IsString() @MaxLength(255) phone?: string;
-  @IsOptional() @IsString() @MaxLength(255) mobile?: string;
-  @IsOptional() @IsBoolean() isPrimary?: boolean;
-}
+/** Same fields, all optional (an empty `firstName` is still refused when sent). */
+export class UpdateContactPersonDto extends PartialType(CreateContactPersonDto) {}
