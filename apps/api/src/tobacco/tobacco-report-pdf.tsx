@@ -60,7 +60,9 @@ export function TobaccoReportPdf({
             <Text style={[styles.cell, styles.head]}>Tax collected</Text>
             <Text style={[styles.cell, styles.head]}>Ending stock</Text>
             <Text style={[styles.cell, styles.head]}>Ending value</Text>
-            {chargesNote ? <Text style={[styles.cell, styles.head]}>Freight and duty</Text> : null}
+            {chargesNote ? (
+              <Text style={[styles.cell, styles.head]}>Freight and duty in purchase value</Text>
+            ) : null}
           </View>
           {rows.map((r) => (
             <View key={r.productId} style={styles.row}>

@@ -2,7 +2,12 @@ import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { AuditService } from "../audit/audit.service";
-import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
+import {
+  purchaseValueWithCharges,
+  roundMoney,
+  signedCents,
+  sumSignedMoney,
+} from "@routeflow/pricing";
 import { tobaccoPurchaseCharges } from "../common/landed-cost-true-up";
 import { TOBACCO_EXCLUDE_KEY } from "../analytics/analytics.service";
 import { TobaccoRangeDto } from "./dto/tobacco-range.dto";
@@ -226,19 +231,22 @@ export class TobaccoService {
       const idx = p.effectiveAt.getUTCMonth();
       months[idx].purchaseValue += Number(p.quantity) * Number(p.unitCost ?? 0);
     }
-    // Same reader and sum as the monthly report, so the chart and the report agree (W-1483).
-    for (const [i, m] of months.entries()) {
-      const posted = charges.filter((c) => c.effectiveAt.getUTCMonth() === i);
-      m.purchaseValue += sumSignedMoney(posted.map((c) => c.allocated));
-    }
     for (const s of sales) {
       const idx = s.invoice.issueDate.getUTCMonth();
       months[idx].salesValue += Number(s.subtotal);
       months[idx].taxCollected += Number(s.subtotal) * Number(s.taxRate);
     }
-    return months.map((m) => ({
+    // Same reader and sum as the monthly report, so the chart and the report agree (W-1483).
+    return months.map((m, i) => ({
       ...m,
-      purchaseValue: roundMoney(m.purchaseValue),
+      purchaseValue: purchaseValueWithCharges({
+        merchandiseCents: signedCents(m.purchaseValue),
+        chargeCents: signedCents(
+          sumSignedMoney(
+            charges.filter((c) => c.effectiveAt.getUTCMonth() === i).map((c) => c.allocated),
+          ),
+        ),
+      }),
       salesValue: roundMoney(m.salesValue),
       taxCollected: roundMoney(m.taxCollected),
     }));

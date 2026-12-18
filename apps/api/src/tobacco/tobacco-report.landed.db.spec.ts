@@ -50,7 +50,11 @@ describeDb("W-1483 PR A: tobacco purchase value counts posted charges (real Post
   /** One tobacco product with PURCHASE 10 @ 50 on 03-10 and one charge allocation of 120. */
   async function seed(
     label: string,
-    opts: { purchase?: boolean; costingMethod?: "STANDARD" } = {},
+    opts: {
+      purchase?: boolean;
+      costingMethod?: "STANDARD";
+      moves?: Array<[number, number]>;
+    } = {},
   ) {
     seq += 1;
     const slug = assertTestTenant(
@@ -71,14 +75,14 @@ describeDb("W-1483 PR A: tobacco purchase value counts posted charges (real Post
         ...(opts.costingMethod ? { costingMethod: opts.costingMethod } : {}),
       },
     });
-    if (opts.purchase !== false) {
+    for (const [quantity, unitCost] of opts.purchase === false ? [] : (opts.moves ?? [[10, 50]])) {
       await prisma.stockMovement.create({
         data: {
           tenantId,
           productId: product.id,
           type: "PURCHASE",
-          quantity: 10,
-          unitCost: 50,
+          quantity,
+          unitCost,
           effectiveAt: day("2026-03-10"),
         },
       });
@@ -226,12 +230,18 @@ describeDb("W-1483 PR A: tobacco purchase value counts posted charges (real Post
   });
 
   it("R27: the chart equals the report for the month", async () => {
-    const s = await seed("r27");
-    await post(s, 120, "2026-03-20");
+    // 3 x 0.1 and 7 x 0.1 are 0.30000000000000004 and 0.7000000000000001 as floats: the two sums must still agree.
+    const s = await seed("r27", {
+      moves: [
+        [3, 0.1],
+        [7, 0.1],
+      ],
+    });
+    await post(s, 0.07, "2026-03-20");
     const { totals } = await rowsOf(s, MONTH);
     const march = (await chart(s)).find((m) => m.month === "2026-03");
     expect(march?.purchaseValue).toBe(totals.totalPurchaseValue);
-    expect(march?.purchaseValue).toBe(620);
+    expect(march?.purchaseValue).toBe(1.07);
   });
 
   it("R28: no posting means no column and no note, the CSV is the old shape", async () => {
@@ -245,11 +255,27 @@ describeDb("W-1483 PR A: tobacco purchase value counts posted charges (real Post
     expect(rows[0]).not.toHaveProperty("purchaseCharges");
   });
 
+  it("R28 half-cent: with no posting the whole CSV is exactly what master printed (3 @ 0.3350)", async () => {
+    // Master rounded 3 x 0.3350 = 1.005 once with roundMoney, so the row and the total read 1.01.
+    const s = await seed("r28half", { moves: [[3, 0.335]] });
+    const csv = await csvOf(s, MONTH);
+    const name = (await prisma.product.findUniqueOrThrow({ where: { id: s.productId } })).name;
+    expect(csv).toBe(
+      [
+        "Monthly Tobacco Report,2026-03",
+        "Product,SKU,Unit,Qty Purchased,Purchase Value,Qty Sold,Sales Value,Tax Collected,Ending Stock Qty,Ending Stock Value",
+        `${name},,Box,3,1.01,0,0.00,0.00,0,0.00`,
+        "TOTALS,,,3,1.01,0,0.00,0.00,0,0.00",
+        "",
+      ].join("\n"),
+    );
+  });
+
   it("a non-zero charge adds the column and the note to the CSV", async () => {
     const s = await seed("csv");
     await post(s, 120, "2026-03-20");
     const csv = await csvOf(s, MONTH);
-    expect(csv).toContain("Freight and Duty in Purchase Value");
+    expect(csv).toContain("Freight and duty in purchase value");
     expect(csv).toMatch(/,620\.00,/);
   });
 

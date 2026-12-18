@@ -26,7 +26,7 @@ import { periodEndedForTenant } from "../regulated/period";
 
 /** Printed under a CSV and PDF whose month has a posted charge. */
 export const CHARGES_NOTE =
-  "Purchase Value includes freight and duty bills posted in this month; the Freight and Duty column shows that part.";
+  "Purchase value includes freight and duty bills posted in this month; the freight and duty in purchase value column shows that part.";
 
 @Injectable()
 export class TobaccoReportService {
@@ -265,6 +265,7 @@ export class TobaccoReportService {
       endingStockValue: 0,
     };
 
+    let merchandiseSum = 0;
     for (const p of products) {
       const b = byProduct.get(p.id) ?? {
         qtyP: zero(),
@@ -302,7 +303,7 @@ export class TobaccoReportService {
         endingStockValue: roundMoney(Number(endingValue)).toFixed(2),
       });
       totals.totalQtyPurchased += Number(b.qtyP);
-      totals.totalPurchaseValue += Number(b.valP) + charge;
+      merchandiseSum += Number(b.valP);
       totals.totalPurchaseCharges = sumSignedMoney([totals.totalPurchaseCharges, charge]);
       totals.totalQtySold += Number(b.qtyS);
       totals.totalSalesValue += Number(b.valS);
@@ -311,7 +312,10 @@ export class TobaccoReportService {
       totals.endingStockValue += Number(endingValue);
     }
 
-    totals.totalPurchaseValue = roundMoney(totals.totalPurchaseValue);
+    totals.totalPurchaseValue = purchaseValueWithCharges({
+      merchandiseCents: signedCents(merchandiseSum),
+      chargeCents: signedCents(totals.totalPurchaseCharges),
+    });
     totals.totalSalesValue = roundMoney(totals.totalSalesValue);
     totals.totalTaxCollected = roundMoney(totals.totalTaxCollected);
     totals.endingStockValue = roundMoney(totals.endingStockValue);
@@ -327,7 +331,7 @@ export class TobaccoReportService {
     const lines = [
       `Monthly Tobacco Report,${period}`,
       "Product,SKU,Unit,Qty Purchased,Purchase Value,Qty Sold,Sales Value,Tax Collected,Ending Stock Qty,Ending Stock Value" +
-        (withCharges ? ",Freight and Duty in Purchase Value" : ""),
+        (withCharges ? ",Freight and duty in purchase value" : ""),
       ...rows.map((r) =>
         [
           esc(r.name),
