@@ -2,7 +2,11 @@
 
 import * as React from "react";
 import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
-import { costHidden } from "@routeflow/types";
+import {
+  costHidden,
+  PURCHASE_ORDER_CHARGE_BASIS_VALUES,
+  type PurchaseOrderChargeBasisValue,
+} from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useAddPoCharge } from "@/lib/api/inventory";
 import { useHasAddon } from "@/lib/api/tobacco";
@@ -18,8 +22,8 @@ import { MoneyInput } from "@/components/MoneyInput";
 import type { PurchaseOrder } from "../../inventory/_components/purchase-orders-shared";
 import { newKey } from "./receive/receive-logic";
 
-type Basis = "VALUE" | "QUANTITY" | "MANUAL";
-const BASIS_WORDS: Record<string, string> = {
+type Basis = PurchaseOrderChargeBasisValue;
+const BASIS_WORDS: Record<PurchaseOrderChargeBasisValue, string> = {
   VALUE: "Split by value",
   QUANTITY: "Split by quantity",
   MANUAL: "Split by hand",
@@ -161,7 +165,9 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
               {c.kind === "ACTUAL" ? (
                 <>
                   <span className="text-xs text-navy/70">{c.vendorBillNumber ?? "Bill"}</span>
-                  <span className="text-xs text-navy/70">{BASIS_WORDS[c.basis] ?? c.basis}</span>
+                  <span className="text-xs text-navy/70">
+                    {(BASIS_WORDS as Record<string, string>)[c.basis] ?? c.basis}
+                  </span>
                   <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium">
                     Added
                   </span>
@@ -253,9 +259,9 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
               value={basis}
               onChange={(e) => setBasis(e.target.value as Basis)}
             >
-              {Object.entries(BASIS_WORDS).map(([k, w]) => (
+              {PURCHASE_ORDER_CHARGE_BASIS_VALUES.map((k) => (
                 <option key={k} value={k}>
-                  {w}
+                  {BASIS_WORDS[k]}
                 </option>
               ))}
             </select>

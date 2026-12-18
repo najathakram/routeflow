@@ -11,6 +11,7 @@ import type {
   ChargeRow,
   ProductCountRequest,
   ProductCountResult,
+  PurchaseOrderChargeBasisValue,
   PurchaseOrderLineNoteInput,
   PurchaseOrderPdfResponse,
   RecomputeCostsResult,
@@ -256,7 +257,7 @@ export function useAddPoCharge() {
       id: string;
       amount: number;
       taxAmount?: number;
-      basis?: "VALUE" | "QUANTITY" | "MANUAL";
+      basis?: PurchaseOrderChargeBasisValue;
       label?: string;
       /** W-1483 B1: with a bill the charge is an ACTUAL one; MANUAL carries `lines`. */
       vendorBillId?: string;
