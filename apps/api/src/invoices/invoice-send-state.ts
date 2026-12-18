@@ -431,6 +431,8 @@ export async function recordInvoiceEmailed(
     kind?: string | null;
     /** A breadcrumb for a CORRECTION record (SA-860): why this row exists beside the one before it. */
     note?: string;
+    /** W-1476: the account rows this email's body printed (from the send's one read), as dispute evidence. `[]` = none printed; absent = not recorded. Nothing reads it. */
+    bodyAccountRows?: unknown[];
   },
 ): Promise<void> {
   const tenantId = prisma.getTenantId();
@@ -449,6 +451,7 @@ export async function recordInvoiceEmailed(
           ...(p.variant ? { variant: p.variant } : {}),
           ...(p.kind ? { kind: p.kind } : {}),
           ...(p.note ? { note: p.note } : {}),
+          ...(p.bodyAccountRows ? { bodyAccountRows: p.bodyAccountRows } : {}),
         },
       },
     });
@@ -479,6 +482,7 @@ export async function recheckEmailedFingerprint(
     fingerprint: string | null;
     variant?: string | null;
     kind?: string | null;
+    bodyAccountRows?: unknown[];
   },
 ): Promise<void> {
   try {
@@ -492,6 +496,7 @@ export async function recheckEmailedFingerprint(
         variant: p.variant,
         kind: p.kind, // I-120: a completion email's correction keeps its kind
         note: "the copy emailed may not match the credits applied",
+        bodyAccountRows: p.bodyAccountRows, // W-1476: the correction row is the newest, so it carries the rows too
       });
     }
   } catch (err) {

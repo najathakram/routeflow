@@ -3212,6 +3212,7 @@ export class InvoicesService {
     }
 
     // #2088: the send record (best-effort: the email went, a failed audit write is logged, never thrown).
+    const bodyAccountRows = emailPayload.accountRows ?? []; // W-1476: what the body printed, from the one read
     await recordInvoiceEmailed(this.prisma, {
       id,
       actorId,
@@ -3219,6 +3220,7 @@ export class InvoicesService {
       fingerprint,
       variant,
       kind: opts?.kind,
+      bodyAccountRows,
     });
     // Mark as SENT. P5-13: SENT flip + oldest-first credit auto-apply are ONE atomic operation. PDF/email I/O above stays OUTSIDE the tx (a retry never re-sends the email).
     const { updated, auto } = await credit.holdSendCredit(
@@ -3231,7 +3233,10 @@ export class InvoicesService {
     // SA-860: verify after the commit; best-effort, never refuses (invoice-send-state.ts).
     const to = recipientEmail;
     const recheck = { id, actorId, to, stage, fingerprint, variant, kind: opts?.kind };
-    await recheckEmailedFingerprint(this.prisma, this.featureConfig, recheck);
+    await recheckEmailedFingerprint(this.prisma, this.featureConfig, {
+      ...recheck,
+      bodyAccountRows,
+    });
     this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
       invoiceId: updated.id,
       invoiceNumber: updated.invoiceNumber,

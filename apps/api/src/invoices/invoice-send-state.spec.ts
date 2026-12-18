@@ -19,6 +19,7 @@ import {
   invoiceFingerprint,
   invoiceFingerprintOf,
   recordInvoiceEmailed,
+  recheckEmailedFingerprint,
   sendLockedByOrder,
   type FingerprintSource,
 } from "./invoice-send-state";
@@ -258,6 +259,23 @@ describe("recordInvoiceEmailed", () => {
     expect(data.meta).toMatchObject({ to: "ap@acme.test", fp: "v1:abc", variant: "final" });
   });
 
+  const ROWS = [{ kind: "openBalanceOn", label: "Open balance on 2026-12-18", amount: 40 }];
+  const rec = { id: "inv-1", actorId: "u-1", to: "ap@acme.test", fingerprint: "v1:abc" };
+
+  it("recordInvoiceEmailed stores bodyAccountRows when given", async () => {
+    const create = jest.fn().mockResolvedValue({});
+    await recordInvoiceEmailed(prismaWith(create), { ...rec, bodyAccountRows: ROWS });
+    expect(create.mock.calls[0][0].data.meta.bodyAccountRows).toEqual(ROWS);
+  });
+
+  it("bodyAccountRows [] is stored as []; a call without the field writes no key", async () => {
+    const create = jest.fn().mockResolvedValue({});
+    await recordInvoiceEmailed(prismaWith(create), { ...rec, bodyAccountRows: [] });
+    await recordInvoiceEmailed(prismaWith(create), rec);
+    expect(create.mock.calls[0][0].data.meta.bodyAccountRows).toEqual([]);
+    expect(create.mock.calls[1][0].data.meta).not.toHaveProperty("bodyAccountRows");
+  });
+
   it("a failed audit write is logged and NEVER thrown (the email already went)", async () => {
     const create = jest.fn().mockRejectedValue(new Error("db down"));
     await expect(
@@ -420,6 +438,37 @@ describe("invoiceFingerprintOf - the stage is part of the fingerprint", () => {
     // a SENT invoice sends FINAL by default (deriveInvoiceVariant), so the default equals the explicit final
     expect(await invoiceFingerprintOf(prisma({ ...inv, status: "SENT" }), {}, "inv-1")).toBe(final);
     expect(await invoiceFingerprintOf(prisma(null), {}, "inv-1")).toBeNull();
+  });
+});
+
+describe("recheckEmailedFingerprint carries the body's account rows (W-1476)", () => {
+  it("a correction record after a mid-send credit carries the same bodyAccountRows", async () => {
+    const create = jest.fn().mockResolvedValue({});
+    const prisma = {
+      getTenantId: () => "t-1",
+      forTenant: () => ({
+        invoice: {
+          findUnique: jest.fn().mockResolvedValue({ id: "inv-1", ...base(), order: null }),
+        },
+        auditLog: { create },
+      }),
+    } as never;
+    const rows = [{ kind: "openBalanceOn", label: "Open balance on 2026-12-18", amount: 40 }];
+    await recheckEmailedFingerprint(
+      prisma,
+      {},
+      {
+        id: "inv-1",
+        actorId: "u-1",
+        to: "ap@acme.test",
+        stage: "final",
+        fingerprint: "v1:stale",
+        bodyAccountRows: rows,
+      },
+    );
+    const meta = create.mock.calls[0][0].data.meta;
+    expect(meta).toMatchObject({ fp: null, note: expect.any(String) });
+    expect(meta.bodyAccountRows).toEqual(rows);
   });
 });
 
