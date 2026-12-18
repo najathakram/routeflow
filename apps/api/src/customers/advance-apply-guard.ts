@@ -22,11 +22,11 @@ export function assertAdvanceApplyGuard(
   facts: {
     amount: number | undefined;
     advance: { balance: unknown };
-    invoice: Parameters<typeof freshAllocationBalance>[0] & {
-      id: string;
-      invoiceNumber: string;
-      followUpState?: { disputeOpenedAt: Date | null; disputeReason: string | null } | null;
-    };
+    invoice: Parameters<typeof freshAllocationBalance>[0] &
+      Parameters<typeof disputeFlagOf>[0] & {
+        id: string;
+        invoiceNumber: string;
+      };
     /** `remainingCapacity(...)`: the DRAFT-inclusive room left on the invoice. */
     capacity: number;
   },
