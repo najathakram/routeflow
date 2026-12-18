@@ -1,4 +1,4 @@
-import { BadRequestException, Controller, Get, Logger, Query, UseGuards } from "@nestjs/common";
+import { BadRequestException, Controller, Get, Query, UseGuards } from "@nestjs/common";
 import { UserRole, type OperatorPermissionGroup } from "@prisma/client";
 import type { AuditEntityType, AuditHistoryPage, AuditReadAccess } from "@routeflow/types";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
@@ -7,7 +7,6 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
-import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import { RequirePermission } from "../auth/permissions/permission.decorators";
 import { maySeeCost } from "../common/cost-fields";
@@ -46,59 +45,9 @@ export async function assertMayReadHistory(
     throw permissionDeniedException([group]);
 }
 
-/**
- * W-2234: the cost reads (the `@CostRead` interceptor and the services it shares a request with) read the deny list
- * once per request. JwtStrategy builds a fresh principal per request, so the principal (with the prisma client it was
- * read through) is the request's key; a failed read is dropped, never remembered. Every other reader stays live.
- */
-const denied = new WeakMap<
-  object,
-  { prisma: PrismaService; read: Promise<OperatorPermissionGroup[]> }
->();
-function deniedOnce(prisma: PrismaService, user: JwtPayload | PermissionPrincipal) {
-  let held = denied.get(user);
-  if (!held || held.prisma !== prisma) {
-    const read = operatorDeniedGroups(prisma, user);
-    held = { prisma, read };
-    denied.set(user, held);
-    read.catch(() => denied.delete(user));
-  }
-  return held.read;
-}
-
-/**
- * R13 (R-715): whether this caller may see cost rows: the one cost-access rule, the deny list read live. A deny list that
- * cannot be read hides cost (fail closed). W-2234: the inventory, product, uploads and `@CostRead` reads all ask here.
- */
-export async function mayReadCostRows(
-  prisma: PrismaService,
-  user: Pick<JwtPayload, "sub" | "tenantId" | "role"> | undefined,
-): Promise<boolean> {
-  if (!user) return false;
-  try {
-    return maySeeCost({ role: user.role, deniedGroups: await deniedOnce(prisma, user) });
-  } catch (err) {
-    new Logger("mayReadCostRows").warn(
-      `deny list not read, cost hidden (${(err as Error)?.message})`,
-    );
-    return false;
-  }
-}
-
-/** W-2234: an admin, or an operator holding at least one of `groups`; a deny list that cannot be read refuses. */
-export async function mayHoldAnyOf(
-  prisma: PrismaService,
-  user: JwtPayload | undefined,
-  groups: readonly OperatorPermissionGroup[],
-): Promise<boolean> {
-  if (user?.role === UserRole.TENANT_ADMIN || user?.role === UserRole.SUPER_ADMIN) return true;
-  if (user?.role !== UserRole.OPERATOR) return false;
-  try {
-    const none = await deniedOnce(prisma, user);
-    return groups.some((g) => !none.includes(g));
-  } catch {
-    return false;
-  }
+/** R13 (R-715): whether this caller may see cost rows: the one cost-access rule, the deny list read live. */
+export async function mayReadCostRows(prisma: PrismaService, user: JwtPayload): Promise<boolean> {
+  return maySeeCost({ role: user.role, deniedGroups: await operatorDeniedGroups(prisma, user) });
 }
 
 /**

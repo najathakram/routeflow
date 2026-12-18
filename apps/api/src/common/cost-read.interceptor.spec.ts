@@ -1,6 +1,6 @@
 import { of } from "rxjs";
 import { UserRole } from "@prisma/client";
-import { mayReadCostRows as costVisibleFor } from "../audit/audit.controller";
+import { costVisibleFor } from "./cost-read-viewer";
 import { CostRead } from "./cost-fields";
 import { principal, prismaDenying, throughCostRead } from "./testing/cost-read-harness";
 

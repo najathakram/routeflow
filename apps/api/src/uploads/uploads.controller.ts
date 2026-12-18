@@ -17,7 +17,7 @@ import * as fs from "fs";
 import * as mime from "mime-types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
-import { mayReadCostRows } from "../audit/audit.controller";
+import { costVisibleFor } from "../common/cost-read-viewer";
 import { costNeededForReport } from "../common/cost-fields";
 import { UploadsAccessGuard } from "./uploads-access.guard";
 import { SkipThrottle } from "@nestjs/throttler";
@@ -198,7 +198,7 @@ export class UploadsController {
         }
       }
       // W-2234: a stored tobacco report is made of stock and purchase values: the cost rule applies to the file too.
-      if (key.startsWith("tobacco-reports/") && !(await mayReadCostRows(this.prisma, caller))) {
+      if (key.startsWith("tobacco-reports/") && !(await costVisibleFor(this.prisma, caller))) {
         throw costNeededForReport();
       }
 

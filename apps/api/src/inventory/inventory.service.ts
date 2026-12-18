@@ -46,7 +46,7 @@ import {
 } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { costNeededForItems, maySeeCost } from "../common/cost-fields";
-import { mayReadCostRows } from "../audit/audit.controller";
+import { costVisibleFor } from "../common/cost-read-viewer";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
@@ -3357,7 +3357,7 @@ export class InventoryService {
    * whatever PERMISSIONS_MODE is. A deny list that cannot be read is a refusal (fail closed).
    */
   costVisibleFor(viewer: PermissionPrincipal): Promise<boolean> {
-    return mayReadCostRows(this.prisma, viewer);
+    return costVisibleFor(this.prisma, viewer);
   }
 
   /**
@@ -3365,7 +3365,7 @@ export class InventoryService {
    * the route says the same). Enforced here whatever the permissions mode. Admins always read.
    */
   async getValuationFor(viewer: PermissionPrincipal) {
-    if (!(await mayReadCostRows(this.prisma, viewer))) throw permissionDeniedException(["PRICING"]);
+    if (!(await costVisibleFor(this.prisma, viewer))) throw permissionDeniedException(["PRICING"]);
     return this.getValuation();
   }
 

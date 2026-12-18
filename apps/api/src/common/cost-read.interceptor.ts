@@ -2,9 +2,9 @@ import { CallHandler, ExecutionContext, Injectable, NestInterceptor } from "@nes
 import { Reflector } from "@nestjs/core";
 import { from, map, switchMap } from "rxjs";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
-import { mayHoldAnyOf, mayReadCostRows } from "../audit/audit.controller";
 import { permissionDeniedException } from "../auth/permissions/permission-errors";
 import { PrismaService } from "../prisma/prisma.service";
+import { costVisibleFor, mayHoldAnyOf } from "./cost-read-viewer";
 import { COST_READ_KEY, costNeededForReport, type CostReadTreatment } from "./cost-fields";
 
 /**
@@ -29,13 +29,13 @@ export class CostReadInterceptor implements NestInterceptor {
 
     if (typeof treatment === "function") {
       const redact = treatment as (body: unknown) => unknown;
-      return from(mayReadCostRows(this.prisma, user)).pipe(
+      return from(costVisibleFor(this.prisma, user)).pipe(
         switchMap((visible) => next.handle().pipe(map((body) => (visible ? body : redact(body))))),
       );
     }
     const allowed =
       treatment === "refuse"
-        ? mayReadCostRows(this.prisma, user)
+        ? costVisibleFor(this.prisma, user)
         : mayHoldAnyOf(this.prisma, user, treatment.anyOf);
     return from(allowed).pipe(
       switchMap((ok) => {
