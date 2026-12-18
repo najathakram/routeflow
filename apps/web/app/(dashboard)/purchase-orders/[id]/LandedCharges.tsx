@@ -6,6 +6,8 @@ import { costHidden } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useAddPoCharge } from "@/lib/api/inventory";
 import { useHasAddon } from "@/lib/api/tobacco";
+import { usePlanFlag } from "@/lib/api/plan-flags";
+import { useDebounce } from "@/lib/hooks/useDebounce";
 import { LANDED_COST_ADDON } from "@/lib/api/addons";
 import { useVendorBills } from "@/lib/api/vendor-bills";
 import { formatMoney } from "@/lib/format";
@@ -24,6 +26,8 @@ const BASIS_WORDS: Record<string, string> = {
 };
 const FIELD =
   "min-h-[44px] w-full rounded border border-surface-border px-2 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500 md:min-h-0 max-md:min-h-11";
+
+const LABEL = "mb-1 block text-xs font-medium text-navy";
 
 /** The server's own sentence for a refused add (400 and 409 are plain sentences), else null. */
 const serverSentence = (e: unknown): string | null => {
@@ -54,23 +58,32 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
   // One key per attempt, kept after a failure with the same input and rotated when the input changes.
   const keyRef = React.useRef<{ key: string; sig: string } | null>(null);
   const busyRef = React.useRef(false);
-  const { data: billData } = useVendorBills({
-    supplierId: po.supplier?.id,
-    search: search || undefined,
-    limit: 50,
-  });
-  if (!on || costHidden(po)) return null;
+  const uid = React.useId();
+  // Bills are an AP feature: a plan without flag.ap_bills sends nothing (GET /vendor-bills would 403 with an upgrade
+  // toast), the same rule PoReconciliation follows. Nothing is shown or sent until the flag resolves.
+  const billsFlag = usePlanFlag("flag.ap_bills");
+  const shown = on && billsFlag.resolved && billsFlag.enabled && !costHidden(po);
+  const debouncedSearch = useDebounce(search.trim(), 300);
+  // The bills are read only while the form is open on a card that shows at all.
+  const { data: billData } = useVendorBills(
+    { supplierId: po.supplier?.id, search: debouncedSearch || undefined, limit: 50 },
+    { enabled: shown && open },
+  );
+  if (!shown) return null;
 
   const bills = (billData?.data ?? []).filter((b) => b.status !== "VOID" && !b.purchaseOrderId);
-  const billNo = (id?: string | null) => bills.find((b) => b.id === id)?.billNumber ?? "Bill";
   const charges = po.charges ?? [];
   const value = amount == null ? NaN : roundMoney(amount);
-  const items = po.items ?? [];
+  // Only lines with something received can carry a share (the server splits over received pieces).
+  const items = (po.items ?? []).filter((i) => Number(i.qtyReceived) > 0);
   const shortfall =
     basis === "MANUAL" && Number.isFinite(value)
       ? roundMoney(value - sumSignedMoney(items.map((i) => parts[i.id] ?? 0)))
       : 0;
   const ready = !!billId && Number.isFinite(value) && value > 0 && shortfall === 0;
+  const hintIds =
+    [shortfall !== 0 ? `${uid}-short` : "", error ? `${uid}-err` : ""].filter(Boolean).join(" ") ||
+    undefined;
 
   const submit = async () => {
     if (!ready || busyRef.current) return;
@@ -129,7 +142,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
               <span className="min-w-0 flex-1 break-words">{c.label || "Freight and duty"}</span>
               {c.kind === "ACTUAL" ? (
                 <>
-                  <span className="text-xs text-navy/70">{billNo(c.vendorBillId)}</span>
+                  <span className="text-xs text-navy/70">{c.vendorBillNumber ?? "Bill"}</span>
                   <span className="text-xs text-navy/70">{BASIS_WORDS[c.basis] ?? c.basis}</span>
                   <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium">
                     Added
@@ -145,7 +158,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
           ))}
         </ul>
       )}
-      {!open && (
+      {!open && po.status !== "CANCELLED" && (
         <WriteButton
           type="button"
           variant="secondary"
@@ -155,55 +168,80 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
           Add charge
         </WriteButton>
       )}
-      {open && (
+      {open && po.status !== "CANCELLED" && (
         <div className="grid gap-2 sm:grid-cols-2">
-          <input
-            aria-label="Search bills"
-            className={FIELD}
-            placeholder="Search this supplier's bills"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <select
-            aria-label="Bill"
-            className={FIELD}
-            value={billId}
-            onChange={(e) => setBillId(e.target.value)}
-          >
-            <option value="">Choose a bill</option>
-            {bills.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.billNumber} ({formatMoney(b.totalOwed)})
-              </option>
-            ))}
-          </select>
-          <input
-            aria-label="Charge label"
-            className={FIELD}
-            maxLength={120}
-            placeholder="Label, e.g. Freight"
-            value={label}
-            onChange={(e) => setLabel(e.target.value)}
-          />
-          <MoneyInput
-            aria-label="Charge amount"
-            className={FIELD}
-            placeholder="Amount"
-            value={amount}
-            onChange={setAmount}
-          />
-          <select
-            aria-label="Split by"
-            className={FIELD}
-            value={basis}
-            onChange={(e) => setBasis(e.target.value as Basis)}
-          >
-            {Object.entries(BASIS_WORDS).map(([k, w]) => (
-              <option key={k} value={k}>
-                {w}
-              </option>
-            ))}
-          </select>
+          <div>
+            <label htmlFor={`${uid}-search`} className={LABEL}>
+              Search bills
+            </label>
+            <input
+              id={`${uid}-search`}
+              className={FIELD}
+              placeholder="Bill number"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor={`${uid}-bill`} className={LABEL}>
+              Bill
+            </label>
+            <select
+              id={`${uid}-bill`}
+              className={FIELD}
+              value={billId}
+              onChange={(e) => setBillId(e.target.value)}
+            >
+              <option value="">Choose a bill</option>
+              {bills.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.billNumber} ({formatMoney(b.totalOwed)})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={`${uid}-label`} className={LABEL}>
+              Label (optional)
+            </label>
+            <input
+              id={`${uid}-label`}
+              className={FIELD}
+              maxLength={120}
+              placeholder="e.g. Freight"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+            />
+          </div>
+          <div>
+            <label htmlFor={`${uid}-amount`} className={LABEL}>
+              Amount
+            </label>
+            <MoneyInput
+              id={`${uid}-amount`}
+              aria-describedby={hintIds}
+              className={FIELD}
+              value={amount}
+              onChange={setAmount}
+            />
+          </div>
+          <div>
+            <label htmlFor={`${uid}-basis`} className={LABEL}>
+              Split by
+            </label>
+            <select
+              id={`${uid}-basis`}
+              className={FIELD}
+              value={basis}
+              onChange={(e) => setBasis(e.target.value as Basis)}
+            >
+              {Object.entries(BASIS_WORDS).map(([k, w]) => (
+                <option key={k} value={k}>
+                  {w}
+                </option>
+              ))}
+            </select>
+          </div>
           {basis === "MANUAL" && (
             <div className="space-y-2 sm:col-span-2">
               {items.map((i) => (
@@ -218,7 +256,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
                 </label>
               ))}
               {shortfall !== 0 && (
-                <p role="status" className="text-xs font-medium text-navy">
+                <p id={`${uid}-short`} role="status" className="text-xs font-medium text-navy">
                   {shortfall > 0
                     ? `${formatMoney(shortfall)} left to split.`
                     : `${formatMoney(-shortfall)} over the charge.`}
@@ -227,7 +265,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
             </div>
           )}
           {error && (
-            <p role="alert" className="text-sm text-red-700 sm:col-span-2">
+            <p id={`${uid}-err`} role="alert" className="text-sm text-red-700 sm:col-span-2">
               {error}
             </p>
           )}
