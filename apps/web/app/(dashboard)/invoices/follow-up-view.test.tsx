@@ -28,6 +28,10 @@ const mockClearPromise = jest.fn();
 const mockOpenDispute = jest.fn();
 const mockResolveDispute = jest.fn();
 const mockSetCollector = jest.fn();
+const mockAnswer = jest.fn((_body: unknown, opts?: { onSuccess?: () => void }) =>
+  opts?.onSuccess?.(),
+);
+const mockBring = jest.fn().mockResolvedValue({ broughtBack: true });
 let mockDeniedGroups: string[] = [];
 let mockWorklist: { rows: unknown[]; batch: number; hasMore: boolean } = {
   rows: [],
@@ -69,6 +73,8 @@ jest.mock("@/lib/api/follow-up", () => ({
   useOpenDispute: () => ({ mutate: mockOpenDispute, isPending: false }),
   useResolveDispute: () => ({ mutate: mockResolveDispute, isPending: false }),
   useSetCollector: () => ({ mutate: mockSetCollector, isPending: false }),
+  useFollowUpAnswer: () => ({ mutate: mockAnswer, isPending: false }),
+  useBringBack: () => ({ mutateAsync: mockBring }),
   // W-1493 PR-2: the real hook, so the POST body, the double-click guard and the refresh are what runs.
   useLogContact: jest.requireActual("@/lib/api/follow-up").useLogContact,
 }));
@@ -138,6 +144,8 @@ beforeEach(() => {
   mockDrafts = [];
   mockUsePayments.mockClear();
   mockDeniedGroups = [];
+  mockAnswer.mockClear();
+  mockBring.mockClear();
 });
 const wl = (id: string, customerId: string, extra: Record<string, unknown> = {}) => ({
   invoiceId: id,
@@ -330,6 +338,47 @@ describe("FollowUpView promise to pay (W-1983)", () => {
   });
 });
 
+describe("FollowUpView Later lens and Checked line (W-2355)", () => {
+  it("the Later lens lists snoozed rows with Back on and Bring back now", async () => {
+    mockQuery = "lens=later";
+    mockWorklist = {
+      rows: [wl("a", "c1", { snooze: { backOn: "2026-12-22" } })],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    expect(mockUseWorklist).toHaveBeenLastCalledWith({ limit: 10, snoozed: true }, true);
+    const r = screen.getByRole("row", { name: /INV-a/ });
+    expect(within(r).getByText(/^Back on /)).toBeTruthy();
+    fireEvent.click(within(r).getByRole("button", { name: "Bring back INV-a now" }));
+    expect(mockBring).toHaveBeenCalledWith("a");
+    expect(within(r).queryByRole("button", { name: "Answer for INV-a" })).toBeNull();
+  });
+
+  it("Checked line names day, person and answer", () => {
+    mockWorklist = {
+      rows: [
+        wl("a", "c1", {
+          lastReview: { on: "2026-12-12", kind: "ANSWER", outcome: "NOT_RECEIVED", by: "Sam" },
+        }),
+        wl("b", "c1", {
+          backToday: true,
+          lastReview: { on: "2026-12-01", kind: "CONTACT", outcome: null, by: "Sam" },
+        }),
+        wl("c", "c1"),
+      ],
+      batch: 10,
+      hasMore: false,
+    };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Checked 12 Dec by Sam · Not received")).toBeTruthy();
+    expect(within(table).getByText("Back for review")).toBeTruthy();
+    expect(within(table).getAllByText(/^Checked /)).toHaveLength(1);
+    expect(within(table).queryByText(/Back today|Back since/)).toBeNull();
+  });
+});
+
 describe("FollowUpView disputes (W-1984)", () => {
   const dispute = { reason: "Short shipped", openedAt: "2026-12-01T10:00:00.000Z", by: "pat" };
 
@@ -436,13 +485,59 @@ describe("FollowUpView Answer menu (W-1490 PR-A2)", () => {
     fireEvent.click(screen.getAllByRole("button", { name: `Answer for INV-${id}` })[0]);
   };
 
-  it("offers the three money answers", () => {
+  // W-2355: supersedes "offers the three money answers" (Not received was asserted absent until it was built).
+  it("offers the five answers in order", () => {
     mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
     open("a");
-    expect(screen.getByRole("menuitem", { name: "Received" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Partially received" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "Already recorded" })).toBeTruthy();
-    expect(screen.queryByRole("menuitem", { name: "Not received" })).toBeNull();
+    expect(screen.getAllByRole("menuitem").map((m) => m.textContent)).toEqual([
+      "Received",
+      "Partially received",
+      "Not received",
+      "Already recorded",
+      "Review later",
+    ]);
+  });
+
+  it("Review later posts backOn for Tomorrow and hides the row", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    open("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Review later" }));
+    expect(screen.getByText(/Review this again on/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide until then" }));
+    expect(mockAnswer).toHaveBeenCalledWith(
+      { invoiceId: "a", outcome: "REVIEW_LATER", backOn: "2026-12-06" },
+      expect.anything(),
+    );
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: expect.stringContaining("Hidden until"),
+        action: expect.objectContaining({ label: "Undo" }),
+      }),
+    );
+  });
+
+  it("Undo brings the row back", async () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    open("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Review later" }));
+    fireEvent.click(screen.getByRole("button", { name: "Hide until then" }));
+    await act(async () => mockToast.mock.calls.at(-1)?.[0].action.onClick());
+    expect(mockBring).toHaveBeenCalledWith("a");
+  });
+
+  it("Not received offers No date first", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    open("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Not received" }));
+    expect(screen.getByText(/Check again on/)).toBeTruthy();
+    expect(screen.getAllByRole("radio")[0].parentElement?.textContent).toBe(
+      "No date, keep it on the list",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(mockAnswer).toHaveBeenCalledWith(
+      { invoiceId: "a", outcome: "NOT_RECEIVED" },
+      expect.anything(),
+    );
   });
 
   it("Received opens the payment window focused on that invoice", () => {
