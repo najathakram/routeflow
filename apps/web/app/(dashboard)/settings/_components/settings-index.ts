@@ -508,6 +508,15 @@ const ENTRIES: IndexEntry[] = [
     keywords: ["statement", "grouping", "aging", "days late", "unpaid", "account statement"],
   },
   {
+    id: "due-digest-card",
+    kind: "item",
+    label: "Invoice due emails",
+    desc: "When staff get the daily email of invoices coming due or late",
+    href: "/settings#due-digest",
+    groupKey: "payments",
+    keywords: ["due", "overdue", "late", "reminder", "digest", "unpaid invoices", "past due"],
+  },
+  {
     id: "tier-names",
     kind: "item",
     label: "Pricing tier names",
@@ -683,6 +692,17 @@ const ENTRIES: IndexEntry[] = [
     ["low stock", "reorder", "digest", "stock alert", "inventory email"],
     // Owner 10-07 OK-6: operators receive the digest too, so its opt-out row is theirs; a driver gets none.
     { show: "staff", anchor: "low-stock-digest" },
+  ),
+  ...card(
+    "due-digest",
+    "Invoice due emails",
+    "A daily email of invoices coming due or late",
+    "notifications",
+    "notifications",
+    "Notifications",
+    ["due", "overdue", "late", "reminder", "digest", "unpaid invoices"],
+    // Admins and operators with Finance get the email, so the opt-out is theirs (never a driver).
+    { show: "staff", anchor: "due-digest" },
   ),
   ...card(
     "push",

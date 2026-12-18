@@ -69,6 +69,7 @@ module.exports = {
   // apps/api/src/users/users.controller.preferences.spec.ts.
   PREF: {
     lowStockDigestEnabled: "lowStockDigestEnabled",
+    invoiceDueDigestEnabled: "invoiceDueDigestEnabled",
     pushEnabled: "pushEnabled",
     staffOrderEmail: "staffOrderEmail",
     staffBuyerChangeEmail: "staffBuyerChangeEmail",

@@ -33,6 +33,7 @@ const whenPresent = () => ValidateIf((_o, v) => v !== undefined);
  *
  * Senders / readers:
  *  - lowStockDigestEnabled: web LowStockDigestToggle -> LowStockDigestService (opt-out, "false")
+ *  - invoiceDueDigestEnabled: web DueDigestToggle -> invoices/due-alert.service.ts (opt-out, "false"; W-2349)
  *  - pushEnabled: mobile lib/notification-prefs.ts -> NotificationsService (opt-out, "false")
  *  - staffOrderEmail: web Notifications toggle (WS4) -> messaging resolveStaffRecipients (opt-out, "false")
  *  - staffBuyerChangeEmail: same toggle group (WS4) -> messaging resolveStaffRecipients (opt-out, "false")
@@ -57,6 +58,10 @@ export class UpdatePreferencesDto {
   @whenPresent()
   @IsIn(["true", "false"], { message: 'lowStockDigestEnabled must be exactly "true" or "false"' })
   lowStockDigestEnabled?: string;
+
+  @whenPresent()
+  @IsIn(["true", "false"], { message: 'invoiceDueDigestEnabled must be exactly "true" or "false"' })
+  invoiceDueDigestEnabled?: string;
 
   @whenPresent()
   @IsIn(["true", "false"], { message: 'pushEnabled must be exactly "true" or "false"' })
@@ -149,6 +154,7 @@ export class UpdatePreferencesDto {
  */
 export const PREFERENCE_KEYS = [
   "lowStockDigestEnabled",
+  "invoiceDueDigestEnabled",
   "pushEnabled",
   "staffOrderEmail",
   "staffBuyerChangeEmail",

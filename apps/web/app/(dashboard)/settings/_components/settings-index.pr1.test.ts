@@ -78,6 +78,7 @@ describe("PR1 groups (direction 2b)", () => {
       "how-to-pay",
       "card-payments",
       "statement-grouping",
+      "due-digest-card",
     ]);
     // Units is flag-gated (flag.units_settings_v1): its place, third, is pinned in the Units block below.
     expect(rows("selling")).toEqual(["tier-names", "costing", "product-labels"]);

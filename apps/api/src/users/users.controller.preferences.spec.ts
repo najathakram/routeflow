@@ -152,6 +152,7 @@ describe("PATCH/GET users/me/preferences — typed lowStockDigestEnabled", () =>
   // and `PreferencePatch`, so the shared list IS the real client key set.
   const CLIENT_KEYS: Record<PreferenceKey, string> = {
     lowStockDigestEnabled: "false",
+    invoiceDueDigestEnabled: "false", // W-2349
     pushEnabled: "false",
     staffOrderEmail: "false",
     staffBuyerChangeEmail: "false",

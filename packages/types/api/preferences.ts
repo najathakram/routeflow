@@ -7,6 +7,8 @@ import { LIST_SCREEN_IDS, listPrefKey } from "./list-screens";
  */
 export const PREF = {
   lowStockDigestEnabled: "lowStockDigestEnabled",
+  /** W-2349: opt-out of the daily invoices-due email ("false" = off, absent = on). Read by the api's due-alert service. */
+  invoiceDueDigestEnabled: "invoiceDueDigestEnabled",
   pushEnabled: "pushEnabled",
   staffOrderEmail: "staffOrderEmail",
   staffBuyerChangeEmail: "staffBuyerChangeEmail",
@@ -37,6 +39,7 @@ type ListPrefKey = `list.${(typeof LIST_SCREEN_IDS)[number]}`;
 
 export const PREFERENCE_KEYS = [
   PREF.lowStockDigestEnabled,
+  PREF.invoiceDueDigestEnabled,
   PREF.pushEnabled,
   PREF.staffOrderEmail,
   PREF.staffBuyerChangeEmail,

@@ -304,10 +304,6 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
         "invoicing.followUpDailyBatch",
         "Settings > Invoicing: the daily Follow up batch size (no screen yet)",
       ],
-      [
-        "invoicing.dueAlertOffsets",
-        "Settings > Notifications: the invoices-due digest (no screen yet)",
-      ],
     ] as const
   ).map(([key, plannedSurface]): SettingRow => ({
     key,
@@ -334,6 +330,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
       ["orders.buyerBackorderVisibility", "#out-of-stock-ordering"],
       ["orders.packingSlipAllPaths", "/settings"],
       ["invoicing.statementGrouping", "/settings#statement-grouping"],
+      ["invoicing.dueAlertOffsets", "/settings#due-digest"],
     ] as const
   ).map(([key, screen]): SettingRow => ({
     key,
@@ -415,6 +412,15 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   // ── userPref: derived from PREF so the list cannot drift ─────────────────────
   {
     key: PREF.lowStockDigestEnabled,
+    home: "userPref",
+    editableBy: "tenant",
+    kind: "preference",
+    status: "live",
+    screen: "/settings?tab=notifications",
+    adminOnly: true,
+  },
+  {
+    key: PREF.invoiceDueDigestEnabled,
     home: "userPref",
     editableBy: "tenant",
     kind: "preference",

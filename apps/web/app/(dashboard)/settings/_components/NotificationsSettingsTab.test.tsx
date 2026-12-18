@@ -11,6 +11,14 @@ jest.mock("@/lib/auth-context", () => ({
 jest.mock("./LowStockDigestToggle", () => ({
   LowStockDigestToggle: () => <div>low-stock-digest-toggle</div>,
 }));
+jest.mock("./DueDigestToggle", () => ({
+  DueDigestToggle: () => <div>due-digest-toggle</div>,
+}));
+let perms = { denied: [] as string[], pending: false };
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroupsState: () => perms,
+}));
 jest.mock("./StaffOrderEmailCard", () => ({
   StaffOrderEmailCard: () => <div>customer-order-emails-card</div>,
 }));
@@ -77,5 +85,25 @@ describe("NotificationsSettingsTab customer order emails card (SA-1063)", () => 
       expect(screen.queryByText("customer-order-emails-card")).not.toBeInTheDocument();
       unmount();
     }
+  });
+});
+
+// W-2349: the invoices-due email goes to admins and to operators who keep Finance (due-alert.service.ts recipients()).
+describe("NotificationsSettingsTab invoice due email toggle", () => {
+  afterEach(() => {
+    perms = { denied: [], pending: false };
+  });
+
+  it.each([
+    ["TENANT_ADMIN", [], false, true],
+    ["OPERATOR", [], false, true],
+    ["OPERATOR", ["FINANCE"], false, false],
+    ["OPERATOR", [], true, false],
+    ["DRIVER", [], false, false],
+  ])("%s denied=%j pending=%s -> shown=%s", (r, denied, pending, shown) => {
+    role = r;
+    perms = { denied, pending };
+    renderWithProviders(<NotificationsSettingsTab />);
+    expect(screen.queryByText("due-digest-toggle") !== null).toBe(shown);
   });
 });
