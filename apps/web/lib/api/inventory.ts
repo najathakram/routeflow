@@ -269,8 +269,10 @@ export function useAddPoCharge() {
         })
         .then((r) => r.data),
     // Settled, not only success: a committed add whose reply was lost must still show in the list.
-    onSettled: (_d, _e, v) =>
-      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] }),
+    onSettled: (_d, _e, v) => {
+      void qc.invalidateQueries({ queryKey: ["vendor-bills"] }); // W-1483 B1: a used bill leaves the picker
+      return qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] });
+    },
   });
 }
 

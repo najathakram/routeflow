@@ -205,17 +205,67 @@ describe("LandedCharges", () => {
     ]);
   });
 
-  it("a server 400 is shown plainly, tied to the Amount field, and the form stays open", async () => {
+  it("a 400 shows fixed words (never the server's text), tied to Amount, and the form stays open", async () => {
     add.mockRejectedValue({
-      response: { status: 400, data: { message: "The split lines must add up to the charge." } },
+      response: { status: 400, data: { message: "RAW-SERVER-SENTENCE split not exact." } },
     });
     mount(po());
     await openForm();
     setAmount("10");
     fireEvent.click(save());
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("The split lines must add up to the charge.");
+    expect(alert.textContent).toContain("That charge wasn't added.");
+    expect(alert.textContent).not.toContain("RAW-SERVER-SENTENCE");
     expect(screen.getByLabelText("Amount").getAttribute("aria-describedby")).toContain(alert.id);
+  });
+
+  it("a 409 says the bill can't back this charge and that nothing was added", async () => {
+    add.mockRejectedValue({
+      response: { status: 409, data: { message: "This bill is already booked as an expense." } },
+    });
+    mount(po());
+    await openForm();
+    setAmount("10");
+    fireEvent.click(save());
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("That bill can't back this charge.");
+    expect(alert.textContent).toContain("Nothing was added.");
+    expect(alert.textContent).not.toContain("already booked as an expense.");
+  });
+
+  it("any other failure goes to the generic toast, not the form", async () => {
+    add.mockRejectedValue({ response: { status: 500, data: { message: "boom" } } });
+    mount(po());
+    await openForm();
+    setAmount("10");
+    fireEvent.click(save());
+    await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
+    expect(JSON.stringify(toast.mock.calls[0][0])).not.toContain("boom");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("MANUAL with nothing received says so and keeps Save off", async () => {
+    mount(po([], { items: [{ id: "i1", qtyReceived: "0", product: { name: "Widget A" } }] }));
+    await openForm();
+    setAmount("10");
+    fireEvent.change(screen.getByLabelText("Split by"), { target: { value: "MANUAL" } });
+    expect(
+      screen.getByText(
+        "Nothing has been received on this order yet, so there is nothing to split.",
+      ),
+    ).toBeTruthy();
+    expect(save().disabled).toBe(true);
+  });
+
+  it("a search that drops the chosen bill from the list clears the choice", async () => {
+    mount(po());
+    await openForm();
+    expect((screen.getByLabelText("Bill") as HTMLSelectElement).value).toBe(BILL);
+    get.mockResolvedValue({ data: { data: [] } });
+    fireEvent.change(screen.getByLabelText("Search bills"), { target: { value: "ZZZ" } });
+    await waitFor(() =>
+      expect((screen.getByLabelText("Bill") as HTMLSelectElement).value).toBe(""),
+    );
   });
 
   it("only offers bills that are not voided and carry no purchase order", async () => {

@@ -29,19 +29,27 @@ const FIELD =
 
 const LABEL = "mb-1 block text-xs font-medium text-navy";
 
-/** The server's own sentence for a refused add (400 and 409 are plain sentences), else null. */
-const serverSentence = (e: unknown): string | null => {
-  const r = (e as { response?: { status?: number; data?: { message?: unknown } } })?.response;
-  if (r?.status !== 400 && r?.status !== 409) return null;
-  const m = r.data?.message;
-  return Array.isArray(m) ? m.join(" ") : typeof m === "string" ? m : null;
+// Fixed words for the refusals the add route gives (it sends no error code, only the status). 400: amount not above
+// zero, a hand split that does not add up, a line not on the order, nothing received, a cancelled order. 409: the bill
+// is voided, is the order's own bill, is booked as an expense, already backs a charge here, or is too small.
+// Anything else goes through genericToastCopy.
+const REFUSAL_COPY: Record<number, string> = {
+  400: "That charge wasn't added. Check that the amount is above zero, that the split adds up to it, and that something has been received on this order.",
+  404: "That bill wasn't found. Refresh the list and try again. Nothing was added.",
+  409: "That bill can't back this charge. It may already be used here, voided, booked as an expense, or smaller than the charges on it. Nothing was added.",
 };
+const refusalCopy = (e: unknown): string | null => {
+  const status = (e as { response?: { status?: number } } | null)?.response?.status;
+  return status !== undefined && Object.hasOwn(REFUSAL_COPY, status) ? REFUSAL_COPY[status] : null;
+};
+const NOTHING_RECEIVED =
+  "Nothing has been received on this order yet, so there is nothing to split.";
 
 /**
  * W-1483 B1: the freight and duty card on the purchase order page. Hidden while the landed_cost feature is off (the
  * gate is dark for every tenant today). Lists the actual charges (backed by a supplier bill) and the expected ones
  * read-only, and adds an actual charge to the existing POST .../charges. The server rounds, splits and refuses; the web
- * sends the rounded amount and shows the server's sentence. Post and Void are B2.
+ * sends the rounded amount and shows fixed words for a refusal. Post and Void are B2.
  */
 export function LandedCharges({ po }: { po: PurchaseOrder }) {
   const on = useHasAddon(LANDED_COST_ADDON);
@@ -69,18 +77,28 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
     { supplierId: po.supplier?.id, search: debouncedSearch || undefined, limit: 50 },
     { enabled: shown && open },
   );
+  const bills = (billData?.data ?? []).filter((b) => b.status !== "VOID" && !b.purchaseOrderId);
+  // A search that drops the chosen bill from the list clears the choice (never post a bill the picker no longer shows).
+  const billListed = bills.some((b) => b.id === billId);
+  React.useEffect(() => {
+    if (billData && billId && !billListed) setBillId("");
+  }, [billData, billId, billListed]);
   if (!shown) return null;
 
-  const bills = (billData?.data ?? []).filter((b) => b.status !== "VOID" && !b.purchaseOrderId);
   const charges = po.charges ?? [];
   const value = amount == null ? NaN : roundMoney(amount);
   // Only lines with something received can carry a share (the server splits over received pieces).
   const items = (po.items ?? []).filter((i) => Number(i.qtyReceived) > 0);
   const shortfall =
-    basis === "MANUAL" && Number.isFinite(value)
+    basis === "MANUAL" && items.length > 0 && Number.isFinite(value)
       ? roundMoney(value - sumSignedMoney(items.map((i) => parts[i.id] ?? 0)))
       : 0;
-  const ready = !!billId && Number.isFinite(value) && value > 0 && shortfall === 0;
+  const ready =
+    !!billId &&
+    Number.isFinite(value) &&
+    value > 0 &&
+    shortfall === 0 &&
+    !(basis === "MANUAL" && items.length === 0);
   const hintIds =
     [shortfall !== 0 ? `${uid}-short` : "", error ? `${uid}-err` : ""].filter(Boolean).join(" ") ||
     undefined;
@@ -113,7 +131,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
       setBasis("VALUE");
       setParts({});
     } catch (e) {
-      const plain = serverSentence(e);
+      const plain = refusalCopy(e);
       if (plain) setError(plain);
       else
         ownedErrorToast(toast, e, () => ({
@@ -244,6 +262,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
           </div>
           {basis === "MANUAL" && (
             <div className="space-y-2 sm:col-span-2">
+              {items.length === 0 && <p className="text-xs text-navy/70">{NOTHING_RECEIVED}</p>}
               {items.map((i) => (
                 <label key={i.id} className="flex flex-wrap items-center gap-2 text-sm text-navy">
                   <span className="min-w-0 flex-1 break-words">{i.product?.name ?? "Item"}</span>
