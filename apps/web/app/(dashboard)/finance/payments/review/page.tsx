@@ -23,7 +23,7 @@ const TABS: Array<{ key: PaymentReviewCategory; label: string; checks: string }>
   {
     key: "UNAPPLIED",
     label: "Unused advances",
-    checks: "money customers paid ahead that has not been used on an invoice",
+    checks: "money paid ahead by customers who still owe on an invoice",
   },
   {
     key: "POSSIBLE_DUPLICATE",
@@ -33,12 +33,12 @@ const TABS: Array<{ key: PaymentReviewCategory; label: string; checks: string }>
   {
     key: "STALE_DRAFT",
     label: "Unfinished drafts",
-    checks: "payments saved as drafts and never finished",
+    checks: "payments saved as drafts more than 7 days ago and never finished",
   },
   {
     key: "UNCLEARED_CHEQUE",
     label: "Checks not cleared",
-    checks: "checks that have not cleared",
+    checks: "checks dated 14 days ago or more that have not cleared",
   },
   {
     key: "DISPUTED",

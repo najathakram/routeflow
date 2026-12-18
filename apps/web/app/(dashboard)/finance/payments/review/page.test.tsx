@@ -1,4 +1,6 @@
 import * as React from "react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, screen, renderWithProviders, waitFor, within } from "@/test-utils/render";
 import type { PaymentReviewRow } from "@routeflow/types/api/payment-review";
 import ReviewPaymentsPage from "./page";
@@ -85,10 +87,20 @@ beforeEach(() => {
       data: {
         category: cfg.params.category,
         rows: PAGES[cfg.params.category] ?? [],
-        hasMore: false,
+        hasMore,
       },
     }),
   );
+});
+
+// Shared fixtures are restored after any test that changes them.
+const DUPLICATES = PAGES.POSSIBLE_DUPLICATE;
+const ADVANCES = PAGES.UNAPPLIED;
+let hasMore = false;
+afterEach(() => {
+  PAGES.POSSIBLE_DUPLICATE = DUPLICATES;
+  PAGES.UNAPPLIED = ADVANCES;
+  hasMore = false;
 });
 
 describe("Review payments page (W-1491 P1b)", () => {
@@ -137,11 +149,47 @@ describe("Review payments page (W-1491 P1b)", () => {
     expect(screen.queryByText(/same payment/i)).toBeNull();
   });
 
-  it("an empty tab says in one line what it checks", async () => {
+  it("an empty tab says in one line what the reader checks, with the reader's own days", async () => {
+    // The day counts are the API reader's constants; the lines name them in words, pinned here.
+    const src = readFileSync(
+      resolve(process.cwd(), "../api/src/payment-review/payment-review-reader.ts"),
+      "utf8",
+    );
+    const days = (name: string) => src.match(new RegExp(`export const ${name} = (\\d+);`))?.[1];
+    expect(days("STALE_DRAFT_DAYS")).toBe("7");
+    expect(days("UNCLEARED_CHEQUE_DAYS")).toBe("14");
+
+    PAGES.UNAPPLIED = [];
     renderWithProviders(<ReviewPaymentsPage />);
+    expect(
+      await screen.findByText(/money paid ahead by customers who still owe on an invoice/i),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Unfinished drafts" }));
+    expect(await screen.findByText(/drafts more than 7 days ago/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Checks not cleared" }));
-    expect(await screen.findByText(/checks that have not cleared/i)).toBeTruthy();
+    expect(await screen.findByText(/checks dated 14 days ago or more/i)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/automatic|bank/i);
+  });
+
+  it("Next asks for the next 25, and a tab click starts again at the first", async () => {
+    hasMore = true;
+    renderWithProviders(<ReviewPaymentsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(mockGet).toHaveBeenLastCalledWith(
+        "/payment-review",
+        expect.objectContaining({ params: expect.objectContaining({ offset: 25 }) }),
+      ),
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "Unfinished drafts" }));
+    await waitFor(() =>
+      expect(mockGet).toHaveBeenLastCalledWith(
+        "/payment-review",
+        expect.objectContaining({
+          params: expect.objectContaining({ category: "STALE_DRAFT", offset: 0 }),
+        }),
+      ),
+    );
   });
 
   it("the payments page header links to Review and clean up", () => {
