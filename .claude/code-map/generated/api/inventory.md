@@ -51,12 +51,13 @@
 - `apps/api/src/inventory/po-line-input.ts`: `interface StoredPOLine`, `poLineFromInput(raw, stored)`
 - `apps/api/src/inventory/po-receipt-writer.ts`: `SERVER_KEY_PREFIX`, `mintServerKey()`, `normalizeReceiptKey(raw)`, `receiveRequestHash(poId, body)`, `acceptedQty(arriving, damaged)`, `damagedByItem(tx, itemIds)`, `resolveReceiptKey(tx, p)`, `interface WriteReceiptInput`, `writeReceipt(tx, input)`
 - `apps/api/src/inventory/po-receive-resolve.ts`: `interface ReceiveLineRef`, `interface ReceiveEntryRef`, `type ReceiveResolveFault`, `type ReceiveResolveResult`, `resolveReceiveLines(lines, entries)`
+- `apps/api/src/inventory/po-send-lock.ts`: `withPoSendLock(tenantId, poId, action, fn)`
 - `apps/api/src/inventory/po-use-since-receipt.ts`: `interface LiveReceipt`, `productsUsedSinceReceipt(tx, receipts)`, `qtyUsedSinceReceipt(tx, receipts)`, `poGoodsUsedConflict(poNumber, lotIds, productIds)`
 - `apps/api/src/inventory/product-count.ts`: `interface CountPart`, `interface CountedPart`, `type CountProduct`, `MAX_PIECES`, `piecesOf(product, ladder, parts)`, `describeParts(parts, pieces)`, `lockedLadderOf(tx, tenantId, productId)`
 - `apps/api/src/inventory/purchase-order-pdf-model.ts`: `interface PoPdfSource`, `interface PoPdfRow`, `interface PoPdfModel`, `buildPurchaseOrderPdfModel(po)`
 - `apps/api/src/inventory/purchase-order-pdf-template.tsx`: `PurchaseOrderPdfTemplate({…})`
 - `apps/api/src/inventory/purchase-order-pdf.service.ts`: `PurchaseOrderPdfService{loadTenant(), render(po, tenant, now), generate(id)}`
-- `apps/api/src/inventory/purchase-order-send-email.ts`: `interface PoSendEmailDeps`, `interface PurchaseOrderEmail`, `buildPurchaseOrderEmail(po, businessName)`, `sendPurchaseOrderEmail(deps, id, to?)`, `PurchaseOrderSendEmailService{send(id, to?)}`
+- `apps/api/src/inventory/purchase-order-send-email.ts`: `interface PoSendEmailDeps`, `interface PurchaseOrderEmail`, `buildPurchaseOrderEmail(po, businessName)`, `{withPoSendLock}`, `sendPurchaseOrderEmail(deps, id, to?)`, `PurchaseOrderSendEmailService{send(id, to?)}`
 - `apps/api/src/inventory/reserved-reference.ts`: `RESERVED_STOCK_REFERENCE_PREFIXES`, `RESERVED_REFERENCE_CONSTRAINT`, `isReservedStockReference(ref)`, `stockReferenceReserved(message)`, `assertStockReferenceFree(ref)`, `IsNotReservedStockReference(options?)`, `assertNotDurableCountId(db, sessionId)`
 - `apps/api/src/inventory/sale-movement.ts`: `interface SaleCost`, `resolveSaleCost(tx, productId, _quantity)`, `interface SaleMovementInput`, `saleMovementRow(tx, input)`
 - `apps/api/src/inventory/stock-audit.ts`: `type PlannedStockMove`, `type AppliedStockMove`, `stockAdjustedEvent(input)`, `writeStockAdjusted(tx, input)`
