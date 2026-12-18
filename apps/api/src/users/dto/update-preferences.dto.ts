@@ -46,6 +46,8 @@ const whenPresent = () => ValidateIf((_o, v) => v !== undefined);
  *  - list.customers.pageSize / list.invoices.pageSize / list.customerInvoices.pageSize: web list pager (IF-9b) ->
  *    the same list (rows per page; unset = the business default, else 20). Values are LIST_PAGE_SIZES.
  *  - list.invoices.sort: the Invoices list's last sort ("<column>:<asc|desc>") -> the same list when the URL has none (W-2143)
+ *  - list.products.view ("grid" | "table") / list.suppliers.view ("list" | "grid"): the last view picked on the
+ *    Products and Suppliers pages -> the same page (unset = Products grid, Suppliers list) (W-2344)
  *  - list.<screenId> (creditNotes, invoices, customers): the list kit's column store (W-1374 P-61c) -> the same list
  *    (JSON ListPrefV1 string, <= 8192 bytes, checked by list-pref.ts; unset = nothing hidden).
  *  - list.products.pageSize: the Products pager -> Products (unset = the business default, else 50). Values are
@@ -108,6 +110,14 @@ export class UpdatePreferencesDto {
   "list.invoices.sort"?: string;
 
   @whenPresent()
+  @IsIn(["grid", "table"], { message: "list.products.view must be one of grid, table" })
+  "list.products.view"?: string;
+
+  @whenPresent()
+  @IsIn(["list", "grid"], { message: "list.suppliers.view must be one of list, grid" })
+  "list.suppliers.view"?: string;
+
+  @whenPresent()
   @IsIn(PRODUCT_LIST_PAGE_SIZE_VALUES, {
     message: "list.products.pageSize must be one of 10, 20, 50, 100, 200",
   })
@@ -150,6 +160,8 @@ export const PREFERENCE_KEYS = [
   "list.customers.pageSize",
   "list.invoices.pageSize",
   "list.invoices.sort",
+  "list.products.view",
+  "list.suppliers.view",
   "list.products.pageSize",
   "list.customerInvoices.pageSize",
   ...listPrefKeys(),

@@ -80,6 +80,8 @@ jest.mock("@/lib/api-client", () => {
     url === "/settings" || url === "/users/me/preferences"
       ? Promise.resolve({ data: {} })
       : realGet(url, ...rest);
+  // W-2344: picking the table view saves it (PATCH); answer it at once (no network).
+  actual.apiClient.patch = () => Promise.resolve({ data: {} });
   return actual;
 });
 jest.mock("@/lib/auth-context", () => ({

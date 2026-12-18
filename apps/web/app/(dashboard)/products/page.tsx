@@ -42,6 +42,8 @@ import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useResetPageOnChange, useClampPage } from "@/lib/hooks/useUrlPage";
 import { ListPager } from "@/components/list-kit/ListPager";
 import { useListPageSize } from "@/components/list-kit/useListPageSize";
+import { useSavedView } from "@/components/list-kit/useSavedView";
+import { PREF } from "@routeflow/types";
 import {
   useProducts,
   useProductCategories,
@@ -814,7 +816,13 @@ export default function ProductsPage() {
   // Compliance hub's per-section KPI links here.
   const [urlFilters, setUrlFilter] = useUrlFilters({ section: "" });
   const sectionFilter = urlFilters.section;
-  const [viewMode, setViewMode] = React.useState<"grid" | "table">("grid");
+  // W-2344: the last grid/table pick is remembered; the list below already waits for the same prefs read.
+  const {
+    view: viewMode,
+    setView: setViewMode,
+    showView,
+    ready: viewReady,
+  } = useSavedView(PREF.productsView, ["grid", "table"] as const, "grid");
   const [showCreate, setShowCreate] = React.useState(false);
   const [newVariantParentId, setNewVariantParentId] = React.useState<string | undefined>(undefined);
   const searchInputRef = React.useRef<HTMLInputElement>(null);
@@ -1386,7 +1394,7 @@ export default function ProductsPage() {
               leftIcon={<Pencil className="h-4 w-4" />}
               onClick={() => {
                 setQuickEditMode((q) => !q);
-                setViewMode("table");
+                showView("table"); // this visit only; not saved as the person's pick
               }}
               title="Quickly add SKU, barcode, and category inline. Supports barcode scanners."
             >
@@ -1564,9 +1572,13 @@ export default function ProductsPage() {
             onClick={() => setViewMode("grid")}
             className={cn(
               "rounded p-1.5 transition-colors",
-              viewMode === "grid" ? "bg-navy text-white" : "text-navy/70 hover:text-navy",
+              viewReady && viewMode === "grid"
+                ? "bg-navy text-white"
+                : "text-navy/70 hover:text-navy",
             )}
             title="Grid view"
+            aria-label="Grid view"
+            aria-pressed={viewReady && viewMode === "grid"}
           >
             <LayoutGrid className="h-4 w-4" />
           </button>
@@ -1574,9 +1586,13 @@ export default function ProductsPage() {
             onClick={() => setViewMode("table")}
             className={cn(
               "rounded p-1.5 transition-colors",
-              viewMode === "table" ? "bg-navy text-white" : "text-navy/70 hover:text-navy",
+              viewReady && viewMode === "table"
+                ? "bg-navy text-white"
+                : "text-navy/70 hover:text-navy",
             )}
             title="Table view"
+            aria-label="Table view"
+            aria-pressed={viewReady && viewMode === "table"}
           >
             <LayoutList className="h-4 w-4" />
           </button>
