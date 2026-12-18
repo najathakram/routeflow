@@ -52,11 +52,11 @@ describe("expireImpersonation (#1544)", () => {
     expect(logged.mock.calls.length).toBe(afterFirst);
   });
 
-  it("is idempotent when a second tab expires the same impersonation", () => {
+  it("is safe when a second tab already cleared the keys but the tenant cookie is still set", () => {
     setImpersonation("tok", "acme");
     setTenantCookie("acme");
+    localStorage.clear(); // the other tab's expiry got there first; cookies are shared, localStorage events are not replayed here
 
-    expireImpersonation();
     expect(() => expireImpersonation()).not.toThrow();
 
     expect(getTenantCookie()).toBeNull();

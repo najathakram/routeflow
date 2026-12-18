@@ -310,6 +310,28 @@ describe("api-client", () => {
       expect(localStorage.getItem(OP_KEYS.refreshToken)).toBe("op-refresh");
     });
 
+    it("a refresh already in flight when expiry starts does not end on /login", async () => {
+      window.history.pushState({}, "", "/dashboard");
+      localStorage.setItem(OP_KEYS.accessToken, "op-token");
+      localStorage.setItem(OP_KEYS.refreshToken, "op-refresh");
+      let failRefresh!: (e: Error) => void;
+      axiosPost.mockReturnValue(new Promise((_, reject) => (failRefresh = reject)));
+      const error = {
+        response: { status: 401 },
+        config: { url: "/orders", headers: { Authorization: "Bearer op-token" } },
+      };
+      const pending = errorHandler(error); // refresh starts: not expiring yet
+
+      startExpiry();
+      const logged = console.error as jest.Mock;
+      const before = logged.mock.calls.length; // startExpiry's own navigation is already counted
+      failRefresh(new Error("refresh failed"));
+      await expect(pending).rejects.toThrow("refresh failed");
+
+      expect(logged.mock.calls.length).toBe(before); // no second navigation, so none to /login
+      window.history.pushState({}, "", "/");
+    });
+
     it("two concurrent late 401s still do nothing", async () => {
       startExpiry();
       const e1 = { response: { status: 401 }, config: { url: "/a", headers: {} } };

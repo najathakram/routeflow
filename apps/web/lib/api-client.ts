@@ -82,7 +82,7 @@ function isOnSuperAdminRoute(): boolean {
  *  the buyer portal, the platform-admin panel, or the auth pages (a stale
  *  operator token can coexist with a buyer or super-admin session, RF-220).
  *  Buyer/marketing keep the redirect fallback. */
-function isOperatorSurface(): boolean {
+export function isOperatorSurface(): boolean {
   if (typeof window === "undefined") return false;
   const path = window.location.pathname;
   if (isOnMarketingRoute()) return false;

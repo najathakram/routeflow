@@ -147,8 +147,9 @@ export function expireImpersonation(): void {
   if (typeof window === "undefined" || expiring) return;
   endImpersonationSession();
   if (!window.location.pathname.startsWith("/admin")) {
+    // replace, not assign: Back must not restore the tenant page after the session ended.
     expiring = true;
-    window.location.assign(IMPERSONATION_EXPIRED_URL);
+    window.location.replace(IMPERSONATION_EXPIRED_URL);
   }
 }
 

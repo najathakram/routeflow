@@ -36,6 +36,20 @@ describe("boot with an expired impersonation token", () => {
     expect(logged.mock.calls.length - before).toBe(1);
   });
 
+  it("on a section outside the middleware buyer-guard list (/dispatch) ends it the same way", () => {
+    window.history.pushState({}, "", "/dispatch");
+    setImpersonation(expiredToken(), "acme");
+    setTenantCookie("acme");
+    const logged = console.error as jest.Mock;
+    const before = logged.mock.calls.length;
+
+    renderWithProviders(<div />);
+
+    expect(getImpersonation()).toBeNull();
+    expect(getTenantCookie()).toBeNull();
+    expect(logged.mock.calls.length - before).toBe(1);
+  });
+
   it("on the sign-in page leaves the keys alone and does not navigate", () => {
     window.history.pushState({}, "", "/login");
     setImpersonation(expiredToken(), "acme");
