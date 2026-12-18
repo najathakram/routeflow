@@ -4,7 +4,7 @@ import { principal, prismaDenying, readBody } from "../common/testing/cost-read-
 
 const as = (role: UserRole, denied: string[], method: string, body: unknown) =>
   readBody(TobaccoController, method, principal(role), prismaDenying(denied), body);
-const HIDDEN = [UserRole.OPERATOR, ["PRICING"]] as const;
+const HIDDEN: [UserRole, string[]] = [UserRole.OPERATOR, ["PRICING"]];
 
 describe("tobacco reads follow the Pricing permission", () => {
   it("inventory, purchases, monthly, overview: value fields null with costVisible false for a hidden caller; qty, sales and tax kept", async () => {
