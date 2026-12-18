@@ -1957,8 +1957,8 @@ export class CustomersService {
       // P2003 escaping as a 500 (B101c).
       if (err?.code === "P2003") {
         const constraint = prismaFkConstraint(err);
-        const relation =
-          constraint ?? err?.meta?.field_name ?? err?.meta?.modelName ?? "a related record";
+        // Never the constraint name: it is internal and would show a table name to the user.
+        const relation = err?.meta?.field_name ?? err?.meta?.modelName ?? "a related record";
         // W-2376: the collections rows move above, so only a contact logged mid-merge reaches these two.
         if (
           constraint === "CollectionEntry_customerId_fkey" ||

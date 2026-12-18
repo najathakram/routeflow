@@ -110,7 +110,7 @@ describe("CustomersService.mergeCustomers: contact race (W-2376)", () => {
     expect(caught.getResponse()).toEqual(
       expect.objectContaining({
         message:
-          "Cannot merge customers: LoyaltyPointsLedger_customerId_fkey still references the customer being merged away.",
+          "Cannot merge customers: a related record still references the customer being merged away.",
       }),
     );
     expect((caught.getResponse() as { code?: string }).code).toBeUndefined();
