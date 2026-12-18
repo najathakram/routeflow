@@ -1707,6 +1707,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   const d = data as {
     revenue: number;
     cogs: number;
+    landedCostTrueUp?: number;
     grossProfit: number;
     operatingExpenses: number;
     badDebtExpense?: number;
@@ -1761,6 +1762,16 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
               <td className="px-4 py-2.5 pl-8 text-navy/70">Cost of Goods Sold</td>
               <td className="px-4 py-2.5 text-right text-navy">{fmt(d.cogs)}</td>
             </tr>
+            {d.landedCostTrueUp ? (
+              <tr>
+                <td className="px-4 py-2 pl-12 text-xs text-navy/60">
+                  Freight, duty and fees on goods already sold
+                </td>
+                <td className="px-4 py-2 text-right text-xs text-navy/60">
+                  of which {fmt(d.landedCostTrueUp)}
+                </td>
+              </tr>
+            ) : null}
             <tr className="bg-surface-raised/50">
               <td className="px-4 py-2.5 font-semibold text-navy">Gross Profit</td>
               <td className="px-4 py-2.5 text-right font-semibold text-navy">

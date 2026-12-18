@@ -1,9 +1,9 @@
 /**
- * W-1483 P2 (R-420 item 5): "Purchase charge" (LANDED_COST) has a label, so a row would read correctly, but nothing writes
- * the type until P6 ships it, so the type filter does not offer it.
+ * W-1483 PR C: "Purchase charge" (LANDED_COST) is offered in the type filter like every other movement type.
  */
 import * as React from "react";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import MovementsPage from "./page";
 
 jest.mock("next/navigation", () => ({
@@ -14,8 +14,12 @@ jest.mock("@/lib/page-title-context", () => ({
   usePageTitle: () => ({ setTitle: jest.fn() }),
 }));
 let movements: unknown = { data: [] };
+const mockUseStockMovements = jest.fn();
 jest.mock("@/lib/api/inventory", () => ({
-  useStockMovements: () => ({ data: movements, isLoading: false }),
+  useStockMovements: (...a: unknown[]) => {
+    mockUseStockMovements(...a);
+    return { data: movements, isLoading: false };
+  },
 }));
 jest.mock("@/lib/api/products", () => ({
   useProducts: () => ({ data: { data: [] } }),
@@ -36,13 +40,17 @@ const typeOptions = () => {
 };
 
 describe("MovementsPage type filter", () => {
-  it("does not offer LANDED_COST", () => {
+  it("offers Purchase charge, and choosing it requests type=LANDED_COST", async () => {
     render(<MovementsPage />);
-    expect(typeOptions()).not.toContain("LANDED_COST");
-    expect(screen.queryByRole("option", { name: "Purchase charge" })).toBeNull();
+    expect(screen.getByRole("option", { name: "Purchase charge" })).toBeInTheDocument();
+    const select = screen.getByRole("option", { name: "All types" }).closest("select")!;
+    await userEvent.selectOptions(select, "LANDED_COST");
+    expect(mockUseStockMovements).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "LANDED_COST" }),
+    );
   });
 
-  it("still offers every other movement type", () => {
+  it("offers every movement type", () => {
     render(<MovementsPage />);
     expect(typeOptions()).toEqual([
       "",
@@ -52,6 +60,7 @@ describe("MovementsPage type filter", () => {
       "RETURN",
       "WRITE_OFF",
       "COST_BASIS",
+      "LANDED_COST",
     ]);
   });
 });
