@@ -1956,6 +1956,13 @@ export class CustomersService {
       // P2003 escaping as a 500 (B101c).
       if (err?.code === "P2003") {
         const relation = err?.meta?.field_name ?? err?.meta?.modelName ?? "a related record";
+        // W-2376: the collections tables move above, so only a contact logged mid-merge reaches here.
+        if (/CollectionEntry|CustomerCollectionState|InvoiceFollowUpState/.test(String(relation))) {
+          throw new ConflictException({
+            code: API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE,
+            message: "A contact was just logged for this customer. Merge again.",
+          });
+        }
         throw new ConflictException(
           `Cannot merge customers: ${relation} still references the customer being merged away.`,
         );

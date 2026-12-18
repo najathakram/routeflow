@@ -751,6 +751,8 @@ export const API_ERROR_CODES = {
   HANDOFF_ROLE_NOT_ALLOWED: "HANDOFF_ROLE_NOT_ALLOWED",
   REGULATED_AUTH_REQUIRED: "REGULATED_AUTH_REQUIRED",
   WALLET_LOCK_BUSY: "WALLET_LOCK_BUSY",
+  /** W-2376: a contact was logged on the customer being merged away mid-merge (customers). 409; a retry succeeds. */
+  CUSTOMER_MERGE_CONTACT_RACE: "CUSTOMER_MERGE_CONTACT_RACE",
   /** An advance payment can only be applied to an invoice of its own customer (customers). 400. */
   ADVANCE_CUSTOMER_MISMATCH: "ADVANCE_CUSTOMER_MISMATCH",
   /** B1385: an advance from an unconfirmed (DRAFT/PENDING/VOID) payment cannot be applied (customers). 400. */
