@@ -71,6 +71,7 @@ import {
 } from "./product-export-round-trip";
 import { matchByKeys, matchByName, productsImportCatalog } from "./products-import-match";
 import * as ladder from "./import-price-ladder";
+import { applyBoxCost } from "./import-cost-per-box";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { addressStateFields } from "../customers/address-state";
@@ -2949,6 +2950,8 @@ export class ImportService {
             });
           }
           // ── Update: diff only fields with a DEFINED, DIFFERING parsed value ──────────────────
+          const box = await applyBoxCost(parsed.values, { stored: existing.unitsPerBox }, skipRow);
+          if (box.refused) continue;
           const changes: Record<string, unknown> = {};
           const rowWarnings: string[] = [];
           let packSkipReason: string | null = null;
@@ -3042,6 +3045,7 @@ export class ImportService {
             values: parsed.values,
             regroup,
             flagged: await this.productsService.unitsPricesFlagged?.(),
+            box,
           });
           rowWarnings.push(...notes.warnings);
           if (notes.costAbove) packCostAbovePiece += 1;
@@ -3185,6 +3189,9 @@ export class ImportService {
           skipRow(nameViolation);
           continue;
         }
+        const family = () => ladder.familyRowOf(this.prisma, fam?.target.id, familyTiers);
+        const box = await applyBoxCost(parsed.values, { family }, skipRow);
+        if (box.refused) continue;
         const dto: Record<string, unknown> = {
           name: createName,
           unit: (parsed.values.unit as string | undefined) || "unit",
@@ -3207,6 +3214,7 @@ export class ImportService {
           familyId: fam ? fam.target.id : null,
           dto,
           families: familyTiers,
+          box,
         });
         if (createNotes.costAbove) packCostAbovePiece += 1;
         Object.assign(createdPlan, createNotes.inherited);
