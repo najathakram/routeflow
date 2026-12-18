@@ -51,7 +51,7 @@ const CLASSIFIED: Record<string, Entry> = {
   },
 };
 
-type WriterCall = { file: string; line: number; fn: string };
+type WriterCall = { file: string; line: number; fn: string; name: string };
 type WriterRef = { file: string; line: number; text: string };
 
 /** Non-spec files that name a writer as an object-literal stub property (never a call). */
@@ -71,9 +71,6 @@ const calleeName = (n: ts.CallExpression): string =>
 const parse = (file: string, src: string) =>
   ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
 
-const isAnonymousFn = (n: ts.Node) =>
-  (ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && !n.name;
-
 /** The nearest named method or function declaration around `n` (arrows and function expressions are transparent). */
 function enclosingFunction(n: ts.Node): string {
   for (let p: ts.Node | undefined = n.parent; p; p = p.parent) {
@@ -91,8 +88,12 @@ const inTypePosition = (n: ts.Node) => {
   return false;
 };
 
-/** Every writer call (with its enclosing function) and every other writer reference that is not allowed. */
-function scanSource(file: string, src: string): { calls: WriterCall[]; refs: WriterRef[] } {
+/** Every call of one of `names` (with its enclosing function) and every other reference to them that is not allowed. */
+function scanSource(
+  file: string,
+  src: string,
+  names: string[] = WRITERS,
+): { calls: WriterCall[]; refs: WriterRef[] } {
   const sf = parse(file, src);
   const line = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
   const calls: WriterCall[] = [];
@@ -103,7 +104,8 @@ function scanSource(file: string, src: string): { calls: WriterCall[]; refs: Wri
     const asCall =
       ts.isIdentifier(n) &&
       (callOf(n) || (ts.isPropertyAccessExpression(p) && p.name === n && callOf(p)));
-    if (asCall) return void calls.push({ file, line: line(n), fn: enclosingFunction(n) });
+    if (asCall)
+      return void calls.push({ file, line: line(n), fn: enclosingFunction(n), name: n.text });
     if (ts.isIdentifier(n)) {
       const own =
         ((ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) && p.name === n) ||
@@ -118,7 +120,7 @@ function scanSource(file: string, src: string): { calls: WriterCall[]; refs: Wri
   const visit = (n: ts.Node) => {
     if (
       (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) &&
-      WRITERS.includes(n.text)
+      names.includes(n.text)
     )
       classify(n);
     ts.forEachChild(n, visit);
@@ -139,39 +141,50 @@ function fileFailures(file: string, src: string, entry?: Entry): string[] {
   return out;
 }
 
-/** Each via helper must be private (or a non-exported function) and only called from `fn` or another via helper. */
+/**
+ * Each via helper must be declared once, private (or a non-exported function), and mentioned only as a call from `fn`
+ * or another via helper: any other mention (.call, element access, value, argument, .bind) fails like a writer's.
+ */
 function viaFailures(file: string, src: string, entry: Extract<Entry, { kind: "gated" }>) {
+  const via = entry.via ?? [];
   const sf = parse(file, src);
-  const allowed = new Set([entry.fn, ...(entry.via ?? [])]);
   const hasMod = (n: ts.Node, k: ts.SyntaxKind) =>
     ts.canHaveModifiers(n) && !!ts.getModifiers(n)?.some((m) => m.kind === k);
-  const declared = new Set<string>();
-  const sites: Record<string, { line: number; fn: string }[]> = {};
+  const declCount: Record<string, number> = {};
+  const hidden = new Set<string>();
   const visit = (n: ts.Node) => {
-    if (ts.isMethodDeclaration(n) && hasMod(n, ts.SyntaxKind.PrivateKeyword))
-      declared.add(n.name.getText(sf));
-    if (ts.isFunctionDeclaration(n) && n.name && !hasMod(n, ts.SyntaxKind.ExportKeyword))
-      declared.add(n.name.text);
-    if (ts.isCallExpression(n)) {
-      const name = calleeName(n);
-      if (entry.via?.includes(name))
-        (sites[name] ??= []).push({
-          line: sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1,
-          fn: enclosingFunction(n),
-        });
+    const name =
+      ts.isMethodDeclaration(n) || ts.isFunctionDeclaration(n) ? n.name?.getText(sf) : undefined;
+    if (name) {
+      declCount[name] = (declCount[name] ?? 0) + 1;
+      if (
+        ts.isMethodDeclaration(n)
+          ? hasMod(n, ts.SyntaxKind.PrivateKeyword)
+          : !hasMod(n, ts.SyntaxKind.ExportKeyword)
+      )
+        hidden.add(name);
     }
     ts.forEachChild(n, visit);
   };
   visit(sf);
   const out: string[] = [];
-  for (const h of entry.via ?? []) {
-    if (!declared.has(h))
+  // `fn` may be declared more than once (void-sale.ts has the function and its delegating method); a via helper may not.
+  if (!declCount[entry.fn])
+    out.push(`${file} ${entry.fn} is declared 0 times, expected at least once`);
+  for (const name of via)
+    if (declCount[name] !== 1)
+      out.push(`${file} ${name} is declared ${declCount[name] ?? 0} times, expected exactly once`);
+  const { calls, refs } = scanSource(file, src, via);
+  const allowed = new Set([entry.fn, ...via]);
+  for (const h of via) {
+    if (declCount[h] === 1 && !hidden.has(h))
       out.push(`${file} via helper ${h} is not a private method or a non-exported function`);
-    if (!sites[h]?.length) out.push(`${file} via helper ${h} is never called`);
-    for (const c of sites[h] ?? [])
-      if (!allowed.has(c.fn))
-        out.push(`${file}:${c.line} via helper ${h} called from ${c.fn}, outside ${entry.fn}`);
+    if (!calls.some((c) => c.name === h)) out.push(`${file} via helper ${h} is never called`);
   }
+  for (const c of calls)
+    if (!allowed.has(c.fn))
+      out.push(`${file}:${c.line} via helper ${c.name} called from ${c.fn}, outside ${entry.fn}`);
+  for (const r of refs) out.push(`${file}:${r.line} non-call reference to via helper ${r.text}`);
   return out;
 }
 
@@ -304,7 +317,8 @@ describe("sale-void writers pin: fixtures (W-2343)", () => {
     expect(fileFailures("f/a.ts", src, gated)).toEqual([
       "f/a.ts:3 writer call in refund, outside the gated voidInvoice",
     ]);
-    expect(fileFailures("f/a.ts", src.replace("refund", "voidInvoice"), gated)).toEqual([]);
+    const ok = "class S {\n  voidInvoice() { this.voidInvoiceInTx(); this.voidInvoiceInTx(); }\n}";
+    expect(fileFailures("f/a.ts", ok, gated)).toEqual([]);
   });
 
   it.each([
@@ -373,6 +387,29 @@ describe("sale-void writers pin: fixtures (W-2343)", () => {
       expect(fileFailures("f/a.ts", base("", "public "), viaEntry)).toEqual([
         "f/a.ts via helper inner is not a private method or a non-exported function",
       ]);
+    });
+
+    it.each([
+      ["a .call", "this.inner.call(this);"],
+      ["an element access", 'this["inner"]();'],
+      ["a value reference", "const f = this.inner;"],
+      ["an argument", "this.run(this.inner);"],
+    ])("a via helper used through %s fails", (_name, use) => {
+      const src = base(`  ok() { ${use} }`);
+      const failures = fileFailures("f/a.ts", src, viaEntry);
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toMatch(/^f\/a\.ts:4 non-call reference to via helper inner$/);
+    });
+
+    it("a duplicate or missing declaration of fn or a via helper fails", () => {
+      const dup = base("  private inner() {}");
+      expect(fileFailures("f/a.ts", dup, viaEntry)).toEqual([
+        "f/a.ts inner is declared 2 times, expected exactly once",
+      ]);
+      const none = "class S {\n  private inner() { this.o.cancelOrderInTx(); }\n}";
+      expect(fileFailures("f/a.ts", none, viaEntry)).toEqual(
+        expect.arrayContaining(["f/a.ts voidSale is declared 0 times, expected at least once"]),
+      );
     });
 
     it("a via helper nothing calls fails", () => {
