@@ -27,6 +27,17 @@ export const LABELS = {
   running: "beta-running:",
   missing: "beta-rows-missing",
 };
-/** W-1816: a row's `"login"` names a workspace to sign in to (same e2e_admin credentials; each tenant is seeded by e2e-seed.js). Approved test tenants only. */
-export const BETA_LOGINS = { pastdue: "e2e-pastdue" };
+/**
+ * W-1816 / W-2348: a row's `"login"` names a persona. `tenant` is the workspace (approved test tenants only). With no `user`
+ * the row signs in as the default e2e_admin; with `user` + `passConst` it signs in as that seeded user, the password read at
+ * run time from the const named `passConst` in apps/api/scripts/e2e-seed.js (never written here). Add a persona = add an entry.
+ */
+export const BETA_LOGINS = {
+  pastdue: { tenant: "e2e-pastdue" },
+  pricingOff: {
+    tenant: "e2e-routeflow",
+    user: "e2e_pricing_off",
+    passConst: "PRICING_OFF_PASSWORD",
+  },
+};
 export const REPO = "najathakram/routeflow";
