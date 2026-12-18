@@ -1728,6 +1728,8 @@ export class CustomersService {
         message: "These customers can't be merged: they don't belong to the same business.",
       });
     }
+    // Narrowed by the guard above; a const keeps the narrowing inside the transaction callback below.
+    const mergeTenantId: string = primary.tenantId;
 
     // B330: rank a licence by the one validity rule (the printed day in THIS business's zone).
     const licenceNow = new Date();
@@ -1933,7 +1935,7 @@ export class CustomersService {
           });
 
           // W-2358: the secondary's contact log and collections state move to the primary first (RESTRICT FKs)
-          await moveCustomerCollectionsRows(tx, primary.tenantId, secondaryId, primaryId);
+          await moveCustomerCollectionsRows(tx, mergeTenantId, secondaryId, primaryId);
           // Delete secondary customer and their user
           await tx.customer.delete({ where: { id: secondaryId } });
           await tx.user.delete({ where: { id: secondary.userId } });
