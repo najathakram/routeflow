@@ -92,7 +92,7 @@ export async function deleteNonBlockingInvoicesCas(
   tx: Db,
   customerIds: string[],
   expected: number,
-  tenantId: string | null = null,
+  tenantId: string | null,
 ): Promise<void> {
   // W-2358: the contact log of the invoices about to go is detached first (RESTRICT FKs).
   await detachCollectionsRowsOfCustomersInvoices(
