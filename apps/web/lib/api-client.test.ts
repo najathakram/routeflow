@@ -286,7 +286,6 @@ describe("api-client", () => {
       jest.spyOn(console, "error").mockImplementation(() => {});
       localStorage.setItem(OP_KEYS.accessToken, "op-token");
       localStorage.setItem(OP_KEYS.refreshToken, "op-refresh");
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const imp = require("./impersonation") as typeof import("./impersonation");
       imp.setImpersonation("imp-token", "imp-acme");
       imp.expireImpersonation();
