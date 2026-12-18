@@ -11,6 +11,8 @@ import {
 } from "@routeflow/types";
 import { ownedErrorLine, ownedErrorToast } from "@/lib/read-only-refusal";
 import { useOperatorPermissions, useSetOperatorPermissions } from "@/lib/api/operator-permissions";
+import { useFleetAccess } from "@/lib/api/addons";
+import { useTenantFeatures } from "@/lib/tenant-features";
 import { MiniSwitch } from "./MiniSwitch";
 
 const COPY = {
@@ -30,6 +32,13 @@ const COPY = {
 
 const INFO = new Map(PERMISSION_GROUPS.map((g) => [g.key, g]));
 const label = (g: Group) => INFO.get(g)?.label ?? g;
+
+/**
+ * W-2235 (W-1496 ruling, G8): groups whose surfaces exist only with the fleet add-on (recurring_routes or order_delivery).
+ * Display only: a hidden group is simply not drawn and not sent, so the server keeps its stored state. Any group not listed
+ * here is always drawn.
+ */
+const NEEDS_FLEET: ReadonlySet<Group> = new Set<Group>(["DISPATCH"]);
 
 /** `status` and `body.code` of a refused request; the server's message text is never read (L-442). */
 function refusal(err: unknown): { status?: number; code?: string } {
@@ -56,6 +65,11 @@ export function OperatorPermissionsDialog({
   const [changes, setChanges] = React.useState<Partial<Record<Group, boolean>>>({});
   const [notice, setNotice] = React.useState<string | null>(null);
   const view = query.data;
+  // The add-on read shares the dialog's pending pattern: wait (Loading…) so no click lands on a group about to vanish.
+  // A failed read counts as known: `useFleetAccess` then shows every group (fail open on display only).
+  const featuresLoading = useTenantFeatures().isLoading;
+  const { fleet } = useFleetAccess();
+  const shown = (g: Group) => fleet || !NEEDS_FLEET.has(g);
 
   /** The person is gone or no longer an operator: say so, close, and refresh the team list. */
   const closeGone = React.useCallback(
@@ -76,7 +90,7 @@ export function OperatorPermissionsDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- run once per failed read
   }, [query.error]);
 
-  if (!view) {
+  if (!view || featuresLoading) {
     return (
       <Modal open onClose={onClose} title={`Feature access for ${user.username}`} {...SHEET}>
         <div className="py-6 text-sm text-navy/70">
@@ -98,9 +112,9 @@ export function OperatorPermissionsDialog({
 
   const held = new Set<Group>(view.groups);
   const isOn = (g: Group) => changes[g] ?? held.has(g);
-  const changed = view.editable.filter(
-    (g) => changes[g] !== undefined && changes[g] !== held.has(g),
-  );
+  const editable = view.editable.filter(shown);
+  const locked = view.locked.filter(shown);
+  const changed = editable.filter((g) => changes[g] !== undefined && changes[g] !== held.has(g));
   const off = changed.filter((g) => !isOn(g)).map(label);
   const on = changed.filter(isOn).map(label);
 
@@ -116,8 +130,8 @@ export function OperatorPermissionsDialog({
 
   const submit = () => {
     setNotice(null);
-    const drawn = [...view.editable, ...view.locked];
-    const granted = [...view.editable.filter(isOn), ...view.locked];
+    const drawn = [...editable, ...locked];
+    const granted = [...editable.filter(isOn), ...locked];
     save.mutate(
       { drawn, granted, expectedVersion: view.version },
       {
@@ -231,8 +245,8 @@ export function OperatorPermissionsDialog({
     >
       <p className="text-sm text-navy/80">{view.mode === "live" ? COPY.live : COPY.shadow}</p>
       <ul className="mt-2 divide-y divide-surface-border">
-        {view.editable.map((g) => row(g, false))}
-        {view.locked.map((g) => row(g, true))}
+        {editable.map((g) => row(g, false))}
+        {locked.map((g) => row(g, true))}
       </ul>
     </Modal>
   );
