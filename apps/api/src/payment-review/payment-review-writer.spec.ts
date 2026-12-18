@@ -54,6 +54,8 @@ const withInvoice = (p: Record<string, unknown> & { id: string }) => {
     invoiceId: "inv1",
     method: "TRANSFER",
     reference: null,
+    amount: 40,
+    status: "PAID",
     paidAt: new Date("2026-03-12T12:00:00Z"),
     ...rest,
     invoice: { customerId: customerId ?? "c1" },
@@ -98,6 +100,17 @@ describe("keepReviewTargets (W-1491 P2)", () => {
         }),
       ).rejects.toMatchObject({ response: { code: API_ERROR_CODES.REVIEW_GROUP_TOO_WIDE } });
     }
+  });
+
+  it("N7: two groups equal in everything but the amount are two groups, refused in one call", async () => {
+    const f = fake({ payments: [dup("p1", { amount: 40 }), dup("p2", { amount: 55 })] });
+    await expect(
+      keepReviewTargets({ db: f.db }, ctx, {
+        category: "POSSIBLE_DUPLICATE",
+        targets: two("x"),
+      }),
+    ).rejects.toMatchObject({ response: { code: API_ERROR_CODES.REVIEW_GROUP_TOO_WIDE } });
+    expect(f.tx.$queryRaw).not.toHaveBeenCalled();
   });
 
   it("T10 (D6): a real group still works, whatever keys the client sent", async () => {

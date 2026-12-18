@@ -1,6 +1,7 @@
 import { randomUUID } from "crypto";
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+import { DEDUPE_STATUSES, toCents } from "@routeflow/pricing";
 import type {
   PaymentReviewFlagResult,
   PaymentReviewKeepResult,
@@ -12,8 +13,12 @@ import { AUDIT_REASON_MAX } from "../audit/audit-event-registry";
 import type { AuditActor } from "../audit/request-actor";
 import { MAX_FOLLOW_UP_PAGE } from "../collections/follow-up-worklist";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { collectedDayOf } from "../common/calendar-date";
-import { duplicateShortlistKey, normalizePaymentRef } from "../invoices/payment-ref-dedupe";
+import {
+  duplicateGroupKey,
+  duplicateShortlistKey,
+  groupExcessAdvances,
+  normalizePaymentRef,
+} from "../invoices/payment-ref-dedupe";
 import { isPaymentReviewCategory } from "../invoices/payment-review-categories";
 import type { PrismaService } from "../prisma/prisma.service";
 
@@ -63,6 +68,68 @@ interface Covered {
   named: boolean;
 }
 
+interface NamedPayment {
+  id: string;
+  paymentGroupId: string | null;
+  method: string;
+  reference: string | null;
+  paidAt: Date;
+  amount: unknown;
+  invoice: { customerId: string };
+}
+interface Leg {
+  paymentGroupId: string | null;
+  amount: unknown;
+  status: string;
+}
+
+/**
+ * D6 + N7: the named payments must be ONE real duplicate group, with the reader's exact key (shortlist key, the
+ * event's judged cents, paid day; one shared helper). Derived here, never read from the client's `groupKey`, so a
+ * made-up shared key cannot hide unrelated payments, and two groups that differ only in amount are two groups.
+ */
+async function requireOneDuplicateGroup(
+  tx: Prisma.TransactionClient,
+  found: NamedPayment[],
+  legs: Leg[],
+  timeZone: string | null,
+): Promise<void> {
+  const keys = new Set<string | null>();
+  const events = new Map<string, string | null>();
+  for (const p of found) {
+    const eventId = p.paymentGroupId ?? p.id;
+    if (events.has(eventId)) continue;
+    const short = duplicateShortlistKey(
+      p.invoice.customerId,
+      p.method,
+      normalizePaymentRef(p.reference),
+    );
+    let key: string | null = null;
+    if (short) {
+      const rows = p.paymentGroupId
+        ? legs.filter((l) => l.paymentGroupId === p.paymentGroupId && isDedupeStatus(l.status))
+        : [p];
+      const own = p.paymentGroupId
+        ? await groupExcessAdvances(tx, {
+            customerId: p.invoice.customerId,
+            method: p.method,
+            normRef: normalizePaymentRef(p.reference),
+            groupId: p.paymentGroupId,
+          })
+        : [];
+      const cents =
+        rows.reduce((sum, r) => sum + toCents(Number(r.amount)), 0) +
+        own.reduce((sum, a) => sum + a.cents, 0);
+      key = duplicateGroupKey(short, cents, p.paidAt, timeZone);
+    }
+    events.set(eventId, key);
+    keys.add(key);
+  }
+  if (keys.size !== 1 || keys.has(null))
+    refuse("Mark one repeated payment at a time.", API_ERROR_CODES.REVIEW_GROUP_TOO_WIDE);
+}
+const isDedupeStatus = (status: string) => (DEDUPE_STATUSES as readonly string[]).includes(status);
+
 /** Resolves the named rows inside this tenant (404 for any other), then adds every leg of a split payment's event. */
 async function resolveCovered(
   tx: Prisma.TransactionClient,
@@ -89,26 +156,11 @@ async function resolveCovered(
       method: true,
       reference: true,
       paidAt: true,
+      amount: true,
       invoice: { select: { customerId: true } },
     },
   });
   if (found.length !== ids.length) throw notFound();
-  if (req.category === "POSSIBLE_DUPLICATE" && found.length > 1) {
-    // D6: one group per call, derived HERE from the reader's own rule (customer, method, reference, paid day); the
-    // client's groupKey is never trusted, so a made-up shared key cannot hide unrelated payments.
-    const keys = new Set(
-      found.map((p) => {
-        const key = duplicateShortlistKey(
-          p.invoice.customerId,
-          p.method,
-          normalizePaymentRef(p.reference),
-        );
-        return key && `${key}:${collectedDayOf(p.paidAt, timeZone)}`;
-      }),
-    );
-    if (keys.size !== 1 || keys.has(null))
-      refuse("Mark one repeated payment at a time.", API_ERROR_CODES.REVIEW_GROUP_TOO_WIDE);
-  }
   const covered = new Map<string, Covered>(
     found.map((p) => [p.id, { id: p.id, invoiceId: p.invoiceId, named: true }]),
   );
@@ -116,9 +168,11 @@ async function resolveCovered(
   const legs = groups.length
     ? await tx.invoicePayment.findMany({
         where: { paymentGroupId: { in: groups }, invoice: { tenantId } },
-        select: { id: true, invoiceId: true },
+        select: { id: true, invoiceId: true, paymentGroupId: true, amount: true, status: true },
       })
     : [];
+  if (req.category === "POSSIBLE_DUPLICATE" && found.length > 1)
+    await requireOneDuplicateGroup(tx, found, legs, timeZone);
   for (const l of legs)
     if (!covered.has(l.id)) covered.set(l.id, { id: l.id, invoiceId: l.invoiceId, named: false });
   // sorted by id before any INSERT or DELETE: two staff marking legs of one split payment lock in the same order

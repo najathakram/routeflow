@@ -4,6 +4,7 @@ import { DEDUPE_STATUSES, roundMoney, toCents } from "@routeflow/pricing";
 import type { DuplicatePaymentRefBody } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { collectedDayOf } from "../common/calendar-date";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
 import { retryOnTxConflict, txConflictState } from "../common/tx-retry";
 
@@ -61,6 +62,16 @@ export function duplicateShortlistKey(
   normRef: string | null,
 ): string | null {
   return normRef ? `${customerId}:${method}:${normRef}` : null;
+}
+
+/** W-1491: the duplicate GROUP key (shortlist key, the event's judged cents, its paid day). Reader and writer share it. */
+export function duplicateGroupKey(
+  shortlistKey: string,
+  cents: number,
+  paidAt: Date,
+  zone: string | null,
+): string {
+  return [shortlistKey, cents, collectedDayOf(paidAt, zone)].join(":");
 }
 
 /** The payments of ONE logical attempt: writers add every payment id they create, callers may seed it. */

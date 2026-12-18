@@ -7,11 +7,11 @@ import type {
   PaymentReviewPage,
   PaymentReviewRow,
 } from "@routeflow/types/api/payment-review";
-import { collectedDayOf } from "../common/calendar-date";
 import { MAX_FOLLOW_UP_PAGE } from "../collections/follow-up-worklist";
 import { filterAvailableAdvances } from "../customers/available-credit";
 import { customerNames } from "../invoices/invoice-moved-from";
 import {
+  duplicateGroupKey,
   duplicateShortlistKey,
   findExistingDuplicate,
   groupExcessAdvances,
@@ -396,7 +396,7 @@ async function duplicates(
     });
     if (!existing) continue;
     // D4: the group key is the JUDGED match (the event's own cents) and its paid day, never the shortlist key
-    const key = [e.key, cents, collectedDayOf(first.paidAt, timeZone ?? null)].join(":");
+    const key = duplicateGroupKey(e.key, cents, first.paidAt, timeZone ?? null);
     for (const r of e.rows) {
       flagged.add(r.id);
       keys.set(r.id, key);
