@@ -196,6 +196,23 @@ describe("PlanCatalogService.upgradeTargetForFlag", () => {
     expect(u.addonMonthlyPrice).toBe("49");
   });
 
+  it("upgradeTargetForFlag skips invite-only plans: flag.returns -> STARTER", async () => {
+    const prisma = {
+      planVersion: {
+        findFirst: jest.fn().mockResolvedValue({
+          id: "v13",
+          definitions: [
+            { planKey: "LITE", monthlyPrice: 99, featureFlags: ["flag.returns"] },
+            { planKey: "STARTER", monthlyPrice: 99, featureFlags: ["flag.returns"] },
+          ],
+          addonSkus: [],
+        }),
+      },
+    } as any;
+    const u = await new PlanCatalogService(prisma).upgradeTargetForFlag("flag.returns");
+    expect(u.planKey).toBe("STARTER");
+  });
+
   it("returns all nulls when the catalog is unseeded", async () => {
     const prisma = { planVersion: { findFirst: jest.fn().mockResolvedValue(null) } } as any;
     const svc = new PlanCatalogService(prisma);
