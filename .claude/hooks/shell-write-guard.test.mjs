@@ -150,6 +150,66 @@ test("read-only uses and house formatters pass", () => {
     assert.equal(hook(c, cmd, T), "", cmd);
 });
 
+// R-3802 (#5737 first read): cases run with a TREE as the cwd, where the false positives were.
+const SP = "C:/Users/admin/AppData/Local/Temp/claude/s/1/scratchpad";
+
+test("python and node: the target is the write call's own path, not the cwd or a tree path elsewhere in the code", () => {
+  const c = mk();
+  for (const cmd of [
+    `node -e "require('fs').writeFileSync('${SP}/x.json','{}')"`,
+    `python -c "open('/tmp/x','w').write('x')"`,
+    `python - <<'EOF'\nopen('${SP}/x.json','w').write('{}')\nEOF`,
+    `python -c "from pathlib import Path; Path('${SP}/o.txt').write_text('x')"`,
+    // reads a tree file, writes the scratchpad, from the main checkout
+    `node -e "const fs=require('fs');fs.writeFileSync('${SP}/o.json',fs.readFileSync('${T}/a.json'))"`,
+  ])
+    assert.equal(hook(c, cmd, cmd.includes("readFileSync('C:") ? PC_MAIN : T), "", cmd);
+  assert.ok(denied(c, `node -e "require('fs').writeFileSync('${T}/a.json','{}')"`, PC_MAIN));
+  assert.ok(denied(c, `python -c "open('${T}/a.ts','w').write('x')"`, "C:/Users/admin"));
+});
+
+test("a PowerShell here-string commit or comment body is text, not shell", () => {
+  const c = mk();
+  for (const cmd of [
+    `git commit -m @'\nfix: the builder's red -> green\n\nCo-Authored-By: X <x@y>\n'@`,
+    `git commit -m @'\nfix: don't refuse > a file\n'@`,
+    `gh pr comment 1 --body @"\nsays "hi" -> ok, a > b\n"@`,
+  ])
+    assert.equal(hook(c, cmd, T), "", cmd);
+  // a write after the here-string is still seen
+  assert.ok(denied(c, `git commit -m @'\nx\n'@; echo hi > f.txt`, T));
+});
+
+test("comparisons and perl modules are not file writes", () => {
+  const c = mk();
+  for (const cmd of [
+    `if (( 3 > 1 )); then echo y; fi`,
+    `[[ "a" > "b" ]] && echo y`,
+    `perl -MList::Util=sum -e 'print sum(1,2)'`,
+    `echo a -> b`,
+    `echo a => b`,
+  ])
+    assert.equal(hook(c, cmd, T), "", cmd);
+  assert.ok(denied(c, `perl -MList::Util -pi -e 's/a/b/' f.ts`, T));
+});
+
+test("refusal text gives the PowerShell opt-out form too", () => {
+  const d = decision(hook(mk(), `echo hi > f`, T));
+  assert.match(d.permissionDecisionReason, /\$env:RF_SHELL_WRITE = "WHY";/);
+});
+
+test("warn mode logs each would-be refusal as a warn-hit row", () => {
+  const c = mk({ "shell-write-guard": "warn" });
+  const d = decision(hook(c, `sed -i 's/a/b/' x.ts`, T));
+  assert.equal(d.permissionDecision, undefined);
+  assert.match(d.additionalContext, /WARN-ONLY/);
+  const row = JSON.parse(readFileSync(join(c.home, "shell-write.jsonl"), "utf8").trim());
+  assert.equal(row.kind, "warn-hit");
+  assert.equal(row.form, "sed -i");
+  assert.equal(row.session, "s1");
+  assert.equal(hook(c, `sed -n 1p x.ts`, T), "");
+});
+
 test("the opt-out passes loudly and is logged once per use with its reason", () => {
   const c = mk();
   const out = decision(hook(c, `RF_SHELL_WRITE="generated file, W-1" sed -i 's/a/b/' x.ts`, T));
@@ -227,7 +287,7 @@ test("fails open on junk input", () => {
     assert.equal(run(p, { ...c, cwd: T }), "");
 });
 
-test("wired in .claude/settings.json for Bash and PowerShell, and enforced in modes.json", () => {
+test("wired in .claude/settings.json for Bash and PowerShell, and set in modes.json", () => {
   const repo = join(import.meta.dirname, "..", "..");
   const settings = JSON.parse(readFileSync(join(repo, ".claude", "settings.json"), "utf8"));
   const rows = (settings.hooks?.PreToolUse ?? []).filter((r) =>
@@ -237,5 +297,9 @@ test("wired in .claude/settings.json for Bash and PowerShell, and enforced in mo
   for (const tool of ["Bash", "PowerShell"])
     assert.ok(new RegExp(`^(?:${rows[0].matcher})$`).test(tool), `${tool} is covered`);
   const modes = JSON.parse(readFileSync(join(repo, ".claude", "routines", "modes.json"), "utf8"));
-  assert.equal(modes["shell-write-guard"], "enforce");
+  assert.equal(
+    modes["shell-write-guard"],
+    "warn",
+    "ships in warn; the flip to enforce is its own diff",
+  );
 });

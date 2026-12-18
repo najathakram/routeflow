@@ -3,5 +3,5 @@
   "assign-guard": "warn",
   "npm-ci-guard": "warn",
   "main-checkout-guard": "enforce",
-  "shell-write-guard": "enforce"
+  "shell-write-guard": "warn"
 }
