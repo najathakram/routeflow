@@ -48,6 +48,7 @@
 - `apps/api/src/customers/dto/address-state.dto.ts`: `AddressStateDto`, `MinimalAddressDto`
 - `apps/api/src/customers/dto/advance-payment.dto.ts`: `CreateAdvancePaymentDto`, `ApplyAdvancePaymentDto`
 - `apps/api/src/customers/dto/change-customer-status.dto.ts`: `ChangeCustomerStatusDto`
+- `apps/api/src/customers/dto/contact-person.dto.ts`: `CreateContactPersonDto`, `UpdateContactPersonDto`
 - `apps/api/src/customers/dto/create-address.dto.ts`: `CreateAddressDto`
 - `apps/api/src/customers/dto/create-customer.dto.ts`: `CreateCustomerDto`
 - `apps/api/src/customers/dto/customer-price.dto.ts`: `UpsertCustomerPriceDto`
