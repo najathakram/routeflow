@@ -453,17 +453,6 @@ const config = defineConfig({
       use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
     },
 
-    // ── Customer statement money (W-2356, spec 99) ─────────────────────────────
-    // The statement sheet prints the API's invoice, payment and closing balance (3 x 4.995 line, partial payment) and
-    // $0.00 for a customer with no activity. Writes two throwaway customers on the e2e seed tenant and removes them.
-    // WITHOUT THIS ENTRY THE SPEC NEVER RUNS - see 22-payment-truth's precedent.
-    {
-      name: "statement-money",
-      testMatch: /99-statement-money\.spec\.ts/,
-      dependencies: ["setup"],
-      use: { ...devices["Desktop Chrome"], storageState: path.join(AUTH_DIR, "operator.json") },
-    },
-
     // ── History panel (W-1504 T37, spec 97) ─────────────────────────────────────
     // A credit-note void shows in its History panel by label and reason. Writes one throwaway customer and one 1.00
     // note on the e2e seed tenant. WITHOUT THIS ENTRY THE SPEC NEVER RUNS - see 22-payment-truth's precedent.
@@ -1223,6 +1212,17 @@ const config = defineConfig({
     // and this is not GitHub Actions (the spec also refuses on its own: lib/local-fulfilment-guard.ts).
     ...(isLocalOnlyLane(process.env)
       ? [
+          // W-2356 (spec 99): the statement sheet prints the API's invoice, payment and closing balance. LOCAL LANE ONLY
+          // (lead 12-18): its sent invoice and payment have no delete or void path, so post-deploy would leave them on prod.
+          {
+            name: "statement-money",
+            testMatch: /99-statement-money\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: path.join(AUTH_DIR, "operator.json"),
+            },
+          },
           {
             name: "counter-ship-handoff",
             testMatch: /71-counter-ship-handoff\.spec\.ts/,
