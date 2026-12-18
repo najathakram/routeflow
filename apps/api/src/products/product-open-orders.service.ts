@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
-import { normalizeBoxesPieces } from "@routeflow/pricing";
+import { normalizeBoxesPieces, regulatedUnitBasis, toPieces } from "@routeflow/pricing";
 import type {
   OpenOrderStatusValue,
   ProductOpenOrderLine,
@@ -58,9 +58,10 @@ export class ProductOpenOrdersService {
     const db = this.prisma.forTenant();
     const product = await db.product.findFirst({
       where: { id: productId, tenantId },
-      select: { id: true },
+      select: { id: true, unitsPerBox: true },
     });
     if (!product) throw new NotFoundException("Product not found");
+    const livePack = product.unitsPerBox != null ? Number(product.unitsPerBox) : null;
 
     // Over-read orders (billed-out lines drop); the cut to `limit` lines is made below.
     const take = limit * 2;
@@ -77,8 +78,13 @@ export class ProductOpenOrdersService {
     const kept = open.slice(0, limit);
 
     const lines: ProductOpenOrderLine[] = kept.map((l) => {
-      // The remainder is split by the line's OWN pack snapshot, never the live product's.
-      const split = normalizeBoxesPieces({ qty: l.remainingQty, unitsPerBox: l.unitsPerBox });
+      // B1521: qty is in the line's OWN unit (BOXES on a box-unaware boxed line), so both figures go
+      // through the one conversion (SA-1086 `toPieces`) before any split or sum.
+      const remainingPieces = toPieces(l, l.remainingQty, livePack);
+      // `warn` is set only on the box-unaware branch: the pack the conversion used is the live one.
+      const pack =
+        l.unitsPerBox ?? (regulatedUnitBasis(l, livePack).warn !== undefined ? livePack : null);
+      const split = normalizeBoxesPieces({ qty: remainingPieces, unitsPerBox: pack });
       return {
         orderId: l.orderId,
         orderNumber: l.orderNumber,
@@ -86,11 +92,11 @@ export class ProductOpenOrdersService {
         orderDate: l.orderDate.toISOString(),
         customerId: l.customerId,
         customerName: l.customerName,
-        qty: l.qty,
-        remainingQty: l.remainingQty,
+        qty: toPieces(l, l.qty, livePack),
+        remainingQty: remainingPieces,
         boxes: split.boxes,
         pieces: split.pieces,
-        unitsPerBox: l.unitsPerBox == null ? null : Number(l.unitsPerBox),
+        unitsPerBox: pack == null ? null : Number(pack),
         unitLabel: l.unitLabel,
       };
     });
