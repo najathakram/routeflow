@@ -76,16 +76,18 @@ export class PaymentReviewController {
   @Post("keep")
   @Roles(UserRole.OPERATOR)
   @RequirePermission("FINANCE")
-  keep(@Body() dto: PaymentReviewMarkDto, @CurrentUser() user: JwtPayload) {
-    return keepReviewTargets({ db: this.prisma }, this.writeCtx(user), dto);
+  async keep(@Body() dto: PaymentReviewMarkDto, @CurrentUser() user: JwtPayload) {
+    const ctx = { ...this.writeCtx(user), timeZone: await tenantTimeZone(this.prisma) };
+    return keepReviewTargets({ db: this.prisma }, ctx, dto);
   }
 
   /** "Bring back": removes the mark. */
   @Post("restore")
   @Roles(UserRole.OPERATOR)
   @RequirePermission("FINANCE")
-  restore(@Body() dto: PaymentReviewMarkDto, @CurrentUser() user: JwtPayload) {
-    return restoreReviewTargets({ db: this.prisma }, this.writeCtx(user), dto);
+  async restore(@Body() dto: PaymentReviewMarkDto, @CurrentUser() user: JwtPayload) {
+    const ctx = { ...this.writeCtx(user), timeZone: await tenantTimeZone(this.prisma) };
+    return restoreReviewTargets({ db: this.prisma }, ctx, dto);
   }
 
   /** "Flag payment": a note is required. */

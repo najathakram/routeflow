@@ -122,6 +122,14 @@ describe("payment review reader (W-1491 P1a)", () => {
     expect(mockedReceivables.mock.calls[0][1].customerIds).toEqual(["c1"]);
   });
 
+  it("N2: Show checked on DISPUTED is an empty list (a flag is cleared, never kept) and reads nothing", async () => {
+    mockedReceivables.mockResolvedValue(receivables([]));
+    const { db, paymentFind } = makeDb([], [{ id: "p1" } as never]);
+    const page = await read(db, "DISPUTED", { checked: true });
+    expect(page.rows).toEqual([]);
+    expect(paymentFind).not.toHaveBeenCalled();
+  });
+
   it("the From an import filter uses importedReviewWhere for advances and payments", async () => {
     mockedReceivables.mockResolvedValue(receivables([owed("c1", "i1", 50)]));
     const { db, advanceFind, paymentFind } = makeDb([advance(1, "c1")], []);

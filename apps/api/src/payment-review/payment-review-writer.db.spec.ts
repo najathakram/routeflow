@@ -193,6 +193,69 @@ describeDb("payment review writer (W-1491 P2), real Postgres", () => {
     expect(audit).toHaveLength(3); // 1 + 2, never a second row for p1
   });
 
+  it("NB8a: a mixed-tenant batch (one foreign id) is 404 and nothing is stored", async () => {
+    const a = await seedTenant("mixa");
+    const b = await seedTenant("mixb");
+    const [own, foreign] = [await draft(a), await draft(b)];
+    await expect(
+      keepReviewTargets({ db: prisma }, a.ctx, {
+        category: "STALE_DRAFT",
+        targets: [own, foreign].map((p) => ({ kind: "PAYMENT" as const, id: p.id })),
+      }),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(await marks(a.tenantId)).toBe(0);
+    expect(await marks(b.tenantId)).toBe(0);
+    expect(await prisma.auditLog.count({ where: { tenantId: a.tenantId } })).toBe(0);
+  });
+
+  it("NB8b: two concurrent Keeps on one target store one mark and one audit row", async () => {
+    const s = await seedTenant("race");
+    const p = await draft(s);
+    const req = {
+      category: "STALE_DRAFT" as const,
+      targets: [{ kind: "PAYMENT" as const, id: p.id }],
+    };
+    const [x, y] = await Promise.all([
+      keepReviewTargets({ db: prisma }, s.ctx, req),
+      keepReviewTargets({ db: prisma }, s.ctx, req),
+    ]);
+    expect(x.kept + y.kept).toBe(1);
+    expect(x.already + y.already).toBe(1);
+    expect(await marks(s.tenantId)).toBe(1);
+    expect(
+      await prisma.auditLog.count({
+        where: { tenantId: s.tenantId, action: "payment.review-kept" },
+      }),
+    ).toBe(1);
+  });
+
+  it("D6: a made-up shared key over unrelated payments is refused; a real group is kept", async () => {
+    const s = await seedTenant("d6");
+    const at = new Date("2026-12-10T12:00:00Z");
+    const mk = (reference: string) =>
+      draft(s, { status: "PAID", reference, paidAt: at, createdAt: at });
+    const [u1, u2, r1, r2] = [
+      await mk("ACME-1"),
+      await mk("ACME-2"),
+      await mk("ACME-9"),
+      await mk("acme 9"),
+    ];
+    const targets = (ids: string[], groupKey: string) =>
+      ids.map((id) => ({ kind: "PAYMENT" as const, id, groupKey }));
+    await expect(
+      keepReviewTargets({ db: prisma }, s.ctx, {
+        category: "POSSIBLE_DUPLICATE",
+        targets: targets([u1.id, u2.id], "made-up"),
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(await marks(s.tenantId)).toBe(0);
+    const out = await keepReviewTargets({ db: prisma }, s.ctx, {
+      category: "POSSIBLE_DUPLICATE",
+      targets: targets([r1.id, r2.id], "whatever"),
+    });
+    expect(out).toEqual({ kept: 2, already: 0 });
+  });
+
   it("T11: a kept-as-credit advance still counts everywhere; Bring back restores the row", async () => {
     const s = await seedTenant("credit");
     const adv = await prisma.advancePayment.create({

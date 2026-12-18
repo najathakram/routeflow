@@ -17,7 +17,7 @@ const ctx = { tenantId: "t1", userId: "u1", actor: ACTOR };
 
 /** `payments` = the rows the tenant owns, by id; a row names its group, and `legs` are every row of a group. */
 function fake(opts: {
-  payments?: Array<{ id: string; paymentGroupId: string | null; invoiceId?: string }>;
+  payments?: Array<Record<string, unknown> & { id: string }>;
   legs?: Record<string, string[]>;
   advances?: string[];
   inserted?: (id: string) => boolean;
@@ -47,43 +47,94 @@ function fake(opts: {
   const db = { $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)) };
   return { db: db as unknown as ReviewWriterDeps["db"] & typeof db, tx, sqlValues };
 }
-const withInvoice = (p: { id: string; paymentGroupId?: string | null; invoiceId?: string }) => ({
-  paymentGroupId: null,
-  invoiceId: "inv1",
-  ...p,
-});
+const withInvoice = (p: Record<string, unknown> & { id: string }) => {
+  const { customerId, ...rest } = p as { customerId?: string } & typeof p;
+  return {
+    paymentGroupId: null,
+    invoiceId: "inv1",
+    method: "TRANSFER",
+    reference: null,
+    paidAt: new Date("2026-03-12T12:00:00Z"),
+    ...rest,
+    invoice: { customerId: customerId ?? "c1" },
+  };
+};
 
 describe("keepReviewTargets (W-1491 P2)", () => {
-  it("T10: a group Not a duplicate over targets from two groupKeys is refused, nothing stored", async () => {
-    const f = fake({});
-    const targets = [
-      ...Array.from({ length: 2 }, (_, i) => ({
-        kind: "PAYMENT" as const,
-        id: `p${i}`,
-        groupKey: "c:TRANSFER:acme-001:48000:2026-03-12",
-      })),
-      { kind: "PAYMENT" as const, id: "p9", groupKey: "c:TRANSFER:acme-001:48000:2026-03-19" },
-    ];
+  const dup = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    paymentGroupId: null,
+    reference: "ACME-001",
+    ...over,
+  });
+  const two = (key: string) => [
+    { kind: "PAYMENT" as const, id: "p1", groupKey: key },
+    { kind: "PAYMENT" as const, id: "p2", groupKey: key },
+  ];
+
+  it("T10 (D6): a made-up shared groupKey on two unrelated payments is refused, nothing stored", async () => {
+    const f = fake({ payments: [dup("p1"), dup("p2", { reference: "OTHER-9" })] });
     const err = await keepReviewTargets({ db: f.db }, ctx, {
       category: "POSSIBLE_DUPLICATE",
-      targets,
+      targets: two("made-up-shared-key"),
     }).catch((e) => e);
     expect(err).toBeInstanceOf(BadRequestException);
     expect(err.getResponse()).toMatchObject({ code: API_ERROR_CODES.REVIEW_GROUP_TOO_WIDE });
-    expect(f.db.$transaction).not.toHaveBeenCalled();
+    expect(f.tx.$queryRaw).not.toHaveBeenCalled();
+    expect(f.tx.auditLog.create).not.toHaveBeenCalled();
   });
 
-  it("T10: several targets with no group key at all are also too wide", async () => {
-    const f = fake({});
-    await expect(
-      keepReviewTargets({ db: f.db }, ctx, {
-        category: "POSSIBLE_DUPLICATE",
-        targets: [
-          { kind: "PAYMENT", id: "p1" },
-          { kind: "PAYMENT", id: "p2" },
-        ],
-      }),
-    ).rejects.toMatchObject({ response: { code: API_ERROR_CODES.REVIEW_GROUP_TOO_WIDE } });
+  it("T10 (D6): payments of different customers, methods or paid days are not one group", async () => {
+    for (const over of [
+      { customerId: "c2" },
+      { method: "CHECK" },
+      { paidAt: new Date("2026-03-19T12:00:00Z") },
+    ]) {
+      const f = fake({ payments: [dup("p1"), dup("p2", over)] });
+      await expect(
+        keepReviewTargets({ db: f.db }, ctx, {
+          category: "POSSIBLE_DUPLICATE",
+          targets: two("same"),
+        }),
+      ).rejects.toMatchObject({ response: { code: API_ERROR_CODES.REVIEW_GROUP_TOO_WIDE } });
+    }
+  });
+
+  it("T10 (D6): a real group still works, whatever keys the client sent", async () => {
+    const f = fake({ payments: [dup("p1"), dup("p2", { reference: "acme 001" })] });
+    const out = await keepReviewTargets({ db: f.db }, ctx, {
+      category: "POSSIBLE_DUPLICATE",
+      targets: [
+        { kind: "PAYMENT", id: "p1", groupKey: "x" },
+        { kind: "PAYMENT", id: "p2" },
+      ],
+    });
+    expect(out).toEqual({ kept: 2, already: 0 });
+  });
+
+  it("NB1: rows are written in id order whatever order they were named in", async () => {
+    const f = fake({ payments: [dup("p3"), dup("p1"), dup("p2")] });
+    await keepReviewTargets({ db: f.db }, ctx, {
+      category: "STALE_DRAFT",
+      targets: ["p3", "p1", "p2"].map((id) => ({ kind: "PAYMENT" as const, id })),
+    });
+    const order = f.sqlValues.map((v) => v.find((x) => typeof x === "string" && /^p\d$/.test(x)));
+    expect(order).toEqual(["p1", "p2", "p3"]);
+  });
+
+  it("N4: a mark audits before nothing / after the category; a restore before the category / after nothing", async () => {
+    const f = fake({ advances: ["a1"] });
+    const mark = {
+      category: "UNAPPLIED" as const,
+      targets: [{ kind: "ADVANCE" as const, id: "a1" }],
+    };
+    await keepReviewTargets({ db: f.db }, ctx, mark);
+    await restoreReviewTargets({ db: f.db }, ctx, mark);
+    const metas = f.tx.auditLog.create.mock.calls.map((c: any) =>
+      JSON.parse(JSON.stringify(c[0].data.meta)),
+    );
+    expect([metas[0].before, metas[0].after]).toEqual([null, { category: "UNAPPLIED" }]);
+    expect([metas[1].before, metas[1].after]).toEqual([{ category: "UNAPPLIED" }, null]);
   });
 
   it("T12b: keeping one leg of a split payment marks every leg, VOID legs included", async () => {

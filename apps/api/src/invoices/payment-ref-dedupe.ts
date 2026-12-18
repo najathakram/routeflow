@@ -54,6 +54,15 @@ export function normalizePaymentRef(ref: string | null | undefined): string | nu
   return n.length > 0 ? n : null;
 }
 
+/** W-1491: the duplicate shortlist key (customer, method, normalised reference); the review reader and writer share it. */
+export function duplicateShortlistKey(
+  customerId: string,
+  method: string,
+  normRef: string | null,
+): string | null {
+  return normRef ? `${customerId}:${method}:${normRef}` : null;
+}
+
 /** The payments of ONE logical attempt: writers add every payment id they create, callers may seed it. */
 export interface PaymentAttempt {
   ids: Set<string>;

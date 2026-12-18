@@ -12,6 +12,7 @@ import { MAX_FOLLOW_UP_PAGE } from "../collections/follow-up-worklist";
 import { filterAvailableAdvances } from "../customers/available-credit";
 import { customerNames } from "../invoices/invoice-moved-from";
 import {
+  duplicateShortlistKey,
   findExistingDuplicate,
   groupExcessAdvances,
   normalizePaymentRef,
@@ -208,12 +209,15 @@ export async function readPaymentReview(
   } else {
     let records: PaymentRecord[];
     if (category === "DISPUTED") {
-      records = await deps.db.invoicePayment.findMany({
-        where: { ...ofTenant, disputedAt: { not: null } },
-        select: PAYMENT_SELECT,
-        orderBy: byPaidDate,
-        ...page,
-      });
+      // a flag is cleared with Clear flag, never marked "kept", so "Show checked" has nothing to list here
+      records = checked
+        ? []
+        : await deps.db.invoicePayment.findMany({
+            where: { ...ofTenant, disputedAt: { not: null } },
+            select: PAYMENT_SELECT,
+            orderBy: byPaidDate,
+            ...page,
+          });
     } else if (category === "STALE_DRAFT") {
       records = await deps.db.invoicePayment.findMany({
         where: {
@@ -338,8 +342,7 @@ async function duplicates(
     },
     select: { customerId: true, method: true, reference: true },
   });
-  const keyOf = (customer: string, method: string, ref: string | null) =>
-    ref ? `${customer}:${method}:${ref}` : null;
+  const keyOf = duplicateShortlistKey;
   // shortlist: events (a group is one) and advances per customer + method + reference
   const seen = new Map<string, number>();
   const eventKeys = new Set<string>();

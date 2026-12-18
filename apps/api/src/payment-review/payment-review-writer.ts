@@ -12,6 +12,8 @@ import { AUDIT_REASON_MAX } from "../audit/audit-event-registry";
 import type { AuditActor } from "../audit/request-actor";
 import { MAX_FOLLOW_UP_PAGE } from "../collections/follow-up-worklist";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { collectedDayOf } from "../common/calendar-date";
+import { duplicateShortlistKey, normalizePaymentRef } from "../invoices/payment-ref-dedupe";
 import { isPaymentReviewCategory } from "../invoices/payment-review-categories";
 import type { PrismaService } from "../prisma/prisma.service";
 
@@ -30,6 +32,8 @@ export interface ReviewWriteCtx {
   /** The signed-in staff user (the mark's `userId`, the flag's `disputedById`). */
   userId: string;
   actor: AuditActor;
+  /** The tenant's time zone: the paid day of a duplicate group (the reader's rule). Null = UTC day. */
+  timeZone?: string | null;
 }
 export interface ReviewWriterDeps {
   db: Pick<PrismaService, "$transaction">;
@@ -42,7 +46,7 @@ function refuse(message: string, code?: string): never {
   throw new BadRequestException(code ? { code, message } : message);
 }
 
-/** The refusals that need no read: category, target kind, count, and a duplicate group spanning two groupKeys (D6). */
+/** The refusals that need no read: category, target kind and count. */
 function checkMarkRequest({ category, targets }: PaymentReviewMarkRequest): void {
   if (!isPaymentReviewCategory(category) || !MARKABLE.has(category))
     refuse("This kind of review row cannot be checked off.");
@@ -50,11 +54,6 @@ function checkMarkRequest({ category, targets }: PaymentReviewMarkRequest): void
     refuse(`Choose between 1 and ${MAX_FOLLOW_UP_PAGE} rows.`);
   const want = category === "UNAPPLIED" ? "ADVANCE" : "PAYMENT";
   if (targets.some((t) => t.kind !== want || !t.id)) refuse(`${category} rows are ${want} rows.`);
-  if (category === "POSSIBLE_DUPLICATE" && targets.length > 1) {
-    const keys = new Set(targets.map((t) => t.groupKey ?? null));
-    if (keys.size !== 1 || keys.has(null))
-      refuse("Mark one repeated payment at a time.", API_ERROR_CODES.REVIEW_GROUP_TOO_WIDE);
-  }
 }
 
 interface Covered {
@@ -69,6 +68,7 @@ async function resolveCovered(
   tx: Prisma.TransactionClient,
   tenantId: string,
   req: PaymentReviewMarkRequest,
+  timeZone: string | null,
 ): Promise<Covered[]> {
   const ids = [...new Set(req.targets.map((t) => t.id))];
   const notFound = () => new NotFoundException("A selected row was not found.");
@@ -78,13 +78,37 @@ async function resolveCovered(
       select: { id: true },
     });
     if (found.length !== ids.length) throw notFound();
-    return ids.map((id) => ({ id, invoiceId: null, named: true }));
+    return ids.sort().map((id) => ({ id, invoiceId: null, named: true }));
   }
   const found = await tx.invoicePayment.findMany({
     where: { id: { in: ids }, invoice: { tenantId } },
-    select: { id: true, paymentGroupId: true, invoiceId: true },
+    select: {
+      id: true,
+      paymentGroupId: true,
+      invoiceId: true,
+      method: true,
+      reference: true,
+      paidAt: true,
+      invoice: { select: { customerId: true } },
+    },
   });
   if (found.length !== ids.length) throw notFound();
+  if (req.category === "POSSIBLE_DUPLICATE" && found.length > 1) {
+    // D6: one group per call, derived HERE from the reader's own rule (customer, method, reference, paid day); the
+    // client's groupKey is never trusted, so a made-up shared key cannot hide unrelated payments.
+    const keys = new Set(
+      found.map((p) => {
+        const key = duplicateShortlistKey(
+          p.invoice.customerId,
+          p.method,
+          normalizePaymentRef(p.reference),
+        );
+        return key && `${key}:${collectedDayOf(p.paidAt, timeZone)}`;
+      }),
+    );
+    if (keys.size !== 1 || keys.has(null))
+      refuse("Mark one repeated payment at a time.", API_ERROR_CODES.REVIEW_GROUP_TOO_WIDE);
+  }
   const covered = new Map<string, Covered>(
     found.map((p) => [p.id, { id: p.id, invoiceId: p.invoiceId, named: true }]),
   );
@@ -97,7 +121,8 @@ async function resolveCovered(
     : [];
   for (const l of legs)
     if (!covered.has(l.id)) covered.set(l.id, { id: l.id, invoiceId: l.invoiceId, named: false });
-  return [...covered.values()];
+  // sorted by id before any INSERT or DELETE: two staff marking legs of one split payment lock in the same order
+  return [...covered.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
 const targetColumn = (advance: boolean) =>
@@ -116,8 +141,9 @@ async function audit(
     action: advance ? `advance.review-${kind}` : `payment.review-${kind}`,
     entity: { type: advance ? "advance" : "payment", id: row.id },
     actor: ctx.actor,
-    before: null,
-    after: { category },
+    // a mark appears (before nothing, after the category); a restore removes it (before the category, after nothing)
+    before: kind === "restored" ? { category } : null,
+    after: kind === "restored" ? null : { category },
     refs: row.invoiceId ? [{ type: "Invoice", id: row.invoiceId }] : [],
   });
 }
@@ -132,7 +158,7 @@ export async function keepReviewTargets(
   const advance = req.category === "UNAPPLIED";
   const col = targetColumn(advance);
   return db.$transaction(async (tx) => {
-    const covered = await resolveCovered(tx, ctx.tenantId, req);
+    const covered = await resolveCovered(tx, ctx.tenantId, req, ctx.timeZone ?? null);
     const out = { kept: 0, already: 0 };
     for (const row of covered) {
       const made = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
@@ -158,7 +184,7 @@ export async function restoreReviewTargets(
   const col = targetColumn(advance);
   return db.$transaction(async (tx) => {
     let restored = 0;
-    for (const row of await resolveCovered(tx, ctx.tenantId, req)) {
+    for (const row of await resolveCovered(tx, ctx.tenantId, req, ctx.timeZone ?? null)) {
       const gone = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
         DELETE FROM "PaymentReviewDismissal"
         WHERE "tenantId" = ${ctx.tenantId} AND "category" = ${req.category} AND ${col} = ${row.id}
