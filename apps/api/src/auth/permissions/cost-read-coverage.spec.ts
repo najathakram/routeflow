@@ -70,6 +70,11 @@ describe("cost-read coverage (W-2234)", () => {
     expect(found).toEqual(Object.keys(READ_ALLOW_LIST).sort());
   });
 
+  it("the one CostReadInterceptor is registered as a global interceptor in AppModule", () => {
+    const app = fs.readFileSync(path.join(SRC, "app.module.ts"), "utf8");
+    expect(app).toMatch(/provide:\s*APP_INTERCEPTOR\s*,\s*useClass:\s*CostReadInterceptor/);
+  });
+
   it("the tobacco report list is reached only through a redacted handler", () => {
     expect(READ_ALLOW_LIST["tobacco/tobacco-report.service.ts"]).toContain("listReports");
     expect(COST_READ_MAP["TobaccoController.listReports"]).toBe("redactTobaccoReports");
