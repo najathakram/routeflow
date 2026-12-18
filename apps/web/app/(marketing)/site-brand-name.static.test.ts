@@ -62,8 +62,10 @@ describe("the served pages", () => {
   it.each([...STATIC_SITE_PAGE_NAMES])("%s shows the everyday name and no other", (page) => {
     const html = pageHtml(page);
     const text = visibleText(html);
-    // SA-1203 A1: the footer line occurs once; no page names a previous or another name
-    visibleText(withoutFooterLine(html));
+    // SA-1203 A1: the footer line occurs once (withoutFooterLine asserts it); no page names a previous
+    // or another name, in the footer line or anywhere else
+    const rest = visibleText(withoutFooterLine(html));
+    expect(rest).not.toMatch(/formerly/i);
     expect(text).toContain(BRAND.name);
     expect(html).toContain(`<meta property="og:site_name" content="${BRAND.name}">`);
     expect(text).not.toMatch(/formerly/i);

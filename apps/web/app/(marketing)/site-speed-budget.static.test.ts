@@ -273,7 +273,11 @@ describe("T43 site weight budget (gzip)", () => {
         page,
         `${page}: the only png images are the brand file's RouteFlow marks`,
         () => {
-          const marks = new Set<string>([...Object.values(SITE_BRAND.logo), SITE_BRAND.symbol]);
+          const marks = new Set<string>([
+            ...Object.values(SITE_BRAND.logo),
+            SITE_BRAND.symbol,
+            SITE_BRAND.symbolOnDark,
+          ]);
           const raster = w.images.filter((u) => /\.png$/i.test(u)).filter((u) => !marks.has(u));
           expect(raster).toEqual([]);
         },

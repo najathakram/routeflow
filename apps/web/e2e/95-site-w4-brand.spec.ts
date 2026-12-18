@@ -195,7 +195,7 @@ function nameProblems(
 
 // T24 browser half, SA-1203: title, header name, labels and share tags on all 17 pages.
 // 17 cold `next dev` compiles on Windows: 600 s for the walk.
-test("T24 browser: every page shows the everyday name, the old name only in the footer line", async ({
+test("T24 browser: every page shows the everyday name, and a previous name only in the footer line", async ({
   page,
 }) => {
   test.setTimeout(600_000);

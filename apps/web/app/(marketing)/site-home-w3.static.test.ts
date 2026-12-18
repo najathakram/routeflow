@@ -197,10 +197,15 @@ describe("home.html: pictures and cards by role", () => {
     expect(html.match(/style="[^"]*--p[ci]:/g) ?? []).toEqual([]);
   });
 
-  it("the end mark is the on-dark symbol itself: no filter recolours it", () => {
+  // Owner 2026-12-18: the logo used before the rename. As then, the dark closing band shows the 192 px
+  // RouteFlow mark whitened by a filter, not a separately drawn reversed mark.
+  it("the end mark is the RouteFlow mark whitened by a filter, as before the rename", () => {
+    expect(html).toContain('<img class="end-mark" src="/site/img/routeflow-mark-192.png"');
     const css = read("css/home.css");
     const marks = rulesOf(css).filter((r) => r.selectors.some((s) => s.includes(".end-mark")));
     if (marks.length === 0) throw new Error("no .end-mark rule");
-    expect(marks.filter((r) => /filter/.test(r.body))).toEqual([]);
+    expect(
+      marks.filter((r) => /filter:\s*brightness\(0\)\s*invert\(1\)/.test(r.body)),
+    ).toHaveLength(1);
   });
 });

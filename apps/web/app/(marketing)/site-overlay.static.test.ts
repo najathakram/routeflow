@@ -123,7 +123,8 @@ describe("T2: the overlay is lifted: the site view is the top level", () => {
     expect(SITE_BRAND.origin).toBe("https://www.routeflow.info");
     expect(SITE_BRAND.logo).toEqual(BRAND.logo);
     expect(SITE_BRAND.symbol).toBe("/site/img/routeflow-mark-64.png");
-    expect(SITE_BRAND.symbolOnDark).toBe("/site/img/routeflow-mark-reversed.svg");
+    // the dark closing band whitens the 192 px mark with a CSS filter, as before the rename
+    expect(SITE_BRAND.symbolOnDark).toBe("/site/img/routeflow-mark-192.png");
     expect(SITE_BRAND.icon).toEqual(BRAND.icon);
     expect(SITE_BRAND.email).toBe(BRAND.email);
     expect(SITE_BRAND.securityEmail).toBe(BRAND.securityEmail);
