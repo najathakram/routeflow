@@ -185,7 +185,7 @@ describe("review order (W-2355)", () => {
       daysPastDue: 5,
       balance,
       dueDate: new Date("2026-11-30T00:00:00.000Z"),
-    }) as never;
+    }) as unknown as { invoiceId: string };
   const state = (over: Partial<ReviewState> = {}): ReviewState => ({
     touchAt: null,
     snoozedThrough: null,
@@ -193,12 +193,12 @@ describe("review order (W-2355)", () => {
     ...over,
   });
   const T = (iso: string) => new Date(iso);
-  const run = (rows: never[], review: Record<string, ReviewState>) =>
+  const run = (rows: Array<{ invoiceId: string }>, review: Record<string, ReviewState>) =>
     reviewOrder(rows, new Map(Object.entries(review)), "2026-12-18").map((r) => r.invoiceId);
 
   it("review tiers: back today, never checked, oldest check first", () => {
     // chase order (balance): c1, c3, c2, back
-    const rows = [row("c1", 900), row("c3", 500), row("never", 100), row("back", 50)] as never[];
+    const rows = [row("c1", 900), row("c3", 500), row("never", 100), row("back", 50)];
     expect(
       run(rows, {
         c1: state({ touchAt: T("2026-12-17T10:00:00Z") }),
@@ -213,20 +213,20 @@ describe("review order (W-2355)", () => {
   });
 
   it("inside a tier the chase order stands (guard)", () => {
-    const rows = [row("big", 500), row("a", 100), row("b", 100)] as never[];
+    const rows = [row("big", 500), row("a", 100), row("b", 100)];
     expect(run(rows, {})).toEqual(["big", "a", "b"]);
   });
 
   it("bring back on the day the snooze was set is back today, first", () => {
     const at = T("2026-12-18T09:00:00Z");
-    const rows = [row("never", 900), row("same", 10)] as never[];
+    const rows = [row("never", 900), row("same", 10)];
     expect(
       run(rows, { same: state({ touchAt: at, lastAt: at, snoozedThrough: "2026-12-17" }) }),
     ).toEqual(["same", "never"]);
   });
 
   it("a touch after the hold was set ends back today", () => {
-    const rows = [row("touched", 10), row("never", 5)] as never[];
+    const rows = [row("touched", 10), row("never", 5)];
     expect(
       run(rows, {
         touched: state({
@@ -240,7 +240,7 @@ describe("review order (W-2355)", () => {
 
   it("back-today rows sort by the day they came back, soonest first", () => {
     const at = T("2026-12-10T10:00:00Z");
-    const rows = [row("later", 900), row("earlier", 10)] as never[];
+    const rows = [row("later", 900), row("earlier", 10)];
     expect(
       run(rows, {
         later: state({ touchAt: at, lastAt: at, snoozedThrough: "2026-12-17" }),

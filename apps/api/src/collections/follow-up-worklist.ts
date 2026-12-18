@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { CollectionEntryKind, Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { AgingBucket } from "@routeflow/pricing";
 import type { FollowUpPage, FollowUpRow } from "@routeflow/types/api/follow-up";
@@ -47,13 +47,13 @@ export function followUpOrder(rows: readonly ReceivableRow[]): ReceivableRow[] {
 }
 
 /** W-2355: the entry kinds that count as a staff check on an invoice. Undo kinds and account-level entries (no invoice) never do. */
-export const REVIEW_KINDS = [
-  "ANSWER",
-  "CONTACT",
-  "PROMISE",
-  "DISPUTE_OPENED",
-  "DISPUTE_RESOLVED",
-] as const;
+export const REVIEW_KINDS: readonly CollectionEntryKind[] = [
+  CollectionEntryKind.ANSWER,
+  CollectionEntryKind.CONTACT,
+  CollectionEntryKind.PROMISE,
+  CollectionEntryKind.DISPUTE_OPENED,
+  CollectionEntryKind.DISPUTE_RESOLVED,
+];
 
 /** W-2355: what the review order reads per invoice: its latest check and the hold on its state row (days are tenant days). */
 export interface ReviewState {
