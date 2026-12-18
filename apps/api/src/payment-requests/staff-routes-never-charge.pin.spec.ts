@@ -9,11 +9,12 @@ import * as path from "path";
 const SRC = path.join(__dirname, "..");
 const IN_REQUESTS = "payment-requests/";
 const BUYER_CONTROLLER = "payment-requests/buyer-payments.controller.ts";
-/** Files outside payment-requests/ that name the service today (both only in comments). Shrink-only. */
-const OUTSIDE_REFERENCERS = [
-  "invoices/dto/create-invoice.dto.ts",
-  "stripe-connect/stripe-connect.service.ts",
-];
+/**
+ * PaymentRequestsService references per file outside payment-requests/, comments stripped (OP-7, shrink-only).
+ * Observed at base: none. The only mentions today (create-invoice.dto.ts 1, stripe-connect.service.ts 2) are doc comments.
+ * A code reference, or a stale entry here, fails the whole-map compare.
+ */
+const OUTSIDE_REFERENCE_COUNTS: Record<string, number> = {};
 
 const stripComments = (text: string) =>
   text
@@ -31,15 +32,27 @@ function readTree(dir = SRC, out: Record<string, string> = {}) {
   return out;
 }
 
-/** 1. Outside payment-requests/: only the counted files name the service, and nothing calls the card starters. */
+const countIn = (text: string, re: RegExp) => (stripComments(text).match(re) ?? []).length;
+const countMap = (files: Record<string, string>, re: RegExp, skip = (_f: string) => false) =>
+  Object.fromEntries(
+    Object.entries(files)
+      .filter(([f]) => !skip(f))
+      .map(([f, t]) => [f, countIn(t, re)] as const)
+      .filter(([, n]) => n > 0),
+  );
+
+/** Per-file count of PaymentRequestsService references outside payment-requests/, comments stripped. */
+export const referenceCounts = (files: Record<string, string>) =>
+  countMap(files, /\bPaymentRequestsService\b/g, (f) => f.startsWith(IN_REQUESTS));
+
+/** Per-file count of `.createHostedCheckout(` calls anywhere (the provider's own declaration is not a call). */
+export const hostedCallSites = (files: Record<string, string>) =>
+  countMap(files, /\.createHostedCheckout\(/g);
+
+/** 1. Outside payment-requests/: nothing calls the card starters (the counted map is compared by the test). */
 export function outsideViolations(files: Record<string, string>): string[] {
   const outside = Object.entries(files).filter(([f]) => !f.startsWith(IN_REQUESTS));
-  const referencers = outside
-    .filter(([, t]) => t.includes("PaymentRequestsService"))
-    .map(([f]) => f);
-  const bad = referencers
-    .filter((f) => !OUTSIDE_REFERENCERS.includes(f))
-    .map((f) => `new referencer ${f}`);
+  const bad: string[] = [];
   for (const [f, t] of outside)
     if (/\b(createCardRequest|createHostedCheckout)\b/.test(stripComments(t)))
       bad.push(`card starter used outside payment-requests/: ${f}`);
@@ -92,6 +105,11 @@ const tree = readTree();
 describe("staff routes never reach the card path (W-2128)", () => {
   it("outside payment-requests/, only the counted files reference PaymentRequestsService and none calls createCardRequest or createHostedCheckout", () => {
     expect(outsideViolations(tree)).toEqual([]);
+    expect(referenceCounts(tree)).toEqual(OUTSIDE_REFERENCE_COUNTS);
+  });
+
+  it("createHostedCheckout is called from exactly one site, payment-requests.service.ts", () => {
+    expect(hostedCallSites(tree)).toEqual({ [`${IN_REQUESTS}payment-requests.service.ts`]: 1 });
   });
 
   it("createCardRequest is called only from buyer-payments.controller.ts, and that class is guarded by BuyerJwtAuthGuard", () => {
@@ -109,7 +127,33 @@ describe("staff routes never reach the card path (W-2128)", () => {
         "payments/staff-charge.controller.ts":
           "constructor(private readonly svc: PaymentRequestsService) {}\nthis.svc.createCardRequest({});",
       };
-      expect(outsideViolations(planted).join("|")).toMatch(/new referencer payments\/staff-charge/);
+      expect(referenceCounts(planted)).toEqual({ "payments/staff-charge.controller.ts": 1 });
+      expect(outsideViolations(planted).join("|")).toMatch(/card starter used outside/);
+    });
+
+    it("a planted injection into stripe-connect.service.ts changes the pinned counts", () => {
+      const f = "stripe-connect/stripe-connect.service.ts";
+      const planted = {
+        ...tree,
+        [f]: `${tree[f]}\nclass X { constructor(private readonly svc: PaymentRequestsService) {} }`,
+      };
+      expect(referenceCounts(planted)).not.toEqual(OUTSIDE_REFERENCE_COUNTS);
+      expect(referenceCounts(planted)[f]).toBe(1);
+    });
+
+    it("a stale pinned entry (the reference was removed) also fails the map compare", () => {
+      expect(referenceCounts(tree)).not.toEqual({
+        ...OUTSIDE_REFERENCE_COUNTS,
+        "invoices/dto/create-invoice.dto.ts": 1,
+      });
+    });
+
+    it("a second createHostedCheckout caller", () => {
+      const planted = {
+        ...tree,
+        "stripe-connect/stripe-connect.service.ts": `${tree["stripe-connect/stripe-connect.service.ts"]}\nthis.provider.createHostedCheckout({});`,
+      };
+      expect(hostedCallSites(planted)).not.toEqual(hostedCallSites(tree));
       expect(outsideViolations(planted).join("|")).toMatch(/card starter used outside/);
     });
 

@@ -10,14 +10,39 @@ type Req = {
   status: string;
   paymentGroupId: string | null;
   providerPaymentId: string | null;
+  customerId: string;
 };
 type PayRow = { id: string; paymentGroupId: string | null };
 
 const requests: Req[] = [
-  { kind: "CARD", status: "SETTLED", paymentGroupId: "g-card", providerPaymentId: "pi_1" },
-  { kind: "CASH", status: "SETTLED", paymentGroupId: "g-cash", providerPaymentId: null },
-  { kind: "CARD", status: "SETTLING", paymentGroupId: "g-open", providerPaymentId: "pi_2" },
-  { kind: "CARD", status: "SETTLED", paymentGroupId: null, providerPaymentId: "pi_excess" },
+  {
+    kind: "CARD",
+    status: "SETTLED",
+    paymentGroupId: "g-card",
+    providerPaymentId: "pi_1",
+    customerId: "c1",
+  },
+  {
+    kind: "CASH",
+    status: "SETTLED",
+    paymentGroupId: "g-cash",
+    providerPaymentId: null,
+    customerId: "c1",
+  },
+  {
+    kind: "CARD",
+    status: "SETTLING",
+    paymentGroupId: "g-open",
+    providerPaymentId: "pi_2",
+    customerId: "c1",
+  },
+  {
+    kind: "CARD",
+    status: "SETTLED",
+    paymentGroupId: null,
+    providerPaymentId: "pi_excess",
+    customerId: "c1",
+  },
 ];
 const payments: PayRow[] = [
   { id: "pay-card", paymentGroupId: "g-card" },
@@ -33,7 +58,8 @@ const fakeDb = () => ({
           r.kind === where.kind &&
           r.status === where.status &&
           inList(r.paymentGroupId, where.paymentGroupId) &&
-          inList(r.providerPaymentId, where.providerPaymentId),
+          inList(r.providerPaymentId, where.providerPaymentId) &&
+          inList(r.customerId, where.customerId),
       ),
     ),
   },
@@ -59,12 +85,26 @@ describe("W-2128 online payment kind", () => {
   it("an advance from a card settle's excess is online by its source payment, or by providerPaymentId equal to its reference when it has no source payment", async () => {
     const db = fakeDb();
     const online = await onlineAdvanceIds(db, [
-      { id: "adv-sourced", sourcePaymentId: "pay-card", reference: "pi_1" },
-      { id: "adv-excess-only", sourcePaymentId: null, reference: "pi_excess" },
-      { id: "adv-staff-same-ref", sourcePaymentId: null, reference: "pi_2" }, // request still SETTLING: no settled card
-      { id: "adv-staff-cash", sourcePaymentId: "pay-cash", reference: null },
-      { id: "adv-staff-typed", sourcePaymentId: null, reference: "pi_typed_by_staff" },
+      { id: "adv-sourced", customerId: "c1", sourcePaymentId: "pay-card", reference: "pi_1" },
+      { id: "adv-excess-only", customerId: "c1", sourcePaymentId: null, reference: "pi_excess" },
+      { id: "adv-staff-same-ref", customerId: "c1", sourcePaymentId: null, reference: "pi_2" }, // request still SETTLING: no settled card
+      { id: "adv-staff-cash", customerId: "c1", sourcePaymentId: "pay-cash", reference: null },
+      {
+        id: "adv-staff-typed",
+        customerId: "c1",
+        sourcePaymentId: null,
+        reference: "pi_typed_by_staff",
+      },
     ]);
     expect([...online].sort()).toEqual(["adv-excess-only", "adv-sourced"]);
+  });
+
+  it("another customer's PaymentIntent id typed as a reference reads false", async () => {
+    const db = fakeDb();
+    const online = await onlineAdvanceIds(db, [
+      { id: "adv-other", customerId: "c2", sourcePaymentId: null, reference: "pi_excess" },
+      { id: "adv-own", customerId: "c1", sourcePaymentId: null, reference: "pi_excess" },
+    ]);
+    expect([...online]).toEqual(["adv-own"]);
   });
 });

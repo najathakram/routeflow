@@ -34,6 +34,7 @@ export async function onlineAdvanceIds(
   db: OnlineKindDb,
   advances: ReadonlyArray<{
     id: string;
+    customerId: string;
     sourcePaymentId?: string | null;
     reference?: string | null;
   }>,
@@ -51,18 +52,23 @@ export async function onlineAdvanceIds(
   const bare = advances.filter((a) => !a.sourcePaymentId && a.reference);
   const byRef = bare.length
     ? await db.buyerPaymentRequest.findMany({
-        where: { providerPaymentId: { in: bare.map((a) => a.reference) }, ...SETTLED_CARD },
-        select: { providerPaymentId: true },
+        where: {
+          providerPaymentId: { in: bare.map((a) => a.reference) },
+          customerId: { in: [...new Set(bare.map((a) => a.customerId))] },
+          ...SETTLED_CARD,
+        },
+        select: { providerPaymentId: true, customerId: true },
       })
     : [];
-  const onlineRefs = new Set(byRef.map((r) => r.providerPaymentId as string));
+  // The reference is free text staff can type: it counts only for the customer whose request carried that PaymentIntent.
+  const onlineRefs = new Set(byRef.map((r) => `${r.customerId}|${r.providerPaymentId}`));
 
   return new Set(
     advances
       .filter((a) =>
         a.sourcePaymentId
           ? onlineGroups.has(groupOf.get(a.sourcePaymentId) ?? "")
-          : onlineRefs.has(a.reference ?? ""),
+          : onlineRefs.has(`${a.customerId}|${a.reference}`),
       )
       .map((a) => a.id),
   );
