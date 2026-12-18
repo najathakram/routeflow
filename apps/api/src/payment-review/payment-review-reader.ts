@@ -49,7 +49,7 @@ export type { PaymentReviewPage, PaymentReviewRow };
 
 export type PaymentReviewDb = Pick<
   PrismaService,
-  "invoicePayment" | "advancePayment" | "customer" | "$queryRaw" | "$executeRaw"
+  "invoicePayment" | "advancePayment" | "customer" | "auditLog" | "$queryRaw" | "$executeRaw"
 >;
 
 /**
@@ -257,7 +257,7 @@ export async function readPaymentReview(
   // one read of the page's customer names (never per row)
   const shown = rows.slice(0, limit);
   const names = await customerNames(
-    deps.db as Parameters<typeof customerNames>[0], // reads the customer model only
+    deps.db,
     tenantId,
     shown.map((r) => r.customerId),
   );
