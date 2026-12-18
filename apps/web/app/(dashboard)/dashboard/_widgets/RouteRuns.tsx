@@ -79,9 +79,12 @@ const routeColumnsFor = (zone: string | null | undefined): ColumnDef<RouteRun, u
   },
 ];
 
+/** Panel heading; the registry reuses it as the customize-panel title so they cannot drift. */
+export const ROUTE_RUNS_TITLE = "Active route runs";
+
 /**
- * Scheduled route runs. `/route-runs` is add-on gated server-side (403 without a dispatch add-on), so the 30 s poll is
- * off unless the add-on is on AND the tile is allowed (`ready`).
+ * Active route runs (scheduled and on the road). `/route-runs` is add-on gated server-side (403 without a dispatch
+ * add-on), so the 30 s poll is off unless the add-on is on AND the tile is allowed (`ready`).
  */
 export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: boolean }) {
   const router = useRouter();
@@ -101,7 +104,7 @@ export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: 
   return (
     <Card className={waiting ? ROUTE_RUNS_MIN_H : undefined}>
       <div className="mb-4 flex items-center justify-between">
-        <h3 className="text-base font-semibold text-navy">Scheduled route runs</h3>
+        <h3 className="text-base font-semibold text-navy">{ROUTE_RUNS_TITLE}</h3>
         <Link
           href="/routes"
           className="flex items-center gap-1 text-xs font-medium text-brand-500 hover:underline"
@@ -117,7 +120,7 @@ export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: 
         </div>
       ) : failed ? (
         <PanelLoadError
-          message="Couldn't load scheduled route runs."
+          message="Couldn't load route runs."
           onRetry={() => void refetch()}
           busy={isFetching}
         />

@@ -13,7 +13,7 @@ import { OPS_FIGURE_IDS, OpsFiguresSlot } from "./OpsFigures";
 import { OrderPipelineSlot } from "./OrderPipeline";
 import { OverdueInvoicesSlot } from "./OverdueInvoicesPanel";
 import { RecentOrdersSlot } from "./RecentOrders";
-import { RouteRunsSlot } from "./RouteRuns";
+import { ROUTE_RUNS_TITLE, RouteRunsSlot } from "./RouteRuns";
 import { StatCardsSlot } from "./StatCards";
 import { UrgentOrdersSlot } from "./UrgentOrders";
 import { FINANCE_DASHBOARD_KEY } from "@/lib/api/finance";
@@ -136,8 +136,8 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   },
   {
     id: "route-runs",
-    title: "Scheduled route runs",
-    description: "Route runs scheduled today",
+    title: ROUTE_RUNS_TITLE,
+    description: "Route runs scheduled or on the road today",
     band: "main",
     component: RouteRunsSlot,
     mayUse: (p) => tileMayUse(p, "route-runs"),
