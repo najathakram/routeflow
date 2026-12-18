@@ -8,6 +8,7 @@
  *   • Tenant admin:        e2e_admin / TenantAdmin1!
  *   • Sessions operator:   e2e_sessions_op / Sessions1! (dedicated — spec 32, L-050)
  *   • Pricing-off operator: e2e_pricing_off / PricingOff1! (default operator, PRICING off — beta persona, W-2348)
+ *   • Finance-off operator: e2e_finance_off / FinanceOff1! (default operator, FINANCE off — beta persona, W-2353)
  *   • Approved buyer:      e2e_buyer@e2e-routeflow.test / BuyerPortal1! — ACTIVE-linked to its own
  *                          dedicated customer (e2e_buyer_cust); no address, no selling rule
  *
@@ -122,6 +123,9 @@ const SESSIONS_OP_PASSWORD = "Sessions1!";
 // (column default, BAD_DEBT denied) with Pricing turned off, so a beta shows what a real staff member sees.
 const PRICING_OFF_USERNAME = "e2e_pricing_off";
 const PRICING_OFF_PASSWORD = "PricingOff1!";
+// W-2353: same shape (BETA_LOGINS.financeOff reads FINANCE_OFF_PASSWORD from here by name); FINANCE turned off.
+const FINANCE_OFF_USERNAME = "e2e_finance_off";
+const FINANCE_OFF_PASSWORD = "FinanceOff1!";
 // PHASE 1a (web driver mode) precondition, item 7 — a throwaway DRIVER-role
 // fixture so the driver-mode Playwright proof can sign in as a real driver.
 // The localhost-seed exception: agents never create accounts, but seeding a
@@ -203,6 +207,45 @@ async function ensurePricingOffOperator(tenantId) {
     });
   }
   console.log(`  ✓ Pricing-off operator "${PRICING_OFF_USERNAME}" exists`);
+}
+
+async function ensureFinanceOffOperator(tenantId) {
+  const denied = ["BAD_DEBT", "FINANCE"];
+  const row = await prisma.user.findFirst({
+    where: { tenantId, username: FINANCE_OFF_USERNAME },
+  });
+  if (!row) {
+    await prisma.user.create({
+      data: {
+        email: "e2e_finance_off@e2e-routeflow.test",
+        username: FINANCE_OFF_USERNAME,
+        password: await bcrypt.hash(FINANCE_OFF_PASSWORD, 10),
+        role: "OPERATOR",
+        status: "ACTIVE",
+        forcePasswordChange: false,
+        tenantId,
+        deniedPermissionGroups: denied,
+        permissionsVersion: 1,
+      },
+    });
+    console.log(`  ✓ Created finance-off operator: ${FINANCE_OFF_USERNAME}`);
+    return;
+  }
+  const same =
+    row.role === "OPERATOR" &&
+    row.deniedPermissionGroups.length === denied.length &&
+    denied.every((g) => row.deniedPermissionGroups.includes(g));
+  if (!same) {
+    await prisma.user.update({
+      where: { id: row.id },
+      data: {
+        role: "OPERATOR",
+        deniedPermissionGroups: denied,
+        permissionsVersion: { increment: 1 },
+      },
+    });
+  }
+  console.log(`  ✓ Finance-off operator "${FINANCE_OFF_USERNAME}" exists`);
 }
 
 async function ensureAddon(tenantId, addonKey) {
@@ -1191,6 +1234,7 @@ async function main() {
     }
 
     await ensurePricingOffOperator(existing.id);
+    await ensureFinanceOffOperator(existing.id);
 
     // ── DRIVER fixture (PHASE 1a Playwright proof precondition) ────────────────
     if (!DRIVER_PASSWORD) {
@@ -1361,6 +1405,7 @@ async function main() {
   );
 
   await ensurePricingOffOperator(tenant.id);
+  await ensureFinanceOffOperator(tenant.id);
 
   // ── DRIVER fixture (PHASE 1a Playwright proof precondition) ─────────────────
   if (!DRIVER_PASSWORD) {

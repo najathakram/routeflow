@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4342 files in 138 modules.
+4345 files in 138 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -16,7 +16,7 @@
 - api `apps/api/src/bookkeeping/`: 10 files, [bookkeeping](api/bookkeeping.md)
 - api `apps/api/src/buyer/`: 53 files, [buyer](api/buyer.md)
 - api `apps/api/src/catalog-copy/`: 5 files, [catalog-copy](api/catalog-copy.md)
-- api `apps/api/src/collections/`: 12 files, [collections](api/collections.md)
+- api `apps/api/src/collections/`: 13 files, [collections](api/collections.md)
 - api `apps/api/src/common/`: 110 files, [common](api/common.md)
 - api `apps/api/src/config/`: 2 files, [config](api/config.md)
 - api `apps/api/src/credit-notes/`: 22 files, [credit-notes](api/credit-notes.md)
@@ -43,7 +43,7 @@
 - api `apps/api/src/order-templates/`: 15 files, [order-templates](api/order-templates.md)
 - api `apps/api/src/orders/`: 254 files, [orders](api/orders.md)
 - api `apps/api/src/payment-requests/`: 8 files, [payment-requests](api/payment-requests.md)
-- api `apps/api/src/payment-review/`: 4 files, [payment-review](api/payment-review.md)
+- api `apps/api/src/payment-review/`: 5 files, [payment-review](api/payment-review.md)
 - api `apps/api/src/platform-admin/`: 51 files, [platform-admin](api/platform-admin.md)
 - api `apps/api/src/policy/`: 5 files, [policy](api/policy.md)
 - api `apps/api/src/prisma/`: 4 files, [prisma](api/prisma.md)
@@ -142,5 +142,5 @@
 - packages `packages/pricing/`: 107 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
-- packages `packages/types/`: 160 files, [types](packages/types.md)
+- packages `packages/types/`: 161 files, [types](packages/types.md)
 - packages `packages/ui/`: 42 files, [ui](packages/ui.md)

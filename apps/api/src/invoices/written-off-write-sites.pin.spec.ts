@@ -133,6 +133,11 @@ const SITES: Record<string, { pay: number; invStatus: number; tag: Tag }> = {
     invStatus: 2,
     tag: "exempt:updates only shipping carrier, tracking and shipped-at on non-VOID invoices; it touches no money and no status",
   },
+  "payment-review/payment-review-writer.ts": {
+    pay: 1,
+    invStatus: 0,
+    tag: "exempt:W-1491 P2 flag and clear flag write disputedAt, disputedById and disputeReason only; no amount, no status, no invoice status",
+  },
   "system-config/settings.controller.ts": {
     pay: 1,
     invStatus: 0,
