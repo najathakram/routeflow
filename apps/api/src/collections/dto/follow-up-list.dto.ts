@@ -29,6 +29,12 @@ export class FollowUpListDto {
   @IsBoolean()
   disputed?: boolean;
 
+  /** W-2355: true lists the invoices a live Review later hold keeps off Overdue (soonest back first). */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === "true")
+  @IsBoolean()
+  snoozed?: boolean;
+
   /** W-1985: only this collector's customers: "me", "unassigned" or a staff user id (omit for All). */
   @IsOptional()
   @IsString()

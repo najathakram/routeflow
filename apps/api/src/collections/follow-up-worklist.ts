@@ -2,8 +2,12 @@ import { Prisma } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { AgingBucket } from "@routeflow/pricing";
 import type { FollowUpPage, FollowUpRow } from "@routeflow/types/api/follow-up";
-import type { ContactChannelValue } from "@routeflow/types/api/enums";
-import { tenantTodayDay } from "../common/calendar-date";
+import type {
+  CollectionEntryKindValue,
+  CollectionOutcomeValue,
+  ContactChannelValue,
+} from "@routeflow/types/api/enums";
+import { addCalendarDays, calendarDateFromIso, tenantTodayDay } from "../common/calendar-date";
 import { pendingAmountOf } from "../invoices/invoice-pending-amount";
 import type { RawSqlDb } from "../invoices/invoice-balance-sql";
 import {
@@ -40,6 +44,81 @@ export function followUpOrder(rows: readonly ReceivableRow[]): ReceivableRow[] {
         (a.dueDate as Date).getTime() - (b.dueDate as Date).getTime() ||
         (a.invoiceId < b.invoiceId ? -1 : a.invoiceId > b.invoiceId ? 1 : 0),
     );
+}
+
+/** W-2355: the entry kinds that count as a staff check on an invoice. Undo kinds and account-level entries (no invoice) never do. */
+export const REVIEW_KINDS = [
+  "ANSWER",
+  "CONTACT",
+  "PROMISE",
+  "DISPUTE_OPENED",
+  "DISPUTE_RESOLVED",
+] as const;
+
+/** W-2355: what the review order reads per invoice: its latest check and the hold on its state row (days are tenant days). */
+export interface ReviewState {
+  touchAt: Date | null;
+  snoozedThrough: string | null;
+  lastAt: Date | null;
+}
+
+/** A hold that has ended and nothing touched the row since the answer that set it. */
+export function isBackToday(s: ReviewState | undefined, today: string): boolean {
+  return (
+    !!s &&
+    s.snoozedThrough !== null &&
+    s.snoozedThrough < today &&
+    (s.touchAt === null || (s.lastAt !== null && s.touchAt.getTime() <= s.lastAt.getTime()))
+  );
+}
+
+/**
+ * W-2355: the Overdue lens, a stable re-sort of `followUpOrder`'s output by review state: back today (soonest back
+ * first), never checked, then checked longest ago. Inside a tier the chase order stands.
+ */
+export function reviewOrder<T extends { invoiceId: string }>(
+  rows: readonly T[],
+  review: ReadonlyMap<string, ReviewState>,
+  today: string,
+): T[] {
+  const tier = (r: T) =>
+    isBackToday(review.get(r.invoiceId), today) ? 0 : review.get(r.invoiceId)?.touchAt ? 2 : 1;
+  const stamp = (r: T) => review.get(r.invoiceId)?.touchAt?.getTime() ?? 0;
+  const through = (r: T) => review.get(r.invoiceId)?.snoozedThrough ?? "";
+  return [...rows].sort((a, b) => {
+    const t = tier(a) - tier(b);
+    if (t !== 0) return t;
+    return tier(a) === 0
+      ? through(a).localeCompare(through(b))
+      : tier(a) === 2
+        ? stamp(a) - stamp(b)
+        : 0;
+  });
+}
+
+const dayAfter = (day: string): string =>
+  calendarDateFromIso(addCalendarDays(new Date(`${day}T00:00:00.000Z`), 1));
+
+/** The row's `lastReview`: the tenant-local day of the latest check (never a UTC slice), who and what. */
+function lastReviewOf(
+  t:
+    | {
+        at: Date;
+        kind: string;
+        outcome: string | null;
+        username: string | null;
+        userId: string | null;
+      }
+    | undefined,
+  zone: string | null | undefined,
+): FollowUpRow["lastReview"] {
+  if (!t) return null;
+  return {
+    on: tenantTodayDay(zone, t.at),
+    kind: t.kind as CollectionEntryKindValue,
+    outcome: t.outcome as CollectionOutcomeValue | null,
+    by: t.userId === null ? SUPPORT_SENDER : t.username,
+  };
 }
 
 /** The longest page a caller may ask for (the largest daily batch). */
@@ -118,6 +197,8 @@ export async function followUpWorklist(
     promised?: boolean;
     /** W-1984: list the invoices an open dispute holds off the list instead of the rest (oldest dispute first). */
     disputed?: boolean;
+    /** W-2355: list the invoices a live Review later hold keeps off Overdue instead of the rest (soonest back first). */
+    snoozed?: boolean;
     /** W-1985: only this collector's customers: a staff user id or "unassigned" (the controller turns "me" into the id). */
     collector?: string;
   } = {},
@@ -142,18 +223,37 @@ export async function followUpWorklist(
   const promises = new Map<string, { amount: number; date: string }>();
   // W-1984: an open dispute (same state row) wins over a promise: the invoice is listed under Disputed only.
   const disputes = new Map<string, { reason: string; openedAt: string }>();
+  // W-2355: the hold on each state row, and the latest staff check per invoice (one read over the candidates).
+  const holds = new Map<string, { through: string; lastAt: Date | null }>();
+  const touches = new Map<
+    string,
+    {
+      at: Date;
+      kind: string;
+      outcome: string | null;
+      username: string | null;
+      userId: string | null;
+    }
+  >();
   if (candidates.length) {
     const promised = (await deps.db.$queryRaw(
-      Prisma.sql`SELECT "invoiceId", "promiseAmount", "promiseDate", "disputeOpenedAt", "disputeReason" FROM "InvoiceFollowUpState" WHERE "tenantId" = ${tenantId} AND ("promiseDate" IS NOT NULL OR "disputeOpenedAt" IS NOT NULL) AND "invoiceId" = ANY(${candidates.map((r) => r.invoiceId)}::text[])`,
+      Prisma.sql`SELECT "invoiceId", "promiseAmount", "promiseDate", "disputeOpenedAt", "disputeReason", "snoozedThrough", "lastAt" FROM "InvoiceFollowUpState" WHERE "tenantId" = ${tenantId} AND ("promiseDate" IS NOT NULL OR "disputeOpenedAt" IS NOT NULL OR "snoozedThrough" IS NOT NULL OR "lastOutcome" IS NOT NULL) AND "invoiceId" = ANY(${candidates.map((r) => r.invoiceId)}::text[])`,
     )) as Array<{
       invoiceId?: string;
       promiseAmount?: unknown;
       promiseDate?: Date | null;
       disputeOpenedAt?: Date | null;
       disputeReason?: string | null;
+      snoozedThrough?: Date | null;
+      lastAt?: Date | null;
     }>;
     for (const p of promised) {
       if (!p.invoiceId) continue;
+      if (p.snoozedThrough)
+        holds.set(p.invoiceId, {
+          through: calendarDateFromIso(p.snoozedThrough),
+          lastAt: p.lastAt ?? null,
+        });
       if (p.promiseDate)
         promises.set(p.invoiceId, {
           amount: roundMoney(Number(p.promiseAmount)),
@@ -165,6 +265,25 @@ export async function followUpWorklist(
           openedAt: p.disputeOpenedAt.toISOString(),
         });
     }
+    const found = (await deps.db.$queryRaw(
+      Prisma.sql`SELECT DISTINCT ON (e."invoiceId") e."invoiceId", e."createdAt", e."kind", e."outcome", e."userId", u."username" FROM "CollectionEntry" e LEFT JOIN "User" u ON u."id" = e."userId" AND u."tenantId" = ${tenantId} WHERE e."tenantId" = ${tenantId} AND e."kind"::text IN (${Prisma.join([...REVIEW_KINDS])}) AND e."invoiceId" = ANY(${candidates.map((r) => r.invoiceId)}::text[]) ORDER BY e."invoiceId", e."createdAt" DESC, e."id" DESC`,
+    )) as Array<{
+      invoiceId?: string;
+      createdAt: Date;
+      kind: string;
+      outcome: string | null;
+      userId: string | null;
+      username: string | null;
+    }>;
+    for (const t of found)
+      if (t.invoiceId)
+        touches.set(t.invoiceId, {
+          at: t.createdAt,
+          kind: t.kind,
+          outcome: t.outcome,
+          username: t.username,
+          userId: t.userId,
+        });
   }
   // W-1985: each customer's collector (one tenant-scoped read); no state row or a null collector = Unassigned.
   const collectors = candidates.length
@@ -181,9 +300,21 @@ export async function followUpWorklist(
       ? !collectors.has(r.customerId)
       : collectors.get(r.customerId) === opts.collector);
   const live = (id: string) => (promises.get(id)?.date ?? "") >= today;
+  const liveHold = (id: string) => (holds.get(id)?.through ?? "") >= today;
   const earliest = (key: (id: string) => string) => (x: ReceivableRow, y: ReceivableRow) =>
     key(x.invoiceId).localeCompare(key(y.invoiceId));
+  const reviewState = new Map<string, ReviewState>(
+    candidates.map((r) => [
+      r.invoiceId,
+      {
+        touchAt: touches.get(r.invoiceId)?.at ?? null,
+        snoozedThrough: holds.get(r.invoiceId)?.through ?? null,
+        lastAt: holds.get(r.invoiceId)?.lastAt ?? null,
+      },
+    ]),
+  );
   const mine = candidates.filter(byCollector);
+  // Lens precedence: open dispute, then live promise, then live hold, then Overdue.
   const ordered = opts.disputed
     ? mine
         .filter((r) => disputes.has(r.invoiceId))
@@ -192,7 +323,19 @@ export async function followUpWorklist(
       ? mine
           .filter((r) => live(r.invoiceId) && !disputes.has(r.invoiceId))
           .sort(earliest((id) => promises.get(id)?.date ?? ""))
-      : mine.filter((r) => !live(r.invoiceId) && !disputes.has(r.invoiceId));
+      : opts.snoozed
+        ? mine
+            .filter(
+              (r) => liveHold(r.invoiceId) && !live(r.invoiceId) && !disputes.has(r.invoiceId),
+            )
+            .sort(earliest((id) => holds.get(id)?.through ?? ""))
+        : reviewOrder(
+            mine.filter(
+              (r) => !live(r.invoiceId) && !liveHold(r.invoiceId) && !disputes.has(r.invoiceId),
+            ),
+            reviewState,
+            today,
+          );
   const page = ordered.slice(offset, offset + limit);
 
   // One read of the page's customer names (never per row).
@@ -253,6 +396,15 @@ export async function followUpWorklist(
             by: openers.get(r.invoiceId) ?? null,
           }
         : null,
+      snooze: liveHold(r.invoiceId)
+        ? { backOn: dayAfter(holds.get(r.invoiceId)?.through ?? today) }
+        : null,
+      backToday:
+        !opts.disputed &&
+        !opts.promised &&
+        !opts.snoozed &&
+        isBackToday(reviewState.get(r.invoiceId), today),
+      lastReview: lastReviewOf(touches.get(r.invoiceId), opts.timeZone),
     })),
     batch,
     hasMore: ordered.length > offset + limit,

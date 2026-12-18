@@ -22,6 +22,7 @@ import { RequirePermission } from "../auth/permissions/permission.decorators";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { PolicyService } from "../policy/policy.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { AnswerDto } from "./dto/answer.dto";
 import { FollowUpListDto } from "./dto/follow-up-list.dto";
 import { OpenDisputeDto, ResolveDisputeDto } from "./dto/dispute.dto";
 import { SetCollectorDto } from "./dto/collector.dto";
@@ -66,6 +67,7 @@ export class FollowUpController {
         offset: query.offset,
         promised: query.promised,
         disputed: query.disputed,
+        snoozed: query.snoozed,
         collector: query.collector === "me" ? user.sub : query.collector,
       },
     );
@@ -106,6 +108,24 @@ export class FollowUpController {
   ) {
     if (!this.prisma.getTenantId()) throw new ForbiddenException("disputes need a tenant context");
     return this.followUp.resolveDispute(user.sub, invoiceId, dto.note);
+  }
+
+  /** W-2355: a stored answer (Not received or Review later); the later answer wins; moves no money. */
+  @Post("answers")
+  @HttpCode(201)
+  async answer(@Body() dto: AnswerDto, @CurrentUser() user: JwtPayload) {
+    if (!this.prisma.getTenantId()) throw new ForbiddenException("answers need a tenant context");
+    const today = tenantTodayDay(await tenantTimeZone(this.prisma));
+    return this.followUp.answer(user.sub, dto, today);
+  }
+
+  /** W-2355: end a live Review later hold now; none live (or a second click) is a no-op. */
+  @Post("answers/:invoiceId/bring-back")
+  @HttpCode(200)
+  async bringBack(@Param("invoiceId") invoiceId: string, @CurrentUser() user: JwtPayload) {
+    if (!this.prisma.getTenantId()) throw new ForbiddenException("answers need a tenant context");
+    const today = tenantTodayDay(await tenantTimeZone(this.prisma));
+    return this.followUp.bringBack(user.sub, invoiceId, today);
   }
 
   /** W-1985: assign, change or clear (null) a customer's collector; the same one again is a no-op. */
