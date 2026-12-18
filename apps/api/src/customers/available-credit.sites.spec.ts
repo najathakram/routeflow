@@ -143,6 +143,8 @@ const ADVANCE_READERS: Record<string, string> = {
   "invoices/payment-receipt-group.ts": "receipt kept-credit line, via loadAdvanceSpendability",
   "invoices/payment-ref-dedupe.ts": "duplicate-reference check, not a balance",
   "payment-requests/connect-charge-review.service.ts": "charge review, not an offer of credit",
+  "payment-review/payment-match.ts":
+    "W-1491 P3 OFFERS: the bulk match preview, via filterAvailableAdvances; the apply goes through the customer door",
   "payment-review/payment-review-reader.ts":
     "OFFERS: UNAPPLIED list, via filterAvailableAdvances; the duplicate shortlist reads no balance",
   "routes/routes.service.ts": "run-cash settle writer",
@@ -155,6 +157,7 @@ const MUST_FILTER: Array<[string, number]> = [
   ["customers/advance-history.ts", 1],
   ["customers/customers.service.ts", 2],
   ["invoices/payment-list-query.ts", 1],
+  ["payment-review/payment-match.ts", 1],
   ["payment-review/payment-review-reader.ts", 1],
   ["customers/account-statement.ts", 1],
   ["customers/customer-statement.ts", 1],

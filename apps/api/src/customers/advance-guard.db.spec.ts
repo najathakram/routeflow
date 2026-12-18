@@ -173,5 +173,6 @@ describeDb("W-1491 P3 advance apply guard on a real database", () => {
 
     expect(codeOf(err)).toBe("MATCH_INVOICE_DISPUTED");
     expect(await balanceOf(w.apId)).toBe(100);
+    expect(await prisma.invoicePayment.count({ where: { invoiceId: w.invoiceId } })).toBe(0);
   });
 });
