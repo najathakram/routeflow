@@ -771,6 +771,7 @@ export class OrdersController {
   }
 
   @Post(":id/reopen")
+  @CostRead(redactOrderCost) // R-3849: the reopened order carries whole `product: true` rows
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR)
   reopenOrder(

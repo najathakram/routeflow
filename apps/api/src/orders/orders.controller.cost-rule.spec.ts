@@ -33,6 +33,37 @@ const through = (method: "findOne" | "create", role: UserRole, denied: string[] 
   >;
 };
 
+/** R-3849/R-3850: reopen returns the order with whole `product: true` rows (averageCost and standardCost). */
+describe("OrdersController.reopenOrder and the cost rule", () => {
+  const reopened = () => ({
+    id: "o1",
+    lineItems: [{ id: "l1", product: { id: "p1", averageCost: "4.5", standardCost: "4.0" } }],
+  });
+  const reopen = (role: UserRole, prisma: unknown) =>
+    readBody(OrdersController, "reopenOrder", principal(role), prisma, reopened()).run() as Promise<
+      ReturnType<typeof reopened>
+    >;
+
+  it("an operator with PRICING denied gets null averageCost and standardCost", async () => {
+    const p = (await reopen(UserRole.OPERATOR, prismaDenying(["PRICING"]))).lineItems[0].product;
+    expect(p.averageCost).toBeNull();
+    expect(p.standardCost).toBeNull();
+  });
+
+  it("an unreadable deny list fails closed", async () => {
+    const prisma = { user: { findFirst: jest.fn().mockRejectedValue(new Error("db down")) } };
+    const p = (await reopen(UserRole.OPERATOR, prisma)).lineItems[0].product;
+    expect(p.averageCost).toBeNull();
+    expect(p.standardCost).toBeNull();
+  });
+
+  it("an admin keeps the cost", async () => {
+    const p = (await reopen(UserRole.TENANT_ADMIN, prismaDenying([]))).lineItems[0].product;
+    expect(p.averageCost).toBe("4.5");
+    expect(p.standardCost).toBe("4.0");
+  });
+});
+
 describe.each(["findOne", "create"] as const)("OrdersController.%s and the cost rule", (method) => {
   it.each([
     ["driver", UserRole.DRIVER, []],

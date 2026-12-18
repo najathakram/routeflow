@@ -19,6 +19,7 @@ const COST_READ_MAP: Readonly<Record<string, string>> = {
   "TobaccoController.listReports": "redactTobaccoReports",
   "OrdersController.findOne": "redactOrderCost",
   "OrdersController.create": "redactOrderCost",
+  "OrdersController.reopenOrder": "redactOrderCost",
   "CustomersController.getCustomerPrices": "redactCustomerPrices",
   "CustomerOrderSuggestionsController.getSuggestions": "redactOrderSuggestions",
   "TobaccoController.generate": "refuse",
