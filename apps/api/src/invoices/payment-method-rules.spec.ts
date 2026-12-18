@@ -19,7 +19,12 @@ import { InvoicesService } from "./invoices.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { buildSplitInvoicesService } from "./testing/split-invoice-service";
 import { PaymentAllocationController } from "./payment-allocation.controller";
-import { assertStaffPaymentMethod, readPaymentMethods } from "./payment-method-rules";
+import { STAFF_PAYMENT_METHODS } from "../policy/policy-registry";
+import {
+  assertStaffPaymentMethod,
+  isSourceOnlyMethod,
+  readPaymentMethods,
+} from "./payment-method-rules";
 
 const TENANT_A = "e2e-tenant-a";
 const TENANT_B = "e2e-tenant-b";
@@ -147,6 +152,38 @@ describe("W-1474 R3: staff method rules on record and edit", () => {
     expect(src).toMatch(/assertStaffPaymentMethod\(dto\.method, "record"\)/);
     expect(src).toMatch(/assertStaffPaymentMethod\(dto\.method, "edit"\)/);
     expect(() => assertStaffPaymentMethod("CASH", "record")).not.toThrow();
+  });
+
+  it("every staff payment writer refuses through assertStaffPaymentMethod", () => {
+    const files = [
+      join(__dirname, "standalone-payment-writer.ts"),
+      join(__dirname, "../customers/customers.service.ts"),
+      join(__dirname, "../bookkeeping/bookkeeping.service.ts"),
+    ];
+    let calls = 0;
+    let inlineCopies = 0;
+    for (const f of files) {
+      const src = readFileSync(f, "utf8");
+      calls += (src.match(/assertStaffPaymentMethod\(dto\.method, "record"\)/g) ?? []).length;
+      // a comparison of a payment method (not a `sourceKind` read) against a source-only literal
+      inlineCopies += (src.match(/[mM]ethod\b[^\n]*=== "(CREDIT_NOTE|ADVANCE)"/g) ?? []).length;
+    }
+    expect(calls).toBe(3);
+    expect(inlineCopies).toBe(0);
+  });
+
+  it("the delivery writer skips through isSourceOnlyMethod", () => {
+    const src = readFileSync(join(__dirname, "delivery-payment-writer.ts"), "utf8");
+    expect(src).toMatch(/isSourceOnlyMethod\(/);
+    expect(src).not.toMatch(/[mM]ethod\b[^\n]*=== "(CREDIT_NOTE|ADVANCE)"/);
+  });
+
+  it("isSourceOnlyMethod is true for exactly the two source-only methods", () => {
+    expect(isSourceOnlyMethod("CREDIT_NOTE")).toBe(true);
+    expect(isSourceOnlyMethod("ADVANCE")).toBe(true);
+    for (const m of STAFF_PAYMENT_METHODS) expect(isSourceOnlyMethod(m)).toBe(false);
+    expect(isSourceOnlyMethod(null)).toBe(false);
+    expect(isSourceOnlyMethod(undefined)).toBe(false);
   });
 
   it("a payment by a switched-off method is still recorded (hide-only; no server refusal)", async () => {
