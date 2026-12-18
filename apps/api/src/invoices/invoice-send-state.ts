@@ -482,8 +482,8 @@ export async function recheckEmailedFingerprint(
     fingerprint: string | null;
     variant?: string | null;
     kind?: string | null;
-    bodyAccountRows?: unknown[];
   },
+  bodyAccountRows?: unknown[], // W-1476: the rows the email body printed; the correction row carries them too
 ): Promise<void> {
   try {
     const live = await invoiceFingerprintOf(prisma, featureConfig, p.id, p.stage);
@@ -496,7 +496,7 @@ export async function recheckEmailedFingerprint(
         variant: p.variant,
         kind: p.kind, // I-120: a completion email's correction keeps its kind
         note: "the copy emailed may not match the credits applied",
-        bodyAccountRows: p.bodyAccountRows, // W-1476: the correction row is the newest, so it carries the rows too
+        bodyAccountRows,
       });
     }
   } catch (err) {

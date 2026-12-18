@@ -463,8 +463,8 @@ describe("recheckEmailedFingerprint carries the body's account rows (W-1476)", (
         to: "ap@acme.test",
         stage: "final",
         fingerprint: "v1:stale",
-        bodyAccountRows: rows,
       },
+      rows,
     );
     const meta = create.mock.calls[0][0].data.meta;
     expect(meta).toMatchObject({ fp: null, note: expect.any(String) });
