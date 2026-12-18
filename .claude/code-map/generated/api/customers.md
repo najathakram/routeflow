@@ -29,7 +29,7 @@
 - `apps/api/src/customers/customer-order-suggestions.service.ts`: `USUALLY_BUYS_DAYS`, `USUALLY_BUYS_LIMIT`, `USUALLY_BUYS_CANDIDATES`, `ORDER_AGAIN_COUNT`, `CustomerOrderSuggestionsService{getSuggestions(customerId)}`
 - `apps/api/src/customers/customer-price-history.controller.ts`: `CustomerPriceHistoryController{getPriceHistory(customerId, productId, limit, compare, user), getPriceSummary(customerId, productIds, user)}`
   - routes: `GET /customers/:customerId/products/:productId/price-history getPriceHistory`, `GET /customers/:customerId/price-summary getPriceSummary`
-- `apps/api/src/customers/customer-price-history.service.ts`: `PRICE_HISTORY_DEFAULT_LIMIT`, `PRICE_HISTORY_MAX_LIMIT`, `PRICE_SUMMARY_MAX_PRODUCTS`, `COMPARE_WINDOW_DAYS`, `COMPARE_INVOICE_CAP`, `parseProductIds(raw)`, `clampHistoryLimit(raw)`, `canSeeCost(role)`, `CustomerPriceHistoryService{getHistory(customerId, productId, opts), getPriceSummary(customerId, rawProductIds, opts)}`
+- `apps/api/src/customers/customer-price-history.service.ts`: `PRICE_HISTORY_DEFAULT_LIMIT`, `PRICE_HISTORY_MAX_LIMIT`, `PRICE_SUMMARY_MAX_PRODUCTS`, `COMPARE_WINDOW_DAYS`, `COMPARE_INVOICE_CAP`, `parseProductIds(raw)`, `clampHistoryLimit(raw)`, `CustomerPriceHistoryService{getHistory(customerId, productId, opts), getPriceSummary(customerId, rawProductIds, opts)}`
 - `apps/api/src/customers/customer-price-layer.controller.ts`: `CustomerPriceLayerController{layer(customerId)}`
   - routes: `GET /customers/:customerId/price-layer layer`
 - `apps/api/src/customers/customer-price-layer.ts`: `PRICE_LAYER_TYPED_ROWS_CAP`, `buildCustomerPriceLayer(svc, customerId)`
