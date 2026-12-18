@@ -95,6 +95,7 @@ export const OFF_HUB_SCREENS: Record<string, string> = {
   "/customers": "Customers list pager: Rows per page saves the person's own page size (IF-9b)",
   "/invoices": "Invoices list pager: Rows per page saves the person's own page size (IF-9b)",
   "/products": "Products list pager: Rows per page saves the person's own page size (IF-9b)",
+  "/suppliers": "Suppliers page: the List/Grid toggle saves the person's own view (W-2344)",
   "/customers/[id]":
     "Customer page, Invoices tab pager: Rows per page saves the person's own page size (IF-9b)",
 };
