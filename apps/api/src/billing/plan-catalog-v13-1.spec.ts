@@ -32,10 +32,15 @@ const EVERY_PLAN_FLAGS: Record<string, string[]> = {
   "Email notices to your customers": [],
   "Bookkeeping reports": ["flag.reports"],
   "Supplier bills": ["flag.ap_bills"],
-  "Credit limits, price levels, a store’s own price": ["flag.credit_limits", "flag.pricing_tiers"],
+  "Credit limits, price levels, a store’s own price level": [
+    "flag.credit_limits",
+    "flag.pricing_tiers",
+  ],
   Analytics: ["flag.analytics"],
   "Store ordering": ["addon.buyer_portal"],
-  "Move from another system with a CSV export": ["flag.import_integrations"],
+  "Bring your customers, products, stock, invoices, and payments in with CSV files": [
+    "flag.import_integrations",
+  ],
 };
 
 function siteEveryPlanLines(): string[] {
