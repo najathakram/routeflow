@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Button, useToast } from "@routeflow/ui/web";
+import type { CollectionEntryKindValue } from "@routeflow/types/api/enums";
 import type { FollowUpRow } from "@routeflow/types/api/follow-up";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useBringBack, useFollowUpAnswer } from "@/lib/api/follow-up";
@@ -185,11 +186,17 @@ export function FollowUpLaterSheet({
   );
 }
 
-const KIND_WORD: Partial<Record<NonNullable<FollowUpRow["lastReview"]>["kind"], string>> = {
+const KIND_WORD: Record<CollectionEntryKindValue, string> = {
+  ANSWER: "Answer",
+  SNOOZE_CLEARED: "Answer",
+  REMINDER_SENT: "Answer",
   CONTACT: "Contact",
   PROMISE: "Promise",
+  PROMISE_CLEARED: "Answer",
   DISPUTE_OPENED: "Dispute",
   DISPUTE_RESOLVED: "Dispute",
+  COLLECTOR_ASSIGNED: "Answer",
+  STATEMENT_SENT: "Answer",
 };
 const ANSWER_WORD: Record<string, string> = {
   NOT_RECEIVED: "Not received",
@@ -213,8 +220,7 @@ export function CheckedLine({
         month: "short",
       })} by ${lastReview.by ?? "RouteFlow support"} · ${
         (lastReview.kind === "ANSWER" && lastReview.outcome && ANSWER_WORD[lastReview.outcome]) ||
-        KIND_WORD[lastReview.kind] ||
-        "Answer"
+        KIND_WORD[lastReview.kind]
       }`;
   return text ? <div className="text-xs text-navy/70 max-md:truncate">{text}</div> : null;
 }
