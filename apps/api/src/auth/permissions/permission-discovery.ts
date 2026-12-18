@@ -83,18 +83,21 @@ export function handlersIn(file: string, source: string): Handler[] {
   return out;
 }
 
-export function allHandlers(srcRoot: string): Handler[] {
+/** Every `*.controller.ts` under srcRoot (absolute paths, sorted), skipping node_modules. */
+function controllerFiles(srcRoot: string): string[] {
   const walk = (dir: string): string[] =>
     fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
       const p = path.join(dir, e.name);
       if (e.isDirectory()) return e.name === "node_modules" ? [] : walk(p);
       return /\.controller\.ts$/.test(e.name) ? [p] : [];
     });
-  return walk(srcRoot)
-    .sort()
-    .flatMap((f) =>
-      handlersIn(path.relative(srcRoot, f).split(path.sep).join("/"), fs.readFileSync(f, "utf8")),
-    );
+  return walk(srcRoot).sort();
+}
+
+export function allHandlers(srcRoot: string): Handler[] {
+  return controllerFiles(srcRoot).flatMap((f) =>
+    handlersIn(path.relative(srcRoot, f).split(path.sep).join("/"), fs.readFileSync(f, "utf8")),
+  );
 }
 
 /**
@@ -147,16 +150,8 @@ export function costReadsIn(file: string, source: string): Record<string, string
 }
 
 export function allCostReads(srcRoot: string): Record<string, string> {
-  const walk = (dir: string): string[] =>
-    fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-      const p = path.join(dir, e.name);
-      if (e.isDirectory()) return e.name === "node_modules" ? [] : walk(p);
-      return /\.controller\.ts$/.test(e.name) ? [p] : [];
-    });
   return Object.assign(
     {},
-    ...walk(srcRoot)
-      .sort()
-      .map((f) => costReadsIn(f, fs.readFileSync(f, "utf8"))),
+    ...controllerFiles(srcRoot).map((f) => costReadsIn(f, fs.readFileSync(f, "utf8"))),
   );
 }
