@@ -7,7 +7,7 @@
  *   • Customer:            harbor_cafe / Customer1!
  *   • Tenant admin:        e2e_admin / TenantAdmin1!
  *   • Sessions operator:   e2e_sessions_op / Sessions1! (dedicated — spec 32, L-050)
- *   • Pricing-off operator: e2e_pricing_off / PricingOff1! (PRICING group denied only — beta persona, W-2348)
+ *   • Pricing-off operator: e2e_pricing_off / PricingOff1! (default operator, PRICING off — beta persona, W-2348)
  *   • Approved buyer:      e2e_buyer@e2e-routeflow.test / BuyerPortal1! — ACTIVE-linked to its own
  *                          dedicated customer (e2e_buyer_cust); no address, no selling rule
  *
@@ -118,8 +118,8 @@ const TENANT_ADMIN_PASSWORD = "TenantAdmin1!";
 // storageState: operator.json project also loads.
 const SESSIONS_OP_USERNAME = "e2e_sessions_op";
 const SESSIONS_OP_PASSWORD = "Sessions1!";
-// W-2348: beta persona (BETA_LOGINS.pricingOff reads PRICING_OFF_PASSWORD from here by name). An OPERATOR with the
-// PRICING group switched off and every other group on, so a beta row can show what such an operator sees.
+// W-2348: beta persona (BETA_LOGINS.pricingOff reads PRICING_OFF_PASSWORD from here by name). A normal operator
+// (column default, BAD_DEBT denied) with Pricing turned off, so a beta shows what a real staff member sees.
 const PRICING_OFF_USERNAME = "e2e_pricing_off";
 const PRICING_OFF_PASSWORD = "PricingOff1!";
 // PHASE 1a (web driver mode) precondition, item 7 — a throwaway DRIVER-role
@@ -167,7 +167,7 @@ const LICENSED_TRACKED_CATEGORY_NAME = "E2E Regulated License Category";
 // (operator-permissions-write.ts): `deniedPermissionGroups` plus a `permissionsVersion` bump, only when it changes.
 // Only ever called with the e2e-routeflow tenant id (TENANT_SLUG's assertTestTenant approved it).
 async function ensurePricingOffOperator(tenantId) {
-  const denied = ["PRICING"];
+  const denied = ["BAD_DEBT", "PRICING"];
   const row = await prisma.user.findFirst({
     where: { tenantId, username: PRICING_OFF_USERNAME },
   });
@@ -190,8 +190,8 @@ async function ensurePricingOffOperator(tenantId) {
   }
   const same =
     row.role === "OPERATOR" &&
-    row.deniedPermissionGroups.length === 1 &&
-    row.deniedPermissionGroups[0] === "PRICING";
+    row.deniedPermissionGroups.length === denied.length &&
+    denied.every((g) => row.deniedPermissionGroups.includes(g));
   if (!same) {
     await prisma.user.update({
       where: { id: row.id },
