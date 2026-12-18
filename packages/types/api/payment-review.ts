@@ -54,6 +54,38 @@ export interface PaymentReviewPage {
 export interface PaymentReviewFilters {
   customerId?: string;
   imported?: boolean;
+  /** W-1491 P2: true = only rows staff marked "Checked, keep it" (default: those rows are hidden). */
+  checked?: boolean;
+}
+
+/** W-1491 P2: one row a mark covers. A duplicate group's rows all carry the `groupKey` the reader gave them. */
+export interface PaymentReviewTarget {
+  kind: "PAYMENT" | "ADVANCE";
+  id: string;
+  groupKey?: string;
+}
+
+/** POST /payment-review/keep and /restore (Keep / Bring back). Money is never changed by either. */
+export interface PaymentReviewMarkRequest {
+  category: PaymentReviewCategory;
+  targets: PaymentReviewTarget[];
+}
+export interface PaymentReviewKeepResult {
+  kept: number;
+  /** Targets that were already kept (a second Keep is not an error). */
+  already: number;
+}
+export interface PaymentReviewRestoreResult {
+  restored: number;
+}
+
+/** POST /payment-review/flag (a note is required) and /clear-flag. A flag only: the payment still counts everywhere. */
+export interface PaymentReviewFlagRequest {
+  paymentId: string;
+  reason?: string;
+}
+export interface PaymentReviewFlagResult {
+  changed: boolean;
 }
 
 // ─── W-1491 P3: use unused advances on invoices (D9, D10) ─────────────────────────────────────────────

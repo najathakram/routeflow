@@ -1,4 +1,10 @@
-import { BadRequestException, ForbiddenException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, RequestMethod } from "@nestjs/common";
+import { Reflector } from "@nestjs/core";
+import { UserRole } from "@prisma/client";
+import { ROLES_KEY } from "../auth/decorators/roles.decorator";
+import { RolesGuard } from "../auth/guards/roles.guard";
+import { PERMISSION_KEY } from "../auth/permissions/permission.decorators";
+import { PERMISSION_MAP } from "../auth/permissions/permission-map.pinned";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -46,7 +52,7 @@ describe("PaymentReviewController", () => {
     expect(mocked).not.toHaveBeenCalled();
   });
 
-  it("is guarded like the payments routes (FINANCE, staff only); its only writes are the two match POSTs (P3)", () => {
+  it("is guarded like the payments routes (FINANCE, staff only); its writes are only the P2 and P3 POSTs", () => {
     const src = fs.readFileSync(path.join(__dirname, "payment-review.controller.ts"), "utf8");
     expect(src).toContain('@RequirePermission("FINANCE")');
     expect(src).toContain("@UseGuards(JwtAuthGuard, RolesGuard)");
@@ -54,8 +60,57 @@ describe("PaymentReviewController", () => {
     expect(src.match(/@Post\("[^"]*"\)/g)).toEqual([
       '@Post("match/preview")',
       '@Post("match/apply")',
+      '@Post("keep")',
+      '@Post("restore")',
+      '@Post("flag")',
+      '@Post("clear-flag")',
     ]);
     expect(src).not.toMatch(/@(Put|Patch|Delete)\(/);
     expect(src).not.toMatch(/@Require(Addon|PlanFlag)\(/);
+  });
+});
+
+/** W-1491 P2 (T12c, L-438): the REAL RolesGuard and Reflector in front of every write route. */
+describe("PaymentReviewController write routes through the real guard (W-1491 P2)", () => {
+  const ROUTES = ["keep", "restore", "flag", "clearFlag"] as const;
+  const ctxFor = (handler: unknown, user: object) =>
+    ({
+      getHandler: () => handler,
+      getClass: () => PaymentReviewController,
+      switchToHttp: () => ({
+        getRequest: () => ({ user, method: "POST", url: "/api/v1/payment-review/x" }),
+      }),
+    }) as never;
+  const operator = { sub: "u1", role: "OPERATOR", tenantId: "t1" };
+  const permissions = (held: boolean) =>
+    ({ mode: () => "live", hasAny: jest.fn().mockResolvedValue(held) }) as never;
+
+  it.each(ROUTES)("%s is a POST that names FINANCE and OPERATOR itself", (name) => {
+    const handler = (PaymentReviewController.prototype as never as Record<string, unknown>)[name];
+    expect(typeof handler).toBe("function");
+    const reflector = new Reflector();
+    expect(reflector.get(ROLES_KEY, handler as never)).toEqual([UserRole.OPERATOR]);
+    expect(reflector.get(PERMISSION_KEY, handler as never)).toEqual(["FINANCE"]);
+    expect(Reflect.getMetadata("method", handler as never)).toBe(RequestMethod.POST);
+  });
+
+  it.each(ROUTES)(
+    "%s refuses a staff member without FINANCE (403) and admits one with it",
+    async (name) => {
+      const handler = (PaymentReviewController.prototype as never as Record<string, unknown>)[name];
+      const denied = new RolesGuard(new Reflector(), permissions(false));
+      await expect(
+        Promise.resolve(denied.canActivate(ctxFor(handler, operator))),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      const allowed = new RolesGuard(new Reflector(), permissions(true));
+      await expect(allowed.canActivate(ctxFor(handler, operator))).resolves.toBe(true);
+      for (const role of ["CUSTOMER", "DRIVER"])
+        expect(await allowed.canActivate(ctxFor(handler, { ...operator, role }))).toBe(false);
+    },
+  );
+
+  it("the permission map pins every new route to FINANCE", () => {
+    for (const name of ROUTES)
+      expect(PERMISSION_MAP[`PaymentReviewController.${name}`]).toBe("FINANCE");
   });
 });

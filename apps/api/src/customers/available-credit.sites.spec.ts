@@ -147,6 +147,8 @@ const ADVANCE_READERS: Record<string, string> = {
     "W-1491 P3 OFFERS: the bulk match preview, via filterAvailableAdvances; the apply goes through the customer door",
   "payment-review/payment-review-reader.ts":
     "OFFERS: UNAPPLIED list, via filterAvailableAdvances; the duplicate shortlist reads no balance",
+  "payment-review/payment-review-writer.ts":
+    "W-1491 P2: resolves the named advances inside the tenant before a mark; reads no balance, offers no credit",
   "routes/routes.service.ts": "run-cash settle writer",
 };
 /**
