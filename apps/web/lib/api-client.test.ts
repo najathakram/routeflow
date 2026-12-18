@@ -277,6 +277,53 @@ describe("api-client", () => {
     consoleErrorSpy.mockRestore();
   });
 
+  // W-2271 fix r1: once an impersonation expiry has started the page is leaving for /admin/tenants. A request already
+  // queued must be cancelled (never sent with no token), and a 401 that lands afterwards must not run the refresh and
+  // sign-out path (which ends on /login). The /login redirect itself is not observable in this jsdom: its precondition
+  // is, because that path first calls the refresh endpoint and clears the operator tokens.
+  describe("impersonation expiry in progress", () => {
+    function startExpiry() {
+      jest.spyOn(console, "error").mockImplementation(() => {});
+      localStorage.setItem(OP_KEYS.accessToken, "op-token");
+      localStorage.setItem(OP_KEYS.refreshToken, "op-refresh");
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const imp = require("./impersonation") as typeof import("./impersonation");
+      imp.setImpersonation("imp-token", "imp-acme");
+      imp.expireImpersonation();
+    }
+
+    it("rejects a queued request instead of sending it with no token", async () => {
+      startExpiry();
+      await expect((async () => requestHandler({ headers: {} }))()).rejects.toThrow(
+        "impersonation expired",
+      );
+    });
+
+    it("a late 401 neither refreshes nor signs the operator out", async () => {
+      startExpiry();
+      const error = { response: { status: 401 }, config: { url: "/orders", headers: {} } };
+
+      await expect(errorHandler(error)).rejects.toBe(error);
+
+      expect(axiosPost).not.toHaveBeenCalled();
+      expect(localStorage.getItem(OP_KEYS.accessToken)).toBe("op-token");
+      expect(localStorage.getItem(OP_KEYS.refreshToken)).toBe("op-refresh");
+    });
+
+    it("two concurrent late 401s still do nothing", async () => {
+      startExpiry();
+      const e1 = { response: { status: 401 }, config: { url: "/a", headers: {} } };
+      const e2 = { response: { status: 401 }, config: { url: "/b", headers: {} } };
+
+      await Promise.all([
+        expect(errorHandler(e1)).rejects.toBe(e1),
+        expect(errorHandler(e2)).rejects.toBe(e2),
+      ]);
+
+      expect(axiosPost).not.toHaveBeenCalled();
+    });
+  });
+
   it("two concurrent 401s issue a single refresh call and both requests replay with the new token", async () => {
     localStorage.setItem(OP_KEYS.accessToken, "old-token");
     localStorage.setItem(OP_KEYS.refreshToken, "refresh-token");

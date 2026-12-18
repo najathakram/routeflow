@@ -40,6 +40,18 @@ describe("expireImpersonation (#1544)", () => {
     expect(localStorage.getItem(OP_KEYS.accessToken)).toBe("op-token");
   });
 
+  it("navigates once when expiry runs twice (two concurrent 401s)", () => {
+    const logged = console.error as jest.Mock;
+    setImpersonation("tok", "acme");
+
+    expireImpersonation();
+    const afterFirst = logged.mock.calls.length; // jsdom logs "not implemented: navigation" per assign
+    expect(afterFirst).toBeGreaterThan(0);
+    expireImpersonation();
+
+    expect(logged.mock.calls.length).toBe(afterFirst);
+  });
+
   it("is idempotent when a second tab expires the same impersonation", () => {
     setImpersonation("tok", "acme");
     setTenantCookie("acme");

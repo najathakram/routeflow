@@ -10,7 +10,13 @@ import {
   onCrossTabTokenChange,
   clearOpPresenceCookie,
 } from "./auth";
-import { subscribeImpersonation } from "./impersonation";
+import {
+  expireImpersonation,
+  getImpersonation,
+  isImpersonationExpiring,
+  subscribeImpersonation,
+} from "./impersonation";
+import { isOperatorPath } from "./portal-routing";
 import { clearAllLiveCarts } from "./counter-live-cart-keys";
 import { clearAllInvoiceDrafts } from "./invoice-draft-storage";
 import { MARKETING_PAGE_PATHS } from "./marketing-routes";
@@ -37,6 +43,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // On mount: restore session from stored token (or try refresh)
   React.useEffect(() => {
+    // A hard load with an expired impersonation token never runs the request interceptor: end it here, through the one
+    // owner, before the empty session sends the operator to /login. Operator pages only; sign-in pages keep their state.
+    if (getImpersonation()?.expired && isOperatorPath(window.location.pathname)) {
+      expireImpersonation();
+      if (isImpersonationExpiring()) return; // leaving for the tenants list: stay on the spinner
+    }
     const stored = getStoredUser();
     if (stored) {
       setUser(stored);

@@ -17,6 +17,13 @@ const SOURCE_ID_KEY = "impersonationSourceTenantId";
 const TENANTS_LIST = "/admin/tenants";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHANGE_EVENT = "rf-impersonation-change";
+// Set once an expiry has started the redirect to the tenants list; the page is leaving, so the api client sends nothing
+// further and no 401 may sign the operator out on the way. A new impersonation starts clean.
+let expiring = false;
+
+export function isImpersonationExpiring(): boolean {
+  return expiring;
+}
 
 export interface ImpersonationState {
   token: string;
@@ -51,6 +58,7 @@ export function setImpersonation(
   username?: string,
   sourceTenantId?: string,
 ): void {
+  expiring = false;
   localStorage.setItem(TOKEN_KEY, token);
   localStorage.setItem(SLUG_KEY, slug);
   if (sourceTenantId) {
@@ -136,9 +144,10 @@ export const IMPERSONATION_EXPIRED_URL = `${TENANTS_LIST}?impersonation=expired`
  * tenant page, send them to the tenants list, which shows a one-line "Impersonation ended" notice (#1544).
  */
 export function expireImpersonation(): void {
-  if (typeof window === "undefined") return;
+  if (typeof window === "undefined" || expiring) return;
   endImpersonationSession();
   if (!window.location.pathname.startsWith("/admin")) {
+    expiring = true;
     window.location.assign(IMPERSONATION_EXPIRED_URL);
   }
 }
