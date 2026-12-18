@@ -514,7 +514,7 @@ const ENTRIES: IndexEntry[] = [
     desc: "When staff get the daily email of invoices coming due or late",
     href: "/settings#due-digest",
     groupKey: "payments",
-    keywords: ["due", "overdue", "late", "reminder", "digest", "unpaid invoices", "past due"],
+    keywords: ["due", "overdue", "late", "reminder", "digest", "unpaid invoices"],
   },
   {
     id: "tier-names",
@@ -702,7 +702,7 @@ const ENTRIES: IndexEntry[] = [
     "Notifications",
     ["due", "overdue", "late", "reminder", "digest", "unpaid invoices"],
     // Admins and operators with Finance get the email, so the opt-out is theirs (never a driver).
-    { show: "staff", anchor: "due-digest" },
+    { show: "staff", anchor: "due-digest-pref" },
   ),
   ...card(
     "push",

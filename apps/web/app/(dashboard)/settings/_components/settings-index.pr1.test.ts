@@ -453,3 +453,18 @@ describe("row 376 apple-ux fixes: the mockup's labels, placement and copy", () =
     expect(searchSettings("&", full)).toEqual([]);
   });
 });
+
+/** W-2349 fix round: the Notifications toggle has its own anchor, and "past due" still finds Billing status first. */
+describe("W-2349 due digest search", () => {
+  it("a search for notifications never lists the hub cadence card (#due-digest)", () => {
+    const hits = searchSettings("notifications", full);
+    expect(hits.some((e) => e.href?.endsWith("#due-digest"))).toBe(false);
+    expect(full.find((e) => e.id === "due-digest")?.href).toBe(
+      "/settings?tab=notifications#due-digest-pref",
+    );
+  });
+
+  it("a search for past due ranks Billing status first", () => {
+    expect(searchSettings("past due", full)[0]?.id).toBe("billing-status");
+  });
+});

@@ -35,7 +35,7 @@ export function DueDigestToggle() {
   }
 
   return (
-    <Card id="due-digest" title="Invoice due emails">
+    <Card id="due-digest-pref" title="Invoice due emails">
       {isLoading ? (
         <div className="flex items-center gap-2 text-sm text-navy/60">
           <Loader2 className="h-4 w-4 animate-spin" /> Loading…

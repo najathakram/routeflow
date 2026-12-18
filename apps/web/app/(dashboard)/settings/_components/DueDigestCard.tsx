@@ -14,7 +14,7 @@ import { SettingsCardLoadState } from "./SettingsCardLoadState";
  */
 export const DUE_DIGEST_COPY = {
   title: "Invoice due emails",
-  help: "A daily email to your staff about invoices that are coming due or late. Each person can turn it off for themselves in Notifications.",
+  help: "Staff get one email a day, in the morning your business time, and only on a day when an invoice matches. It goes to admins and to operators with Finance access. Each person can turn it off for themselves in Notifications.",
   readOnly: "Only a business admin can change this setting.",
   loadFailed: "Couldn't load the invoice due email setting.",
   saveFailed: "Couldn't save the invoice due email setting",
@@ -22,7 +22,7 @@ export const DUE_DIGEST_COPY = {
 
 const LABELS: Record<DueAlertOffsets, string> = {
   off: "Off",
-  "due-day": "On the due day",
+  "due-day": "On the due day only",
   standard: "Standard: 3 days before, on the due day, then 1 and 7 days late",
 };
 

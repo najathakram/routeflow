@@ -45,7 +45,7 @@ describe("DueDigestCard", () => {
   it("shows the stored choice in plain words, never the raw key", async () => {
     mockGet.mockResolvedValue(policies([tenantRow("due-day")]));
     const { container } = renderWithProviders(<DueDigestCard canEdit />);
-    expect(await screen.findByRole("radio", { name: "On the due day" })).toBeChecked();
+    expect(await screen.findByRole("radio", { name: "On the due day only" })).toBeChecked();
     expect(container.textContent).not.toMatch(/due-day|dueAlertOffsets|registry text/);
   });
 
