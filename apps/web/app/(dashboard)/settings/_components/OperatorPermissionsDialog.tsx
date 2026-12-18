@@ -17,7 +17,6 @@ const COPY = {
   shadow:
     "Turning a group off is recorded now. It takes full effect when access control is switched on for your business.",
   live: "Changes take effect right away.",
-  recorded: "Recorded now. Applies when access control is switched on.",
   stops: "Already stops today:",
   locked: "Always on for now.",
   conflict:
@@ -176,8 +175,6 @@ export function OperatorPermissionsDialog({
                 ))}
               </ul>
             </div>
-          ) : view.mode === "shadow" ? (
-            <p className="mt-1 text-xs text-navy/70">{COPY.recorded}</p>
           ) : null}
         </div>
         {!fixed && (
