@@ -127,3 +127,7 @@ export const SALES_AGENTS_ADDON = "sales_agents";
 // ENFORCED from day one (feature-registry.ts), so a stale/missing addons fetch here just
 // hides the entry point — it never lets a capture through the gate.
 export const ORDERS_INLINE_RETURNS_ADDON = "orders_inline_returns";
+
+// ─── Freight and duty on purchase orders ("landed_cost", dark: no tenant has it today) ───
+// Read with `useHasAddon(LANDED_COST_ADDON)`. UX gate only; the server re-checks on the charge routes.
+export const LANDED_COST_ADDON = "landed_cost";
