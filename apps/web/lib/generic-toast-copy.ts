@@ -185,6 +185,9 @@ const CODE_COPY: Record<string, string> = {
   CONCURRENT_UPDATE: "Someone else is updating this record. Try again in a moment.",
   MERGE_IN_PROGRESS: "Another change for this customer is in progress. Try again in a moment.",
   LOCK_UNAVAILABLE: "This is busy right now. Try again in a moment.",
+  // B1549: a PO send, cancel or edit met an email going out; nothing changed, and the supplier is never emailed twice.
+  [API_ERROR_CODES.PO_SEND_IN_PROGRESS]:
+    "This purchase order is being emailed to the supplier right now. Wait a moment, then try again.",
   [API_ERROR_CODES.STOCK_COUNT_COMMITTING]: "This count is being saved. Try again in a moment.",
   [API_ERROR_CODES.STOCK_COUNT_SEEDING]: STOCK_COUNT_SEEDING_COPY,
   // SA-767 r-note 5 SA-3: the count screens name the other count themselves; this is the fallback.

@@ -1,3 +1,13 @@
+// B1549: record when (and for which family) the advisory lock is taken; the lock itself is the DB spec's job.
+let mockOnLock: ((family: string) => void) | null = null;
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (opts: { family: string }, fn: () => Promise<unknown>) => {
+    mockOnLock?.(opts.family);
+    return { acquired: true, value: await fn() };
+  },
+}));
+
 import { Test } from "@nestjs/testing";
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
@@ -87,6 +97,34 @@ describe("W-1477 S2b: cancelPurchaseOrder", () => {
           where: { purchaseOrderId: "po-1", status: { not: "VOID" } },
         }),
       );
+    },
+  );
+
+  it("B1549: cancel takes po-send before the PO row lock", async () => {
+    const { service, order } = await setup("DRAFT");
+    mockOnLock = (family) => order.push(`advisory:${family}`);
+    try {
+      const r = await outcome(service.cancelPurchaseOrder("po-1"));
+      expect(r.error).toBeNull();
+    } finally {
+      mockOnLock = null;
+    }
+    expect(order).toEqual(["advisory:po-send", "lock", "read", "write"]);
+  });
+
+  it.each([
+    ["SENT", false, true],
+    ["DRAFT", true, true],
+    ["DRAFT", false, false],
+  ])(
+    "B1549: a %s PO (delivered PO email on file: %s) reports supplierEmailed %s",
+    async (status, delivered, expected) => {
+      const { prisma, service } = await setup(status);
+      prisma.emailDelivery.findFirst.mockResolvedValue(delivered ? { id: "ed-1" } : null);
+      const r = await outcome(service.cancelPurchaseOrder("po-1"));
+      expect(r.error).toBeNull();
+      expect(r.value.supplierEmailed).toBe(expected);
+      expect(r.value.status).toBe("CANCELLED");
     },
   );
 

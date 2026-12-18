@@ -121,6 +121,7 @@ describe("db-locks — withAdvisoryLock (T1, R1)", () => {
         "invoice-first-sale",
         "nav-layout",
         "customer-credit",
+        "po-send",
       ]);
     });
   });
