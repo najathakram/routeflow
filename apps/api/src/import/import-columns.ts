@@ -64,7 +64,7 @@ function withBlankGuard(parse: CellParser): CellParser {
  */
 const MAX_MONEY_10_2 = 99_999_999.99;
 /** `standardCost` is `Decimal(10,4)` (6 integer digits) — a distinct, tighter bound (M2). */
-const MAX_STANDARD_COST = 999_999.9999;
+export const MAX_STANDARD_COST = 999_999.9999;
 
 /**
  * Money cell parser factory. Reuses `parseImportMoney`/`parseImportNumber` for the actual numeric

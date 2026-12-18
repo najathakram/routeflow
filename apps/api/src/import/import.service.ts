@@ -3189,8 +3189,8 @@ export class ImportService {
           skipRow(nameViolation);
           continue;
         }
-        const family = { family: ladder.familyRowOf(this.prisma, fam?.target.id, familyTiers) };
-        const box = await applyBoxCost(parsed.values, family, skipRow);
+        const family = () => ladder.familyRowOf(this.prisma, fam?.target.id, familyTiers);
+        const box = await applyBoxCost(parsed.values, { family }, skipRow);
         if (box.refused) continue;
         const dto: Record<string, unknown> = {
           name: createName,

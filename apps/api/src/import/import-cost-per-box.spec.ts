@@ -152,6 +152,13 @@ describe("products import: Cost per box column (W-2407)", () => {
     });
   });
 
+  it("F2 a pack of 1 rounds the figure to 4 dp like every cost write", async () => {
+    stubProductCatalog(prisma, { ...cola, unitsPerBox: 1 });
+    const out = await run("Name,Cost per box\nacme-cola,24.12345\n", true);
+
+    expect(out.rows[0]).toMatchObject({ changes: { standardCost: { from: 4, to: 24.1235 } } });
+  });
+
   it("T6 Cost and Cost per box disagree: refused; agree at 4 dp: accepted", async () => {
     stubProductCatalog(prisma, []);
     const out = await run(
@@ -237,6 +244,22 @@ describe("products import: Cost per box column (W-2407)", () => {
       expect(out.rows[0].warnings).toContain(
         "Cost per box 24.75 was divided by the family's Units Per Box (5): 4.95 per piece.",
       );
+    });
+
+    it("F1 a Family file without the column reads the family once per variant row, not twice", async () => {
+      stubFamily(5);
+      // a real read takes time: the answer lands after the row's other awaits
+      const read = prisma.product.findFirst.getMockImplementation()!;
+      prisma.product.findFirst.mockImplementation((a?: unknown) =>
+        new Promise((r) => setTimeout(r, 5)).then(() => read(a)),
+      );
+      familyImport.planRows.mockResolvedValue(variantDecision("fam-1"));
+      await run("Name,Family,Variant Name,Rate\nacme-cola,Acme Soda,Cola,30\n", true);
+
+      const reads = prisma.product.findFirst.mock.calls.filter(
+        ([a]) => (a as { where?: { id?: string } })?.where?.id === "fam-1",
+      );
+      expect(reads).toHaveLength(1);
     });
 
     it("T9 a new family with no pack in the file refuses the row, never stores 24.75", async () => {

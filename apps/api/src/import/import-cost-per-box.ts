@@ -1,3 +1,4 @@
+import { MAX_STANDARD_COST } from "./import-columns";
 import { pieceCostFromSellingUnit, roundMoney, roundUnitCost, savesAs } from "@routeflow/pricing";
 
 /**
@@ -6,9 +7,6 @@ import { pieceCostFromSellingUnit, roundMoney, roundUnitCost, savesAs } from "@r
  * L-406). It divides only through `pieceCostFromSellingUnit`, never sends `per`, and leaves `averageCost` alone (SA-136).
  */
 type Row = Record<string, unknown>;
-
-/** The most one piece may cost: the Decimal(10,4) column's own bound (the same figure as the Cost cell's). */
-const MAX_PIECE_COST = 999_999.9999;
 
 export const COST_PER_BOX_NEEDS_PACK =
   "Cost per box needs Units Per Box. Add it to this row or to the product, or put the cost of one piece in Cost.";
@@ -25,7 +23,7 @@ export interface CostPerBoxResult {
 /** Where the pack comes from when the row's own cell is blank: the stored product, or the family a variant joins. */
 export interface PackSource {
   stored?: unknown;
-  family?: Promise<Row | null> | null;
+  family?: () => Promise<Row | null>;
 }
 
 /**
@@ -43,7 +41,7 @@ export async function applyBoxCost(
   if (cell === undefined) return { refused: false, notes: [] };
 
   const own = values.unitsPerBox as number | undefined;
-  const fromFamily = own === undefined && pack.stored == null ? await pack.family : null;
+  const fromFamily = own === undefined && pack.stored == null ? await pack.family?.() : null;
   const n = Number(own ?? pack.stored ?? fromFamily?.unitsPerBox);
   const refuse = (reason: string): CostPerBoxResult => {
     skip(reason);
@@ -51,10 +49,10 @@ export async function applyBoxCost(
   };
   if (!Number.isFinite(n) || n < 1) return refuse(COST_PER_BOX_NEEDS_PACK);
 
-  const piece = pieceCostFromSellingUnit(cell, n);
-  if (piece > MAX_PIECE_COST) {
+  const piece = roundUnitCost(pieceCostFromSellingUnit(cell, n));
+  if (piece > MAX_STANDARD_COST) {
     return refuse(
-      `Cost per box ${cell} / ${n} = ${piece} per piece. The cost of one piece must be ${MAX_PIECE_COST} or less.`,
+      `Cost per box ${cell} / ${n} = ${piece} per piece. The cost of one piece must be ${MAX_STANDARD_COST} or less.`,
     );
   }
   const cost = values.standardCost as number | undefined;
@@ -72,9 +70,10 @@ export async function applyBoxCost(
       `Cost per box ${cell} was divided by ${whose} Units Per Box (${n}): ${piece} per piece.`,
     );
   }
-  if (savesAs(cell, n) !== roundMoney(Number(cell))) {
+  const shows = roundMoney(savesAs(cell, n));
+  if (shows !== roundMoney(Number(cell))) {
     notes.push(
-      `Cost per box ${cell} is saved as ${piece} per piece, which shows as ${savesAs(cell, n).toFixed(2)} per box.`,
+      `Cost per box ${cell} is saved as ${piece} per piece, which shows as ${roundMoney(shows).toFixed(2)} per box.`,
     );
   }
   return { refused: false, notes, cell };
