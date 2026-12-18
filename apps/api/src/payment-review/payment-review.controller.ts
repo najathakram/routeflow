@@ -66,10 +66,12 @@ export class PaymentReviewController {
     );
   }
 
-  private writeCtx(user: JwtPayload) {
+  /** The write context every route uses; the tenant time zone is what a duplicate group's paid day is read in. */
+  private async markCtx(user: JwtPayload) {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new ForbiddenException("the payment review needs a tenant context");
-    return { tenantId, userId: user.sub, actor: auditActorOf(user) };
+    const timeZone = await tenantTimeZone(this.prisma);
+    return { tenantId, userId: user.sub, actor: auditActorOf(user), timeZone };
   }
 
   /** "Checked, keep it", "Keep as credit" and "Not a duplicate". A second Keep on a row is counted as `already`. */
@@ -77,8 +79,7 @@ export class PaymentReviewController {
   @Roles(UserRole.OPERATOR)
   @RequirePermission("FINANCE")
   async keep(@Body() dto: PaymentReviewMarkDto, @CurrentUser() user: JwtPayload) {
-    const ctx = { ...this.writeCtx(user), timeZone: await tenantTimeZone(this.prisma) };
-    return keepReviewTargets({ db: this.prisma }, ctx, dto);
+    return keepReviewTargets({ db: this.prisma }, await this.markCtx(user), dto);
   }
 
   /** "Bring back": removes the mark. */
@@ -86,23 +87,22 @@ export class PaymentReviewController {
   @Roles(UserRole.OPERATOR)
   @RequirePermission("FINANCE")
   async restore(@Body() dto: PaymentReviewMarkDto, @CurrentUser() user: JwtPayload) {
-    const ctx = { ...this.writeCtx(user), timeZone: await tenantTimeZone(this.prisma) };
-    return restoreReviewTargets({ db: this.prisma }, ctx, dto);
+    return restoreReviewTargets({ db: this.prisma }, await this.markCtx(user), dto);
   }
 
   /** "Flag payment": a note is required. */
   @Post("flag")
   @Roles(UserRole.OPERATOR)
   @RequirePermission("FINANCE")
-  flag(@Body() dto: PaymentReviewFlagDto, @CurrentUser() user: JwtPayload) {
-    return flagPayment({ db: this.prisma }, this.writeCtx(user), dto);
+  async flag(@Body() dto: PaymentReviewFlagDto, @CurrentUser() user: JwtPayload) {
+    return flagPayment({ db: this.prisma }, await this.markCtx(user), dto);
   }
 
   /** "Clear flag". */
   @Post("clear-flag")
   @Roles(UserRole.OPERATOR)
   @RequirePermission("FINANCE")
-  clearFlag(@Body() dto: PaymentReviewFlagDto, @CurrentUser() user: JwtPayload) {
-    return clearPaymentFlag({ db: this.prisma }, this.writeCtx(user), dto);
+  async clearFlag(@Body() dto: PaymentReviewFlagDto, @CurrentUser() user: JwtPayload) {
+    return clearPaymentFlag({ db: this.prisma }, await this.markCtx(user), dto);
   }
 }

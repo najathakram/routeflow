@@ -202,17 +202,37 @@ async function audit(
   });
 }
 
-/** "Checked, keep it" / "Keep as credit" / "Not a duplicate": hides the rows from their review list; money unchanged. */
-export async function keepReviewTargets(
+/** The shared opening of keep and restore: check the request, resolve and group-check the targets, id order. */
+async function withCovered<T>(
   { db }: ReviewWriterDeps,
   ctx: ReviewWriteCtx,
   req: PaymentReviewMarkRequest,
-): Promise<PaymentReviewKeepResult> {
+  work: (
+    tx: Prisma.TransactionClient,
+    covered: Covered[],
+    advance: boolean,
+    col: Prisma.Sql,
+  ) => Promise<T>,
+): Promise<T> {
   checkMarkRequest(req);
   const advance = req.category === "UNAPPLIED";
-  const col = targetColumn(advance);
-  return db.$transaction(async (tx) => {
-    const covered = await resolveCovered(tx, ctx.tenantId, req, ctx.timeZone ?? null);
+  return db.$transaction(async (tx) =>
+    work(
+      tx,
+      await resolveCovered(tx, ctx.tenantId, req, ctx.timeZone ?? null),
+      advance,
+      targetColumn(advance),
+    ),
+  );
+}
+
+/** "Checked, keep it" / "Keep as credit" / "Not a duplicate": hides the rows from their review list; money unchanged. */
+export async function keepReviewTargets(
+  deps: ReviewWriterDeps,
+  ctx: ReviewWriteCtx,
+  req: PaymentReviewMarkRequest,
+): Promise<PaymentReviewKeepResult> {
+  return withCovered(deps, ctx, req, async (tx, covered, advance, col) => {
     const out = { kept: 0, already: 0 };
     for (const row of covered) {
       const made = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
@@ -229,16 +249,13 @@ export async function keepReviewTargets(
 
 /** "Bring back": deletes the marks of the covered rows (a row with no mark is skipped, never an error). */
 export async function restoreReviewTargets(
-  { db }: ReviewWriterDeps,
+  deps: ReviewWriterDeps,
   ctx: ReviewWriteCtx,
   req: PaymentReviewMarkRequest,
 ): Promise<PaymentReviewRestoreResult> {
-  checkMarkRequest(req);
-  const advance = req.category === "UNAPPLIED";
-  const col = targetColumn(advance);
-  return db.$transaction(async (tx) => {
+  return withCovered(deps, ctx, req, async (tx, covered, advance, col) => {
     let restored = 0;
-    for (const row of await resolveCovered(tx, ctx.tenantId, req, ctx.timeZone ?? null)) {
+    for (const row of covered) {
       const gone = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
         DELETE FROM "PaymentReviewDismissal"
         WHERE "tenantId" = ${ctx.tenantId} AND "category" = ${req.category} AND ${col} = ${row.id}
