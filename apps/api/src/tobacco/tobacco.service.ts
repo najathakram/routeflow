@@ -2,7 +2,8 @@ import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { AuditService } from "../audit/audit.service";
-import { roundMoney } from "@routeflow/pricing";
+import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
+import { tobaccoPurchaseCharges } from "../common/landed-cost-true-up";
 import { TOBACCO_EXCLUDE_KEY } from "../analytics/analytics.service";
 import { TobaccoRangeDto } from "./dto/tobacco-range.dto";
 import { UpdateTobaccoSettingsDto } from "./dto/update-tobacco-settings.dto";
@@ -191,7 +192,7 @@ export class TobaccoService {
     const from = new Date(Date.UTC(y, 0, 1));
     const to = new Date(Date.UTC(y + 1, 0, 1) - 1);
 
-    const [purchases, sales] = await Promise.all([
+    const [purchases, sales, charges] = await Promise.all([
       this.prisma.forTenant().stockMovement.findMany({
         where: {
           type: "PURCHASE",
@@ -212,6 +213,7 @@ export class TobaccoService {
         },
         select: { subtotal: true, taxRate: true, invoice: { select: { issueDate: true } } },
       }),
+      tobaccoPurchaseCharges(this.prisma.forTenant(), { from, to }),
     ]);
 
     const months = Array.from({ length: 12 }, (_, i) => ({
@@ -223,6 +225,11 @@ export class TobaccoService {
     for (const p of purchases) {
       const idx = p.effectiveAt.getUTCMonth();
       months[idx].purchaseValue += Number(p.quantity) * Number(p.unitCost ?? 0);
+    }
+    // Same reader and sum as the monthly report, so the chart and the report agree (W-1483).
+    for (const [i, m] of months.entries()) {
+      const posted = charges.filter((c) => c.effectiveAt.getUTCMonth() === i);
+      m.purchaseValue += sumSignedMoney(posted.map((c) => c.allocated));
     }
     for (const s of sales) {
       const idx = s.invoice.issueDate.getUTCMonth();

@@ -11,6 +11,7 @@ import {
   allocatePoCharge,
   floorLandedReversal,
   poAcquisitionTotals,
+  purchaseValueWithCharges,
   splitLandedShare,
   type SplitLandedShareInput,
 } from "./landed-cost";
@@ -732,6 +733,25 @@ describe("SA-1540 A3 D3 floorLandedReversal", () => {
       floorLandedReversal({ value: -0.005, productInStock: 4, averageCost: 20 }),
     ).toThrow(MoneyInvariantError);
     expect(() => floorLandedReversal({ value: -1, productInStock: 2.5, averageCost: 20 })).toThrow(
+      MoneyInvariantError,
+    );
+  });
+});
+
+describe("W-1483 PR A: purchaseValueWithCharges", () => {
+  it("adds a posted charge to merchandise, in whole-cent dollars", () => {
+    expect(purchaseValueWithCharges({ merchandiseCents: 50000, chargeCents: 12000 })).toBe(620);
+  });
+
+  it("a net reversal (negative charge) subtracts and never returns -0", () => {
+    expect(purchaseValueWithCharges({ merchandiseCents: 50000, chargeCents: -12000 })).toBe(380);
+    expect(Object.is(purchaseValueWithCharges({ merchandiseCents: 0, chargeCents: 0 }), 0)).toBe(
+      true,
+    );
+  });
+
+  it("refuses a fractional cent", () => {
+    expect(() => purchaseValueWithCharges({ merchandiseCents: 50000.5, chargeCents: 0 })).toThrow(
       MoneyInvariantError,
     );
   });
