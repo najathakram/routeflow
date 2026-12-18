@@ -6,6 +6,7 @@ import SuppliersPage from "./page";
 // W-2344: Suppliers opens in the view the person last picked (list or grid).
 
 let mockPrefs: Record<string, string> = {};
+let mockPrefsFail = false;
 const mockPatch = jest.fn();
 
 jest.mock("next/navigation", () => ({
@@ -18,7 +19,9 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (url: string) =>
       url === "/users/me/preferences"
-        ? Promise.resolve({ data: mockPrefs })
+        ? mockPrefsFail
+          ? Promise.reject(new Error("prefs down"))
+          : Promise.resolve({ data: mockPrefs })
         : Promise.reject(new Error("no network")),
     patch: (...args: unknown[]) => {
       mockPatch(...args);
@@ -43,11 +46,18 @@ jest.mock("@/lib/api/suppliers", () => ({
 
 beforeEach(() => {
   mockPrefs = {};
+  mockPrefsFail = false;
   mockPatch.mockClear();
 });
 
 describe("suppliers remembers its view (W-2344)", () => {
   it("no saved view: opens as a list", async () => {
+    renderWithProviders(<SuppliersPage />);
+    expect(await screen.findByRole("table")).toBeInTheDocument();
+  });
+
+  it("a failed preferences read falls back to the list, not a stuck loading state", async () => {
+    mockPrefsFail = true;
     renderWithProviders(<SuppliersPage />);
     expect(await screen.findByRole("table")).toBeInTheDocument();
   });

@@ -6,6 +6,7 @@ import ProductsPage from "./page";
 // W-2344: Products opens in the view the person last picked (grid or table); Quick Edit shows the table without saving it.
 
 let mockPrefs: Record<string, string> = {};
+let mockPrefsAnswer: "ok" | "pending" | "fail" = "ok";
 const mockPatch = jest.fn();
 
 jest.mock("next/navigation", () => ({
@@ -22,7 +23,11 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (url: string) => {
       if (url === "/settings") return Promise.resolve({ data: {} });
-      if (url === "/users/me/preferences") return Promise.resolve({ data: mockPrefs });
+      if (url === "/users/me/preferences") {
+        if (mockPrefsAnswer === "pending") return new Promise(() => {});
+        if (mockPrefsAnswer === "fail") return Promise.reject(new Error("prefs down"));
+        return Promise.resolve({ data: mockPrefs });
+      }
       return Promise.reject(new Error("no network"));
     },
     patch: (...args: unknown[]) => {
@@ -68,6 +73,7 @@ jest.mock("./_components/ProductsExportButton", () => ({ ProductsExportButton: (
 
 beforeEach(() => {
   mockPrefs = {};
+  mockPrefsAnswer = "ok";
   mockPatch.mockClear();
 });
 
@@ -79,9 +85,11 @@ describe("products remembers its view (W-2344)", () => {
     renderWithProviders(<ProductsPage />);
     expect(await screen.findByText("Acme Cola 12oz")).toBeInTheDocument();
     expect(screen.queryByRole("table")).toBeNull();
-    expect(screen.getByRole("button", { name: "Grid view" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Grid view" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
     );
   });
 
@@ -92,6 +100,30 @@ describe("products remembers its view (W-2344)", () => {
     expect(screen.getByRole("button", { name: "Table view" })).toHaveAttribute(
       "aria-pressed",
       "true",
+    );
+  });
+
+  it("until the preferences answer, neither toggle shows as pressed", async () => {
+    mockPrefsAnswer = "pending";
+    renderWithProviders(<ProductsPage />);
+    const grid = await screen.findByRole("button", { name: "Grid view" });
+    expect(grid).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Table view" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("a failed preferences read falls back to the grid and the list loads", async () => {
+    mockPrefsAnswer = "fail";
+    renderWithProviders(<ProductsPage />);
+    expect(await screen.findByText("Acme Cola 12oz")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Grid view" })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      ),
     );
   });
 

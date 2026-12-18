@@ -821,6 +821,7 @@ export default function ProductsPage() {
     view: viewMode,
     setView: setViewMode,
     showView,
+    ready: viewReady,
   } = useSavedView(PREF.productsView, ["grid", "table"] as const, "grid");
   const [showCreate, setShowCreate] = React.useState(false);
   const [newVariantParentId, setNewVariantParentId] = React.useState<string | undefined>(undefined);
@@ -1571,11 +1572,13 @@ export default function ProductsPage() {
             onClick={() => setViewMode("grid")}
             className={cn(
               "rounded p-1.5 transition-colors",
-              viewMode === "grid" ? "bg-navy text-white" : "text-navy/70 hover:text-navy",
+              viewReady && viewMode === "grid"
+                ? "bg-navy text-white"
+                : "text-navy/70 hover:text-navy",
             )}
             title="Grid view"
             aria-label="Grid view"
-            aria-pressed={viewMode === "grid"}
+            aria-pressed={viewReady && viewMode === "grid"}
           >
             <LayoutGrid className="h-4 w-4" />
           </button>
@@ -1583,11 +1586,13 @@ export default function ProductsPage() {
             onClick={() => setViewMode("table")}
             className={cn(
               "rounded p-1.5 transition-colors",
-              viewMode === "table" ? "bg-navy text-white" : "text-navy/70 hover:text-navy",
+              viewReady && viewMode === "table"
+                ? "bg-navy text-white"
+                : "text-navy/70 hover:text-navy",
             )}
             title="Table view"
             aria-label="Table view"
-            aria-pressed={viewMode === "table"}
+            aria-pressed={viewReady && viewMode === "table"}
           >
             <LayoutList className="h-4 w-4" />
           </button>
