@@ -1,4 +1,5 @@
-import { IsIn } from "class-validator";
+import { Transform } from "class-transformer";
+import { IsBoolean, IsIn, IsOptional, IsString } from "class-validator";
 import { FollowUpListDto } from "../collections/dto/follow-up-list.dto";
 import {
   PAYMENT_REVIEW_CATEGORIES,
@@ -9,4 +10,15 @@ import {
 export class PaymentReviewListDto extends FollowUpListDto {
   @IsIn([...PAYMENT_REVIEW_CATEGORIES])
   category!: PaymentReviewCategory;
+
+  /** W-1491 P1a: only this customer's rows. */
+  @IsOptional()
+  @IsString()
+  customerId?: string;
+
+  /** W-1491 P1a: true = only rows "From an import" (`importedReviewWhere`). */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === "true")
+  @IsBoolean()
+  imported?: boolean;
 }
