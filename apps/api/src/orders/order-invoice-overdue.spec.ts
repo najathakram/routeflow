@@ -5,22 +5,37 @@ import { attachOrderInvoiceOverdue } from "./order-invoice-overdue";
 
 /**
  * W-1995: the staff order card reads each invoice's `dueDate`, `balanceDue` and `isOverdue` from the server's one rule
- * (classifyInvoiceBalance + overdueCutoff in the tenant zone). Staff only, failing closed; advisory (a failing read
- * leaves the fields out); the buyer-shared ORDER_INVOICES_SELECT is never widened.
+ * (classifyInvoiceBalance + overdueCutoff in the tenant zone), through THE receivables reader (no invoice read of its
+ * own). Staff only, failing closed; advisory (a failing read leaves the fields out); the buyer-shared
+ * ORDER_INVOICES_SELECT is never widened.
  */
 const NOW = new Date("2026-12-18T12:00:00Z");
 const row = (over: Record<string, unknown> = {}) => ({
   id: "i1",
+  invoiceNumber: "INV-1",
+  customerId: "c1",
   status: "SENT",
-  total: 100,
+  orderStatus: null,
+  orderId: "o1",
+  total: "100.00",
+  confirmedPaid: "0",
   dueDate: new Date("2026-12-10T00:00:00Z"),
-  payments: [],
+  issueDate: new Date("2026-12-01T00:00:00Z"),
+  sentAt: null,
+  depositPercent: null,
+  depositDueDate: null,
+  expectedPaymentMethod: null,
   ...over,
 });
-const db = (rows: unknown[]) => ({ invoice: { findMany: jest.fn().mockResolvedValue(rows) } });
+const db = (rows: unknown[]) => ({
+  $queryRaw: jest.fn().mockResolvedValue(rows),
+  $executeRaw: jest.fn(),
+  getTenantId: () => "t1",
+});
 const order = (ids = ["i1"]) =>
-  ({ id: "o1", invoices: ids.map((id) => ({ id })) }) as {
+  ({ id: "o1", customerId: "c1", invoices: ids.map((id) => ({ id })) }) as {
     id: string;
+    customerId: string;
     invoices: Array<{ id: string; dueDate?: unknown; balanceDue?: number; isOverdue?: boolean }>;
   };
 const staff = { role: "OPERATOR", type: "STAFF" } as never;
@@ -58,27 +73,30 @@ describe("attachOrderInvoiceOverdue", () => {
     expect(o.invoices[0].isOverdue).toBe(false);
   });
 
-  it("PARTIAL past due with a balance is overdue; paid down to 0 is not (server wins over the stored word)", async () => {
+  it("PARTIAL past due with a balance is overdue; one the reader no longer returns (paid to 0) is not", async () => {
     const o = order(["i1", "i2"]);
-    await run(
-      db([
-        row({ status: "PARTIAL", payments: [{ amount: 40, status: "PAID", method: "CASH" }] }),
-        row({
-          id: "i2",
-          status: "OVERDUE",
-          payments: [{ amount: 100, status: "PAID", method: "CASH" }],
-        }),
-      ]),
-      o,
-    );
+    await run(db([row({ status: "PARTIAL", confirmedPaid: "40" })]), o);
     expect(o.invoices[0]).toMatchObject({ balanceDue: 60, isOverdue: true });
     expect(o.invoices[1]).toMatchObject({ balanceDue: 0, isOverdue: false });
   });
 
-  it.each(["PAID", "VOID", "WRITTEN_OFF", "DRAFT"])("%s is never overdue", async (status) => {
+  it("a DRAFT is never overdue", async () => {
     const o = order();
-    await run(db([row({ status })]), o);
+    await run(db([row({ status: "DRAFT" })]), o);
     expect(o.invoices[0].isOverdue).toBe(false);
+  });
+
+  it("settled invoices (PAID, VOID, WRITTEN_OFF are not returned by the reader) read 0 and not overdue", async () => {
+    const o = order();
+    await run(db([]), o);
+    expect(o.invoices[0]).toMatchObject({ balanceDue: 0, isOverdue: false });
+  });
+
+  it("the read is one statement narrowed to the order's customer", async () => {
+    const d = db([row()]);
+    await run(d, order());
+    expect(d.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(d.$queryRaw.mock.calls[0][0])).toContain("c1");
   });
 
   it.each([
@@ -90,11 +108,11 @@ describe("attachOrderInvoiceOverdue", () => {
     const o = order();
     await run(d, o, user);
     expect("isOverdue" in o.invoices[0]).toBe(false);
-    expect(d.invoice.findMany).not.toHaveBeenCalled();
+    expect(d.$queryRaw).not.toHaveBeenCalled();
   });
 
   it("a failing read leaves the fields out, warns and does not throw", async () => {
-    const d = { invoice: { findMany: jest.fn().mockRejectedValue(new Error("boom")) } };
+    const d = { ...db([]), $queryRaw: jest.fn().mockRejectedValue(new Error("boom")) };
     const o = order();
     await expect(run(d, o)).resolves.toBeUndefined();
     expect("isOverdue" in o.invoices[0]).toBe(false);
@@ -103,7 +121,7 @@ describe("attachOrderInvoiceOverdue", () => {
   it("an order with no invoices runs no query", async () => {
     const d = db([]);
     await run(d, order([]));
-    expect(d.invoice.findMany).not.toHaveBeenCalled();
+    expect(d.$queryRaw).not.toHaveBeenCalled();
   });
 });
 

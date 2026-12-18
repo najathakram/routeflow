@@ -78,14 +78,12 @@ const ALLOWED: Record<string, string> = {
     "the buyer's monthly statement: the month's payments split by method",
   "customers/advance-pairs-report.ts":
     "W-2158: a dry-run report pairing an advance with an open invoice; each invoice's own confirmedBalance beside the pair, never summed, nothing written",
-  "orders/order-invoice-overdue.ts":
-    "W-1995: one order's invoices, each with its own classifyInvoiceBalance figure stamped on the staff order card, never summed",
   "invoices/nsf-fee-invoice.ts":
     "W-1903: sets SENT on the one fee invoice it creates; reads one invoice's total and payments by id for its ledger check, and fee invoice statuses by id for a page of payments; no set-wide balance read",
 };
 
 /** The size of `ALLOWED`. Lower it when a site moves to the reader; never raise it. */
-const PINNED = 33; // W-1995: +1 is the order card's per-invoice overdue stamp (one order's invoices, each its own balance, never summed); W-2158: +1 is the advance-pairs dry-run report (one invoice's own balance per pair, never summed); W-1503 A4: +1 is the stop writer MOVED out of invoices.service.ts (already allowed there), not a new read; W-1903: +1 is the NSF fee invoice writer (a status set and a by-id status read, no balance)
+const PINNED = 32; // W-2158: +1 is the advance-pairs dry-run report (one invoice's own balance per pair, never summed); W-1503 A4: +1 is the stop writer MOVED out of invoices.service.ts (already allowed there), not a new read; W-1903: +1 is the NSF fee invoice writer (a status set and a by-id status read, no balance)
 
 /**
  * Hygiene C1b: files that hold bodies moved verbatim out of a listed file count as that file's ONE site (the same reads,

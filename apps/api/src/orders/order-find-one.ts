@@ -175,7 +175,7 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
   await attachPaymentCreditNotes(self.prisma.forTenant(), order); // #2404
   await attachInvoicesNeedReview(self.prisma.forTenant(), order, user); // B1116 (staff only)
   await attachOrderToCollect(self.prisma.forTenant(), order, user); // SA-1026 (staff only)
-  await attachOrderInvoiceOverdue(self.prisma.forTenant(), order, user, () =>
+  await attachOrderInvoiceOverdue(self.prisma, order, user, () =>
     tenantTimeZone(self.prisma, { tenantId: order.tenantId }),
   ); // W-1995 (staff only): each invoice's dueDate, balanceDue, isOverdue
   await attachLinesRearranged(self.prisma.forTenant(), order, user); // W-1187 (staff only)
