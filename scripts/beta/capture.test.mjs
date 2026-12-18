@@ -105,3 +105,9 @@ test("W-2348: readSeedConst reads a string const by name from the seed file and 
   assert.throws(() => readSeedConst("EMPTY", f), /EMPTY/);
   assert.throws(() => readSeedConst("N", f), /N/);
 });
+test("W-2348: the real seed carries the pricing-off persona password the persona map names", async () => {
+  const { BETA_LOGINS } = await import("./config.mjs");
+  const p = BETA_LOGINS.pricingOff;
+  assert.equal(p.user, "e2e_pricing_off");
+  assert.match(readSeedConst(p.passConst), /\S/);
+});
