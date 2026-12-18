@@ -67,6 +67,7 @@ import {
   UpsertStockCountLineDto,
 } from "./dto/stock-count-session.dto";
 import { VariantAssignDto } from "./dto/variant-assign.dto";
+import { ReorderSettingsDto } from "./dto/reorder-settings.dto";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
 @RequirePermission("CATALOG")
@@ -428,7 +429,7 @@ export class InventoryController {
   @Patch("products/:productId/reorder-settings")
   @UseGuards(PlanFlagGuard)
   @RequirePlanFlag("flag.forecasting")
-  setReorderPoint(@Param("productId") productId: string, @Body() dto: any) {
+  setReorderPoint(@Param("productId") productId: string, @Body() dto: ReorderSettingsDto) {
     return this.inventoryService.setReorderPoint(productId, dto.reorderPoint, dto.reorderQty);
   }
 }

@@ -32,8 +32,12 @@ import { QuoteInlineReturnDto } from "./dto/quote-inline-return.dto";
 import { CaptureInlineReturnDto } from "./dto/capture-inline-return.dto";
 import { ApproveInlineReturnDto } from "./dto/approve-inline-return.dto";
 import { RefundInlineReturnDto } from "./dto/refund-inline-return.dto";
+import { CreateReturnBodyDto } from "./dto/create-return.dto";
 
 import { RequirePermission } from "../auth/permissions/permission.decorators";
+/** W-2258 (#1557): ceiling for `GET /returns?limit=`; the web returns page's KPI fetch asks for 500, the largest caller. */
+export const RETURNS_LIST_MAX_LIMIT = 500;
+
 /** #2406: `GET /returns?kind=` whitelist — the Prisma `ReturnKind` enum (the same set as the
  * shared RETURN_KIND_VALUES, pinned by enum-parity.spec.ts) plus the read-only "ALL" filter.
  * Anything else is a 400 BEFORE the service/prisma is touched — never a raw string into
@@ -77,7 +81,7 @@ export class ReturnsController {
   @Post()
   @Roles(UserRole.OPERATOR, UserRole.DRIVER, UserRole.CUSTOMER)
   create(
-    @Body() dto: any,
+    @Body() dto: CreateReturnBodyDto,
     @CurrentUser() user: JwtPayload,
     @Headers("idempotency-key") idempotencyKey?: string,
   ) {
@@ -224,7 +228,7 @@ export class ReturnsController {
       // SA-727b: ?pendingRefund=true lists INLINE returns captured for a refund that is not recorded yet
       pendingRefund: pendingRefund === "true",
       page: page ? +page : 1,
-      limit: limit ? +limit : 20,
+      limit: limit ? Math.min(+limit, RETURNS_LIST_MAX_LIMIT) : 20,
     });
   }
 
