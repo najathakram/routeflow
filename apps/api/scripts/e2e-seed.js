@@ -333,6 +333,12 @@ const RESTRICTED_FIXTURE_PRODUCT = {
   pricePerUnit: cents(500),
 };
 
+// W-2249: one SCHEDULED dispatch run for the 390 px BETA row /routes/{seed.routeRun.dispatch}/dispatch
+// (scripts/beta/seed-map.json key routeRun.dispatch; RouteRun has no name, so the run carries this marker in
+// `notes` and the key matches that field). Route + two template stops are found by name / stopNumber.
+const DISPATCH_RUN_MARKER = "E2E-FIX-RUN-DISPATCH";
+const DISPATCH_ROUTE_NAME = "E2E Fixture Dispatch Route";
+
 const FIXTURE_INVOICE_NUMBER = "E2E-FIX-INV-001";
 // W-1482: one receivable purchase order (SENT, two lines, nothing received) so a BETA capture row can
 // open /purchase-orders/{seed.purchaseOrder.receivable}/receive. scripts/beta/seed-map.json finds it by
@@ -652,10 +658,102 @@ async function ensureCommerceFixtures(tenantId) {
   });
 
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
+  await ensureDispatchRunFixture(tenantId, customers);
 
   console.log(
     `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order, 1 receivable PO`,
   );
+}
+
+// W-2249: today as YYYY-MM-DD in the tenant's own zone (TenantConfig.timezone, America/New_York when unset), stored the way
+// createRun stores a date-only input (UTC midnight). Same tenant as every write above (TENANT_SLUG's assertTestTenant).
+function tenantTodayUtcMidnight(timezone) {
+  const ymd = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone || "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  return new Date(`${ymd}T00:00:00.000Z`);
+}
+
+// W-2249: find-or-create the route, its two template stops and the run, then RESET the run on every seed: SCHEDULED, today,
+// the e2e driver (null when E2E_DRIVER_PASSWORD was unset), stops PENDING, both fixture DELIVERED orders re-attached. Stops are
+// upserted on the (routeRunId, stopNumber) / (routeId, stopNumber) uniques and the run is found by route + marker, so a
+// re-seed never adds a row. Stop 1 = the DELIVERED order's customer (customers[1]), stop 2 = the SHIPPED order's (customers[0]).
+async function ensureDispatchRunFixture(tenantId, customers) {
+  const [config, driverUser] = await Promise.all([
+    prisma.tenantConfig.findFirst({ where: { tenantId }, select: { timezone: true } }),
+    prisma.user.findFirst({ where: { tenantId, username: DRIVER_USERNAME }, select: { id: true } }),
+  ]);
+  const driver = driverUser
+    ? await prisma.driver.findFirst({ where: { tenantId, userId: driverUser.id } })
+    : null;
+  const scheduledDate = tenantTodayUtcMidnight(config?.timezone);
+  const stopSpecs = [
+    { stopNumber: 1, customerId: customers[1].id, orderNumber: BETA_DELIVERED_ORDER.number },
+    { stopNumber: 2, customerId: customers[0].id, orderNumber: BETA_SHIPPED_ORDER.number },
+  ];
+
+  let route = await prisma.route.findFirst({ where: { tenantId, name: DISPATCH_ROUTE_NAME } });
+  if (!route) {
+    route = await prisma.route.create({
+      data: { tenantId, name: DISPATCH_ROUTE_NAME, driverId: driver?.id ?? null },
+    });
+  }
+  let run = await prisma.routeRun.findFirst({
+    where: { tenantId, routeId: route.id, notes: DISPATCH_RUN_MARKER },
+  });
+  const runData = {
+    status: "SCHEDULED",
+    scheduledDate,
+    driverId: driver?.id ?? null,
+    startedAt: null,
+    completedAt: null,
+  };
+  run = run
+    ? await prisma.routeRun.update({ where: { id: run.id }, data: runData })
+    : await prisma.routeRun.create({
+        data: { tenantId, routeId: route.id, notes: DISPATCH_RUN_MARKER, ...runData },
+      });
+
+  for (const spec of stopSpecs) {
+    const routeStop = await prisma.routeStop.upsert({
+      where: { routeId_stopNumber: { routeId: route.id, stopNumber: spec.stopNumber } },
+      create: {
+        tenantId,
+        routeId: route.id,
+        stopNumber: spec.stopNumber,
+        customerId: spec.customerId,
+      },
+      update: { customerId: spec.customerId },
+    });
+    const stopReset = {
+      status: "PENDING",
+      customerId: spec.customerId,
+      routeStopId: routeStop.id,
+      arrivedAt: null,
+      completedAt: null,
+      driverNote: null,
+      skipReason: null,
+    };
+    const runStop = await prisma.routeRunStop.upsert({
+      where: { routeRunId_stopNumber: { routeRunId: run.id, stopNumber: spec.stopNumber } },
+      create: {
+        tenantId,
+        routeRunId: run.id,
+        stopNumber: spec.stopNumber,
+        podPhotoUrls: [],
+        ...stopReset,
+      },
+      update: stopReset,
+    });
+    // Scoped by tenant + the fixed order number, so it can only ever touch this tenant's own fixture order.
+    await prisma.order.updateMany({
+      where: { tenantId, orderNumber: spec.orderNumber },
+      data: { routeRunId: run.id, routeRunStopId: runStop.id },
+    });
+  }
 }
 
 // W-1816: fixtures in the states the BETA captures need (scripts/beta/seed-map.json keys order.deliveredLine, invoice.paid,
