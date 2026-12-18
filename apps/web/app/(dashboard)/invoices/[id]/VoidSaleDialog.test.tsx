@@ -1,7 +1,7 @@
 import * as React from "react";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
-import { VoidSaleDialog } from "./VoidSaleDialog";
+import { VoidSaleDialog, useVoidSaleMenu } from "./VoidSaleDialog";
 
 /**
  * IF-1S.5 PR 5b: the "Void sale" dialog over POST /invoices/:id/void-sale. The server decides which lines shipped (it answers
@@ -9,6 +9,16 @@ import { VoidSaleDialog } from "./VoidSaleDialog";
  */
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 const post = apiClient.post as jest.Mock;
+let mockRole = "TENANT_ADMIN";
+let mockDenied: string[] = [];
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useOptionalAuth: () => ({ user: { id: "u1", role: mockRole } }),
+}));
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  useDeniedGroups: () => mockDenied,
+}));
 
 const refusal = (status: number, data: Record<string, unknown>) =>
   Object.assign(new Error("refused"), { response: { status, data } });
@@ -40,7 +50,11 @@ const open = (onVoided = jest.fn(), onClose = jest.fn(), reasonText = "Rang it t
 const voidBtn = () => screen.getByRole("button", { name: /^void sale$/i });
 const keyOf = (call: number) => post.mock.calls[call][2]?.headers?.["Idempotency-Key"];
 
-beforeEach(() => post.mockReset());
+beforeEach(() => {
+  post.mockReset();
+  mockRole = "TENANT_ADMIN";
+  mockDenied = [];
+});
 
 describe("VoidSaleDialog", () => {
   it("a sale with nothing shipped voids in one click, with a key and no answers", async () => {
@@ -298,5 +312,29 @@ describe("VoidSaleDialog", () => {
     fireEvent.click(voidBtn());
     await waitFor(() => expect(onVoided).toHaveBeenCalled());
     expect(keyOf(1)).toBe(keyOf(0));
+  });
+});
+
+describe("useVoidSaleMenu: the item agrees with the route (W-2292)", () => {
+  const MenuProbe = ({ inv }: { inv: Record<string, unknown> }) => {
+    const { items } = useVoidSaleMenu({ ...invoice, voidSaleOffered: true, ...inv } as any);
+    return <div data-testid="items">{items.map((i) => i.label).join(",")}</div>;
+  };
+  const till = { order: { status: "DELIVERED", counterSale: true } };
+
+  it("W1 the Void sale item is hidden from an operator who may not void a till sale", () => {
+    mockRole = "OPERATOR";
+    mockDenied = ["ORDERS"];
+    renderWithProviders(<MenuProbe inv={till} />);
+    expect(screen.getByTestId("items")).toHaveTextContent("");
+  });
+
+  it("W2 the item stays for a tenant admin and for an ordinary invoice", () => {
+    renderWithProviders(<MenuProbe inv={till} />);
+    expect(screen.getByTestId("items")).toHaveTextContent("Void sale");
+    mockRole = "OPERATOR";
+    mockDenied = ["ORDERS"];
+    renderWithProviders(<MenuProbe inv={{ order: { status: "DELIVERED", counterSale: false } }} />);
+    expect(screen.getAllByTestId("items")[1]).toHaveTextContent("Void sale");
   });
 });

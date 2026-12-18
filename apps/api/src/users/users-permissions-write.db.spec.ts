@@ -1,0 +1,136 @@
+/**
+ * W-1496 T0-web, real Postgres: the permissions writer behind `PUT /users/:id/permissions`. Two PUTs at the same version
+ * give one 200, one 409 and one audit row; another tenant's user id is a 404 on both verbs with nothing written; a group
+ * left out of `drawn` keeps its stored state on the real row. Throwaway `qa-*` tenants. DB lane (`npm run local:test:db`).
+ */
+import { randomUUID } from "crypto";
+import { UserRole, UserStatus } from "@prisma/client";
+import { OperatorPermissionsWriter } from "../auth/permissions/operator-permissions-write";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { PrismaService } from "../prisma/prisma.service";
+import { runWithImpersonation } from "../tenant/impersonation-context";
+import { TenantContextService } from "../tenant/tenant-context.service";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const SPEC = "users-permissions-write.db.spec.ts";
+const RUN = randomUUID().slice(0, 8);
+
+describeDb("W-1496 T0-web: operator permissions writer (real Postgres)", () => {
+  let prisma: PrismaService;
+  let ctx: TenantContextService;
+  let writer: OperatorPermissionsWriter;
+  const tenantIds: string[] = [];
+  const adminIds: string[] = [];
+  let seq = 0;
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    ctx = new TenantContextService();
+    prisma = new PrismaService(ctx);
+    await prisma.$connect();
+    writer = new OperatorPermissionsWriter(prisma);
+  }, 120_000);
+
+  afterAll(async () => {
+    for (const tenantId of tenantIds) {
+      // eslint-disable-next-line no-await-in-loop
+      await prisma.auditLog.deleteMany({ where: { tenantId } }).catch(() => undefined);
+      // eslint-disable-next-line no-await-in-loop
+      await prisma.user.deleteMany({ where: { tenantId } }).catch(() => undefined);
+      // eslint-disable-next-line no-await-in-loop
+      await prisma.tenant.deleteMany({ where: { id: tenantId } }).catch(() => undefined);
+    }
+    await prisma?.$disconnect();
+  }, 120_000);
+
+  async function seedTenant(label: string) {
+    const slug = assertTestTenant(`qa-opwrite-${RUN}-${label}`, SPEC);
+    const tenant = await prisma.tenant.create({ data: { slug, name: `opwrite ${slug}` } });
+    tenantIds.push(tenant.id);
+    const admin = await mkUser(tenant.id, "admin", UserRole.TENANT_ADMIN);
+    adminIds.push(admin.id);
+    return { tenantId: tenant.id, adminId: admin.id };
+  }
+
+  function mkUser(tenantId: string, name: string, role: UserRole) {
+    const n = `${name}-${++seq}-${RUN}`;
+    return prisma.user.create({
+      data: {
+        tenantId,
+        username: n,
+        email: `${n}@example.invalid`,
+        role,
+        status: UserStatus.ACTIVE,
+        deniedPermissionGroups: [],
+      },
+    });
+  }
+
+  const asAdmin = <T>(t: { tenantId: string; adminId: string }, fn: () => Promise<T>) =>
+    ctx.run(t.tenantId, () => runWithImpersonation(null, fn, t.adminId));
+
+  const ALL = [
+    "ORDERS",
+    "DISPATCH",
+    "CUSTOMERS",
+    "CATALOG",
+    "PRICING",
+    "REGULATED",
+    "FINANCE",
+  ] as never[];
+  const auditRows = (tenantId: string, userId: string) =>
+    prisma.auditLog.findMany({ where: { tenantId, entityType: "User", entityId: userId } });
+
+  it("two PUTs with the same version: one 200, one 409, the version up by one, one audit row", async () => {
+    const t = await seedTenant("cas");
+    const op = await mkUser(t.tenantId, "op", UserRole.OPERATOR);
+    const body = (off: string) => ({
+      drawn: [...ALL, "REPORTS", "BAD_DEBT"] as never[],
+      granted: [...ALL, "REPORTS", "BAD_DEBT"].filter((g) => g !== off) as never[],
+      expectedVersion: op.permissionsVersion,
+    });
+    const results = await Promise.allSettled([
+      asAdmin(t, () => writer.write(op.id, body("REPORTS"))),
+      asAdmin(t, () => writer.write(op.id, body("BAD_DEBT"))),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const lost = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect((lost.reason as { getStatus(): number }).getStatus()).toBe(409);
+    const after = await prisma.user.findUniqueOrThrow({ where: { id: op.id } });
+    expect(after.permissionsVersion).toBe(op.permissionsVersion + 1);
+    expect(await auditRows(t.tenantId, op.id)).toHaveLength(1);
+  });
+
+  it("another tenant's user id is a 404 on GET and PUT; the row, its version and the audit table are unchanged", async () => {
+    const a = await seedTenant("a");
+    const b = await seedTenant("b");
+    const opB = await mkUser(b.tenantId, "opb", UserRole.OPERATOR);
+    const getErr = await asAdmin(a, () => writer.read(opB.id)).catch((e) => e);
+    const putErr = await asAdmin(a, () =>
+      writer.write(opB.id, { drawn: ALL, granted: ALL, expectedVersion: 0 }),
+    ).catch((e) => e);
+    expect(getErr.getStatus()).toBe(404);
+    expect(putErr.getStatus()).toBe(404);
+    const after = await prisma.user.findUniqueOrThrow({ where: { id: opB.id } });
+    expect(after.deniedPermissionGroups).toEqual(opB.deniedPermissionGroups);
+    expect(after.permissionsVersion).toBe(opB.permissionsVersion);
+    expect(await prisma.auditLog.count({ where: { entityId: opB.id } })).toBe(0);
+  });
+
+  it("a group left out of drawn keeps its stored state on the real row", async () => {
+    const t = await seedTenant("drawn");
+    const op = await mkUser(t.tenantId, "op", UserRole.OPERATOR);
+    const drawn = ALL.filter((g) => g !== ("CUSTOMERS" as never));
+    await asAdmin(t, () =>
+      writer.write(op.id, {
+        drawn,
+        granted: drawn.filter((g) => g !== ("PRICING" as never)),
+        expectedVersion: op.permissionsVersion,
+      }),
+    );
+    const after = await prisma.user.findUniqueOrThrow({ where: { id: op.id } });
+    expect(after.deniedPermissionGroups).toEqual(["PRICING"]);
+  });
+});

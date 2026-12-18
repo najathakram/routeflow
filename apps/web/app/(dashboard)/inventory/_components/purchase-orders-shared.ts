@@ -65,6 +65,8 @@ export interface POItem {
   packSize?: number | null;
   /** The line's own unit name ("tray"): a line that states one is labelled and keeps its product. */
   unitLabel?: string | null;
+  /** W-1484: the buyer's internal note (never printed for the supplier); null on lines that have none. */
+  note?: string | null;
 }
 
 export interface PurchaseOrder {

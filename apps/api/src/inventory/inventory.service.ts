@@ -123,6 +123,7 @@ import { buildMovementsWhere } from "./movements-where";
 import { ListMovementsDto } from "./dto/list-movements.dto";
 import { ListPurchaseOrdersDto } from "./dto/list-purchase-orders.dto";
 import { UpdatePurchaseOrderDto } from "./dto/update-purchase-order.dto";
+import type { PurchaseOrderLineNoteInput } from "@routeflow/types";
 import { CreateSupplierDto } from "./dto/create-supplier.dto";
 import { UpdateSupplierDto } from "./dto/update-supplier.dto";
 import { SetCostBasisDto } from "./dto/set-cost-basis.dto";
@@ -130,6 +131,7 @@ import { BulkSetCostBasisDto } from "./dto/bulk-set-cost-basis.dto";
 import { RecomputeCostsDto } from "./dto/recompute-costs.dto";
 import { VariantAssignDto } from "./dto/variant-assign.dto";
 import { retryStockTx, stockTxRetryState } from "../common/tx-retry";
+import { withPoSendLock } from "./po-send-lock";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import {
   advisoryXactLock,
@@ -211,6 +213,24 @@ interface ReversedReceipt {
   effectiveAt: Date;
   /** True when that period is filed: the re-post books now (its own stamp), like its reversal. */
   moved: boolean;
+}
+
+/**
+ * W-1484: the line-note writes of a PO save, id -> trimmed note (blank = null). Every id must be unique and one of
+ * `lineIds` (the PO's lines, or only its KEPT lines when `items` is also sent), else 400 before anything is written.
+ */
+function lineNoteWrites(
+  lineNotes: PurchaseOrderLineNoteInput[] | undefined,
+  lineIds: ReadonlySet<string>,
+): Map<string, string | null> {
+  const writes = new Map<string, string | null>();
+  for (const { id, note } of lineNotes ?? []) {
+    if (!lineIds.has(id)) throw new BadRequestException("That line is not on this order.");
+    if (writes.has(id))
+      throw new BadRequestException("A line appears more than once in the notes.");
+    writes.set(id, note?.trim() || null);
+  }
+  return writes;
 }
 
 @Injectable()
@@ -2731,13 +2751,30 @@ export class InventoryService {
       if (dto.notes !== undefined) header.notes = dto.notes;
 
       if (!editsLines) {
-        if (Object.keys(header).length === 0)
+        // W-1484: line notes ride the parent update (a nested where reaches a legacy null-tenant line through its PO)
+        const notes = lineNoteWrites(dto.lineNotes, new Set(po.items.map((i) => i.id)));
+        if (Object.keys(header).length === 0 && notes.size === 0)
           return {
             po: await this.loadPoForResponse(tx, id),
             gapsDetected: [],
             landedCostUnplaceable: [],
           };
-        await tx.purchaseOrder.update({ where: { id }, data: header });
+        await tx.purchaseOrder.update({
+          where: { id },
+          data: {
+            ...header,
+            ...(notes.size > 0
+              ? {
+                  items: {
+                    update: [...notes].map(([lineId, note]) => ({
+                      where: { id: lineId },
+                      data: { note },
+                    })),
+                  },
+                }
+              : {}),
+          },
+        });
         return {
           po: await this.loadPoForResponse(tx, id),
           gapsDetected: [],
@@ -2780,6 +2817,14 @@ export class InventoryService {
           throw new BadRequestException(`Line ${line.id} appears more than once`);
         keptIds.add(line.id);
       }
+      const notes = lineNoteWrites(dto.lineNotes, keptIds); // W-1484: a note on a removed line is a 400, not a 500
+      // A kept line that swaps product starts without its old note, unless this save sets one.
+      const noteData = (line: (typeof items)[number]) =>
+        notes.has(line.id!)
+          ? { note: notes.get(line.id!) }
+          : existingById.get(line.id!)!.productId !== line.productId
+            ? { note: null }
+            : {};
       const products = await tx.product.findMany({
         where: { id: { in: [...new Set(items.map((l) => l.productId))] } },
       });
@@ -2921,6 +2966,7 @@ export class InventoryService {
                   totalCost: l.totalCost,
                   ...(l.line.sku !== undefined ? { sku: l.line.sku } : {}),
                   ...(l.line.packSize !== undefined ? { packSize: l.line.packSize } : {}),
+                  ...noteData(l.line),
                 },
               })),
             create: lineData
@@ -3018,7 +3064,10 @@ export class InventoryService {
 
       return { po: await this.loadPoForResponse(tx, id), gapsDetected, landedCostUnplaceable };
     };
-    const result = await retryStockTx("inventory.updatePurchaseOrder", () => this.stockTx(runBody));
+    // B1549: po-send outside the retried transaction, so a draft edit cannot change the PO while its PDF is being emailed.
+    const result = await withPoSendLock(this.prisma.getTenantId(), id, "edit", () =>
+      retryStockTx("inventory.updatePurchaseOrder", () => this.stockTx(runBody)),
+    );
 
     this.fireStockAlerts([...new Set(restockedProductIds)]);
     // gapsDetected is additive (as in a bill receive): products whose cost history could not be replayed.
@@ -3187,6 +3236,14 @@ export class InventoryService {
    * refuses every later transition (send, receive, edit, close, bill).
    */
   async cancelPurchaseOrder(id: string) {
+    const tenantId = this.prisma.getTenantId();
+    // B1549: po-send first (it waits out an email in flight), then the PO row inside the transaction; never the other way round.
+    return withPoSendLock(tenantId, id, "cancel", () =>
+      this.cancelPurchaseOrderLocked(id, tenantId!),
+    );
+  }
+
+  private async cancelPurchaseOrderLocked(id: string, tenantId: string) {
     return this.stockTx(async (tx) => {
       await this.lockPurchaseOrder(tx, id);
       const po = await tx.purchaseOrder.findUnique({
@@ -3212,10 +3269,26 @@ export class InventoryService {
         throw new BadRequestException(
           `Supplier bill ${liveBill.billNumber} is linked to this purchase order. Void the bill first.`,
         );
-      return tx.purchaseOrder.update({
+      // B1549: the supplier already has it when the PO was SENT, or was a DRAFT whose email was delivered but whose flip failed (R-610).
+      const supplierEmailed =
+        po.status === PurchaseOrderStatus.SENT ||
+        Boolean(
+          await tx.emailDelivery.findFirst({
+            where: {
+              tenantId,
+              kind: "PURCHASE_ORDER_SENT",
+              entityType: "PurchaseOrder",
+              entityId: id,
+              status: "SENT",
+            },
+            select: { id: true },
+          }),
+        );
+      const cancelled = await tx.purchaseOrder.update({
         where: { id },
         data: { status: PurchaseOrderStatus.CANCELLED, cancelledAt: new Date() },
       });
+      return { ...cancelled, supplierEmailed };
     });
   }
 

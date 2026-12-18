@@ -15,7 +15,7 @@
  * Collected only by `jest.db.config.js` (`.db.spec.ts$`), run via `npm run local:test:db`.
  * `requireLocalDatabaseUrl()` refuses any non-local host.
  *
- * SAFETY (L-129 — never let a spec run an unscoped write against a shared database): every
+ * SAFETY (L-234 — never let a spec run an unscoped write against a shared database): every
  * invocation below passes `--tenant-id <TENANT_ID>`, scoping the CLI's scan/apply to exactly
  * this file's own fixture tenant — a `qa-` slug approved by `assertTestTenant`. `afterAll`
  * deletes exactly the rows this file created (FK order: InvoicePayment → Invoice → Customer →

@@ -226,6 +226,20 @@ describe("PurchaseOrdersTab", () => {
     expect(screen.getByText("No purchase orders yet")).toBeInTheDocument();
   });
 
+  it("each row names its View details and Edit buttons by PO number", () => {
+    listData = {
+      data: [
+        po({ id: "a", poNumber: "PO-A", status: "DRAFT" }),
+        po({ id: "b", poNumber: "PO-B", status: "DRAFT" }),
+      ],
+    };
+    render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);
+    for (const n of ["PO-A", "PO-B"]) {
+      expect(screen.getByRole("button", { name: `View details for ${n}` })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: `Edit ${n}` })).toBeInTheDocument();
+    }
+  });
+
   it("each PO number links to its detail page", () => {
     listData = { data: [po({ id: "a", poNumber: "PO-A", status: "DRAFT" })] };
     render(<PurchaseOrdersTab suppliers={[supplier]} products={products} />);

@@ -116,6 +116,36 @@ describe("PurchaseOrderDetail", () => {
     expect(cancelMutate).toHaveBeenCalledWith("po1", expect.anything());
   });
 
+  it("B1549: cancelling an emailed PO says the supplier was emailed; a cancel that met a send shows the reason", () => {
+    show(po({ status: "SENT" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel PO" }));
+    expect(screen.getByText(/The supplier already has this PO by email\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, cancel PO" }));
+    const opts = cancelMutate.mock.calls[0]?.[1] as {
+      onSuccess: (r: unknown) => void;
+      onError: (e: unknown) => void;
+    };
+    act(() => opts.onSuccess({ supplierEmailed: true }));
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: expect.stringContaining("The supplier was already emailed this order"),
+        variant: "success",
+      }),
+    );
+    act(() =>
+      opts.onError({
+        response: { status: 409, data: { code: "PO_SEND_IN_PROGRESS", message: "x" } },
+      }),
+    );
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title:
+          "This purchase order is being emailed to the supplier right now. Wait a moment, then try again.",
+        variant: "error",
+      }),
+    );
+  });
+
   it("W-1477 S2b: no Cancel PO once anything was received, or while a live bill is linked", () => {
     const first = show(po({ status: "PARTIAL" }));
     expect(screen.queryByRole("button", { name: "Cancel PO" })).toBeNull();
@@ -163,6 +193,16 @@ describe("PurchaseOrderDetail", () => {
     expect(screen.getByRole("button", { name: "Mark as sent" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Receive" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
+  });
+
+  it("W-2087: the Mark as sent caption shows with the button and not without it", () => {
+    const note = "Mark as sent records it only. No email goes out.";
+    const { unmount } = show(po());
+    expect(screen.getByText(note)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mark as sent" })).not.toHaveTextContent(note);
+    unmount();
+    show(po({ status: "SENT" }));
+    expect(screen.queryByText(note)).toBeNull();
   });
 
   describe("W-1477 S3b: sending the PO to the supplier", () => {

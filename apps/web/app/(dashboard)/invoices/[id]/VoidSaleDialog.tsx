@@ -5,10 +5,11 @@
 // for a delivery a driver recorded (409 LINE_ALREADY_DELIVERED); nothing is worked out here.
 import * as React from "react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
-import { API_ERROR_CODES, type ShippedLineAnswerValue } from "@routeflow/types";
+import { API_ERROR_CODES, staffMay, type ShippedLineAnswerValue } from "@routeflow/types";
 import { useVoidSale, type Invoice } from "@/lib/api/invoices";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { useOptionalAuth } from "@/lib/auth-context";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { ReasonField } from "@/components/audit/ReasonField";
 
@@ -200,11 +201,16 @@ export function VoidSaleDialog({
  * while read-only, like every write) and the dialog it opens. The page spreads `items` into its menu and renders `dialog`.
  */
 export function useVoidSaleMenu(
-  invoice: Pick<Invoice, "id" | "invoiceNumber" | "items" | "voidSaleOffered"> | undefined,
+  invoice:
+    Pick<Invoice, "id" | "invoiceNumber" | "items" | "voidSaleOffered" | "order"> | undefined,
 ) {
   const [open, setOpen] = React.useState(false);
   const { readOnly } = useReadOnlyGate();
-  const mayVoid = !useDeniedGroups().includes("FINANCE"); // the route is FINANCE's (the server still decides)
+  const denied = useDeniedGroups();
+  const role = useOptionalAuth()?.user?.role;
+  const till = invoice?.order?.counterSale === true || invoice?.order?.fulfillPath === "PICKUP";
+  // the route is FINANCE's, and a till sale also needs VOID_SALE (the server still decides)
+  const mayVoid = !denied.includes("FINANCE") && (!till || staffMay(role, "VOID_SALE", denied));
   const { toast } = useToast();
   const items =
     invoice?.voidSaleOffered && mayVoid

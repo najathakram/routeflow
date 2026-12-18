@@ -21,7 +21,7 @@ import { assertTenantWritable } from "../system-config/setting-editable-by";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { OwnerAlertService } from "../email/owner-alert.service";
 import { PrismaService } from "../prisma/prisma.service";
-import { requireTenantContext } from "../settings-inventory/require-tenant-context";
+import { requireTenantContext } from "../common/require-tenant-context";
 
 const TICKS = ["delivery", "shipping", "counter"] as const;
 

@@ -97,7 +97,7 @@ describe("Dashboard — fleet-off clean UI", () => {
     ship = false;
     renderWithProviders(<DashboardPage />);
 
-    expect(tileLabels()).not.toContain("Scheduled routes");
+    expect(tileLabels()).not.toContain("Active routes");
     expect(tileLabels()).not.toContain("Active drivers");
     expect(screen.queryByText(/scheduled route runs/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/driver status/i)).not.toBeInTheDocument();
@@ -218,7 +218,7 @@ describe("Dashboard — fleet-off clean UI", () => {
     renderWithProviders(<DashboardPage />);
 
     expect(tileLabels()).toEqual(
-      expect.arrayContaining(["Scheduled routes", "Active drivers", "Active orders"]),
+      expect.arrayContaining(["Active routes", "Active drivers", "Active orders"]),
     );
     expect(screen.getByRole("link", { name: /new route/i })).toBeInTheDocument();
     expect(screen.getByText("Out for delivery")).toBeInTheDocument();

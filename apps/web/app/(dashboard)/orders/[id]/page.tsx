@@ -38,6 +38,7 @@ import { ORDERS_INLINE_RETURNS_ADDON, SALES_AGENTS_ADDON, useOrderUiV2 } from "@
 import { OrderStatusBadge } from "@/components/OrderStatusBadge";
 import { HandOverStamp } from "@/components/HandOverStamp";
 import { PackingSlipButton } from "@/components/PackingSlipButton";
+import { HeaderInvoiceButton } from "./_components/HeaderInvoiceButton";
 import { seesHandOverStamp } from "@/lib/handover-stamp";
 import { useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useFulfilmentCaps, useStaffFulfilment } from "@/lib/fulfilment-caps";
@@ -990,6 +991,12 @@ export default function OrderDetailPage() {
     />
   );
 
+  const generateInvoice = () =>
+    createInvoiceFromOrder.mutate(order.id, {
+      onSuccess: (made) => invoiceNotice.announce(made),
+      onError: guardError(() => generateInvoice()),
+    });
+
   return (
     <div className="space-y-5 p-6">
       {/* Header */}
@@ -1049,6 +1056,12 @@ export default function OrderDetailPage() {
           )}
 
           {!isEditing && <PackingSlipButton orderId={order.id} />}
+          <HeaderInvoiceButton
+            order={{ ...order, status: localStatus }}
+            allowed={access.invoiceActions && !phone && !isEditing}
+            loading={createInvoiceFromOrder.isPending}
+            onGenerate={generateInvoice}
+          />
           {/* Record return (Returns Inside Order Creation, PR 1 — office web capture).
               Any order, no cap — never gated on order status, unlike the buttons below. */}
           {!isEditing &&
@@ -2057,16 +2070,7 @@ export default function OrderDetailPage() {
                           disabled={isEditing}
                           aria-describedby={invoiceHold}
                           loading={createInvoiceFromOrder.isPending}
-                          onClick={() => {
-                            // The invoice-time backstop can 409 on an expired/newly-added
-                            // regulated line — route it into the license guard + retry.
-                            const invoiceNow = () =>
-                              createInvoiceFromOrder.mutate(order.id, {
-                                onSuccess: (made) => invoiceNotice.announce(made),
-                                onError: guardError(() => invoiceNow()),
-                              });
-                            invoiceNow();
-                          }}
+                          onClick={generateInvoice}
                         >
                           Generate Invoice (full order)
                         </Button>

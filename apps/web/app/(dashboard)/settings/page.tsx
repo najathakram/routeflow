@@ -11,7 +11,6 @@ import {
   Upload,
   CheckCircle2,
   Bell,
-  Pencil,
   ToggleLeft,
   ToggleRight,
   Copy,
@@ -59,6 +58,8 @@ import {
   cn,
 } from "@routeflow/ui/web";
 import { useToast } from "@routeflow/ui/web";
+import { UserRowActions } from "./_components/UserRowActions";
+import { RoleBadge } from "./_components/RoleBadge";
 import { usePageTitle } from "@/lib/page-title-context";
 import {
   useUsers,
@@ -84,9 +85,8 @@ import {
 } from "@/lib/api/remittance";
 import { useTierLabels, useUpdateTierLabels, type TierLabelsConfig } from "@/lib/api/tier-labels";
 import { useAuth } from "@/lib/auth-context";
-import { isAccountAdmin } from "@/lib/auth";
 import { useFleetAccess } from "@/lib/api/addons";
-import { changePassword, setPassword } from "@/lib/auth";
+import { changePassword, isAccountAdmin, setPassword } from "@/lib/auth";
 import { RegulatedSettingsTab } from "./_components/RegulatedSettingsTab";
 import { NotificationsSettingsTab } from "./_components/NotificationsSettingsTab";
 import { PackingSlipCard } from "./_components/PackingSlipCard";
@@ -573,16 +573,6 @@ const addUserSchema = z.object({
 });
 type AddUserFormValues = z.infer<typeof addUserSchema>;
 
-function RoleBadge({ role }: { role: AppUser["role"] }) {
-  if (role === "TENANT_ADMIN") return <Badge variant="info" label="Admin" />;
-  return (
-    <Badge
-      variant={role === "OPERATOR" ? "info" : "neutral"}
-      label={role === "OPERATOR" ? "Operator" : "Driver"}
-    />
-  );
-}
-
 function AddUserModal({
   isOpen,
   onClose,
@@ -1027,10 +1017,14 @@ function UserManagementTab() {
             <tr>
               <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Username</th>
               <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Email</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Role</th>
-              <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Status</th>
+              <th className="hidden px-4 py-3 text-left text-xs font-medium text-navy/70 sm:table-cell">
+                Role
+              </th>
+              <th className="hidden px-4 py-3 text-left text-xs font-medium text-navy/70 sm:table-cell">
+                Status
+              </th>
               <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Created</th>
-              <th className="px-4 py-3" />
+              <th className="px-4 py-3 sticky right-0 shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.25)] bg-surface-raised" />
             </tr>
           </thead>
           <tbody className="divide-y divide-surface-border">
@@ -1049,12 +1043,18 @@ function UserManagementTab() {
             ) : (
               users.map((user) => (
                 <tr key={user.id} className="hover:bg-surface-raised transition-colors">
-                  <td className="px-4 py-3 font-mono text-xs text-navy/70">{user.username}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-navy/70">
+                    {user.username}
+                    <div className="mt-1 flex flex-wrap gap-1 sm:hidden">
+                      <RoleBadge role={user.role} />
+                      <Badge status={user.status === "ACTIVE" ? "ACTIVE" : "INACTIVE"} />
+                    </div>
+                  </td>
                   <td className="px-4 py-3 text-navy/70">{user.email}</td>
-                  <td className="px-4 py-3">
+                  <td className="hidden px-4 py-3 sm:table-cell">
                     <RoleBadge role={user.role} />
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="hidden px-4 py-3 sm:table-cell">
                     <Badge status={user.status === "ACTIVE" ? "ACTIVE" : "INACTIVE"} />
                   </td>
                   <td className="px-4 py-3 text-navy/70">
@@ -1064,39 +1064,14 @@ function UserManagementTab() {
                       year: "numeric",
                     })}
                   </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-1 justify-end">
-                      {(isAdmin || user.id === viewer?.id) && (
-                        <button
-                          title="Edit user"
-                          onClick={() => setEditingUser(user)}
-                          className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
-                      )}
-                      {/* SA #3412: no Deactivate on your own row (the API refuses it too) */}
-                      {isAdmin && user.id !== viewer?.id && (
-                        <button
-                          title={user.status === "ACTIVE" ? "Deactivate" : "Activate"}
-                          onClick={() => toggleStatus(user)}
-                          disabled={changeStatus.isPending}
-                          className={cn(
-                            "rounded p-1.5 transition-colors disabled:opacity-50",
-                            user.status === "ACTIVE"
-                              ? "text-success hover:bg-success-bg"
-                              : "text-navy/30 hover:bg-surface-raised hover:text-navy",
-                          )}
-                        >
-                          {user.status === "ACTIVE" ? (
-                            <ToggleRight className="h-4 w-4" />
-                          ) : (
-                            <ToggleLeft className="h-4 w-4" />
-                          )}
-                        </button>
-                      )}
-                    </div>
-                  </td>
+                  <UserRowActions
+                    user={user}
+                    viewerId={viewer?.id}
+                    isAdmin={isAdmin}
+                    statusPending={changeStatus.isPending}
+                    onEdit={setEditingUser}
+                    onToggleStatus={toggleStatus}
+                  />
                 </tr>
               ))
             )}

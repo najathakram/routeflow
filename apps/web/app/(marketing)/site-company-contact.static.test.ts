@@ -61,7 +61,7 @@ describe("Company page", () => {
       expect(read("pricing.html")).toContain(`<h2>${plan}</h2>`);
     // what the product does: each is on the product page or in the pricing package
     expect(note).toContain(`${BRAND.name} runs your selling, from order to payment.`);
-    expect(note).toContain("Stores can order for themselves, each at its own price.");
+    expect(note).toContain("Stores can order for themselves, each at its own price level.");
     expect(note).toContain("It also covers buying, simple stock, and delivery routes.");
     expect(note).toContain("When a line has 2 boxes and 3 pieces, the bill adds up right.");
     // that line is the boxed-line proration the pricing package pins (2 boxes + 3 pieces of an 11-pack at 220 = 500)

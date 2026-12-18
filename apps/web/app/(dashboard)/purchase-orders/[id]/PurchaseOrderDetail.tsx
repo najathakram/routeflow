@@ -242,9 +242,12 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
               </Button>
             )}
             {actions.send && !editing && (
-              <Button size="sm" variant="secondary" loading={sendPO.isPending} onClick={markSent}>
-                {PO_SEND_WORDS.markSent}
-              </Button>
+              <>
+                <Button size="sm" variant="secondary" loading={sendPO.isPending} onClick={markSent}>
+                  {PO_SEND_WORDS.markSent}
+                </Button>
+                <span className="text-xs text-navy/70">{PO_SEND_WORDS.markSentNote}</span>
+              </>
             )}
             {actions.receive && !editing && (
               <Button
@@ -456,9 +459,17 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
         onClose={() => setConfirmingCancel(false)}
         onConfirm={() =>
           cancelPO.mutate(po.id, {
-            onSuccess: () => {
+            onSuccess: (cancelled: unknown) => {
               setConfirmingCancel(false);
-              toast({ title: "PO cancelled.", variant: "success" });
+              // B1549: the supplier may already hold the PO by email; say so, so the sender can tell them.
+              const emailed = (cancelled as { supplierEmailed?: boolean } | undefined)
+                ?.supplierEmailed;
+              toast({
+                title: emailed
+                  ? `${po.poNumber} cancelled. The supplier was already emailed this order, so let them know it's cancelled.`
+                  : "PO cancelled.",
+                variant: "success",
+              });
             },
             // B986: the server's refusal sentences reach the toast only through the closed copy map.
             onError: (e: unknown) =>
@@ -472,7 +483,7 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
           })
         }
         title="Cancel this purchase order?"
-        description={`${po.poNumber} will be marked cancelled. Nothing was received against it, so no stock moves. This cannot be undone.`}
+        description={`${po.poNumber} will be marked cancelled. Nothing was received against it, so no stock moves.${po.status === "SENT" ? " The supplier already has this PO by email." : ""} This cannot be undone.`}
         confirmLabel="Yes, cancel PO"
         cancelLabel="Keep PO"
         variant="danger"

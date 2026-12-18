@@ -1,3 +1,11 @@
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (_o: unknown, fn: () => Promise<unknown>) => ({
+    acquired: true,
+    value: await fn(),
+  }),
+}));
+
 /**
  * PO line money (Senior Architect ruling 2026-09-22, no migration): a line entered PER CASE ($11.00 a box of 12)
  * used to be stored as a per-piece unitCost at 4 dp (0.9167) and totalled as pieces x that cost, so 1,000 boxes

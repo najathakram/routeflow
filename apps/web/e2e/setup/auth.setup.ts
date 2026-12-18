@@ -8,14 +8,15 @@
  *
  * Storage state files are written to e2e/setup/.auth/ (gitignored).
  */
-import { test as setup } from "@playwright/test";
+import { test as setup, type Page } from "@playwright/test";
 import fs from "fs";
 import path from "path";
 import { fillWorkspaceIfShown, setTenantCookie, waitForBuyerPortal } from "../helpers/auth";
 import { CREDENTIALS, HAS_SUPER_ADMIN_CREDS, TENANT_SLUG, isLocalUrl } from "../helpers/constants";
 import { assertSafeSetupTarget } from "../../lib/e2e-setup-guard";
+import { e2eAuthDir } from "../../lib/e2e-auth-dir";
 
-export const AUTH_DIR = path.join(__dirname, ".auth");
+export const AUTH_DIR = e2eAuthDir();
 export const SUPER_ADMIN_AUTH = path.join(AUTH_DIR, "super-admin.json");
 export const OPERATOR_AUTH = path.join(AUTH_DIR, "operator.json");
 export const TENANT_ADMIN_AUTH = path.join(AUTH_DIR, "tenant-admin.json");
@@ -28,6 +29,16 @@ export const BUYER_AUTH = path.join(AUTH_DIR, "buyer.json");
 // the only sanctioned remote paths; an agent must never set that variable.
 const { baseUrl: BASE_URL } = assertSafeSetupTarget();
 
+// The saved sessions hold live cookies: owner-only (#2207). chmod is a no-op on Windows, so the
+// mode check is POSIX only.
+async function saveState(page: Page, file: string): Promise<void> {
+  await page.context().storageState({ path: file });
+  fs.chmodSync(file, 0o600);
+  if (process.platform !== "win32" && (fs.statSync(file).mode & 0o777) !== 0o600) {
+    throw new Error(`${file} is not mode 0600`);
+  }
+}
+
 // ── Super Admin ────────────────────────────────────────────────────────────────
 
 setup("authenticate as super admin", async ({ page }) => {
@@ -35,7 +46,9 @@ setup("authenticate as super admin", async ({ page }) => {
     // Write an empty storage state so dependent projects can still boot; their
     // super-admin specs skip themselves via HAS_SUPER_ADMIN_CREDS.
     fs.mkdirSync(AUTH_DIR, { recursive: true });
-    fs.writeFileSync(SUPER_ADMIN_AUTH, JSON.stringify({ cookies: [], origins: [] }));
+    fs.writeFileSync(SUPER_ADMIN_AUTH, JSON.stringify({ cookies: [], origins: [] }), {
+      mode: 0o600,
+    });
     setup.skip(true, "PLAYWRIGHT_SA_USERNAME / PLAYWRIGHT_SA_PASSWORD not set");
     return;
   }
@@ -44,7 +57,7 @@ setup("authenticate as super admin", async ({ page }) => {
   await page.getByPlaceholder("Password").fill(CREDENTIALS.superAdmin.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL("**/admin/dashboard", { timeout: 60_000 });
-  await page.context().storageState({ path: SUPER_ADMIN_AUTH });
+  await saveState(page, SUPER_ADMIN_AUTH);
 });
 
 // ── Operator ───────────────────────────────────────────────────────────────────
@@ -57,7 +70,7 @@ setup("authenticate as operator", async ({ page, context }) => {
   await page.getByPlaceholder("Enter your password").fill(CREDENTIALS.operator.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL("**/dashboard", { timeout: 60_000 });
-  await page.context().storageState({ path: OPERATOR_AUTH });
+  await saveState(page, OPERATOR_AUTH);
 });
 
 // ── Tenant admin ───────────────────────────────────────────────────────────────
@@ -73,7 +86,7 @@ setup("authenticate as tenant admin", async ({ page, context }) => {
   await page.getByPlaceholder("Enter your password").fill(CREDENTIALS.tenantAdmin.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL("**/dashboard", { timeout: 60_000 });
-  await page.context().storageState({ path: TENANT_ADMIN_AUTH });
+  await saveState(page, TENANT_ADMIN_AUTH);
 });
 
 // ── Customer ───────────────────────────────────────────────────────────────────
@@ -86,7 +99,7 @@ setup("authenticate as customer", async ({ page, context }) => {
   await page.getByPlaceholder("Enter your password").fill(CREDENTIALS.customer.password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.waitForURL("**/dashboard", { timeout: 60_000 });
-  await page.context().storageState({ path: CUSTOMER_AUTH });
+  await saveState(page, CUSTOMER_AUTH);
 });
 
 // ── Buyer ──────────────────────────────────────────────────────────────────────
@@ -156,5 +169,5 @@ setup("authenticate as buyer", async ({ page, baseURL }) => {
   if (!cookies.some((c) => c.name === "rf-buyer-auth")) {
     throw new Error("buyer storage state is missing the rf-buyer-auth cookie");
   }
-  await page.context().storageState({ path: BUYER_AUTH });
+  await saveState(page, BUYER_AUTH);
 });

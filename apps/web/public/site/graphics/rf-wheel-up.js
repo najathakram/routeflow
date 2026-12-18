@@ -38,7 +38,7 @@
   ];
   const INNER = [
     { k: "boxpiece", t: "Box or piece", s: "Sell a full box or one piece." },
-    { k: "price", t: "Each buyer’s price", s: "Give one store its own price." },
+    { k: "price", t: "Each buyer’s price", s: "Put one store on its own price level." },
     { k: "store", t: "Store ordering", s: "Stores see their own prices and order online." },
     { k: "counter", t: "Counter sales", s: "Select it when you set up your account. No fee. Scan, record the payment, print a receipt." },
     { k: "returns", t: "Returns", s: "Take goods back. Give store credit. Give cash back if the invoice is paid." },

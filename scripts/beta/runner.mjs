@@ -111,6 +111,8 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
             if (verb === "goto") await page.goto(arg);
             else if (verb === "click") await locate(page, "click", arg).click({ timeout: 15_000 });
             else if (verb === "fill") await locate(page, "fill", arg).fill(arg.value);
+            else if (verb === "select")
+              await locate(page, "select", arg).selectOption(arg.value, { timeout: 15_000 });
             else if (verb === "waitFor") {
               // visible elements only: a hidden first match (a closed dialog, a sr-only copy) must not satisfy or stall the wait
               const loc = arg.role

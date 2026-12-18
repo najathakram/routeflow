@@ -197,6 +197,23 @@ width under 768, including 390) proxy every dev-only route to a build that had n
 it. Owner ruling: phones now get the same redesigned Next web site as desktop, so the proxy —
 and this trap — no longer exist; the middleware doesn't branch on user-agent at all.
 
+## The `.next/types` stub trap
+
+Running `next dev` by hand to capture a throwaway proof route leaves a Next-generated type stub at
+`.next/types/app/<route>/page.ts`. Delete the route's source file and the stub stays, so
+`check-types` (`tsc --noEmit`) fails on a path under `.next/` that looks like a build-cache problem, not
+your cleanup. Run `rm -rf .next` in the worktree before pushing, and run `tsc --noEmit` **after** any
+manual-server capture, not only before it.
+
+## The shared auth-state trap (`E2E_AUTH_DIR`)
+
+The setup project writes the saved sessions (`super-admin`, `operator`, `tenant-admin`, `customer`,
+`buyer`) to `apps/web/e2e/setup/.auth/`, shared by every run in that tree. A second lane pointed at a
+different `PLAYWRIGHT_BASE_URL` rewrites them, and the first lane's projects then run signed in against
+the wrong server and report a false result. A lane that runs beside another sets `E2E_AUTH_DIR` to its
+own gitignored directory (for example `local-assets/auth-<lane>`) for the setup and every project of
+that run. The files are written mode 0600; they hold live session cookies.
+
 ## Shared auth state audit (item 6a)
 
 Sweep of every `logout`/`password` hit in specs 01, 02, 03, 04, 05, 07 (the ones flagged by the

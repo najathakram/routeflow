@@ -70,6 +70,7 @@
 - `apps/api/src/common/redis-throttler.storage.ts`: `RedisThrottlerStorage{onModuleDestroy(), increment(key, ttl, limit, blockDuration, throttlerName)}`
 - `apps/api/src/common/refund-net-terms.ts`: `CREDIT_NOTE_RETURN_FILTER`, `SPLIT_TAX_SUM`, `interface SplitTax`, `splitTax(r)`, `refundNet(r)`, `externalSplitWhere(base)`, `noteReturnWhere(base)`, `interface SplitTaxAggregateDb`, `interface SplitTaxGroupByDb`, `sumSplitTax(db, where)`, `groupSplitTax(db, where)`
 - `apps/api/src/common/regulated-delivery.ts`: `IDENTITY_TYPES`, `type IdentityType`, `interface StopRegulatedRequirements`, `interface AgeIdCategorySets`, `interface PodCaptureInput`, `interface StopRegulatedPatch`, `interface RegulatedDeliveryDb`, `stopRegulatedRequirements(db, args)`, `stopRegulatedRequirementsOne(db, args)`, `assertRegulatedDeliverySatisfied(args)`
+- `apps/api/src/common/require-tenant-context.ts`: `requireTenantContext(prisma)`
 - `apps/api/src/common/restriction-override-columns.ts`: `OVERRIDE_STAMP_COLUMNS`, `type OverrideStampColumn`, `interface OverrideStamp`, `OVERRIDE_STAMP_SELECT`, `CLEARED_OVERRIDE_STAMP`, `hasOverrideStamp(line)`, `carryOverrideStamp(src)`, `withoutOverrideStamp(row)`
 - `apps/api/src/common/restriction-override-names.ts`: `stampOverrideNames(db, lines, viewer?)`
 - `apps/api/src/common/safe-text-cell.ts`: `TEXT_CELL_FORMULA_LEAD_CODE`, `isFormulaLedText(value)`, `TEXT_CELL_FIELD_LABELS`, `formulaLeadMessage(field)`, `firstFormulaLedField(next, stored?)`, `assertSafeTextCell(next, stored?)`

@@ -418,6 +418,8 @@ model PurchaseOrderItem {
   // display is derived (qtyOrdered ÷ packSize, unitCost × packSize).
   sku         String?
   packSize    Int?
+  // W-1484: an internal note on the line (never printed, never costed); written only by `lineNotes`.
+  note        String?
   tenantId    String?
 
   po      PurchaseOrder @relation(fields: [poId], references: [id], onDelete: Cascade)

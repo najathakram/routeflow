@@ -193,3 +193,39 @@ describe("SettingsPage — User management: Edit User", () => {
     });
   });
 });
+
+describe("SettingsPage — User management: phone-width actions column", () => {
+  it("pins the actions header and row cells to the right edge with a left shadow", async () => {
+    renderWithProviders(<SettingsPage />);
+    const edit = await screen.findByRole("button", { name: /edit user/i });
+    const bodyCell = edit.closest("td") as HTMLElement;
+    const headerCell = screen.getAllByRole("columnheader").at(-1) as HTMLElement;
+    for (const cell of [headerCell, bodyCell]) {
+      expect(cell).toHaveClass("sticky", "right-0");
+      expect(cell.className).toContain("shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.25)]");
+    }
+  });
+});
+
+describe("SettingsPage — User management: phone-width role and status", () => {
+  it("shows role and status badges under the username below sm", async () => {
+    renderWithProviders(<SettingsPage />);
+    const usernameCell = (await screen.findByText("jdoe")).closest("td") as HTMLElement;
+    const phoneBadges = usernameCell.querySelector(".sm\\:hidden") as HTMLElement;
+    expect(phoneBadges).not.toBeNull();
+    expect(within(phoneBadges).getByText("Driver")).toBeInTheDocument();
+    expect(within(phoneBadges).getByText(/^active$/i)).toBeInTheDocument();
+  });
+
+  it("hides the Role and Status columns below sm", async () => {
+    renderWithProviders(<SettingsPage />);
+    const usernameCell = (await screen.findByText("jdoe")).closest("td") as HTMLElement;
+    const cells = Array.from((usernameCell.closest("tr") as HTMLElement).children);
+    const headers = screen.getAllByRole("columnheader");
+    for (const i of [2, 3]) {
+      expect(headers[i]).toHaveClass("hidden", "sm:table-cell");
+      expect(cells[i]).toHaveClass("hidden", "sm:table-cell");
+    }
+    expect(headers[4]).not.toHaveClass("hidden");
+  });
+});

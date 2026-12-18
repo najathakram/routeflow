@@ -24,6 +24,7 @@ import {
   explainEditError,
   isReceived,
   linesChanged,
+  lineNotesOf,
   emptyEditLine,
   toEditLine,
   validateEditLines,
@@ -215,21 +216,25 @@ function EditModalBody({
       else send(headerOnly);
       return;
     }
-    const problem = validateEditLines(lines, unitsPerBoxFor);
-    if (problem) {
-      setError(problem);
-      return;
-    }
-    // B1526: the same costless-line refusal and words as Create (one shared rule).
-    const costless = costlessLineIndexes(lines, (l) => linePack(l, unitsPerBoxFor(l.productId)));
-    if (costless.length > 0) {
-      const message = costlessLineMessage(costless[0]);
-      setError(message);
-      toast({ title: "Validation", description: message, variant: "warning" });
-      return;
-    }
     const items = buildUpdateItems(lines, unitsPerBoxFor);
     const changed = linesChanged(po, items);
+    const lineNotes = lineNotesOf(po, lines);
+    // W-1484: a save that only adds notes leaves the lines alone, so their rules (and a legacy costless line) don't block it.
+    if (!(lineNotes.length > 0 && !changed && !(received && supplierChanged))) {
+      const problem = validateEditLines(lines, unitsPerBoxFor);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+      // B1526: the same costless-line refusal and words as Create (one shared rule).
+      const costless = costlessLineIndexes(lines, (l) => linePack(l, unitsPerBoxFor(l.productId)));
+      if (costless.length > 0) {
+        const message = costlessLineMessage(costless[0]);
+        setError(message);
+        toast({ title: "Validation", description: message, variant: "warning" });
+        return;
+      }
+    }
 
     const payload: UpdatePurchaseOrderInput = {
       ...(supplierChanged ? { supplierId } : {}),
@@ -239,6 +244,7 @@ function EditModalBody({
       // change on a received order sends the (unchanged) lines so its receipts are re-posted
       // under the new supplier; without them only the PO header would move.
       ...(changed || (received && supplierChanged) ? { items } : {}),
+      ...(lineNotes.length > 0 ? { lineNotes } : {}),
     };
     if (Object.keys(payload).length === 0) {
       onClose();
@@ -340,7 +346,7 @@ function EditModalBody({
               )}
               {billed && (
                 <p className="rounded bg-surface-raised px-3 py-2 text-xs text-navy/80">
-                  This PO has a bill, so its lines and supplier are locked.
+                  This PO has a bill, so its lines, line notes and supplier are locked.
                 </p>
               )}
               <div className="grid grid-cols-2 gap-4">
@@ -422,8 +428,12 @@ function EditModalBody({
                   rows={2}
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
+                  aria-describedby="po-edit-notes-hint"
                   className="w-full resize-none rounded border border-surface-border px-3 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
+                <p id="po-edit-notes-hint" className="mt-0.5 text-[10px] text-navy/50">
+                  Printed on the PO sent to the supplier.
+                </p>
               </div>
 
               {error && (

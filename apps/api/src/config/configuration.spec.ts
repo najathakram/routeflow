@@ -1,6 +1,18 @@
 import { Logger } from "@nestjs/common";
 import { configuration } from "./configuration";
 
+describe("urls.mobileWeb (#1773)", () => {
+  const ORIGINAL_ENV = process.env;
+  afterEach(() => {
+    process.env = ORIGINAL_ENV;
+  });
+
+  it("a blank MOBILE_WEB_URL falls back to the default, so mobile reset links are never empty", () => {
+    process.env = { ...ORIGINAL_ENV, NODE_ENV: "development", MOBILE_WEB_URL: "" };
+    expect(configuration().urls.mobileWeb).toMatch(/^https:\/\//);
+  });
+});
+
 describe("storage URL signing secret (F5-001 fail-closed)", () => {
   const ORIGINAL_ENV = process.env;
 

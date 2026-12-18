@@ -75,7 +75,7 @@ const ALL_LABELS = [
   "Today's revenue",
   "Overdue invoices",
   "Active orders",
-  "Scheduled routes",
+  "Active routes",
   "Active drivers",
   "Low stock items",
 ];
@@ -233,7 +233,7 @@ describe("D5 no feature lost: per-role cards, links and gates (loaded)", () => {
       "/invoices/new",
       "/routes/create",
       "/orders?action=new&builder=1",
-      "/finance",
+      "/finance/dashboard",
       "/invoices?status=OVERDUE",
       "/orders",
       "/routes",

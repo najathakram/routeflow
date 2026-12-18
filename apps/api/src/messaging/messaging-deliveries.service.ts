@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
-import { requireTenantContext } from "./require-tenant-context";
+import { requireTenantContext } from "../common/require-tenant-context";
 import { EmailDeliveryStatus } from "@prisma/client";
 import { EMAIL_KINDS, PLATFORM_AUDIENCE_KINDS, type EmailKind } from "../email/email-kinds";
 import type { DeliveryFixKey, DeliveryHealth, DeliveryList } from "@routeflow/types";

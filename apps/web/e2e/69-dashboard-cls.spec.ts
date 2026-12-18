@@ -8,12 +8,12 @@
  * Two legs (all read-only, approved test tenants, local stack):
  *  - e2e-routeflow       — routes add-on ON, pre-authenticated operator (the project storageState)
  *  - qa-lite             — NO routes add-on: the Routes/Drivers cards must be absent and nothing shifts
- * The routes legs also assert the Scheduled routes / Active drivers stat cards and the Route Runs /
+ * The routes legs also assert the Active routes / Active drivers stat cards and the Route Runs /
  * Driver status panels render (a reserved slot must resolve to the real card, never vanish).
  */
 import { test, expect, type Page } from "@playwright/test";
 import { setTenantCookie, fillWorkspaceIfShown } from "./helpers/auth";
-import { TENANT_SLUG, LITE_TENANT_SLUG } from "./helpers/constants";
+import { TENANT_SLUG, LITE_TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { waitForDataLoaded } from "./helpers/overflow";
 import { apiBase, operatorAccessToken } from "./helpers/api";
 
@@ -88,6 +88,7 @@ for (const leg of LEGS) {
     [390, 844],
   ] as const) {
     test.describe(`Dashboard CLS @ ${width} - ${leg.name}`, () => {
+      test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
       if (leg.login) test.use({ storageState: { cookies: [], origins: [] } });
       test.beforeEach(async ({ context }) => {
         await setTenantCookie(context, BASE, leg.slug);
@@ -143,7 +144,7 @@ for (const leg of LEGS) {
           await expect(page.getByTestId("dashboard-ops")).toBeVisible();
           const stats = page.getByTestId("dashboard-stats");
           for (const label of ALWAYS) await expect(stats.getByText(label)).toBeVisible();
-          for (const label of ["Scheduled routes", "Active drivers"]) {
+          for (const label of ["Active routes", "Active drivers"]) {
             if (leg.routes) await expect(stats.getByText(label)).toBeVisible();
             else await expect(stats.getByText(label)).toHaveCount(0);
           }

@@ -655,6 +655,8 @@ export const API_ERROR_CODES = {
   PO_SUPPLIER_EMAIL_MISSING: "PO_SUPPLIER_EMAIL_MISSING",
   /** W-1477 S3b (R-610): the PO email was delivered but its status did not move (503); a retry flips it without emailing again. */
   PO_SENT_STATUS_PENDING: "PO_SENT_STATUS_PENDING",
+  /** B1549: the PO is being emailed right now (409); a second send, a cancel that waited out its lock, or an edit is refused. */
+  PO_SEND_IN_PROGRESS: "PO_SEND_IN_PROGRESS",
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",
@@ -1249,6 +1251,8 @@ export const API_ERROR_CODES = {
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
   /** 409 from PUT /users/:id/permissions: the write would switch off a group that stays locked on (Selling & orders). */
   PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
+  /** 400 from PUT /users/:id/permissions: `granted` names a group `drawn` does not. */
+  PERMISSIONS_GRANTED_NOT_DRAWN: "PERMISSIONS_GRANTED_NOT_DRAWN",
   /** 400 from GET and PUT /users/:id/permissions: the person is not an operator. */
   PERMISSIONS_TARGET_NOT_OPERATOR: "PERMISSIONS_TARGET_NOT_OPERATOR",
   /** A product's parent cannot be used (400); `reason` names the rule. See the header list. */

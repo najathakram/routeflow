@@ -290,7 +290,8 @@ describe("PAYMENT_SPLIT group (W-1469 H-4a, lead ruling 11-30 09:23Z)", () => {
     );
     const row = PERMISSION_GROUPS.find((g) => g.key === "PAYMENT_SPLIT");
     expect(row).toMatchObject({ label: "Split payments by hand", order: 12 });
-    expect(row!.description).toMatch(/once hand splitting ships/);
+    expect(row!.description).not.toMatch(/hand splitting ships/); // B1362: the stale note is gone
+    expect(row!.description).toBe("Split one payment across invoices by hand.");
   });
 
   it("ships OFF (default-denied, a new money group: R-554), introduced 2026-12, and is NOT editable until A3", () => {

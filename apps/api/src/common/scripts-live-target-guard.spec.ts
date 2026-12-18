@@ -68,7 +68,6 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/audit-buyer-verification-grandfather.mjs": "read-only",
   "apps/api/scripts/audit-release-check.ts": "read-only",
   "apps/api/scripts/audit-tenant-entitlements.mjs": "read-only",
-  "apps/api/scripts/backfill-invoices.js": "localhost-url",
   "apps/api/scripts/backup-production.mjs": "read-only",
   // An HTTP client of the platform-admin routes: no database client of its own. Its applyGate runs the guard
   // (assertWritableTenant) through lib/billing-catchup-core.cjs.

@@ -14,7 +14,7 @@ import type { TileState } from "./registry";
 export const POLL = { refetchInterval: 30_000 };
 
 /** The list params each dashboard widget reads with, shared by the hook calls and the registry's Retry keys. */
-export const ROUTE_RUNS_PARAMS = { status: "SCHEDULED" };
+export const ROUTE_RUNS_PARAMS = { activeOnly: true };
 export const DRIVER_LIST_PARAMS = { page: 1, limit: 20 };
 export const RECENT_ORDERS_PARAMS = { page: 1, limit: 5 };
 export const URGENT_ORDERS_PARAMS = { urgent: true, limit: 5 };

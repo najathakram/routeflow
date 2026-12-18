@@ -2162,6 +2162,9 @@ export function CreateOrderModal({
                 mergeChoice === "merge" ? { fromStatus: mergePrompt?.status } : undefined,
               );
             } else {
+              // W-2082: a plain create also opens the new order; the toast keeps its View order action.
+              const opensNew =
+                !asDraft && mergeChoice !== "merge" && !!created?.id && !created.creditsPending;
               showOrderCreatedToast(toastApi, {
                 mergeChoice,
                 asDraft,
@@ -2176,6 +2179,7 @@ export function CreateOrderModal({
                       }))
                     : undefined,
               });
+              if (opensNew) onViewOrder?.(created.id);
             }
             // The parked draft has become a real order — clear it from the dock.
             // SA-817: the order exists - stop autosave, drop the local copy, delete the bound server draft (once a create in flight lands).

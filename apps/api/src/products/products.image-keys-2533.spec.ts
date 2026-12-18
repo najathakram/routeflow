@@ -146,6 +146,14 @@ describe("ProductsService — cross-tenant image keys (#2533)", () => {
       expect(storage.presignedUrl).not.toHaveBeenCalledWith(FOREIGN);
       expect(res.data[0].thumbnailUrl).toBe(`signed:${own(1)}`);
     });
+
+    it("#2544: the list never returns a poisoned key in imageKeys either", async () => {
+      prisma.product.findMany.mockResolvedValue([row([FOREIGN, own(1), TENANT_LOGO])]);
+      prisma.product.count.mockResolvedValue(1);
+      const res: any = await service.findAll({} as any);
+      expect(res.data[0].imageKeys).toEqual([own(1)]);
+      expect(JSON.stringify(res)).not.toContain(OTHER);
+    });
   });
 
   it("deleteImage unlinks a planted foreign key but never deletes the other tenant's file", async () => {

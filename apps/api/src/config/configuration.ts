@@ -177,7 +177,7 @@ export const configuration = (): AppConfig => ({
   },
   urls: {
     web: webBaseUrl(),
-    mobileWeb: process.env.MOBILE_WEB_URL ?? "https://routeflowmobile-production.up.railway.app",
+    mobileWeb: process.env.MOBILE_WEB_URL || "https://routeflowmobile-production.up.railway.app",
   },
   redis: {
     url: process.env.REDIS_URL ?? "redis://localhost:6379",

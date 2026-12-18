@@ -47,7 +47,7 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
         (financeLoading ? (
           <StatSkeleton />
         ) : (
-          <Link href="/finance" className="block">
+          <Link href="/finance/dashboard" className="block">
             <StatCard
               stacked
               label="Today's revenue"
@@ -128,7 +128,7 @@ export function StatCardsSlot({ ctx }: { ctx: DashboardWidgetCtx }) {
         ) : (
           <Link href="/routes" className="block">
             <StatCard
-              label="Scheduled routes"
+              label="Active routes"
               value={routesToday ?? UNKNOWN_KPI}
               icon={<MapPin className="h-5 w-5" />}
               className={cn(

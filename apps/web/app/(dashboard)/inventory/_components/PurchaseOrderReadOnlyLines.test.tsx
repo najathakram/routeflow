@@ -79,3 +79,32 @@ describe("PurchaseOrderReadOnlyLines stock + amount (P1b)", () => {
     expect(screen.getByTestId("po-line-on-hand").textContent).toBe("30 pcs (2 boxes + 6 pcs)");
   });
 });
+
+describe("PurchaseOrderReadOnlyLines line note (W-1484)", () => {
+  const catalog = new Map([["p-box", { id: "p-box", name: "Strawberry", unitsPerBox: 12 }]]);
+
+  it("shows the line note under the product", () => {
+    render(
+      <PurchaseOrderReadOnlyLines
+        items={[{ ...boxedItem, note: "check dates" }]}
+        catalogById={catalog}
+      />,
+    );
+    expect(screen.getByText("Note: check dates")).toBeTruthy();
+  });
+
+  it("shows nothing for a line with no note, and still shows it with the cost hidden", () => {
+    const { rerender } = render(
+      <PurchaseOrderReadOnlyLines items={[boxedItem]} catalogById={catalog} />,
+    );
+    expect(screen.queryByText(/^Note:/)).toBeNull();
+    rerender(
+      <PurchaseOrderReadOnlyLines
+        items={[{ ...boxedItem, note: "check dates" }]}
+        catalogById={catalog}
+        costHidden
+      />,
+    );
+    expect(screen.getByText("Note: check dates")).toBeTruthy();
+  });
+});

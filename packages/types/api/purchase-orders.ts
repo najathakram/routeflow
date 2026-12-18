@@ -12,6 +12,18 @@ export const costHidden = (r: { costVisible?: boolean } | null | undefined): boo
 export const PO_ITEMS_NEED_COST_WORDS =
   "You need cost permission to change the items on this purchase order. Ask an admin.";
 
+/**
+ * W-1484: the longest internal note on a purchase order line. The API keeps a literal copy
+ * (`update-purchase-order.dto.ts`, it never value-imports this package); the dto spec pins the two equal.
+ */
+export const PO_LINE_NOTE_MAX = 500;
+
+/** W-1484: one entry of `PATCH purchase-orders/:id` `lineNotes`. A blank or null note clears the line's note. */
+export interface PurchaseOrderLineNoteInput {
+  id: string;
+  note: string | null;
+}
+
 /** One row of a purchase order's receipts history (the detail page). */
 export interface PurchaseOrderReceipt {
   /** The StockMovement id. */

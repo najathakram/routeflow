@@ -17,7 +17,7 @@ export interface OpenOrderLine {
   customerName: string;
   orderItemId: string;
   productId: string;
-  /** Ordered qty in base units (pieces). */
+  /** Ordered qty in the line's own stored unit: pieces, or BOXES on a box-unaware boxed line; convert with `toPieces`. */
   qty: number;
   /** Qty already on ISSUED invoices (never `OrderItem.invoicedQty`: a DRAFT invoice bumps it). */
   billedQty: number;

@@ -646,6 +646,7 @@ export interface RunPackingStop {
     businessName: string;
     deliveryWindowStart?: string | null;
     deliveryWindowEnd?: string | null;
+    phone?: string | null;
   } | null;
   customerAddress?: {
     line1: string;

@@ -122,7 +122,7 @@ describe("Dashboard KPIs — unknown is never zero (REG-B1015)", () => {
     renderWithProviders(<DashboardPage />);
     expect(tile("Today's revenue")).toHaveTextContent("$1,234.50");
     expect(tile("Overdue invoices")).toHaveTextContent("7");
-    expect(tile("Scheduled routes")).toHaveTextContent("3");
+    expect(tile("Active routes")).toHaveTextContent("3");
     expect(tile("Low stock items")).toHaveTextContent("9");
   });
 
@@ -133,7 +133,7 @@ describe("Dashboard KPIs — unknown is never zero (REG-B1015)", () => {
       "Today's revenue",
       "Overdue invoices",
       "Active orders",
-      "Scheduled routes",
+      "Active routes",
       "Active drivers",
       "Low stock items",
     ]) {
@@ -226,7 +226,7 @@ describe("Dashboard KPIs — unknown is never zero (REG-B1015)", () => {
       "Today's revenue",
       "Overdue invoices",
       "Active orders",
-      "Scheduled routes",
+      "Active routes",
       "Active drivers",
       "Low stock items",
     ]) {

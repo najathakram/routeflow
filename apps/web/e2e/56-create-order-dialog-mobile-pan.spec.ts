@@ -33,6 +33,7 @@
  */
 import { test, expect, type Page } from "@playwright/test";
 import { findViewportOverflow } from "./helpers/overflow";
+import { HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { applyIosDateInputAdjustment } from "./helpers/ios-date-input";
 import { setTenantCookie } from "./helpers/auth";
 
@@ -312,6 +313,7 @@ async function typeDateAndAssertNoPan(page: Page, label: string) {
 
 for (const vp of V2_VIEWPORTS) {
   test.describe(`#2080 v2 — long name + focused date — ${vp.label}px`, () => {
+    test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
     test.use({ viewport: { width: vp.width, height: vp.height } });
 
     test(`create: no sideways pan while typing a date (${vp.label}px)`, async ({ page }) => {

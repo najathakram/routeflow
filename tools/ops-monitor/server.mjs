@@ -998,7 +998,9 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
             env,
             lockHeld: true,
             sources: withMergedDeploys(collector.sources, mergeDeploys),
+            lookup: (n) => collector.lookupPrs(n),
           });
+          if (res?.lookupError) say(`auto-status skipped: PR lookup failed: ${res.lookupError}`);
           const note = res?.capped ? `capped ${res.capped}` : "";
           if (note && note !== lastAutoNote)
             say(`auto-status capped: ${res.capped} left for the next pass`);

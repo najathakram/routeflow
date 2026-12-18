@@ -122,7 +122,7 @@ describe.each([
 });
 
 describe("bill-lock line (row 4)", () => {
-  const LINE = "This PO has a bill, so its lines and supplier are locked.";
+  const LINE = "This PO has a bill, so its lines, line notes and supplier are locked.";
   it("shows for a billed PO", () => {
     open(make({ id: "b1", billNumber: "BILL-1", status: "OPEN" }), true);
     expect(screen.getByText(LINE)).toBeInTheDocument();

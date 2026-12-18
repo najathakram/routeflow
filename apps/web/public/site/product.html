@@ -146,16 +146,17 @@
       <li class="pd-c"><h4>Repeat orders</h4><p>Save an order that repeats. Use it again next time.</p></li>
       <li class="pd-c"><h4>Box or piece</h4><p>Take orders in boxes, pieces, or both.</p><details class="pd-more"><summary>Read more <svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>Each product has one record. A piece costs its share of the box price. Extra pieces roll into boxes.</p></details></li>
       <li class="pd-c"><h4>Price levels</h4><p>Put a group of stores on a price level. Their orders use that price.</p></li>
-      <li class="pd-c"><h4>A store’s own price</h4><p>Set a price for just one store.</p></li>
+      <li class="pd-c"><h4>A store’s own price level</h4><p>Put a store on its own price level, for every product or just one.</p></li>
       <li class="pd-c"><h4>Last price</h4><p>See what a store paid last time. Use that price again.</p></li>
-      <li class="pd-c"><h4>Promotions</h4><p>Run a promotion. New orders use its price.</p><details class="pd-more"><summary>Read more <svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>Set a start date and an end date. Take a percent off, or a dollar amount off.</p></details></li>
+      <li class="pd-c"><h4>Promotions</h4><p>Run a promotion. Orders your stores place online use its price.</p><details class="pd-more"><summary>Read more <svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>Set a start date and an end date. Take a percent off, or a dollar amount off.</p></details></li>
       <li class="pd-c"><h4>Estimates</h4><p>Send an estimate first. Turn it into an invoice.</p></li>
     </ul>
-    <figure class="pd-s uc-card reveal" role="img" aria-label="Illustration with sample data: an order for Corner Market, with boxes and pieces. Total $111.00.">
+    <figure class="pd-s uc-card reveal" role="img" aria-label="Illustration with sample data: an order for Corner Market, with columns for product, quantity in boxes and pieces, unit price and line total. Total $111.00.">
       <div class="rfw-hd"><div class="rfw-id"><b>ORD-01042</b><span>Corner Market</span></div><span class="rfw-pill rfw-pill--info">Confirmed</span></div>
-      <div class="rfw-row"><span class="n">Sparkling water 12-pack</span><span class="q">2 boxes + 6 pcs</span><span class="m">$45.00</span></div>
-      <div class="rfw-row"><span class="n">Spring water 24-pack</span><span class="q">3 boxes</span><span class="m">$36.00</span></div>
-      <div class="rfw-row"><span class="n">Mixed nuts 20-pack</span><span class="q">1 box</span><span class="m">$30.00</span></div>
+      <div class="rfw-row g4"><span class="n q">Product</span><span class="q">Qty</span><span class="q">Unit price</span><span class="m q">Line total</span></div>
+      <div class="rfw-row g4"><span class="n">Sparkling water 12-pack</span><span class="q">2 boxes + 6 pcs</span><span class="q">$18.00</span><span class="m">$45.00</span></div>
+      <div class="rfw-row g4"><span class="n">Spring water 24-pack</span><span class="q">3 boxes</span><span class="q">$12.00</span><span class="m">$36.00</span></div>
+      <div class="rfw-row g4"><span class="n">Mixed nuts 20-pack</span><span class="q">1 box</span><span class="q">$30.00</span><span class="m">$30.00</span></div>
       <div class="rfw-row t"><span class="n">Total</span><span class="m">$111.00</span></div>
       <p class="pd-sl">Sample</p>
     </figure>
@@ -169,11 +170,11 @@
       <li class="pd-c"><h4>Their orders</h4><p>Each store sees where its order is.</p></li>
       <li class="pd-c"><h4>Their regular order</h4><p>Set up an order a store repeats. The store reorders it from its own page.</p></li>
     </ul>
-    <figure class="pd-s uc-card reveal" role="img" aria-label="Illustration with sample data: three products with the prices one store sees.">
-      <div class="rfw-hd"><div class="rfw-id"><b>Shop</b><span>Corner Market’s prices</span></div></div>
-      <div class="rfw-row"><span class="n">Sparkling water 12-pack</span><span class="m">$18.00 a box</span></div>
-      <div class="rfw-row"><span class="n">Spring water 24-pack</span><span class="m">$12.00 a box</span></div>
-      <div class="rfw-row"><span class="n">Mixed nuts 20-pack</span><span class="m">$30.00 a box</span></div>
+    <figure class="pd-s uc-card reveal" role="img" aria-label="Illustration with sample data: the Shop page with three products. Each shows its price and the box size, for example per box, 12 pieces.">
+      <div class="rfw-hd"><div class="rfw-id"><b>Shop</b><span>Corner Market</span></div></div>
+      <div class="rfw-row"><span class="n">Sparkling water 12-pack<br><span class="q">per box (12 pieces)</span></span><span class="m">$18.00</span></div>
+      <div class="rfw-row"><span class="n">Spring water 24-pack<br><span class="q">per box (24 pieces)</span></span><span class="m">$12.00</span></div>
+      <div class="rfw-row"><span class="n">Mixed nuts 20-pack<br><span class="q">per box (20 pieces)</span></span><span class="m">$30.00</span></div>
       <p class="pd-sl">Sample</p>
     </figure>
   </article>
@@ -187,7 +188,7 @@
       <li class="pd-c"><h4>Credit notes</h4><p>Give a store a credit in writing.</p></li>
       <li class="pd-c"><h4>Repeat invoices</h4><p>Repeat an invoice on a schedule.</p></li>
       <li class="pd-c"><h4>Credit limits</h4><p>Set a limit for each store. {{brand:name}} stops a change to an order that takes the store over it.</p></li>
-      <li class="pd-c"><h4>Who’s late</h4><p>See what’s owed by days late: 1 to 15, 16 to 30, 31 to 45, or more than 45.</p></li>
+      <li class="pd-c"><h4>Who’s late</h4><p>See what’s owed by how many days late, in 30-day steps. You can choose 15-day steps.</p></li>
       <li class="pd-c"><h4>Statements</h4><p>Email a store its statement, or save it as a PDF.</p></li>
       <li class="pd-c"><h4>Reminders</h4><p>Remind a store about an invoice it hasn’t paid.</p><details class="pd-more"><summary>Read more <svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>You send each reminder yourself, one invoice at a time.</p></details></li>
       <li class="pd-c"><h4>Checks</h4><p>Follow each check: recorded, deposited, cleared, or bounced.</p><details class="pd-more"><summary>Read more <svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>If a check bounces, the payment is voided and the invoice opens again. For a post-dated check, enter the day the money reaches your bank.</p></details></li>
@@ -249,11 +250,12 @@
       <li class="pd-c"><h4>Reports</h4><p>Sales, money owed, profit and loss, and cash flow.</p></li>
       <li class="pd-c"><h4>Analytics</h4><p>Margin, dead stock, and days to get paid.</p></li>
     </ul>
-    <figure class="pd-s uc-card reveal" role="img" aria-label="Illustration with sample data: a profit and loss report for October. Net profit $5,650.00.">
+    <figure class="pd-s uc-card reveal" role="img" aria-label="Illustration with sample data: a profit and loss report for October. Revenue, cost of goods sold, gross profit $12,050.00, total operating expenses, and net profit $5,650.00.">
       <div class="rfw-hd"><div class="rfw-id"><b>Profit &amp; loss</b><span>October</span></div></div>
       <div class="rfw-row"><span class="n">Revenue</span><span class="m">$48,200.00</span></div>
       <div class="rfw-row"><span class="n">Cost of Goods Sold</span><span class="m">$36,150.00</span></div>
-      <div class="rfw-row"><span class="n">Operating Expenses</span><span class="m">$6,400.00</span></div>
+      <div class="rfw-row"><span class="n">Gross Profit</span><span class="m">$12,050.00</span></div>
+      <div class="rfw-row"><span class="n">Total Operating Expenses</span><span class="m">$6,400.00</span></div>
       <div class="rfw-row t"><span class="n">Net Profit</span><span class="m">$5,650.00</span></div>
       <p class="pd-sl">Sample</p>
     </figure>
@@ -317,7 +319,7 @@
       <thead><tr><th scope="col">Step</th><th scope="col">What happens</th><th scope="col">The rule</th></tr></thead>
       <tbody>
         <tr><th scope="row">Estimate</th><td>You send it. It turns into an invoice.</td><td>You can skip this step.</td></tr>
-        <tr><th scope="row">Order</th><td>Staff enter it, or the store orders online.</td><td>Extra pieces roll into boxes. The price comes from the store’s level or its own price.</td></tr>
+        <tr><th scope="row">Order</th><td>Staff enter it, or the store orders online.</td><td>Extra pieces roll into boxes. The price comes from the store’s price level.</td></tr>
         <tr><th scope="row">Invoice</th><td>It starts as a draft, built from the order.</td><td>It can’t be sent or edited until the order is delivered. Edit the order instead.</td></tr>
         <tr><th scope="row">Delivery</th><td>If you deliver, drivers start, finish, or skip each stop.</td><td>An order on a run is delivered when its stop is completed, unless the store refused all of it. That unlocks its invoice.</td></tr>
         <tr><th scope="row">Payment</th><td>You record the amount and how it was paid.</td><td>You see who has paid and who still owes you.</td></tr>

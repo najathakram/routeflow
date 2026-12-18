@@ -38,9 +38,11 @@
 - `apps/web/app/(dashboard)/customers/[id]/CustomerInvoiceUnitControl.tsx`: `CustomerInvoiceUnitControl({…})`
 - `apps/web/app/(dashboard)/customers/[id]/StandingOrderModal.tsx`: `interface StandingOrderModalProps`, `StandingOrderModal({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/AssignedRoutesCard.tsx`: `AssignedRoutesCard({…})`
+- `apps/web/app/(dashboard)/customers/[id]/_components/BounceAdvanceAction.tsx`: `AdvanceRowActions({…})`, `BounceAdvanceAction({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerInvoiceHistory.tsx`: `CustomerInvoiceHistory({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx`: `CustomerMoneyOverview({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerToCollectChip.tsx`: `CustomerToCollectChip({…})`
+- `apps/web/app/(dashboard)/customers/[id]/_components/FormFieldLabel.tsx`: `FormFieldLabel({…})`
 - `apps/web/app/(dashboard)/customers/[id]/credit-limit-panel.tsx`: `interface CreditLimitPanelProps`, `CreditLimitPanel({…})`
 - `apps/web/app/(dashboard)/customers/[id]/customer-header-actions.tsx`: `CustomerHeaderActions({…})`
 - `apps/web/app/(dashboard)/customers/[id]/customer-oversell-override.tsx`: `OVERRIDE_COPY`, `CustomerOversellOverride({…})`
@@ -56,7 +58,6 @@
 - `apps/web/app/(dashboard)/customers/_components/CustomersMoreMenu.tsx`: `CustomersMoreMenu({…})`
 - `apps/web/app/(dashboard)/customers/_components/authorizations-expiry.logic.ts`: `renderLicenceExpiry(expiresAt?)`
 - `apps/web/app/(dashboard)/customers/_components/walk-in-protection.tsx`: `WALK_IN_PROTECTED_COPY`, `STATUS_CYCLE`, `type CustomerStatus`, `AccountStatusControls({…})`
-- `apps/web/app/(dashboard)/customers/create/page.tsx`: `CustomerCreatePage()`
 - `apps/web/app/(dashboard)/customers/page.tsx`: `CustomersPage()`
 - `apps/web/app/(dashboard)/dashboard/FirstRunCard.tsx`: `firstRunErrorLine(error)`, `FirstRunCard({…})`
 - `apps/web/app/(dashboard)/dashboard/GetTheAppStrip.tsx`: `GET_THE_APP_DISMISSED_KEY`, `GetTheAppStrip({…})`
@@ -117,8 +118,6 @@
 - `apps/web/app/(dashboard)/finance/dashboard/_components/ar-rank-cards.tsx`: `ArDeliveredLine({…})`, `ArRankCards({…})`
 - `apps/web/app/(dashboard)/finance/dashboard/page.tsx`: `FinanceDashboardPage()`
 - `apps/web/app/(dashboard)/finance/expenses/new/page.tsx`: `NewExpensePage()`
-- `apps/web/app/(dashboard)/finance/expenses/page.tsx`: `LegacyExpensesHubRedirect({…})`
-- `apps/web/app/(dashboard)/finance/page.tsx`: `FinancePage()`
 - `apps/web/app/(dashboard)/finance/payment-requests/page.tsx`: `PaymentRequestsPage()`
 - `apps/web/app/(dashboard)/finance/payments/[id]/page.tsx`: `PaymentDetailPage()`
 - `apps/web/app/(dashboard)/finance/payments/page.tsx`: `FinancePaymentsPage()`
@@ -154,7 +153,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/inventory-tabs.ts`: `type InventoryTab`, `PURCHASE_ORDERS_HREF`, `INVENTORY_TABS`, `resolveInventoryTab(params)`, `inventoryTabHref(value)`
 - `apps/web/app/(dashboard)/inventory/_components/modal-panel.ts`: `MODAL_PANEL`, `MODAL_FORM`, `MODAL_BODY`, `MODAL_FOOTER`
 - `apps/web/app/(dashboard)/inventory/_components/po-scan-lines.ts`: `interface CatalogMeta`, `catalogMetaById(rows)`, `interface POProductRow`, `rowsCarryCatalogMeta(rows)`, `rowMetaById(rows)`, `interface POSelectProduct`, `poSelectOptions(products, meta)`, `addEntryUnit(lines, product, unitsPerBox, level?, makeLine)`, `poScanCue(r)`
-- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-edit.ts`: `MIN_QTY`, `MAX_QTY`, `MAX_COST`, `interface EditLine`, `emptyEditLine()`, `toEditLine(item, livePack)`, `validateEditLines(lines, unitsPerBoxFor)`, `buildUpdateItems(lines, unitsPerBoxFor)`, `linesChanged(po, items)`, `interface BulkResult`, `bulkSetQuantity(lines, picked, qty, unitsPerBoxFor)`, `costInRange(n)`, `bulkSetCost(lines, picked, cost)`, `bulkChangeCost(lines, picked, percent)`, `bulkRemove(lines, picked)`, `isReceived(po)`, `isEditable(po)`, `explainEditError(err)`
+- `apps/web/app/(dashboard)/inventory/_components/purchase-orders-edit.ts`: `MIN_QTY`, `MAX_QTY`, `MAX_COST`, `interface EditLine`, `emptyEditLine()`, `toEditLine(item, livePack)`, `validateEditLines(lines, unitsPerBoxFor)`, `buildUpdateItems(lines, unitsPerBoxFor)`, `lineNotesOf(po, lines)`, `linesChanged(po, items)`, `interface BulkResult`, `bulkSetQuantity(lines, picked, qty, unitsPerBoxFor)`, `costInRange(n)`, `bulkSetCost(lines, picked, cost)`, `bulkChangeCost(lines, picked, percent)`, `bulkRemove(lines, picked)`, `isReceived(po)`, `isEditable(po)`, `explainEditError(err)`
 - `apps/web/app/(dashboard)/inventory/_components/purchase-orders-shared.ts`: `interface Supplier`, `type POStatus`, `interface POItem`, `interface PurchaseOrder`, `interface POLineItem`, `emptyPOLine()`, `interface POLineResolved`, `resolvePOLineAmounts(line, unitsPerBox)`, `{linePack}`, `resolveStoredPOLineAmounts(item, livePack)`, `resolvePOLine(line, unitsPerBox)`, `toCreateItem(line, unitsPerBox)`, `onHandOf(v)`, `onHandLabel(raw, livePack)`, `poLineName(item, catalogName?)`, `costlessLineIndexes(lines, packFor)`, `costlessLineMessage(index)`, `outstandingQty(item)`, `sayQty(n, unitsPerBox)`, `overReceiptMessage(qty, item, unitsPerBox)`
 - `apps/web/app/(dashboard)/inventory/_components/stock-kpis.ts`: `stockKpis(rows)`, `visibleStockRows(rows, showInactive)`
 - `apps/web/app/(dashboard)/inventory/_components/use-inventory-tab.ts`: `useInventoryTab()`
@@ -202,10 +201,10 @@
 - `apps/web/app/(dashboard)/invoices/_components/InvoiceLineAids.tsx`: `useInvoiceLineSummary(customerId, items)`, `interface InvoiceHistoryLine`, `formatLastDay`, `interface InvoiceSummaryState`, `interface InvoiceStartedLine`, `InvoiceLineAids({…})`, `InvoiceLineCost({…})`, `StruckRegularPrice({…})`, `SaleReasonInput({…})`
 - `apps/web/app/(dashboard)/invoices/_components/invoice-line-start.tsx`: `interface StartedFrom`, `pickStart(startFor, customerId, i)`, `startedView(item)`, `useInvoiceLineStock(items, customerId)`, `useInvoiceLineStart(items, customerId)`
 - `apps/web/app/(dashboard)/invoices/_components/useLastGivenStart.ts`: `interface InvoiceStartInput`, `interface InvoiceStart`, `useLastGivenStart(o)`
-- `apps/web/app/(dashboard)/invoices/create/page.tsx`: `InvoiceCreatePage()`
 - `apps/web/app/(dashboard)/invoices/follow-up-answer.tsx`: `MAX_MATCH_CANDIDATES`, `interface AnswerTarget`, `FollowUpAnswer({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-collector.tsx`: `useCollectors()`, `CollectorFilter({…})`, `CollectorPicker({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-dispute.tsx`: `DisputeLine({…})`, `FollowUpDispute({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-log-contact.tsx`: `FollowUpLogContact({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-promise.tsx`: `PromiseLine({…})`, `FollowUpPromise({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `FollowUpView({…})`
 - `apps/web/app/(dashboard)/invoices/invoice-list-balance.ts`: `resolveInvoiceListBalance(inv)`, `isInvoiceOverdue(inv)`, `resolveInvoiceListBalanceTone(inv)`
@@ -258,6 +257,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/EditScanBar.tsx`: `EditScanBar({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/EditTaxLabel.tsx`: `EditTaxLabel({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/FulfillPathMoveConfirm.tsx`: `FulfillPathMoveConfirm({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/HeaderInvoiceButton.tsx`: `HeaderInvoiceButton({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicedEditNotice.tsx`: `interface InvoicedEditNoticeInvoice`, `liveInvoices(invoices?)`, `InvoicedEditNotice({…})`, `EditItemsLockedNote({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/InvoicesNeedReviewBadge.tsx`: `newestDraftId(invoices?)`, `flaggedAtStopLine(review?)`, `InvoicesNeedReviewBadge({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/OrderDateLine.tsx`: `OrderDateHeader(props)`, `OrderDateRow(props)`
@@ -491,7 +491,6 @@
 - `apps/web/app/(dashboard)/products/_components/QuickEditCell.tsx`: `interface EditRecord`, `type CellEdit`, `QuickEditCell`
 - `apps/web/app/(dashboard)/products/_components/SectionEditCell.tsx`: `SectionEditCell({…})`
 - `apps/web/app/(dashboard)/products/_components/product-status.tsx`: `type ProductStatus`, `type ProductStockFilter`, `getProductStatus(p)`, `getDetailStockStatus(currentStock, isActive, kind?, reorderPoint?)`, `initialStockFilter(lowStockParam)`, `STATUS_CHIP_CLASS`, `STOCK_FILTER_CHIPS`, `stockFilterParams(filter)`, `stockCountLabel(currentStock)`, `ProductStatusBadge({…})`
-- `apps/web/app/(dashboard)/products/create/page.tsx`: `ProductCreatePage()`
 - `apps/web/app/(dashboard)/products/page.tsx`: `ProductsPage()`
 - `apps/web/app/(dashboard)/promotions/page.tsx`: `PromotionsPage()`
 - `apps/web/app/(dashboard)/purchase-orders/ScanPoButton.tsx`: `ScanPoButton({…})`
@@ -523,6 +522,7 @@
 - `apps/web/app/(dashboard)/returns/page.tsx`: `ReturnsPage()`
 - `apps/web/app/(dashboard)/routes/[id]/MovedFromLine.tsx`: `movedFromText(m)`, `MovedFromLine({…})`
 - `apps/web/app/(dashboard)/routes/[id]/RouteMap.tsx`: `{VariantOverlay}`, `interface RouteMapProps`, `RouteMap({…})`
+- `apps/web/app/(dashboard)/routes/[id]/dispatch/_components/RequiredStopCard.tsx`: `RequiredStopCard({…})`
 - `apps/web/app/(dashboard)/routes/[id]/dispatch/page.tsx`: `DispatchPage()`
 - `apps/web/app/(dashboard)/routes/[id]/page.tsx`: `RouteRunDetailPage()`
 - `apps/web/app/(dashboard)/routes/[id]/stop-completion-line.ts`: `stopCompletionLine(stop)`
@@ -535,14 +535,12 @@
 - `apps/web/app/(dashboard)/routes/create/page.tsx`: `interface StopEntry`, `interface CustomerForMap`, `CreateRoutePage()`
 - `apps/web/app/(dashboard)/routes/create/start-point-hint.ts`: `type StartPointHint`, `startPointHint(args)`
 - `apps/web/app/(dashboard)/routes/my-runs/RunSettleFooter.tsx`: `RunSettleFooter({…})`
-- `apps/web/app/(dashboard)/routes/my-runs/StopSheet.tsx`: `interface StopSheetProps`, `StopSheet({…})`
+- `apps/web/app/(dashboard)/routes/my-runs/StopSheet.tsx`: `stopMapsUrl(stop)`, `interface StopSheetProps`, `StopSheet({…})`
 - `apps/web/app/(dashboard)/routes/my-runs/page.tsx`: `MyRunsPage()`
 - `apps/web/app/(dashboard)/routes/my-runs/run-lifecycle.ts`: `finishRouteBlocker(run, stops)`, `finishedRunView(run, stopId)`
 - `apps/web/app/(dashboard)/routes/page.tsx`: `RoutesPage()`
 - `apps/web/app/(dashboard)/routes/templates/[id]/TemplateRouteMap.tsx`: `interface VariantOverlay`, `EncodedPolylineLayer({…})`, `interface TemplateRouteMapProps`, `TemplateRouteMap({…})`
 - `apps/web/app/(dashboard)/routes/templates/[id]/page.tsx`: `RouteTemplateDetailPage()`
-- `apps/web/app/(dashboard)/routes/trips/new/page.tsx`: `LegacyTripBuilderRedirect()`
-- `apps/web/app/(dashboard)/routes/trips/page.tsx`: `LegacyTripsListRedirect()`
 - `apps/web/app/(dashboard)/sales-agents/[id]/page.tsx`: `SalesAgentDetailPage()`
 - `apps/web/app/(dashboard)/sales-agents/_components/AgentFormModal.tsx`: `interface AgentFormModalProps`, `AgentFormModal({…})`
 - `apps/web/app/(dashboard)/sales-agents/_components/AssignCustomersModal.tsx`: `interface AssignCustomersModalProps`, `AssignCustomersModal({…})`
@@ -569,10 +567,12 @@
 - `apps/web/app/(dashboard)/settings/_components/NeedsAttention.tsx`: `NeedsAttention({…})`
 - `apps/web/app/(dashboard)/settings/_components/NotificationRulesCard.tsx`: `NotificationRulesCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/NotificationsSettingsTab.tsx`: `NotificationsSettingsTab()`
+- `apps/web/app/(dashboard)/settings/_components/OperatorPermissionsDialog.tsx`: `OperatorPermissionsDialog({…})`
 - `apps/web/app/(dashboard)/settings/_components/PackingSlipCard.tsx`: `PACKING_SLIP_COPY`, `PackingSlipCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/PaymentMethodsCard.tsx`: `PAYMENT_METHODS_COPY`, `PaymentMethodsCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/RailBoundary.tsx`: `RailBoundary`
 - `apps/web/app/(dashboard)/settings/_components/RegulatedSettingsTab.tsx`: `RegulatedSettingsTab()`
+- `apps/web/app/(dashboard)/settings/_components/RoleBadge.tsx`: `RoleBadge({…})`
 - `apps/web/app/(dashboard)/settings/_components/RouteDefaultsCard.tsx`: `RouteDefaultsCard()`
 - `apps/web/app/(dashboard)/settings/_components/SendingDomainCard.tsx`: `SendingDomainCard()`
 - `apps/web/app/(dashboard)/settings/_components/SettingsCardLoadState.tsx`: `SettingsCardLoadState({…})`
@@ -585,6 +585,7 @@
 - `apps/web/app/(dashboard)/settings/_components/StatementGroupingCard.tsx`: `STATEMENT_GROUPING_COPY`, `SAVED_TOAST`, `StatementGroupingCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/StripeConnectCard.tsx`: `StripeConnectCard()`
 - `apps/web/app/(dashboard)/settings/_components/UndoLastNavChange.tsx`: `NAV_CHANGED_COPY`, `NAV_BUSY_COPY`, `navWriteErrorLine(err, fallback)`, `UndoLastNavChange({…})`
+- `apps/web/app/(dashboard)/settings/_components/UserRowActions.tsx`: `UserRowActions({…})`
 - `apps/web/app/(dashboard)/settings/_components/invoice-template-draft.ts`: `type TemplateValues`, `savedValues(sections, invoice, settings)`, `switchChecked(c, stored)`, `switchStored(c, checked)`, `editedFields(saved, edits)`, `interface PatchBodies`, `toPatchBodies(sections, saved, edits)`
 - `apps/web/app/(dashboard)/settings/_components/settings-groups.ts`: `type GroupMeta`, `GROUP_META`, `GROUP_TITLES`, `ROW_ICONS`, `entryCrumb(e)`, `CHIPS`
 - `apps/web/app/(dashboard)/settings/_components/settings-index.ts`: `type IndexEntry`, `buildIndex(o)`, `normalize(s)`, `searchIndex(q, entries)`, `GROUP_ROWS`, `listGroup(entries, key, o)`, `rowHref(e)`, `searchSettings(q, entries)`, `splitHighlight(label, q)`, `activeEntryIds(entries, loc)`

@@ -101,6 +101,18 @@ describe("customers/[id] Advance payments history (B1397)", () => {
     seedSession(null);
   });
 
+  it("W-1649 beta: every field of the Record advance payment modal is found by its label", async () => {
+    seedSession("TENANT_ADMIN");
+    renderWithProviders(<CustomerDetailPage />);
+    await screen.findByText(/REF-300/);
+    fireEvent.click(screen.getByRole("button", { name: "Record advance payment" }));
+    expect(await screen.findByLabelText("Payment Method")).toBeInstanceOf(HTMLSelectElement);
+    expect(screen.getByLabelText("Amount ($)")).toBeInstanceOf(HTMLInputElement);
+    expect(screen.getByLabelText("Reference # (optional)")).toBeInstanceOf(HTMLInputElement);
+    expect(screen.getByLabelText("Notes (optional)")).toBeInstanceOf(HTMLTextAreaElement);
+    seedSession(null);
+  });
+
   it("lists both unavailable advances, each with its own reason, once", async () => {
     renderWithProviders(<CustomerDetailPage />);
     const row = (await screen.findByText(/REF-200/)).closest("li") as HTMLElement;

@@ -12,7 +12,7 @@
 
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { setTenantCookie } from "./helpers/auth";
-import { TENANT_SLUG } from "./helpers/constants";
+import { TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { apiBase, operatorAccessToken } from "./helpers/api";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "https://routeflowweb-production.up.railway.app";
@@ -405,6 +405,7 @@ test.describe("Operator — Orders list delivery date-range filter, mobile (B506
 // ─── BUG-A (A6): a double click on Create Order writes ONE order ───────────────────────────────
 
 test.describe("Operator — Create Order double click (BUG-A)", () => {
+  test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
   for (const [label, size] of [
     ["1440", { width: 1440, height: 900 }],
     ["768", { width: 768, height: 1024 }],

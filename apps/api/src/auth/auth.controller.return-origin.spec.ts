@@ -160,6 +160,11 @@ describe("AuthController — B825 resolveReturnOrigin allow-list", () => {
     it("an unparseable configured MOBILE_WEB_URL falls back to the raw value rather than crashing boot", () => {
       expect(() => buildController({}, { MOBILE_WEB_URL: "not a url" })).not.toThrow();
     });
+
+    it("#1773: an unparseable configured MOBILE_WEB_URL is dropped, never matched as an allowed origin", () => {
+      const { controller } = buildController({}, { MOBILE_WEB_URL: "not a url" });
+      expect((controller as any).resolveReturnOrigin("not a url")).toBe(WEB_URL);
+    });
   });
 
   describe("GET /auth/google — mints the resolved return_origin into the signed state", () => {

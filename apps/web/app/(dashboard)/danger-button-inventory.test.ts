@@ -15,6 +15,11 @@ const PINS: Array<[file: string, dialogConfirms: number, which: string]> = [
     7,
     'delete price override, suspend/deactivate (:4021, ternary form: variant={x ? "danger" : "secondary"}, the dialog confirm), delete standing order, delete contact, decline request, delete customer, disconnect portal',
   ],
+  [
+    "customers/[id]/_components/BounceAdvanceAction.tsx",
+    1,
+    "the bounce dialog's own confirm (W-1649)",
+  ],
   ["credit-notes/[id]/page.tsx", 0, "none"],
   ["estimates/[id]/page.tsx", 2, "the void and decline dialogs' own confirms"],
   ["finance/commissions/[id]/page.tsx", 1, "void statement dialog"],

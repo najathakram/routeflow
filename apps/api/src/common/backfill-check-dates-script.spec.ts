@@ -247,7 +247,7 @@ describe("backfill-check-dates.mjs CLI contract", () => {
     expect(combined).not.toMatch(/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|getaddrinfo/i);
   });
 
-  it("REG-PR1-CHK19: --tenant-id scopes both the scan and the write (L-129 — a spec/rehearsal must never run unscoped)", () => {
+  it("REG-PR1-CHK19: --tenant-id scopes both the scan and the write (L-234 — a spec/rehearsal must never run unscoped)", () => {
     const code = require("fs").readFileSync(CLI, "utf8");
     const occurrences = code.match(/\.\.\.\(tenantId \? \{ tenantId \} : \{\}\)/g) ?? [];
     expect(occurrences.length).toBe(2);

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { screen, renderWithProviders } from "@/test-utils/render";
+import { screen, renderWithProviders, fireEvent } from "@/test-utils/render";
 import { seedSession } from "@/test-utils/session";
 import InvoiceDetailPage from "./page";
 
@@ -10,6 +10,13 @@ import InvoiceDetailPage from "./page";
  */
 
 let mockInvoice: Record<string, unknown>;
+const mockSend = jest.fn();
+const mockToast = jest.fn();
+
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: mockToast }),
+}));
 
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
@@ -35,6 +42,7 @@ jest.mock("@/lib/api/invoices", () => {
   return {
     ...actual,
     ...hooks,
+    useSendInvoiceReminder: () => ({ ...idle(), mutate: mockSend }),
     useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
   };
 });
@@ -103,5 +111,32 @@ describe("InvoiceDetailPage — Send Reminder gate (R4)", () => {
     expect(
       screen.queryByRole("button", { name: /send reminder/i, hidden: true }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("InvoiceDetailPage — reminder not recorded as a contact (W-1493 PR-2)", () => {
+  const NOT_RECORDED = "It wasn't recorded as a contact. No need to send it again.";
+  const sendWith = (res: Record<string, unknown>) => {
+    mockInvoice = invoice("OVERDUE", "30.00", "30.00");
+    mockSend.mockClear();
+    mockToast.mockClear();
+    renderWithProviders(<InvoiceDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /send reminder/i }));
+    mockSend.mock.calls[0][1].onSuccess({ success: true, sentTo: "ap@acme.test", ...res });
+    return mockToast.mock.calls[0][0] as { description: string };
+  };
+
+  it("the plain send says it was not recorded", () => {
+    expect(sendWith({ contactLogFailed: true }).description).toContain(NOT_RECORDED);
+  });
+
+  it("the fallback-mailer send says it too", () => {
+    const toast = sendWith({ warning: "smtp down", contactLogFailed: true });
+    expect(toast.description).toContain("smtp down");
+    expect(toast.description).toContain(NOT_RECORDED);
+  });
+
+  it("the fallback-mailer send without the failure stays silent about it", () => {
+    expect(sendWith({ warning: "smtp down" }).description).not.toContain(NOT_RECORDED);
   });
 });

@@ -15,7 +15,7 @@ import {
 } from "./purchase-orders-edit";
 import { PurchaseOrderBulkBar, type CostKind } from "./PurchaseOrderBulkBar";
 import { billLineUnit, unitWords } from "@routeflow/pricing";
-import type { StockPositionItem } from "@routeflow/types";
+import { PO_LINE_NOTE_MAX, type StockPositionItem } from "@routeflow/types";
 import { POLineStock } from "./POLineStock";
 import { gridCell, useGridNav } from "@/lib/use-grid-nav";
 
@@ -233,7 +233,9 @@ export function PurchaseOrderLinesTable({
                     aria-label="Product"
                     value={line.productId}
                     disabled={locked || keepsProduct}
-                    onChange={(e) => updateLine(i, { productId: e.target.value, packSize: null })}
+                    onChange={(e) =>
+                      updateLine(i, { productId: e.target.value, packSize: null, note: undefined })
+                    }
                     className={inputCls}
                   >
                     <option value="">Select…</option>
@@ -359,6 +361,47 @@ export function PurchaseOrderLinesTable({
                       </button>
                     )}
                   </div>
+                </div>
+                <div role="cell" className="col-span-full min-w-0">
+                  {!line.id ? null : line.note === undefined ? (
+                    <button
+                      type="button"
+                      onClick={() => updateLine(i, { note: "" })}
+                      aria-label={`Add note to line ${i + 1}`}
+                      className="rounded px-1 py-0.5 text-xs text-brand-600 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      Add note
+                    </button>
+                  ) : (
+                    <>
+                      <label
+                        htmlFor={`po-line-note-${i}`}
+                        className="mb-0.5 block text-[11px] font-medium text-navy/60"
+                      >
+                        Internal note
+                      </label>
+                      <input
+                        id={`po-line-note-${i}`}
+                        type="text"
+                        autoFocus={line.note === ""}
+                        maxLength={PO_LINE_NOTE_MAX}
+                        aria-label={`Internal note for line ${i + 1}`}
+                        aria-describedby={`po-line-note-hint-${i}`}
+                        placeholder="For your team, e.g. check dates on arrival"
+                        value={line.note}
+                        onChange={(e) => updateLine(i, { note: e.target.value })}
+                        className={inputCls}
+                      />
+                      <p id={`po-line-note-hint-${i}`} className="mt-0.5 text-[10px] text-navy/50">
+                        Not printed on the PO sent to the supplier.
+                      </p>
+                      {line.note.length >= 450 && (
+                        <p className="text-right text-[10px] text-navy/50">
+                          {line.note.length}/{PO_LINE_NOTE_MAX}
+                        </p>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
             );

@@ -1,9 +1,29 @@
+// B1549: an in-process stand-in for the cross-replica advisory lock (try = refuse while held), so two sends can race here.
+const mockHeld = new Set<string>();
+let mockLockFailure: Error | null = null;
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (opts: { family: string; key: string }, fn: () => Promise<unknown>) => {
+    if (mockLockFailure) throw mockLockFailure;
+    const k = `${opts.family}:${opts.key}`;
+    if (mockHeld.has(k)) return { acquired: false };
+    mockHeld.add(k);
+    try {
+      return { acquired: true, value: await fn() };
+    } finally {
+      mockHeld.delete(k);
+    }
+  },
+}));
+
 import {
   BadRequestException,
+  ConflictException,
   NotFoundException,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { LockUnavailableError } from "../common/db-locks";
 import {
   buildPurchaseOrderEmail,
   sendPurchaseOrderEmail,
@@ -263,5 +283,50 @@ describe("sendPurchaseOrderEmail: a delivered email is never sent twice (W-1477 
     const e = await refusal(sendPurchaseOrderEmail(deps, "po-1"));
     expect(e).toBeInstanceOf(BadRequestException);
     expect(e.message).toBe("Only DRAFT purchase orders can be sent");
+  });
+});
+
+describe("sendPurchaseOrderEmail: the po-send lock (B1549)", () => {
+  afterEach(() => {
+    mockLockFailure = null;
+    mockHeld.clear();
+  });
+
+  it("two parallel sends email once, and the second is a coded 409", async () => {
+    const { deps } = setup();
+    let release!: () => void;
+    deps.emailService.send.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ delivered: true, transport: "smtp" });
+        }),
+    );
+    const first = sendPurchaseOrderEmail(deps, "po-1");
+    const second = await refusal(sendPurchaseOrderEmail(deps, "po-1"));
+    expect(second).toBeInstanceOf(ConflictException);
+    expect(second.getResponse().code).toBe(API_ERROR_CODES.PO_SEND_IN_PROGRESS);
+    // let the first send reach the email, then finish it
+    await new Promise((r) => setImmediate(r));
+    release();
+    await first;
+    expect(deps.emailService.send).toHaveBeenCalledTimes(1);
+    expect(mockHeld.size).toBe(0);
+  });
+
+  it("a lost lock connection is a coded 503 and nothing is sent", async () => {
+    const { deps } = setup();
+    mockLockFailure = new LockUnavailableError(new Error("pool exhausted"));
+    const e = await refusal(sendPurchaseOrderEmail(deps, "po-1"));
+    expect(e).toBeInstanceOf(ServiceUnavailableException);
+    expect(e.getResponse().code).toBe(API_ERROR_CODES.LOCK_UNAVAILABLE);
+    expect(deps.emailService.send).not.toHaveBeenCalled();
+  });
+
+  it("no tenant is refused before a lock key is built", async () => {
+    const { deps } = setup();
+    (deps.prisma as any).getTenantId = () => null;
+    const e = await refusal(sendPurchaseOrderEmail(deps, "po-1"));
+    expect(e).toBeInstanceOf(BadRequestException);
+    expect(deps.emailService.send).not.toHaveBeenCalled();
   });
 });

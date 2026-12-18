@@ -188,9 +188,11 @@ describeDb("contact log (W-1982), real Postgres", () => {
     await as(b.tenantId, () =>
       svc.logContact("u", { customerId: b.customerId, invoiceId: bInvoice, channel: "SMS" }),
     );
+    // W-1493 PR-3: a customer read carries lastContact; tenant B's contact reads as none (null) from tenant A.
     expect(await as(a.tenantId, () => svc.list({ customerId: b.customerId }))).toEqual({
       rows: [],
       hasMore: false,
+      lastContact: null,
     });
     expect(await as(a.tenantId, () => svc.list({ invoiceId: bInvoice }))).toEqual({
       rows: [],
@@ -220,6 +222,46 @@ describeDb("contact log (W-1982), real Postgres", () => {
     expect(p2.hasMore).toBe(false);
     const inv = await as(s.tenantId, () => svc.list({ invoiceId }));
     expect(inv.rows.map((r) => r.note)).toEqual(["three", "two", "one"]);
+  });
+
+  it("the contact list by customer carries each row's username and the customer's last contact; another tenant's user reads null", async () => {
+    const a = await seedTenant("byA");
+    const b = await seedTenant("byB");
+    const staff = (tenantId: string, label: string) =>
+      prisma.user.create({
+        data: {
+          email: `${label}-${randomUUID()}@example.invalid`,
+          username: `${label}-${randomUUID()}`,
+          role: "OPERATOR",
+          tenantId,
+        },
+      });
+    const pat = await staff(a.tenantId, "pat");
+    const bea = await staff(b.tenantId, "bea");
+    await as(a.tenantId, () =>
+      svc.logContact(pat.id, { customerId: a.customerId, channel: "EMAIL" }),
+    );
+    const mine = await as(a.tenantId, () => svc.list({ customerId: a.customerId }));
+    expect(mine.rows.map((r) => r.by)).toEqual([pat.username]);
+    expect(mine.lastContact).toMatchObject({ channel: "EMAIL", by: pat.username, byId: pat.id });
+    // A newer entry stamped with tenant B's user id: tenant A never reads B's name, on the row or the last contact.
+    await prisma.collectionEntry.create({
+      data: {
+        tenantId: a.tenantId,
+        customerId: a.customerId,
+        kind: "CONTACT",
+        channel: "CALL",
+        userId: bea.id,
+        createdAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const crossed = await as(a.tenantId, () => svc.list({ customerId: a.customerId }));
+    expect(crossed.rows[0].by).toBeNull();
+    expect(crossed.lastContact).toMatchObject({ channel: "CALL", by: null, byId: bea.id });
+    // A contact with no sender user (a support session) reads RouteFlow support.
+    await as(a.tenantId, () => svc.logContact(null, { customerId: a.customerId, channel: "SMS" }));
+    const support = await as(a.tenantId, () => svc.list({ customerId: a.customerId, limit: 5 }));
+    expect(support.rows.find((r) => r.channel === "SMS")?.by).toBe("RouteFlow support");
   });
 
   it("caps note text at 1000 characters (refused, never truncated), and a list needs a filter", async () => {

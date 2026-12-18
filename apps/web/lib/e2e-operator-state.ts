@@ -83,7 +83,7 @@ export async function refreshOperatorState(
   }
   if (!patched) throw new Error(`operator re-mint: ${input.file} has no ${OPERATOR_ACCESS_KEY}`);
   const tmp = `${input.file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state));
+  fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
   fs.renameSync(tmp, input.file);
   return "refreshed";
 }

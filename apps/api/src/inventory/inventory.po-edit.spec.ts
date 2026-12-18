@@ -1,3 +1,13 @@
+// B1549: the po-send advisory lock is taken before the transaction; record it (the lock itself is the DB spec's job).
+const mockLockFamilies: string[] = [];
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (opts: { family: string }, fn: () => Promise<unknown>) => {
+    mockLockFamilies.push(opts.family);
+    return { acquired: true, value: await fn() };
+  },
+}));
+
 import { Test, TestingModule } from "@nestjs/testing";
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
@@ -133,6 +143,13 @@ describe("InventoryService.updatePurchaseOrder (LANE-U step 6)", () => {
   const nestedItems = () => prisma.purchaseOrder.update.mock.calls[0][0].data.items;
 
   // ─── guards ────────────────────────────────────────────────────────────────
+
+  it("B1549: a draft edit takes po-send before its transaction opens", async () => {
+    mockLockFamilies.length = 0;
+    prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT" }));
+    await service.updatePurchaseOrder("po-1", { notes: "hi" }, "user-1");
+    expect(mockLockFamilies).toEqual(["po-send"]);
+  });
 
   it("locks the PO row before reading it", async () => {
     prisma.purchaseOrder.findUnique.mockResolvedValue(po({ status: "DRAFT" }));
