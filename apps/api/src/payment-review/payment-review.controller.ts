@@ -39,7 +39,13 @@ export class PaymentReviewController {
       { db: this.prisma, tenantContext: { getOrNull: () => this.prisma.getTenantId() ?? null } },
       tenantId,
       query.category,
-      { timeZone: await tenantTimeZone(this.prisma), limit: query.limit, offset: query.offset },
+      {
+        timeZone: await tenantTimeZone(this.prisma),
+        limit: query.limit,
+        offset: query.offset,
+        customerId: query.customerId,
+        imported: query.imported,
+      },
     );
   }
 }

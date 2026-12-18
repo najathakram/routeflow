@@ -1,21 +1,6 @@
-/**
- * W-1491 (owner Q2 (a)): the payment review workspace's categories. `PaymentReviewDismissal.category` stores one of these
- * strings (a String column, not a Prisma enum, so a new category is a code line here and never a migration sitting).
- * Every writer of a dismissal must pass its category through `isPaymentReviewCategory`; the pin spec keeps the list.
- */
-export const PAYMENT_REVIEW_CATEGORIES = [
-  "UNAPPLIED",
-  "OVERPAID",
-  "POSSIBLE_DUPLICATE",
-  "STALE_DRAFT",
-  "UNCLEARED_CHEQUE",
-  "DISPUTED",
-] as const;
-
-export type PaymentReviewCategory = (typeof PAYMENT_REVIEW_CATEGORIES)[number];
-
-export function isPaymentReviewCategory(value: unknown): value is PaymentReviewCategory {
-  return (
-    typeof value === "string" && (PAYMENT_REVIEW_CATEGORIES as readonly string[]).includes(value)
-  );
-}
+/** W-1491: the categories moved to `@routeflow/types` (one shape for API and web); this keeps the API import path. */
+export {
+  PAYMENT_REVIEW_CATEGORIES,
+  isPaymentReviewCategory,
+  type PaymentReviewCategory,
+} from "@routeflow/types/api/payment-review";
