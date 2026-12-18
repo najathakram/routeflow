@@ -33,6 +33,7 @@ import { ChangeRequestsService } from "./change-requests.service";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
+import { CostRead, redactOrderCost } from "../common/cost-fields";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { OrderStatus, UserRole } from "@prisma/client";
@@ -160,6 +161,7 @@ export class OrdersController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR, UserRole.CUSTOMER, UserRole.DRIVER)
   @ApiHeader({ name: "Idempotency-Key", required: false })
+  @CostRead(redactOrderCost) // W-2210: the merged-order branch returns findOne
   async create(
     @Body() dto: CreateOrderDto,
     @CurrentUser() user: JwtPayload,
@@ -721,6 +723,7 @@ export class OrdersController {
   }
 
   @Get(":id")
+  @CostRead(redactOrderCost) // W-2210: line products' averageCost follow the shared cost rule
   findOne(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
     return this.ordersService.findOne(id, user);
   }
@@ -768,6 +771,7 @@ export class OrdersController {
   }
 
   @Post(":id/reopen")
+  @CostRead(redactOrderCost) // R-3849: the reopened order carries whole `product: true` rows
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR)
   reopenOrder(

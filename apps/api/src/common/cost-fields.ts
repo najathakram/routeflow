@@ -108,6 +108,39 @@ export function redactProductCost<T extends object>(product: T, costVisible: boo
   return row as T;
 }
 
+/**
+ * W-2210: the order read, the customer price list and the order suggestions carry a product's `averageCost` for the
+ * margin hints. Each redactor nulls it (never 0) wherever a product sits in that body, and tolerates any other shape.
+ */
+const hideProduct = (holder: unknown): unknown =>
+  holder && typeof holder === "object" && (holder as Row).product
+    ? { ...holder, product: redactProductCost((holder as Row).product as object, false) }
+    : holder;
+
+/** An order (the GET and the create that returns it): every line's product. */
+export const redactOrderCost = (order: Row): unknown =>
+  order && Array.isArray(order.lineItems)
+    ? { ...order, lineItems: order.lineItems.map(hideProduct) }
+    : order;
+
+/** `GET /customers/:id/prices`: the rows of the customer's price list. */
+export const redactCustomerPrices = (rows: unknown[]): unknown =>
+  Array.isArray(rows) ? rows.map(hideProduct) : rows;
+
+/** `GET /customers/:id/order-suggestions`: the `products` map keyed by product id. */
+export const redactOrderSuggestions = (body: Row): unknown =>
+  body && body.products && typeof body.products === "object"
+    ? {
+        ...body,
+        products: Object.fromEntries(
+          Object.entries(body.products as Row).map(([id, p]) => [
+            id,
+            redactProductCost(p as object, false),
+          ]),
+        ),
+      }
+    : body;
+
 const costNeeded = (message: string): ForbiddenException =>
   new ForbiddenException({
     statusCode: 403,

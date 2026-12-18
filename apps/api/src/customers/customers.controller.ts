@@ -25,6 +25,7 @@ import type { Response } from "express";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
+import { CostRead, redactCustomerPrices } from "../common/cost-fields";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { refDedupeFromRequest } from "../invoices/payment-ref-dedupe";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -341,6 +342,7 @@ export class CustomersController {
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
   @Get(":id/prices")
+  @CostRead(redactCustomerPrices) // W-2210: the Price Memory margin column's averageCost
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
   @UseGuards(PlanFlagGuard)
   @RequirePlanFlag("flag.pricing_tiers")
