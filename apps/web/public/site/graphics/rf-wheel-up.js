@@ -41,7 +41,7 @@
     { k: "price", t: "Each buyer’s price", s: "Put one store on its own price level." },
     { k: "store", t: "Store ordering", s: "Stores see their own prices and order online." },
     { k: "counter", t: "Counter sales", s: "Select it when you set up your account. No fee. Scan, record the payment, print a receipt." },
-    { k: "returns", t: "Returns", s: "Take goods back. Give store credit. Give cash back, up to the cash paid on that sale." },
+    { k: "returns", t: "Returns", s: "Take goods back. Give store credit. Give cash back on a fully paid invoice, up to the cash taken." },
   ];
   const ALL = OUTER.concat(INNER), NO = OUTER.length, N = ALL.length, STEP_O = 360 / NO;
   /* Nothing has been shown yet when the wheel opens, so it stops only on what a first-time wholesaler asks first: what did they
