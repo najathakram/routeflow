@@ -838,6 +838,16 @@ describe("FollowUpView Last contact (W-1493 PR-5)", () => {
     });
   });
 
+  it("without FINANCE a row with a contact shows no Last contact line and reads nothing", () => {
+    mockDeniedGroups = ["FINANCE"];
+    const get = jest
+      .spyOn(apiClient, "get")
+      .mockResolvedValue({ data: { rows: [], hasMore: false } });
+    show({ at: "2026-12-03T08:00:00Z", by: "pat", byId: "s9", channel: "EMAIL" });
+    expect(screen.queryByText(/Last contact/)).toBeNull();
+    expect(get.mock.calls.filter((c) => c[0] === "/collections/contacts")).toHaveLength(0);
+  });
+
   it("a row with no contact shows no line", () => {
     show(null);
     expect(screen.queryByText(/Last contact/)).toBeNull();

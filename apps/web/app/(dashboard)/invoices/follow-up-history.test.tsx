@@ -73,6 +73,16 @@ describe("FollowUpHistory", () => {
     expect(mockGet).not.toHaveBeenCalled();
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
+    // The panel the toggle names exists once it is open.
+    expect(document.getElementById(toggle.getAttribute("aria-controls") as string)).not.toBeNull();
+  });
+
+  it("a closed toggle names no panel (aria-controls would point at nothing) and is tall enough to tap on a phone", () => {
+    mockGet.mockResolvedValue(page([]));
+    renderWithProviders(<FollowUpHistory customerId="c1" label="pat, today" />);
+    const toggle = screen.getByRole("button", { name: "Last contact: pat, today" });
+    expect(toggle).not.toHaveAttribute("aria-controls");
+    expect(toggle.className).toContain("max-md:min-h-11");
   });
 
   it("an empty history reads Nothing logged yet.", async () => {

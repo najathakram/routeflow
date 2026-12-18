@@ -59,9 +59,9 @@ export function FollowUpHistory({ customerId, label }: { customerId: string; lab
     <div className="text-xs text-navy/70">
       <button
         type="button"
-        className="underline-offset-2 hover:underline"
+        className="text-left underline-offset-2 hover:underline max-md:min-h-11"
         aria-expanded={open}
-        aria-controls={panelId}
+        aria-controls={open ? panelId : undefined}
         onClick={() => setOpen((v) => !v)}
       >
         {`Last contact: ${label}`}

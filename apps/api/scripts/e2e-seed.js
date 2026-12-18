@@ -673,6 +673,7 @@ const BETA_BILL_NUMBER = "E2E-FIX-BILL-001";
 const BETA_PAYMENT_NUMBER = "E2E-FIX-PAY-001";
 const BETA_PARTIAL_INVOICE_NUMBER = "E2E-FIX-INV-PARTIAL";
 const BETA_PARTIAL_PAYMENT_NUMBER = "E2E-FIX-PAY-002";
+const BETA_OVERDUE_INVOICE_NUMBER = "E2E-FIX-INV-OVERDUE";
 
 // The app invoices every order at DELIVERED, so each fixture order gets its invoice (same shape as the fixtures above).
 async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoiceNumber) {
@@ -848,6 +849,54 @@ async function ensureBetaStateFixtures(tenantId, customers, products, supplier) 
     BETA_PARTIAL_PAYMENT_NUMBER,
     BOX_PRICE_CENTS / 2,
   );
+
+  // 2c. W-2126: one invoice 30 days past due with one logged call (sent in a support session, so no user), so the Follow up
+  //     beta row has a "Last contact" line to open History from. Create-only (found by number / entry kind), so a re-run adds nothing.
+  const overdue = await prisma.invoice.upsert({
+    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: BETA_OVERDUE_INVOICE_NUMBER } },
+    create: {
+      tenantId,
+      customerId: customers[0].id,
+      invoiceNumber: BETA_OVERDUE_INVOICE_NUMBER,
+      status: "SENT",
+      sentAt: new Date(Date.now() - 31 * 86_400_000),
+      dueDate: new Date(
+        Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) - 30 * 86_400_000,
+      ),
+      subtotal: cents(BOX_PRICE_CENTS),
+      total: cents(BOX_PRICE_CENTS),
+      items: {
+        create: [
+          {
+            tenantId,
+            position: 0,
+            description: "E2E Fixture Overdue Line",
+            qty: 1,
+            unitPrice: cents(BOX_PRICE_CENTS),
+            subtotal: cents(BOX_PRICE_CENTS),
+          },
+        ],
+      },
+    },
+    update: {},
+  });
+  if (
+    !(await prisma.collectionEntry.findFirst({
+      where: { tenantId, invoiceId: overdue.id, kind: "CONTACT" },
+    }))
+  )
+    await prisma.collectionEntry.create({
+      data: {
+        tenantId,
+        customerId: customers[0].id,
+        invoiceId: overdue.id,
+        kind: "CONTACT",
+        channel: "CALL",
+        outcome: "NO_ANSWER",
+        note: "",
+        userId: null,
+      },
+    });
 
   // 3. invoice.shippedLine: an issued invoice billed from a DELIVERED order line (the correction sheet asks "What happened to them?").
   await ensureDeliveredOrder(
