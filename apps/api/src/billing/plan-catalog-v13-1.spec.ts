@@ -12,6 +12,8 @@ import {
   V13_1_GROWTH_ADDED_FLAGS,
   V13_1_STARTER_ADDED_FLAGS,
   buildV13_1Rows,
+  buildV11Rows,
+  diffPublishedAgainstV11,
   diffPublishedAgainstV13,
   starterCarriesV13_1Flags,
 } from "../../prisma/plan-catalog-v13-1.definitions";
@@ -182,5 +184,81 @@ describe("diffPublishedAgainstV13 (W-2255)", () => {
     expect(out.some((l) => l.startsWith("PlanDefinition SCALE.monthlyPrice"))).toBe(true);
     expect(out.some((l) => l.startsWith("PlanDefinition LITE.featureFlags"))).toBe(true);
     expect(out).toHaveLength(2);
+  });
+});
+
+describe("diffPublishedAgainstV11 (W-2357)", () => {
+  const dec = (n: number | null) => (n == null ? null : { toString: () => String(n) });
+  /** The rows a real read of a published v11 returns (Decimals as objects). */
+  const published = () => {
+    const rows = buildV11Rows();
+    return {
+      definitions: rows.definitionRows.map((r) => ({
+        ...r,
+        featureFlags: [...r.featureFlags],
+        monthlyPrice: dec(r.monthlyPrice as number | null),
+        annualPrice: dec(r.annualPrice as number | null),
+      })),
+      addonSkus: rows.addonSkuRows.map((s) => ({
+        ...s,
+        monthlyPrice: dec(s.monthlyPrice as number | null),
+      })),
+    };
+  };
+  const def = (p: ReturnType<typeof published>, key: string) =>
+    p.definitions.find((d) => d.planKey === key)!;
+
+  it("is [] for buildV11 rows (flag order and duplicates do not matter) and lists every field difference otherwise", () => {
+    expect(diffPublishedAgainstV11(published() as never)).toEqual([]);
+    expect(diffPublishedAgainstV13(published() as never).length).toBeGreaterThan(0);
+
+    const reordered = published();
+    def(reordered, "STARTER").featureFlags.reverse();
+    def(reordered, "STARTER").featureFlags.push(def(reordered, "STARTER").featureFlags[0]);
+    expect(diffPublishedAgainstV11(reordered as never)).toEqual([]);
+
+    const extraFlag = published();
+    def(extraFlag, "GROWTH").featureFlags.push("flag.analytics_extra");
+    expect(diffPublishedAgainstV11(extraFlag as never)).toEqual([
+      expect.stringMatching(/^PlanDefinition GROWTH\.featureFlags/),
+    ]);
+
+    const edited = published();
+    def(edited, "STARTER").customersIncluded = 150;
+    def(edited, "STARTER").annualPrice = dec(1);
+    def(edited, "SCALE").sortOrder = 9;
+    def(edited, "ENTERPRISE").name = "Other";
+    def(edited, "ENTERPRISE").isCustom = !def(edited, "ENTERPRISE").isCustom;
+    def(edited, "SCALE").monthlyPrice = dec(1);
+    const out = diffPublishedAgainstV11(edited as never);
+    for (const f of [
+      "STARTER.customersIncluded",
+      "STARTER.annualPrice",
+      "SCALE.sortOrder",
+      "SCALE.monthlyPrice",
+      "ENTERPRISE.name",
+      "ENTERPRISE.isCustom",
+    ])
+      expect(out.some((l) => l.startsWith(`PlanDefinition ${f}`))).toBe(true);
+    expect(out).toHaveLength(6);
+  });
+
+  it("lists a missing or extra plan and a missing, extra or edited SKU", () => {
+    const p = published();
+    p.definitions = p.definitions.filter((d) => d.planKey !== "GROWTH");
+    p.definitions.push({ ...def(published(), "STARTER"), planKey: "LITE" });
+    p.addonSkus = p.addonSkus.slice(1);
+    p.addonSkus.push({ ...p.addonSkus[0], sku: "OCR_PACK_250" as never });
+    (p.addonSkus[0] as Record<string, unknown>).stackable = !p.addonSkus[0].stackable;
+    const out = diffPublishedAgainstV11(p as never);
+    expect(out).toEqual(
+      expect.arrayContaining([
+        "PlanDefinition GROWTH: missing from the published version",
+        "PlanDefinition LITE: not in v11 (published has it)",
+        expect.stringMatching(/^AddonSku .*: missing from the published version/),
+        "AddonSku OCR_PACK_250: not in v11 (published has it)",
+        expect.stringMatching(/^AddonSku \w+\.stackable/),
+      ]),
+    );
   });
 });

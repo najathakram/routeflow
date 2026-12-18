@@ -12,7 +12,12 @@ import {
   UserStatus,
 } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import { parseCalendarDay } from "../common/calendar-date";
+import {
+  addCalendarDays,
+  calendarDateFromIso,
+  isoFromCalendarDate,
+  parseCalendarDay,
+} from "../common/calendar-date";
 import { PrismaService } from "../prisma/prisma.service";
 import { lastContactsOf, SUPPORT_SENDER } from "./follow-up-worklist";
 
@@ -28,6 +33,13 @@ export const CONTACT_OUTCOMES: readonly CollectionOutcome[] = [
   CollectionOutcome.DISPUTED,
   CollectionOutcome.OTHER,
 ];
+/** W-2355: the stored answers; RECEIVED, PARTIALLY_RECEIVED and ALREADY_RECORDED are not stored here (they open the payment flows). */
+export const ANSWER_OUTCOMES: readonly CollectionOutcome[] = [
+  CollectionOutcome.NOT_RECEIVED,
+  CollectionOutcome.REVIEW_LATER,
+];
+/** W-2355: the furthest a row may be hidden, in days after the tenant's day. */
+export const MAX_SNOOZE_DAYS = 90;
 export const DEFAULT_CONTACT_PAGE = 25;
 /** W-1984: the longest dispute reason or resolution note. */
 export const DISPUTE_TEXT_MAX = 500;
@@ -51,6 +63,16 @@ export interface RecordPromiseInput {
   /** The promised calendar day, YYYY-MM-DD, on the tenant clock. */
   date: string;
 }
+export interface AnswerInput {
+  invoiceId: string;
+  outcome: CollectionOutcome;
+  /** The tenant day the row returns, YYYY-MM-DD: after today, at most MAX_SNOOZE_DAYS ahead. */
+  backOn?: string;
+  note?: string;
+}
+/** The tenant day `n` days from `day` (YYYY-MM-DD, a real day). */
+const dayPlus = (day: string, n: number): string =>
+  calendarDateFromIso(addCalendarDays(new Date(isoFromCalendarDate(day)), n));
 export interface ContactListInput {
   customerId?: string;
   invoiceId?: string;
@@ -273,6 +295,89 @@ export class FollowUpService {
         },
       });
       return { resolved: true };
+    });
+  }
+
+  /**
+   * W-2355: a stored answer, Not received or Review later. One ANSWER entry plus a forward-only state update (the later
+   * answer wins, whatever order two writes land in). `backOn` is the day the row returns: the hold lasts through the day
+   * before. An answer with no `backOn` clears any hold. Moves no money and never marks the invoice to collect.
+   */
+  async answer(userId: string, input: AnswerInput, today: string) {
+    const tenantId = this.tenantId();
+    if (!ANSWER_OUTCOMES.includes(input.outcome))
+      throw new BadRequestException("outcome must be NOT_RECEIVED or REVIEW_LATER");
+    const note = input.note ?? "";
+    if (note.length > COLLECTION_NOTE_MAX)
+      throw new BadRequestException(`note is at most ${COLLECTION_NOTE_MAX} characters`);
+    if (input.backOn === undefined && input.outcome === CollectionOutcome.REVIEW_LATER)
+      throw new BadRequestException("backOn is required for Review later");
+    if (input.backOn !== undefined) {
+      if (!parseCalendarDay(input.backOn))
+        throw new BadRequestException("backOn must be a calendar day, YYYY-MM-DD");
+      if (input.backOn <= today) throw new BadRequestException("backOn must be after today");
+      if (input.backOn > dayPlus(today, MAX_SNOOZE_DAYS))
+        throw new BadRequestException(`backOn is at most ${MAX_SNOOZE_DAYS} days ahead`);
+    }
+    const inv = await this.owingInvoice(tenantId, input.invoiceId);
+    if (inv.status === InvoiceStatus.DRAFT)
+      throw new ConflictException("a draft has nothing to collect yet");
+    const snoozedThrough = input.backOn
+      ? new Date(isoFromCalendarDate(dayPlus(input.backOn, -1)))
+      : null;
+    return this.prisma.tenantTransaction(async (tx) => {
+      const row = await tx.collectionEntry.create({
+        data: {
+          tenantId,
+          customerId: inv.customerId,
+          invoiceId: input.invoiceId,
+          kind: "ANSWER",
+          outcome: input.outcome,
+          note,
+          snoozedThrough,
+          userId,
+        },
+      });
+      await tx.invoiceFollowUpState.createMany({
+        data: [{ tenantId, invoiceId: input.invoiceId }],
+        skipDuplicates: true,
+      });
+      await tx.invoiceFollowUpState.updateMany({
+        where: {
+          tenantId,
+          invoiceId: input.invoiceId,
+          OR: [{ lastAt: null }, { lastAt: { lt: row.createdAt } }],
+        },
+        data: {
+          lastOutcome: input.outcome,
+          lastNote: note,
+          lastAt: row.createdAt,
+          lastById: userId,
+          snoozedThrough,
+        },
+      });
+      return row;
+    });
+  }
+
+  /** W-2355: end a live hold now (the day before `today` is its last day). None live, or a second call, is a no-op. */
+  async bringBack(userId: string, invoiceId: string, today: string) {
+    const tenantId = this.tenantId();
+    const inv = await this.chasableInvoice(tenantId, invoiceId);
+    return this.prisma.tenantTransaction(async (tx) => {
+      const ended = await tx.invoiceFollowUpState.updateMany({
+        where: {
+          tenantId,
+          invoiceId,
+          snoozedThrough: { gte: new Date(isoFromCalendarDate(today)) },
+        },
+        data: { snoozedThrough: new Date(isoFromCalendarDate(dayPlus(today, -1))) },
+      });
+      if (ended.count === 0) return { broughtBack: false };
+      await tx.collectionEntry.create({
+        data: { tenantId, customerId: inv.customerId, invoiceId, kind: "SNOOZE_CLEARED", userId },
+      });
+      return { broughtBack: true };
     });
   }
 

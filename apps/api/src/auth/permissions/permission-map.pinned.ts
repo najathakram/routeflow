@@ -372,6 +372,8 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "PlatformSettingsController.set": "UNGUARDED",
   "ContactLogController.list": "FINANCE",
   "ContactLogController.log": "FINANCE",
+  "FollowUpController.answer": "FINANCE",
+  "FollowUpController.bringBack": "FINANCE",
   "FollowUpController.clearPromise": "FINANCE",
   "FollowUpController.list": "FINANCE",
   "FollowUpController.openDispute": "FINANCE",
