@@ -137,7 +137,7 @@ export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = [
   {
     id: "route-runs",
     title: ROUTE_RUNS_TITLE,
-    description: "Route runs scheduled or on the road today",
+    description: "Route runs scheduled or on the road",
     band: "main",
     component: RouteRunsSlot,
     mayUse: (p) => tileMayUse(p, "route-runs"),

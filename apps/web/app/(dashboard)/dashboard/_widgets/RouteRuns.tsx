@@ -120,7 +120,7 @@ export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: 
         </div>
       ) : failed ? (
         <PanelLoadError
-          message="Couldn't load route runs."
+          message={`Couldn't load ${ROUTE_RUNS_TITLE}.`}
           onRetry={() => void refetch()}
           busy={isFetching}
         />
@@ -135,7 +135,7 @@ export function RouteRunsSlot({ ctx, ready }: { ctx: DashboardWidgetCtx; ready: 
                 variant="routes"
                 size={56}
                 title="No runs scheduled"
-                description="Dispatch a route to see today's runs here."
+                description="Dispatch a route to see its runs here."
               />
             }
           />
