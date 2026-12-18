@@ -1,4 +1,6 @@
 import { summarizeReceivables } from "@routeflow/pricing";
+import { PAYMENT_REVIEW_CATEGORIES as SHARED_CATEGORIES } from "@routeflow/types/api/payment-review";
+import { PAYMENT_REVIEW_CATEGORIES } from "../invoices/payment-review-categories";
 
 jest.mock("../receivables/receivables-reader", () => ({ readReceivables: jest.fn() }));
 jest.mock("../customers/available-credit", () => ({
@@ -84,6 +86,10 @@ const read = (db: never, category: any, opts: Record<string, unknown> = {}) =>
 
 describe("payment review reader (W-1491 P1a)", () => {
   beforeEach(() => mockedReceivables.mockReset());
+
+  it("the API's category list equals the shared one, in order (the API cannot import it at runtime)", () => {
+    expect([...PAYMENT_REVIEW_CATEGORIES]).toEqual([...SHARED_CATEGORIES]);
+  });
 
   it("payment rows carry customerName and customerOwes from one scoped receivables read", async () => {
     const payment = {
