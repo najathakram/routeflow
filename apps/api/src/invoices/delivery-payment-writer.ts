@@ -13,6 +13,7 @@ import * as du from "./invoice-display-unit";
 import { recordIssuedOutOfStep } from "./invoice-order-match";
 import { statusFromPayments } from "./invoice-status";
 import { PAYABLE } from "./invoice-status-sets";
+import { isSourceOnlyMethod } from "./payment-method-rules";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
 import { createPaymentRowInTx, type PaymentRecorder } from "./payment-row-writer";
 
@@ -81,7 +82,7 @@ export async function recordDeliveryPayment(
   if (!(amount > 0) || orderIds.length === 0) return { ...NOTHING };
   // CREDIT_NOTE/ADVANCE must debit a source balance (see recordPayment); a driver's at-door collection is never one
   // (On-account sends amount 0), so refuse to book a phantom payment rather than bypass the source debit.
-  if (method === "CREDIT_NOTE" || method === "ADVANCE") return { ...NOTHING };
+  if (isSourceOnlyMethod(method)) return { ...NOTHING };
 
   // 1. Candidates. A written-off bad debt must not swallow the cash (recomputeStatus can't advance it).
   const candidates: { id: string; customerId: string }[] = await tx.invoice.findMany({

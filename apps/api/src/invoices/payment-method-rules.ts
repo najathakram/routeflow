@@ -24,12 +24,17 @@ const REFUSAL = {
   edit: "Cannot edit a payment to method CREDIT_NOTE or ADVANCE. Void this payment and apply the credit note / advance via the dedicated action.",
 } as const;
 
+/** True for a method only a dedicated apply action may write (CREDIT_NOTE, ADVANCE): the one list of them. */
+export function isSourceOnlyMethod(method: string | null | undefined): boolean {
+  return method === "CREDIT_NOTE" || method === "ADVANCE";
+}
+
 /** 400 for a method only a dedicated apply action may write (CREDIT_NOTE, ADVANCE). */
 export function assertStaffPaymentMethod(
   method: PaymentMethod | null | undefined,
   action: keyof typeof REFUSAL,
 ): void {
-  if (method === "CREDIT_NOTE" || method === "ADVANCE") {
+  if (isSourceOnlyMethod(method)) {
     throw new BadRequestException(REFUSAL[action]);
   }
 }
