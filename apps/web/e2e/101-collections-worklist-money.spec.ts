@@ -24,6 +24,7 @@ import { agingBucketOf, roundMoney } from "@routeflow/pricing";
 import { setTenantCookie } from "./helpers/auth";
 import { TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { apiBase, operatorAccessToken } from "./helpers/api";
+import { isLocalOnlyLane } from "../lib/local-fulfilment-guard";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "";
 const RUN = `${Date.now()}`;
@@ -131,6 +132,8 @@ async function arrange(page: Page, request: APIRequestContext): Promise<Fixture>
   } = await invRes.json();
   // 3 x 6.665 = 19.995 -> 20.00 through the shared rounding, never the raw float product.
   expect(Number(inv.subtotal)).toBe(roundMoney(QTY * UNIT_PRICE));
+  // A literal, so a regression in the shared rounding cannot pass both sides: 3 x 6.665 = 19.995 -> 20.00.
+  expect(Number(inv.subtotal)).toBe(20);
   expect(Number(inv.total)).toBe(roundMoney(Number(inv.subtotal) + Number(inv.taxAmount)));
   expect(Number(inv.total), "the partial payment must leave a balance").toBeGreaterThan(PARTIAL);
 
@@ -193,6 +196,15 @@ test.describe.configure({ mode: "serial" });
 
 test.describe("Collections worklist money (W-2356)", () => {
   test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
+
+  test.beforeAll(() => {
+    // Leaves a sent invoice, its payments and a contact entry behind: the local stack only, never a deployed host.
+    if (!isLocalOnlyLane(process.env)) {
+      throw new Error(
+        "REFUSED: the collections worklist money spec runs only against the local stack, not CI or a deployed host",
+      );
+    }
+  });
 
   test.beforeEach(async ({ context }) => {
     await setTenantCookie(context, BASE);
