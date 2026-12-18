@@ -48,10 +48,6 @@ function makeWrapper(client: QueryClient) {
   };
 }
 
-function keysOf(spy: jest.SpyInstance): string[] {
-  return spy.mock.calls.map((c) => JSON.stringify((c[0] as { queryKey: unknown[] }).queryKey));
-}
-
 beforeEach(() => {
   fakeSocket = createFakeSocket();
   localStorage.clear();
@@ -80,14 +76,11 @@ describe("useRealtimeUpdates reconnect catch-up (#1535)", () => {
     fakeSocket.emit("disconnect", "transport close");
     fakeSocket.emit("connect"); // reconnect
 
-    const first = keysOf(spy);
-    for (const root of ["routes", "orders", "dashboard", "drivers", "returns", "invoices"]) {
-      expect(first.filter((k) => k === JSON.stringify([root]))).toHaveLength(1);
-    }
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith();
 
-    spy.mockClear();
     fakeSocket.emit("connect"); // second reconnect
-    expect(keysOf(spy).filter((k) => k === JSON.stringify(["routes"]))).toHaveLength(1);
+    expect(spy).toHaveBeenCalledTimes(2);
   });
 
   it("a socket that was already connected when the hook mounted refetches on its next connect", async () => {
@@ -99,7 +92,7 @@ describe("useRealtimeUpdates reconnect catch-up (#1535)", () => {
 
     fakeSocket.emit("connect");
 
-    expect(keysOf(spy)).toContain(JSON.stringify(["routes"]));
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 
   it("unmount removes only its own connect listener", async () => {

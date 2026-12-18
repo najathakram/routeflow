@@ -9,24 +9,6 @@ import { describeReturnReason } from "@/lib/reason-copy";
 import { invalidateInvoiceMoney } from "@/lib/api/invoices";
 import { ECHO_GRACE_MS, holdOrderEcho, wasCreatedHere } from "@/lib/order-created-echo";
 
-/**
- * #1535: every query root the handlers below refresh. Events missed while the socket was down are never
- * replayed, so a RE-connect refreshes all of them once ("invoices" and "collections" are what invalidateInvoiceMoney
- * moves for invoice.updated).
- */
-const REALTIME_QUERY_ROOTS = [
-  "routes",
-  "orders",
-  "invoices",
-  "collections",
-  "dashboard",
-  "drivers",
-  "returns",
-  "payment-requests",
-  "credit-notes",
-  "customers",
-] as const;
-
 export function useRealtimeUpdates() {
   const qc = useQueryClient();
   const { toast } = useToast();
@@ -43,9 +25,9 @@ export function useRealtimeUpdates() {
     // The first connect is covered by the page's own loads; only a later one has missed events to catch up on.
     let hasConnected = socket.connected;
     const onConnect = () => {
-      if (hasConnected) {
-        for (const root of REALTIME_QUERY_ROOTS) void qc.invalidateQueries({ queryKey: [root] });
-      }
+      // #1535: events missed while down are never replayed. One unfiltered invalidate refetches only the queries on
+      // screen (what TanStack does on reconnect), so no key list can fall out of step with the handlers below.
+      if (hasConnected) void qc.invalidateQueries();
       hasConnected = true;
     };
     socket.on("connect", onConnect);
