@@ -26,6 +26,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { setTenantCookie } from "./helpers/auth";
 import { TENANT_SLUG, HAS_E2E_SEED, SEED_SKIP_REASON } from "./helpers/constants";
 import { apiBase, operatorAccessToken } from "./helpers/api";
+import { isLocalOnlyLane } from "../lib/local-fulfilment-guard";
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "";
 const RUN = `${Date.now()}`;
@@ -149,6 +150,8 @@ async function arrange(page: Page, request: APIRequestContext): Promise<Fixture>
   expect(po.items).toHaveLength(1);
   // The stored line is priced through the shared rounding: 7 x 3.333 = 23.331 -> 23.33.
   const lineTotal = roundMoney(ORDER_QTY * UNIT_COST);
+  // A literal, so a regression in the shared rounding cannot pass both sides.
+  expect(lineTotal).toBe(23.33);
   expect(Number(po.items[0].totalCost)).toBe(lineTotal);
   expect(Number(po.totalAmount)).toBe(lineTotal);
   expect(Number(po.items[0].unitCost)).toBe(UNIT_COST);
@@ -206,6 +209,15 @@ async function receiveInUi(page: Page, f: Fixture, arriving: number): Promise<vo
 
 test.describe.serial("Purchase order receiving money (W-2356)", () => {
   test.skip(!HAS_E2E_SEED, SEED_SKIP_REASON); // tamper-ok: no seed on the nightly; skips with a reason
+
+  test.beforeAll(() => {
+    // Leaves a received PO, its receipts and stock movements behind: the local stack only, never a deployed host.
+    if (!isLocalOnlyLane(process.env)) {
+      throw new Error(
+        "REFUSED: the PO receiving money spec runs only against the local stack, not CI or a deployed host",
+      );
+    }
+  });
 
   test.beforeEach(async ({ context }) => {
     await setTenantCookie(context, BASE);
