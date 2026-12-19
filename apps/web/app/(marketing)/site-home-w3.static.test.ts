@@ -209,3 +209,24 @@ describe("home.html: pictures and cards by role", () => {
     ).toHaveLength(1);
   });
 });
+
+describe("the opening caption fits above the wheel on a short phone", () => {
+  // Fixed 46/54 rows put the wheel's icons under the link at 390x667. Below 800 px tall the captions share one cell, so the
+  // tallest (the opening one) sets the row and the wheel scales to what is left under it.
+  const css = read("css/home-scenes.css");
+  const bodies = (selector: string) =>
+    rulesOf(css)
+      .filter((r) => r.selectors.includes(selector))
+      .map((r) => r.body);
+
+  it("the short-phone block is there and its rules say so", () => {
+    expect(css).toContain("@media (max-width:899.98px) and (max-height:799.98px){");
+    expect(bodies(".js-motion .stx-grid").join(";")).toContain(
+      "grid-template-rows:auto minmax(0,1fr)",
+    );
+    expect(bodies(".js-motion .stx-caps").join(";")).toContain("display:grid");
+    expect(bodies(".js-motion .stx-cap").join(";")).toMatch(/position:static;grid-area:1\/1/);
+    expect(bodies(".js-motion .stx-art").join(";")).toContain("align-self:stretch");
+    expect(bodies(".js-motion .stx-cap[data-first] .hx-cta")).toHaveLength(1);
+  });
+});
