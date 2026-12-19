@@ -91,7 +91,7 @@ export const boxCostDividedNote = (
 });
 
 export const boxCostSavedAsNote = (cell: string, piece: number, shows: number): ImportNote => ({
-  text: `Cost per box ${cell} is saved as ${piece} per piece, which shows as ${shows.toFixed(2)} per box.`,
+  text: `Cost per box ${cell} is saved as ${piece} per piece, which shows as ${money(shows)} per box.`,
   next: "Check that figure in this preview before you import.",
 });
 
