@@ -1,6 +1,7 @@
 import * as React from "react";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import DashboardPage from "./page";
+import { ROUTE_RUNS_TITLE } from "./_widgets/RouteRuns";
 
 // Fleet-off clean UI: a tenant with neither recurring_routes nor order_delivery has no route / driver
 // surfaces on the dashboard. The "Shipped" wording is a SEPARATE switch (fulfilment_model = "ship"), so an
@@ -99,7 +100,7 @@ describe("Dashboard — fleet-off clean UI", () => {
 
     expect(tileLabels()).not.toContain("Active routes");
     expect(tileLabels()).not.toContain("Active drivers");
-    expect(screen.queryByText(/scheduled route runs/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(ROUTE_RUNS_TITLE)).not.toBeInTheDocument();
     expect(screen.queryByText(/driver status/i)).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /new route/i })).not.toBeInTheDocument();
     expect(screen.getByText("Out for delivery")).toBeInTheDocument();

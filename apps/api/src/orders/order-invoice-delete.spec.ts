@@ -41,6 +41,9 @@ describe("REG-ROW259: deleteOrderInvoice", () => {
           return Promise.resolve({ count: notes.length });
         }),
       },
+      // W-2358: the delete first detaches the invoice's contact log and drops its follow-up state.
+      collectionEntry: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+      invoiceFollowUpState: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     };
     return { tx, calls };
   };

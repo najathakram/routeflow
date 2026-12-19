@@ -121,7 +121,7 @@
 /* ---------- 12. Final call ---------- */
 .end{background:var(--rf-panel);color:var(--rf-on-panel);text-align:center;--rf-focus:var(--rf-on-panel)}
 .end-in{padding:clamp(110px,13vw,180px) 0;display:flex;flex-direction:column;align-items:center}
-.end-mark{width:64px;height:64px;margin-bottom:28px}
+.end-mark{width:64px;height:64px;margin-bottom:28px;filter:brightness(0) invert(1)}
 .end h2{font-size:clamp(44px,6.4vw,104px);line-height:1.02;letter-spacing:-.04em}
 
 .end .btn{margin-top:36px;color:var(--rf-text)}

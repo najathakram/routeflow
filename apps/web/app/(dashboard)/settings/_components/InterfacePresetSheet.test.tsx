@@ -291,7 +291,7 @@ describe("InterfacePresetSheet", () => {
     await screen.findByText(/People on custom roles keep their own dashboard\./);
     expect(screen.getByText(/Nothing is hidden\./)).toBeTruthy();
     expect(screen.getByText("Dashboard shows first")).toBeTruthy();
-    expect(screen.getByText("Scheduled route runs")).toBeTruthy();
+    expect(screen.getByText("Active route runs")).toBeTruthy();
     expect(screen.getByRole("dialog").textContent).not.toMatch(/preset|\bhide\b/i);
     expect(screen.getAllByRole("radio")).toHaveLength(4);
   });

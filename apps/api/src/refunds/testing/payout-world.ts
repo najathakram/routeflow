@@ -72,6 +72,9 @@ export async function payoutWorld(
       await prisma.customerRefund.deleteMany({ where }).catch(swallow);
       await prisma.advancePayment.deleteMany({ where }).catch(swallow);
       await prisma.creditNote.deleteMany({ where }).catch(swallow);
+      // W-2375: the tenant is wiped (customers too), so its collections rows go first (RESTRICT FKs).
+      await prisma.collectionEntry.deleteMany({ where }).catch(swallow);
+      await prisma.customerCollectionState.deleteMany({ where }).catch(swallow);
       await prisma.customer.deleteMany({ where }).catch(swallow);
       await prisma.user.deleteMany({ where }).catch(swallow);
       await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);

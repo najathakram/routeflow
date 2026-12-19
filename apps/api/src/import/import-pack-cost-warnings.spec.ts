@@ -18,6 +18,7 @@ import { createMockPrisma } from "../testing/prisma-mock";
 import { stubProductCatalog } from "../testing/product-catalog-stub";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { PACK_COST_ABOVE_PIECE_WARNING } from "./import-pack-reading";
+import { packCostAboveRateWarning } from "./import-price-ladder";
 
 describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
   let service: ImportService;
@@ -173,7 +174,9 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
         ],
       });
       expect(out.warnings).toEqual(
-        expect.arrayContaining(["1 product has a cost above the price per piece."]),
+        expect.arrayContaining([
+          "1 product has a cost above the price per piece. Check Cost and Units Per Box on those rows, then import again.",
+        ]),
       );
     });
 
@@ -216,7 +219,9 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
         "Cost 24.75 x Units Per Box 5 = 123.75 is above the Rate 30.00. Cost is for one piece. If 24.75 is the cost of the whole box, put it in the Cost per box column.",
       ]);
       expect(out.warnings).toEqual(
-        expect.arrayContaining(["1 product has a cost above the price per piece."]),
+        expect.arrayContaining([
+          "1 product has a cost above the price per piece. Check Cost and Units Per Box on those rows, then import again.",
+        ]),
       );
     });
 
@@ -225,8 +230,37 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
       const out = await preview("Name,Rate,Units Per Box,Cost per box\nacme-cola,20,5,24.75\n");
 
       expect(out.rows[0].warnings).toEqual([
-        "Cost per box 24.75 is above the Rate 20.00. Check both figures.",
+        "Cost per box 24.75 is above the Rate 20.00. Check both figures in the file, then import again.",
       ]);
+    });
+  });
+
+  describe("W-2410: a note says what happened, then what to do", () => {
+    it("pack cost above rate returns a note with a next step", () => {
+      const note = packCostAboveRateWarning({
+        unitsPerBox: 24,
+        standardCost: 1,
+        pricePerUnit: 1.5,
+      });
+      expect(note).toEqual({
+        text: expect.stringContaining("is above the Rate 1.50"),
+        next: expect.stringMatching(/^\S+(\s+\S+){2,}/),
+      });
+      expect(note?.next).not.toMatch(/^(please )?try again\.?$/i);
+    });
+
+    it("preview rows carry notes and the joined warning", async () => {
+      stubProductCatalog(prisma, []);
+      const out = await preview(
+        "Item Name,SKU,Rate,Units Per Box,Cost\nQA Cola 24pk C,QA-COLA24C,1.50,24,1.00\n",
+      );
+
+      const notes = out.rows[0].notes ?? [];
+      expect(notes).toHaveLength(1);
+      expect(out.rows[0].warnings).toEqual(notes.map((n) => `${n.text} ${n.next}`));
+      expect(out.notes.map((n) => n.text)).toEqual(
+        expect.arrayContaining([`Row 1 (QA Cola 24pk C): ${notes[0].text}`]),
+      );
     });
   });
 });

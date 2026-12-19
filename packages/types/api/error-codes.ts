@@ -751,12 +751,18 @@ export const API_ERROR_CODES = {
   HANDOFF_ROLE_NOT_ALLOWED: "HANDOFF_ROLE_NOT_ALLOWED",
   REGULATED_AUTH_REQUIRED: "REGULATED_AUTH_REQUIRED",
   WALLET_LOCK_BUSY: "WALLET_LOCK_BUSY",
+  /** W-2376: a contact was logged on the customer being merged away mid-merge (customers). 409; a retry succeeds. */
+  CUSTOMER_MERGE_CONTACT_RACE: "CUSTOMER_MERGE_CONTACT_RACE",
   /** An advance payment can only be applied to an invoice of its own customer (customers). 400. */
   ADVANCE_CUSTOMER_MISMATCH: "ADVANCE_CUSTOMER_MISMATCH",
   /** B1385: an advance from an unconfirmed (DRAFT/PENDING/VOID) payment cannot be applied (customers). 400. */
   ADVANCE_NOT_AVAILABLE: "ADVANCE_NOT_AVAILABLE",
   /** W-1556: an advance changed between the read and the write (reversed, or drawn below the amount); nothing was applied (customers). 409. */
   ADVANCE_BALANCE_CHANGED: "ADVANCE_BALANCE_CHANGED",
+  /** W-1491 P3: a bulk match row would apply less than the preview showed (a draft or pending payment landed); nothing was applied (customers). 409. */
+  ADVANCE_APPLY_SHORT: "ADVANCE_APPLY_SHORT",
+  /** W-1491 P3: a bulk match row's invoice is in dispute; nothing was applied (customers). 409. */
+  MATCH_INVOICE_DISPUTED: "MATCH_INVOICE_DISPUTED",
   /** W-1556: money cannot be returned to a reversed (:REVERSED) advance; nothing was changed (invoices, credit notes). 409. */
   ADVANCE_REVERSED: "ADVANCE_REVERSED",
   /** B1385: a DRAFT payment cannot carry a leftover; it would become spendable credit (invoices). 400. */

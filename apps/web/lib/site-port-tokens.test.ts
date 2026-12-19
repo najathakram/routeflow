@@ -16,6 +16,12 @@ const { tokenise } = require("../../../scripts/lib/site-port-tokens.cjs") as {
 };
 
 const SITE = path.resolve(__dirname, "../public/site");
+// The site has one name today (owner 2026-12-18: back to RouteFlow), so the two-name mapping is proven on
+// a fixture: a placeholder name, with RouteFlow as the previous name (the allow-listed identifiers carry it).
+const twoNames = (): ReturnType<typeof loadBrand> => {
+  const real = loadBrand();
+  return { ...real, name: "Acmeflow", officialName: "Acmeflow", formerly: real.name };
+};
 const PAGES = [
   "pricing",
   "product",
@@ -31,9 +37,9 @@ describe("sync-site-port tokenise", () => {
   it.each(PAGES)("%s: the filled page tokenises back to the committed file", (page) => {
     const committed = fs.readFileSync(path.join(SITE, `${page}.html`), "utf8");
     // null: the page filled with the brand only, no injected palette style (what the design source types)
-    const typed = renderSitePage(committed, loadBrand(), null);
+    const typed = renderSitePage(committed, twoNames(), null);
     expect(typed).not.toBe(committed);
-    expect(tokenise(typed, loadBrand())).toBe(committed);
+    expect(tokenise(typed, twoNames())).toBe(committed);
   });
 
   it("a fixture snippet: title, body, footer, mailto, icon and share alt all become tokens", () => {
@@ -51,12 +57,12 @@ describe("sync-site-port tokenise", () => {
   });
 
   it("an identifier that starts with the name, and is not allow-listed, throws", () => {
-    const b = loadBrand();
+    const b = twoNames();
     expect(() => tokenise(`<p>${b.name}Shell and ${b.name}.</p>`, b)).toThrow(/cannot tokenise/);
   });
 
   it("the allow-listed identifiers pass untouched next to a bare name, which is tokenised", () => {
-    const b = loadBrand();
+    const b = twoNames();
     // the three identifiers the tokeniser allows, spelled from the previous name the identifiers carry
     const old = b.formerly;
     const allowed = [`${old}Shell`, `${old.toLowerCase()}-v4`, `/brand/${old.toLowerCase()}-mark`];
@@ -112,13 +118,16 @@ describe("home.html structured data (SA-1178)", () => {
     expect(homeJsonLdProblems(home, real)).toEqual([]);
   });
 
-  it("a brand whose name, formerly and officialName all differ gets both in alternateName, not stale", () => {
+  it("a brand whose name, formerly and officialName all differ gets both in alternateName", () => {
     const fx = { ...real, name: "Fx Name", formerly: "Fx Former", officialName: "Fx-Official" };
     // the alternateName the generator builds from this fixture's fields: both distinct values
     const expected = `"alternateName":["{{brand:name}}","{{brand:formerly}}"]`;
     expect(new Set([fx.name, fx.formerly, fx.officialName]).size).toBe(3);
     expect(homeJsonLd(fx)).toContain(expected);
-    expect(homeJsonLdProblems(home, fx)).toEqual([]);
+    // the committed page carries the one-name form (owner 2026-12-18), so this brand needs a regenerate
+    expect(homeJsonLdProblems(home, fx)).toEqual([
+      "regenerate home: alternateName is stale (the ld+json differs from the generator)",
+    ]);
   });
 
   it("alternateName drops duplicates and the official name, and is left out when empty", () => {
@@ -149,7 +158,7 @@ describe("home.html structured data (SA-1178)", () => {
 });
 
 describe("the footer line", () => {
-  const b = loadBrand();
+  const b = twoNames();
 
   // SA-1203 A2 (P5a): the D5 footer becomes the token form, the year kept
   it("the filled D5 footer tokenises to name and formerly tokens, keeping its year", () => {

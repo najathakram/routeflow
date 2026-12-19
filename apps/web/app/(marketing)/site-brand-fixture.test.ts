@@ -127,15 +127,16 @@ describe("the pages", () => {
     expect(html).toContain(`content="${esc(FIXTURE.name)}${alt}${esc(FIXTURE.shareLine)}"`);
     expect(html).not.toContain(FIXTURE.shareLine);
     // formerly is a different string from name; the only place it may appear is the alternateName
-    // arrays of home's structured data. On home each ld+json is parsed, those arrays are checked and
-    // removed, and the rest of the page (the remaining JSON included) must not hold it; every other
-    // page is checked whole.
+    // arrays of home's structured data. Those arrays are generated for brand.json at commit time
+    // (lib/site-port-tokens.test.ts pins it), and with one name since 2026-12-18 home has none. On home
+    // each ld+json is parsed and checked, and the rest of the page (the remaining JSON included) must not
+    // hold the previous name; every other page is checked whole.
     let rest = html;
     if (page === "home") {
       rest = html.replace(/<script type="application\/ld\+json">([^<]*)<\/script>/g, (_m, raw) => {
         const ld = JSON.parse(raw) as { "@graph"?: Array<{ alternateName?: string[] }> };
         for (const node of ld["@graph"] ?? []) {
-          expect(node.alternateName).toEqual([FIXTURE.name, FIXTURE.formerly]);
+          expect(node.alternateName).toBeUndefined();
           delete node.alternateName;
         }
         return JSON.stringify(ld);
