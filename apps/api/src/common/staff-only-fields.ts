@@ -144,7 +144,15 @@ export const CUSTOMER_PAYMENT_FIELDS = [
 
 /** The invoice stub an order's detail carries. */
 const CUSTOMER_ORDER_INVOICE_FIELDS = ["id", "invoiceNumber", "status", "total"] as const;
-const CUSTOMER_PRODUCT_FIELDS = ["id", "name", "unit", "unitsPerBox"] as const;
+const CUSTOMER_PRODUCT_FIELDS = [
+  "id",
+  "name",
+  "unit",
+  "unitsPerBox",
+  // W-2424: what a line needs to read "<Family> - <Variant>"; the parent goes out as its name only
+  "variantName",
+  "parentProductId",
+] as const;
 const CUSTOMER_COMPONENT_FIELDS = [
   "id",
   "componentProductId",
@@ -203,7 +211,12 @@ function shape(value: unknown, fn: (row: Row) => Row): unknown {
   return isRow(value) ? fn(value) : value;
 }
 
-const customerProduct = (p: Row) => pick(p, CUSTOMER_PRODUCT_FIELDS);
+const customerProduct = (p: Row) => {
+  const out = pick(p, CUSTOMER_PRODUCT_FIELDS);
+  const parent = p.parent;
+  if (isRow(parent) && typeof parent.name === "string") out.parent = { name: parent.name };
+  return out;
+};
 const customerComponent = (c: Row) => pick(c, CUSTOMER_COMPONENT_FIELDS);
 const customerCategory = (c: Row) => pick(c, ["name"]);
 

@@ -2,6 +2,11 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { lineDisplayName, ORDER_LINE_NAME_SELECT } from "./invoice-line-name";
 import { toBuyerView } from "../order-templates/buyer-template-view";
+import { toCustomerOrder } from "../common/staff-only-fields";
+import { PORTAL_PARENT_SELECT } from "../buyer/buyer-product-visibility";
+import { lineNameOf } from "../returns/returns.service";
+import { readEditedOrder, planCancelledLines } from "../orders/order-edit-cancelled";
+import { appendOrderRevisionInTx } from "../orders/order-revisions";
 
 /**
  * W-2424: a read surface shows a variant line as "<Family> - <Variant>" (a plain product and an unlisted line are
@@ -73,21 +78,139 @@ const READS = [
   "orders/counter-sale/counter-return-read.ts",
   "orders/order-revisions.ts",
   "returns/returns.service.ts",
+  "orders/order-edit-cancelled.ts",
 ];
 const BARE_SELECT =
   /product: \{ select: \{ (?:id: true, )?name: true(?:, unit: true| sku: true|, sku: true)? \} \}/;
 
 describe("line product reads select the family", () => {
   it.each(READS)("%s has no bare {name} product select on a line", (f) => {
-    const src = readFileSync(join(API_SRC, f), "utf8")
-      .split("\n")
-      .filter((l) => !/RETURN_CREATE_LINE_SELECT|unitsPerBox: true, name: true/.test(l))
-      .join("\n");
+    const src = readFileSync(join(API_SRC, f), "utf8").split("\n").join("\n");
     expect(src).not.toMatch(BARE_SELECT);
   });
   it("the detector catches a planted bare select", () => {
     expect(
       BARE_SELECT.test("include: { product: { select: { id: true, name: true, unit: true } } }"),
     ).toBe(true);
+  });
+});
+
+const variantProduct = {
+  id: "p1",
+  name: "Mango",
+  unit: "each",
+  unitsPerBox: null,
+  variantName: "Mango",
+  parentProductId: "fam1",
+  parent: { name: "Acme Pods", tenantId: "t1", portalVisible: true, isActive: true },
+};
+
+describe("W-2424 buyer order read (toCustomerOrder)", () => {
+  it("carries the family on a variant line, the parent's name only", () => {
+    const out = toCustomerOrder({
+      id: "o1",
+      lineItems: [{ id: "l1", qty: 1, product: variantProduct }],
+    }) as { lineItems: Array<{ product: Record<string, unknown> }> };
+    const p = out.lineItems[0].product;
+    expect(p.parent).toEqual({ name: "Acme Pods" });
+    expect(p.variantName).toBe("Mango");
+    expect(p.parentProductId).toBe("fam1");
+  });
+  it("a plain product gains no parent", () => {
+    const out = toCustomerOrder({
+      id: "o1",
+      lineItems: [{ id: "l1", qty: 1, product: { id: "p2", name: "Widget", unit: "each" } }],
+    }) as { lineItems: Array<{ product: Record<string, unknown> }> };
+    expect(out.lineItems[0].product).not.toHaveProperty("parent");
+  });
+});
+
+describe("W-2424 portal parent select", () => {
+  it("names the parent so a gate read can compose the line name", () => {
+    expect(PORTAL_PARENT_SELECT.name).toBe(true);
+  });
+});
+
+describe("W-2424 office message names (returns lineNameOf)", () => {
+  it("a variant is named '<Family> - <Variant>'; a plain product and an unlisted line are unchanged", () => {
+    const lines = [
+      { productId: "p1", name: null, product: variantProduct },
+      { productId: "p2", name: null, product: { name: "Widget" } },
+      { productId: "p3", name: "Ad hoc", product: null },
+    ];
+    expect(lineNameOf(lines, "p1")).toBe("Acme Pods - Mango");
+    expect(lineNameOf(lines, "p2")).toBe("Widget");
+    expect(lineNameOf(lines, "p3")).toBe("Ad hoc");
+  });
+});
+
+describe("W-2424 order-edit-cancelled", () => {
+  it("the buyer refusal message names the family", async () => {
+    const prisma = {
+      forTenant: () => ({
+        customer: { findFirst: jest.fn().mockResolvedValue({ id: "c1" }) },
+        product: { findFirst: jest.fn().mockResolvedValue(variantProduct) },
+      }),
+    } as never;
+    const err = await planCancelledLines(
+      prisma,
+      {
+        customerId: "c1",
+        lineItems: [{ id: "l1", productId: "p1", status: "CANCELLED" }] as never,
+      },
+      { items: [{ productId: "p1", qty: 1 }] } as never,
+      { role: "CUSTOMER", sub: "u" } as never,
+      false,
+    ).catch((e) => e);
+    expect(err.getResponse().message).toContain("Acme Pods - Mango");
+  });
+  it("the edit response selects the family (it feeds the order detail cache)", async () => {
+    const findUnique = jest.fn().mockResolvedValue({ id: "o1", lineItems: [] });
+    const db = {
+      orderRevision: { aggregate: jest.fn().mockResolvedValue({ _max: { revisionNumber: 1 } }) },
+      order: { findUnique },
+    };
+    await readEditedOrder({ forTenant: () => db } as never, "o1");
+    const sel = findUnique.mock.calls[0][0].include.lineItems.include.product.select;
+    expect(sel.parent).toEqual({ select: { name: true } });
+  });
+});
+
+describe("W-2424 order history line (revision snapshot)", () => {
+  it("a variant line's snapshot name is composed; the line's own text still wins", async () => {
+    const create = jest.fn().mockResolvedValue({});
+    const db = {
+      orderItem: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            productId: "p1",
+            name: null,
+            product: variantProduct,
+            qty: 1,
+            unitPrice: 2,
+            subtotal: 2,
+          },
+          { productId: null, name: "Ad hoc", product: null, qty: 1, unitPrice: 1, subtotal: 1 },
+        ]),
+      },
+      orderRevision: {
+        create,
+        aggregate: jest.fn().mockResolvedValue({ _max: { revisionNumber: 0 } }),
+        findFirst: jest.fn().mockResolvedValue(null),
+      },
+    };
+    await appendOrderRevisionInTx(
+      db as never,
+      "t1",
+      "o1",
+      undefined,
+      { subtotal: 3, tax: 0, total: 3 },
+      "EDIT",
+    );
+    const snap = create.mock.calls[0]?.[0]?.data?.snapshot;
+    expect(snap?.lineItems?.map((l: { name: string }) => l.name)).toEqual([
+      "Acme Pods - Mango",
+      "Ad hoc",
+    ]);
   });
 });

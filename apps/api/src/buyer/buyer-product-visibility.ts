@@ -177,6 +177,7 @@ export function assertBuyerMayOrder(
  * inactive parent hides its variants).
  */
 export const PORTAL_PARENT_SELECT = {
+  name: true, // W-2424: a variant line is named "<Family> - <Variant>" from the same read
   portalVisible: true,
   tenantId: true,
   ...SELLABLE_PARENT_FIELDS,

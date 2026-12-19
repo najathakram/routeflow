@@ -23,6 +23,8 @@ const LINES: Record<string, { allowedBare: number; why?: string }> = {
   // 2: a doc comment, and the catalogue product the suggestions tile shows (a catalogue row is not an order line)
   "app/buyer/portal/[seller]/orders/[id]/page.tsx": { allowedBare: 2 },
   "app/buyer/portal/[seller]/templates/page.tsx": { allowedBare: 0 },
+  "app/(dashboard)/returns/_components/UndoReturnSheet.tsx": { allowedBare: 0 },
+  "app/(dashboard)/orders/[id]/_components/DeliveredLineRefusal.tsx": { allowedBare: 0 },
   "lib/buyer-order-again.ts": { allowedBare: 0 },
   "lib/buyer-reorder-review.ts": { allowedBare: 0 },
 };

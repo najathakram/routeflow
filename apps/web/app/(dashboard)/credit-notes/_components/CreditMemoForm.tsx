@@ -5,7 +5,7 @@
 // Pick the customer, then the products, then Save. Products reuses InlineReturnSection on the memo quote route
 // (POST /credit-memos/quote) and saves with POST /credit-memos; "Just an amount" is today's credit note form
 // (CreditAmountPane, POST /credit-notes). No money is worked out here: every figure shown is the server's, formatted.
-import { orderLineName } from "@/lib/product-display";
+import { invoiceLineLabel } from "@/lib/product-display";
 import * as React from "react";
 import { Search, X } from "lucide-react";
 import { Button, Input, Modal } from "@routeflow/ui/web";
@@ -347,7 +347,7 @@ export function CreditMemoForm({
   const lineName = (itemId: string, invoiceNumber: string) => {
     const it = invoiceDetail?.items?.find((x) => x.id === itemId);
     return it
-      ? it.description || orderLineName(it) || `A line on ${invoiceNumber}`
+      ? (invoiceLineLabel(it) ?? `A line on ${invoiceNumber}`)
       : `A line on ${invoiceNumber}`;
   };
   const offInvoice = (pid: string) => !!invLines && !invLines.some((il) => il.productId === pid);

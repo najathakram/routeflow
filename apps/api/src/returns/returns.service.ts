@@ -24,7 +24,11 @@ export const VALID_RETURN_REASONS = [
 // Reasons where the returned goods are physically unsellable never restock by
 // default; the rest go back into stock unless the caller says otherwise.
 export const NO_RESTOCK_REASONS = new Set(["DAMAGED", "QUALITY_ISSUE"]);
-import { ORDER_LINE_NAME_SELECT } from "../invoices/invoice-line-name";
+import {
+  LINE_NAME_PRODUCT_SELECT,
+  ORDER_LINE_NAME_SELECT,
+  lineDisplayName,
+} from "../invoices/invoice-line-name";
 import { numberYear } from "../common/number-year";
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import { MovementType, Prisma } from "@prisma/client";
@@ -166,20 +170,17 @@ const RETURN_CREATE_LINE_SELECT = {
   unitPrice: true,
   subtotal: true,
   name: true,
-  product: { select: { unitsPerBox: true, name: true } }, // R-920 MINOR 2: a catalog line stores no name of its own
+  product: { select: { unitsPerBox: true, ...LINE_NAME_PRODUCT_SELECT } }, // R-920 MINOR 2: a catalog line stores no name of its own; W-2424: nor its family's
 } as const;
 
 /**
  * B1531: a product's name for a message the office reads, from the order lines already read (no query): the catalog name,
  * else the line's own (R-920 MINOR 2: `OrderItem.name` is null on a catalog line). Never a product id.
  */
-const lineNameOf = (lines: any[] | undefined, productId: string): string => {
+export const lineNameOf = (lines: any[] | undefined, productId: string): string => {
   const mine = (lines ?? []).filter((l) => l.productId === productId);
-  return (
-    mine.find((l) => l.product?.name)?.product.name ??
-    mine.find((l) => l.name)?.name ??
-    "This product"
-  );
+  const live = mine.find((l) => l.product?.name);
+  return (live ? lineDisplayName(live) : null) ?? mine.find((l) => l.name)?.name ?? "This product";
 };
 
 /**

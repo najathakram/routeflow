@@ -486,7 +486,7 @@ export function StopSheet({
                   {lines.map((li) => (
                     <li key={li.orderItemId} className="flex items-center justify-between gap-3">
                       <div className="min-w-0">
-                        <p className="truncate text-sm text-navy">{names[li.orderItemId]}</p>
+                        <p className="break-words text-sm text-navy">{names[li.orderItemId]}</p>
                         <p className="text-xs text-navy/60">
                           Left to deliver: {leftToDeliverText(li, units[li.orderItemId])}
                         </p>

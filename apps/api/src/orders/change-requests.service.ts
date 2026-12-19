@@ -1,4 +1,5 @@
 import { productDisplayName } from "../products/product-display-name";
+import { LINE_NAME_PRODUCT_SELECT, lineProductName } from "../invoices/invoice-line-name";
 import {
   BadRequestException,
   ConflictException,
@@ -643,14 +644,16 @@ export class ChangeRequestsService {
       // uses only what the line itself stored), so the shared product read above stays as it was.
       const liveProduct = await this.prisma.forTenant().product.findFirst({
         where: { id: productId },
-        select: { unitsPerBox: true, name: true },
+        select: { unitsPerBox: true, ...LINE_NAME_PRODUCT_SELECT },
       });
       ({ boxes, pieces } = reconcileFiledAddSplit({
         qty,
         boxes: filedSplit.boxes,
         pieces: filedSplit.pieces,
         liveUnitsPerBox: Number(liveProduct?.unitsPerBox ?? 0),
-        productName: liveProduct?.name ?? payload.productName ?? "this product",
+        productName: liveProduct
+          ? lineProductName(liveProduct)
+          : (payload.productName ?? "this product"),
       }));
     }
     // Regulated license guard re-runs on approval (G6).

@@ -1,4 +1,9 @@
 import { ConflictException, ForbiddenException } from "@nestjs/common";
+import {
+  LINE_NAME_PRODUCT_SELECT,
+  ORDER_LINE_NAME_SELECT,
+  lineDisplayName,
+} from "../invoices/invoice-line-name";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import { liveLines } from "./buyer-denomination";
@@ -117,9 +122,9 @@ export async function planCancelledLines(
     const product = hit.productId
       ? await prisma
           .forTenant()
-          .product.findFirst({ where: { id: hit.productId }, select: { name: true } })
+          .product.findFirst({ where: { id: hit.productId }, select: LINE_NAME_PRODUCT_SELECT })
       : null;
-    throw refusal(hit.productId, product?.name ?? null);
+    throw refusal(hit.productId, product ? lineDisplayName({ product }) : null);
   }
   const nonStaffDiff = isDiff && (principal?.role === "CUSTOMER" || principal?.role === "DRIVER");
   if (!nonStaffDiff || items.length === 0) return { noop: false };
@@ -161,7 +166,7 @@ export async function readEditedOrder(prisma: Pick<PrismaService, "forTenant">, 
     include: {
       customer: { select: { id: true, businessName: true, contactName: true } },
       lineItems: {
-        include: { product: { select: { id: true, name: true, unit: true } } },
+        include: { product: { select: ORDER_LINE_NAME_SELECT } },
         // Stable creation order so newly added items appear at the bottom.
         orderBy: { createdAt: "asc" },
       },

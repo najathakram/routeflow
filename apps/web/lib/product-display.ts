@@ -22,6 +22,18 @@ export function orderLineName(line: {
 }
 
 /**
+ * The label for an INVOICE line a picker names (the credit memo's line picker): the stored description wins (a
+ * new line stores the composed name; a legacy one is composed by the invoice read), else the product's composed name.
+ */
+export function invoiceLineLabel(line: {
+  description?: string | null;
+  product?: DisplayProductLike | null;
+  name?: string | null;
+}): string | null {
+  return line.description || orderLineName(line);
+}
+
+/**
  * Where a row may break a long product name (display only — never derive or store data from it).
  * The catalog convention is "<family> - <distinguishing part>" (`PRODUCT_NAME_SEPARATOR`), e.g.
  * "Sample Pod - Strawberry Banana - 5ct". `stem` is the shared family and may be clamped;
