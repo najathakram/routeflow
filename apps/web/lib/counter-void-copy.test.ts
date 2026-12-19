@@ -35,7 +35,9 @@ describe("counter void copy (SA-762r)", () => {
 
   it("an unknown code or no response falls to the generic fixed copy", () => {
     expect(counterVoidErrorCopy(err(500, "NEW_THING"))).not.toMatch(/RAW SERVER TEXT/);
-    expect(counterVoidErrorCopy(new Error("boom"))).toBe("Something went wrong. Please try again.");
+    expect(counterVoidErrorCopy(new Error("boom"))).toBe(
+      "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
+    );
   });
 
   it("the reason is 3-200 characters after control characters are stripped and the ends trimmed", () => {

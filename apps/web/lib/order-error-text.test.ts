@@ -52,7 +52,7 @@ describe("orderErrorText (B986-7 Opus fold): coded -> fixed copy, uncoded -> the
   it('a 403 never shows "Forbidden resource": the permission copy, or the coded copy when a code is present', () => {
     const text = orderErrorText(axiosErr(403, { statusCode: 403, message: "Forbidden resource" }));
     expect(text).not.toContain("Forbidden resource");
-    expect(text).toMatch(/permission/i);
+    expect(text).toMatch(/can't do this/i);
     const coded = orderErrorText(
       axiosErr(403, { code: "READ_ONLY", message: "Forbidden resource" }),
     );
