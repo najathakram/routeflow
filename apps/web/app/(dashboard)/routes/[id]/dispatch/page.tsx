@@ -50,7 +50,7 @@ function GmapsExportButton({ points }: { points: GmapsPoint[] }) {
   if (legs.length === 0) return null;
 
   const linkClass =
-    "no-print flex items-center gap-1.5 rounded-ctl border border-line-strong bg-white px-2.5 py-1.5 text-xs font-semibold text-navy/70 shadow-card transition-colors hover:bg-surface-raised hover:text-navy";
+    "no-print flex items-center gap-1.5 rounded-ctl border border-line-strong bg-white px-2.5 py-1.5 max-md:min-h-11 text-xs font-semibold text-navy/70 shadow-card transition-colors hover:bg-surface-raised hover:text-navy";
 
   if (legs.length === 1) {
     return (
@@ -497,6 +497,7 @@ export default function DispatchPage() {
                   <Button
                     variant="secondary"
                     size="sm"
+                    className="max-md:min-h-11"
                     onClick={handleOptimize}
                     disabled={isOptimizing}
                   >
@@ -507,13 +508,19 @@ export default function DispatchPage() {
                     )}
                     {isOptimizing ? "Optimizing…" : "Optimize"}
                   </Button>
-                  <Button variant="secondary" size="sm" onClick={() => setShowDriverModal(true)}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="max-md:min-h-11"
+                    onClick={() => setShowDriverModal(true)}
+                  >
                     <UserCheck className="mr-1.5 h-3.5 w-3.5" />
                     Change driver
                   </Button>
                   <button
+                    type="button"
                     onClick={() => setShowCancelModal(true)}
-                    className="flex items-center gap-1.5 rounded-ctl border border-danger/40 px-3 py-1.5 text-sm font-semibold text-danger transition-colors hover:bg-danger-bg"
+                    className="flex items-center gap-1.5 rounded-ctl border border-danger/40 px-3 py-1.5 max-md:min-h-11 text-sm font-semibold text-danger transition-colors hover:bg-danger-bg"
                   >
                     <XCircle className="h-3.5 w-3.5" />
                     Cancel run
