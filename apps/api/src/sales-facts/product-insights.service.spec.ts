@@ -378,6 +378,25 @@ describe("ProductInsightsService (#2118)", () => {
       ).rejects.toBeInstanceOf(InvalidLineCursorError);
     });
 
+    it("W-1498: carries each line's discount from its stored discount and list price", async () => {
+      const base: any = inv(1);
+      base.items[0] = {
+        ...base.items[0],
+        discount: D(2),
+        originalPrice: D(36),
+        priceType: "PROMO",
+      };
+      prisma.invoice.findMany.mockResolvedValueOnce([base]);
+
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: false });
+
+      const byId = Object.fromEntries(page.lines.map((l) => [l.lineId, l]));
+      // 1 box at 30 vs list 36 → 6 saving, plus the stored 2 off.
+      expect(byId["inv-1-line-1"].discount).toBe(8);
+      // Legacy row with no discount column read: sold at list.
+      expect(byId["inv-1-line-2"].discount).toBe(0);
+    });
+
     it("badges written-off lines and carries each line's credited amount and returned pieces", async () => {
       prisma.invoice.findMany.mockResolvedValueOnce([inv(1, { status: "WRITTEN_OFF" })]);
       prisma.creditNote.findMany.mockImplementation(async (args: any) => {

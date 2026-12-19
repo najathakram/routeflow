@@ -252,3 +252,25 @@ describe("SalesHistoryCard: #h-sales (T11a)", () => {
     expect(scroll).not.toHaveBeenCalled();
   });
 });
+
+describe("SalesHistoryCard: discounts (PDF row 33)", () => {
+  it("Discount column shows the line's discount and the chip shows the window total", () => {
+    mockInsights.mockReturnValue(insightsOf({ discountGiven: 7.5 }));
+    mockLines.mockReturnValue(linesOf([saleLine({ discount: 4 })]));
+    renderCard();
+    const col = headers().findIndex((x) => /^Discount$/.test(x));
+    expect(col).toBeGreaterThan(-1);
+    expect(headers()[col - 1]).toMatch(/Line Total/);
+    const row = screen.getByText("Acme Foods").closest("tr") as HTMLElement;
+    expect(within(row).getAllByRole("cell")[col]).toHaveTextContent("4.00");
+    expect(chip("Discounts")).toHaveTextContent("7.50");
+  });
+
+  it("a line sold at list shows a dash, not $0.00", () => {
+    mockLines.mockReturnValue(linesOf([saleLine({ discount: 0 })]));
+    renderCard();
+    const col = headers().findIndex((x) => /^Discount$/.test(x));
+    const row = screen.getByText("Acme Foods").closest("tr") as HTMLElement;
+    expect(within(row).getAllByRole("cell")[col]).toHaveTextContent("—");
+  });
+});

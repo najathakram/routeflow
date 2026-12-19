@@ -21,7 +21,7 @@ import {
   resolveInsightRange,
 } from "../analytics/demand-range";
 import { type LineNetting, type ProductRow, SalesFactsService } from "./sales-facts.service";
-import { aggregateProductInsights } from "./product-insights.aggregate";
+import { aggregateProductInsights, saleLineDiscountOf } from "./product-insights.aggregate";
 import { type PieceCostLookup, lineMarginOf, windowMarginOf } from "./product-margin";
 import {
   type LineKey,
@@ -151,6 +151,7 @@ function toInsightSaleLine(
     lineId: f.lineId,
     unitLabel: f.unitLabel,
     perPiece: pieces == null ? null : perPieceOf(f.subtotal, pieces),
+    discount: saleLineDiscountOf(f),
     creditedAmount: netting?.creditedAmount ?? 0,
     returnedQty: netting?.returnedQty ?? 0,
     ...cost,

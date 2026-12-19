@@ -99,6 +99,9 @@ export interface ProductInsightsTotals {
   attributedCredits: number;
   /** lineGross − attributedCredits. Never clamped. */
   lineNet: number;
+  /** W-1498: Σ discount given on the window's lines (`lineDiscountOf`: stored manual discount
+   *  plus promotion / override / free-unit saving against list). Not cost data: every viewer. */
+  discountGiven: number;
   /** Reported beside `lineNet`, never subtracted from it and never prorated: the amount-only
    *  credits in the window on this product's invoices or returns — a credit note with no line
    *  items (or the part of one its items do not cover), a note minted for a return of it, a
@@ -239,6 +242,8 @@ export interface ProductInsightSaleLine extends ProductSaleLine {
   perPiece: number | null;
   /** Σ non-VOID credit-note line items on this line. */
   creditedAmount: number;
+  /** W-1498: discount given on this line (`lineDiscountOf`); 0 when sold at list. */
+  discount: number;
   /** Pieces returned against this line with a netting event. Exact for INLINE returns (they
    *  record their source line); a STANDARD return records none and counts only in totals. */
   returnedQty: number;

@@ -69,6 +69,7 @@ function payload(over: Partial<ProductInsightsResponse> = {}): ProductInsightsRe
       lineGross: 960,
       attributedCredits: 24,
       lineNet: 936,
+      discountGiven: 0,
       unattributedCredits: 7.5,
       invoices: 20,
       orders: 18,

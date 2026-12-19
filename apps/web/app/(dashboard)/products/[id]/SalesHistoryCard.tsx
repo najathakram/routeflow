@@ -202,6 +202,11 @@ export function SalesHistoryCard({
                 <SummaryChip label="Net qty" value={t.netQtyPieces.toLocaleString("en-US")} />
                 <SummaryChip label="Net sales" value={fmt(t.lineNet)} />
                 <SummaryChip
+                  label="Discounts"
+                  value={fmt(t.discountGiven ?? 0)}
+                  hint="Given off list price: line discounts, promotions, price overrides and free units."
+                />
+                <SummaryChip
                   label="Avg / piece"
                   value={data.price.avgPerPiece != null ? fmt(data.price.avgPerPiece) : "—"}
                   hint="Revenue-weighted per piece: total sales ÷ total pieces, not a plain average of the unit prices below."
@@ -272,6 +277,7 @@ export function SalesHistoryCard({
                       >
                         Line Total
                       </SortableTh>
+                      <th className={cn(TH, "text-right")}>Discount</th>
                       {hasMargin && <th className={cn(TH, "text-right")}>Margin</th>}
                     </tr>
                   </thead>
@@ -327,6 +333,9 @@ export function SalesHistoryCard({
                         </td>
                         <td className="money px-3 py-2 text-right text-ink-900">
                           {fmt(l.lineTotal)}
+                        </td>
+                        <td className="money px-3 py-2 text-right text-navy/70">
+                          {l.discount > 0 ? fmt(l.discount) : "—"}
                         </td>
                         {hasMargin && (
                           <td className="money px-3 py-2 text-right text-ink-900">

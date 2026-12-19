@@ -202,6 +202,7 @@ describe("aggregateProductInsights (#2118)", () => {
       lineGross: 149,
       attributedCredits: 15.5, // 10 + 4 + 1.5; the Sep 1 00:00 credit is out
       lineNet: 133.5,
+      discountGiven: 0, // every fixture line sold at list
       unattributedCredits: 3.5,
       invoices: 5,
       orders: 4, // o1 (two invoices, one event), i2, i4, o5
@@ -445,5 +446,39 @@ describe("aggregateProductInsights (#2118)", () => {
     });
     expect(res.totals.lineGross).toBe(0.31);
     expect(res.totals.invoicedQtyPieces).toBe(0.999);
+  });
+
+  it("W-1498 discountGiven: manual discount + promo saving + free units, boxed by split, in-window only", () => {
+    const res = run({
+      lines: [
+        // manual $2 off a $10 line
+        line({ lineId: "m", qty: 1, unitPrice: 12, subtotal: 10, discount: 2 }),
+        // promo: 2 boxes + 6 loose of 12 at box 24 vs list 30 → (30 − 24) × 2.5 = 15 (never qty × diff)
+        line({
+          lineId: "p",
+          qty: 30,
+          boxes: 2,
+          pieces: 6,
+          unitsPerBox: 12,
+          unitPrice: 24,
+          originalPrice: 30,
+          subtotal: 60,
+          priceType: "PROMO",
+        }),
+        // buy 3 get 1 at 5 → one free unit = 5
+        line({ lineId: "f", qty: 4, unitPrice: 5, subtotal: 15, freeUnits: 1 }),
+        // outside the window: never counted
+        line({
+          lineId: "x",
+          issueDate: day("2026-09-02"),
+          qty: 1,
+          unitPrice: 9,
+          subtotal: 0,
+          discount: 9,
+        }),
+      ],
+      credits: { attributed: [], returned: [], unattributed: [] },
+    });
+    expect(res.totals.discountGiven).toBe(22);
   });
 });

@@ -1,4 +1,4 @@
-import { roundMoney } from "@routeflow/pricing";
+import { lineDiscountOf, roundMoney } from "@routeflow/pricing";
 import type {
   ProductInsightsBuyer,
   ProductInsightsLastSale,
@@ -27,6 +27,20 @@ import type { ProductCreditEvents, ProductLifetime, ProductSaleFact } from "./sa
  * the buyers, so the three always reconcile (L-119). Money is summed raw and rounded once per
  * figure through `netOf`/`roundMoney`; pieces through `roundQty`.
  */
+
+/** W-1498: one stored sale line's discount, through the pricing helper (never qty × price). */
+export function saleLineDiscountOf(f: ProductSaleFact): number {
+  return lineDiscountOf({
+    unitPrice: f.unitPrice,
+    originalPrice: f.originalPrice,
+    discount: f.discount ?? 0,
+    qty: f.qty,
+    boxes: f.boxes,
+    pieces: f.pieces,
+    unitsPerBox: f.unitsPerBox,
+    freeUnits: f.freeUnits ?? null,
+  });
+}
 
 interface MoneyAcc {
   qty: number;
@@ -117,6 +131,7 @@ export function aggregateProductInsights(
   /** Over lines with pieces > 0 and a known sale-time pack (A6). */
   let sellingUnits = 0;
   let sellingGross = 0;
+  let discountGiven = 0;
   let minPerPiece: number | null = null;
   let maxPerPiece: number | null = null;
   let newestPriced: ProductSaleFact | null = null;
@@ -139,6 +154,7 @@ export function aggregateProductInsights(
       a.gross += f.subtotal;
       if (pieces != null) a.qty += pieces;
     });
+    discountGiven += saleLineDiscountOf(f);
     if (pieces == null) {
       unresolvedSaleLines += 1;
       if (salePackOf(f, productPackNow) == null) legacyLines += 1;
@@ -218,6 +234,7 @@ export function aggregateProductInsights(
     lineGross: totalNet.gross,
     attributedCredits: roundMoney(totalNet.creditNotes + totalNet.externalRefunds),
     lineNet: totalNet.net,
+    discountGiven: roundMoney(discountGiven),
     unattributedCredits: roundMoney(unattributed),
     invoices: invoices.size,
     orders: events.size,
