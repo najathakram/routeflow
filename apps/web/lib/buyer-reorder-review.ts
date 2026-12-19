@@ -1,3 +1,4 @@
+import { displayProductName } from "./product-display";
 import { codedToastCopy } from "./generic-toast-copy";
 import { applyBestPromotion, computeLineSubtotal, roundMoney } from "@routeflow/pricing";
 import type { PromotionRule } from "@routeflow/pricing";
@@ -50,7 +51,7 @@ export function priceReorderReview(
   const lines = liveTemplateItems(template).map((item): ReorderReviewLine => {
     const base = {
       id: item.id,
-      name: item.product.name,
+      name: displayProductName(item.product),
       unit: item.product.unit,
       qty: item.qty,
     };

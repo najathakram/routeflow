@@ -1,3 +1,4 @@
+import { productDisplayName } from "../products/product-display-name";
 import {
   BadRequestException,
   ConflictException,
@@ -34,6 +35,7 @@ import {
   buyerVisibilityFor,
   isBuyerVisibleProduct,
   PORTAL_PARENT_INCLUDE,
+  PORTAL_PARENT_SELECT,
 } from "../buyer/buyer-product-visibility";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { restrictionChannelForPrincipal } from "../selling-restrictions/selling-restrictions.core";
@@ -210,7 +212,9 @@ export class ChangeRequestsService {
             kind: true,
             isActive: true,
             portalVisible: true,
-            ...PORTAL_PARENT_INCLUDE,
+            variantName: true,
+            parentProductId: true,
+            parent: { select: { ...PORTAL_PARENT_SELECT, name: true } }, // W-2424: the family name only
           },
         });
         if (user.role === UserRole.CUSTOMER) {
@@ -238,7 +242,7 @@ export class ChangeRequestsService {
           qty: dto.qty,
           boxes: dto.boxes ?? null,
           pieces: dto.pieces ?? null,
-          productName: product.name,
+          productName: productDisplayName(product, product.parent?.name),
         };
         break;
       }

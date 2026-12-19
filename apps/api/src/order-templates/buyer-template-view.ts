@@ -21,7 +21,9 @@ export const BUYER_TEMPLATE_PRODUCT_SELECT = {
   kind: true,
   portalVisible: true,
   trackedCategoryId: true,
-  parent: { select: PORTAL_PARENT_SELECT },
+  variantName: true,
+  parentProductId: true,
+  parent: { select: { ...PORTAL_PARENT_SELECT, name: true } }, // W-2424: the family name, nothing more
 } as const;
 
 /** Everything a buyer read judges a line against: the portal rule's context and the locked regulated categories. */
@@ -56,7 +58,14 @@ export function toBuyerView<
         kind: string;
         portalVisible: boolean;
         trackedCategoryId: string | null;
-        parent: { portalVisible: boolean; isActive: boolean; tenantId: string | null } | null;
+        parent: {
+          name?: string;
+          portalVisible: boolean;
+          isActive: boolean;
+          tenantId: string | null;
+        } | null;
+        variantName?: string | null;
+        parentProductId?: string | null;
       };
     }>;
   },
@@ -74,7 +83,15 @@ export function toBuyerView<
       )
       .map((item) => ({
         ...item,
-        product: { id: item.product.id, name: item.product.name, unit: item.product.unit },
+        product: {
+          id: item.product.id,
+          name: item.product.name,
+          unit: item.product.unit,
+          // W-2424: what the buyer's screen needs to show "<Family> - <Variant>"; the parent's name only.
+          variantName: item.product.variantName ?? null,
+          parentProductId: item.product.parentProductId ?? null,
+          parent: item.product.parent?.name ? { name: item.product.parent.name } : null,
+        },
       })),
   };
 }

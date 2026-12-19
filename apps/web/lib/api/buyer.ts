@@ -157,7 +157,14 @@ export interface BuyerOrderTemplate {
     notes: string | null;
     /** Set when the seller suspended this line — a manual reorder never places it. */
     suspendedAt?: string | null;
-    product: { id: string; name: string; unit: string };
+    product: {
+      id: string;
+      name: string;
+      unit: string;
+      variantName?: string | null;
+      parentProductId?: string | null;
+      parent?: { name: string } | null;
+    };
   }>;
   customer: { id: string; businessName: string };
 }

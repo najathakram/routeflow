@@ -1,4 +1,5 @@
 import { ForbiddenException } from "@nestjs/common";
+import { ORDER_LINE_NAME_SELECT } from "../invoices/invoice-line-name";
 import { ChangeRequestStatus, OrderReviewFlagKind, OrderStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { JwtPayload } from "../auth/jwt-payload.interface";
@@ -79,7 +80,7 @@ export async function findAllOrdersImpl(
       where,
       include: {
         customer: { select: { id: true, businessName: true } },
-        lineItems: { include: { product: { select: { id: true, name: true, unit: true } } } },
+        lineItems: { include: { product: { select: ORDER_LINE_NAME_SELECT } } },
         // P5-11: pending change-request count for the orders-list badge. Filtered relation count
         // — additive; clients that don't know `_count` ignore it.
         _count: {

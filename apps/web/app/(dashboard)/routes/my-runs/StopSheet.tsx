@@ -1,5 +1,6 @@
 "use client";
 
+import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
 import { Modal, Button, Badge, Textarea } from "@routeflow/ui/web";
 import {
@@ -255,7 +256,7 @@ export function StopSheet({
         const names: Record<string, string> = {};
         const units: Record<string, string | null> = {};
         for (const li of order.lineItems ?? []) {
-          names[li.id] = li.product?.name ?? "Item";
+          names[li.id] = orderLineName(li) ?? "Item";
           units[li.id] = li.product?.unit ?? null;
         }
         return { order, lines: fallbackShortPickLines(order), names, units };

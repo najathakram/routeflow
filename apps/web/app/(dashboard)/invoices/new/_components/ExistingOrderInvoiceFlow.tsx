@@ -1,5 +1,6 @@
 "use client";
 
+import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Loader2 } from "lucide-react";
@@ -87,7 +88,7 @@ export function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
                           id: o.id,
                           orderNumber: o.orderNumber,
                           items: (o.lineItems ?? []).map((li) =>
-                            toSplitInvoiceLine(li, li.product?.name ?? "Item"),
+                            toSplitInvoiceLine(li, orderLineName(li) ?? "Item"),
                           ),
                         })
                       }

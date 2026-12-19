@@ -20,6 +20,26 @@ export const LINE_NAME_PRODUCT_SELECT = {
   parent: { select: { name: true } },
 } as const;
 
+/**
+ * W-2424: the product a READ surface selects for an order, return, route or history line: id, name and unit as before,
+ * plus what `lineDisplayName` needs to show "<Family> - <Variant>". One select, one parent join per read (no N+1).
+ */
+export const ORDER_LINE_NAME_SELECT = {
+  id: true,
+  unit: true,
+  ...LINE_NAME_PRODUCT_SELECT,
+} as const;
+
+/** The name a read surface shows for a line: the catalogue name composed with its family, else the line's own text. */
+export function lineDisplayName(li: {
+  name?: string | null;
+  product?: LooseLineProduct | null;
+}): string | null {
+  const p = li.product;
+  if (p && p.name != null) return lineProductName({ ...p, name: p.name });
+  return li.name ?? null;
+}
+
 /** The order-line product read `buildInvoiceItemData` needs: the pack and category facts it always read, plus the names. */
 export const ORDER_LINE_PRODUCT_SELECT = {
   ...LINE_NAME_PRODUCT_SELECT,

@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { ORDER_LINE_NAME_SELECT, lineDisplayName } from "../invoices/invoice-line-name";
 import {
   BadRequestException,
   ConflictException,
@@ -1323,7 +1324,7 @@ export class OrdersService implements OnApplicationBootstrap {
               include: {
                 customer: { select: { id: true, businessName: true } },
                 lineItems: {
-                  include: { product: { select: { id: true, name: true, unit: true } } },
+                  include: { product: { select: ORDER_LINE_NAME_SELECT } },
                 },
               },
             });

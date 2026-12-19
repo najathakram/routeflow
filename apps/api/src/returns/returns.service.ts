@@ -24,6 +24,7 @@ export const VALID_RETURN_REASONS = [
 // Reasons where the returned goods are physically unsellable never restock by
 // default; the rest go back into stock unless the caller says otherwise.
 export const NO_RESTOCK_REASONS = new Set(["DAMAGED", "QUALITY_ISSUE"]);
+import { ORDER_LINE_NAME_SELECT } from "../invoices/invoice-line-name";
 import { numberYear } from "../common/number-year";
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import { MovementType, Prisma } from "@prisma/client";
@@ -881,7 +882,7 @@ export class ReturnsService {
             },
           },
           customer: { select: { id: true, businessName: true } },
-          items: { include: { product: { select: { id: true, name: true } } } },
+          items: { include: { product: { select: ORDER_LINE_NAME_SELECT } } },
         },
         orderBy: { createdAt: "desc" },
         skip,
@@ -2492,7 +2493,7 @@ export class ReturnsService {
         },
         // isWalkIn: the Resolve dialog offers a walk-in return a refund only (W-913)
         customer: { select: { id: true, businessName: true, isWalkIn: true } },
-        items: { include: { product: { select: { id: true, name: true, unit: true } } } },
+        items: { include: { product: { select: ORDER_LINE_NAME_SELECT } } },
       },
     });
     if (!ret) throw new NotFoundException("Return not found");
