@@ -34,9 +34,12 @@ function bare(source: string): number {
 }
 
 describe("W-2424 line family-name census", () => {
-  it.each(Object.keys(LINES))("%s reads names through the one rule", (file) => {
+  it.each(Object.keys(LINES))("%s imports the one rule", (file) => {
+    expect(fs.readFileSync(path.join(WEB, file), "utf8")).toMatch(RULE);
+  });
+
+  it.each(Object.keys(LINES))("%s reads no bare product name", (file) => {
     const src = fs.readFileSync(path.join(WEB, file), "utf8");
-    expect(src).toMatch(RULE);
     expect(bare(src)).toBe(LINES[file].allowedBare);
   });
 
