@@ -671,6 +671,37 @@ describe("FollowUpView Record payment (F-R4)", () => {
   });
 });
 
+describe("FollowUpView phone reach (W-2355)", () => {
+  const open = () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Answer for INV-a" })[0]);
+  };
+
+  it("the filter row wraps at every width, never scrolls sideways, and holds all six filters", () => {
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    const row = screen.getByRole("button", { name: "Disputed" }).parentElement as HTMLElement;
+    expect(row.className).toContain("flex-wrap");
+    expect(row.className).not.toMatch(/overflow-x|sm:flex-wrap/);
+    expect(
+      within(row)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Due soon", "Overdue", "To collect", "Promised", "Later", "Disputed"]);
+  });
+
+  it("the open Answer menu sits on the popover layer, above the parked-drafts pill", () => {
+    open();
+    expect(screen.getByRole("menu").className).toContain("z-[300]");
+  });
+
+  it.each(["Review later", "Not received"])("the %s sheet sits on the dialog layer", (name) => {
+    open();
+    fireEvent.click(screen.getByRole("menuitem", { name }));
+    expect(screen.getByRole("dialog").className).toContain("z-[200]");
+  });
+});
+
 describe("FollowUpView collector (W-1985)", () => {
   it("the filter lists All, Mine, Unassigned and eligible staff only, and writes the URL", () => {
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);

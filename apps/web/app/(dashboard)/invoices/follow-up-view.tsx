@@ -325,7 +325,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
         }}
       />
 
-      <div className="flex items-center gap-2 overflow-x-auto sm:flex-wrap">
+      <div className="flex flex-wrap items-center gap-2">
         {LENSES.map((l) => (
           <button
             key={l.key}
@@ -337,7 +337,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
               setFilter("lens", l.key satisfies LensKey);
             }}
             className={cn(
-              "min-h-[44px] shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
+              "min-h-[44px] whitespace-nowrap rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
               lens.key === l.key
                 ? "border-brand-500 bg-brand-500 text-white"
                 : "border-surface-border bg-white text-navy hover:bg-surface-raised",

@@ -137,7 +137,7 @@ export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
       {open && (
         <div
           role="menu"
-          className="absolute right-0 z-10 mt-1 w-48 rounded border border-surface-border bg-white py-1 shadow-md"
+          className="absolute right-0 z-[300] mt-1 w-48 rounded border border-surface-border bg-white py-1 shadow-md"
         >
           <WriteButton variant="ghost" size="sm" role="menuitem" onClick={() => choose("pay")}>
             Received

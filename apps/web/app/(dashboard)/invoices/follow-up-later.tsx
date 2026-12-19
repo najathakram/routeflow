@@ -93,7 +93,7 @@ export function FollowUpLaterSheet({
     <form
       role="dialog"
       aria-labelledby={`later-title-${invoiceId}`}
-      className="absolute right-0 z-20 mt-1 w-72 space-y-2 rounded border border-surface-border bg-white p-3 text-left text-sm text-navy shadow-md max-md:fixed max-md:inset-x-3 max-md:bottom-3 max-md:mt-0 max-md:w-auto"
+      className="absolute right-0 z-[200] mt-1 w-72 space-y-2 rounded border border-surface-border bg-white p-3 text-left text-sm text-navy shadow-md max-md:fixed max-md:inset-x-3 max-md:bottom-3 max-md:mt-0 max-md:w-auto"
       onKeyDown={(e) => e.key === "Escape" && onClose()}
       onSubmit={(e) => {
         e.preventDefault();
