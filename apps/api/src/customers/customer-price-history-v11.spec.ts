@@ -592,6 +592,7 @@ describe("CustomerPriceHistoryService v1.1", () => {
         limit: "10",
         compare: "all",
         role: UserRole.OPERATOR,
+        costVisible: true,
         deniedGroups: ["PAYMENT_SPLIT"], // grant-required: no grant record = denied (R-559)
       });
       await c.getPriceSummary("c1", "a,b", user);

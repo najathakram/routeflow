@@ -63,7 +63,7 @@ const MARKERS: Array<[string, () => HTMLElement | null]> = [
   ["ar-aging", () => screen.queryByRole("heading", { name: "AR aging" })],
   ["overdue-invoices", () => screen.queryByRole("heading", { name: "Overdue invoices" })],
   ["urgent-orders", () => screen.queryByText("No urgent orders at this time.")],
-  ["route-runs", () => screen.queryByRole("heading", { name: "Scheduled route runs" })],
+  ["route-runs", () => screen.queryByRole("heading", { name: "Active route runs" })],
   ["driver-status", () => screen.queryByText("Driver status")],
   ["low-stock", () => screen.queryByRole("heading", { name: "Low stock" })],
   ["recent-orders", () => screen.queryByRole("heading", { name: "Recent orders" })],

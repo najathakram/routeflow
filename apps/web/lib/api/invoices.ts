@@ -15,6 +15,7 @@ import type {
   RestrictionAck,
   ToCollectState,
 } from "@routeflow/types";
+import { API_ERROR_CODES } from "@routeflow/types";
 import type { InvoiceSendLock, InvoiceSendState } from "@/lib/invoice-send-state";
 import {
   isAlreadyBilledRunError,
@@ -769,7 +770,14 @@ export function useApplyAdvanceToInvoice() {
   return useMutation<
     Invoice & { appliedAmount: number },
     Error,
-    { customerId: string; advancePaymentId: string; invoiceId: string; amount?: number }
+    {
+      customerId: string;
+      advancePaymentId: string;
+      invoiceId: string;
+      amount?: number;
+      /** W-1491 D11: the invoice balance the screen showed; the server refuses a changed balance. */
+      seenBalance?: number;
+    }
   >({
     mutationFn: ({ customerId, advancePaymentId, ...data }) =>
       apiClient
@@ -780,6 +788,14 @@ export function useApplyAdvanceToInvoice() {
     onSuccess: (updated, { customerId }) => {
       invalidateInvoiceMoney(qc, updated.id);
       qc.invalidateQueries({ queryKey: ["customers", customerId, "advance-payments"] });
+    },
+    // W-1491 D11: the balance the dialog showed is out of date: refetch the invoice, the next Apply sends the new one.
+    onError: (e, { invoiceId, customerId }) => {
+      const code = (e as { response?: { data?: { code?: string } } }).response?.data?.code;
+      if (code === API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED) {
+        invalidateInvoiceMoney(qc, invoiceId);
+        qc.invalidateQueries({ queryKey: ["customers", customerId, "advance-payments"] });
+      }
     },
   });
 }

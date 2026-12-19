@@ -148,7 +148,7 @@ for (const leg of LEGS) {
             if (leg.routes) await expect(stats.getByText(label)).toBeVisible();
             else await expect(stats.getByText(label)).toHaveCount(0);
           }
-          for (const panel of ["Scheduled route runs", "Driver status"]) {
+          for (const panel of ["Active route runs", "Driver status"]) {
             if (leg.routes) await expect(page.getByText(panel).first()).toBeVisible();
             else await expect(page.getByText(panel)).toHaveCount(0);
           }

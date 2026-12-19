@@ -64,6 +64,20 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
     canonical: "Cost",
     aliases: ["Cost", "Purchase Rate", "Standard Cost", "Purchase Price"],
   },
+  {
+    field: "costPerBox",
+    canonical: "Cost per box",
+    aliases: [
+      "Cost per box",
+      "Box Cost",
+      "Case Cost",
+      "Cost per case",
+      "Pack Cost",
+      "Cost per pack",
+      "Cost/Box",
+      "Cost (per box)",
+    ],
+  },
   { field: "msrp", canonical: "MSRP", aliases: ["MSRP", "Retail Price"] },
   { field: "isTobacco", canonical: "Tobacco", aliases: ["Tobacco", "Is Tobacco"] },
   {

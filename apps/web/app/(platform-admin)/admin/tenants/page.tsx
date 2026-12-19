@@ -52,6 +52,15 @@ export default function AdminTenantsPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [actionLoading, setActionLoading] = React.useState<string | null>(null);
 
+  const [impersonationEnded, setImpersonationEnded] = React.useState(false);
+  React.useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("impersonation") !== "expired") return;
+    setImpersonationEnded(true);
+    url.searchParams.delete("impersonation");
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  }, []);
+
   // Filters
   const [search, setSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("");
@@ -267,6 +276,23 @@ export default function AdminTenantsPage() {
 
   return (
     <div className="p-6">
+      {/* #1544: an expired impersonation lands here; say so once, then drop the flag from the address. */}
+      {impersonationEnded && (
+        <div
+          role="status"
+          className="mb-4 flex items-center justify-between rounded-lg bg-slate-800 px-4 py-3 text-sm text-slate-200 ring-1 ring-slate-600"
+        >
+          <span>Impersonation ended. The session expired.</span>
+          <button
+            onClick={() => setImpersonationEnded(false)}
+            aria-label="Dismiss"
+            className="ml-4 shrink-0 text-slate-400 hover:text-slate-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* Action error banner */}
       {actionError && (
         <div
