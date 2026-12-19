@@ -10,6 +10,7 @@ import {
   Query,
   UseGuards,
 } from "@nestjs/common";
+import { dropForeignParents } from "../invoices/invoice-line-name";
 import { ApiTags, ApiBearerAuth } from "@nestjs/swagger";
 import { RoutesService } from "./routes.service";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -86,7 +87,7 @@ export class RoutesController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
   getPackingList(@Param("id") id: string) {
-    return this.routesService.getPackingList(id);
+    return this.routesService.getPackingList(id).then(dropForeignParents); // W-2424 / B1211
   }
 
   @Get(":id")
@@ -148,7 +149,7 @@ export class RouteRunsController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
   findAll(@Query() query: ListRunsDto, @CurrentUser() user: JwtPayload) {
-    return this.routesService.findAllRuns(query, user);
+    return this.routesService.findAllRuns(query, user).then(dropForeignParents); // W-2424 / B1211
   }
 
   @Post()
@@ -162,7 +163,7 @@ export class RouteRunsController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.DRIVER)
   getMyRuns(@CurrentUser() user: JwtPayload) {
-    return this.routesService.findMyRuns(user);
+    return this.routesService.findMyRuns(user).then(dropForeignParents); // W-2424 / B1211
   }
 
   @Get("my-stats")
@@ -176,14 +177,14 @@ export class RouteRunsController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
   getRunPackingList(@Param("id") id: string) {
-    return this.routesService.getRunPackingList(id);
+    return this.routesService.getRunPackingList(id).then(dropForeignParents); // W-2424 / B1211
   }
 
   @Get(":id")
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
   findOne(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
-    return this.routesService.findOneRun(id, user);
+    return this.routesService.findOneRun(id, user).then(dropForeignParents); // W-2424 / B1211
   }
 
   @Post(":id/stops/:stopId/complete")

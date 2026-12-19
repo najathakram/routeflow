@@ -1,6 +1,7 @@
 import { Test } from "@nestjs/testing";
 import { ConfigService } from "@nestjs/config";
 import { RoutesService } from "./routes.service";
+import { RoutesController } from "./routes.controller";
 import { PrismaService } from "../prisma/prisma.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { NotificationsService } from "../notifications/notifications.service";
@@ -106,7 +107,7 @@ describe("RoutesService.getPackingList — family names on lines", () => {
         ],
       },
     ]);
-    const res = await service.getPackingList("route-1");
+    const res = await new RoutesController(service).getPackingList("route-1");
     expect(res.packingList.map((p) => p.productName)).toEqual(["Mango"]);
     expect(JSON.stringify(res)).not.toContain("Foreign Fam");
   });
