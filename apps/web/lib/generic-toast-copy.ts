@@ -420,11 +420,11 @@ const CODE_COPY: Record<string, string> = {
   // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
   [API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED]:
     "This invoice's balance changed while you were working. The page was refreshed. Check it, then try again.",
-  // W-1491 P3: Apply advance refused whole; the capacity the dialog showed is gone, or the invoice is in dispute.
+  // W-1491 P3: Apply advance refused whole; the amount no longer fits the invoice, or the invoice is in dispute.
   [API_ERROR_CODES.ADVANCE_APPLY_SHORT]:
-    "This invoice has less room than the dialog showed, so nothing was applied. Check the amount and try again.",
+    "This invoice has less left to pay than this amount, so nothing was applied. Lower the amount or pick another invoice.",
   [API_ERROR_CODES.MATCH_INVOICE_DISPUTED]:
-    "This invoice is in dispute, so nothing was applied. Open the invoice to settle the dispute, or pick another invoice.",
+    "This invoice is in dispute, so nothing was applied. Pick another invoice, or resolve it under Invoices > Follow up > Disputed.",
   [API_ERROR_CODES.WALLET_LOCK_BUSY]:
     "Another change to this customer's credit is in progress. Try again in a moment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.
