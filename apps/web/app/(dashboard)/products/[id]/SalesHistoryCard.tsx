@@ -225,7 +225,7 @@ export function SalesHistoryCard({
               </div>
 
               <div className="overflow-x-auto rounded-lg border border-surface-border">
-                <table className="w-full text-sm">
+                <table className="w-full text-sm [&_td]:px-2 [&_th]:whitespace-nowrap [&_th]:px-2">
                   <thead className="border-b border-surface-border bg-surface-raised">
                     <tr>
                       <SortableTh
