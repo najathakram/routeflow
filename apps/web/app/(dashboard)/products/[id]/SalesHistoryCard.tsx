@@ -312,7 +312,8 @@ export function SalesHistoryCard({
                         <td className="px-3 py-2">
                           <Link
                             href={`/customers/${l.customerId}`}
-                            className="text-navy hover:underline"
+                            title={l.customerName}
+                            className="block max-w-[10rem] truncate text-navy hover:underline"
                           >
                             {l.customerName}
                           </Link>
