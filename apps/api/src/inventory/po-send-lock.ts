@@ -12,6 +12,10 @@ import {
 } from "../common/db-locks";
 import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
 
+/** W-2427: the 503 text when a purchase order's row stays held through every retry (cancel, a PO-linked bill). Web shows it as is. */
+export const PO_BUSY_MESSAGE =
+  "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
+
 /**
  * B1549: one cross-replica lock per purchase order around everything that can change a DRAFT PO while its email is going out:
  * the send itself (status read -> PDF -> email -> flip to SENT), the cancel and the draft edit. A transaction cannot stay open
@@ -22,10 +26,6 @@ import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
  * `try` (the send) refuses at once when the PO is already being emailed; `wait` (cancel, edit) waits up to `waitMs`. Both end in
  * the coded 409 PO_SEND_IN_PROGRESS. A lost lock connection or a full pool is the coded 503 LOCK_UNAVAILABLE.
  */
-/** W-2427: the 503 text when a purchase order's row stays held through every retry (cancel, a PO-linked bill). Web shows it as is. */
-export const PO_BUSY_MESSAGE =
-  "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
-
 const BUSY: Record<"send" | "cancel" | "edit", string> = {
   send: "This purchase order is already being emailed. Check back in a moment; you don't need to send it again.",
   cancel:
