@@ -26,6 +26,9 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "./testing/db-spec";
 
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
 const API_DIR = path.resolve(__dirname, "../..");
 const SEED = path.resolve(API_DIR, "scripts/e2e-seed.js");
 const TENANT_SLUG = "e2e-routeflow";
@@ -452,22 +455,33 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     }
   }, 300_000);
 
-  // W-2413: the local-only landed_cost add-on on e2e-routeflow (the other tenants never get it).
-  it("W-2413: grants landed_cost to e2e-routeflow once on a local DB and to no other seeded tenant", async () => {
-    runSeed(dbUrl);
-    runSeed(dbUrl);
-    const rows = async (slug: string) => {
-      const tenant = await prisma.tenant.findUnique({ where: { slug } });
-      if (!tenant) return [];
-      return prisma.tenantAddon.findMany({
-        where: { tenantId: tenant.id, addonKey: "landed_cost" },
-      });
-    };
-    const main = await rows(TENANT_SLUG);
-    expect(main).toHaveLength(1);
-    expect(main[0].active).toBe(true);
-    expect(await rows("qa-lite")).toHaveLength(0);
-    expect(await rows("e2e-pastdue")).toHaveLength(0);
+  // W-2413: the local-only landed_cost add-on on e2e-routeflow (no other tenant gets it). The bystander is made here, before
+  // the first seed run, so "none" is proved on a tenant that exists; it is removed afterwards, so a second run passes too.
+  it("W-2413: grants landed_cost to e2e-routeflow once on a local DB and to no other tenant", async () => {
+    const bystanderSlug = assertTestTenant("qa-w2413-bystander", "e2e-seed-fixtures.db.spec.ts");
+    const bystander = await prisma.tenant.upsert({
+      where: { slug: bystanderSlug },
+      create: { slug: bystanderSlug, name: "w2413 bystander" },
+      update: {},
+    });
+    try {
+      runSeed(dbUrl);
+      runSeed(dbUrl);
+      const rows = async (slug: string) => {
+        const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug } });
+        return prisma.tenantAddon.findMany({
+          where: { tenantId: tenant.id, addonKey: "landed_cost" },
+        });
+      };
+      const main = await rows(TENANT_SLUG);
+      expect(main).toHaveLength(1);
+      expect(main[0].active).toBe(true);
+      expect(await rows(bystanderSlug)).toHaveLength(0);
+      expect(await rows("e2e-pastdue")).toHaveLength(0);
+    } finally {
+      await prisma.tenantAddon.deleteMany({ where: { tenantId: bystander.id } });
+      await prisma.tenant.delete({ where: { id: bystander.id } });
+    }
   }, 300_000);
 
   // W-2413: the overdue fixture is kept at "30 days past due, no hold" on every run.
