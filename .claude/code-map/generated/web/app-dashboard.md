@@ -495,6 +495,7 @@
 - `apps/web/app/(dashboard)/products/page.tsx`: `ProductsPage()`
 - `apps/web/app/(dashboard)/promotions/page.tsx`: `PromotionsPage()`
 - `apps/web/app/(dashboard)/purchase-orders/ScanPoButton.tsx`: `ScanPoButton({…})`
+- `apps/web/app/(dashboard)/purchase-orders/[id]/LandedCharges.tsx`: `LandedCharges({…})`
 - `apps/web/app/(dashboard)/purchase-orders/[id]/PoReconciliation.tsx`: `PoReconciliation({…})`
 - `apps/web/app/(dashboard)/purchase-orders/[id]/PurchaseOrderDetail.tsx`: `PurchaseOrderDetail({…})`
 - `apps/web/app/(dashboard)/purchase-orders/[id]/page.tsx`: `PurchaseOrderPage()`

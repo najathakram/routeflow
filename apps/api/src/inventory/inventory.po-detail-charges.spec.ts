@@ -56,6 +56,7 @@ describe("InventoryService.getPurchaseOrder: expected charges (W-1482 E0)", () =
         poId: "po-1",
         kind: "ESTIMATE",
         vendorBillId: null,
+        vendorBillNumber: null,
         basis: "VALUE",
         label: "Freight",
         amount: 12.5,
@@ -67,13 +68,36 @@ describe("InventoryService.getPurchaseOrder: expected charges (W-1482 E0)", () =
     ]);
   });
 
-  it("asks only for this tenant's live ESTIMATE charges (not voided, neither half of a reversal)", async () => {
+  it("W-1483 B1: an ACTUAL charge comes back with its kind, bill id and bill number", async () => {
+    prisma.purchaseOrder.findUnique.mockResolvedValue(
+      po([
+        row,
+        {
+          ...row,
+          id: "c2",
+          kind: "ACTUAL",
+          vendorBillId: "bill-1",
+          vendorBill: { billNumber: "FRT-1" },
+          amount: "120.00",
+        },
+      ]),
+    );
+    const res: any = await service.getPurchaseOrder("po-1");
+    expect(
+      res.charges.map((c: any) => [c.kind, c.vendorBillId, c.vendorBillNumber, c.amount]),
+    ).toEqual([
+      ["ESTIMATE", null, null, 12.5],
+      ["ACTUAL", "bill-1", "FRT-1", 120],
+    ]);
+  });
+
+  it("asks for this tenant's live charges of both kinds (not voided, neither half of a reversal), with the bill number", async () => {
     prisma.purchaseOrder.findUnique.mockResolvedValue(po([]));
     await service.getPurchaseOrder("po-1");
     const inc = (prisma.purchaseOrder.findUnique.mock.calls[0][0] as any).include.charges;
+    expect(inc.include).toEqual({ vendorBill: { select: { billNumber: true } } });
     expect(inc.where).toEqual({
       tenantId: "test-tenant",
-      kind: "ESTIMATE",
       voidedAt: null,
       reversedBy: null,
       reversesChargeId: null,
