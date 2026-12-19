@@ -245,8 +245,40 @@ describe("ImportCsvPanel", () => {
     const box = await screen.findByTestId("products-warnings");
     expect(box).toHaveTextContent("A. Do B.");
     expect(box).not.toHaveTextContent("legacy A.");
-    expect(screen.getAllByText(/Row note\. Do row fix\./)).toHaveLength(1);
+    expect(screen.getByText(/Row note\./)).toBeInTheDocument();
     expect(screen.queryByText(/legacy row\./)).toBeNull();
+  });
+
+  it("W-2410: a row's note shows its text in the table; its next step is one tap away", async () => {
+    post.mockResolvedValueOnce({
+      data: {
+        ...previewResult,
+        rows: [
+          {
+            ...previewResult.rows[0],
+            notes: [{ text: "Row note.", next: "Do row fix." }],
+          },
+        ],
+      },
+    });
+    render(
+      <ImportCsvPanel
+        template={{ headers: ["Item Name"], fileName: "t.csv" }}
+        endpoint="/import/products"
+        title="Products"
+        columns={columns}
+        testIdPrefix="products"
+      />,
+    );
+
+    pickFile("products");
+    fireEvent.click(screen.getByTestId("products-preview-button"));
+
+    expect(await screen.findByText(/Row note\./)).toBeVisible();
+    const action = screen.getByText("Do row fix.");
+    expect(action).not.toBeVisible();
+    fireEvent.click(screen.getByText("What to do"));
+    expect(action).toBeVisible();
   });
 
   it("I4: renders skippedRows and errors, and a row the real import failed shows as skip with its reason", async () => {
