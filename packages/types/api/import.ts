@@ -64,6 +64,20 @@ export const PRODUCT_IMPORT_COLUMNS: ImportColumnAlias[] = [
     canonical: "Cost",
     aliases: ["Cost", "Purchase Rate", "Standard Cost", "Purchase Price"],
   },
+  {
+    field: "costPerBox",
+    canonical: "Cost per box",
+    aliases: [
+      "Cost per box",
+      "Box Cost",
+      "Case Cost",
+      "Cost per case",
+      "Pack Cost",
+      "Cost per pack",
+      "Cost/Box",
+      "Cost (per box)",
+    ],
+  },
   { field: "msrp", canonical: "MSRP", aliases: ["MSRP", "Retail Price"] },
   { field: "isTobacco", canonical: "Tobacco", aliases: ["Tobacco", "Is Tobacco"] },
   {
@@ -308,4 +322,13 @@ export interface ImportSkippedColumn {
    * server once per import. Data only: the web puts it into its own fixed sentence.
    */
   label: string;
+}
+
+/**
+ * W-2410: one import note. `text` says what the row did or will do, `next` says what to do about it and where
+ * (message standard, line 1). The API also sends the joined `text + " " + next` in `warnings`, so an older web still reads it.
+ */
+export interface ImportNote {
+  text: string;
+  next: string;
 }

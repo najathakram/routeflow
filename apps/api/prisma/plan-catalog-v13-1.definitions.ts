@@ -12,7 +12,12 @@
  * Pure data, no DB/Prisma import. publish-plan-catalog-v13-1.ts imports from here.
  */
 import { annualPrice } from "../src/billing/billing-math";
-import type { AddonSeed, DefinitionSeed } from "./plan-catalog-v11.definitions";
+import {
+  V11_ADDON_SEEDS,
+  V11_DEFINITIONS,
+  type AddonSeed,
+  type DefinitionSeed,
+} from "./plan-catalog-v11.definitions";
 import type { PublishedVersionRef } from "./plan-catalog-v12.definitions";
 import {
   V13_ADDON_SEEDS,
@@ -121,6 +126,52 @@ function norm(v: unknown): unknown {
   return v;
 }
 
+type CatalogRows = Pick<V13Rows, "definitionRows" | "addonSkuRows">;
+
+/** `flagsAsSets`: flag arrays compare as sets (order and duplicates ignored); otherwise as stored. */
+function diffRows(
+  published: PublishedCatalogRows,
+  want: CatalogRows,
+  label: string,
+  flagsAsSets: boolean,
+): string[] {
+  const val = (row: unknown, f: string): string => {
+    const v = norm((row as Record<string, unknown>)[f]);
+    const set = flagsAsSets && (f === "featureFlags" || f === "grantsFlags");
+    return JSON.stringify(set && Array.isArray(v) ? [...new Set(v as string[])].sort() : v);
+  };
+  const out: string[] = [];
+  const pubDefs = new Map(published.definitions.map((d) => [d.planKey, d]));
+  const wantDefs = new Map(want.definitionRows.map((d) => [d.planKey as string, d]));
+  for (const key of new Set([...pubDefs.keys(), ...wantDefs.keys()])) {
+    const got = pubDefs.get(key);
+    const exp = wantDefs.get(key);
+    if (!got) out.push(`PlanDefinition ${key}: missing from the published version`);
+    else if (!exp) out.push(`PlanDefinition ${key}: not in ${label} (published has it)`);
+    else
+      for (const f of DEF_FIELDS) {
+        const a = val(got, f);
+        const b = val(exp, f);
+        if (a !== b) out.push(`PlanDefinition ${key}.${f}: published ${a}, ${label} ${b}`);
+      }
+  }
+  const pubSkus = new Map(published.addonSkus.map((s) => [s.sku, s]));
+  const wantSkus = new Map(want.addonSkuRows.map((s) => [s.sku as string, s]));
+  for (const sku of new Set([...pubSkus.keys(), ...wantSkus.keys()])) {
+    const got = pubSkus.get(sku);
+    const exp = wantSkus.get(sku);
+    if (!got) out.push(`AddonSku ${sku}: missing from the published version`);
+    else if (!exp) out.push(`AddonSku ${sku}: not in ${label} (published has it)`);
+    else
+      for (const f of SKU_FIELDS) {
+        const a = val(got, f);
+        const b = val(exp, f);
+        if (a !== b) out.push(`AddonSku ${sku}.${f}: published ${a}, ${label} ${b}`);
+      }
+  }
+  return out;
+}
+
 /**
  * v13-1 is "v13 + wider STARTER/GROWTH flags" ONLY IF what is PUBLISHED in the target DB is v13.
  * Diffs that catalog against buildV13Rows, every field including every plan's featureFlags; any
@@ -128,35 +179,26 @@ function norm(v: unknown): unknown {
  * the publisher REFUSES, so a live edit is never silently reverted. `[]` = safe to publish.
  */
 export function diffPublishedAgainstV13(published: PublishedCatalogRows): string[] {
-  const v13 = buildV13Rows(null);
-  const out: string[] = [];
-  const pubDefs = new Map(published.definitions.map((d) => [d.planKey, d]));
-  const wantDefs = new Map(v13.definitionRows.map((d) => [d.planKey as string, d]));
-  for (const key of new Set([...pubDefs.keys(), ...wantDefs.keys()])) {
-    const got = pubDefs.get(key);
-    const want = wantDefs.get(key);
-    if (!got) out.push(`PlanDefinition ${key}: missing from the published version`);
-    else if (!want) out.push(`PlanDefinition ${key}: not in v13 (published has it)`);
-    else
-      for (const f of DEF_FIELDS) {
-        const a = JSON.stringify(norm(got[f]));
-        const b = JSON.stringify(norm((want as unknown as Record<string, unknown>)[f]));
-        if (a !== b) out.push(`PlanDefinition ${key}.${f}: published ${a}, v13 ${b}`);
-      }
-  }
-  const pubSkus = new Map(published.addonSkus.map((s) => [s.sku, s]));
-  const wantSkus = new Map(v13.addonSkuRows.map((s) => [s.sku as string, s]));
-  for (const sku of new Set([...pubSkus.keys(), ...wantSkus.keys()])) {
-    const got = pubSkus.get(sku);
-    const want = wantSkus.get(sku);
-    if (!got) out.push(`AddonSku ${sku}: missing from the published version`);
-    else if (!want) out.push(`AddonSku ${sku}: not in v13 (published has it)`);
-    else
-      for (const f of SKU_FIELDS) {
-        const a = JSON.stringify(norm(got[f]));
-        const b = JSON.stringify(norm((want as unknown as Record<string, unknown>)[f]));
-        if (a !== b) out.push(`AddonSku ${sku}.${f}: published ${a}, v13 ${b}`);
-      }
-  }
-  return out;
+  return diffRows(published, buildV13Rows(null), "v13", false);
+}
+
+/** The v11 rows exactly as publish-plan-catalog-v11.ts wrote them (annualPrice via billing-math). */
+export function buildV11Rows(): CatalogRows {
+  return {
+    definitionRows: V11_DEFINITIONS.map((d) => ({
+      ...d,
+      annualPrice: d.monthlyPrice == null ? null : annualPrice(d.monthlyPrice),
+    })),
+    addonSkuRows: V11_ADDON_SEEDS,
+  } as CatalogRows;
+}
+
+/**
+ * W-2357 (Amendment 1): prod's PUBLISHED catalog is v11, never v12/v13. v13-1 may be published
+ * straight over it only when it is EXACTLY v11: same plan and SKU sets, every field of each, flag
+ * lists equal as sets. Any other difference (an edited cap or price, an extra flag) is listed and the
+ * publisher refuses. `[]` = the published catalog is v11.
+ */
+export function diffPublishedAgainstV11(published: PublishedCatalogRows): string[] {
+  return diffRows(published, buildV11Rows(), "v11", true);
 }

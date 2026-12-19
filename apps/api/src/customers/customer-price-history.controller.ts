@@ -8,6 +8,7 @@ import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { operatorDeniedGroups } from "../auth/permissions/operator-denied-groups";
+import { costVisibleFor } from "../common/cost-read-viewer";
 import { PrismaService } from "../prisma/prisma.service";
 import { CustomerPriceHistoryService } from "./customer-price-history.service";
 
@@ -46,6 +47,7 @@ export class CustomerPriceHistoryController {
       limit,
       compare,
       role: user.role,
+      costVisible: await costVisibleFor(this.prisma, user), // W-2210: the one cost rule (PRICING denial, fail closed)
       excludeOrderId,
       excludeInvoiceId,
       // W-1058 H-2.10: only the compare read uses the denials (they set its floor), so only it pays for the read; the

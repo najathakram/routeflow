@@ -132,13 +132,13 @@ describe("D2 routes/drivers slot reservation (last-known access)", () => {
     window.localStorage.setItem(KEY, "1");
     routes = { enabled: false, resolved: false, pending: true };
     renderWithProviders(<DashboardPage />);
-    expect(screen.getByText("Scheduled route runs")).toBeTruthy();
+    expect(screen.getByText("Active route runs")).toBeTruthy();
     expect(screen.getByText("Driver status")).toBeTruthy();
   });
   it("known-no-routes / first visit: no Route Runs or Driver status panel while unresolved", () => {
     routes = { enabled: false, resolved: false, pending: true };
     renderWithProviders(<DashboardPage />);
-    expect(screen.queryByText("Scheduled route runs")).toBeNull();
+    expect(screen.queryByText("Active route runs")).toBeNull();
     expect(screen.queryByText("Driver status")).toBeNull();
   });
   it("stored ON but the addons read ERRORED: no routes/drivers skeletons and no Route Runs panel", () => {
@@ -146,7 +146,7 @@ describe("D2 routes/drivers slot reservation (last-known access)", () => {
     routes = { enabled: false, resolved: false, pending: false };
     renderWithProviders(<DashboardPage />);
     expect(screen.getAllByTestId("stat-skeleton")).toHaveLength(4);
-    expect(screen.queryByText("Scheduled route runs")).toBeNull();
+    expect(screen.queryByText("Active route runs")).toBeNull();
     expect(screen.queryByText("Driver status")).toBeNull();
   });
   it("first visit (nothing stored): not reserved", () => {
@@ -246,8 +246,8 @@ describe("D5 no feature lost: per-role cards, links and gates (loaded)", () => {
       "/orders?status=DELIVERED",
       "/orders?status=CANCELLED",
     ].forEach((href) => expect(h).toContain(href));
-    ["Scheduled route runs", "Driver status", "Recent orders", "Low stock", "AR aging"].forEach(
-      (t) => expect(screen.getAllByText(t).length).toBeGreaterThan(0),
+    ["Active route runs", "Driver status", "Recent orders", "Low stock", "AR aging"].forEach((t) =>
+      expect(screen.getAllByText(t).length).toBeGreaterThan(0),
     );
     expect(screen.getByTestId("pipeline-strip")).toBeTruthy();
   });
@@ -323,7 +323,7 @@ describe("D5 no feature lost: per-role cards, links and gates (loaded)", () => {
     const h = hrefs(container);
     expect(h).not.toContain("/routes/create");
     expect(h).not.toContain("/drivers");
-    expect(screen.queryByText("Scheduled route runs")).toBeNull();
+    expect(screen.queryByText("Active route runs")).toBeNull();
     expect(screen.queryByText("Driver status")).toBeNull();
   });
   it("customer: quick create, overdue + active orders, recent orders", () => {

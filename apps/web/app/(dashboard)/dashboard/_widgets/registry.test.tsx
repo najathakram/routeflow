@@ -72,7 +72,7 @@ const FIND: Record<string, () => HTMLElement> = {
   "ar-aging": () => screen.getByRole("heading", { name: "AR aging" }),
   "overdue-invoices": () => screen.getByRole("heading", { name: "Overdue invoices" }),
   "urgent-orders": () => screen.getByText("No urgent orders at this time."),
-  "route-runs": () => screen.getByRole("heading", { name: "Scheduled route runs" }),
+  "route-runs": () => screen.getByRole("heading", { name: "Active route runs" }),
   "driver-status": () => screen.getByText("Driver status"),
   "low-stock": () => screen.getByRole("heading", { name: "Low stock" }),
   "ops-figures": () => screen.getByTestId("dashboard-ops"),
@@ -369,7 +369,7 @@ describe("order and dispatch tiles on the page as an OPERATOR (W-1497 B1)", () =
   it("DISPATCH denied: route runs hidden, driver status (BASE) stays", () => {
     mockGate = knownGate(["DISPATCH"]);
     renderWithProviders(<DashboardPage />);
-    expect(screen.queryByRole("heading", { name: "Scheduled route runs" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Active route runs" })).toBeNull();
     expect(screen.getByText("Driver status")).toBeTruthy();
   });
 });

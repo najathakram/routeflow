@@ -25,9 +25,11 @@ describe("the browser copy of the normaliser", () => {
     else g.document = saved;
   });
 
-  it("gives the rows normaliseRow gives (tokens first, then the cut; both names)", async () => {
+  it("gives the rows normaliseRow gives (tokens first, then the cut; one name)", async () => {
     const brand = { name: BRAND.name, formerly: BRAND.formerly };
-    expect(brand.formerly).not.toBe(brand.name);
+    // The site has one name again (owner 2026-12-18): the previous name equals it, so every probe
+    // becomes the name token and none the former-name token. The two-name case is pinned below.
+    expect(brand.formerly).toBe(brand.name);
     const labels = [
       `${"p".repeat(95)} ${brand.name} tail`,
       `${"p".repeat(60)} ${brand.name} tail`,
@@ -48,7 +50,7 @@ describe("the browser copy of the normaliser", () => {
     const rows = await captureParity(page as unknown as Parameters<typeof captureParity>[0]);
     const want = labels.map((s) => `button|${normaliseRow(s, brand)}`).sort();
     expect(rows).toEqual(want);
-    expect(rows.some((r) => r.includes("{{brand:formerly}}"))).toBe(true);
+    expect(rows.some((r) => r.includes("{{brand:formerly}}"))).toBe(false);
     expect(rows.some((r) => r.includes("{{brand:name}}"))).toBe(true);
   });
 });

@@ -1,4 +1,4 @@
-import { fromCents, toCents } from "./cents";
+import { fromCents, signedCents, toCents } from "./cents";
 
 describe("toCents / fromCents (SA-733 D9: the one Stripe-amount helper)", () => {
   it("scales a dollar price to whole cents", () => {
@@ -41,5 +41,14 @@ describe("toCents / fromCents (SA-733 D9: the one Stripe-amount helper)", () => 
 
   it("round-trips every whole-cent amount in $0-$100", () => {
     for (let c = 0; c <= 10_000; c++) expect(toCents(fromCents(c))).toBe(c);
+  });
+});
+
+describe("signedCents (W-1483: a net or a reversal can be negative)", () => {
+  it("rounds like toCents, so a half cent reads as master's roundMoney (1.005 is 101, not 100)", () => {
+    expect(signedCents(1.005)).toBe(101);
+    expect(signedCents(-1.005)).toBe(-101);
+    expect(signedCents(120)).toBe(12000);
+    expect(signedCents(0)).toBe(0);
   });
 });

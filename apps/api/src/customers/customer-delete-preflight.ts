@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { CUSTOMER_DELETE_BLOCKING } from "../invoices/invoice-status-sets";
+import { detachCollectionsRowsOfCustomersInvoices } from "../collections/collections-rows-lifecycle";
 
 /**
  * #2558 / SA-510a: the guards that keep a customer delete from destroying an issued, paid or
@@ -91,7 +92,15 @@ export async function deleteNonBlockingInvoicesCas(
   tx: Db,
   customerIds: string[],
   expected: number,
+  tenantId: string | null,
 ): Promise<void> {
+  // W-2358: the contact log of the invoices about to go is detached first (RESTRICT FKs).
+  await detachCollectionsRowsOfCustomersInvoices(
+    tx,
+    tenantId,
+    customerIds,
+    CUSTOMER_DELETE_BLOCKING,
+  );
   const res = await tx.invoice.deleteMany({
     where: { customerId: { in: customerIds }, status: { notIn: CUSTOMER_DELETE_BLOCKING } },
   });

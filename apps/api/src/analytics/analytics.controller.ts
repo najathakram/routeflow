@@ -7,6 +7,7 @@ import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { AnalyticsService } from "./analytics.service";
 import { DEMAND_RANGES, isDemandRange } from "./demand-range";
+import { CostRead } from "../common/cost-fields";
 
 import { RequirePermission } from "../auth/permissions/permission.decorators";
 // All 16 endpoints on this controller are analytics-only (no DRIVER/CUSTOMER traffic).
@@ -97,6 +98,7 @@ export class AnalyticsController {
   }
 
   // Deliberately no from/to: current prices vs current costs (see the service doc).
+  @CostRead("refuse")
   @Get("inventory/margin-alerts")
   getMarginAlerts() {
     return this.analyticsService.getMarginAlerts();
@@ -112,6 +114,7 @@ export class AnalyticsController {
     return this.analyticsService.getSalesByCategory(from, to);
   }
 
+  @CostRead("refuse")
   @Get("gross-margin")
   getGrossMargin(@Query("from") from?: string, @Query("to") to?: string) {
     return this.analyticsService.getGrossMarginTrend(from, to);
@@ -128,6 +131,7 @@ export class AnalyticsController {
   }
 
   @RequirePermission("REPORTS", "PRICING")
+  @CostRead("refuse")
   @Get("cost-history/:productId")
   getCostHistory(@Param("productId") id: string) {
     return this.analyticsService.getCostHistory(id);

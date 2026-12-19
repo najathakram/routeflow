@@ -1,4 +1,10 @@
-import { followUpOrder, followUpWorklist } from "./follow-up-worklist";
+import {
+  followUpOrder,
+  followUpWorklist,
+  reviewOrder,
+  REVIEW_KINDS,
+  type ReviewState,
+} from "./follow-up-worklist";
 
 /**
  * W-1490 PR-A1 (Amendment 1): the worklist reads through readReceivables and orders in a pure function. These rows are
@@ -55,6 +61,7 @@ describe("followUpWorklist", () => {
     h.$queryRaw
       .mockResolvedValueOnce([sqlRow()])
       .mockResolvedValueOnce([]) // the promises on file
+      .mockResolvedValueOnce([]) // the latest review touches
       .mockResolvedValueOnce([]) // the collectors
       .mockResolvedValueOnce([{ id: "c1", businessName: "Acme Market" }])
       .mockResolvedValueOnce([
@@ -166,5 +173,89 @@ describe("the chase order", () => {
       { ...base, invoiceId: "big", balance: 500 },
     ] as never[];
     expect(followUpOrder(rows).map((r) => r.invoiceId)).toEqual(["big", "old", "a", "b"]);
+  });
+});
+
+describe("review order (W-2355)", () => {
+  const row = (invoiceId: string, balance: number) =>
+    ({
+      invoiceId,
+      kind: "OWED",
+      bucket: "b1",
+      daysPastDue: 5,
+      balance,
+      dueDate: new Date("2026-11-30T00:00:00.000Z"),
+    }) as unknown as { invoiceId: string };
+  const state = (over: Partial<ReviewState> = {}): ReviewState => ({
+    touchAt: null,
+    snoozedThrough: null,
+    lastAt: null,
+    ...over,
+  });
+  const T = (iso: string) => new Date(iso);
+  const run = (rows: Array<{ invoiceId: string }>, review: Record<string, ReviewState>) =>
+    reviewOrder(rows, new Map(Object.entries(review)), "2026-12-18").map((r) => r.invoiceId);
+
+  it("review tiers: back today, never checked, oldest check first", () => {
+    // chase order (balance): c1, c3, c2, back
+    const rows = [row("c1", 900), row("c3", 500), row("never", 100), row("back", 50)];
+    expect(
+      run(rows, {
+        c1: state({ touchAt: T("2026-12-17T10:00:00Z") }),
+        c3: state({ touchAt: T("2026-12-15T10:00:00Z") }),
+        back: state({
+          touchAt: T("2026-12-10T10:00:00Z"),
+          lastAt: T("2026-12-10T10:00:00Z"),
+          snoozedThrough: "2026-12-17",
+        }),
+      }),
+    ).toEqual(["back", "never", "c3", "c1"]);
+  });
+
+  it("inside a tier the chase order stands (guard)", () => {
+    const rows = [row("big", 500), row("a", 100), row("b", 100)];
+    expect(run(rows, {})).toEqual(["big", "a", "b"]);
+  });
+
+  it("bring back on the day the snooze was set is back today, first", () => {
+    const at = T("2026-12-18T09:00:00Z");
+    const rows = [row("never", 900), row("same", 10)];
+    expect(
+      run(rows, { same: state({ touchAt: at, lastAt: at, snoozedThrough: "2026-12-17" }) }),
+    ).toEqual(["same", "never"]);
+  });
+
+  it("a touch after the hold was set ends back today", () => {
+    const rows = [row("touched", 10), row("never", 5)];
+    expect(
+      run(rows, {
+        touched: state({
+          touchAt: T("2026-12-16T10:00:00Z"),
+          lastAt: T("2026-12-10T10:00:00Z"),
+          snoozedThrough: "2026-12-12",
+        }),
+      }),
+    ).toEqual(["never", "touched"]);
+  });
+
+  it("back-today rows sort by the day they came back, soonest first", () => {
+    const at = T("2026-12-10T10:00:00Z");
+    const rows = [row("later", 900), row("earlier", 10)];
+    expect(
+      run(rows, {
+        later: state({ touchAt: at, lastAt: at, snoozedThrough: "2026-12-17" }),
+        earlier: state({ touchAt: at, lastAt: at, snoozedThrough: "2026-12-12" }),
+      }),
+    ).toEqual(["earlier", "later"]);
+  });
+
+  it("REVIEW_KINDS is the five checks and nothing else", () => {
+    expect([...REVIEW_KINDS]).toEqual([
+      "ANSWER",
+      "CONTACT",
+      "PROMISE",
+      "DISPUTE_OPENED",
+      "DISPUTE_RESOLVED",
+    ]);
   });
 });

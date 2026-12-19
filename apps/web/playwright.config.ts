@@ -1212,6 +1212,40 @@ const config = defineConfig({
     // and this is not GitHub Actions (the spec also refuses on its own: lib/local-fulfilment-guard.ts).
     ...(isLocalOnlyLane(process.env)
       ? [
+          // W-2356 (spec 100): receiving a purchase order moves the right stock and average cost. LOCAL LANE ONLY
+          // (lead 12-18): its receipts, stock movements and lot have no delete path, so post-deploy would leave them on prod.
+          {
+            name: "po-receiving-money",
+            testMatch: /100-po-receiving-money\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: path.join(AUTH_DIR, "operator.json"),
+            },
+          },
+          // W-2356 (spec 101): the collections worklist row shows the API's overdue balance and drops by each payment. LOCAL
+          // LANE ONLY (lead 12-18): its sent invoice, payments and contact entry have no delete path, so post-deploy would
+          // leave them on prod.
+          {
+            name: "collections-worklist-money",
+            testMatch: /101-collections-worklist-money\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: path.join(AUTH_DIR, "operator.json"),
+            },
+          },
+          // W-2356 (spec 99): the statement sheet prints the API's invoice, payment and closing balance. LOCAL LANE ONLY
+          // (lead 12-18): its sent invoice and payment have no delete or void path, so post-deploy would leave them on prod.
+          {
+            name: "statement-money",
+            testMatch: /99-statement-money\.spec\.ts/,
+            dependencies: ["setup"],
+            use: {
+              ...devices["Desktop Chrome"],
+              storageState: path.join(AUTH_DIR, "operator.json"),
+            },
+          },
           {
             name: "counter-ship-handoff",
             testMatch: /71-counter-ship-handoff\.spec\.ts/,
