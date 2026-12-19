@@ -4,6 +4,7 @@ import { DEDUPE_STATUSES, roundMoney, toCents } from "@routeflow/pricing";
 import type { DuplicatePaymentRefBody } from "@routeflow/types";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { collectedDayOf } from "../common/calendar-date";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
 import { retryOnTxConflict, txConflictState } from "../common/tx-retry";
 
@@ -52,6 +53,25 @@ export const RECORD_ANYWAY_ROLES: readonly string[] = ["SUPER_ADMIN", "TENANT_AD
 export function normalizePaymentRef(ref: string | null | undefined): string | null {
   const n = (ref ?? "").replace(/[\s‐-―-]+/g, "").toUpperCase();
   return n.length > 0 ? n : null;
+}
+
+/** W-1491: the duplicate shortlist key (customer, method, normalised reference); the review reader and writer share it. */
+export function duplicateShortlistKey(
+  customerId: string,
+  method: string,
+  normRef: string | null,
+): string | null {
+  return normRef ? `${customerId}:${method}:${normRef}` : null;
+}
+
+/** W-1491: the duplicate GROUP key (shortlist key, the event's judged cents, its paid day). Reader and writer share it. */
+export function duplicateGroupKey(
+  shortlistKey: string,
+  cents: number,
+  paidAt: Date,
+  zone: string | null,
+): string {
+  return [shortlistKey, cents, collectedDayOf(paidAt, zone)].join(":");
 }
 
 /** The payments of ONE logical attempt: writers add every payment id they create, callers may seed it. */

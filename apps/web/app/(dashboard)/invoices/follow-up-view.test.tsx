@@ -71,6 +71,7 @@ jest.mock("@/lib/api/follow-up", () => ({
   useSetCollector: () => ({ mutate: mockSetCollector, isPending: false }),
   // W-1493 PR-2: the real hook, so the POST body, the double-click guard and the refresh are what runs.
   useLogContact: jest.requireActual("@/lib/api/follow-up").useLogContact,
+  useContactHistory: jest.requireActual("@/lib/api/follow-up").useContactHistory,
 }));
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
@@ -807,6 +808,49 @@ describe("FollowUpView collector (W-1985)", () => {
       open(null);
       expect(mockSendReminder).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe("FollowUpView Last contact (W-1493 PR-5)", () => {
+  beforeEach(() => {
+    jest.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-05T09:00:00Z"));
+  });
+  afterEach(() => jest.restoreAllMocks());
+  const show = (lastContact: unknown) => {
+    mockWorklist = { rows: [wl("a", "c1", { lastContact })], batch: 10, hasMore: false };
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+  };
+
+  it("a row with a contact shows Last contact: pat, 2 days ago (email) and it opens History", async () => {
+    const get = jest.spyOn(apiClient, "get").mockResolvedValue({
+      data: { rows: [], hasMore: false },
+    });
+    show({ at: "2026-12-03T08:00:00Z", by: "pat", byId: "s9", channel: "EMAIL" });
+    const toggle = screen.getAllByRole("button", {
+      name: "Last contact: pat, 2 days ago (email)",
+    })[0];
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(await screen.findByText("Nothing logged yet.")).toBeInTheDocument();
+    expect(get).toHaveBeenCalledWith("/collections/contacts", {
+      params: { customerId: "c1", limit: 25, offset: 0 },
+    });
+  });
+
+  it("without FINANCE a row with a contact shows no Last contact line and reads nothing", () => {
+    mockDeniedGroups = ["FINANCE"];
+    const get = jest
+      .spyOn(apiClient, "get")
+      .mockResolvedValue({ data: { rows: [], hasMore: false } });
+    show({ at: "2026-12-03T08:00:00Z", by: "pat", byId: "s9", channel: "EMAIL" });
+    expect(screen.queryByText(/Last contact/)).toBeNull();
+    expect(get.mock.calls.filter((c) => c[0] === "/collections/contacts")).toHaveLength(0);
+  });
+
+  it("a row with no contact shows no line", () => {
+    show(null);
+    expect(screen.queryByText(/Last contact/)).toBeNull();
   });
 });
 

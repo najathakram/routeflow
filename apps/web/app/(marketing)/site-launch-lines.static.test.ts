@@ -18,11 +18,22 @@ const page = (name: Parameters<typeof readServedSitePage>[0], brand = SITE_BRAND
 
 const PRICE_LINE = "Plans from $99 a month.";
 const YEAR_OFFER = /a year|annual|2 months free/i;
-const BRIDGE = "RouteFlow is now Rovio. Your data and account stay the same.";
+// The site carries the app's own name today (no overlay). The bridge is pinned through a fixture overlay
+// with a placeholder name, so the mechanism stays proven without naming a real brand.
+const FIXTURE_SITE: NonNullable<Brand["site"]> = {
+  name: "Acme Next",
+  officialName: "Acme Next",
+  origin: BRAND.origin,
+  logo: BRAND.logo,
+  symbol: BRAND.symbol,
+  symbolOnDark: BRAND.symbolOnDark,
+  icon: BRAND.icon,
+};
+const BRIDGE = "RouteFlow is now Acme Next. Your data and account stay the same.";
 // The launch state: the site served from its own host (the held state shares the app's host).
 const LAUNCHED = siteView({
   ...(BRAND as Brand),
-  site: { ...(BRAND.site as NonNullable<Brand["site"]>), origin: "https://www.new.test" },
+  site: { ...FIXTURE_SITE, origin: "https://www.new.test" },
 });
 
 describe("T9: the pricing line", () => {
@@ -77,12 +88,19 @@ describe("T9: the pricing line", () => {
 describe("T10: the bridge line", () => {
   const home = () => page("home");
 
-  it("is held while the site shares the app's host: the names differ, the bridge is absent", () => {
-    expect(SITE_BRAND.name).not.toBe(BRAND.name);
-    expect(new URL(SITE_BRAND.origin).host).toBe(new URL(BRAND.origin).host);
+  it("is absent today: the site carries the app's own name, so no page promises a rename", () => {
+    expect(SITE_BRAND.name).toBe(BRAND.name);
     expect(SITE_BRAND.bridgeLine).toBe("");
     expect(home()).not.toContain("is now");
     expect(home()).not.toContain("data-bridge");
+  });
+
+  it("is held while the site shares the app's host: the names differ, the bridge is absent", () => {
+    const held = siteView({ ...(BRAND as Brand), site: FIXTURE_SITE });
+    expect(held.name).not.toBe(BRAND.name);
+    expect(new URL(held.origin).host).toBe(new URL(BRAND.origin).host);
+    expect(held.bridgeLine).toBe("");
+    expect(page("home", held)).not.toContain("data-bridge");
   });
 
   it("shows on the home page once the names and the hosts differ", () => {
@@ -104,7 +122,7 @@ describe("T10: the bridge line", () => {
   it("is gone, element and all, when the site's name equals the top-level name", () => {
     const same = siteView({
       ...(BRAND as Brand),
-      site: { ...(BRAND.site as NonNullable<Brand["site"]>), name: BRAND.name },
+      site: { ...FIXTURE_SITE, origin: "https://www.new.test", name: BRAND.name },
     });
     const html = page("home", same);
     expect(html).not.toContain(BRIDGE);

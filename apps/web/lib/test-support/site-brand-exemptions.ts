@@ -12,6 +12,8 @@ const CURRENT_SOURCE = String.raw`route\s?flow|routeflow\.info|hello@`;
 const PLANNED_SOURCE = "rovio|xrov";
 export const BRAND_LITERAL_SOURCE = `${CURRENT_SOURCE}|${PLANNED_SOURCE}`;
 export const brandLiteral = (flags = "gi") => new RegExp(BRAND_LITERAL_SOURCE, flags);
+/** The planned name alone, for tests that check it is gone (the site carries the app's name again). */
+export const PLANNED_NAME = new RegExp(PLANNED_SOURCE, "i");
 /** The current brand alone (a fixture build must show none of it). */
 export const CURRENT_BRAND = new RegExp(`${CURRENT_SOURCE}|security@`, "i");
 

@@ -54,6 +54,7 @@ describeDb(
 
     async function cleanup(tenantId: string): Promise<void> {
       await prisma.collectionEntry.deleteMany({ where: { tenantId } });
+      await prisma.invoiceFollowUpState.deleteMany({ where: { tenantId } });
       await prisma.invoicePayment.deleteMany({ where: { tenantId } });
       await prisma.invoice.deleteMany({ where: { tenantId } });
       await prisma.customer.deleteMany({ where: { tenantId } });
@@ -258,6 +259,170 @@ describeDb(
       expect(page.rows).toHaveLength(10);
       expect(page.hasMore).toBe(true);
     }, 120_000);
+
+    // W-2355: Review later (the hold), the review order and the lens precedence, on real rows.
+    const read = (tenantId: string, now: Date, extra: Record<string, unknown> = {}) =>
+      followUpWorklist({ db: prisma, policies, tenantContext: null }, tenantId, { now, ...extra });
+    const ids = (page: { rows: Array<{ invoiceId: string }> }) => page.rows.map((r) => r.invoiceId);
+    async function review(
+      s: { tenantId: string; customerId: string },
+      invoiceId: string,
+      kind: "ANSWER" | "CONTACT" | "SNOOZE_CLEARED" | "PROMISE_CLEARED",
+      at: string,
+      over: Record<string, unknown> = {},
+    ) {
+      return prisma.collectionEntry.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          invoiceId,
+          kind,
+          createdAt: new Date(at),
+          ...over,
+        },
+      });
+    }
+    const hold = (
+      tenantId: string,
+      invoiceId: string,
+      through: string,
+      lastAt = "2026-12-04T10:00:00.000Z",
+    ) =>
+      prisma.invoiceFollowUpState.create({
+        data: {
+          tenantId,
+          invoiceId,
+          lastOutcome: "REVIEW_LATER",
+          lastAt: new Date(lastAt),
+          snoozedThrough: day(through),
+        },
+      });
+
+    it("Review later hides the invoice from Overdue until backOn", async () => {
+      const s = await seedTenant("snooze");
+      const id = await seedInvoice(s, { key: "sn", total: 100, due: "2026-11-25" });
+      await review(s, id, "ANSWER", "2026-12-04T10:00:00.000Z", { outcome: "REVIEW_LATER" });
+      await hold(s.tenantId, id, "2026-12-07"); // back on 12-08
+      expect(ids(await read(s.tenantId, NOW))).toEqual([]);
+      const later = await read(s.tenantId, NOW, { snoozed: true });
+      expect(later.rows).toHaveLength(1);
+      expect(later.rows[0]).toMatchObject({ invoiceId: id, snooze: { backOn: "2026-12-08" } });
+      const lastDay = await read(s.tenantId, new Date("2026-12-07T15:00:00.000Z"));
+      expect(ids(lastDay)).toEqual([]);
+      const back = await read(s.tenantId, new Date("2026-12-08T15:00:00.000Z"));
+      expect(back.rows[0]).toMatchObject({ invoiceId: id, backToday: true, snooze: null });
+    });
+
+    it("a state row with only snoozedThrough is hidden", async () => {
+      const s = await seedTenant("snoozeonly");
+      const id = await seedInvoice(s, { key: "so", total: 100, due: "2026-11-25" });
+      await prisma.invoiceFollowUpState.create({
+        data: { tenantId: s.tenantId, invoiceId: id, snoozedThrough: day("2026-12-09") },
+      });
+      expect(ids(await read(s.tenantId, NOW))).toEqual([]);
+    });
+
+    it("dispute beats promise beats snooze", async () => {
+      const s = await seedTenant("lenses");
+      const dis = await seedInvoice(s, { key: "dis", total: 100, due: "2026-11-25" });
+      const pro = await seedInvoice(s, { key: "pro", total: 100, due: "2026-11-25" });
+      await prisma.invoiceFollowUpState.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: dis,
+          snoozedThrough: day("2026-12-09"),
+          disputeOpenedAt: new Date("2026-12-04T10:00:00.000Z"),
+          disputeReason: "wrong price",
+        },
+      });
+      await prisma.invoiceFollowUpState.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: pro,
+          snoozedThrough: day("2026-12-09"),
+          promiseAmount: 100,
+          promiseDate: day("2026-12-10"),
+        },
+      });
+      expect(ids(await read(s.tenantId, NOW, { disputed: true }))).toEqual([dis]);
+      expect(ids(await read(s.tenantId, NOW, { promised: true }))).toEqual([pro]);
+      expect(ids(await read(s.tenantId, NOW, { snoozed: true }))).toEqual([]);
+      expect(ids(await read(s.tenantId, NOW))).toEqual([]);
+    });
+
+    it("tenant isolation of the review read", async () => {
+      const a = await seedTenant("iso-a");
+      const b = await seedTenant("iso-b");
+      const small = await seedInvoice(a, { key: "iso-small", total: 100, due: "2026-11-25" });
+      const big = await seedInvoice(a, { key: "iso-big", total: 500, due: "2026-11-25" });
+      const bInv = await seedInvoice(b, { key: "iso-b", total: 100, due: "2026-11-25" });
+      await review(b, bInv, "ANSWER", "2026-12-04T10:00:00.000Z", { outcome: "NOT_RECEIVED" });
+      // A stray entry stamped with ANOTHER tenant's id on A's invoice must not count.
+      await review(b, big, "CONTACT", "2026-12-04T10:00:00.000Z");
+      const page = await read(a.tenantId, NOW);
+      expect(ids(page)).toEqual([big, small]);
+      expect(page.rows.map((r) => r.lastReview)).toEqual([null, null]);
+    });
+
+    it("lastReview is the tenant-local day, and undo kinds and account-level contacts are not checks", async () => {
+      const s = await seedTenant("lastreview");
+      const id = await seedInvoice(s, { key: "lr", total: 100, due: "2026-11-25" });
+      const user = await prisma.user.findFirstOrThrow({ where: { tenantId: s.tenantId } });
+      await review(s, id, "SNOOZE_CLEARED", "2026-12-03T10:00:00.000Z");
+      await review(s, id, "PROMISE_CLEARED", "2026-12-03T11:00:00.000Z");
+      await prisma.collectionEntry.create({
+        data: { tenantId: s.tenantId, customerId: s.customerId, kind: "CONTACT", channel: "CALL" },
+      });
+      expect((await read(s.tenantId, NOW)).rows[0].lastReview).toBeNull();
+      // 23:30 on 4 Dec in a UTC-5 zone is 04:30 UTC on 5 Dec
+      await review(s, id, "CONTACT", "2026-12-05T04:30:00.000Z", {
+        userId: user.id,
+        channel: "CALL",
+      });
+      const row = (await read(s.tenantId, NOW, { timeZone: "America/Bogota" })).rows[0];
+      expect(row.lastReview).toEqual({
+        on: "2026-12-04",
+        kind: "CONTACT",
+        outcome: null,
+        by: user.username,
+      });
+    });
+
+    it("the review order reads the log: back today, never checked, oldest check first", async () => {
+      const s = await seedTenant("order");
+      const never = await seedInvoice(s, { key: "o-never", total: 100, due: "2026-11-25" });
+      const old = await seedInvoice(s, { key: "o-old", total: 500, due: "2026-11-25" });
+      const recent = await seedInvoice(s, { key: "o-recent", total: 900, due: "2026-11-25" });
+      const back = await seedInvoice(s, { key: "o-back", total: 50, due: "2026-11-25" });
+      await review(s, old, "CONTACT", "2026-12-02T10:00:00.000Z");
+      await review(s, recent, "ANSWER", "2026-12-04T10:00:00.000Z", { outcome: "NOT_RECEIVED" });
+      await review(s, back, "ANSWER", "2026-12-04T10:00:00.000Z", { outcome: "REVIEW_LATER" });
+      await hold(s.tenantId, back, "2026-12-04"); // same-day set and bring back
+      expect(ids(await read(s.tenantId, NOW))).toEqual([back, never, old, recent]);
+    });
+
+    it("C1: the review read is one query, never per row", async () => {
+      const s = await seedTenant("c1review");
+      for (let n = 0; n < 12; n += 1)
+        await seedInvoice(s, { key: `c1r${n}`, total: 100 + n, due: "2026-11-25" });
+      const seen: string[] = [];
+      const counting = new Proxy(prisma, {
+        get: (t, k, r) =>
+          k === "$queryRaw"
+            ? (q: Prisma.Sql) => {
+                seen.push(q.sql);
+                return t.$queryRaw(q);
+              }
+            : Reflect.get(t, k, r),
+      });
+      await followUpWorklist({ db: counting, policies, tenantContext: null }, s.tenantId, {
+        now: NOW,
+        limit: 50,
+      });
+      expect(seen.filter((q) => q.includes("::text IN") && q.includes("DISTINCT ON"))).toHaveLength(
+        1,
+      );
+    });
 
     it("Due soon excludes paid invoices (B1513): a covered invoice with a stale status is not in the window", async () => {
       const s = await seedTenant("duesoon");

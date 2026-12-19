@@ -62,7 +62,13 @@ const NESTED_RELATIONS = ["payments", "invoicePayments", "applications"];
  * Any other key (`invoiceId`, `amount`, `status`, `method`, a spread, a computed key) counts the site. `checkDate`
  * is the check-date backfill's only column.
  */
-const SAFE_UPDATE_KEYS = ["checkDate"];
+const SAFE_UPDATE_KEYS = [
+  "checkDate",
+  // W-1491 D8: flag columns, no money/status/link
+  "disputedAt",
+  "disputedById",
+  "disputeReason",
+];
 /** Shrink-only cap on the number of write sites. Lower it with the row it removes; never raise it. */
 const TOTAL = 24;
 

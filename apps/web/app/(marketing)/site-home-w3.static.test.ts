@@ -197,10 +197,39 @@ describe("home.html: pictures and cards by role", () => {
     expect(html.match(/style="[^"]*--p[ci]:/g) ?? []).toEqual([]);
   });
 
-  it("the end mark is the on-dark symbol itself: no filter recolours it", () => {
+  // Owner 2026-12-18: the logo used before the rename. As then, the dark closing band shows the 192 px
+  // RouteFlow mark whitened by a filter, not a separately drawn reversed mark.
+  it("the end mark is the RouteFlow mark whitened by a filter, as before the rename", () => {
+    expect(html).toContain('<img class="end-mark" src="/site/img/routeflow-mark-192.png"');
     const css = read("css/home.css");
     const marks = rulesOf(css).filter((r) => r.selectors.some((s) => s.includes(".end-mark")));
     if (marks.length === 0) throw new Error("no .end-mark rule");
-    expect(marks.filter((r) => /filter/.test(r.body))).toEqual([]);
+    expect(
+      marks.filter((r) => /filter:\s*brightness\(0\)\s*invert\(1\)/.test(r.body)),
+    ).toHaveLength(1);
+  });
+});
+
+describe("the opening caption fits above the wheel on a short phone", () => {
+  // Fixed 46/54 rows put the wheel's icons under the link at 390x667. From 540 to 799 px tall the captions share one cell, so the
+  // tallest (the opening one) sets the row and the wheel scales to what is left under it.
+  const css = read("css/home-scenes.css");
+  const bodies = (selector: string) =>
+    rulesOf(css)
+      .filter((r) => r.selectors.includes(selector))
+      .map((r) => r.body);
+
+  it("the short-phone block is there and its rules say so", () => {
+    // the 540 px floor keeps a phone held sideways on the old layout, where the wheel is large
+    expect(css).toContain(
+      "@media (max-width:899.98px) and (min-height:540px) and (max-height:799.98px){",
+    );
+    expect(bodies(".js-motion .stx-grid").join(";")).toContain(
+      "grid-template-rows:auto minmax(0,1fr)",
+    );
+    expect(bodies(".js-motion .stx-caps").join(";")).toContain("display:grid");
+    expect(bodies(".js-motion .stx-cap").join(";")).toMatch(/position:static;grid-area:1\/1/);
+    expect(bodies(".js-motion .stx-art").join(";")).toContain("align-self:stretch");
+    expect(bodies(".js-motion .stx-cap[data-first] .hx-cta")).toHaveLength(1);
   });
 });

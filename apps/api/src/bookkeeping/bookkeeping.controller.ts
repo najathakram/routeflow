@@ -24,6 +24,7 @@ import { Roles } from "../auth/decorators/roles.decorator";
 import { UserRole } from "@prisma/client";
 import { ListTransactionsDto } from "./dto/list-transactions.dto";
 import { RecordPaymentDto } from "./dto/record-payment.dto";
+import { CostRead } from "../common/cost-fields";
 import {
   CreateExpenseCategoryDto,
   CreateExpenseDto,
@@ -203,6 +204,7 @@ export class BookkeepingController {
 
   // ── Reports ── every reports/* route is gated on flag.reports.
   @RequirePermission("REPORTS")
+  @CostRead("refuse")
   @Get("reports/pl")
   @UseGuards(PlanFlagGuard)
   @RequirePlanFlag("flag.reports")

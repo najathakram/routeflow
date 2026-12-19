@@ -70,7 +70,7 @@
 - `apps/web/app/(dashboard)/dashboard/_widgets/OrderPipeline.tsx`: `OrderPipelineSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/OverdueInvoicesPanel.tsx`: `OverdueInvoicesPanel({…})`, `OverdueInvoicesSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/RecentOrders.tsx`: `RecentOrdersSlot({…})`
-- `apps/web/app/(dashboard)/dashboard/_widgets/RouteRuns.tsx`: `RouteRunsSlot({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/RouteRuns.tsx`: `ROUTE_RUNS_TITLE`, `RouteRunsSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/ShippingCards.tsx`: `ShippingCards()`
 - `apps/web/app/(dashboard)/dashboard/_widgets/StatCards.tsx`: `StatCardsSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/UrgentOrders.tsx`: `UrgentOrdersSlot({…})`
@@ -550,6 +550,8 @@
 - `apps/web/app/(dashboard)/settings/_components/BuyerOversellCard.tsx`: `OVERSELL_COPY`, `BuyerOversellCard({…})`
 - `apps/web/app/(dashboard)/settings/_components/CreditAutoApplyCard.tsx`: `CREDIT_AUTO_APPLY_HELPER`, `CreditAutoApplyCard()`
 - `apps/web/app/(dashboard)/settings/_components/DeliveryHealthStrip.tsx`: `DeliveryHealthStrip({…})`
+- `apps/web/app/(dashboard)/settings/_components/DueDigestCard.tsx`: `DUE_DIGEST_COPY`, `DueDigestCard({…})`
+- `apps/web/app/(dashboard)/settings/_components/DueDigestToggle.tsx`: `DueDigestToggle()`
 - `apps/web/app/(dashboard)/settings/_components/FulfillmentSettingsTab.tsx`: `FulfillmentSettingsTab()`
 - `apps/web/app/(dashboard)/settings/_components/GoHighLevelSettingsTab.tsx`: `interface CrmActivityRow`, `interface CrmConfigView`, `interface CrmImportPreviewView`, `interface GoHighLevelSettingsTabProps`, `GoHighLevelSettingsTab(props)`, `GoHighLevelSettingsTabConnected()`
 - `apps/web/app/(dashboard)/settings/_components/InterfacePresetSheet.tsx`: `InterfacePresetSheet({…})`

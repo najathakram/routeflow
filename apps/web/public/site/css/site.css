@@ -57,7 +57,7 @@ ul,ol{padding:0;list-style:none}
 .link:hover .ico{transform:translateX(4px)}
 
 /* ---------- type ---------- */
-.eyebrow,.kick{font-size:17px;font-weight:600;color:var(--rf-text);letter-spacing:-.01em;margin-bottom:14px}
+.eyebrow,.kick{font-size:17px;font-weight:600;color:var(--rf-text);letter-spacing:0;margin-bottom:14px}
 h1{font-size:var(--rf-h1);line-height:1.03;font-weight:650;letter-spacing:var(--rf-h1-tr);text-wrap:balance}
 h2{font-size:var(--rf-h2);line-height:var(--rf-h2-lh);font-weight:650;letter-spacing:var(--rf-h2-tr);text-wrap:balance}
 h3{font-size:var(--rf-h4);line-height:1.15;font-weight:650;letter-spacing:-.02em}

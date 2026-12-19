@@ -12,7 +12,7 @@ import { OP_KEYS, BUYER_KEYS } from "./auth-keys";
 import { setOpPresenceCookie, clearOpPresenceCookie } from "./presence-cookies";
 import { hasReauthHandler, requestReauth } from "./session-expiry";
 import { parsePlanGate, type PlanGateBody } from "./plan-gate";
-import { getImpersonation, clearImpersonation } from "./impersonation";
+import { getImpersonation, expireImpersonation, isImpersonationExpiring } from "./impersonation";
 import { MARKETING_PAGE_PATHS } from "./marketing-routes";
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1";
@@ -82,7 +82,7 @@ function isOnSuperAdminRoute(): boolean {
  *  the buyer portal, the platform-admin panel, or the auth pages (a stale
  *  operator token can coexist with a buyer or super-admin session, RF-220).
  *  Buyer/marketing keep the redirect fallback. */
-function isOperatorSurface(): boolean {
+export function isOperatorSurface(): boolean {
   if (typeof window === "undefined") return false;
   const path = window.location.pathname;
   if (isOnMarketingRoute()) return false;
@@ -103,12 +103,9 @@ apiClient.interceptors.request.use((config) => {
     const imp = getImpersonation();
     // An EXPIRED impersonation token must never fall through to the operator
     // token — that silently switches identities. End the impersonation instead.
-    if (imp?.expired) {
-      clearImpersonation();
-      if (!window.location.pathname.startsWith("/admin")) {
-        window.location.assign("/admin/tenants?impersonation=expired");
-      }
-    }
+    if (imp?.expired) expireImpersonation();
+    // The page is leaving for the tenants list: cancel, never send tokenless (it would 401 and race the redirect).
+    if (isImpersonationExpiring()) return Promise.reject(new Error("impersonation expired"));
     const active = imp && !imp.expired ? imp : null;
     const token = active?.token ?? localStorage.getItem(OP_KEYS.accessToken);
     if (token) config.headers.Authorization = `Bearer ${token}`;
@@ -184,14 +181,11 @@ apiClient.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    if (typeof window !== "undefined" && getImpersonation()) {
+    if (typeof window !== "undefined" && (isImpersonationExpiring() || getImpersonation())) {
       // An impersonation token is not refreshable — retrying the operator
       // refresh flow here would silently switch who the user is. End the
       // impersonation instead.
-      clearImpersonation();
-      if (!window.location.pathname.startsWith("/admin")) {
-        window.location.assign("/admin/tenants?impersonation=expired");
-      }
+      expireImpersonation();
       return Promise.reject(error);
     }
 
@@ -286,7 +280,7 @@ apiClient.interceptors.response.use(
       // the admin session expired, and superAdminClient handles its own 401s.
       clearAllLiveCarts(); // the operator session is over: an unfinished counter sale must not outlive it
       clearAllInvoiceDrafts(); // nor an unsaved new invoice (ROW 447)
-      if (!isOnMarketingRoute() && !isOnSuperAdminRoute()) {
+      if (!isOnMarketingRoute() && !isOnSuperAdminRoute() && !isImpersonationExpiring()) {
         window.location.href = buyerToken && !opToken ? "/buyer/login" : "/login";
       }
       return Promise.reject(refreshError);

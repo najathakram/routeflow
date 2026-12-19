@@ -485,6 +485,10 @@ export const API_ERROR_CODES = {
   ADVANCE_NOT_AVAILABLE: "ADVANCE_NOT_AVAILABLE",
   /** W-1556: an advance changed between the read and the write (reversed, or drawn below the amount); nothing was applied (customers). 409. */
   ADVANCE_BALANCE_CHANGED: "ADVANCE_BALANCE_CHANGED",
+  /** W-1491 P3: a bulk match row would apply less than the preview showed (a draft or pending payment landed); nothing was applied (customers). 409. */
+  ADVANCE_APPLY_SHORT: "ADVANCE_APPLY_SHORT",
+  /** W-1491 P3: a bulk match row's invoice is in dispute; nothing was applied (customers). 409. */
+  MATCH_INVOICE_DISPUTED: "MATCH_INVOICE_DISPUTED",
   /** W-1556: money cannot be returned to a reversed (:REVERSED) advance; nothing was changed (invoices, credit notes). 409. */
   ADVANCE_REVERSED: "ADVANCE_REVERSED",
   /** B1385: a DRAFT payment cannot carry a leftover; it would become spendable credit (invoices). 400. */
@@ -1196,6 +1200,8 @@ export const API_ERROR_CODES = {
   LEGACY_IMPORT_COMMITTED_REF: "LEGACY_IMPORT_COMMITTED_REF",
   /** 400 from any write whose audit row needs a reason (its AUDIT_EVENT_REGISTRY row says `reason: "required"`) when the reason is blank. Nothing was changed (W-1504). */
   AUDIT_REASON_REQUIRED: "AUDIT_REASON_REQUIRED",
+  /** 400 from POST /payment-review/keep (W-1491 P2): a "Not a duplicate" call whose targets span more than one duplicate group. Nothing was stored. */
+  REVIEW_GROUP_TOO_WIDE: "REVIEW_GROUP_TOO_WIDE",
   /** 409 from POST /invoices (IF-1a): this Idempotency-Key already created a DIFFERENT invoice (the key's first call landed). Nothing was written. */
   INVOICE_CREATE_KEY_CONFLICT: "INVOICE_CREATE_KEY_CONFLICT",
   /** 410 from POST /invoices (IF-1a, R-635 M1): this Idempotency-Key created an invoice that has since been deleted, so there is nothing to replay. Nothing was written and no number was reserved; retry with a new key. */

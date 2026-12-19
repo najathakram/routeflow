@@ -28,6 +28,7 @@ import { PlanFlagGuard } from "../billing/plan-flag.guard";
 import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { InventoryService } from "./inventory.service";
 import {
+  CostRead,
   costNeededForDocument,
   redactMovement,
   redactMovementsPage,
@@ -228,6 +229,7 @@ export class InventoryController {
 
   // ── Cost basis & valuation ──
   @RequirePermission("PRICING", "REPORTS")
+  @CostRead("refuse")
   @Get("valuation")
   getValuation(@CurrentUser() user: JwtPayload) {
     // W-2044: the pinned words are enforced in the service, whatever the permissions mode.

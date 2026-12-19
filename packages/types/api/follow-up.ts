@@ -34,6 +34,25 @@ export interface FollowUpRow {
   promise: { amount: number; date: string; missed: boolean } | null;
   /** W-1984: the open dispute (staff flag only, moves no money; listed under Disputed, never on Overdue); else null. `by` is the opener's username. */
   dispute: { reason: string; openedAt: string; by: string | null } | null;
+  /** W-2355: a live "Review later" hold (listed under Later, never on Overdue); `backOn` is the tenant day the row returns. Else null. */
+  snooze: { backOn: string } | null;
+  /** W-2355: an Overdue row whose hold ended and nothing touched it since: it leads the list. */
+  backToday: boolean;
+  /** W-2355: the latest staff check on the invoice (an answer, contact, promise or dispute step); `on` is the tenant-local day. Null when never checked. */
+  lastReview: {
+    on: string;
+    kind: CollectionEntryKindValue;
+    outcome: CollectionOutcomeValue | null;
+    by: string | null;
+  } | null;
+}
+
+/** W-2355: POST /collections/answers. The stored answers are Not received and Review later; `backOn` is the tenant day the row returns (REVIEW_LATER needs it). */
+export interface FollowUpAnswerInput {
+  invoiceId: string;
+  outcome: Extract<CollectionOutcomeValue, "NOT_RECEIVED" | "REVIEW_LATER">;
+  backOn?: string;
+  note?: string;
 }
 
 export interface FollowUpPage {
