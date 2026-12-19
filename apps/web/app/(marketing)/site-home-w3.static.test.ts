@@ -211,7 +211,7 @@ describe("home.html: pictures and cards by role", () => {
 });
 
 describe("the opening caption fits above the wheel on a short phone", () => {
-  // Fixed 46/54 rows put the wheel's icons under the link at 390x667. Below 800 px tall the captions share one cell, so the
+  // Fixed 46/54 rows put the wheel's icons under the link at 390x667. From 540 to 799 px tall the captions share one cell, so the
   // tallest (the opening one) sets the row and the wheel scales to what is left under it.
   const css = read("css/home-scenes.css");
   const bodies = (selector: string) =>
@@ -220,7 +220,10 @@ describe("the opening caption fits above the wheel on a short phone", () => {
       .map((r) => r.body);
 
   it("the short-phone block is there and its rules say so", () => {
-    expect(css).toContain("@media (max-width:899.98px) and (max-height:799.98px){");
+    // the 540 px floor keeps a phone held sideways on the old layout, where the wheel is large
+    expect(css).toContain(
+      "@media (max-width:899.98px) and (min-height:540px) and (max-height:799.98px){",
+    );
     expect(bodies(".js-motion .stx-grid").join(";")).toContain(
       "grid-template-rows:auto minmax(0,1fr)",
     );
