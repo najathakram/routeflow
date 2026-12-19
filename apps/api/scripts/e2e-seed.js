@@ -80,6 +80,7 @@ async function bootstrap() {
   // confirm the target host against a live DB without ever touching it.
   console.log(`e2e-seed: units_v1 fixture = ${unitsFixturePlan(dbUrl)}`);
   console.log(`e2e-seed: landed_cost add-on = ${unitsFixturePlan(dbUrl)}`);
+  console.log(`e2e-seed: W-2423 beta fixtures = ${unitsFixturePlan(dbUrl)}`);
   if (process.argv.includes("--print-target")) {
     process.exit(0);
   }
@@ -108,6 +109,9 @@ const PASTDUE_INVOICE_NUMBER = "RF-E2E-PASTDUE-001"; // not RF-<year>-<n>: it ne
 const PASTDUE_AMOUNT_CENTS = 14900;
 const PASTDUE_TENANT_CLASS = "TEST"; // TenantClass: never PRODUCTION (the default), so no production cron or notice reads it
 const PASTDUE_DAYS_BACK = 3; // inside the grace window: no read-only, no "last day" (that starts at 312 h)
+// W-2423: a carrier-only business (ships by carrier, owns no fleet add-on) so the shipping-only order screen has a workspace to open.
+// Local database only (ensureCarrierTenantIfLocal). `e2e-*` is an approved throwaway pattern; assertTestTenant runs here, before any write.
+const CARRIER_TENANT_SLUG = assertTestTenant("e2e-carrier", "e2e-seed");
 const OPERATOR_USERNAME = "admin";
 const OPERATOR_PASSWORD = "Admin@123";
 const CUSTOMER_USERNAME = "harbor_cafe";
@@ -808,6 +812,55 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
   return order;
 }
 
+// W-1503 / W-2423: the ONE create site for a paid fixture invoice (the payment-row pins allow exactly one nested payment create).
+// One line for the whole total; each payment row is a seed row, so it is stamped SYSTEM. A real buyer's card payment is
+// BUYER_ONLINE; the fixture stays SYSTEM on purpose (payment-recorder-scripts.spec.ts pins every script create to SYSTEM) and the
+// online label never reads recordedVia: it reads a SETTLED CARD BuyerPaymentRequest with the same paymentGroupId.
+// Create-only (`update: {}`): found by number, so a re-run adds nothing. Returns the invoice.
+function ensurePaidFixture(tenantId, customerId, f) {
+  const totalCents = f.totalCents ?? BOX_PRICE_CENTS;
+  return prisma.invoice.upsert({
+    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: f.invoiceNumber } },
+    create: {
+      tenantId,
+      customerId,
+      invoiceNumber: f.invoiceNumber,
+      status: f.status,
+      sentAt: new Date(),
+      paidAt: f.status === "PAID" ? new Date() : null,
+      subtotal: cents(totalCents),
+      total: cents(totalCents),
+      items: {
+        create: [
+          {
+            tenantId,
+            position: 0,
+            description: f.description,
+            qty: 1,
+            unitPrice: cents(totalCents),
+            subtotal: cents(totalCents),
+          },
+        ],
+      },
+      payments: {
+        create: f.payments.map((p) => ({
+          tenantId,
+          amount: cents(p.cents),
+          method: p.method,
+          status: "PAID",
+          paymentNumber: p.number,
+          paymentGroupId: p.paymentGroupId ?? null,
+          advancePaymentId: p.advancePaymentId ?? null,
+          creditNoteId: p.creditNoteId ?? null,
+          recordedById: null, // W-1503 K2a: a seed is SYSTEM
+          recordedVia: "SYSTEM",
+        })),
+      },
+    },
+    update: {},
+  });
+}
+
 async function ensureBetaStateFixtures(tenantId, customers, products, supplier) {
   const widget = products.get("E2E-FIX-001");
   // 1. order.deliveredLine: a DELIVERED order whose one line is DELIVERED (the refusal with "Reopen order").
@@ -822,60 +875,18 @@ async function ensureBetaStateFixtures(tenantId, customers, products, supplier) 
   // 2. invoice.paid: SENT-then-fully-paid, one line, one PAID payment for the whole total (Void disabled with its reason).
   // 2b. invoice.partPaid (W-1503): the same fixture, PARTIAL with one CASH payment of half the total, so the row's Void
   //     payment button shows (isPaymentEditable hides it on PAID). One create site serves both; the upsert keeps a re-run at one payment.
-  const ensurePaidFixture = (invoiceNumber, status, description, paymentNumber, paymentCents) =>
-    prisma.invoice.upsert({
-      where: { tenantId_invoiceNumber: { tenantId, invoiceNumber } },
-      create: {
-        tenantId,
-        customerId: customers[0].id,
-        invoiceNumber,
-        status,
-        sentAt: new Date(),
-        paidAt: status === "PAID" ? new Date() : null,
-        subtotal: cents(BOX_PRICE_CENTS),
-        total: cents(BOX_PRICE_CENTS),
-        items: {
-          create: [
-            {
-              tenantId,
-              position: 0,
-              description,
-              qty: 1,
-              unitPrice: cents(BOX_PRICE_CENTS),
-              subtotal: cents(BOX_PRICE_CENTS),
-            },
-          ],
-        },
-        payments: {
-          create: [
-            {
-              tenantId,
-              amount: cents(paymentCents),
-              method: "CASH",
-              status: "PAID",
-              paymentNumber,
-              recordedById: null, // W-1503 K2a: a seed is SYSTEM
-              recordedVia: "SYSTEM",
-            },
-          ],
-        },
-      },
-      update: {},
-    });
-  await ensurePaidFixture(
-    BETA_PAID_INVOICE_NUMBER,
-    "PAID",
-    "E2E Fixture Paid Line",
-    BETA_PAYMENT_NUMBER,
-    BOX_PRICE_CENTS,
-  );
-  await ensurePaidFixture(
-    BETA_PARTIAL_INVOICE_NUMBER,
-    "PARTIAL",
-    "E2E Fixture Partly Paid Line",
-    BETA_PARTIAL_PAYMENT_NUMBER,
-    BOX_PRICE_CENTS / 2,
-  );
+  await ensurePaidFixture(tenantId, customers[0].id, {
+    invoiceNumber: BETA_PAID_INVOICE_NUMBER,
+    status: "PAID",
+    description: "E2E Fixture Paid Line",
+    payments: [{ number: BETA_PAYMENT_NUMBER, cents: BOX_PRICE_CENTS, method: "CASH" }],
+  });
+  await ensurePaidFixture(tenantId, customers[0].id, {
+    invoiceNumber: BETA_PARTIAL_INVOICE_NUMBER,
+    status: "PARTIAL",
+    description: "E2E Fixture Partly Paid Line",
+    payments: [{ number: BETA_PARTIAL_PAYMENT_NUMBER, cents: BOX_PRICE_CENTS / 2, method: "CASH" }],
+  });
 
   // 2c. W-2126: one invoice 30 days past due with one logged call (sent in a support session, so no user), so the Follow up
   //     beta row has a "Last contact" line to open History from. Create-only (found by number / entry kind), so a re-run adds nothing.
@@ -1049,6 +1060,403 @@ async function ensureLandedCostAddonIfLocal(tenantId) {
   }
   await ensureAddon(tenantId, LANDED_COST_ADDON);
   console.log(`  ✓ ${LANDED_COST_ADDON} add-on active`);
+}
+
+// W-2423: the second set of beta fixtures, local database only. The seed also runs against production, and these money and stock
+// rows are needed only by betas, which run on the local stack. Both gates print the same plan as `--print-target`.
+async function ensureBetaStateFixtures2IfLocal(tenantId) {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - W-2423 beta fixtures ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureBetaStateFixtures2(tenantId);
+  console.log("  ✓ W-2423 fixtures: used credit, online card payment, posted freight");
+}
+
+async function ensureCarrierTenantIfLocal() {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - ${CARRIER_TENANT_SLUG} ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureCarrierTenant();
+}
+
+// #5716: the business that ships by carrier and holds neither fleet add-on, so the order screen hides the delivery/shipping switch.
+// An explicit fulfilment mode is what hides it (mode unset still shows it). Nothing is granted: no add-on row, no override.
+// Same shape as seedPastDueTenant without its past-due parts. The mode is written back every run.
+async function ensureCarrierTenant() {
+  const version = await prisma.planVersion.findFirst({
+    where: { status: "PUBLISHED" },
+    orderBy: { version: "desc" },
+  });
+  let tenant = await prisma.tenant.findUnique({ where: { slug: CARRIER_TENANT_SLUG } });
+  const want = { status: "ACTIVE", plan: "LITE", class: "TEST" };
+  if (!tenant) {
+    console.log(`Creating tenant "${CARRIER_TENANT_SLUG}"...`);
+    tenant = await prisma.tenant.create({
+      data: { slug: CARRIER_TENANT_SLUG, name: "E2E Carrier", ...want },
+    });
+  } else if (Object.entries(want).some(([k, v]) => tenant[k] !== v)) {
+    tenant = await prisma.tenant.update({ where: { id: tenant.id }, data: want });
+  }
+  const tenantId = tenant.id;
+  await prisma.tenantConfig.upsert({
+    where: { tenantId },
+    create: { tenantId, businessName: "E2E Carrier", timezone: "America/New_York" },
+    update: {},
+  });
+  for (const u of [
+    {
+      username: TENANT_ADMIN_USERNAME,
+      email: "e2e_admin@e2e-carrier.test",
+      password: TENANT_ADMIN_PASSWORD,
+      role: "TENANT_ADMIN",
+    },
+    {
+      username: OPERATOR_USERNAME,
+      email: "admin@e2e-carrier.test",
+      password: OPERATOR_PASSWORD,
+      role: "OPERATOR",
+    },
+  ]) {
+    const found = await prisma.user.findFirst({ where: { tenantId, username: u.username } });
+    if (found) continue;
+    await prisma.user.create({
+      data: {
+        email: u.email,
+        username: u.username,
+        password: await bcrypt.hash(u.password, 10),
+        role: u.role,
+        status: "ACTIVE",
+        forcePasswordChange: false,
+        tenantId,
+      },
+    });
+  }
+  const sub = {
+    currentPlan: "LITE",
+    planKey: "LITE",
+    planVersionId: version?.id ?? null,
+    cycle: "MONTHLY",
+    externalPayment: true,
+    externalPaymentMethod: "OTHER",
+    stripeCustomerId: null,
+    stripeSubId: null,
+    pastDueSince: null,
+    pastDueInvoiceId: null,
+    pausedAt: null,
+  };
+  await prisma.tenantSubscription.upsert({
+    where: { tenantId },
+    create: { tenantId, ...sub },
+    update: sub,
+  });
+  const mode = {
+    mode: "ship",
+    reason: "e2e-seed: a carrier-only fixture business on the approved test tenant (W-2423)",
+  };
+  await prisma.tenantFeatureConfig.upsert({
+    where: { tenantId_featureKey: { tenantId, featureKey: "fulfilment_model" } },
+    create: { tenantId, featureKey: "fulfilment_model", ...mode },
+    update: mode,
+  });
+  console.log(`  ✓ ${CARRIER_TENANT_SLUG}: fulfilment_model ship, no fleet add-on`);
+}
+
+const USED_ADVANCE_REFERENCE = "E2E-FIX-ADV-USED";
+const USED_CREDIT_NOTE_NUMBER = "E2E-FIX-CN-USED";
+const CREDIT_USED_INVOICE_NUMBER = "E2E-FIX-INV-CREDITUSED";
+const ONLINE_CARD_INVOICE_NUMBER = "E2E-FIX-INV-ONLINECARD";
+const ONLINE_CARD_GROUP_ID = "e2e-fix-group-onlinecard";
+const FREIGHT_PRODUCT = {
+  sku: "E2E-FIX-FREIGHT",
+  name: "E2E Fixture Freight Widget",
+  unit: "each",
+  pricePerUnit: cents(500),
+};
+const FREIGHT_PO_NUMBER = "E2E-FIX-PO-FREIGHT";
+const FREIGHT_BILL_NUMBER = "E2E-FIX-BILL-FREIGHT";
+const FREIGHT_ORDER = { number: "E2E-FIX-ORD-FREIGHT", qty: 4, unitCents: 500 };
+const FREIGHT_INVOICE_NUMBER = "E2E-FIX-INV-FREIGHT";
+
+// #5721 (used credit), #5732 (online card payment) and #5741 (freight already posted). Every row is found by its fixed number and
+// created once; only the freight dates are written back each run (see the end). Same e2e-routeflow tenant as every write above.
+async function ensureBetaStateFixtures2(tenantId) {
+  const customer = await prisma.customer.findFirstOrThrow({
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[0].businessName, deletedAt: null },
+  });
+  const saleCustomer = await prisma.customer.findFirstOrThrow({
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[1].businessName, deletedAt: null },
+  });
+  const supplier = await prisma.supplier.findFirstOrThrow({
+    where: { tenantId, name: FIXTURE_SUPPLIER_NAME },
+  });
+
+  // S2. A $14.00 advance and a $10.00 credit note, both fully used by one $24.00 paid invoice. Fully used on purpose: a credit
+  // with money left would be applied to the other fixture invoices and change other betas. AdvancePayment has no unique key.
+  const advance =
+    (await prisma.advancePayment.findFirst({
+      where: { tenantId, reference: USED_ADVANCE_REFERENCE },
+    })) ??
+    (await prisma.advancePayment.create({
+      data: {
+        tenantId,
+        customerId: customer.id,
+        amount: cents(1400),
+        balance: cents(0),
+        method: "CHECK",
+        reference: USED_ADVANCE_REFERENCE,
+        recordedById: null,
+        recordedVia: "SYSTEM",
+      },
+    }));
+  const creditNote = await prisma.creditNote.upsert({
+    where: {
+      tenantId_creditNoteNumber: { tenantId, creditNoteNumber: USED_CREDIT_NOTE_NUMBER },
+    },
+    create: {
+      tenantId,
+      creditNoteNumber: USED_CREDIT_NOTE_NUMBER,
+      customerId: customer.id,
+      amount: cents(1000),
+      amountUsed: cents(1000),
+      status: "APPLIED",
+      reason: "E2E fixture credit note (fully used)",
+      appliedAt: new Date(),
+    },
+    update: {},
+  });
+  const usedInvoice = await ensurePaidFixture(tenantId, customer.id, {
+    invoiceNumber: CREDIT_USED_INVOICE_NUMBER,
+    status: "PAID",
+    description: "E2E Fixture Credit Used Line",
+    totalCents: 2400,
+    payments: [
+      { number: "E2E-FIX-PAY-003", cents: 1400, method: "ADVANCE", advancePaymentId: advance.id },
+      {
+        number: "E2E-FIX-PAY-004",
+        cents: 1000,
+        method: "CREDIT_NOTE",
+        creditNoteId: creditNote.id,
+      },
+    ],
+  });
+  if (!usedInvoice.id) throw new Error("beta credit-used invoice id missing");
+  if (creditNote.appliedToInvoiceId !== usedInvoice.id) {
+    await prisma.creditNote.update({
+      where: { id: creditNote.id },
+      data: { appliedToInvoiceId: usedInvoice.id },
+    });
+  }
+
+  // S3. A $24.00 invoice paid by one card payment; a SETTLED CARD request with the same payment group is what labels it online.
+  // Rows only: no gateway is called or loaded. providerPaymentId is made up; stripeSessionId stays null.
+  const cardInvoice = await ensurePaidFixture(tenantId, customer.id, {
+    invoiceNumber: ONLINE_CARD_INVOICE_NUMBER,
+    status: "PAID",
+    description: "E2E Fixture Online Card Line",
+    totalCents: 2400,
+    payments: [
+      {
+        number: "E2E-FIX-PAY-005",
+        cents: 2400,
+        method: "CREDIT_CARD",
+        paymentGroupId: ONLINE_CARD_GROUP_ID,
+      },
+    ],
+  });
+  if (
+    !(await prisma.buyerPaymentRequest.findFirst({
+      where: { tenantId, paymentGroupId: ONLINE_CARD_GROUP_ID },
+    }))
+  ) {
+    await prisma.buyerPaymentRequest.create({
+      data: {
+        tenantId,
+        customerId: customer.id,
+        invoiceId: cardInvoice.id,
+        kind: "CARD",
+        status: "SETTLED",
+        amount: cents(2400),
+        paymentGroupId: ONLINE_CARD_GROUP_ID,
+        providerPaymentId: "pi_e2e_fixture_onlinecard",
+        decidedAt: new Date(),
+      },
+    });
+  }
+
+  // S4. Freight already posted: 10 pieces bought at 2.00, 4 sold, so 6 in stock; a 10.00 freight bill capitalised (6.00 into
+  // stock, 4.00 to cost of goods sold), average 2.00 -> 3.00. Its own product, PO, order and bills, so no other fixture's cost
+  // moves. The freight bill carries NO purchaseOrderId (the app refuses a goods bill there); the charge links it to the PO.
+  const product = await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: FREIGHT_PRODUCT.sku } },
+    create: {
+      tenantId,
+      isActive: true,
+      ...FREIGHT_PRODUCT,
+      currentStock: "6.000",
+      averageCost: "3.0000",
+    },
+    update: { isActive: true },
+  });
+  const po = await prisma.purchaseOrder.upsert({
+    where: { tenantId_poNumber: { tenantId, poNumber: FREIGHT_PO_NUMBER } },
+    create: {
+      tenantId,
+      poNumber: FREIGHT_PO_NUMBER,
+      supplierId: supplier.id,
+      status: "RECEIVED",
+      sentAt: new Date(),
+      notes: "E2E fixture purchase order (received, freight posted)",
+      totalAmount: cents(2000),
+      items: {
+        create: [
+          {
+            tenantId,
+            productId: product.id,
+            qtyOrdered: 10,
+            qtyReceived: 10,
+            unitCost: cents(200),
+            totalCost: cents(2000),
+          },
+        ],
+      },
+    },
+    update: {},
+    include: { items: true },
+  });
+  const bill = await prisma.vendorBill.upsert({
+    where: { tenantId_billNumber: { tenantId, billNumber: FREIGHT_BILL_NUMBER } },
+    create: {
+      tenantId,
+      billNumber: FREIGHT_BILL_NUMBER,
+      supplierId: supplier.id,
+      status: "RECEIVED",
+      billDate: new Date(),
+      receivedDate: new Date(),
+      subtotal: cents(1000),
+      totalOwed: cents(1000),
+      notes: `E2E fixture freight bill for ${FREIGHT_PO_NUMBER}`,
+      items: {
+        create: [
+          {
+            tenantId,
+            description: "E2E Fixture Freight",
+            qty: 1,
+            unitCost: cents(1000),
+            lineTotal: cents(1000),
+          },
+        ],
+      },
+    },
+    update: {},
+  });
+  const order = await ensureDeliveredOrder(
+    tenantId,
+    saleCustomer.id,
+    product,
+    FREIGHT_ORDER,
+    FREIGHT_INVOICE_NUMBER,
+  );
+
+  // Movements, oldest first. Each type appears once per product, so (product, type) finds it.
+  const purchaseAt = utcDaysAgo(3);
+  const saleAt = utcDaysAgo(2);
+  const today = utcDaysAgo(0);
+  const movement = async (type, data) =>
+    (await prisma.stockMovement.findFirst({ where: { tenantId, productId: product.id, type } })) ??
+    (await prisma.stockMovement.create({
+      data: { tenantId, productId: product.id, type, ...data },
+    }));
+  const purchase = await movement("PURCHASE", {
+    quantity: 10,
+    unitCost: "2.0000",
+    avgCostAfter: "2.0000",
+    stockAfter: "10.000",
+    supplierId: supplier.id,
+    reference: FREIGHT_PO_NUMBER,
+    notes: "E2E fixture purchase (freight)",
+    effectiveAt: purchaseAt,
+  });
+  const sale = await movement("SALE", {
+    quantity: -FREIGHT_ORDER.qty,
+    avgCostAfter: "2.0000",
+    stockAfter: "6.000",
+    reference: `ORDER:${order.id}`,
+    effectiveAt: saleAt,
+  });
+  const landed = await movement("LANDED_COST", {
+    quantity: 0,
+    costValue: cents(600),
+    avgCostAfter: "3.0000",
+    stockAfter: "6.000",
+    reference: FREIGHT_PO_NUMBER,
+    effectiveAt: today,
+  });
+  const charge =
+    (await prisma.purchaseOrderCharge.findFirst({ where: { tenantId, poId: po.id } })) ??
+    (await prisma.purchaseOrderCharge.create({
+      data: {
+        tenantId,
+        poId: po.id,
+        vendorBillId: bill.id,
+        kind: "ACTUAL",
+        label: "Freight",
+        amount: cents(1000),
+        effectiveAt: today,
+        postRequestedAt: today,
+        postedAt: today,
+        allocations: {
+          create: [{ tenantId, purchaseOrderItemId: po.items[0].id, amount: cents(1000) }],
+        },
+      },
+    }));
+  const allocation = await prisma.purchaseOrderChargeAllocation.findFirstOrThrow({
+    where: { tenantId, chargeId: charge.id },
+  });
+  const posting =
+    (await prisma.purchaseOrderChargePosting.findFirst({
+      where: { tenantId, chargeAllocationId: allocation.id, reversesPostingId: null },
+    })) ??
+    (await prisma.purchaseOrderChargePosting.create({
+      data: {
+        tenantId,
+        chargeAllocationId: allocation.id,
+        productId: product.id,
+        mode: "CAPITALISED",
+        allocated: cents(1000),
+        toStock: cents(600),
+        toOpenOrders: cents(0),
+        toCogs: cents(400),
+        received: 10,
+        inStock: 6,
+        openOrderPieces: 0,
+        alreadyInvoiced: 4,
+        stockMovementId: landed.id,
+        effectiveAt: today,
+      },
+    }));
+
+  // The reports open on this year to date, so a create-only date would fall out of range on 1 January. Move the dates back to
+  // now each run and keep the order (purchase 3 days ago, sale 2 days ago, the rest today). Nothing else is rewritten. The ids
+  // are asserted first because Prisma drops an undefined where key and a many-write would widen.
+  if (
+    [tenantId, product.id, purchase.id, sale.id, landed.id, charge.id, posting.id].some((v) => !v)
+  )
+    throw new Error("beta freight fixture ids missing");
+  await prisma.$transaction([
+    prisma.stockMovement.update({ where: { id: purchase.id }, data: { effectiveAt: purchaseAt } }),
+    prisma.stockMovement.update({ where: { id: sale.id }, data: { effectiveAt: saleAt } }),
+    prisma.stockMovement.update({ where: { id: landed.id }, data: { effectiveAt: today } }),
+    prisma.purchaseOrderCharge.update({
+      where: { id: charge.id },
+      data: { effectiveAt: today, postRequestedAt: today, postedAt: today },
+    }),
+    prisma.purchaseOrderChargePosting.update({
+      where: { id: posting.id },
+      data: { effectiveAt: today },
+    }),
+  ]);
 }
 
 async function ensureUnitsFixture(tenantId) {
@@ -1352,6 +1760,8 @@ async function main() {
     // ── units_v1 grant + Piece/Case fixture (#2195) ──────────────────────────────
     await ensureUnitsFixtureIfLocal(existing.id);
     await ensureLandedCostAddonIfLocal(existing.id);
+    await ensureBetaStateFixtures2IfLocal(existing.id);
+    await ensureCarrierTenantIfLocal();
 
     // ── Sweep stale parked drafts left by the web e2e suite ─────────────────────
     // 08-create-order-escape's ESC tests auto-park REAL drafts ("Order, <name>",
@@ -1516,6 +1926,8 @@ async function main() {
   // ── units_v1 grant + Piece/Case fixture (#2195) ────────────────────────────────
   await ensureUnitsFixtureIfLocal(tenant.id);
   await ensureLandedCostAddonIfLocal(tenant.id);
+  await ensureBetaStateFixtures2IfLocal(tenant.id);
+  await ensureCarrierTenantIfLocal();
 
   console.log("\n✅ E2E seed complete.\n");
 }

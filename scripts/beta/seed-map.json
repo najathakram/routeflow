@@ -29,6 +29,11 @@
     "search": "E2E-FIX-001",
     "field": "sku"
   },
+  "product.freight": {
+    "path": "/products",
+    "search": "E2E-FIX-FREIGHT",
+    "field": "sku"
+  },
   "purchaseOrder.receivable": {
     "path": "/inventory/purchase-orders",
     "search": "E2E-FIX-PO-001",
@@ -69,6 +74,21 @@
     "path": "/invoices",
     "search": "E2E-FIX-INV-SHIPPED",
     "field": "invoiceNumber"
+  },
+  "invoice.creditUsed": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-CREDITUSED",
+    "field": "invoiceNumber"
+  },
+  "invoice.onlineCard": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-ONLINECARD",
+    "field": "invoiceNumber"
+  },
+  "creditNote.used": {
+    "path": "/credit-notes",
+    "search": "E2E-FIX-CN-USED",
+    "field": "creditNoteNumber"
   },
   "vendorBill.received": {
     "path": "/vendor-bills",

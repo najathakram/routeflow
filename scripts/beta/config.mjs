@@ -34,6 +34,7 @@ export const LABELS = {
  */
 export const BETA_LOGINS = {
   pastdue: { tenant: "e2e-pastdue" },
+  carrierOnly: { tenant: "e2e-carrier" }, // W-2423: ships by carrier, no fleet add-on; local database only
   pricingOff: {
     tenant: "e2e-routeflow",
     user: "e2e_pricing_off",
