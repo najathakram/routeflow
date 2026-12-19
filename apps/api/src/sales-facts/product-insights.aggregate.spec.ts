@@ -448,7 +448,7 @@ describe("aggregateProductInsights (#2118)", () => {
     expect(res.totals.invoicedQtyPieces).toBe(0.999);
   });
 
-  it("W-1498 discountGiven: manual discount + promo saving + free units, boxed by split, in-window only", () => {
+  it("discountGiven counts WRITTEN_OFF lines, never DRAFT/VOID, only in-window lines", () => {
     const res = run({
       lines: [
         // manual $2 off a $10 line
@@ -467,6 +467,16 @@ describe("aggregateProductInsights (#2118)", () => {
         }),
         // buy 3 get 1 at 5 → one free unit = 5
         line({ lineId: "f", qty: 4, unitPrice: 5, subtotal: 15, freeUnits: 1 }),
+        // a WRITTEN_OFF invoice is accrual revenue: its 5 is counted (DRAFT/VOID never reach here:
+        // the read's ACCRUAL_STATUS_FILTER drops them, pinned in the service spec)
+        line({
+          lineId: "w",
+          invoiceStatus: "WRITTEN_OFF",
+          qty: 4,
+          unitPrice: 5,
+          subtotal: 15,
+          freeUnits: 1,
+        }),
         // outside the window: never counted
         line({
           lineId: "x",
@@ -479,6 +489,6 @@ describe("aggregateProductInsights (#2118)", () => {
       ],
       credits: { attributed: [], returned: [], unattributed: [] },
     });
-    expect(res.totals.discountGiven).toBe(22);
+    expect(res.totals.discountGiven).toBe(27);
   });
 });

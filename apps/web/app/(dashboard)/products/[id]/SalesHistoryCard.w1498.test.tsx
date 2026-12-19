@@ -254,7 +254,7 @@ describe("SalesHistoryCard: #h-sales (T11a)", () => {
 });
 
 describe("SalesHistoryCard: discounts (PDF row 33)", () => {
-  it("Discount column shows the line's discount and the chip shows the window total", () => {
+  it("Discount column after Line Total shows the line's discount; chip Discounts shows the window total; dash at 0", () => {
     mockInsights.mockReturnValue(insightsOf({ discountGiven: 7.5 }));
     mockLines.mockReturnValue(linesOf([saleLine({ discount: 4 })]));
     renderCard();
@@ -264,6 +264,15 @@ describe("SalesHistoryCard: discounts (PDF row 33)", () => {
     const row = screen.getByText("Acme Foods").closest("tr") as HTMLElement;
     expect(within(row).getAllByRole("cell")[col]).toHaveTextContent("4.00");
     expect(chip("Discounts")).toHaveTextContent("7.50");
+  });
+
+  it("a legacy STANDARD line with a lower originalPrice strikes the list price (showOriginalPrice rule)", () => {
+    mockLines.mockReturnValue(
+      linesOf([saleLine({ unitPrice: 10, originalPrice: 12, overridden: false, discount: 10 })]),
+    );
+    renderCard();
+    const row = screen.getByText("Acme Foods").closest("tr") as HTMLElement;
+    expect(row.querySelector(".strike")).toHaveTextContent("12.00");
   });
 
   it("a line sold at list shows a dash, not $0.00", () => {

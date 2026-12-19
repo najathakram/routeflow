@@ -31,8 +31,10 @@ import type { ProductCreditEvents, ProductLifetime, ProductSaleFact } from "./sa
 /** W-1498: one stored sale line's discount, through the pricing helper (never qty × price). */
 export function saleLineDiscountOf(f: ProductSaleFact): number {
   return lineDiscountOf({
+    storedSubtotal: f.subtotal,
     unitPrice: f.unitPrice,
     originalPrice: f.originalPrice,
+    priceType: f.priceType,
     discount: f.discount ?? 0,
     qty: f.qty,
     boxes: f.boxes,

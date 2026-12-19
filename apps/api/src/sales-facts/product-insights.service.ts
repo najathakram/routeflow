@@ -84,6 +84,7 @@ const CSV_HEADER = [
   "Re-priced",
   "Credited",
   "Returned (pieces)",
+  "Discount",
 ];
 
 function toProductDto(p: ProductRow): ProductInsightsProduct {
@@ -356,7 +357,7 @@ export class ProductInsightsService {
     let after: LineKey | undefined;
     let written = 0;
     let truncated = false;
-    const sums = { qty: 0, gross: 0, credited: 0, returned: 0 };
+    const sums = { qty: 0, gross: 0, credited: 0, returned: 0, discount: 0 };
 
     for (;;) {
       const room = INSIGHT_CSV_MAX_LINES - written;
@@ -392,6 +393,7 @@ export class ProductInsightsService {
         sums.gross += line.lineTotal;
         sums.credited += line.creditedAmount;
         sums.returned += line.returnedQty;
+        sums.discount += line.discount;
         chunk += csvRow([
           line.date.slice(0, 10),
           line.invoiceNumber,
@@ -411,6 +413,7 @@ export class ProductInsightsService {
           line.overridden ? "yes" : "",
           line.creditedAmount,
           line.returnedQty,
+          line.discount,
         ]);
       }
       yield chunk;
@@ -444,6 +447,7 @@ export class ProductInsightsService {
       "",
       roundMoney(sums.credited),
       roundQty(sums.returned),
+      roundMoney(sums.discount),
     ]);
     if (summary) {
       const t = summary.totals;

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Skeleton, cn } from "@routeflow/ui/web";
 import type { ProductInsightSaleLine as SaleLine } from "@routeflow/types";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
-import { formatQtySplit, isAboveListLine } from "@routeflow/pricing";
+import { formatQtySplit, showOriginalPrice } from "@routeflow/pricing";
 import { SortableTh } from "@/components/SortableTh";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { useProductInsights, useProductSalesLines } from "@/lib/api/product-insights";
@@ -195,7 +195,9 @@ export function SalesHistoryCard({
           t && (
             <>
               {/* Summary chips: the whole window (not just the loaded page), computed by the server. */}
-              <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+              <div
+                className={`mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 ${t.margin ? "xl:grid-cols-8" : "xl:grid-cols-7"}`}
+              >
                 <SummaryChip label="Buyers" value={t.buyers.toLocaleString("en-US")} />
                 <SummaryChip label="Sold" value={t.invoicedQtyPieces.toLocaleString("en-US")} />
                 <SummaryChip label="Returned" value={t.returnedQtyPieces.toLocaleString("en-US")} />
@@ -204,7 +206,7 @@ export function SalesHistoryCard({
                 <SummaryChip
                   label="Discounts"
                   value={fmt(t.discountGiven ?? 0)}
-                  hint="Given off list price: line discounts, promotions, price overrides and free units."
+                  hint="Off list price on the lines sold in this period: customer prices, promotions, price changes, line discounts and free items. Counted before returns. Discounts on a whole invoice are not split by product."
                 />
                 <SummaryChip
                   label="Avg / piece"
@@ -322,7 +324,7 @@ export function SalesHistoryCard({
                           {l.returnedQty > 0 ? l.returnedQty.toLocaleString("en-US") : "—"}
                         </td>
                         <td className="px-3 py-2 text-right">
-                          {l.overridden && l.originalPrice != null && !isAboveListLine(l) ? (
+                          {l.originalPrice != null && showOriginalPrice(l, false) ? (
                             <span className="inline-flex items-center gap-1.5">
                               <span className="strike text-xs">{fmt(l.originalPrice)}</span>
                               <span className="money">{fmt(l.unitPrice)}</span>
