@@ -70,7 +70,7 @@
 - `apps/web/app/(dashboard)/dashboard/_widgets/OrderPipeline.tsx`: `OrderPipelineSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/OverdueInvoicesPanel.tsx`: `OverdueInvoicesPanel({…})`, `OverdueInvoicesSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/RecentOrders.tsx`: `RecentOrdersSlot({…})`
-- `apps/web/app/(dashboard)/dashboard/_widgets/RouteRuns.tsx`: `RouteRunsSlot({…})`
+- `apps/web/app/(dashboard)/dashboard/_widgets/RouteRuns.tsx`: `ROUTE_RUNS_TITLE`, `RouteRunsSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/ShippingCards.tsx`: `ShippingCards()`
 - `apps/web/app/(dashboard)/dashboard/_widgets/StatCards.tsx`: `StatCardsSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/UrgentOrders.tsx`: `UrgentOrdersSlot({…})`
