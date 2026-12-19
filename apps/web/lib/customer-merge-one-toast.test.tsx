@@ -18,7 +18,7 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: { post: (...a: unknown[]) => post(...a) },
 }));
 
-const PLAIN = "A contact was just logged for this customer. Merge again.";
+const PLAIN = "A contact was just logged for this customer. Refresh the page and merge again.";
 
 async function failMerge(error: Error) {
   post.mockRejectedValue(error);

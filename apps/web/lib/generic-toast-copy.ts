@@ -416,10 +416,15 @@ const CODE_COPY: Record<string, string> = {
     "The customer's credit changed while you were working. Refresh the page and try again.",
   // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
   [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
-    "A contact was just logged for this customer. Merge again.",
+    "A contact was just logged for this customer. Refresh the page and merge again.",
   // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
   [API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED]:
-    "This invoice's balance changed while you were working. The page was refreshed; check it and try again.",
+    "This invoice's balance changed while you were working. The page was refreshed. Check it, then try again.",
+  // W-1491 P3: Apply advance refused whole; the capacity the dialog showed is gone, or the invoice is in dispute.
+  [API_ERROR_CODES.ADVANCE_APPLY_SHORT]:
+    "This invoice has less room than the dialog showed, so nothing was applied. Check the amount and try again.",
+  [API_ERROR_CODES.MATCH_INVOICE_DISPUTED]:
+    "This invoice is in dispute, so nothing was applied. Open the invoice to settle the dispute, or pick another invoice.",
   [API_ERROR_CODES.WALLET_LOCK_BUSY]:
     "Another change to this customer's credit is in progress. Try again in a moment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.
