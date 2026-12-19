@@ -30,8 +30,9 @@ describe("brand.json", () => {
     const file = raw();
     for (const key of BRAND_KEYS) expect(typeof brandValue(file, key)).toBe("string");
     const top = new Set([...BRAND_KEYS, ...BRAND_NUMBER_KEYS].map((k) => k.split(".")[0]));
-    // "aliasOrigins" and "site" are the host alias list and the overlay block (SA-1178 A6), checked by its own keys below
-    expect(Object.keys(file).sort()).toEqual([...top, "aliasOrigins", "site"].sort());
+    // "aliasOrigins" is the host alias list. The optional overlay block (SA-1178 A6) is gone since the
+    // site took the RouteFlow name back (owner 2026-12-18); its keys are checked on a fixture below.
+    expect(Object.keys(file).sort()).toEqual([...top, "aliasOrigins"].sort());
   });
 
   it("BRAND is the validated, frozen file", () => {
@@ -74,8 +75,29 @@ describe("validateBrand", () => {
 });
 
 describe("the site overlay block", () => {
+  // brand.json has no overlay today, so the keys are checked on a fixture one (Acme placeholders).
+  const withOverlay = () => {
+    const file = raw();
+    return {
+      ...file,
+      site: {
+        name: "Acme Next",
+        officialName: "Acme Next",
+        origin: "https://www.acme-next.test",
+        logo: { ...(file.logo as object) },
+        symbol: file.symbol,
+        symbolOnDark: file.symbolOnDark,
+        icon: { ...(file.icon as object) },
+      },
+    };
+  };
+
+  it("the fixture overlay is valid", () => {
+    expect(() => validateBrand(withOverlay())).not.toThrow();
+  });
+
   it.each([...SITE_OVERLAY_KEYS])("throws naming the missing key site.%s", (key) => {
-    const broken = raw() as { site: Record<string, unknown> };
+    const broken = withOverlay() as { site: Record<string, unknown> };
     const parts = key.split(".");
     let at = broken.site;
     for (const part of parts.slice(0, -1)) at = at[part] as Record<string, unknown>;
@@ -84,8 +106,9 @@ describe("the site overlay block", () => {
   });
 
   it("is optional: a brand with no overlay is valid and is its own site view", () => {
-    const { site: _site, ...plain } = raw();
+    const { site: _site, ...plain } = withOverlay();
     expect(() => validateBrand(plain)).not.toThrow();
+    expect(raw().site).toBeUndefined();
   });
 });
 
@@ -115,9 +138,9 @@ describe("pageTitle and footerLine", () => {
 
   // SA-1203 A1: D5 names the previous name in the footer line while it is set and differs
   it("the footer line follows D5", () => {
-    // the site view names the new name and the previous one; the top level (one name) is the bare line
-    expect(siteFooterLine()).toBe(`© 2026 ${SITE_BRAND.name}, formerly ${SITE_BRAND.formerly}`);
-    expect(siteFooterLine(2030)).toBe(`© 2030 ${SITE_BRAND.name}, formerly ${SITE_BRAND.formerly}`);
+    // the site view is the top level today (one name), so both give the bare line
+    expect(siteFooterLine()).toBe(`© 2026 ${SITE_BRAND.name}`);
+    expect(siteFooterLine(2030)).toBe(`© 2030 ${SITE_BRAND.name}`);
     expect(footerLine()).toBe(`© 2026 ${BRAND.name}`);
     expect(footerLine(2026, { ...BRAND, formerly: "Old Name" })).toBe(
       `© 2026 ${BRAND.name}, formerly Old Name`,
