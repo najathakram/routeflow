@@ -11,6 +11,46 @@ import { ownsBillingBanner, payNowOffer } from "./subscription-banner-state";
 const onBillingPage = (): boolean =>
   typeof window !== "undefined" && window.location.pathname.startsWith("/settings/billing");
 
+// (ORDER_EDIT_WOULD_OVERPAY is deliberately NOT here: its notice renders only in edit mode, so the order page
+// opts the edit save out via `localErrorToast`; the same 409 anywhere else gets the generic toast.)
+// These 409s (and READ_ONLY's 403) are turned into guided in-app flows by the
+// initiating component (merge prompt, license guard, the read-only toast below)
+// — don't also surface them as a generic error toast.
+export const HANDLED_CODES: readonly string[] = [
+  "MERGE_CHOICE_REQUIRED",
+  "REGULATED_AUTH_REQUIRED",
+  // P5-10/11: change-request 409s are turned into guided flows by the
+  // initiating components (friendly buyer banners; operator toast +
+  // refetch on the first-resolution-wins race). Their bodies carry no
+  // user-facing `message`, so the generic toast would show a raw axios
+  // error. CR-specific codes — nothing else throws them.
+  "CHANGE_REQUEST_ALREADY_RESOLVED",
+  "STOP_ALREADY_COMPLETED",
+  "LINE_ALREADY_DELIVERED",
+  "CHANGE_WINDOW_CLOSED",
+  "EDIT_WINDOW_OPEN",
+  // B1135: a change request on an order with the carrier; the buyer's request form says it inline.
+  API_ERROR_CODES.ORDER_WITH_CARRIER_NO_CHANGE_REQUEST,
+  // Selling restrictions settings: the page turns this into a guided in-app message
+  // (a two-step instruction) and toasts it itself, once. (Enabling the switch no longer has a
+  // readiness refusal: readiness is advice, shown in the customers-without-a-state card.)
+  "SELLING_RESTRICTIONS_ENABLE_AND_POLICY_TOGETHER",
+  // Selling restrictions: the order UIs show a blocked-lines dialog (the lines and why),
+  // so the generic toast would only say "Request failed with status code 409".
+  "SELLING_RESTRICTED",
+  // Row 510: a staff sale of a restricted product opens the warning dialog (useRestrictionWarningRetry), which
+  // asks for a reason and resubmits; the generic toast would only say "Request failed with status code 409".
+  API_ERROR_CODES.RESTRICTION_WARNING,
+  // SA-946: a first pack on a product holding stock or cost: usePackReadingSave opens the question and re-sends.
+  API_ERROR_CODES.PACK_READING_REQUIRED,
+  // Credit limit: the order detail opens a guard dialog (the server's limit / exposure and a
+  // "collect a payment" exit); CreateOrderModal keeps its inline banner. No override exists.
+  "CREDIT_LIMIT_EXCEEDED",
+  // RO-1: a blocked write against a READ_ONLY tenant — handled explicitly
+  // below with its own toast + CTA, never the bare guard message.
+  API_ERROR_CODES.READ_ONLY,
+];
+
 /**
  * The app-wide MutationCache error handler (extracted from `app/providers.tsx`, #1965 so it is
  * testable). A mutation that renders its own error UI opts out with
@@ -33,45 +73,6 @@ export function handleMutationError(
   },
 ): void {
   const data = (error as any)?.response?.data;
-  // (ORDER_EDIT_WOULD_OVERPAY is deliberately NOT here: its notice renders only in edit mode, so the order page
-  // opts the edit save out via `localErrorToast`; the same 409 anywhere else gets the generic toast.)
-  // These 409s (and READ_ONLY's 403) are turned into guided in-app flows by the
-  // initiating component (merge prompt, license guard, the read-only toast below)
-  // — don't also surface them as a generic error toast.
-  const HANDLED_CODES = [
-    "MERGE_CHOICE_REQUIRED",
-    "REGULATED_AUTH_REQUIRED",
-    // P5-10/11: change-request 409s are turned into guided flows by the
-    // initiating components (friendly buyer banners; operator toast +
-    // refetch on the first-resolution-wins race). Their bodies carry no
-    // user-facing `message`, so the generic toast would show a raw axios
-    // error. CR-specific codes — nothing else throws them.
-    "CHANGE_REQUEST_ALREADY_RESOLVED",
-    "STOP_ALREADY_COMPLETED",
-    "LINE_ALREADY_DELIVERED",
-    "CHANGE_WINDOW_CLOSED",
-    "EDIT_WINDOW_OPEN",
-    // B1135: a change request on an order with the carrier; the buyer's request form says it inline.
-    API_ERROR_CODES.ORDER_WITH_CARRIER_NO_CHANGE_REQUEST,
-    // Selling restrictions settings: the page turns this into a guided in-app message
-    // (a two-step instruction) and toasts it itself, once. (Enabling the switch no longer has a
-    // readiness refusal: readiness is advice, shown in the customers-without-a-state card.)
-    "SELLING_RESTRICTIONS_ENABLE_AND_POLICY_TOGETHER",
-    // Selling restrictions: the order UIs show a blocked-lines dialog (the lines and why),
-    // so the generic toast would only say "Request failed with status code 409".
-    "SELLING_RESTRICTED",
-    // Row 510: a staff sale of a restricted product opens the warning dialog (useRestrictionWarningRetry), which
-    // asks for a reason and resubmits; the generic toast would only say "Request failed with status code 409".
-    API_ERROR_CODES.RESTRICTION_WARNING,
-    // SA-946: a first pack on a product holding stock or cost: usePackReadingSave opens the question and re-sends.
-    API_ERROR_CODES.PACK_READING_REQUIRED,
-    // Credit limit: the order detail opens a guard dialog (the server's limit / exposure and a
-    // "collect a payment" exit); CreateOrderModal keeps its inline banner. No override exists.
-    "CREDIT_LIMIT_EXCEEDED",
-    // RO-1: a blocked write against a READ_ONLY tenant — handled explicitly
-    // below with its own toast + CTA, never the bare guard message.
-    API_ERROR_CODES.READ_ONLY,
-  ];
   // RO-1: TenantStatusGuard's 403 on a blocked write — replace the raw guard
   // message with a title the tenant understands plus a way out, instead of
   // just swallowing the toast like the other HANDLED_CODES above.

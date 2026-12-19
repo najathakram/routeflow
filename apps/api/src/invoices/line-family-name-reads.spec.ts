@@ -234,6 +234,15 @@ describe("W-2424 / B1211: another tenant's family name never leaves", () => {
     expect(lineDisplayName({ product: own })).toBe("Acme Pods - Mango");
   });
 
+  it("fails closed: a parent whose tenantId is null is dropped; only an ABSENT key is trusted (scrubbed upstream)", () => {
+    const nulled = { ...own, parent: { name: "Acme Pods", tenantId: null } };
+    expect(safeParentName(nulled)).toBeNull();
+    expect(lineDisplayName({ product: nulled })).toBe("Mango");
+    const scrubbed = { ...variantProduct, tenantId: undefined, parent: { name: "Acme Pods" } };
+    expect(safeParentName(scrubbed)).toBe("Acme Pods");
+    expect(dropForeignParents([{ product: { ...nulled } }])[0].product.parent).toBeNull();
+  });
+
   it("dropForeignParents keeps only { name } of a same-tenant parent", () => {
     const rows = dropForeignParents([
       { lineItems: [{ product: { ...own } }, { product: { ...foreign } }] },

@@ -17,7 +17,23 @@ describe("handleMutationError (#1965)", () => {
     const { toast, router } = setup();
     handleMutationError(axiosErr({ message: "Nope" }), { meta: undefined }, toast, router);
     expect(toast).toHaveBeenCalledWith({
-      title: "Something went wrong on our side. Please try again.",
+      title:
+        "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
+      variant: "error",
+    });
+  });
+
+  it("a coded refusal shows its sentence once, with no hint appended (W-2410 guard)", () => {
+    const { toast, router } = setup();
+    handleMutationError(
+      axiosErr({ code: "PAYMENT_TERMS_CHANGED", message: "Nope" }),
+      { meta: undefined },
+      toast,
+      router,
+    );
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast.mock.calls[0][0]).toEqual({
+      title: "The amount changed. We've refreshed it, please check and try again.",
       variant: "error",
     });
   });

@@ -78,6 +78,10 @@ const ALLOWED: Record<string, string> = {
     "W-1477 S3a: the PO PDF model's input type names the line product's variantName / parentProductId (read); it renders the label through productDisplayName and writes no Product row",
   "documents/receipt.service.ts": "a select of variantName (read)",
   "orders/order-find-one.ts": "a select of variantName (read)",
+  "order-templates/buyer-template-view.ts":
+    "W-2424: response mapper: copies variantName out for the buyer's line label (read)",
+  "orders/change-requests.service.ts":
+    "W-2424: a product select for the requested line; the label is only read",
   "product-labels/product-labels.service.ts": "a select of variantName (read)",
   "products/dto/bulk-assign-parent.dto.ts": "the request DTO (validated, then handed to update())",
   "products/product-parent.ts":

@@ -26,6 +26,9 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "./testing/db-spec";
 
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
 const API_DIR = path.resolve(__dirname, "../..");
 const SEED = path.resolve(API_DIR, "scripts/e2e-seed.js");
 const TENANT_SLUG = "e2e-routeflow";
@@ -576,4 +579,100 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
       expect(invoices[0].items.map((i) => i.productId)).toEqual([order.lineItems[0].productId]);
     }, 300_000);
   });
+
+  // W-2413: the local-only landed_cost add-on on e2e-routeflow (no other tenant gets it). The bystander is made here, before
+  // the first seed run, so "none" is proved on a tenant that exists; it is removed afterwards, so a second run passes too.
+  it("W-2413: grants landed_cost to e2e-routeflow once on a local DB and to no other tenant", async () => {
+    const bystanderSlug = assertTestTenant("qa-w2413-bystander", "e2e-seed-fixtures.db.spec.ts");
+    const bystander = await prisma.tenant.upsert({
+      where: { slug: bystanderSlug },
+      create: { slug: bystanderSlug, name: "w2413 bystander" },
+      update: {},
+    });
+    try {
+      runSeed(dbUrl);
+      runSeed(dbUrl);
+      const rows = async (slug: string) => {
+        const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug } });
+        return prisma.tenantAddon.findMany({
+          where: { tenantId: tenant.id, addonKey: "landed_cost" },
+        });
+      };
+      const main = await rows(TENANT_SLUG);
+      expect(main).toHaveLength(1);
+      expect(main[0].active).toBe(true);
+      expect(await rows(bystanderSlug)).toHaveLength(0);
+      expect(await rows("e2e-pastdue")).toHaveLength(0);
+    } finally {
+      await prisma.tenantAddon.deleteMany({ where: { tenantId: bystander.id } });
+      await prisma.tenant.delete({ where: { id: bystander.id } });
+    }
+  }, 300_000);
+
+  // W-2413: the overdue fixture is kept at "30 days past due, no hold" on every run.
+  it("W-2413: a reseed puts E2E-FIX-INV-OVERDUE back to 30 days past due and clears a snooze, touching nothing else", async () => {
+    runSeed(dbUrl);
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const find = () =>
+      prisma.invoice.findMany({
+        where: { tenantId: tenant.id, invoiceNumber: "E2E-FIX-INV-OVERDUE" },
+        include: { payments: true },
+      });
+    const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    const thirtyAgo = new Date(today.getTime() - 30 * 86_400_000);
+    const [inv] = await find();
+    await prisma.invoice.update({ where: { id: inv.id }, data: { dueDate: today } });
+    await prisma.invoiceFollowUpState.upsert({
+      where: { invoiceId: inv.id },
+      create: {
+        tenantId: tenant.id,
+        invoiceId: inv.id,
+        snoozedThrough: new Date(today.getTime() + 5 * 86_400_000),
+      },
+      update: { snoozedThrough: new Date(today.getTime() + 5 * 86_400_000) },
+    });
+    runSeed(dbUrl);
+    const rows = await find();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(inv.id);
+    expect(rows[0].dueDate?.getTime()).toBe(thirtyAgo.getTime());
+    expect(rows[0].status).toBe("SENT");
+    expect(rows[0].payments).toHaveLength(0);
+    const state = await prisma.invoiceFollowUpState.findUnique({ where: { invoiceId: inv.id } });
+    expect(state?.snoozedThrough ?? null).toBeNull();
+    expect(
+      await prisma.collectionEntry.count({
+        where: { tenantId: tenant.id, invoiceId: inv.id, kind: "CONTACT" },
+      }),
+    ).toBe(1);
+  }, 300_000);
+
+  // W-2413: one overdue invoice that belongs to an order; the two existing fixture invoices keep a null due date.
+  it("W-2413: seeds E2E-FIX-INV-ORD-OVERDUE once, SENT, on E2E-FIX-ORD-OVERDUE, 30 days past due; the older two keep no due date", async () => {
+    runSeed(dbUrl);
+    runSeed(dbUrl);
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const rows = await prisma.invoice.findMany({
+      where: { tenantId: tenant.id, invoiceNumber: "E2E-FIX-INV-ORD-OVERDUE" },
+      include: { order: true },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("SENT");
+    expect(rows[0].order?.orderNumber).toBe("E2E-FIX-ORD-OVERDUE");
+    const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    expect(rows[0].dueDate?.getTime()).toBe(today.getTime() - 30 * 86_400_000);
+    expect(
+      await prisma.order.count({
+        where: { tenantId: tenant.id, orderNumber: "E2E-FIX-ORD-OVERDUE" },
+      }),
+    ).toBe(1);
+    const older = await prisma.invoice.findMany({
+      where: {
+        tenantId: tenant.id,
+        invoiceNumber: { in: ["E2E-FIX-INV-DELIVERED", "E2E-FIX-INV-SHIPPED"] },
+      },
+    });
+    expect(older).toHaveLength(2);
+    for (const i of older) expect(i.dueDate).toBeNull();
+  }, 300_000);
 });

@@ -1,12 +1,11 @@
 import { API_ERROR_CODES } from "@routeflow/types";
-import { genericToastCopy } from "./generic-toast-copy";
+import { CONFLICT_COPY, genericToastCopy } from "./generic-toast-copy";
 
 /**
  * B297 PR5 (#3726): the filing lock's refusals and the locked-period guards show fixed copy by code. Before this,
  * FILING_PERIOD_RUNNING fell through to the neutral 409 sentence and lost the "wait for the period to end" advice.
  */
-const NEUTRAL_409 =
-  "That conflicts with something that already exists or is in use. Check it and try again.";
+const NEUTRAL_409 = CONFLICT_COPY;
 const err = (code: string) => ({
   message: "Request failed with status code 409",
   response: { status: 409, data: { code, message: "raw server text" } },

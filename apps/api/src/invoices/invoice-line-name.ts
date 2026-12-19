@@ -79,7 +79,7 @@ export interface LooseLineProduct {
 
 /**
  * B1211: the family's name, only when the parent is in the SAME tenant as the product. A parent that carries a tenant id
- * the product cannot be compared with (or a different one) is another tenant's: no name. A parent with no tenant id was
+ * the product cannot be compared with (or a different one) is another tenant's: no name. A parent whose `tenantId` key is absent was
  * already cleaned by a guard upstream (`tenantSafeParentView` in `order-find-one.ts`) and is trusted.
  */
 export function safeParentName(product: {
@@ -88,7 +88,7 @@ export function safeParentName(product: {
 }): string | null {
   const parent = product.parent;
   if (!parent?.name) return null;
-  if (parent.tenantId == null) return parent.name;
+  if (!("tenantId" in parent)) return parent.name; // key ABSENT: scrubbed upstream; a null value is unknown, so dropped
   return product.tenantId != null && parent.tenantId === product.tenantId ? parent.name : null;
 }
 

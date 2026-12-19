@@ -80,6 +80,7 @@ async function bootstrap() {
   // land — exit before opening any connection (no Pool, no PrismaClient). Lets a human/CI
   // confirm the target host against a live DB without ever touching it.
   console.log(`e2e-seed: units_v1 fixture = ${unitsFixturePlan(dbUrl)}`);
+  console.log(`e2e-seed: landed_cost add-on = ${unitsFixturePlan(dbUrl)}`);
   if (process.argv.includes("--print-target")) {
     process.exit(0);
   }
@@ -156,6 +157,8 @@ const BUYER_CUSTOMER = { username: "e2e_buyer_cust", businessName: "E2E Buyer Po
 const DEVELOPER_MODE_ADDON = "developer_mode";
 const RECURRING_ROUTES_ADDON = "recurring_routes";
 const ORDER_DELIVERY_ADDON = "order_delivery";
+// W-2413: granted on e2e-routeflow against a provably-local DB only (see ensureLandedCostAddonIfLocal).
+const LANDED_COST_ADDON = "landed_cost";
 // REG-B91 (34-calendar-dates.spec.ts) needs one active TrackedCategory with
 // requiresLicense: true to build its customer-authorization fixture; without one the
 // spec self-skips ("No tracked category requires a license on this tenant") rather than
@@ -949,6 +952,21 @@ const BETA_PAYMENT_NUMBER = "E2E-FIX-PAY-001";
 const BETA_PARTIAL_INVOICE_NUMBER = "E2E-FIX-INV-PARTIAL";
 const BETA_PARTIAL_PAYMENT_NUMBER = "E2E-FIX-PAY-002";
 const BETA_OVERDUE_INVOICE_NUMBER = "E2E-FIX-INV-OVERDUE";
+// W-2413: an overdue invoice that belongs to an order (the order card's overdue state).
+const BETA_OVERDUE_ORDER = {
+  number: "E2E-FIX-ORD-OVERDUE",
+  qty: 2,
+  unitCents: WIDGET_A_CENTS,
+  dueDaysAgo: 30,
+};
+const BETA_OVERDUE_ORDER_INVOICE_NUMBER = "E2E-FIX-INV-ORD-OVERDUE";
+
+// Midnight UTC, n days before today: the shape of every overdue due date the fixtures write.
+function utcDaysAgo(n) {
+  return new Date(
+    Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) - n * 86_400_000,
+  );
+}
 
 // The app invoices every order at DELIVERED, so each fixture order gets its invoice (same shape as the fixtures above).
 async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoiceNumber) {
@@ -998,6 +1016,7 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
       invoiceNumber,
       status: "SENT",
       sentAt: new Date(),
+      ...(spec.dueDaysAgo ? { dueDate: utcDaysAgo(spec.dueDaysAgo) } : {}),
       subtotal: cents(totalCents),
       total: cents(totalCents),
       items: {
@@ -1051,7 +1070,15 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
       data: { qty: spec.qty, unitPrice: cents(spec.unitCents), subtotal: cents(totalCents) },
     }),
     prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED", ...money } }),
-    prisma.invoice.update({ where: { id: invoice.id }, data: { status: "SENT", ...money } }),
+    prisma.invoice.update({
+      where: { id: invoice.id },
+      data: {
+        status: "SENT",
+        ...money,
+        // W-2413: only a fixture that declares dueDaysAgo carries a due date; the older two stay null.
+        ...(spec.dueDaysAgo ? { dueDate: utcDaysAgo(spec.dueDaysAgo) } : {}),
+      },
+    }),
   ]);
   return order;
 }
@@ -1135,9 +1162,7 @@ async function ensureBetaStateFixtures(tenantId, customers, products, supplier) 
       invoiceNumber: BETA_OVERDUE_INVOICE_NUMBER,
       status: "SENT",
       sentAt: new Date(Date.now() - 31 * 86_400_000),
-      dueDate: new Date(
-        Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) - 30 * 86_400_000,
-      ),
+      dueDate: utcDaysAgo(30),
       subtotal: cents(BOX_PRICE_CENTS),
       total: cents(BOX_PRICE_CENTS),
       items: {
@@ -1172,6 +1197,30 @@ async function ensureBetaStateFixtures(tenantId, customers, products, supplier) 
         userId: null,
       },
     });
+
+  // W-2413: the invoice is create-only above, so it ages a day per day and a beta that snoozed it would hide it for every
+  //     later PR. Write the due date and sent date back and clear only the hold; payments, status and contacts are untouched.
+  //     The ids are asserted first because Prisma drops an undefined where key and a many-write would widen.
+  if ([tenantId, overdue.id].some((v) => !v)) throw new Error("beta overdue fixture ids missing");
+  await prisma.$transaction([
+    prisma.invoice.update({
+      where: { id: overdue.id },
+      data: { dueDate: utcDaysAgo(30), sentAt: new Date(Date.now() - 31 * 86_400_000) },
+    }),
+    prisma.invoiceFollowUpState.updateMany({
+      where: { tenantId, invoiceId: overdue.id },
+      data: { snoozedThrough: null },
+    }),
+  ]);
+
+  // 2d. W-2413: one overdue invoice that belongs to an order (customers[1]), 30 days past due.
+  await ensureDeliveredOrder(
+    tenantId,
+    customers[1].id,
+    widget,
+    BETA_OVERDUE_ORDER,
+    BETA_OVERDUE_ORDER_INVOICE_NUMBER,
+  );
 
   // 3. invoice.shippedLine: an issued invoice billed from a DELIVERED order line (the correction sheet asks "What happened to them?").
   await ensureDeliveredOrder(
@@ -1273,6 +1322,17 @@ async function ensureUnitsFixtureIfLocal(tenantId) {
   }
   await ensureUnitsFixture(tenantId);
   console.log(`  ✓ flag.units_v1 granted; ${UNITS_PRODUCT.sku} has Piece + Case x12`);
+}
+
+// W-2413: landed_cost on e2e-routeflow, local DB only (the seed also runs against production, and an agent never grants an
+// add-on there). The gate stays dark; this only makes the data reachable for a beta on the local stack.
+async function ensureLandedCostAddonIfLocal(tenantId) {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - landed_cost add-on ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureAddon(tenantId, LANDED_COST_ADDON);
+  console.log(`  ✓ ${LANDED_COST_ADDON} add-on active`);
 }
 
 async function ensureUnitsFixture(tenantId) {
@@ -1576,6 +1636,7 @@ async function main() {
 
     // ── units_v1 grant + Piece/Case fixture (#2195) ──────────────────────────────
     await ensureUnitsFixtureIfLocal(existing.id);
+    await ensureLandedCostAddonIfLocal(existing.id);
 
     // ── Sweep stale parked drafts left by the web e2e suite ─────────────────────
     // 08-create-order-escape's ESC tests auto-park REAL drafts ("Order, <name>",
@@ -1740,6 +1801,7 @@ async function main() {
 
   // ── units_v1 grant + Piece/Case fixture (#2195) ────────────────────────────────
   await ensureUnitsFixtureIfLocal(tenant.id);
+  await ensureLandedCostAddonIfLocal(tenant.id);
 
   console.log("\n✅ E2E seed complete.\n");
 }
