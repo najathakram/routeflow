@@ -261,6 +261,21 @@ describe("CustomersController.applyAdvancePayment passes the route customer (B80
       dto,
       "cust-a",
       { via: "STAFF", userId: "u-1" },
+      { seenBalance: undefined },
     );
+  });
+
+  it("W-1491 P3: passes the seen balance the client sent as the guard", () => {
+    const controller = Object.create(CustomersController.prototype) as any;
+    controller.customersService = { applyAdvancePaymentToInvoice: jest.fn() };
+    controller.applyAdvancePayment(
+      "cust-a",
+      "ap-1",
+      { invoiceId: "inv-1", seenBalance: 35 },
+      { sub: "u-1" },
+    );
+    expect(controller.customersService.applyAdvancePaymentToInvoice.mock.calls[0][4]).toEqual({
+      seenBalance: 35,
+    });
   });
 });
