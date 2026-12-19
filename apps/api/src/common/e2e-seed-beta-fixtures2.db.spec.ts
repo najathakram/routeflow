@@ -9,7 +9,7 @@
  */
 import { spawnSync } from "child_process";
 import path from "path";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "./testing/db-spec";
@@ -53,13 +53,17 @@ describeDb("e2e-seed.js W-2423 beta fixtures - real Postgres", () => {
       where: { tenantId: t.id, sku: { in: untouched } },
     });
     return new Map(
-      rows.map((p) => [
-        p.sku,
-        {
-          stock: Number(p.currentStock),
-          avg: p.averageCost == null ? null : Number(p.averageCost),
-        },
-      ]),
+      rows.map((p): [string, { stock: number; avg: number | null }] => {
+        // Product.sku is nullable; the query filters on three SKUs, so a null here is a broken fixture, not a case.
+        if (p.sku == null) throw new Error(`fixture product ${p.id} has no sku`);
+        return [
+          p.sku,
+          {
+            stock: Number(p.currentStock),
+            avg: p.averageCost == null ? null : Number(p.averageCost),
+          },
+        ];
+      }),
     );
   };
   let stockBefore: Map<string, { stock: number; avg: number | null }>;
@@ -103,14 +107,14 @@ describeDb("e2e-seed.js W-2423 beta fixtures - real Postgres", () => {
     const from = utcMidnight();
     const scoped = {
       purchaseOrderChargePosting: {
-        findMany: (args: { where: object; select: object }) =>
+        findMany: (args: Prisma.PurchaseOrderChargePostingFindManyArgs) =>
           prisma.purchaseOrderChargePosting.findMany({
             ...args,
             where: { tenantId, ...args.where },
           }),
       },
     };
-    return landedCostTrueUp(scoped as never, {
+    return landedCostTrueUp(scoped as unknown as Parameters<typeof landedCostTrueUp>[0], {
       from,
       to: new Date(from.getTime() + DAY - 1),
     });
