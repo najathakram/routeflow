@@ -19,10 +19,10 @@ import { PROMOTIONS_OFF_COPY, codedToastCopy, genericToastCopy } from "./generic
 // W-2410 (message standard): the fallback for an uncoded refusal says what happened, whether it was saved, and what to do.
 const NEUTRAL_409 =
   "This wasn't saved because it clashes with something that already exists or is in use. Check it, then save again.";
-const SAVE_400 = "This wasn't saved. Check what you entered, then save again.";
+const SAVE_400 = "This didn't go through. Check what you entered, then try again.";
 const NO_ACCESS_403 = "Your account can't do this. Ask whoever manages your account for access.";
 const SERVER_500 =
-  "Something went wrong on our side, and this may not have saved. Refresh to check, then try again.";
+  "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.";
 const RAW = "secret internal detail: row 42 violates fk_x";
 const err = (status: number, data: Record<string, unknown> = {}) => ({
   message: "Request failed with status code " + status,
@@ -83,7 +83,7 @@ describe("genericToastCopy: status class", () => {
     expect(genericToastCopy(err(500))).toBe(SERVER_500);
   });
 
-  it("a 400 and a 409 with no code say nothing was saved", () => {
+  it("a 400 says it didn't go through and a 409 says it wasn't saved", () => {
     expect(genericToastCopy(err(400))).toBe(SAVE_400);
     expect(genericToastCopy(err(409))).toBe(NEUTRAL_409);
   });

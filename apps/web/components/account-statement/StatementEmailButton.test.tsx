@@ -224,7 +224,7 @@ describe("the Email control", () => {
       [
         "E22 500",
         plain(500, "Internal server error"),
-        "Something went wrong on our side, and this may not have saved. Refresh to check, then try again.",
+        "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
       ],
       [
         "E23b an unknown plain 400 is never the server's words",

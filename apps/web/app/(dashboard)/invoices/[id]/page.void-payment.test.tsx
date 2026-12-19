@@ -324,7 +324,7 @@ describe("invoices/[id]: staff void a payment (W-1503 H-3w)", () => {
     expect(mockToast).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Couldn't void this payment",
-        description: "This wasn't saved. Check what you entered, then save again.",
+        description: "This didn't go through. Check what you entered, then try again.",
       }),
     );
     expect(JSON.stringify(mockToast.mock.calls)).not.toContain("Cannot delete payment");

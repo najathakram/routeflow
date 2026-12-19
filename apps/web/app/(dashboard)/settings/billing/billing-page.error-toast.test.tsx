@@ -255,7 +255,7 @@ describe("BillingSettingsPage: the global error toast only yields to codes the p
     await waitFor(() => expect(globalToast).toHaveBeenCalledTimes(1));
     expect(globalToast).toHaveBeenCalledWith({
       title:
-        "Something went wrong on our side, and this may not have saved. Refresh to check, then try again.",
+        "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
       variant: "error",
     });
   });

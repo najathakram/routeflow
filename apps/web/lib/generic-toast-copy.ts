@@ -453,20 +453,23 @@ const READ_ONLY_COPY = READ_ONLY_SENTENCE;
 // W-2410 (message standard, .claude/MESSAGE-STANDARD.md): the fallback for a refusal with no code says what happened,
 // whether it was saved, and what to do. A single store has no separate admin, so the 403 does not name one.
 const GENERIC_COPY =
-  "Something went wrong on our side, and this may not have saved. Refresh to check, then try again.";
+  "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.";
+
+/** The fallback for a 409 with no code (exported so a test can point at it instead of a copy of the words). */
+export const CONFLICT_COPY =
+  "This wasn't saved because it clashes with something that already exists or is in use. Check it, then save again.";
 
 function statusCopy(status: number, refusal?: string): string {
   // A surface may say what to fix for an UNCODED refusal (400 / 409 / 422); every other status keeps its own sentence.
   if (refusal && (status === 400 || status === 409 || status === 422)) return refusal;
   if (status === 400 || status === 422)
-    return "This wasn't saved. Check what you entered, then save again.";
+    return "This didn't go through. Check what you entered, then try again.";
   if (status === 401) return "Your session expired. Sign in again.";
   if (status === 403)
     return "Your account can't do this. Ask whoever manages your account for access.";
   if (status === 404) return "That item no longer exists. Refresh and try again.";
   // Most uncoded 409s are "already exists / in use": say that, not "stale data".
-  if (status === 409)
-    return "This wasn't saved because it clashes with something that already exists or is in use. Check it, then save again.";
+  if (status === 409) return CONFLICT_COPY;
   if (status === 429) return "Too many requests. Wait a moment and try again.";
   if (status >= 500) return GENERIC_COPY;
   return GENERIC_COPY;

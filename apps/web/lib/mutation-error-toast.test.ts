@@ -18,7 +18,7 @@ describe("handleMutationError (#1965)", () => {
     handleMutationError(axiosErr({ message: "Nope" }), { meta: undefined }, toast, router);
     expect(toast).toHaveBeenCalledWith({
       title:
-        "Something went wrong on our side, and this may not have saved. Refresh to check, then try again.",
+        "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
       variant: "error",
     });
   });

@@ -36,7 +36,7 @@ describe("counter void copy (SA-762r)", () => {
   it("an unknown code or no response falls to the generic fixed copy", () => {
     expect(counterVoidErrorCopy(err(500, "NEW_THING"))).not.toMatch(/RAW SERVER TEXT/);
     expect(counterVoidErrorCopy(new Error("boom"))).toBe(
-      "Something went wrong on our side, and this may not have saved. Refresh to check, then try again.",
+      "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
     );
   });
 

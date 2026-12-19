@@ -4,7 +4,8 @@
  * (or whose sentence now ends in an action) fails with "remove it", and a code in no home and not listed fails.
  *
  * A code has a home when: it has a CODE_COPY sentence, it is in HANDLED_CODES (a guided flow), some other web source
- * names it as `API_ERROR_CODES.<NAME>` (an area mapper), it is a MAILBOX_* code-as-message (home: MailboxCard.tsx), or it
+ * or shared copy module in packages/types names it as `API_ERROR_CODES.<NAME>` outside a comment (an area mapper; the code
+ * list api/error-codes.ts and the onboarding code list api/onboarding.ts are not copy and do not count), it is a MAILBOX_* code-as-message (home: MailboxCard.tsx), or it
  * sits in NEVER_SHOWN with its reason. Code names are used as strings only here (the parity scan skips test files).
  */
 import * as fs from "fs";
@@ -14,6 +15,9 @@ import { CODED_COPY, CODED_COPY_CODES } from "./generic-toast-copy";
 import { HANDLED_CODES } from "./mutation-error-toast";
 
 const WEB_ROOT = path.resolve(__dirname, "..");
+const TYPES_ROOT = path.resolve(__dirname, "../../../packages/types");
+/** Files in packages/types that name codes without giving them words: the code list itself and the onboarding code list. */
+const NOT_COPY = new Set(["api/error-codes.ts", "api/onboarding.ts"]);
 const SKIP_DIRS = new Set(["node_modules", ".next", "e2e", "coverage", "__tests__"]);
 const TEST_FILE = /\.(spec|test)\.[cm]?[tj]sx?$/;
 const SOURCE_FILE = /\.[cm]?[tj]sx?$/;
@@ -73,6 +77,10 @@ const NEVER_SHOWN: Record<string, string> = {
   PLAN_GATE: "turned into a plan notice by the response interceptor in lib/api-client.ts",
 };
 
+/** The ledgers only shrink: each sweep PR lowers these caps with its rows, and no row can be added. */
+const KNOWN_OPEN_MAX = 215;
+const KNOWN_OPEN_WORDING_MAX = 66;
+
 /** Codes with no home yet: the sweep PRs (W-2410) remove rows from here. Sorted, exact. */
 const KNOWN_OPEN: string[] = [
   "ADDON_CHECKOUT_ITEM_MISSING",
@@ -80,12 +88,8 @@ const KNOWN_OPEN: string[] = [
   "ADDON_COMP_MANAGED_BY_SUPPORT",
   "ADDON_DEFAULT_GRANTED",
   "ADDON_UNCOMP_STRIPE_UNAVAILABLE",
-  "ADJUSTMENT_MISMATCH",
   "ADVANCE_CUSTOMER_MISMATCH",
-  "ADVANCE_NOT_AVAILABLE",
   "AI_MODEL_UNKNOWN",
-  "AI_PARSE_FAILED",
-  "AI_SCAN_REJECTED",
   "BILLING_PORTAL_UNAVAILABLE",
   "BILL_STATE_CHANGED",
   "BILL_VOID",
@@ -110,16 +114,13 @@ const KNOWN_OPEN: string[] = [
   "COUNTER_PAYMENT_NOT_RECORDED",
   "COUNTER_SALES_DAY_INVALID",
   "COUNTER_SALE_METHOD_INVALID",
-  "COUNTER_SALE_ORDER_CHANGED",
   "COUNT_DUPLICATE_UNIT",
   "CREDIT_BLOCK_NOT_READY",
   "CUSTOMER_MERGE_TENANT_MISMATCH",
   "DRAFT_NOT_FOUND",
-  "DRAFT_PAYMENT_HAS_EXCESS",
   "DRIVER_HAS_OPEN_RUN",
   "DRIVER_VIA_DRIVERS_PAGE",
   "EMAIL_SEND_THROTTLED",
-  "FAMILY_NOT_SELLABLE",
   "FEATURES_UNAVAILABLE",
   "FEATURE_MODE",
   "FILING_LOCK_NOT_READY",
@@ -131,7 +132,6 @@ const KNOWN_OPEN: string[] = [
   "FULFILMENT_TENANT_MISMATCH",
   "HANDOFF_NOT_CONFIGURED",
   "HANDOFF_ROLE_NOT_ALLOWED",
-  "IDEMPOTENCY_KEY_OTHER_ORDER",
   "IDEMPOTENCY_KEY_REQUIRED",
   "IMPORT_INVOICE_FILE_REFUSED",
   "IMPORT_JOB_FAILED",
@@ -151,11 +151,8 @@ const KNOWN_OPEN: string[] = [
   "INVALID_RESOLUTION_FOR_TYPE",
   "INVENTORY_SETTING_INVALID",
   "INVOICE_CHANGED_DURING_EDIT",
-  "INVOICE_CREATE_KEY_CONFLICT",
   "INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT",
-  "INVOICE_NOT_PAYABLE",
   "INVOICE_RECIPIENT_MISSING",
-  "INVOICE_REPLAY_TARGET_REMOVED",
   "INVOICE_SEND_AFTER_CREATE_FAILED",
   "LANDED_COST_UNPLACEABLE",
   "LAYOUT_NO_TENANT",
@@ -199,10 +196,7 @@ const KNOWN_OPEN: string[] = [
   "ORDER_REVIEW_REQUIRED",
   "PARKED_REVERSALS_UNRESOLVED",
   "PARKED_REVERSAL_UNRESOLVABLE",
-  "PAYMENT_KEY_IN_FLIGHT",
   "PAYMENT_KEY_NOT_FOUND",
-  "PAYMENT_KEY_RESOLVED",
-  "PAYMENT_MISMATCH",
   "PERMISSION_GROUP_LOCKED",
   "PLAN_CHANGED_DURING_SUBSCRIBE",
   "PLAN_CHANGE_STRIPE_AHEAD",
@@ -214,7 +208,6 @@ const KNOWN_OPEN: string[] = [
   "PO_LINK_BROKEN",
   "PO_LINK_CONFLICT",
   "PO_LOT_PARTIALLY_CONSUMED",
-  "PO_SENT_STATUS_PENDING",
   "PO_SUPPLIER_EMAIL_MISSING",
   "PRICE_ADJUSTMENT_REFUSED",
   "PRICE_OVERRIDE_STRIPE_AHEAD",
@@ -233,7 +226,6 @@ const KNOWN_OPEN: string[] = [
   "RECIPE_INVALID",
   "RECIPE_VERSION_CONFLICT",
   "REFUND_NOT_ALLOWED",
-  "REGULATED_POD_REQUIRED",
   "RESET_ALL_ADMIN_ONLY",
   "RESET_COUNT_LOCKED",
   "RESET_IN_PROGRESS",
@@ -388,13 +380,24 @@ function walk(dir: string, out: string[]): void {
   }
 }
 
+/** Source text with block and line comments blanked out, so a code named in prose never counts (as the parity spec does). */
+function withoutComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/.*$/gm, "$1");
+}
+
 function referencedNames(): Set<string> {
   const files: string[] = [];
   walk(WEB_ROOT, files);
+  const typeFiles: string[] = [];
+  walk(TYPES_ROOT, typeFiles);
+  for (const f of typeFiles) {
+    if (!NOT_COPY.has(path.relative(TYPES_ROOT, f).split(path.sep).join("/"))) files.push(f);
+  }
   const names = new Set<string>();
   for (const file of files) {
     if (file.endsWith("error-copy-coverage.test.ts")) continue;
-    for (const m of fs.readFileSync(file, "utf8").matchAll(/API_ERROR_CODES\.([A-Z0-9_]+)/g)) {
+    const text = withoutComments(fs.readFileSync(file, "utf8"));
+    for (const m of text.matchAll(/API_ERROR_CODES\.([A-Z0-9_]+)/g)) {
       names.add(m[1]);
     }
   }
@@ -414,6 +417,15 @@ function endsInNextStep(text: string): boolean {
   if (words.length < MIN_NEXT_STEP_WORDS) return false;
   return NEXT_STEP_VERBS.includes(words[0]) || /\b(ask|contact) \S+/i.test(last);
 }
+
+describe("a code named only in a comment has no home", () => {
+  it("strips block and line comments", () => {
+    const text = "// API_ERROR_CODES.AAA\n/* API_ERROR_CODES.BBB */ const x = API_ERROR_CODES.CCC;";
+    expect(
+      [...withoutComments(text).matchAll(/API_ERROR_CODES\.([A-Z]+)/g)].map((m) => m[1]),
+    ).toEqual(["CCC"]);
+  });
+});
 
 describe("every API error code has a home for its words (W-2410)", () => {
   const entries = Object.entries(API_ERROR_CODES) as [string, string][];
@@ -436,6 +448,10 @@ describe("every API error code has a home for its words (W-2410)", () => {
     expect(stale).toEqual([]); // remove it from KNOWN_OPEN
   });
 
+  it("the open-code ledger never grows past its cap", () => {
+    expect(KNOWN_OPEN.length).toBeLessThanOrEqual(KNOWN_OPEN_MAX); // lower the cap with the rows you remove
+  });
+
   it("the open-code ledger is sorted and has no repeats", () => {
     expect(KNOWN_OPEN).toEqual([...new Set(KNOWN_OPEN)].sort());
   });
@@ -453,6 +469,10 @@ describe("every coded sentence ends with a next step (W-2410)", () => {
   it("a wording ledger row whose sentence now ends in an action is removed", () => {
     const stale = KNOWN_OPEN_WORDING.filter((c) => !(c in CODED_COPY) || !miss(c));
     expect(stale).toEqual([]); // remove it from KNOWN_OPEN_WORDING
+  });
+
+  it("the wording ledger never grows past its cap", () => {
+    expect(KNOWN_OPEN_WORDING.length).toBeLessThanOrEqual(KNOWN_OPEN_WORDING_MAX); // lower the cap with the rows you remove
   });
 
   it("the wording ledger is sorted and has no repeats", () => {
