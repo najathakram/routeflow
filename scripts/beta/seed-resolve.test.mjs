@@ -236,7 +236,7 @@ test("W-2413 overdue keys: each resolves by its fixed number and that number is 
   }
 });
 
-// W-2423: the four keys the carrier, used-credit, online-card and freight fixtures are reached by.
+// W-2423: the keys the used-credit, online-card, freight and discounted-sale fixtures are reached by.
 const W2423_KEYS = {
   "invoice.creditUsed": {
     path: "/invoices",
@@ -254,8 +254,9 @@ const W2423_KEYS = {
     field: "creditNoteNumber",
   },
   "product.freight": { path: "/products", search: "E2E-FIX-FREIGHT", field: "sku" },
+  "product.discounted": { path: "/products", search: "E2E-FIX-DISCOUNT", field: "sku" },
 };
-test("W-2423: the four new keys are in the map, resolve through the API, and each value is in the seed", async () => {
+test("W-2423: the new keys are in the map, resolve through the API, and each value is in the seed", async () => {
   const seed = readFileSync(
     path.join(path.dirname(fileURLToPath(import.meta.url)), "../../apps/api/scripts/e2e-seed.js"),
     "utf8",

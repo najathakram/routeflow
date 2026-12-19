@@ -253,3 +253,43 @@ describe("e2e-seed.js W-2423 beta fixtures run only against a local DB", () => {
     },
   );
 });
+
+// W-2423: the discounted sale is a price-level line (SPECIAL, list kept as the original price) whose subtotal comes from the
+// pricing package, and it is written inside the local-only gate through the one delivered-order writer.
+describe("e2e-seed.js W-2423 discounted sale", () => {
+  const src: string = require("node:fs").readFileSync(SCRIPT, "utf8");
+
+  it("prices the line with computeLineSubtotal and roundMoney, never qty * price", () => {
+    expect(src).toMatch(
+      /const \{ computeLineSubtotal, roundMoney \} = require\("@routeflow\/pricing"\)/,
+    );
+    const start = src.indexOf("async function ensureDeliveredOrder(");
+    const writer = src.slice(start, src.indexOf("\n}\n", start));
+    expect(writer).toMatch(/roundMoney\(\s*computeLineSubtotal\(/);
+    expect(writer).toMatch(
+      /priceType: spec\.priceType, originalPrice: cents\(spec\.originalCents\)/,
+    );
+  });
+
+  it("declares a SPECIAL line below list on its own product, and reuses ensureDeliveredOrder", () => {
+    const spec = src.slice(
+      src.indexOf("const DISCOUNT_ORDER = {"),
+      src.indexOf("const DISCOUNT_INVOICE_NUMBER"),
+    );
+    expect(spec).toMatch(/priceType: "SPECIAL"/);
+    expect(spec).toMatch(/qty: 2/);
+    const unit = Number(/unitCents: (\d+)/.exec(spec)?.[1]);
+    const list = Number(/originalCents: (\d+)/.exec(spec)?.[1]);
+    expect(unit).toBeGreaterThan(0);
+    expect(unit).toBeLessThan(list);
+    expect(src).toMatch(/sku: "E2E-FIX-DISCOUNT"/);
+    // Written inside ensureBetaStateFixtures2 (the local-only gate), through the one delivered-order writer.
+    const gated = src.slice(
+      src.indexOf("async function ensureBetaStateFixtures2("),
+      src.indexOf("async function ensureUnitsFixture("),
+    );
+    expect(gated).toMatch(
+      /ensureDeliveredOrder\(\s*tenantId,\s*saleCustomer\.id,\s*discounted,\s*DISCOUNT_ORDER/,
+    );
+  });
+});

@@ -44,7 +44,7 @@ const { assertTestTenant } = require("../../../scripts/lib/test-tenants.cjs");
 const { isLocalDbTarget, localConnectionConfig } = require("./lib/local-db-target.cjs");
 const { ensureDriverUser } = require("./lib/driver-fixture.cjs");
 // money: every written figure goes through the one rounding helper (CLAUDE.md "Money discipline")
-const { roundMoney } = require("@routeflow/pricing");
+const { computeLineSubtotal, roundMoney } = require("@routeflow/pricing");
 const { groupedInvoiceFixtures } = require("./lib/grouped-invoice-fixtures.cjs");
 
 const LOCAL_DEFAULT_DB_URL = "postgresql://user:pass@localhost:5432/routeflow_dev";
@@ -895,8 +895,20 @@ function utcDaysAgo(n) {
 }
 
 // The app invoices every order at DELIVERED, so each fixture order gets its invoice (same shape as the fixtures above).
+// W-2423: a spec that carries `priceType` + `originalCents` is a price-level line (the SPECIAL shape the app writes: the level's price
+// as unitPrice, the list price as originalPrice). Its subtotal comes from the pricing package, never from qty * price here; the
+// older specs keep their integer-cents total. `issueDaysAgo` moves the sale date back to now each run so it stays inside the
+// sales card's default window.
 async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoiceNumber) {
-  const totalCents = spec.qty * spec.unitCents;
+  const priceFields = spec.priceType
+    ? { priceType: spec.priceType, originalPrice: cents(spec.originalCents) }
+    : {};
+  const total = spec.priceType
+    ? roundMoney(
+        computeLineSubtotal({ unitPrice: Number(cents(spec.unitCents)), qty: spec.qty }),
+      ).toFixed(2)
+    : cents(spec.qty * spec.unitCents);
+  const saleDate = spec.issueDaysAgo != null ? utcDaysAgo(spec.issueDaysAgo) : null;
   await prisma.order.upsert({
     where: { tenantId_idempotencyKey: { tenantId, idempotencyKey: `e2e-fixture-${spec.number}` } },
     create: {
@@ -908,9 +920,9 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
       source: "PHONE",
       sourceRecorded: true,
       status: "DELIVERED",
-      deliveredAt: new Date(),
-      subtotal: cents(totalCents),
-      total: cents(totalCents),
+      deliveredAt: saleDate ?? new Date(),
+      subtotal: total,
+      total,
       lineItems: {
         create: [
           {
@@ -922,7 +934,8 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
             deliveredQty: spec.qty,
             invoicedQty: spec.qty,
             unitPrice: cents(spec.unitCents),
-            subtotal: cents(totalCents),
+            ...priceFields,
+            subtotal: total,
           },
         ],
       },
@@ -942,9 +955,10 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
       invoiceNumber,
       status: "SENT",
       sentAt: new Date(),
+      ...(saleDate ? { issueDate: saleDate } : {}),
       ...(spec.dueDaysAgo ? { dueDate: utcDaysAgo(spec.dueDaysAgo) } : {}),
-      subtotal: cents(totalCents),
-      total: cents(totalCents),
+      subtotal: total,
+      total,
       items: {
         create: [
           {
@@ -955,7 +969,8 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
             description: `E2E Fixture ${spec.number} line`,
             qty: spec.qty,
             unitPrice: cents(spec.unitCents),
-            subtotal: cents(totalCents),
+            ...priceFields,
+            subtotal: total,
           },
         ],
       },
@@ -972,7 +987,7 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
   if ([tenantId, order.id, invoice.id].some((v) => !v)) throw new Error("beta fixture ids missing");
   const extraLineIds = order.lineItems.slice(1).map((l) => l.id);
   const extraItemIds = invoice.items.slice(1).map((i) => i.id);
-  const money = { subtotal: cents(totalCents), total: cents(totalCents) };
+  const money = { subtotal: total, total };
   await prisma.$transaction([
     prisma.invoiceItem.deleteMany({
       where: { tenantId, invoiceId: invoice.id, id: { in: extraItemIds } },
@@ -988,19 +1003,30 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
         deliveredQty: spec.qty,
         invoicedQty: spec.qty,
         unitPrice: cents(spec.unitCents),
-        subtotal: cents(totalCents),
+        ...priceFields,
+        subtotal: total,
       },
     }),
     prisma.invoiceItem.update({
       where: { id: invoice.items[0].id },
-      data: { qty: spec.qty, unitPrice: cents(spec.unitCents), subtotal: cents(totalCents) },
+      data: {
+        qty: spec.qty,
+        unitPrice: cents(spec.unitCents),
+        ...priceFields,
+        ...(spec.priceType ? { discount: cents(0) } : {}),
+        subtotal: total,
+      },
     }),
-    prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED", ...money } }),
+    prisma.order.update({
+      where: { id: order.id },
+      data: { status: "DELIVERED", ...money, ...(saleDate ? { deliveredAt: saleDate } : {}) },
+    }),
     prisma.invoice.update({
       where: { id: invoice.id },
       data: {
         status: "SENT",
         ...money,
+        ...(saleDate ? { issueDate: saleDate } : {}),
         // W-2413: only a fixture that declares dueDaysAgo carries a due date; the older two stay null.
         ...(spec.dueDaysAgo ? { dueDate: utcDaysAgo(spec.dueDaysAgo) } : {}),
       },
@@ -1267,7 +1293,9 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
     return;
   }
   await ensureBetaStateFixtures2(tenantId);
-  console.log("  ✓ W-2423 fixtures: used credit, online card payment, posted freight");
+  console.log(
+    "  ✓ W-2423 fixtures: used credit, online card payment, posted freight, discounted sale",
+  );
 }
 
 async function ensureCarrierTenantIfLocal() {
@@ -1375,6 +1403,25 @@ const FREIGHT_PO_NUMBER = "E2E-FIX-PO-FREIGHT";
 const FREIGHT_BILL_NUMBER = "E2E-FIX-BILL-FREIGHT";
 const FREIGHT_ORDER = { number: "E2E-FIX-ORD-FREIGHT", qty: 4, unitCents: 500 };
 const FREIGHT_INVOICE_NUMBER = "E2E-FIX-INV-FREIGHT";
+// A sale at a customer price level below list: list 10.00, price level 2 at 8.00, 2 sold at 8.00 (SPECIAL, list kept as the
+// original price). Its own product, so the product sales card holds exactly this sale and shows a 4.00 discount. The invoice is
+// dated yesterday, written back each run, so it stays inside the card's default window (11 months back through today).
+const DISCOUNT_PRODUCT = {
+  sku: "E2E-FIX-DISCOUNT",
+  name: "E2E Fixture Price Level Widget",
+  unit: "each",
+  pricePerUnit: cents(1000),
+  priceTier2: cents(800),
+};
+const DISCOUNT_ORDER = {
+  number: "E2E-FIX-ORD-DISCOUNT",
+  qty: 2,
+  unitCents: 800,
+  priceType: "SPECIAL",
+  originalCents: 1000,
+  issueDaysAgo: 1,
+};
+const DISCOUNT_INVOICE_NUMBER = "E2E-FIX-INV-DISCOUNT";
 
 // #5721 (used credit), #5732 (online card payment) and #5741 (freight already posted). Every row is found by its fixed number and
 // created once; only the freight dates are written back each run (see the end). Same e2e-routeflow tenant as every write above.
@@ -1485,16 +1532,16 @@ async function ensureBetaStateFixtures2(tenantId) {
   // S4. Freight already posted: 10 pieces bought at 2.00, 4 sold, so 6 in stock; a 10.00 freight bill capitalised (6.00 into
   // stock, 4.00 to cost of goods sold), average 2.00 -> 3.00. Its own product, PO, order and bills, so no other fixture's cost
   // moves. The freight bill carries NO purchaseOrderId (the app refuses a goods bill there); the charge links it to the PO.
-  const product = await prisma.product.upsert({
-    where: { tenantId_sku: { tenantId, sku: FREIGHT_PRODUCT.sku } },
-    create: {
-      tenantId,
-      isActive: true,
-      ...FREIGHT_PRODUCT,
-      currentStock: "6.000",
-      averageCost: "3.0000",
-    },
-    update: { isActive: true },
+  // One writer for this function's fixture products (the freight product and the price-level product below).
+  const fixtureProduct = (spec, create, update) =>
+    prisma.product.upsert({
+      where: { tenantId_sku: { tenantId, sku: spec.sku } },
+      create: { tenantId, isActive: true, ...spec, ...create },
+      update: { isActive: true, ...update },
+    });
+  const product = await fixtureProduct(FREIGHT_PRODUCT, {
+    currentStock: "6.000",
+    averageCost: "3.0000",
   });
   const po = await prisma.purchaseOrder.upsert({
     where: { tenantId_poNumber: { tenantId, poNumber: FREIGHT_PO_NUMBER } },
@@ -1654,6 +1701,21 @@ async function ensureBetaStateFixtures2(tenantId) {
       data: { effectiveAt: today },
     }),
   ]);
+
+  // S5. One discounted sale (the product sales card's Discounts column). The price ladder is written back with the line, so a
+  // changed ladder cannot leave the sale looking undiscounted. ensureDeliveredOrder restores the line, totals and sale date.
+  const discounted = await fixtureProduct(
+    DISCOUNT_PRODUCT,
+    { currentStock: "0.000" },
+    { pricePerUnit: DISCOUNT_PRODUCT.pricePerUnit, priceTier2: DISCOUNT_PRODUCT.priceTier2 },
+  );
+  await ensureDeliveredOrder(
+    tenantId,
+    saleCustomer.id,
+    discounted,
+    DISCOUNT_ORDER,
+    DISCOUNT_INVOICE_NUMBER,
+  );
 }
 
 async function ensureUnitsFixture(tenantId) {

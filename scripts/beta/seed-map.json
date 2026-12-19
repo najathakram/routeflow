@@ -34,6 +34,11 @@
     "search": "E2E-FIX-FREIGHT",
     "field": "sku"
   },
+  "product.discounted": {
+    "path": "/products",
+    "search": "E2E-FIX-DISCOUNT",
+    "field": "sku"
+  },
   "purchaseOrder.receivable": {
     "path": "/inventory/purchase-orders",
     "search": "E2E-FIX-PO-001",
