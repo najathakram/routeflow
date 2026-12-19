@@ -115,7 +115,7 @@ describe("RuleFormDialog", () => {
     submit();
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
     expect(toast).toHaveBeenCalledWith({
-      title: "Some details aren't valid. Check what you entered and try again.",
+      title: "This wasn't saved. Check what you entered, then save again.",
       variant: "error",
     });
     expect(onClose).not.toHaveBeenCalled();

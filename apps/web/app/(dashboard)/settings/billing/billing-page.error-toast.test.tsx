@@ -37,7 +37,7 @@ jest.mock("@/lib/api-client", () => ({
 const PENDING_MESSAGE =
   "Turn off Customer pack (+100) before adding your card, or contact support to set them up.";
 const GENERIC_409 =
-  "That conflicts with something that already exists or is in use. Check it and try again.";
+  "This wasn't saved because it clashes with something that already exists or is in use. Check it, then save again.";
 
 const ADDON = {
   sku: "ROUTE_PLUS",
@@ -254,7 +254,8 @@ describe("BillingSettingsPage: the global error toast only yields to codes the p
     ).toBeInTheDocument();
     await waitFor(() => expect(globalToast).toHaveBeenCalledTimes(1));
     expect(globalToast).toHaveBeenCalledWith({
-      title: "Something went wrong on our side. Please try again.",
+      title:
+        "Something went wrong on our side, and this may not have saved. Refresh to check, then try again.",
       variant: "error",
     });
   });

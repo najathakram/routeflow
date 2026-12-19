@@ -206,7 +206,11 @@ describe("the Email control", () => {
         plain(409, "Restore the customer first"),
         "This customer has been removed. Restore it first.",
       ],
-      ["E22 403", plain(403, "Forbidden resource"), "You don't have permission to do that."],
+      [
+        "E22 403",
+        plain(403, "Forbidden resource"),
+        "Your account can't do this. Ask whoever manages your account for access.",
+      ],
       [
         "E22 404",
         plain(404, "Customer not found"),
@@ -220,7 +224,7 @@ describe("the Email control", () => {
       [
         "E22 500",
         plain(500, "Internal server error"),
-        "Something went wrong on our side. Please try again.",
+        "Something went wrong on our side, and this may not have saved. Refresh to check, then try again.",
       ],
       [
         "E23b an unknown plain 400 is never the server's words",

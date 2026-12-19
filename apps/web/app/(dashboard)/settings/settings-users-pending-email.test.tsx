@@ -87,7 +87,7 @@ describe("SettingsPage: Edit user, pending email", () => {
     [
       "an unknown 500",
       { status: 500, data: { message: "SERVER PROSE MUST NOT SHOW" } },
-      "Something went wrong on our side. Please try again.",
+      "Something went wrong on our side, and this may not have saved. Refresh to check, then try again.",
     ],
   ])(
     "a failed save (%s) toasts fixed copy, never the server message",
