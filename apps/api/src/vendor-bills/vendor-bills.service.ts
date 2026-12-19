@@ -97,6 +97,7 @@ import {
 } from "../import/duplicate-match.service";
 import { StorageService } from "../storage/storage.service";
 import { InventoryService } from "../inventory/inventory.service";
+import { PO_BUSY_MESSAGE } from "../inventory/po-send-lock";
 import { ProductAliasService, type AliasTarget } from "../import/product-alias.service";
 import { matchSupplier } from "../import/supplier-match";
 import { hashFile, lineFingerprint } from "./invoice-scan.fingerprint";
@@ -686,89 +687,99 @@ export class VendorBillsService {
     // Wrapped in a transaction (not the plain forTenant() write this used to
     // be) so a fresh bill can auto-apply the supplier's available on-account
     // credit in the same atomic step — see applySupplierCreditToBill.
-    const bill = await this.prisma
-      .tenantTransaction(async (tx) => {
-        // The linked PO is what MOVES STOCK (send → receive); the bill is money
-        // only. Created/validated in this same transaction so the two documents
-        // exist together or not at all.
-        let purchaseOrderId: string | null = null;
-        if (wantsPurchaseOrder) {
-          const po = await this.inventory.createDraftPurchaseOrderInTx(tx, {
-            supplierId: supplierId!,
-            notes: dto.notes ?? null,
-            lines: (dto.items as any[]).map((i, n) => {
-              const l = this.billLineToPieces(i);
-              return {
-                ...identities[n],
-                productId: l.productId!,
-                qtyOrdered: new Prisma.Decimal(l.qty),
-                unitCost: new Prisma.Decimal(l.unitCost),
-                // the bill line's own exact total (cases x case cost), not pieces x the 4 dp per-piece cost.
-                // `qty || 1` is the bill's OWN rule for a missing/zero qty (totalOwed above, the stored line
-                // and billLineToPieces all read it that way), so the PO line and the bill line agree.
-                totalCost: roundMoney(
-                  new Prisma.Decimal(i.qty || 1)
-                    .mul(new Prisma.Decimal(i.unitCost ?? i.unitPrice ?? 0))
-                    .toNumber(),
-                ),
-                sku: l.sku,
-                packSize: l.packSize,
-              };
-            }),
-          });
-          purchaseOrderId = po.id;
-        } else if (dto.purchaseOrderId) {
-          purchaseOrderId = await this.linkExistingPurchaseOrder(
-            tx,
-            dto.purchaseOrderId,
-            supplierId,
-            Array.isArray(dto.items) ? dto.items : [],
-          );
-        }
-
-        const billNumber = await this.nextBillNumber(tx);
-        const created = await tx.vendorBill.create({
-          data: {
-            billNumber,
-            ...(supplierId ? { supplierId } : {}),
-            ...(purchaseOrderId ? { purchaseOrderId } : {}),
-            status: "DRAFT",
-            totalOwed,
-            ...(supplierInvoiceNumber ? { supplierInvoiceNumber } : {}),
-            // Kept alongside totalOwed (which already includes the tax) so an edit
-            // recomputing totals from line items can no longer silently drop them.
-            taxAmount: this.moneyOrNull(dto.taxAmount),
-            subtotal: this.moneyOrNull(dto.subtotal),
-            billDate,
-            dueDate,
-            // Persisted verbatim, never recomputed here — bills have no
-            // due-date-computation machinery server side (see schema comment).
-            termsLabel: dto.termsLabel ?? null,
-            notes: dto.notes,
-            items:
-              dto.items && dto.items.length > 0
-                ? {
-                    createMany: {
-                      data: dto.items.map((item: any, n: number) =>
-                        billItemData(item, this.prisma.getTenantId(), identities[n]),
-                      ),
-                    },
-                  }
-                : undefined,
-          },
-          include: billInclude,
+    const saveBill = async (tx: Prisma.TransactionClient) => {
+      // The linked PO is what MOVES STOCK (send → receive); the bill is money
+      // only. Created/validated in this same transaction so the two documents
+      // exist together or not at all.
+      let purchaseOrderId: string | null = null;
+      if (wantsPurchaseOrder) {
+        const po = await this.inventory.createDraftPurchaseOrderInTx(tx, {
+          supplierId: supplierId!,
+          notes: dto.notes ?? null,
+          lines: (dto.items as any[]).map((i, n) => {
+            const l = this.billLineToPieces(i);
+            return {
+              ...identities[n],
+              productId: l.productId!,
+              qtyOrdered: new Prisma.Decimal(l.qty),
+              unitCost: new Prisma.Decimal(l.unitCost),
+              // the bill line's own exact total (cases x case cost), not pieces x the 4 dp per-piece cost.
+              // `qty || 1` is the bill's OWN rule for a missing/zero qty (totalOwed above, the stored line
+              // and billLineToPieces all read it that way), so the PO line and the bill line agree.
+              totalCost: roundMoney(
+                new Prisma.Decimal(i.qty || 1)
+                  .mul(new Prisma.Decimal(i.unitCost ?? i.unitPrice ?? 0))
+                  .toNumber(),
+              ),
+              sku: l.sku,
+              packSize: l.packSize,
+            };
+          }),
         });
+        purchaseOrderId = po.id;
+      } else if (dto.purchaseOrderId) {
+        purchaseOrderId = await this.linkExistingPurchaseOrder(
+          tx,
+          dto.purchaseOrderId,
+          supplierId,
+          Array.isArray(dto.items) ? dto.items : [],
+        );
+      }
 
-        // B710: the scan is claimed in THIS transaction, so a second post of one scan is refused
-        // (409) and rolls back its bill, PO and credit draws instead of writing a second restock.
-        if (dto.scanId) await this.claimScanInTx(tx, dto.scanId, created.id);
-
-        if (!supplierId) return created;
-        return this.applySupplierCreditToBill(tx, created, billInclude, staffActor(performedById));
-      })
-      .catch((e: unknown) => {
-        throw this.translateLinkRace(e, wantsPurchaseOrder || !!dto.purchaseOrderId);
+      const billNumber = await this.nextBillNumber(tx);
+      const created = await tx.vendorBill.create({
+        data: {
+          billNumber,
+          ...(supplierId ? { supplierId } : {}),
+          ...(purchaseOrderId ? { purchaseOrderId } : {}),
+          status: "DRAFT",
+          totalOwed,
+          ...(supplierInvoiceNumber ? { supplierInvoiceNumber } : {}),
+          // Kept alongside totalOwed (which already includes the tax) so an edit
+          // recomputing totals from line items can no longer silently drop them.
+          taxAmount: this.moneyOrNull(dto.taxAmount),
+          subtotal: this.moneyOrNull(dto.subtotal),
+          billDate,
+          dueDate,
+          // Persisted verbatim, never recomputed here — bills have no
+          // due-date-computation machinery server side (see schema comment).
+          termsLabel: dto.termsLabel ?? null,
+          notes: dto.notes,
+          items:
+            dto.items && dto.items.length > 0
+              ? {
+                  createMany: {
+                    data: dto.items.map((item: any, n: number) =>
+                      billItemData(item, this.prisma.getTenantId(), identities[n]),
+                    ),
+                  },
+                }
+              : undefined,
+        },
+        include: billInclude,
       });
+
+      // B710: the scan is claimed in THIS transaction, so a second post of one scan is refused
+      // (409) and rolls back its bill, PO and credit draws instead of writing a second restock.
+      if (dto.scanId) await this.claimScanInTx(tx, dto.scanId, created.id);
+
+      if (!supplierId) return created;
+      return this.applySupplierCreditToBill(tx, created, billInclude, staffActor(performedById));
+    };
+    // W-2427: a bill linked to an existing PO locks that PO's row, so a held row is retried like the other PO writers
+    // (3 attempts, the 15 s budget: Prisma's 5 s default equals the lock timeout). The body touches only `tx`, so a
+    // re-run takes a fresh snapshot. A bill with no PO stays one attempt, as before.
+    const bill = await (
+      dto.purchaseOrderId
+        ? retryStockTx(
+            "vendorBills.createLinked",
+            () => this.prisma.tenantTransaction(saveBill, STOCK_TX_OPTIONS),
+            { busyMessage: PO_BUSY_MESSAGE },
+          )
+        : this.prisma.tenantTransaction(saveBill)
+    ).catch((e: unknown) => {
+      throw this.translateLinkRace(e, wantsPurchaseOrder || !!dto.purchaseOrderId);
+    });
 
     return bill;
   }

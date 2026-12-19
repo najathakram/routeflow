@@ -119,13 +119,14 @@ export async function retryRouteTx<T>(label: string, run: () => Promise<T>): Pro
  * `retryOnTxConflict` for the stock-writer transactions (PO receive / edit, vendor-bill receive /
  * revert / void; SA-767 Nit 6): when the retries are EXHAUSTED the caller gets a coded, retryable
  * 503 (nothing was saved) instead of the raw 40P01 / 40001 / P2034 that surfaced as an uncoded 500.
+ * `opts.busyMessage` replaces the 503 text for a caller whose user needs to hear what was busy (W-2427).
  * A lock wait that timed out (55P03) or a tx budget that expired (P2028) is retried the same way
  * (`stockTxRetryState`; SA-767 r-note 2 (c)). Any other error propagates untouched.
  */
 export async function retryStockTx<T>(
   label: string,
   run: () => Promise<T>,
-  opts?: { budgetMs?: number },
+  opts?: { budgetMs?: number; busyMessage?: string },
 ): Promise<T> {
   // A tx given a LONG budget (>= 30 s: a bulk delete, a count commit) that still expired is not a lock race the
   // 5 s lock timeout lost; re-running it would hold the caller for 3 x the budget. P2028 is not retried there.
@@ -139,7 +140,9 @@ export async function retryStockTx<T>(
     if (!retryable(err)) throw err;
     throw new ServiceUnavailableException({
       code: API_ERROR_CODES.LOCK_UNAVAILABLE,
-      message: "Another stock change was in progress. Nothing was saved; please retry.",
+      message:
+        opts?.busyMessage ??
+        "Another stock change was in progress. Nothing was saved; please retry.",
     });
   }
 }
