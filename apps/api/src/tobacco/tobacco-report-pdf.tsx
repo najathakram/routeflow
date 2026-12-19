@@ -22,6 +22,7 @@ export function TobaccoReportPdf({
   periodLabel,
   rows,
   totals,
+  chargesNote,
   generatedAt,
   generationCount,
 }: {
@@ -29,6 +30,8 @@ export function TobaccoReportPdf({
   periodLabel: string;
   rows: TobaccoReportRow[];
   totals: TobaccoReportTotals;
+  /** Set only when a posted freight and duty charge sits inside the month's purchase value. */
+  chargesNote?: string | null;
   generatedAt: string;
   generationCount: number;
 }) {
@@ -57,6 +60,9 @@ export function TobaccoReportPdf({
             <Text style={[styles.cell, styles.head]}>Tax collected</Text>
             <Text style={[styles.cell, styles.head]}>Ending stock</Text>
             <Text style={[styles.cell, styles.head]}>Ending value</Text>
+            {chargesNote ? (
+              <Text style={[styles.cell, styles.head]}>Freight and duty in purchase value</Text>
+            ) : null}
           </View>
           {rows.map((r) => (
             <View key={r.productId} style={styles.row}>
@@ -71,6 +77,9 @@ export function TobaccoReportPdf({
               <Text style={styles.cell}>{money(r.taxCollected)}</Text>
               <Text style={styles.cell}>{qty(r.endingStockQty)}</Text>
               <Text style={styles.cell}>{money(r.endingStockValue)}</Text>
+              {chargesNote ? (
+                <Text style={styles.cell}>{money(r.purchaseCharges ?? 0)}</Text>
+              ) : null}
             </View>
           ))}
           <View style={[styles.row, styles.totalRow]}>
@@ -82,9 +91,13 @@ export function TobaccoReportPdf({
             <Text style={[styles.cell, styles.head]}>{money(totals.totalTaxCollected)}</Text>
             <Text style={[styles.cell, styles.head]}>{qty(totals.endingStockQty)}</Text>
             <Text style={[styles.cell, styles.head]}>{money(totals.endingStockValue)}</Text>
+            {chargesNote ? (
+              <Text style={[styles.cell, styles.head]}>{money(totals.totalPurchaseCharges)}</Text>
+            ) : null}
           </View>
         </View>
 
+        {chargesNote ? <Text style={styles.footer}>{chargesNote}</Text> : null}
         <Text style={styles.footer}>
           Purchases = received PURCHASE stock movements of tobacco-flagged products in the period.
           Sales = invoice lines of tobacco-flagged products on non-draft/non-void invoices (tax =

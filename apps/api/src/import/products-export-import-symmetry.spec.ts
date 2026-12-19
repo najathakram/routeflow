@@ -199,13 +199,15 @@ describe("products export <-> products import symmetry (B1567 PR-3, Q5-O2)", () 
       });
 
       expect(out.unknownColumns).toEqual([]);
-      const note = out.warnings.filter((w) =>
-        w.startsWith("Not imported from the products export"),
+      const rows = out.notes.filter((n) => n.text.startsWith("These export columns are ignored"));
+      expect(rows).toHaveLength(1);
+      const [note] = rows;
+      for (const h of PRODUCT_EXPORT_READ_ONLY_HEADERS) expect(note.text).toContain(h);
+      expect(note.text.length).toBeLessThanOrEqual(140);
+      expect(note.text).not.toMatch(/ledger/i);
+      expect(note.next).toBe(
+        "To change one, use the product editor for Unit SKU and Active, and the inventory import for Stock. RouteFlow works out the rest.",
       );
-      expect(note).toHaveLength(1);
-      for (const h of PRODUCT_EXPORT_READ_ONLY_HEADERS) expect(note[0]).toContain(h);
-      expect(note[0]).toContain("Stock (set by the inventory import)");
-      expect(note[0]).toContain("Unit SKU, Active (changed in the product editor)");
     });
 
     it("export taken before a pack was added: the price is skipped, the row says why", async () => {

@@ -4,11 +4,7 @@ import { InvoiceStatus, UserRole } from "@prisma/client";
 import { BACKING_ORDER_STATUSES } from "../invoices/credit-exposure";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
-import {
-  CustomerPriceHistoryService,
-  canSeeCost,
-  clampHistoryLimit,
-} from "./customer-price-history.service";
+import { CustomerPriceHistoryService, clampHistoryLimit } from "./customer-price-history.service";
 
 const D = (n: number | string) => n; // Prisma Decimal stand-in: Number() accepts it
 
@@ -106,8 +102,12 @@ describe("CustomerPriceHistoryService", () => {
     service = mod.get(CustomerPriceHistoryService);
   });
 
-  const run = (o: { limit?: unknown; role?: UserRole } = {}) =>
-    service.getHistory("c1", "p1", { limit: o.limit as any, role: o.role ?? UserRole.OPERATOR });
+  const run = (o: { limit?: unknown; role?: UserRole; costVisible?: boolean } = {}) =>
+    service.getHistory("c1", "p1", {
+      limit: o.limit as any,
+      role: o.role ?? UserRole.OPERATOR,
+      costVisible: o.costVisible ?? true, // W-2210: decided by the controller with costVisibleFor
+    });
 
   describe("tenant isolation", () => {
     it("scopes customer, product, invoice and order reads to the request tenant", async () => {
@@ -452,11 +452,11 @@ describe("CustomerPriceHistoryService", () => {
   });
 
   describe("cost visibility", () => {
-    it("a role that cannot see cost gets costVisible:false, null costs, and no cost query", async () => {
+    it("a caller that cannot see cost gets costVisible:false, null costs, and no cost query", async () => {
       prisma.stockMovement.findMany.mockResolvedValue([mv("2026-01-01T00:00:00Z", "1.0000")]);
       prisma.invoice.findMany.mockResolvedValue([invoice()]);
       prisma.order.findMany.mockResolvedValue([openOrder()]);
-      const res = await run({ role: UserRole.DRIVER });
+      const res = await run({ costVisible: false });
       expect(res.costVisible).toBe(false);
       expect(res.rows.length).toBe(2);
       expect(res.rows.every((r) => r.avgCostAtSale === null)).toBe(true);
@@ -465,13 +465,11 @@ describe("CustomerPriceHistoryService", () => {
       expect(JSON.stringify(res)).not.toMatch(/"avgCostAtSale":[0-9]/);
     });
 
-    it("canSeeCost: staff yes; driver, customer and unknown no", () => {
-      expect(canSeeCost(UserRole.OPERATOR)).toBe(true);
-      expect(canSeeCost(UserRole.TENANT_ADMIN)).toBe(true);
-      expect(canSeeCost(UserRole.SUPER_ADMIN)).toBe(true);
-      expect(canSeeCost(UserRole.DRIVER)).toBe(false);
-      expect(canSeeCost(UserRole.CUSTOMER)).toBe(false);
-      expect(canSeeCost(undefined)).toBe(false);
+    it("W-2210: a caller that never says costVisible is hidden, whatever its role", async () => {
+      prisma.invoice.findMany.mockResolvedValue([invoice()]);
+      const res = await service.getHistory("c1", "p1", { role: UserRole.TENANT_ADMIN });
+      expect(res.costVisible).toBe(false);
+      expect(prisma.stockMovement.findMany).not.toHaveBeenCalled();
     });
   });
 

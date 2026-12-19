@@ -217,9 +217,12 @@ describe("CustomersService — in-tx delete guards (#2558, SA-510a)", () => {
     it("deleteNonBlockingInvoicesCas passes on an exact count and refuses otherwise", async () => {
       const tx = (count: number) => ({
         invoice: { deleteMany: jest.fn().mockResolvedValue({ count }) },
+        // W-2358: the contact log of the invoices about to go is detached first.
+        collectionEntry: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+        invoiceFollowUpState: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       });
-      await expect(deleteNonBlockingInvoicesCas(tx(2), ["c"], 2)).resolves.toBeUndefined();
-      await expect(deleteNonBlockingInvoicesCas(tx(3), ["c"], 2)).rejects.toThrow(
+      await expect(deleteNonBlockingInvoicesCas(tx(2), ["c"], 2, "t-1")).resolves.toBeUndefined();
+      await expect(deleteNonBlockingInvoicesCas(tx(3), ["c"], 2, "t-1")).rejects.toThrow(
         ConflictException,
       );
     });

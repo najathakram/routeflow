@@ -7,7 +7,7 @@
 - `apps/web/lib/admin-api.ts`: `superAdminClient`
 - `apps/web/lib/after-menu-closes.ts`: `afterMenuCloses(fn)`
 - `apps/web/lib/ai-paused.ts`: `aiResetDay(iso?)`
-- `apps/web/lib/api-client.ts`: `apiClient`, `registerPlanGateListener(fn)`
+- `apps/web/lib/api-client.ts`: `apiClient`, `isOperatorSurface()`, `registerPlanGateListener(fn)`
 - `apps/web/lib/app-route-paths.mjs`: `NEXT_HELPERS`, `assertNextHelpers(mods)`, `APP_DIR`, `listAppRoutes(appDir, readdir, readSource)`, `placeStays(routes)`
 - `apps/web/lib/ar-aging-rows.ts`: `interface ArAgingCustomerRow`, `agingCustomerRows(list?)`, `agingColumnLabel(c)`, `agingCaption(intervalDays)`, `deliveredLine(amount, count, fmt)`, `toCollectLookup(list?)`, `depositOverdueLine(summary, fmt)`
 - `apps/web/lib/armed-enter.ts`: `useArmedEnter(key)`
@@ -131,7 +131,7 @@
 - `apps/web/lib/handoff.ts`: `interface HandoffDeps`, `type HandoffOutcome`, `runHandoff(d)`
 - `apps/web/lib/handover-stamp.ts`: `interface HandOverSoldBy`, `interface HandOverStampSource`, `seesHandOverStamp(role)`, `handOverStampName(order)`, `handOverStampLine(order, timeZone?)`, `isHandedOver(order)`
 - `apps/web/lib/image-focal.ts`: `interface FocalPoint`, `CENTER_FOCAL`, `parseFocalPoint(urlOrKey)`, `focalToObjectPosition(focal)`, `objectPositionForUrl(urlOrKey)`
-- `apps/web/lib/impersonation.ts`: `interface ImpersonationState`, `getImpersonation()`, `setImpersonation(token, slug, username?, sourceTenantId?)`, `clearImpersonation()`, `exitImpersonationTarget()`, `exitImpersonation()`, `subscribeImpersonation(onChange)`
+- `apps/web/lib/impersonation.ts`: `isImpersonationExpiring()`, `interface ImpersonationState`, `getImpersonation()`, `setImpersonation(token, slug, username?, sourceTenantId?)`, `clearImpersonation()`, `exitImpersonationTarget()`, `exitImpersonation()`, `endImpersonationSession()`, `IMPERSONATION_EXPIRED_URL`, `expireImpersonation()`, `subscribeImpersonation(onChange)`
 - `apps/web/lib/import-job-copy.ts`: `IMPORT_FAMILY_PRICING_ON_COPY`, `IMPORT_FAMILY_TOO_MANY_ROWS_COPY`, `IMPORT_JOB_FALLBACK_COPY`, `IMPORT_LOST_CONTACT_COPY`, `IMPORT_REFUSAL_COPY`, `importRefusalCopy(code)`, `importJobErrorCopy(code)`
 - `apps/web/lib/import-skipped-columns-copy.ts`: `IMPORT_REQUIREMENT_NEXT_STEP`, `IMPORT_SKIPPED_COLUMNS_TOAST`, `interface SkippedColumnsNotice`, `skippedColumnsNotice(skipped, done)`
 - `apps/web/lib/in-shell.ts`: `SHELL_ATTR`, `SHELL_MARK_SCRIPT`, `isInShell()`
@@ -235,7 +235,7 @@
 - `apps/web/lib/ready-for-pickup-copy.ts`: `readyForPickupCopy(done, customerName)`, `readyWhen(iso, timeZone?)`, `toldOnceCopy(done, customerName)`, `interface ReadyLine`, `type ReadyStage`, `readyStageOf(status)`, `readyLineCopy(record, stage, timeZone?)`
 - `apps/web/lib/reason-copy.ts`: `DELIVERY_REASON_CODE_VALUES`, `type DeliveryReasonCode`, `DELIVERY_FIX_LINK_VALUES`, `type DeliveryFixLink`, `interface DeliveryHealth`, `describeDeliveryReason(code)`, `describeDeliveryOutcome(code, count)`, `deliveryFixTarget(link)`, `describeRunFailure(lastError)`, `describeReturnReason(reason)`, `type ReturnReasonContext`, `returnReasonOptions(context)`, `describeSaveError(err)`, `SCAN_FAILED_COPY`, `RECORDS_FAILED_COPY`, `isAiCapRefusal(err)`, `scanPausedCopy(resetsAt?)`, `scanCapPausedCopy(err)`
 - `apps/web/lib/receivable-summary-total.ts`: `receivableSummaryBalanceTotal(rows)`, `receivableSummaryBreakdown(rows)`
-- `apps/web/lib/recent-contact.ts`: `DUPLICATE_OUTREACH_DAYS`, `CONTACT_NOT_RECORDED`, `useRecentContactCtx()`, `recentContactLine(last, ctx)`, `isOwnEmailToday(last, ctx)`
+- `apps/web/lib/recent-contact.ts`: `DUPLICATE_OUTREACH_DAYS`, `CONTACT_NOT_RECORDED`, `useRecentContactCtx()`, `recentContactLine(last, ctx)`, `lastContactAgo(last, ctx)`, `isOwnEmailToday(last, ctx)`
 - `apps/web/lib/refocus-scanner.ts`: `insideClosingDialog(el)`, `isTextEntryElement(el)`, `isTextEntryActive(doc)`, `scheduleScannerRefocus(ref, delaysMs, opts)`
 - `apps/web/lib/refund-line.ts`: `refundLineText(l, zone)`, `appliedMemoWords(paidOut, applied)`
 - `apps/web/lib/refund-slip.ts`: `interface RefundSlipProfile`, `interface RefundSlipLine`, `type RefundSlipPayout`, `interface RefundSlipModel`, `buildRefundSlip(input)`

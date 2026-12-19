@@ -276,6 +276,12 @@ const EDITS: Record<string, Array<{ kind: EditKind; why: string }>> = {
   "invoices/payment-void-tx.ts": [
     { kind: "TO_VOID", why: "voidPayment: moves the row OUT of the set." },
   ],
+  "payment-review/payment-review-writer.ts": [
+    {
+      kind: "NO_KEY_FIELD",
+      why: "W-1491 P2 flag and clear flag: disputedAt, disputedById and disputeReason only (no amount, reference or allocation).",
+    },
+  ],
   "invoices/payment-image.ts": [
     { kind: "NO_KEY_FIELD", why: "attach a receipt image to the group (image fields only)." },
     { kind: "NO_KEY_FIELD", why: "attach a receipt image to one row (image fields only)." },

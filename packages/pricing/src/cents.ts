@@ -29,3 +29,8 @@ export function fromCents(cents: number): number {
   }
   return roundMoney(cents / 100);
 }
+
+/** Signed dollars -> whole cents, rounded like {@link toCents} (a reversal or a net can be negative). */
+export function signedCents(dollars: number): number {
+  return dollars < 0 ? -toCents(-dollars) : toCents(dollars);
+}

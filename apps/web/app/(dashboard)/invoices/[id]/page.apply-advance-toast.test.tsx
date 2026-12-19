@@ -1,7 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
-import type { QueryClient } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { seedSession } from "@/test-utils/session";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { API_ERROR_CODES } from "@routeflow/types";
@@ -134,6 +134,31 @@ describe("invoices/[id]: Apply advance failure shows one fixed-copy toast (W-194
     expect(toasts[0].description).not.toContain(RAW);
     expect(toasts[0].description).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
     expect(mockGlobalToast).not.toHaveBeenCalled();
+  });
+
+  it("T23 (W-1491 P3): Apply advance sends the balance it showed as seenBalance [body {invoiceId} only]", async () => {
+    await failApply(refusal(500, {}));
+    expect(mockPost).toHaveBeenCalledWith(
+      "/customers/c1/advance-payments/adv-1234567890/apply",
+      expect.objectContaining({ invoiceId: "inv-1", seenBalance: 35 }),
+    );
+  });
+
+  it("N1: ALLOCATION_BALANCE_CHANGED shows fixed coded copy and refetches the invoice", async () => {
+    const err = () =>
+      refusal(409, { code: API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED, message: RAW });
+    const spy = jest.spyOn(QueryClient.prototype, "invalidateQueries");
+    const toasts = await failApply(err());
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].description).toBe(genericToastCopy(err()));
+    expect(toasts[0].description).toContain("balance changed");
+    expect(toasts[0].description).not.toContain(RAW);
+    await waitFor(() =>
+      expect(spy.mock.calls.map((c) => JSON.stringify((c[0] as any)?.queryKey))).toContain(
+        JSON.stringify(["invoices", "inv-1"]),
+      ),
+    );
+    spy.mockRestore();
   });
 
   it("a generic 500: the generic fixed line, never the server text, one toast", async () => {

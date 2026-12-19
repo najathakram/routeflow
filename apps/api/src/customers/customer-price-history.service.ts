@@ -104,19 +104,6 @@ export function clampHistoryLimit(raw: unknown): number {
   return Math.min(PRICE_HISTORY_MAX_LIMIT, Math.max(1, n));
 }
 
-/**
- * Who may see cost on this endpoint. There is no per-user cost permission in the schema: staff
- * (the roles that can set order prices) see cost, the web masks it behind "Show cost". The
- * endpoint itself is OPERATOR-only (TENANT_ADMIN passes the RolesGuard hierarchy), so a DRIVER or
- * CUSTOMER never reaches the service — this is the server-side backstop that keeps cost out of the
- * payload for any role that is not staff, should the route's role list ever widen.
- */
-export function canSeeCost(role: UserRole | null | undefined): boolean {
-  return (
-    role === UserRole.OPERATOR || role === UserRole.TENANT_ADMIN || role === UserRole.SUPER_ADMIN
-  );
-}
-
 /** Shape shared by an InvoiceItem and an OrderItem line. */
 interface LineFacts {
   unitPrice: unknown;
@@ -200,6 +187,8 @@ export class CustomerPriceHistoryService {
     opts: {
       limit?: unknown;
       role?: UserRole | null;
+      /** May the caller see cost (`costVisibleFor`: the shared rule, PRICING denial included)? Unset = no. */
+      costVisible?: boolean;
       compare?: unknown;
       excludeOrderId?: string | null;
       /** W-1870: the invoice being edited; the server resolves it to its own id and its order. */
@@ -214,7 +203,7 @@ export class CustomerPriceHistoryService {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
     const limit = clampHistoryLimit(opts.limit);
-    const costVisible = canSeeCost(opts.role);
+    const costVisible = opts.costVisible === true; // W-2210: decided by the caller with `costVisibleFor`; unset = hidden
     const db = this.prisma.forTenant();
     // The order being edited is not its own history: drop its open lines and its invoices (an
     // invoice with no order stays), so "Last" and the summary never show the price being edited.

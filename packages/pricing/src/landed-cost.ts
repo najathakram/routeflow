@@ -297,3 +297,21 @@ export function floorLandedReversal(input: FloorLandedReversalInput): {
   const ledgerCents = Math.max(valueCents, -stockValueCents);
   return { ledger: ledgerCents / 100 + 0, toCogs: (valueCents - ledgerCents) / 100 + 0 };
 }
+
+/**
+ * W-1483 PR A (SA decision 2026-12-14): a tobacco product's purchase value in a period is its received merchandise plus
+ * the freight and duty posted in that period. `chargeCents` is the signed net of postings (a void is a negative row).
+ * The one place the two are added.
+ */
+export function purchaseValueWithCharges(input: {
+  merchandiseCents: number;
+  chargeCents: number;
+}): number {
+  const { merchandiseCents, chargeCents } = input;
+  if (!Number.isSafeInteger(merchandiseCents) || !Number.isSafeInteger(chargeCents)) {
+    throw new MoneyInvariantError(
+      `purchase value parts must be whole cents (got ${merchandiseCents}, ${chargeCents})`,
+    );
+  }
+  return (merchandiseCents + chargeCents) / 100 + 0;
+}

@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { FollowUpPage } from "@routeflow/types/api/follow-up";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ContactListPage, FollowUpPage } from "@routeflow/types/api/follow-up";
 import type { CollectionOutcomeValue, ContactChannelValue } from "@routeflow/types/api/enums";
 import { apiClient } from "../api-client";
 
@@ -26,6 +26,24 @@ export function useFollowUpWorklist(
     ],
     enabled,
     queryFn: () => apiClient.get("/collections/follow-up", { params }).then((r) => r.data),
+  });
+}
+
+export const HISTORY_PAGE = 25;
+
+/** W-1493 PR-5: a customer's whole contact history, newest first, 25 at a time. Under the follow-up key, so every worklist write refreshes it. */
+export function useContactHistory(customerId: string, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: ["collections", "follow-up", "history", customerId],
+    enabled,
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      apiClient
+        .get<ContactListPage>("/collections/contacts", {
+          params: { customerId, limit: HISTORY_PAGE, offset: pageParam },
+        })
+        .then((r) => r.data),
+    getNextPageParam: (last, all) => (last.hasMore ? all.length * HISTORY_PAGE : undefined),
   });
 }
 

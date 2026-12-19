@@ -218,7 +218,7 @@ describeDb(
         creditNotes: 0,
         vendorBills: 0,
       });
-      expect(Object.keys(meta.before)).toHaveLength(17); // SA-1552 PR1 adds customerRefunds
+      expect(Object.keys(meta.before)).toHaveLength(19); // SA-1552 PR1 adds customerRefunds; W-2358 adds collectionEntriesDetached and invoiceFollowUpStates
     });
 
     it("T24: a refused wipe (wrong confirmation) writes no row", async () => {

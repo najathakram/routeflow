@@ -25,6 +25,8 @@ const KB = 1024;
 
 // The numbers the fakes are measured against: the real budget file, read as text.
 const budget = loadBudget();
+// One KB over the per-icon raster cap, so the icon tests follow the cap when it moves.
+const OVER_ICON_CAP = budget.RASTER_ICON_GZIP_KB + 1;
 
 const bytes = (kbs) => Buffer.alloc(Math.round(kbs * KB), 97);
 const tag = (s) => Buffer.from(s);
@@ -413,8 +415,8 @@ test("two font files, or one font over 25 KB, is a miss (exit 1)", async () => {
   eq((await runSpeedRun(opts({ only: "bytes" }), b.d)).exit, 1, "big font");
 });
 
-test("a raster icon over 15 KB is a miss (exit 1); a 16 KB svg is not", async () => {
-  const a = deps({ site: fakeSite({ over: { "/site/img/mark.png": bytes(16) } }) });
+test("a raster icon over the icon cap is a miss (exit 1); a 16 KB svg is not", async () => {
+  const a = deps({ site: fakeSite({ over: { "/site/img/mark.png": bytes(OVER_ICON_CAP) } }) });
   eq((await runSpeedRun(opts({ only: "bytes" }), a.d)).exit, 1, "png");
   const html =
     '<html><link rel="stylesheet" href="/site/css/site.css">' +
@@ -567,9 +569,9 @@ const CSS_ONLY = '<html><link rel="stylesheet" href="/site/css/site.css">';
 const bytesRun = (site) =>
   runSpeedRun(opts({ only: "bytes", pages: ["/company"] }), deps({ site }).d);
 
-test("a gif over 15 KB is a raster miss (exit 1)", async () => {
+test("a gif over the icon cap is a raster miss (exit 1)", async () => {
   const site = fakeSite({
-    over: { "/site/img/a.gif": bytes(16) },
+    over: { "/site/img/a.gif": bytes(OVER_ICON_CAP) },
     html: { "/company": GOOD_HTML + '<img src="/site/img/a.gif"></html>' },
   });
   const r = await bytesRun(site);

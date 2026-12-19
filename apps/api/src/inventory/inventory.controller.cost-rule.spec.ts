@@ -185,7 +185,7 @@ describe("InventoryService.costVisibleFor (the one rule, whatever the permission
   });
 });
 
-describe("InventoryService.getValuationFor (PRICING or REPORTS)", () => {
+describe("InventoryService.getValuationFor (PRICING)", () => {
   const run = (denied: string[]) => {
     mockDenied.mockResolvedValue(denied);
     const self = { prisma: {}, getValuation: jest.fn().mockResolvedValue({ totalValue: 1 }) };
@@ -198,9 +198,10 @@ describe("InventoryService.getValuationFor (PRICING or REPORTS)", () => {
     const { result } = run(["REPORTS"]);
     await expect(result).resolves.toEqual({ totalValue: 1 });
   });
-  it("REPORTS only reads", async () => {
-    const { result } = run(["PRICING"]);
-    await expect(result).resolves.toEqual({ totalValue: 1 });
+  it("REPORTS only is refused", async () => {
+    const { self, result } = run(["PRICING"]);
+    await expect(result).rejects.toMatchObject({ status: 403 });
+    expect(self.getValuation).not.toHaveBeenCalled();
   });
   it("an unreadable deny list is a 403, not a 500", async () => {
     mockDenied.mockRejectedValue(new Error("db down"));

@@ -37,6 +37,21 @@ export function recentContactLine(last: FollowUpRow["lastContact"], ctx: Ctx = {
   if (!last) return null;
   const now = ctx.now ?? Date.now();
   if (now - new Date(last.at).getTime() >= DUPLICATE_OUTREACH_DAYS * 86_400_000) return null;
+  const { who, when, how } = contactWords(last, ctx);
+  return `${who} contacted this customer ${when}${how}.`;
+}
+
+/** W-1493 PR-5: "pat, 2 days ago (email)", the Last contact toggle on a Follow up row (any age, the same words as the warning). */
+export function lastContactAgo(
+  last: NonNullable<FollowUpRow["lastContact"]>,
+  ctx: Ctx = {},
+): string {
+  const { who, when, how } = contactWords(last, ctx);
+  return `${who}, ${when}${how}`;
+}
+
+function contactWords(last: NonNullable<FollowUpRow["lastContact"]>, ctx: Ctx) {
+  const now = ctx.now ?? Date.now();
   const days = Math.max(
     0,
     daysBetween(
@@ -51,7 +66,7 @@ export function recentContactLine(last: FollowUpRow["lastContact"], ctx: Ctx = {
     ctx.userId && last.byId === ctx.userId
       ? "You"
       : (last.by ?? (last.byId ? "Former staff" : "RouteFlow support"));
-  return `${who} contacted this customer ${when}${how}.`;
+  return { who, when, how };
 }
 
 /**

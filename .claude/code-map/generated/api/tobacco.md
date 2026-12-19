@@ -6,7 +6,7 @@
 - `apps/api/src/tobacco/dto/tobacco-range.dto.ts`: `TobaccoRangeDto`
 - `apps/api/src/tobacco/dto/update-tobacco-settings.dto.ts`: `UpdateTobaccoSettingsDto`
 - `apps/api/src/tobacco/tobacco-report-pdf.tsx`: `TobaccoReportPdf({…})`
-- `apps/api/src/tobacco/tobacco-report.service.ts`: `TobaccoReportService{listReports(), downloadUrl(id, format), generateForPeriod(year, month, opts?), generateMonthlyReports()}`
+- `apps/api/src/tobacco/tobacco-report.service.ts`: `CHARGES_NOTE`, `TobaccoReportService{listReports(), downloadUrl(id, format), generateForPeriod(year, month, opts?), generateMonthlyReports()}`
 - `apps/api/src/tobacco/tobacco-report.types.ts`: `interface TobaccoReportRow`, `interface TobaccoReportTotals`
 - `apps/api/src/tobacco/tobacco.controller.ts`: `TobaccoController{getOverview(month?), getInventory(), getPurchases(dto), getSales(dto), getMonthly(year?), listReports(), generate(dto, user), downloadCsv(id), downloadPdf(id), getSettings(), updateSettings(dto, user)}`
   - routes: `GET /tobacco/overview getOverview`, `GET /tobacco/inventory getInventory`, `GET /tobacco/purchases getPurchases`, `GET /tobacco/sales getSales`, `GET /tobacco/monthly getMonthly`, `GET /tobacco/reports listReports`, `POST /tobacco/reports/generate generate`, `GET /tobacco/reports/:id/csv downloadCsv`, `GET /tobacco/reports/:id/pdf downloadPdf`, `GET /tobacco/settings getSettings`, `PATCH /tobacco/settings updateSettings`
