@@ -180,9 +180,13 @@ function nameProblems(
     out.push(
       `${tag}: the footer line is not exactly siteFooterLine() once (${JSON.stringify(r.foot)})`,
     );
-  if (!frontDoor && new RegExp(escapeRe(SITE_BRAND.formerly), "i").test(r.kept))
+  // With one name (owner 2026-12-18: the site went back to RouteFlow) there is no other name to look for.
+  const formerlyDiffers = SITE_BRAND.formerly !== SITE_BRAND.name;
+  const officialDiffers = SITE_BRAND.officialName !== SITE_BRAND.name;
+  if (!frontDoor && formerlyDiffers && new RegExp(escapeRe(SITE_BRAND.formerly), "i").test(r.kept))
     out.push(`${tag}: the previous name shows outside the footer line and the kept strings`);
-  if (r.kept.includes(SITE_BRAND.officialName)) out.push(`${tag}: the official name shows`);
+  if (officialDiffers && r.kept.includes(SITE_BRAND.officialName))
+    out.push(`${tag}: the official name shows`);
   if (squash(r.header) !== SITE_BRAND.name)
     out.push(`${tag}: header name is "${squash(r.header)}"`);
   if (!r.body.includes(SITE_BRAND.name)) out.push(`${tag}: the visible text never shows the name`);
@@ -191,7 +195,7 @@ function nameProblems(
 
 // T24 browser half, SA-1203: title, header name, labels and share tags on all 17 pages.
 // 17 cold `next dev` compiles on Windows: 600 s for the walk.
-test("T24 browser: every page shows the everyday name, the old name only in the footer line", async ({
+test("T24 browser: every page shows the everyday name, and a previous name only in the footer line", async ({
   page,
 }) => {
   test.setTimeout(600_000);

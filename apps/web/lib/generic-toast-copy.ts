@@ -414,6 +414,9 @@ const CODE_COPY: Record<string, string> = {
     "The credit this payment left was used on too many invoices to undo in one step. Remove it from some of those invoices first.",
   [API_ERROR_CODES.ADVANCE_BALANCE_CHANGED]:
     "The customer's credit changed while you were working. Refresh the page and try again.",
+  // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
+  [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
+    "A contact was just logged for this customer. Merge again.",
   // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
   [API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED]:
     "This invoice's balance changed while you were working. The page was refreshed; check it and try again.",

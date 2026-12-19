@@ -13,8 +13,9 @@ export const HTML_GZIP_KB = 20;
 export const SCRIPT_GZIP_KB = { home: 90, inner: 57, landing: 0 } as const;
 /** T43: the tags the page renderer adds to every page (first touch, and analytics with a site ID), gzip KB. */
 export const RENDERER_SCRIPT_GZIP_KB = 2;
-/** T43: one raster icon (png/jpg/webp), gzip KB. */
-export const RASTER_ICON_GZIP_KB = 15;
+/** T43: one raster icon (png/jpg/webp), gzip KB. 26 since 2026-12-18: home's dark closing band shows the
+ *  192 px RouteFlow mark again, as before the rename (25.2 KB gzip; it does not compress losslessly). */
+export const RASTER_ICON_GZIP_KB = 26;
 /** T43: the one Geist woff2, gzip KB. */
 export const FONT_GZIP_KB = 25;
 

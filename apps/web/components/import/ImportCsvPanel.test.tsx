@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { ImportCsvPanel, type ImportCsvResult } from "./ImportCsvPanel";
 import { downloadCsv } from "@/lib/export";
 
@@ -212,6 +212,113 @@ describe("ImportCsvPanel", () => {
 
     expect(await screen.findByTestId("products-unknown-columns")).toHaveTextContent("Average Cost");
     expect(screen.getByTestId("products-warnings")).toHaveTextContent("Tobacco licence expired");
+  });
+
+  it("renders notes, not legacy warnings, when both arrive", async () => {
+    post.mockResolvedValueOnce({
+      data: {
+        ...previewResult,
+        rows: [
+          {
+            ...previewResult.rows[0],
+            warnings: ["legacy row."],
+            notes: [{ text: "Row note.", next: "Do row fix." }],
+          },
+        ],
+        warnings: ["legacy A."],
+        notes: [{ text: "A.", next: "Do B." }],
+      },
+    });
+    render(
+      <ImportCsvPanel
+        template={{ headers: ["Item Name"], fileName: "t.csv" }}
+        endpoint="/import/products"
+        title="Products"
+        columns={columns}
+        testIdPrefix="products"
+      />,
+    );
+
+    pickFile("products");
+    fireEvent.click(screen.getByTestId("products-preview-button"));
+
+    const box = await screen.findByTestId("products-warnings");
+    expect(box).toHaveTextContent("A. Do B.");
+    expect(box).not.toHaveTextContent("legacy A.");
+    expect(screen.getByText(/Row note\./)).toBeInTheDocument();
+    expect(screen.queryByText(/legacy row\./)).toBeNull();
+  });
+
+  it("W-2410: a row's note shows its text in the table; its next step is one tap away", async () => {
+    post.mockResolvedValueOnce({
+      data: {
+        ...previewResult,
+        rows: [
+          {
+            ...previewResult.rows[0],
+            notes: [{ text: "Row note.", next: "Do row fix." }],
+          },
+        ],
+      },
+    });
+    render(
+      <ImportCsvPanel
+        template={{ headers: ["Item Name"], fileName: "t.csv" }}
+        endpoint="/import/products"
+        title="Products"
+        columns={columns}
+        testIdPrefix="products"
+      />,
+    );
+
+    pickFile("products");
+    fireEvent.click(screen.getByTestId("products-preview-button"));
+
+    expect(await screen.findByText(/Row note\./)).toBeVisible();
+    const action = screen.getByText("Do row fix.");
+    expect(action).not.toBeVisible();
+    fireEvent.click(screen.getByText(/Row note\./));
+    expect(action).toBeVisible();
+  });
+
+  it("W-2410: with two notes on a row, each next step opens under its own note; an empty step is plain text", async () => {
+    post.mockResolvedValueOnce({
+      data: {
+        ...previewResult,
+        rows: [
+          {
+            ...previewResult.rows[0],
+            notes: [
+              { text: "First note.", next: "If first, do one." },
+              { text: "Second note.", next: "If second, do two." },
+              { text: "Third note.", next: "" },
+            ],
+          },
+        ],
+      },
+    });
+    render(
+      <ImportCsvPanel
+        template={{ headers: ["Item Name"], fileName: "t.csv" }}
+        endpoint="/import/products"
+        title="Products"
+        columns={columns}
+        testIdPrefix="products"
+      />,
+    );
+
+    pickFile("products");
+    fireEvent.click(screen.getByTestId("products-preview-button"));
+
+    const first = (await screen.findByText(/First note\./)).closest("details") as HTMLElement;
+    const second = screen.getByText(/Second note\./).closest("details") as HTMLElement;
+    expect(first).not.toBe(second);
+    expect(screen.queryByText("What to do")).toBeNull();
+    fireEvent.click(screen.getByText(/Second note\./));
+    expect(within(second).getByText("If second, do two.")).toBeVisible();
+    expect(screen.getByText("If first, do one.")).not.toBeVisible();
+    expect(first).toContainElement(screen.getByText("If first, do one."));
+    expect(screen.getByText(/Third note\./).closest("details")).toBeNull();
   });
 
   it("I4: renders skippedRows and errors, and a row the real import failed shows as skip with its reason", async () => {

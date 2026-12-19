@@ -447,7 +447,7 @@ export default function CustomersPage() {
       toast({ title: "Customers merged successfully", variant: "success" });
       exitSelectMode();
     } catch {
-      toast({ title: "Failed to merge customers", variant: "error" });
+      // The app-wide mutation handler toasts the refusal (once); a second toast here would stack on it.
     }
   };
 
