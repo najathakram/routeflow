@@ -169,7 +169,12 @@ export class PlanCatalogService {
     if (!version) return empty;
 
     const cheapestPlan = version.definitions
-      .filter((d) => d.featureFlags.includes(flagKey) && d.monthlyPrice != null)
+      .filter(
+        (d) =>
+          d.featureFlags.includes(flagKey) &&
+          d.monthlyPrice != null &&
+          !isInviteOnlyPlanKey(d.planKey),
+      )
       .sort((a, b) => Number(a.monthlyPrice) - Number(b.monthlyPrice))[0];
 
     const skuCode = FLAG_TO_ADDON_SKU[flagKey];

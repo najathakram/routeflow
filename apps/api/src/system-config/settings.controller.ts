@@ -67,6 +67,7 @@ import {
   validateCcRecipients,
 } from "./invoice-cc";
 import { deleteTenantRefundsInTx } from "../refunds/refund-writer";
+import { detachTenantCollectionsRows } from "../collections/collections-rows-lifecycle";
 // RF-213: serve under both /settings and /tenant/settings so the frontend
 // calling the latter doesn't get a 404 while the operator app uses /settings.
 @Controller(["settings", "tenant/settings"])
@@ -679,6 +680,10 @@ export class SettingsController {
       deleted.invoiceWriteOffEvents = await count(
         tx.invoiceWriteOffEvent.deleteMany({ where: { invoice: { tenantId } } }),
       );
+      // W-2358: the wipe keeps the customers, so it keeps their contact log: detach it, drop the invoices' follow-up state.
+      const collections = await detachTenantCollectionsRows(tx, tenantId);
+      deleted.collectionEntriesDetached = collections.entries;
+      deleted.invoiceFollowUpStates = collections.followUpStates;
       deleted.invoices = await count(tx.invoice.deleteMany({ where: { tenantId } }));
 
       // OrderCreditNote.creditNoteId is ON DELETE RESTRICT, so these join rows must

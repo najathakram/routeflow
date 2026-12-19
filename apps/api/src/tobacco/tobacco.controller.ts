@@ -6,6 +6,14 @@ import { Roles } from "../auth/decorators/roles.decorator";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { AddonGuard } from "../billing/addon.guard";
 import { RequireAddon } from "../billing/require-addon.decorator";
+import {
+  CostRead,
+  redactTobaccoInventory,
+  redactTobaccoMonthly,
+  redactTobaccoOverview,
+  redactTobaccoPurchases,
+  redactTobaccoReports,
+} from "../common/cost-fields";
 import { TobaccoService } from "./tobacco.service";
 import { TobaccoReportService } from "./tobacco-report.service";
 import { TobaccoRangeDto } from "./dto/tobacco-range.dto";
@@ -25,16 +33,19 @@ export class TobaccoController {
     private readonly reportService: TobaccoReportService,
   ) {}
 
+  @CostRead(redactTobaccoOverview)
   @Get("overview")
   getOverview(@Query("month") month?: string) {
     return this.tobaccoService.getOverview(month);
   }
 
+  @CostRead(redactTobaccoInventory)
   @Get("inventory")
   getInventory() {
     return this.tobaccoService.getInventory();
   }
 
+  @CostRead(redactTobaccoPurchases)
   @Get("purchases")
   getPurchases(@Query() dto: TobaccoRangeDto) {
     return this.tobaccoService.getPurchases(dto);
@@ -45,6 +56,7 @@ export class TobaccoController {
     return this.tobaccoService.getSales(dto);
   }
 
+  @CostRead(redactTobaccoMonthly)
   @Get("monthly")
   getMonthly(@Query("year") year?: string) {
     return this.tobaccoService.getMonthlyTotals(year ? Number(year) : undefined);
@@ -52,21 +64,25 @@ export class TobaccoController {
 
   // ─── Reports ────────────────────────────────────────────────────────────────
 
+  @CostRead(redactTobaccoReports)
   @Get("reports")
   listReports() {
     return this.reportService.listReports();
   }
 
+  @CostRead("refuse")
   @Post("reports/generate")
   generate(@Body() dto: GenerateTobaccoReportDto, @CurrentUser() user: { id: string }) {
     return this.reportService.generateForPeriod(dto.year, dto.month, { userId: user.id });
   }
 
+  @CostRead("refuse")
   @Get("reports/:id/csv")
   downloadCsv(@Param("id") id: string) {
     return this.reportService.downloadUrl(id, "csv");
   }
 
+  @CostRead("refuse")
   @Get("reports/:id/pdf")
   downloadPdf(@Param("id") id: string) {
     return this.reportService.downloadUrl(id, "pdf");

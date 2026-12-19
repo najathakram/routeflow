@@ -40,5 +40,10 @@ export const BETA_LOGINS = {
     user: "e2e_pricing_off",
     passConst: "PRICING_OFF_PASSWORD",
   },
+  financeOff: {
+    tenant: "e2e-routeflow",
+    user: "e2e_finance_off",
+    passConst: "FINANCE_OFF_PASSWORD",
+  },
 };
 export const REPO = "najathakram/routeflow";

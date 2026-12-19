@@ -46,6 +46,10 @@ import {
   readInvoicesAssertingNoneBlocking,
 } from "./customer-delete-preflight";
 import { assertOrdersUnchanged, releaseLiveOrderStockInTx } from "./customer-delete-stock";
+import {
+  moveCustomerCollectionsRows,
+  removeCustomerCollectionsRows,
+} from "../collections/collections-rows-lifecycle";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { roundMoney, remainingCapacity } from "@routeflow/pricing";
@@ -128,6 +132,8 @@ import { AuditService } from "../audit/audit.service";
 import { recordCreditLimitChange, type CreditLimitActor } from "./credit-limit-audit";
 import { lockInvoiceRowsInOrder } from "../regulated/ledger-locks";
 import { advancePaymentData } from "./advance-payment-data";
+import { assertAdvanceApplyGuard, type AdvanceApplyGuard } from "./advance-apply-guard";
+import { DISPUTE_FLAG_INCLUDE } from "../collections/dispute-flags";
 import { isLicenceExpired, licenceZone } from "../authorizations/licence-validity";
 import { assertOrderReviewed } from "../orders/offline/order-review-gate";
 import { repointCustomerRefundsInTx } from "../refunds/refund-writer";
@@ -1184,6 +1190,7 @@ export class CustomersService {
     /** The route's customer id (`:id`): the advance must belong to this customer (B808). */
     routeCustomerId: string,
     by: PaymentRecorder, // W-1503 K2a: `recorderOf(user, "STAFF")` from the route
+    guard?: AdvanceApplyGuard, // W-1491 P3: what the caller saw, checked under the lock
   ) {
     const apStub = await this.prisma.forTenant().advancePayment.findUnique({
       where: { id: advancePaymentId },
@@ -1199,7 +1206,7 @@ export class CustomersService {
     try {
       const lock = await withAdvisoryLock(
         { family: "order-merge", key: apStub.customerId, mode: "wait", waitMs: 10_000 },
-        () => this.applyAdvancePaymentToInvoiceLocked(advancePaymentId, dto, zone, by),
+        () => this.applyAdvancePaymentToInvoiceLocked(advancePaymentId, dto, zone, by, guard),
       );
       // Unreachable in practice: `mode: "wait"` either resolves acquired (fn ran) or the
       // acquire itself rejects (LockTimeoutError/LockUnavailableError, caught below) — it
@@ -1234,12 +1241,21 @@ export class CustomersService {
     dto: { invoiceId: string; amount?: number },
     zone: string | null,
     by: PaymentRecorder,
+    guard?: AdvanceApplyGuard,
   ) {
     return this.prisma.tenantTransaction(async (tx) => {
       const ap = await tx.advancePayment.findUnique({ where: { id: advancePaymentId } });
       if (!ap) throw new NotFoundException("Advance payment not found");
-      if (Number(ap.balance) <= 0)
+      if (Number(ap.balance) <= 0) {
+        // W-1491 P3: a bulk row whose advance was spent meanwhile is the coded 409, like any other change since the preview
+        if (guard?.exact)
+          throw new ConflictException({
+            code: API_ERROR_CODES.ADVANCE_BALANCE_CHANGED,
+            message: "This advance was used since it was shown. Nothing was applied.",
+            balance: 0,
+          });
         throw new BadRequestException("Advance payment has no remaining balance");
+      }
       // B1385: the server half of B839: money from a DRAFT, PENDING or VOID group is not spendable credit.
       if ((await filterAvailableAdvances(tx, [ap])).length === 0) {
         throw new BadRequestException({
@@ -1259,11 +1275,12 @@ export class CustomersService {
       // InsertPayment only holds `FOR KEY SHARE` on the parent Invoice row, and plain
       // `FOR UPDATE` (not the NOWAIT house primitive) is strong enough to block against that —
       // `FOR NO KEY UPDATE` would not be.
-      await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${dto.invoiceId} FOR UPDATE`;
+      // W-1491 P3 (D11): the lock query carries the tenant, like every other tenant-scoped read here.
+      await tx.$executeRaw`SELECT id FROM "Invoice" WHERE id = ${dto.invoiceId} AND "tenantId" = ${this.prisma.getTenantId()} FOR UPDATE`;
 
       const inv = await tx.invoice.findUnique({
         where: { id: dto.invoiceId },
-        include: { payments: true },
+        include: { payments: true, ...DISPUTE_FLAG_INCLUDE },
       });
       if (!inv) throw new NotFoundException("Invoice not found");
       // B808: the invoice must belong to the advance's own customer (checked before any write).
@@ -1288,6 +1305,12 @@ export class CustomersService {
       // DRAFT+PAID(+PENDING) basis as the old not-void filter, zero behavior change
       // today (N4: capacity must keep counting DRAFT).
       const invoiceBalance = remainingCapacity(Number(inv.total), inv.payments);
+      assertAdvanceApplyGuard(guard, {
+        amount: dto.amount,
+        advance: ap,
+        invoice: inv,
+        capacity: invoiceBalance,
+      });
       const applyAmount = Math.min(Number(ap.balance), invoiceBalance, dto.amount ?? Infinity);
 
       if (applyAmount <= 0) throw new BadRequestException("Invoice has no outstanding balance");
@@ -1724,6 +1747,8 @@ export class CustomersService {
         message: "These customers can't be merged: they don't belong to the same business.",
       });
     }
+    // Narrowed by the guard above; a const keeps the narrowing inside the transaction callback below.
+    const mergeTenantId: string = primary.tenantId;
 
     // B330: rank a licence by the one validity rule (the printed day in THIS business's zone).
     const licenceNow = new Date();
@@ -1928,6 +1953,8 @@ export class CustomersService {
             data: { customerId: primaryId },
           });
 
+          // W-2358: the secondary's contact log and collections state move to the primary first (RESTRICT FKs)
+          await moveCustomerCollectionsRows(tx, mergeTenantId, secondaryId, primaryId);
           // Delete secondary customer and their user
           await tx.customer.delete({ where: { id: secondaryId } });
           await tx.user.delete({ where: { id: secondary.userId } });
@@ -2313,6 +2340,7 @@ export class CustomersService {
       await tx.expense.updateMany({ where: { customerId: id }, data: { customerId: null } });
 
       // Finally delete customer + user
+      await removeCustomerCollectionsRows(tx, this.prisma.getTenantId(), [id]); // W-2358
       await deleteCustomerRowsFkRaceAs409(tx.customer.delete({ where: { id } })); // #2572
       await tx.user.delete({ where: { id: customer.userId } });
     });
@@ -2417,7 +2445,12 @@ export class CustomersService {
           await deleteMoneyRecordCas(tx.invoicePayment, { invoiceId: { in: invoiceIds } });
           await tx.invoiceItem.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
         }
-        await deleteNonBlockingInvoicesCas(tx, customerIds, invoiceIds.length); // SA-510a (2)
+        await deleteNonBlockingInvoicesCas(
+          tx,
+          customerIds,
+          invoiceIds.length,
+          this.prisma.getTenantId(),
+        ); // SA-510a (2)
 
         // #2587/SA-516: credit notes are never destroyed (so no order links to clear either)
         await deleteMoneyRecordCas(tx.creditNote, { customerId: { in: customerIds } });
@@ -2510,6 +2543,7 @@ export class CustomersService {
           data: { customerId: null },
         });
 
+        await removeCustomerCollectionsRows(tx, this.prisma.getTenantId(), customerIds); // W-2358
         await deleteCustomerRowsFkRaceAs409(
           tx.customer.deleteMany({ where: { id: { in: customerIds } } }),
         ); // #2572
@@ -2617,7 +2651,7 @@ export class CustomersService {
           await deleteMoneyRecordCas(tx.invoicePayment, { invoiceId: { in: invoiceIds } });
           await tx.invoiceItem.deleteMany({ where: { invoiceId: { in: invoiceIds } } });
         }
-        await deleteNonBlockingInvoicesCas(tx, ids, invoiceIds.length);
+        await deleteNonBlockingInvoicesCas(tx, ids, invoiceIds.length, this.prisma.getTenantId());
 
         // #2587/SA-516: credit notes are never destroyed (so no order links to clear either)
         await deleteMoneyRecordCas(tx.creditNote, { customerId: { in: ids } });
@@ -2728,6 +2762,7 @@ export class CustomersService {
         await tx.customerLink.deleteMany({ where: { customerId: { in: ids } } });
 
         // Finally delete customer + user rows
+        await removeCustomerCollectionsRows(tx, this.prisma.getTenantId(), ids); // W-2358
         await deleteCustomerRowsFkRaceAs409(tx.customer.deleteMany({ where: { id: { in: ids } } })); // #2572
         await tx.user.deleteMany({ where: { id: { in: uids } } });
       },

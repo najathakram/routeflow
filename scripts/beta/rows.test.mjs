@@ -98,6 +98,11 @@ test("W-2348: a persona login is accepted; an unknown one names the known person
   assert.equal(ok[0].login, "pricingOff");
   assert.throws(
     () => validateRows([{ name: "bad", path: "/x", login: "nobody" }], SEED),
-    /row bad: unknown login "nobody" \(pastdue, carrierOnly, pricingOff\)/,
+    /row bad: unknown login "nobody" \(pastdue, carrierOnly, pricingOff, financeOff\)/,
   );
+});
+
+test("W-2353: the finance-off persona login is accepted", () => {
+  const ok = validateRows([{ name: "fo", path: "/x", login: "financeOff" }], SEED);
+  assert.equal(ok[0].login, "financeOff");
 });

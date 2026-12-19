@@ -111,3 +111,10 @@ test("W-2348: the real seed carries the pricing-off persona password the persona
   assert.equal(p.user, "e2e_pricing_off");
   assert.match(readSeedConst(p.passConst), /\S/);
 });
+test("W-2353: the real seed carries the finance-off persona password the persona map names", async () => {
+  const { BETA_LOGINS } = await import("./config.mjs");
+  const p = BETA_LOGINS.financeOff;
+  assert.equal(p.tenant, "e2e-routeflow");
+  assert.equal(p.user, "e2e_finance_off");
+  assert.match(readSeedConst(p.passConst), /\S/);
+});

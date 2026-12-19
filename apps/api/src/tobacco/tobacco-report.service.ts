@@ -7,7 +7,13 @@ import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { AuditService } from "../audit/audit.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
-import { roundMoney } from "@routeflow/pricing";
+import {
+  purchaseValueWithCharges,
+  roundMoney,
+  signedCents,
+  sumSignedMoney,
+} from "@routeflow/pricing";
+import { tobaccoPurchaseCharges } from "../common/landed-cost-true-up";
 import { TobaccoReportPdf } from "./tobacco-report-pdf";
 import type { TobaccoReportRow, TobaccoReportTotals } from "./tobacco-report.types";
 import { EXCLUDE_OPENING_INVOICES, REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
@@ -17,6 +23,10 @@ import { sellerDisplayName } from "../common/seller-display-name";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { tenantTodayDay } from "../common/calendar-date";
 import { periodEndedForTenant } from "../regulated/period";
+
+/** Printed under a CSV and PDF whose month has a posted charge. */
+export const CHARGES_NOTE =
+  "Purchase value includes freight and duty bills posted in this month; the freight and duty in purchase value column shows that part.";
 
 @Injectable()
 export class TobaccoReportService {
@@ -94,6 +104,7 @@ export class TobaccoReportService {
         periodLabel,
         rows,
         totals,
+        chargesNote: rows.some((r) => r.purchaseCharges !== undefined) ? CHARGES_NOTE : null,
         generatedAt: new Date().toISOString().slice(0, 10),
         generationCount,
       }) as any,
@@ -149,7 +160,7 @@ export class TobaccoReportService {
     periodStart: Date,
     periodEnd: Date,
   ): Promise<{ rows: TobaccoReportRow[]; totals: TobaccoReportTotals }> {
-    const [products, purchases, sales, afterMovements] = await Promise.all([
+    const [products, purchases, sales, afterMovements, charges] = await Promise.all([
       this.prisma.forTenant().product.findMany({
         where: { isTobacco: true },
         orderBy: { name: "asc" },
@@ -188,7 +199,16 @@ export class TobaccoReportService {
         where: { effectiveAt: { gt: periodEnd }, product: { isTobacco: true } },
         select: { productId: true, quantity: true },
       }),
+      tobaccoPurchaseCharges(this.prisma.forTenant(), { from: periodStart, to: periodEnd }),
     ]);
+
+    const chargesByProduct = new Map<string, number[]>();
+    for (const c of charges) {
+      chargesByProduct.set(c.productId, [
+        ...(chargesByProduct.get(c.productId) ?? []),
+        c.allocated,
+      ]);
+    }
 
     const zero = () => new Prisma.Decimal(0);
     const byProduct = new Map<
@@ -237,6 +257,7 @@ export class TobaccoReportService {
     const totals: TobaccoReportTotals = {
       totalQtyPurchased: 0,
       totalPurchaseValue: 0,
+      totalPurchaseCharges: 0,
       totalQtySold: 0,
       totalSalesValue: 0,
       totalTaxCollected: 0,
@@ -244,6 +265,7 @@ export class TobaccoReportService {
       endingStockValue: 0,
     };
 
+    let merchandiseSum = 0;
     for (const p of products) {
       const b = byProduct.get(p.id) ?? {
         qtyP: zero(),
@@ -257,7 +279,13 @@ export class TobaccoReportService {
       const endingValue = endingQty.mul(new Prisma.Decimal(p.averageCost ?? 0));
 
       // Skip products with zero activity AND zero ending stock to keep filings lean
-      if (b.qtyP.eq(0) && b.qtyS.eq(0) && endingQty.eq(0)) continue;
+      const charge = sumSignedMoney(chargesByProduct.get(p.id) ?? []);
+      // A product with only a posted charge in the month is kept (it is purchase value).
+      if (b.qtyP.eq(0) && b.qtyS.eq(0) && endingQty.eq(0) && charge === 0) continue;
+      const purchaseValue = purchaseValueWithCharges({
+        merchandiseCents: signedCents(Number(b.valP)),
+        chargeCents: signedCents(charge),
+      });
 
       rows.push({
         productId: p.id,
@@ -265,7 +293,9 @@ export class TobaccoReportService {
         sku: p.sku,
         unit: p.unit,
         qtyPurchased: b.qtyP.toString(),
-        purchaseValue: roundMoney(Number(b.valP)).toFixed(2),
+        purchaseValue: roundMoney(purchaseValue).toFixed(2),
+        // Absent when 0, so a month with no posting stores and prints exactly as before.
+        ...(charge !== 0 ? { purchaseCharges: roundMoney(charge).toFixed(2) } : {}),
         qtySold: b.qtyS.toString(),
         salesValue: roundMoney(Number(b.valS)).toFixed(2),
         taxCollected: roundMoney(Number(b.tax)).toFixed(2),
@@ -273,7 +303,8 @@ export class TobaccoReportService {
         endingStockValue: roundMoney(Number(endingValue)).toFixed(2),
       });
       totals.totalQtyPurchased += Number(b.qtyP);
-      totals.totalPurchaseValue += Number(b.valP);
+      merchandiseSum += Number(b.valP);
+      totals.totalPurchaseCharges = sumSignedMoney([totals.totalPurchaseCharges, charge]);
       totals.totalQtySold += Number(b.qtyS);
       totals.totalSalesValue += Number(b.valS);
       totals.totalTaxCollected += Number(b.tax);
@@ -281,7 +312,10 @@ export class TobaccoReportService {
       totals.endingStockValue += Number(endingValue);
     }
 
-    totals.totalPurchaseValue = roundMoney(totals.totalPurchaseValue);
+    totals.totalPurchaseValue = purchaseValueWithCharges({
+      merchandiseCents: signedCents(merchandiseSum),
+      chargeCents: signedCents(totals.totalPurchaseCharges),
+    });
     totals.totalSalesValue = roundMoney(totals.totalSalesValue);
     totals.totalTaxCollected = roundMoney(totals.totalTaxCollected);
     totals.endingStockValue = roundMoney(totals.endingStockValue);
@@ -292,9 +326,12 @@ export class TobaccoReportService {
   private buildCsv(rows: TobaccoReportRow[], totals: TobaccoReportTotals, period: string): string {
     // SA-629: the tobacco report is an audit artifact: verbatim cells (no formula guard).
     const esc = (v: string | null) => csvCell(v ?? "", { guard: false });
+    // W-1483: the column and the note exist only for a month that has a posted charge (R28).
+    const withCharges = rows.some((r) => r.purchaseCharges !== undefined);
     const lines = [
       `Monthly Tobacco Report,${period}`,
-      "Product,SKU,Unit,Qty Purchased,Purchase Value,Qty Sold,Sales Value,Tax Collected,Ending Stock Qty,Ending Stock Value",
+      "Product,SKU,Unit,Qty Purchased,Purchase Value,Qty Sold,Sales Value,Tax Collected,Ending Stock Qty,Ending Stock Value" +
+        (withCharges ? ",Freight and duty in purchase value" : ""),
       ...rows.map((r) =>
         [
           esc(r.name),
@@ -307,6 +344,7 @@ export class TobaccoReportService {
           r.taxCollected,
           r.endingStockQty,
           r.endingStockValue,
+          ...(withCharges ? [r.purchaseCharges ?? "0.00"] : []),
         ].join(","),
       ),
       [
@@ -320,7 +358,9 @@ export class TobaccoReportService {
         roundMoney(totals.totalTaxCollected).toFixed(2),
         totals.endingStockQty,
         roundMoney(totals.endingStockValue).toFixed(2),
+        ...(withCharges ? [roundMoney(totals.totalPurchaseCharges).toFixed(2)] : []),
       ].join(","),
+      ...(withCharges ? [CHARGES_NOTE] : []),
     ];
     return lines.join("\n") + "\n";
   }

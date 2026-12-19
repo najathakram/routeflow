@@ -37,7 +37,7 @@ export const AUDIT_ACTIONS = {
   PAYMENT_UNCONFIRMED_OVER_RESERVED: "payment.unconfirmed-over-reserved",
   /** I-120 R8 (SA-913 d): an order taken off a driver's run by Complete at counter; meta {orderId, runId, stopId, driverId, stopSkipped}. */
   COUNTER_COMPLETE_TAKEN_OFF_RUN: "counter-complete.taken-off-run",
-  /** #2088: an invoice emailed to the customer; meta {to, fp, sentAt, variant}. fp = the versioned content fingerprint. */
+  /** #2088: an invoice emailed to the customer; meta {to, fp, sentAt, variant, bodyAccountRows?}. fp = the versioned content fingerprint. */
   INVOICE_EMAILED: "invoice.emailed",
   /** SA-763r P-3: a non-DRAFT invoice restated by an order edit; meta {invoiceId, orderId, actor, totalBefore, totalAfter, linesChanged}. */
   INVOICE_REVISED: "invoice.revised",
