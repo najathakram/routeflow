@@ -9,6 +9,8 @@ import { useBringBack, useFollowUpAnswer } from "@/lib/api/follow-up";
 import { fmtCalendarDateWithWeekday } from "@/lib/formatting";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { WriteButton } from "@/lib/read-only-gate";
+import { AnchoredPopover } from "@/components/AnchoredPopover";
+import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
 
 /** W-2355: the server's cap on a hold (MAX_SNOOZE_DAYS). */
 const MAX_HOLD_DAYS = 90;
@@ -20,58 +22,6 @@ const PRESETS = [
 const NO_DATE = "none";
 const PICK = "pick";
 const dayName = (d: string) => fmtCalendarDateWithWeekday(d, "short");
-
-interface Placement {
-  up: boolean;
-  max: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-
-/**
- * W-2355: keeps a floating box (the Answer menu, the hold sheet) fully on screen. The box is fixed to the viewport
- * beside its anchor: it opens below when it fits, else above (whichever side has more room), is never taller than
- * that room (the box scrolls inside), and hugs the anchor's right edge. Re-measured on resize, scroll and when
- * `watch` changes (the sheet grows when a date picker appears). jsdom has no layout, so tests cannot prove position.
- */
-export function useAnchoredPlacement(
-  active: boolean,
-  anchorRef: React.RefObject<HTMLElement | null>,
-  boxRef: React.RefObject<HTMLElement | null>,
-  watch?: unknown,
-): Placement | null {
-  const [place, setPlace] = React.useState<Placement | null>(null);
-  React.useLayoutEffect(() => {
-    if (!active) return;
-    const measure = () => {
-      const anchor = anchorRef.current;
-      const box = boxRef.current;
-      if (!anchor || !box) return;
-      const r = anchor.getBoundingClientRect();
-      const gap = 4;
-      const edge = 8;
-      const below = window.innerHeight - r.bottom - gap - edge;
-      const above = r.top - gap - edge;
-      const up = box.scrollHeight > below && above > below;
-      setPlace({
-        up,
-        max: Math.max(96, up ? above : below),
-        right: Math.max(edge, window.innerWidth - r.right),
-        top: r.bottom + gap,
-        bottom: window.innerHeight - r.top + gap,
-      });
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, true);
-    return () => {
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure, true);
-    };
-  }, [active, anchorRef, boxRef, watch]);
-  return place;
-}
 
 /** A calendar day (YYYY-MM-DD) plus n days. */
 function addDays(day: string, n: number): string {
@@ -116,7 +66,7 @@ export function FollowUpLaterSheet({
   invoiceNumber: string | null;
   outcome: "REVIEW_LATER" | "NOT_RECEIVED";
   tenantDay: string | undefined;
-  /** The Answer button the sheet opens beside (from md up); below md the sheet is pinned to the screen's bottom. */
+  /** The Answer button: from md up the sheet is a shared popover beside it; below md it is pinned to the bottom. */
   anchorRef?: React.RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
@@ -128,10 +78,20 @@ export function FollowUpLaterSheet({
   const [picked, setPicked] = React.useState("");
   const [note, setNote] = React.useState("");
   const headingRef = React.useRef<HTMLHeadingElement>(null);
-  const formRef = React.useRef<HTMLFormElement>(null);
-  const fallbackAnchor = React.useRef<HTMLElement>(null);
-  const place = useAnchoredPlacement(true, anchorRef ?? fallbackAnchor, formRef, choice);
-  React.useEffect(() => headingRef.current?.focus(), []);
+  const phone = useBelowBreakpoint("md");
+  const anchor = anchorRef?.current ?? null;
+  const asPopover = !phone && anchor !== null;
+  // From md up the shared popover focuses itself once placed; on a phone the heading takes focus.
+  React.useEffect(() => {
+    if (!asPopover) headingRef.current?.focus();
+  }, [asPopover]);
+  // A tap outside must not throw away a typed note: only Escape closes the popover.
+  const onPopoverClose = React.useCallback(
+    (reason?: "escape" | "outside") => {
+      if (reason === "escape") onClose();
+    },
+    [onClose],
+  );
   const backOn =
     choice === NO_DATE
       ? undefined
@@ -147,22 +107,16 @@ export function FollowUpLaterSheet({
     { value: PICK, text: "Pick a date" },
   ];
   const title = later ? "Review this again on" : "Check again on";
-  return (
+  const form = (
     <form
-      ref={formRef}
-      role="dialog"
-      aria-labelledby={`later-title-${invoiceId}`}
-      style={
-        place
-          ? ({
-              "--a-right": `${place.right}px`,
-              "--a-top": place.up ? "auto" : `${place.top}px`,
-              "--a-bottom": place.up ? `${place.bottom}px` : "auto",
-              "--a-max": `${place.max}px`,
-            } as React.CSSProperties)
-          : undefined
-      }
-      className="z-[200] w-72 space-y-2 overflow-y-auto rounded border border-surface-border bg-white p-3 text-left text-sm text-navy shadow-md md:fixed md:bottom-[var(--a-bottom,auto)] md:right-[var(--a-right,0px)] md:top-[var(--a-top,auto)] md:max-h-[var(--a-max,none)] max-md:fixed max-md:inset-x-3 max-md:bottom-3 max-md:max-h-[calc(100dvh-1.5rem)] max-md:w-auto"
+      {...(asPopover
+        ? { className: "space-y-2 text-left text-sm text-navy" }
+        : {
+            role: "dialog",
+            "aria-labelledby": `later-title-${invoiceId}`,
+            className:
+              "fixed inset-x-3 bottom-3 z-[200] max-h-[calc(100dvh-1.5rem)] space-y-2 overflow-y-auto rounded border border-surface-border bg-white p-3 text-left text-sm text-navy shadow-md",
+          })}
       onKeyDown={(e) => e.key === "Escape" && onClose()}
       onSubmit={(e) => {
         e.preventDefault();
@@ -252,6 +206,18 @@ export function FollowUpLaterSheet({
         </Button>
       </div>
     </form>
+  );
+  return asPopover && anchor ? (
+    <AnchoredPopover
+      anchor={anchor}
+      onClose={onPopoverClose}
+      label={`${title} · ${invoiceNumber ?? "invoice"}`}
+      width={288}
+    >
+      {form}
+    </AnchoredPopover>
+  ) : (
+    form
   );
 }
 

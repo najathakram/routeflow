@@ -282,6 +282,8 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
         };
       });
   const isLoading = isOverdueLens ? worklist.isLoading : listed.isLoading;
+  const loadFailed = isOverdueLens ? worklist.isError : listed.isError;
+  const reload = () => void (isOverdueLens ? worklist.refetch() : listed.refetch());
   // The list API knows its total; the worklist pages by "has more" only (its count is not read).
   const total = isOverdueLens ? null : (listed.data?.meta?.total ?? rows.length);
   const count = total === null ? "" : ` ${total}`;
@@ -423,6 +425,13 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
             </li>
           ))}
         </ul>
+      ) : rows.length === 0 && loadFailed ? (
+        <div className="rounded-xl border border-danger/30 bg-danger/5 px-4 py-6 text-center text-sm text-danger">
+          <p>Couldn&apos;t load the follow up list.</p>
+          <Button variant="secondary" className="mt-3" onClick={reload}>
+            Retry
+          </Button>
+        </div>
       ) : rows.length === 0 ? (
         <p className="rounded border border-surface-border p-6 text-sm text-navy/70">
           {isDisputedLens

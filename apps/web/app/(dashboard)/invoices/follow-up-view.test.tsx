@@ -698,7 +698,7 @@ describe("FollowUpView phone reach (W-2355)", () => {
   it.each(["Review later", "Not received"])("the %s sheet sits on the dialog layer", (name) => {
     open();
     fireEvent.click(screen.getByRole("menuitem", { name }));
-    expect(screen.getByRole("dialog").className).toContain("z-[200]");
+    expect(screen.getByRole("dialog").className).toContain("z-[300]");
   });
 });
 
