@@ -1,5 +1,5 @@
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { ORDER_LINE_NAME_SELECT, lineDisplayName } from "../invoices/invoice-line-name";
+import { ORDER_LINE_NAME_SELECT } from "../invoices/invoice-line-name";
 import {
   BadRequestException,
   ConflictException,
@@ -1323,9 +1323,7 @@ export class OrdersService implements OnApplicationBootstrap {
               },
               include: {
                 customer: { select: { id: true, businessName: true } },
-                lineItems: {
-                  include: { product: { select: ORDER_LINE_NAME_SELECT } },
-                },
+                lineItems: { include: { product: { select: ORDER_LINE_NAME_SELECT } } },
               },
             });
             await this.syncCompositions(tx, created.id);
