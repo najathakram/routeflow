@@ -176,3 +176,37 @@ describe("e2e-seed.js units_v1 fixture runs only against a local DB (#2195 / #22
     );
   });
 });
+
+// W-2413: the landed_cost add-on on e2e-routeflow is granted only against a provably-local DB. The seed also runs against
+// production, and an agent never grants an add-on there (same gate and same proof as the units_v1 fixture above).
+describe("e2e-seed.js landed_cost add-on runs only against a local DB (W-2413)", () => {
+  it.each([
+    ["a Railway proxy host", "postgresql://u:p@monorail.proxy.rlwy.net:5432/railway"],
+    ["an internal Railway host", "postgresql://u:p@postgres.railway.internal:5432/railway"],
+    ["any remote host", "postgresql://u:p@db.example.com:5432/x"],
+  ])("SKIPS the add-on for %s", (_label, url) => {
+    const res = run(scrubbedEnv({ DATABASE_URL: url }));
+    expect(res.stdout).toContain("e2e-seed: landed_cost add-on = skipped (non-local target)");
+    expect(res.stdout).not.toContain("landed_cost add-on = run");
+    expect(res.status).toBe(0);
+  });
+
+  it("runs it for the local compose target", () => {
+    const res = run(scrubbedEnv({ DATABASE_URL: "postgresql://u:p@localhost:5432/routeflow_dev" }));
+    expect(res.stdout).toContain("e2e-seed: landed_cost add-on = run (local target)");
+    expect(res.status).toBe(0);
+  });
+
+  it("the only landed_cost grant sits inside the local-target gate, after its early return, called from both branches", () => {
+    const src: string = require("node:fs").readFileSync(SCRIPT, "utf8");
+    expect(src.match(/ensureAddon\([^)]*LANDED_COST_ADDON\)/g)).toHaveLength(1);
+    const start = src.indexOf("async function ensureLandedCostAddonIfLocal(");
+    expect(start).toBeGreaterThan(-1);
+    const gate = src.slice(start, src.indexOf("\n}\n", start));
+    expect(gate).toMatch(
+      /if \(!isLocalDbTarget\(dbUrl\)\) \{[\s\S]*?return;[\s\S]*?await ensureAddon\([^)]*LANDED_COST_ADDON\)/,
+    );
+    // Both main() branches (existing tenant, fresh tenant) go through the gate.
+    expect(src.match(/await ensureLandedCostAddonIfLocal\(/g)).toHaveLength(2);
+  });
+});

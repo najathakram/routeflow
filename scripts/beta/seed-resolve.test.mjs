@@ -145,3 +145,30 @@ test("W-1816 state fixtures: each new key resolves by its fixed number and that 
   }
   assert.equal(MAP["purchaseOrder.billed"].searchParam, false);
 });
+
+test("W-2413 overdue keys: each resolves by its fixed number and that number is seeded by e2e-seed.js", async () => {
+  const seedSrc = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "../../apps/api/scripts/e2e-seed.js"),
+    "utf8",
+  );
+  const want = {
+    "invoice.overdue": ["/invoices", "E2E-FIX-INV-OVERDUE", "invoiceNumber"],
+    "invoice.orderOverdue": ["/invoices", "E2E-FIX-INV-ORD-OVERDUE", "invoiceNumber"],
+    "order.overdue": ["/orders", "E2E-FIX-ORD-OVERDUE", "orderNumber"],
+  };
+  for (const [key, [p, search, field]] of Object.entries(want)) {
+    assert.deepEqual(
+      { path: MAP[key]?.path, search: MAP[key]?.search, field: MAP[key]?.field },
+      { path: p, search, field },
+      key,
+    );
+    assert.ok(seedSrc.includes(search), `${search} is not seeded`);
+    const ids = await resolveSeedIds(
+      MAP,
+      [key],
+      cfg,
+      fakeFetch({ [p]: [{ id: `id-${key}`, [field]: search }] }),
+    );
+    assert.equal(ids[key], `id-${key}`);
+  }
+});
