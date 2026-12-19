@@ -2,6 +2,7 @@ import { ConflictException, ForbiddenException } from "@nestjs/common";
 import {
   LINE_NAME_PRODUCT_SELECT,
   ORDER_LINE_NAME_SELECT,
+  dropForeignParents,
   lineDisplayName,
 } from "../invoices/invoice-line-name";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -173,5 +174,5 @@ export async function readEditedOrder(prisma: Pick<PrismaService, "forTenant">, 
       transaction: true,
     },
   });
-  return order ? { ...order, revisionNumber } : order;
+  return order ? { ...dropForeignParents(order), revisionNumber } : order;
 }

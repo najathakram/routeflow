@@ -7,7 +7,11 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
-import { ORDER_LINE_NAME_SELECT, lineDisplayName } from "../invoices/invoice-line-name";
+import {
+  ORDER_LINE_NAME_SELECT,
+  dropForeignParents,
+  lineDisplayName,
+} from "../invoices/invoice-line-name";
 import { randomUUID } from "crypto";
 import { recorderOf } from "../invoices/payment-row-writer";
 import { ConfigService } from "@nestjs/config";
@@ -668,6 +672,7 @@ export class RoutesService {
         })
       : [];
 
+    dropForeignParents(orders); // W-2424 / B1211
     // Aggregate per product
     const map: Record<
       string,
@@ -1140,6 +1145,7 @@ export class RoutesService {
     // Same normalisation as findOneRun: legacy/seeded run stops may lack a
     // direct customer/address link — fall back to the template RouteStop's
     // data so address-dependent UI (Maps button, "no location" badge) works.
+    dropForeignParents(data); // W-2424 / B1211
     const normalisedRuns = data.map((run: any) => ({
       ...run,
       stops: run.stops.map((s) => ({
@@ -1215,6 +1221,7 @@ export class RoutesService {
       },
     });
     if (!run) throw new NotFoundException("Route run not found");
+    dropForeignParents(run); // W-2424 / B1211
 
     // Drivers can only access their own assigned run
     if (user?.role === "DRIVER") {
@@ -1309,6 +1316,7 @@ export class RoutesService {
           // `RUN_STOP_INCLUDE.orders.select` carries them (incl. lineItems) + `customerId` to group by.
           select: { ...RUN_STOP_INCLUDE.orders.select, customerId: true },
         });
+        dropForeignParents(orders); // W-2424 / B1211
         const ordersWithBalances = await withPayableInvoicesFlat(this.prisma.forTenant(), orders);
         const byCustomer: Record<string, typeof ordersWithBalances> = {};
         for (const o of ordersWithBalances) {
@@ -2623,6 +2631,7 @@ export class RoutesService {
       },
     });
     if (!run) throw new NotFoundException("Route run not found");
+    dropForeignParents(run); // W-2424 / B1211
 
     // Normalise stops: fall back to routeStop customer/address for legacy/seeded runs
     let stops: any[] = run.stops.map((s: any) => ({
@@ -2651,6 +2660,7 @@ export class RoutesService {
             },
           },
         });
+        dropForeignParents(orders); // W-2424 / B1211
         const byCustomer: Record<string, typeof orders> = {};
         for (const o of orders) {
           (byCustomer[o.customerId] ??= []).push(o);
@@ -2735,6 +2745,7 @@ export class RoutesService {
       orderBy: { scheduledDate: "asc" },
     });
 
+    dropForeignParents(data); // W-2424 / B1211
     const normalisedRuns = data.map((run: any) => ({
       ...run,
       stops: run.stops.map((s) => ({

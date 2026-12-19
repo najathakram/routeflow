@@ -3,6 +3,7 @@ import {
   isBuyerVisibleProduct,
   PORTAL_PARENT_SELECT,
 } from "../buyer/buyer-product-visibility";
+import { safeParentName } from "../invoices/invoice-line-name";
 import type { BuyerVisibilityContext } from "../buyer/buyer-product-visibility";
 import type { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { hiddenRegulatedCategoryIds } from "./buyer-template-regulated";
@@ -23,6 +24,7 @@ export const BUYER_TEMPLATE_PRODUCT_SELECT = {
   trackedCategoryId: true,
   variantName: true,
   parentProductId: true,
+  tenantId: true, // W-2424 / B1211: compared with the parent's, never sent
   parent: { select: { ...PORTAL_PARENT_SELECT, name: true } }, // W-2424: the family name, nothing more
 } as const;
 
@@ -66,6 +68,7 @@ export function toBuyerView<
         } | null;
         variantName?: string | null;
         parentProductId?: string | null;
+        tenantId?: string | null;
       };
     }>;
   },
@@ -90,7 +93,10 @@ export function toBuyerView<
           // W-2424: what the buyer's screen needs to show "<Family> - <Variant>"; the parent's name only.
           variantName: item.product.variantName ?? null,
           parentProductId: item.product.parentProductId ?? null,
-          parent: item.product.parent?.name ? { name: item.product.parent.name } : null,
+          parent: (() => {
+            const name = safeParentName(item.product as never);
+            return name ? { name } : null;
+          })(),
         },
       })),
   };

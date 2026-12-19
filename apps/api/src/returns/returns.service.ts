@@ -27,6 +27,7 @@ export const NO_RESTOCK_REASONS = new Set(["DAMAGED", "QUALITY_ISSUE"]);
 import {
   LINE_NAME_PRODUCT_SELECT,
   ORDER_LINE_NAME_SELECT,
+  dropForeignParents,
   lineDisplayName,
 } from "../invoices/invoice-line-name";
 import { numberYear } from "../common/number-year";
@@ -896,7 +897,7 @@ export class ReturnsService {
       this.prisma.forTenant(),
       data.filter((ret: any) => ret.kind !== "INLINE").map((ret: any) => ret.order),
     );
-    const enriched = data.map((ret: any) => {
+    const enriched = dropForeignParents(data).map((ret: any) => {
       // The invoice graph above is fetched ONLY to price a STANDARD row — it never crosses
       // the wire (GET /returns is readable by DRIVER/CUSTOMER roles). The response's
       // `order` keeps exactly the { id, orderNumber } shape it had before B75.
@@ -2498,6 +2499,7 @@ export class ReturnsService {
       },
     });
     if (!ret) throw new NotFoundException("Return not found");
+    dropForeignParents(ret); // W-2424 / B1211
     // #2406 (SA-484c): findOne now RENDERS an INLINE row (the order-detail panel links to
     // it) — only the standard-path mutation endpoints (approve/reject/markInTransit/receive/
     // processRefund/cancel, above) still refuse INLINE with INLINE_RETURN_USE_INLINE_ENDPOINTS.

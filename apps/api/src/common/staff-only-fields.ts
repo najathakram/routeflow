@@ -16,6 +16,7 @@
  * non-object value passes through unchanged. Money fields derived from rows this helper trims
  * (balanceDue, paidAmount ...) must be computed BEFORE it runs.
  */
+import { safeParentName } from "../invoices/invoice-line-name";
 import { invoiceTaxSplit, type BilledChargeItem } from "@routeflow/pricing";
 import { redactUpsellForCustomer } from "./upsell-redaction";
 import { derivedBackordered, type BackorderVisibility } from "../orders/backorder-visibility";
@@ -213,8 +214,8 @@ function shape(value: unknown, fn: (row: Row) => Row): unknown {
 
 const customerProduct = (p: Row) => {
   const out = pick(p, CUSTOMER_PRODUCT_FIELDS);
-  const parent = p.parent;
-  if (isRow(parent) && typeof parent.name === "string") out.parent = { name: parent.name };
+  const family = safeParentName(p as { tenantId?: string | null; parent?: { name?: string } }); // B1211
+  if (family) out.parent = { name: family };
   return out;
 };
 const customerComponent = (c: Row) => pick(c, CUSTOMER_COMPONENT_FIELDS);

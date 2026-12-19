@@ -75,6 +75,39 @@ describe("RoutesService.getPackingList — family names on lines", () => {
     expect(packingList.map((p) => p.productName)).toEqual(["Acme Pods - Mango", "Widget"]);
     // the read selects the family (one parent join, the name only), never a per-row lookup
     const product = prisma.order.findMany.mock.calls[0][0].include.lineItems.include.product;
-    expect(product.select.parent).toEqual({ select: { name: true } });
+    expect(product.select.parent).toEqual({ select: { name: true, tenantId: true } });
+  });
+
+  it("B1211: a cross-tenant parent's name never reaches the load list or the orders it returns", async () => {
+    prisma.route.findUnique.mockResolvedValue({
+      id: "route-1",
+      name: "R",
+      stops: [{ id: "s1", customerId: "c1", customer: { id: "c1", businessName: "Acme Co" } }],
+    });
+    prisma.order.findMany.mockResolvedValue([
+      {
+        id: "o1",
+        customer: { id: "c1", businessName: "Acme Co" },
+        lineItems: [
+          {
+            id: "l1",
+            productId: "p1",
+            qty: 2,
+            name: null,
+            product: {
+              id: "p1",
+              name: "Mango",
+              variantName: "Mango",
+              parentProductId: "fam1",
+              tenantId: "t1",
+              parent: { name: "Foreign Fam", tenantId: "t2" },
+            },
+          },
+        ],
+      },
+    ]);
+    const res = await service.getPackingList("route-1");
+    expect(res.packingList.map((p) => p.productName)).toEqual(["Mango"]);
+    expect(JSON.stringify(res)).not.toContain("Foreign Fam");
   });
 });

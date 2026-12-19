@@ -147,6 +147,7 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
             id: "p1",
             name: "Mango",
             unit: "each",
+            tenantId: "t1",
             variantName: "Mango",
             parentProductId: "fam1",
             parent: { name: "Acme Pods", tenantId: "t1", portalVisible: true },

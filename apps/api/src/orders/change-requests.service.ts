@@ -1,5 +1,9 @@
 import { productDisplayName } from "../products/product-display-name";
-import { LINE_NAME_PRODUCT_SELECT, lineProductName } from "../invoices/invoice-line-name";
+import {
+  LINE_NAME_PRODUCT_SELECT,
+  lineProductName,
+  safeParentName,
+} from "../invoices/invoice-line-name";
 import {
   BadRequestException,
   ConflictException,
@@ -215,7 +219,8 @@ export class ChangeRequestsService {
             portalVisible: true,
             variantName: true,
             parentProductId: true,
-            parent: { select: { ...PORTAL_PARENT_SELECT, name: true } }, // W-2424: the family name only
+            tenantId: true,
+            parent: { select: PORTAL_PARENT_SELECT }, // W-2424: carries the family name
           },
         });
         if (user.role === UserRole.CUSTOMER) {
@@ -243,7 +248,7 @@ export class ChangeRequestsService {
           qty: dto.qty,
           boxes: dto.boxes ?? null,
           pieces: dto.pieces ?? null,
-          productName: productDisplayName(product, product.parent?.name),
+          productName: productDisplayName(product, safeParentName(product)),
         };
         break;
       }

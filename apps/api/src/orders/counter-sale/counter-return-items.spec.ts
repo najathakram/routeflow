@@ -135,7 +135,7 @@ describe("readReturnItems (the returned items a counter receipt lists)", () => {
     expect(out?.map((r) => r.name)).toEqual(["Acme Pods - Mango", "Acme Soda"]);
     // the read asks for the family: one parent join, the parent's name only
     expect(findMany.mock.calls[0][0].select.product).toEqual({
-      select: expect.objectContaining({ parent: { select: { name: true } } }),
+      select: expect.objectContaining({ parent: { select: { name: true, tenantId: true } } }),
     });
   });
 });

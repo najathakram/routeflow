@@ -89,7 +89,8 @@ describe("the shared rule (invoice-line-name.ts)", () => {
       name: true,
       variantName: true,
       parentProductId: true,
-      parent: { select: { name: true } },
+      tenantId: true, // W-2424 / B1211: compared with the parent's, so a foreign family is dropped
+      parent: { select: { name: true, tenantId: true } },
     });
   });
 

@@ -1,5 +1,5 @@
 import { ForbiddenException } from "@nestjs/common";
-import { ORDER_LINE_NAME_SELECT } from "../invoices/invoice-line-name";
+import { ORDER_LINE_NAME_SELECT, dropForeignParents } from "../invoices/invoice-line-name";
 import { ChangeRequestStatus, OrderReviewFlagKind, OrderStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { JwtPayload } from "../auth/jwt-payload.interface";
@@ -96,7 +96,7 @@ export async function findAllOrdersImpl(
     prisma.forTenant().order.count({ where }),
   ]);
 
-  const rows = ordersFor(user, data); // customer-facing fields only for the customer
+  const rows = ordersFor(user, dropForeignParents(data)); // W-2424 / B1211: no other tenant's family name // customer-facing fields only for the customer
   const meta = { total, page, limit, totalPages: Math.ceil(total / limit) };
   // W-1963 C4: the review list also says how many standing orders the credit limit is holding as drafts (staff only).
   if (!where.reviewFlags) return { data: rows, meta };

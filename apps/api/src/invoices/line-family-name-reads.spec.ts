@@ -3,6 +3,8 @@ import { join } from "path";
 import { lineDisplayName, ORDER_LINE_NAME_SELECT } from "./invoice-line-name";
 import { toBuyerView } from "../order-templates/buyer-template-view";
 import { toCustomerOrder } from "../common/staff-only-fields";
+import { findAllOrdersImpl } from "../orders/order-list";
+import { dropForeignParents, safeParentName } from "./invoice-line-name";
 import { PORTAL_PARENT_SELECT } from "../buyer/buyer-product-visibility";
 import { lineNameOf } from "../returns/returns.service";
 import { readEditedOrder, planCancelledLines } from "../orders/order-edit-cancelled";
@@ -31,7 +33,7 @@ describe("lineDisplayName", () => {
     expect(lineDisplayName({ product: null })).toBeNull();
   });
   it("the shared select carries the parent's name and nothing wider", () => {
-    expect(ORDER_LINE_NAME_SELECT.parent).toEqual({ select: { name: true } });
+    expect(ORDER_LINE_NAME_SELECT.parent).toEqual({ select: { name: true, tenantId: true } });
     expect(ORDER_LINE_NAME_SELECT.variantName).toBe(true);
   });
 });
@@ -50,6 +52,7 @@ describe("toBuyerView", () => {
               kind: "STANDARD",
               portalVisible: true,
               trackedCategoryId: null,
+              tenantId: "t1",
               variantName: "Mango",
               parentProductId: "fam1",
               parent: { name: "Acme Pods", portalVisible: true, isActive: true, tenantId: "t1" },
@@ -97,6 +100,7 @@ describe("line product reads select the family", () => {
 
 const variantProduct = {
   id: "p1",
+  tenantId: "t1",
   name: "Mango",
   unit: "each",
   unitsPerBox: null,
@@ -172,7 +176,7 @@ describe("W-2424 order-edit-cancelled", () => {
     };
     await readEditedOrder({ forTenant: () => db } as never, "o1");
     const sel = findUnique.mock.calls[0][0].include.lineItems.include.product.select;
-    expect(sel.parent).toEqual({ select: { name: true } });
+    expect(sel.parent).toEqual({ select: { name: true, tenantId: true } });
   });
 });
 
@@ -212,5 +216,83 @@ describe("W-2424 order history line (revision snapshot)", () => {
       "Acme Pods - Mango",
       "Ad hoc",
     ]);
+  });
+});
+
+describe("W-2424 / B1211: another tenant's family name never leaves", () => {
+  const foreign = {
+    ...variantProduct,
+    tenantId: "t1",
+    parent: { name: "Foreign Fam", tenantId: "t2" },
+  };
+  const own = { ...variantProduct, tenantId: "t1", parent: { name: "Acme Pods", tenantId: "t1" } };
+
+  it("safeParentName: a same-tenant parent names the family, a foreign one does not", () => {
+    expect(safeParentName(own)).toBe("Acme Pods");
+    expect(safeParentName(foreign)).toBeNull();
+    expect(lineDisplayName({ product: foreign })).toBe("Mango");
+    expect(lineDisplayName({ product: own })).toBe("Acme Pods - Mango");
+  });
+
+  it("dropForeignParents keeps only { name } of a same-tenant parent", () => {
+    const rows = dropForeignParents([
+      { lineItems: [{ product: { ...own } }, { product: { ...foreign } }] },
+    ]);
+    expect(rows[0].lineItems[0].product.parent).toEqual({ name: "Acme Pods" });
+    expect(rows[0].lineItems[1].product.parent).toBeNull();
+  });
+
+  it("buyer order LIST: a cross-tenant parent's name is not in the response", async () => {
+    const findMany = jest.fn().mockResolvedValue([
+      {
+        id: "o1",
+        customerId: "cust-1",
+        lineItems: [{ id: "l1", qty: 1, product: { ...foreign } }],
+      },
+    ]);
+    const prisma: any = {
+      getTenantId: () => "t1",
+      forTenant: () => ({
+        customer: { findFirst: jest.fn().mockResolvedValue({ id: "cust-1" }) },
+        order: { findMany, count: jest.fn().mockResolvedValue(1) },
+      }),
+    };
+    const res = await findAllOrdersImpl(
+      prisma,
+      {} as never,
+      {
+        sub: "u1",
+        role: "CUSTOMER",
+        tenantId: "t1",
+      } as never,
+    );
+    const wire = JSON.stringify(res);
+    expect(wire).not.toContain("Foreign Fam");
+    expect(wire).not.toContain("t2");
+  });
+
+  it("buyer order LIST: a same-tenant parent still names the family", async () => {
+    const findMany = jest
+      .fn()
+      .mockResolvedValue([
+        { id: "o1", customerId: "cust-1", lineItems: [{ id: "l1", qty: 1, product: { ...own } }] },
+      ]);
+    const prisma: any = {
+      getTenantId: () => "t1",
+      forTenant: () => ({
+        customer: { findFirst: jest.fn().mockResolvedValue({ id: "cust-1" }) },
+        order: { findMany, count: jest.fn().mockResolvedValue(1) },
+      }),
+    };
+    const res: any = await findAllOrdersImpl(
+      prisma,
+      {} as never,
+      {
+        sub: "u1",
+        role: "CUSTOMER",
+        tenantId: "t1",
+      } as never,
+    );
+    expect(res.data[0].lineItems[0].product.parent).toEqual({ name: "Acme Pods" });
   });
 });
