@@ -127,6 +127,7 @@ import { portalInviteEmail } from "./portal-invite-email";
 import { revokeUserLinkTokens } from "../auth/link-token-revocation";
 import { buildCustomersCsv } from "./customers-csv";
 import { API_ERROR_CODES, PLAN_GATE_FLAG_KEYS } from "../common/api-error-codes";
+import { prismaFkConstraint } from "../common/prisma-unique";
 import { assertProductIdNotFamily } from "../products/sellable-lines";
 import { AuditService } from "../audit/audit.service";
 import { recordCreditLimitChange, type CreditLimitActor } from "./credit-limit-audit";
@@ -1976,7 +1977,19 @@ export class CustomersService {
       // Restricts the delete above — surface it as a named 409 instead of a raw
       // P2003 escaping as a 500 (B101c).
       if (err?.code === "P2003") {
+        const constraint = prismaFkConstraint(err);
+        // Never the constraint name: it is internal and would show a table name to the user.
         const relation = err?.meta?.field_name ?? err?.meta?.modelName ?? "a related record";
+        // W-2376: the collections rows move above, so only a contact logged mid-merge reaches these two.
+        if (
+          constraint === "CollectionEntry_customerId_fkey" ||
+          constraint === "CustomerCollectionState_customerId_fkey"
+        ) {
+          throw new ConflictException({
+            code: API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE,
+            message: "A contact was just logged for this customer. Merge again.",
+          });
+        }
         throw new ConflictException(
           `Cannot merge customers: ${relation} still references the customer being merged away.`,
         );
