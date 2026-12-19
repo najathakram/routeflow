@@ -27,20 +27,39 @@ function mask(src: string): { text: string; skel: string } {
     const c = src[i];
     const n = src[i + 1];
     if (c === "/" && n === "/") {
-      while (i < src.length && src[i] !== "\n") (text.push(" "), skel.push(" "), i++);
+      while (i < src.length && src[i] !== "\n") {
+        text.push(" ");
+        skel.push(" ");
+        i++;
+      }
     } else if (c === "/" && n === "*") {
       const end = src.indexOf("*/", i + 2);
       const stop = end === -1 ? src.length : end + 2;
-      for (; i < stop; i++) (text.push(blank(src[i])), skel.push(blank(src[i])));
+      for (; i < stop; i++) {
+        text.push(blank(src[i]));
+        skel.push(blank(src[i]));
+      }
     } else if (c === '"' || c === "'" || c === "`") {
       text.push(c);
       skel.push(c);
       i++;
       while (i < src.length && src[i] !== c) {
-        if (src[i] === "\\") (text.push(src[i]), skel.push(" "), i++);
-        if (i < src.length) (text.push(src[i]), skel.push(blank(src[i])), i++);
+        if (src[i] === "\\") {
+          text.push(src[i]);
+          skel.push(" ");
+          i++;
+        }
+        if (i < src.length) {
+          text.push(src[i]);
+          skel.push(blank(src[i]));
+          i++;
+        }
       }
-      if (i < src.length) (text.push(c), skel.push(c), i++);
+      if (i < src.length) {
+        text.push(c);
+        skel.push(c);
+        i++;
+      }
     } else {
       text.push(c);
       skel.push(c);
