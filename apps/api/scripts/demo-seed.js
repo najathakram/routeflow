@@ -1073,6 +1073,12 @@ async function clearTransactions() {
 
   // SA-1050 A-1 (WIPE): the invoices' write-off events (FK RESTRICT) go first.
   await prisma.invoiceWriteOffEvent.deleteMany({ where: { invoice: orVia("customer") } });
+  // W-2375: an invoice goes (customers stay) -> detach its collections entries, drop its follow-up state.
+  await prisma.collectionEntry.updateMany({
+    where: { invoice: orVia("customer") },
+    data: { invoiceId: null },
+  });
+  await prisma.invoiceFollowUpState.deleteMany({ where: { invoice: orVia("customer") } });
   counts.invoices = (await prisma.invoice.deleteMany({ where: orVia("customer") })).count;
   // Delivery rows FK the run stop AND reference order items; clear them before
   // orders/stops so neither delete trips a constraint.

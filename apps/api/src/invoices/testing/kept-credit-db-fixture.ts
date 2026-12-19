@@ -128,6 +128,10 @@ export async function cleanupTenant(prisma: PrismaService, tenantId: string): Pr
   await prisma.advancePayment.deleteMany({ where: { tenantId } });
   await prisma.creditNote.deleteMany({ where: { tenantId } });
   await prisma.invoiceItem.deleteMany({ where: { invoice: { tenantId } } });
+  // W-2375: the tenant is wiped (customers too), so its collections rows go first (RESTRICT FKs).
+  await prisma.collectionEntry.deleteMany({ where: { tenantId } });
+  await prisma.invoiceFollowUpState.deleteMany({ where: { tenantId } });
+  await prisma.customerCollectionState.deleteMany({ where: { tenantId } });
   await prisma.invoice.deleteMany({ where: { tenantId } });
   await prisma.order.deleteMany({ where: { tenantId } });
   await prisma.routeRunStop.deleteMany({ where: { tenantId } });

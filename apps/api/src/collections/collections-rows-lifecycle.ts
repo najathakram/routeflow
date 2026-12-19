@@ -20,7 +20,7 @@ type Db = any;
 
 /**
  * Pin (collections-delete-sites.pin.spec.ts): the files under `apps/api/src` that delete an Invoice or Customer row, each with
- * the helpers it calls. A file calls a helper at least once per delete statement. A new delete site is listed here and calls one.
+ * the helpers it calls. A new delete site is listed here and calls one.
  */
 export const COLLECTIONS_DELETE_SITES: Record<string, readonly string[]> = {
   "src/customers/customer-delete-preflight.ts": ["detachCollectionsRowsOfCustomersInvoices"],
@@ -31,6 +31,27 @@ export const COLLECTIONS_DELETE_SITES: Record<string, readonly string[]> = {
   "src/invoices/invoices.service.ts": ["detachInvoiceCollectionsRows"],
   "src/orders/order-invoice-delete.ts": ["detachInvoiceCollectionsRows"],
   "src/system-config/settings.controller.ts": ["detachTenantCollectionsRows"],
+};
+
+/**
+ * W-2375: the same pin for the tools and test harnesses that delete Invoice or Customer rows (`apps/api/scripts`, and the
+ * `testing/` helpers under `apps/api/src`). An empty list means the file writes the rows inline (the
+ * wipe-tenant-fresh-start pattern: entries, then the state rows); the pin checks per function that the handling comes first.
+ */
+export const COLLECTIONS_TOOL_DELETE_SITES: Record<string, readonly string[]> = {
+  "scripts/cleanup-qa-data.js": [],
+  "scripts/demo-seed.js": [],
+  "scripts/purge-xss-customer-names.js": [],
+  "scripts/reset-and-seed.ts": [],
+  "scripts/sales-facts-timing.ts": [
+    "detachInvoiceCollectionsRows",
+    "removeCustomerCollectionsRows",
+  ],
+  "src/inventory/testing/order-stock-world.ts": [],
+  "src/invoices/testing/issued-edit-db-harness.ts": [],
+  "src/invoices/testing/kept-credit-db-fixture.ts": [],
+  "src/orders/testing/units-fold-db-harness.ts": [],
+  "src/refunds/testing/payout-world.ts": [],
 };
 
 const isId = (v: unknown): v is string => typeof v === "string" && v !== "";

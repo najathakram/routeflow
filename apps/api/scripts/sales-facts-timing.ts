@@ -27,6 +27,10 @@
 import { randomUUID } from "crypto";
 import { performance } from "perf_hooks";
 import { Client as PgClient } from "pg";
+import {
+  detachInvoiceCollectionsRows,
+  removeCustomerCollectionsRows,
+} from "../src/collections/collections-rows-lifecycle";
 import { PrismaService } from "../src/prisma/prisma.service";
 import { TenantContextService } from "../src/tenant/tenant-context.service";
 import { requireLocalDatabaseUrl } from "../src/common/testing/db-spec";
@@ -712,9 +716,13 @@ async function cleanup(prisma: PrismaService, tenantId: string, c: any) {
   await del(c.invoices, (ids) =>
     prisma.invoiceWriteOffEvent.deleteMany({ where: { invoiceId: { in: ids } } }),
   );
+  // W-2375: an invoice goes -> detach its collections entries and drop its follow-up state (the module's helper).
+  await del(c.invoices, (ids) => detachInvoiceCollectionsRows(prisma, tenantId, ids));
   await del(c.invoices, (ids) => prisma.invoice.deleteMany({ where: { id: { in: ids } } }));
   await del(c.orders, (ids) => prisma.order.deleteMany({ where: { id: { in: ids } } }));
   await del(c.products, (ids) => prisma.product.deleteMany({ where: { id: { in: ids } } }));
+  // W-2375: a customer goes -> remove its collections entries and state (the module's helper).
+  await del(c.customers, (ids) => removeCustomerCollectionsRows(prisma, tenantId, ids));
   await del(c.customers, (ids) => prisma.customer.deleteMany({ where: { id: { in: ids } } }));
   await del(c.users, (ids) => prisma.user.deleteMany({ where: { id: { in: ids } } }));
   if (c.config) await prisma.tenantConfig.deleteMany({ where: { tenantId } });

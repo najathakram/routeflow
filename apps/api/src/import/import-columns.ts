@@ -5,6 +5,8 @@ import {
 } from "./import-column-aliases";
 import { parseImportMoney, parseImportNumber } from "./parse-import-number";
 import { roundUnitCost } from "@routeflow/pricing";
+import type { ImportNote } from "@routeflow/types";
+import { paymentTermsUnknownNote } from "./import-notes";
 import { netLabel, termDays } from "../invoices/payment-terms"; // W-1487: one parser for the invoice terms labels
 
 /**
@@ -21,7 +23,7 @@ import { netLabel, termDays } from "../invoices/payment-terms"; // W-1487: one p
  */
 
 export type ParseResult =
-  { ok: true; value: unknown; warning?: string } | { ok: false; reason: string };
+  { ok: true; value: unknown; warning?: ImportNote } | { ok: false; reason: string };
 
 export type CellParser = (raw: string) => ParseResult;
 
@@ -209,7 +211,7 @@ const termsParser: CellParser = withBlankGuard((raw) => {
     return {
       ok: true,
       value: undefined,
-      warning: `Payment Terms "${v}" is not a recognized term (0, 15, 30, 45, 60 map to a label) — imported with payment terms left unset`,
+      warning: paymentTermsUnknownNote(v),
     };
   }
   return { ok: false, reason: "must be a recognized payment term" };
@@ -583,7 +585,7 @@ export interface ParsedRow {
   values: Record<string, unknown>;
   badCells: { column: string; reason: string }[];
   /** SA-305 (1): a cell that dropped its value (never fails the row) but still needs a signal. */
-  warnings: { column: string; message: string }[];
+  notes: ImportNote[];
 }
 
 /**
@@ -598,7 +600,7 @@ export function parseRow(
 ): ParsedRow {
   const values: Record<string, unknown> = {};
   const badCells: { column: string; reason: string }[] = [];
-  const warnings: { column: string; message: string }[] = [];
+  const notes: ImportNote[] = [];
 
   for (const col of registry) {
     const header = resolved.byField[col.field];
@@ -607,11 +609,11 @@ export function parseRow(
     const result = col.parse(String(raw));
     if (result.ok) {
       if (result.value !== undefined) values[col.field] = result.value;
-      if (result.warning) warnings.push({ column: header, message: result.warning });
+      if (result.warning) notes.push(result.warning);
     } else {
       badCells.push({ column: header, reason: result.reason });
     }
   }
 
-  return { values, badCells, warnings };
+  return { values, badCells, notes };
 }

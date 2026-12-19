@@ -60,3 +60,20 @@ export function describeUniqueViolation(e: unknown): string {
   if (!c) return "";
   return c.names.length ? c.names.join(",") : c.fields.join(",");
 }
+
+/**
+ * The violated constraint name of a Prisma P2003 (foreign key violation), or null. The pg driver adapter leaves
+ * `meta.field_name` / `meta.modelName` UNSET and reports `meta.driverAdapterError.cause.constraint.index`; failing
+ * that, the name is parsed from the Postgres text (`violates foreign key constraint "<name>"`).
+ */
+export function prismaFkConstraint(e: unknown): string | null {
+  const err = e as { code?: unknown; meta?: Record<string, any> } | null | undefined;
+  if (!err || err.code !== "P2003") return null;
+  const cause = err.meta?.driverAdapterError?.cause;
+  if (typeof cause?.constraint?.index === "string") return cause.constraint.index;
+  if (typeof cause?.originalMessage === "string") {
+    const m = /violates foreign key constraint "([^"]+)"/.exec(cause.originalMessage);
+    if (m) return m[1];
+  }
+  return null;
+}

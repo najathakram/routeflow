@@ -18,12 +18,13 @@ const { checkCustomRoutes } = require("next/dist/lib/load-custom-routes");
 const { tryToParsePath } = require("next/dist/lib/try-to-parse-path");
 
 const WEB_ROOT = path.resolve(__dirname, "../..");
-// The hosts as brand.json holds them today (what next.config.mjs redirects() reads).
+// The hosts as brand.json holds them today (what next.config.mjs redirects() reads). With no site
+// overlay (the site went back to RouteFlow on 2026-12-18) the main host is the top-level origin.
 const BRAND_JSON = JSON.parse(
   fs.readFileSync(path.join(WEB_ROOT, "../../packages/types/brand/brand.json"), "utf8"),
 );
 const HELD = {
-  origin: BRAND_JSON.site.origin,
+  origin: (BRAND_JSON.site ?? BRAND_JSON).origin,
   oldOrigin: BRAND_JSON.oldOrigin,
   aliasOrigins: BRAND_JSON.aliasOrigins,
 };
@@ -699,7 +700,7 @@ describe("the short domain", () => {
     // HELD (R-210 H1): until launch day the site shares the old host, so no host rule exists and a
     // merge is not the domain cutover. Launch day sets site.origin to the alias's www form
     // ("https://www.xrov.io") in its own diff, after the owner confirms the new domain is serving.
-    expect(brand.site.origin).toBe(brand.oldOrigin);
+    expect((brand.site ?? brand).origin).toBe(brand.oldOrigin);
     expect(cfg.held).toEqual(cfg.equalAll); // no host rule of any kind: the old addresses keep their 308s
     // R-210 M1: the eight old addresses that were permanent at the merge base still are
     for (const src of [

@@ -210,6 +210,10 @@ export function issuedEditDbHarness(
     await p.returnItem.deleteMany({ where: { tenantId } });
     await p.return.deleteMany({ where: { tenantId } });
     await p.invoiceItem.deleteMany({ where: { OR: [{ tenantId }, { invoice: { tenantId } }] } });
+    // W-2375: the tenant is wiped (customers too), so its collections rows go first (RESTRICT FKs).
+    await p.collectionEntry.deleteMany({ where: { tenantId } });
+    await p.invoiceFollowUpState.deleteMany({ where: { tenantId } });
+    await p.customerCollectionState.deleteMany({ where: { tenantId } });
     await p.invoice.deleteMany({ where: { tenantId } });
     await p.orderItem.deleteMany({ where: { tenantId } });
     await p.order.deleteMany({ where: { tenantId } });

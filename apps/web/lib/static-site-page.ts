@@ -30,6 +30,8 @@ export const FIRST_TOUCH_TAG = `<script defer src="${FIRST_TOUCH_SRC}"></script>
 const BRAND_TOKEN = /\{\{brand:([^{}]*)\}\}/g;
 /** The bridge line's element (owner box 2): one paragraph a page marks with `data-bridge`. */
 const BRIDGE_ELEMENT = /<p class="[^"]*\bbridge\b[^"]*" data-bridge>[\s\S]*?<\/p>\n?/g;
+/** The footer's former-name tail. Like footerLine(), it shows only while the previous name differs. */
+const FORMERLY_TAIL = /, formerly \{\{brand:formerly\}\}/g;
 
 const escapeHtml = (value: string) =>
   value
@@ -69,7 +71,9 @@ export function renderSitePage(
   palette: Palette | null = loadPalette(),
 ): string {
   // The bridge line is shown only while the site's name differs from the top-level name.
-  const shown = brand.bridgeLine ? html : html.replace(BRIDGE_ELEMENT, "");
+  const bridged = brand.bridgeLine ? html : html.replace(BRIDGE_ELEMENT, "");
+  const renamed = brand.formerly && brand.formerly !== brand.name;
+  const shown = renamed ? bridged : bridged.replace(FORMERLY_TAIL, "");
   const out = shown.replace(BRAND_TOKEN, (_token, key: string) => {
     const value = brandValue(brand, key.trim());
     if (typeof value !== "string") throw new Error(`renderSitePage: unknown brand key "${key}"`);
