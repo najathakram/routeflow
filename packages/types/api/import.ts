@@ -323,3 +323,12 @@ export interface ImportSkippedColumn {
    */
   label: string;
 }
+
+/**
+ * W-2410: one import note. `text` says what the row did or will do, `next` says what to do about it and where
+ * (message standard, line 1). The API also sends the joined `text + " " + next` in `warnings`, so an older web still reads it.
+ */
+export interface ImportNote {
+  text: string;
+  next: string;
+}

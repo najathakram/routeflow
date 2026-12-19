@@ -9,11 +9,13 @@ import { tiersAboveRate } from "./import-price-ladder";
 
 describe("tiersAboveRate (B1580): the grid's reading of each pack tier", () => {
   const none = new Set<string>();
+  const tier2Note = {
+    text: "Price Tier 2 will be 40.00, above the Rate 30.00.",
+    next: "Lower Price Tier 2 in the file, or raise the Rate, then import again.",
+  };
 
   it("a set tier above the new Rate warns, naming the tier and both figures (guard)", () => {
-    expect(tiersAboveRate({ pricePerUnit: 30, priceTier2: 40 }, none)).toEqual([
-      "Price Tier 2 will be 40.00, above the Rate 30.00",
-    ]);
+    expect(tiersAboveRate({ pricePerUnit: 30, priceTier2: 40 }, none)).toEqual([tier2Note]);
   });
 
   it("a blank or 0 tier follows the Rate: no warning (guard)", () => {
@@ -25,7 +27,7 @@ describe("tiersAboveRate (B1580): the grid's reading of each pack tier", () => {
     // complete the bit is the truth and the tier follows the Rate; before that (B1581 S1 amendment 1) the column is the
     // billing truth, so the grid bills 40.00 and the warning is right. The preview follows whichever the grid does.
     expect(tiersAboveRate({ pricePerUnit: 30, priceTier2: 40, packAuto: 0b10 }, none)).toEqual(
-      PACK_WRITE_PATH_COMPLETE ? [] : ["Price Tier 2 will be 40.00, above the Rate 30.00"],
+      PACK_WRITE_PATH_COMPLETE ? [] : [tier2Note],
     );
   });
 

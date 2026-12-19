@@ -214,6 +214,41 @@ describe("ImportCsvPanel", () => {
     expect(screen.getByTestId("products-warnings")).toHaveTextContent("Tobacco licence expired");
   });
 
+  it("renders notes, not legacy warnings, when both arrive", async () => {
+    post.mockResolvedValueOnce({
+      data: {
+        ...previewResult,
+        rows: [
+          {
+            ...previewResult.rows[0],
+            warnings: ["legacy row."],
+            notes: [{ text: "Row note.", next: "Do row fix." }],
+          },
+        ],
+        warnings: ["legacy A."],
+        notes: [{ text: "A.", next: "Do B." }],
+      },
+    });
+    render(
+      <ImportCsvPanel
+        template={{ headers: ["Item Name"], fileName: "t.csv" }}
+        endpoint="/import/products"
+        title="Products"
+        columns={columns}
+        testIdPrefix="products"
+      />,
+    );
+
+    pickFile("products");
+    fireEvent.click(screen.getByTestId("products-preview-button"));
+
+    const box = await screen.findByTestId("products-warnings");
+    expect(box).toHaveTextContent("A. Do B.");
+    expect(box).not.toHaveTextContent("legacy A.");
+    expect(screen.getAllByText(/Row note\. Do row fix\./)).toHaveLength(1);
+    expect(screen.queryByText(/legacy row\./)).toBeNull();
+  });
+
   it("I4: renders skippedRows and errors, and a row the real import failed shows as skip with its reason", async () => {
     // A real-run failure: the API replaces that row's plan entry with action:"skip" + reason
     // (never leaves a stale "create"/"update" badge with the reason reachable only via the

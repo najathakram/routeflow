@@ -40,6 +40,7 @@ import { stubProductCatalog } from "../testing/product-catalog-stub";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { PRODUCT_COLUMNS, CUSTOMER_COLUMNS } from "./import-columns";
 import { IMPORT_PACK_READING, packCostAbovePieceCount } from "./import-pack-reading";
+import { categoryFromSubcategoryNote, noteLine, planNotes } from "./import-notes";
 import { ImportRequirementLabelService, requirementLabels } from "./import-requirement-labels";
 import { V11_ADDON_SEEDS } from "../../prisma/plan-catalog-v11.definitions";
 
@@ -297,7 +298,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     expect(customers.update).toHaveBeenCalledTimes(1);
     expect(customers.update.mock.calls[0]?.[1]).toMatchObject({ taxId: "12-3456789" });
     expect((result as any).warnings).toEqual(
-      expect.arrayContaining([expect.stringMatching(/consent evidence could not be recorded/)]),
+      expect.arrayContaining([expect.stringMatching(/Consent evidence could not be recorded/)]),
     );
     // The row itself is still reported as an update (taxId landed) — not silently dropped.
     expect(result.rows[0]).toMatchObject({ action: "update" });
@@ -382,11 +383,11 @@ describe("ImportService — commercial columns (B858/B859)", () => {
       expect(result.errors).toEqual(["Acme Supply (update): import failed"]);
       expect(result.rows[0]).toMatchObject({ action: "update" });
       expect(result.rows[0].warnings?.[0]).toMatch(
-        /commercial columns not saved \(import failed\)/,
+        /Commercial columns not saved \(import failed\)/,
       );
       expect(result.warnings).toEqual(
         expect.arrayContaining([
-          expect.stringMatching(/^Row 1 \(Acme Supply\): commercial columns/),
+          expect.stringMatching(/^Row 1 \(Acme Supply\): Commercial columns/),
         ]),
       );
     });
@@ -425,7 +426,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
       expect(result.created).toBe(1);
       expect(result.skipped).toBe(0);
       expect(result.rows[0]).toMatchObject({ action: "create" });
-      expect(result.rows[0].warnings?.[0]).toMatch(/commercial columns not saved/);
+      expect(result.rows[0].warnings?.[0]).toMatch(/Commercial columns not saved/);
       expect(customers.maybeStartCustomerGrace).toHaveBeenCalledTimes(1);
     });
 
@@ -1022,11 +1023,11 @@ describe("ImportService — commercial columns (B858/B859)", () => {
           label: "Pouch",
           action: "update",
           changes: {},
-          warnings: ["category is set by its regulated subcategory"],
+          ...planNotes([categoryFromSubcategoryNote]),
         });
         expect(r.updated).toBe(0);
         expect(r.unchanged).toBe(1);
-        expect(r.warnings).toEqual(["Row 1 (Pouch): category is set by its regulated subcategory"]);
+        expect(r.warnings).toEqual([`Row 1 (Pouch): ${noteLine(categoryFromSubcategoryNote)}`]);
       }
       expect(productsService.update).not.toHaveBeenCalled();
     });
@@ -1046,7 +1047,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
 
       expect(productsService.update.mock.calls[0]?.[1]).toEqual({ pricePerUnit: 11 });
       expect(result.updated).toBe(1);
-      expect(result.rows[0].warnings).toEqual(["category is set by its regulated subcategory"]);
+      expect(result.rows[0].warnings).toEqual([noteLine(categoryFromSubcategoryNote)]);
     });
 
     it("W2: an unregulated product's category change is still planned and written", async () => {
@@ -1788,7 +1789,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
 
       expect(customers.update).toHaveBeenCalled();
       expect((result as any).warnings ?? []).toEqual(
-        expect.arrayContaining([expect.stringMatching(/Row 1 \(.+\): tobacco licence expired/)]),
+        expect.arrayContaining([expect.stringMatching(/Row 1 \(.+\): Tobacco licence expired/)]),
       );
     });
 

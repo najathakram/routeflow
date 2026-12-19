@@ -7,10 +7,6 @@ import { PRODUCT_EXPORT_READ_ONLY_HEADERS, normalizeHeader } from "./import-colu
 const READ_ONLY_KEYS = new Set(PRODUCT_EXPORT_READ_ONLY_HEADERS.map(normalizeHeader));
 const PRICE_PER_UNIT_KEY = normalizeHeader("Price per unit");
 
-/** The row warning when an export's `Price per unit` meets a product whose pack changed since. */
-export const PRICE_PACK_CHANGED_WARNING =
-  "Price per unit not imported: pack changed since this export";
-
 /** B1566 / N3 (live-ruling 2026-12-02): where each read-only export column is changed instead. */
 export const READ_ONLY_COLUMN_HOME: Readonly<Record<string, string>> = {
   "Unit SKU": "changed in the product editor",
