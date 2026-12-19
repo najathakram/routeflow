@@ -799,18 +799,19 @@ async function ensureDispatchRunFixture(tenantId, customers, products) {
     : null;
   const scheduledDate = tenantTodayUtcMidnight(config?.timezone);
   const stopSpecs = [
-    // W-2424: stop 1's one line is the family variant (same price as Widget A, so no total moves); stop 2 keeps Widget A.
+    // W-2424: stop 2's one line is the family variant (same price as Widget A, so no total moves); stop 1 keeps Widget A. Stop 2's
+    // customer has one order with something left to bill, so the invoice-from-order row has one "Choose items…" to click.
     {
       stopNumber: 1,
       customerId: customers[1].id,
       orderNumber: DISPATCH_ORDER_NUMBERS[0],
-      product: variant,
+      product: widget,
     },
     {
       stopNumber: 2,
       customerId: customers[0].id,
       orderNumber: DISPATCH_ORDER_NUMBERS[1],
-      product: widget,
+      product: variant,
     },
   ];
 
@@ -903,7 +904,7 @@ async function ensureDispatchRunFixture(tenantId, customers, products) {
         status: "CONFIRMED",
         skipAutoMerge: true,
         ...orderLinks,
-        // W-2424: the volume persists, so an order made with the Widget A line gets the stop's product on its one line.
+        // W-2424: the volume persists, so an order made by an older seed with the other product gets the stop's product on its one line.
         lineItems: {
           updateMany: { where: {}, data: { status: "CONFIRMED", productId: spec.product.id } },
         },

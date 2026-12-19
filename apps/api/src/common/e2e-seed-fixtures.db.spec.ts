@@ -504,33 +504,58 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
       expect(after.variant[0].variantName).toBe("Mango");
     }, 300_000);
 
-    it("DISPATCH-1 has exactly one line and it is the variant; DISPATCH-2's one line is still Widget A", async () => {
+    const moveLine = async (tenantId: string, orderNumber: string, sku: string) => {
+      const product = await prisma.product.findUniqueOrThrow({
+        where: { tenantId_sku: { tenantId, sku } },
+      });
+      const order = await lineProducts(tenantId, orderNumber);
+      expect(order.lineItems).toHaveLength(1);
+      await prisma.orderItem.update({
+        where: { id: order.lineItems[0].id },
+        data: { productId: product.id },
+      });
+      return order.lineItems[0].id;
+    };
+
+    it("DISPATCH-2 has exactly one line and it is the variant; DISPATCH-1's one line is Widget A", async () => {
       runSeed(dbUrl);
       const { tenant } = await loadFamily();
       const one = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-1");
       const two = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-2");
-      expect(one.lineItems.map((l) => l.product?.sku)).toEqual([VARIANT_SKU]);
-      expect(two.lineItems.map((l) => l.product?.sku)).toEqual(["E2E-FIX-001"]);
+      expect(one.lineItems.map((l) => l.product?.sku)).toEqual(["E2E-FIX-001"]);
+      expect(two.lineItems.map((l) => l.product?.sku)).toEqual([VARIANT_SKU]);
       expect(Number(one.total)).toBe(Number(two.total));
     }, 300_000);
 
-    it("migration: a DISPATCH-1 line left on Widget A is put on the variant again, and stays one line", async () => {
+    it("migration: a line left on the other product is put right on both dispatch orders, and each stays one line", async () => {
       runSeed(dbUrl);
       const { tenant } = await loadFamily();
-      const widget = await prisma.product.findUniqueOrThrow({
-        where: { tenantId_sku: { tenantId: tenant.id, sku: "E2E-FIX-001" } },
-      });
-      const before = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-1");
-      expect(before.lineItems).toHaveLength(1);
-      await prisma.orderItem.update({
-        where: { id: before.lineItems[0].id },
-        data: { productId: widget.id },
-      });
+      // a database seeded by the first W-2424 version: DISPATCH-1 = variant, DISPATCH-2 = Widget A
+      const idOne = await moveLine(tenant.id, "E2E-FIX-ORD-DISPATCH-1", VARIANT_SKU);
+      const idTwo = await moveLine(tenant.id, "E2E-FIX-ORD-DISPATCH-2", "E2E-FIX-001");
       runSeed(dbUrl);
-      const after = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-1");
-      expect(after.lineItems).toHaveLength(1);
-      expect(after.lineItems[0].id).toBe(before.lineItems[0].id);
-      expect(after.lineItems[0].product?.sku).toBe(VARIANT_SKU);
+      const one = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-1");
+      const two = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-2");
+      expect(one.lineItems.map((l) => [l.id, l.product?.sku])).toEqual([[idOne, "E2E-FIX-001"]]);
+      expect(two.lineItems.map((l) => [l.id, l.product?.sku])).toEqual([[idTwo, VARIANT_SKU]]);
+    }, 300_000);
+
+    it("Cafe One has exactly one fixture order with quantity left to bill, and it is DISPATCH-2", async () => {
+      runSeed(dbUrl);
+      runSeed(dbUrl);
+      const { tenant } = await loadFamily();
+      const orders = await prisma.order.findMany({
+        where: {
+          tenantId: tenant.id,
+          orderNumber: { startsWith: "E2E-FIX-ORD-" },
+          customer: { businessName: "E2E Fixture Cafe One" },
+        },
+        include: { lineItems: true },
+      });
+      const unbilled = orders
+        .filter((o) => o.lineItems.some((l) => Number(l.qty) > Number(l.invoicedQty)))
+        .map((o) => o.orderNumber);
+      expect(unbilled).toEqual(["E2E-FIX-ORD-DISPATCH-2"]);
     }, 300_000);
 
     it("E2E-FIX-ORD-VARIANT is DELIVERED with one variant line, and E2E-FIX-INV-VARIANT exists once", async () => {
