@@ -97,6 +97,36 @@ describe("resolveInvoiceListBalanceTone (UXG-R10-A1 D3)", () => {
   ])("%s -> %s", (_n, inv, tone) => {
     expect(resolveInvoiceListBalanceTone({ ...base, ...inv } as never)).toBe(tone);
   });
+  // B1681 / W-1578: when the server sent isOverdue it decides; the page's own rule is only the old-payload fallback.
+  it.each([
+    [
+      "sent, past due, server says overdue",
+      { status: "SENT", isOverdue: true, dueDate: PAST },
+      "danger",
+    ],
+    [
+      "sent, due today in the tenant zone",
+      { status: "SENT", isOverdue: false, dueDate: PAST },
+      "default",
+    ],
+    [
+      "stored overdue, server says no",
+      { status: "OVERDUE", isOverdue: false, dueDate: PAST },
+      "default",
+    ],
+    [
+      "partly paid, server says overdue",
+      { status: "PARTIAL", isOverdue: true, dueDate: PAST },
+      "danger",
+    ],
+    [
+      "no balance left, server says overdue",
+      { status: "SENT", isOverdue: true, balanceDue: 0, dueDate: PAST },
+      "default",
+    ],
+  ])("isOverdue present: %s -> %s", (_n, inv, tone) => {
+    expect(resolveInvoiceListBalanceTone({ ...base, balanceDue: 40, ...inv } as never)).toBe(tone);
+  });
   it("partly paid and not yet due stays default", () => {
     expect(
       resolveInvoiceListBalanceTone({

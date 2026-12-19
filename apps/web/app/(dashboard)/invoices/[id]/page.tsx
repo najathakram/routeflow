@@ -1061,7 +1061,7 @@ export default function InvoiceDetailPage() {
 
   // REG-B1: what a non-staff (customer) session reads instead of the staff "What's next" banner.
   const customerDueLine: string | null =
-    status === "OVERDUE"
+    status === "OVERDUE" || invoice.isOverdue === true
       ? `Overdue · balance ${fmt(balanceDue)}${
           invoice.dueDate ? ` · was due ${fmtCalendarDate(invoice.dueDate)}` : ""
         }`

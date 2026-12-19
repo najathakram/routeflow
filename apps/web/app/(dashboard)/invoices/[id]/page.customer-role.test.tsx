@@ -102,6 +102,25 @@ describe("REG-B1 invoice page by role", () => {
     expect(screen.getByTestId("customer-due-line")).toHaveTextContent(/Overdue · balance/);
   });
 
+  // W-1578 GAP B: the customer's due line reads the server's isOverdue, not only the stored OVERDUE word.
+  it("W-1578 a CUSTOMER's SENT invoice the server calls overdue reads the Overdue due line", () => {
+    seedSession("CUSTOMER");
+    mockInvoice = invoice({ status: "SENT", isOverdue: true, dueDate: "2026-12-10T00:00:00.000Z" });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.getByTestId("customer-due-line")).toHaveTextContent(/Overdue · balance/);
+  });
+
+  it("W-1578 a CUSTOMER's SENT invoice due today (isOverdue false) reads Due, not Overdue", () => {
+    seedSession("CUSTOMER");
+    mockInvoice = invoice({
+      status: "SENT",
+      isOverdue: false,
+      dueDate: "2026-12-20T00:00:00.000Z",
+    });
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(screen.getByTestId("customer-due-line")).toHaveTextContent(/^Due /);
+  });
+
   it("REG-B1 a CUSTOMER sees no Edit shipment once a carrier is recorded; an OPERATOR twin does", () => {
     seedSession("CUSTOMER");
     mockInvoice = invoice({ shippingCarrier: "UPS", shippingTrackingNumber: "1Z999" });
