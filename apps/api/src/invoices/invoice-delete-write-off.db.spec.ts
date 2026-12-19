@@ -321,7 +321,7 @@ describeDb("SA-1050 R-W2 / G-W4: invoice delete vs write-off history — real Po
       },
     });
 
-    await deleteNonBlockingInvoicesCas(prisma as any, [customer.id], 1);
+    await deleteNonBlockingInvoicesCas(prisma as any, [customer.id], 1, t.id);
 
     expect(await prisma.invoice.findUnique({ where: { id: draft.id } })).toBeNull();
   });

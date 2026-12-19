@@ -80,6 +80,7 @@ async function bootstrap() {
   // land — exit before opening any connection (no Pool, no PrismaClient). Lets a human/CI
   // confirm the target host against a live DB without ever touching it.
   console.log(`e2e-seed: units_v1 fixture = ${unitsFixturePlan(dbUrl)}`);
+  console.log(`e2e-seed: landed_cost add-on = ${unitsFixturePlan(dbUrl)}`);
   if (process.argv.includes("--print-target")) {
     process.exit(0);
   }
@@ -156,6 +157,8 @@ const BUYER_CUSTOMER = { username: "e2e_buyer_cust", businessName: "E2E Buyer Po
 const DEVELOPER_MODE_ADDON = "developer_mode";
 const RECURRING_ROUTES_ADDON = "recurring_routes";
 const ORDER_DELIVERY_ADDON = "order_delivery";
+// W-2413: granted on e2e-routeflow against a provably-local DB only (see ensureLandedCostAddonIfLocal).
+const LANDED_COST_ADDON = "landed_cost";
 // REG-B91 (34-calendar-dates.spec.ts) needs one active TrackedCategory with
 // requiresLicense: true to build its customer-authorization fixture; without one the
 // spec self-skips ("No tracked category requires a license on this tenant") rather than
@@ -375,6 +378,15 @@ const RESTRICTED_FIXTURE_PRODUCT = {
   unit: "each",
   pricePerUnit: cents(500),
 };
+
+// W-2249: one SCHEDULED dispatch run for the 390 px BETA row /routes/{seed.routeRun.dispatch}/dispatch
+// (scripts/beta/seed-map.json key routeRun.dispatch; RouteRun has no name, so the run carries this marker in
+// `notes` and the key matches that field). Route + two template stops are found by name / stopNumber.
+const DISPATCH_RUN_MARKER = "E2E-FIX-RUN-DISPATCH";
+const DISPATCH_ROUTE_NAME = "E2E Fixture Dispatch Route";
+// W-2374: the run's stops carry their OWN CONFIRMED orders (the API never puts a DELIVERED order on an open run's stop), so
+// the DELIVERED / SHIPPED beta fixtures stay unlinked. Not ORD-<digits> (see FIXTURE_ORDER_KEY).
+const DISPATCH_ORDER_NUMBERS = ["E2E-FIX-ORD-DISPATCH-1", "E2E-FIX-ORD-DISPATCH-2"];
 
 const FIXTURE_INVOICE_NUMBER = "E2E-FIX-INV-001";
 // W-1482: one receivable purchase order (SENT, two lines, nothing received) so a BETA capture row can
@@ -695,10 +707,155 @@ async function ensureCommerceFixtures(tenantId) {
   });
 
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
+  await ensureDispatchRunFixture(tenantId, customers, products);
 
   console.log(
     `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order, 1 receivable PO`,
   );
+}
+
+// W-2249: today as YYYY-MM-DD in the tenant's own zone (TenantConfig.timezone, America/New_York when unset), stored the way
+// createRun stores a date-only input (UTC midnight). Same tenant as every write above (TENANT_SLUG's assertTestTenant).
+function tenantTodayUtcMidnight(timezone) {
+  const ymd = new Intl.DateTimeFormat("en-CA", {
+    timeZone: timezone || "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+  return new Date(`${ymd}T00:00:00.000Z`);
+}
+
+// W-2249: find-or-create the route, its two template stops and the run, then RESET the run on every seed: SCHEDULED, today,
+// the e2e driver (null when E2E_DRIVER_PASSWORD was unset), stops PENDING, its own two CONFIRMED orders re-attached, any other order unlinked. Stops are
+// upserted on the (routeRunId, stopNumber) / (routeId, stopNumber) uniques and the run is found by route + marker, so a
+// re-seed never adds a row. Stop 1 = customers[1], stop 2 = customers[0].
+async function ensureDispatchRunFixture(tenantId, customers, products) {
+  const widget = products.get("E2E-FIX-001");
+  const [config, driverUser] = await Promise.all([
+    prisma.tenantConfig.findFirst({ where: { tenantId }, select: { timezone: true } }),
+    prisma.user.findFirst({ where: { tenantId, username: DRIVER_USERNAME }, select: { id: true } }),
+  ]);
+  const driver = driverUser
+    ? await prisma.driver.findFirst({ where: { tenantId, userId: driverUser.id } })
+    : null;
+  const scheduledDate = tenantTodayUtcMidnight(config?.timezone);
+  const stopSpecs = [
+    { stopNumber: 1, customerId: customers[1].id, orderNumber: DISPATCH_ORDER_NUMBERS[0] },
+    { stopNumber: 2, customerId: customers[0].id, orderNumber: DISPATCH_ORDER_NUMBERS[1] },
+  ];
+
+  let route = await prisma.route.findFirst({ where: { tenantId, name: DISPATCH_ROUTE_NAME } });
+  if (!route) {
+    route = await prisma.route.create({
+      data: { tenantId, name: DISPATCH_ROUTE_NAME, driverId: driver?.id ?? null },
+    });
+  }
+  let run = await prisma.routeRun.findFirst({
+    where: { tenantId, routeId: route.id, notes: DISPATCH_RUN_MARKER },
+  });
+  const runData = {
+    status: "SCHEDULED",
+    scheduledDate,
+    driverId: driver?.id ?? null,
+    startedAt: null,
+    completedAt: null,
+  };
+  run = run
+    ? await prisma.routeRun.update({ where: { id: run.id }, data: runData })
+    : await prisma.routeRun.create({
+        data: { tenantId, routeId: route.id, notes: DISPATCH_RUN_MARKER, ...runData },
+      });
+
+  for (const spec of stopSpecs) {
+    const routeStop = await prisma.routeStop.upsert({
+      where: { routeId_stopNumber: { routeId: route.id, stopNumber: spec.stopNumber } },
+      create: {
+        tenantId,
+        routeId: route.id,
+        stopNumber: spec.stopNumber,
+        customerId: spec.customerId,
+      },
+      update: { customerId: spec.customerId },
+    });
+    const stopReset = {
+      status: "PENDING",
+      customerId: spec.customerId,
+      routeStopId: routeStop.id,
+      arrivedAt: null,
+      completedAt: null,
+      driverNote: null,
+      skipReason: null,
+    };
+    const runStop = await prisma.routeRunStop.upsert({
+      where: { routeRunId_stopNumber: { routeRunId: run.id, stopNumber: spec.stopNumber } },
+      create: {
+        tenantId,
+        routeRunId: run.id,
+        stopNumber: spec.stopNumber,
+        podPhotoUrls: [],
+        ...stopReset,
+      },
+      update: stopReset,
+    });
+    const orderLinks = { routeRunId: run.id, routeRunStopId: runStop.id };
+    const lineCents = WIDGET_A_CENTS;
+    await prisma.order.upsert({
+      where: {
+        tenantId_idempotencyKey: { tenantId, idempotencyKey: `e2e-fixture-${spec.orderNumber}` },
+      },
+      create: {
+        tenantId,
+        customerId: spec.customerId,
+        orderNumber: spec.orderNumber,
+        idempotencyKey: `e2e-fixture-${spec.orderNumber}`,
+        skipAutoMerge: true,
+        source: "PHONE",
+        sourceRecorded: true,
+        status: "CONFIRMED",
+        subtotal: cents(lineCents),
+        total: cents(lineCents),
+        ...orderLinks,
+        lineItems: {
+          create: [
+            {
+              tenantId,
+              productId: widget.id,
+              status: "CONFIRMED",
+              authorChannel: "STAFF",
+              qty: 1,
+              unitPrice: cents(lineCents),
+              subtotal: cents(lineCents),
+            },
+          ],
+        },
+      },
+      update: {
+        status: "CONFIRMED",
+        skipAutoMerge: true,
+        ...orderLinks,
+        lineItems: { updateMany: { where: {}, data: { status: "CONFIRMED" } } },
+      },
+    });
+  }
+
+  // W-2374: an older seed (W-2249) linked the DELIVERED / SHIPPED beta orders to this run's stops. Unlink anything on this run
+  // that is not one of its own orders. The ids are asserted first: Prisma drops an undefined where key and a many-write would widen.
+  const stopIds = (
+    await prisma.routeRunStop.findMany({
+      where: { tenantId, routeRunId: run.id },
+      select: { id: true },
+    })
+  ).map((r) => r.id);
+  if (!tenantId || !run.id) throw new Error("dispatch run fixture ids missing");
+  await prisma.order.updateMany({
+    where: {
+      tenantId,
+      orderNumber: { notIn: DISPATCH_ORDER_NUMBERS },
+      OR: [{ routeRunId: run.id }, { routeRunStopId: { in: stopIds } }],
+    },
+    data: { routeRunId: null, routeRunStopId: null },
+  });
 }
 
 // W-1816: fixtures in the states the BETA captures need (scripts/beta/seed-map.json keys order.deliveredLine, invoice.paid,
@@ -716,6 +873,22 @@ const BETA_BILL_NUMBER = "E2E-FIX-BILL-001";
 const BETA_PAYMENT_NUMBER = "E2E-FIX-PAY-001";
 const BETA_PARTIAL_INVOICE_NUMBER = "E2E-FIX-INV-PARTIAL";
 const BETA_PARTIAL_PAYMENT_NUMBER = "E2E-FIX-PAY-002";
+const BETA_OVERDUE_INVOICE_NUMBER = "E2E-FIX-INV-OVERDUE";
+// W-2413: an overdue invoice that belongs to an order (the order card's overdue state).
+const BETA_OVERDUE_ORDER = {
+  number: "E2E-FIX-ORD-OVERDUE",
+  qty: 2,
+  unitCents: WIDGET_A_CENTS,
+  dueDaysAgo: 30,
+};
+const BETA_OVERDUE_ORDER_INVOICE_NUMBER = "E2E-FIX-INV-ORD-OVERDUE";
+
+// Midnight UTC, n days before today: the shape of every overdue due date the fixtures write.
+function utcDaysAgo(n) {
+  return new Date(
+    Date.parse(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`) - n * 86_400_000,
+  );
+}
 
 // The app invoices every order at DELIVERED, so each fixture order gets its invoice (same shape as the fixtures above).
 async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoiceNumber) {
@@ -765,6 +938,7 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
       invoiceNumber,
       status: "SENT",
       sentAt: new Date(),
+      ...(spec.dueDaysAgo ? { dueDate: utcDaysAgo(spec.dueDaysAgo) } : {}),
       subtotal: cents(totalCents),
       total: cents(totalCents),
       items: {
@@ -818,7 +992,15 @@ async function ensureDeliveredOrder(tenantId, customerId, product, spec, invoice
       data: { qty: spec.qty, unitPrice: cents(spec.unitCents), subtotal: cents(totalCents) },
     }),
     prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED", ...money } }),
-    prisma.invoice.update({ where: { id: invoice.id }, data: { status: "SENT", ...money } }),
+    prisma.invoice.update({
+      where: { id: invoice.id },
+      data: {
+        status: "SENT",
+        ...money,
+        // W-2413: only a fixture that declares dueDaysAgo carries a due date; the older two stay null.
+        ...(spec.dueDaysAgo ? { dueDate: utcDaysAgo(spec.dueDaysAgo) } : {}),
+      },
+    }),
   ]);
   return order;
 }
@@ -890,6 +1072,76 @@ async function ensureBetaStateFixtures(tenantId, customers, products, supplier) 
     "E2E Fixture Partly Paid Line",
     BETA_PARTIAL_PAYMENT_NUMBER,
     BOX_PRICE_CENTS / 2,
+  );
+
+  // 2c. W-2126: one invoice 30 days past due with one logged call (sent in a support session, so no user), so the Follow up
+  //     beta row has a "Last contact" line to open History from. Create-only (found by number / entry kind), so a re-run adds nothing.
+  const overdue = await prisma.invoice.upsert({
+    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: BETA_OVERDUE_INVOICE_NUMBER } },
+    create: {
+      tenantId,
+      customerId: customers[0].id,
+      invoiceNumber: BETA_OVERDUE_INVOICE_NUMBER,
+      status: "SENT",
+      sentAt: new Date(Date.now() - 31 * 86_400_000),
+      dueDate: utcDaysAgo(30),
+      subtotal: cents(BOX_PRICE_CENTS),
+      total: cents(BOX_PRICE_CENTS),
+      items: {
+        create: [
+          {
+            tenantId,
+            position: 0,
+            description: "E2E Fixture Overdue Line",
+            qty: 1,
+            unitPrice: cents(BOX_PRICE_CENTS),
+            subtotal: cents(BOX_PRICE_CENTS),
+          },
+        ],
+      },
+    },
+    update: {},
+  });
+  if (
+    !(await prisma.collectionEntry.findFirst({
+      where: { tenantId, invoiceId: overdue.id, kind: "CONTACT" },
+    }))
+  )
+    await prisma.collectionEntry.create({
+      data: {
+        tenantId,
+        customerId: customers[0].id,
+        invoiceId: overdue.id,
+        kind: "CONTACT",
+        channel: "CALL",
+        outcome: "NO_ANSWER",
+        note: "",
+        userId: null,
+      },
+    });
+
+  // W-2413: the invoice is create-only above, so it ages a day per day and a beta that snoozed it would hide it for every
+  //     later PR. Write the due date and sent date back and clear only the hold; payments, status and contacts are untouched.
+  //     The ids are asserted first because Prisma drops an undefined where key and a many-write would widen.
+  if ([tenantId, overdue.id].some((v) => !v)) throw new Error("beta overdue fixture ids missing");
+  await prisma.$transaction([
+    prisma.invoice.update({
+      where: { id: overdue.id },
+      data: { dueDate: utcDaysAgo(30), sentAt: new Date(Date.now() - 31 * 86_400_000) },
+    }),
+    prisma.invoiceFollowUpState.updateMany({
+      where: { tenantId, invoiceId: overdue.id },
+      data: { snoozedThrough: null },
+    }),
+  ]);
+
+  // 2d. W-2413: one overdue invoice that belongs to an order (customers[1]), 30 days past due.
+  await ensureDeliveredOrder(
+    tenantId,
+    customers[1].id,
+    widget,
+    BETA_OVERDUE_ORDER,
+    BETA_OVERDUE_ORDER_INVOICE_NUMBER,
   );
 
   // 3. invoice.shippedLine: an issued invoice billed from a DELIVERED order line (the correction sheet asks "What happened to them?").
@@ -983,6 +1235,17 @@ async function ensureUnitsFixtureIfLocal(tenantId) {
   }
   await ensureUnitsFixture(tenantId);
   console.log(`  ✓ flag.units_v1 granted; ${UNITS_PRODUCT.sku} has Piece + Case x12`);
+}
+
+// W-2413: landed_cost on e2e-routeflow, local DB only (the seed also runs against production, and an agent never grants an
+// add-on there). The gate stays dark; this only makes the data reachable for a beta on the local stack.
+async function ensureLandedCostAddonIfLocal(tenantId) {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - landed_cost add-on ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureAddon(tenantId, LANDED_COST_ADDON);
+  console.log(`  ✓ ${LANDED_COST_ADDON} add-on active`);
 }
 
 async function ensureUnitsFixture(tenantId) {
@@ -1286,6 +1549,7 @@ async function main() {
 
     // ── units_v1 grant + Piece/Case fixture (#2195) ──────────────────────────────
     await ensureUnitsFixtureIfLocal(existing.id);
+    await ensureLandedCostAddonIfLocal(existing.id);
 
     // ── Sweep stale parked drafts left by the web e2e suite ─────────────────────
     // 08-create-order-escape's ESC tests auto-park REAL drafts ("Order, <name>",
@@ -1450,6 +1714,7 @@ async function main() {
 
   // ── units_v1 grant + Piece/Case fixture (#2195) ────────────────────────────────
   await ensureUnitsFixtureIfLocal(tenant.id);
+  await ensureLandedCostAddonIfLocal(tenant.id);
 
   console.log("\n✅ E2E seed complete.\n");
 }

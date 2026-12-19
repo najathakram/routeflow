@@ -6,6 +6,7 @@ import {
   compareForAllocation,
   invoiceAllocationTarget,
   planAllocation,
+  planAllocationForSources,
   sortForAllocation,
   voidDateOf,
   type AllocationPlan,
@@ -707,5 +708,94 @@ describe("W-2139 planAllocation: firstId (a focus is a server first invoice)", (
       { id: "b", amount: 200 },
     ]);
     expect(p.excess).toBe(50);
+  });
+});
+
+describe("W-1491 P3 planAllocationForSources (T22)", () => {
+  const i1 = t("i1", "INV-1", "2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z", 100);
+  const i2 = t("i2", "INV-2", "2026-11-02T00:00:00Z", "2026-11-02T00:00:00Z", 30);
+  const i3 = t("i3", "INV-3", "2026-11-03T00:00:00Z", "2026-11-03T00:00:00Z", 50.5);
+  const done = (r: ReturnType<typeof planAllocationForSources>) => {
+    if (!r.ok) throw new Error(`expected a plan, got ${r.code}`);
+    return r.sources;
+  };
+
+  it("one source equals planAllocation, and seenBalance is the balance before the row", () => {
+    const got = done(planAllocationForSources([{ id: "a1", amount: 120 }], [i1, i2]));
+    const want = ok(planAllocation({ total: 120, targets: [i1, i2], fillRest: true }));
+    expect(got[0].rows.map(({ id, amount }) => ({ id, amount }))).toEqual(want.rows);
+    expect(got[0].rows.map((r) => r.seenBalance)).toEqual([100, 30]);
+  });
+
+  it("oldest first across several advances: 60.00 then 40.00 and 10.00, with seen 100.00, 40.00 and 30.00", () => {
+    const got = done(
+      planAllocationForSources(
+        [
+          { id: "a1", amount: 60 },
+          { id: "a2", amount: 50 },
+        ],
+        [i2, i1], // targets given newest first: the planner's order still puts INV-1 first
+      ),
+    );
+    expect(got[0].rows).toEqual([{ id: "i1", amount: 60, seenBalance: 100 }]);
+    expect(got[1].rows).toEqual([
+      { id: "i1", amount: 40, seenBalance: 40 },
+      { id: "i2", amount: 10, seenBalance: 30 },
+    ]);
+  });
+
+  it("a partial last invoice: 150.00 over 100.00, 30.00 and 50.50 leaves 20.00 of 50.50 for the next advance", () => {
+    const got = done(
+      planAllocationForSources(
+        [
+          { id: "a1", amount: 150 },
+          { id: "a2", amount: 40 },
+        ],
+        [i1, i2, i3],
+      ),
+    );
+    expect(got[0].rows).toEqual([
+      { id: "i1", amount: 100, seenBalance: 100 },
+      { id: "i2", amount: 30, seenBalance: 30 },
+      { id: "i3", amount: 20, seenBalance: 50.5 },
+    ]);
+    expect(got[1].rows).toEqual([{ id: "i3", amount: 30.5, seenBalance: 30.5 }]);
+  });
+
+  it("half a cent rounds the way planAllocation does: 33.335 places 33.34", () => {
+    const got = done(planAllocationForSources([{ id: "a1", amount: 33.335 }], [i1]));
+    expect(got[0].rows).toEqual([{ id: "i1", amount: 33.34, seenBalance: 100 }]);
+    expect(isWholeCents(got[0].rows[0].amount)).toBe(true);
+  });
+
+  it("an advance larger than everything owed places only what is owed; summed placements equal the one-total plan", () => {
+    const sources = [
+      { id: "a1", amount: 33.33 },
+      { id: "a2", amount: 66.67 },
+      { id: "a3", amount: 500 },
+    ];
+    const got = done(planAllocationForSources(sources, [i1, i2, i3]));
+    const sum: Record<string, number> = {};
+    for (const s of got)
+      for (const r of s.rows) sum[r.id] = roundMoney((sum[r.id] ?? 0) + r.amount);
+    expect(sum).toEqual({ i1: 100, i2: 30, i3: 50.5 });
+    const one = ok(planAllocation({ total: 600, targets: [i1, i2, i3], fillRest: true }));
+    expect(sum).toEqual(amounts(one.rows));
+  });
+
+  it("empty inputs: no sources is an empty plan, no targets gives each source no rows, a zero source places nothing", () => {
+    expect(done(planAllocationForSources([], [i1]))).toEqual([]);
+    expect(done(planAllocationForSources([{ id: "a1", amount: 10 }], []))).toEqual([
+      { id: "a1", rows: [] },
+    ]);
+    expect(done(planAllocationForSources([{ id: "a1", amount: 0 }], [i1]))).toEqual([
+      { id: "a1", rows: [] },
+    ]);
+  });
+
+  it("does not change its inputs", () => {
+    const targets = [{ ...i1 }, { ...i2 }];
+    planAllocationForSources([{ id: "a1", amount: 120 }], targets);
+    expect(targets.map((x) => x.balance)).toEqual([100, 30]);
   });
 });

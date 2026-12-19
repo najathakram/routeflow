@@ -40,6 +40,11 @@
     "search": "E2E-FIX-ORD-DELIVERED",
     "field": "orderNumber"
   },
+  "order.overdue": {
+    "path": "/orders",
+    "search": "E2E-FIX-ORD-OVERDUE",
+    "field": "orderNumber"
+  },
   "invoice.paid": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-PAID",
@@ -48,6 +53,16 @@
   "invoice.partPaid": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-PARTIAL",
+    "field": "invoiceNumber"
+  },
+  "invoice.overdue": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-OVERDUE",
+    "field": "invoiceNumber"
+  },
+  "invoice.orderOverdue": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-ORD-OVERDUE",
     "field": "invoiceNumber"
   },
   "invoice.shippedLine": {
@@ -70,5 +85,11 @@
     "path": "/products",
     "search": "E2E-FIX-RESTRICTED",
     "field": "sku"
+  },
+  "routeRun.dispatch": {
+    "path": "/route-runs",
+    "search": "E2E-FIX-RUN-DISPATCH",
+    "field": "notes",
+    "searchParam": false
   }
 }

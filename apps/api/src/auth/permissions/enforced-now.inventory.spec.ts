@@ -13,6 +13,7 @@ import { callArgs } from "./inventory-helpers";
 const SRC = path.resolve(__dirname, "../..");
 const SITE_GROUP: Record<string, string> = {
   "audit/audit.controller.ts": "PRICING",
+  "common/cost-read-viewer.ts": "PRICING",
   "auth/permissions/price-edit-answer.ts": "PRICING",
   "auth/permissions/price-edit.ts": "PRICING",
   "customers/balance-access.ts": "FINANCE",

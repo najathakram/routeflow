@@ -16,6 +16,7 @@ import { runRecord, allowCarry } from "./record.mjs";
 import { mergeCommit } from "./merge-ref.mjs";
 import {
   must,
+  judgeCommand,
   runnerResult,
   removeTree,
   treePathFor,
@@ -265,11 +266,10 @@ ${t}`)
     const manifest = { head, host, rows: rows.map((r) => r.name) };
     writeFileSync(path.join(outDir, "manifest.json"), JSON.stringify(manifest));
     const prompt = readFileSync(path.join(ROOT, "scripts/beta/judge-prompt.md"), "utf8");
-    const spawn = (model, input) =>
-      must(
-        sh("claude", ["-p", "--model", model, "--allowedTools", "Read"], { input, cwd: outDir }),
-        "judge",
-      );
+    const spawn = (model, input) => {
+      const j = judgeCommand(process.platform, model);
+      return must(sh(j.cmd, j.args, { input, cwd: outDir, shell: j.shell }), "judge");
+    };
     const res = judge({ flow, manifest, dir: outDir, spawn, prompt, model: BETA_JUDGE_MODEL });
     return {
       ran: true,

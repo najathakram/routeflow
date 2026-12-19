@@ -71,6 +71,7 @@ function makeDb(advances: Array<Adv & Record<string, unknown>> = [], payments: u
         ),
       },
       invoicePayment: { findMany: paymentFind },
+      paymentReviewDismissal: { findMany: jest.fn(async () => []) }, // W-1491 P2: no marks
       customer: {
         findMany: jest.fn(async ({ where }: { where: any }) =>
           where.id.in.map((id: string) => ({ id, businessName: `Acme ${id}` })),
@@ -119,6 +120,14 @@ describe("payment review reader (W-1491 P1a)", () => {
     });
     expect(mockedReceivables).toHaveBeenCalledTimes(1);
     expect(mockedReceivables.mock.calls[0][1].customerIds).toEqual(["c1"]);
+  });
+
+  it("N2: Show checked on DISPUTED is an empty list (a flag is cleared, never kept) and reads nothing", async () => {
+    mockedReceivables.mockResolvedValue(receivables([]));
+    const { db, paymentFind } = makeDb([], [{ id: "p1" } as never]);
+    const page = await read(db, "DISPUTED", { checked: true });
+    expect(page.rows).toEqual([]);
+    expect(paymentFind).not.toHaveBeenCalled();
   });
 
   it("the From an import filter uses importedReviewWhere for advances and payments", async () => {

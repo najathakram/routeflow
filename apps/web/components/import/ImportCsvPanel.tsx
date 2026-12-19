@@ -17,6 +17,40 @@ import {
   importRefusalCopy,
 } from "@/lib/import-job-copy";
 
+/** A row's notes in the preview table: one line per note; a note with a next step is a closed disclosure that opens under its own text (the cell stays short at 390 px). */
+function RowNotes({ row }: { row: { notes?: ImportNote[]; warnings?: string[] } }) {
+  if (!row.notes || row.notes.length === 0) {
+    const lines = row.warnings ?? [];
+    return lines.length === 0 ? null : (
+      <ul className="mt-0.5 text-warning">
+        {lines.map((w, i) => (
+          <li key={i}>⚠ {w}</li>
+        ))}
+      </ul>
+    );
+  }
+  return (
+    <ul className="mt-0.5 text-warning">
+      {row.notes.map((n, i) => (
+        <li key={i}>
+          {n.next.trim() === "" ? (
+            <>⚠ {n.text}</>
+          ) : (
+            <details>
+              <summary className="cursor-pointer py-1">⚠ {n.text}</summary>
+              <p>{n.next}</p>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** W-2410: a note reads "what happened, then what to do"; an older server sends only `warnings`. Never both. */
+const noteLines = (x: { notes?: ImportNote[]; warnings?: string[] }): string[] =>
+  x.notes && x.notes.length > 0 ? x.notes.map((n) => `${n.text} ${n.next}`) : (x.warnings ?? []);
+
 /** A 400 (unreadable / malformed file) or a 413 (too large) says what to fix; anything else is the shared generic copy. */
 const FILE_PROBLEM_COPY =
   "The file couldn't be read. Check that it is a CSV that follows the template, and split a very large file into smaller ones.";
@@ -37,6 +71,7 @@ import type { ImportColumnAlias } from "@routeflow/types";
 import type {
   ImportFamilyRowInfo,
   ImportFamilySummary,
+  ImportNote,
   ImportSkippedColumn,
 } from "@routeflow/types";
 import { apiClient } from "@/lib/api-client";
@@ -49,6 +84,8 @@ interface ImportRowPlan {
   changes?: Record<string, { from: unknown; to: unknown }>;
   reason?: string;
   warnings?: string[];
+  /** W-2410: the same lines, typed; shown instead of `warnings` when present. */
+  notes?: ImportNote[];
   /** SA-823: the family detail of a row that carried a Family cell. */
   family?: ImportFamilyRowInfo;
 }
@@ -109,6 +146,7 @@ export interface ImportCsvResult {
   rows: ImportRowPlan[];
   skippedRows: { row: number; label: string; reason: string }[];
   warnings: string[];
+  notes?: ImportNote[];
   unknownColumns: string[];
   /** SA-1193: product headers not imported because the account lacks what they need (absent on contacts and older servers). */
   skippedColumns?: ImportSkippedColumn[];
@@ -406,13 +444,7 @@ function ResultTable({ result, testIdPrefix }: { result: ImportCsvResult; testId
               </td>
               <td className="px-3 py-2 text-navy/70">
                 {r.reason ?? ""}
-                {r.warnings && r.warnings.length > 0 && (
-                  <ul className="mt-0.5 text-warning">
-                    {r.warnings.map((w, i) => (
-                      <li key={i}>⚠ {w}</li>
-                    ))}
-                  </ul>
-                )}
+                <RowNotes row={r} />
               </td>
             </tr>
           ))}
@@ -858,13 +890,13 @@ export function ImportCsvPanel({
       )}
 
       {/* Warnings */}
-      {active && active.warnings.length > 0 && (
+      {active && noteLines(active).length > 0 && (
         <div
           data-testid={`${prefix}-warnings`}
           className="rounded-lg border border-warning/30 bg-warning-bg/50 px-3 py-2 text-xs text-warning"
         >
           <ul className="space-y-0.5">
-            {active.warnings.map((w, i) => (
+            {noteLines(active).map((w, i) => (
               <li key={i}>⚠ {w}</li>
             ))}
           </ul>

@@ -11,10 +11,16 @@ import { useAuth } from "@/lib/auth-context";
 import { useFollowUpWorklist } from "@/lib/api/follow-up";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import type { FollowUpRow } from "@routeflow/types/api/follow-up";
-import { CONTACT_NOT_RECORDED, isOwnEmailToday, recentContactLine } from "@/lib/recent-contact";
+import {
+  CONTACT_NOT_RECORDED,
+  isOwnEmailToday,
+  lastContactAgo,
+  recentContactLine,
+} from "@/lib/recent-contact";
 import { useRecentContactCtx } from "@/lib/recent-contact";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
 import { useTenantToday } from "@/lib/tenant-timezone";
+import { FollowUpHistory } from "./follow-up-history";
 import { FollowUpAnswer } from "./follow-up-answer";
 import { FollowUpLogContact } from "./follow-up-log-contact";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
@@ -181,6 +187,15 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   // W-1351: Send reminder and Log contact are FINANCE calls; without FINANCE they are not offered (never a 403).
   const financeOk = !useDeniedGroups().includes("FINANCE");
   const userId = user?.id ?? "anon";
+  const contactCtx = useRecentContactCtx();
+  // W-1493 PR-5: the Last contact line (History opens from it) only on a row with a contact, and only with FINANCE (the read).
+  const history = (row: Row) =>
+    financeOk && row.lastContact ? (
+      <FollowUpHistory
+        customerId={row.customerId}
+        label={lastContactAgo(row.lastContact, contactCtx)}
+      />
+    ) : null;
   const tenantDay = useTenantToday();
   const [batch, setBatch] = React.useState(DEFAULT_BATCH);
   const [showAll, setShowAll] = React.useState(false);
@@ -447,6 +462,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     )}
                     <PromiseLine promise={row.promise} />
                     <DisputeLine dispute={row.dispute} />
+                    {history(row)}
                   </td>
                   <td className="space-x-2 text-right">
                     {financeOk && !isDisputedLens && !row.dispute && (
@@ -525,6 +541,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                 <DisputeLine dispute={row.dispute} />
                 <LaterLine snooze={row.snooze} />
                 <CheckedLine lastReview={row.lastReview} backToday={row.backToday} />
+                {history(row)}
                 <div className="mt-1">
                   <CollectorPicker
                     customerId={row.customerId}

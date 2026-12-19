@@ -123,7 +123,7 @@
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
 - `apps/web/lib/fulfilment-caps.ts`: `useFulfilmentCaps()`, `type FormFulfilPath`, `useStaffFulfilment()`, `useOrderStatusLabel()`, `isUnsetCapabilities(c)`
-- `apps/web/lib/generic-toast-copy.ts`: `PROMOTIONS_OFF_COPY`, `billHasPaymentsCopy(data)`, `LONG_TOAST_MS`, `codedToastCopy(err)`, `genericToastCopy(err, surfaceRefusal?)`
+- `apps/web/lib/generic-toast-copy.ts`: `PROMOTIONS_OFF_COPY`, `CODED_COPY`, `CODED_COPY_CODES`, `CONFLICT_COPY`, `billHasPaymentsCopy(data)`, `LONG_TOAST_MS`, `codedToastCopy(err)`, `genericToastCopy(err, surfaceRefusal?)`
 - `apps/web/lib/gmaps-export.ts`: `interface GmapsPoint`, `interface GmapsLeg`, `buildGoogleMapsLegs(points)`
 - `apps/web/lib/google-callback-destination.ts`: `buyerLandingDestination(linked, invite)`
 - `apps/web/lib/google-oauth.tsx`: `apiBaseUrl()`, `type GoogleStartResult`, `startGoogleSignIn(opts)`, `GoogleIcon({…})`
@@ -172,7 +172,7 @@
 - `apps/web/lib/local-fulfilment-guard.ts`: `interface LocalFulfilmentTarget`, `assertLocalFulfilmentTarget(t)`, `isLocalOnlyLane(env)`
 - `apps/web/lib/local-url.ts`: `isLocalUrl(url)`
 - `apps/web/lib/marketing-routes.ts`: `MARKETING_PAGE_PATHS`
-- `apps/web/lib/mutation-error-toast.ts`: `handleMutationError(error, mutation, toast, router, readOnlyState?)`
+- `apps/web/lib/mutation-error-toast.ts`: `HANDLED_CODES`, `handleMutationError(error, mutation, toast, router, readOnlyState?)`
 - `apps/web/lib/natural-date.ts`: `type DayOrder`, `interface NaturalDateOptions`, `parseNaturalDate(input, today, opts)`, `dayLabel(day, today)`, `weekdayShort(day)`, `relativeDaysLabel(day, today)`, `longDay(day)`, `monthYearLabel(key)`, `fullDayName(day)`, `looksLikeScanCode(text)`
 - `apps/web/lib/nav-shortcuts.ts`: `isEditableElement(el)`, `interface NavShortcutDeps`, `createNavShortcutHandler(deps)`
 - `apps/web/lib/open-invoice-status.ts`: `OPEN_INVOICE_STATUS_LIST`, `isOpenInvoiceStatus(status)`
@@ -235,7 +235,7 @@
 - `apps/web/lib/ready-for-pickup-copy.ts`: `readyForPickupCopy(done, customerName)`, `readyWhen(iso, timeZone?)`, `toldOnceCopy(done, customerName)`, `interface ReadyLine`, `type ReadyStage`, `readyStageOf(status)`, `readyLineCopy(record, stage, timeZone?)`
 - `apps/web/lib/reason-copy.ts`: `DELIVERY_REASON_CODE_VALUES`, `type DeliveryReasonCode`, `DELIVERY_FIX_LINK_VALUES`, `type DeliveryFixLink`, `interface DeliveryHealth`, `describeDeliveryReason(code)`, `describeDeliveryOutcome(code, count)`, `deliveryFixTarget(link)`, `describeRunFailure(lastError)`, `describeReturnReason(reason)`, `type ReturnReasonContext`, `returnReasonOptions(context)`, `describeSaveError(err)`, `SCAN_FAILED_COPY`, `RECORDS_FAILED_COPY`, `isAiCapRefusal(err)`, `scanPausedCopy(resetsAt?)`, `scanCapPausedCopy(err)`
 - `apps/web/lib/receivable-summary-total.ts`: `receivableSummaryBalanceTotal(rows)`, `receivableSummaryBreakdown(rows)`
-- `apps/web/lib/recent-contact.ts`: `DUPLICATE_OUTREACH_DAYS`, `CONTACT_NOT_RECORDED`, `useRecentContactCtx()`, `recentContactLine(last, ctx)`, `isOwnEmailToday(last, ctx)`
+- `apps/web/lib/recent-contact.ts`: `DUPLICATE_OUTREACH_DAYS`, `CONTACT_NOT_RECORDED`, `useRecentContactCtx()`, `recentContactLine(last, ctx)`, `lastContactAgo(last, ctx)`, `isOwnEmailToday(last, ctx)`
 - `apps/web/lib/refocus-scanner.ts`: `insideClosingDialog(el)`, `isTextEntryElement(el)`, `isTextEntryActive(doc)`, `scheduleScannerRefocus(ref, delaysMs, opts)`
 - `apps/web/lib/refund-line.ts`: `refundLineText(l, zone)`, `appliedMemoWords(paidOut, applied)`
 - `apps/web/lib/refund-slip.ts`: `interface RefundSlipProfile`, `interface RefundSlipLine`, `type RefundSlipPayout`, `interface RefundSlipModel`, `buildRefundSlip(input)`

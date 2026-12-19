@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4344 files in 138 modules.
+4355 files in 138 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -16,12 +16,12 @@
 - api `apps/api/src/bookkeeping/`: 10 files, [bookkeeping](api/bookkeeping.md)
 - api `apps/api/src/buyer/`: 53 files, [buyer](api/buyer.md)
 - api `apps/api/src/catalog-copy/`: 5 files, [catalog-copy](api/catalog-copy.md)
-- api `apps/api/src/collections/`: 13 files, [collections](api/collections.md)
-- api `apps/api/src/common/`: 110 files, [common](api/common.md)
+- api `apps/api/src/collections/`: 15 files, [collections](api/collections.md)
+- api `apps/api/src/common/`: 112 files, [common](api/common.md)
 - api `apps/api/src/config/`: 2 files, [config](api/config.md)
 - api `apps/api/src/credit-notes/`: 22 files, [credit-notes](api/credit-notes.md)
 - api `apps/api/src/crm/`: 12 files, [crm](api/crm.md)
-- api `apps/api/src/customers/`: 65 files, [customers](api/customers.md)
+- api `apps/api/src/customers/`: 66 files, [customers](api/customers.md)
 - api `apps/api/src/demo-booking/`: 7 files, [demo-booking](api/demo-booking.md)
 - api `apps/api/src/documents/`: 9 files, [documents](api/documents.md)
 - api `apps/api/src/drafts/`: 4 files, [drafts](api/drafts.md)
@@ -29,7 +29,7 @@
 - api `apps/api/src/email/`: 22 files, [email](api/email.md)
 - api `apps/api/src/estimates/`: 7 files, [estimates](api/estimates.md)
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
-- api `apps/api/src/import/`: 45 files, [import](api/import.md)
+- api `apps/api/src/import/`: 47 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 74 files, [inventory](api/inventory.md)
 - api `apps/api/src/invoices/`: 206 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
@@ -43,7 +43,7 @@
 - api `apps/api/src/order-templates/`: 15 files, [order-templates](api/order-templates.md)
 - api `apps/api/src/orders/`: 254 files, [orders](api/orders.md)
 - api `apps/api/src/payment-requests/`: 8 files, [payment-requests](api/payment-requests.md)
-- api `apps/api/src/payment-review/`: 4 files, [payment-review](api/payment-review.md)
+- api `apps/api/src/payment-review/`: 7 files, [payment-review](api/payment-review.md)
 - api `apps/api/src/platform-admin/`: 51 files, [platform-admin](api/platform-admin.md)
 - api `apps/api/src/policy/`: 5 files, [policy](api/policy.md)
 - api `apps/api/src/prisma/`: 4 files, [prisma](api/prisma.md)
@@ -83,7 +83,7 @@
 - api `apps/api/src/vendor-bills/`: 28 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 14 files, [app-auth](web/app-auth.md)
-- web `apps/web/app/(dashboard)/`: 637 files, [app-dashboard](web/app-dashboard.md)
+- web `apps/web/app/(dashboard)/`: 638 files, [app-dashboard](web/app-dashboard.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
 - web `apps/web/app/(platform-admin)/`: 86 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
