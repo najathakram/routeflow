@@ -180,7 +180,7 @@ describe("lineDiscountOf (W-1498)", () => {
       unitPrice: 10,
       originalPrice: 13,
       priceType: "PROMO",
-      storedSubtotal: 1.67, // one cent off cls(10) = 1.67 → agreement band
+      storedSubtotal: 1.66, // one cent under cls(10) = 1.67: inside the agreement band
     });
     expect(out).toBe(Math.round((cls(13) - cls(10)) * 100) / 100);
   });
