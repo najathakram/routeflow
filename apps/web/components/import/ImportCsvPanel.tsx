@@ -17,8 +17,7 @@ import {
   importRefusalCopy,
 } from "@/lib/import-job-copy";
 
-/** W-2410: a note reads "what happened, then what to do"; an older server sends only `warnings`. Never both. */
-/** A row's notes in the preview table: the text only; each next step opens under "What to do" (the cell stays short at 390 px). */
+/** A row's notes in the preview table: one line per note; a note with a next step is a closed disclosure that opens under its own text (the cell stays short at 390 px). */
 function RowNotes({ row }: { row: { notes?: ImportNote[]; warnings?: string[] } }) {
   if (!row.notes || row.notes.length === 0) {
     const lines = row.warnings ?? [];
@@ -31,24 +30,24 @@ function RowNotes({ row }: { row: { notes?: ImportNote[]; warnings?: string[] } 
     );
   }
   return (
-    <div className="mt-0.5 text-warning">
-      <ul>
-        {row.notes.map((n, i) => (
-          <li key={i}>⚠ {n.text}</li>
-        ))}
-      </ul>
-      <details>
-        <summary className="cursor-pointer underline">What to do</summary>
-        <ul>
-          {row.notes.map((n, i) => (
-            <li key={i}>{n.next}</li>
-          ))}
-        </ul>
-      </details>
-    </div>
+    <ul className="mt-0.5 text-warning">
+      {row.notes.map((n, i) => (
+        <li key={i}>
+          {n.next.trim() === "" ? (
+            <>⚠ {n.text}</>
+          ) : (
+            <details>
+              <summary className="cursor-pointer py-1">⚠ {n.text}</summary>
+              <p>{n.next}</p>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }
 
+/** W-2410: a note reads "what happened, then what to do"; an older server sends only `warnings`. Never both. */
 const noteLines = (x: { notes?: ImportNote[]; warnings?: string[] }): string[] =>
   x.notes && x.notes.length > 0 ? x.notes.map((n) => `${n.text} ${n.next}`) : (x.warnings ?? []);
 
