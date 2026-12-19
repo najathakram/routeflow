@@ -337,6 +337,7 @@ export class CustomersController {
       dto,
       id,
       recorderOf(user, "STAFF"),
+      { seenBalance: dto.seenBalance },
     );
   }
 

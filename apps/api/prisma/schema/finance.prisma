@@ -663,8 +663,10 @@ enum ContactChannel {
 }
 
 /// SA-1313: the append-only collections log. customerId is the customer contacted (a historical fact); invoiceId is set
-/// for invoice entries and null for account-level contact. Restrict foreign keys: a customer delete removes these rows
-/// explicitly, a customer merge MOVES them, an invoice delete path removes them in its transaction.
+/// for invoice entries and null for account-level contact. Restrict foreign keys, handled by the one module
+/// collections/collections-rows-lifecycle.ts, by what is deleted: an invoice delete DETACHES its entries (invoiceId null,
+/// the log stays on the customer) and drops its follow-up state, a customer delete REMOVES the customer's rows, a customer
+/// merge MOVES them, the tenant wipe detaches by tenant.
 /// CHECKs (raw SQL): note <= 1000 characters; promiseAmount is not NaN and > 0.
 model CollectionEntry {
   id             String              @id @default(uuid())

@@ -70,5 +70,11 @@
     "path": "/products",
     "search": "E2E-FIX-RESTRICTED",
     "field": "sku"
+  },
+  "routeRun.dispatch": {
+    "path": "/route-runs",
+    "search": "E2E-FIX-RUN-DISPATCH",
+    "field": "notes",
+    "searchParam": false
   }
 }

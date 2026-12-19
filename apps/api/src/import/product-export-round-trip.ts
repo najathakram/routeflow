@@ -2,24 +2,22 @@
  * B1567 PR-3 (decision 2026-12-02-import-stock, Q5-O2): what the products import does with a
  * products export it reads back. Pinned by products-export-import-symmetry.spec.ts.
  */
+import type { ImportNote } from "@routeflow/types";
 import { PRODUCT_EXPORT_READ_ONLY_HEADERS, normalizeHeader } from "./import-columns";
+import { readOnlyColumnsNote, type ReadOnlyHome } from "./import-notes";
 
 const READ_ONLY_KEYS = new Set(PRODUCT_EXPORT_READ_ONLY_HEADERS.map(normalizeHeader));
 const PRICE_PER_UNIT_KEY = normalizeHeader("Price per unit");
 
-/** The row warning when an export's `Price per unit` meets a product whose pack changed since. */
-export const PRICE_PACK_CHANGED_WARNING =
-  "Price per unit not imported: pack changed since this export";
-
-/** B1566 / N3 (live-ruling 2026-12-02): where each read-only export column is changed instead. */
-export const READ_ONLY_COLUMN_HOME: Readonly<Record<string, string>> = {
-  "Unit SKU": "changed in the product editor",
-  "Avg cost": "kept by the cost ledger",
-  Stock: "set by the inventory import",
-  Active: "changed in the product editor",
-  "Units sold": "sales figures, never imported",
-  "Net sales": "sales figures, never imported",
-  "Last sold date": "sales figures, never imported",
+/** B1566 / N3 (live-ruling 2026-12-02): where each read-only export column is changed instead (W-2410: or nowhere). */
+export const READ_ONLY_COLUMN_HOME: Readonly<Record<string, ReadOnlyHome>> = {
+  "Unit SKU": "editor",
+  "Avg cost": "worked-out",
+  Stock: "inventory",
+  Active: "editor",
+  "Units sold": "worked-out",
+  "Net sales": "worked-out",
+  "Last sold date": "worked-out",
 };
 const HOME_BY_KEY = new Map(
   Object.entries(READ_ONLY_COLUMN_HOME).map(([h, home]) => [normalizeHeader(h), home]),
@@ -27,23 +25,22 @@ const HOME_BY_KEY = new Map(
 
 /**
  * Splits the file's unresolved headers. The export's read-only columns are named once, in one
- * warning that says where each is changed instead; they are never reported as unknown.
+ * note that says they are ignored and where each can be changed instead; they are never reported as unknown.
  */
 export function splitReadOnlyColumns(unresolved: readonly string[]): {
   unknownColumns: string[];
-  readOnlyWarning: string | null;
+  readOnlyNote: ImportNote | null;
 } {
-  const byHome = new Map<string, string[]>();
+  const byHome: Record<ReadOnlyHome, string[]> = { editor: [], inventory: [], "worked-out": [] };
+  const columns: string[] = [];
   for (const h of unresolved) {
     if (!READ_ONLY_KEYS.has(normalizeHeader(h))) continue;
-    const home = HOME_BY_KEY.get(normalizeHeader(h)) ?? "not imported";
-    byHome.set(home, [...(byHome.get(home) ?? []), h]);
+    columns.push(h);
+    byHome[HOME_BY_KEY.get(normalizeHeader(h)) ?? "worked-out"].push(h);
   }
-  const parts = [...byHome].map(([home, cols]) => `${cols.join(", ")} (${home})`);
   return {
     unknownColumns: unresolved.filter((h) => !READ_ONLY_KEYS.has(normalizeHeader(h))),
-    readOnlyWarning:
-      parts.length === 0 ? null : `Not imported from the products export: ${parts.join("; ")}.`,
+    readOnlyNote: columns.length === 0 ? null : readOnlyColumnsNote(columns, byHome),
   };
 }
 

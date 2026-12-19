@@ -3,11 +3,15 @@ import {
   unlinkSourcedCredits,
 } from "../credit-notes/sourced-credit-guard";
 import { assertNoWriteOffHistory } from "../invoices/invoice-write-off-history";
+import { detachInvoiceCollectionsRows } from "../collections/collections-rows-lifecycle";
 
 /** The slice of the transaction client this helper reads and writes (the rest rides through to unlinkSourcedCredits). */
 export interface InvoiceDeleteTx {
   /** Read by `assertNoWriteOffHistory`. */
   invoiceWriteOffEvent?: unknown;
+  /** W-2358: written by `detachInvoiceCollectionsRows` before the invoice goes. */
+  collectionEntry?: unknown;
+  invoiceFollowUpState?: unknown;
   invoice: {
     findUnique(args: {
       where: { id: string };
@@ -43,5 +47,6 @@ export async function deleteOrderInvoice(
     [{ id: invoiceId, invoiceNumber: row?.invoiceNumber ?? "" }],
     tenantId,
   );
+  await detachInvoiceCollectionsRows(tx, tenantId, [invoiceId]); // W-2358
   await tx.invoice.delete({ where: { id: invoiceId } });
 }

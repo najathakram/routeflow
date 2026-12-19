@@ -1,4 +1,6 @@
+import type { ImportNote } from "@routeflow/types";
 import { MAX_STANDARD_COST } from "./import-columns";
+import { boxCostDividedNote, boxCostSavedAsNote } from "./import-notes";
 import { pieceCostFromSellingUnit, roundMoney, roundUnitCost, savesAs } from "@routeflow/pricing";
 
 /**
@@ -15,7 +17,7 @@ export interface CostPerBoxResult {
   /** The row was handed to `skip` with the reason: nothing more is done with it. */
   refused: boolean;
   /** Informational lines for the row, shown beside its plan. */
-  notes: string[];
+  notes: ImportNote[];
   /** The box cell as typed, when the row carried one: the warnings then speak of the box, not of Cost. */
   cell?: string;
 }
@@ -63,18 +65,12 @@ export async function applyBoxCost(
   }
   values.standardCost = piece;
 
-  const notes: string[] = [];
+  const notes: ImportNote[] = [];
   if (own === undefined) {
     const whose = fromFamily ? "the family's" : "this product's";
-    notes.push(
-      `Cost per box ${cell} was divided by ${whose} Units Per Box (${n}): ${piece} per piece.`,
-    );
+    notes.push(boxCostDividedNote(cell, whose, n, piece));
   }
   const shows = roundMoney(savesAs(cell, n));
-  if (shows !== roundMoney(Number(cell))) {
-    notes.push(
-      `Cost per box ${cell} is saved as ${piece} per piece, which shows as ${roundMoney(shows).toFixed(2)} per box.`,
-    );
-  }
+  if (shows !== roundMoney(Number(cell))) notes.push(boxCostSavedAsNote(cell, piece, shows));
   return { refused: false, notes, cell };
 }

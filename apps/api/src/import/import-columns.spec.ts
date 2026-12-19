@@ -343,7 +343,7 @@ describe("import-columns (FIX1 pins)", () => {
         expect(r.ok).toBe(true);
         if (r.ok) {
           expect(r.value).toBeUndefined();
-          expect(r.warning).toMatch(new RegExp(raw));
+          expect(r.warning?.text).toMatch(new RegExp(raw));
         }
       },
     );

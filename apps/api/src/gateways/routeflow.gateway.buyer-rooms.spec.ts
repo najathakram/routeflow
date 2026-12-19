@@ -1119,6 +1119,8 @@ describe("RouteFlowGateway on a live Socket.IO server", () => {
         return: { findFirst: jest.fn(async () => null) }, // ... and finds no cash refund
         invoiceWriteOffEvent: { findFirst: jest.fn(async () => null) }, // SA-1050: no write-off history
         auditLog: { create: jest.fn(async () => ({})) }, // W-1504 PR-2: the invoice.deleted row
+        collectionEntry: { updateMany: jest.fn(async () => ({ count: 0 })) }, // W-2358: contact log detached
+        invoiceFollowUpState: { deleteMany: jest.fn(async () => ({ count: 0 })) }, // W-2358: state dropped
       };
       const db = {
         tenantTransaction: (fn: (t: typeof tx) => unknown) => fn(tx),

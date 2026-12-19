@@ -1,5 +1,4 @@
 import * as fs from "fs";
-import * as os from "os";
 import * as path from "path";
 import * as crypto from "crypto";
 
@@ -92,14 +91,8 @@ const BANNED_LOGO_STRINGS = ["/logo.svg", "logo-buyer", "logo-seller", "favicon.
 // before the port lands; it still runs in the full `npx jest` suite.
 const PINNED_ABSENT_LOGO_STRINGS = ["favicon.svg"];
 
-// The one named exception (SA-1203 A31): the copper guard's own source names the brand favicon path
-// (its LEGIT_REDS entry and a plant). Exactly `count` such lines, in that file only.
-const PINNED_FAVICON_EXCLUSION: PinnedExclusion = {
-  file: "apps/web/app/(marketing)/site-repaint-1a.static.test.ts",
-  lineMustContain: "img/brand/favicon.svg",
-  count: 3,
-  ruling: "SA-1203 A31",
-};
+// SA-1203 A31's one named exception (the copper guard naming the planned-name favicon path) was retired
+// on 2026-12-18 with the planned-name marks, so no file may name favicon.svg.
 
 describe("dead logo/favicon references — R-MKT T5", () => {
   it.each(BANNED_LOGO_STRINGS)(
@@ -115,55 +108,10 @@ describe("logo/favicon references that are already absent — MKT-PIN T5", () =>
   it.each(PINNED_ABSENT_LOGO_STRINGS)(
     'zero source references to "%s" under app/, components/, public/, packages/ui/src/web (MKT-PIN T5)',
     (needle) => {
-      const hits = findSourceReferences(SCAN_DIRS, needle, PINNED_FAVICON_EXCLUSION);
+      const hits = findSourceReferences(SCAN_DIRS, needle);
       expect(hits).toEqual([]);
     },
   );
-
-  it("the favicon exclusion matched exactly its pinned count of lines (SA-1203 A31)", () => {
-    const r = scanReferences(
-      SCAN_DIRS,
-      "favicon.svg",
-      REPO_ROOT,
-      PINNED_FAVICON_EXCLUSION,
-      __filename,
-    );
-    expect(r.excluded).toBe(PINNED_FAVICON_EXCLUSION.count);
-  });
-
-  describe("the exclusion is narrow (fixtures)", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "mkt-pin-"));
-    const rel = "apps/web/app/(marketing)/site-repaint-1a.static.test.ts";
-    const brand = 'const a = "img/brand/favicon.svg";\n';
-    const run = (files: Record<string, string>) => {
-      for (const [name, body] of Object.entries(files)) {
-        fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
-        fs.writeFileSync(path.join(root, name), body);
-      }
-      return scanReferences([path.join(root, "apps")], "favicon.svg", root, {
-        ...PINNED_FAVICON_EXCLUSION,
-        file: rel,
-      });
-    };
-    afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
-
-    it("three brand-path lines in the named file are skipped", () => {
-      const r = run({ [rel]: brand.repeat(3) });
-      expect(r.hits).toEqual([]);
-      expect(r.excluded).toBe(PINNED_FAVICON_EXCLUSION.count);
-    });
-    it("a bare /favicon.svg line in the named file is red", () => {
-      const r = run({ [rel]: brand.repeat(3) + 'const b = "/favicon.svg";\n' });
-      expect(r.hits).toHaveLength(1);
-    });
-    it("a fourth brand-path line moves the count off the pin, so the count test is red", () => {
-      expect(run({ [rel]: brand.repeat(4) }).excluded).not.toBe(PINNED_FAVICON_EXCLUSION.count);
-    });
-    it("the brand path in another file is red", () => {
-      const r = run({ [rel]: brand.repeat(3), "apps/web/app/other.ts": brand });
-      expect(r.hits).toHaveLength(1);
-    });
-  });
 });
 
 const RETIRED_FILES = [
