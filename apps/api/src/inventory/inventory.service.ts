@@ -1849,13 +1849,13 @@ export class InventoryService {
           },
         },
         vendorBill: { select: { id: true, billNumber: true, status: true } },
-        // W-1482 E0: the live expected charges. A nested include is not tenant-filtered by forTenant, so the
-        // tenant is explicit; voided and reversed rows are not live.
+        // W-1482 E0 / W-1483 B1: the live charges, expected (ESTIMATE) and actual (bill-backed). A nested include is
+        // not tenant-filtered by forTenant, so the tenant is explicit; voided and reversed rows are not live.
         // getTenantId() is null only with no tenant context (SUPER_ADMIN), where forTenant() is unscoped too.
         charges: {
+          include: { vendorBill: { select: { billNumber: true } } },
           where: {
             ...(tenantId ? { tenantId } : {}),
-            kind: "ESTIMATE",
             voidedAt: null,
             // Neither half of a reversal pair is live: not the reversed row, not the reversing row.
             reversedBy: null,

@@ -20,7 +20,7 @@ const FIELD =
  */
 export function ExpectedCharges({
   poId,
-  charges,
+  charges: allCharges,
   canVoid,
   locked = false,
   onDraftChange,
@@ -33,6 +33,8 @@ export function ExpectedCharges({
   /** True while a cost is typed in the form but not added, so the page can warn before it confirms the receipt. */
   onDraftChange?: (draft: boolean) => void;
 }) {
+  // The PO read also carries bill-backed (ACTUAL) charges; this list is the expected ones only.
+  const charges = allCharges.filter((c) => c.kind === "ESTIMATE");
   const { toast } = useToast();
   const add = useAddPoCharge();
   const voidCharge = useVoidPoCharge();

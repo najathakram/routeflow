@@ -103,8 +103,8 @@ export interface PurchaseOrderReconciliation {
 }
 
 /**
- * One expected (ESTIMATE) charge on a purchase order, e.g. freight or duty (W-1482). Money is in dollars, rounded once
- * by the API. `getPurchaseOrder` returns only the live ones (not voided, not reversed) as `charges`.
+ * One charge on a purchase order, e.g. freight or duty (W-1482): expected (ESTIMATE) or bill-backed (ACTUAL). Money is
+ * in dollars, rounded once by the API. `getPurchaseOrder` returns only the live ones (not voided, not reversed) as `charges`.
  */
 export interface ChargeRow {
   id: string;
@@ -113,6 +113,8 @@ export interface ChargeRow {
   kind: "ESTIMATE" | "ACTUAL";
   /** The bill an ACTUAL charge is backed by; null on an ESTIMATE. */
   vendorBillId?: string | null;
+  /** The number of that bill, on the PO detail read only (null elsewhere and on an ESTIMATE). */
+  vendorBillNumber?: string | null;
   basis: string;
   label: string | null;
   /** Null when the caller has no cost rights (`costVisible: false` on the order). */
