@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Button, cn, useToast } from "@routeflow/ui/web";
+import { Button, Skeleton, cn, useToast } from "@routeflow/ui/web";
 import { useInvoices, useSendInvoiceReminder, type Invoice } from "@/lib/api/invoices";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
 import { WriteButton } from "@/lib/read-only-gate";
@@ -404,7 +404,26 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
         </WriteButton>
       </div>
 
-      {!isLoading && rows.length === 0 ? (
+      {isLoading ? (
+        <ul
+          aria-label="Loading follow up"
+          className="divide-y divide-surface-border rounded border border-surface-border"
+        >
+          {Array.from({ length: 5 }, (_, i) => (
+            <li
+              key={i}
+              data-testid="follow-up-skeleton-row"
+              className="flex items-center justify-between gap-3 px-4 py-4"
+            >
+              <div className="space-y-2">
+                <Skeleton width={140} height={14} />
+                <Skeleton width={90} height={12} />
+              </div>
+              <Skeleton width={70} height={14} />
+            </li>
+          ))}
+        </ul>
+      ) : rows.length === 0 ? (
         <p className="rounded border border-surface-border p-6 text-sm text-navy/70">
           {isDisputedLens
             ? "No open disputes."

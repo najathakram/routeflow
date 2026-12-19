@@ -8,7 +8,7 @@ import { useInvoicePayments } from "@/lib/api/invoices";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { WriteButton } from "@/lib/read-only-gate";
 import { useTenantToday } from "@/lib/tenant-timezone";
-import { FollowUpLaterSheet } from "./follow-up-later";
+import { FollowUpLaterSheet, useAnchoredPlacement } from "./follow-up-later";
 
 /**
  * W-1490 PR-A2: the Answer menu on a Follow up row. Three money answers, each opening an existing flow and storing
@@ -117,6 +117,28 @@ export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
   );
   const tenantDay = useTenantToday();
   const buttonRef = React.useRef<HTMLButtonElement>(null);
+  const menuRef = React.useRef<HTMLDivElement>(null);
+  const place = useAnchoredPlacement(open, buttonRef, menuRef);
+  // An outside tap or Escape closes the menu; Escape puts focus back on the Answer button.
+  React.useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: Event) => {
+      const t = e.target as Node;
+      if (menuRef.current?.contains(t) || buttonRef.current?.contains(t)) return;
+      setOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      buttonRef.current?.focus();
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
   const choose = (m: NonNullable<typeof mode>) => {
     setOpen(false);
     setMode(m);
@@ -136,8 +158,16 @@ export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
       </Button>
       {open && (
         <div
+          ref={menuRef}
           role="menu"
-          className="absolute right-0 z-[300] mt-1 w-48 rounded border border-surface-border bg-white py-1 shadow-md"
+          style={{
+            position: "fixed",
+            right: place?.right,
+            ...(place?.up ? { bottom: place.bottom } : { top: place?.top }),
+            maxHeight: place?.max,
+            overflowY: "auto",
+          }}
+          className="z-[300] w-48 rounded border border-surface-border bg-white py-1 shadow-md"
         >
           <WriteButton variant="ghost" size="sm" role="menuitem" onClick={() => choose("pay")}>
             Received
@@ -173,6 +203,7 @@ export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
           invoiceNumber={target.invoiceNumber}
           outcome={mode}
           tenantDay={tenantDay}
+          anchorRef={buttonRef}
           onClose={() => {
             setMode(null);
             buttonRef.current?.focus();

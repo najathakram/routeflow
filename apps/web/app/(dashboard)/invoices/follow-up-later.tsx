@@ -21,6 +21,58 @@ const NO_DATE = "none";
 const PICK = "pick";
 const dayName = (d: string) => fmtCalendarDateWithWeekday(d, "short");
 
+interface Placement {
+  up: boolean;
+  max: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/**
+ * W-2355: keeps a floating box (the Answer menu, the hold sheet) fully on screen. The box is fixed to the viewport
+ * beside its anchor: it opens below when it fits, else above (whichever side has more room), is never taller than
+ * that room (the box scrolls inside), and hugs the anchor's right edge. Re-measured on resize, scroll and when
+ * `watch` changes (the sheet grows when a date picker appears). jsdom has no layout, so tests cannot prove position.
+ */
+export function useAnchoredPlacement(
+  active: boolean,
+  anchorRef: React.RefObject<HTMLElement | null>,
+  boxRef: React.RefObject<HTMLElement | null>,
+  watch?: unknown,
+): Placement | null {
+  const [place, setPlace] = React.useState<Placement | null>(null);
+  React.useLayoutEffect(() => {
+    if (!active) return;
+    const measure = () => {
+      const anchor = anchorRef.current;
+      const box = boxRef.current;
+      if (!anchor || !box) return;
+      const r = anchor.getBoundingClientRect();
+      const gap = 4;
+      const edge = 8;
+      const below = window.innerHeight - r.bottom - gap - edge;
+      const above = r.top - gap - edge;
+      const up = box.scrollHeight > below && above > below;
+      setPlace({
+        up,
+        max: Math.max(96, up ? above : below),
+        right: Math.max(edge, window.innerWidth - r.right),
+        top: r.bottom + gap,
+        bottom: window.innerHeight - r.top + gap,
+      });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    window.addEventListener("scroll", measure, true);
+    return () => {
+      window.removeEventListener("resize", measure);
+      window.removeEventListener("scroll", measure, true);
+    };
+  }, [active, anchorRef, boxRef, watch]);
+  return place;
+}
+
 /** A calendar day (YYYY-MM-DD) plus n days. */
 function addDays(day: string, n: number): string {
   const [y, m, d] = day.split("-").map(Number);
@@ -57,12 +109,15 @@ export function FollowUpLaterSheet({
   invoiceNumber,
   outcome,
   tenantDay,
+  anchorRef,
   onClose,
 }: {
   invoiceId: string;
   invoiceNumber: string | null;
   outcome: "REVIEW_LATER" | "NOT_RECEIVED";
   tenantDay: string | undefined;
+  /** The Answer button the sheet opens beside (from md up); below md the sheet is pinned to the screen's bottom. */
+  anchorRef?: React.RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
   const { toast } = useToast();
@@ -73,6 +128,9 @@ export function FollowUpLaterSheet({
   const [picked, setPicked] = React.useState("");
   const [note, setNote] = React.useState("");
   const headingRef = React.useRef<HTMLHeadingElement>(null);
+  const formRef = React.useRef<HTMLFormElement>(null);
+  const fallbackAnchor = React.useRef<HTMLElement>(null);
+  const place = useAnchoredPlacement(true, anchorRef ?? fallbackAnchor, formRef, choice);
   React.useEffect(() => headingRef.current?.focus(), []);
   const backOn =
     choice === NO_DATE
@@ -91,9 +149,20 @@ export function FollowUpLaterSheet({
   const title = later ? "Review this again on" : "Check again on";
   return (
     <form
+      ref={formRef}
       role="dialog"
       aria-labelledby={`later-title-${invoiceId}`}
-      className="absolute right-0 z-[200] mt-1 w-72 space-y-2 rounded border border-surface-border bg-white p-3 text-left text-sm text-navy shadow-md max-md:fixed max-md:inset-x-3 max-md:bottom-3 max-md:mt-0 max-md:w-auto"
+      style={
+        place
+          ? ({
+              "--a-right": `${place.right}px`,
+              "--a-top": place.up ? "auto" : `${place.top}px`,
+              "--a-bottom": place.up ? `${place.bottom}px` : "auto",
+              "--a-max": `${place.max}px`,
+            } as React.CSSProperties)
+          : undefined
+      }
+      className="z-[200] w-72 space-y-2 overflow-y-auto rounded border border-surface-border bg-white p-3 text-left text-sm text-navy shadow-md md:fixed md:bottom-[var(--a-bottom,auto)] md:right-[var(--a-right,0px)] md:top-[var(--a-top,auto)] md:max-h-[var(--a-max,none)] max-md:fixed max-md:inset-x-3 max-md:bottom-3 max-md:max-h-[calc(100dvh-1.5rem)] max-md:w-auto"
       onKeyDown={(e) => e.key === "Escape" && onClose()}
       onSubmit={(e) => {
         e.preventDefault();
