@@ -70,6 +70,11 @@ import { paymentRefusalCopy } from "@routeflow/types/payment-refusal-copy";
 export const PROMOTIONS_OFF_COPY =
   "Promotions are turned off for this business. Customers don't see them, and new orders don't use them. Past orders keep their promotion prices.";
 
+/** W-2427: the API's PO_BUSY_MESSAGE (cancel, a PO-linked bill); kept in step by hand, tested on both sides. */
+const PO_BUSY_SENTENCE =
+  "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
+const PO_BUSY_ONLY: Record<string, string> = { [PO_BUSY_SENTENCE]: PO_BUSY_SENTENCE };
+
 /** Daily-work refusals, by `body.code`. The sentences name the cause and the next step. */
 const CODE_COPY: Record<string, string> = {
   // Row 509: selling-restriction rule targets and edits (fixed copy; the guided cases are rendered in place).
@@ -600,9 +605,13 @@ const DUPLICATE_FIELD: Record<string, string> = {
 };
 
 /** A server sentence that is already product text, matched WHOLE against the two closed tables. */
-function sentenceForMessage(data: Record<string, unknown>): string | null {
+function sentenceForMessage(
+  data: Record<string, unknown>,
+  only?: Record<string, string>,
+): string | null {
   const message = data.message;
   if (typeof message !== "string") return null;
+  if (only) return Object.prototype.hasOwnProperty.call(only, message) ? only[message] : null;
   if (Object.prototype.hasOwnProperty.call(KNOWN_SERVER_SENTENCES, message))
     return KNOWN_SERVER_SENTENCES[message];
   if (Object.prototype.hasOwnProperty.call(KNOWN_REFUSAL_SENTENCES, message))
@@ -720,6 +729,12 @@ export function codedToastCopy(err: unknown): string | null {
   }
   if (Object.prototype.hasOwnProperty.call(CREDIT_NOTE_ERROR_COPY, code))
     return CREDIT_NOTE_ERROR_COPY[code as keyof typeof CREDIT_NOTE_ERROR_COPY];
+  // W-2427: the one server sentence that names what was busy (a purchase order), matched whole and only under this code.
+  // Any other LOCK_UNAVAILABLE text stays the fixed copy below.
+  if (code === API_ERROR_CODES.LOCK_UNAVAILABLE) {
+    const busy = sentenceForMessage(data, PO_BUSY_ONLY);
+    if (busy) return busy;
+  }
   if (Object.prototype.hasOwnProperty.call(CODE_COPY, code)) return CODE_COPY[code];
   return sentenceForMessage(data);
 }

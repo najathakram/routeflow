@@ -871,6 +871,7 @@ describe("SA-767 R6 - stock-writer transactions carry the 15 s budget and a boun
     "bulkSetCostBasis",
     "receivePurchaseOrder",
     "updatePurchaseOrder",
+    "cancelPurchaseOrder",
   ])("InventoryService.%s runs its transaction through stockTx inside retryStockTx", (name) => {
     expect(inv).toMatch(
       new RegExp(`retryStockTx\\("inventory\\.${name}", \\(\\) =>\\s+this\\.stockTx\\(`),

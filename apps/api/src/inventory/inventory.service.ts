@@ -130,7 +130,7 @@ import { BulkSetCostBasisDto } from "./dto/bulk-set-cost-basis.dto";
 import { RecomputeCostsDto } from "./dto/recompute-costs.dto";
 import { VariantAssignDto } from "./dto/variant-assign.dto";
 import { retryStockTx, stockTxRetryState } from "../common/tx-retry";
-import { withPoSendLock } from "./po-send-lock";
+import { PO_BUSY_MESSAGE, withPoSendLock } from "./po-send-lock";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import {
   advisoryXactLock,
@@ -3243,7 +3243,7 @@ export class InventoryService {
   }
 
   private async cancelPurchaseOrderLocked(id: string, tenantId: string) {
-    return this.stockTx(async (tx) => {
+    const cancelBody = async (tx: Prisma.TransactionClient) => {
       await this.lockPurchaseOrder(tx, id);
       const po = await tx.purchaseOrder.findUnique({
         where: { id },
@@ -3288,6 +3288,10 @@ export class InventoryService {
         data: { status: PurchaseOrderStatus.CANCELLED, cancelledAt: new Date() },
       });
       return { ...cancelled, supplierEmailed };
+    };
+    // W-2427: retried INSIDE the po-send lock (as updatePurchaseOrder is); lock order stays po-send, then the PO row.
+    return retryStockTx("inventory.cancelPurchaseOrder", () => this.stockTx(cancelBody), {
+      busyMessage: PO_BUSY_MESSAGE,
     });
   }
 

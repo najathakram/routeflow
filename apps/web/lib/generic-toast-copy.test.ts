@@ -1292,3 +1292,34 @@ describe("genericToastCopy: B1659 C2-8 Update from order codes", () => {
     expect(words).toBe("This invoice can't be updated from the order right now.");
   });
 });
+
+describe("genericToastCopy: W-2427 a busy purchase order says so plainly", () => {
+  const PO_BUSY =
+    "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
+  const GENERIC_BUSY = "This is busy right now. Try again in a moment.";
+
+  it("LOCK_UNAVAILABLE carrying exactly the purchase order sentence shows that sentence", () => {
+    expect(genericToastCopy(err(503, { code: "LOCK_UNAVAILABLE", message: PO_BUSY }))).toBe(
+      PO_BUSY,
+    );
+    expect(codedToastCopy(err(503, { code: "LOCK_UNAVAILABLE", message: PO_BUSY }))).toBe(PO_BUSY);
+  });
+
+  it("any other message under LOCK_UNAVAILABLE still shows the generic busy copy, never the server text", () => {
+    for (const message of [
+      RAW,
+      "Another stock change was in progress. Nothing was saved; please retry.",
+      PO_BUSY + " ",
+      PO_BUSY.toLowerCase(),
+    ]) {
+      expect(genericToastCopy(err(503, { code: "LOCK_UNAVAILABLE", message }))).toBe(GENERIC_BUSY);
+    }
+  });
+
+  it("the sentence under a different code is not shown", () => {
+    expect(genericToastCopy(err(503, { code: "SOMETHING_ELSE", message: PO_BUSY }))).not.toBe(
+      PO_BUSY,
+    );
+    expect(genericToastCopy(err(503, { message: PO_BUSY }))).not.toBe(PO_BUSY);
+  });
+});
