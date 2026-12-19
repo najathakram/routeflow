@@ -67,7 +67,7 @@
 - `apps/api/src/common/pdf-money.ts`: `fmtPdfMoney(n)`
 - `apps/api/src/common/pg-session.ts`: `APP_SESSION_TIME_ZONE_SQL`, `utcPoolConfig(config)`
 - `apps/api/src/common/pricing-rules-ready.ts`: `pricingRulesNotReady()`, `assertOrderUnitSwitchAllowed()`, `assertTierRulesAllowed(rules)`
-- `apps/api/src/common/prisma-unique.ts`: `interface UniqueViolationConstraints`, `uniqueViolationConstraints(e)`, `uniqueViolationOn(e, needle, opts)`, `describeUniqueViolation(e)`
+- `apps/api/src/common/prisma-unique.ts`: `interface UniqueViolationConstraints`, `uniqueViolationConstraints(e)`, `uniqueViolationOn(e, needle, opts)`, `describeUniqueViolation(e)`, `prismaFkConstraint(e)`
 - `apps/api/src/common/product-locks.ts`: `PRODUCT_LOCK_RANK_SQL`, `STOCK_LOCK_TIMEOUT`, `STOCK_TX_OPTIONS`, `setStockLockTimeout(tx)`, `lockProductsForStock(tx, tenantId, productIds)`
 - `apps/api/src/common/redacted-route.ts`: `GLOBAL_PREFIX`, `REDACTED_SEGMENT`, `interface RouteRequestLike`, `matchedTemplateParts(req)`, `rawPath(req)`, `redactPath(path)`, `redactedRoute(req)`, `pathForTag(req)`
 - `apps/api/src/common/redis-throttler.storage.ts`: `RedisThrottlerStorage{onModuleDestroy(), increment(key, ttl, limit, blockDuration, throttlerName)}`
