@@ -6,7 +6,7 @@
 - api `apps/api/src/app-links/` (2 files)
 - api `apps/api/src/authorizations/` (13 files)
 - api `apps/api/src/catalog-copy/` (5 files)
-- api `apps/api/src/collections/` (14 files)
+- api `apps/api/src/collections/` (15 files)
 - api `apps/api/src/credit-notes/` (22 files)
 - api `apps/api/src/demo-booking/` (7 files)
 - api `apps/api/src/documents/` (9 files)
