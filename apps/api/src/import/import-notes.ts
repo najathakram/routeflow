@@ -87,12 +87,12 @@ export const boxCostDividedNote = (
   piece: number,
 ): ImportNote => ({
   text: `Cost per box ${cell} was divided by ${whose} Units Per Box (${n}): ${piece} per piece.`,
-  next: "Check the cost in this preview before you import.",
+  next: "If that per-piece cost is wrong, correct Cost per box or Units Per Box in the file and import again.",
 });
 
 export const boxCostSavedAsNote = (cell: string, piece: number, shows: number): ImportNote => ({
   text: `Cost per box ${cell} is saved as ${piece} per piece, which shows as ${money(shows)} per box.`,
-  next: "Check that figure in this preview before you import.",
+  next: "If that box figure is wrong, correct Cost per box or Units Per Box in the file and import again.",
 });
 
 // --- products import rows (import.service.ts) ---
@@ -122,10 +122,29 @@ export const familyNotRemovedNote = (name: string): ImportNote => ({
   next: "Remove it in the product editor.",
 });
 
-export const readOnlyColumnsNote = (text: string): ImportNote => ({
-  text,
-  next: "Change them where each one is listed, not in this file.",
-});
+/** Where a read-only export column can be changed: the product editor, the inventory import, or nowhere (RouteFlow works it out). */
+export type ReadOnlyHome = "editor" | "inventory" | "worked-out";
+
+const joinList = (xs: readonly string[]) =>
+  xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+
+export function readOnlyColumnsNote(
+  columns: readonly string[],
+  byHome: Readonly<Record<ReadOnlyHome, readonly string[]>>,
+): ImportNote {
+  const uses = [
+    byHome.editor.length > 0 && `the product editor for ${joinList(byHome.editor)}`,
+    byHome.inventory.length > 0 && `the inventory import for ${joinList(byHome.inventory)}`,
+  ].filter((u): u is string => !!u);
+  const rest = byHome["worked-out"].length > 0 ? " RouteFlow works out the rest." : "";
+  return {
+    text: `These export columns are ignored on import: ${columns.join(", ")}.`,
+    next:
+      uses.length > 0
+        ? `To change one, use ${uses.join(", and ")}.${rest}`
+        : "Nothing to change: RouteFlow works these out.",
+  };
+}
 
 export const packCostAbovePieceCountNote = (n: number): ImportNote => ({
   text: `${n} ${n === 1 ? "product has a cost" : "products have a cost"} above the price per piece.`,
@@ -140,12 +159,12 @@ export const tobaccoExpiredNote = (date: string): ImportNote => ({
 });
 
 export const consentNotRecordedNote: ImportNote = {
-  text: "Consent evidence could not be recorded, so consent is unchanged.",
-  next: "Import this row again to record it.",
+  text: "The SMS Consent and WhatsApp Consent changes could not be saved, so consent is unchanged.",
+  next: "Import this row again to save them.",
 };
 
 export const commercialNotSavedNote = (reason: string): ImportNote => ({
-  text: `Commercial columns not saved (${reason}).`,
+  text: `Payment Terms, Pricing Tier, Credit Limit and the other account columns were not saved (${reason}).`,
   next: "Import this row again to apply them.",
 });
 

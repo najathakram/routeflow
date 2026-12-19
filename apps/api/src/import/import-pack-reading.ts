@@ -15,8 +15,6 @@ export const IMPORT_PACK_READING: PackReading = "piece";
 export const PACK_COST_ABOVE_PIECE_WARNING = noteLine(PACK_COST_ABOVE_PIECE_NOTE);
 
 /** SA-961 R1: the one count the dry run adds, at the top of the warnings so it reads before a long list. */
-
-/** SA-961 R1: the one count the dry run adds, at the top of the warnings so it reads before a long list. */
 export const packCostAbovePieceCount = (n: number) => noteLine(packCostAbovePieceCountNote(n));
 
 /** `changes` plus the import's pack reading whenever the row writes a pack size; otherwise `changes` as is. */

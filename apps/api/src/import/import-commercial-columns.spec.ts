@@ -298,7 +298,9 @@ describe("ImportService — commercial columns (B858/B859)", () => {
     expect(customers.update).toHaveBeenCalledTimes(1);
     expect(customers.update.mock.calls[0]?.[1]).toMatchObject({ taxId: "12-3456789" });
     expect((result as any).warnings).toEqual(
-      expect.arrayContaining([expect.stringMatching(/Consent evidence could not be recorded/)]),
+      expect.arrayContaining([
+        expect.stringMatching(/SMS Consent and WhatsApp Consent changes could not be saved/),
+      ]),
     );
     // The row itself is still reported as an update (taxId landed) — not silently dropped.
     expect(result.rows[0]).toMatchObject({ action: "update" });
@@ -383,11 +385,11 @@ describe("ImportService — commercial columns (B858/B859)", () => {
       expect(result.errors).toEqual(["Acme Supply (update): import failed"]);
       expect(result.rows[0]).toMatchObject({ action: "update" });
       expect(result.rows[0].warnings?.[0]).toMatch(
-        /Commercial columns not saved \(import failed\)/,
+        /Payment Terms, Pricing Tier, Credit Limit and the other account columns were not saved \(import failed\)/,
       );
       expect(result.warnings).toEqual(
         expect.arrayContaining([
-          expect.stringMatching(/^Row 1 \(Acme Supply\): Commercial columns/),
+          expect.stringMatching(/^Row 1 \(Acme Supply\): Payment Terms, Pricing Tier/),
         ]),
       );
     });
@@ -426,7 +428,7 @@ describe("ImportService — commercial columns (B858/B859)", () => {
       expect(result.created).toBe(1);
       expect(result.skipped).toBe(0);
       expect(result.rows[0]).toMatchObject({ action: "create" });
-      expect(result.rows[0].warnings?.[0]).toMatch(/Commercial columns not saved/);
+      expect(result.rows[0].warnings?.[0]).toMatch(/other account columns were not saved/);
       expect(customers.maybeStartCustomerGrace).toHaveBeenCalledTimes(1);
     });
 

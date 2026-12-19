@@ -2655,9 +2655,9 @@ export class ImportService {
     const rowPlans: ImportRowPlan[] = [];
     const skippedRows: { row: number; label: string; reason: string }[] = [];
     // B1567 PR-3 (Q5-O2): the export's read-only columns are named once, never as unknown.
-    const { unknownColumns, readOnlyWarning } = splitReadOnlyColumns(resolved.unknownColumns);
+    const { unknownColumns, readOnlyNote } = splitReadOnlyColumns(resolved.unknownColumns);
     const sink = IN.newNoteSink();
-    if (readOnlyWarning) IN.addNote(sink, IN.readOnlyColumnsNote(readOnlyWarning));
+    if (readOnlyNote) IN.addNote(sink, readOnlyNote);
     const priceAnchored = isPackAnchoredPrice(resolved.byField.pricePerUnit);
     let packCostAbovePiece = 0;
 

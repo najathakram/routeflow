@@ -134,7 +134,7 @@ describe("products import: Cost per box column (W-2407)", () => {
       changes: { standardCost: { from: 4, to: 4.95 } },
     });
     expect(out.rows[0].warnings).toEqual([
-      "Cost per box 24.75 was divided by this product's Units Per Box (5): 4.95 per piece. Check the cost in this preview before you import.",
+      "Cost per box 24.75 was divided by this product's Units Per Box (5): 4.95 per piece. If that per-piece cost is wrong, correct Cost per box or Units Per Box in the file and import again.",
     ]);
   });
 
@@ -242,7 +242,7 @@ describe("products import: Cost per box column (W-2407)", () => {
         changes: { standardCost: { from: null, to: 4.95 } },
       });
       expect(out.rows[0].warnings).toContain(
-        "Cost per box 24.75 was divided by the family's Units Per Box (5): 4.95 per piece. Check the cost in this preview before you import.",
+        "Cost per box 24.75 was divided by the family's Units Per Box (5): 4.95 per piece. If that per-piece cost is wrong, correct Cost per box or Units Per Box in the file and import again.",
       );
     });
 
@@ -301,7 +301,7 @@ describe("products import: Cost per box column (W-2407)", () => {
       changes: { standardCost: { from: null, to: 0.0008 } },
     });
     expect(out.rows[0].warnings).toEqual([
-      "Cost per box 0.84 is saved as 0.0008 per piece, which shows as 0.80 per box. Check that figure in this preview before you import.",
+      "Cost per box 0.84 is saved as 0.0008 per piece, which shows as 0.80 per box. If that box figure is wrong, correct Cost per box or Units Per Box in the file and import again.",
     ]);
     expect(out.rows[1].warnings).toBeUndefined();
   });
