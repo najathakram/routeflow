@@ -185,7 +185,8 @@ describe("useScanCodeHandler - connectivity + quiet", () => {
     await expect(result.current.current("222")).resolves.toMatchObject({
       kind: "error",
       offline: false,
-      message: "Something went wrong on our side. Please try again.",
+      message:
+        "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
     });
   });
 

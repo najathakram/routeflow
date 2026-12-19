@@ -20,7 +20,7 @@ import {
   pickupCompleteErrorCopy,
 } from "./counter-sale";
 import { refundErrorMessage } from "./credit-note-error-copy";
-import { codedToastCopy, genericToastCopy } from "./generic-toast-copy";
+import { CONFLICT_COPY, codedToastCopy, genericToastCopy } from "./generic-toast-copy";
 import { handleMutationError } from "./mutation-error-toast";
 import { REFUND_COPY, refundErrorKind } from "../app/(dashboard)/returns/_components/refund-copy";
 import { apiClient } from "./api-client";
@@ -46,8 +46,7 @@ const refusal = (code: string, status = 409) => ({
 });
 const COUNTER = refusal(API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED);
 const PAYMENT_DATE = refusal(API_ERROR_CODES.DAY_CLOSED_FOR_PAYMENT_DATE);
-const GENERIC_CONFLICT =
-  "That conflicts with something that already exists or is in use. Check it and try again.";
+const GENERIC_CONFLICT = CONFLICT_COPY;
 
 /** [surface, how it reaches the copy, refusal, expected sentence] */
 const SURFACES: ReadonlyArray<readonly [string, (e: unknown) => string, unknown, string]> = [
@@ -120,7 +119,7 @@ describe("every surface that can receive an end-of-day close refusal shows fixed
     expect(copy).toBe(expected);
     expect(copy).not.toContain("RAW SERVER TEXT");
     expect(copy).not.toBe(GENERIC_CONFLICT);
-    expect(copy).not.toMatch(/conflicts with something/i);
+    expect(copy).not.toMatch(/clashes with something/i);
   });
 
   it("the sentences are the ones the helpers export (no drift between a constant and its use)", () => {
