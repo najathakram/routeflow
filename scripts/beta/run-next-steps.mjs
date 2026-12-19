@@ -46,3 +46,11 @@ export const serialBuildCommands = (value, log = console.error) => {
     ["scripts/local-env.mjs", "--build-sha", "--", `docker compose --profile app build ${svc}`],
   ]);
 };
+
+// The judge is `claude`, which is the npm shim claude.cmd on Windows; Node refuses a .cmd without a shell.
+// Fixed tokens only (the prompt goes on stdin), so the shell cannot mangle them. gh and git never use this.
+export const judgeCommand = (platform, model) => ({
+  cmd: "claude",
+  args: ["-p", "--model", model, "--allowedTools", "Read"],
+  shell: platform === "win32",
+});

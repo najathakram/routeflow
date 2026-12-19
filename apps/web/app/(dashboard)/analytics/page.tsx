@@ -28,6 +28,7 @@ import { useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { apiClient } from "@/lib/api-client";
 import { useFleetAccess } from "@/lib/api/addons";
+import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 import { formatMoney } from "@/lib/format";
 import { AnalyticsCsvButton as Csv } from "./_components/AnalyticsCsvButton";
 import { FindInsightsLink } from "@/components/insights/FindInsightsLink";
@@ -289,6 +290,9 @@ function AnalyticsTable<T extends { id: string }>({
 
 function RevenueTab({ from, to }: { from: string; to: string }) {
   const { toast } = useToast();
+  // W-2234: margin needs cost permission. Without it nothing is requested (the server refuses) and nothing is shown.
+  const { denied, pending } = useDeniedGroupsState();
+  const noCost = denied.includes("PRICING");
 
   const [revenueTrend, setRevenueTrend] = React.useState<RevenuePeriod[]>([]);
   const [revenueTrendLoading, setRevenueTrendLoading] = React.useState(true);
@@ -333,13 +337,14 @@ function RevenueTab({ from, to }: { from: string; to: string }) {
   }, [from, to]);
 
   React.useEffect(() => {
+    if (pending || noCost) return;
     setGrossMarginLoading(true);
     apiClient
       .get("/analytics/gross-margin", { params: { from, to } })
       .then((r) => setGrossMargin(r.data as GrossMarginData))
       .catch(() => setGrossMargin(null))
       .finally(() => setGrossMarginLoading(false));
-  }, [from, to]);
+  }, [from, to, pending, noCost]);
 
   React.useEffect(() => {
     setSalesByCategoryLoading(true);
@@ -408,17 +413,19 @@ function RevenueTab({ from, to }: { from: string; to: string }) {
               value={dsoLoading ? "—" : dso !== null ? dso.dso.toFixed(1) : "—"}
               icon={<Clock className="h-5 w-5" />}
             />
-            <StatCard
-              label="Gross margin"
-              value={
-                grossMarginLoading
-                  ? "—"
-                  : grossMargin !== null
-                    ? pct(grossMargin.grossMarginPct)
-                    : "—"
-              }
-              icon={<Percent className="h-5 w-5" />}
-            />
+            {!noCost && (
+              <StatCard
+                label="Gross margin"
+                value={
+                  grossMarginLoading
+                    ? "—"
+                    : grossMargin !== null
+                      ? pct(grossMargin.grossMarginPct)
+                      : "—"
+                }
+                icon={<Percent className="h-5 w-5" />}
+              />
+            )}
           </>
         )}
       </div>
@@ -476,54 +483,56 @@ function RevenueTab({ from, to }: { from: string; to: string }) {
 
       {/* Gross Margin detail + Sales by Category */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <Card title="Gross margin breakdown">
-          <Csv
-            slug="gross-margin"
-            data={grossMargin}
-            loading={grossMarginLoading}
-            from={from}
-            to={to}
-          />
-          {grossMarginLoading ? (
-            <div className="space-y-3">
-              <SkeletonLine />
-              <SkeletonLine w="3/4" />
-              <SkeletonLine w="1/2" />
-            </div>
-          ) : grossMargin ? (
-            <dl className="space-y-3 text-sm">
-              <div className="flex items-center justify-between rounded-lg bg-surface-raised px-4 py-3">
-                <dt className="text-navy/70">Revenue</dt>
-                <dd className="font-semibold text-navy">{usd(grossMargin.revenue)}</dd>
+        {!noCost && (
+          <Card title="Gross margin breakdown">
+            <Csv
+              slug="gross-margin"
+              data={grossMargin}
+              loading={grossMarginLoading}
+              from={from}
+              to={to}
+            />
+            {grossMarginLoading ? (
+              <div className="space-y-3">
+                <SkeletonLine />
+                <SkeletonLine w="3/4" />
+                <SkeletonLine w="1/2" />
               </div>
-              <div className="flex items-center justify-between rounded-lg bg-surface-raised px-4 py-3">
-                <dt className="text-navy/70">COGS</dt>
-                <dd className="font-semibold text-danger">{usd(grossMargin.cogs)}</dd>
-              </div>
-              {grossMargin.landedCostTrueUp ? (
-                <div className="flex items-center justify-between px-4 text-xs text-navy/60">
-                  <dt>Freight, duty and fees on goods already sold</dt>
-                  <dd>of which {usd(grossMargin.landedCostTrueUp)}</dd>
+            ) : grossMargin ? (
+              <dl className="space-y-3 text-sm">
+                <div className="flex items-center justify-between rounded-lg bg-surface-raised px-4 py-3">
+                  <dt className="text-navy/70">Revenue</dt>
+                  <dd className="font-semibold text-navy">{usd(grossMargin.revenue)}</dd>
                 </div>
-              ) : null}
-              <div className="flex items-center justify-between rounded-lg bg-surface-raised px-4 py-3">
-                <dt className="text-navy/70">Gross Profit</dt>
-                <dd className="font-semibold text-success">{usd(grossMargin.grossProfit)}</dd>
-              </div>
-              <div className="flex items-center justify-between rounded-lg bg-brand-50 px-4 py-3">
-                <dt className="font-semibold text-navy">Gross margin %</dt>
-                <dd className="text-lg font-bold text-brand-600">
-                  {pct(grossMargin.grossMarginPct)}
-                </dd>
-              </div>
-              <p className="pt-1 text-[11px] text-navy/50">
-                COGS is estimated from each product&apos;s average cost at the time of sale.
-              </p>
-            </dl>
-          ) : (
-            <p className="text-sm text-navy/70">No margin data available</p>
-          )}
-        </Card>
+                <div className="flex items-center justify-between rounded-lg bg-surface-raised px-4 py-3">
+                  <dt className="text-navy/70">COGS</dt>
+                  <dd className="font-semibold text-danger">{usd(grossMargin.cogs)}</dd>
+                </div>
+                {grossMargin.landedCostTrueUp ? (
+                  <div className="flex items-center justify-between px-4 text-xs text-navy/60">
+                    <dt>Freight, duty and fees on goods already sold</dt>
+                    <dd>of which {usd(grossMargin.landedCostTrueUp)}</dd>
+                  </div>
+                ) : null}
+                <div className="flex items-center justify-between rounded-lg bg-surface-raised px-4 py-3">
+                  <dt className="text-navy/70">Gross Profit</dt>
+                  <dd className="font-semibold text-success">{usd(grossMargin.grossProfit)}</dd>
+                </div>
+                <div className="flex items-center justify-between rounded-lg bg-brand-50 px-4 py-3">
+                  <dt className="font-semibold text-navy">Gross margin %</dt>
+                  <dd className="text-lg font-bold text-brand-600">
+                    {pct(grossMargin.grossMarginPct)}
+                  </dd>
+                </div>
+                <p className="pt-1 text-[11px] text-navy/50">
+                  COGS is estimated from each product&apos;s average cost at the time of sale.
+                </p>
+              </dl>
+            ) : (
+              <p className="text-sm text-navy/70">No margin data available</p>
+            )}
+          </Card>
+        )}
 
         <Card title="Sales by category">
           <Csv
@@ -599,6 +608,8 @@ function ProductsInventoryTab({ from, to }: { from: string; to: string }) {
   const [deadStock, setDeadStock] = React.useState<DeadStock[]>([]);
   const [deadStockLoading, setDeadStockLoading] = React.useState(true);
 
+  const { denied, pending } = useDeniedGroupsState();
+  const noCost = denied.includes("PRICING");
   const [marginAlerts, setMarginAlerts] = React.useState<MarginAlert[]>([]);
   const [marginAlertsLoading, setMarginAlertsLoading] = React.useState(true);
 
@@ -633,13 +644,14 @@ function ProductsInventoryTab({ from, to }: { from: string; to: string }) {
   // Margin alerts are current-state (today's price vs today's cost) — the API
   // takes no from/to, so don't send or refetch on range changes (B40).
   React.useEffect(() => {
+    if (pending || noCost) return;
     setMarginAlertsLoading(true);
     apiClient
       .get("/analytics/inventory/margin-alerts")
       .then((r) => setMarginAlerts(r.data))
       .catch(() => setMarginAlerts([]))
       .finally(() => setMarginAlertsLoading(false));
-  }, []);
+  }, [pending, noCost]);
 
   const topProductColumns: Column<TopProduct>[] = [
     {
@@ -848,24 +860,26 @@ function ProductsInventoryTab({ from, to }: { from: string; to: string }) {
       </Card>
 
       {/* Margin Alerts */}
-      <Card title="Margin alerts">
-        <Csv
-          slug="margin-alerts"
-          data={marginAlerts}
-          loading={marginAlertsLoading}
-          from={from}
-          to={to}
-        />
-        <p className="mb-4 text-xs text-navy/60">
-          Based on current prices and costs — not affected by the date range.
-        </p>
-        <AnalyticsTable
-          columns={marginAlertColumns}
-          data={marginAlerts}
-          isLoading={marginAlertsLoading}
-          emptyText="All products are within healthy margin thresholds"
-        />
-      </Card>
+      {!noCost && (
+        <Card title="Margin alerts">
+          <Csv
+            slug="margin-alerts"
+            data={marginAlerts}
+            loading={marginAlertsLoading}
+            from={from}
+            to={to}
+          />
+          <p className="mb-4 text-xs text-navy/60">
+            Based on current prices and costs — not affected by the date range.
+          </p>
+          <AnalyticsTable
+            columns={marginAlertColumns}
+            data={marginAlerts}
+            isLoading={marginAlertsLoading}
+            emptyText="All products are within healthy margin thresholds"
+          />
+        </Card>
+      )}
     </div>
   );
 }

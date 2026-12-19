@@ -340,6 +340,9 @@ export async function cleanupFoldTenants(raw: PrismaClient, tenantIds: string[])
   await raw.productUnit.deleteMany(where).catch(swallow);
   await raw.product.deleteMany(where).catch(swallow);
   await raw.trackedCategory.deleteMany(where).catch(swallow);
+  // W-2375: the tenant is wiped (customers too), so its collections rows go first (RESTRICT FKs).
+  await raw.collectionEntry.deleteMany(where).catch(swallow);
+  await raw.customerCollectionState.deleteMany(where).catch(swallow);
   await raw.customer.deleteMany(where).catch(swallow);
   await raw.systemConfig.deleteMany(where).catch(swallow);
   await raw.tenantConfig.deleteMany(where).catch(swallow);

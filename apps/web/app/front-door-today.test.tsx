@@ -1,6 +1,6 @@
-// SA-1253 T4 and T5: with the site overlay in place, everything that is not a site page still shows
-// today's name, marks and host (the app, the front door, the 404, Terms and Privacy), and the ten
-// site pages show the new ones. The names are typed on purpose: this pins which surface is which.
+// SA-1253 T4 and T5: the app, the front door, the 404, Terms and Privacy show today's name, marks and
+// host. The site overlay was lifted on 2026-12-18 (owner: back to RouteFlow), so the ten site pages show
+// the same name and the RouteFlow mark. The names are typed on purpose: this pins which surface is which.
 // loadBrand() is NOT mocked here; this reads the real brand.json.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -43,7 +43,7 @@ describe("T4: the app and the front door keep today's name, marks and host", () 
   });
 });
 
-describe("T5: Terms and Privacy keep today's name and domain; the site pages wear the new ones", () => {
+describe("T5: Terms, Privacy and the site pages all carry the RouteFlow name and domain", () => {
   it.each([
     ["Terms", TermsPage],
     ["Privacy", PrivacyPage],
@@ -54,10 +54,14 @@ describe("T5: Terms and Privacy keep today's name and domain; the site pages wea
     expect(html).not.toMatch(NEW);
   });
 
-  it.each([...STATIC_SITE_PAGE_NAMES])("%s shows the new name and the new marks", (page) => {
-    const html = readServedSitePage(page, { websiteId: undefined });
-    expect(html).toContain("Rovio");
-    expect(html).toMatch(/\/site\/img\/brand\/(?:favicon-32\.png|symbol\.svg)/);
-    expect(html).not.toContain("routeflow-mark");
-  });
+  it.each([...STATIC_SITE_PAGE_NAMES])(
+    "%s shows the RouteFlow name and the RouteFlow mark (owner 2026-12-18)",
+    (page) => {
+      const html = readServedSitePage(page, { websiteId: undefined });
+      expect(html).toContain(TODAY);
+      expect(html).toContain("routeflow-mark");
+      expect(html).not.toMatch(NEW);
+      expect(html).not.toContain("/site/img/brand/");
+    },
+  );
 });

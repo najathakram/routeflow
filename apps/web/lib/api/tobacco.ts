@@ -45,7 +45,8 @@ export interface TobaccoPurchase {
   reference: string | null;
   quantity: number;
   unitCost: number | null;
-  value: number;
+  /** null when the caller may not see cost (the panel shows a dash). */
+  value: number | null;
 }
 
 export interface TobaccoSale {
@@ -80,12 +81,13 @@ export interface TobaccoReport {
   periodMonth: number;
   status: "GENERATED" | "FAILED";
   totalQtyPurchased: number;
-  totalPurchaseValue: number;
+  /** null when the caller may not see cost (the panel shows a dash). */
+  totalPurchaseValue: number | null;
   totalQtySold: number;
   totalSalesValue: number;
   totalTaxCollected: number;
   endingStockQty: number;
-  endingStockValue: number;
+  endingStockValue: number | null;
   generatedAt: string;
   generatedById: string | null;
   generationCount: number;

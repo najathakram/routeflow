@@ -260,3 +260,35 @@ export function voidDateOf(p: {
     throw new RangeError(`voidDateOf: "${String(d)}" is not a date`);
   return date;
 }
+
+/**
+ * W-1491 P3 (D9): one customer's advances spread over their open invoices. A thin composer with no order or split
+ * rule of its own: `planAllocation` runs once per source, in the order given, each target's balance being the cents
+ * left after the earlier sources. `seenBalance` is the target's balance when that source's row is applied.
+ */
+export interface SourcePlanRow {
+  id: string;
+  amount: number;
+  seenBalance: number;
+}
+export function planAllocationForSources(
+  sources: ReadonlyArray<{ id: string; amount: number }>,
+  targets: readonly AllocationTarget[],
+): { ok: true; sources: { id: string; rows: SourcePlanRow[] }[] } | AllocationRefusal {
+  let left = targets.map((t) => ({ ...t }));
+  const out: { id: string; rows: SourcePlanRow[] }[] = [];
+  for (const s of sources) {
+    const plan = planAllocation({ total: s.amount, targets: left, fillRest: true });
+    if (!plan.ok) return plan;
+    const seen = new Map(left.map((t) => [t.id, t.balance]));
+    out.push({
+      id: s.id,
+      rows: plan.rows.map((r) => ({ id: r.id, amount: r.amount, seenBalance: seen.get(r.id)! })),
+    });
+    left = left.map((t) => {
+      const placed = plan.rows.find((r) => r.id === t.id)?.amount ?? 0;
+      return { ...t, balance: roundMoney(t.balance - placed) };
+    });
+  }
+  return { ok: true, sources: out };
+}

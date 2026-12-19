@@ -11,6 +11,7 @@ import type {
   ChargeRow,
   ProductCountRequest,
   ProductCountResult,
+  PurchaseOrderChargeBasisValue,
   PurchaseOrderLineNoteInput,
   PurchaseOrderPdfResponse,
   RecomputeCostsResult,
@@ -256,8 +257,11 @@ export function useAddPoCharge() {
       id: string;
       amount: number;
       taxAmount?: number;
-      basis?: "VALUE" | "QUANTITY";
+      basis?: PurchaseOrderChargeBasisValue;
       label?: string;
+      /** W-1483 B1: with a bill the charge is an ACTUAL one; MANUAL carries `lines`. */
+      vendorBillId?: string;
+      lines?: { purchaseOrderItemId: string; amount: number }[];
       idempotencyKey: string;
     }): Promise<ChargeRow> =>
       apiClient
@@ -266,8 +270,10 @@ export function useAddPoCharge() {
         })
         .then((r) => r.data),
     // Settled, not only success: a committed add whose reply was lost must still show in the list.
-    onSettled: (_d, _e, v) =>
-      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] }),
+    onSettled: (_d, _e, v) => {
+      void qc.invalidateQueries({ queryKey: ["vendor-bills"] }); // W-1483 B1: a used bill leaves the picker
+      return qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] });
+    },
   });
 }
 

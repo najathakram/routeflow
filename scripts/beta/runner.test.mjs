@@ -266,6 +266,16 @@ test("W-1816: login pastdue signs in to e2e-pastdue; a row without it stays on t
   assert.deepEqual(typed.slice(3), ["e2e-routeflow", "e2e-routeflow", "e2e-routeflow"]);
   assert.deepEqual(headers, typed);
 });
+test("W-2423: login carrierOnly signs in to e2e-carrier; a row without it stays on the default workspace", async () => {
+  const { r, typed, headers } = await loginRun([
+    { name: "co", path: "/orders/new", steps: [], login: "carrierOnly" },
+    { name: "plain", path: "/dashboard", steps: [] },
+  ]);
+  assert.equal(r.failed, 0);
+  assert.deepEqual(typed.slice(0, 3), ["e2e-carrier", "e2e-carrier", "e2e-carrier"]);
+  assert.deepEqual(typed.slice(3), ["e2e-routeflow", "e2e-routeflow", "e2e-routeflow"]);
+  assert.deepEqual(headers, typed);
+});
 test("W-1816: an unknown login is refused before the browser starts", async () => {
   await assert.rejects(
     loginRun([{ name: "x", path: "/x", steps: [], login: "acme-live" }]),

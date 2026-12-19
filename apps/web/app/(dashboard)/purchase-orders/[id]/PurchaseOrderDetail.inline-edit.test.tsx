@@ -10,6 +10,7 @@ import { buildUpdateItems, toEditLine } from "../../inventory/_components/purcha
 
 const toast = jest.fn();
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+jest.mock("./LandedCharges", () => ({ LandedCharges: () => null }));
 jest.mock("@routeflow/ui/web", () => {
   const actual = jest.requireActual("@routeflow/ui/web");
   return { ...actual, useToast: () => ({ toast }) };

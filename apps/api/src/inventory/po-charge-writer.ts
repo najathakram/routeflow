@@ -78,6 +78,9 @@ export function toChargeRow(r: Record<string, unknown>): ChargeRow {
     poId: String(r.poId),
     kind: r.kind === "ACTUAL" ? "ACTUAL" : "ESTIMATE",
     vendorBillId: (r.vendorBillId as string | null) ?? null,
+    // Only the PO read includes the bill; every other caller of this mapper reads null.
+    vendorBillNumber:
+      (r.vendorBill as { billNumber?: string } | null | undefined)?.billNumber ?? null,
     basis: String(r.basis),
     label: (r.label as string | null) ?? null,
     amount: num(r.amount),

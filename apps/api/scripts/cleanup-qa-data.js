@@ -127,6 +127,14 @@ async function cleanupFromManifest(filePath) {
     await prisma.invoiceWriteOffEvent.deleteMany({
       where: { invoice: { orderId: { in: manifest.orders } } },
     });
+    // W-2375: an invoice goes -> detach its collections entries (the log stays on the customer), drop its follow-up state.
+    await prisma.collectionEntry.updateMany({
+      where: { invoice: { orderId: { in: manifest.orders } } },
+      data: { invoiceId: null },
+    });
+    await prisma.invoiceFollowUpState.deleteMany({
+      where: { invoice: { orderId: { in: manifest.orders } } },
+    });
     const inv = await prisma.invoice.deleteMany({ where: { orderId: { in: manifest.orders } } });
     totalDeleted += inv.count;
     console.log(`   ✓ Deleted ${inv.count} invoices`);
@@ -172,6 +180,9 @@ async function cleanupFromManifest(filePath) {
   // Customers
   if (manifest.customers?.length) {
     const customerIds = manifest.customers.map((c) => c.customerId || c);
+    // W-2375: a customer goes -> remove its collections entries and state (RESTRICT FKs).
+    await prisma.collectionEntry.deleteMany({ where: { customerId: { in: customerIds } } });
+    await prisma.customerCollectionState.deleteMany({ where: { customerId: { in: customerIds } } });
     const c = await prisma.customer.deleteMany({ where: { id: { in: customerIds } } });
     totalDeleted += c.count;
     console.log(`   ✓ Deleted ${c.count} customers`);

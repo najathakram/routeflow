@@ -2294,15 +2294,20 @@ function FinanceReportsContent() {
   // W-2005: supplier money opens with Finance or Pricing (the route's rule), not Reports. Admins are never denied.
   const { denied } = useDeniedGroupsState();
   const apAgingOk = !(denied.includes("FINANCE") && denied.includes("PRICING"));
+  // W-2234: profit & loss is made of cost figures; the server refuses it without Pricing.
+  const plOk = !denied.includes("PRICING");
   const reportGroups = React.useMemo(
     () =>
       REPORT_GROUPS.map((g) => ({
         ...g,
         reports: g.reports.filter(
-          (r) => (fleet || r.id !== "sales-by-driver") && (apAgingOk || r.id !== "ap-aging"),
+          (r) =>
+            (fleet || r.id !== "sales-by-driver") &&
+            (apAgingOk || r.id !== "ap-aging") &&
+            (plOk || r.id !== "profit-loss"),
         ),
       })),
-    [fleet, apAgingOk],
+    [fleet, apAgingOk, plOk],
   );
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -2310,7 +2315,8 @@ function FinanceReportsContent() {
   // A fleet-off account that opens the Sales by Driver report by direct URL gets the default report.
   const activeReport =
     (!fleet && requestedReport === "sales-by-driver") ||
-    (!apAgingOk && requestedReport === "ap-aging")
+    (!apAgingOk && requestedReport === "ap-aging") ||
+    (!plOk && requestedReport === "profit-loss")
       ? "sales-by-customer"
       : requestedReport;
   React.useEffect(() => {

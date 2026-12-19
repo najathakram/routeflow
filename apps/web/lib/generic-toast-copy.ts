@@ -414,6 +414,17 @@ const CODE_COPY: Record<string, string> = {
     "The credit this payment left was used on too many invoices to undo in one step. Remove it from some of those invoices first.",
   [API_ERROR_CODES.ADVANCE_BALANCE_CHANGED]:
     "The customer's credit changed while you were working. Refresh the page and try again.",
+  // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
+  [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
+    "A contact was just logged for this customer. Refresh the page and merge again.",
+  // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
+  [API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED]:
+    "This invoice's balance changed while you were working. The page was refreshed. Check it, then try again.",
+  // W-1491 P3: Apply advance refused whole; the amount no longer fits the invoice, or the invoice is in dispute.
+  [API_ERROR_CODES.ADVANCE_APPLY_SHORT]:
+    "This invoice has less left to pay than this amount, so nothing was applied. Lower the amount or pick another invoice.",
+  [API_ERROR_CODES.MATCH_INVOICE_DISPUTED]:
+    "This invoice is in dispute, so nothing was applied. Pick another invoice, or resolve it under Invoices > Follow up > Disputed.",
   [API_ERROR_CODES.WALLET_LOCK_BUSY]:
     "Another change to this customer's credit is in progress. Try again in a moment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.
@@ -443,24 +454,35 @@ const KNOWN_REFUSAL_SENTENCES: Record<string, string> = {
     "This invoice came from an order, so it can't be duplicated. Create a new invoice or issue a credit note instead.",
 };
 
+/** W-2410: CODE_COPY as the coverage test reads it (read-only; the sentences stay here, one per code). */
+export const CODED_COPY: Readonly<Record<string, string>> = CODE_COPY;
+export const CODED_COPY_CODES: readonly string[] = Object.keys(CODE_COPY).sort();
+
 const PLAN_COPY = "This isn't included in your current plan.";
 // SA-776: the owner's sentence, verbatim (shared with mobile); the reason line needs the subscription read.
 const READ_ONLY_COPY = READ_ONLY_SENTENCE;
-const GENERIC_COPY = "Something went wrong. Please try again.";
+// W-2410 (message standard, .claude/MESSAGE-STANDARD.md): the fallback for a refusal with no code says what happened,
+// whether it was saved, and what to do. A single store has no separate admin, so the 403 does not name one.
+const GENERIC_COPY =
+  "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.";
+
+/** The fallback for a 409 with no code (exported so a test can point at it instead of a copy of the words). */
+export const CONFLICT_COPY =
+  "This wasn't saved because it clashes with something that already exists or is in use. Check it, then save again.";
 
 function statusCopy(status: number, refusal?: string): string {
   // A surface may say what to fix for an UNCODED refusal (400 / 409 / 422); every other status keeps its own sentence.
   if (refusal && (status === 400 || status === 409 || status === 422)) return refusal;
   if (status === 400 || status === 422)
-    return "Some details aren't valid. Check what you entered and try again.";
+    return "This didn't go through. Check what you entered, then try again.";
   if (status === 401) return "Your session expired. Sign in again.";
-  if (status === 403) return "You don't have permission to do that.";
+  if (status === 403)
+    return "Your account can't do this. Ask whoever manages your account for access.";
   if (status === 404) return "That item no longer exists. Refresh and try again.";
   // Most uncoded 409s are "already exists / in use": say that, not "stale data".
-  if (status === 409)
-    return "That conflicts with something that already exists or is in use. Check it and try again.";
+  if (status === 409) return CONFLICT_COPY;
   if (status === 429) return "Too many requests. Wait a moment and try again.";
-  if (status >= 500) return "Something went wrong on our side. Please try again.";
+  if (status >= 500) return GENERIC_COPY;
   return GENERIC_COPY;
 }
 
