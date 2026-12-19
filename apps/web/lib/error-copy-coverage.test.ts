@@ -14,11 +14,16 @@ import { API_ERROR_CODES } from "@routeflow/types";
 import { CODED_COPY, CODED_COPY_CODES } from "./generic-toast-copy";
 import { HANDLED_CODES } from "./mutation-error-toast";
 
+// The shared generated-folder list (generated-dirs.pin.spec): web jest renames temp files under .jest-cache mid-walk.
+const { GENERATED_DIRS } = require("../../../scripts/lib/generated-dirs.cjs") as {
+  GENERATED_DIRS: readonly string[];
+};
+
 const WEB_ROOT = path.resolve(__dirname, "..");
 const TYPES_ROOT = path.resolve(__dirname, "../../../packages/types");
 /** Files in packages/types that name codes without giving them words: the code list itself and the onboarding code list. */
 const NOT_COPY = new Set(["api/error-codes.ts", "api/onboarding.ts"]);
-const SKIP_DIRS = new Set(["node_modules", ".next", "e2e", "coverage", "__tests__"]);
+const SKIP_DIRS = new Set([...GENERATED_DIRS, "e2e", "__tests__"]);
 const TEST_FILE = /\.(spec|test)\.[cm]?[tj]sx?$/;
 const SOURCE_FILE = /\.[cm]?[tj]sx?$/;
 /** The shortest last sentence that can name an action and where (words). */
