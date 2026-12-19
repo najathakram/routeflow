@@ -210,3 +210,46 @@ describe("e2e-seed.js landed_cost add-on runs only against a local DB (W-2413)",
     expect(src.match(/await ensureLandedCostAddonIfLocal\(/g)).toHaveLength(2);
   });
 });
+
+// W-2423: the carrier-only business, the used credit, the online card payment and the posted freight exist only on a
+// provably-local DB. The seed also runs against production, and these money and stock rows are needed only by betas.
+describe("e2e-seed.js W-2423 beta fixtures run only against a local DB", () => {
+  it.each([
+    ["a Railway proxy host", "postgresql://u:p@monorail.proxy.rlwy.net:5432/railway"],
+    ["an internal Railway host", "postgresql://u:p@postgres.railway.internal:5432/railway"],
+    ["any remote host", "postgresql://u:p@db.example.com:5432/x"],
+  ])("SKIPS the fixtures for %s", (_label, url) => {
+    const res = run(scrubbedEnv({ DATABASE_URL: url }));
+    expect(res.stdout).toContain("e2e-seed: W-2423 beta fixtures = skipped (non-local target)");
+    expect(res.stdout).not.toContain("W-2423 beta fixtures = run");
+    expect(res.status).toBe(0);
+  });
+
+  it("runs them for the local compose target", () => {
+    const res = run(scrubbedEnv({ DATABASE_URL: "postgresql://u:p@localhost:5432/routeflow_dev" }));
+    expect(res.stdout).toContain("e2e-seed: W-2423 beta fixtures = run (local target)");
+    expect(res.status).toBe(0);
+  });
+
+  it.each([
+    ["ensureBetaStateFixtures2IfLocal", "ensureBetaStateFixtures2"],
+    ["ensureCarrierTenantIfLocal", "ensureCarrierTenant"],
+  ])(
+    "%s holds the local check before its first write, calls the writer once, and both main() branches reach it",
+    (gateName, writerName) => {
+      const src: string = require("node:fs").readFileSync(SCRIPT, "utf8");
+      // Exactly one call of the ungated writer, and it sits inside the gate AFTER its isLocalDbTarget early return.
+      expect(src.match(new RegExp(`await ${writerName}\\(`, "g"))).toHaveLength(1);
+      const start = src.indexOf(`async function ${gateName}(`);
+      expect(start).toBeGreaterThan(-1);
+      const gate = src.slice(start, src.indexOf("\n}\n", start));
+      expect(gate).toMatch(
+        new RegExp(
+          `if \\(!isLocalDbTarget\\(dbUrl\\)\\) \\{[\\s\\S]*?return;[\\s\\S]*?await ${writerName}\\(`,
+        ),
+      );
+      // Both main() branches (existing tenant, fresh tenant) go through the gate.
+      expect(src.match(new RegExp(`await ${gateName}\\(`, "g"))).toHaveLength(2);
+    },
+  );
+});

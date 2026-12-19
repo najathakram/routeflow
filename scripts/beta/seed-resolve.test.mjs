@@ -172,3 +172,37 @@ test("W-2413 overdue keys: each resolves by its fixed number and that number is 
     assert.equal(ids[key], `id-${key}`);
   }
 });
+
+// W-2423: the four keys the carrier, used-credit, online-card and freight fixtures are reached by.
+const W2423_KEYS = {
+  "invoice.creditUsed": {
+    path: "/invoices",
+    search: "E2E-FIX-INV-CREDITUSED",
+    field: "invoiceNumber",
+  },
+  "invoice.onlineCard": {
+    path: "/invoices",
+    search: "E2E-FIX-INV-ONLINECARD",
+    field: "invoiceNumber",
+  },
+  "creditNote.used": {
+    path: "/credit-notes",
+    search: "E2E-FIX-CN-USED",
+    field: "creditNoteNumber",
+  },
+  "product.freight": { path: "/products", search: "E2E-FIX-FREIGHT", field: "sku" },
+};
+test("W-2423: the four new keys are in the map, resolve through the API, and each value is in the seed", async () => {
+  const seed = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "../../apps/api/scripts/e2e-seed.js"),
+    "utf8",
+  );
+  const rowsByPath = {};
+  for (const [key, want] of Object.entries(W2423_KEYS)) {
+    assert.deepEqual(MAP[key], want, key);
+    assert.ok(seed.includes(want.search), `${want.search} is written by e2e-seed.js`);
+    (rowsByPath[want.path] ??= []).push({ id: `id-${key}`, [want.field]: want.search });
+  }
+  const ids = await resolveSeedIds(MAP, Object.keys(W2423_KEYS), cfg, fakeFetch(rowsByPath));
+  assert.deepEqual(ids, Object.fromEntries(Object.keys(W2423_KEYS).map((k) => [k, `id-${k}`])));
+});
