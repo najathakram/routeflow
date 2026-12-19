@@ -168,9 +168,16 @@ function makeFakeStore(tenantId: string | null) {
   };
   // W-1504 PR-5b: the wipe writes one tenant.financial-data-cleared row in the same transaction.
   const auditLog = { create: jest.fn().mockResolvedValue({}) };
+  // W-2358: the wipe detaches the tenant's contact log and drops its follow-up state (proven on Postgres in
+  // clear-financial-collections.db.spec.ts); kept out of MODELS so the per-model assertions below are unchanged.
+  const collections = {
+    collectionEntry: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    invoiceFollowUpState: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+  };
   const txClient = {
     ...models,
     ...regulated,
+    ...collections,
     auditLog,
     $executeRaw: jest.fn().mockResolvedValue(0),
   };

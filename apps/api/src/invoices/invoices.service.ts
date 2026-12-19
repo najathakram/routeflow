@@ -11,6 +11,7 @@ import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
 import { FeatureConfigService } from "../billing/feature-config.service";
+import { detachInvoiceCollectionsRows } from "../collections/collections-rows-lifecycle";
 import * as unitAware from "../orders/unit-aware-guard";
 import {
   assertFiniteInvoiceInput,
@@ -3931,6 +3932,7 @@ export class InvoicesService {
       // guarded, not silently strand/destroy the accrual.
       await this.commissionEngine.removeInvoiceCommission(id, tx);
 
+      await detachInvoiceCollectionsRows(tx, inv.tenantId, [id]); // W-2358
       // Delete the invoice (also detaches orderId reference)
       await tx.invoice.delete({ where: { id } });
 
