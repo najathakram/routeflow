@@ -111,6 +111,15 @@
       "note": "ships in warn (R-3173: enforce would block npm install <pkg> in worktrees); decide enforcement on 2026-12-13"
     },
     {
+      "id": "R10d",
+      "routine": "No shell file writes (sed -i, redirects, tee, python or node writes, Set-Content) into a session tree; use Write or Edit",
+      "binds": "all",
+      "kind": "hook",
+      "ref": ".claude/hooks/shell-write-guard.mjs",
+      "event": "PreToolUse",
+      "modeKey": "shell-write-guard"
+    },
+    {
       "id": "R10b",
       "routine": "State reprint after compact or resume",
       "binds": "lead",

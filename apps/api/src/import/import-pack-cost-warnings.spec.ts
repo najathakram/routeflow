@@ -23,6 +23,7 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
   let service: ImportService;
   let prisma: ReturnType<typeof createMockPrisma>;
   let productsService: Record<string, jest.Mock>;
+  let familyImport: Record<string, jest.Mock>;
 
   beforeEach(async () => {
     prisma = createMockPrisma();
@@ -35,6 +36,19 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
       assertIdentityAvailable: jest.fn().mockResolvedValue(undefined),
       assertReorderAllowed: jest.fn().mockResolvedValue(undefined),
     };
+    familyImport = {
+      currentFamilyNoops: jest.fn().mockResolvedValue(new Set()),
+      assertRowCap: jest.fn(),
+      assertPricingOff: jest.fn().mockResolvedValue(undefined),
+      planRows: jest.fn().mockResolvedValue({
+        decisions: new Map(),
+        newFamilies: new Map(),
+        created: new Map(),
+      }),
+      deactivateEmpty: jest.fn().mockResolvedValue([]),
+      summarize: jest.fn().mockReturnValue({}),
+      recordApplied: jest.fn().mockResolvedValue(undefined),
+    };
     const mod = await Test.createTestingModule({
       providers: [
         ImportService,
@@ -42,22 +56,7 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
           provide: SellingRestrictionsService,
           useValue: { judgeStaffWrite: jest.fn() },
         },
-        {
-          provide: ProductFamilyImportService,
-          useValue: {
-            currentFamilyNoops: jest.fn().mockResolvedValue(new Set()),
-            assertRowCap: jest.fn(),
-            assertPricingOff: jest.fn().mockResolvedValue(undefined),
-            planRows: jest.fn().mockResolvedValue({
-              decisions: new Map(),
-              newFamilies: new Map(),
-              created: new Map(),
-            }),
-            deactivateEmpty: jest.fn().mockResolvedValue([]),
-            summarize: jest.fn().mockReturnValue({}),
-            recordApplied: jest.fn().mockResolvedValue(undefined),
-          },
-        },
+        { provide: ProductFamilyImportService, useValue: familyImport },
         { provide: PrismaService, useValue: prisma },
         { provide: VendorBillsService, useValue: {} },
         { provide: CustomersService, useValue: {} },
@@ -143,6 +142,91 @@ describe("products import: pack and cost warnings (PR-4a: C6, S8, S2)", () => {
       const out = await preview("SKU,Units Per Box\nQA-COLA-L,24\n");
 
       expect(out.rows[0].warnings).toBeUndefined();
+    });
+  });
+
+  describe("W-2407 B-a/B-b: a plain Cost that looks like a whole box says so, on every path", () => {
+    const boxed = {
+      name: "acme-cola",
+      sku: null,
+      barcode: null,
+      kind: "STANDARD",
+      parentProductId: null,
+      unit: "box",
+      unitsPerBox: 5,
+      currentStock: 0,
+      pricePerUnit: 30,
+      standardCost: 4.95,
+      averageCost: null,
+      trackedSubcategoryId: null,
+    };
+
+    it("T11 B-a: an update row typing Cost 24.75 on an already-boxed product warns and counts", async () => {
+      stubProductCatalog(prisma, boxed);
+      const out = await preview("Name,Cost,Units Per Box\nacme-cola,24.75,5\n");
+
+      expect(out.rows[0]).toMatchObject({
+        action: "update",
+        changes: { standardCost: { from: 4.95, to: 24.75 } },
+        warnings: [
+          "Cost is above the price of one piece (Rate divided by Units Per Box), so it may be the cost of a whole box. If so, put it in the Cost per box column, or correct it in the product editor.",
+        ],
+      });
+      expect(out.warnings).toEqual(
+        expect.arrayContaining(["1 product has a cost above the price per piece."]),
+      );
+    });
+
+    it("T12 B-b: a variant create inheriting the family pack 5 with Cost 24.75, Rate 30 warns", async () => {
+      prisma.product.findMany.mockResolvedValue([]);
+      prisma.product.findFirst.mockImplementation((a?: { where?: { id?: string } }) =>
+        Promise.resolve(
+          a?.where?.id === "fam-1"
+            ? { id: "fam-1", unitsPerBox: 5, priceTier2: null, priceTier3: null }
+            : null,
+        ),
+      );
+      familyImport.planRows.mockResolvedValue({
+        decisions: new Map([
+          [
+            0,
+            {
+              existing: null,
+              target: { key: "acme-soda", name: "Acme Soda", id: "fam-1", state: "existing" },
+              label: "Cola",
+              info: {
+                matchedBy: null,
+                name: "Acme Soda",
+                state: "existing",
+                variantName: "Cola",
+                displayName: "Acme Soda - Cola",
+                movesFrom: null,
+              },
+            },
+          ],
+        ]),
+        newFamilies: new Map(),
+        created: new Map(),
+      });
+      const out = await preview(
+        "Name,Family,Variant Name,Rate,Cost\nacme-cola,Acme Soda,Cola,30,24.75\n",
+      );
+
+      expect(out.rows[0].warnings).toEqual([
+        "Cost 24.75 x Units Per Box 5 = 123.75 is above the Rate 30.00. Cost is for one piece. If 24.75 is the cost of the whole box, put it in the Cost per box column.",
+      ]);
+      expect(out.warnings).toEqual(
+        expect.arrayContaining(["1 product has a cost above the price per piece."]),
+      );
+    });
+
+    it("a per-box row whose box cost is above the Rate gets its own line, never the Cost x Units Per Box line", async () => {
+      stubProductCatalog(prisma, []);
+      const out = await preview("Name,Rate,Units Per Box,Cost per box\nacme-cola,20,5,24.75\n");
+
+      expect(out.rows[0].warnings).toEqual([
+        "Cost per box 24.75 is above the Rate 20.00. Check both figures.",
+      ]);
     });
   });
 });

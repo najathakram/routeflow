@@ -417,6 +417,9 @@ const CODE_COPY: Record<string, string> = {
   // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
   [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
     "A contact was just logged for this customer. Merge again.",
+  // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
+  [API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED]:
+    "This invoice's balance changed while you were working. The page was refreshed; check it and try again.",
   [API_ERROR_CODES.WALLET_LOCK_BUSY]:
     "Another change to this customer's credit is in progress. Try again in a moment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.

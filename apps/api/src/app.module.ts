@@ -1,5 +1,5 @@
 import { Module, NestModule, MiddlewareConsumer, RequestMethod } from "@nestjs/common";
-import { APP_GUARD } from "@nestjs/core";
+import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { ConfigModule, ConfigService } from "@nestjs/config";
 import { BullModule } from "@nestjs/bull";
 import { ScheduleModule } from "@nestjs/schedule";
@@ -10,6 +10,7 @@ import { buildThrottlers } from "./common/throttlers";
 import { configuration } from "./config/configuration";
 import { PrismaModule } from "./prisma/prisma.module";
 import { CommonModule } from "./common/common.module";
+import { CostReadInterceptor } from "./common/cost-read.interceptor";
 import { AccountMailQueuesModule } from "./common/account-mail-queues.module";
 import { TenantModule } from "./tenant/tenant.module";
 import { TenantResolutionMiddleware } from "./tenant/tenant-resolution.middleware";
@@ -242,6 +243,8 @@ import { AppService } from "./app.service";
     // ImpersonationGuard — kept as a no-op for the `impersonatedBy` audit trail;
     // impersonation sessions have full write access (same as the impersonated user).
     { provide: APP_GUARD, useClass: ImpersonationGuard },
+    // W-2234: `@CostRead` on a handler is applied here, after every guard has set `req.user`.
+    { provide: APP_INTERCEPTOR, useClass: CostReadInterceptor },
   ],
 })
 export class AppModule implements NestModule {

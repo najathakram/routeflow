@@ -17,6 +17,8 @@ import * as fs from "fs";
 import * as mime from "mime-types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
+import { costVisibleFor } from "../common/cost-read-viewer";
+import { costNeededForReport } from "../common/cost-fields";
 import { UploadsAccessGuard } from "./uploads-access.guard";
 import { SkipThrottle } from "@nestjs/throttler";
 import { UploadsThrottled } from "../common/throttlers";
@@ -194,6 +196,10 @@ export class UploadsController {
         if (!caller?.tenantId || tenantMatch[1] !== caller.tenantId) {
           this.denyFileAccess("tenant-prefix mismatch", key, caller);
         }
+      }
+      // W-2234: a stored tobacco report is made of stock and purchase values: the cost rule applies to the file too.
+      if (key.startsWith("tobacco-reports/") && !(await costVisibleFor(this.prisma, caller))) {
+        throw costNeededForReport();
       }
 
       // The remaining prefixes (products/, customers/, payments/, expenses/,

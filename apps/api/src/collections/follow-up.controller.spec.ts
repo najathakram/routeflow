@@ -41,13 +41,28 @@ describe("FollowUpController", () => {
     expect(mocked.mock.calls[1][2].collector).toBe("unassigned");
   });
 
+  it("passes snoozed through to the reader (W-2355)", async () => {
+    const c = new FollowUpController(prisma("t1") as never, policies as never, {} as never);
+    await c.list({ snoozed: true }, { sub: "u1" } as never);
+    expect(mocked.mock.calls[0][2].snoozed).toBe(true);
+  });
+
+  it("answer and bring-back routes carry FINANCE (W-2355)", () => {
+    const map = fs.readFileSync(
+      path.join(__dirname, "../auth/permissions/permission-map.pinned.ts"),
+      "utf8",
+    );
+    expect(map).toContain('"FollowUpController.answer": "FINANCE"');
+    expect(map).toContain('"FollowUpController.bringBack": "FINANCE"');
+  });
+
   it("refuses a request with no tenant context", async () => {
     const c = new FollowUpController(prisma(null) as never, policies as never, {} as never);
     await expect(c.list({}, { sub: "u1" } as never)).rejects.toThrow(ForbiddenException);
     expect(mocked).not.toHaveBeenCalled();
   });
 
-  it("is guarded: staff with FINANCE only, and its only writes are the promise, dispute and collector routes (W-1983, W-1984, W-1985)", () => {
+  it("is guarded: staff with FINANCE only, and its only writes are the promise, dispute, collector and answer routes (W-1983, W-1984, W-1985, W-2355)", () => {
     const src = fs.readFileSync(path.join(__dirname, "follow-up.controller.ts"), "utf8");
     expect(src).toContain('@RequirePermission("FINANCE")');
     expect(src).toContain("@UseGuards(JwtAuthGuard, RolesGuard)");
@@ -57,6 +72,8 @@ describe("FollowUpController", () => {
       '@Delete("promises/:invoiceId")',
       '@Post("disputes")',
       '@Post("disputes/:invoiceId/resolve")',
+      '@Post("answers")',
+      '@Post("answers/:invoiceId/bring-back")',
       '@Put("customers/:customerId/collector")',
     ]);
   });

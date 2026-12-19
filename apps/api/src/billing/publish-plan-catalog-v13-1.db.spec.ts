@@ -13,7 +13,12 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Prisma, PrismaClient, TenantClass, TenantStatus } from "@prisma/client";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { publishV13_1 } from "../../prisma/publish-plan-catalog-v13-1";
-import { V13_1_STARTER_ADDED_FLAGS } from "../../prisma/plan-catalog-v13-1.definitions";
+import {
+  V13_1_DEFINITIONS,
+  V13_1_STARTER_ADDED_FLAGS,
+  buildV11Rows,
+  buildV13_1Rows,
+} from "../../prisma/plan-catalog-v13-1.definitions";
 import { buildV13Rows } from "../../prisma/plan-catalog-v13.definitions";
 import { V11_DEFINITIONS } from "../../prisma/plan-catalog-v11.definitions";
 import { EntitlementsService } from "./entitlements.service";
@@ -61,8 +66,12 @@ describeDb("publish-plan-catalog-v13-1 publishV13_1() (db)", () => {
     }),
   });
 
-  /** Demote whatever is PUBLISHED, install a v13 fixture as PUBLISHED, run `fn`, restore. */
-  async function withPublishedV13<T>(fn: (v13Id: string) => Promise<T>): Promise<T> {
+  /** Demote whatever is PUBLISHED, install `rows` as PUBLISHED, run `fn`, restore. */
+  async function withPublished<T>(
+    rows: Pick<ReturnType<typeof buildV13Rows>, "definitionRows" | "addonSkuRows">,
+    label: string,
+    fn: (v13Id: string) => Promise<T>,
+  ): Promise<T> {
     const toRestore = await prisma.planVersion.findMany({
       where: { status: "PUBLISHED" },
       select: { id: true, publishedAt: true, effectiveAt: true },
@@ -72,7 +81,7 @@ describeDb("publish-plan-catalog-v13-1 publishV13_1() (db)", () => {
       data: { status: "SUPERSEDED" },
     });
     try {
-      const { definitionRows, addonSkuRows } = buildV13Rows(null);
+      const { definitionRows, addonSkuRows } = rows;
       const maxVer = await prisma.planVersion.aggregate({ _max: { version: true } });
       const v13 = await prisma.planVersion.create({
         data: {
@@ -80,7 +89,7 @@ describeDb("publish-plan-catalog-v13-1 publishV13_1() (db)", () => {
           status: "PUBLISHED",
           publishedAt: new Date(),
           effectiveAt: new Date(),
-          notes: `v13 fixture, publish-plan-catalog-v13-1.db.spec.ts ${run}`,
+          notes: `${label} fixture, publish-plan-catalog-v13-1.db.spec.ts ${run}`,
           definitions: { create: definitionRows },
           addonSkus: { create: addonSkuRows },
         },
@@ -101,6 +110,12 @@ describeDb("publish-plan-catalog-v13-1 publishV13_1() (db)", () => {
       }
     }
   }
+
+  const withPublishedV13 = <T>(fn: (id: string) => Promise<T>) =>
+    withPublished(buildV13Rows(null), "v13", fn);
+  /** What prod serves: v11 exactly (no LITE), rows as publish-plan-catalog-v11.ts wrote them. */
+  const withPublishedV11 = <T>(fn: (id: string) => Promise<T>) =>
+    withPublished(buildV11Rows(), "v11", fn);
 
   /** Track every version a publish created so afterAll deletes it. */
   async function track(version: number) {
@@ -263,6 +278,181 @@ describeDb("publish-plan-catalog-v13-1 publishV13_1() (db)", () => {
         /is not v13.*STARTER\.featureFlags/s,
       );
       expect(await counts()).toEqual(before);
+    });
+  });
+
+  describe("over an exact v11 base (what prod serves, W-2357)", () => {
+    /** Run `fn` with console.log captured; returns the logged lines. */
+    async function logged(fn: () => Promise<unknown>): Promise<string[]> {
+      const spy = jest.spyOn(console, "log").mockImplementation(() => undefined);
+      try {
+        await fn();
+        return spy.mock.calls.map((c) => String(c[0]));
+      } finally {
+        spy.mockRestore();
+      }
+    }
+
+    it("over an exact v11 base: dry run accepts and writes nothing", async () => {
+      await withPublishedV11(async (v11Id) => {
+        const before = await counts();
+        const lines = await logged(async () => {
+          expect((await publishV13_1(prisma, { apply: false })).action).toBe("dry-run");
+        });
+        expect(await counts()).toEqual(before);
+        expect(before.published.map((p) => p.id)).toEqual([v11Id]);
+        expect(lines.join("\n")).toMatch(/over PUBLISHED v\d+ \(base v11, marked SUPERSEDED\)/);
+        expect(await prisma.planVersion.count({ where: { status: "DRAFT" } })).toBe(0);
+      });
+    });
+
+    it("over an exact v11 base with --apply: published rows equal V13_1 rows, v11 SUPERSEDED, no tenant row changed", async () => {
+      const tenantId = await starterTenantOnV11();
+      const tenantBefore = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId } });
+      const subBefore = await prisma.tenantSubscription.findFirstOrThrow({ where: { tenantId } });
+      await withPublishedV11(async (v11Id) => {
+        const tenantsBefore = await prisma.tenant.findMany({
+          select: { id: true, planVersionId: true },
+          orderBy: { id: "asc" },
+        });
+        const result = await publishV13_1(prisma, { apply: true });
+        expect(result.action).toBe("published");
+        const newId = await track(result.version);
+        expect((await prisma.planVersion.findUniqueOrThrow({ where: { id: v11Id } })).status).toBe(
+          "SUPERSEDED",
+        );
+        const row = await prisma.planVersion.findUniqueOrThrow({
+          where: { id: newId },
+          include: WITH_CATALOG,
+        });
+        expect(row.status).toBe("PUBLISHED");
+        const want = buildV13_1Rows(null);
+        expect(row.definitions.map((d) => d.planKey).sort()).toEqual(
+          V13_1_DEFINITIONS.map((d) => d.planKey).sort(),
+        );
+        for (const w of want.definitionRows) {
+          const got = row.definitions.find((d) => d.planKey === w.planKey)!;
+          expect(got.name).toBe(w.name);
+          expect(got.monthlyPrice == null ? null : Number(got.monthlyPrice)).toBe(w.monthlyPrice);
+          expect(got.annualPrice == null ? null : Number(got.annualPrice)).toBe(w.annualPrice);
+          expect(got.customersIncluded).toBe(w.customersIncluded);
+          expect(got.sortOrder).toBe(w.sortOrder);
+          expect([...got.featureFlags].sort()).toEqual([...(w.featureFlags as string[])].sort());
+        }
+        expect(row.addonSkus.map((s) => s.sku).sort()).toEqual(
+          want.addonSkuRows.map((s) => s.sku as string).sort(),
+        );
+        expect(
+          await prisma.tenant.findMany({
+            select: { id: true, planVersionId: true },
+            orderBy: { id: "asc" },
+          }),
+        ).toEqual(tenantsBefore);
+      });
+      expect(await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId } })).toEqual(
+        tenantBefore,
+      );
+      expect(await prisma.tenantSubscription.findFirstOrThrow({ where: { tenantId } })).toEqual(
+        subBefore,
+      );
+    });
+
+    it("rerun after the v11-base publish is a noop", async () => {
+      await withPublishedV11(async () => {
+        const first = await publishV13_1(prisma, { apply: true });
+        await track(first.version);
+        const before = await counts();
+        const lines = await logged(async () => {
+          expect(await publishV13_1(prisma, { apply: false })).toEqual({
+            action: "noop",
+            version: first.version,
+          });
+        });
+        expect(lines.join("\n")).toMatch(/already published/);
+        expect(await counts()).toEqual(before);
+      });
+    });
+
+    it("v11 base with STARTER.customersIncluded edited to 150: dry run AND --apply refuse, PlanVersion count unchanged", async () => {
+      await withPublishedV11(async (v11Id) => {
+        await prisma.planDefinition.updateMany({
+          where: { planVersionId: v11Id, planKey: "STARTER" },
+          data: { customersIncluded: 150 },
+        });
+        const before = await counts();
+        for (const apply of [false, true]) {
+          await expect(publishV13_1(prisma, { apply })).rejects.toThrow(
+            /not v13 and not v11.*against v11:.*STARTER\.customersIncluded/s,
+          );
+        }
+        expect(await counts()).toEqual(before);
+      });
+    });
+
+    it("v11 base with STARTER.annualPrice differing: refuses", async () => {
+      await withPublishedV11(async (v11Id) => {
+        await prisma.planDefinition.updateMany({
+          where: { planVersionId: v11Id, planKey: "STARTER" },
+          data: { annualPrice: 1 },
+        });
+        const before = await counts();
+        await expect(publishV13_1(prisma, { apply: true })).rejects.toThrow(/STARTER\.annualPrice/);
+        expect(await counts()).toEqual(before);
+      });
+    });
+
+    it("v11 base carrying an extra flag on GROWTH (equal-set rule): refuses", async () => {
+      await withPublishedV11(async (v11Id) => {
+        const growth = await prisma.planDefinition.findFirstOrThrow({
+          where: { planVersionId: v11Id, planKey: "GROWTH" },
+        });
+        await prisma.planDefinition.update({
+          where: { id: growth.id },
+          data: { featureFlags: [...growth.featureFlags, "flag.extra_in_plans_editor"] },
+        });
+        const before = await counts();
+        await expect(publishV13_1(prisma, { apply: true })).rejects.toThrow(/GROWTH\.featureFlags/);
+        expect(await counts()).toEqual(before);
+      });
+    });
+
+    it("dry run prints LITE census counts split test/other and no slug", async () => {
+      const census = async () => {
+        const out = (await logged(() => publishV13_1(prisma, { apply: false }))).join("\n");
+        const n = (label: string) => Number(new RegExp(`${label}: (\\d+)`).exec(out)![1]);
+        return {
+          out,
+          test: n("LITE tenants \\(test\\)"),
+          other: n("LITE tenants \\(other\\)"),
+          paying: n("paying on LITE \\(other\\)"),
+        };
+      };
+      await withPublishedV11(async () => {
+        const base = await census();
+        const testSlug = assertTestTenant(
+          `qa-w2357-${run}`,
+          "publish-plan-catalog-v13-1.db.spec.ts",
+        );
+        const otherSlug = `acme-w2357-${run}`;
+        const mk = (slug: string, status: TenantStatus, plan: "LITE" | "STARTER") =>
+          prisma.tenant.create({
+            data: { slug, name: slug, class: TenantClass.PRODUCTION, status, plan } as never,
+          });
+        const tTest = await mk(testSlug, TenantStatus.ACTIVE, "LITE");
+        const tPaying = await mk(otherSlug, TenantStatus.ACTIVE, "LITE");
+        const tTrial = await mk(`${otherSlug}-b`, TenantStatus.TRIAL, "STARTER");
+        // LITE only through the subscription's planKey (Tenant.plan is the legacy shadow).
+        await prisma.tenantSubscription.create({
+          data: { tenantId: tTrial.id, planKey: "LITE", discount: 0 } as never,
+        });
+        tenantIds.push(tTest.id, tPaying.id, tTrial.id);
+        const after = await census();
+        expect(after.test).toBe(base.test + 1);
+        expect(after.other).toBe(base.other + 2);
+        expect(after.paying).toBe(base.paying + 1);
+        expect(after.out).not.toContain(testSlug);
+        expect(after.out).not.toContain(otherSlug);
+      });
     });
   });
 });

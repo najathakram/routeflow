@@ -285,6 +285,44 @@ describeDb(
       expect(afterBoth).toHaveLength(1); // no duplicate row created by the re-upload
     }, 30_000);
 
+    // W-2407 T16: the Cost per box column, through the real update path (Decimal(10,4), the IMPORT cost audit)
+    it("Cost per box 24.75 / Units Per Box 5 stores 4.95, leaves averageCost alone and audits one IMPORT cost change", async () => {
+      const sku = `${RUN_MARKER}-BOX`;
+      const csv = (cost: string) =>
+        `Item Name,SKU,Rate,Units Per Box,${cost}\nacme-box-cola,${sku},30,5,24.75\n`;
+      const first = await tenantCtx.run(tenantId, () =>
+        importService.importProducts(Buffer.from(csv("Cost per box")), "user-1"),
+      );
+      expect(first.imported).toBe(1);
+      const created = await prisma.product.findFirstOrThrow({ where: { tenantId, sku } });
+      createdProductIds.push(created.id);
+      expect(Number(created.standardCost)).toBe(4.95);
+      expect(created.averageCost ?? null).toBeNull();
+
+      // the same file again is a no-op
+      const again = await tenantCtx.run(tenantId, () =>
+        importService.importProducts(Buffer.from(csv("Cost per box")), "user-1"),
+      );
+      expect(again.unchanged).toBe(1);
+
+      // a new box figure moves the cost once, through update(), audited as an IMPORT change
+      const moved = await tenantCtx.run(tenantId, () =>
+        importService.importProducts(
+          Buffer.from(`Item Name,SKU,Cost per box\nacme-box-cola,${sku},30\n`),
+          "user-1",
+        ),
+      );
+      expect(moved.updated).toBe(1);
+      const after = await prisma.product.findFirstOrThrow({ where: { id: created.id } });
+      expect(after.standardCost?.toString()).toBe("6");
+      expect(after.averageCost ?? null).toBeNull();
+      const audits = await prisma.auditLog.findMany({
+        where: { tenantId, action: "product.cost-changed", entityId: created.id },
+      });
+      expect(audits).toHaveLength(1);
+      expect(JSON.stringify(audits[0])).toContain("IMPORT");
+    }, 30_000);
+
     it("re-importing the same contacts file does not duplicate the consent AuditLog row", async () => {
       const run1Contacts = await tenantCtx.run(tenantId, () =>
         importService.importContacts(Buffer.from(contactsCsv()), "user-1"),
