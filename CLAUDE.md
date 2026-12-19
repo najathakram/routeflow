@@ -6,6 +6,7 @@ Multi-tenant delivery / route-management SaaS. **npm + Turbo monorepo**: NestJS 
 > Read [`CLAUDE_SESSION_PREAMBLE.md`](CLAUDE_SESSION_PREAMBLE.md) before any DB/backend work (production-safety checklist, destructive scripts).
 
 Standing owner rules (same on every machine, loaded at start): @.claude/STANDING-RULES.md
+Message standard (owner 2026-12-18): @.claude/MESSAGE-STANDARD.md
 
 ## Tech Stack
 

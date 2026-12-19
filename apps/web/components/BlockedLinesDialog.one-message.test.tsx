@@ -83,7 +83,8 @@ describe("a blocked save gives one message", () => {
     save();
     await waitFor(() => expect(toast).toHaveBeenCalledTimes(1));
     expect(toast.mock.calls[0][0]).toMatchObject({
-      title: "Something went wrong on our side. Please try again.",
+      title:
+        "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
       variant: "error",
     });
     expect(screen.queryByRole("dialog")).toBeNull();
