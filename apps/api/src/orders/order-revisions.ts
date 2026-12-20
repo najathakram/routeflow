@@ -1,4 +1,9 @@
 import { EDIT_REVISIONS } from "./ship-state-markers";
+import {
+  LINE_NAME_PRODUCT_SELECT,
+  lineDisplayName,
+  type LooseLineProduct,
+} from "../invoices/invoice-line-name";
 import type { Prisma } from "@prisma/client";
 import { JwtPayload } from "../auth/jwt-payload.interface";
 import { PrismaService } from "../prisma/prisma.service";
@@ -24,7 +29,7 @@ export type AppendOrderRevisionArgs = [
 type RevisionLine = {
   productId: string | null;
   name: string | null;
-  product?: { name: string | null } | null;
+  product?: LooseLineProduct | null;
   qty: unknown;
   unitPrice: unknown;
   subtotal: unknown;
@@ -43,7 +48,7 @@ type RevisionLine = {
 
 const LIVE_LINES = {
   where: (orderId: string) => ({ orderId, status: { not: "CANCELLED" as const } }),
-  include: { product: { select: { name: true } } },
+  include: { product: { select: LINE_NAME_PRODUCT_SELECT } },
   orderBy: { createdAt: "asc" as const },
 };
 
@@ -59,7 +64,7 @@ function revisionSnapshot(lines: RevisionLine[], totals: AppendOrderRevisionArgs
     shippingFee: totals.shippingFee ?? 0,
     lineItems: lines.map((li) => ({
       productId: li.productId,
-      name: li.name ?? li.product?.name ?? null,
+      name: li.name ?? lineDisplayName(li),
       qty: Number(li.qty),
       unitPrice: Number(li.unitPrice),
       subtotal: Number(li.subtotal),

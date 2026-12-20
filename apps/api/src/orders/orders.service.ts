@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { ORDER_LINE_NAME_SELECT, dropForeignParents } from "../invoices/invoice-line-name";
 import {
   BadRequestException,
   ConflictException,
@@ -1322,12 +1323,10 @@ export class OrdersService implements OnApplicationBootstrap {
               },
               include: {
                 customer: { select: { id: true, businessName: true } },
-                lineItems: {
-                  include: { product: { select: { id: true, name: true, unit: true } } },
-                },
+                lineItems: { include: { product: { select: ORDER_LINE_NAME_SELECT } } },
               },
             });
-            await this.syncCompositions(tx, created.id);
+            await this.syncCompositions(tx, dropForeignParents(created).id); // W-2424 / B1211
             const dated = { orderDate, zone: orderZone, options }; // one line: the order-date inventory counts `orderDate,` lines
             await od.recordOrderDatedAndOrigin(tx, user, created, dated);
             await (isDraft ? undefined : restriction)?.stamp(tx, created.id); // DRAFT: never

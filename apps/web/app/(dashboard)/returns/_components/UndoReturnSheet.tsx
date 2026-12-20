@@ -1,5 +1,6 @@
 "use client";
 
+import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
@@ -44,7 +45,7 @@ function stockLines(ret: Return): string[] {
     .filter((i) => i.restock)
     .map(
       (i) =>
-        `${returnedItemQtyText({ ...i, kind: "INLINE" })} of ${i.product?.name ?? "this item"} go back out of stock`,
+        `${returnedItemQtyText({ ...i, kind: "INLINE" })} of ${orderLineName(i) ?? "this item"} go back out of stock`,
     );
 }
 
@@ -115,7 +116,8 @@ export function UndoReturnSheet({
   );
   const stock = standard
     ? (up.data?.stock ?? []).map((s) => {
-        const name = ret?.items.find((i) => i.productId === s.productId)?.product?.name;
+        const found = ret?.items.find((i) => i.productId === s.productId);
+        const name = found ? orderLineName(found) : undefined;
         return `${s.quantity} ${s.quantity === 1 ? "piece" : "pieces"} of ${name ?? "this item"} go back out of stock`;
       })
     : ret

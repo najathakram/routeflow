@@ -54,3 +54,11 @@ export const PAYMENT_METHOD_COLORS: Record<AnyPaymentMethod, string> = {
 
 export const paymentMethodLabel = (method: string): string =>
   PAYMENT_METHOD_LABELS[method as AnyPaymentMethod] ?? method;
+
+/** W-2128: `paidOnline` is the api's fact (a settled card request produced the row); money recorded as received keeps its method. */
+export const paymentSourceLabel = (method: string, paidOnline?: boolean): string =>
+  !paidOnline
+    ? paymentMethodLabel(method)
+    : method === "ACH"
+      ? "Paid online by bank transfer"
+      : "Paid online by card";

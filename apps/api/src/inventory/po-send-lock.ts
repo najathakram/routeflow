@@ -12,6 +12,10 @@ import {
 } from "../common/db-locks";
 import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
 
+/** W-2427: the 503 text when a purchase order's row stays held through every retry (cancel, a PO-linked bill). Web shows it as is. */
+export const PO_BUSY_MESSAGE =
+  "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
+
 /**
  * B1549: one cross-replica lock per purchase order around everything that can change a DRAFT PO while its email is going out:
  * the send itself (status read -> PDF -> email -> flip to SENT), the cancel and the draft edit. A transaction cannot stay open

@@ -126,3 +126,32 @@ describe("retryStockTx", () => {
     expect(runUnique).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("retryStockTx busyMessage (W-2427)", () => {
+  const SENTENCE =
+    "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
+
+  it("busyMessage replaces the 503 text, code and status unchanged", async () => {
+    const run = jest.fn(async () => {
+      throw conflict("55P03");
+    });
+    await expect(retryStockTx("t", run, { busyMessage: SENTENCE })).rejects.toMatchObject({
+      status: 503,
+      response: { code: "LOCK_UNAVAILABLE", message: SENTENCE },
+    });
+    expect(run).toHaveBeenCalledTimes(3);
+  });
+
+  it("without busyMessage the stock wording stays", async () => {
+    const run = jest.fn(async () => {
+      throw conflict("55P03");
+    });
+    await expect(retryStockTx("t", run, { budgetMs: 15_000 })).rejects.toMatchObject({
+      status: 503,
+      response: {
+        code: "LOCK_UNAVAILABLE",
+        message: "Another stock change was in progress. Nothing was saved; please retry.",
+      },
+    });
+  });
+});

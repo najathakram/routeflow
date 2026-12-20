@@ -1,5 +1,6 @@
 "use client";
 
+import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
 import { Button } from "@routeflow/ui/web";
 import type { CounterItemName } from "@routeflow/types";
@@ -56,7 +57,7 @@ export function CounterReceiptActions({
   const [voided, setVoided] = React.useState(false);
   const items: CounterItemName[] = (order?.lineItems ?? [])
     .filter((l) => (l as { status?: string }).status !== "CANCELLED")
-    .map((l) => ({ name: l.product?.name || l.name || "Item", qty: Number(l.qty) || 0 }));
+    .map((l) => ({ name: orderLineName(l) || "Item", qty: Number(l.qty) || 0 }));
   const [returnedHere, setReturnedHere] = React.useState(false);
   const voidedNow = voided || order?.status === "CANCELLED" || !!row?.voided;
   const hasReturn = returnedHere || (!!row && row.returned.state !== "NONE");
