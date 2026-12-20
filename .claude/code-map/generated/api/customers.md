@@ -9,13 +9,14 @@
 - `apps/api/src/customers/address-state.ts`: `addressStateFields(state, zip)`, `interface AddressStateSnapshot`, `restoredStateFields(snapshot)`
 - `apps/api/src/customers/advance-apply-guard.ts`: `interface AdvanceApplyGuard`, `assertAdvanceApplyGuard(guard, facts)`
 - `apps/api/src/customers/advance-balance-write.ts`: `type AdvanceAudit`, `type AdvanceCreditAudit`, `type AdvanceReverseAudit`, `runStopRefs(runId, stopId?)`, `doorAdvanceAudit(invoiceIds, run?)`, `createAdvanceInTx(tx, data, by, audit)`, `REVERSED_SUFFIX`, `LIVE_ADVANCE_USE_WHERE`, `isReversedAdvance(advance)`, `type KeptWholeCheckShape`, `isBounceableKeptWholeCheck(advance)`, `isFrozenByBouncedCheck(db, advance)`, `NOT_REVERSED_ADVANCE_WHERE`, `debitAdvanceBalanceInTx(tx, advanceId, amount, audit)`, `creditAdvanceBalanceInTx(tx, advanceId, amount, opts, audit)`, `reverseAdvanceBalanceInTx(tx, read, audit)`
-- `apps/api/src/customers/advance-history.ts`: `loadAdvanceHistory(db, customerId)`
+- `apps/api/src/customers/advance-history.ts`: `loadAdvanceHistory(db, customerId, opts)`
 - `apps/api/src/customers/advance-pairs-report.ts`: `DATE_WINDOW_DAYS`, `pairConfidence(adv, inv)`, `interface AdvancePair`, `summarizePairs(pairs)`, `findAdvanceInvoicePairs(db)`
 - `apps/api/src/customers/advance-payment-data.ts`: `advancePaymentData(prisma, customerId, dto)`
 - `apps/api/src/customers/available-credit.ts`: `interface CreditNoteLike`, `interface AdvanceLike`, `isAdvanceAvailable(advance, sourceStatus)`, `creditNoteRemaining(note, now)`, `advanceRemaining(advance)`, `interface CreditItem`, `interface AvailableCredit`, `sumAvailableCredit(input)`, `interface AvailableCreditDb`, `type AvailableCreditBatchDb`, `loadAdvanceSourceStatuses(db, advances)`, `loadAdvanceSpendability(db, advances)`, `filterAvailableAdvances(db, advances)`, `loadAvailableCredit(db, customerId, now)`, `loadAvailableCreditByCustomer(db, customerIds, now)`, `loadCreditHeldByCustomer(db, now)`
 - `apps/api/src/customers/balance-access.ts`: `STATEMENT_READ_GROUPS`, `mayReadCustomerBalance(role, deniedGroups)`, `customerBalanceReadable(prisma, user)`
 - `apps/api/src/customers/cleanup-imported-disabled.ts`: `assertCleanupImportedEnabled()`
 - `apps/api/src/customers/credit-limit-audit.ts`: `type CreditLimitActor`, `recordCreditLimitChange(audit, tenantId, existing, dto, actor?)`
+- `apps/api/src/customers/credit-uses.ts`: `USES_PER_CREDIT`, `interface RawUse`, `creditUsesOf(db, src)`, `toCreditUseLines(rows, cap)`
 - `apps/api/src/customers/customer-address-state.controller.ts`: `CustomerAddressStateController{setState(id, addressId, dto, user), addMinimal(id, dto, user)}`
   - routes: `PATCH /customers/:id/addresses/:addressId/state setState`, `POST /customers/:id/addresses/minimal addMinimal`
 - `apps/api/src/customers/customer-address-state.service.ts`: `AUDIT_ADDRESS_STATE_SET`, `AUDIT_MINIMAL_ADDRESS_CREATED`, `chosenStateOr400(state)`, `CustomerAddressStateService{setState(customerId, addressId, dto, user), addMinimal(customerId, dto, user)}`

@@ -4,7 +4,7 @@
 
 - `apps/api/src/sales-facts/dto/product-insights-query.dto.ts`: `ProductInsightsQueryDto`, `ProductSalesQueryDto`, `ProductInsightsCsvQueryDto`
 - `apps/api/src/sales-facts/legacy-product-shapes.ts`: `interface ProductDemandBucket`, `interface ProductSaleLine`, `interface ProductSalesHistory`, `interface ProductDemandSeries`
-- `apps/api/src/sales-facts/product-insights.aggregate.ts`: `interface AggregateProductInsightsInput`, `aggregateProductInsights(input)`
+- `apps/api/src/sales-facts/product-insights.aggregate.ts`: `saleLineDiscountOf(f)`, `interface AggregateProductInsightsInput`, `aggregateProductInsights(input)`
 - `apps/api/src/sales-facts/product-insights.controller.ts`: `ProductInsightsController{getInsights(id, query, user), getSales(id, query, user), exportCsv(id, query, res)}`
   - routes: `GET /analytics/products/:id/insights getInsights`, `GET /analytics/products/:id/sales getSales`, `GET /analytics/products/:id/insights.csv exportCsv`
 - `apps/api/src/sales-facts/product-insights.service.ts`: `interface CostViewer`, `ProductInsightsService{getProductInsights(productId, query, viewer), getProductSalesPage(productId, query, viewer), prepareCsvExport(productId, query), getSalesHistory(productId, limit), getDemandSeries(productId, range)}`
