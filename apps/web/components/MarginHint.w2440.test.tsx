@@ -1,14 +1,16 @@
 import * as React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MarginHint } from "./MarginHint";
+import { viewAsZone } from "@/test-utils/viewer-zone";
 
-// W-2440: the cost-history popover prints a chosen day (exactly 00:00:00.000Z) as that day. Run under
-// TZ=America/Chicago.
+viewAsZone("America/Chicago");
+
+// W-2440: the cost-history popover prints a chosen day (exactly 00:00:00.000Z) as that day.
 jest.mock("@/lib/api/cost-history", () => ({
   useCostHistory: () => ({
     isLoading: false,
     data: [
-      { date: "2026-11-03T12:00:00.000Z", type: "PURCHASE", unitCost: 1, avgCostAfter: 1 },
+      { date: "2026-11-04T02:30:00.000Z", type: "PURCHASE", unitCost: 1, avgCostAfter: 1 },
       { date: "2026-11-01T00:00:00.000Z", type: "PURCHASE", unitCost: 1, avgCostAfter: 1 },
     ],
   }),

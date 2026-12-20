@@ -2,9 +2,12 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import { CompliancePackPanel } from "./CompliancePackPanel";
+import { viewAsZone } from "@/test-utils/viewer-zone";
+
+viewAsZone("America/Chicago");
 
 // W-2440: a purchase dated by a chosen day (exactly 00:00:00.000Z) keeps that day; a real moment reads as the
-// viewer's local day; date only, no time. Run under TZ=America/Chicago.
+// viewer's local day; date only, no time.
 jest.mock("@/lib/tenant-timezone", () => ({
   useTenantTimeZoneQuery: () => ({ zone: "America/Chicago", isError: false, retry: jest.fn() }),
   useTenantTimeZone: () => "America/Chicago",
@@ -43,7 +46,7 @@ jest.mock("@/lib/api/tobacco", () => ({
   useTobaccoPurchases: () => ({
     data: [
       purchase("chosen", "2026-11-01T00:00:00.000Z"),
-      purchase("moment", "2026-11-03T12:00:00.000Z"),
+      purchase("moment", "2026-11-04T02:30:00.000Z"),
     ],
     isLoading: false,
   }),

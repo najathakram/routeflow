@@ -2,9 +2,12 @@ import * as React from "react";
 import { act, fireEvent } from "@testing-library/react";
 import { renderWithProviders, screen, within } from "@/test-utils/render";
 import MovementsPage from "./page";
+import { viewAsZone } from "@/test-utils/viewer-zone";
+
+viewAsZone("America/Chicago");
 
 // W-2440: a chosen day (stored at exactly 00:00:00.000Z) prints as that day; rows that move no pieces say so;
-// the table sits in the shared scroller. Run under TZ=America/Chicago.
+// the table sits in the shared scroller.
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   useSearchParams: () => new URLSearchParams(""),
@@ -59,13 +62,13 @@ describe("Stock movements dates (W-2440)", () => {
   it("a chosen day reads as that day with no time; a real moment keeps local date and time", () => {
     mockRows = [
       row("chosen", { effectiveAt: "2026-11-01T00:00:00.000Z" }),
-      row("sale", { type: "SALE", quantity: -3, effectiveAt: "2026-11-03T12:00:00.000Z" }),
-      row("old", { effectiveAt: null, createdAt: "2026-11-03T12:00:00.000Z" }),
+      row("sale", { type: "SALE", quantity: -3, effectiveAt: "2026-11-04T02:30:00.000Z" }),
+      row("old", { effectiveAt: null, createdAt: "2026-11-04T02:30:00.000Z" }),
     ];
     renderWithProviders(<MovementsPage />);
     expect(cells(rowOf("chosen"))[0]).toHaveTextContent(/^Nov 1, 2026$/);
-    expect(cells(rowOf("sale"))[0]).toHaveTextContent(/^Nov 3, 2026, \d\d:\d\d [AP]M$/);
-    expect(cells(rowOf("old"))[0]).toHaveTextContent(/^Nov 3, 2026, \d\d:\d\d [AP]M$/);
+    expect(cells(rowOf("sale"))[0]).toHaveTextContent(/^Nov 3, 2026, 08:30 PM$/);
+    expect(cells(rowOf("old"))[0]).toHaveTextContent(/^Nov 3, 2026, 08:30 PM$/);
   });
 });
 

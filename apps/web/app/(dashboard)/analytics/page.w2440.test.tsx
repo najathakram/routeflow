@@ -2,9 +2,11 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import AnalyticsPage from "./page";
+import { viewAsZone } from "@/test-utils/viewer-zone";
 
-// W-2440: the dead-stock "Last Movement" prints a chosen day (exactly 00:00:00.000Z) as that day. Run under
-// TZ=America/Chicago.
+viewAsZone("America/Chicago");
+
+// W-2440: the dead-stock "Last Movement" prints a chosen day (exactly 00:00:00.000Z) as that day.
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/lib/api/addons", () => ({
   ...jest.requireActual("@/lib/api/addons"),
@@ -33,7 +35,7 @@ it("a chosen day reads as itself in Last Movement; a real moment keeps the local
                 {
                   name: "Acme Chips",
                   currentStock: 2,
-                  lastMovement: "2026-11-03T12:00:00.000Z",
+                  lastMovement: "2026-11-04T02:30:00.000Z",
                   daysInactive: 38,
                 },
               ]

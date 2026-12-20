@@ -1,9 +1,11 @@
 import * as React from "react";
 import { render, screen } from "@testing-library/react";
 import { CostHistoryCard } from "./CostHistoryCard";
+import { viewAsZone } from "@/test-utils/viewer-zone";
 
-// W-2440: a purchase backdated to a chosen day (stored at exactly 00:00:00.000Z) labels as that day. Run under
-// TZ=America/Chicago. recharts has no layout in jsdom, so the chart is replaced by its own data.
+viewAsZone("America/Chicago");
+
+// W-2440: a purchase backdated to a chosen day (stored at exactly 00:00:00.000Z) labels as that day. recharts has no layout in jsdom, so the chart is replaced by its own data.
 jest.mock("recharts", () => ({
   LineChart: ({ data }: { data: Array<{ date: string }> }) => (
     <ul>
@@ -25,7 +27,7 @@ jest.mock("@/lib/api/cost-history", () => ({
   useCostHistory: () => ({
     data: [
       { date: "2026-11-01T00:00:00.000Z", type: "PURCHASE", unitCost: 1, avgCostAfter: 1 },
-      { date: "2026-11-03T12:00:00.000Z", type: "PURCHASE", unitCost: 1, avgCostAfter: 1 },
+      { date: "2026-11-04T02:30:00.000Z", type: "PURCHASE", unitCost: 1, avgCostAfter: 1 },
     ],
   }),
 }));
