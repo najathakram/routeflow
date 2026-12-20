@@ -10,9 +10,12 @@ import { OperatorPermissionsDialog } from "./OperatorPermissionsDialog";
 
 const mockGet = jest.fn();
 const mockPut = jest.fn();
+// W-2235: the add-on read (`/tenants/me/features`) has its own mock, so `mockGet` still counts only permission reads.
+const mockFeatures = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: (...a: unknown[]) => mockGet(...a),
+    get: (url: string, ...a: unknown[]) =>
+      url === "/tenants/me/features" ? mockFeatures() : mockGet(url, ...a),
     put: (...a: unknown[]) => mockPut(...a),
   },
 }));
@@ -49,6 +52,8 @@ beforeEach(() => {
   mockGet.mockReset();
   mockPut.mockReset();
   onClose.mockReset();
+  mockFeatures.mockReset();
+  mockFeatures.mockResolvedValue({ data: {} });
 });
 
 describe("OperatorPermissionsDialog", () => {
@@ -356,5 +361,85 @@ describe("OperatorPermissionsDialog", () => {
     expect(screen.queryByText("Couldn't save. Try again.")).toBeNull();
     expect(sw("Dispatch & delivery").getAttribute("aria-checked")).toBe("false");
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // W-2235: a group the business has no add-on for is not drawn; its stored state is never sent.
+  const FLEET_OFF = {
+    capabilities: {
+      fulfilment: {
+        methods: ["SHIP"],
+        staffDefault: "SHIP",
+        staffOpensAs: "order",
+        portalMethods: [],
+        portalDefault: null,
+        counter: "off",
+        fleet: false,
+        consistent: true,
+      },
+    },
+  };
+  const openFleetOff = async (v = view()) => {
+    mockFeatures.mockResolvedValue({ data: FLEET_OFF });
+    mockGet.mockResolvedValue({ data: v });
+    renderWithProviders(<OperatorPermissionsDialog user={USER} onClose={onClose} />);
+    await screen.findByRole("switch", { name: "Customers & buyer portal" });
+  };
+
+  it("fleet add-on off: the Dispatch group is not drawn", async () => {
+    await openFleetOff();
+    expect(screen.queryByRole("switch", { name: "Dispatch & delivery" })).toBeNull();
+    expect(screen.queryByTestId("permission-row-DISPATCH")).toBeNull();
+    // every other control stays
+    expect(sw("Customers & buyer portal")).toBeTruthy();
+    expect(sw("Write off bad debts")).toBeTruthy();
+    expect(screen.getByTestId("permission-row-ORDERS")).toBeTruthy();
+    expect(screen.getAllByRole("switch")).toHaveLength(2);
+  });
+
+  it.each([true, false])(
+    "a save with a hidden group (stored %s) sends no change for it",
+    async (stored) => {
+      const user = userEvent.setup();
+      await openFleetOff(
+        view({
+          groups: stored ? ["ORDERS", "DISPATCH", "CUSTOMERS"] : ["ORDERS", "CUSTOMERS"],
+        }),
+      );
+      mockPut.mockResolvedValue({ data: view({ version: 4 }) });
+      await user.click(sw("Write off bad debts"));
+      await user.click(save());
+      await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+      const body = mockPut.mock.calls[0]![1] as { drawn: string[]; granted: string[] };
+      expect(body.drawn).not.toContain("DISPATCH");
+      expect(body.granted).not.toContain("DISPATCH");
+      expect(body.drawn).toEqual(["CUSTOMERS", "BAD_DEBT", "ORDERS"]);
+      expect(body.granted).toEqual(["CUSTOMERS", "BAD_DEBT", "ORDERS"]);
+    },
+  );
+
+  it("add-on read failed: every group is drawn", async () => {
+    mockFeatures.mockRejectedValue(refusal(500));
+    await open();
+    expect(sw("Dispatch & delivery")).toBeTruthy();
+    expect(screen.getAllByRole("switch")).toHaveLength(3);
+  });
+
+  it("add-ons still loading: the dialog waits (Loading) rather than drawing a group about to vanish", async () => {
+    mockFeatures.mockReturnValue(new Promise(() => {}));
+    mockGet.mockResolvedValue({ data: view() });
+    renderWithProviders(<OperatorPermissionsDialog user={USER} onClose={onClose} />);
+    expect(await screen.findByText("Loading…")).toBeTruthy();
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("add-on on (fleet true): the Dispatch group is drawn as today", async () => {
+    mockFeatures.mockResolvedValue({
+      data: {
+        capabilities: { fulfilment: { ...FLEET_OFF.capabilities.fulfilment, fleet: true } },
+      },
+    });
+    await open();
+    expect(sw("Dispatch & delivery")).toBeTruthy();
   });
 });
