@@ -348,6 +348,38 @@ describe("writer inventory: an account change burns the account's live links (SA
     expect(writers.filter((w) => !w.revokes).map(id)).toEqual([]);
   });
 
+  // Both password writers call the one shared helper. Zero found is a red row (L-202).
+  it("both admin password writers revoke the account's sessions and its pending email changes", () => {
+    const both = (file: string, method: string) =>
+      files
+        .filter((f) => f.rel === file)
+        .flatMap((f) => findWriters(f.rel, f.raw, "user", ["password"], /\brevokeUserSessions\(/))
+        .filter((w) => w.method === method);
+    const sessions = [
+      both("platform-admin/platform-admin.service.ts", "resetTenantAdminPassword"),
+      both("users/users.service.ts", "resetPassword"),
+    ];
+    expect(sessions.map((w) => w.length)).toEqual([1, 1]);
+    expect(sessions.flat().map((w) => w.revokes)).toEqual([true, true]);
+    const changes = [
+      both("platform-admin/platform-admin.service.ts", "resetTenantAdminPassword"),
+      both("users/users.service.ts", "resetPassword"),
+    ].flat();
+    for (const w of changes) {
+      const src = files.find((f) => f.rel === w.file)!.raw;
+      expect(stripComments(src)).toMatch(/\brevokeUserEmailChanges\(/);
+    }
+  });
+
+  it("revokeUserSessions deletes by user id through raw SQL and returns the row count", () => {
+    const src = stripComments(
+      fs.readFileSync(path.join(SRC, "auth/link-token-revocation.ts"), "utf8"),
+    );
+    expect(src).toMatch(
+      /export async function revokeUserSessions\([^)]*\)\s*:\s*Promise<number>[\s\S]*?DELETE FROM "RefreshToken" WHERE "userId" = \$\{userId\}/,
+    );
+  });
+
   // SA-1126 (b): a change row for an account that is not ACTIVE is a link the confirm can never use (its CAS needs
   // ACTIVE). Every non-spec `issueEmailChange(` call sits in a method that refuses a non-ACTIVE account first, with
   // the coded 409. Census count 1 (`updateUser`); red on zero (a renamed helper) and on an unguarded site.

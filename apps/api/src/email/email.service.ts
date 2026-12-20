@@ -2678,39 +2678,66 @@ export class EmailService {
 
   // ─── N2: account + invite emails (staff invite, admin reset, email/role change) ────
 
-  /** Staff invite (createOperator) and admin-triggered password reset share this one
-   *  template — both hand the recipient the same single-use set-password link. */
+  /**
+   * Staff invite (createOperator) and the set-password link of an admin-triggered reset share this one template, the
+   * same single-use link. `kind: "reset"` is the wording for a platform administrator's reset of a business admin
+   * (it names the business); no kind is the invite text.
+   */
   async sendSetPasswordEmail(params: {
     to: string;
     tenantId: string | null;
     username: string;
     setPasswordUrl: string;
     expiryHours: number;
+    /** "reset": a platform administrator reset it. "team-reset": the business's own administrator did. */
+    kind?: "invite" | "reset" | "team-reset";
+    /** Named in the reset wordings; ignored by the invite. */
+    businessName?: string;
   }) {
+    const platformReset = params.kind === "reset";
+    const reset = platformReset || params.kind === "team-reset";
+    const business =
+      params.businessName ?? (reset && !platformReset ? "your business" : "business");
+    // One interpolation of the hours in the html (the B809 allow-list counts it): only the words around it differ.
+    const expiryLead = reset ? "This link works for" : "This link expires in";
+    const resetTail = `If you didn't ask for this, contact ${BRAND.name} support.`;
+    const inviteTail = "If you weren't expecting this, contact your administrator.";
+    const expiryTail = reset ? resetTail : inviteTail;
+    const expiryTailHtml = reset ? escapeHtml(resetTail) : inviteTail;
+    const actor = (cap: boolean) =>
+      platformReset
+        ? `${cap ? "A" : "a"} ${BRAND.name} administrator reset the password for your ${business} account.`
+        : `${cap ? "An" : "an"} administrator of ${business} reset the password for your account.`;
+    const resetSentence = `${actor(false)} Choose a new password with the link below. ${expiryLead} ${params.expiryHours} hours. ${expiryTail}`;
+    const intro = reset
+      ? `${escapeHtml(actor(true))} Choose a new password with the button below.`
+      : `Your ${escapeHtml(BRAND.name)} account is ready. Click below to set your password and finish signing in.`;
     const body = `<p style="margin:0 0 16px;font-size:15px;color:#374151;">Hi ${escapeHtml(params.username)},</p>
     <p style="margin:0 0 16px;font-size:15px;color:#374151;">
-      Your ${escapeHtml(BRAND.name)} account is ready. Click below to set your password and finish signing in.
+      ${intro}
     </p>
-    ${renderBrandButton("Set your password", params.setPasswordUrl)}
+    ${renderBrandButton(reset ? "Choose a new password" : "Set your password", params.setPasswordUrl)}
     <p style="margin:24px 0 0;font-size:13px;color:#9ca3af;">
-      This link expires in ${params.expiryHours} hours. If you weren't expecting this, contact your administrator.
+      ${expiryLead} ${params.expiryHours} hours. ${expiryTailHtml}
     </p>`;
     const { html, text } = renderBrandedEmail({
       headerHtml: brandHeaderHtml(),
-      heading: "Set your password",
+      heading: reset ? "Reset your password" : "Set your password",
       bodyHtml: body,
-      bodyText: [
-        `Hi ${params.username},`,
-        `Your ${BRAND.name} account is ready. Set your password here to finish signing in:`,
-        params.setPasswordUrl,
-        `This link expires in ${params.expiryHours} hours. If you weren't expecting this, contact your administrator.`,
-      ],
+      bodyText: reset
+        ? [`Hi ${params.username}, ${resetSentence}`, params.setPasswordUrl]
+        : [
+            `Hi ${params.username},`,
+            `Your ${BRAND.name} account is ready. Set your password here to finish signing in:`,
+            params.setPasswordUrl,
+            `${expiryLead} ${params.expiryHours} hours. ${expiryTail}`,
+          ],
       footerNote: `${BRAND.name} Platform — this is an automated account email.`,
     });
     return this.sendPlatform({
       to: params.to,
       tenantId: params.tenantId,
-      subject: `Set your ${BRAND.name} password`,
+      subject: reset ? `Reset your ${BRAND.name} password` : `Set your ${BRAND.name} password`,
       html,
       text,
     });

@@ -6,6 +6,7 @@ import { Shield } from "lucide-react";
 import axios from "axios";
 import { BRAND } from "@routeflow/types/brand";
 import { isInShell } from "@/lib/in-shell";
+import { safeAdminReturnPath } from "@/lib/platform-admin/admin-return-path";
 
 // ─── Google Icon (inline SVG, no external requests) ───────────────────────────
 function GoogleIcon({ className }: { className?: string }) {
@@ -38,6 +39,11 @@ export default function AdminLoginPage() {
   const [showPassword, setShowPassword] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // The page the session ended on, read after mount (not via useSearchParams, so the form keeps prerendering).
+  const [returnTo, setReturnTo] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    setReturnTo(safeAdminReturnPath(new URLSearchParams(window.location.search).get("next")));
+  }, []);
 
   const apiUrl =
     process.env.NEXT_PUBLIC_API_URL?.replace(/\/api\/v1\/?$/, "") ??
@@ -98,7 +104,7 @@ export default function AdminLoginPage() {
 
       localStorage.setItem("superAdminToken", accessToken);
       localStorage.setItem("superAdminRefreshToken", refreshToken);
-      router.push("/admin/dashboard");
+      router.push(returnTo ?? "/admin/dashboard");
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
@@ -139,6 +145,14 @@ export default function AdminLoginPage() {
           }}
         >
           <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+            {returnTo && (
+              <div
+                role="status"
+                className="rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900 ring-1 ring-blue-200"
+              >
+                Your session ended. Sign in again to continue.
+              </div>
+            )}
             {error && (
               <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200">
                 {error}

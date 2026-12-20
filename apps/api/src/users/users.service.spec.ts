@@ -340,6 +340,15 @@ describe("UsersService", () => {
       expect(email.sendSetPasswordEmail.mock.calls[0][0].tenantId).toBe(TENANT);
     });
 
+    it("other callers (role change, admin toggle) send no reset kind and no business name", async () => {
+      prisma.user.findUnique.mockResolvedValue(stored as any);
+      prisma.user.update.mockResolvedValue(selectedOnly({ isAdmin: true }) as any);
+      await service.toggleAdmin("u1", true);
+      const sent = email.sendSetPasswordEmail.mock.calls[0][0];
+      expect(sent.kind).toBeUndefined();
+      expect(sent.businessName).toBeUndefined();
+    });
+
     it("an admin-flag toggle", async () => {
       prisma.user.findUnique.mockResolvedValue(stored as any);
       prisma.user.update.mockResolvedValue(selectedOnly({ isAdmin: true }) as any);
@@ -364,6 +373,84 @@ describe("UsersService", () => {
       expect(email.sendSetPasswordEmail).toHaveBeenCalledWith(
         expect.objectContaining({ to: "op@acme.example", username: "acme_op" }),
       );
+    });
+
+    describe("the email says the business's own administrator reset it (team-reset)", () => {
+      const stored = {
+        id: "u1",
+        username: "acme_op",
+        email: "op@acme.example",
+        status: "ACTIVE",
+        deletedAt: null,
+        tenantId: "t-acme-test",
+      };
+
+      it("sends kind team-reset with the account's own tenant's name, read with a narrow select", async () => {
+        prisma.user.findUnique.mockResolvedValue(stored as any);
+        prisma.tenant.findUnique.mockResolvedValue({ name: "Acme Foods" } as any);
+        await service.resetPassword("u1", "OPERATOR" as any);
+        expect(prisma.tenant.findUnique).toHaveBeenCalledWith({
+          where: { id: "t-acme-test" },
+          select: { name: true },
+        });
+        expect(email.sendSetPasswordEmail).toHaveBeenCalledWith(
+          expect.objectContaining({
+            to: "op@acme.example",
+            tenantId: "t-acme-test",
+            kind: "team-reset",
+            businessName: "Acme Foods",
+          }),
+        );
+      });
+
+      it("falls back to 'your business' and still sends when the name lookup rejects", async () => {
+        prisma.user.findUnique.mockResolvedValue(stored as any);
+        prisma.tenant.findUnique.mockRejectedValue(new Error("db down"));
+        await expect(service.resetPassword("u1", "OPERATOR" as any)).resolves.toHaveProperty(
+          "tempPassword",
+        );
+        expect(email.sendSetPasswordEmail).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: "team-reset", businessName: "your business" }),
+        );
+      });
+
+      it("never queries the tenant with a missing tenantId; sends with the fallback", async () => {
+        prisma.tenant.findUnique.mockClear();
+        prisma.user.findUnique.mockResolvedValue({ ...stored, tenantId: null } as any);
+        await service.resetPassword("u1", "OPERATOR" as any);
+        expect(prisma.tenant.findUnique).not.toHaveBeenCalled();
+        expect(email.sendSetPasswordEmail).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: "team-reset", businessName: "your business" }),
+        );
+      });
+
+      it("the reset succeeds whatever the mail does", async () => {
+        prisma.user.findUnique.mockResolvedValue(stored as any);
+        prisma.tenant.findUnique.mockResolvedValue({ name: "Acme Foods" } as any);
+        email.sendSetPasswordEmail.mockRejectedValue(new Error("smtp down"));
+        await expect(service.resetPassword("u1", "OPERATOR" as any)).resolves.toHaveProperty(
+          "tempPassword",
+        );
+      });
+    });
+
+    it("ends the account's saved sessions inside the password write's transaction", async () => {
+      prisma.user.findUnique.mockResolvedValue({
+        id: "u1",
+        username: "acme_op",
+        email: "op@acme.example",
+        status: "ACTIVE",
+        deletedAt: null,
+      } as any);
+      (prisma as any).txExecuteRaw.mockClear();
+      (prisma.tenantTransaction as jest.Mock).mockClear();
+
+      await service.resetPassword("u1", "OPERATOR" as any);
+
+      expect(prisma.tenantTransaction).toHaveBeenCalledTimes(1);
+      const calls = (prisma as any).txExecuteRaw.mock.calls as unknown[][];
+      const del = calls.find((c) => String(c[0]).includes('DELETE FROM "RefreshToken"'));
+      expect(del?.slice(1)).toEqual(["u1"]);
     });
 
     it("N2 review fix: never emails a set-password link for a deactivated/deleted account", async () => {

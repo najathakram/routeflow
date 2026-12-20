@@ -16,7 +16,6 @@ import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
-import { routeflowNotice } from "../email/routeflow-mail";
 import { BillingService } from "../billing/billing.service";
 import {
   BillingNotificationService,
@@ -34,7 +33,7 @@ import { PlatformPricingService } from "../billing/platform-pricing.service";
 import { expireOpenCheckoutSessions } from "../billing/open-checkout-session";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
 import { inclusionCatalogFor, pinPlanVersionTx } from "../billing/plan-version-pin";
-import { revokeUserEmailChanges } from "../auth/link-token-revocation";
+import { revokeUserEmailChanges, revokeUserSessions } from "../auth/link-token-revocation";
 import { ProrationService } from "../billing/proration.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { MeterService } from "../billing/meter.service";
@@ -158,7 +157,10 @@ import { activationClaimRefusal } from "../billing/catchup-claim";
 import { isLinkPending, writeUnlinkedMarker } from "../billing/link-pending";
 import { planGateRefusal } from "../billing/self-serve-plan-gate";
 import { API_BILLING_PORTAL_RETURN_PATH } from "../billing/billing-return-paths";
-import { issueSetPasswordLink } from "../users/set-password-token";
+import { issueSetPasswordLink, sendSetPasswordLink } from "../users/set-password-token";
+import { maskEmail } from "../messaging/messaging-deliveries.service";
+import { isInternalEmail } from "../common/internal-email";
+import { mayUseVerificationLink } from "../auth/verification-link-eligibility";
 import { assertSafeTextCell } from "../common/safe-text-cell";
 import { normalizeMailWallEntry, readMailWall, writeMailWall } from "../email/recipient-wall";
 import { assertValidTenantTimeZone } from "../system-config/tenant-timezone.writer";
@@ -1951,10 +1953,11 @@ export class PlatformAdminService {
     const tenant = await this._findOrThrow(tenantId);
 
     // Find the TENANT_ADMIN user for this tenant
-    const adminUser = await this.prisma.user.findFirst({
-      where: { tenantId, role: "TENANT_ADMIN", status: "ACTIVE", deletedAt: null },
-    });
-    if (!adminUser) throw new NotFoundException("No active TENANT_ADMIN found for this tenant");
+    // The same chooser as the reset; ACTIVE sorts first, so a first admin that is not ACTIVE means there is none.
+    const adminUser = await this.prisma.user.findFirst(this.tenantAdminArgs(tenantId));
+    if (!adminUser || adminUser.status !== "ACTIVE") {
+      throw new NotFoundException("No active TENANT_ADMIN found for this tenant");
+    }
 
     const jwtConfig = this.config.get<AppConfig["jwt"]>("jwt")!;
 
@@ -3004,28 +3007,133 @@ export class PlatformAdminService {
 
   // ─── Reset tenant admin password ─────────────────────────────────────────────
 
-  async resetTenantAdminPassword(tenantId: string, adminId: string | null = null) {
-    await this._findOrThrow(tenantId);
-    const adminUser = await this.prisma.user.findFirst({
-      where: { tenantId, role: "TENANT_ADMIN", status: "ACTIVE", deletedAt: null },
+  /**
+   * One query for "which business admin": a TENANT_ADMIN of this business, not deleted, ACTIVE first (the enum is
+   * declared ACTIVE, INACTIVE, SUSPENDED, so `status asc` puts ACTIVE first), then oldest, then id. The reset, the
+   * Admin Account read and the support sign-in all use it, so the three always name the same admin.
+   */
+  private tenantAdminArgs(tenantId: string, userId?: string) {
+    const orderBy: Prisma.UserOrderByWithRelationInput[] = [
+      { status: "asc" },
+      { createdAt: "asc" },
+      { id: "asc" },
+    ];
+    return {
+      where: {
+        tenantId,
+        role: UserRole.TENANT_ADMIN,
+        deletedAt: null,
+        ...(userId ? { id: userId } : {}),
+      },
+      orderBy,
+    };
+  }
+
+  /** 409 for an admin that is not ACTIVE: a sign-up still waiting on its email, or an account turned off. */
+  private async refuseNonActiveAdmin(
+    db: Parameters<typeof mayUseVerificationLink>[0],
+    row: Parameters<typeof mayUseVerificationLink>[1],
+  ): Promise<never> {
+    const pending = await mayUseVerificationLink(db, row);
+    throw new ConflictException({
+      code: pending ? API_ERROR_CODES.ADMIN_PENDING_SIGNUP : API_ERROR_CODES.ADMIN_NOT_ACTIVE,
+      message: pending
+        ? "This admin has not confirmed their email yet."
+        : "This admin account is turned off.",
     });
-    if (!adminUser) throw new NotFoundException("No active TENANT_ADMIN found for this tenant");
+  }
+
+  async resetTenantAdminPassword(tenantId: string, adminId: string | null = null, userId?: string) {
+    const tenant = await this._findOrThrow(tenantId);
+    const adminUser = await this.prisma.user.findFirst(this.tenantAdminArgs(tenantId, userId));
+    if (!adminUser) {
+      throw new NotFoundException({
+        code: userId ? API_ERROR_CODES.TENANT_ADMIN_NOT_FOUND : API_ERROR_CODES.NO_TENANT_ADMIN,
+        message: userId
+          ? "That admin was not found for this business."
+          : "This business has no admin.",
+      });
+    }
+    if (adminUser.status !== "ACTIVE") await this.refuseNonActiveAdmin(this.prisma, adminUser);
 
     const tempPassword = `${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    // Hashed before the transaction opens: the row lock below is held for the writes only.
     const hashedPassword = await bcrypt.hash(tempPassword, 10);
-    // B461: the reset also kills a pending login-email change, in the same transaction as the password write.
-    await this.prisma.$transaction(async (tx) => {
+    const webBase = this.config.get<AppConfig["urls"]>("urls")?.web ?? "http://localhost:3001";
+
+    // One transaction, the User row first (the lock order of a status change): lock and re-check the account is still
+    // ACTIVE, then write the password and clear the lockout, burn live reset links, end the saved sessions and the
+    // pending login-email change, and mint the set-password link (B461).
+    const { link, refreshTokensRevoked, account } = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${adminUser.id} FOR UPDATE`;
+      const locked = await tx.user.findUnique({ where: { id: adminUser.id } });
+      if (!locked || locked.deletedAt || locked.status !== "ACTIVE") {
+        await this.refuseNonActiveAdmin(tx, locked ?? adminUser);
+      }
+      // The row as it stands under the lock decides everything below (a login-email change may have committed
+      // since the first read): who is still an admin, the address, the username.
+      if (locked!.role !== UserRole.TENANT_ADMIN) {
+        throw new NotFoundException({
+          code: API_ERROR_CODES.TENANT_ADMIN_NOT_FOUND,
+          message: "That admin was not found for this business.",
+        });
+      }
+      const now = locked!;
       await tx.user.update({
         where: { id: adminUser.id },
-        data: { password: hashedPassword, forcePasswordChange: true },
+        data: {
+          password: hashedPassword,
+          forcePasswordChange: true,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+        },
       });
+      await tx.passwordResetToken.updateMany({
+        where: { userId: adminUser.id, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+      const revoked = await revokeUserSessions(tx, adminUser.id);
       await revokeUserEmailChanges(tx, adminUser.id);
+      const hasEmail = !!now.email && !isInternalEmail(now.email);
+      return {
+        link: hasEmail ? await issueSetPasswordLink(tx, adminUser.id, webBase) : undefined,
+        refreshTokensRevoked: revoked,
+        account: {
+          email: now.email ?? null,
+          username: now.username,
+          tenantId: now.tenantId ?? null,
+          hasEmail,
+        },
+      };
     });
+
+    // After the commit: the mail never holds the transaction open, and a failed send never undoes the reset.
+    const sent = await sendSetPasswordLink(
+      { prisma: this.prisma, email: this.emailService, webUrl: webBase, logger: this.logger },
+      {
+        id: adminUser.id,
+        email: account.email,
+        username: account.username,
+        tenantId: account.tenantId,
+        status: "ACTIVE",
+      },
+      { kind: "reset", businessName: tenant.name ?? tenant.slug, link },
+    );
+    // Never the password, the link or the address.
     await this.recordAdminAction(tenantId, adminId, AdminAuditAction.TENANT_ADMIN_PASSWORD_RESET, {
-      username: adminUser.username,
+      username: account.username,
       userId: adminUser.id,
+      emailSent: sent.emailSent,
+      refreshTokensRevoked,
     });
-    return { username: adminUser.username, tempPassword };
+    return {
+      userId: adminUser.id,
+      username: account.username,
+      tempPassword,
+      emailSent: sent.emailSent,
+      emailTo: account.hasEmail ? maskEmail(account.email!) : null,
+      emailSkippedReason: sent.skippedReason,
+    };
   }
 
   // ─── Audit logs ───────────────────────────────────────────────────────────────
@@ -3151,7 +3259,7 @@ export class PlatformAdminService {
   private async _findOrThrow(id: string) {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id },
-      select: { id: true, slug: true },
+      select: { id: true, slug: true, name: true },
     });
     if (!tenant) throw new NotFoundException(`Tenant ${id} not found`);
     return tenant;
@@ -3291,8 +3399,8 @@ export class PlatformAdminService {
 
   async getTenantAdmin(tenantId: string) {
     await this._findOrThrow(tenantId);
-    const adminUser = await this.prisma.user.findFirst({
-      where: { tenantId, role: "TENANT_ADMIN", deletedAt: null },
+    const rows = await this.prisma.user.findMany({
+      ...this.tenantAdminArgs(tenantId),
       select: {
         id: true,
         username: true,
@@ -3300,10 +3408,26 @@ export class PlatformAdminService {
         status: true,
         createdAt: true,
         forcePasswordChange: true,
+        // read only to tell a pending sign-up from a turned-off account; not returned
+        role: true,
+        tenantId: true,
+        lastLoginAt: true,
       },
-      orderBy: { createdAt: "asc" },
     });
-    return { admin: adminUser ?? null };
+    // `pendingSignup` is the resend job's own test (`mayUseVerificationLink`): an admin who has not confirmed their
+    // email, not one a person turned off. An ACTIVE admin is never pending.
+    const admins = await Promise.all(
+      rows.map(async (r) => ({
+        id: r.id,
+        username: r.username,
+        email: r.email,
+        status: r.status,
+        createdAt: r.createdAt,
+        forcePasswordChange: r.forcePasswordChange,
+        pendingSignup: r.status !== "ACTIVE" && (await mayUseVerificationLink(this.prisma, r)),
+      })),
+    );
+    return { admin: admins[0] ?? null, admins };
   }
 
   async createTenantAdmin(
@@ -3353,37 +3477,25 @@ export class PlatformAdminService {
       select: { id: true, username: true, email: true, status: true, createdAt: true },
     });
 
-    // Send welcome email. Best-effort, but the answer is reported (`emailSent`) so the console never claims a mail that
-    // did not go out (row 551).
-    let emailSent = false;
-    try {
-      const sendResult = await this.emailService.send({
-        tenantId: tenantId,
-        to: dto.email,
-        ...routeflowNotice({
-          subject: `Your RouteFlow admin account for ${tenant?.name ?? tenantId}`,
-          heading: "Your admin account",
-          lines: [
-            `Hello ${dto.username},`,
-            [
-              "A platform administrator has created an admin account for you on ",
-              { b: tenant?.name ?? tenantId },
-              ".",
-            ],
-            [{ b: "Username: " }, dto.username],
-            [{ b: "Password: " }, rawPassword],
-            "Please log in and change your password immediately.",
-          ],
-          why: "You are getting this because a RouteFlow administrator created an admin account for this address.",
-        }),
-        // email-connect-google PR-3: contains a password — platform sender only, never a
-        // tenant mailbox/SMTP.
-        senderClass: "platform",
-      });
-      emailSent = sendResult?.delivered === true;
-    } catch {
-      /* best-effort: the account exists either way; emailSent stays false */
-    }
+    // The mail carries a set-password link, never a password. Best-effort, but the answer is reported (`emailSent`) so
+    // the console never claims a mail that did not go out (row 551).
+    const sent = await sendSetPasswordLink(
+      {
+        prisma: this.prisma,
+        email: this.emailService,
+        webUrl: this.config.get<AppConfig["urls"]>("urls")?.web ?? "http://localhost:3001",
+        logger: this.logger,
+      },
+      {
+        id: user.id,
+        email: user.email,
+        username: user.username,
+        tenantId,
+        status: "ACTIVE",
+      },
+      { kind: "invite" },
+    );
+    const emailSent = sent.emailSent;
 
     await this.recordAdminAction(tenantId, adminId, AdminAuditAction.TENANT_ADMIN_CREATED, {
       username: user.username,

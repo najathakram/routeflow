@@ -35,6 +35,7 @@ import {
 import { TenantPricingCard } from "./_components/TenantPricingCard";
 import { StaffRefundSection } from "./_components/StaffRefundDialog";
 import { BillingEventsList } from "./_components/BillingEventsList";
+import { AdminPasswordReset } from "./_components/AdminPasswordReset";
 import { ReadinessCard, type AdminReadState } from "./_components/ReadinessCard";
 import { useFocusTarget } from "./_features/useFocusTarget";
 import { LayoutDashboard, CreditCard, Puzzle, Building2, History } from "lucide-react";
@@ -165,6 +166,13 @@ function TrialEndsBadge({ trialEndsAt }: { trialEndsAt: string }) {
 
 // ─── Tenant Admin Section ──────────────────────────────────────────────────────
 
+/** The page's one Admin Account read: the first admin (the card, the Sign-in dialog) and every admin (the reset picker). */
+interface AdminRead {
+  admin: TenantAdminUser | null;
+  admins: TenantAdminUser[];
+  state: AdminReadState;
+}
+
 interface TenantAdminUser {
   id: string;
   username: string;
@@ -172,6 +180,8 @@ interface TenantAdminUser {
   status: string;
   createdAt: string;
   forcePasswordChange: boolean;
+  /** An admin who has not confirmed their email (not one a person turned off). */
+  pendingSignup?: boolean;
 }
 
 function TenantAdminSection({
@@ -179,8 +189,11 @@ function TenantAdminSection({
   admin,
   onRefreshTenant,
   onAdminChange,
+  openCreateSignal = 0,
 }: {
   tenantId: string;
+  /** Bumped by the reset card's "Create admin": opens the create form. */
+  openCreateSignal?: number;
   /** The page's one Admin Account read: undefined while loading, null when there is no admin. */
   admin: TenantAdminUser | null | undefined;
   onRefreshTenant: () => void;
@@ -188,6 +201,9 @@ function TenantAdminSection({
   onAdminChange: (admin: TenantAdminUser | null, state: AdminReadState) => void;
 }) {
   const [showCreateForm, setShowCreateForm] = React.useState(false);
+  React.useEffect(() => {
+    if (openCreateSignal > 0) setShowCreateForm(true);
+  }, [openCreateSignal]);
   const [createForm, setCreateForm] = React.useState({ username: "", email: "" });
   const [creating, setCreating] = React.useState(false);
   const [createResult, setCreateResult] = React.useState<{
@@ -333,8 +349,8 @@ function TenantAdminSection({
                 />
               </div>
               <p className="text-xs text-slate-400">
-                A temporary password will be generated and shown here once. We also try to email it
-                to the admin.
+                A temporary password will be generated and shown here once. We also try to email the
+                admin a link to choose their own.
               </p>
               <div className="flex gap-2">
                 <button
@@ -364,13 +380,7 @@ function TenantAdminSection({
 // A one-glance health check (list rows 2-5, 15): ready to take a sale, the numbers in one row, the basic facts,
 // the last few changes. Everything that acts or edits lives on another tab.
 
-function OverviewTab({
-  tenant,
-  adminRead,
-}: {
-  tenant: TenantDetail;
-  adminRead: { admin: TenantAdminUser | null; state: AdminReadState };
-}) {
+function OverviewTab({ tenant, adminRead }: { tenant: TenantDetail; adminRead: AdminRead }) {
   const [recentLogs, setRecentLogs] = React.useState<AuditLogEntry[]>([]);
   React.useEffect(() => {
     superAdminClient
@@ -949,87 +959,6 @@ function BillingTab({
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, "") ?? "http://localhost:3000/api/v1";
 
-function AdminPasswordReset({ tenantId }: { tenantId: string }) {
-  const [showResetConfirm, setShowResetConfirm] = React.useState(false);
-  const [resetResult, setResetResult] = React.useState<{
-    username: string;
-    tempPassword: string;
-  } | null>(null);
-  const [copied, setCopied] = React.useState(false);
-  const [busy, setBusy] = React.useState(false);
-
-  return (
-    <AdminCard title="Admin password reset" className="min-w-0">
-      {!showResetConfirm ? (
-        <button
-          disabled={busy}
-          onClick={() => setShowResetConfirm(true)}
-          className="rounded-lg bg-orange-700/60 px-4 py-2 text-sm font-semibold text-orange-300 ring-1 ring-orange-600/40 transition-colors hover:bg-orange-700 disabled:opacity-50"
-        >
-          Reset admin password
-        </button>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-orange-900/40 px-4 py-2 ring-1 ring-orange-700">
-          <span className="text-sm text-orange-300">Force password reset?</span>
-          <button
-            disabled={busy}
-            onClick={async () => {
-              setShowResetConfirm(false);
-              setBusy(true);
-              try {
-                const res = await superAdminClient.post(
-                  `/platform-admin/tenants/${tenantId}/reset-admin-password`,
-                );
-                setResetResult(res.data);
-                setCopied(false);
-              } catch {
-              } finally {
-                setBusy(false);
-              }
-            }}
-            className="rounded px-3 py-1 text-xs font-bold text-orange-400 hover:bg-orange-800"
-          >
-            Yes, reset
-          </button>
-          <button
-            onClick={() => setShowResetConfirm(false)}
-            className="rounded px-3 py-1 text-xs text-slate-400 hover:bg-slate-700"
-          >
-            Cancel
-          </button>
-        </div>
-      )}
-      {resetResult && (
-        <div className="mt-3 rounded-lg bg-slate-700/60 p-4 ring-1 ring-slate-600">
-          <p className="mb-2 text-sm text-slate-300">
-            Temporary password for{" "}
-            <span className="font-mono text-white">{resetResult.username}</span>:
-          </p>
-          <div className="flex items-center gap-2">
-            <code className="flex-1 rounded bg-slate-900 px-3 py-2 font-mono text-sm text-green-400">
-              {resetResult.tempPassword}
-            </code>
-            <button
-              onClick={() => {
-                navigator.clipboard.writeText(resetResult.tempPassword).then(() => {
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 2000);
-                });
-              }}
-              className="rounded px-3 py-2 text-xs font-medium text-slate-400 hover:bg-slate-600 hover:text-white"
-            >
-              {copied ? "Copied!" : "Copy"}
-            </button>
-          </div>
-          <p className="mt-2 text-xs text-yellow-500">
-            Share this securely. The user will be forced to change it on next login.
-          </p>
-        </div>
-      )}
-    </AdminCard>
-  );
-}
-
 function BusinessDetailsTab({
   tenant,
   adminRead,
@@ -1038,7 +967,7 @@ function BusinessDetailsTab({
   onAskDelete,
 }: {
   tenant: TenantDetail;
-  adminRead: { admin: TenantAdminUser | null; state: AdminReadState };
+  adminRead: AdminRead;
   onAdminChange: (admin: TenantAdminUser | null, state: AdminReadState) => void;
   onRefreshTenant: () => void;
   onAskDelete: () => void;
@@ -1059,6 +988,8 @@ function BusinessDetailsTab({
   // "Create admin" on the Readiness card lands here: ?focus=admin-account scrolls <main> to the card and focuses it.
   const adminAccountRef = React.useRef<HTMLDivElement>(null);
   useFocusTarget("admin-account", adminAccountRef);
+  // "Create admin" on the reset card opens this card's create form.
+  const [createSignal, setCreateSignal] = React.useState(0);
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -1180,9 +1111,19 @@ function BusinessDetailsTab({
             admin={adminRead.state === "loading" ? undefined : adminRead.admin}
             onRefreshTenant={onRefreshTenant}
             onAdminChange={onAdminChange}
+            openCreateSignal={createSignal}
           />
         </div>
-        <AdminPasswordReset tenantId={tenant.id} />
+        <AdminPasswordReset
+          tenantId={tenant.id}
+          admins={adminRead.admins}
+          readState={adminRead.state}
+          onCreateAdmin={() => {
+            setCreateSignal((n) => n + 1);
+            adminAccountRef.current?.scrollIntoView?.({ block: "nearest" });
+            adminAccountRef.current?.focus();
+          }}
+        />
       </div>
 
       {/* Row 14: rare and permanent, so it sits alone at the very bottom, away from the daily buttons. */}
@@ -1488,21 +1429,31 @@ export default function AdminTenantDetailPage() {
 
   // The page's single Admin Account read (the Business details card shows it; Overview's readiness card and the
   // Sign-in dialog use it too), so no tab mounts a second fetch.
-  const [adminRead, setAdminRead] = React.useState<{
-    admin: TenantAdminUser | null;
-    state: AdminReadState;
-  }>({ admin: null, state: "loading" });
+  const [adminRead, setAdminRead] = React.useState<AdminRead>({
+    admin: null,
+    admins: [],
+    state: "loading",
+  });
   const handleAdminChange = React.useCallback(
-    (admin: TenantAdminUser | null, state: AdminReadState) => setAdminRead({ admin, state }),
+    (admin: TenantAdminUser | null, state: AdminReadState) =>
+      setAdminRead({ admin, admins: admin ? [admin] : [], state }),
     [],
   );
   React.useEffect(() => {
     let live = true;
-    setAdminRead({ admin: null, state: "loading" });
+    setAdminRead({ admin: null, admins: [], state: "loading" });
     superAdminClient
       .get(`/platform-admin/tenants/${id}/admin`)
-      .then((res) => live && setAdminRead({ admin: res.data.admin ?? null, state: "loaded" }))
-      .catch(() => live && setAdminRead({ admin: null, state: "failed" }));
+      .then(
+        (res) =>
+          live &&
+          setAdminRead({
+            admin: res.data.admin ?? null,
+            admins: res.data.admins ?? (res.data.admin ? [res.data.admin] : []),
+            state: "loaded",
+          }),
+      )
+      .catch(() => live && setAdminRead({ admin: null, admins: [], state: "failed" }));
     return () => {
       live = false;
     };

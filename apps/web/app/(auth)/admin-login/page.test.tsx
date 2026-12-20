@@ -1,0 +1,60 @@
+import * as React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import axios from "axios";
+import AdminLoginPage from "./page";
+
+const push = jest.fn();
+jest.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+jest.mock("axios");
+jest.mock("@/lib/in-shell", () => ({ isInShell: () => false }));
+
+const post = axios.post as jest.Mock;
+
+function openAt(search: string) {
+  window.history.replaceState({}, "", `/admin-login${search}`);
+  render(<AdminLoginPage />);
+}
+async function signIn() {
+  fireEvent.change(screen.getByLabelText("Username"), { target: { value: "acme_super" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "not-a-real-pass" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() => expect(push).toHaveBeenCalled());
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  localStorage.clear();
+  post.mockResolvedValue({
+    data: { accessToken: "a", refreshToken: "r", user: { role: "SUPER_ADMIN" } },
+  });
+});
+
+describe("admin sign-in: return path", () => {
+  it("a first visit shows no session line and goes to the dashboard", async () => {
+    openAt("");
+    expect(screen.queryByText(/session ended/i)).toBeNull();
+    await signIn();
+    expect(push).toHaveBeenCalledWith("/admin/dashboard");
+  });
+
+  it("a returning visit says the session ended and goes back to that page after sign-in", async () => {
+    openAt(`?next=${encodeURIComponent("/admin/tenants/t-1?tab=setup")}`);
+    const line = await screen.findByRole("status");
+    expect(line).toHaveTextContent("Your session ended. Sign in again to continue.");
+    await signIn();
+    expect(push).toHaveBeenCalledWith("/admin/tenants/t-1?tab=setup");
+  });
+
+  it.each([
+    ["a protocol-relative URL", "//evil.example/admin/x"],
+    ["an absolute URL", "https://evil.example/admin/x"],
+    ["a backslash", "/admin/\\evil.example"],
+    ["an encoded double slash", "/admin/%2F%2Fevil.example"],
+    ["a path outside /admin/", "/login"],
+  ])("%s goes to the dashboard and shows no session line", async (_n, next) => {
+    openAt(`?next=${encodeURIComponent(next)}`);
+    expect(screen.queryByText(/session ended/i)).toBeNull();
+    await signIn();
+    expect(push).toHaveBeenCalledWith("/admin/dashboard");
+  });
+});

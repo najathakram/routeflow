@@ -1313,6 +1313,16 @@ export const API_ERROR_CODES = {
    */
   LAST_TENANT_ADMIN: "LAST_TENANT_ADMIN",
   /**
+   * From POST platform-admin/tenants/:id/reset-admin-password. 404: no business admin exists (NO_TENANT_ADMIN), or the
+   * `userId` sent is not a non-deleted TENANT_ADMIN of this business (TENANT_ADMIN_NOT_FOUND). 409: the admin has not
+   * confirmed their email yet, so there is no password to reset (ADMIN_PENDING_SIGNUP), or the account is turned off
+   * (ADMIN_NOT_ACTIVE). Nothing was written.
+   */
+  NO_TENANT_ADMIN: "NO_TENANT_ADMIN",
+  TENANT_ADMIN_NOT_FOUND: "TENANT_ADMIN_NOT_FOUND",
+  ADMIN_PENDING_SIGNUP: "ADMIN_PENDING_SIGNUP",
+  ADMIN_NOT_ACTIVE: "ADMIN_NOT_ACTIVE",
+  /**
    * 409 from the tier-rules setting (any tier discount above 0%) and from every order-unit switch (product, tier,
    * customer, "Apply to existing products"): they stay off until every writer of the pack price columns uses the one
    * write path (SA-795 h). Fixed body; nothing was written.

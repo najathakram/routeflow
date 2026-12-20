@@ -1791,6 +1791,106 @@ describe("EmailService — N2 account/invite templates", () => {
     expect(html).toContain("&lt;script&gt;");
   });
 
+  describe("sendSetPasswordEmail: reset wording", () => {
+    const base = {
+      tenantId: null,
+      to: "ada@acme.test",
+      username: "acme_admin",
+      setPasswordUrl: "https://app.routeflow.info/reset-password?token=t1",
+      expiryHours: 72,
+    };
+    const run = async (extra: Record<string, unknown>) => {
+      const svc = makeService();
+      const sendSpy = jest
+        .spyOn(svc, "sendPlatform")
+        .mockResolvedValue({ delivered: true, transport: "smtp" } as any);
+      await svc.sendSetPasswordEmail({ ...base, ...extra } as any);
+      return sendSpy.mock.calls[0][0];
+    };
+
+    const flat = (v: string) => v.replace(/\s+/g, " ").replace(/&#39;|&#x27;/g, "'");
+    const URL1 = "https://app.routeflow.info/reset-password?token=t1";
+
+    it("reset (platform): subject, full html sentence and full text", async () => {
+      const sent = await run({ kind: "reset", businessName: "Acme Foods" });
+      expect(sent.subject).toBe("Reset your RouteFlow password");
+      const html = flat(sent.html);
+      expect(html).toContain("Hi acme_admin,");
+      expect(html).toContain(
+        "A RouteFlow administrator reset the password for your Acme Foods account. Choose a new password with the button below.",
+      );
+      expect(html).toContain(
+        "This link works for 72 hours. If you didn't ask for this, contact RouteFlow support.",
+      );
+      expect(sent.html).toContain(`href="${URL1}"`);
+      expect(sent.text).toContain(
+        "Hi acme_admin, a RouteFlow administrator reset the password for your Acme Foods account. Choose a new password with the link below. This link works for 72 hours. If you didn't ask for this, contact RouteFlow support.",
+      );
+      expect(sent.text).toContain(URL1);
+      expect(sent.text).not.toContain("the button below");
+      expect(`${sent.html} ${sent.text}`).not.toMatch(/reply to this email/i);
+    });
+
+    it("team-reset (the business's own admin): same subject, heading and button, its own sentence", async () => {
+      const sent = await run({ kind: "team-reset", businessName: "Acme Foods" });
+      expect(sent.subject).toBe("Reset your RouteFlow password");
+      const html = flat(sent.html);
+      expect(html).toContain("Reset your password");
+      expect(html).toContain("Choose a new password");
+      expect(html).toContain(
+        "An administrator of Acme Foods reset the password for your account. Choose a new password with the button below.",
+      );
+      expect(html).toContain(
+        "This link works for 72 hours. If you didn't ask for this, contact RouteFlow support.",
+      );
+      expect(html).not.toContain("RouteFlow administrator");
+      expect(sent.text).toContain(
+        "Hi acme_admin, an administrator of Acme Foods reset the password for your account. Choose a new password with the link below. This link works for 72 hours. If you didn't ask for this, contact RouteFlow support.",
+      );
+      expect(sent.text).toContain(URL1);
+      expect(`${sent.html} ${sent.text}`).not.toMatch(/reply to this email/i);
+    });
+
+    it("team-reset: escapes the user name and the business name", async () => {
+      const sent = await run({
+        kind: "team-reset",
+        username: "<b>x</b>",
+        businessName: '<i>"Acme"</i>',
+      });
+      expect(sent.html).not.toContain("<b>x</b>");
+      expect(sent.html).not.toContain("<i>");
+      expect(sent.html).toContain("&lt;i&gt;");
+    });
+
+    it("reset: escapes the user name and the business name", async () => {
+      const sent = await run({
+        kind: "reset",
+        username: "<b>x</b>",
+        businessName: '<i>"Acme"</i>',
+      });
+      expect(sent.html).not.toContain("<b>x</b>");
+      expect(sent.html).not.toContain("<i>");
+      expect(sent.html).toContain("&lt;b&gt;x&lt;/b&gt;");
+    });
+
+    it("invite (no kind, or kind invite): subject and text are the text it always sent", async () => {
+      for (const extra of [{}, { kind: "invite" }]) {
+        const sent = await run(extra);
+        expect(sent.subject).toBe("Set your RouteFlow password");
+        expect(sent.text).toContain("Hi acme_admin,");
+        expect(sent.text).toContain(
+          "Your RouteFlow account is ready. Set your password here to finish signing in:",
+        );
+        expect(sent.text).toContain(
+          "This link expires in 72 hours. If you weren't expecting this, contact your administrator.",
+        );
+        expect(sent.html).toContain("Click below to set your password and finish signing in.");
+        expect(sent.html).not.toContain("administrator reset the password");
+        expect(`${sent.html} ${sent.text}`).not.toMatch(/reply to this email/i);
+      }
+    });
+  });
+
   it("sendEmailChangedNotice: names the new email to the OLD address", async () => {
     const svc = makeService();
     const sendSpy = jest
