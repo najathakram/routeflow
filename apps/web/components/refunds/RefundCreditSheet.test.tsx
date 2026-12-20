@@ -204,7 +204,7 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
     [
       "REFUND_NOT_AVAILABLE",
       409,
-      /frozen, waiting for its payment to clear, void or expired\. Nothing was refunded\. The page now shows/,
+      /frozen, waiting for its payment to clear, void or expired\. Nothing was refunded\. Check the credit's status on this page/,
     ],
     [
       "IDEMPOTENCY_KEY_CONFLICT",

@@ -37,7 +37,7 @@ export function orderOverpayCopy(info: OrderOverpayInfo, canRecordReturn = false
       ? `This change would leave the customer ${fmt(roundMoney(info.excess))} overpaid on the invoice.`
       : "This change would leave the customer overpaid on the invoice.";
   const exit = canRecordReturn ? ", or Record a return for the difference" : "";
-  return `${lead} Keep the order total at or above what has been paid${exit}.`;
+  return `${lead} Set the order total at or above what has been paid${exit}.`;
 }
 
 /** Generic copy for the central coded-error map (no number). */

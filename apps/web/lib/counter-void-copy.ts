@@ -25,7 +25,7 @@ export type CounterVoidErrorCode = (typeof COUNTER_VOID_ERROR_CODES)[number];
 export const COUNTER_VOID_ERROR_COPY: Record<CounterVoidErrorCode, string> = {
   [API_ERROR_CODES.COUNTER_SALE_VOIDED]: "This sale was already voided. Nothing more to do.",
   [API_ERROR_CODES.COUNTER_SALE_VOID_HAS_RETURN]:
-    "A return was recorded for this sale. Reverse the return in the office before voiding it.",
+    "A return was recorded for this sale. Ask the office to reverse the return, then void the sale.",
   [API_ERROR_CODES.COUNTER_SALE_VOID_FOREIGN_PAYMENT]:
     "This sale holds a payment the register didn't take (store credit, an advance, an office payment or a deposited check). Ask the office to reverse it first.",
   [API_ERROR_CODES.COUNTER_SALE_VOID_NOT_TODAY]:

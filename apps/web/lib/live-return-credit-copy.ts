@@ -7,7 +7,7 @@ import { API_ERROR_CODES } from "@routeflow/types";
  * A leaf module on purpose: generic-toast-copy.ts imports it, so it must not import that file back.
  */
 export const LIVE_RETURN_VOID_COPY =
-  "A return on this invoice was refunded as credit. Undo the return first, then void the invoice.";
+  "A return on this invoice was refunded as credit. Open the return and undo it, then void the invoice.";
 export const LIVE_RETURN_CANCEL_COPY =
   "A return on this order was refunded as credit. Undo the return first, then cancel the order.";
 
