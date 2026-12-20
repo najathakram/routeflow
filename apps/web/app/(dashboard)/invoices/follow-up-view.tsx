@@ -24,7 +24,7 @@ import { FollowUpHistory } from "./follow-up-history";
 import { FollowUpAnswer } from "./follow-up-answer";
 import { FollowUpLogContact } from "./follow-up-log-contact";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
-import { BringBackButton, CheckedLine, LaterLine } from "./follow-up-later";
+import { BringBackButton, CheckedLine, LaterLine, type OpenSheet } from "./follow-up-later";
 import { DisputeLine, FollowUpDispute } from "./follow-up-dispute";
 import { CollectorFilter, CollectorPicker } from "./follow-up-collector";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
@@ -202,6 +202,8 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   const [offset, setOffset] = React.useState(0);
   const [selected, setSelected] = React.useState<string[]>([]);
   const [paying, setPaying] = React.useState(false);
+  // The one open Review later / Not received sheet (the table and the phone list share it).
+  const openSheet = React.useRef<OpenSheet | null>(null);
 
   React.useEffect(() => setBatch(readBatch(userId)), [userId]);
 
@@ -283,9 +285,10 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
       });
   const isLoading = isOverdueLens ? worklist.isLoading : listed.isLoading;
   const loadFailed = isOverdueLens ? worklist.isError : listed.isError;
+  const refetching = isOverdueLens ? worklist.isFetching : listed.isFetching;
   const reload = () => void (isOverdueLens ? worklist.refetch() : listed.refetch());
   // The list API knows its total; the worklist pages by "has more" only (its count is not read).
-  const total = isOverdueLens ? null : (listed.data?.meta?.total ?? rows.length);
+  const total = isOverdueLens || !listed.data ? null : (listed.data.meta?.total ?? rows.length);
   const count = total === null ? "" : ` ${total}`;
   const hasMore = isOverdueLens
     ? (worklist.data?.hasMore ?? false)
@@ -352,7 +355,11 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-navy">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-semibold">{showAll ? `All${count}` : `Today's ${batch}`}</span>
+          {!(rows.length === 0 && loadFailed) && (
+            <span className="font-semibold">
+              {isLaterLens ? "On hold" : showAll ? `All${count}` : `Today's ${batch}`}
+            </span>
+          )}
           {hasMore && !showAll && (
             <button type="button" className="underline" onClick={() => setShowAll(true)}>
               {`Show all${total === null ? "" : ` (${total})`}`}
@@ -385,7 +392,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                 setOffset(0);
               }}
             >
-              Back to today&apos;s batch
+              {isLaterLens ? "Show fewer" : "Back to today's batch"}
             </button>
           )}
           <select
@@ -428,7 +435,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
       ) : rows.length === 0 && loadFailed ? (
         <div className="rounded-xl border border-danger/30 bg-danger/5 px-4 py-6 text-center text-sm text-danger">
           <p>Couldn&apos;t load the follow up list.</p>
-          <Button variant="secondary" className="mt-3" onClick={reload}>
+          <Button variant="secondary" className="mt-3" loading={refetching} onClick={reload}>
             Retry
           </Button>
         </div>
@@ -439,6 +446,11 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
             : isLaterLens
               ? "Nothing is on hold."
               : "Nothing to follow up here."}
+          {isLaterLens && (
+            <span className="mt-1 block">
+              To hold an invoice, choose Answer, then Review later.
+            </span>
+          )}
         </p>
       ) : (
         <>
@@ -499,6 +511,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     {financeOk && <LogContact row={row} />}
                     {canChase && (
                       <FollowUpAnswer
+                        openSheet={openSheet}
                         target={{
                           invoiceId: row.id,
                           invoiceNumber: row.invoiceNumber,
@@ -587,6 +600,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                   {financeOk && <LogContact row={row} />}
                   {canChase && (
                     <FollowUpAnswer
+                      openSheet={openSheet}
                       target={{
                         invoiceId: row.id,
                         invoiceNumber: row.invoiceNumber,

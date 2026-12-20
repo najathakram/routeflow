@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Button } from "@routeflow/ui/web";
+import { Button, useToast } from "@routeflow/ui/web";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
 import { useCustomerAdvanceHistory } from "@/lib/api/customers";
 import { useInvoicePayments } from "@/lib/api/invoices";
@@ -9,7 +9,7 @@ import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { WriteButton } from "@/lib/read-only-gate";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { AnchoredPopover } from "@/components/AnchoredPopover";
-import { FollowUpLaterSheet } from "./follow-up-later";
+import { FollowUpLaterSheet, type OpenSheet } from "./follow-up-later";
 
 /**
  * W-1490 PR-A2: the Answer menu on a Follow up row. Three money answers, each opening an existing flow and storing
@@ -111,7 +111,16 @@ function MatchPanel({ target, onClose }: { target: AnswerTarget; onClose: () => 
   );
 }
 
-export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
+const ITEM = "text-navy"; // the shared menu item colour (the ghost variant's pale ink reads as disabled)
+
+export function FollowUpAnswer({
+  target,
+  openSheet,
+}: {
+  target: AnswerTarget;
+  openSheet: React.MutableRefObject<OpenSheet | null>;
+}) {
+  const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
   const [mode, setMode] = React.useState<"pay" | "match" | "REVIEW_LATER" | "NOT_RECEIVED" | null>(
     null,
@@ -125,6 +134,16 @@ export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
   }, []);
   const choose = (m: NonNullable<typeof mode>) => {
     setOpen(false);
+    const sheet = openSheet.current;
+    if (sheet?.hasNote()) {
+      toast({
+        title: `Save or cancel your note for ${sheet.invoiceNumber} first.`,
+        variant: "error",
+      });
+      sheet.focusNote();
+      return;
+    }
+    sheet?.close();
     setMode(m);
   };
   return (
@@ -148,21 +167,40 @@ export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
           role="menu"
           width={192}
         >
-          <WriteButton variant="ghost" size="sm" role="menuitem" onClick={() => choose("pay")}>
+          <WriteButton
+            variant="ghost"
+            size="sm"
+            role="menuitem"
+            className={ITEM}
+            onClick={() => choose("pay")}
+          >
             Received
           </WriteButton>
-          <WriteButton variant="ghost" size="sm" role="menuitem" onClick={() => choose("pay")}>
+          <WriteButton
+            variant="ghost"
+            size="sm"
+            role="menuitem"
+            className={ITEM}
+            onClick={() => choose("pay")}
+          >
             Partially received
           </WriteButton>
           <WriteButton
             variant="ghost"
             size="sm"
             role="menuitem"
+            className={ITEM}
             onClick={() => choose("NOT_RECEIVED")}
           >
             Not received
           </WriteButton>
-          <Button variant="ghost" size="sm" role="menuitem" onClick={() => choose("match")}>
+          <Button
+            variant="ghost"
+            size="sm"
+            role="menuitem"
+            className={ITEM}
+            onClick={() => choose("match")}
+          >
             Already recorded
           </Button>
           <hr className="my-1 border-surface-border" />
@@ -170,6 +208,7 @@ export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
             variant="ghost"
             size="sm"
             role="menuitem"
+            className={ITEM}
             onClick={() => choose("REVIEW_LATER")}
           >
             Review later
@@ -178,6 +217,8 @@ export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
       )}
       {(mode === "REVIEW_LATER" || mode === "NOT_RECEIVED") && (
         <FollowUpLaterSheet
+          key={mode}
+          slot={openSheet}
           invoiceId={target.invoiceId}
           invoiceNumber={target.invoiceNumber}
           outcome={mode}
