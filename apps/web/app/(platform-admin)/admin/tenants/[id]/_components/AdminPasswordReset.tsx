@@ -73,17 +73,14 @@ export function AdminPasswordReset({
   tenantId,
   admins,
   readState,
-  onReload,
-  onReset,
+  onReread,
   onPick,
 }: {
   tenantId: string;
   admins: ResettableAdmin[];
   readState: AdminReadStatus;
-  /** Reads the admins again without the page's loading state. Shown as "Reload admin account" when the read failed. */
-  onReload?: () => void;
-  /** Called after a reset succeeds, so the page can read the admin again. */
-  onReset?: () => void;
+  /** Called after a reset succeeds or answers "no admin" / "not found", so the page reads the admin again quietly. */
+  onReread?: () => void;
   /** Called when a different admin is picked, so the Admin Account panel can show that admin. */
   onPick?: (id: string) => void;
 }) {
@@ -138,10 +135,17 @@ export function AdminPasswordReset({
         emailSent: res.data.emailSent === true,
         emailSkippedReason: res.data.emailSkippedReason ?? null,
       });
-      onReset?.();
+      onReread?.();
     } catch (err) {
       setProblem(null);
       const { status, code } = statusOf(err);
+      if (
+        status === 404 &&
+        (code === API_ERROR_CODES.NO_TENANT_ADMIN ||
+          code === API_ERROR_CODES.TENANT_ADMIN_NOT_FOUND)
+      ) {
+        onReread?.();
+      }
       if (status === 409 && code === API_ERROR_CODES.ADMIN_PENDING_SIGNUP) {
         setRefused((r) => ({ ...r, [admin.id]: "pending" }));
       } else if (status === 409 && code === API_ERROR_CODES.ADMIN_NOT_ACTIVE) {
@@ -337,21 +341,10 @@ export function AdminPasswordReset({
     body = (
       <div className="flex flex-col gap-3" aria-busy={busy}>
         {defaultMode && (
-          <div className="flex flex-col items-start gap-2">
-            <p className="text-sm text-slate-300">
-              We couldn&apos;t load the admin account. Use Reload admin account to see every admin,
-              or reset the business&apos;s main admin below.
-            </p>
-            {onReload && (
-              <button
-                type="button"
-                onClick={onReload}
-                className={`${TOUCH} rounded-lg bg-slate-600 px-4 text-sm font-semibold text-white hover:bg-slate-500`}
-              >
-                Reload admin account
-              </button>
-            )}
-          </div>
+          <p className="text-sm text-slate-300">
+            We couldn&apos;t load the admin account. Use Reload admin account above to see every
+            admin, or reset the business&apos;s main admin below.
+          </p>
         )}
         {showPicker && (
           <div className="flex flex-col gap-1">

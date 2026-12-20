@@ -192,12 +192,18 @@ function TenantAdminSection({
   onAdminChange,
   readState = "loaded",
   onReload,
+  reloading = false,
+  reloadFailed = false,
 }: {
   tenantId: string;
   /** "failed" shows that the read failed (an admin may exist), never "No admin account found". */
   readState?: AdminReadState;
   /** Reads the admin again, quietly (no loading state). */
   onReload?: () => void;
+  /** The Reload button was pressed and the read is in flight. */
+  reloading?: boolean;
+  /** The read the Reload button started failed. */
+  reloadFailed?: boolean;
   /** The page's one Admin Account read: undefined while loading, null when there is no admin. */
   admin: TenantAdminUser | null | undefined;
   onRefreshTenant: () => void;
@@ -320,10 +326,16 @@ function TenantAdminSection({
             <button
               type="button"
               onClick={onReload}
-              className="!min-h-[44px] min-w-[44px] rounded-lg bg-slate-600 px-4 text-sm font-semibold text-white hover:bg-slate-500"
+              disabled={reloading}
+              className="!min-h-[44px] min-w-[44px] rounded-lg bg-slate-600 px-4 text-sm font-semibold text-white hover:bg-slate-500 disabled:opacity-50"
             >
-              Reload admin account
+              {reloading ? "Reloading…" : "Reload admin account"}
             </button>
+          )}
+          {reloadFailed && !reloading && (
+            <p role="alert" className="text-sm text-red-400">
+              Still couldn&apos;t load the admin account. Check your connection and try again.
+            </p>
           )}
         </div>
       ) : (
@@ -980,6 +992,9 @@ function BusinessDetailsTab({
   adminRead,
   onAdminChange,
   onReloadAdmin,
+  onPressReload,
+  reloading,
+  reloadFailed,
   onRefreshTenant,
   onAskDelete,
 }: {
@@ -988,6 +1003,10 @@ function BusinessDetailsTab({
   onAdminChange: (admin: TenantAdminUser | null, state: AdminReadState) => void;
   /** A quiet re-read of the Admin Account (no loading state): after a reset, and from "Reload admin account". */
   onReloadAdmin: () => void;
+  /** The Reload admin account button: shows Reloading… and a failure line. */
+  onPressReload: () => void;
+  reloading: boolean;
+  reloadFailed: boolean;
   onRefreshTenant: () => void;
   onAskDelete: () => void;
 }) {
@@ -1130,7 +1149,9 @@ function BusinessDetailsTab({
             tenantId={tenant.id}
             admin={adminRead.state === "loading" ? undefined : panelAdmin}
             readState={adminRead.state}
-            onReload={onReloadAdmin}
+            onReload={onPressReload}
+            reloading={reloading}
+            reloadFailed={reloadFailed}
             onRefreshTenant={onRefreshTenant}
             onAdminChange={onAdminChange}
           />
@@ -1139,8 +1160,7 @@ function BusinessDetailsTab({
           tenantId={tenant.id}
           admins={adminRead.admins}
           readState={adminRead.state}
-          onReload={onReloadAdmin}
-          onReset={onReloadAdmin}
+          onReread={onReloadAdmin}
           onPick={setPickedAdminId}
         />
       </div>
@@ -1459,22 +1479,47 @@ export default function AdminTenantDetailPage() {
     [],
   );
   // A quiet re-read: it never sets "loading", so the card keeps its one-time password on screen. A failed
-  // re-read keeps what is already shown.
-  const reloadAdmin = React.useCallback(() => {
-    superAdminClient
-      .get(`/platform-admin/tenants/${id}/admin`)
-      .then((res) =>
-        setAdminRead({
-          admin: res.data.admin ?? null,
-          admins: res.data.admins ?? (res.data.admin ? [res.data.admin] : []),
-          state: "loaded",
-        }),
-      )
-      .catch(() => {});
-  }, [id]);
+  // re-read keeps what is already shown. An answer for another business (the route id changed) is dropped.
+  const currentId = React.useRef(id);
+  currentId.current = id;
+  const reloadAdmin = React.useCallback(
+    (onDone?: (ok: boolean) => void) => {
+      const asked = id;
+      superAdminClient
+        .get(`/platform-admin/tenants/${asked}/admin`)
+        .then((res) => {
+          if (currentId.current !== asked) return;
+          setAdminRead({
+            admin: res.data.admin ?? null,
+            admins: res.data.admins ?? (res.data.admin ? [res.data.admin] : []),
+            state: "loaded",
+          });
+          onDone?.(true);
+        })
+        .catch(() => {
+          if (currentId.current !== asked) return;
+          onDone?.(false);
+        });
+    },
+    [id],
+  );
+  const quietReload = React.useCallback(() => reloadAdmin(), [reloadAdmin]);
+  // The Reload admin account button: it shows Reloading… and, if the read fails again, says so.
+  const [reloading, setReloading] = React.useState(false);
+  const [reloadFailed, setReloadFailed] = React.useState(false);
+  const pressReload = React.useCallback(() => {
+    setReloading(true);
+    setReloadFailed(false);
+    reloadAdmin((ok) => {
+      setReloading(false);
+      setReloadFailed(!ok);
+    });
+  }, [reloadAdmin]);
   React.useEffect(() => {
     let live = true;
     setAdminRead({ admin: null, admins: [], state: "loading" });
+    setReloading(false);
+    setReloadFailed(false);
     superAdminClient
       .get(`/platform-admin/tenants/${id}/admin`)
       .then(
@@ -1611,7 +1656,10 @@ export default function AdminTenantDetailPage() {
           tenant={tenant}
           adminRead={adminRead}
           onAdminChange={handleAdminChange}
-          onReloadAdmin={reloadAdmin}
+          onReloadAdmin={quietReload}
+          onPressReload={pressReload}
+          reloading={reloading}
+          reloadFailed={reloadFailed}
           onRefreshTenant={fetchTenant}
           onAskDelete={() => {
             setDeleteError(null);

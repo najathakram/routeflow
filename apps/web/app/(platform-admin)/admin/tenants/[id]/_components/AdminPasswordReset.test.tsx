@@ -16,8 +16,7 @@ jest.mock("@/lib/resend-verification", () => ({
 
 const post = superAdminClient.post as unknown as jest.Mock;
 const resend = requestVerificationResend as jest.Mock;
-const onReload = jest.fn();
-const onReset = jest.fn();
+const onReread = jest.fn();
 
 const jo: ResettableAdmin = {
   id: "u1",
@@ -60,13 +59,7 @@ const apiError = (status?: number, code?: string) =>
 
 function renderCard(admins: ResettableAdmin[], readState: AdminReadStatus = "loaded") {
   return render(
-    <AdminPasswordReset
-      tenantId="t-1"
-      admins={admins}
-      readState={readState}
-      onReload={onReload}
-      onReset={onReset}
-    />,
+    <AdminPasswordReset tenantId="t-1" admins={admins} readState={readState} onReread={onReread} />,
   );
 }
 const start = () => fireEvent.click(screen.getByRole("button", { name: "Reset admin password" }));
@@ -407,39 +400,49 @@ describe("AdminPasswordReset", () => {
     });
   });
 
-  describe("onReset", () => {
+  describe("onReread", () => {
+    it("is called once when the reset is answered with no admin, so the page agrees with the card", async () => {
+      post.mockRejectedValueOnce(apiError(404, "NO_TENANT_ADMIN"));
+      renderCard([jo]);
+      start();
+      confirm();
+      await screen.findByText(/no admin yet/);
+      expect(onReread).toHaveBeenCalledTimes(1);
+    });
+
     it("is called once after a successful reset, and not after a refusal or a failure", async () => {
       post.mockRejectedValueOnce(apiError(409, "ADMIN_NOT_ACTIVE"));
       renderCard([jo]);
       start();
       confirm();
       await screen.findByText(/turned off/);
-      expect(onReset).not.toHaveBeenCalled();
+      expect(onReread).not.toHaveBeenCalled();
       cleanup();
       post.mockRejectedValueOnce(apiError(429));
       renderCard([jo]);
       start();
       confirm();
       await screen.findByRole("alert");
-      expect(onReset).not.toHaveBeenCalled();
+      expect(onReread).not.toHaveBeenCalled();
       cleanup();
       post.mockResolvedValueOnce(ok());
       renderCard([jo]);
       start();
       confirm();
       await screen.findByRole("status");
-      expect(onReset).toHaveBeenCalledTimes(1);
+      expect(onReread).toHaveBeenCalledTimes(1);
     });
   });
 
   describe("the page's admin read failed", () => {
-    it("says the read failed and offers Reload admin account with the 44 px touch class", () => {
+    it("says the read failed and points at the one Reload admin account button above; it has none of its own", () => {
       renderCard([], "failed");
-      expect(screen.getByText(/We couldn't load the admin account/)).toBeInTheDocument();
-      const reload = screen.getByRole("button", { name: "Reload admin account" });
-      expect(reload).toHaveClass("!min-h-[44px]");
-      fireEvent.click(reload);
-      expect(onReload).toHaveBeenCalledTimes(1);
+      expect(
+        screen.getByText(
+          "We couldn't load the admin account. Use Reload admin account above to see every admin, or reset the business's main admin below.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Reload admin account" })).toBeNull();
     });
 
     it("still offers Reset admin password for the default admin, and posts no userId", async () => {
