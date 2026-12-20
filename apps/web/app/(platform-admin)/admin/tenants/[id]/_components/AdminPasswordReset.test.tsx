@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { superAdminClient } from "@/lib/admin-api";
 import { requestVerificationResend } from "@/lib/resend-verification";
 import {
@@ -16,7 +16,8 @@ jest.mock("@/lib/resend-verification", () => ({
 
 const post = superAdminClient.post as unknown as jest.Mock;
 const resend = requestVerificationResend as jest.Mock;
-const onCreate = jest.fn();
+const onReload = jest.fn();
+const onReset = jest.fn();
 
 const jo: ResettableAdmin = {
   id: "u1",
@@ -63,7 +64,8 @@ function renderCard(admins: ResettableAdmin[], readState: AdminReadStatus = "loa
       tenantId="t-1"
       admins={admins}
       readState={readState}
-      onCreateAdmin={onCreate}
+      onReload={onReload}
+      onReset={onReset}
     />,
   );
 }
@@ -85,12 +87,19 @@ describe("AdminPasswordReset", () => {
     );
   });
 
-  it("no admin: says so and offers Create admin", () => {
+  it("no admin: says so and points at the one Create admin account button above", () => {
     renderCard([]);
-    expect(screen.getByText("This business has no admin yet.")).toBeInTheDocument();
+    expect(screen.getByText(/This business has no admin yet\./)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reset admin password" })).toBeNull();
-    fireEvent.click(screen.getByRole("link", { name: "Create admin" }));
-    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("link", { name: "Create admin" })).toBeNull();
+    expect(screen.getByText(/Create admin account/)).toBeInTheDocument();
+  });
+
+  it("no admin: the whole sentence names the one action", () => {
+    renderCard([]);
+    expect(
+      screen.getByText("This business has no admin yet. Use Create admin account above."),
+    ).toBeInTheDocument();
   });
 
   it("a reset answered 404 with the no-admin code announces that message as an alert", async () => {
@@ -275,7 +284,7 @@ describe("AdminPasswordReset", () => {
     expect(screen.queryByRole("button", { name: "Reset admin password" })).toBeNull();
     expect(
       screen.getByText(
-        "old_admin's account is turned off. Turn it back on in the business's Users page first.",
+        "old_admin's account is turned off. Contact the business to turn it back on in their Users page.",
       ),
     ).toBeInTheDocument();
   });
@@ -307,6 +316,34 @@ describe("AdminPasswordReset", () => {
       expect(post).toHaveBeenCalledWith("/platform-admin/tenants/t-1/reset-admin-password", {
         userId: "u2",
       });
+    });
+
+    it("shows with one ACTIVE and one pending admin, defaults to the ACTIVE one, labels the pending one", () => {
+      renderCard([pending, jo]);
+      const picker = screen.getByLabelText("Admin") as HTMLSelectElement;
+      expect(picker.value).toBe("u1");
+      expect(
+        within(picker)
+          .getAllByRole("option")
+          .map((o) => o.textContent),
+      ).toEqual(["new_admin (waiting to confirm)", "jo_admin"]);
+      start();
+      expect(screen.getByRole("group")).toHaveTextContent("jo_admin (j•••@acme.com)");
+    });
+
+    it("picking the pending admin offers Resend sign-up email", () => {
+      renderCard([pending, jo]);
+      fireEvent.change(screen.getByLabelText("Admin"), { target: { value: "u4" } });
+      expect(screen.getByRole("button", { name: "Resend sign-up email" })).toBeInTheDocument();
+    });
+
+    it("reports the admin picked, so the page can show that admin", () => {
+      const onPick = jest.fn();
+      render(
+        <AdminPasswordReset tenantId="t-1" admins={[jo, sam]} readState="loaded" onPick={onPick} />,
+      );
+      fireEvent.change(screen.getByLabelText("Admin"), { target: { value: "u2" } });
+      expect(onPick).toHaveBeenCalledWith("u2");
     });
 
     it.each([
@@ -347,7 +384,64 @@ describe("AdminPasswordReset", () => {
     for (const text of seen) expect(text).not.toMatch(FORBIDDEN);
   });
 
+  describe("busy while the reset is posted", () => {
+    it("the confirm button reads Resetting…, is disabled, and Cancel is disabled; the group stays", async () => {
+      post.mockReturnValue(new Promise(() => {}));
+      renderCard([jo]);
+      start();
+      confirm();
+      const group = await screen.findByRole("group", { name: "Confirm the password reset" });
+      expect(within(group).getByRole("button", { name: "Resetting…" })).toBeDisabled();
+      expect(within(group).getByRole("button", { name: "Cancel" })).toBeDisabled();
+    });
+
+    it("Try again reads Trying… and is disabled while it posts", async () => {
+      post.mockRejectedValueOnce(apiError());
+      renderCard([jo]);
+      start();
+      confirm();
+      const alert = await screen.findByRole("alert");
+      post.mockReturnValue(new Promise(() => {}));
+      fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("button", { name: "Trying…" })).toBeDisabled();
+    });
+  });
+
+  describe("onReset", () => {
+    it("is called once after a successful reset, and not after a refusal or a failure", async () => {
+      post.mockRejectedValueOnce(apiError(409, "ADMIN_NOT_ACTIVE"));
+      renderCard([jo]);
+      start();
+      confirm();
+      await screen.findByText(/turned off/);
+      expect(onReset).not.toHaveBeenCalled();
+      cleanup();
+      post.mockRejectedValueOnce(apiError(429));
+      renderCard([jo]);
+      start();
+      confirm();
+      await screen.findByRole("alert");
+      expect(onReset).not.toHaveBeenCalled();
+      cleanup();
+      post.mockResolvedValueOnce(ok());
+      renderCard([jo]);
+      start();
+      confirm();
+      await screen.findByRole("status");
+      expect(onReset).toHaveBeenCalledTimes(1);
+    });
+  });
+
   describe("the page's admin read failed", () => {
+    it("says the read failed and offers Reload admin account with the 44 px touch class", () => {
+      renderCard([], "failed");
+      expect(screen.getByText(/We couldn't load the admin account/)).toBeInTheDocument();
+      const reload = screen.getByRole("button", { name: "Reload admin account" });
+      expect(reload).toHaveClass("!min-h-[44px]");
+      fireEvent.click(reload);
+      expect(onReload).toHaveBeenCalledTimes(1);
+    });
+
     it("still offers Reset admin password for the default admin, and posts no userId", async () => {
       post.mockResolvedValue(ok({ username: "server_admin" }));
       renderCard([], "failed");

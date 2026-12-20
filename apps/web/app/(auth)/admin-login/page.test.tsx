@@ -46,10 +46,10 @@ describe("admin sign-in: return path", () => {
   });
 
   it.each([
-    ["a protocol-relative URL", "//evil.example/admin/x"],
-    ["an absolute URL", "https://evil.example/admin/x"],
-    ["a backslash", "/admin/\\evil.example"],
-    ["an encoded double slash", "/admin/%2F%2Fevil.example"],
+    ["a protocol-relative URL", "//other.example/admin/x"],
+    ["an absolute URL", "https://other.example/admin/x"],
+    ["a backslash", "/admin/\\other.example"],
+    ["an encoded double slash", "/admin/%2F%2Fother.example"],
     ["a path outside /admin/", "/login"],
   ])("%s goes to the dashboard and shows no session line", async (_n, next) => {
     openAt(`?next=${encodeURIComponent(next)}`);

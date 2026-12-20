@@ -45,6 +45,7 @@ import { SetupTab } from "./_setup/SetupTab";
 import { TierChangeControl } from "./_features/TierChangeControl";
 import { adminCreatedNote } from "@/lib/platform-admin/admin-created-note";
 import { tenantDisplayName } from "@/lib/tenant-display-name";
+import { displayEmail, NO_EMAIL_COPY } from "@/lib/formatting";
 
 const usd = (n: number) =>
   new Intl.NumberFormat("en-US", {
@@ -189,11 +190,14 @@ function TenantAdminSection({
   admin,
   onRefreshTenant,
   onAdminChange,
-  openCreateSignal = 0,
+  readState = "loaded",
+  onReload,
 }: {
   tenantId: string;
-  /** Bumped by the reset card's "Create admin": opens the create form. */
-  openCreateSignal?: number;
+  /** "failed" shows that the read failed (an admin may exist), never "No admin account found". */
+  readState?: AdminReadState;
+  /** Reads the admin again, quietly (no loading state). */
+  onReload?: () => void;
   /** The page's one Admin Account read: undefined while loading, null when there is no admin. */
   admin: TenantAdminUser | null | undefined;
   onRefreshTenant: () => void;
@@ -201,9 +205,6 @@ function TenantAdminSection({
   onAdminChange: (admin: TenantAdminUser | null, state: AdminReadState) => void;
 }) {
   const [showCreateForm, setShowCreateForm] = React.useState(false);
-  React.useEffect(() => {
-    if (openCreateSignal > 0) setShowCreateForm(true);
-  }, [openCreateSignal]);
   const [createForm, setCreateForm] = React.useState({ username: "", email: "" });
   const [creating, setCreating] = React.useState(false);
   const [createResult, setCreateResult] = React.useState<{
@@ -276,7 +277,7 @@ function TenantAdminSection({
             [
               "Email",
               <span key="e" className="text-white">
-                {admin.email ?? "—"}
+                {displayEmail(admin.email) ?? NO_EMAIL_COPY}
               </span>,
             ],
             [
@@ -304,12 +305,27 @@ function TenantAdminSection({
               </span>,
             ],
           ].map(([label, value]) => (
-            <div key={String(label)} className="flex justify-between items-center">
+            <div key={String(label)} className="flex items-start justify-between gap-3">
               <dt className="text-slate-400">{label}</dt>
-              <dd>{value}</dd>
+              <dd className="min-w-0 break-all text-right">{value}</dd>
             </div>
           ))}
         </dl>
+      ) : readState === "failed" ? (
+        <div className="flex flex-col items-start gap-3">
+          <p className="text-sm text-slate-300">
+            We couldn&apos;t load the admin account. Use Reload admin account to try again.
+          </p>
+          {onReload && (
+            <button
+              type="button"
+              onClick={onReload}
+              className="!min-h-[44px] min-w-[44px] rounded-lg bg-slate-600 px-4 text-sm font-semibold text-white hover:bg-slate-500"
+            >
+              Reload admin account
+            </button>
+          )}
+        </div>
       ) : (
         <div className="rounded-lg border border-dashed border-red-700/40 bg-red-900/10 p-4 text-center">
           <p className="text-sm font-semibold text-red-400">No admin account found</p>
@@ -963,12 +979,15 @@ function BusinessDetailsTab({
   tenant,
   adminRead,
   onAdminChange,
+  onReloadAdmin,
   onRefreshTenant,
   onAskDelete,
 }: {
   tenant: TenantDetail;
   adminRead: AdminRead;
   onAdminChange: (admin: TenantAdminUser | null, state: AdminReadState) => void;
+  /** A quiet re-read of the Admin Account (no loading state): after a reset, and from "Reload admin account". */
+  onReloadAdmin: () => void;
   onRefreshTenant: () => void;
   onAskDelete: () => void;
 }) {
@@ -988,8 +1007,9 @@ function BusinessDetailsTab({
   // "Create admin" on the Readiness card lands here: ?focus=admin-account scrolls <main> to the card and focuses it.
   const adminAccountRef = React.useRef<HTMLDivElement>(null);
   useFocusTarget("admin-account", adminAccountRef);
-  // "Create admin" on the reset card opens this card's create form.
-  const [createSignal, setCreateSignal] = React.useState(0);
+  // The admin the reset card has picked: the Admin Account panel shows that admin (Sign in as admin does not follow it).
+  const [pickedAdminId, setPickedAdminId] = React.useState<string | null>(null);
+  const panelAdmin = adminRead.admins.find((a) => a.id === pickedAdminId) ?? adminRead.admin;
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -1108,21 +1128,20 @@ function BusinessDetailsTab({
         >
           <TenantAdminSection
             tenantId={tenant.id}
-            admin={adminRead.state === "loading" ? undefined : adminRead.admin}
+            admin={adminRead.state === "loading" ? undefined : panelAdmin}
+            readState={adminRead.state}
+            onReload={onReloadAdmin}
             onRefreshTenant={onRefreshTenant}
             onAdminChange={onAdminChange}
-            openCreateSignal={createSignal}
           />
         </div>
         <AdminPasswordReset
           tenantId={tenant.id}
           admins={adminRead.admins}
           readState={adminRead.state}
-          onCreateAdmin={() => {
-            setCreateSignal((n) => n + 1);
-            adminAccountRef.current?.scrollIntoView?.({ block: "nearest" });
-            adminAccountRef.current?.focus();
-          }}
+          onReload={onReloadAdmin}
+          onReset={onReloadAdmin}
+          onPick={setPickedAdminId}
         />
       </div>
 
@@ -1439,6 +1458,20 @@ export default function AdminTenantDetailPage() {
       setAdminRead({ admin, admins: admin ? [admin] : [], state }),
     [],
   );
+  // A quiet re-read: it never sets "loading", so the card keeps its one-time password on screen. A failed
+  // re-read keeps what is already shown.
+  const reloadAdmin = React.useCallback(() => {
+    superAdminClient
+      .get(`/platform-admin/tenants/${id}/admin`)
+      .then((res) =>
+        setAdminRead({
+          admin: res.data.admin ?? null,
+          admins: res.data.admins ?? (res.data.admin ? [res.data.admin] : []),
+          state: "loaded",
+        }),
+      )
+      .catch(() => {});
+  }, [id]);
   React.useEffect(() => {
     let live = true;
     setAdminRead({ admin: null, admins: [], state: "loading" });
@@ -1578,6 +1611,7 @@ export default function AdminTenantDetailPage() {
           tenant={tenant}
           adminRead={adminRead}
           onAdminChange={handleAdminChange}
+          onReloadAdmin={reloadAdmin}
           onRefreshTenant={fetchTenant}
           onAskDelete={() => {
             setDeleteError(null);
