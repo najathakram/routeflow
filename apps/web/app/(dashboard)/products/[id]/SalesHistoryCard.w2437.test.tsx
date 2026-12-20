@@ -22,16 +22,18 @@ const margin = {
   uncostedLines: 0,
   landedCostTrueUp: 0,
 };
-const BASE = [
+const HEADERS = [
   "Date",
-  "Order\u00a0#",
-  "Invoice\u00a0#",
   "Customer",
   "Qty",
-  "Returned",
   "Unit Price",
+  "Line Total",
+  "Discount",
+  "Returned",
+  "Order\u00a0#",
+  "Invoice\u00a0#",
 ];
-const HEADERS = [...BASE, "Line Total", "Discount"];
+const WITH_MARGIN = [...HEADERS.slice(0, 6), "Margin", ...HEADERS.slice(6)];
 
 function renderCard(lines: ProductInsightSaleLine[]) {
   mockInsights.mockReturnValue(insightsOf({ margin }));
@@ -50,7 +52,7 @@ describe("SalesHistoryCard — W-2437 table fits its card", () => {
   it("keeps every header in order, with and without margin", () => {
     const { unmount } = renderCard([withMargin()]);
     const names = () => screen.getAllByRole("columnheader").map((h) => h.textContent?.trim());
-    expect(names()).toEqual([...HEADERS, "Margin"]);
+    expect(names()).toEqual(WITH_MARGIN);
     unmount();
     renderCard([saleLine()]);
     expect(names()).toEqual(HEADERS);
