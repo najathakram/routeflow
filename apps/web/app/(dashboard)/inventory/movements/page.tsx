@@ -52,10 +52,7 @@ const MOVEMENT_TYPE_VARIANTS: Record<MovementType, "success" | "danger" | "neutr
   LANDED_COST: "neutral",
 };
 
-/** W-1483: nothing writes LANDED_COST yet, so the type filter does not offer it. P6 removes this when it ships. */
-const FILTER_TYPE_OPTIONS = Object.entries(MOVEMENT_TYPE_LABELS).filter(
-  ([type]) => type !== "LANDED_COST",
-);
+const FILTER_TYPE_OPTIONS = Object.entries(MOVEMENT_TYPE_LABELS);
 
 /** Reference prefixes that group a batch of movements written by one operation. */
 const REFERENCE_PREFIX_LABELS: Record<string, string> = {

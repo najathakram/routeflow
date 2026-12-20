@@ -63,6 +63,7 @@ interface DsoData {
 interface GrossMarginData {
   revenue: number;
   cogs: number;
+  landedCostTrueUp?: number;
   grossProfit: number;
   grossMarginPct: number;
 }
@@ -507,6 +508,12 @@ function RevenueTab({ from, to }: { from: string; to: string }) {
                   <dt className="text-navy/70">COGS</dt>
                   <dd className="font-semibold text-danger">{usd(grossMargin.cogs)}</dd>
                 </div>
+                {grossMargin.landedCostTrueUp ? (
+                  <div className="flex items-center justify-between px-4 text-xs text-navy/60">
+                    <dt>Freight, duty and fees on goods already sold</dt>
+                    <dd>of which {usd(grossMargin.landedCostTrueUp)}</dd>
+                  </div>
+                ) : null}
                 <div className="flex items-center justify-between rounded-lg bg-surface-raised px-4 py-3">
                   <dt className="text-navy/70">Gross Profit</dt>
                   <dd className="font-semibold text-success">{usd(grossMargin.grossProfit)}</dd>
