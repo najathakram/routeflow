@@ -225,7 +225,8 @@ export default function MovementsPage() {
         <div className="p-8 text-center text-navy/70">Loading…</div>
       ) : (
         <ScrollShadow
-          className="overflow-hidden rounded-xl border border-surface-border"
+          className="rounded-xl border border-surface-border"
+          scrollerClassName="rounded-[15px]"
           scrollLabel="Stock movements"
         >
           <table className="w-full text-sm">

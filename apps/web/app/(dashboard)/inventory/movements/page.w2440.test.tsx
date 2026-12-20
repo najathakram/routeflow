@@ -145,7 +145,7 @@ describe("Stock movements table scroller (W-2440)", () => {
     const table = container.querySelector("table") as HTMLElement;
     const scroller = table.parentElement as HTMLElement;
     expect(scroller.className).toContain("overflow-x-auto");
-    expect(scroller.parentElement?.className).toContain("overflow-hidden");
+    expect(scroller.parentElement?.className).not.toContain("overflow-hidden");
     expect(scroller.parentElement?.className).toContain("rounded-xl");
     act(() => {
       Object.defineProperty(scroller, "scrollWidth", { configurable: true, value: 900 });
@@ -153,5 +153,13 @@ describe("Stock movements table scroller (W-2440)", () => {
       fireEvent.scroll(scroller);
     });
     expect(screen.getByRole("region", { name: "Stock movements" })).toBe(scroller);
+  });
+
+  it("does not clip the scroller's focus ring: outer box not overflow-hidden, scroller rounded", () => {
+    mockRows = [row("a", {})];
+    const { container } = renderWithProviders(<MovementsPage />);
+    const scroller = (container.querySelector("table") as HTMLElement).parentElement as HTMLElement;
+    expect(scroller.parentElement?.className).not.toMatch(/overflow-hidden/);
+    expect(scroller.className).toMatch(/rounded-\[15px\]/);
   });
 });
