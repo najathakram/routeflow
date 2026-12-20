@@ -171,7 +171,7 @@ const CODE_COPY: Record<string, string> = {
   ORDER_WITH_CARRIER_NO_ADD:
     "This order is already with the carrier. Create a new order for the extra items.",
   INVOICE_WITH_CARRIER_NO_LINE_CHANGE:
-    "This order is already with the carrier, so its invoice lines and quantities can't change. Price, discount and notes still can. Record a return for goods that come back.",
+    "This order is already with the carrier, so its invoice lines and quantities can't change. Price, discount and notes still can. Nothing was saved. Use New order for extra items, or Record return on the order for goods that come back.",
   [API_ERROR_CODES.ORDER_WITH_CARRIER_NO_CHANGE_REQUEST]: SHIPPED_ORDER_MESSAGE,
   // B1234 (D-O2-a): a staff edit of a delivered line of a partly delivered order; nothing was saved. The change-request
   // screen toasts its own sentence for the same code (mutation-error-toast HANDLED_CODES).
@@ -225,7 +225,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.OVERDUE_FILTER_TOO_BROAD]:
     "Too many invoices are overdue to list at once. Filter by customer, then try again.",
   [API_ERROR_CODES.REMINDER_NO_BALANCE_DUE]:
-    "This invoice has no balance due, so there is nothing to remind about. Nothing was sent. Check the invoice's payments.",
+    "This invoice has no balance due, so there is nothing to remind about. Nothing was sent. Refresh the page to see its payments.",
   [API_ERROR_CODES.REMINDER_OPENING_INVOICE]:
     "Opening balances imported from your old system can't be sent reminders here.",
   [API_ERROR_CODES.REMINDER_NOT_ISSUED]:
@@ -336,7 +336,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]:
     "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
   [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]:
-    "An invoice for this order was written off, so the order can't be changed. Nothing was saved. Add anything missed on a new order.",
+    "An invoice for this order was written off, so the order can't be changed.",
   // SA-750r3: the end-of-day close refusals. The FALLBACK for any dialog with no copy of its own (a void-payment, a bookkeeping
   // payment, a refund): a surface with a better next step (Void: Return, Refund: store credit) says it itself.
   [API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED]: COUNTER_SALE_DAY_CLOSED_COPY,
@@ -350,10 +350,10 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.REFUND_NOT_PERMITTED]:
     "You don't have permission to refund a customer's credit. Ask an admin.",
   [API_ERROR_CODES.REFUND_REQUEST_INVALID]:
-    "Nothing was refunded. Check the amount and the reference, then try again.",
+    "Nothing was refunded. Check the amount and the refund details, then try again.",
   // W-1474 R4w: a check's number IS its reference; the payment forms hide Reference for Check, so this is the safety net.
   [API_ERROR_CODES.CHECK_REFERENCE_MISMATCH]:
-    "For a check, the check number is the reference. Nothing was saved. Remove the reference, or set it to the check number.",
+    "For a check, the check number is the reference. Leave the reference empty or make it the same as the check number.",
   // P-4: the one overpay copy (order-overpay.ts); a surface with the structured numbers uses orderOverpayCopy.
   [API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY]: ORDER_OVERPAY_GENERIC_COPY,
   // B1595: a surface with the fields uses parseOrderEditBelowCredit
@@ -361,7 +361,7 @@ const CODE_COPY: Record<string, string> = {
     "A credit note or return already covers that line, so it can't go that low. Change it back, or void the credit note first.",
   // SA-1506 AD-3 placeholder until SA-C words it.
   [API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE]:
-    "This would leave the invoice with nothing on it, so nothing was saved. Void the invoice if this order should bill nothing.",
+    "This would leave the invoice with nothing on it. To bill nothing for this order, void the invoice.",
   HANDOFF_CODE_INVALID: "This sign-in link is invalid or has expired. Sign in again.",
   // SA-733r5 (billing go-live): a manual-pay account completes card setup through its RouteFlow contact, and a card
   // checkout already in progress blocks a second one. Fixed sentences; no ids.

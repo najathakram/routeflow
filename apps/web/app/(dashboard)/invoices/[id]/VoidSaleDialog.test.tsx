@@ -267,7 +267,7 @@ describe("VoidSaleDialog", () => {
     ],
     [
       "INVOICE_ALREADY_WRITTEN_OFF",
-      "An invoice for this order was written off, so the order can't be changed. Nothing was saved. Add anything missed on a new order.",
+      "An invoice for this order was written off, so the order can't be changed.",
     ],
   ])("%s shows its own fixed copy", async (code, copy) => {
     const alert = await attempt(refusal(409, { code, message: "Raw server sentence here." }));
