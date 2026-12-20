@@ -206,7 +206,7 @@
 - `apps/web/app/(dashboard)/invoices/follow-up-collector.tsx`: `useCollectors()`, `CollectorFilter({…})`, `CollectorPicker({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-dispute.tsx`: `DisputeLine({…})`, `FollowUpDispute({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-history.tsx`: `entryLabel(e)`, `FollowUpHistory({…})`
-- `apps/web/app/(dashboard)/invoices/follow-up-later.tsx`: `FollowUpLaterSheet({…})`, `CheckedLine({…})`, `LaterLine({…})`, `BringBackButton({…})`
+- `apps/web/app/(dashboard)/invoices/follow-up-later.tsx`: `interface OpenSheet`, `FollowUpLaterSheet({…})`, `CheckedLine({…})`, `LaterLine({…})`, `BringBackButton({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-log-contact.tsx`: `FollowUpLogContact({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-promise.tsx`: `PromiseLine({…})`, `FollowUpPromise({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `FollowUpView({…})`
