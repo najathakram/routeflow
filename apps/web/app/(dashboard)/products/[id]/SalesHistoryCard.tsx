@@ -225,7 +225,8 @@ export function SalesHistoryCard({
               </div>
 
               <ScrollShadow
-                className="overflow-hidden rounded-lg border border-surface-border"
+                className="rounded-lg border border-surface-border"
+                scrollerClassName="rounded-[11px]"
                 scrollLabel="Sales lines"
               >
                 <table className="w-full text-sm">
@@ -240,8 +241,8 @@ export function SalesHistoryCard({
                       >
                         Date
                       </SortableTh>
-                      <th className={cn(TH, "text-left")}>Order #</th>
-                      <th className={cn(TH, "text-left")}>Invoice #</th>
+                      <th className={cn(TH, "text-left")}>Order&nbsp;#</th>
+                      <th className={cn(TH, "text-left")}>Invoice&nbsp;#</th>
                       <SortableTh
                         name="customer"
                         current={sortKey}

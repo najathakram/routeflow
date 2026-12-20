@@ -22,7 +22,15 @@ const margin = {
   uncostedLines: 0,
   landedCostTrueUp: 0,
 };
-const BASE = ["Date", "Order #", "Invoice #", "Customer", "Qty", "Returned", "Unit Price"];
+const BASE = [
+  "Date",
+  "Order\u00a0#",
+  "Invoice\u00a0#",
+  "Customer",
+  "Qty",
+  "Returned",
+  "Unit Price",
+];
 const HEADERS = [...BASE, "Line Total", "Discount"];
 
 function renderCard(lines: ProductInsightSaleLine[]) {
@@ -88,6 +96,15 @@ describe("SalesHistoryCard — W-2437 table fits its card", () => {
       sw.mockRestore();
       cw.mockRestore();
     }
+  });
+
+  it("does not clip the scroller's focus ring: outer box not overflow-hidden, scroller rounded", () => {
+    const { container } = renderCard([withMargin()]);
+    const hint = container.querySelector('[data-scroll-hint="right"]') as HTMLElement;
+    const outer = hint.parentElement as HTMLElement;
+    expect(outer.className).not.toMatch(/overflow-hidden/);
+    const scroller = screen.getByRole("table").parentElement as HTMLElement;
+    expect(scroller.className).toMatch(/rounded-\[11px\]/);
   });
 
   it("does not truncate the customer; it keeps its link and title", () => {
