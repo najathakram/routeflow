@@ -307,7 +307,7 @@ export function SalesHistoryCard({
                             .split(" + ")
                             .map((part, k) => (
                               <React.Fragment key={k}>
-                                {k > 0 && " + "}
+                                {k > 0 && "\u00a0+ "}
                                 <span className="whitespace-nowrap">{part}</span>
                               </React.Fragment>
                             ))}

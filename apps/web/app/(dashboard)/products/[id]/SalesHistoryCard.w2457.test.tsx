@@ -116,8 +116,42 @@ describe("SalesHistoryCard — W-2457 money columns first", () => {
     const parts = Array.from(cell.querySelectorAll("span"));
     expect(parts).toHaveLength(2);
     for (const p of parts) expect(p).toHaveClass("whitespace-nowrap");
-    expect(cell.textContent).toMatch(/ \+ /);
+    expect(cell.textContent).toMatch(/\u00a0\+ /);
     expect(cell.textContent).toMatch(/\+ .*pcs/);
+  });
+
+  it("joins boxes and pieces with a non-breaking space before the +, a plain space after", () => {
+    renderCard([withMargin({ qty: 48, boxes: 3, pieces: 12, unitsPerBox: 12 })]);
+    const text = rowCells()[names().indexOf("Qty")].textContent ?? "";
+    const plusAt = Array.from(text).flatMap((c, i) => (c === "+" ? [i] : []));
+    expect(plusAt.length).toBeGreaterThan(0);
+    for (const i of plusAt) {
+      expect(text.charCodeAt(i - 1)).toBe(0x00a0);
+      expect(text.charCodeAt(i + 1)).toBe(0x0020);
+    }
+    expect(text).toContain("\u00a0+ ");
+  });
+
+  it("lines the body cells up with the headers when Margin is absent", () => {
+    renderCard([
+      saleLine({
+        orderId: "o1",
+        orderNumber: "SO-77",
+        invoiceNumber: "INV-9",
+        lineTotal: 25,
+        returnedQty: 3,
+      }),
+    ]);
+    expect(names()).not.toContain("Margin");
+    const cells = rowCells();
+    expect(cells).toHaveLength(heads().length);
+    const col = (n: string) => names().findIndex((x) => x === n);
+    expect(col("Line Total")).toBe(4);
+    expect(col("Returned")).toBe(6);
+    expect(cells[col("Line Total")]).toHaveTextContent("$25.00");
+    expect(cells[col("Returned")]).toHaveTextContent("3");
+    expect(within(cells[col("Invoice\u00a0#")]).getByRole("link")).toHaveTextContent("INV-9");
+    expect(within(cells[col("Order\u00a0#")]).getByRole("link")).toHaveTextContent("SO-77");
   });
 
   it("renders a plain Qty as one nowrap part", () => {
