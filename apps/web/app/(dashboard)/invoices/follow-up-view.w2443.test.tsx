@@ -327,7 +327,9 @@ describe("3. one sheet at a time", () => {
       await choose(user, "a", "Not received");
       expect(mockToast).toHaveBeenCalledWith(expect.objectContaining(blocked("a")));
       expect(screen.getAllByRole("dialog")).toHaveLength(1);
-      expect(within(screen.getByRole("dialog")).getByText(/Review this again on/)).toBeTruthy();
+      expect(
+        within(screen.getByRole("dialog")).getByRole("group", { name: "Review this again on" }),
+      ).toBeTruthy();
       const note = screen.getByLabelText("Note") as HTMLTextAreaElement;
       expect(note.value).toBe("call back");
       expect(document.activeElement).toBe(note);
@@ -443,4 +445,49 @@ describe("6. no Today's batch on Later", () => {
     expect(screen.getByRole("button", { name: "Back to today's batch" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Show fewer" })).toBeNull();
   });
+});
+
+describe("7. one title and button pattern", () => {
+  const open = async (item: string) => {
+    const user = userEvent.setup();
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    await user.click(screen.getAllByRole("button", { name: "Answer for INV-a" })[0]);
+    await user.click(screen.getByRole("menuitem", { name: item }));
+    return user;
+  };
+
+  it.each([
+    ["Review later", "Review later · INV-a", "Review this again on"],
+    ["Not received", "Not received · INV-a", "Check again on"],
+  ])(
+    "%s: the title is the choice plus the invoice, the question is the group's legend",
+    async (item, title, question) => {
+      await open(item);
+      const dialog = screen.getByRole("dialog", { name: title });
+      expect(within(dialog).getByRole("heading", { name: title })).toBeTruthy();
+      const group = within(dialog).getByRole("group", { name: question });
+      expect(group.tagName).toBe("FIELDSET");
+      expect(within(group).getAllByRole("radio").length).toBeGreaterThan(1);
+      expect(within(dialog).getByText(question).tagName).toBe("LEGEND");
+    },
+  );
+
+  it.each(["Review later", "Not received"])(
+    "%s: the main button reads Save, and Hide until then once a date is picked",
+    async (item) => {
+      const user = await open(item);
+      const dialog = screen.getByRole("dialog");
+      const noDate = within(dialog).queryByRole("radio", { name: "No date, keep it on the list" });
+      if (noDate) {
+        expect(within(dialog).getByRole("button", { name: "Save" })).toBeTruthy();
+        await user.click(within(dialog).getByRole("radio", { name: /Tomorrow/ }));
+      }
+      expect(within(dialog).getByRole("button", { name: "Hide until then" })).toBeTruthy();
+      expect(within(dialog).queryByRole("button", { name: "Save" })).toBeNull();
+      if (noDate) {
+        await user.click(noDate);
+        expect(within(dialog).getByRole("button", { name: "Save" })).toBeTruthy();
+      }
+    },
+  );
 });

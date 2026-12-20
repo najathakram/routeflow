@@ -59,8 +59,9 @@ export interface OpenSheet {
 }
 
 /**
- * W-2355: the small sheet behind Review later ("Review this again on") and Not received ("Check again on", which may
- * keep the row on the list with no date). The server holds the row until the chosen tenant day.
+ * W-2355: the small sheet behind Review later and Not received. Its title is the menu choice plus the invoice; the
+ * question above the dates ("Review this again on" / "Check again on") is the radio group's legend. Not received may
+ * keep the row on the list with no date. The server holds the row until the chosen tenant day.
  */
 export function FollowUpLaterSheet({
   invoiceId,
@@ -133,7 +134,8 @@ export function FollowUpLaterSheet({
     })),
     { value: PICK, text: "Pick a date" },
   ];
-  const title = later ? "Review this again on" : "Check again on";
+  const question = later ? "Review this again on" : "Check again on";
+  const title = `${later ? "Review later" : "Not received"} · ${invoiceNumber ?? "invoice"}`;
   const form = (
     <form
       {...(asPopover
@@ -178,20 +180,23 @@ export function FollowUpLaterSheet({
       }}
     >
       <h3 id={`later-title-${invoiceId}`} ref={headingRef} tabIndex={-1} className="font-semibold">
-        {`${title} · ${invoiceNumber ?? "invoice"}`}
+        {title}
       </h3>
-      {options.map((o) => (
-        <label key={o.value} className="flex min-h-9 items-center gap-2 max-md:min-h-11">
-          <input
-            type="radio"
-            name={`later-${invoiceId}`}
-            value={o.value}
-            checked={choice === o.value}
-            onChange={() => setChoice(o.value)}
-          />
-          {o.text}
-        </label>
-      ))}
+      <fieldset className="min-w-0 space-y-2">
+        <legend>{question}</legend>
+        {options.map((o) => (
+          <label key={o.value} className="flex min-h-9 items-center gap-2 max-md:min-h-11">
+            <input
+              type="radio"
+              name={`later-${invoiceId}`}
+              value={o.value}
+              checked={choice === o.value}
+              onChange={() => setChoice(o.value)}
+            />
+            {o.text}
+          </label>
+        ))}
+      </fieldset>
       {choice === PICK && tenantDay && (
         <input
           type="date"
@@ -236,12 +241,7 @@ export function FollowUpLaterSheet({
     </form>
   );
   return asPopover && anchor ? (
-    <AnchoredPopover
-      anchor={anchor}
-      onClose={onPopoverClose}
-      label={`${title} · ${invoiceNumber ?? "invoice"}`}
-      width={288}
-    >
+    <AnchoredPopover anchor={anchor} onClose={onPopoverClose} label={title} width={288}>
       {form}
     </AnchoredPopover>
   ) : (
