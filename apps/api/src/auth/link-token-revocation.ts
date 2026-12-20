@@ -51,6 +51,14 @@ export async function revokeUserEmailChanges(
   await db.$executeRaw`UPDATE "UserEmailChange" SET "usedAt" = now() WHERE "userId" = ANY(${list}::text[]) AND "usedAt" IS NULL`;
 }
 
+/**
+ * End every saved session of one staff user and return how many rows went. Raw SQL keyed on the user id, like the
+ * burns above. Runs on the caller's client, so a password writer calls it in the transaction that writes the password.
+ */
+export async function revokeUserSessions(db: RawDb, userId: string): Promise<number> {
+  return db.$executeRaw`DELETE FROM "RefreshToken" WHERE "userId" = ${userId}`;
+}
+
 /** Burn the live reset and verification links of one or many buyer accounts. */
 export async function revokeBuyerLinkTokens(
   db: RawDb,

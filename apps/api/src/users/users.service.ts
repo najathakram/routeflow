@@ -37,9 +37,13 @@ import { ListUsersDto } from "./dto/list-users.dto";
 import { CreateOperatorDto } from "./dto/create-operator.dto";
 import { UpdateUserDto } from "./dto/update-user.dto";
 import { ChangeUserStatusDto } from "./dto/change-user-status.dto";
-import { issueSetPasswordLink } from "./set-password-token";
+import { mayMintInvite, sendSetPasswordLink } from "./set-password-token";
 import { hasActiveBuyerLink } from "./also-buyer";
-import { revokeUserEmailChanges, revokeUserLinkTokens } from "../auth/link-token-revocation";
+import {
+  revokeUserEmailChanges,
+  revokeUserLinkTokens,
+  revokeUserSessions,
+} from "../auth/link-token-revocation";
 import {
   EMAIL_CHANGE_LINK_TTL_MS,
   emailChangeNeedsHold,
@@ -83,19 +87,6 @@ export class UsersService {
   }
 
   /**
-   * SA-1096: the ONE rule for issuing a set-password link to an account: it has an address, is ACTIVE and is not
-   * deleted. A link minted while the account is off survives to its reactivation, which hands a locked-out person
-   * a way back in (the admin reset's N2 rule). Every issuer in this service asks here.
-   */
-  private mayMintInvite(account: {
-    email: string | null;
-    status: string;
-    deletedAt?: Date | null;
-  }): boolean {
-    return !!account.email && account.status === "ACTIVE" && !account.deletedAt;
-  }
-
-  /**
    * Creates a single-use, 72h PasswordResetToken (the same model/consuming endpoint as
    * self-service password reset — POST /auth/reset-password) and emails a set-password
    * link. Used by both createOperator (staff invite) and resetPassword (admin-triggered).
@@ -107,27 +98,29 @@ export class UsersService {
     to: string,
     username: string,
     tenantId: string | null,
+    opts: { kind?: "team-reset"; businessName?: string } = {},
   ): Promise<void> {
+    const urls = this.configService.get<AppConfig["urls"]>("urls")!;
+    await sendSetPasswordLink(
+      { prisma: this.prisma, email: this.email, webUrl: urls.web, logger: this.logger },
+      // The business comes from the account row, never the request.
+      { id: userId, email: to, username, tenantId, status: "ACTIVE" },
+      opts,
+    );
+  }
+
+  /** The name of the account's OWN business, for the reset email; "your business" when there is none or it can't be read. */
+  private async ownBusinessName(tenantId: string | null): Promise<string> {
+    const fallback = "your business";
+    if (!tenantId) return fallback;
     try {
-      const urls = this.configService.get<AppConfig["urls"]>("urls")!;
-      const link = await issueSetPasswordLink(this.prisma, userId, urls.web);
-      const result = await this.email.sendSetPasswordEmail({
-        // The business comes from the account row, never the request: the email-change confirm is public.
-        tenantId,
-        to,
-        username,
-        setPasswordUrl: link.url,
-        expiryHours: link.expiryHours,
+      const row = await this.prisma.tenant.findUnique({
+        where: { id: tenantId },
+        select: { name: true },
       });
-      if (!result.delivered) {
-        this.logger.error(
-          `Set-password email NOT delivered for user ${userId} (${to}): transport=${result.transport} error=${result.error ?? "unknown"}.`,
-        );
-      }
-    } catch (err) {
-      this.logger.error(
-        `Failed to send set-password email for user ${userId} (${to}): ${(err as Error).message}`,
-      );
+      return row?.name?.trim() || fallback;
+    } catch {
+      return fallback;
     }
   }
 
@@ -137,18 +130,27 @@ export class UsersService {
    * failure is logged, never thrown). The at-once email write, the role change, the admin toggle, the admin reset and
    * the email-change confirm (`AuthService`) all ask here.
    */
-  async sendInviteIfOwed(account: {
-    id: string;
-    email: string | null;
-    username: string;
-    status: string;
-    deletedAt?: Date | null;
-    forcePasswordChange?: boolean;
-    /** The account's own business, read off its row (null for a platform account). */
-    tenantId: string | null;
-  }): Promise<void> {
-    if (!account.forcePasswordChange || !account.email || !this.mayMintInvite(account)) return;
-    await this.sendSetPasswordInvite(account.id, account.email, account.username, account.tenantId);
+  async sendInviteIfOwed(
+    account: {
+      id: string;
+      email: string | null;
+      username: string;
+      status: string;
+      deletedAt?: Date | null;
+      forcePasswordChange?: boolean;
+      /** The account's own business, read off its row (null for a platform account). */
+      tenantId: string | null;
+    },
+    opts: { kind?: "team-reset"; businessName?: string } = {},
+  ): Promise<void> {
+    if (!account.forcePasswordChange || !account.email || !mayMintInvite(account)) return;
+    await this.sendSetPasswordInvite(
+      account.id,
+      account.email,
+      account.username,
+      account.tenantId,
+      opts,
+    );
   }
 
   async findByUsername(username: string, tenantId?: string | null): Promise<User | null> {
@@ -864,13 +866,18 @@ export class UsersService {
           data: { password: hashedPassword, forcePasswordChange: true },
         });
         await revokeUserEmailChanges(tx, userId);
+        await revokeUserSessions(tx, userId);
       }),
     );
 
     // N2 review fix: never email a set-password link for a deactivated/deleted
     // account — an admin resetting a SUSPENDED/INACTIVE user's password (e.g. to
     // lock them out) must not hand them a working way back in.
-    await this.sendInviteIfOwed({ ...user, forcePasswordChange: true });
+    // The mail names the account's own business: the person reading it was reset by their own administrator.
+    await this.sendInviteIfOwed(
+      { ...user, forcePasswordChange: true },
+      { kind: "team-reset", businessName: await this.ownBusinessName(user.tenantId) },
+    );
 
     return { tempPassword };
   }
