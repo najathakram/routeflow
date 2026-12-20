@@ -385,6 +385,8 @@ export function useCustomerAdvancePayments(customerId: string) {
 export interface AdvancePaymentHistoryRow extends AdvancePayment {
   available: boolean;
   unavailableReason: AdvanceUnavailableReason | null;
+  /** W-2128: this advance is the excess of a settled card request (api join, online-payment-kind.ts). */
+  paidOnline?: boolean;
   /** SA-1552 PR5: one line per refund of this advance, newest first */
   refunds?: RefundHistoryLine[];
   /** W-1649: a check kept whole as credit that staff marked bounced (its credit is removed). */
