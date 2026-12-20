@@ -270,7 +270,7 @@ describe("FollowUpView sheet from md up (shared popover) and on a phone", () => 
     await user.click(document.body);
     expect((screen.getByLabelText("Note") as HTMLTextAreaElement).value).toBe("call back");
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.getByRole("dialog", { name: "Review this again on · INV-a" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Review later · INV-a" })).toBeTruthy();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(answer());
@@ -292,7 +292,7 @@ describe("FollowUpView sheet from md up (shared popover) and on a phone", () => 
       expect(dialogs).toHaveLength(1);
       expect(dialogs[0].className).toContain("z-[200]");
       expect(dialogs[0].className).toContain("max-h-[calc(100dvh-1.5rem)]");
-      expect(screen.getByRole("heading", { name: "Check again on · INV-a" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Not received · INV-a" })).toBeTruthy();
     } finally {
       // @ts-expect-error jsdom has no matchMedia by default
       delete window.matchMedia;

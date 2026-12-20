@@ -50,9 +50,18 @@ function useUndoHold() {
       );
 }
 
+/** The one open sheet, as the view's other Answer menus see it. */
+export interface OpenSheet {
+  invoiceNumber: string | null;
+  hasNote: () => boolean;
+  focusNote: () => void;
+  close: () => void;
+}
+
 /**
- * W-2355: the small sheet behind Review later ("Review this again on") and Not received ("Check again on", which may
- * keep the row on the list with no date). The server holds the row until the chosen tenant day.
+ * W-2355: the small sheet behind Review later and Not received. Its title is the menu choice plus the invoice; the
+ * question above the dates ("Review this again on" / "Check again on") is the radio group's legend. Not received may
+ * keep the row on the list with no date. The server holds the row until the chosen tenant day.
  */
 export function FollowUpLaterSheet({
   invoiceId,
@@ -60,6 +69,7 @@ export function FollowUpLaterSheet({
   outcome,
   tenantDay,
   anchorRef,
+  slot,
   onClose,
 }: {
   invoiceId: string;
@@ -68,6 +78,8 @@ export function FollowUpLaterSheet({
   tenantDay: string | undefined;
   /** The Answer button: from md up the sheet is a shared popover beside it; below md it is pinned to the bottom. */
   anchorRef?: React.RefObject<HTMLElement | null>;
+  /** The view's single open-sheet ref: set while mounted, cleared only if it still points here. */
+  slot?: React.MutableRefObject<OpenSheet | null>;
   onClose: () => void;
 }) {
   const { toast } = useToast();
@@ -78,6 +90,22 @@ export function FollowUpLaterSheet({
   const [picked, setPicked] = React.useState("");
   const [note, setNote] = React.useState("");
   const headingRef = React.useRef<HTMLHeadingElement>(null);
+  const noteRef = React.useRef<HTMLTextAreaElement>(null);
+  const live = React.useRef({ note, onClose });
+  live.current = { note, onClose };
+  React.useEffect(() => {
+    if (!slot) return;
+    const me: OpenSheet = {
+      invoiceNumber,
+      hasNote: () => live.current.note.trim() !== "",
+      focusNote: () => noteRef.current?.focus(),
+      close: () => live.current.onClose(),
+    };
+    slot.current = me;
+    return () => {
+      if (slot.current === me) slot.current = null;
+    };
+  }, [slot, invoiceNumber]);
   const phone = useBelowBreakpoint("md");
   const anchor = anchorRef?.current ?? null;
   const asPopover = !phone && anchor !== null;
@@ -106,7 +134,8 @@ export function FollowUpLaterSheet({
     })),
     { value: PICK, text: "Pick a date" },
   ];
-  const title = later ? "Review this again on" : "Check again on";
+  const question = later ? "Review this again on" : "Check again on";
+  const title = `${later ? "Review later" : "Not received"} · ${invoiceNumber ?? "invoice"}`;
   const form = (
     <form
       {...(asPopover
@@ -151,20 +180,23 @@ export function FollowUpLaterSheet({
       }}
     >
       <h3 id={`later-title-${invoiceId}`} ref={headingRef} tabIndex={-1} className="font-semibold">
-        {`${title} · ${invoiceNumber ?? "invoice"}`}
+        {title}
       </h3>
-      {options.map((o) => (
-        <label key={o.value} className="flex min-h-9 items-center gap-2 max-md:min-h-11">
-          <input
-            type="radio"
-            name={`later-${invoiceId}`}
-            value={o.value}
-            checked={choice === o.value}
-            onChange={() => setChoice(o.value)}
-          />
-          {o.text}
-        </label>
-      ))}
+      <fieldset className="min-w-0 space-y-2">
+        <legend>{question}</legend>
+        {options.map((o) => (
+          <label key={o.value} className="flex min-h-9 items-center gap-2 max-md:min-h-11">
+            <input
+              type="radio"
+              name={`later-${invoiceId}`}
+              value={o.value}
+              checked={choice === o.value}
+              onChange={() => setChoice(o.value)}
+            />
+            {o.text}
+          </label>
+        ))}
+      </fieldset>
       {choice === PICK && tenantDay && (
         <input
           type="date"
@@ -180,6 +212,7 @@ export function FollowUpLaterSheet({
       <label className="block text-xs">
         Note
         <textarea
+          ref={noteRef}
           maxLength={1000}
           value={note}
           onChange={(e) => setNote(e.target.value)}
@@ -208,12 +241,7 @@ export function FollowUpLaterSheet({
     </form>
   );
   return asPopover && anchor ? (
-    <AnchoredPopover
-      anchor={anchor}
-      onClose={onPopoverClose}
-      label={`${title} · ${invoiceNumber ?? "invoice"}`}
-      width={288}
-    >
+    <AnchoredPopover anchor={anchor} onClose={onPopoverClose} label={title} width={288}>
       {form}
     </AnchoredPopover>
   ) : (
