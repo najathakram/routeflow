@@ -176,3 +176,120 @@ describe("e2e-seed.js units_v1 fixture runs only against a local DB (#2195 / #22
     );
   });
 });
+
+// W-2413: the landed_cost add-on on e2e-routeflow is granted only against a provably-local DB. The seed also runs against
+// production, and an agent never grants an add-on there (same gate and same proof as the units_v1 fixture above).
+describe("e2e-seed.js landed_cost add-on runs only against a local DB (W-2413)", () => {
+  it.each([
+    ["a Railway proxy host", "postgresql://u:p@monorail.proxy.rlwy.net:5432/railway"],
+    ["an internal Railway host", "postgresql://u:p@postgres.railway.internal:5432/railway"],
+    ["any remote host", "postgresql://u:p@db.example.com:5432/x"],
+  ])("SKIPS the add-on for %s", (_label, url) => {
+    const res = run(scrubbedEnv({ DATABASE_URL: url }));
+    expect(res.stdout).toContain("e2e-seed: landed_cost add-on = skipped (non-local target)");
+    expect(res.stdout).not.toContain("landed_cost add-on = run");
+    expect(res.status).toBe(0);
+  });
+
+  it("runs it for the local compose target", () => {
+    const res = run(scrubbedEnv({ DATABASE_URL: "postgresql://u:p@localhost:5432/routeflow_dev" }));
+    expect(res.stdout).toContain("e2e-seed: landed_cost add-on = run (local target)");
+    expect(res.status).toBe(0);
+  });
+
+  it("the only landed_cost grant sits inside the local-target gate, after its early return, called from both branches", () => {
+    const src: string = require("node:fs").readFileSync(SCRIPT, "utf8");
+    expect(src.match(/ensureAddon\([^)]*LANDED_COST_ADDON\)/g)).toHaveLength(1);
+    const start = src.indexOf("async function ensureLandedCostAddonIfLocal(");
+    expect(start).toBeGreaterThan(-1);
+    const gate = src.slice(start, src.indexOf("\n}\n", start));
+    expect(gate).toMatch(
+      /if \(!isLocalDbTarget\(dbUrl\)\) \{[\s\S]*?return;[\s\S]*?await ensureAddon\([^)]*LANDED_COST_ADDON\)/,
+    );
+    // Both main() branches (existing tenant, fresh tenant) go through the gate.
+    expect(src.match(/await ensureLandedCostAddonIfLocal\(/g)).toHaveLength(2);
+  });
+});
+
+// W-2423: the carrier-only business, the used credit, the online card payment and the posted freight exist only on a
+// provably-local DB. The seed also runs against production, and these money and stock rows are needed only by betas.
+describe("e2e-seed.js W-2423 beta fixtures run only against a local DB", () => {
+  it.each([
+    ["a Railway proxy host", "postgresql://u:p@monorail.proxy.rlwy.net:5432/railway"],
+    ["an internal Railway host", "postgresql://u:p@postgres.railway.internal:5432/railway"],
+    ["any remote host", "postgresql://u:p@db.example.com:5432/x"],
+  ])("SKIPS the fixtures for %s", (_label, url) => {
+    const res = run(scrubbedEnv({ DATABASE_URL: url }));
+    expect(res.stdout).toContain("e2e-seed: W-2423 beta fixtures = skipped (non-local target)");
+    expect(res.stdout).not.toContain("W-2423 beta fixtures = run");
+    expect(res.status).toBe(0);
+  });
+
+  it("runs them for the local compose target", () => {
+    const res = run(scrubbedEnv({ DATABASE_URL: "postgresql://u:p@localhost:5432/routeflow_dev" }));
+    expect(res.stdout).toContain("e2e-seed: W-2423 beta fixtures = run (local target)");
+    expect(res.status).toBe(0);
+  });
+
+  it.each([
+    ["ensureBetaStateFixtures2IfLocal", "ensureBetaStateFixtures2"],
+    ["ensureCarrierTenantIfLocal", "ensureCarrierTenant"],
+  ])(
+    "%s holds the local check before its first write, calls the writer once, and both main() branches reach it",
+    (gateName, writerName) => {
+      const src: string = require("node:fs").readFileSync(SCRIPT, "utf8");
+      // Exactly one call of the ungated writer, and it sits inside the gate AFTER its isLocalDbTarget early return.
+      expect(src.match(new RegExp(`await ${writerName}\\(`, "g"))).toHaveLength(1);
+      const start = src.indexOf(`async function ${gateName}(`);
+      expect(start).toBeGreaterThan(-1);
+      const gate = src.slice(start, src.indexOf("\n}\n", start));
+      expect(gate).toMatch(
+        new RegExp(
+          `if \\(!isLocalDbTarget\\(dbUrl\\)\\) \\{[\\s\\S]*?return;[\\s\\S]*?await ${writerName}\\(`,
+        ),
+      );
+      // Both main() branches (existing tenant, fresh tenant) go through the gate.
+      expect(src.match(new RegExp(`await ${gateName}\\(`, "g"))).toHaveLength(2);
+    },
+  );
+});
+
+// W-2423: the discounted sale is a price-level line (SPECIAL, list kept as the original price) whose subtotal comes from the
+// pricing package, and it is written inside the local-only gate through the one delivered-order writer.
+describe("e2e-seed.js W-2423 discounted sale", () => {
+  const src: string = require("node:fs").readFileSync(SCRIPT, "utf8");
+
+  it("prices the line with computeLineSubtotal and roundMoney, never qty * price", () => {
+    expect(src).toMatch(
+      /const \{ computeLineSubtotal, roundMoney \} = require\("@routeflow\/pricing"\)/,
+    );
+    const start = src.indexOf("async function ensureDeliveredOrder(");
+    const writer = src.slice(start, src.indexOf("\n}\n", start));
+    expect(writer).toMatch(/roundMoney\(\s*computeLineSubtotal\(/);
+    expect(writer).toMatch(
+      /priceType: spec\.priceType, originalPrice: cents\(spec\.originalCents\)/,
+    );
+  });
+
+  it("declares a SPECIAL line below list on its own product, and reuses ensureDeliveredOrder", () => {
+    const spec = src.slice(
+      src.indexOf("const DISCOUNT_ORDER = {"),
+      src.indexOf("const DISCOUNT_INVOICE_NUMBER"),
+    );
+    expect(spec).toMatch(/priceType: "SPECIAL"/);
+    expect(spec).toMatch(/qty: 2/);
+    const unit = Number(/unitCents: (\d+)/.exec(spec)?.[1]);
+    const list = Number(/originalCents: (\d+)/.exec(spec)?.[1]);
+    expect(unit).toBeGreaterThan(0);
+    expect(unit).toBeLessThan(list);
+    expect(src).toMatch(/sku: "E2E-FIX-DISCOUNT"/);
+    // Written inside ensureBetaStateFixtures2 (the local-only gate), through the one delivered-order writer.
+    const gated = src.slice(
+      src.indexOf("async function ensureBetaStateFixtures2("),
+      src.indexOf("async function ensureUnitsFixture("),
+    );
+    expect(gated).toMatch(
+      /ensureDeliveredOrder\(\s*tenantId,\s*saleCustomer\.id,\s*discounted,\s*DISCOUNT_ORDER/,
+    );
+  });
+});

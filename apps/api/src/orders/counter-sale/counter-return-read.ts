@@ -1,4 +1,9 @@
 import type { CounterReturnItem } from "@routeflow/types";
+import {
+  LINE_NAME_PRODUCT_SELECT,
+  lineDisplayName,
+  type LooseLineProduct,
+} from "../../invoices/invoice-line-name";
 import type { ReceiptPaymentInput, ReceiptReturnData } from "../../documents/receipt-model";
 import type { PrismaService } from "../../prisma/prisma.service";
 import { lineOfItem } from "../../returns/return-line-items";
@@ -86,7 +91,7 @@ export async function readReturnItems(
     qty: unknown;
     reason: string | null;
     sourceOrderItemId: string | null;
-    product: { name: string } | null;
+    product: LooseLineProduct | null;
     return: { kind: "INLINE" | "STANDARD" } | null;
   }> = await db.returnItem.findMany({
     where: { tenantId, returnId: { in: ids } },
@@ -94,7 +99,7 @@ export async function readReturnItems(
       qty: true,
       reason: true,
       sourceOrderItemId: true,
-      product: { select: { name: true } },
+      product: { select: LINE_NAME_PRODUCT_SELECT },
       return: { select: { kind: true } },
     },
     orderBy: { id: "asc" },
@@ -119,7 +124,7 @@ export async function readReturnItems(
       })
     : [];
   return rows.map((r) => ({
-    name: r.product?.name ?? "Item",
+    name: lineDisplayName(r) ?? "Item",
     qty: Number(r.qty),
     reason: r.reason?.trim() ? r.reason : null,
     ...(r.return ? { kind: r.return.kind } : {}),

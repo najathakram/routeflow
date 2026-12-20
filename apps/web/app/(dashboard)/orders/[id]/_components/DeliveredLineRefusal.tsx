@@ -1,5 +1,6 @@
 "use client";
 
+import { displayProductName } from "@/lib/product-display";
 import { Button } from "@routeflow/ui/web";
 import { Lock, RotateCcw } from "lucide-react";
 import { API_ERROR_CODES, type LineLockedReason } from "@routeflow/types";
@@ -18,7 +19,12 @@ type RefusedLine = {
   id?: string;
   deliveredQty?: unknown;
   lockedReason?: LineLockedReason | null;
-  product?: { name?: string | null } | null;
+  product?: {
+    name?: string | null;
+    variantName?: string | null;
+    parentProductId?: string | null;
+    parent?: { name: string } | null;
+  } | null;
   productName?: string | null;
 };
 
@@ -35,7 +41,11 @@ export function deliveredRefusalOf(
   if (code !== API_ERROR_CODES.LINE_ALREADY_DELIVERED) return null;
   const delivered = lines.filter((l) => Number(l.deliveredQty ?? 0) > 0);
   const line = delivered.find((l) => sent.some((u) => u.id === l.id)) ?? delivered[0];
-  const name = line?.product?.name ?? line?.productName ?? "This line";
+  const p = line?.product;
+  const name =
+    (p?.name ? displayProductName({ ...p, name: p.name }) : null) ??
+    line?.productName ??
+    "This line";
   return {
     name,
     reason: line?.lockedReason ?? null,

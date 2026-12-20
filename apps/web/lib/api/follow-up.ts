@@ -1,5 +1,9 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ContactListPage, FollowUpPage } from "@routeflow/types/api/follow-up";
+import type {
+  ContactListPage,
+  FollowUpAnswerInput,
+  FollowUpPage,
+} from "@routeflow/types/api/follow-up";
 import type { CollectionOutcomeValue, ContactChannelValue } from "@routeflow/types/api/enums";
 import { apiClient } from "../api-client";
 
@@ -10,6 +14,7 @@ export function useFollowUpWorklist(
     offset?: number;
     promised?: boolean;
     disputed?: boolean;
+    snoozed?: boolean;
     collector?: string;
   } = {},
   enabled = true,
@@ -22,6 +27,7 @@ export function useFollowUpWorklist(
       params.offset ?? 0,
       params.promised ?? false,
       params.disputed ?? false,
+      params.snoozed ?? false,
       params.collector ?? null,
     ],
     enabled,
@@ -102,6 +108,24 @@ export const useOpenDispute = () =>
 export const useResolveDispute = () =>
   useDisputeWrite(({ invoiceId, note }: { invoiceId: string; note: string }) =>
     apiClient.post(`/collections/disputes/${invoiceId}/resolve`, { note }),
+  );
+
+/** W-2355: Not received / Review later (POST /collections/answers) and Bring back now. Both reload the list, even on a 409; the screen words a failure itself. */
+function useAnswerWrite<V, R>(send: (v: V) => Promise<{ data: R }>) {
+  const qc = useQueryClient();
+  return useMutation<R, Error, V>({
+    mutationFn: (v) => send(v).then((r) => r.data),
+    meta: { localErrorToast: true },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
+  });
+}
+
+export const useFollowUpAnswer = () =>
+  useAnswerWrite((b: FollowUpAnswerInput) => apiClient.post("/collections/answers", b));
+
+export const useBringBack = () =>
+  useAnswerWrite((invoiceId: string) =>
+    apiClient.post<{ broughtBack: boolean }>(`/collections/answers/${invoiceId}/bring-back`),
   );
 
 /** W-1985: assign, change or clear (null) a customer's collector. Refreshes the worklist and the invoice list. */

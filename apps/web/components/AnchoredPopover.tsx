@@ -20,6 +20,7 @@ export function AnchoredPopover({
   anchor,
   onClose,
   label,
+  role = "dialog",
   width = 360,
   onKeyDown,
   leaving,
@@ -29,6 +30,8 @@ export function AnchoredPopover({
   /** Why it closed: Escape or a pointerdown outside (the panel's own actions call their own close). */
   onClose: (reason?: "escape" | "outside") => void;
   label: string;
+  /** The ARIA role of the panel: a plain popover is a "dialog"; a list of actions passes "menu". */
+  role?: "dialog" | "menu";
   /** Card width in px (kept on screen horizontally). */
   width?: number;
   /** Extra key handling inside the panel (arrows / Enter); Escape is handled here. */
@@ -98,7 +101,7 @@ export function AnchoredPopover({
   return createPortal(
     <div
       ref={ref}
-      role="dialog"
+      role={role}
       data-anchored-popover=""
       data-leaving={leaving ? "" : undefined}
       aria-label={label}

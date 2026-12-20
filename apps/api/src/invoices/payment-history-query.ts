@@ -1,6 +1,7 @@
 import { roundMoney } from "@routeflow/pricing";
 import type { PrismaService } from "../prisma/prisma.service";
 import { loadAdvanceHistory } from "../customers/advance-history";
+import { creditUsesOf } from "../customers/credit-uses";
 
 /**
  * W-1469 H-6a: one customer's payment history, for the profile History tab (H-6b). It lists money the customer paid:
@@ -178,35 +179,7 @@ export async function loadPaymentHistory(db: Db, customerId: string) {
         a.id,
       ]);
   const useAdvanceIds = payments.flatMap((p) => advanceIdsOfPayment.get(p.id) ?? []);
-  const uses = useAdvanceIds.length
-    ? await db.invoicePayment.findMany({
-        where: { advancePaymentId: { in: useAdvanceIds } },
-        orderBy: [{ paidAt: "asc" }, { id: "asc" }],
-        select: {
-          id: true,
-          advancePaymentId: true,
-          invoiceId: true,
-          invoice: { select: { invoiceNumber: true } },
-          amount: true,
-          status: true,
-          paidAt: true,
-        },
-      })
-    : [];
-  const usesOf = new Map<string, unknown[]>();
-  for (const u of uses) {
-    const list = usesOf.get(u.advancePaymentId as string) ?? [];
-    list.push({
-      id: u.id,
-      advancePaymentId: u.advancePaymentId,
-      invoiceId: u.invoiceId,
-      invoiceNumber: u.invoice?.invoiceNumber ?? null,
-      amount: roundMoney(Number(u.amount)),
-      status: u.status,
-      paidAt: u.paidAt,
-    });
-    usesOf.set(u.advancePaymentId as string, list);
-  }
+  const usesOf = await creditUsesOf(db, { advanceIds: useAdvanceIds });
   return {
     hasMore,
     released,

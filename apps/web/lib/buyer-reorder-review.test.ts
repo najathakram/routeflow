@@ -128,3 +128,20 @@ describe("reorderNoneAvailable", () => {
     expect(reorderNoneAvailable(new Error("net"))).toBeNull();
   });
 });
+
+// W-2424: the review shows the variant under its family.
+describe("priceReorderReview names (W-2424)", () => {
+  it("composes the family name for a variant line", () => {
+    const it = item("i1", "p1", 1);
+    it.product = {
+      id: "p1",
+      name: "Mango",
+      unit: "box",
+      variantName: "Mango",
+      parentProductId: "f1",
+      parent: { name: "Acme Pods" },
+    };
+    const r = priceReorderReview(template([it, item("i2", "p2", 1)]), catalog, []);
+    expect(r.lines.map((l) => l.name)).toEqual(["Acme Pods - Mango", "Product p2"]);
+  });
+});

@@ -1,3 +1,9 @@
+import { productDisplayName } from "../products/product-display-name";
+import {
+  LINE_NAME_PRODUCT_SELECT,
+  lineProductName,
+  safeParentName,
+} from "../invoices/invoice-line-name";
 import {
   BadRequestException,
   ConflictException,
@@ -34,6 +40,7 @@ import {
   buyerVisibilityFor,
   isBuyerVisibleProduct,
   PORTAL_PARENT_INCLUDE,
+  PORTAL_PARENT_SELECT,
 } from "../buyer/buyer-product-visibility";
 import { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
 import { restrictionChannelForPrincipal } from "../selling-restrictions/selling-restrictions.core";
@@ -210,7 +217,10 @@ export class ChangeRequestsService {
             kind: true,
             isActive: true,
             portalVisible: true,
-            ...PORTAL_PARENT_INCLUDE,
+            variantName: true,
+            parentProductId: true,
+            tenantId: true,
+            parent: { select: PORTAL_PARENT_SELECT }, // W-2424: carries the family name
           },
         });
         if (user.role === UserRole.CUSTOMER) {
@@ -238,7 +248,7 @@ export class ChangeRequestsService {
           qty: dto.qty,
           boxes: dto.boxes ?? null,
           pieces: dto.pieces ?? null,
-          productName: product.name,
+          productName: productDisplayName(product, safeParentName(product)),
         };
         break;
       }
@@ -639,14 +649,16 @@ export class ChangeRequestsService {
       // uses only what the line itself stored), so the shared product read above stays as it was.
       const liveProduct = await this.prisma.forTenant().product.findFirst({
         where: { id: productId },
-        select: { unitsPerBox: true, name: true },
+        select: { unitsPerBox: true, ...LINE_NAME_PRODUCT_SELECT },
       });
       ({ boxes, pieces } = reconcileFiledAddSplit({
         qty,
         boxes: filedSplit.boxes,
         pieces: filedSplit.pieces,
         liveUnitsPerBox: Number(liveProduct?.unitsPerBox ?? 0),
-        productName: liveProduct?.name ?? payload.productName ?? "this product",
+        productName: liveProduct
+          ? lineProductName(liveProduct)
+          : (payload.productName ?? "this product"),
       }));
     }
     // Regulated license guard re-runs on approval (G6).

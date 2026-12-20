@@ -208,3 +208,65 @@ test("W-2374 the dispatch run seeds its own CONFIRMED orders, never links the DE
   const manyWrite = body.indexOf("prisma.order.updateMany");
   assert.ok(guard > 0 && guard < manyWrite, "order.updateMany has no tenantId guard before it");
 });
+
+test("W-2413 overdue keys: each resolves by its fixed number and that number is seeded by e2e-seed.js", async () => {
+  const seedSrc = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "../../apps/api/scripts/e2e-seed.js"),
+    "utf8",
+  );
+  const want = {
+    "invoice.overdue": ["/invoices", "E2E-FIX-INV-OVERDUE", "invoiceNumber"],
+    "invoice.orderOverdue": ["/invoices", "E2E-FIX-INV-ORD-OVERDUE", "invoiceNumber"],
+    "order.overdue": ["/orders", "E2E-FIX-ORD-OVERDUE", "orderNumber"],
+  };
+  for (const [key, [p, search, field]] of Object.entries(want)) {
+    assert.deepEqual(
+      { path: MAP[key]?.path, search: MAP[key]?.search, field: MAP[key]?.field },
+      { path: p, search, field },
+      key,
+    );
+    assert.ok(seedSrc.includes(search), `${search} is not seeded`);
+    const ids = await resolveSeedIds(
+      MAP,
+      [key],
+      cfg,
+      fakeFetch({ [p]: [{ id: `id-${key}`, [field]: search }] }),
+    );
+    assert.equal(ids[key], `id-${key}`);
+  }
+});
+
+// W-2423: the keys the used-credit, online-card, freight and discounted-sale fixtures are reached by.
+const W2423_KEYS = {
+  "invoice.creditUsed": {
+    path: "/invoices",
+    search: "E2E-FIX-INV-CREDITUSED",
+    field: "invoiceNumber",
+  },
+  "invoice.onlineCard": {
+    path: "/invoices",
+    search: "E2E-FIX-INV-ONLINECARD",
+    field: "invoiceNumber",
+  },
+  "creditNote.used": {
+    path: "/credit-notes",
+    search: "E2E-FIX-CN-USED",
+    field: "creditNoteNumber",
+  },
+  "product.freight": { path: "/products", search: "E2E-FIX-FREIGHT", field: "sku" },
+  "product.discounted": { path: "/products", search: "E2E-FIX-DISCOUNT", field: "sku" },
+};
+test("W-2423: the new keys are in the map, resolve through the API, and each value is in the seed", async () => {
+  const seed = readFileSync(
+    path.join(path.dirname(fileURLToPath(import.meta.url)), "../../apps/api/scripts/e2e-seed.js"),
+    "utf8",
+  );
+  const rowsByPath = {};
+  for (const [key, want] of Object.entries(W2423_KEYS)) {
+    assert.deepEqual(MAP[key], want, key);
+    assert.ok(seed.includes(want.search), `${want.search} is written by e2e-seed.js`);
+    (rowsByPath[want.path] ??= []).push({ id: `id-${key}`, [want.field]: want.search });
+  }
+  const ids = await resolveSeedIds(MAP, Object.keys(W2423_KEYS), cfg, fakeFetch(rowsByPath));
+  assert.deepEqual(ids, Object.fromEntries(Object.keys(W2423_KEYS).map((k) => [k, `id-${k}`])));
+});

@@ -1,4 +1,5 @@
 import { TERMINAL_ORDER_STATUSES } from "@routeflow/types";
+import { displayProductName, type DisplayProductLike } from "./product-display";
 import { normalizeCartLine } from "./buyer-cart-line";
 import type { CartItem } from "./buyer-cart";
 
@@ -6,7 +7,7 @@ interface OrderAgainLine {
   status?: string | null;
   productId?: string | null;
   qty: number | string;
-  product?: { name: string; unit: string; unitsPerBox?: number | null } | null;
+  product?: (DisplayProductLike & { unit: string; unitsPerBox?: number | null }) | null;
 }
 
 /** Order statuses that count as a past order the buyer can order again. */
@@ -39,7 +40,7 @@ export function orderAgainCartLines(
     out.push(
       normalizeCartLine({
         productId: li.productId,
-        name: li.product.name,
+        name: displayProductName(li.product),
         unit: li.product.unit,
         unitsPerBox: li.product.unitsPerBox ?? null,
         qty,

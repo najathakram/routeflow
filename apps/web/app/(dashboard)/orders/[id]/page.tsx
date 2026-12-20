@@ -2006,7 +2006,7 @@ export default function OrderDetailPage() {
                       </div>
                       <OrderInvoiceStatusLine
                         status={inv.status}
-                        dueDate={inv.dueDate}
+                        facts={inv}
                         staff={seesStaffControls(user?.role)}
                       />
                       <div className="flex items-center gap-3">

@@ -219,7 +219,9 @@ describe("VoidSaleDialog", () => {
 
   it("a 502 with no response body says the shared server-side sentence, not the payments one", async () => {
     const alert = await attempt(Object.assign(new Error("boom"), { response: { status: 502 } }));
-    expect(alert).toHaveTextContent("Something went wrong on our side. Please try again.");
+    expect(alert).toHaveTextContent(
+      "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
+    );
     expect(alert).not.toHaveTextContent(PAYMENTS);
   });
 
@@ -277,7 +279,9 @@ describe("VoidSaleDialog", () => {
 
   it("a 500 whose body carries a message shows the shared server-side sentence", async () => {
     const alert = await attempt(refusal(500, { message: "Internal: deadlock on invoices." }));
-    expect(alert).toHaveTextContent("Something went wrong on our side. Please try again.");
+    expect(alert).toHaveTextContent(
+      "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
+    );
     expect(alert).not.toHaveTextContent(PAYMENTS);
     expect(alert).not.toHaveTextContent("deadlock");
   });

@@ -10,6 +10,7 @@
  * — the only call site, in updateOrderItems — still supplies itself). Returns `null` exactly
  * where the original `continue`d (a normalized qty <= 0).
  */
+import { lineProductName } from "../invoices/invoice-line-name";
 import {
   categoryTaxSnapshotOf,
   computeLineSubtotal,
@@ -290,7 +291,7 @@ export function buildReplaceAllLineData(
           ),
           hasReason: replaceAllHasOverrideReason,
           skipReasonGuard: skipAsCreateMergeNewLine,
-          productName: product.name,
+          productName: lineProductName(product), // W-2424: portalGateArgs loads the parent's name
           aboveList: layer?.aboveList,
         })
       : null;

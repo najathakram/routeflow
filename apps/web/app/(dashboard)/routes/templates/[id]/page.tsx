@@ -1,5 +1,6 @@
 "use client";
 
+import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -1027,7 +1028,7 @@ export default function RouteTemplateDetailPage() {
                             <div className="mt-1 space-y-0.5">
                               {order.lineItems.map((li) => (
                                 <p key={li.id} className="text-xs text-navy/70">
-                                  {li.product?.name ?? "Item"} × {li.qty}
+                                  {orderLineName(li) ?? "Item"} × {li.qty}
                                 </p>
                               ))}
                             </div>
