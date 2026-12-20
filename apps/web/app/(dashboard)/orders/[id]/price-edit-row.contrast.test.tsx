@@ -29,6 +29,14 @@ describe("PriceEditRow: override note contrast (W-2470)", () => {
     expect(was).not.toHaveClass("line-through");
   });
 
+  it("the was label wrapper uses text-ink-500, not the low-contrast text-navy/50", () => {
+    renderWithProviders(<Harness price={9} />);
+    const wrapper = screen.getByText("$12.00").parentElement as HTMLElement;
+    expect(wrapper).toHaveTextContent(/^was\s*\$12\.00$/);
+    expect(wrapper).toHaveClass("text-ink-500");
+    expect(wrapper).not.toHaveClass("text-navy/50");
+  });
+
   it("an upsell price shows the note in emerald-700", () => {
     renderWithProviders(<Harness price={15} />);
     const note = screen.getByText("Upsell +$3.00");

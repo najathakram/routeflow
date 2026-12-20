@@ -191,7 +191,7 @@ export function PriceEditRow({
                 Upsell +${(unitPrice - basePrice).toFixed(2)}
               </span>
             ) : (
-              <span className="text-navy/50">
+              <span className="text-ink-500">
                 was <span className="strike">${basePrice.toFixed(2)}</span>
               </span>
             ))}
