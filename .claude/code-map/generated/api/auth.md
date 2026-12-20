@@ -35,7 +35,7 @@
 - `apps/api/src/auth/handoff/read-barrier.ts`: `withReadBarrier(real, parties)`
 - `apps/api/src/auth/handoff/staff-handoff.service.ts`: `STAFF_HANDOFF_ROLES`, `StaffHandoffService{mint(user, deviceId), exchange(code, deviceInfo)}`
 - `apps/api/src/auth/jwt-payload.interface.ts`: `interface JwtPayload`
-- `apps/api/src/auth/link-token-revocation.ts`: `revokeUserLinkTokens(db, userId)`, `revokeUserEmailChanges(db, userId)`, `revokeBuyerLinkTokens(db, buyerAccountId)`
+- `apps/api/src/auth/link-token-revocation.ts`: `revokeUserLinkTokens(db, userId)`, `revokeUserEmailChanges(db, userId)`, `revokeUserSessions(db, userId)`, `revokeBuyerLinkTokens(db, buyerAccountId)`
 - `apps/api/src/auth/login-eligibility.ts`: `interface LoginSubject`, `isSignInBlocked(subject, now)`, `isLoginEligible(subject, now)`
 - `apps/api/src/auth/login-throttle.config.ts`: `loginThrottleConfig(env)`, `resolveLoginThrottle()`, `__resetLoginThrottleCache()`
 - `apps/api/src/auth/oauth-account-link.ts`: `type OAuthProviderColumn`, `resolveBySubThenEmail(args)`, `casLinkProviderId(args)`
