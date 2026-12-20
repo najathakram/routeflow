@@ -174,10 +174,10 @@ body {
     font-weight: 400;
     color: var(--ink-900);
   }
-  /* Strikethrough for original (pre-discount) prices. */
+  /* Strikethrough for original (pre-discount) prices; ink-500 for 4.5:1 text contrast (WCAG 1.4.3). */
   .strike {
     text-decoration: line-through;
-    color: var(--ink-400);
+    color: var(--ink-500);
     font-weight: 400;
   }
 }

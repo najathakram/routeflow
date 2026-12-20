@@ -315,8 +315,9 @@ describe("the front-door stylesheets are not delivered from the root layout — 
 // (the 16px field rule on touch, so iOS doesn't zoom) on the same precedent: an app-wide rule, not
 // marketing leakage. Re-pinned again by W-1185 (the item-count chip pulse, inside the
 // `prefers-reduced-motion: no-preference` block) on the same precedent: a dashboard rule, not
-// marketing leakage.
-const GLOBALS_CSS_SHA256 = "f5cc37a9c40070f57bdc4243f3a7ce3b1cd0faa8a2941294b35c3b4d18768d17";
+// marketing leakage. Re-pinned again by W-2468 (the `.strike` struck-price colour ink-400 → ink-500
+// for 4.5:1 text contrast) on the same precedent: a dashboard rule, not marketing leakage.
+const GLOBALS_CSS_SHA256 = "5deaacfd15ba2108d9692d3fdfc265f8fe9869b4d6c91c122d397fce8eadd778";
 // tailwind.config.ts re-pinned by #2329: the preset now builds its values from the shared
 // Ledger token source (packages/ui/src/tokens/ledger.ts). Behaviour-preserving — the compiled
 // web CSS is byte-identical before and after — and unrelated to the marketing port.
