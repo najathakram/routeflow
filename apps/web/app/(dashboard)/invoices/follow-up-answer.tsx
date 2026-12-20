@@ -137,13 +137,17 @@ export function FollowUpAnswer({
     const sheet = openSheet.current;
     if (sheet?.hasNote()) {
       toast({
-        title: `Save or cancel your note for ${sheet.invoiceNumber} first.`,
+        title: `Save or cancel your note for ${sheet.invoiceNumber || "the open invoice"} first.`,
         variant: "error",
       });
       sheet.focusNote();
       return;
     }
-    sheet?.close();
+    if (sheet) {
+      sheet.close();
+      // The closed sheet focuses its own Answer button; this row's goes first so a window that closes returns here.
+      buttonRef.current?.focus();
+    }
     setMode(m);
   };
   return (

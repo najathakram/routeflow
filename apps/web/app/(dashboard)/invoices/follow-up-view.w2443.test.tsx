@@ -375,6 +375,38 @@ describe("3. one sheet at a time", () => {
   });
 });
 
+describe("3b. toast name and focus after closing another sheet", () => {
+  it("names the open invoice when it has no number", async () => {
+    mockWorklist = {
+      rows: [{ ...wl("a"), invoiceNumber: null }, wl("b", "c2")],
+      batch: 10,
+      hasMore: false,
+    };
+    const user = userEvent.setup();
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    await user.click(screen.getAllByRole("button", { name: /^Answer for/ })[0]);
+    await user.click(screen.getByRole("menuitem", { name: "Review later" }));
+    await user.type(screen.getByLabelText("Note"), "call back");
+    await user.click(screen.getAllByRole("button", { name: "Answer for INV-b" })[0]);
+    await user.click(screen.getByRole("menuitem", { name: "Review later" }));
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Save or cancel your note for the open invoice first." }),
+    );
+  });
+
+  it("a payment choice on another row leaves focus on that row's Answer button", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+    await user.click(screen.getAllByRole("button", { name: "Answer for INV-a" })[0]);
+    await user.click(screen.getByRole("menuitem", { name: "Review later" }));
+    const b = screen.getAllByRole("button", { name: "Answer for INV-b" })[0];
+    await user.click(b);
+    await user.click(screen.getByRole("menuitem", { name: "Received" }));
+    expect(screen.queryByText("Review later · INV-a")).toBeNull();
+    expect(document.activeElement).toBe(b);
+  });
+});
+
 describe("4. Answer menu items", () => {
   const items = [
     "Received",
