@@ -455,6 +455,131 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     }
   }, 300_000);
 
+  // W-2424: one family with one variant, so a BETA row can show "Family - Variant". The variant stores the bare label only.
+  describe("W-2424 product family fixture", () => {
+    const FAMILY_SKU = "E2E-FIX-FAMILY";
+    const VARIANT_SKU = "E2E-FIX-FAMILY-MANGO";
+    const loadFamily = async () => {
+      const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+      const family = await prisma.product.findMany({
+        where: { tenantId: tenant.id, sku: FAMILY_SKU },
+      });
+      const variant = await prisma.product.findMany({
+        where: { tenantId: tenant.id, sku: VARIANT_SKU },
+      });
+      return { tenant, family, variant };
+    };
+    const lineProducts = async (tenantId: string, orderNumber: string) =>
+      prisma.order.findFirstOrThrow({
+        where: { tenantId, orderNumber },
+        include: { lineItems: { include: { product: true } } },
+      });
+
+    it("seeds one family and one variant whose parent is the family and whose name and label are the bare Mango, and a re-run adds nothing", async () => {
+      runSeed(dbUrl);
+      runSeed(dbUrl);
+      const { family, variant } = await loadFamily();
+      expect(family).toHaveLength(1);
+      expect(variant).toHaveLength(1);
+      expect(family[0].name).toBe("E2E Fixture Pods");
+      expect(family[0].kind).toBe("FAMILY");
+      expect(family[0].parentProductId).toBeNull();
+      expect(variant[0].kind).toBe("VARIANT");
+      expect(variant[0].parentProductId).toBe(family[0].id);
+      expect(variant[0].name).toBe("Mango");
+      expect(variant[0].variantName).toBe("Mango");
+      expect(Number(variant[0].pricePerUnit)).toBe(Number(family[0].pricePerUnit));
+    }, 300_000);
+
+    it("a reseed puts the variant's parent, name and label back after they drifted", async () => {
+      runSeed(dbUrl);
+      const before = await loadFamily();
+      await prisma.product.update({
+        where: { id: before.variant[0].id },
+        data: { parentProductId: null, name: "E2E Fixture Pods - Mango", variantName: "Old" },
+      });
+      runSeed(dbUrl);
+      const after = await loadFamily();
+      expect(after.variant).toHaveLength(1);
+      expect(after.variant[0].id).toBe(before.variant[0].id);
+      expect(after.variant[0].parentProductId).toBe(before.family[0].id);
+      expect(after.variant[0].name).toBe("Mango");
+      expect(after.variant[0].variantName).toBe("Mango");
+    }, 300_000);
+
+    const moveLine = async (tenantId: string, orderNumber: string, sku: string) => {
+      const product = await prisma.product.findUniqueOrThrow({
+        where: { tenantId_sku: { tenantId, sku } },
+      });
+      const order = await lineProducts(tenantId, orderNumber);
+      expect(order.lineItems).toHaveLength(1);
+      await prisma.orderItem.update({
+        where: { id: order.lineItems[0].id },
+        data: { productId: product.id },
+      });
+      return order.lineItems[0].id;
+    };
+
+    it("DISPATCH-2 has exactly one line and it is the variant; DISPATCH-1's one line is Widget A", async () => {
+      runSeed(dbUrl);
+      const { tenant } = await loadFamily();
+      const one = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-1");
+      const two = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-2");
+      expect(one.lineItems.map((l) => l.product?.sku)).toEqual(["E2E-FIX-001"]);
+      expect(two.lineItems.map((l) => l.product?.sku)).toEqual([VARIANT_SKU]);
+      expect(Number(one.total)).toBe(Number(two.total));
+    }, 300_000);
+
+    it("migration: a line left on the other product is put right on both dispatch orders, and each stays one line", async () => {
+      runSeed(dbUrl);
+      const { tenant } = await loadFamily();
+      // a database seeded by the first W-2424 version: DISPATCH-1 = variant, DISPATCH-2 = Widget A
+      const idOne = await moveLine(tenant.id, "E2E-FIX-ORD-DISPATCH-1", VARIANT_SKU);
+      const idTwo = await moveLine(tenant.id, "E2E-FIX-ORD-DISPATCH-2", "E2E-FIX-001");
+      runSeed(dbUrl);
+      const one = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-1");
+      const two = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-2");
+      expect(one.lineItems.map((l) => [l.id, l.product?.sku])).toEqual([[idOne, "E2E-FIX-001"]]);
+      expect(two.lineItems.map((l) => [l.id, l.product?.sku])).toEqual([[idTwo, VARIANT_SKU]]);
+    }, 300_000);
+
+    it("Cafe One has exactly one fixture order with quantity left to bill, and it is DISPATCH-2", async () => {
+      runSeed(dbUrl);
+      runSeed(dbUrl);
+      const { tenant } = await loadFamily();
+      const orders = await prisma.order.findMany({
+        where: {
+          tenantId: tenant.id,
+          orderNumber: { startsWith: "E2E-FIX-ORD-" },
+          customer: { businessName: "E2E Fixture Cafe One" },
+        },
+        include: { lineItems: true },
+      });
+      const unbilled = orders
+        .filter((o) => o.lineItems.some((l) => Number(l.qty) > Number(l.invoicedQty)))
+        .map((o) => o.orderNumber);
+      expect(unbilled).toEqual(["E2E-FIX-ORD-DISPATCH-2"]);
+    }, 300_000);
+
+    it("E2E-FIX-ORD-VARIANT is DELIVERED with one variant line, and E2E-FIX-INV-VARIANT exists once", async () => {
+      runSeed(dbUrl);
+      runSeed(dbUrl);
+      const { tenant } = await loadFamily();
+      const order = await lineProducts(tenant.id, "E2E-FIX-ORD-VARIANT");
+      expect(order.status).toBe("DELIVERED");
+      expect(order.lineItems.map((l) => [l.product?.sku, l.status, Number(l.qty)])).toEqual([
+        [VARIANT_SKU, "DELIVERED", 2],
+      ]);
+      const invoices = await prisma.invoice.findMany({
+        where: { tenantId: tenant.id, invoiceNumber: "E2E-FIX-INV-VARIANT" },
+        include: { items: true },
+      });
+      expect(invoices).toHaveLength(1);
+      expect(invoices[0].orderId).toBe(order.id);
+      expect(invoices[0].items.map((i) => i.productId)).toEqual([order.lineItems[0].productId]);
+    }, 300_000);
+  });
+
   // W-2413: the local-only landed_cost add-on on e2e-routeflow (no other tenant gets it). The bystander is made here, before
   // the first seed run, so "none" is proved on a tenant that exists; it is removed afterwards, so a second run passes too.
   it("W-2413: grants landed_cost to e2e-routeflow once on a local DB and to no other tenant", async () => {

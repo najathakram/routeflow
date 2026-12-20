@@ -1,5 +1,6 @@
 "use client";
 
+import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -219,7 +220,7 @@ function CreateReturnModal({
         .map((item) => ({
           lineId: item.id,
           productId: item.productId,
-          productName: item.product?.name ?? item.name ?? item.productId,
+          productName: orderLineName(item) ?? item.productId,
           line: item,
           lineText: orderedItemQtyText(item),
           boxes: "",

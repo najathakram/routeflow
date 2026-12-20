@@ -137,6 +137,33 @@ describe("Credit memo page, refund history (SA-1552 PR5)", () => {
     expect(screen.getByText("Applied").parentElement).toHaveTextContent("$25.00");
   });
 
+  it("the staff Summary lists 'Used $20.00 on INV-9' and labels the origin row 'Issued against'", async () => {
+    mockCn = {
+      ...baseCn,
+      amountUsed: 20,
+      invoiceId: "inv-origin",
+      invoice: { id: "inv-origin", invoiceNumber: "INV-1" },
+      uses: [
+        {
+          id: "u1",
+          invoiceId: "inv-9",
+          invoiceNumber: "INV-9",
+          amount: 20,
+          status: "LIVE",
+          at: "2026-12-03T15:00:00.000Z",
+        },
+      ],
+      usesMore: 0,
+    };
+    renderWithProviders(<CreditNoteDetailPage />);
+    const summary = (await screen.findByText("Summary")).closest("div")!.parentElement!;
+    expect(within(summary).getByText("Issued against")).toBeTruthy();
+    expect(within(summary).queryByText("Invoice")).toBeNull();
+    expect(within(summary).getByRole("list", { name: "Uses" })).toHaveTextContent(
+      /^Used \$20\.00 on INV-9/,
+    );
+  });
+
   it("partly applied and partly refunded says both; fully refunded has its own badge word", async () => {
     mockCn = {
       ...baseCn,

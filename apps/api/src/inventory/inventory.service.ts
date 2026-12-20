@@ -130,7 +130,7 @@ import { BulkSetCostBasisDto } from "./dto/bulk-set-cost-basis.dto";
 import { RecomputeCostsDto } from "./dto/recompute-costs.dto";
 import { VariantAssignDto } from "./dto/variant-assign.dto";
 import { retryStockTx, stockTxRetryState } from "../common/tx-retry";
-import { withPoSendLock } from "./po-send-lock";
+import { PO_BUSY_MESSAGE, withPoSendLock } from "./po-send-lock";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import {
   advisoryXactLock,
@@ -1849,13 +1849,13 @@ export class InventoryService {
           },
         },
         vendorBill: { select: { id: true, billNumber: true, status: true } },
-        // W-1482 E0: the live expected charges. A nested include is not tenant-filtered by forTenant, so the
-        // tenant is explicit; voided and reversed rows are not live.
+        // W-1482 E0 / W-1483 B1: the live charges, expected (ESTIMATE) and actual (bill-backed). A nested include is
+        // not tenant-filtered by forTenant, so the tenant is explicit; voided and reversed rows are not live.
         // getTenantId() is null only with no tenant context (SUPER_ADMIN), where forTenant() is unscoped too.
         charges: {
+          include: { vendorBill: { select: { billNumber: true } } },
           where: {
             ...(tenantId ? { tenantId } : {}),
-            kind: "ESTIMATE",
             voidedAt: null,
             // Neither half of a reversal pair is live: not the reversed row, not the reversing row.
             reversedBy: null,
@@ -3243,7 +3243,7 @@ export class InventoryService {
   }
 
   private async cancelPurchaseOrderLocked(id: string, tenantId: string) {
-    return this.stockTx(async (tx) => {
+    const cancelBody = async (tx: Prisma.TransactionClient) => {
       await this.lockPurchaseOrder(tx, id);
       const po = await tx.purchaseOrder.findUnique({
         where: { id },
@@ -3288,6 +3288,10 @@ export class InventoryService {
         data: { status: PurchaseOrderStatus.CANCELLED, cancelledAt: new Date() },
       });
       return { ...cancelled, supplierEmailed };
+    };
+    // W-2427: retried INSIDE the po-send lock (as updatePurchaseOrder is); lock order stays po-send, then the PO row.
+    return retryStockTx("inventory.cancelPurchaseOrder", () => this.stockTx(cancelBody), {
+      busyMessage: PO_BUSY_MESSAGE,
     });
   }
 

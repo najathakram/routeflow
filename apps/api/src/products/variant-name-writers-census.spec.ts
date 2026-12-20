@@ -78,6 +78,10 @@ const ALLOWED: Record<string, string> = {
     "W-1477 S3a: the PO PDF model's input type names the line product's variantName / parentProductId (read); it renders the label through productDisplayName and writes no Product row",
   "documents/receipt.service.ts": "a select of variantName (read)",
   "orders/order-find-one.ts": "a select of variantName (read)",
+  "order-templates/buyer-template-view.ts":
+    "W-2424: response mapper: copies variantName out for the buyer's line label (read)",
+  "orders/change-requests.service.ts":
+    "W-2424: a product select for the requested line; the label is only read",
   "product-labels/product-labels.service.ts": "a select of variantName (read)",
   "products/dto/bulk-assign-parent.dto.ts": "the request DTO (validated, then handed to update())",
   "products/product-parent.ts":
@@ -168,6 +172,8 @@ type BlockPin = {
   why: string;
   /** every block's data literal names neither parentProductId nor variantName: it can only make a STANDALONE product */
   standalone?: true;
+  /** functions in a standalone file that may write a parent or a variant label; every other block stays standalone */
+  variantFns?: string[];
 };
 
 const BLOCKS: Record<string, BlockPin> = {
@@ -237,9 +243,15 @@ const BLOCKS: Record<string, BlockPin> = {
     standalone: true,
   },
   "scripts/e2e-seed.js": {
-    blocks: { "ensureCommerceFixtures:upsert": 3, "ensureUnitsFixture:upsert": 2 },
-    why: "seeds standalone e2e fixture products; W-1526 adds the second commerce upsert, the E2E-FIX-ESPRESSO tier-editor product: a standalone row (sku, name, unit, price, stock; no parentProductId, no variantName); W-1859 adds the third, E2E-FIX-RESTRICTED for the BETA harness, standalone the same way",
+    blocks: {
+      "ensureCommerceFixtures:upsert": 3,
+      "ensureBetaStateFixtures2:upsert": 1,
+      "ensureUnitsFixture:upsert": 2,
+      "ensureVariantFixture:upsert": 2,
+    },
+    why: "seeds standalone e2e fixture products; W-1526 adds the second commerce upsert, the E2E-FIX-ESPRESSO tier-editor product: a standalone row (sku, name, unit, price, stock; no parentProductId, no variantName); W-1859 adds the third, E2E-FIX-RESTRICTED for the BETA harness, standalone the same way; W-2423 adds E2E-FIX-FREIGHT in ensureBetaStateFixtures2, local database only, standalone the same way; W-2424 adds ensureVariantFixture: the E2E-FIX-FAMILY family (no parent) and its one variant E2E-FIX-FAMILY-MANGO, whose name and variantName are both the bare label Mango, written straight to the table in test tenants only",
     standalone: true,
+    variantFns: ["ensureVariantFixture"],
   },
   "scripts/reset-and-seed.ts": {
     blocks: { "main:create": 12 },
@@ -314,8 +326,9 @@ describe("B1 variant-name write-block census (R1 per block, R2 raw SQL + name-on
 
   it.each(Object.entries(BLOCKS).filter(([, p]) => p.standalone))(
     "%s: no block names a parent or a variant label (standalone products only)",
-    (rel) => {
+    (rel, pin) => {
       for (const b of scanned.find((f) => f.rel === rel)!.blocks) {
+        if (pin.variantFns?.includes(b.fn)) continue;
         expect(b.data).not.toMatch(/parentProductId|variantName/);
       }
     },

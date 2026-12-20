@@ -22,6 +22,7 @@ import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { RegulatedLedgerService, type FiledPeriod } from "../regulated/regulated-ledger.service";
 import { creditRoomRefusal } from "../regulated/credit-reversal-room";
 import { paidOutOf, refundHistoryOf } from "../refunds/refund-reader";
+import { creditUsesOf, toCreditUseLines } from "../customers/credit-uses";
 import { roundMoney, sumConfirmed, remainingCapacity, uncreditedExcess } from "@routeflow/pricing";
 import { creditAdvanceBalanceInTx } from "../customers/advance-balance-write";
 import { InvoiceStatus, PaymentMethod } from "@prisma/client";
@@ -1036,7 +1037,22 @@ export class CreditNotesService {
         ).get(cn.id) ?? [])
       : [];
     const paidOut = paidOutOf(refunds);
-    return { ...cn, refunds, paidOut, amountApplied: roundMoney(Number(cn.amountUsed) - paidOut) };
+    // W-1473 U1: where the memo went, for staff only (a buyer's read gains no key).
+    const staffUses =
+      user.role === "CUSTOMER"
+        ? {}
+        : (({ lines, more }) => ({ uses: lines, usesMore: more }))(
+            toCreditUseLines(
+              (await creditUsesOf(this.prisma.forTenant(), { creditNoteIds: [cn.id] })).get(cn.id),
+            ),
+          );
+    return {
+      ...cn,
+      refunds,
+      paidOut,
+      amountApplied: roundMoney(Number(cn.amountUsed) - paidOut),
+      ...staffUses,
+    };
   }
 
   /**

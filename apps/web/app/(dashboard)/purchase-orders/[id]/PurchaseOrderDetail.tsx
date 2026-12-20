@@ -36,6 +36,7 @@ import {
   type Supplier,
 } from "../../inventory/_components/purchase-orders-shared";
 import { createBillAction, poActions } from "./po-detail-logic";
+import { LandedCharges } from "./LandedCharges";
 import { PoReconciliation } from "./PoReconciliation";
 
 /** A product row as a PO line picker and the receive modal read it. A FAMILY is a container, never a line (B1215 C7);
@@ -407,6 +408,8 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
       </section>
 
       <PoReconciliation poId={po.id} nameById={catalogById} />
+
+      <LandedCharges po={po} />
 
       <section aria-labelledby="po-receipts-h" className="space-y-2">
         <h3 id="po-receipts-h" className="text-base font-semibold text-navy">

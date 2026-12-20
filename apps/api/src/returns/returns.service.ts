@@ -24,6 +24,12 @@ export const VALID_RETURN_REASONS = [
 // Reasons where the returned goods are physically unsellable never restock by
 // default; the rest go back into stock unless the caller says otherwise.
 export const NO_RESTOCK_REASONS = new Set(["DAMAGED", "QUALITY_ISSUE"]);
+import {
+  LINE_NAME_PRODUCT_SELECT,
+  ORDER_LINE_NAME_SELECT,
+  dropForeignParents,
+  lineDisplayName,
+} from "../invoices/invoice-line-name";
 import { numberYear } from "../common/number-year";
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import { MovementType, Prisma } from "@prisma/client";
@@ -165,20 +171,17 @@ const RETURN_CREATE_LINE_SELECT = {
   unitPrice: true,
   subtotal: true,
   name: true,
-  product: { select: { unitsPerBox: true, name: true } }, // R-920 MINOR 2: a catalog line stores no name of its own
+  product: { select: { unitsPerBox: true, ...LINE_NAME_PRODUCT_SELECT } }, // R-920 MINOR 2: a catalog line stores no name of its own; W-2424: nor its family's
 } as const;
 
 /**
  * B1531: a product's name for a message the office reads, from the order lines already read (no query): the catalog name,
  * else the line's own (R-920 MINOR 2: `OrderItem.name` is null on a catalog line). Never a product id.
  */
-const lineNameOf = (lines: any[] | undefined, productId: string): string => {
+export const lineNameOf = (lines: any[] | undefined, productId: string): string => {
   const mine = (lines ?? []).filter((l) => l.productId === productId);
-  return (
-    mine.find((l) => l.product?.name)?.product.name ??
-    mine.find((l) => l.name)?.name ??
-    "This product"
-  );
+  const live = mine.find((l) => l.product?.name);
+  return (live ? lineDisplayName(live) : null) ?? mine.find((l) => l.name)?.name ?? "This product";
 };
 
 /**
@@ -881,7 +884,7 @@ export class ReturnsService {
             },
           },
           customer: { select: { id: true, businessName: true } },
-          items: { include: { product: { select: { id: true, name: true } } } },
+          items: { include: { product: { select: ORDER_LINE_NAME_SELECT } } },
         },
         orderBy: { createdAt: "desc" },
         skip,
@@ -894,7 +897,7 @@ export class ReturnsService {
       this.prisma.forTenant(),
       data.filter((ret: any) => ret.kind !== "INLINE").map((ret: any) => ret.order),
     );
-    const enriched = data.map((ret: any) => {
+    const enriched = dropForeignParents(data).map((ret: any) => {
       // The invoice graph above is fetched ONLY to price a STANDARD row — it never crosses
       // the wire (GET /returns is readable by DRIVER/CUSTOMER roles). The response's
       // `order` keeps exactly the { id, orderNumber } shape it had before B75.
@@ -2492,10 +2495,11 @@ export class ReturnsService {
         },
         // isWalkIn: the Resolve dialog offers a walk-in return a refund only (W-913)
         customer: { select: { id: true, businessName: true, isWalkIn: true } },
-        items: { include: { product: { select: { id: true, name: true, unit: true } } } },
+        items: { include: { product: { select: ORDER_LINE_NAME_SELECT } } },
       },
     });
     if (!ret) throw new NotFoundException("Return not found");
+    dropForeignParents(ret); // W-2424 / B1211
     // #2406 (SA-484c): findOne now RENDERS an INLINE row (the order-detail panel links to
     // it) — only the standard-path mutation endpoints (approve/reject/markInTransit/receive/
     // processRefund/cancel, above) still refuse INLINE with INLINE_RETURN_USE_INLINE_ENDPOINTS.

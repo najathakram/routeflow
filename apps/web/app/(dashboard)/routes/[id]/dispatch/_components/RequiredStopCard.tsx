@@ -1,5 +1,6 @@
 "use client";
 
+import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
 import {
   CheckCircle2,
@@ -165,7 +166,9 @@ export function RequiredStopCard({
                         key={li.id}
                         className="flex items-center justify-between text-xs text-navy/80"
                       >
-                        <span>{li.product?.name ?? "Product"}</span>
+                        <span className="min-w-0 break-words pr-2">
+                          {orderLineName(li) ?? "Product"}
+                        </span>
                         <span className="font-mono tabular-nums font-medium text-navy">
                           ×{Number(li.qty) % 1 === 0 ? Number(li.qty) : Number(li.qty).toFixed(2)}
                         </span>

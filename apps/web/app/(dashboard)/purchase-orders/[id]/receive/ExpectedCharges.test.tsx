@@ -52,6 +52,21 @@ describe("ExpectedCharges", () => {
     expect(screen.getByTestId("expected-total").textContent).toContain("19.75");
   });
 
+  it("W-1483 B1: a bill-backed (ACTUAL) charge on the order is not listed or totalled here", () => {
+    render(
+      <ExpectedCharges
+        poId="po1"
+        canVoid
+        charges={[
+          charge(),
+          charge({ id: "c9", kind: "ACTUAL", label: "Bill freight", amount: 99 }),
+        ]}
+      />,
+    );
+    expect(screen.queryByText("Bill freight")).toBeNull();
+    expect(screen.getByTestId("expected-total").textContent).toContain("12.50");
+  });
+
   it("sums the total in cents, signed: a credit amount subtracts", () => {
     render(
       <ExpectedCharges

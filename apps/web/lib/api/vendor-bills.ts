@@ -171,19 +171,23 @@ export interface ScanArchive {
 
 // ─── Queries ──────────────────────────────────────────────────────────────────
 
-export function useVendorBills(params?: {
-  status?: string;
-  supplierId?: string;
-  dateFrom?: string;
-  dateTo?: string;
-  search?: string;
-  page?: number;
-  limit?: number;
-  needsMapping?: boolean;
-}) {
+export function useVendorBills(
+  params?: {
+    status?: string;
+    supplierId?: string;
+    dateFrom?: string;
+    dateTo?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+    needsMapping?: boolean;
+  },
+  opts?: { enabled?: boolean },
+) {
   return useQuery<PaginatedResponse<VendorBill>>({
     queryKey: ["vendor-bills", params],
     queryFn: () => apiClient.get("/vendor-bills", { params }).then((r) => r.data),
+    enabled: opts?.enabled ?? true,
   });
 }
 
