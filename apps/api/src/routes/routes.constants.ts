@@ -1,4 +1,5 @@
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
+import { ORDER_LINE_NAME_SELECT } from "../invoices/invoice-line-name";
 import { TERMINAL_ORDER_STATUSES } from "../common/terminal-order-statuses";
 
 // F11 (B129 / B211): the `resolutionReason` stamped on a ChangeRequest that a
@@ -17,7 +18,7 @@ export const RELEASED_CHANGE_REQUEST_REASON = "Run cancelled — order released 
 export const RUN_LINE_ITEMS_SELECT = {
   id: true,
   productId: true,
-  product: { select: { id: true, name: true, unit: true } },
+  product: { select: ORDER_LINE_NAME_SELECT },
   qty: true,
   // SA-345a: the legacy delivered column — the ONLY evidence for a line delivered before
   // DeliveryMutation rows existed; the run projection reads it when a line has no row.

@@ -17,8 +17,31 @@ export const LINE_NAME_PRODUCT_SELECT = {
   name: true,
   variantName: true,
   parentProductId: true,
-  parent: { select: { name: true } },
+  // B1211 / W-2424: both tenant ids ride along ONLY so a parent in another tenant (a legacy cross-tenant link) is
+  // dropped before its name is composed or sent (`safeParentName`, `dropForeignParents`).
+  tenantId: true,
+  parent: { select: { name: true, tenantId: true } },
 } as const;
+
+/**
+ * W-2424: the product a READ surface selects for an order, return, route or history line: id, name and unit as before,
+ * plus what `lineDisplayName` needs to show "<Family> - <Variant>". One select, one parent join per read (no N+1).
+ */
+export const ORDER_LINE_NAME_SELECT = {
+  id: true,
+  unit: true,
+  ...LINE_NAME_PRODUCT_SELECT,
+} as const;
+
+/** The name a read surface shows for a line: the catalogue name composed with its family, else the line's own text. */
+export function lineDisplayName(li: {
+  name?: string | null;
+  product?: LooseLineProduct | null;
+}): string | null {
+  const p = li.product;
+  if (p && p.name != null) return lineProductName({ ...p, name: p.name });
+  return li.name ?? null;
+}
 
 /** The order-line product read `buildInvoiceItemData` needs: the pack and category facts it always read, plus the names. */
 export const ORDER_LINE_PRODUCT_SELECT = {
@@ -41,7 +64,8 @@ export const ORDER_LINE_INCLUDE = {
 } as const;
 
 export interface LineNameProduct extends DisplayNameProduct {
-  parent?: { name: string } | null;
+  tenantId?: string | null;
+  parent?: { name: string; tenantId?: string | null } | null;
 }
 
 /** A product row as a loader typed it: every name optional (a partial select). */
@@ -49,12 +73,57 @@ export interface LooseLineProduct {
   name?: string | null;
   variantName?: string | null;
   parentProductId?: string | null;
-  parent?: { name: string } | null;
+  tenantId?: string | null;
+  parent?: { name: string; tenantId?: string | null } | null;
+}
+
+/**
+ * B1211: the family's name, only when the parent is in the SAME tenant as the product. A parent that carries a tenant id
+ * the product cannot be compared with (or a different one) is another tenant's: no name. A parent whose `tenantId` key is absent was
+ * already cleaned by a guard upstream (`tenantSafeParentView` in `order-find-one.ts`) and is trusted.
+ */
+export function safeParentName(product: {
+  tenantId?: string | null;
+  parent?: { name?: string | null; tenantId?: string | null } | null;
+}): string | null {
+  const parent = product.parent;
+  if (!parent?.name) return null;
+  if (!("tenantId" in parent)) return parent.name; // key ABSENT: scrubbed upstream; a null value is unknown, so dropped
+  return product.tenantId != null && parent.tenantId === product.tenantId ? parent.name : null;
+}
+
+const isPlain = (v: unknown): v is Record<string, unknown> => {
+  if (v === null || typeof v !== "object") return false;
+  const proto = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+};
+
+/**
+ * THE one guard for a response: walks the rows a read returned and, on every product that names a `parent`, keeps
+ * `{ name }` of a same-tenant parent and drops a foreign one (and the parent's `tenantId` either way). Mutates the
+ * fresh rows in place and returns them. Call it once on what a read fetched, before it is composed or sent.
+ */
+export function dropForeignParents<T>(value: T): T {
+  const seen = new Set<unknown>();
+  const walk = (v: unknown): void => {
+    if (Array.isArray(v)) return v.forEach(walk);
+    if (!isPlain(v) || seen.has(v)) return;
+    seen.add(v);
+    if ("parentProductId" in v && isPlain(v.parent)) {
+      const name = safeParentName(v as { tenantId?: string | null; parent?: { name?: string } });
+      v.parent = name ? { name } : null;
+    } else if ("parentProductId" in v && v.parent !== undefined && v.parent !== null) {
+      v.parent = null;
+    }
+    for (const k of Object.keys(v)) walk(v[k]);
+  };
+  walk(value);
+  return value;
 }
 
 /** The name a NEW line stores for a catalogue product. A standalone product is its own name. */
 export function lineProductName(product: LineNameProduct): string {
-  return productDisplayName(product, product.parent?.name);
+  return productDisplayName(product, safeParentName(product));
 }
 
 const same = (a: string, b: string | null | undefined) =>

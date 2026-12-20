@@ -1,5 +1,6 @@
 "use client";
 
+import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -635,7 +636,7 @@ function RequestChangeModal({
 const NO_LINES: BuyerOrder["lineItems"] = [];
 
 function lineLabel(li: BuyerOrder["lineItems"][number]): string {
-  return li.product?.name ?? li.name ?? "Custom item";
+  return orderLineName(li) ?? "Custom item";
 }
 
 export default function BuyerOrderDetailPage() {

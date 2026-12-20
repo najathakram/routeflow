@@ -1,4 +1,5 @@
 import { Test, TestingModule } from "@nestjs/testing";
+import { ORDER_LINE_NAME_SELECT } from "../invoices/invoice-line-name";
 import {
   BadRequestException,
   ConflictException,
@@ -2667,7 +2668,7 @@ describe("RoutesService", () => {
       expect(RUN_LINE_ITEMS_SELECT).toEqual({
         id: true,
         productId: true,
-        product: { select: { id: true, name: true, unit: true } },
+        product: { select: ORDER_LINE_NAME_SELECT }, // W-2424: the family name rides along
         qty: true,
         // SA-345a: the legacy delivered column (a line with no DeliveryMutation row reads it).
         deliveredQty: true,

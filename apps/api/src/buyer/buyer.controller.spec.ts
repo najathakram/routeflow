@@ -136,6 +136,30 @@ describe("BuyerController — buyer portal 500 fixes (F1-INFRA-500S)", () => {
     controller = module.get<BuyerController>(BuyerController);
   });
 
+  it("W-2424 getOrder: a variant line reaches the buyer with its family (parent name only)", async () => {
+    (ordersService as unknown as { findOne: jest.Mock }).findOne = jest.fn().mockResolvedValue({
+      id: "o1",
+      lineItems: [
+        {
+          id: "l1",
+          qty: 1,
+          product: {
+            id: "p1",
+            name: "Mango",
+            unit: "each",
+            tenantId: "t1",
+            variantName: "Mango",
+            parentProductId: "fam1",
+            parent: { name: "Acme Pods", tenantId: "t1", portalVisible: true },
+          },
+        },
+      ],
+    });
+    const res: any = await controller.getOrder("o1", MOCK_CTX as any);
+    expect(res.lineItems[0].product.parent).toEqual({ name: "Acme Pods" });
+    expect(res.lineItems[0].product.variantName).toBe("Mango");
+  });
+
   it("getOrders: passes customerId directly — no userId lookup", async () => {
     await controller.getOrders(MOCK_CTX as any, {} as any);
 

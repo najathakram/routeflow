@@ -1,5 +1,6 @@
 "use client";
 
+import { displayProductName } from "@/lib/product-display";
 import * as React from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
@@ -123,7 +124,9 @@ function TemplateRow({
                 <tbody className="divide-y divide-surface-border">
                   {template.items.map((item) => (
                     <tr key={item.id} className="text-sm">
-                      <td className="px-3 py-2 font-medium text-navy">{item.product.name}</td>
+                      <td className="px-3 py-2 font-medium text-navy">
+                        {displayProductName(item.product)}
+                      </td>
                       <td className="px-3 py-2 text-navy/70">{item.product.unit}</td>
                       <td className="px-3 py-2 text-right text-navy">{item.qty}</td>
                       <td className="px-3 py-2 text-navy/70 text-xs">{item.notes ?? "N/A"}</td>

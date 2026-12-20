@@ -392,6 +392,23 @@ const DISPATCH_ROUTE_NAME = "E2E Fixture Dispatch Route";
 // the DELIVERED / SHIPPED beta fixtures stay unlinked. Not ORD-<digits> (see FIXTURE_ORDER_KEY).
 const DISPATCH_ORDER_NUMBERS = ["E2E-FIX-ORD-DISPATCH-1", "E2E-FIX-ORD-DISPATCH-2"];
 
+// W-2424: one product family with one variant, so a BETA row can show "Family - Variant" (scripts/beta rows: invoice-from-order,
+// a return, the dispatch stop card at 390). The variant stores the bare label only, as the app does (product-variant-name.ts);
+// the family has no parent. No "case"/"box" in any name (13-boxed-order-entry's product search must not match them).
+const VARIANT_FAMILY_PRODUCT = {
+  sku: "E2E-FIX-FAMILY",
+  name: "E2E Fixture Pods",
+  unit: "each",
+  pricePerUnit: cents(WIDGET_A_CENTS),
+};
+const VARIANT_PRODUCT = {
+  sku: "E2E-FIX-FAMILY-MANGO",
+  name: "Mango",
+  variantName: "Mango",
+  unit: "each",
+  pricePerUnit: cents(WIDGET_A_CENTS),
+};
+
 const FIXTURE_INVOICE_NUMBER = "E2E-FIX-INV-001";
 // W-1482: one receivable purchase order (SENT, two lines, nothing received) so a BETA capture row can
 // open /purchase-orders/{seed.purchaseOrder.receivable}/receive. scripts/beta/seed-map.json finds it by
@@ -710,12 +727,55 @@ async function ensureCommerceFixtures(tenantId) {
     update: {},
   });
 
+  const variant = await ensureVariantFixture(tenantId);
+  products.set(variant.sku, variant);
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
   await ensureDispatchRunFixture(tenantId, customers, products);
 
   console.log(
     `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order, 1 receivable PO`,
   );
+}
+
+// W-2424: the family and its one variant (see VARIANT_PRODUCT). Both upsert on tenantId_sku, so a re-seed adds nothing; the update
+// branch repairs the family's name and the variant's parent, name and label. The family row carries no stock, as the app's
+// createFamilyContainer writes it (kind FAMILY, unit each, no parent); the variant gets the same opening PURCHASE movement as the
+// other fixture products. Prices are left alone on update, like the other fixtures. Returns the variant.
+async function ensureVariantFixture(tenantId) {
+  const family = await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: VARIANT_FAMILY_PRODUCT.sku } },
+    create: { tenantId, kind: "FAMILY", isActive: true, ...VARIANT_FAMILY_PRODUCT },
+    update: { isActive: true, kind: "FAMILY", name: VARIANT_FAMILY_PRODUCT.name },
+  });
+  return prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: VARIANT_PRODUCT.sku } },
+    create: {
+      tenantId,
+      kind: "VARIANT",
+      parentProductId: family.id,
+      currentStock: 500,
+      isActive: true,
+      ...VARIANT_PRODUCT,
+      stockMovements: {
+        create: [
+          {
+            tenantId,
+            type: "PURCHASE",
+            quantity: 500,
+            stockAfter: 500,
+            notes: "Opening stock (e2e seed)",
+          },
+        ],
+      },
+    },
+    update: {
+      isActive: true,
+      kind: "VARIANT",
+      parentProductId: family.id,
+      name: VARIANT_PRODUCT.name,
+      variantName: VARIANT_PRODUCT.variantName,
+    },
+  });
 }
 
 // W-2249: today as YYYY-MM-DD in the tenant's own zone (TenantConfig.timezone, America/New_York when unset), stored the way
@@ -736,6 +796,7 @@ function tenantTodayUtcMidnight(timezone) {
 // re-seed never adds a row. Stop 1 = customers[1], stop 2 = customers[0].
 async function ensureDispatchRunFixture(tenantId, customers, products) {
   const widget = products.get("E2E-FIX-001");
+  const variant = products.get(VARIANT_PRODUCT.sku);
   const [config, driverUser] = await Promise.all([
     prisma.tenantConfig.findFirst({ where: { tenantId }, select: { timezone: true } }),
     prisma.user.findFirst({ where: { tenantId, username: DRIVER_USERNAME }, select: { id: true } }),
@@ -745,8 +806,20 @@ async function ensureDispatchRunFixture(tenantId, customers, products) {
     : null;
   const scheduledDate = tenantTodayUtcMidnight(config?.timezone);
   const stopSpecs = [
-    { stopNumber: 1, customerId: customers[1].id, orderNumber: DISPATCH_ORDER_NUMBERS[0] },
-    { stopNumber: 2, customerId: customers[0].id, orderNumber: DISPATCH_ORDER_NUMBERS[1] },
+    // W-2424: stop 2's one line is the family variant (same price as Widget A, so no total moves); stop 1 keeps Widget A. Stop 2's
+    // customer has one order with something left to bill, so the invoice-from-order row has one "Choose items…" to click.
+    {
+      stopNumber: 1,
+      customerId: customers[1].id,
+      orderNumber: DISPATCH_ORDER_NUMBERS[0],
+      product: widget,
+    },
+    {
+      stopNumber: 2,
+      customerId: customers[0].id,
+      orderNumber: DISPATCH_ORDER_NUMBERS[1],
+      product: variant,
+    },
   ];
 
   let route = await prisma.route.findFirst({ where: { tenantId, name: DISPATCH_ROUTE_NAME } });
@@ -824,7 +897,7 @@ async function ensureDispatchRunFixture(tenantId, customers, products) {
           create: [
             {
               tenantId,
-              productId: widget.id,
+              productId: spec.product.id,
               status: "CONFIRMED",
               authorChannel: "STAFF",
               qty: 1,
@@ -838,7 +911,10 @@ async function ensureDispatchRunFixture(tenantId, customers, products) {
         status: "CONFIRMED",
         skipAutoMerge: true,
         ...orderLinks,
-        lineItems: { updateMany: { where: {}, data: { status: "CONFIRMED" } } },
+        // W-2424: the volume persists, so an order made by an older seed with the other product gets the stop's product on its one line.
+        lineItems: {
+          updateMany: { where: {}, data: { status: "CONFIRMED", productId: spec.product.id } },
+        },
       },
     });
   }
@@ -869,6 +945,8 @@ async function ensureDispatchRunFixture(tenantId, customers, products) {
 // (see FIXTURE_ORDER_KEY: a conforming number would skew the tenant's sequence).
 const BETA_DELIVERED_ORDER = { number: "E2E-FIX-ORD-DELIVERED", qty: 3, unitCents: WIDGET_A_CENTS };
 const BETA_SHIPPED_ORDER = { number: "E2E-FIX-ORD-SHIPPED", qty: 2, unitCents: WIDGET_A_CENTS };
+const BETA_VARIANT_ORDER = { number: "E2E-FIX-ORD-VARIANT", qty: 2, unitCents: WIDGET_A_CENTS };
+const BETA_VARIANT_INVOICE_NUMBER = "E2E-FIX-INV-VARIANT";
 const BETA_PAID_INVOICE_NUMBER = "E2E-FIX-INV-PAID";
 const BETA_SHIPPED_INVOICE_NUMBER = "E2E-FIX-INV-SHIPPED";
 const BETA_DELIVERED_INVOICE_NUMBER = "E2E-FIX-INV-DELIVERED";
@@ -1188,6 +1266,15 @@ async function ensureBetaStateFixtures(tenantId, customers, products, supplier) 
     widget,
     BETA_SHIPPED_ORDER,
     BETA_SHIPPED_INVOICE_NUMBER,
+  );
+
+  // 3b. W-2424: a DELIVERED order whose one line is the family variant, with its invoice (the BETA return row finds it by number).
+  await ensureDeliveredOrder(
+    tenantId,
+    customers[1].id,
+    products.get(VARIANT_PRODUCT.sku),
+    BETA_VARIANT_ORDER,
+    BETA_VARIANT_INVOICE_NUMBER,
   );
 
   // 4. invoice.categorySummary: no fixture. There is no showCategorySummary setting in the schema or code at this sha

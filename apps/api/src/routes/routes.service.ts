@@ -7,6 +7,7 @@ import {
   NotFoundException,
   Optional,
 } from "@nestjs/common";
+import { ORDER_LINE_NAME_SELECT, lineDisplayName } from "../invoices/invoice-line-name";
 import { randomUUID } from "crypto";
 import { recorderOf } from "../invoices/payment-row-writer";
 import { ConfigService } from "@nestjs/config";
@@ -659,7 +660,7 @@ export class RoutesService {
             customer: { select: { id: true, businessName: true } },
             lineItems: {
               include: {
-                product: { select: { id: true, name: true, sku: true } },
+                product: { select: { ...ORDER_LINE_NAME_SELECT, sku: true } },
               },
             },
           },
@@ -687,7 +688,7 @@ export class RoutesService {
         if (!map[key]) {
           map[key] = {
             productId: li.productId ?? "",
-            productName: li.product?.name ?? li.name ?? "Item",
+            productName: lineDisplayName(li) ?? "Item",
             sku: li.product?.sku ?? null,
             totalQty: 0,
             customers: [],
@@ -1205,7 +1206,7 @@ export class RoutesService {
                 quantityDelivered: true,
                 note: true,
                 createdAt: true,
-                product: { select: { id: true, name: true, unit: true } },
+                product: { select: ORDER_LINE_NAME_SELECT },
               },
             },
           },
@@ -2598,7 +2599,7 @@ export class RoutesService {
               where: { status: { notIn: [...TERMINAL_ORDER_STATUSES] } },
               include: {
                 lineItems: {
-                  include: { product: { select: { id: true, name: true, sku: true } } },
+                  include: { product: { select: { ...ORDER_LINE_NAME_SELECT, sku: true } } },
                 },
               },
             },
@@ -2646,7 +2647,7 @@ export class RoutesService {
           },
           include: {
             lineItems: {
-              include: { product: { select: { id: true, name: true, sku: true } } },
+              include: { product: { select: { ...ORDER_LINE_NAME_SELECT, sku: true } } },
             },
           },
         });
@@ -2679,7 +2680,7 @@ export class RoutesService {
           if (!map[li.productId]) {
             map[li.productId] = {
               productId: li.productId,
-              productName: li.product?.name ?? li.productId,
+              productName: lineDisplayName(li) ?? li.productId,
               sku: li.product?.sku ?? null,
               totalQty: 0,
               customers: [],

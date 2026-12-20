@@ -73,7 +73,8 @@ const PRODUCTS_CALLER_EXEMPT: Record<string, string> = {
 const SCRIPT_UPDATE_ALLOW: Record<string, string> = {
   "scripts/e2e-seed.js":
     "Reseeds the approved e2e-routeflow tenant's own fixture products (assertTestTenant) and resets a price a spec moved " +
-    "(row 601); it never runs against a live tenant and creates no variants.",
+    "(row 601); it never runs against a live tenant. ensureVariantFixture upserts one fixture family and one variant " +
+    "(E2E-FIX-FAMILY, E2E-FIX-FAMILY-MANGO) at Widget A's price, set at create only and never moved on update.",
   "prisma/seed.ts":
     "Seeds its own standalone dummy catalog into the approved test tenant only (assertTestTenant); " +
     "it never runs against a live tenant and creates no variants.",
