@@ -8,6 +8,7 @@ import type {
   InvoiceUnitDefault,
   PaymentVoidImpact,
   RefundHistoryLine,
+  CreditUseLine,
   StatementDueSoon,
 } from "@routeflow/types";
 import { fetchPdfBlob } from "../fetch-pdf-blob";
@@ -389,6 +390,9 @@ export interface AdvancePaymentHistoryRow extends AdvancePayment {
   paidOnline?: boolean;
   /** SA-1552 PR5: one line per refund of this advance, newest first */
   refunds?: RefundHistoryLine[];
+  /** W-1473 U1: where this advance went, newest first (absent from an older api); `usesMore` counts the earlier ones left out */
+  uses?: CreditUseLine[];
+  usesMore?: number;
   /** W-1649: a check kept whole as credit that staff marked bounced (its credit is removed). */
   checkBounced?: boolean;
   /** W-1649: a kept-whole check that is still live: "Mark check bounced" is offered. */

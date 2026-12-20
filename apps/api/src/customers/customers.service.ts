@@ -1041,7 +1041,7 @@ export class CustomersService {
   /** B1397: the staff history card: every advance with an `available` flag (the apply list above stays filtered). */
   async getAdvancePaymentHistory(customerId: string) {
     await this.findCustomerOrThrow(customerId);
-    return loadAdvanceHistory(this.prisma.forTenant(), customerId);
+    return loadAdvanceHistory(this.prisma.forTenant(), customerId, { uses: true });
   }
 
   /** W-1469 H-6a: the profile History tab's payments, advances and who voided or edited (invoices/payment-history-query.ts). */
