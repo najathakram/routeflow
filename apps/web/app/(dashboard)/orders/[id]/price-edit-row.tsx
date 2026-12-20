@@ -187,12 +187,12 @@ export function PriceEditRow({
             (isUpsell ? (
               // Upsell: green "+$X" instead of a struck-through "was" (which would
               // read as a discount). The base is hidden from the customer server-side.
-              <span className="font-medium text-emerald-600">
+              <span className="font-medium text-emerald-700">
                 Upsell +${(unitPrice - basePrice).toFixed(2)}
               </span>
             ) : (
               <span className="text-navy/50">
-                was <span className="line-through">${basePrice.toFixed(2)}</span>
+                was <span className="strike">${basePrice.toFixed(2)}</span>
               </span>
             ))}
           <input

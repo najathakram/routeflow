@@ -148,6 +148,7 @@ describe("OrderLineItemsTable — unit price variants", () => {
     const row = within(rowFor("Sample Cola 12oz"));
     expect(row.getByText("Upsell")).toBeInTheDocument();
     expect(row.queryByText("$50.00")).toBeNull();
+    expect(row.getAllByText("$65.00")[0]).toHaveClass("text-emerald-700");
   });
 
   it.each([
@@ -205,13 +206,13 @@ describe("OrderLineItemsTable — line total and status", () => {
     const special = renderTable([line({ priceType: "SPECIAL", originalPrice: 80, unitPrice: 65 })]);
     let row = within(rowFor("Sample Cola 12oz"));
     expect(row.getByText("$80.00")).toHaveClass("strike");
-    expect(row.getAllByText("$65.00")[0]).toHaveClass("text-emerald-600");
+    expect(row.getAllByText("$65.00")[0]).toHaveClass("text-emerald-700");
     special.unmount();
 
     renderTable([line({ priceType: "DISCOUNTED", originalPrice: 80, unitPrice: 65 })]);
     row = within(rowFor("Sample Cola 12oz"));
     expect(row.getByText("$80.00")).toHaveClass("strike");
-    expect(row.getAllByText("$65.00")[0]).toHaveClass("text-amber-600");
+    expect(row.getAllByText("$65.00")[0]).toHaveClass("text-amber-700");
   });
 
   it("MANUAL with no original price is just the plain price (no badge)", () => {

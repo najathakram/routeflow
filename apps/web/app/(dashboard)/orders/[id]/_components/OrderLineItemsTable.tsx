@@ -274,7 +274,7 @@ function TableBody({
                       {!isAboveListLine(li) && (
                         <span className="strike text-xs">{formatMoney(li.originalPrice)}</span>
                       )}
-                      <span className="money text-emerald-600">{formatMoney(li.unitPrice)}</span>
+                      <span className="money text-emerald-700">{formatMoney(li.unitPrice)}</span>
                       <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">
                         Special
                       </span>
@@ -286,7 +286,7 @@ function TableBody({
                       {/* Upsell: sold above list. Operator-only green badge;
                           no strikethrough — the base is redacted before the
                           customer ever sees this line. */}
-                      <span className="money text-emerald-600">{formatMoney(li.unitPrice)}</span>
+                      <span className="money text-emerald-700">{formatMoney(li.unitPrice)}</span>
                       <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 ring-1 ring-emerald-200">
                         Upsell
                       </span>
@@ -297,7 +297,7 @@ function TableBody({
                     li.originalPrice != null ? (
                     <>
                       <span className="strike text-xs">{formatMoney(li.originalPrice)}</span>
-                      <span className="money text-amber-600">{formatMoney(li.unitPrice)}</span>
+                      <span className="money text-amber-700">{formatMoney(li.unitPrice)}</span>
                       <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 ring-1 ring-amber-200">
                         {li.priceType === "MANUAL"
                           ? "Adjusted"
