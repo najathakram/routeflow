@@ -457,15 +457,17 @@ describe("5. empty Later view", () => {
 });
 
 describe("6. no Today's batch on Later", () => {
-  it("reads On hold, and Show fewer after Show all; other lenses keep their words", async () => {
+  it("reads Show, not On hold, and Show fewer after Show all; other lenses keep their words", async () => {
     mockQuery = "lens=later";
     mockWorklist = { rows: [wl("a")], batch: 10, hasMore: true };
     const user = userEvent.setup();
     const { unmount } = renderWithProviders(<FollowUpView onExit={jest.fn()} />);
-    expect(screen.getByText("On hold")).toBeTruthy();
+    expect(screen.getByText("Show")).toBeTruthy();
+    expect(screen.queryByText("On hold")).toBeNull();
     expect(screen.queryByText(/Today's/)).toBeNull();
     await user.click(screen.getByRole("button", { name: /^Show all/ }));
-    expect(screen.getByText("On hold")).toBeTruthy();
+    expect(screen.getByText("Show")).toBeTruthy();
+    expect(screen.queryByText("On hold")).toBeNull();
     expect(screen.queryByText(/^All/, { selector: "span" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Back to today/ })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Show fewer" }));

@@ -357,7 +357,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
         <div className="flex flex-wrap items-center gap-3">
           {!(rows.length === 0 && loadFailed) && (
             <span className="font-semibold">
-              {isLaterLens ? "On hold" : showAll ? `All${count}` : `Today's ${batch}`}
+              {isLaterLens ? "Show" : showAll ? `All${count}` : `Today's ${batch}`}
             </span>
           )}
           {hasMore && !showAll && (
