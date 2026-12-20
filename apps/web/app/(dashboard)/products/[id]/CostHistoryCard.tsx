@@ -10,6 +10,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { useCostHistory } from "@/lib/api/cost-history";
+import { dayStampZone } from "@/lib/formatting";
 
 export function CostHistoryCard({ productId }: { productId: string }) {
   const { data: history = [] } = useCostHistory(productId);
@@ -17,7 +18,11 @@ export function CostHistoryCard({ productId }: { productId: string }) {
   if (history.length === 0) return null;
 
   const chartData = history.map((h) => ({
-    date: new Date(h.date).toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+    date: new Date(h.date).toLocaleDateString(undefined, {
+      timeZone: dayStampZone(h.date),
+      month: "short",
+      day: "numeric",
+    }),
     purchaseCost: h.unitCost,
     avgCost: h.avgCostAfter,
     type: h.type,

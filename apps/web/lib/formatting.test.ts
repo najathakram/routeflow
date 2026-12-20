@@ -10,6 +10,8 @@ import {
   todayIso,
   calendarDaysUntil,
   isInternalEmail,
+  dayStampZone,
+  fmtMovementDate,
 } from "./formatting";
 
 describe("fmt", () => {
@@ -135,5 +137,43 @@ describe("isInternalEmail", () => {
 
   it("is false for undefined", () => {
     expect(isInternalEmail(undefined)).toBe(false);
+  });
+});
+
+// W-2440: the process zone comes from the command line (TZ=America/Chicago / Asia/Tokyo), not from this file.
+const MOMENTS: Record<string, [string, string]> = {
+  "America/Chicago": ["Oct 31, 2026, 07:00 PM", "Nov 3, 2026, 02:30 PM"],
+  "Asia/Tokyo": ["Nov 1, 2026, 09:00 AM", "Nov 4, 2026, 05:30 AM"],
+  UTC: ["Nov 1, 2026, 12:00 AM", "Nov 3, 2026, 08:30 PM"],
+};
+const [justAfterMidnight, afternoon] =
+  MOMENTS[Intl.DateTimeFormat().resolvedOptions().timeZone] ?? MOMENTS.UTC;
+
+describe("fmtMovementDate (W-2440)", () => {
+  it("a chosen day (exactly midnight UTC) prints as that day, with no time, in any zone", () => {
+    expect(fmtMovementDate("2026-11-01T00:00:00.000Z")).toBe("Nov 1, 2026");
+  });
+
+  it("one millisecond past midnight is a real moment: local date and time", () => {
+    expect(fmtMovementDate("2026-11-01T00:00:00.001Z")).toBe(justAfterMidnight);
+  });
+
+  it("an ordinary afternoon moment keeps local date and time", () => {
+    expect(fmtMovementDate("2026-11-03T20:30:00.000Z")).toBe(afternoon);
+  });
+
+  it("null, empty and invalid give the em dash", () => {
+    expect(fmtMovementDate(null)).toBe("\u2014");
+    expect(fmtMovementDate(undefined)).toBe("\u2014");
+    expect(fmtMovementDate("not a date")).toBe("\u2014");
+  });
+});
+
+describe("dayStampZone (W-2440)", () => {
+  it("is UTC for exactly midnight UTC and the viewer's zone otherwise", () => {
+    expect(dayStampZone("2026-11-01T00:00:00.000Z")).toBe("UTC");
+    expect(dayStampZone("2026-11-01T00:00:00.001Z")).toBeUndefined();
+    expect(dayStampZone("2026-11-03T20:30:00.000Z")).toBeUndefined();
+    expect(dayStampZone("garbage")).toBeUndefined();
   });
 });
