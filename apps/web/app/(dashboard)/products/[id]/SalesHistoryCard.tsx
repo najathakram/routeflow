@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Skeleton, cn } from "@routeflow/ui/web";
+import { ScrollShadow, Skeleton, cn } from "@routeflow/ui/web";
 import type { ProductInsightSaleLine as SaleLine } from "@routeflow/types";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { formatQtySplit, showOriginalPrice } from "@routeflow/pricing";
@@ -35,7 +35,7 @@ const SALE_COMPARATORS: Partial<Record<string, (a: SaleLine, b: SaleLine) => num
   lineTotal: (a, b) => a.lineTotal - b.lineTotal,
 };
 
-const TH = "px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70";
+const TH = "px-1 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70";
 
 /** 0.52 -> "52%" (one decimal under 10%); null -> a dash. */
 function marginPct(f: number | null): string {
@@ -224,8 +224,12 @@ export function SalesHistoryCard({
                 )}
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-surface-border">
-                <table className="w-full text-sm [&_td]:px-2 [&_th]:whitespace-nowrap [&_th]:px-2">
+              <ScrollShadow
+                className="rounded-lg border border-surface-border"
+                scrollerClassName="rounded-[11px]"
+                scrollLabel="Sales lines"
+              >
+                <table className="w-full text-sm">
                   <thead className="border-b border-surface-border bg-surface-raised">
                     <tr>
                       <SortableTh
@@ -237,8 +241,8 @@ export function SalesHistoryCard({
                       >
                         Date
                       </SortableTh>
-                      <th className={cn(TH, "text-left")}>Order #</th>
-                      <th className={cn(TH, "text-left")}>Invoice #</th>
+                      <th className={cn(TH, "text-left")}>Order&nbsp;#</th>
+                      <th className={cn(TH, "text-left")}>Invoice&nbsp;#</th>
                       <SortableTh
                         name="customer"
                         current={sortKey}
@@ -286,8 +290,8 @@ export function SalesHistoryCard({
                   <tbody className="divide-y divide-surface-border bg-white">
                     {sorted.map((l, i) => (
                       <tr key={l.lineId ?? `${l.invoiceId}-${i}`}>
-                        <td className="px-3 py-2 text-navy/70">{fmtCalendarDate(l.date)}</td>
-                        <td className="px-3 py-2">
+                        <td className="px-1 py-2 text-navy/70">{fmtCalendarDate(l.date)}</td>
+                        <td className="px-1 py-2">
                           {l.orderId ? (
                             <Link
                               href={`/orders/${l.orderId}`}
@@ -301,7 +305,7 @@ export function SalesHistoryCard({
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2">
+                        <td className="px-1 py-2">
                           <Link
                             href={`/invoices/${l.invoiceId}`}
                             className="font-mono text-xs font-medium text-brand-600 hover:underline"
@@ -309,24 +313,24 @@ export function SalesHistoryCard({
                             {l.invoiceNumber}
                           </Link>
                         </td>
-                        <td className="px-3 py-2">
+                        <td className="px-1 py-2">
                           <Link
                             href={`/customers/${l.customerId}`}
                             title={l.customerName}
-                            className="block max-w-[10rem] truncate text-navy hover:underline"
+                            className="block max-w-[10rem] [overflow-wrap:anywhere] text-navy hover:underline"
                           >
                             {l.customerName}
                           </Link>
                         </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums text-navy/70">
+                        <td className="px-1 py-2 text-right font-mono tabular-nums text-navy/70">
                           {formatQtySplit({ qty: l.qty, boxes: l.boxes, pieces: l.pieces })}
                         </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums text-navy/70">
+                        <td className="px-1 py-2 text-right font-mono tabular-nums text-navy/70">
                           {l.returnedQty > 0 ? l.returnedQty.toLocaleString("en-US") : "—"}
                         </td>
-                        <td className="px-3 py-2 text-right">
+                        <td className="px-1 py-2 text-right">
                           {l.originalPrice != null && showOriginalPrice(l, false) ? (
-                            <span className="inline-flex items-center gap-1.5">
+                            <span className="flex flex-col items-end">
                               <span className="strike text-xs">{fmt(l.originalPrice)}</span>
                               <span className="money">{fmt(l.unitPrice)}</span>
                             </span>
@@ -334,14 +338,14 @@ export function SalesHistoryCard({
                             <span className="money">{fmt(l.unitPrice)}</span>
                           )}
                         </td>
-                        <td className="money px-3 py-2 text-right text-ink-900">
+                        <td className="money px-1 py-2 text-right text-ink-900">
                           {fmt(l.lineTotal)}
                         </td>
-                        <td className="money px-3 py-2 text-right text-navy/70">
+                        <td className="money px-1 py-2 text-right text-navy/70">
                           {l.discount > 0 ? fmt(l.discount) : "—"}
                         </td>
                         {hasMargin && (
-                          <td className="money px-3 py-2 text-right text-ink-900">
+                          <td className="money px-1 py-2 text-right text-ink-900">
                             {l.margin != null ? fmt(l.margin) : "—"}
                           </td>
                         )}
@@ -349,7 +353,7 @@ export function SalesHistoryCard({
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollShadow>
               {salesLines.hasNextPage && (
                 <div className="mt-3 flex justify-center">
                   <button
