@@ -78,6 +78,13 @@ beforeEach(() => {
 });
 
 describe("AdminPasswordReset", () => {
+  it("the Reset admin password button carries !min-h-[44px] so the admin area's 40 px rule cannot win", () => {
+    renderCard([jo]);
+    expect(screen.getByRole("button", { name: "Reset admin password" })).toHaveClass(
+      "!min-h-[44px]",
+    );
+  });
+
   it("no admin: says so and offers Create admin", () => {
     renderCard([]);
     expect(screen.getByText("This business has no admin yet.")).toBeInTheDocument();

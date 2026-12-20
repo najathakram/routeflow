@@ -40,7 +40,7 @@ interface Result {
   emailSkippedReason: string | null;
 }
 
-const TOUCH = "min-h-[44px] min-w-[44px]";
+const TOUCH = "!min-h-[44px] min-w-[44px]";
 
 /** `j•••@acme.com`: the first character and the domain, nothing else. */
 function maskAddress(email: string): string {
