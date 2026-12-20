@@ -30,6 +30,7 @@ import { apiClient } from "@/lib/api-client";
 import { useFleetAccess } from "@/lib/api/addons";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 import { formatMoney } from "@/lib/format";
+import { dayStampZone } from "@/lib/formatting";
 import { AnalyticsCsvButton as Csv } from "./_components/AnalyticsCsvButton";
 import { FindInsightsLink } from "@/components/insights/FindInsightsLink";
 
@@ -721,6 +722,7 @@ function ProductsInventoryTab({ from, to }: { from: string; to: string }) {
         <span className="text-navy/70">
           {row.lastMovement
             ? new Date(row.lastMovement).toLocaleDateString("en-US", {
+                timeZone: dayStampZone(row.lastMovement),
                 month: "short",
                 day: "numeric",
                 year: "numeric",

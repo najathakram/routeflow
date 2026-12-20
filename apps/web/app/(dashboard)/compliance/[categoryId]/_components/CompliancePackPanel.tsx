@@ -16,7 +16,7 @@ import {
   useTenantToday,
 } from "@/lib/tenant-timezone";
 import { monthsOfTenantDay } from "@/lib/calendar-date";
-import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
+import { dayStampZone, fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { unitsLabel } from "@/lib/stock-label";
 import { CostPerBox } from "@/components/CostPerBox";
 import {
@@ -438,7 +438,9 @@ function PurchasesTab() {
             <tbody className="divide-y divide-surface-border">
               {purchases.map((p) => (
                 <tr key={p.id} className="transition-colors hover:bg-surface-raised/50">
-                  <td className="px-4 py-3 text-navy/70">{fmtDate(p.date)}</td>
+                  <td className="px-4 py-3 text-navy/70">
+                    {dayStampZone(p.date) ? fmtCalendarDate(p.date) : fmtDate(p.date)}
+                  </td>
                   <td className="px-4 py-3 font-medium text-navy">{p.product?.name}</td>
                   <td className="px-4 py-3 text-navy">{p.supplier?.name ?? "—"}</td>
                   <td className="px-4 py-3 font-mono text-xs text-navy/70">

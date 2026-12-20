@@ -5,7 +5,7 @@ import Link from "next/link";
 import { MovementsExportButton } from "./_components/MovementsExportButton";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
-import { Badge, Button, cn, badgeStatusLabel } from "@routeflow/ui/web";
+import { Badge, Button, ScrollShadow, cn, badgeStatusLabel } from "@routeflow/ui/web";
 import type { MovementType } from "@routeflow/types";
 import { usePageTitle } from "@/lib/page-title-context";
 import { costHidden } from "@routeflow/types";
@@ -14,6 +14,8 @@ import { useStockMovements } from "@/lib/api/inventory";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
+import { fmtMovementDate } from "@/lib/formatting";
+import { formatMoney } from "@/lib/format";
 
 /** W-785: order flows write a system marker in a movement's notes ("CREATE", "EDIT"…); show words, keep free text as is. */
 const MOVEMENT_NOTE_LABELS: Record<string, string> = {
@@ -65,16 +67,6 @@ function referenceLabel(reference: string) {
     reference.startsWith(prefix),
   );
   return match ? match[1] : "Reference";
-}
-
-function formatDate(iso: string) {
-  return new Date(iso).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
 }
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -232,7 +224,11 @@ export default function MovementsPage() {
       {isLoading ? (
         <div className="p-8 text-center text-navy/70">Loading…</div>
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-surface-border">
+        <ScrollShadow
+          className="rounded-xl border border-surface-border"
+          scrollerClassName="rounded-[15px]"
+          scrollLabel="Stock movements"
+        >
           <table className="w-full text-sm">
             <thead className="border-b border-surface-border bg-surface-raised text-xs text-navy/70">
               <tr>
@@ -261,7 +257,7 @@ export default function MovementsPage() {
                   <tr key={m.id} className="transition-colors hover:bg-surface-raised/50">
                     <td className="px-4 py-3 text-navy/70 whitespace-nowrap">
                       {/* B562: the movement's accounting date (a backdated receipt shows its own date). */}
-                      {formatDate(m.effectiveAt ?? m.createdAt)}
+                      {fmtMovementDate(m.effectiveAt ?? m.createdAt)}
                     </td>
                     <td className="px-4 py-3">
                       {m.product?.id ? (
@@ -291,17 +287,32 @@ export default function MovementsPage() {
                     <td
                       className={cn(
                         "px-4 py-3 font-mono font-medium",
-                        isNegative ? "text-danger" : "text-success",
+                        qty === 0 ? "text-navy/70" : isNegative ? "text-danger" : "text-success",
                       )}
                     >
-                      {isNegative ? "" : "+"}
-                      {qty.toFixed(3)} {m.product?.unit}
+                      {qty === 0 ? (
+                        "—"
+                      ) : (
+                        <>
+                          {isNegative ? "" : "+"}
+                          {qty.toFixed(3)} {m.product?.unit}
+                        </>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-navy/70">
                       {m.unitCost != null ? (
                         `$${Number(m.unitCost).toFixed(4)}`
                       ) : costHidden(data) ? (
                         <HiddenCost />
+                      ) : m.type === "LANDED_COST" && m.costValue != null ? (
+                        <>
+                          {formatMoney(Math.abs(Number(m.costValue)))}
+                          <span className="block text-xs text-navy/70">
+                            {Number(m.costValue) < 0
+                              ? "taken off stock value"
+                              : "added to stock value"}
+                          </span>
+                        </>
                       ) : (
                         "—"
                       )}
@@ -333,7 +344,7 @@ export default function MovementsPage() {
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollShadow>
       )}
 
       {/* Pagination */}

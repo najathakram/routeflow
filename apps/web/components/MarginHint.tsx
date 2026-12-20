@@ -10,6 +10,7 @@ import {
   costPerSellingUnit,
 } from "@routeflow/pricing";
 import { useCostHistory } from "@/lib/api/cost-history";
+import { dayStampZone } from "@/lib/formatting";
 
 /** Short label for a StockMovement type shown in the cost-history popover. */
 function costTypeLabel(type: string): string {
@@ -91,6 +92,7 @@ function CostHistoryPopover({
             <li key={i} className="flex items-center gap-2 px-1 text-[11px]">
               <span className="text-navy/60">
                 {new Date(h.date).toLocaleDateString(undefined, {
+                  timeZone: dayStampZone(h.date),
                   month: "short",
                   day: "numeric",
                 })}
