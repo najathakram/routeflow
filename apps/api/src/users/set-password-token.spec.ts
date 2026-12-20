@@ -1,4 +1,5 @@
 import { sendSetPasswordLink, mayMintInvite } from "./set-password-token";
+import { MAIL_WALL_HOLD_CODE } from "../email/recipient-wall";
 
 const WEB = "https://app.acme.test";
 
@@ -97,6 +98,23 @@ describe("sendSetPasswordLink", () => {
     const { d, logger } = deps({ delivered: false, transport: "smtp", error: "bad" });
     await sendSetPasswordLink(d, account(), {});
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain("ada@acme.test");
+  });
+
+  it("a delivery failure logs a fixed code and the transport's own code, never its error text", async () => {
+    const reply = "550 5.1.1 ada@acme.test rejected by mx.acme.test";
+    const { d, logger } = deps({
+      delivered: false,
+      transport: "smtp",
+      error: reply,
+      holdCode: MAIL_WALL_HOLD_CODE,
+    });
+    await sendSetPasswordLink(d, account(), {});
+    const logged = JSON.stringify(logger.error.mock.calls);
+    expect(logged).toContain("SET_PASSWORD_EMAIL_NOT_DELIVERED");
+    expect(logged).toContain(MAIL_WALL_HOLD_CODE);
+    expect(logged).not.toContain("ada@acme.test");
+    expect(logged).not.toContain("mx.acme.test");
+    expect(logged).not.toContain("rejected");
   });
 
   it("uses an already minted link and mints nothing", async () => {

@@ -36,9 +36,8 @@ export async function issueSetPasswordLink(
 }
 
 /**
- * SA-1096: the ONE rule for issuing a set-password link to an account: it has an address, is ACTIVE and is not
- * deleted. A link minted while the account is off survives to its reactivation, which hands a locked-out person
- * a way back in (the admin reset's N2 rule). Every issuer asks here.
+ * The one rule for issuing a set-password link to an account: it has an address, is ACTIVE and is not deleted.
+ * Every issuer asks here.
  */
 export function mayMintInvite(account: {
   email: string | null;
@@ -106,7 +105,7 @@ export async function sendSetPasswordLink(
     });
     if (result.delivered === true) return { emailSent: true, skippedReason: null };
     deps.logger.error(
-      `Set-password email NOT delivered for user ${account.id}: transport=${result.transport} error=${result.error ?? "unknown"}.`,
+      `Set-password email NOT delivered for user ${account.id}: code=SET_PASSWORD_EMAIL_NOT_DELIVERED${result.holdCode ? ` transportCode=${result.holdCode}` : ""}.`,
     );
     return skipped(result.holdCode === MAIL_WALL_HOLD_CODE ? "held" : "not-delivered");
   } catch (err) {

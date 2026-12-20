@@ -52,11 +52,14 @@ export async function revokeUserEmailChanges(
 }
 
 /**
- * End every saved session of one staff user and return how many rows went. Raw SQL keyed on the user id, like the
- * burns above. Runs on the caller's client, so a password writer calls it in the transaction that writes the password.
+ * End every saved session of one staff user; it also ends unused handoff codes. Returns how many session rows went.
+ * Raw SQL keyed on the user id, like the burns above. Runs on the caller's client, so a password writer calls it in
+ * the transaction that writes the password.
  */
 export async function revokeUserSessions(db: RawDb, userId: string): Promise<number> {
-  return db.$executeRaw`DELETE FROM "RefreshToken" WHERE "userId" = ${userId}`;
+  const sessions = await db.$executeRaw`DELETE FROM "RefreshToken" WHERE "userId" = ${userId}`;
+  await db.$executeRaw`DELETE FROM "AuthHandoffCode" WHERE "userId" = ${userId}`;
+  return sessions;
 }
 
 /** Burn the live reset and verification links of one or many buyer accounts. */

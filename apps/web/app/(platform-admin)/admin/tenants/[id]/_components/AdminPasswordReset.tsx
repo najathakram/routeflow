@@ -226,7 +226,9 @@ export function AdminPasswordReset({
   } else if (!chosen || problem === "no-admin") {
     body = (
       <div className="flex flex-col items-start gap-3">
-        <p className="text-sm text-slate-300">{PROBLEM_COPY["no-admin"]}</p>
+        <p role={problem === "no-admin" ? "alert" : undefined} className="text-sm text-slate-300">
+          {PROBLEM_COPY["no-admin"]}
+        </p>
         <a
           href="#admin-account"
           onClick={(e) => {

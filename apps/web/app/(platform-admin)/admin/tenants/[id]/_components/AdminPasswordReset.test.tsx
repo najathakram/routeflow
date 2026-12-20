@@ -86,6 +86,22 @@ describe("AdminPasswordReset", () => {
     expect(onCreate).toHaveBeenCalledTimes(1);
   });
 
+  it("a reset answered 404 with the no-admin code announces that message as an alert", async () => {
+    post.mockRejectedValue({
+      isAxiosError: true,
+      message: "Request failed with status code 404",
+      response: {
+        status: 404,
+        data: { statusCode: 404, code: "NO_TENANT_ADMIN", message: "This business has no admin." },
+      },
+    });
+    renderCard([jo]);
+    start();
+    confirm();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This business has no admin yet.");
+  });
+
   it("confirm names the admin and the masked address, and posts the chosen userId", async () => {
     post.mockResolvedValue(ok());
     renderCard([jo]);

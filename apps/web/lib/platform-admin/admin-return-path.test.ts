@@ -12,18 +12,18 @@ describe("safeAdminReturnPath", () => {
   });
 
   it.each([
-    ["a protocol-relative URL", "//evil.example/admin/x"],
-    ["a backslash", "/admin/\\evil.example"],
-    ["a leading backslash pair", "/\\evil.example"],
-    ["an absolute URL", "https://evil.example/admin/x"],
-    ["a scheme-less host", "evil.example/admin/x"],
+    ["a protocol-relative URL", "//other.example/admin/x"],
+    ["a backslash", "/admin/\\other.example"],
+    ["a leading backslash pair", "/\\other.example"],
+    ["an absolute URL", "https://other.example/admin/x"],
+    ["a scheme-less host", "other.example/admin/x"],
     ["a path outside /admin/", "/login"],
     ["the bare /admin", "/admin"],
-    ["an encoded double slash", "/admin/%2F%2Fevil.example"],
-    ["an encoded leading double slash", "%2F%2Fevil.example"],
-    ["an encoded backslash", "/admin/%5Cevil.example"],
-    ["a double-encoded backslash", "/admin/%255Cevil.example"],
-    ["an encoded absolute URL", "https%3A%2F%2Fevil.example"],
+    ["an encoded double slash", "/admin/%2F%2Fother.example"],
+    ["an encoded leading double slash", "%2F%2Fother.example"],
+    ["an encoded backslash", "/admin/%5Cother.example"],
+    ["a double-encoded backslash", "/admin/%255Cother.example"],
+    ["an encoded absolute URL", "https%3A%2F%2Fother.example"],
     ["a control character", "/admin/x\n"],
     ["a dot-dot segment", "/admin/../login"],
     ["an encoded dot-dot segment", "/admin/%2e%2e/login"],
@@ -53,7 +53,7 @@ describe("adminLoginUrl", () => {
   });
 
   it("sends a path it would not accept to the plain login page", () => {
-    expect(adminLoginUrl("//evil.example")).toBe("/admin-login");
+    expect(adminLoginUrl("//other.example")).toBe("/admin-login");
     expect(adminLoginUrl("/login")).toBe("/admin-login");
   });
 });

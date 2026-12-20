@@ -57,6 +57,19 @@ describeDb("the password resets another person performs, on a real database", ()
         tenantId: null,
       },
     });
+  /** An unused sign-in handoff code for one user. */
+  const saveHandoffCode = (userId: string, salt: string) =>
+    prisma.authHandoffCode.create({
+      data: {
+        tokenHash: hash(`handoff-${userId}-${salt}`),
+        realm: "STAFF",
+        userId,
+        tenantId,
+        deviceId: `device-${salt}`,
+        expiresAt: new Date(Date.now() + 3_600_000),
+      },
+    });
+  const handoffCodes = (userId: string) => prisma.authHandoffCode.count({ where: { userId } });
   const sessions = (userId: string) => prisma.refreshToken.count({ where: { userId } });
   const liveResetLinks = (userId: string) =>
     prisma.passwordResetToken.count({ where: { userId, usedAt: null } });
@@ -176,6 +189,16 @@ describeDb("the password resets another person performs, on a real database", ()
     expect(await sessions(other.id)).toBe(1);
   }, 60_000);
 
+  it("the Users-page reset ends unused handoff codes", async () => {
+    const target = await mkUser("pagehand", UserRole.OPERATOR);
+    const other = await mkUser("pagehandother", UserRole.OPERATOR);
+    await saveHandoffCode(target.id, "a");
+    await saveHandoffCode(other.id, "a");
+    await ctx.run(tenantId, () => users.resetPassword(target.id, UserRole.TENANT_ADMIN));
+    expect(await handoffCodes(target.id)).toBe(0);
+    expect(await handoffCodes(other.id)).toBe(1);
+  }, 60_000);
+
   it("the super admin reset ends that user's saved sessions, and no one else's", async () => {
     const target = await mkUser("saadmin", UserRole.TENANT_ADMIN);
     const other = await mkUser("saother", UserRole.TENANT_ADMIN);
@@ -186,5 +209,15 @@ describeDb("the password resets another person performs, on a real database", ()
     expect(await sessions(target.id)).toBe(0);
     expect(await sessions(other.id)).toBe(1);
     expect(await liveResetLinks(target.id)).toBe(1); // exactly the new set-password link
+  }, 60_000);
+
+  it("the super admin reset ends unused handoff codes", async () => {
+    const target = await mkUser("sahand", UserRole.TENANT_ADMIN);
+    const other = await mkUser("sahandother", UserRole.TENANT_ADMIN);
+    await saveHandoffCode(target.id, "a");
+    await saveHandoffCode(other.id, "a");
+    await platform.resetTenantAdminPassword(tenantId, null, target.id);
+    expect(await handoffCodes(target.id)).toBe(0);
+    expect(await handoffCodes(other.id)).toBe(1);
   }, 60_000);
 });
