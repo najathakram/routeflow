@@ -79,6 +79,7 @@
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
 - `apps/web/lib/credit-limit-copy.ts`: `CREDIT_REFUSED_PLACE_COPY`, `CREDIT_REFUSED_EDIT_COPY`, `creditRefusedSentence(action)`, `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
 - `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
+- `apps/web/lib/credit-use-line.ts`: `creditUseLineParts(l, zone)`, `creditUseLineText(l, zone)`, `earlierUsesText(more)`, `mayOpenInvoice(role, deniedGroups)`
 - `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
 - `apps/web/lib/customer-credit-limit.ts`: `isCreditLimitInput(raw)`, `creditLimitForSubmit(raw, mode, hadLimit)`
 - `apps/web/lib/customer-form-error-copy.ts`: `CUSTOMER_CODE_COPY`, `KNOWN_SERVER_SENTENCES`, `customerFormErrorCopy(err)`
@@ -195,7 +196,7 @@
 - `apps/web/lib/payment-allocation.ts`: `clampAllocationInput(raw, amountDue)`
 - `apps/web/lib/payment-changed-copy.ts`: `PAYMENT_CHANGED_COPY`, `paymentChangedCopy(err)`, `payEditCopy(err)`
 - `apps/web/lib/payment-due.ts`: `BILLING_HREF`, `shownTermsOf(view)`, `checkoutShownOf(selfPay)`, `type PaymentDueKind`, `interface PaymentDueCopy`, `paymentDueCopy(due, role)`, `formatChargeDate(iso, zone)`, `cardReminderCopy(due, role, zone)`, `cardReminderDismiss(due, role, now)`, `failedRenewalCopy(role, view?)`
-- `apps/web/lib/payment-methods.ts`: `type AnyPaymentMethod`, `{SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, BANK_DATE_LABEL, resolvePaymentMethods, paymentMethodChoices, newPaymentMethod, CHECK_NUMBER_MAX_LENGTH, CHECK_BANK_MAX_LENGTH, PaymentCheckFields, ResolvedPaymentMethods, SelectablePaymentMethod} from @routeflow/types`, `ALL_PAYMENT_METHODS`, `PAYMENT_METHOD_COLORS`, `paymentMethodLabel(method)`
+- `apps/web/lib/payment-methods.ts`: `type AnyPaymentMethod`, `{SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, BANK_DATE_LABEL, resolvePaymentMethods, paymentMethodChoices, newPaymentMethod, CHECK_NUMBER_MAX_LENGTH, CHECK_BANK_MAX_LENGTH, PaymentCheckFields, ResolvedPaymentMethods, SelectablePaymentMethod} from @routeflow/types`, `ALL_PAYMENT_METHODS`, `PAYMENT_METHOD_COLORS`, `paymentMethodLabel(method)`, `paymentSourceLabel(method, paidOnline?)`
 - `apps/web/lib/payment-submit-key.ts`: `{PAYMENT_KEY_RESOLVED_COPY, PAYMENT_MAY_BE_RECORDED_COPY, PAYMENT_PHOTO_LATER_COPY, finishFoundPayment, forgetPaymentProof, paymentKeyRefusalCopy, paymentKeyScope, paymentMayBeRecordedCopy, rememberPaymentProof, sendWithPaymentKey, PaymentKeyHolder} from @routeflow/types/payment-submit-key`, `usePaymentSubmitKey(isOpen, scope)`
 - `apps/web/lib/pdf-worker.ts`: `pdfWorkerSrc()`
 - `apps/web/lib/plain-qty-text.ts`: `orderLineQtyText(line, word)`
@@ -217,7 +218,7 @@
 - `apps/web/lib/print-pdf-blob.ts`: `printPdfBlob(blob)`
 - `apps/web/lib/product-count-error.ts`: `COUNT_FRACTIONAL_PACK_COPY`, `countErrorText(err)`
 - `apps/web/lib/product-count.ts`: `interface CountUnitOption`, `COUNT_WHOLE_NUMBER_COPY`, `type CountMode`, `interface CountForm`, `interface CountLadderRow`, `countUnitOptions(product, ladder?)`, `formatStockQty(n)`, `baseWord(options)`, `stockWithWord(n, options)`, `countParts(form, options)`, `resultingStock(form, options, currentStock)`, `previewLines(form, options, currentStock)`, `rowProblem(option, text, options)`, `reasonHint(form)`, `noteHint(form)`, `belowZeroWarning(form, options, currentStock)`, `validateCount(form, options)`, `buildCountRequest(form, options)`, `todayISO(now)`
-- `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `orderLineName(line)`, `splitProductName(name)`
+- `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `orderLineName(line)`, `invoiceLineLabel(line)`, `splitProductName(name)`
 - `apps/web/lib/product-edit-unit.ts`: `packWordToSend(draftUnit, unitWhenEditStarted)`, `expectedPackFor(sent, opened)`
 - `apps/web/lib/product-family-cascade.ts`: `interface FamilyCascadePrompt`, `getFamilyCascadePrompt(err, action)`
 - `apps/web/lib/product-portal-visibility-ui.ts`: `interface PortalVisibilityRow`, `type PortalBadge`, `portalBadge(row)`, `HIDDEN_FROM_CUSTOMERS_LABEL`, `HIDDEN_FROM_CUSTOMERS_HELP`, `PORTAL_BADGE_LABEL`, `portalVisibleFilterParam(hiddenOnly)`, `canBulkSetPortalVisibility(role, selectedCount)`, `BULK_PORTAL_MAX`, `bulkPortalTooMany(selectedCount)`, `bulkPortalPayload(selected, portalVisible)`
