@@ -59,7 +59,7 @@ describe("SalesHistoryCard — money display", () => {
 
   it("formats 0 as $0.00 (Avg / piece chip)", () => {
     renderCard();
-    expect(screen.getByText("$0.00")).toBeInTheDocument();
+    expect(screen.getAllByText("$0.00").length).toBeGreaterThan(0); // Avg / piece, plus the Discounts chip at 0
   });
 
   it("formats -12.34 as -$12.34 (Margin chip)", () => {

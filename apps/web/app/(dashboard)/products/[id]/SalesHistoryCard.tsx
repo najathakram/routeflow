@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Skeleton, cn } from "@routeflow/ui/web";
 import type { ProductInsightSaleLine as SaleLine } from "@routeflow/types";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
-import { formatQtySplit, isAboveListLine } from "@routeflow/pricing";
+import { formatQtySplit, showOriginalPrice } from "@routeflow/pricing";
 import { SortableTh } from "@/components/SortableTh";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { useProductInsights, useProductSalesLines } from "@/lib/api/product-insights";
@@ -195,12 +195,19 @@ export function SalesHistoryCard({
           t && (
             <>
               {/* Summary chips: the whole window (not just the loaded page), computed by the server. */}
-              <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+              <div
+                className={`mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 ${t.margin ? "xl:grid-cols-8" : "xl:grid-cols-7"}`}
+              >
                 <SummaryChip label="Buyers" value={t.buyers.toLocaleString("en-US")} />
                 <SummaryChip label="Sold" value={t.invoicedQtyPieces.toLocaleString("en-US")} />
                 <SummaryChip label="Returned" value={t.returnedQtyPieces.toLocaleString("en-US")} />
                 <SummaryChip label="Net qty" value={t.netQtyPieces.toLocaleString("en-US")} />
                 <SummaryChip label="Net sales" value={fmt(t.lineNet)} />
+                <SummaryChip
+                  label="Discounts"
+                  value={fmt(t.discountGiven ?? 0)}
+                  hint="Off list price on the lines sold in this period: customer prices, promotions, price changes, line discounts and free items. Counted before returns. Discounts on a whole invoice are not split by product."
+                />
                 <SummaryChip
                   label="Avg / piece"
                   value={data.price.avgPerPiece != null ? fmt(data.price.avgPerPiece) : "—"}
@@ -218,7 +225,7 @@ export function SalesHistoryCard({
               </div>
 
               <div className="overflow-x-auto rounded-lg border border-surface-border">
-                <table className="w-full text-sm">
+                <table className="w-full text-sm [&_td]:px-2 [&_th]:whitespace-nowrap [&_th]:px-2">
                   <thead className="border-b border-surface-border bg-surface-raised">
                     <tr>
                       <SortableTh
@@ -272,6 +279,7 @@ export function SalesHistoryCard({
                       >
                         Line Total
                       </SortableTh>
+                      <th className={cn(TH, "text-right")}>Discount</th>
                       {hasMargin && <th className={cn(TH, "text-right")}>Margin</th>}
                     </tr>
                   </thead>
@@ -304,7 +312,8 @@ export function SalesHistoryCard({
                         <td className="px-3 py-2">
                           <Link
                             href={`/customers/${l.customerId}`}
-                            className="text-navy hover:underline"
+                            title={l.customerName}
+                            className="block max-w-[10rem] truncate text-navy hover:underline"
                           >
                             {l.customerName}
                           </Link>
@@ -316,7 +325,7 @@ export function SalesHistoryCard({
                           {l.returnedQty > 0 ? l.returnedQty.toLocaleString("en-US") : "—"}
                         </td>
                         <td className="px-3 py-2 text-right">
-                          {l.overridden && l.originalPrice != null && !isAboveListLine(l) ? (
+                          {l.originalPrice != null && showOriginalPrice(l, false) ? (
                             <span className="inline-flex items-center gap-1.5">
                               <span className="strike text-xs">{fmt(l.originalPrice)}</span>
                               <span className="money">{fmt(l.unitPrice)}</span>
@@ -327,6 +336,9 @@ export function SalesHistoryCard({
                         </td>
                         <td className="money px-3 py-2 text-right text-ink-900">
                           {fmt(l.lineTotal)}
+                        </td>
+                        <td className="money px-3 py-2 text-right text-navy/70">
+                          {l.discount > 0 ? fmt(l.discount) : "—"}
                         </td>
                         {hasMargin && (
                           <td className="money px-3 py-2 text-right text-ink-900">

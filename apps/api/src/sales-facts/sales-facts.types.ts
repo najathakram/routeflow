@@ -26,6 +26,10 @@ export interface ProductSaleFact {
   /** Price per selling unit as charged (a BOX price on a boxed line). */
   unitPrice: number;
   originalPrice: number | null;
+  /** W-1498: stored manual line discount (already off `subtotal`); absent on legacy stubs = 0. */
+  discount?: number;
+  /** W-1498: BUY_N_GET_M free selling units (`InvoiceItem.promoFreeUnits`); absent/null = none. */
+  freeUnits?: number | null;
   priceType: string | null;
   boxes: number | null;
   pieces: number | null;
