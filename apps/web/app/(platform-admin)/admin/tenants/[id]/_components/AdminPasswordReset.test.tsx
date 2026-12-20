@@ -47,7 +47,7 @@ const ok = (over: Record<string, unknown> = {}) => ({
   data: {
     userId: "u1",
     username: "jo_admin",
-    tempPassword: "AB12CD-EF34GH",
+    tempPassword: "XXXXXX-XXXXXX",
     emailSent: true,
     emailTo: "j***@acme.com",
     emailSkippedReason: null,
@@ -150,7 +150,7 @@ describe("AdminPasswordReset", () => {
     expect(status.textContent).toMatch(
       /^Password reset\. We emailed a link to j•••@acme\.com\. If it doesn't arrive, give jo_admin this temporary password\. They'll choose a new one when they sign in\./,
     );
-    expect(within(status).getByLabelText("Temporary password")).toHaveTextContent("AB12CD-EF34GH");
+    expect(within(status).getByLabelText("Temporary password")).toHaveTextContent("XXXXXX-XXXXXX");
     expect(status).toHaveFocus();
     expect(status.textContent).not.toMatch(FORBIDDEN);
     fireEvent.click(within(status).getByRole("button", { name: "Copy" }));
@@ -203,7 +203,7 @@ describe("AdminPasswordReset", () => {
     expect(
       await screen.findByText("Couldn't copy. Press and hold the password to copy it."),
     ).toBeInTheDocument();
-    expect(window.getSelection()?.toString()).toBe("AB12CD-EF34GH");
+    expect(window.getSelection()?.toString()).toBe("XXXXXX-XXXXXX");
   });
 
   it("a network failure says nothing was reached, that trying again is safe, and offers Try again", async () => {
