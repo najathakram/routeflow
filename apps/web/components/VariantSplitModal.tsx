@@ -5,6 +5,7 @@ import Link from "next/link";
 import { X, ArrowRightLeft, Search, CheckCircle2, AlertCircle, Plus } from "lucide-react";
 import { Button, useToast, cn } from "@routeflow/ui/web";
 import { normalizeBoxesPieces, roundUnitCost, unitWords } from "@routeflow/pricing";
+import { isPrefixOnly, stripParentPrefix } from "@routeflow/types";
 import { useProduct, type CostingMethod } from "@/lib/api/products";
 import {
   useAssignToVariants,
@@ -254,14 +255,17 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
     // The server refuses a taken name with text only (no index, no code), so the row is marked here.
     // Turned-off children count as taken too; true = an active one holds the name.
     const takenNames = new Map<string, boolean>();
+    // The server's key: the bare label (parent prefix stripped), whitespace collapsed, case-folded.
+    const nameKey = (x: string) =>
+      stripParentPrefix(x.trim(), parent.name).replace(/\s+/g, " ").trim().toLowerCase();
     for (const v of (parentDetail as { variants?: VariantChild[] } | undefined)?.variants ?? []) {
       for (const x of [v.variantName, v.name]) {
-        const taken = (x ?? "").trim().toLowerCase();
+        const taken = nameKey(x ?? "");
         if (taken) takenNames.set(taken, takenNames.get(taken) || v.isActive !== false);
       }
     }
     for (const n of newNames) {
-      const key = n.name.trim().toLowerCase();
+      const key = nameKey(n.name);
       const qty = rowQty(rows[n.id] ?? EMPTY_ROW);
       const refuse = (msg: string, field: NewRowError["field"] = "name") => {
         errors[n.id] = { msg, field };
@@ -271,14 +275,18 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
         continue;
       }
       const active = takenNames.get(key);
-      if (active === true) {
+      if (isPrefixOnly(n.name, parent.name)) {
+        refuse(
+          "A variant name can't be just the product name. Type what makes it different, such as a flavor or size.",
+        );
+      } else if (seen.has(key)) refuse("This name is already in the list. Use one row per name.");
+      else if (active === true) {
         refuse("This product already has this variant. Enter the quantity on its row above.");
       } else if (active === false) {
         refuse(
           "A turned-off variant already has this name. Turn it back on from the product page, or use another name.",
         );
-      } else if (seen.has(key)) refuse("This name is already in the list. Use one row per name.");
-      else if (qty <= 0) refuse("Enter a quantity for this name.", "qty");
+      } else if (qty <= 0) refuse("Enter a quantity for this name.", "qty");
       seen.add(key);
     }
     return errors;

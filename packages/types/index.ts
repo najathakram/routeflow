@@ -336,6 +336,7 @@ export * from "./stop-completion-key";
 export * from "./api/discount-tax-base";
 export * from "./api/invoice-text-field"; // B1579: a cleared prefilled note or terms sends ""
 export * from "./api/product-name";
+export * from "./product-variant-name";
 
 // SA-1551 (row 38): the one receivables reader shared contract (kinds, aging buckets, row and summary DTOs).
 export * from "./api/receivables";
