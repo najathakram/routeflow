@@ -61,17 +61,17 @@ const split = ({
   pieces?: number;
 }): OrderedQty => (boxes === undefined && pieces === undefined ? { qty } : { qty, boxes, pieces });
 
-/** Does this row need the product's ladder (a shared code), want it (the usual-unit line), or neither? */
+/** Does this row need the product's ladder (the shared-code default, or the usual-unit line)? Only on the "fetch" plan. */
 export function ladderNeed(
-  i: Pick<RowUnitInput, "code" | "product" | "isStaff" | "unitsEnabled" | "unitsKnown">,
-): "none" | "optional" | "required" {
-  const plan = pendingResolvePlan({
-    isStaff: i.isStaff,
-    unitsEnabled: i.unitsEnabled,
-    unitsKnown: i.unitsKnown,
-  });
-  if (plan.plan !== "fetch") return "none";
-  return scanCodeIsShared(i.code, i.product) ? "required" : "optional";
+  i: Pick<RowUnitInput, "isStaff" | "unitsEnabled" | "unitsKnown">,
+): boolean {
+  return (
+    pendingResolvePlan({
+      isStaff: i.isStaff,
+      unitsEnabled: i.unitsEnabled,
+      unitsKnown: i.unitsKnown,
+    }).plan === "fetch"
+  );
 }
 
 export function resolveRowUnit(i: RowUnitInput): RowUnitResult {

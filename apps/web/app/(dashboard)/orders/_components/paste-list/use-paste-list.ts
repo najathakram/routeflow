@@ -192,7 +192,7 @@ export function usePasteList({
 
   // the product's units: only on the "fetch" plan, once per product (a tenant without units would get a 403)
   const hits = React.useMemo(() => {
-    const out: Array<{ code: string; product: any; need: ReturnType<typeof ladderNeed> }> = [];
+    const out: Array<{ code: string; product: any; need: boolean }> = [];
     for (const code of codes) {
       const l = lookups[code];
       if (l?.state !== "done") continue;
@@ -201,7 +201,7 @@ export function usePasteList({
         out.push({
           code,
           product: c.product,
-          need: ladderNeed({ code, product: c.product, isStaff, unitsEnabled, unitsKnown }),
+          need: ladderNeed({ isStaff, unitsEnabled, unitsKnown }),
         });
     }
     return out;
@@ -209,7 +209,7 @@ export function usePasteList({
   React.useEffect(() => {
     for (const { product, need } of hits) {
       const id = product.id as string;
-      if (need === "none" || id in ladders || laddersInFlight.current.has(id)) continue;
+      if (!need || id in ladders || laddersInFlight.current.has(id)) continue;
       laddersInFlight.current.add(id);
       const gen = generation.current;
       qc.ensureQueryData({

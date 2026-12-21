@@ -31,7 +31,6 @@ export const PASTE_LIST_COPY = {
   archived: "This product is archived",
   ambiguous: "More than one product matches. Add it from search.",
   suggestion: (sku: string, name: string) => `No exact match. Did you mean ${sku} (${name})?`,
-  noExactMatch: "No exact match.",
   family: "This is a product family. Use the SKU of one of its variants.",
   noQty: "Add a quantity after the code",
   badQty: "Quantity must be a whole number from 1 to 9,999",
@@ -42,8 +41,6 @@ export const PASTE_LIST_COPY = {
   lookupFailed: "Couldn't check this code.",
   unitsFailed: "Couldn't check this product's units.",
   tryAgain: "Try again",
-  unitsLoadingRefused:
-    "Units are still loading for this product on the order. Try again in a moment.",
   tooMany: "A list can have up to 200 rows. Paste the rest as a second list.",
   addLines: (n: number) => (n === 0 ? "Nothing to add" : `Add ${n} ${n === 1 ? "line" : "lines"}`),
   cancel: "Cancel",
