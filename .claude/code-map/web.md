@@ -130,3 +130,4 @@ Next.js 14 App Router operator/buyer dashboard with multi-tenant Radix + Tailwin
 | [web/landing-2026-12-03-w59.md](web/landing-2026-12-03-w59.md) | Window 59: new-invoice notes and terms clear for good (useClearableText), edit page sends a blank |
 | [web/landing-2026-12-04-b1659-b1660.md](web/landing-2026-12-04-b1659-b1660.md) | B1660 PR-1: Undo for an inline return's credit memo (UndoReturnSheet, ReturnBackedNotice) |
 | [web/landing-2026-12-05-w60.md](web/landing-2026-12-05-w60.md) | 2026-12-05: one status rule on invoice detail, credit notes kit list, invoice license guard, History panel, payment plan form, supplier planner |
+| [web/landing-2026-12-21.md](web/landing-2026-12-21.md) | 2026-12-21: stock movement chosen day, admin reset card, next-step messages, 44 px eye buttons, sales card money columns, price contrast |
