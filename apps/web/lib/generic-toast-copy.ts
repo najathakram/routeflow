@@ -211,6 +211,8 @@ const CODE_COPY: Record<string, string> = {
   // W-2474: emailing an estimate. Fixed sentences; the dialog words ESTIMATE_ALREADY_SENT itself.
   [API_ERROR_CODES.ESTIMATE_ALREADY_SENT]:
     "This estimate was already sent, so nothing new was emailed. Refresh the page to see it.",
+  [API_ERROR_CODES.ESTIMATE_SEND_IN_PROGRESS]:
+    "This estimate is already being sent. Wait a moment, then check its status.",
   [API_ERROR_CODES.ESTIMATE_CHANGED]:
     "This estimate changed since you opened it, and nothing was emailed. Reload the page, then try again.",
   [API_ERROR_CODES.ESTIMATE_CHANGED_WHILE_EMAILING]:

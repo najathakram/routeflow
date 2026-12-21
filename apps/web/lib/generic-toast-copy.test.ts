@@ -1346,3 +1346,11 @@ describe("genericToastCopy: W-2474 the estimate re-price refusal names the real 
     );
   });
 });
+
+describe("genericToastCopy: W-2474 estimate send in progress", () => {
+  it("ESTIMATE_SEND_IN_PROGRESS maps to the API's fixed sentence, not the neutral 409", () => {
+    expect(codedToastCopy(err(409, { code: "ESTIMATE_SEND_IN_PROGRESS" }))).toBe(
+      "This estimate is already being sent. Wait a moment, then check its status.",
+    );
+  });
+});
