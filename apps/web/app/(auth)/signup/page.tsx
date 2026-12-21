@@ -400,8 +400,7 @@ function SignupInner() {
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded text-navy/70 transition-colors hover:text-navy"
-              tabIndex={-1}
+              className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded text-navy/70 transition-colors hover:text-navy focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               aria-label={showPassword ? "Hide password" : "Show password"}
             >
               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}

@@ -922,7 +922,7 @@ describe("CreateOrderModal", () => {
     };
 
     describe("a repeat add on a case-packed line (money)", () => {
-      it("flag OFF: the historical +1 unit - a repeat add does NOT add a whole extra case", async () => {
+      it("flag OFF: a repeat scan adds a whole case too (W-2502)", async () => {
         mockScanV2 = false;
         mockResolveProductByCode.mockResolvedValue(boxedProduct);
         renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
@@ -931,8 +931,27 @@ describe("CreateOrderModal", () => {
         expect(await screen.findByText(/6 pcs total/)).toBeInTheDocument();
         capturedOnScan!("111");
 
-        expect(await screen.findByText(/7 pcs total/)).toBeInTheDocument();
-        expect(screen.queryByText(/12 pcs total/)).not.toBeInTheDocument();
+        expect(await screen.findByText(/12 pcs total/)).toBeInTheDocument();
+      });
+
+      it("a repeat scan submits the split the row shows (W-2502)", async () => {
+        mockScanV2 = false;
+        mockCustomers = [acme];
+        mockResolveProductByCode.mockResolvedValue(boxedProduct);
+        renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+        await pickCustomer("Acme Foods");
+
+        capturedOnScan!("111");
+        expect(await screen.findByText(/6 pcs total/)).toBeInTheDocument();
+        capturedOnScan!("111");
+        expect(await screen.findByText(/12 pcs total/)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
+
+        expect(createOrderMutate).toHaveBeenCalledTimes(1);
+        const line = createOrderMutate.mock.calls[0][0].items.find(
+          (i: { productId?: string }) => i.productId === "prod-b",
+        );
+        expect(line).toMatchObject({ qty: 12, boxes: 2, pieces: 0 });
       });
 
       it("flag ON: the scan adds a whole case", async () => {

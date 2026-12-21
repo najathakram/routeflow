@@ -472,6 +472,24 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     }
   }, 300_000);
 
+  it("W-2502: seeds E2E-FIX-REPEATCASE once as a 12-per-box pack with no units, and a re-run adds nothing", async () => {
+    runSeed(dbUrl);
+    runSeed(dbUrl);
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const products = await prisma.product.findMany({
+      where: { tenantId: tenant.id, sku: "E2E-FIX-REPEATCASE" },
+      include: { units: true },
+    });
+    expect(products).toHaveLength(1);
+    const [p] = products;
+    expect(p.unitsPerBox).toBe(12);
+    expect(p.units).toHaveLength(0);
+    expect(p.isActive).toBe(true);
+    // Never matched by 13-boxed-order-entry's "case" product search.
+    expect(p.name.toLowerCase()).not.toContain("case");
+    expect(p.name.toLowerCase()).not.toContain("box");
+  }, 300_000);
+
   // W-2424: one family with one variant, so a BETA row can show "Family - Variant". The variant stores the bare label only.
   describe("W-2424 product family fixture", () => {
     const FAMILY_SKU = "E2E-FIX-FAMILY";

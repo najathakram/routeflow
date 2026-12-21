@@ -190,10 +190,9 @@ export default function AdminLoginPage() {
                 />
                 <button
                   type="button"
-                  tabIndex={-1}
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded text-[#688099] hover:text-[#152d51] transition-colors"
+                  className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded text-[#3b4f66] hover:text-[#152d51] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f1b2d]"
                 >
                   {showPassword ? (
                     <svg
