@@ -123,4 +123,8 @@ export interface ChargeRow {
   effectiveAt: string;
   createdAt: string;
   voidedAt: string | null;
+  /** W-1483 B2: set when a post was asked for; with `postedAt` null the post stopped part way (press Post again). */
+  postRequestedAt?: string | null;
+  /** W-1483 B2: set once every product of the charge is in stock cost. */
+  postedAt?: string | null;
 }

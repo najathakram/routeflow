@@ -39,6 +39,18 @@
     "search": "E2E-FIX-DISCOUNT",
     "field": "sku"
   },
+  "purchaseOrder.postCharge": {
+    "path": "/inventory/purchase-orders",
+    "search": "E2E-FIX-PO-POSTCHG",
+    "field": "poNumber",
+    "searchParam": false
+  },
+  "purchaseOrder.voidCharge": {
+    "path": "/inventory/purchase-orders",
+    "search": "E2E-FIX-PO-VOIDCHG",
+    "field": "poNumber",
+    "searchParam": false
+  },
   "purchaseOrder.receivable": {
     "path": "/inventory/purchase-orders",
     "search": "E2E-FIX-PO-001",

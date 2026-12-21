@@ -78,6 +78,7 @@ jest.mock("@/lib/api/follow-up", () => ({
   useBringBack: () => ({ mutateAsync: mockBring }),
   // W-1493 PR-2: the real hook, so the POST body, the double-click guard and the refresh are what runs.
   useLogContact: jest.requireActual("@/lib/api/follow-up").useLogContact,
+  useFreshLastContact: jest.requireActual("@/lib/api/follow-up").useFreshLastContact,
   useContactHistory: jest.requireActual("@/lib/api/follow-up").useContactHistory,
 }));
 jest.mock("@/lib/api/my-permissions", () => ({

@@ -224,7 +224,7 @@ export function ProductTile({
                 {fmt(priced.unitPrice)}
               </p>
               {priced.originalPrice != null && (
-                <p className="text-[11px] text-navy/40 line-through">{fmt(priced.originalPrice)}</p>
+                <p className="text-[11px] strike">{fmt(priced.originalPrice)}</p>
               )}
             </div>
             <p className={`text-navy/70 ${isCompact ? "text-[10px]" : "text-[11px]"}`}>

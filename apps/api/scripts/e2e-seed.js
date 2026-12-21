@@ -1465,6 +1465,134 @@ async function ensureEstimateFixtureIfLocal(tenantId) {
   console.log(`  ✓ W-2525 fixture: ${ESTIMATE_FIXTURE.number} (one DRAFT estimate, two lines)`);
 }
 
+// W-1483 B2: two received purchase orders, each with ONE bill-backed ACTUAL freight charge that is NOT posted, so a BETA row can
+// Post one and Void the other from the PO page. Two orders (not two charges on one) because a row clicks Post or Void by name
+// and each order then shows exactly one. Create-only and found by poNumber, so a re-seed adds nothing; a charge a BETA run
+// posted stays posted until the next reset (undoing a post is a reversal, not a seed write). Amounts are cents(), like the
+// posted freight fixture; the bill carries no purchaseOrderId (the app refuses a goods bill there). Local DB only.
+// Own product (20 pieces on hand, average cost 2.00) with one PURCHASE movement per order for its received 10, referenced by
+// the PO number as the freight fixture does, so a post splits stock and cost of goods sold like a real received order and moves
+// no other fixture's average cost. A charge a run voided is re-created (the find ignores voided rows).
+const POST_CHARGE_PRODUCT = {
+  sku: "E2E-FIX-POSTCHG",
+  name: "E2E Fixture Post Charge Widget",
+  unit: "each",
+  pricePerUnit: cents(500),
+};
+const POST_CHARGE_FIXTURES = [
+  { poNumber: "E2E-FIX-PO-POSTCHG", billNumber: "E2E-FIX-BILL-POSTCHG", amountCents: 1000 },
+  { poNumber: "E2E-FIX-PO-VOIDCHG", billNumber: "E2E-FIX-BILL-VOIDCHG", amountCents: 500 },
+];
+
+async function ensureLandedPostFixtures(tenantId, fixtureProduct) {
+  const supplier = await prisma.supplier.findFirstOrThrow({
+    where: { tenantId, name: FIXTURE_SUPPLIER_NAME },
+  });
+  const product = await fixtureProduct(POST_CHARGE_PRODUCT, {
+    currentStock: "20.000",
+    averageCost: "2.0000",
+  });
+  let stockAfter = 0;
+  for (const f of POST_CHARGE_FIXTURES) {
+    const po = await prisma.purchaseOrder.upsert({
+      where: { tenantId_poNumber: { tenantId, poNumber: f.poNumber } },
+      create: {
+        tenantId,
+        poNumber: f.poNumber,
+        supplierId: supplier.id,
+        status: "RECEIVED",
+        sentAt: new Date(),
+        notes: "E2E fixture purchase order (received, freight charge not posted)",
+        totalAmount: cents(2000),
+        items: {
+          create: [
+            {
+              tenantId,
+              productId: product.id,
+              qtyOrdered: 10,
+              qtyReceived: 10,
+              unitCost: cents(200),
+              totalCost: cents(2000),
+            },
+          ],
+        },
+      },
+      update: {},
+      include: { items: true },
+    });
+    const bill = await prisma.vendorBill.upsert({
+      where: { tenantId_billNumber: { tenantId, billNumber: f.billNumber } },
+      create: {
+        tenantId,
+        billNumber: f.billNumber,
+        supplierId: supplier.id,
+        status: "RECEIVED",
+        billDate: new Date(),
+        receivedDate: new Date(),
+        subtotal: cents(f.amountCents),
+        totalOwed: cents(f.amountCents),
+        notes: `E2E fixture freight bill for ${f.poNumber}`,
+        items: {
+          create: [
+            {
+              tenantId,
+              description: "E2E Fixture Freight",
+              qty: 1,
+              unitCost: cents(f.amountCents),
+              lineTotal: cents(f.amountCents),
+            },
+          ],
+        },
+      },
+      update: {},
+    });
+    stockAfter += 10;
+    if (
+      !(await prisma.stockMovement.findFirst({
+        where: { tenantId, productId: product.id, type: "PURCHASE", reference: f.poNumber },
+      }))
+    ) {
+      await prisma.stockMovement.create({
+        data: {
+          tenantId,
+          productId: product.id,
+          type: "PURCHASE",
+          quantity: 10,
+          unitCost: "2.0000",
+          avgCostAfter: "2.0000",
+          stockAfter: `${stockAfter}.000`,
+          supplierId: supplier.id,
+          reference: f.poNumber,
+          notes: "E2E fixture purchase (post charge)",
+          effectiveAt: utcDaysAgo(3),
+        },
+      });
+    }
+    if (
+      !(await prisma.purchaseOrderCharge.findFirst({
+        where: { tenantId, poId: po.id, voidedAt: null },
+      }))
+    ) {
+      await prisma.purchaseOrderCharge.create({
+        data: {
+          tenantId,
+          poId: po.id,
+          vendorBillId: bill.id,
+          kind: "ACTUAL",
+          label: "Freight",
+          amount: cents(f.amountCents),
+          effectiveAt: new Date(),
+          allocations: {
+            create: [
+              { tenantId, purchaseOrderItemId: po.items[0].id, amount: cents(f.amountCents) },
+            ],
+          },
+        },
+      });
+    }
+  }
+}
+
 async function ensureCarrierTenantIfLocal() {
   if (!isLocalDbTarget(dbUrl)) {
     console.log(`  - ${CARRIER_TENANT_SLUG} ${unitsFixturePlan(dbUrl)}`);
@@ -1883,6 +2011,9 @@ async function ensureBetaStateFixtures2(tenantId) {
     DISCOUNT_ORDER,
     DISCOUNT_INVOICE_NUMBER,
   );
+
+  // W-1483 B2: the unposted freight charges, on the same product writer as the fixtures above.
+  await ensureLandedPostFixtures(tenantId, fixtureProduct);
 }
 
 async function ensureUnitsFixture(tenantId) {
