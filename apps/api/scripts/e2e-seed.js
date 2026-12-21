@@ -383,6 +383,19 @@ const RESTRICTED_FIXTURE_PRODUCT = {
   pricePerUnit: cents(500),
 };
 
+// W-2473: the product a BETA row reaches the inventory Forecasting tab's "Create PO" on. Stock 10 is under its
+// reorder point 48, so the row shows "Reorder now"; boxed x12, so the pre-filled PO line shows the case split
+// (36 pieces = 3 cases). The name has no "case"/"box" (13-boxed-order-entry's product search must not match it).
+const REORDER_FIXTURE_PRODUCT = {
+  sku: "E2E-FIX-REORDER",
+  name: "E2E Fixture Reorder Item",
+  unit: "each",
+  pricePerUnit: cents(WIDGET_A_CENTS),
+  unitsPerBox: 12,
+  reorderPoint: 48,
+  reorderQty: 36,
+};
+
 // W-2502: the BETA "repeat tap on a 12-per-case line" product. Its own row, so the beta never writes orders against the
 // shared E2E-FIX-BOX (specs 56 and 81 use that). Legacy boxed pack (12 per box), no ProductUnit rows. No "case"/"box" in the
 // name: 13-boxed-order-entry's product search probes for "case".
@@ -595,6 +608,29 @@ async function ensureCommerceFixtures(tenantId) {
       },
     },
     update: { isActive: true },
+  });
+
+  // W-2473: create-only. A reseed changes nothing on an existing row, so a spec's own stock or reorder edit stays.
+  await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: REORDER_FIXTURE_PRODUCT.sku } },
+    create: {
+      tenantId,
+      currentStock: 10,
+      isActive: true,
+      ...REORDER_FIXTURE_PRODUCT,
+      stockMovements: {
+        create: [
+          {
+            tenantId,
+            type: "PURCHASE",
+            quantity: 10,
+            stockAfter: 10,
+            notes: "Opening stock (e2e seed)",
+          },
+        ],
+      },
+    },
+    update: {},
   });
 
   // W-2502: find-or-create on the sku; a reseed puts the price back (row 601).
