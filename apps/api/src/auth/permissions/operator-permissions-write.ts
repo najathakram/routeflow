@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ForbiddenException,
-  ConflictException,
   Injectable,
   NotFoundException,
 } from "@nestjs/common";
@@ -25,7 +24,6 @@ import {
   groupsFromDenied,
 } from "./operator-permissions.service";
 
-/** The group that stays locked ON until the Selling & orders description is fixed (W-2229 unlock commit deletes this). */
 /**
  * The groups no switch list draws: a write keeps their stored state whatever `granted` says. An API literal (the shared
  * package ships raw TypeScript, so a runtime import would crash `node dist/main.js`), pinned equal to the `editable: false`
@@ -36,11 +34,9 @@ export const NON_EDITABLE_PERMISSION_GROUPS: readonly OperatorPermissionGroup[] 
   ...OPERATOR_GRANT_REQUIRED_GROUPS,
 ];
 
-const LOCKED_ON: OperatorPermissionGroup = "ORDERS";
-
-/** The groups a write may change now: every group except the locked one and the non-editable ones. */
+/** The groups a write may change: every group except the non-editable ones. */
 const EDITABLE_GROUPS = ALL_PERMISSION_GROUPS.filter(
-  (g) => g !== LOCKED_ON && !NON_EDITABLE_PERMISSION_GROUPS.includes(g),
+  (g) => !NON_EDITABLE_PERMISSION_GROUPS.includes(g),
 );
 
 /**
@@ -80,13 +76,6 @@ export class OperatorPermissionsWriter {
         message: "Turn on only the groups shown on the screen.",
       });
     }
-    if (body.drawn.includes(LOCKED_ON) && !body.granted.includes(LOCKED_ON)) {
-      throw new ConflictException({
-        statusCode: 409,
-        code: API_ERROR_CODES.PERMISSION_GROUP_LOCKED,
-        message: "Selling & orders can be turned off once the Counter switch arrives.",
-      });
-    }
     const tenantId = this.requireTenant();
     return this.prisma.tenantTransaction(async (tx) => {
       const target = await tx.user.findFirst({
@@ -99,10 +88,9 @@ export class OperatorPermissionsWriter {
       if (before.permissionsVersion !== body.expectedVersion) {
         throw permissionsVersionConflictException(before.permissionsVersion);
       }
-      // Only a drawn group the server lists as editable (or the locked-on one, which is granted by now, so a stored denial
-      // clears) can move; every other group keeps its stored state.
+      // Only a drawn group the server lists as editable can move; every other group keeps its stored state.
       const denied = ALL_PERMISSION_GROUPS.filter((g) =>
-        body.drawn.includes(g) && (EDITABLE_GROUPS.includes(g) || g === LOCKED_ON)
+        body.drawn.includes(g) && EDITABLE_GROUPS.includes(g)
           ? !body.granted.includes(g)
           : before.deniedPermissionGroups.includes(g),
       );
@@ -158,7 +146,7 @@ export class OperatorPermissionsWriter {
       version: row.permissionsVersion,
       mode: PERMISSIONS_MODE,
       editable: [...EDITABLE_GROUPS],
-      locked: [LOCKED_ON],
+      locked: [],
       enforcedNow: ENFORCED_NOW,
     };
   }

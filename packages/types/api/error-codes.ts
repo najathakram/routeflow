@@ -1258,7 +1258,6 @@ export const API_ERROR_CODES = {
   /** 409 from PUT /users/:id/permissions: `expectedVersion` is stale (reload and retry). */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
   /** 409 from PUT /users/:id/permissions: the write would switch off a group that stays locked on (Selling & orders). */
-  PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
   /** 400 from PUT /users/:id/permissions: `granted` names a group `drawn` does not. */
   PERMISSIONS_GRANTED_NOT_DRAWN: "PERMISSIONS_GRANTED_NOT_DRAWN",
   /** 400 from GET and PUT /users/:id/permissions: the person is not an operator. */

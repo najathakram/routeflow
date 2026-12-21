@@ -20,7 +20,8 @@ export const PERMISSION_GROUPS: readonly PermissionGroupInfo[] = [
   {
     key: "ORDERS",
     label: "Selling & orders",
-    description: "Orders, counter sales, pickups, returns, estimates and order templates.",
+    description:
+      "Orders, returns, estimates and order templates. The counter till has its own switch, Counter.",
     order: 1,
   },
   {

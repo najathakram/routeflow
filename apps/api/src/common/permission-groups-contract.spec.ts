@@ -310,3 +310,19 @@ describe("PAYMENT_SPLIT group (W-1469 H-4a, lead ruling 11-30 09:23Z)", () => {
     expect(writable).toHaveLength(OPERATOR_PERMISSION_GROUP_VALUES.length - 1);
   });
 });
+
+describe("Selling & orders description (W-2229)", () => {
+  const orders = PERMISSION_GROUPS.find((g) => g.key === "ORDERS");
+
+  it("is the owner's exact line", () => {
+    expect(orders?.description).toBe(
+      "Orders, returns, estimates and order templates. The counter till has its own switch, Counter.",
+    );
+  });
+
+  it("G7: the first sentence names no counter or pickup", () => {
+    const first = (orders?.description ?? "").split(". ")[0];
+    expect(first).toBe("Orders, returns, estimates and order templates");
+    expect(first).not.toMatch(/counter|pickup/i);
+  });
+});
