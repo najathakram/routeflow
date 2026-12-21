@@ -196,8 +196,15 @@ describe("W-2476: Backorder report", () => {
   it.each(["America/New_York"])(
     "shows a real orderDate as its own day, but an entered-at fallback in the viewer's zone, in %s",
     (tz) => {
-      const was = process.env.TZ;
-      process.env.TZ = tz;
+      // jest's sandboxed process.env cannot move TZ, so the viewer's zone is applied where no zone is asked for
+      const real = Date.prototype.toLocaleDateString;
+      const spy = jest.spyOn(Date.prototype, "toLocaleDateString").mockImplementation(function (
+        this: Date,
+        l?: Intl.LocalesArgument,
+        o?: Intl.DateTimeFormatOptions,
+      ) {
+        return real.call(this, l, { ...o, timeZone: o?.timeZone ?? tz });
+      });
       try {
         mockReport = {
           rows: [
@@ -229,8 +236,7 @@ describe("W-2476: Backorder report", () => {
         expect(within(entered).getByText(local)).toBeInTheDocument();
         if (tz === "America/New_York") expect(local).toBe("Dec 5, 2026");
       } finally {
-        if (was === undefined) delete process.env.TZ;
-        else process.env.TZ = was;
+        spy.mockRestore();
       }
     },
   );
