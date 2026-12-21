@@ -4,8 +4,10 @@ import { renderWithProviders, screen } from "@/test-utils/render";
 import { VariantSplitModal } from "./VariantSplitModal";
 
 const mutateAsync = jest.fn();
+let mockChildren: Array<{ id: string; name: string; variantName: string; currentStock: number }> =
+  [];
 jest.mock("@/lib/api/products", () => ({
-  useProduct: () => ({ data: { variants: [] }, isLoading: false }),
+  useProduct: () => ({ data: { variants: mockChildren }, isLoading: false }),
 }));
 jest.mock("@/lib/api/variant-assign", () => ({
   useAssignToVariants: () => ({ mutateAsync, isPending: false }),
@@ -28,7 +30,10 @@ async function fill(
   }
 }
 
-beforeEach(() => mutateAsync.mockReset());
+beforeEach(() => {
+  mutateAsync.mockReset();
+  mockChildren = [];
+});
 
 describe("W-2482 several new variant names in one split", () => {
   it("submits two new names as two newVariant assignments", async () => {
@@ -79,19 +84,17 @@ describe("W-2482 several new variant names in one split", () => {
     expect(screen.getByText("This name is already in the list.")).toBeInTheDocument();
   });
 
-  it("marks the row the server named when it refuses the second assignment", async () => {
-    mutateAsync.mockRejectedValue({
-      response: { data: { message: 'A variant named "Blue" already exists for this product' } },
-    });
+  it("marks a new name that matches an existing variant, case-insensitive, before submit", async () => {
+    mockChildren = [{ id: "c1", name: "Acme Blank - Blue", variantName: "Blue", currentStock: 0 }];
     const user = userEvent.setup();
     renderWithProviders(<VariantSplitModal parent={parent} onClose={() => {}} />);
     await fill(user, 0, "Red", "10");
     await user.click(screen.getByRole("button", { name: "Add another name" }));
-    await fill(user, 1, "Blue", "5");
+    await fill(user, 1, "blue", "5");
     await user.click(screen.getByRole("button", { name: /^Assign 15/ }));
-    const err = await screen.findByText("This name already exists for this product.");
+    expect(mutateAsync).not.toHaveBeenCalled();
+    const err = screen.getByText("This name already exists for this product.");
     expect(err.closest("tr")).toContainElement(screen.getByLabelText("Quantity for new variant 2"));
-    expect(screen.getAllByText("This name already exists for this product.")).toHaveLength(1);
   });
 
   it("removes a row and stops offering Add another name at the 100 cap", async () => {
