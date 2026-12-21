@@ -606,10 +606,13 @@ function ForecastingTab({
   suppliers,
   products,
   fullName,
+  productsLoading,
 }: {
   suppliers: Supplier[];
   products: POProductRow[];
   fullName: FullName;
+  /** The Create PO split reads the stock list's case size; a click before it loads would lose it. */
+  productsLoading: boolean;
 }) {
   const { data: forecastData, isLoading } = useForecasting();
   const updateSettings = useUpdateReorderSettings();
@@ -728,6 +731,7 @@ function ForecastingTab({
                     {item.needsReorder && (
                       <button
                         onClick={() => setCreatePOItem(item)}
+                        disabled={productsLoading}
                         className="rounded px-2 py-1 text-xs text-white bg-brand-500 hover:bg-brand-600"
                       >
                         Create PO
@@ -1611,6 +1615,7 @@ export default function InventoryPage() {
         <Tabs.Content value="forecasting" className="pt-4">
           <ForecastingTab
             fullName={fullName}
+            productsLoading={stockLoading}
             suppliers={suppliers as Supplier[]}
             products={products.map((p) => ({
               id: p.id,

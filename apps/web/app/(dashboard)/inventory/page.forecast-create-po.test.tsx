@@ -115,4 +115,14 @@ describe("Forecasting Create PO (W-2473)", () => {
     expect(got.l[0]).toMatchObject({ productId: "p-box", boxes: "2", pieces: "6", qty: "" });
     expect(got.n).toBeUndefined();
   });
+
+  it("Create PO is disabled while the stock list loads, enabled once it has", () => {
+    mockStockLoading = true;
+    const { unmount } = render(<InventoryPage />);
+    expect(screen.getByRole("button", { name: "Create PO" })).toBeDisabled();
+    unmount();
+    mockStockLoading = false;
+    render(<InventoryPage />);
+    expect(screen.getByRole("button", { name: "Create PO" })).toBeEnabled();
+  });
 });
