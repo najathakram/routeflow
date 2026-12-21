@@ -10,8 +10,9 @@ type Db = ReturnType<PrismaService["forTenant"]>;
  * order-page tag uses, `LIVE_BACKORDER_ORDER_STATUSES`, pinned to packages/types by the parity specs); `all` adds
  * delivered orders for history. A cancelled order, a draft, a refused order and a cancelled line are never listed.
  *
- * Read ORDER-first through the tenant-scoped client: an OrderItem written by a nested create may carry no tenantId of
- * its own, so the scope is the order's. No money is selected or returned: pieces and quantities only. The ordered
+ * Read ORDER-first through the tenant-scoped client, so the scope is the order's. A nested-create OrderItem with no
+ * tenantId is now refused by the OrderItem_tenantId_nn CHECK (validated in migration
+ * 20260920220100_t6_tenantid_check_validate); order-first stays right for rows that predate it. No money is selected or returned: pieces and quantities only. The ordered
  * quantity is in the line's own unit (`unitLabel`), the marker in pieces: they are shown side by side, never subtracted.
  */
 export const BACKORDER_REPORT_CAP = 1000;

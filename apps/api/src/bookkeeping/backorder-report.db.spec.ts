@@ -1,8 +1,7 @@
 /**
  * W-2476: the Backorder report against real Postgres. The unit spec pins the query's shape; this proves the real read
  * (the tenant-scoped client, the order-side window, the nested line filter) hands back the right lines: live orders by
- * default, delivered ones on `all`, never a cancelled order or line, a line with no tenantId of its own (nested-created
- * before stamping) still found through its order, and another business's backordered line never shown.
+ * default, delivered ones on `all`, never a cancelled order or line, and another business's backordered line never shown.
  *
  * Collected only by `jest.db.config.js` (`.db.spec.ts$`), run via `npm run local:test:db`; `requireLocalDatabaseUrl()`
  * refuses any non-local host. SAFETY: every tenant is a throwaway `qa-w2476-<run>-<n>-<label>` slug approved by
@@ -163,12 +162,12 @@ describeDb("W-2476: backorder report, real Postgres", () => {
     expect(all.rows.map((r) => r.backorderedPieces).sort()).toEqual([4, 6]);
   });
 
-  it("finds a line whose own tenantId is null (read through its order), keeps fractional pieces, shows a free-text line by name", async () => {
-    const t = await seedTenant("nulltenant");
+  it("keeps fractional pieces and shows a free-text line by name", async () => {
+    const t = await seedTenant("fraction");
     const c = await seedCustomer(t, "nt");
     await seedOrder(t, c, {
       status: "PENDING",
-      lines: [{ name: "Acme custom tray", pieces: 2.5, lineTenantId: null }],
+      lines: [{ name: "Acme custom tray", pieces: 2.5 }],
     });
     const r = await report(t);
     expect(r.rows).toHaveLength(1);
