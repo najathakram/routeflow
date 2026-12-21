@@ -43,20 +43,7 @@ describe("forecastRowToPOPrefill (W-2473)", () => {
     ).toBe("1");
   });
 
-  it("the reason reads from the row's own fields", () => {
-    expect(forecastRowToPOPrefill(row(), null).notes).toBe(
-      "Reorder: 12 left, reorder point 20, about 4 a day over 30 days, about 3 days left",
-    );
-  });
-
-  it("the reason omits any part whose value is missing", () => {
-    const n = forecastRowToPOPrefill(
-      row({ avgDailySales: 0, daysRemaining: null, reorderPoint: null }),
-      null,
-    ).notes;
-    expect(n).toBe("Reorder: 12 left");
-    expect(forecastRowToPOPrefill(row({ daysRemaining: 1 }), null).notes).toMatch(
-      /about 1 day left$/,
-    );
+  it("carries no notes: stock figures must never reach the supplier's PO", () => {
+    expect(forecastRowToPOPrefill(row(), null)).not.toHaveProperty("notes");
   });
 });

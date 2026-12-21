@@ -753,7 +753,6 @@ function ForecastingTab({
           suppliers={suppliers}
           products={products}
           initialLines={poPrefill?.lines}
-          initialNotes={poPrefill?.notes}
           onClose={() => setCreatePOItem(null)}
         />
       )}

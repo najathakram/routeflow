@@ -1,7 +1,7 @@
 /**
  * @jest-environment jsdom
  */
-/** W-2473: Create PO opened pre-filled (initialLines, initialNotes) saves through the one create mutation. */
+/** W-2473: Create PO opened pre-filled (initialLines) saves through the one create mutation. */
 import * as React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -57,14 +57,13 @@ const cost = (i = 0) => document.querySelector<HTMLInputElement>(`[name="cost-${
 
 beforeEach(() => mockCreate.mockReset());
 
-describe("CreatePOModal initialLines and initialNotes (W-2473)", () => {
-  it("shows the pre-filled per-piece line and notes, and saves them as the DTO body", () => {
+describe("CreatePOModal initialLines (W-2473)", () => {
+  it("shows the pre-filled per-piece line, leaves Notes empty, and saves the DTO body", () => {
     mount({
       initialLines: [{ ...emptyPOLine(), productId: "pb", qty: "30" }],
-      initialNotes: "Reorder: 12 left",
     });
     expect(screen.getByLabelText("Quantity, line 1")).toHaveValue(30);
-    expect(screen.getByDisplayValue("Reorder: 12 left")).toBeInTheDocument();
+    expect((document.querySelector("textarea") as HTMLTextAreaElement).value).toBe("");
     fireEvent.change(cost(), { target: { value: "2" } });
     fireEvent.click(screen.getByRole("button", { name: "Create PO" }));
     expect(mockCreate).toHaveBeenCalledTimes(1);
@@ -72,7 +71,7 @@ describe("CreatePOModal initialLines and initialNotes (W-2473)", () => {
       supplierId: "s1",
       expectedDate: undefined,
       items: [{ productId: "pb", qty: 30, unitCost: 2 }],
-      notes: "Reorder: 12 left",
+      notes: undefined,
     });
   });
 

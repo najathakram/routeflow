@@ -48,27 +48,30 @@ const forecast = [
     needsReorder: false,
   },
 ];
+let mockStockLoading = false;
 jest.mock("@/lib/api/inventory", () => ({
   useStockOverview: () => ({
-    data: [
-      {
-        id: "p-box",
-        name: "Acme Soda",
-        sku: "S-1",
-        category: "Drinks",
-        unit: "box",
-        currentStock: 12,
-        averageCost: 1,
-        totalValue: 12,
-        isActive: true,
-        unitsPerBox: 12,
-        variantName: null,
-        parentProductId: null,
-        parent: null,
-        hasVariants: false,
-      },
-    ],
-    isLoading: false,
+    data: mockStockLoading
+      ? undefined
+      : [
+          {
+            id: "p-box",
+            name: "Acme Soda",
+            sku: "S-1",
+            category: "Drinks",
+            unit: "box",
+            currentStock: 12,
+            averageCost: 1,
+            totalValue: 12,
+            isActive: true,
+            unitsPerBox: 12,
+            variantName: null,
+            parentProductId: null,
+            parent: null,
+            hasVariants: false,
+          },
+        ],
+    isLoading: mockStockLoading,
   }),
   useSuppliers: () => ({ data: [], isLoading: false }),
   useRecordAdjustment: () => ({ mutate: jest.fn(), isPending: false }),
@@ -110,8 +113,6 @@ describe("Forecasting Create PO (W-2473)", () => {
     const got = JSON.parse(screen.getByTestId("po-modal").textContent!);
     expect(got.l).toHaveLength(1);
     expect(got.l[0]).toMatchObject({ productId: "p-box", boxes: "2", pieces: "6", qty: "" });
-    expect(got.n).toBe(
-      "Reorder: 12 left, reorder point 20, about 4 a day over 30 days, about 3 days left",
-    );
+    expect(got.n).toBeUndefined();
   });
 });
