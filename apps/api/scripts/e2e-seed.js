@@ -383,6 +383,17 @@ const RESTRICTED_FIXTURE_PRODUCT = {
   pricePerUnit: cents(500),
 };
 
+// W-2502: the BETA "repeat tap on a 12-per-case line" product. Its own row, so the beta never writes orders against the
+// shared E2E-FIX-BOX (specs 56 and 81 use that). Legacy boxed pack (12 per box), no ProductUnit rows. No "case"/"box" in the
+// name: 13-boxed-order-entry's product search probes for "case".
+const REPEAT_CASE_PRODUCT = {
+  sku: "E2E-FIX-REPEATCASE",
+  name: "E2E Fixture Repeat Pack",
+  unit: "box",
+  unitsPerBox: 12,
+  pricePerUnit: cents(1800),
+};
+
 // W-2249: one SCHEDULED dispatch run for the 390 px BETA row /routes/{seed.routeRun.dispatch}/dispatch
 // (scripts/beta/seed-map.json key routeRun.dispatch; RouteRun has no name, so the run carries this marker in
 // `notes` and the key matches that field). Route + two template stops are found by name / stopNumber.
@@ -584,6 +595,29 @@ async function ensureCommerceFixtures(tenantId) {
       },
     },
     update: { isActive: true },
+  });
+
+  // W-2502: find-or-create on the sku; a reseed puts the price back (row 601).
+  await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: REPEAT_CASE_PRODUCT.sku } },
+    create: {
+      tenantId,
+      currentStock: 500,
+      isActive: true,
+      ...REPEAT_CASE_PRODUCT,
+      stockMovements: {
+        create: [
+          {
+            tenantId,
+            type: "PURCHASE",
+            quantity: 500,
+            stockAfter: 500,
+            notes: "Opening stock (e2e seed)",
+          },
+        ],
+      },
+    },
+    update: { isActive: true, pricePerUnit: REPEAT_CASE_PRODUCT.pricePerUnit, ...ZERO_TIERS },
   });
 
   // One SENT invoice so 06 CP-01 scans real amount cells on a fresh DB (its "$" scan otherwise
