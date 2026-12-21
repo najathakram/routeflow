@@ -83,7 +83,7 @@ const NEVER_SHOWN: Record<string, string> = {
 };
 
 /** The ledgers only shrink: each sweep PR lowers these caps with its rows, and no row can be added. */
-const KNOWN_OPEN_MAX = 215;
+const KNOWN_OPEN_MAX = 214;
 const KNOWN_OPEN_WORDING_MAX = 52;
 
 /** Codes with no home yet: the sweep PRs (W-2410) remove rows from here. Sorted, exact. */
@@ -125,7 +125,6 @@ const KNOWN_OPEN: string[] = [
   "DRAFT_NOT_FOUND",
   "DRIVER_HAS_OPEN_RUN",
   "DRIVER_VIA_DRIVERS_PAGE",
-  "EMAIL_SEND_THROTTLED",
   "FEATURES_UNAVAILABLE",
   "FEATURE_MODE",
   "FILING_LOCK_NOT_READY",
