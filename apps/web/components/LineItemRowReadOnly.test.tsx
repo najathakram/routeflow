@@ -168,8 +168,16 @@ describe("LineItemRowReadOnly — price explanation and free units", () => {
   it("explains a discounted price with the struck list price and a pill", () => {
     renderRow({ unitPrice: 65, priceType: "DISCOUNTED", originalPrice: 80 });
     const tag = screen.getByTestId("line-price-tag");
-    expect(within(tag).getByText("$80.00")).toHaveClass("line-through");
+    expect(within(tag).getByText("$80.00")).toHaveClass("strike");
     expect(within(tag).getByText("Discounted")).toBeInTheDocument();
+  });
+
+  it("draws the struck list price with the shared strike style, not ad-hoc navy/50 line-through (W-2472)", () => {
+    renderRow({ unitPrice: 65, priceType: "DISCOUNTED", originalPrice: 80 });
+    const struck = within(screen.getByTestId("line-price-tag")).getByText("$80.00");
+    expect(struck).toHaveClass("strike");
+    expect(struck).not.toHaveClass("line-through");
+    expect(struck).not.toHaveClass("text-navy/50");
   });
 
   it("an upsell shows the price and pill but never the base", () => {
