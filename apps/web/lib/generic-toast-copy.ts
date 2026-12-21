@@ -1,9 +1,6 @@
 import {
   API_ERROR_CODES,
   CREDITS_PENDING_COPY,
-  ESTIMATE_REPRICE_DRAFT_COPY,
-  ESTIMATE_REPRICE_FALLBACK_COPY,
-  ESTIMATE_REPRICE_SENT_COPY,
   FILING_STALE_COPY,
   ORDER_DELIVERED_ON_ROUTE_STOP_COPY,
   INVOICE_TAX_STATE_STALE_COPY,
@@ -77,6 +74,14 @@ export const PROMOTIONS_OFF_COPY =
 const PO_BUSY_SENTENCE =
   "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
 const PO_BUSY_ONLY: Record<string, string> = { [PO_BUSY_SENTENCE]: PO_BUSY_SENTENCE };
+/** W-2474: the API's two re-price sentences (estimate-send-email.ts), by state; kept in step by hand, tested on both sides. */
+const REPRICE_LEAD = "This estimate was priced before estimates carried tax. ";
+const ESTIMATE_REPRICE_DRAFT_COPY = REPRICE_LEAD + "Open Edit and save it to re-price.";
+const ESTIMATE_REPRICE_SENT_COPY =
+  REPRICE_LEAD +
+  "Turn it back to a draft, then save it. This makes a new revision at today's prices.";
+const ESTIMATE_REPRICE_FALLBACK_COPY =
+  REPRICE_LEAD + "Open Edit and save it to re-price; a sent estimate goes back to a draft first.";
 const ESTIMATE_REPRICE_ONLY: Record<string, string> = {
   [ESTIMATE_REPRICE_DRAFT_COPY]: ESTIMATE_REPRICE_DRAFT_COPY,
   [ESTIMATE_REPRICE_SENT_COPY]: ESTIMATE_REPRICE_SENT_COPY,

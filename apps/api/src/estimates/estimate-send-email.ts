@@ -9,7 +9,6 @@ import {
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
 import { emailParagraph, type EmailLayoutSpec } from "../email/email-layout";
-import { estimateRepriceCopy } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { escapeHtml } from "../common/html-escape";
 import { isInternalEmail } from "../common/internal-email";
@@ -105,6 +104,13 @@ export function buildEstimateEmail(
   };
 }
 
+/** The web shows these two sentences only on an exact match (apps/web/lib/generic-toast-copy.ts); keep both in step. */
+const REPRICE_LEAD = "This estimate was priced before estimates carried tax. ";
+const REPRICE_DRAFT_COPY = REPRICE_LEAD + "Open Edit and save it to re-price.";
+const REPRICE_SENT_COPY =
+  REPRICE_LEAD +
+  "Turn it back to a draft, then save it. This makes a new revision at today's prices.";
+
 const humanStatus = (status: string): string => status.charAt(0) + status.slice(1).toLowerCase();
 
 const num = (v: unknown): number => Number(v ?? NaN);
@@ -190,7 +196,7 @@ export async function sendEstimateEmail(
   if (pricedAt < ESTIMATE_TAX_PRICED_SINCE.getTime()) {
     throw new BadRequestException({
       code: API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE,
-      message: estimateRepriceCopy(est.status),
+      message: est.status === "SENT" ? REPRICE_SENT_COPY : REPRICE_DRAFT_COPY,
     });
   }
 

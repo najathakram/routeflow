@@ -1337,10 +1337,12 @@ describe("genericToastCopy: W-2474 the estimate re-price refusal names the real 
     expect(codedToastCopy(err(400, { code: "ESTIMATE_NEEDS_REPRICE", message }))).toBe(message);
   });
 
-  it("an unknown message under the code falls back to copy that never says Edit alone", () => {
+  it("an unknown message under the code falls back to copy that covers both states", () => {
     const copy = codedToastCopy(
       err(400, { code: "ESTIMATE_NEEDS_REPRICE", message: "something else" }),
     );
-    expect(copy).toBe(LEAD + "Re-price it, then try emailing again.");
+    expect(copy).toBe(
+      LEAD + "Open Edit and save it to re-price; a sent estimate goes back to a draft first.",
+    );
   });
 });
