@@ -388,7 +388,6 @@ export function parseScanField(
 
 export const COUNTER_SALES_DISABLED_COPY = "Counter sales are not turned on for this business.";
 
-/** BO-07: an operator whose admin has not turned selling on for their account (the Counter reached by a link or a stale tab). */
 export const COUNTER_NO_ACCESS_COPY =
   "Your admin hasn't turned on the counter till for your account.";
 
