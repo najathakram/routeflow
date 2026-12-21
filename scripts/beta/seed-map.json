@@ -111,6 +111,11 @@
     "search": "E2E-FIX-RESTRICTED",
     "field": "sku"
   },
+  "estimate.draft": {
+    "path": "/estimates",
+    "search": "E2E-FIX-EST-DRAFT",
+    "field": "estimateNumber"
+  },
   "routeRun.dispatch": {
     "path": "/route-runs",
     "search": "E2E-FIX-RUN-DISPATCH",

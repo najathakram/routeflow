@@ -1385,6 +1385,78 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
   );
 }
 
+// W-2525: one DRAFT estimate for the estimate email dialog's beta (seed key estimate.draft). Create-only (find, then create; a
+// re-run and a capture's edits are left alone). Its customer is its own (username outside the e2e_fixture_cust_ prefix, so the
+// 3-customer count and the pickers are unchanged) and carries the @example.com email and address the dialog needs.
+const ESTIMATE_FIXTURE = {
+  number: "E2E-FIX-EST-DRAFT",
+  username: "e2e_fixture_estcust",
+  businessName: "E2E Estimate Customer",
+  email: "estimate.customer@example.com",
+  lines: [
+    { sku: "E2E-FIX-001", qty: 2, unitCents: WIDGET_A_CENTS },
+    { sku: "E2E-FIX-002", qty: 1, unitCents: WIDGET_B_CENTS },
+  ],
+};
+
+async function ensureEstimateFixture(tenantId) {
+  const f = ESTIMATE_FIXTURE;
+  if (await prisma.estimate.findFirst({ where: { tenantId, estimateNumber: f.number } })) return;
+  const user = await ensureFixtureUser(tenantId, f);
+  const customer =
+    (await prisma.customer.findFirst({ where: { userId: user.id } })) ??
+    (await prisma.customer.create({
+      data: {
+        userId: user.id,
+        tenantId,
+        businessName: f.businessName,
+        contactName: "E2E Estimate",
+        email: f.email,
+        addresses: {
+          create: [
+            { line1: "1 Example Way", city: "Austin", state: "TX", zip: "78701", isDefault: true },
+          ],
+        },
+      },
+    }));
+  const items = [];
+  for (const l of f.lines) {
+    const product = await prisma.product.findFirstOrThrow({ where: { tenantId, sku: l.sku } });
+    items.push({
+      tenantId,
+      productId: product.id,
+      description: product.name,
+      qty: l.qty,
+      unitPrice: cents(l.unitCents),
+      subtotal: roundMoney(
+        computeLineSubtotal({ unitPrice: l.unitCents / 100, qty: l.qty }),
+      ).toFixed(2),
+    });
+  }
+  const total = roundMoney(items.reduce((sum, i) => sum + Number(i.subtotal), 0)).toFixed(2);
+  await prisma.estimate.create({
+    data: {
+      tenantId,
+      customerId: customer.id,
+      estimateNumber: f.number,
+      status: "DRAFT",
+      subtotal: total,
+      total,
+      issueDate: new Date(),
+      items: { create: items },
+    },
+  });
+}
+
+async function ensureEstimateFixtureIfLocal(tenantId) {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - W-2525 estimate fixture ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureEstimateFixture(tenantId);
+  console.log(`  ✓ W-2525 fixture: ${ESTIMATE_FIXTURE.number} (one DRAFT estimate, two lines)`);
+}
+
 async function ensureCarrierTenantIfLocal() {
   if (!isLocalDbTarget(dbUrl)) {
     console.log(`  - ${CARRIER_TENANT_SLUG} ${unitsFixturePlan(dbUrl)}`);
@@ -2108,6 +2180,7 @@ async function main() {
     await ensureUnitsFixtureIfLocal(existing.id);
     await ensureLandedCostAddonIfLocal(existing.id);
     await ensureBetaStateFixtures2IfLocal(existing.id);
+    await ensureEstimateFixtureIfLocal(existing.id);
     await ensureCarrierTenantIfLocal();
 
     // ── Sweep stale parked drafts left by the web e2e suite ─────────────────────
@@ -2275,6 +2348,7 @@ async function main() {
   await ensureUnitsFixtureIfLocal(tenant.id);
   await ensureLandedCostAddonIfLocal(tenant.id);
   await ensureBetaStateFixtures2IfLocal(tenant.id);
+  await ensureEstimateFixtureIfLocal(tenant.id);
   await ensureCarrierTenantIfLocal();
 
   console.log("\n✅ E2E seed complete.\n");
