@@ -318,7 +318,9 @@ describe("LandedCharges", () => {
 
   describe("W-1483 B2: Post and Void", () => {
     const POSTED = "2026-12-02T08:00:00.000Z";
-    const conflict = (message: string) => ({ response: { status: 409, data: { message } } });
+    const conflict = (code?: string) => ({
+      response: { status: 409, data: { message: "RAW-SERVER-TEXT", ...(code ? { code } : {}) } },
+    });
     const confirmPost = async () => {
       fireEvent.click(screen.getByRole("button", { name: "Post" }));
       return screen.findByRole("dialog");
@@ -365,19 +367,20 @@ describe("LandedCharges", () => {
       expect(screen.queryByRole("button", { name: /Void/ })).toBeNull();
     });
 
-    it("a filed-period 409 shows the server sentence and the charge stays unposted", async () => {
+    it("a filed-period 409 shows the filed-period sentence and the charge stays unposted", async () => {
       const sentence = "This period is already filed. Post this charge after midnight UTC.";
-      post.mockRejectedValue(conflict(sentence));
+      post.mockRejectedValue(conflict("STOCK_DATE_IN_FILED_PERIOD"));
       mount(po([charge()]));
       await confirmPost();
       fireEvent.click(screen.getByRole("button", { name: "Post charge" }));
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toContain(sentence);
+      expect(alert.textContent).not.toContain("RAW-SERVER-TEXT");
       expect(screen.getByText("Not posted")).toBeTruthy();
     });
 
-    it("Post on a voided charge (second tab) shows the server sentence plainly", async () => {
-      post.mockRejectedValue(conflict("A voided charge cannot be posted."));
+    it("Post on a voided charge (second tab) says so plainly", async () => {
+      post.mockRejectedValue(conflict());
       mount(po([charge()]));
       await confirmPost();
       fireEvent.click(screen.getByRole("button", { name: "Post charge" }));
@@ -407,10 +410,10 @@ describe("LandedCharges", () => {
       await waitFor(() => expect(voidIt).toHaveBeenCalledWith({ id: "po1", chargeId: "c1" }));
     });
 
-    it("a void refused by the server shows its sentence", async () => {
+    it("a void refused in a filed period says so", async () => {
       const sentence =
         "This period is already filed. This charge can't be voided in a filed period.";
-      voidIt.mockRejectedValue(conflict(sentence));
+      voidIt.mockRejectedValue(conflict("STOCK_DATE_IN_FILED_PERIOD"));
       mount(po([charge({ postRequestedAt: POSTED, postedAt: POSTED })]));
       fireEvent.click(screen.getByRole("button", { name: "Void" }));
       await screen.findByRole("dialog");

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { roundMoney, sumSignedMoney } from "@routeflow/pricing";
 import {
+  API_ERROR_CODES,
   costHidden,
   PURCHASE_ORDER_CHARGE_BASIS_VALUES,
   type PurchaseOrderChargeBasisValue,
@@ -49,6 +50,12 @@ const refusalCopy = (e: unknown): string | null => {
   const status = (e as { response?: { status?: number } } | null)?.response?.status;
   return status !== undefined && Object.hasOwn(REFUSAL_COPY, status) ? REFUSAL_COPY[status] : null;
 };
+// Post and Void 409s: fixed words, the same sentences the server gives. A 409 on Post with no code is a charge
+// that was voided meanwhile (a bill-backed ACTUAL row, the only kind with a Post button, has no other refusal).
+const FILED = API_ERROR_CODES.STOCK_DATE_IN_FILED_PERIOD;
+const FILED_POST = "This period is already filed. Post this charge after midnight UTC.";
+const FILED_VOID = "This period is already filed. This charge can't be voided in a filed period.";
+const VOIDED_POST = "A voided charge cannot be posted. Refresh the list.";
 const NOTHING_RECEIVED =
   "Nothing has been received on this order yet, so there is nothing to split.";
 
@@ -124,6 +131,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
     target: ChargeRow | null,
     run: (chargeId: string) => Promise<unknown>,
     fallback: string,
+    refused: (code: unknown) => string | null,
   ) => {
     if (!target || actionBusy.current) return;
     actionBusy.current = true;
@@ -131,9 +139,9 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
     try {
       await run(target.id);
     } catch (e) {
-      const err = e as { response?: { status?: number; data?: { message?: unknown } } } | null;
-      const sentence = err?.response?.data?.message;
-      if (err?.response?.status === 409 && typeof sentence === "string" && sentence) {
+      const err = e as { response?: { status?: number; data?: { code?: unknown } } } | null;
+      const sentence = err?.response?.status === 409 ? refused(err.response.data?.code) : null;
+      if (sentence) {
         setActionError(sentence);
       } else {
         ownedErrorToast(toast, e, () => ({
@@ -152,6 +160,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
       target,
       (chargeId) => postCharge.mutateAsync({ id: po.id, chargeId }),
       "Couldn't post that charge. Check the list and try again.",
+      (code) => (code === FILED ? FILED_POST : VOIDED_POST),
     );
   };
   const confirmVoid = () => {
@@ -161,6 +170,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
       target,
       (chargeId) => voidCharge.mutateAsync({ id: po.id, chargeId }),
       "Couldn't void that charge. Check the list and try again.",
+      (code) => (code === FILED ? FILED_VOID : null),
     );
   };
 
