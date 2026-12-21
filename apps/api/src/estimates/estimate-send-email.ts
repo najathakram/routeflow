@@ -106,7 +106,7 @@ export function buildEstimateEmail(
 
 const humanStatus = (status: string): string => status.charAt(0) + status.slice(1).toLowerCase();
 
-const num = (v: unknown): number => Number(v == null ? NaN : String(v));
+const num = (v: unknown): number => Number(v ?? NaN);
 
 export async function sendEstimateEmail(
   deps: EstimateSendEmailDeps,
