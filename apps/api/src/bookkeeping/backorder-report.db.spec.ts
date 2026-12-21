@@ -11,6 +11,7 @@ import { randomUUID } from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { tenantPeriod } from "../common/calendar-date";
 import { readBackorderReport } from "./backorder-report";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -19,6 +20,7 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 const RUN = randomUUID().slice(0, 8);
 const FROM = new Date("2026-06-01T00:00:00.000Z");
 const TO = new Date("2026-06-30T23:59:59.999Z");
+const INSTANTS = { gte: FROM, lt: new Date("2026-07-01T00:00:00.000Z") };
 let seq = 0;
 
 describeDb("W-2476: backorder report, real Postgres", () => {
@@ -89,6 +91,8 @@ describeDb("W-2476: backorder report, real Postgres", () => {
     status?: "PENDING" | "CANCELLED";
     lineTenantId?: string | null;
     unitLabel?: string;
+    boxes?: number;
+    unitPieces?: number;
   };
   async function seedOrder(
     tenantId: string,
@@ -117,6 +121,7 @@ describeDb("W-2476: backorder report, real Postgres", () => {
             status: l.status ?? "PENDING",
             backorderedPieces: l.pieces,
             unitLabel: l.unitLabel ?? null,
+            ...(l.boxes === undefined ? {} : { boxes: l.boxes, pieces: l.unitPieces ?? 0 }),
           })),
         },
       } as never,
@@ -125,7 +130,12 @@ describeDb("W-2476: backorder report, real Postgres", () => {
 
   const report = (tenantId: string, q: Record<string, unknown> = {}) =>
     tenantCtx.run(tenantId, () =>
-      readBackorderReport(prisma.forTenant() as never, { fromDate: FROM, toDate: TO, ...q }),
+      readBackorderReport(prisma.forTenant() as never, {
+        fromDate: FROM,
+        toDate: TO,
+        instants: INSTANTS,
+        ...q,
+      }),
     );
 
   it("lists live orders' backordered lines by default; delivered ones only on all; never cancelled orders, drafts or cancelled lines or zero markers", async () => {
@@ -134,7 +144,7 @@ describeDb("W-2476: backorder report, real Postgres", () => {
     const p = await seedProduct(t, "Acme Rice");
     await seedOrder(t, c, {
       status: "CONFIRMED",
-      lines: [{ productId: p, pieces: 6, unitLabel: "Case" }],
+      lines: [{ productId: p, pieces: 6, unitLabel: "Case", qty: 576, boxes: 2 }],
     });
     await seedOrder(t, c, { status: "DELIVERED", lines: [{ productId: p, pieces: 4 }] });
     await seedOrder(t, c, { status: "CANCELLED", lines: [{ productId: p, pieces: 9 }] });
@@ -152,7 +162,9 @@ describeDb("W-2476: backorder report, real Postgres", () => {
     expect(live.rows[0]).toMatchObject({
       customerName: "Acme main",
       productName: "Acme Rice",
-      qty: 2,
+      qty: 576,
+      boxes: 2,
+      pieces: 0,
       unitLabel: "Case",
       orderStatus: "CONFIRMED",
     });
@@ -194,6 +206,36 @@ describeDb("W-2476: backorder report, real Postgres", () => {
     });
     const r = await report(t);
     expect(r.rows.map((x) => x.productName)).toEqual(["Acme June by createdAt"]);
+  });
+
+  it("lists an order with no picked date on the tenant's local day, not the UTC day (Chicago, 7:30 PM)", async () => {
+    const t = await seedTenant("tz");
+    const c = await seedCustomer(t, "tz");
+    // Jun 20 7:30 PM Chicago (CDT, UTC-5) = Jun 21 00:30Z: a UTC-day filter on Jun 20 would miss it.
+    await seedOrder(t, c, {
+      status: "PENDING",
+      orderDate: null,
+      createdAt: new Date("2026-06-21T00:30:00.000Z"),
+      lines: [{ name: "Acme evening", pieces: 1 }],
+    });
+    const day = tenantPeriod({ fromDay: "2026-06-20", toDay: "2026-06-20" }, "America/Chicago");
+    const r = await tenantCtx.run(t, () =>
+      readBackorderReport(prisma.forTenant() as never, {
+        fromDate: day.days.gte,
+        toDate: new Date(day.days.lt.getTime() - 1),
+        instants: day.instants,
+      }),
+    );
+    expect(r.rows.map((x) => x.productName)).toEqual(["Acme evening"]);
+    const next = tenantPeriod({ fromDay: "2026-06-21", toDay: "2026-06-21" }, "America/Chicago");
+    const other = await tenantCtx.run(t, () =>
+      readBackorderReport(prisma.forTenant() as never, {
+        fromDate: next.days.gte,
+        toDate: new Date(next.days.lt.getTime() - 1),
+        instants: next.instants,
+      }),
+    );
+    expect(other.rows).toEqual([]);
   });
 
   it("another business's backordered line never enters the report, even asked for with status all", async () => {

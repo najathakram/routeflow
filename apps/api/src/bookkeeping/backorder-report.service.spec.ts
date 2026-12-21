@@ -74,6 +74,14 @@ describe("BookkeepingService.getBackorderReport (W-2476)", () => {
         lte: new Date("2026-06-30T23:59:59.999Z"),
       },
     });
+    // createdAt is a real instant: the tenant's day window, half-open (UTC tenant here)
+    expect(where.OR[1]).toEqual({
+      orderDate: null,
+      createdAt: {
+        gte: new Date("2026-06-01T00:00:00.000Z"),
+        lt: new Date("2026-07-01T00:00:00.000Z"),
+      },
+    });
     expect(where.status.in).toContain("DELIVERED");
   });
 });

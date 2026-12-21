@@ -1,4 +1,8 @@
 import { OrderStatus, type Prisma } from "@prisma/client";
+import type {
+  BackorderReport as SharedReport,
+  BackorderReportRow as SharedRow,
+} from "@routeflow/types";
 import type { PrismaService } from "../prisma/prisma.service";
 import { LIVE_BACKORDER_ORDER_STATUSES } from "../orders/backorder-marker";
 
@@ -14,7 +18,7 @@ type Db = ReturnType<PrismaService["forTenant"]>;
  * Read ORDER-first through the tenant-scoped client, so the scope is the order's. A nested-create OrderItem with no
  * tenantId is now refused by the OrderItem_tenantId_nn CHECK (validated in migration
  * 20260920220100_t6_tenantid_check_validate); order-first stays right for rows that predate it. No money is selected or returned: pieces and quantities only. The ordered
- * quantity is in the line's own unit (`unitLabel`), the marker in pieces: they are shown side by side, never subtracted.
+ * quantity is returned as stored (`qty` total pieces, plus `boxes`/`pieces`, `unitLabel`) for `invoiceLineQtyText`; the marker is in pieces: shown side by side, never subtracted.
  */
 export const BACKORDER_REPORT_CAP = 1000;
 
@@ -30,33 +34,13 @@ export interface BackorderReportQuery {
   /** The report period as calendar-day stamps (`reportPeriod`: UTC-midnight start, last ms of the end day). */
   fromDate: Date;
   toDate: Date;
+  /** The same days as real instants in the tenant's zone, half-open (`reportPeriod().period.instants`): for `createdAt`. */
+  instants: { gte: Date; lt: Date };
   status?: BackorderStatusFilter;
 }
 
-export interface BackorderReportRow {
-  orderItemId: string;
-  orderId: string;
-  orderNumber: string | null;
-  /** `orderDate ?? createdAt` */
-  orderDate: Date;
-  customerId: string;
-  customerName: string;
-  productId: string | null;
-  /** The product's name, or the line's own free-text name for an unlisted line. */
-  productName: string;
-  /** Quantity ordered, in `unitLabel`. */
-  qty: number;
-  unitLabel: string | null;
-  /** PIECES short at order time. */
-  backorderedPieces: number;
-  orderStatus: string;
-}
-
-export interface BackorderReport {
-  rows: BackorderReportRow[];
-  /** True when more than BACKORDER_REPORT_CAP lines matched: the rows are the newest ones. */
-  truncated: boolean;
-}
+export type BackorderReportRow = SharedRow<Date>;
+export type BackorderReport = SharedReport<Date>;
 
 export async function readBackorderReport(
   db: Db,
@@ -72,7 +56,7 @@ export async function readBackorderReport(
       status: { in: q.status === "all" ? ALL_ORDER_STATUSES : LIVE_STATUSES },
       OR: [
         { orderDate: { gte: q.fromDate, lte: q.toDate } },
-        { orderDate: null, createdAt: { gte: q.fromDate, lte: q.toDate } },
+        { orderDate: null, createdAt: q.instants },
       ],
       lineItems: { some: lineWhere },
     },
@@ -93,6 +77,8 @@ export async function readBackorderReport(
           name: true,
           product: { select: { id: true, name: true } },
           qty: true,
+          boxes: true,
+          pieces: true,
           unitLabel: true,
           backorderedPieces: true,
         },
@@ -115,6 +101,8 @@ export async function readBackorderReport(
         productId: l.productId,
         productName: l.product?.name ?? l.name ?? "",
         qty: Number(l.qty),
+        boxes: l.boxes,
+        pieces: l.pieces,
         unitLabel: l.unitLabel,
         backorderedPieces: Number(l.backorderedPieces),
         orderStatus: o.status,

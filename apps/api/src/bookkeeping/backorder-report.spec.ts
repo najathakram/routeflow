@@ -10,6 +10,11 @@ import { BACKORDER_REPORT_CAP, readBackorderReport } from "./backorder-report";
 const D = (n: number | string) => new Prisma.Decimal(n);
 const FROM = new Date("2026-06-01T00:00:00.000Z");
 const TO = new Date("2026-06-30T23:59:59.999Z");
+// A Chicago tenant's June: real instants, 05:00Z the 1st to 05:00Z the 1st of July (half-open).
+const INSTANTS = {
+  gte: new Date("2026-06-01T05:00:00.000Z"),
+  lt: new Date("2026-07-01T05:00:00.000Z"),
+};
 
 function order(
   over: Record<string, unknown> = {},
@@ -33,7 +38,9 @@ function line(over: Record<string, unknown> = {}) {
     productId: "p1",
     name: null,
     product: { id: "p1", name: "Acme Rice 10kg" },
-    qty: D("2"),
+    qty: D("576"),
+    boxes: 2,
+    pieces: 0,
     unitLabel: "Case",
     backorderedPieces: D("6"),
     ...over,
@@ -44,7 +51,7 @@ describe("readBackorderReport", () => {
   let findMany: jest.Mock;
   let db: any;
   const read = (q: Record<string, unknown> = {}) =>
-    readBackorderReport(db, { fromDate: FROM, toDate: TO, ...q });
+    readBackorderReport(db, { fromDate: FROM, toDate: TO, instants: INSTANTS, ...q });
   const where = () => findMany.mock.calls.at(-1)![0].where;
   const args = () => findMany.mock.calls.at(-1)![0];
 
@@ -76,11 +83,11 @@ describe("readBackorderReport", () => {
     expect(where().lineItems.some.status).toEqual({ not: "CANCELLED" });
   });
 
-  it("windows on orderDate, falling back to createdAt when there is none", async () => {
+  it("windows a picked orderDate on the day stamps, and createdAt (a real instant) on the tenant's instants", async () => {
     await read();
     expect(where().OR).toEqual([
       { orderDate: { gte: FROM, lte: TO } },
-      { orderDate: null, createdAt: { gte: FROM, lte: TO } },
+      { orderDate: null, createdAt: INSTANTS },
     ]);
   });
 
@@ -110,7 +117,9 @@ describe("readBackorderReport", () => {
         customerName: "Acme Foods",
         productId: "p1",
         productName: "Acme Rice 10kg",
-        qty: 2,
+        qty: 576,
+        boxes: 2,
+        pieces: 0,
         unitLabel: "Case",
         backorderedPieces: 6,
         orderStatus: "CONFIRMED",

@@ -1835,8 +1835,13 @@ export class BookkeepingService implements OnModuleInit {
 
   /** W-2476: the Backorder report (backorder-report.ts): order lines short at order time, through the tenant-scoped client. */
   async getBackorderReport(q: BackorderReportQueryDto) {
-    const { fromDate, toDate } = await this.reportPeriod(q.from, q.to);
-    return readBackorderReport(this.prisma.forTenant(), { ...q, fromDate, toDate });
+    const { period, fromDate, toDate } = await this.reportPeriod(q.from, q.to);
+    return readBackorderReport(this.prisma.forTenant(), {
+      ...q,
+      fromDate,
+      toDate,
+      instants: period.instants,
+    });
   }
 
   async getCustomerBalanceSummary() {
