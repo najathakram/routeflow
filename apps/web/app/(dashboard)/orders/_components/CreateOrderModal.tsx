@@ -175,6 +175,7 @@ import { useOrderSuggestions } from "@/lib/api/order-suggestions";
 import { mergeOrderedIntoLine, type OrderedAdd } from "./order-again";
 import { OrderSuggestionsBar } from "./OrderSuggestionsBar";
 import { useOrderSuggestionActions } from "./use-order-suggestion-actions";
+import { PasteListButton } from "./paste-list/PasteListButton";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
@@ -2968,6 +2969,15 @@ export function CreateOrderModal({
                 title="Scan barcode"
               />
             </div>
+
+            <PasteListButton
+              addLine={addLineItem}
+              tierFor={tierForProduct}
+              lines={lineItems}
+              ready={selectedCustomer ? resumePricesReady : null}
+              history={priceHistoryRead}
+              onAdded={() => setLastPick(null)}
+            />
 
             {scanMatches.length > 0 && (
               <DidYouMeanPicker

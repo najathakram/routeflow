@@ -34,7 +34,7 @@ interface Deps {
 
 const str = (v: unknown) => (v == null ? null : String(v));
 
-const ladderProductOf = (p: OrderSuggestionProduct): LadderProduct => ({
+export const ladderProductOf = (p: OrderSuggestionProduct): LadderProduct => ({
   unit: p.unit,
   unitsPerBox: p.unitsPerBox,
   pricePerUnit: String(p.pricePerUnit),
