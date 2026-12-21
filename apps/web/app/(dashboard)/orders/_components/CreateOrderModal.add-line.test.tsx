@@ -1,5 +1,5 @@
 import * as React from "react";
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import { CreateOrderModal } from "./CreateOrderModal";
 
@@ -304,21 +304,59 @@ describe("order_ui_v2 OFF — the modal is what it was (LANE-S step 10)", () => 
     expect(screen.queryByLabelText("Quantity to add")).not.toBeInTheDocument();
   });
 
-  it("a repeat add keeps its historical +1 qty and says nothing", async () => {
+  it("a repeat add on a plain line adds 1 and says 'now 2' (W-2502)", async () => {
     renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
     await pick("Sample Cola");
     await waitFor(() => expect(lineFor("Sample Cola")).toBeTruthy());
     await pick("Sample Cola");
     await waitFor(() => expect(unitsOf("Sample Cola")).toBe("2"));
-    expect(mockToast).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Added to existing line",
+        description: "Sample Cola — now 2",
+      }),
+    );
   });
 
-  it("a repeat add on a case-packed line is the historical +1 unit, not a whole extra case", async () => {
+  it("a repeat add on a case-packed line adds a whole case and says so (W-2502)", async () => {
     renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
     await pick("Sample Chips");
     await waitFor(() => expect(lineFor("Sample Chips")).toBeTruthy());
     await pick("Sample Chips");
-    await waitFor(() => expect(lineFor("Sample Chips").textContent).toContain("13 pcs total"));
-    expect(mockToast).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect((screen.getByTitle("Number of whole boxes") as HTMLInputElement).value).toBe("2"),
+    );
+    expect(screen.queryByLabelText("Extra pieces")).not.toBeInTheDocument();
+    expect(lineFor("Sample Chips").textContent).toContain("24 pcs total");
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Added to existing line",
+        description: "Sample Chips — now 2 boxes",
+      }),
+    );
+  });
+
+  it("a repeat add keeps boxes x pack + pieces equal to its pcs total (W-2502)", async () => {
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    await pick("Sample Chips");
+    await waitFor(() => expect(lineFor("Sample Chips")).toBeTruthy());
+    await pick("Sample Chips");
+    await waitFor(() => expect(lineFor("Sample Chips").textContent).toMatch(/\d+ pcs total/));
+    const boxes = Number((screen.getByTitle("Number of whole boxes") as HTMLInputElement).value);
+    const shown = Number(/(\d+) pcs total/.exec(lineFor("Sample Chips").textContent ?? "")![1]);
+    expect(boxes * 12).toBe(shown);
+    expect(shown).toBe(24);
+  });
+
+  it("Undo after a repeat add takes one case back (W-2502 guard)", async () => {
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    await pick("Sample Chips");
+    await waitFor(() => expect(lineFor("Sample Chips")).toBeTruthy());
+    await pick("Sample Chips");
+    await waitFor(() => expect(lineFor("Sample Chips").textContent).toContain("pcs total"));
+    const undo = screen.getByTestId("last-pick-undo");
+    fireEvent.click(within(undo).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(lineFor("Sample Chips").textContent).toContain("12 pcs total"));
+    expect((screen.getByTitle("Number of whole boxes") as HTMLInputElement).value).toBe("1");
   });
 });
