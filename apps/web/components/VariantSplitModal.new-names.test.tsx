@@ -4,6 +4,11 @@ import { fireEvent, renderWithProviders, screen } from "@/test-utils/render";
 import { VariantSplitModal } from "./VariantSplitModal";
 
 const mutateAsync = jest.fn();
+const mockToast = jest.fn();
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: mockToast }),
+}));
 let mockChildren: Array<{
   id: string;
   name: string;
@@ -37,6 +42,7 @@ async function fill(
 
 beforeEach(() => {
   mutateAsync.mockReset();
+  mockToast.mockReset();
   mockChildren = [];
 });
 
@@ -161,9 +167,10 @@ describe("W-2482 several new variant names in one split", () => {
     }
     await user.click(screen.getByRole("button", { name: /^Assign 101/ }));
     expect(mutateAsync).not.toHaveBeenCalled();
-    expect(
-      screen.getByText("One split takes up to 100 rows. Remove 1, then assign again."),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "One split takes up to 100 rows. Remove 1, then assign again.",
+    );
+    expect(mockToast).not.toHaveBeenCalled();
   }, 30_000);
 
   it("keeps Assign disabled when there is no stock to split", async () => {
