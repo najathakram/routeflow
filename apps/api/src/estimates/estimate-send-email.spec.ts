@@ -1,10 +1,30 @@
+// W-2474: a stand-in for the cross-replica advisory lock (try = refuse while held); records the family and key asked for.
+let mockLockLost = false;
+let mockLockFailure: Error | null = null;
+const mockLockOpts: { family: string; key: string; mode: string }[] = [];
+jest.mock("../common/db-locks", () => ({
+  ...jest.requireActual("../common/db-locks"),
+  withAdvisoryLock: async (
+    opts: { family: string; key: string; mode: string },
+    fn: () => Promise<unknown>,
+  ) => {
+    mockLockOpts.push(opts);
+    if (mockLockFailure) throw mockLockFailure;
+    if (mockLockLost) return { acquired: false };
+    return { acquired: true, value: await fn() };
+  },
+}));
+
 import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpException,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { LockUnavailableError } from "../common/db-locks";
 import { strictFake, strictMisses } from "../testing/strict-fake";
 import {
   ESTIMATE_TAX_PRICED_SINCE,
@@ -167,6 +187,39 @@ describe("sendEstimateEmail (W-2474)", () => {
     );
     expect(base.estimates.claimEmailSend).toHaveBeenCalledWith("est-1", OPENED);
     expect(res).toEqual(expect.objectContaining({ status: "SENT", sentTo: "orders@acme.test" }));
+  });
+
+  it("a send that loses the per-estimate lock is a coded 409 and sends nothing", async () => {
+    const { deps, base, calls } = setup();
+    mockLockLost = true;
+    mockLockOpts.length = 0;
+    try {
+      const e = await refusal(call(deps));
+      expect(e).toBeInstanceOf(ConflictException);
+      expect(body(e)).toEqual({
+        code: API_ERROR_CODES.ESTIMATE_SEND_IN_PROGRESS,
+        message: "This estimate is already being sent. Wait a moment, then check its status.",
+      });
+      expect(calls).toEqual([]);
+      expect(base.emailService.send).not.toHaveBeenCalled();
+      expect(mockLockOpts).toEqual([
+        { family: "estimate-send", key: "tenant-acme:est-1", mode: "try", waitMs: 20_000 },
+      ]);
+    } finally {
+      mockLockLost = false;
+    }
+  });
+
+  it("a lost lock connection is the coded 503, with nothing sent", async () => {
+    const { deps, base } = setup();
+    mockLockFailure = new LockUnavailableError("pool full");
+    try {
+      const e = await refusal(call(deps));
+      expect(e).toBeInstanceOf(ServiceUnavailableException);
+      expect(base.emailService.send).not.toHaveBeenCalled();
+    } finally {
+      mockLockFailure = null;
+    }
   });
 
   it("an undelivered email leaves the estimate a draft", async () => {
