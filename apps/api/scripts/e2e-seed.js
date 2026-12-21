@@ -1380,9 +1380,101 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
     return;
   }
   await ensureBetaStateFixtures2(tenantId);
+  await ensureLandedPostFixtures(tenantId);
   console.log(
     "  ✓ W-2423 fixtures: used credit, online card payment, posted freight, discounted sale",
   );
+}
+
+// W-1483 B2: two received purchase orders, each with ONE bill-backed ACTUAL freight charge that is NOT posted, so a BETA row can
+// Post one and Void the other from the PO page. Two orders (not two charges on one) because a row clicks Post or Void by name
+// and each order then shows exactly one. Create-only and found by poNumber, so a re-seed adds nothing; a charge a BETA run
+// posted stays posted until the next reset (undoing a post is a reversal, not a seed write). Amounts are cents(), like the
+// posted freight fixture; the bill carries no purchaseOrderId (the app refuses a goods bill there). Local DB only.
+const POST_CHARGE_FIXTURES = [
+  { poNumber: "E2E-FIX-PO-POSTCHG", billNumber: "E2E-FIX-BILL-POSTCHG", amountCents: 1000 },
+  { poNumber: "E2E-FIX-PO-VOIDCHG", billNumber: "E2E-FIX-BILL-VOIDCHG", amountCents: 500 },
+];
+
+async function ensureLandedPostFixtures(tenantId) {
+  const supplier = await prisma.supplier.findFirstOrThrow({
+    where: { tenantId, name: FIXTURE_SUPPLIER_NAME },
+  });
+  const product = await prisma.product.findFirstOrThrow({
+    where: { tenantId, sku: FIXTURE_PO_LINES[0].sku },
+  });
+  for (const f of POST_CHARGE_FIXTURES) {
+    const po = await prisma.purchaseOrder.upsert({
+      where: { tenantId_poNumber: { tenantId, poNumber: f.poNumber } },
+      create: {
+        tenantId,
+        poNumber: f.poNumber,
+        supplierId: supplier.id,
+        status: "RECEIVED",
+        sentAt: new Date(),
+        notes: "E2E fixture purchase order (received, freight charge not posted)",
+        totalAmount: cents(2000),
+        items: {
+          create: [
+            {
+              tenantId,
+              productId: product.id,
+              qtyOrdered: 10,
+              qtyReceived: 10,
+              unitCost: cents(200),
+              totalCost: cents(2000),
+            },
+          ],
+        },
+      },
+      update: {},
+      include: { items: true },
+    });
+    const bill = await prisma.vendorBill.upsert({
+      where: { tenantId_billNumber: { tenantId, billNumber: f.billNumber } },
+      create: {
+        tenantId,
+        billNumber: f.billNumber,
+        supplierId: supplier.id,
+        status: "RECEIVED",
+        billDate: new Date(),
+        receivedDate: new Date(),
+        subtotal: cents(f.amountCents),
+        totalOwed: cents(f.amountCents),
+        notes: `E2E fixture freight bill for ${f.poNumber}`,
+        items: {
+          create: [
+            {
+              tenantId,
+              description: "E2E Fixture Freight",
+              qty: 1,
+              unitCost: cents(f.amountCents),
+              lineTotal: cents(f.amountCents),
+            },
+          ],
+        },
+      },
+      update: {},
+    });
+    if (!(await prisma.purchaseOrderCharge.findFirst({ where: { tenantId, poId: po.id } }))) {
+      await prisma.purchaseOrderCharge.create({
+        data: {
+          tenantId,
+          poId: po.id,
+          vendorBillId: bill.id,
+          kind: "ACTUAL",
+          label: "Freight",
+          amount: cents(f.amountCents),
+          effectiveAt: new Date(),
+          allocations: {
+            create: [
+              { tenantId, purchaseOrderItemId: po.items[0].id, amount: cents(f.amountCents) },
+            ],
+          },
+        },
+      });
+    }
+  }
 }
 
 async function ensureCarrierTenantIfLocal() {
