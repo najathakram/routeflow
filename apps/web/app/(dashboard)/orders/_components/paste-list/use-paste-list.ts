@@ -152,6 +152,18 @@ export function usePasteList({
   }, []);
   // bumped on close: an answer that began before the close is dropped, so a closed list really forgets
   const generation = React.useRef(0);
+  // an answer lands only if its list is still open and mounted; either way it leaves the in-flight set
+  function settleAnswer<V>(
+    inFlight: React.MutableRefObject<Set<string>>,
+    set: React.Dispatch<React.SetStateAction<Record<string, V>>>,
+    key: string,
+    gen: number,
+    value: NoInfer<V>,
+  ) {
+    if (gen !== generation.current) return;
+    inFlight.current.delete(key);
+    if (alive.current) set((prev) => ({ ...prev, [key]: value }));
+  }
   // a closed list forgets its answers: the next paste looks everything up fresh
   React.useEffect(() => {
     if (!open) {
@@ -178,14 +190,9 @@ export function usePasteList({
       lookupsInFlight.current.add(code);
       const gen = generation.current;
       resolveCode(code, { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS }).then(
-        (result) => settle(code, gen, { state: "done", result }),
-        () => settle(code, gen, { state: "failed" }),
+        (result) => settleAnswer(lookupsInFlight, setLookups, code, gen, { state: "done", result }),
+        () => settleAnswer(lookupsInFlight, setLookups, code, gen, { state: "failed" }),
       );
-    }
-    function settle(code: string, gen: number, value: Lookup) {
-      if (gen !== generation.current) return;
-      lookupsInFlight.current.delete(code);
-      if (alive.current) setLookups((prev) => ({ ...prev, [code]: value }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [codesKey, lookups, open]);
@@ -216,14 +223,9 @@ export function usePasteList({
         queryKey: productUnitsKey(id),
         queryFn: () => fetchProductUnits(id),
       }).then(
-        (units) => done(id, gen, units),
-        () => done(id, gen, "failed"),
+        (units) => settleAnswer(laddersInFlight, setLadders, id, gen, units),
+        () => settleAnswer(laddersInFlight, setLadders, id, gen, "failed"),
       );
-    }
-    function done(id: string, gen: number, v: readonly ProductUnitLevel[] | "failed") {
-      if (gen !== generation.current) return;
-      laddersInFlight.current.delete(id);
-      if (alive.current) setLadders((prev) => ({ ...prev, [id]: v }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hits, ladders]);
@@ -239,6 +241,12 @@ export function usePasteList({
       unitsEnabled,
       unitsKnown,
       units: ladders[product.id],
+    });
+    const retry = (v: PasteRowView, reason: string): PasteRowView => ({
+      ...v,
+      status: "unmatched",
+      reason,
+      canRetry: true,
     });
     type Item = { line: number; view: PasteRowView; group?: string };
     const items: Item[] = parse.errors.map((e) => ({
@@ -267,10 +275,7 @@ export function usePasteList({
         continue;
       }
       if (l.state === "failed") {
-        items.push({
-          line: r.line,
-          view: { ...base, status: "unmatched", reason: COPY.lookupFailed, canRetry: true },
-        });
+        items.push({ line: r.line, view: retry(base, COPY.lookupFailed) });
         continue;
       }
       const c = classify(l.result, r.code);
@@ -284,17 +289,12 @@ export function usePasteList({
         const failed = sub.isError && !unitsKnown;
         items.push({
           line: r.line,
-          view: failed
-            ? { ...named, status: "unmatched", reason: COPY.unitsFailed, canRetry: true }
-            : { ...named, waitingUnit: true },
+          view: failed ? retry(named, COPY.unitsFailed) : { ...named, waitingUnit: true },
         });
         continue;
       }
       if (res.kind === "failed") {
-        items.push({
-          line: r.line,
-          view: { ...named, status: "unmatched", reason: COPY.unitsFailed, canRetry: true },
-        });
+        items.push({ line: r.line, view: retry(named, COPY.unitsFailed) });
         continue;
       }
       const gkey = `${c.product.id}|${res.unitKey}`;
