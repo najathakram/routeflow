@@ -150,9 +150,14 @@ export function usePasteList({
       alive.current = false;
     };
   }, []);
+  // bumped on close: an answer that began before the close is dropped, so a closed list really forgets
+  const generation = React.useRef(0);
   // a closed list forgets its answers: the next paste looks everything up fresh
   React.useEffect(() => {
     if (!open) {
+      generation.current++;
+      lookupsInFlight.current.clear();
+      laddersInFlight.current.clear();
       setLookups({});
       setLadders({});
     }
@@ -171,12 +176,14 @@ export function usePasteList({
       if (lookupsInFlight.current.size >= LOOKUP_CONCURRENCY) break;
       if (code in lookups || lookupsInFlight.current.has(code)) continue;
       lookupsInFlight.current.add(code);
+      const gen = generation.current;
       resolveCode(code, { timeoutMs: SCAN_LOOKUP_TIMEOUT_MS }).then(
-        (result) => settle(code, { state: "done", result }),
-        () => settle(code, { state: "failed" }),
+        (result) => settle(code, gen, { state: "done", result }),
+        () => settle(code, gen, { state: "failed" }),
       );
     }
-    function settle(code: string, value: Lookup) {
+    function settle(code: string, gen: number, value: Lookup) {
+      if (gen !== generation.current) return;
       lookupsInFlight.current.delete(code);
       if (alive.current) setLookups((prev) => ({ ...prev, [code]: value }));
     }
@@ -204,15 +211,17 @@ export function usePasteList({
       const id = product.id as string;
       if (need === "none" || id in ladders || laddersInFlight.current.has(id)) continue;
       laddersInFlight.current.add(id);
+      const gen = generation.current;
       qc.ensureQueryData({
         queryKey: productUnitsKey(id),
         queryFn: () => fetchProductUnits(id),
       }).then(
-        (units) => done(id, units),
-        () => done(id, "failed"),
+        (units) => done(id, gen, units),
+        () => done(id, gen, "failed"),
       );
     }
-    function done(id: string, v: readonly ProductUnitLevel[] | "failed") {
+    function done(id: string, gen: number, v: readonly ProductUnitLevel[] | "failed") {
+      if (gen !== generation.current) return;
       laddersInFlight.current.delete(id);
       if (alive.current) setLadders((prev) => ({ ...prev, [id]: v }));
     }

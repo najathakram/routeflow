@@ -255,4 +255,33 @@ describe("usePasteList", () => {
     await waitFor(() => expect(result.current.tooMany).toBe(true));
     expect(resolve).not.toHaveBeenCalled();
   });
+  it("a lookup that answers after the dialog closed is dropped: the reopened list looks it up again", async () => {
+    let release: (v: unknown) => void = () => {};
+    const resolve = jest
+      .fn()
+      .mockImplementationOnce(() => new Promise((r) => (release = r)))
+      .mockImplementation(async () => hit({ ...chips, id: "p3" }));
+    const view = renderHook(
+      ({ open }: { open: boolean }) =>
+        usePasteList({
+          text: "ACME-100, 1",
+          addLine: jest.fn() as never,
+          tierFor: () => 1,
+          lines: [],
+          onAdded: jest.fn(),
+          onDone: jest.fn(),
+          resolveCode: resolve as never,
+          debounceMs: 0,
+          open,
+        }),
+      { wrapper, initialProps: { open: true } },
+    );
+    await waitFor(() => expect(resolve).toHaveBeenCalledTimes(1));
+    view.rerender({ open: false });
+    await act(async () => release(hit(chips)));
+    view.rerender({ open: true });
+    await waitFor(() => expect(resolve).toHaveBeenCalledTimes(2));
+    await settled(view.result);
+    expect(view.result.current.rows[0].product?.id).toBe("p3");
+  });
 });
