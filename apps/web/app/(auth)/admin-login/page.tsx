@@ -186,13 +186,14 @@ export default function AdminLoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Password"
                   autoComplete="current-password"
-                  className="h-10 w-full rounded-lg border border-[#ffffffed] bg-[#ffffff73] px-3 pr-10 text-sm text-[#152d51] placeholder:text-[#8fa3b6] focus:border-[#a8c4dd] focus:outline-none focus:ring-2 focus:ring-[#2c70b8]/30"
+                  className="h-10 w-full rounded-lg border border-[#ffffffed] bg-[#ffffff73] px-3 pr-12 text-sm text-[#152d51] placeholder:text-[#8fa3b6] focus:border-[#a8c4dd] focus:outline-none focus:ring-2 focus:ring-[#2c70b8]/30"
                 />
                 <button
                   type="button"
                   tabIndex={-1}
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#688099] hover:text-[#152d51] transition-colors"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded text-[#688099] hover:text-[#152d51] transition-colors"
                 >
                   {showPassword ? (
                     <svg
