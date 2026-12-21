@@ -6,10 +6,6 @@ const mutate = jest.fn();
 jest.mock("@/lib/api/inventory", () => ({
   useUpdatePurchaseOrder: () => ({ mutate, isPending: false }),
 }));
-jest.mock("@routeflow/ui/web", () => ({
-  ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: jest.fn() }),
-}));
 
 describe("PoLotExpiry (W-2481)", () => {
   it("Change on a received line sends lotExpiry and nothing else", () => {

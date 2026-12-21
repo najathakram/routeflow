@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Button, useToast } from "@routeflow/ui/web";
+import { Button } from "@routeflow/ui/web";
 import type { PoLotExpiry as PoLotExpiryRow } from "@routeflow/types";
 import { useUpdatePurchaseOrder } from "@/lib/api/inventory";
 import { formatDayLabel } from "@/lib/day-label";
@@ -25,8 +25,7 @@ export function PoLotExpiry({
   items: Line[];
   lotExpiry: PoLotExpiryRow[];
 }) {
-  const update = useUpdatePurchaseOrder({ localErrorToast: true });
-  const { toast } = useToast();
+  const update = useUpdatePurchaseOrder();
   const [editing, setEditing] = React.useState<string | null>(null);
   const [draft, setDraft] = React.useState("");
   const dates = new Map(lotExpiry.map((l) => [l.productId, l]));
@@ -42,7 +41,6 @@ export function PoLotExpiry({
       { id: poId, lotExpiry: [{ productId, expiryDate: draft || null }] },
       {
         onSuccess: () => setEditing(null),
-        onError: () => toast({ title: "Couldn't change the expiry date", variant: "error" }),
       },
     );
 
