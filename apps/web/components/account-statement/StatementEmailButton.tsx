@@ -52,6 +52,7 @@ export function StatementEmailButton({
   const gate = useReadOnlyGate();
   const { toast } = useToast();
   const hintId = React.useId();
+  const recentId = React.useId();
   const [open, setOpen] = React.useState(false);
   const [address, setAddress] = React.useState(emailOnFile ?? "");
   const [busy, setBusy] = React.useState(() => sending.has(customerId));
@@ -178,7 +179,11 @@ export function StatementEmailButton({
             />
           </div>
           {recent ? (
-            <p data-testid="statement-email-recent" className="w-full text-xs text-navy/70">
+            <p
+              id={recentId}
+              data-testid="statement-email-recent"
+              className="w-full text-xs text-navy/70"
+            >
               {recent}
             </p>
           ) : null}
@@ -187,7 +192,8 @@ export function StatementEmailButton({
             size="sm"
             variant="primary"
             className="max-sm:min-h-11"
-            disabled={busy || lastContact.isLoading || !looksLikeAddress(address)}
+            aria-describedby={recent ? recentId : undefined}
+            disabled={busy || lastContact.isFetching || !looksLikeAddress(address)}
           >
             {recent ? STATEMENT_COPY.sendAnyway : STATEMENT_COPY.send}
           </Button>

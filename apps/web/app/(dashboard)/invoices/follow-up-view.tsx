@@ -95,6 +95,7 @@ function ReminderButton({
   const ctx = useRecentContactCtx();
   const readFresh = useFreshLastContact();
   const checking = React.useRef(false);
+  const [reading, setReading] = React.useState(false);
   const [warning, setWarning] = React.useState<string | null>(null);
   // W-1493: your own email today is information, so the reminder goes at once (no extra tap).
   const warningFor = (last: FollowUpRow["lastContact"]) =>
@@ -103,6 +104,7 @@ function ReminderButton({
   const check = async () => {
     if (checking.current) return;
     checking.current = true;
+    setReading(true);
     try {
       const last = await readFresh(customerId).catch(() => lastContact);
       const w = warningFor(last);
@@ -112,6 +114,7 @@ function ReminderButton({
       } else go();
     } finally {
       checking.current = false;
+      setReading(false);
     }
   };
   // Focus follows the choice: Cancel when the warning opens, the Send reminder button when it closes by Cancel.
@@ -173,6 +176,7 @@ function ReminderButton({
       ref={sendRef}
       variant="secondary"
       size="sm"
+      loading={reading}
       disabled={send.isPending}
       aria-label={`Send reminder for ${invoice.invoiceNumber}`}
       onClick={() => void check()}

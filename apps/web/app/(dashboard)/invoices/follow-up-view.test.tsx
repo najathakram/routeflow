@@ -959,6 +959,15 @@ describe("FollowUpView collector (W-1985)", () => {
       expect(mockSendReminder).toHaveBeenCalledTimes(1);
     });
 
+    it("Send reminder shows busy while the fresh read runs", async () => {
+      jest.spyOn(apiClient, "get").mockReturnValue(new Promise(() => {}));
+      mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+      renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+      fireEvent.click(sendBtn());
+      await act(async () => {});
+      expect(sendBtn()).toBeDisabled();
+    });
+
     it("a failed fresh read decides from the loaded contact, never blocks silently", async () => {
       mockSendReminder.mockClear();
       jest.spyOn(apiClient, "get").mockRejectedValue(new Error("offline"));

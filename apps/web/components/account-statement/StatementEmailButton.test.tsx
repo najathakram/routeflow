@@ -425,4 +425,36 @@ describe("W-1493 PR-4: the contacted-recently line and the unrecorded send", () 
     await user.click(screen.getByRole("button", { name: "Email" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
   });
+
+  it("a reopen holds Send while the fresh read runs, even with a cached no-contact answer", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<StatementEmailButton customerId="c1" emailOnFile="ap@acme.example" />);
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    mockGet.mockReturnValue(new Promise(() => {}));
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("the warning line is the Send button's description, and only when it is shown", async () => {
+    mockGet.mockResolvedValue(recently());
+    const user = userEvent.setup();
+    renderWithProviders(<StatementEmailButton customerId="c1" emailOnFile="ap@acme.example" />);
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    const line = await screen.findByTestId("statement-email-recent");
+    expect(screen.getByRole("button", { name: "Send anyway" })).toHaveAttribute(
+      "aria-describedby",
+      line.id,
+    );
+    expect(line.id).not.toBe("");
+  });
+
+  it("no warning line means no aria-describedby on Send", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<StatementEmailButton customerId="c1" emailOnFile="ap@acme.example" />);
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
+    expect(screen.getByRole("button", { name: "Send" })).not.toHaveAttribute("aria-describedby");
+  });
 });
