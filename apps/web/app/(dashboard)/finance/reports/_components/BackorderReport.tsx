@@ -3,7 +3,8 @@
 import * as React from "react";
 import Link from "next/link";
 import { useBackorderReport } from "@/lib/api/finance";
-import { fmtCalendarDate } from "@/lib/formatting";
+import { dayStampZone } from "@/lib/formatting";
+import { humanizeEnum } from "@/lib/format";
 import { ReportSkeleton } from "./ReportSkeleton";
 
 /**
@@ -13,11 +14,14 @@ import { ReportSkeleton } from "./ReportSkeleton";
  */
 const TH = "px-4 py-3 text-xs font-semibold uppercase";
 
-/** PARTIALLY_DELIVERED -> "Partially delivered" (derived, so no status list is copied here). */
-const statusLabel = (s: string) => {
-  const t = s.toLowerCase().replace(/_/g, " ");
-  return t.charAt(0).toUpperCase() + t.slice(1);
-};
+/** A chosen business day (exact UTC midnight) is its own calendar day; an entered-at fallback is local, like the orders list. */
+const fmtRowDate = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-US", {
+    timeZone: dayStampZone(iso),
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 
 /** 2 -> "2", 1.5 -> "1.5", 0.333 -> "0.333": no trailing zeros. */
 const num = (n: number) => String(Number(n.toFixed(3)));
@@ -105,7 +109,7 @@ export function BackorderReport({ from, to }: { from?: string; to?: string }) {
                           {r.orderNumber ?? "—"}
                         </Link>
                       </td>
-                      <td className="px-4 py-2.5 text-navy">{fmtCalendarDate(r.orderDate)}</td>
+                      <td className="px-4 py-2.5 text-navy">{fmtRowDate(r.orderDate)}</td>
                       <td className="px-4 py-2.5">
                         <Link
                           href={`/customers/${r.customerId}`}
@@ -121,7 +125,7 @@ export function BackorderReport({ from, to }: { from?: string; to?: string }) {
                       <td className="px-4 py-2.5 text-right font-semibold text-navy">
                         {num(r.backorderedPieces)}
                       </td>
-                      <td className="px-4 py-2.5 text-navy">{statusLabel(r.orderStatus)}</td>
+                      <td className="px-4 py-2.5 text-navy">{humanizeEnum(r.orderStatus)}</td>
                     </tr>
                   ))
                 )}

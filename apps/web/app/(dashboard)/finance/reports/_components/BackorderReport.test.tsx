@@ -124,4 +124,45 @@ describe("W-2476: Backorder report", () => {
     renderWithProviders(<BackorderReport />);
     expect(screen.getByText("Failed to load report")).toBeInTheDocument();
   });
+
+  it.each(["America/New_York"])(
+    "shows a real orderDate as its own day, but an entered-at fallback in the viewer's zone, in %s",
+    (tz) => {
+      const was = process.env.TZ;
+      process.env.TZ = tz;
+      try {
+        mockReport = {
+          rows: [
+            // a chosen business day (exact UTC midnight): the same day in every zone
+            row({
+              orderItemId: "i1",
+              productName: "Acme Day",
+              orderDate: "2026-12-05T00:00:00.000Z",
+            }),
+            // no orderDate, so the API sent createdAt: 8 pm EST Dec 5 is 01:00Z Dec 6
+            row({
+              orderItemId: "i2",
+              productName: "Acme Entered",
+              orderDate: "2026-12-06T01:00:00.000Z",
+            }),
+          ],
+          truncated: false,
+        };
+        renderWithProviders(<BackorderReport />);
+        const day = screen.getByText("Acme Day").closest("tr")!;
+        expect(within(day).getByText("Dec 5, 2026")).toBeInTheDocument();
+        const entered = screen.getByText("Acme Entered").closest("tr")!;
+        const local = new Date("2026-12-06T01:00:00.000Z").toLocaleDateString("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+        });
+        expect(within(entered).getByText(local)).toBeInTheDocument();
+        if (tz === "America/New_York") expect(local).toBe("Dec 5, 2026");
+      } finally {
+        if (was === undefined) delete process.env.TZ;
+        else process.env.TZ = was;
+      }
+    },
+  );
 });
