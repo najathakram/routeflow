@@ -127,7 +127,7 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
     const snapshot = async () => {
       const where = { tenantId: tenant.id };
-      const [orders, invoices, pos, bills, payments] = await Promise.all([
+      const [orders, invoices, pos, bills, payments, returns] = await Promise.all([
         prisma.order.count({
           where: {
             ...where,
@@ -153,13 +153,28 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
           },
         }),
         prisma.invoicePayment.count({ where: { paymentNumber: "E2E-FIX-PAY-001" } }),
+        prisma.return.count({ where: { ...where, returnNumber: "E2E-FIX-RET-001" } }),
       ]);
-      return { orders, invoices, pos, bills, payments };
+      return { orders, invoices, pos, bills, payments, returns };
     };
     runSeed(dbUrl);
-    expect(await snapshot()).toEqual({ orders: 3, invoices: 3, pos: 1, bills: 1, payments: 1 });
+    expect(await snapshot()).toEqual({
+      orders: 3,
+      invoices: 3,
+      pos: 1,
+      bills: 1,
+      payments: 1,
+      returns: 1,
+    });
     runSeed(dbUrl);
-    expect(await snapshot()).toEqual({ orders: 3, invoices: 3, pos: 1, bills: 1, payments: 1 });
+    expect(await snapshot()).toEqual({
+      orders: 3,
+      invoices: 3,
+      pos: 1,
+      bills: 1,
+      payments: 1,
+      returns: 1,
+    });
   }, 300_000);
 
   // W-1503: a partly-paid invoice, so a beta can reach "Void payment" (the PAID fixture hides it).
