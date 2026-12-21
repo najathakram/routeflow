@@ -228,4 +228,43 @@ describe("W-2482 several new variant names in one split", () => {
       { newVariant: { name: "Blue" }, boxes: 1, pieces: 5, unitCostOverride: 1.25 },
     ]);
   });
+
+  const bareRed = () => [{ id: "c1", name: "Red", variantName: "Red", currentStock: 0 }];
+
+  it("refuses the composed spelling of an existing bare variant on its row", async () => {
+    mockChildren = bareRed();
+    const user = userEvent.setup();
+    renderWithProviders(<VariantSplitModal parent={parent} onClose={() => {}} />);
+    await fill(user, 0, "Acme Blank - Red", "5");
+    await user.click(screen.getByRole("button", { name: /^Assign 5/ }));
+    expect(mutateAsync).not.toHaveBeenCalled();
+    const err = screen.getByText(
+      "This product already has this variant. Enter the quantity on its row above.",
+    );
+    expect(err.closest("tr")).toContainElement(screen.getByLabelText("Quantity for new variant 1"));
+  });
+
+  it("treats a bare and a composed spelling of one new name as a repeat", async () => {
+    mockChildren = bareRed();
+    const user = userEvent.setup();
+    renderWithProviders(<VariantSplitModal parent={parent} onClose={() => {}} />);
+    await fill(user, 0, "Red", "10");
+    await user.click(screen.getByRole("button", { name: "Add another name" }));
+    await fill(user, 1, "Acme Blank - Red", "5");
+    await user.click(screen.getByRole("button", { name: /^Assign 15/ }));
+    expect(mutateAsync).not.toHaveBeenCalled();
+    const err = screen.getByText("This name is already in the list. Use one row per name.");
+    expect(err.closest("tr")).toContainElement(screen.getByLabelText("Quantity for new variant 2"));
+  });
+
+  it("marks a name that is only the product name on its own row", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<VariantSplitModal parent={parent} onClose={() => {}} />);
+    await fill(user, 0, "Acme Blank - ", "5");
+    await user.click(screen.getByRole("button", { name: /^Assign 5/ }));
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("New variant name 1")).toHaveAccessibleDescription(
+      "A variant name can't be just the product name. Type what makes it different, such as a flavor or size.",
+    );
+  });
 });
