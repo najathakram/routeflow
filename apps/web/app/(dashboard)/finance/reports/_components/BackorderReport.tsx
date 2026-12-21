@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useBackorderReport } from "@/lib/api/finance";
 import { dayStampZone } from "@/lib/formatting";
 import { humanizeEnum } from "@/lib/format";
+import { invoiceLineQtyText } from "@routeflow/pricing";
+import { ErrorState } from "./ErrorState";
 import { ReportSkeleton } from "./ReportSkeleton";
 
 /**
@@ -23,7 +25,7 @@ const fmtRowDate = (iso: string) =>
     year: "numeric",
   });
 
-/** 2 -> "2", 1.5 -> "1.5", 0.333 -> "0.333": no trailing zeros. */
+/** A piece count: 6 -> "6", 2.5 -> "2.5", no trailing zeros. */
 const num = (n: number) => String(Number(n.toFixed(3)));
 
 export function BackorderReport({ from, to }: { from?: string; to?: string }) {
@@ -34,20 +36,7 @@ export function BackorderReport({ from, to }: { from?: string; to?: string }) {
     status,
   });
 
-  if (isError) {
-    return (
-      <div className="flex flex-col items-center gap-3 py-16 text-center">
-        <p className="text-sm font-medium text-navy">Failed to load report</p>
-        <p className="text-xs text-navy/70">Check your connection and try again.</p>
-        <button
-          onClick={() => refetch()}
-          className="mt-1 rounded-lg border border-surface-border px-4 py-2 text-sm font-medium text-navy hover:bg-surface-raised"
-        >
-          Retry
-        </button>
-      </div>
-    );
-  }
+  if (isError) return <ErrorState onRetry={() => refetch()} />;
 
   return (
     <div>
@@ -78,7 +67,12 @@ export function BackorderReport({ from, to }: { from?: string; to?: string }) {
               Showing the first lines only. Narrow the dates to see the rest.
             </p>
           )}
-          <div className="overflow-x-auto">
+          {data.rows.length === 0 && (
+            <p className="px-4 py-10 text-center text-sm text-navy/70">
+              No backordered lines in this period
+            </p>
+          )}
+          <div className="hidden overflow-x-auto sm:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-surface-border bg-gray-50 text-navy/70">
@@ -92,46 +86,69 @@ export function BackorderReport({ from, to }: { from?: string; to?: string }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-surface-border">
-                {data.rows.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-sm text-navy/70">
-                      No backordered lines in this period
+                {data.rows.map((r) => (
+                  <tr key={r.orderItemId} className="hover:bg-surface-raised/50">
+                    <td className="px-4 py-2.5">
+                      <Link
+                        href={`/orders/${r.orderId}`}
+                        className="font-medium text-brand-600 hover:underline"
+                      >
+                        {r.orderNumber ?? "—"}
+                      </Link>
                     </td>
+                    <td className="px-4 py-2.5 text-navy">{fmtRowDate(r.orderDate)}</td>
+                    <td className="px-4 py-2.5">
+                      <Link
+                        href={`/customers/${r.customerId}`}
+                        className="text-brand-600 hover:underline"
+                      >
+                        {r.customerName}
+                      </Link>
+                    </td>
+                    <td className="px-4 py-2.5 font-medium text-navy">{r.productName}</td>
+                    <td className="px-4 py-2.5 text-right text-navy">{invoiceLineQtyText(r)}</td>
+                    <td className="px-4 py-2.5 text-right font-semibold text-navy">
+                      {num(r.backorderedPieces)}
+                    </td>
+                    <td className="px-4 py-2.5 text-navy">{humanizeEnum(r.orderStatus)}</td>
                   </tr>
-                ) : (
-                  data.rows.map((r) => (
-                    <tr key={r.orderItemId} className="hover:bg-surface-raised/50">
-                      <td className="px-4 py-2.5">
-                        <Link
-                          href={`/orders/${r.orderId}`}
-                          className="font-medium text-brand-600 hover:underline"
-                        >
-                          {r.orderNumber ?? "—"}
-                        </Link>
-                      </td>
-                      <td className="px-4 py-2.5 text-navy">{fmtRowDate(r.orderDate)}</td>
-                      <td className="px-4 py-2.5">
-                        <Link
-                          href={`/customers/${r.customerId}`}
-                          className="text-brand-600 hover:underline"
-                        >
-                          {r.customerName}
-                        </Link>
-                      </td>
-                      <td className="px-4 py-2.5 font-medium text-navy">{r.productName}</td>
-                      <td className="px-4 py-2.5 text-right text-navy">
-                        {r.unitLabel ? `${num(r.qty)} ${r.unitLabel}` : num(r.qty)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right font-semibold text-navy">
-                        {num(r.backorderedPieces)}
-                      </td>
-                      <td className="px-4 py-2.5 text-navy">{humanizeEnum(r.orderStatus)}</td>
-                    </tr>
-                  ))
-                )}
+                ))}
               </tbody>
             </table>
           </div>
+          {/* Phone: the same rows as cards, so Pieces short is not hidden behind a sideways scroll. */}
+          {data.rows.length > 0 && (
+            <ul className="divide-y divide-surface-border sm:hidden">
+              {data.rows.map((r) => (
+                <li key={r.orderItemId} className="px-4 py-3">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 truncate font-medium text-navy">{r.productName}</span>
+                    <span className="shrink-0 text-xs text-navy/70">
+                      {humanizeEnum(r.orderStatus)}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-navy/70">
+                    <Link href={`/orders/${r.orderId}`} className="text-brand-600 hover:underline">
+                      {r.orderNumber ?? "—"}
+                    </Link>
+                    {" · "}
+                    {fmtRowDate(r.orderDate)}
+                    {" · "}
+                    <Link
+                      href={`/customers/${r.customerId}`}
+                      className="text-brand-600 hover:underline"
+                    >
+                      {r.customerName}
+                    </Link>
+                  </p>
+                  <p className="mt-0.5 text-sm text-navy">
+                    Ordered {invoiceLineQtyText(r)} · Pieces short{" "}
+                    <span className="font-semibold">{num(r.backorderedPieces)}</span>
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       )}
     </div>

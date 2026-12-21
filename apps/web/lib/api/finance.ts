@@ -7,7 +7,7 @@ import type {
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import type { ExpenseCategory } from "@routeflow/types";
+import type { BackorderReport, ExpenseCategory } from "@routeflow/types";
 export type { ExpenseCategory } from "@routeflow/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -292,29 +292,6 @@ export function useCustomerCreditHeld() {
     queryKey: ["reports", "customer-credit-held"],
     queryFn: () => apiClient.get("/bookkeeping/reports/customer-credit-held").then((r) => r.data),
   });
-}
-
-/** W-2476: one backordered order line (the server's row; pieces short and the ordered quantity are separate facts). */
-export interface BackorderReportRow {
-  orderItemId: string;
-  orderId: string;
-  orderNumber: string | null;
-  orderDate: string;
-  customerId: string;
-  customerName: string;
-  productId: string | null;
-  productName: string;
-  /** Quantity ordered, in `unitLabel`. */
-  qty: number;
-  unitLabel: string | null;
-  /** PIECES short at order time. */
-  backorderedPieces: number;
-  orderStatus: string;
-}
-
-export interface BackorderReport {
-  rows: BackorderReportRow[];
-  truncated: boolean;
 }
 
 export function useBackorderReport(params: {

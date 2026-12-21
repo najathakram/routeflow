@@ -85,6 +85,7 @@ import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ReportPicker } from "./_components/ReportPicker";
 import { CustomerCreditHeldReport } from "./_components/CustomerCreditHeldReport";
 import { BackorderReport } from "./_components/BackorderReport";
+import { ErrorState } from "./_components/ErrorState";
 import { ApAgingReport } from "./_components/ApAgingReport";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 
@@ -1871,21 +1872,6 @@ function Spinner() {
   return (
     <div className="flex h-32 items-center justify-center">
       <div className="h-6 w-6 animate-spin rounded-full border-4 border-brand-500 border-t-transparent" />
-    </div>
-  );
-}
-
-function ErrorState({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className="flex flex-col items-center gap-3 py-16 text-center">
-      <p className="text-sm font-medium text-navy">Failed to load report</p>
-      <p className="text-xs text-navy/70">Check your connection and try again.</p>
-      <button
-        onClick={onRetry}
-        className="mt-1 rounded-lg border border-surface-border px-4 py-2 text-sm font-medium text-navy hover:bg-surface-raised"
-      >
-        Retry
-      </button>
     </div>
   );
 }
