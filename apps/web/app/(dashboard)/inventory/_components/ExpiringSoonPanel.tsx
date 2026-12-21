@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { daysBetween } from "@routeflow/pricing";
-import type { ExpiringStockRow } from "@routeflow/types";
+import type { ExpiringStockResponse, ExpiringStockRow } from "@routeflow/types";
 import { useExpiringStock } from "@/lib/api/inventory";
 import { useProductsByIds } from "@/lib/api/products";
 import { formatDayLabel } from "@/lib/day-label";
@@ -58,18 +58,15 @@ function Row({
 }
 
 /** W-2481: dated stock that may be expiring. Limits and one labelled estimate: no sale picks a lot, so nothing here is a count. */
-function ExpiringSoonPanelBody() {
-  const { data } = useExpiringStock();
+function ExpiringSoonPanelBody({ data }: { data: ExpiringStockResponse }) {
   // The pack comes from the catalog read the other screens use, so a boxed quantity prints as boxes and pieces.
-  const { data: products } = useProductsByIds((data?.rows ?? []).map((r) => r.productId));
+  const { data: products } = useProductsByIds(data.rows.map((r) => r.productId));
   const packOf = new Map(
     ((products ?? []) as any[]).map((p) => [p.id, Number(p.unitsPerBox ?? 0)]),
   );
   const [dismissed, setDismissed] = React.useState(() =>
     typeof window === "undefined" ? false : window.localStorage.getItem(HINT_KEY) === "1",
   );
-  if (!data) return null;
-
   if (!data.hasDatedStock) {
     if (dismissed) return null;
     return (
@@ -129,21 +126,7 @@ function ExpiringSoonPanelBody() {
   );
 }
 
-/** An optional panel: if it cannot render, the stock page around it must still work. */
-class PanelBoundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-  render() {
-    return this.state.failed ? null : this.props.children;
-  }
-}
-
 export function ExpiringSoonPanel() {
-  return (
-    <PanelBoundary>
-      <ExpiringSoonPanelBody />
-    </PanelBoundary>
-  );
+  const { data } = useExpiringStock();
+  return data ? <ExpiringSoonPanelBody data={data} /> : null;
 }

@@ -28,6 +28,7 @@ const EXPECTED: Record<string, UserRole[]> = {
   recomputeCosts: ADMIN,
   // everything else is class-level OPERATOR
   stockPosition: OP, // W-1478: PO-screen stock read, same gate as PO create
+  expiring: OP, // W-2481: the Expiring soon list, same gate as stockPosition
   exportMovementsCsv: OP,
   recordPurchase: OP,
   recordAdjustment: OP,

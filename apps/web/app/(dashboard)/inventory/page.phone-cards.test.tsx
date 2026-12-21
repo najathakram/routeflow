@@ -78,6 +78,7 @@ const stockRows = [
 ];
 
 jest.mock("@/lib/api/inventory", () => ({
+  useExpiringStock: () => ({ data: undefined }),
   useStockOverview: () => ({ data: stockRows, isLoading: false }),
   useSuppliers: () => ({ data: [], isLoading: false }),
   useRecordAdjustment: () => ({ mutate: jest.fn(), isPending: false }),
