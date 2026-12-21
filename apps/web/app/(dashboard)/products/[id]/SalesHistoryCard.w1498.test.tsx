@@ -64,7 +64,7 @@ describe("SalesHistoryCard: returned, net and margin (T6, T10)", () => {
     const h = headers();
     const returnedCol = h.findIndex((x) => /Returned/.test(x));
     expect(returnedCol).toBeGreaterThan(-1);
-    expect(h.findIndex((x) => /^Qty/.test(x))).toBe(returnedCol - 1);
+    expect(h[returnedCol - 1]).toMatch(/Margin/);
     const row = screen.getByText("Acme Foods").closest("tr") as HTMLElement;
     expect(within(row).getAllByRole("cell")[returnedCol]).toHaveTextContent("3");
     expect(chip("Sold")).toHaveTextContent("10");
@@ -96,11 +96,12 @@ describe("SalesHistoryCard: returned, net and margin (T6, T10)", () => {
       ),
     );
     const h = headers();
-    expect(h[h.length - 1]).toMatch(/Margin/);
+    const marginCol = h.findIndex((x) => /Margin/.test(x));
+    expect(marginCol).toBe(h.findIndex((x) => /^Discount/.test(x)) + 1);
     const cells = within(screen.getByText("Acme Foods").closest("tr") as HTMLElement).getAllByRole(
       "cell",
     );
-    expect(cells[cells.length - 1]).toHaveTextContent("$13.00");
+    expect(cells[marginCol]).toHaveTextContent("$13.00");
   });
 
   it("T6: never sold (lifetime firstSaleAt null) shows the never-sold copy", () => {
