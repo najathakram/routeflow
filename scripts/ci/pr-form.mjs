@@ -31,6 +31,7 @@ import {
   lastOwnCommit,
 } from "../lib/bookkeeping-trailer.mjs";
 import { validateBody } from "../beta/validate-body.mjs";
+import { touchesUi } from "../beta/queue.mjs";
 
 // "warn" | "error": what a code PR without a Design Gate gets. Flip to "error" only with stop.mjs Gate 6.
 export const DESIGN_GATE_MODE = "warn";
@@ -158,18 +159,21 @@ export function evaluatePrForm({
 }
 
 // W-2526: capture rows are checked here with the runner's own validator. A present block that fails is always an
-// error; a screen PR (isScreenFile, non-test code) with no block is an error too. Not mirrored in stop.mjs (no beta rule there).
+// error; a screen PR (the runner's touchesUi) with no block is an error too. Not mirrored in stop.mjs (no beta rule there).
 export function evaluateBetaBody({ files, body, validate = validateBody }) {
   const r = validate(body ?? "");
   if (!r.ok)
     return [`the PR body's beta-captures block fails the runner's validator: ${r.message}`];
-  const isScreenPr = files.some((f) => isCodeFile(f.filename) && isScreenFile(f.filename));
-  if (r.none && isScreenPr)
+  if (r.none && touchesUi(files.map((f) => f.filename)))
     return [
       "a screen PR needs a ```beta-captures block in the body (see scripts/beta/README.md; check it with node scripts/beta/validate-body.mjs <body file>).",
     ];
   return [];
 }
+
+// Messages are escaped for workflow-command output.
+const annotation = (level, message) =>
+  `::${level} title=pr-form::${String(message).replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A")}`;
 
 const defaultGh = (args) => execFileSync("gh", args, { encoding: "utf8", maxBuffer: 1 << 28 });
 
@@ -188,7 +192,7 @@ export function run({ env = process.env, gh = defaultGh, log = console } = {}) {
   // capped at 250 and its order is not a contract).
   const headSha = pr.head?.sha;
   if (!headSha) {
-    log.error("::error title=pr-form::the PR has no head sha");
+    log.error(annotation("error", "the PR has no head sha"));
     return 2;
   }
   const head = JSON.parse(gh(["api", `repos/${repo}/commits/${headSha}`]));
@@ -217,9 +221,9 @@ export function run({ env = process.env, gh = defaultGh, log = console } = {}) {
     actor: pr.user?.login ?? "",
   });
   if (!skipped) errors.push(...evaluateBetaBody({ files, body: pr.body ?? "" }));
-  if (skipped) log.log(`::notice title=pr-form::skipped (${skipped})`);
-  for (const w of warnings) log.log(`::warning title=pr-form::${w}`);
-  for (const e of errors) log.error(`::error title=pr-form::${e}`);
+  if (skipped) log.log(annotation("notice", `skipped (${skipped})`));
+  for (const w of warnings) log.log(annotation("warning", w));
+  for (const e of errors) log.error(annotation("error", e));
   if (!errors.length && !skipped) log.log("pr-form: ok");
   return errors.length ? 1 : 0;
 }

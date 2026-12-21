@@ -19,16 +19,19 @@ const looksLikeRows = (text) => {
 
 /** { ok, rows } | { ok, rows: 0, none } | { ok: false, message }. seedMap defaults to the runner's file. */
 export function validateBody(body, seedMap) {
-  for (const m of (body ?? "").matchAll(WRONG_FENCE_RE))
-    if (looksLikeRows(m[1]))
-      return {
-        ok: false,
-        message:
-          "capture rows are in a ```json/```js fence; the runner reads only ```beta-captures: change the fence tag.",
-      };
   try {
     const rows = parseRows(body);
-    if (!/```beta-captures/.test(body ?? "")) return { ok: true, rows: 0, none: true };
+    // "No block" is the runner's own test (run-next.mjs): zero rows.
+    if (!rows.length) {
+      for (const m of (body ?? "").matchAll(WRONG_FENCE_RE))
+        if (looksLikeRows(m[1]))
+          return {
+            ok: false,
+            message:
+              "capture rows are in a ```json/```js fence; the runner reads only ```beta-captures: change the fence tag.",
+          };
+      return { ok: true, rows: 0, none: true };
+    }
     const map =
       seedMap ??
       JSON.parse(
