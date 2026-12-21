@@ -20,8 +20,12 @@ import { withNsfFlag } from "./discount-tax-mode";
  * filter as a 500.
  */
 export function assertMoneyInvariantsOrThrow(input: MoneyInvariantInput): void {
+  asInvariantBadRequest(() => assertMoneyInvariants(input));
+}
+
+function asInvariantBadRequest(check: () => void): void {
   try {
-    assertMoneyInvariants(input);
+    check();
   } catch (err) {
     if (err instanceof MoneyInvariantError) {
       throw new BadRequestException({
@@ -38,17 +42,7 @@ export function assertMoneyInvariantsOrThrow(input: MoneyInvariantInput): void {
  * discount, tax and total do not add up is never printed or emailed.
  */
 export function assertStoredTotalsReconcileOrThrow(input: StoredTotalsInput): void {
-  try {
-    assertStoredTotalsReconcile(input);
-  } catch (err) {
-    if (err instanceof MoneyInvariantError) {
-      throw new BadRequestException({
-        code: API_ERROR_CODES.MONEY_INVARIANT,
-        message: err.message,
-      });
-    }
-    throw err;
-  }
+  asInvariantBadRequest(() => assertStoredTotalsReconcile(input));
 }
 
 export interface LineSubtotalLike {
