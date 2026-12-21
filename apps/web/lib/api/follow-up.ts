@@ -1,5 +1,9 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ContactListPage, FollowUpPage } from "@routeflow/types/api/follow-up";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  ContactListPage,
+  FollowUpAnswerInput,
+  FollowUpPage,
+} from "@routeflow/types/api/follow-up";
 import type { CollectionOutcomeValue, ContactChannelValue } from "@routeflow/types/api/enums";
 import { apiClient } from "../api-client";
 
@@ -10,6 +14,7 @@ export function useFollowUpWorklist(
     offset?: number;
     promised?: boolean;
     disputed?: boolean;
+    snoozed?: boolean;
     collector?: string;
   } = {},
   enabled = true,
@@ -22,6 +27,7 @@ export function useFollowUpWorklist(
       params.offset ?? 0,
       params.promised ?? false,
       params.disputed ?? false,
+      params.snoozed ?? false,
       params.collector ?? null,
     ],
     enabled,
@@ -35,10 +41,15 @@ const lastContactKey = (customerId: string) => [
   "last-contact",
   customerId,
 ];
-const readLastContact = (customerId: string) =>
+/** The one read of GET /collections/contacts; the history and the last-contact helpers share it. */
+const fetchContacts = (customerId: string, limit: number, offset?: number) =>
   apiClient
-    .get<ContactListPage>("/collections/contacts", { params: { customerId, limit: 1 } })
-    .then((r) => r.data.lastContact ?? null);
+    .get<ContactListPage>("/collections/contacts", {
+      params: offset === undefined ? { customerId, limit } : { customerId, limit, offset },
+    })
+    .then((r) => r.data);
+const readLastContact = (customerId: string) =>
+  fetchContacts(customerId, 1).then((d) => d.lastContact ?? null);
 
 /** W-1493 PR-4: a customer's latest contact (GET /collections/contacts, FINANCE). Pass `enabled` false without FINANCE: no read at all. */
 export function useCustomerLastContact(customerId: string, enabled: boolean) {
@@ -59,6 +70,19 @@ export function useFreshLastContact() {
       staleTime: 0,
       queryFn: () => readLastContact(customerId),
     });
+}
+
+export const HISTORY_PAGE = 25;
+
+/** W-1493 PR-5: a customer's whole contact history, newest first, 25 at a time. Under the follow-up key, so every worklist write refreshes it. */
+export function useContactHistory(customerId: string, enabled: boolean) {
+  return useInfiniteQuery({
+    queryKey: ["collections", "follow-up", "history", customerId],
+    enabled,
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => fetchContacts(customerId, HISTORY_PAGE, pageParam),
+    getNextPageParam: (last, all) => (last.hasMore ? all.length * HISTORY_PAGE : undefined),
+  });
 }
 
 /** W-1493: log a call, text or visit (POST /collections/contacts, FINANCE). Refreshes the worklist; the screen words a failure itself. */
@@ -116,6 +140,24 @@ export const useOpenDispute = () =>
 export const useResolveDispute = () =>
   useDisputeWrite(({ invoiceId, note }: { invoiceId: string; note: string }) =>
     apiClient.post(`/collections/disputes/${invoiceId}/resolve`, { note }),
+  );
+
+/** W-2355: Not received / Review later (POST /collections/answers) and Bring back now. Both reload the list, even on a 409; the screen words a failure itself. */
+function useAnswerWrite<V, R>(send: (v: V) => Promise<{ data: R }>) {
+  const qc = useQueryClient();
+  return useMutation<R, Error, V>({
+    mutationFn: (v) => send(v).then((r) => r.data),
+    meta: { localErrorToast: true },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["collections", "follow-up"] }),
+  });
+}
+
+export const useFollowUpAnswer = () =>
+  useAnswerWrite((b: FollowUpAnswerInput) => apiClient.post("/collections/answers", b));
+
+export const useBringBack = () =>
+  useAnswerWrite((invoiceId: string) =>
+    apiClient.post<{ broughtBack: boolean }>(`/collections/answers/${invoiceId}/bring-back`),
   );
 
 /** W-1985: assign, change or clear (null) a customer's collector. Refreshes the worklist and the invoice list. */

@@ -16,6 +16,7 @@
  * non-object value passes through unchanged. Money fields derived from rows this helper trims
  * (balanceDue, paidAmount ...) must be computed BEFORE it runs.
  */
+import { safeParentName } from "../invoices/invoice-line-name";
 import { invoiceTaxSplit, type BilledChargeItem } from "@routeflow/pricing";
 import { redactUpsellForCustomer } from "./upsell-redaction";
 import { derivedBackordered, type BackorderVisibility } from "../orders/backorder-visibility";
@@ -144,7 +145,15 @@ export const CUSTOMER_PAYMENT_FIELDS = [
 
 /** The invoice stub an order's detail carries. */
 const CUSTOMER_ORDER_INVOICE_FIELDS = ["id", "invoiceNumber", "status", "total"] as const;
-const CUSTOMER_PRODUCT_FIELDS = ["id", "name", "unit", "unitsPerBox"] as const;
+const CUSTOMER_PRODUCT_FIELDS = [
+  "id",
+  "name",
+  "unit",
+  "unitsPerBox",
+  // W-2424: what a line needs to read "<Family> - <Variant>"; the parent goes out as its name only
+  "variantName",
+  "parentProductId",
+] as const;
 const CUSTOMER_COMPONENT_FIELDS = [
   "id",
   "componentProductId",
@@ -203,7 +212,12 @@ function shape(value: unknown, fn: (row: Row) => Row): unknown {
   return isRow(value) ? fn(value) : value;
 }
 
-const customerProduct = (p: Row) => pick(p, CUSTOMER_PRODUCT_FIELDS);
+const customerProduct = (p: Row) => {
+  const out = pick(p, CUSTOMER_PRODUCT_FIELDS);
+  const family = safeParentName(p as { tenantId?: string | null; parent?: { name?: string } }); // B1211
+  if (family) out.parent = { name: family };
+  return out;
+};
 const customerComponent = (c: Row) => pick(c, CUSTOMER_COMPONENT_FIELDS);
 const customerCategory = (c: Row) => pick(c, ["name"]);
 

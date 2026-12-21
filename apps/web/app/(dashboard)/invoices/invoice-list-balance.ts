@@ -30,9 +30,8 @@ export function resolveInvoiceListBalance(
 }
 
 /**
- * The page's own overdue rule, the one `renderStatus` prints as "Overdue by N days": an OVERDUE
- * invoice, or a PARTIAL one whose due date has passed. A SENT or VIEWED invoice prints its plain
- * status, so it is not overdue here. Exported for direct unit testing.
+ * The fallback overdue rule for a payload without the server's `isOverdue` (an OVERDUE invoice, or a
+ * PARTIAL one whose due date has passed). Exported for direct unit testing.
  */
 export function isInvoiceOverdue(inv: Pick<Invoice, "status" | "dueDate">): boolean {
   if (inv.status === "OVERDUE") return true;
@@ -47,7 +46,10 @@ export function isInvoiceOverdue(inv: Pick<Invoice, "status" | "dueDate">): bool
  * both read this, so they agree at every width.
  */
 export function resolveInvoiceListBalanceTone(
-  inv: Parameters<typeof resolveInvoiceListBalance>[0] & Pick<Invoice, "status" | "dueDate">,
+  inv: Parameters<typeof resolveInvoiceListBalance>[0] &
+    Pick<Invoice, "status" | "dueDate" | "isOverdue">,
 ): "default" | "danger" {
-  return resolveInvoiceListBalance(inv) > 0 && isInvoiceOverdue(inv) ? "danger" : "default";
+  // The server's isOverdue (open status, balance > 0, due day ended in the tenant zone) wins when present.
+  const late = typeof inv.isOverdue === "boolean" ? inv.isOverdue : isInvoiceOverdue(inv);
+  return resolveInvoiceListBalance(inv) > 0 && late ? "danger" : "default";
 }

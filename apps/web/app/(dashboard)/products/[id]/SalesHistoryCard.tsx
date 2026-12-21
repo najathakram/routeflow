@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Skeleton, cn } from "@routeflow/ui/web";
+import { ScrollShadow, Skeleton, cn } from "@routeflow/ui/web";
 import type { ProductInsightSaleLine as SaleLine } from "@routeflow/types";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
-import { formatQtySplit, isAboveListLine } from "@routeflow/pricing";
+import { formatQtySplit, showOriginalPrice } from "@routeflow/pricing";
 import { SortableTh } from "@/components/SortableTh";
 import { useSortableData } from "@/lib/use-sortable-data";
 import { useProductInsights, useProductSalesLines } from "@/lib/api/product-insights";
@@ -35,7 +35,7 @@ const SALE_COMPARATORS: Partial<Record<string, (a: SaleLine, b: SaleLine) => num
   lineTotal: (a, b) => a.lineTotal - b.lineTotal,
 };
 
-const TH = "px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70";
+const TH = "px-1 py-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70";
 
 /** 0.52 -> "52%" (one decimal under 10%); null -> a dash. */
 function marginPct(f: number | null): string {
@@ -195,12 +195,19 @@ export function SalesHistoryCard({
           t && (
             <>
               {/* Summary chips: the whole window (not just the loaded page), computed by the server. */}
-              <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+              <div
+                className={`mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 ${t.margin ? "xl:grid-cols-8" : "xl:grid-cols-7"}`}
+              >
                 <SummaryChip label="Buyers" value={t.buyers.toLocaleString("en-US")} />
                 <SummaryChip label="Sold" value={t.invoicedQtyPieces.toLocaleString("en-US")} />
                 <SummaryChip label="Returned" value={t.returnedQtyPieces.toLocaleString("en-US")} />
                 <SummaryChip label="Net qty" value={t.netQtyPieces.toLocaleString("en-US")} />
                 <SummaryChip label="Net sales" value={fmt(t.lineNet)} />
+                <SummaryChip
+                  label="Discounts"
+                  value={fmt(t.discountGiven ?? 0)}
+                  hint="Off list price on the lines sold in this period: customer prices, promotions, price changes, line discounts and free items. Counted before returns. Discounts on a whole invoice are not split by product."
+                />
                 <SummaryChip
                   label="Avg / piece"
                   value={data.price.avgPerPiece != null ? fmt(data.price.avgPerPiece) : "—"}
@@ -217,7 +224,11 @@ export function SalesHistoryCard({
                 )}
               </div>
 
-              <div className="overflow-x-auto rounded-lg border border-surface-border">
+              <ScrollShadow
+                className="rounded-lg border border-surface-border"
+                scrollerClassName="rounded-[11px]"
+                scrollLabel="Sales lines"
+              >
                 <table className="w-full text-sm">
                   <thead className="border-b border-surface-border bg-surface-raised">
                     <tr>
@@ -230,8 +241,6 @@ export function SalesHistoryCard({
                       >
                         Date
                       </SortableTh>
-                      <th className={cn(TH, "text-left")}>Order #</th>
-                      <th className={cn(TH, "text-left")}>Invoice #</th>
                       <SortableTh
                         name="customer"
                         current={sortKey}
@@ -251,7 +260,6 @@ export function SalesHistoryCard({
                       >
                         Qty
                       </SortableTh>
-                      <th className={cn(TH, "text-right")}>Returned</th>
                       <SortableTh
                         name="unitPrice"
                         align="right"
@@ -272,18 +280,73 @@ export function SalesHistoryCard({
                       >
                         Line Total
                       </SortableTh>
+                      <th className={cn(TH, "text-right")}>Discount</th>
                       {hasMargin && <th className={cn(TH, "text-right")}>Margin</th>}
+                      <th className={cn(TH, "text-right")}>Returned</th>
+                      <th className={cn(TH, "pl-4 text-left")}>Order&nbsp;#</th>
+                      <th className={cn(TH, "text-left")}>Invoice&nbsp;#</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-surface-border bg-white">
                     {sorted.map((l, i) => (
                       <tr key={l.lineId ?? `${l.invoiceId}-${i}`}>
-                        <td className="px-3 py-2 text-navy/70">{fmtCalendarDate(l.date)}</td>
-                        <td className="px-3 py-2">
+                        <td className="whitespace-nowrap px-1 py-2 text-navy/70">
+                          {fmtCalendarDate(l.date)}
+                        </td>
+                        <td className="px-1 py-2">
+                          <Link
+                            href={`/customers/${l.customerId}`}
+                            title={l.customerName}
+                            className="block max-w-[10rem] [overflow-wrap:anywhere] text-navy hover:underline"
+                          >
+                            {l.customerName}
+                          </Link>
+                        </td>
+                        <td className="px-1 py-2 text-right font-mono tabular-nums text-navy/70">
+                          {formatQtySplit({ qty: l.qty, boxes: l.boxes, pieces: l.pieces })
+                            .split(" + ")
+                            .map((part, k) => (
+                              <React.Fragment key={k}>
+                                {k > 0 && "\u00a0+ "}
+                                <span className="whitespace-nowrap">{part}</span>
+                              </React.Fragment>
+                            ))}
+                        </td>
+                        <td className="px-1 py-2 text-right">
+                          {l.originalPrice != null && showOriginalPrice(l, false) ? (
+                            <span className="flex flex-col items-end">
+                              <span className="strike text-xs text-ink-500">
+                                <span className="sr-only">List price </span>
+                                {fmt(l.originalPrice)}
+                              </span>
+                              <span className="money">
+                                <span className="sr-only">, now </span>
+                                {fmt(l.unitPrice)}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="money">{fmt(l.unitPrice)}</span>
+                          )}
+                        </td>
+                        <td className="money px-1 py-2 text-right text-ink-900">
+                          {fmt(l.lineTotal)}
+                        </td>
+                        <td className="money px-1 py-2 text-right text-navy/70">
+                          {l.discount > 0 ? fmt(l.discount) : "—"}
+                        </td>
+                        {hasMargin && (
+                          <td className="money px-1 py-2 text-right text-ink-900">
+                            {l.margin != null ? fmt(l.margin) : "—"}
+                          </td>
+                        )}
+                        <td className="px-1 py-2 text-right font-mono tabular-nums text-navy/70">
+                          {l.returnedQty > 0 ? l.returnedQty.toLocaleString("en-US") : "—"}
+                        </td>
+                        <td className="py-2 pl-4 pr-1">
                           {l.orderId ? (
                             <Link
                               href={`/orders/${l.orderId}`}
-                              className="font-mono text-xs font-medium text-brand-600 hover:underline"
+                              className="whitespace-nowrap font-mono text-xs font-medium text-brand-600 hover:underline"
                             >
                               {l.orderNumber ?? "View"}
                             </Link>
@@ -293,51 +356,19 @@ export function SalesHistoryCard({
                             </span>
                           )}
                         </td>
-                        <td className="px-3 py-2">
+                        <td className="px-1 py-2">
                           <Link
                             href={`/invoices/${l.invoiceId}`}
-                            className="font-mono text-xs font-medium text-brand-600 hover:underline"
+                            className="whitespace-nowrap font-mono text-xs font-medium text-brand-600 hover:underline"
                           >
                             {l.invoiceNumber}
                           </Link>
                         </td>
-                        <td className="px-3 py-2">
-                          <Link
-                            href={`/customers/${l.customerId}`}
-                            className="text-navy hover:underline"
-                          >
-                            {l.customerName}
-                          </Link>
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums text-navy/70">
-                          {formatQtySplit({ qty: l.qty, boxes: l.boxes, pieces: l.pieces })}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono tabular-nums text-navy/70">
-                          {l.returnedQty > 0 ? l.returnedQty.toLocaleString("en-US") : "—"}
-                        </td>
-                        <td className="px-3 py-2 text-right">
-                          {l.overridden && l.originalPrice != null && !isAboveListLine(l) ? (
-                            <span className="inline-flex items-center gap-1.5">
-                              <span className="strike text-xs">{fmt(l.originalPrice)}</span>
-                              <span className="money">{fmt(l.unitPrice)}</span>
-                            </span>
-                          ) : (
-                            <span className="money">{fmt(l.unitPrice)}</span>
-                          )}
-                        </td>
-                        <td className="money px-3 py-2 text-right text-ink-900">
-                          {fmt(l.lineTotal)}
-                        </td>
-                        {hasMargin && (
-                          <td className="money px-3 py-2 text-right text-ink-900">
-                            {l.margin != null ? fmt(l.margin) : "—"}
-                          </td>
-                        )}
                       </tr>
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollShadow>
               {salesLines.hasNextPage && (
                 <div className="mt-3 flex justify-center">
                   <button

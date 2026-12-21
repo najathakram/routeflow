@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   NotFoundException,
 } from "@nestjs/common";
+import { LINE_NAME_PRODUCT_SELECT, lineDisplayName } from "../invoices/invoice-line-name";
 import { Prisma } from "@prisma/client";
 import {
   deliveredSoFarForLine,
@@ -318,7 +319,7 @@ export async function assertDeliveriesFitStop(
       unitsPerBox: true,
       unitLabel: true,
       name: true,
-      product: { select: { name: true } },
+      product: { select: LINE_NAME_PRODUCT_SELECT },
       status: true,
       order: { select: { status: true } },
     },
@@ -363,7 +364,7 @@ export async function assertDeliveriesFitStop(
       // SA-151 review / SA-365 R4: driver-readable, not a bare orderItemId UUID (payment.tsx
       // surfaces this verbatim in a toast) — the product name, what's actually left, and what
       // already happened elsewhere, with the one actionable next step.
-      const label = item.product?.name ?? item.name ?? "This item";
+      const label = lineDisplayName(item) ?? "This item";
       throw new BadRequestException(
         notOrdered
           ? item.order?.status === "DRAFT"

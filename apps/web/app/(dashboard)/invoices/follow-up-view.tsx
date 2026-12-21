@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Button, cn, useToast } from "@routeflow/ui/web";
+import { Button, Skeleton, cn, useToast } from "@routeflow/ui/web";
 import { useInvoices, useSendInvoiceReminder, type Invoice } from "@/lib/api/invoices";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
 import { WriteButton } from "@/lib/read-only-gate";
@@ -11,13 +11,20 @@ import { useAuth } from "@/lib/auth-context";
 import { useFollowUpWorklist, useFreshLastContact } from "@/lib/api/follow-up";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import type { FollowUpRow } from "@routeflow/types/api/follow-up";
-import { CONTACT_NOT_RECORDED, isOwnEmailToday, recentContactLine } from "@/lib/recent-contact";
+import {
+  CONTACT_NOT_RECORDED,
+  isOwnEmailToday,
+  lastContactAgo,
+  recentContactLine,
+} from "@/lib/recent-contact";
 import { useRecentContactCtx } from "@/lib/recent-contact";
 import { invoiceStatusView, INVOICE_STATUS_TEXT_CLASS } from "@/lib/invoice-status-display";
 import { useTenantToday } from "@/lib/tenant-timezone";
+import { FollowUpHistory } from "./follow-up-history";
 import { FollowUpAnswer } from "./follow-up-answer";
 import { FollowUpLogContact } from "./follow-up-log-contact";
 import { FollowUpPromise, PromiseLine } from "./follow-up-promise";
+import { BringBackButton, CheckedLine, LaterLine, type OpenSheet } from "./follow-up-later";
 import { DisputeLine, FollowUpDispute } from "./follow-up-dispute";
 import { CollectorFilter, CollectorPicker } from "./follow-up-collector";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
@@ -46,6 +53,9 @@ interface Row {
   pendingAmount: number;
   promise: FollowUpRow["promise"];
   dispute: FollowUpRow["dispute"];
+  snooze: FollowUpRow["snooze"];
+  backToday: boolean;
+  lastReview: FollowUpRow["lastReview"];
   collectorUserId: string | null;
   lastContact: FollowUpRow["lastContact"];
   overdue: { label: string; className: string } | null;
@@ -56,6 +66,7 @@ const LENSES = [
   { key: "overdue", label: "Overdue", params: { isOverdue: true } },
   { key: "to-collect", label: "To collect", params: { toCollect: true } },
   { key: "promised", label: "Promised", params: {} },
+  { key: "later", label: "Later", params: {} },
   { key: "disputed", label: "Disputed", params: {} },
 ] as const;
 type LensKey = (typeof LENSES)[number]["key"];
@@ -187,19 +198,31 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
   // The Overdue, Promised and Disputed lenses all read the worklist (Promised / Disputed = the invoices held off Overdue).
   const isPromisedLens = lens.key === "promised";
   const isDisputedLens = lens.key === "disputed";
-  const isOverdueLens = lens.key === "overdue" || isPromisedLens || isDisputedLens;
+  const isLaterLens = lens.key === "later";
+  const isOverdueLens = lens.key === "overdue" || isPromisedLens || isDisputedLens || isLaterLens;
   // Answer, Promise and Dispute chase an invoice; a disputed one is not chased (no reminders) until it is resolved.
-  const canChase = isOverdueLens && !isDisputedLens;
+  const canChase = isOverdueLens && !isDisputedLens && !isLaterLens;
   const { user } = useAuth();
   // W-1351: Send reminder and Log contact are FINANCE calls; without FINANCE they are not offered (never a 403).
   const financeOk = !useDeniedGroups().includes("FINANCE");
   const userId = user?.id ?? "anon";
+  const contactCtx = useRecentContactCtx();
+  // W-1493 PR-5: the Last contact line (History opens from it) only on a row with a contact, and only with FINANCE (the read).
+  const history = (row: Row) =>
+    financeOk && row.lastContact ? (
+      <FollowUpHistory
+        customerId={row.customerId}
+        label={lastContactAgo(row.lastContact, contactCtx)}
+      />
+    ) : null;
   const tenantDay = useTenantToday();
   const [batch, setBatch] = React.useState(DEFAULT_BATCH);
   const [showAll, setShowAll] = React.useState(false);
   const [offset, setOffset] = React.useState(0);
   const [selected, setSelected] = React.useState<string[]>([]);
   const [paying, setPaying] = React.useState(false);
+  // The one open Review later / Not received sheet (the table and the phone list share it).
+  const openSheet = React.useRef<OpenSheet | null>(null);
 
   React.useEffect(() => setBatch(readBatch(userId)), [userId]);
 
@@ -209,6 +232,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
       ...(showAll ? { limit: WORKLIST_PAGE, offset } : { limit: batch }),
       ...(isPromisedLens ? { promised: true } : {}),
       ...(isDisputedLens ? { disputed: true } : {}),
+      ...(isLaterLens ? { snoozed: true } : {}),
       ...(filters.collector ? { collector: filters.collector } : {}),
     },
     isOverdueLens,
@@ -242,6 +266,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           pendingAmount: r.pendingAmount,
           promise: r.promise ?? null,
           dispute: r.dispute ?? null,
+          snooze: r.snooze ?? null,
+          backToday: r.backToday ?? false,
+          lastReview: r.lastReview ?? null,
           collectorUserId: r.collectorUserId ?? null,
           lastContact: r.lastContact ?? null,
           overdue: { label: view.label, className: INVOICE_STATUS_TEXT_CLASS[view.tone] },
@@ -262,6 +289,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
           pendingAmount: Number(inv.pendingAmount ?? 0),
           promise: null,
           dispute: (inv as { dispute?: FollowUpRow["dispute"] }).dispute ?? null,
+          snooze: null,
+          backToday: false,
+          lastReview: null,
           collectorUserId:
             (inv.customer as { collectionState?: { collectorUserId: string | null } } | undefined)
               ?.collectionState?.collectorUserId ?? null,
@@ -273,8 +303,11 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
         };
       });
   const isLoading = isOverdueLens ? worklist.isLoading : listed.isLoading;
+  const loadFailed = isOverdueLens ? worklist.isError : listed.isError;
+  const refetching = isOverdueLens ? worklist.isFetching : listed.isFetching;
+  const reload = () => void (isOverdueLens ? worklist.refetch() : listed.refetch());
   // The list API knows its total; the worklist pages by "has more" only (its count is not read).
-  const total = isOverdueLens ? null : (listed.data?.meta?.total ?? rows.length);
+  const total = isOverdueLens || !listed.data ? null : (listed.data.meta?.total ?? rows.length);
   const count = total === null ? "" : ` ${total}`;
   const hasMore = isOverdueLens
     ? (worklist.data?.hasMore ?? false)
@@ -328,7 +361,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
               setFilter("lens", l.key satisfies LensKey);
             }}
             className={cn(
-              "min-h-[44px] rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
+              "min-h-[44px] whitespace-nowrap rounded-full border px-3 py-1.5 text-sm font-medium transition-colors",
               lens.key === l.key
                 ? "border-brand-500 bg-brand-500 text-white"
                 : "border-surface-border bg-white text-navy hover:bg-surface-raised",
@@ -341,7 +374,11 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-navy">
         <div className="flex flex-wrap items-center gap-3">
-          <span className="font-semibold">{showAll ? `All${count}` : `Today's ${batch}`}</span>
+          {!(rows.length === 0 && loadFailed) && (
+            <span className="font-semibold">
+              {isLaterLens ? "Show" : showAll ? `All${count}` : `Today's ${batch}`}
+            </span>
+          )}
           {hasMore && !showAll && (
             <button type="button" className="underline" onClick={() => setShowAll(true)}>
               {`Show all${total === null ? "" : ` (${total})`}`}
@@ -374,7 +411,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                 setOffset(0);
               }}
             >
-              Back to today&apos;s batch
+              {isLaterLens ? "Show fewer" : "Back to today's batch"}
             </button>
           )}
           <select
@@ -395,9 +432,44 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
         </WriteButton>
       </div>
 
-      {!isLoading && rows.length === 0 ? (
+      {isLoading ? (
+        <ul
+          aria-label="Loading follow up"
+          className="divide-y divide-surface-border rounded border border-surface-border"
+        >
+          {Array.from({ length: 5 }, (_, i) => (
+            <li
+              key={i}
+              data-testid="follow-up-skeleton-row"
+              className="flex items-center justify-between gap-3 px-4 py-4"
+            >
+              <div className="space-y-2">
+                <Skeleton width={140} height={14} />
+                <Skeleton width={90} height={12} />
+              </div>
+              <Skeleton width={70} height={14} />
+            </li>
+          ))}
+        </ul>
+      ) : rows.length === 0 && loadFailed ? (
+        <div className="rounded-xl border border-danger/30 bg-danger/5 px-4 py-6 text-center text-sm text-danger">
+          <p>Couldn&apos;t load the follow up list.</p>
+          <Button variant="secondary" className="mt-3" loading={refetching} onClick={reload}>
+            Retry
+          </Button>
+        </div>
+      ) : rows.length === 0 ? (
         <p className="rounded border border-surface-border p-6 text-sm text-navy/70">
-          {isDisputedLens ? "No open disputes." : "Nothing to follow up here."}
+          {isDisputedLens
+            ? "No open disputes."
+            : isLaterLens
+              ? "Nothing is on hold."
+              : "Nothing to follow up here."}
+          {isLaterLens && (
+            <span className="mt-1 block">
+              To hold an invoice, choose Answer, then Review later.
+            </span>
+          )}
         </p>
       ) : (
         <>
@@ -427,6 +499,8 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                   </td>
                   <td>
                     <div>{row.customerName}</div>
+                    <LaterLine snooze={row.snooze} />
+                    <CheckedLine lastReview={row.lastReview} backToday={row.backToday} />
                     <CollectorPicker
                       customerId={row.customerId}
                       customerName={row.customerName}
@@ -447,6 +521,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     )}
                     <PromiseLine promise={row.promise} />
                     <DisputeLine dispute={row.dispute} />
+                    {history(row)}
                   </td>
                   <td className="space-x-2 text-right">
                     {financeOk && !isDisputedLens && !row.dispute && (
@@ -459,6 +534,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                     {financeOk && <LogContact row={row} />}
                     {canChase && (
                       <FollowUpAnswer
+                        openSheet={openSheet}
                         target={{
                           invoiceId: row.id,
                           invoiceNumber: row.invoiceNumber,
@@ -482,6 +558,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                         invoiceId={row.id}
                         invoiceNumber={row.invoiceNumber}
                       />
+                    )}
+                    {financeOk && isLaterLens && (
+                      <BringBackButton invoiceId={row.id} invoiceNumber={row.invoiceNumber} />
                     )}
                     {isDisputedLens && (
                       <FollowUpDispute
@@ -524,6 +603,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                   </div>
                 </div>
                 <DisputeLine dispute={row.dispute} />
+                <LaterLine snooze={row.snooze} />
+                <CheckedLine lastReview={row.lastReview} backToday={row.backToday} />
+                {history(row)}
                 <div className="mt-1">
                   <CollectorPicker
                     customerId={row.customerId}
@@ -545,6 +627,7 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                   {financeOk && <LogContact row={row} />}
                   {canChase && (
                     <FollowUpAnswer
+                      openSheet={openSheet}
                       target={{
                         invoiceId: row.id,
                         invoiceNumber: row.invoiceNumber,
@@ -568,6 +651,9 @@ export function FollowUpView({ onExit }: { onExit: () => void }) {
                       invoiceId={row.id}
                       invoiceNumber={row.invoiceNumber}
                     />
+                  )}
+                  {financeOk && isLaterLens && (
+                    <BringBackButton invoiceId={row.id} invoiceNumber={row.invoiceNumber} />
                   )}
                   {isDisputedLens && (
                     <FollowUpDispute

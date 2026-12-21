@@ -187,12 +187,12 @@ export function PriceEditRow({
             (isUpsell ? (
               // Upsell: green "+$X" instead of a struck-through "was" (which would
               // read as a discount). The base is hidden from the customer server-side.
-              <span className="font-medium text-emerald-600">
+              <span className="font-medium text-emerald-700">
                 Upsell +${(unitPrice - basePrice).toFixed(2)}
               </span>
             ) : (
-              <span className="text-navy/50">
-                was <span className="line-through">${basePrice.toFixed(2)}</span>
+              <span className="text-ink-500">
+                was <span className="strike">${basePrice.toFixed(2)}</span>
               </span>
             ))}
           <input
@@ -213,8 +213,8 @@ export function PriceEditRow({
             aria-describedby={reasonMissing ? reasonMessageId : undefined}
             className={
               reasonRequired && !overrideReason?.trim()
-                ? "min-w-0 flex-1 rounded border border-danger bg-danger-bg/30 px-2 py-1 max-lg:h-11 text-navy outline-none ring-1 ring-danger placeholder:text-danger/70"
-                : "min-w-0 flex-1 rounded border border-surface-border bg-white px-2 py-1 max-lg:h-11 text-navy outline-none placeholder:text-navy/40"
+                ? "min-w-40 flex-1 rounded border border-danger bg-danger-bg/30 px-2 py-1 max-lg:h-11 text-navy outline-none ring-1 ring-danger placeholder:text-danger/70"
+                : "min-w-40 flex-1 rounded border border-surface-border bg-white px-2 py-1 max-lg:h-11 text-navy outline-none placeholder:text-navy/40"
             }
           />
           {reasonMissing ? (

@@ -132,9 +132,17 @@ describe("OrderTemplatesService — buyer template reads drop lines the catalog 
     );
   });
 
-  it("a kept line's product keeps the staff shape { id, name, unit } and gains no visibility field", async () => {
+  it("a kept line's product keeps the staff shape { id, name, unit } plus the family names and gains no visibility field", async () => {
     const res = await service.findOneForUser("t1", user("CUSTOMER"));
-    expect(res.items[0].product).toEqual({ id: "ok1", name: "Widget ok1", unit: "each" });
+    expect(res.items[0].product).toEqual({
+      id: "ok1",
+      name: "Widget ok1",
+      unit: "each",
+      // W-2424: the family facts a buyer line needs to read "<Family> - <Variant>" (the parent's name only)
+      variantName: null,
+      parentProductId: null,
+      parent: null,
+    });
   });
 
   it("the buyer read loads the visibility facts the catalog rule needs; the staff read keeps its narrow select", async () => {

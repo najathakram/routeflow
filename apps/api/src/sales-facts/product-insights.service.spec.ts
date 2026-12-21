@@ -378,6 +378,26 @@ describe("ProductInsightsService (#2118)", () => {
       ).rejects.toBeInstanceOf(InvalidLineCursorError);
     });
 
+    it("W-1498: carries each line's discount from its stored discount and list price", async () => {
+      const base: any = inv(1);
+      base.items[0] = {
+        ...base.items[0],
+        discount: D(2),
+        subtotal: D(28),
+        originalPrice: D(36),
+        priceType: "PROMO",
+      };
+      prisma.invoice.findMany.mockResolvedValueOnce([base]);
+
+      const page = await service.getProductSalesPage("p1", {}, { costVisible: false });
+
+      const byId = Object.fromEntries(page.lines.map((l) => [l.lineId, l]));
+      // 1 box at 30 vs list 36 → 6 saving, plus the stored 2 off.
+      expect(byId["inv-1-line-1"].discount).toBe(8);
+      // Legacy row with no discount column read: sold at list.
+      expect(byId["inv-1-line-2"].discount).toBe(0);
+    });
+
     it("badges written-off lines and carries each line's credited amount and returned pieces", async () => {
       prisma.invoice.findMany.mockResolvedValueOnce([inv(1, { status: "WRITTEN_OFF" })]);
       prisma.creditNote.findMany.mockImplementation(async (args: any) => {
@@ -457,13 +477,94 @@ describe("ProductInsightsService (#2118)", () => {
       expect(rows[1]).toContain("'=HYPERLINK(1)");
       expect(rows.filter((r) => r.startsWith("2026-07-19,INV-1"))).toHaveLength(2);
       expect(rows[0]).toMatch(/,Qty \(pieces\),Qty as stored,Boxes,/);
-      expect(text).toContain("Rows total,,,,,24,,,,,,,60,,,,0,0");
+      expect(text).toContain("Rows total,,,,,24,,,,,,,60,,,,0,0,0");
       expect(text).toContain("Line gross,60");
       expect(text).toContain("Line net,60");
       // SA-289: the unattributed total sits beside the product net, never subtracted.
       expect(text).toContain("Unattributed credits (not subtracted),0");
       // SA-289: the export never claims the invoice's printed line order.
       expect(text).toContain("Not the invoice's printed line order.");
+    });
+
+    it("CSV header ends with Discount and no earlier column moved", async () => {
+      prisma.invoice.findMany.mockResolvedValue([inv(1)]);
+      const { csv } = await service.prepareCsvExport("p1", {
+        from: "2026-07-01",
+        to: "2026-07-31",
+      });
+      const header = (await collect(csv)).replace("\uFEFF", "").split("\r\n")[0].split(",");
+      expect(header[header.length - 1]).toBe("Discount");
+      expect(header.slice(-3, -1)).toEqual(["Credited", "Returned (pieces)"]);
+      expect(header.slice(0, 6)).toEqual([
+        "Date",
+        "Invoice",
+        "Written off",
+        "Order",
+        "Customer",
+        "Qty (pieces)",
+      ]);
+    });
+
+    it("discountGiven equals the CSV Discount footer and the sum of line discounts across two line pages (capped BOGO partial included)", async () => {
+      const bogo = {
+        id: "capped",
+        createdAt: new Date("2026-07-18T15:00:00Z"),
+        qty: D(8),
+        subtotal: D(15), // 2 boxes of 4 at 10, paid-basis capped: formula says 20
+        unitPrice: D(10),
+        originalPrice: null,
+        priceType: "STANDARD",
+        boxes: 2,
+        pieces: 0,
+        unitsPerBox: 4,
+        unitLabel: null,
+        discount: D(0),
+        promoFreeUnits: 0,
+      };
+      const promo = {
+        ...bogo,
+        id: "promo",
+        qty: D(12),
+        subtotal: D(30),
+        unitPrice: D(30),
+        originalPrice: D(36),
+        priceType: "PROMO",
+        boxes: 1,
+        pieces: 0,
+        unitsPerBox: 12,
+        promoFreeUnits: null,
+      };
+      const invA = inv(1, { items: [promo] });
+      const invB = inv(2, { items: [bogo] });
+      const range = { from: "2026-07-01", to: "2026-07-31" };
+
+      prisma.invoice.findMany.mockResolvedValueOnce([invA, invB]);
+      const first = await service.getProductSalesPage(
+        "p1",
+        { ...range, limit: 1 },
+        {
+          costVisible: false,
+        },
+      );
+      prisma.invoice.findMany.mockResolvedValueOnce([invB]);
+      const second = await service.getProductSalesPage(
+        "p1",
+        { ...range, limit: 1, cursor: first.nextCursor as string },
+        { costVisible: false },
+      );
+      prisma.invoice.findMany.mockResolvedValue([invA, invB]);
+      const sumRows = [...first.lines, ...second.lines].reduce((a, l) => a + l.discount, 0);
+      const summary = await service.getProductInsights("p1", range, { costVisible: false });
+      const { csv } = await service.prepareCsvExport("p1", range);
+      const text = await collect(csv);
+      const footer = text
+        .split("\r\n")
+        .find((r) => r.startsWith("Rows total"))!
+        .split(",");
+
+      expect(sumRows).toBe(11); // 5 (capped BOGO partial) + 6 (promotion)
+      expect(summary.totals.discountGiven).toBe(11);
+      expect(Number(footer[footer.length - 1])).toBe(11);
     });
 
     it("a line whose pieces are unknown: blank pieces and per-piece cells, stored qty and revenue kept, counted in the footer", async () => {
@@ -489,9 +590,11 @@ describe("ProductInsightsService (#2118)", () => {
 
       // Date,Invoice,Written off,Order,Customer,Qty (pieces),Qty as stored,Boxes,Loose pieces,
       // Pack at sale,Unit,Unit price,Line total,Per piece,…
-      expect(rows).toContain("2026-07-19,INV-1,,ORD-1,Acme Grocers,,3,,,12,,30,90,,,,0,0");
-      expect(rows).toContain("2026-07-19,INV-1,,ORD-1,Acme Grocers,12,12,1,0,12,,30,30,2.5,,,0,0");
-      expect(text).toContain("Rows total,,,,,12,,,,,,,120,,,,0,0"); // pieces 12, revenue 120
+      expect(rows).toContain("2026-07-19,INV-1,,ORD-1,Acme Grocers,,3,,,12,,30,90,,,,0,0,0");
+      expect(rows).toContain(
+        "2026-07-19,INV-1,,ORD-1,Acme Grocers,12,12,1,0,12,,30,30,2.5,,,0,0,0",
+      );
+      expect(text).toContain("Rows total,,,,,12,,,,,,,120,,,,0,0,0"); // pieces 12, revenue 120
       expect(text).toContain("Invoiced pieces,12");
       expect(text).toContain("Sale lines with unknown pieces (revenue only),1");
       expect(text).toContain("Line gross,120");

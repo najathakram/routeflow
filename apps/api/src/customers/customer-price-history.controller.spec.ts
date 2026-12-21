@@ -36,6 +36,7 @@ describe("CustomerPriceHistoryController", () => {
       limit: "40",
       compare: undefined,
       role: UserRole.TENANT_ADMIN,
+      costVisible: true,
     });
   });
 
@@ -66,6 +67,7 @@ describe("CustomerPriceHistoryController", () => {
     expect(service.getHistory).toHaveBeenCalledWith("c1", "p1", {
       limit: undefined,
       role: UserRole.OPERATOR,
+      costVisible: false, // no readable deny list on the stand-in prisma: hidden (fail closed)
       excludeOrderId: "o9",
     });
   });
@@ -106,13 +108,13 @@ describe("CustomerPriceHistoryController", () => {
       expect(prisma.user.findFirst).not.toHaveBeenCalled();
     });
 
-    it("without ?compare nothing is read and nothing is passed", async () => {
+    it("without ?compare no compare floor is passed (the cost rule's own read is separate)", async () => {
       const service = { getHistory: jest.fn().mockResolvedValue({ rows: [] }) };
       const prisma = userRow(["ORDERS", "FINANCE"]);
       const controller = new CustomerPriceHistoryController(service as any, prisma as any);
       await controller.getPriceHistory("c1", "p1", undefined, undefined, operator);
       expect(service.getHistory.mock.calls[0][2].deniedGroups).toBeUndefined();
-      expect(prisma.user.findFirst).not.toHaveBeenCalled();
+      expect(prisma.user.findFirst).toHaveBeenCalledTimes(1); // W-2210: the one costVisibleFor read
     });
 
     it("an OPERATOR whose user row is gone is denied every group (fails closed)", async () => {

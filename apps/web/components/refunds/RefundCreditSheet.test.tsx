@@ -204,7 +204,7 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
     [
       "REFUND_NOT_AVAILABLE",
       409,
-      /frozen, waiting for its payment to clear, void or expired\. Nothing was refunded\. The page now shows/,
+      /frozen, waiting for its payment to clear, void or expired\. Nothing was refunded\. Check the credit's status on this page/,
     ],
     [
       "IDEMPOTENCY_KEY_CONFLICT",
@@ -226,7 +226,7 @@ describe("RefundCreditSheet (SA-1552 PR3b)", () => {
       409,
       /A walk-in sale's credit can't be refunded in money\. Nothing was refunded\./,
     ],
-    ["REFUND_REQUEST_INVALID", 400, /Check the amount and the reference/],
+    ["REFUND_REQUEST_INVALID", 400, /Check the amount and the refund details/],
     ["REFUND_NOT_PERMITTED", 403, /Ask an admin\./],
     ["COUNTER_SALE_DAY_CLOSED", 409, /This day is closed, so this can't be refunded/],
   ])("%s says a plain sentence, never the server text", async (code, status, copy) => {

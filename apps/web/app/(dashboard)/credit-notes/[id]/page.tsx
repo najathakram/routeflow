@@ -35,6 +35,7 @@ import { DocumentLetterhead } from "@/components/DocumentLetterhead";
 import { EditCreditNoteModal } from "./_components/EditCreditNoteModal";
 import { VoidCreditNoteDialog } from "./_components/VoidCreditNoteDialog";
 import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
+import { CreditUseLines } from "@/components/credits/CreditUseLines";
 import { RefundLines } from "@/components/refunds/RefundLines";
 import { appliedMemoWords } from "@/lib/refund-line";
 import { useMayRefundMoney } from "@/lib/api/refunds";
@@ -510,7 +511,7 @@ export default function CreditNoteDetailPage() {
               </div>
               {cn.invoiceId && (
                 <div className="flex justify-between">
-                  <dt className="text-navy/70">Invoice</dt>
+                  <dt className="text-navy/70">Issued against</dt>
                   <dd>
                     <Link
                       href={`/invoices/${cn.invoiceId}`}
@@ -522,6 +523,12 @@ export default function CreditNoteDetailPage() {
                 </div>
               )}
             </dl>
+
+            {(cn.uses ?? []).length > 0 && (
+              <div className="mt-3 border-t border-surface-border pt-3">
+                <CreditUseLines lines={cn.uses} more={cn.usesMore} />
+              </div>
+            )}
 
             {(cn.refunds ?? []).length > 0 && (
               <div className="mt-3 border-t border-surface-border pt-3">

@@ -158,7 +158,7 @@ describe("T30: the brand values today (launch held, R-210 H1)", () => {
   it("the config reads the main host from the site overlay, the old host and the aliases", () => {
     const brand = brandJson();
     expect(cfg.hosts).toEqual({
-      origin: brand.site.origin,
+      origin: (brand.site ?? brand).origin, // no overlay since 2026-12-18: the top level
       oldOrigin: brand.oldOrigin,
       aliasOrigins: brand.aliasOrigins,
     });

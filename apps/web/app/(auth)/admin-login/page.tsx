@@ -6,6 +6,7 @@ import { Shield } from "lucide-react";
 import axios from "axios";
 import { BRAND } from "@routeflow/types/brand";
 import { isInShell } from "@/lib/in-shell";
+import { safeAdminReturnPath } from "@/lib/platform-admin/admin-return-path";
 
 // ─── Google Icon (inline SVG, no external requests) ───────────────────────────
 function GoogleIcon({ className }: { className?: string }) {
@@ -38,6 +39,11 @@ export default function AdminLoginPage() {
   const [showPassword, setShowPassword] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // The page the session ended on, read after mount (not via useSearchParams, so the form keeps prerendering).
+  const [returnTo, setReturnTo] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    setReturnTo(safeAdminReturnPath(new URLSearchParams(window.location.search).get("next")));
+  }, []);
 
   const apiUrl =
     process.env.NEXT_PUBLIC_API_URL?.replace(/\/api\/v1\/?$/, "") ??
@@ -98,7 +104,7 @@ export default function AdminLoginPage() {
 
       localStorage.setItem("superAdminToken", accessToken);
       localStorage.setItem("superAdminRefreshToken", refreshToken);
-      router.push("/admin/dashboard");
+      router.push(returnTo ?? "/admin/dashboard");
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
@@ -139,6 +145,14 @@ export default function AdminLoginPage() {
           }}
         >
           <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+            {returnTo && (
+              <div
+                role="status"
+                className="rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900 ring-1 ring-blue-200"
+              >
+                Your session ended. Sign in again to continue.
+              </div>
+            )}
             {error && (
               <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 ring-1 ring-red-200">
                 {error}
@@ -146,7 +160,7 @@ export default function AdminLoginPage() {
             )}
 
             <div className="flex flex-col gap-1">
-              <label htmlFor="username" className="text-sm font-medium text-[#355c7e]">
+              <label htmlFor="username" className="text-sm font-medium text-[#0f1b2d]">
                 Username
               </label>
               <input
@@ -156,12 +170,12 @@ export default function AdminLoginPage() {
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="Platform admin username"
                 autoComplete="username"
-                className="h-10 w-full rounded-lg border border-[#ffffffed] bg-[#ffffff73] px-3 text-sm text-[#152d51] placeholder:text-[#8fa3b6] focus:border-[#a8c4dd] focus:outline-none focus:ring-2 focus:ring-[#2c70b8]/30"
+                className="h-10 w-full rounded-lg border border-[#ffffffed] bg-[#ffffff73] px-3 text-sm text-[#152d51] placeholder:text-[#3b4f66] focus:border-[#a8c4dd] focus:outline-none focus:ring-2 focus:ring-[#2c70b8]/30"
               />
             </div>
 
             <div className="flex flex-col gap-1">
-              <label htmlFor="password" className="text-sm font-medium text-[#355c7e]">
+              <label htmlFor="password" className="text-sm font-medium text-[#0f1b2d]">
                 Password
               </label>
               <div className="relative">
@@ -172,13 +186,13 @@ export default function AdminLoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Password"
                   autoComplete="current-password"
-                  className="h-10 w-full rounded-lg border border-[#ffffffed] bg-[#ffffff73] px-3 pr-10 text-sm text-[#152d51] placeholder:text-[#8fa3b6] focus:border-[#a8c4dd] focus:outline-none focus:ring-2 focus:ring-[#2c70b8]/30"
+                  className="h-10 w-full rounded-lg border border-[#ffffffed] bg-[#ffffff73] px-3 pr-12 text-sm text-[#152d51] placeholder:text-[#3b4f66] focus:border-[#a8c4dd] focus:outline-none focus:ring-2 focus:ring-[#2c70b8]/30"
                 />
                 <button
                   type="button"
-                  tabIndex={-1}
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#688099] hover:text-[#152d51] transition-colors"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded text-[#3b4f66] hover:text-[#152d51] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f1b2d]"
                 >
                   {showPassword ? (
                     <svg

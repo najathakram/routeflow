@@ -22,6 +22,16 @@ export function useRealtimeUpdates() {
     const echoTimers = new Set<ReturnType<typeof setTimeout>>();
     const socket = connectSocket(token);
 
+    // The first connect is covered by the page's own loads; only a later one has missed events to catch up on.
+    let hasConnected = socket.connected;
+    const onConnect = () => {
+      // #1535: events missed while down are never replayed. One unfiltered invalidate refetches only the queries on
+      // screen (what TanStack does on reconnect), so no key list can fall out of step with the handlers below.
+      if (hasConnected) void qc.invalidateQueries();
+      hasConnected = true;
+    };
+    socket.on("connect", onConnect);
+
     socket.on("connect_error", (err) => {
       console.error("[WS] connect_error:", err.message);
       toast({
@@ -142,6 +152,7 @@ export function useRealtimeUpdates() {
 
     return () => {
       echoTimers.forEach(clearTimeout);
+      socket.off("connect", onConnect); // not a blanket off: socket.ts keeps its own connect listener
       socket.off("connect_error");
       socket.off("route.stop.completed");
       socket.off("order.created");

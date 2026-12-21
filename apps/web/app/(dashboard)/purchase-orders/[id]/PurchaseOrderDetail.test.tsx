@@ -6,6 +6,7 @@ import { fmtDate } from "@/lib/formatting";
 
 const setTitle = jest.fn();
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle }) }));
+jest.mock("./LandedCharges", () => ({ LandedCharges: () => null }));
 jest.mock("@routeflow/ui/web", () => {
   const actual = jest.requireActual("@routeflow/ui/web");
   return { ...actual, useToast: () => ({ toast }) };

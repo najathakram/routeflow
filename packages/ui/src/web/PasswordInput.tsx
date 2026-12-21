@@ -33,7 +33,7 @@ export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputPro
             id={inputId}
             type={visible ? "text" : "password"}
             className={cn(
-              "h-10 w-full rounded border border-field bg-white px-3 pr-10 text-sm text-navy placeholder:text-navy/70 transition-colors",
+              "h-10 w-full rounded border border-field bg-white px-3 pr-12 text-sm text-navy placeholder:text-navy/70 transition-colors",
               "focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent",
               error && "border-danger focus:ring-danger",
               props.disabled && "opacity-50 cursor-not-allowed bg-surface-raised",
@@ -47,9 +47,8 @@ export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputPro
           />
           <button
             type="button"
-            tabIndex={-1}
             onClick={() => setVisible((v) => !v)}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-navy/70 hover:text-navy transition-colors"
+            className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded text-navy/70 hover:text-navy transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
             aria-label={visible ? "Hide password" : "Show password"}
           >
             {visible ? (

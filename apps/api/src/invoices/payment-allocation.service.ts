@@ -143,6 +143,10 @@ export async function planPayment(
     unsent: owed
       .filter((r) => r.kind === "DELIVERED_NOT_INVOICED" && (!scope || scope.has(r.invoiceId)))
       .map((r) => ({ invoiceId: r.invoiceId, invoiceNumber: r.invoiceNumber, balance: r.balance })),
+    // W-1491 P3: other drafts of the customer (not post-delivery), from the same read; the match marks the customer
+    drafts: owed
+      .filter((r) => r.kind === "OTHER_DRAFT" && (!scope || scope.has(r.invoiceId)))
+      .map((r) => ({ invoiceId: r.invoiceId, invoiceNumber: r.invoiceNumber, balance: r.balance })),
     unconfirmed: listed.flatMap(({ id }) =>
       (extraOf.get(id)?.payments ?? [])
         .filter((p: any) => isBlockingPayment(p) && p.status !== CONFIRMED_STATUS)

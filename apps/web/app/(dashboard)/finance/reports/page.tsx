@@ -1707,6 +1707,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   const d = data as {
     revenue: number;
     cogs: number;
+    landedCostTrueUp?: number;
     grossProfit: number;
     operatingExpenses: number;
     badDebtExpense?: number;
@@ -1715,25 +1716,29 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   };
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-3 gap-4">
-        <div className="rounded-xl border border-surface-border bg-white p-4">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+        <div className="min-w-0 rounded-xl border border-surface-border bg-white p-4">
           <p className="text-xs text-navy/70 uppercase font-medium">Revenue</p>
-          <p className="text-2xl font-bold text-success mt-1">{fmt(d.revenue)}</p>
+          <p className="text-2xl font-bold tabular-nums xl:text-xl 2xl:text-2xl text-success mt-1">
+            {fmt(d.revenue)}
+          </p>
         </div>
-        <div className="rounded-xl border border-surface-border bg-white p-4">
+        <div className="min-w-0 rounded-xl border border-surface-border bg-white p-4">
           <p className="text-xs text-navy/70 uppercase font-medium">Operating Expenses</p>
-          <p className="text-2xl font-bold text-danger mt-1">{fmt(d.operatingExpenses)}</p>
+          <p className="text-2xl font-bold tabular-nums xl:text-xl 2xl:text-2xl text-danger mt-1">
+            {fmt(d.operatingExpenses)}
+          </p>
         </div>
         <div
           className={cn(
-            "rounded-xl border p-4",
+            "min-w-0 rounded-xl border p-4",
             d.netProfit >= 0 ? "border-success/30 bg-success-bg" : "border-danger/30 bg-danger-bg",
           )}
         >
           <p className="text-xs text-navy/70 uppercase font-medium">Net Profit</p>
           <p
             className={cn(
-              "text-2xl font-bold mt-1",
+              "text-2xl font-bold tabular-nums xl:text-xl 2xl:text-2xl mt-1",
               d.netProfit >= 0 ? "text-success" : "text-danger",
             )}
           >
@@ -1761,6 +1766,16 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
               <td className="px-4 py-2.5 pl-8 text-navy/70">Cost of Goods Sold</td>
               <td className="px-4 py-2.5 text-right text-navy">{fmt(d.cogs)}</td>
             </tr>
+            {d.landedCostTrueUp ? (
+              <tr>
+                <td className="px-4 py-2 pl-12 text-xs text-navy/60">
+                  Freight, duty and fees on goods already sold
+                </td>
+                <td className="px-4 py-2 text-right text-xs text-navy/60">
+                  of which {fmt(d.landedCostTrueUp)}
+                </td>
+              </tr>
+            ) : null}
             <tr className="bg-surface-raised/50">
               <td className="px-4 py-2.5 font-semibold text-navy">Gross Profit</td>
               <td className="px-4 py-2.5 text-right font-semibold text-navy">
@@ -1813,25 +1828,29 @@ function CashFlowReport({ from, to }: { from?: string; to?: string }) {
   if (!data) return null;
   const d = data as { totalIn: number; totalOut: number; netCashFlow: number };
   return (
-    <div className="grid grid-cols-3 gap-4">
-      <div className="rounded-xl border border-success/30 bg-success-bg p-4">
+    <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
+      <div className="min-w-0 rounded-xl border border-success/30 bg-success-bg p-4">
         <p className="text-xs text-navy/70 uppercase font-medium">Cash In</p>
-        <p className="text-2xl font-bold text-success mt-1">{fmt(d.totalIn)}</p>
+        <p className="text-2xl font-bold tabular-nums xl:text-xl 2xl:text-2xl text-success mt-1">
+          {fmt(d.totalIn)}
+        </p>
       </div>
-      <div className="rounded-xl border border-danger/30 bg-danger-bg p-4">
+      <div className="min-w-0 rounded-xl border border-danger/30 bg-danger-bg p-4">
         <p className="text-xs text-navy/70 uppercase font-medium">Cash Out</p>
-        <p className="text-2xl font-bold text-danger mt-1">{fmt(d.totalOut)}</p>
+        <p className="text-2xl font-bold tabular-nums xl:text-xl 2xl:text-2xl text-danger mt-1">
+          {fmt(d.totalOut)}
+        </p>
       </div>
       <div
         className={cn(
-          "rounded-xl border p-4",
+          "min-w-0 rounded-xl border p-4",
           d.netCashFlow >= 0 ? "border-brand-200 bg-brand-50" : "border-danger/30 bg-danger-bg",
         )}
       >
         <p className="text-xs text-navy/70 uppercase font-medium">Net Cash Flow</p>
         <p
           className={cn(
-            "text-2xl font-bold mt-1",
+            "text-2xl font-bold tabular-nums xl:text-xl 2xl:text-2xl mt-1",
             d.netCashFlow >= 0 ? "text-brand-600" : "text-danger",
           )}
         >
@@ -2283,15 +2302,20 @@ function FinanceReportsContent() {
   // W-2005: supplier money opens with Finance or Pricing (the route's rule), not Reports. Admins are never denied.
   const { denied } = useDeniedGroupsState();
   const apAgingOk = !(denied.includes("FINANCE") && denied.includes("PRICING"));
+  // W-2234: profit & loss is made of cost figures; the server refuses it without Pricing.
+  const plOk = !denied.includes("PRICING");
   const reportGroups = React.useMemo(
     () =>
       REPORT_GROUPS.map((g) => ({
         ...g,
         reports: g.reports.filter(
-          (r) => (fleet || r.id !== "sales-by-driver") && (apAgingOk || r.id !== "ap-aging"),
+          (r) =>
+            (fleet || r.id !== "sales-by-driver") &&
+            (apAgingOk || r.id !== "ap-aging") &&
+            (plOk || r.id !== "profit-loss"),
         ),
       })),
-    [fleet, apAgingOk],
+    [fleet, apAgingOk, plOk],
   );
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -2299,7 +2323,8 @@ function FinanceReportsContent() {
   // A fleet-off account that opens the Sales by Driver report by direct URL gets the default report.
   const activeReport =
     (!fleet && requestedReport === "sales-by-driver") ||
-    (!apAgingOk && requestedReport === "ap-aging")
+    (!apAgingOk && requestedReport === "ap-aging") ||
+    (!plOk && requestedReport === "profit-loss")
       ? "sales-by-customer"
       : requestedReport;
   React.useEffect(() => {

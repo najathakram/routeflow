@@ -27,6 +27,7 @@ import { revisionFieldsOf } from "./invoice-revisions";
 import { listRowFlags } from "./invoice-row-flags";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { resolvePendingMirror } from "./pending-mirror";
+import { onlinePaymentGroups } from "../payment-requests/online-payment-kind";
 
 /**
  * Moved verbatim out of `invoices.service.ts` (size ratchet, W-1898). `InvoicesService.findOne` is a
@@ -121,6 +122,11 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
   stampHandedOverBy(inv.order, user); // row 342: staff only (`invoiceDetailFor` drops `order` for a buyer)
   await iGate.stampOverrideNames(deps.prisma.forTenant(), inv.items, user); // row 510: staff only
   const db = deps.prisma.forTenant();
+  const payments = await withNsfFeeVisible(db, withNoLongerFits(inv).payments); // W-769: each row's derived noLongerFits flag; W-1903: its fee note's flag
+  const online = await onlinePaymentGroups(
+    db,
+    payments.map((p) => p.paymentGroupId),
+  );
   return invoiceDetailFor(user, {
     ...inv,
     discountTaxBase: discountModeOf(inv), // SA-1141 R7: the footers read the mode, never the clock
@@ -133,7 +139,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     items: withFamilyNames(
       invoiceLinesInOrder(await du.itemsWithDisplayUnits(db, inv, deps.entitlements)),
     ), // SA-1058; #2717 M3 + SA-827; the order reads the stored text, the family name composes after it
-    payments: await withNsfFeeVisible(db, withNoLongerFits(inv).payments), // W-769: each row's derived noLongerFits flag; W-1903: its fee note's flag
+    payments: payments.map((p) => ({ ...p, paidOnline: online.has(p.paymentGroupId ?? "") })), // W-2128: a settled card request wrote it
     routed: inv.order?.routeRunStopId != null, // W-1913 PR-B: read-only; the move dialog asks for a reason and hides from non-admins
     hideOriginalPrice: layout.hideOriginalPrice,
     hidePerPiece: layout.hidePerPiece,

@@ -2392,3 +2392,43 @@ describe("CreditNotesService — REG-B267 pin: numbering reservation", () => {
     expect(prisma.creditNote.create).not.toHaveBeenCalled();
   });
 });
+
+describe("CreditNotesService.findOneForUser: where the memo went (W-1473 U1)", () => {
+  const read = async (role: string) => {
+    const prisma = createMockPrisma();
+    prisma.creditNote.findUnique.mockResolvedValue({
+      id: "cn-1",
+      tenantId: "t-1",
+      customerId: "cust-1",
+      amount: 100,
+      amountUsed: 20,
+    });
+    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1" });
+    prisma.customerRefund.findMany.mockResolvedValue([]);
+    prisma.invoicePayment.findMany.mockResolvedValue([
+      {
+        id: "u-1",
+        creditNoteId: "cn-1",
+        invoiceId: "inv-9",
+        invoice: { invoiceNumber: "INV-9" },
+        amount: 20,
+        status: "PAID",
+        paidAt: new Date("2026-12-03T15:00:00Z"),
+      },
+    ]);
+    const service = Object.create(CreditNotesService.prototype) as CreditNotesService;
+    (service as any).prisma = prisma;
+    return service.findOneForUser("cn-1", { sub: "u1", role } as any) as Promise<any>;
+  };
+
+  it("a staff memo read lists the memo's uses; a CUSTOMER read has no uses key", async () => {
+    const staff = await read("OPERATOR");
+    expect(staff.uses).toEqual([
+      expect.objectContaining({ invoiceNumber: "INV-9", amount: 20, status: "LIVE" }),
+    ]);
+    expect(staff.usesMore).toBe(0);
+    const buyer = await read("CUSTOMER");
+    expect(buyer).not.toHaveProperty("uses");
+    expect(buyer).not.toHaveProperty("usesMore");
+  });
+});

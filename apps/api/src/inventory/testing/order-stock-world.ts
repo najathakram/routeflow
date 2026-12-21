@@ -227,6 +227,9 @@ export async function buildOrderStockWorld(label: string, specFile: string) {
     await prisma.orderItem.deleteMany(w).catch(swallow);
     await prisma.order.deleteMany(w).catch(swallow);
     await prisma.product.deleteMany(w).catch(swallow);
+    // W-2375: the tenant is wiped (customers too), so its collections rows go first (RESTRICT FKs).
+    await prisma.collectionEntry.deleteMany(w).catch(swallow);
+    await prisma.customerCollectionState.deleteMany(w).catch(swallow);
     await prisma.customer.deleteMany(w).catch(swallow);
     await prisma.auditLog.deleteMany(w).catch(swallow);
     await prisma.user.deleteMany(w).catch(swallow);

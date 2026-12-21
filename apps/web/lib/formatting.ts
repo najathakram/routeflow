@@ -61,6 +61,31 @@ export function fmtCalendarDate(d?: string | null): string {
   });
 }
 
+/**
+ * A stock movement's `effectiveAt` is either a day somebody chose (stored at exactly 00:00:00.000Z) or the
+ * real moment it happened. Same rule as the API's `collectedDayOf`: exact UTC midnight is a day, the rest a moment.
+ * Returns "UTC" for a chosen day, else undefined (the viewer's zone), for `timeZone:` in a caller's own format.
+ */
+export function dayStampZone(iso: string): "UTC" | undefined {
+  const dt = new Date(iso);
+  return !isNaN(dt.getTime()) && dt.getTime() % 86_400_000 === 0 ? "UTC" : undefined;
+}
+
+/** A movement's date: a chosen day as "Nov 1, 2026", a real moment with its local time. "\u2014" for null/invalid. */
+export function fmtMovementDate(iso?: string | null): string {
+  if (!iso) return "\u2014";
+  const dt = new Date(iso);
+  if (isNaN(dt.getTime())) return "\u2014";
+  if (dayStampZone(iso)) return fmtCalendarDate(iso);
+  return dt.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
 /** The time a report was read, in the viewer's locale ("Dec 12, 2026, 3:40 PM"). */
 export function asOfLabel(iso: string): string {
   return new Date(iso).toLocaleString(undefined, {

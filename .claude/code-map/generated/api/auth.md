@@ -35,7 +35,7 @@
 - `apps/api/src/auth/handoff/read-barrier.ts`: `withReadBarrier(real, parties)`
 - `apps/api/src/auth/handoff/staff-handoff.service.ts`: `STAFF_HANDOFF_ROLES`, `StaffHandoffService{mint(user, deviceId), exchange(code, deviceInfo)}`
 - `apps/api/src/auth/jwt-payload.interface.ts`: `interface JwtPayload`
-- `apps/api/src/auth/link-token-revocation.ts`: `revokeUserLinkTokens(db, userId)`, `revokeUserEmailChanges(db, userId)`, `revokeBuyerLinkTokens(db, buyerAccountId)`
+- `apps/api/src/auth/link-token-revocation.ts`: `revokeUserLinkTokens(db, userId)`, `revokeUserEmailChanges(db, userId)`, `revokeUserSessions(db, userId)`, `revokeBuyerLinkTokens(db, buyerAccountId)`
 - `apps/api/src/auth/login-eligibility.ts`: `interface LoginSubject`, `isSignInBlocked(subject, now)`, `isLoginEligible(subject, now)`
 - `apps/api/src/auth/login-throttle.config.ts`: `loginThrottleConfig(env)`, `resolveLoginThrottle()`, `__resetLoginThrottleCache()`
 - `apps/api/src/auth/oauth-account-link.ts`: `type OAuthProviderColumn`, `resolveBySubThenEmail(args)`, `casLinkProviderId(args)`
@@ -46,7 +46,7 @@
 - `apps/api/src/auth/permissions/operator-permissions-write.ts`: `NON_EDITABLE_PERMISSION_GROUPS`, `OperatorPermissionsWriter{read(userId), write(userId, body)}`
 - `apps/api/src/auth/permissions/operator-permissions.module.ts`: `OperatorPermissionsModule`
 - `apps/api/src/auth/permissions/operator-permissions.service.ts`: `PERMISSIONS_MODE`, `ALL_PERMISSION_GROUPS`, `interface PermissionPrincipal`, `interface EffectivePermissions`, `groupsFromDenied(denied)`, `OperatorPermissionsService{effective(user), mode(), hasAny(user, groups), mine(user)}`
-- `apps/api/src/auth/permissions/permission-discovery.ts`: `type Access`, `interface Handler`, `handlersIn(file, source)`, `allHandlers(srcRoot)`, `accessOf(h)`
+- `apps/api/src/auth/permissions/permission-discovery.ts`: `type Access`, `interface Handler`, `handlersIn(file, source)`, `allHandlers(srcRoot)`, `accessOf(h)`, `costReadsIn(file, source)`, `allCostReads(srcRoot)`
 - `apps/api/src/auth/permissions/permission-errors.ts`: `permissionDeniedException(groups)`, `permissionsVersionConflictException(currentVersion)`
 - `apps/api/src/auth/permissions/permission-map.pinned.ts`: `PERMISSION_MAP`
 - `apps/api/src/auth/permissions/permission.decorators.ts`: `PERMISSION_KEY`, `PERMISSION_ALL_KEY`, `PERMISSION_BASE_KEY`, `RequirePermission(...groups)`, `RequireAllPermissions(...groups)`, `PermissionBase(reason)`

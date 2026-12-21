@@ -188,7 +188,7 @@ describe("W-1470 PR2: a CUSTOMER keeps master's look (ruling 7210882888)", () =>
     renderWithProviders(<InvoiceDetailPage />);
     expect(screen.getByTestId("invoice-due-date").className).not.toMatch(/text-danger/);
     expect(screen.queryByTestId("whats-next-banner")).toBeNull();
-    expect(screen.getByTestId("customer-due-line")).toHaveTextContent(/^Due /);
+    expect(screen.getByTestId("customer-due-line")).toHaveTextContent(/Overdue · balance/);
   });
 
   it("stored OVERDUE the server no longer calls overdue: date and line still follow the stored word", () => {

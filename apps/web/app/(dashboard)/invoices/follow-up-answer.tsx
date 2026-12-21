@@ -1,18 +1,21 @@
 "use client";
 
 import * as React from "react";
-import { Button } from "@routeflow/ui/web";
+import { Button, useToast } from "@routeflow/ui/web";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
 import { useCustomerAdvanceHistory } from "@/lib/api/customers";
 import { useInvoicePayments } from "@/lib/api/invoices";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { WriteButton } from "@/lib/read-only-gate";
+import { useTenantToday } from "@/lib/tenant-timezone";
+import { AnchoredPopover } from "@/components/AnchoredPopover";
+import { FollowUpLaterSheet, type OpenSheet } from "./follow-up-later";
 
 /**
  * W-1490 PR-A2: the Answer menu on a Follow up row. Three money answers, each opening an existing flow and storing
  * nothing: Received and Partially received open the payment window on that invoice; Already recorded lists the
- * customer's payments and advances so staff can see the money is on file. (Not received, Disputed and Review later
- * write a state and wait for PR-B / PR-C.)
+ * customer's payments and advances so staff can see the money is on file. W-2355: Not received and Review later open
+ * a small sheet that stores the answer (never a money write).
  */
 export const MAX_MATCH_CANDIDATES = 20;
 
@@ -108,16 +111,49 @@ function MatchPanel({ target, onClose }: { target: AnswerTarget; onClose: () => 
   );
 }
 
-export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
+const ITEM = "text-navy"; // the shared menu item colour (the ghost variant's pale ink reads as disabled)
+
+export function FollowUpAnswer({
+  target,
+  openSheet,
+}: {
+  target: AnswerTarget;
+  openSheet: React.MutableRefObject<OpenSheet | null>;
+}) {
+  const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
-  const [mode, setMode] = React.useState<"pay" | "match" | null>(null);
-  const choose = (m: "pay" | "match") => {
+  const [mode, setMode] = React.useState<"pay" | "match" | "REVIEW_LATER" | "NOT_RECEIVED" | null>(
+    null,
+  );
+  const tenantDay = useTenantToday();
+  const buttonRef = React.useRef<HTMLButtonElement>(null);
+  // The shared popover reports why it closed: Escape puts focus back on the Answer button.
+  const closeMenu = React.useCallback((reason?: "escape" | "outside") => {
     setOpen(false);
+    if (reason === "escape") buttonRef.current?.focus();
+  }, []);
+  const choose = (m: NonNullable<typeof mode>) => {
+    setOpen(false);
+    const sheet = openSheet.current;
+    if (sheet?.hasNote()) {
+      toast({
+        title: `Save or cancel your note for ${sheet.invoiceNumber || "the open invoice"} first.`,
+        variant: "error",
+      });
+      sheet.focusNote();
+      return;
+    }
+    if (sheet) {
+      sheet.close();
+      // The closed sheet focuses its own Answer button; this row's goes first so a window that closes returns here.
+      buttonRef.current?.focus();
+    }
     setMode(m);
   };
   return (
     <div className="relative inline-block text-left">
       <Button
+        ref={buttonRef}
         variant="secondary"
         size="sm"
         aria-haspopup="menu"
@@ -127,21 +163,76 @@ export function FollowUpAnswer({ target }: { target: AnswerTarget }) {
       >
         Answer
       </Button>
-      {open && (
-        <div
+      {open && buttonRef.current && (
+        <AnchoredPopover
+          anchor={buttonRef.current}
+          onClose={closeMenu}
+          label={`Answer options for ${target.invoiceNumber ?? "invoice"}`}
           role="menu"
-          className="absolute right-0 z-10 mt-1 w-48 rounded border border-surface-border bg-white py-1 shadow-md"
+          width={192}
         >
-          <WriteButton variant="ghost" size="sm" role="menuitem" onClick={() => choose("pay")}>
+          <WriteButton
+            variant="ghost"
+            size="sm"
+            role="menuitem"
+            className={ITEM}
+            onClick={() => choose("pay")}
+          >
             Received
           </WriteButton>
-          <WriteButton variant="ghost" size="sm" role="menuitem" onClick={() => choose("pay")}>
+          <WriteButton
+            variant="ghost"
+            size="sm"
+            role="menuitem"
+            className={ITEM}
+            onClick={() => choose("pay")}
+          >
             Partially received
           </WriteButton>
-          <Button variant="ghost" size="sm" role="menuitem" onClick={() => choose("match")}>
+          <WriteButton
+            variant="ghost"
+            size="sm"
+            role="menuitem"
+            className={ITEM}
+            onClick={() => choose("NOT_RECEIVED")}
+          >
+            Not received
+          </WriteButton>
+          <Button
+            variant="ghost"
+            size="sm"
+            role="menuitem"
+            className={ITEM}
+            onClick={() => choose("match")}
+          >
             Already recorded
           </Button>
-        </div>
+          <hr className="my-1 border-surface-border" />
+          <WriteButton
+            variant="ghost"
+            size="sm"
+            role="menuitem"
+            className={ITEM}
+            onClick={() => choose("REVIEW_LATER")}
+          >
+            Review later
+          </WriteButton>
+        </AnchoredPopover>
+      )}
+      {(mode === "REVIEW_LATER" || mode === "NOT_RECEIVED") && (
+        <FollowUpLaterSheet
+          key={mode}
+          slot={openSheet}
+          invoiceId={target.invoiceId}
+          invoiceNumber={target.invoiceNumber}
+          outcome={mode}
+          tenantDay={tenantDay}
+          anchorRef={buttonRef}
+          onClose={() => {
+            setMode(null);
+            buttonRef.current?.focus();
+          }}
+        />
       )}
       {mode === "pay" && (
         <CustomerRecordPaymentModal

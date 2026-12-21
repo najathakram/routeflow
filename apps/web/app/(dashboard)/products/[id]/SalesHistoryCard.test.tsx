@@ -59,11 +59,40 @@ describe("SalesHistoryCard — money display", () => {
 
   it("formats 0 as $0.00 (Avg / piece chip)", () => {
     renderCard();
-    expect(screen.getByText("$0.00")).toBeInTheDocument();
+    expect(screen.getAllByText("$0.00").length).toBeGreaterThan(0); // Avg / piece, plus the Discounts chip at 0
   });
 
   it("formats -12.34 as -$12.34 (Margin chip)", () => {
     renderCard();
     expect(screen.getByText("-$12.34")).toBeInTheDocument();
+  });
+});
+
+describe("SalesHistoryCard — order and invoice cells (W-2469)", () => {
+  beforeEach(() => {
+    mockLines.mockReturnValue(
+      linesOf([
+        saleLine({
+          orderId: "o1",
+          orderNumber: "ORD-2026-0001",
+          invoiceId: "inv-1",
+          invoiceNumber: "INV-2026-0001",
+        }),
+      ]),
+    );
+  });
+
+  it("keeps the order and invoice numbers on one line", () => {
+    renderCard();
+    expect(screen.getByRole("link", { name: "ORD-2026-0001" })).toHaveClass("whitespace-nowrap");
+    expect(screen.getByRole("link", { name: "INV-2026-0001" })).toHaveClass("whitespace-nowrap");
+  });
+
+  it("pads the Order # header and cell on the left so the dashes do not read as one", () => {
+    renderCard();
+    const th = screen.getByRole("columnheader", { name: /Order\s#/ });
+    const td = screen.getByRole("link", { name: "ORD-2026-0001" }).closest("td");
+    expect(th).toHaveClass("pl-4");
+    expect(td).toHaveClass("pl-4");
   });
 });

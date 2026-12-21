@@ -17,6 +17,7 @@ import {
   Optional,
 } from "@nestjs/common";
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiQuery } from "@nestjs/swagger";
+import { Throttle } from "@nestjs/throttler";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { SuperAdminGuard } from "../tenant/super-admin.guard";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
@@ -41,6 +42,7 @@ import { SetMailWallDto } from "./dto/set-mail-wall.dto";
 import { UpdateTenantPlanDto } from "./dto/update-tenant-plan.dto";
 import { CreateTenantDto } from "./dto/create-tenant.dto";
 import { CreateTenantAdminDto } from "./dto/create-tenant-admin.dto";
+import { ResetAdminPasswordDto } from "./dto/reset-admin-password.dto";
 import { ExtendTrialDto } from "./dto/extend-trial.dto";
 import { ActivateSubscriptionDto } from "./dto/activate-subscription.dto";
 import { UpdateTenantConfigDto } from "./dto/update-tenant-config.dto";
@@ -348,9 +350,15 @@ export class PlatformAdminController {
 
   @Post("tenants/:id/reset-admin-password")
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: "Reset the TENANT_ADMIN password and force change on next login" })
-  resetAdminPassword(@Param("id") id: string, @CurrentUser() admin: JwtPayload) {
-    return this.svc.resetTenantAdminPassword(id, admin.sub);
+  // 5 resets per 15 minutes: each one ends the admin's sessions and mails a link.
+  @Throttle({ default: { ttl: 900_000, limit: 5 } })
+  @ApiOperation({ summary: "Reset a TENANT_ADMIN password and force change on next login" })
+  resetAdminPassword(
+    @Param("id") id: string,
+    @CurrentUser() admin: JwtPayload,
+    @Body() dto: ResetAdminPasswordDto,
+  ) {
+    return this.svc.resetTenantAdminPassword(id, admin.sub, dto?.userId);
   }
 
   @Get("tenants/:id/admin")

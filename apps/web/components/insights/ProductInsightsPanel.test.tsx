@@ -69,6 +69,7 @@ function payload(over: Partial<ProductInsightsResponse> = {}): ProductInsightsRe
       lineGross: 960,
       attributedCredits: 24,
       lineNet: 936,
+      discountGiven: 0,
       unattributedCredits: 7.5,
       invoices: 20,
       orders: 18,
@@ -155,6 +156,7 @@ const line = (over: Partial<ProductInsightSaleLine> = {}): ProductInsightSaleLin
   perPiece: 2,
   creditedAmount: 4,
   returnedQty: 0,
+  discount: 0,
   ...over,
 });
 

@@ -11,6 +11,7 @@
 // `onStateChange` and fold it into their own order create/update payload at SAVE time (see OrderInlineReturnsSection, the
 // thin wrapper both of those hosts mount). No client-side money math: every dollar figure rendered here comes verbatim from
 // the quote, and a quote is shown as current only while it is for exactly the lines on screen (useLiveReturnQuote).
+import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -257,7 +258,7 @@ export function InlineReturnSection({
           .map((li) => ({
             lineKey: crypto.randomUUID(),
             productId: li.productId as string,
-            productName: li.product?.name ?? li.name ?? "Unlisted item",
+            productName: orderLineName(li) ?? "Unlisted item",
             unit: li.product?.unit,
             unitsPerBox: li.unitsPerBox ?? li.product?.unitsPerBox ?? null,
             qtySold: li.qty,

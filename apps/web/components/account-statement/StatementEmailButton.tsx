@@ -9,7 +9,7 @@ import { STATEMENT_COPY, sentToLabel } from "@/lib/account-statement-display";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { useCustomerLastContact } from "@/lib/api/follow-up";
-import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 import { CONTACT_NOT_RECORDED, recentContactLine, useRecentContactCtx } from "@/lib/recent-contact";
 
 /**
@@ -61,12 +61,12 @@ export function StatementEmailButton({
     notRecorded?: true;
   } | null>(null);
   // W-1493 PR-4: without FINANCE there is no read at all (never a 403); the line sits above Send once a contact is inside 3 days.
-  const financeOk = !useDeniedGroups().includes("FINANCE");
+  // While permissions load nothing is read (the same rule as the A/P report); Send waits for the read so the warning is never skipped.
+  const { denied, pending } = useDeniedGroupsState();
+  const financeOk = !denied.includes("FINANCE") && !pending;
   const ctx = useRecentContactCtx();
-  const recent = recentContactLine(
-    useCustomerLastContact(customerId, financeOk && open).data ?? null,
-    ctx,
-  );
+  const lastContact = useCustomerLastContact(customerId, financeOk && open);
+  const recent = recentContactLine(lastContact.data ?? null, ctx);
   const [problem, setProblem] = React.useState<Problem>(null);
   const alive = React.useRef(true);
   React.useEffect(() => {
@@ -187,9 +187,9 @@ export function StatementEmailButton({
             size="sm"
             variant="primary"
             className="max-sm:min-h-11"
-            disabled={busy || !looksLikeAddress(address)}
+            disabled={busy || lastContact.isLoading || !looksLikeAddress(address)}
           >
-            {recent ? "Send anyway" : STATEMENT_COPY.send}
+            {recent ? STATEMENT_COPY.sendAnyway : STATEMENT_COPY.send}
           </Button>
         </form>
       ) : null}

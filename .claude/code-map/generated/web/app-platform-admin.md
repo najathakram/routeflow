@@ -26,6 +26,7 @@
 - `apps/web/app/(platform-admin)/admin/settings/AiUsageByBusinessCard.tsx`: `AiUsageByBusinessCard()`
 - `apps/web/app/(platform-admin)/admin/settings/MobileAppLinksCard.tsx`: `MobileAppLinksCard()`
 - `apps/web/app/(platform-admin)/admin/settings/page.tsx`: `AdminSettingsPage()`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/AdminPasswordReset.tsx`: `interface ResettableAdmin`, `type AdminReadStatus`, `AdminPasswordReset({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/BillingEventsList.tsx`: `billingEventText(e)`, `BillingEventsList({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/ReadinessCard.tsx`: `interface ReadinessTenant`, `type ReadinessAdmin`, `type AdminReadState`, `ReadinessCard({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/StaffRefundDialog.tsx`: `STAFF_REFUND_COPY`, `paymentAmountText(p)`, `type RefundBanner`, `StaffRefundDialog({…})`, `StaffRefundSection({…})`

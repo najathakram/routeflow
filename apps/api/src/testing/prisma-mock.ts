@@ -294,6 +294,7 @@ export function createMockPrisma(): MockPrisma {
     recurringInvoice: modelProxy(),
     recurringInvoiceItem: modelProxy(),
     buyerAccount: modelProxy(),
+    buyerPaymentRequest: modelProxy(),
     buyerRefreshToken: modelProxy(),
     buyerPasswordResetToken: modelProxy(),
     buyerEmailVerificationToken: modelProxy(),

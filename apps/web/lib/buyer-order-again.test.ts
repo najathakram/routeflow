@@ -77,3 +77,23 @@ describe("orderAgainCartLines folds same-product lines (B1409)", () => {
     expect(out[0].pieces).toBe(0);
   });
 });
+
+// W-2424: a variant line re-orders under "<Family> - <Variant>", a plain product under its own name.
+describe("orderAgainCartLines names (W-2424)", () => {
+  it("composes the family name for a variant and leaves a plain product alone", () => {
+    const out = orderAgainCartLines([
+      line({
+        productId: "v1",
+        product: {
+          name: "Mango",
+          variantName: "Mango",
+          parentProductId: "f1",
+          parent: { name: "Acme Pods" },
+          unit: "each",
+        },
+      }),
+      line({ productId: "p2" }),
+    ]);
+    expect(out.map((l) => l.name)).toEqual(["Acme Pods - Mango", "Widget"]);
+  });
+});

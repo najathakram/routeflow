@@ -18,12 +18,14 @@ import { StatementEmailButton } from "./StatementEmailButton";
 const mockPost = jest.fn();
 const mockGet = jest.fn();
 let mockDenied: string[] = [];
+let mockPending = false;
 jest.mock("@/lib/api-client", () => ({
   apiClient: { post: (...a: unknown[]) => mockPost(...a), get: (...a: unknown[]) => mockGet(...a) },
 }));
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
   useDeniedGroups: () => mockDenied,
+  useDeniedGroupsState: () => ({ denied: mockDenied, pending: mockPending }),
 }));
 
 const apiError = (code: string, message = "server text") =>
@@ -33,6 +35,7 @@ const apiError = (code: string, message = "server text") =>
 
 beforeEach(() => {
   mockDenied = [];
+  mockPending = false;
   mockGet.mockReset();
   mockGet.mockResolvedValue({ data: { rows: [], hasMore: false, lastContact: null } });
   mockPost.mockReset();
@@ -215,7 +218,11 @@ describe("the Email control", () => {
         plain(409, "Restore the customer first"),
         "This customer has been removed. Restore it first.",
       ],
-      ["E22 403", plain(403, "Forbidden resource"), "You don't have permission to do that."],
+      [
+        "E22 403",
+        plain(403, "Forbidden resource"),
+        "Your account can't do this. Ask whoever manages your account for access.",
+      ],
       [
         "E22 404",
         plain(404, "Customer not found"),
@@ -229,7 +236,7 @@ describe("the Email control", () => {
       [
         "E22 500",
         plain(500, "Internal server error"),
-        "Something went wrong on our side. Please try again.",
+        "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.",
       ],
       [
         "E23b an unknown plain 400 is never the server's words",
@@ -390,5 +397,32 @@ describe("W-1493 PR-4: the contacted-recently line and the unrecorded send", () 
       await screen.findByText("It wasn't recorded as a contact. No need to send it again."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("while permissions load there is no contact read, never a 403", async () => {
+    mockPending = true;
+    const user = userEvent.setup();
+    renderWithProviders(<StatementEmailButton customerId="c1" emailOnFile="ap@acme.example" />);
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    expect(mockGet).not.toHaveBeenCalledWith("/collections/contacts", expect.anything());
+  });
+
+  it("Send waits for the contact read, so a recent contact is never skipped past", async () => {
+    let finish: (v: unknown) => void = () => {};
+    mockGet.mockReturnValue(new Promise((r) => (finish = r)));
+    const user = userEvent.setup();
+    renderWithProviders(<StatementEmailButton customerId="c1" emailOnFile="ap@acme.example" />);
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await act(async () => finish(recently()));
+    expect(await screen.findByRole("button", { name: "Send anyway" })).toBeEnabled();
+  });
+
+  it("a failed contact read leaves Send ready", async () => {
+    mockGet.mockRejectedValue(new Error("boom"));
+    const user = userEvent.setup();
+    renderWithProviders(<StatementEmailButton customerId="c1" emailOnFile="ap@acme.example" />);
+    await user.click(screen.getByRole("button", { name: "Email" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
   });
 });

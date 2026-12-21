@@ -109,6 +109,16 @@ async function main() {
 
   // 4. Delete the candidates (only the rows meeting all criteria above).
   const ids = candidateRes.rows.map((r) => r.id);
+  // W-2375: a customer goes -> remove its collections entries and state first (RESTRICT FKs). `ids` is non-empty here
+  // (the empty case returned above), and both statements are scoped to the target tenant.
+  await client.query(
+    `DELETE FROM "CollectionEntry" WHERE "tenantId" = $1 AND "customerId" = ANY($2::text[])`,
+    [TARGET_TENANT_ID, ids],
+  );
+  await client.query(
+    `DELETE FROM "CustomerCollectionState" WHERE "tenantId" = $1 AND "customerId" = ANY($2::text[])`,
+    [TARGET_TENANT_ID, ids],
+  );
   // Parameterised deletion — one round-trip, no string interpolation.
   const placeholders = ids.map((_, i) => `$${i + 1}`).join(", ");
   const deleteRes = await client.query(`DELETE FROM "Customer" WHERE id IN (${placeholders})`, ids);

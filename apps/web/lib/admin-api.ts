@@ -1,4 +1,5 @@
 import axios from "axios";
+import { adminLoginUrl } from "@/lib/platform-admin/admin-return-path";
 
 const BASE_URL =
   typeof window !== "undefined"
@@ -85,7 +86,7 @@ superAdminClient.interceptors.response.use(
       if (typeof window !== "undefined") {
         localStorage.removeItem("superAdminToken");
         localStorage.removeItem("superAdminRefreshToken");
-        window.location.href = "/admin-login";
+        window.location.href = adminLoginUrl(window.location.pathname + window.location.search);
       }
       return Promise.reject(refreshError);
     } finally {

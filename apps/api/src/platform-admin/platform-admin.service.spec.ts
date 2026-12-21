@@ -99,7 +99,11 @@ describe("PlatformAdminService — audit provenance", () => {
     syncStripeSubscriptionPrice: jest.Mock;
     pushResolvedPriceToStripe: jest.Mock;
   };
-  let emailServiceMock: { send: jest.Mock; sendTenantWelcomeEmail: jest.Mock };
+  let emailServiceMock: {
+    send: jest.Mock;
+    sendTenantWelcomeEmail: jest.Mock;
+    sendSetPasswordEmail: jest.Mock;
+  };
   // #2439: named so the WEB_URL tests can point `urls.web` at a public host or localhost.
   let configMock: { get: jest.Mock };
   let tenantMirror: { upsert: jest.Mock };
@@ -228,6 +232,8 @@ describe("PlatformAdminService — audit provenance", () => {
       send: jest.fn().mockResolvedValue(undefined),
       // #2439: createTenant's welcome email.
       sendTenantWelcomeEmail: jest.fn().mockResolvedValue({ delivered: true, transport: "smtp" }),
+      // W-2442: the set-password link of the admin reset and of createTenantAdmin.
+      sendSetPasswordEmail: jest.fn().mockResolvedValue({ delivered: true, transport: "smtp" }),
     };
     billingServiceMock = {
       createCheckoutSession: jest.fn().mockRejectedValue(new Error("no stripe")),
@@ -337,7 +343,15 @@ describe("PlatformAdminService — audit provenance", () => {
       slug: "acme",
       class: "PRODUCTION",
     } as any);
-    prisma.user.findFirst.mockResolvedValue({ id: "adm1", username: "acme_admin" } as any);
+    const adminRow = {
+      id: "adm1",
+      username: "acme_admin",
+      role: "TENANT_ADMIN",
+      status: "ACTIVE",
+      deletedAt: null,
+    };
+    prisma.user.findFirst.mockResolvedValue(adminRow as any);
+    prisma.user.findUnique.mockResolvedValue(adminRow as any);
     prisma.user.update.mockResolvedValue({} as any);
     (prisma.$transaction as jest.Mock).mockClear();
 
@@ -354,6 +368,389 @@ describe("PlatformAdminService — audit provenance", () => {
     const sql = (prisma.$executeRaw as jest.Mock).mock.calls.map((c: unknown[]) => String(c[0]));
     expect(sql.some((s: string) => s.includes('UPDATE "UserEmailChange"'))).toBe(true);
     expect((prisma.$executeRaw as jest.Mock).mock.calls.at(-1)?.slice(1)).toEqual([["adm1"]]);
+  });
+
+  // W-2442: the super admin's reset of a business admin: one chooser, coded refusals, a locked re-check, sessions ended
+  // in the same transaction, the set-password link minted inside it and sent after the commit.
+  describe("resetTenantAdminPassword — W-2442", () => {
+    const row = (over: Record<string, unknown> = {}) => ({
+      id: "adm1",
+      username: "acme_admin",
+      email: "ada@acme.test",
+      role: "TENANT_ADMIN",
+      status: "ACTIVE",
+      tenantId: TENANT_ID,
+      deletedAt: null,
+      lastLoginAt: new Date("2026-12-01T00:00:00Z"),
+      createdAt: new Date("2026-10-01T00:00:00Z"),
+      ...over,
+    });
+    const codeOf = async (p: Promise<unknown>) => {
+      try {
+        await p;
+      } catch (e) {
+        const r = (e as { getResponse(): { code?: string } }).getResponse();
+        return { status: (e as { getStatus(): number }).getStatus(), code: r.code };
+      }
+      throw new Error("expected a refusal");
+    };
+    const raw = () =>
+      (prisma.$executeRaw as jest.Mock).mock.calls.map((c: unknown[]) =>
+        (c[0] as unknown as string[]).join("?"),
+      );
+    const arrange = (admin: Record<string, unknown> = row(), locked = admin) => {
+      prisma.tenant.findUnique.mockResolvedValue({
+        id: TENANT_ID,
+        slug: "acme",
+        name: "Acme Foods",
+      } as any);
+      prisma.user.findFirst.mockResolvedValue(admin as any);
+      prisma.user.findUnique.mockResolvedValue(locked as any);
+      prisma.user.update.mockResolvedValue({} as any);
+      (prisma.$transaction as jest.Mock).mockClear();
+      (prisma.$executeRaw as jest.Mock).mockClear();
+      prisma.user.update.mockClear();
+      prisma.passwordResetToken.create.mockClear();
+      prisma.passwordResetToken.updateMany.mockClear();
+      auditLog.mockClear();
+      emailServiceMock.sendSetPasswordEmail.mockClear();
+      emailServiceMock.sendSetPasswordEmail.mockResolvedValue({
+        delivered: true,
+        transport: "smtp",
+      });
+    };
+
+    it("mints, mails, masks and audits the address and username read under the lock, not the first read", async () => {
+      arrange(
+        row({ email: "old@acme.test", username: "old_name" }),
+        row({ email: "new@acme.test", username: "new_name" }),
+      );
+      const out = await service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID, "adm1");
+      const mail = emailServiceMock.sendSetPasswordEmail.mock.calls[0][0];
+      expect(mail).toMatchObject({ to: "new@acme.test", username: "new_name" });
+      expect(out).toMatchObject({ username: "new_name", emailTo: "n***@acme.test" });
+      expect(JSON.stringify(auditLog.mock.calls)).toContain("new_name");
+      expect(JSON.stringify(auditLog.mock.calls)).not.toContain("old_name");
+    });
+
+    it("a locked row with no role is refused too: nothing written, minted or mailed", async () => {
+      const { role: _drop, ...noRole } = row();
+      arrange(row(), noRole);
+      const out = await codeOf(service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID, "adm1"));
+      expect(out).toEqual({ status: 404, code: API_ERROR_CODES.TENANT_ADMIN_NOT_FOUND });
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.passwordResetToken.create).not.toHaveBeenCalled();
+      expect(emailServiceMock.sendSetPasswordEmail).not.toHaveBeenCalled();
+    });
+
+    it("a row that is no longer a TENANT_ADMIN under the lock gives 404 TENANT_ADMIN_NOT_FOUND and writes nothing", async () => {
+      arrange(row(), row({ role: "OPERATOR" }));
+      const out = await codeOf(service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID, "adm1"));
+      expect(out).toEqual({ status: 404, code: API_ERROR_CODES.TENANT_ADMIN_NOT_FOUND });
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(prisma.passwordResetToken.create).not.toHaveBeenCalled();
+      expect(emailServiceMock.sendSetPasswordEmail).not.toHaveBeenCalled();
+    });
+
+    it("a userId must be a non-deleted TENANT_ADMIN of THIS tenant, else 404 TENANT_ADMIN_NOT_FOUND and nothing is written", async () => {
+      arrange();
+      prisma.user.findFirst.mockResolvedValue(null);
+      const out = await codeOf(service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID, "u-other"));
+      expect(out).toEqual({ status: 404, code: API_ERROR_CODES.TENANT_ADMIN_NOT_FOUND });
+      expect(prisma.user.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { tenantId: TENANT_ID, role: "TENANT_ADMIN", deletedAt: null, id: "u-other" },
+        }),
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it("no admin at all is 404 NO_TENANT_ADMIN", async () => {
+      arrange();
+      prisma.user.findFirst.mockResolvedValue(null);
+      expect(await codeOf(service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID))).toEqual({
+        status: 404,
+        code: API_ERROR_CODES.NO_TENANT_ADMIN,
+      });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("a pending sign-up is 409 ADMIN_PENDING_SIGNUP; nothing is written", async () => {
+      // never signed in, still holds a live sign-up link
+      arrange(row({ status: "INACTIVE", lastLoginAt: null, createdAt: new Date("2026-12-01") }));
+      prisma.userEmailVerificationToken.count.mockResolvedValue(1);
+      prisma.refreshToken.count.mockResolvedValue(0);
+      expect(await codeOf(service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID))).toEqual({
+        status: 409,
+        code: API_ERROR_CODES.ADMIN_PENDING_SIGNUP,
+      });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it("a turned-off admin who once signed up is 409 ADMIN_NOT_ACTIVE, not pending", async () => {
+      arrange(row({ status: "INACTIVE" })); // lastLoginAt is set
+      prisma.userEmailVerificationToken.count.mockResolvedValue(1);
+      expect(await codeOf(service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID))).toEqual({
+        status: 409,
+        code: API_ERROR_CODES.ADMIN_NOT_ACTIVE,
+      });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it("a turned-off admin who never signed in but holds no live sign-up link is ADMIN_NOT_ACTIVE; SUSPENDED too", async () => {
+      for (const status of ["INACTIVE", "SUSPENDED"]) {
+        arrange(row({ status, lastLoginAt: null, createdAt: new Date("2026-12-01") }));
+        prisma.userEmailVerificationToken.count.mockResolvedValue(0);
+        prisma.refreshToken.count.mockResolvedValue(0);
+        expect((await codeOf(service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID))).code).toBe(
+          API_ERROR_CODES.ADMIN_NOT_ACTIVE,
+        );
+      }
+    });
+
+    it("an admin deactivated after the read is refused under the row lock: 409, no password written, no session ended", async () => {
+      arrange(row(), row({ status: "INACTIVE" }));
+      expect(await codeOf(service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID))).toEqual({
+        status: 409,
+        code: API_ERROR_CODES.ADMIN_NOT_ACTIVE,
+      });
+      expect(raw().some((q) => q.includes('FROM "User"') && q.includes("FOR UPDATE"))).toBe(true);
+      expect(raw().some((q) => q.includes("DELETE FROM"))).toBe(false);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(emailServiceMock.sendSetPasswordEmail).not.toHaveBeenCalled();
+      // a soft delete between the read and the lock is refused the same way
+      arrange(row(), row({ deletedAt: new Date() }));
+      expect((await codeOf(service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID))).code).toBe(
+        API_ERROR_CODES.ADMIN_NOT_ACTIVE,
+      );
+    });
+
+    it("the password is hashed before the transaction opens", async () => {
+      arrange();
+      const bcryptMod = jest.requireActual("bcrypt");
+      const hash = jest.spyOn(bcryptMod, "hash");
+      await service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID);
+      const tx = (prisma.$transaction as jest.Mock).mock.invocationCallOrder[0]!;
+      expect(hash.mock.invocationCallOrder[0]).toBeLessThan(tx);
+      hash.mockRestore();
+    });
+
+    it("clears the lockout, ends every session in the same transaction and puts the count on the audit row", async () => {
+      arrange();
+      (prisma.$executeRaw as jest.Mock).mockImplementation(async (q: TemplateStringsArray) =>
+        q.join("?").includes('DELETE FROM "RefreshToken"') ? 3 : 0,
+      );
+      const out = await service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID);
+      (prisma.$executeRaw as jest.Mock).mockResolvedValue(0);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "adm1" },
+          data: expect.objectContaining({
+            forcePasswordChange: true,
+            failedLoginAttempts: 0,
+            lockedUntil: null,
+          }),
+        }),
+      );
+      const sql = raw();
+      expect(sql.some((q) => q.includes('DELETE FROM "RefreshToken" WHERE "userId" ='))).toBe(true);
+      expect(sql.some((q) => q.includes('UPDATE "UserEmailChange"'))).toBe(true);
+      const meta = auditLog.mock.calls.at(-1)![0].meta;
+      expect(meta).toEqual({
+        platformAdmin: true,
+        username: "acme_admin",
+        userId: "adm1",
+        emailSent: true,
+        refreshTokensRevoked: 3,
+      });
+      expect(out.tempPassword).toMatch(/^[0-9A-F]{6}-[0-9A-F]{6}$/);
+      expect(JSON.stringify(meta)).not.toContain(out.tempPassword);
+      expect(JSON.stringify(meta)).not.toContain("acme.test");
+    });
+
+    it("burns live reset links even when there is no email, and sends nothing", async () => {
+      arrange(row({ email: "no-email+1@placeholder.local" }));
+      const out = await service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID);
+      expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { userId: "adm1", usedAt: null } }),
+      );
+      expect(prisma.passwordResetToken.create).not.toHaveBeenCalled();
+      expect(emailServiceMock.sendSetPasswordEmail).not.toHaveBeenCalled();
+      expect(out).toMatchObject({
+        emailSent: false,
+        emailTo: null,
+        emailSkippedReason: "no-email",
+        tempPassword: expect.any(String),
+      });
+      arrange(row({ email: "" }));
+      expect((await service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID)).emailSkippedReason).toBe(
+        "no-email",
+      );
+    });
+
+    it("delivered: the link is minted inside the transaction, sent as the reset wording, the address comes back masked", async () => {
+      arrange();
+      let inTx = false;
+      (prisma.$transaction as jest.Mock).mockImplementation(async (fn: any) => {
+        inTx = true;
+        try {
+          return await fn({ ...prisma });
+        } finally {
+          inTx = false;
+        }
+      });
+      let mintedInTx: boolean | null = null;
+      prisma.passwordResetToken.create.mockImplementation(async () => {
+        mintedInTx = inTx;
+        return {};
+      });
+      let sentInTx: boolean | null = null;
+      emailServiceMock.sendSetPasswordEmail.mockImplementation(async () => {
+        sentInTx = inTx;
+        return { delivered: true, transport: "smtp" };
+      });
+      const out = await service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID);
+      expect(mintedInTx).toBe(true);
+      expect(sentInTx).toBe(false);
+      expect(emailServiceMock.sendSetPasswordEmail).toHaveBeenCalledWith(
+        expect.objectContaining({
+          kind: "reset",
+          businessName: "Acme Foods",
+          tenantId: TENANT_ID,
+          to: "ada@acme.test",
+          username: "acme_admin",
+          expiryHours: 72,
+        }),
+      );
+      expect(out).toEqual({
+        userId: "adm1",
+        username: "acme_admin",
+        tempPassword: expect.stringMatching(/^[0-9A-F]{6}-[0-9A-F]{6}$/),
+        emailSent: true,
+        emailTo: "a***@acme.test",
+        emailSkippedReason: null,
+      });
+    });
+
+    it("held by the mail wall: emailSent false, 'held', the temporary password is still returned", async () => {
+      arrange();
+      emailServiceMock.sendSetPasswordEmail.mockResolvedValue({
+        delivered: false,
+        transport: "none",
+        holdCode: "MAIL_WALL_HELD",
+      });
+      const out = await service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID);
+      expect(out).toMatchObject({
+        emailSent: false,
+        emailSkippedReason: "held",
+        emailTo: "a***@acme.test",
+        tempPassword: expect.any(String),
+      });
+    });
+  });
+
+  // W-2442: one chooser for the reset, the Admin Account read and the support sign-in.
+  describe("tenant admin chooser — W-2442", () => {
+    const RANK: Record<string, number> = { ACTIVE: 0, INACTIVE: 1, SUSPENDED: 2 };
+    const roster = [
+      { id: "b", username: "b", status: "INACTIVE", createdAt: new Date("2026-01-01") },
+      { id: "d", username: "d", status: "ACTIVE", createdAt: new Date("2026-03-01") },
+      { id: "c", username: "c", status: "ACTIVE", createdAt: new Date("2026-02-01") },
+      { id: "a", username: "a", status: "ACTIVE", createdAt: new Date("2026-02-01") },
+    ].map((r) => ({
+      ...r,
+      email: `${r.id}@acme.test`,
+      role: "TENANT_ADMIN",
+      tenantId: TENANT_ID,
+      deletedAt: null,
+      lastLoginAt: new Date("2026-04-01"),
+      forcePasswordChange: false,
+      isAdmin: true,
+      canActAsDriver: false,
+    }));
+    // Postgres orders an enum by its declared order (ACTIVE, INACTIVE, SUSPENDED), then the keys named after it.
+    const sorted = (orderBy: Array<Record<string, "asc" | "desc">>) =>
+      [...roster].sort((x: any, y: any) => {
+        for (const o of orderBy) {
+          const [k] = Object.keys(o);
+          const a = k === "status" ? RANK[x[k!]] : x[k!];
+          const b = k === "status" ? RANK[y[k!]] : y[k!];
+          if (a < b) return -1;
+          if (a > b) return 1;
+        }
+        return 0;
+      });
+
+    it("reset, getTenantAdmin and impersonate pass the same orderBy and pick the same admin", async () => {
+      prisma.tenant.findUnique.mockResolvedValue({
+        id: TENANT_ID,
+        slug: "acme",
+        name: "Acme Foods",
+      } as any);
+      prisma.user.findFirst.mockImplementation(async (a: any) => sorted(a.orderBy)[0]);
+      prisma.user.findMany.mockImplementation(async (a: any) => sorted(a.orderBy));
+      prisma.user.findUnique.mockResolvedValue({ ...roster[3] } as any);
+      prisma.user.update.mockResolvedValue({} as any);
+
+      const read = await service.getTenantAdmin(TENANT_ID);
+      await service.impersonate(TENANT_ID, ADMIN_ID);
+      const out = await service.resetTenantAdminPassword(TENANT_ID, ADMIN_ID);
+
+      const orders = [...prisma.user.findMany.mock.calls, ...prisma.user.findFirst.mock.calls].map(
+        (c: any[]) => c[0].orderBy,
+      );
+      expect(orders).toHaveLength(3);
+      for (const o of orders)
+        expect(o).toEqual([{ status: "asc" }, { createdAt: "asc" }, { id: "asc" }]);
+      for (const c of [...prisma.user.findMany.mock.calls, ...prisma.user.findFirst.mock.calls]) {
+        expect((c as any[])[0].where).toMatchObject({
+          tenantId: TENANT_ID,
+          role: "TENANT_ADMIN",
+          deletedAt: null,
+        });
+      }
+      // ACTIVE first, then oldest, then id: "a" (same createdAt as "c", smaller id)
+      expect(read.admin?.id).toBe("a");
+      expect(out.userId).toBe("a");
+      expect(auditLog.mock.calls.map((c) => c[0].meta)).toEqual(
+        expect.arrayContaining([expect.objectContaining({ impersonatedUserId: "a" })]),
+      );
+      expect(read.admins.map((a) => a.id)).toEqual(["a", "c", "d", "b"]);
+      expect(read.admins.every((a) => a.pendingSignup === false)).toBe(true);
+    });
+
+    it("getTenantAdmin marks a pending sign-up on the admin and on its row in admins[]", async () => {
+      prisma.tenant.findUnique.mockResolvedValue({ id: TENANT_ID, slug: "acme" } as any);
+      const pending = {
+        ...roster[0]!,
+        lastLoginAt: null,
+        createdAt: new Date("2026-12-01"),
+        status: "INACTIVE",
+      };
+      prisma.user.findMany.mockResolvedValue([pending] as any);
+      prisma.userEmailVerificationToken.count.mockResolvedValue(1);
+      prisma.refreshToken.count.mockResolvedValue(0);
+      const read = await service.getTenantAdmin(TENANT_ID);
+      expect(read.admin?.pendingSignup).toBe(true);
+      expect(read.admins[0]!.pendingSignup).toBe(true);
+    });
+
+    it("getTenantAdmin with no admin answers admin null and an empty list", async () => {
+      prisma.tenant.findUnique.mockResolvedValue({ id: TENANT_ID, slug: "acme" } as any);
+      prisma.user.findMany.mockResolvedValue([]);
+      expect(await service.getTenantAdmin(TENANT_ID)).toEqual({ admin: null, admins: [] });
+    });
+
+    it("impersonate still requires an ACTIVE admin: when the first in order is not ACTIVE there is none", async () => {
+      prisma.tenant.findUnique.mockResolvedValue({ id: TENANT_ID, slug: "acme" } as any);
+      prisma.user.findFirst.mockResolvedValue({ ...roster[0] } as any); // INACTIVE sorts after every ACTIVE
+      await expect(service.impersonate(TENANT_ID, ADMIN_ID)).rejects.toMatchObject({
+        status: 404,
+      });
+    });
   });
 
   // F4: an admin-set READ_ONLY carries the reason `admin_set` (never null) so a later renewal can tell it from a
@@ -5440,10 +5837,10 @@ describe("PlatformAdminService — audit provenance", () => {
       );
       expect((prisma as any).driver.create).not.toHaveBeenCalled();
 
-      // B421 pinning: the admin-account welcome email carries a password — platform sender only.
-      expect(emailServiceMock.send).toHaveBeenCalledWith(
-        // W-1464: the welcome names the target business so the mail wall can hold it.
-        expect.objectContaining({ senderClass: "platform", tenantId: TENANT_ID }),
+      // B421 pinning: the admin-account mail goes through the platform sender (sendSetPasswordEmail is platform-only)
+      // and names the target business so the mail wall can hold it (W-1464).
+      expect(emailServiceMock.sendSetPasswordEmail).toHaveBeenCalledWith(
+        expect.objectContaining({ tenantId: TENANT_ID, kind: "invite" }),
       );
     });
   });
@@ -5473,16 +5870,79 @@ describe("PlatformAdminService — audit provenance", () => {
       );
 
     it("true only when the transport says it delivered", async () => {
-      emailServiceMock.send.mockResolvedValue({ delivered: true, transport: "resend" });
+      emailServiceMock.sendSetPasswordEmail.mockResolvedValue({
+        delivered: true,
+        transport: "resend",
+      });
       expect(await create()).toMatchObject({ emailSent: true, tempPassword: expect.any(String) });
     });
 
     it("false when the send is not delivered, and when it throws; the account is still created", async () => {
-      emailServiceMock.send.mockResolvedValue({ delivered: false, transport: "none" });
+      emailServiceMock.sendSetPasswordEmail.mockResolvedValue({
+        delivered: false,
+        transport: "none",
+      });
       expect(await create()).toMatchObject({ emailSent: false });
-      emailServiceMock.send.mockRejectedValue(new Error("smtp down"));
+      emailServiceMock.sendSetPasswordEmail.mockRejectedValue(new Error("smtp down"));
       expect(await create()).toMatchObject({ emailSent: false, tempPassword: expect.any(String) });
       expect(prisma.user.create).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("createTenantAdmin — the mail carries a set-password link, never a password (B855)", () => {
+    beforeEach(() => {
+      prisma.tenant.findUnique.mockResolvedValue({
+        class: "PRODUCTION",
+        id: TENANT_ID,
+        slug: "acme",
+        name: "Acme",
+      } as any);
+      prisma.user.findFirst.mockResolvedValue(null);
+      prisma.user.create.mockResolvedValue({
+        id: "admin-new",
+        username: "newadmin",
+        email: "newadmin@example.com",
+        status: "ACTIVE",
+        createdAt: new Date(),
+      } as any);
+    });
+
+    it("sends the invite link through the shared sender, and no password appears in any mail", async () => {
+      const out = await service.createTenantAdmin(
+        TENANT_ID,
+        { username: "newadmin", email: "newadmin@example.com", password: "Typed-Pass-9!" },
+        ADMIN_ID,
+      );
+      expect(emailServiceMock.send).not.toHaveBeenCalled();
+      expect(emailServiceMock.sendSetPasswordEmail).toHaveBeenCalledTimes(1);
+      const mail = emailServiceMock.sendSetPasswordEmail.mock.calls[0][0];
+      expect(mail).toMatchObject({
+        tenantId: TENANT_ID,
+        to: "newadmin@example.com",
+        username: "newadmin",
+        kind: "invite",
+      });
+      expect(mail).not.toHaveProperty("businessName");
+      expect(mail.setPasswordUrl).toMatch(/\/reset-password\?token=[0-9a-f]{64}$/);
+      expect(JSON.stringify(mail)).not.toContain("Typed-Pass-9!");
+      expect(out).toMatchObject({ emailSent: true });
+      expect(out).not.toHaveProperty("tempPassword");
+    });
+
+    it("an auto-generated password is returned on screen only, never in the mail", async () => {
+      const out = (await service.createTenantAdmin(
+        TENANT_ID,
+        { username: "newadmin", email: "newadmin@example.com" },
+        ADMIN_ID,
+      )) as { tempPassword: string };
+      expect(out.tempPassword).toEqual(expect.any(String));
+      const mail = emailServiceMock.sendSetPasswordEmail.mock.calls[0][0];
+      expect(JSON.stringify(mail)).not.toContain(out.tempPassword);
+      expect(prisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ forcePasswordChange: true }),
+        }),
+      );
     });
   });
 

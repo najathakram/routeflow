@@ -118,4 +118,24 @@ describe("readReturnItems (the returned items a counter receipt lists)", () => {
     ]);
     expect(findMany.mock.calls[0][0].where.returnId).toEqual({ in: ["r1"] });
   });
+
+  it("W-2424: a variant's returned line is named '<Family> - <Variant>'; a plain product keeps its name", async () => {
+    const { handle, findMany } = db([
+      item({
+        product: {
+          name: "Mango",
+          variantName: "Mango",
+          parentProductId: "fam1",
+          parent: { name: "Acme Pods" },
+        },
+      }),
+      item({ product: { name: "Acme Soda" } }),
+    ]);
+    const out = await readReturnItems("t1", handle, [{ id: "r1", status: "APPROVED" }]);
+    expect(out?.map((r) => r.name)).toEqual(["Acme Pods - Mango", "Acme Soda"]);
+    // the read asks for the family: one parent join, the parent's name only
+    expect(findMany.mock.calls[0][0].select.product).toEqual({
+      select: expect.objectContaining({ parent: { select: { name: true, tenantId: true } } }),
+    });
+  });
 });

@@ -330,3 +330,21 @@ describe("R49 / T49: a plan move needs a reason", () => {
     expect(screen.queryByLabelText("Why is this business moving?")).toBeNull();
   });
 });
+
+describe("#1544: an expired impersonation lands on the tenants list", () => {
+  afterEach(() => window.history.replaceState(null, "", "/"));
+
+  it("says Impersonation ended once and drops the flag from the address", async () => {
+    window.history.replaceState(null, "", "/admin/tenants?impersonation=expired");
+    render(<AdminTenantsPage />);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Impersonation ended");
+    expect(window.location.search).toBe("");
+  });
+
+  it("shows no notice on an ordinary visit", async () => {
+    render(<AdminTenantsPage />);
+    await screen.findByRole("checkbox", { name: "Select acme" });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});

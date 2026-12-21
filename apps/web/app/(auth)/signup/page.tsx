@@ -394,14 +394,13 @@ function SignupInner() {
               id="signup-password"
               type={showPassword ? "text" : "password"}
               autoComplete="new-password"
-              className="h-10 w-full rounded border border-surface-border bg-white px-3 pr-10 text-sm text-navy transition-colors focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+              className="h-10 w-full rounded border border-surface-border bg-white px-3 pr-12 text-sm text-navy transition-colors focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
               {...register("adminPassword")}
             />
             <button
               type="button"
               onClick={() => setShowPassword((v) => !v)}
-              className="absolute inset-y-0 right-0 flex items-center pr-3 text-navy/70 transition-colors hover:text-navy"
-              tabIndex={-1}
+              className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded text-navy/70 transition-colors hover:text-navy focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
               aria-label={showPassword ? "Hide password" : "Show password"}
             >
               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}

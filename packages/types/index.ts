@@ -179,6 +179,7 @@ export * from "./api/customers";
 export * from "./api/statement";
 export * from "./api/due-alert";
 export * from "./api/refund-history";
+export * from "./api/credit-use";
 export * from "./api/products";
 export * from "./api/stock-level";
 export * from "./api/product-prices-v2";

@@ -64,7 +64,7 @@ describe("SalesHistoryCard: returned, net and margin (T6, T10)", () => {
     const h = headers();
     const returnedCol = h.findIndex((x) => /Returned/.test(x));
     expect(returnedCol).toBeGreaterThan(-1);
-    expect(h.findIndex((x) => /^Qty/.test(x))).toBe(returnedCol - 1);
+    expect(h[returnedCol - 1]).toMatch(/Margin/);
     const row = screen.getByText("Acme Foods").closest("tr") as HTMLElement;
     expect(within(row).getAllByRole("cell")[returnedCol]).toHaveTextContent("3");
     expect(chip("Sold")).toHaveTextContent("10");
@@ -96,11 +96,12 @@ describe("SalesHistoryCard: returned, net and margin (T6, T10)", () => {
       ),
     );
     const h = headers();
-    expect(h[h.length - 1]).toMatch(/Margin/);
+    const marginCol = h.findIndex((x) => /Margin/.test(x));
+    expect(marginCol).toBe(h.findIndex((x) => /^Discount/.test(x)) + 1);
     const cells = within(screen.getByText("Acme Foods").closest("tr") as HTMLElement).getAllByRole(
       "cell",
     );
-    expect(cells[cells.length - 1]).toHaveTextContent("$13.00");
+    expect(cells[marginCol]).toHaveTextContent("$13.00");
   });
 
   it("T6: never sold (lifetime firstSaleAt null) shows the never-sold copy", () => {
@@ -250,5 +251,36 @@ describe("SalesHistoryCard: #h-sales (T11a)", () => {
     Element.prototype.scrollIntoView = scroll;
     renderCard();
     expect(scroll).not.toHaveBeenCalled();
+  });
+});
+
+describe("SalesHistoryCard: discounts (PDF row 33)", () => {
+  it("Discount column after Line Total shows the line's discount; chip Discounts shows the window total; dash at 0", () => {
+    mockInsights.mockReturnValue(insightsOf({ discountGiven: 7.5 }));
+    mockLines.mockReturnValue(linesOf([saleLine({ discount: 4 })]));
+    renderCard();
+    const col = headers().findIndex((x) => /^Discount$/.test(x));
+    expect(col).toBeGreaterThan(-1);
+    expect(headers()[col - 1]).toMatch(/Line Total/);
+    const row = screen.getByText("Acme Foods").closest("tr") as HTMLElement;
+    expect(within(row).getAllByRole("cell")[col]).toHaveTextContent("4.00");
+    expect(chip("Discounts")).toHaveTextContent("7.50");
+  });
+
+  it("a legacy STANDARD line with a lower originalPrice strikes the list price (showOriginalPrice rule)", () => {
+    mockLines.mockReturnValue(
+      linesOf([saleLine({ unitPrice: 10, originalPrice: 12, overridden: false, discount: 10 })]),
+    );
+    renderCard();
+    const row = screen.getByText("Acme Foods").closest("tr") as HTMLElement;
+    expect(row.querySelector(".strike")).toHaveTextContent("12.00");
+  });
+
+  it("a line sold at list shows a dash, not $0.00", () => {
+    mockLines.mockReturnValue(linesOf([saleLine({ discount: 0 })]));
+    renderCard();
+    const col = headers().findIndex((x) => /^Discount$/.test(x));
+    const row = screen.getByText("Acme Foods").closest("tr") as HTMLElement;
+    expect(within(row).getAllByRole("cell")[col]).toHaveTextContent("—");
   });
 });

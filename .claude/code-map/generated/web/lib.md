@@ -7,7 +7,7 @@
 - `apps/web/lib/admin-api.ts`: `superAdminClient`
 - `apps/web/lib/after-menu-closes.ts`: `afterMenuCloses(fn)`
 - `apps/web/lib/ai-paused.ts`: `aiResetDay(iso?)`
-- `apps/web/lib/api-client.ts`: `apiClient`, `registerPlanGateListener(fn)`
+- `apps/web/lib/api-client.ts`: `apiClient`, `isOperatorSurface()`, `registerPlanGateListener(fn)`
 - `apps/web/lib/app-route-paths.mjs`: `NEXT_HELPERS`, `assertNextHelpers(mods)`, `APP_DIR`, `listAppRoutes(appDir, readdir, readSource)`, `placeStays(routes)`
 - `apps/web/lib/ar-aging-rows.ts`: `interface ArAgingCustomerRow`, `agingCustomerRows(list?)`, `agingColumnLabel(c)`, `agingCaption(intervalDays)`, `deliveredLine(amount, count, fmt)`, `toCollectLookup(list?)`, `depositOverdueLine(summary, fmt)`
 - `apps/web/lib/armed-enter.ts`: `useArmedEnter(key)`
@@ -79,6 +79,7 @@
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
 - `apps/web/lib/credit-limit-copy.ts`: `CREDIT_REFUSED_PLACE_COPY`, `CREDIT_REFUSED_EDIT_COPY`, `creditRefusedSentence(action)`, `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
 - `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
+- `apps/web/lib/credit-use-line.ts`: `creditUseLineParts(l, zone)`, `creditUseLineText(l, zone)`, `earlierUsesText(more)`, `mayOpenInvoice(role, deniedGroups)`
 - `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
 - `apps/web/lib/customer-credit-limit.ts`: `isCreditLimitInput(raw)`, `creditLimitForSubmit(raw, mode, hadLimit)`
 - `apps/web/lib/customer-form-error-copy.ts`: `CUSTOMER_CODE_COPY`, `KNOWN_SERVER_SENTENCES`, `customerFormErrorCopy(err)`
@@ -119,11 +120,11 @@
 - `apps/web/lib/fetch-pdf-blob.ts`: `fetchPdfBlob(url, authClient)`
 - `apps/web/lib/form-errors.ts`: `countFieldErrors(errors)`, `fixFieldsTitle(n)`, `onInvalidFocus(errors, toast)`, `useInvalidFocus()`
 - `apps/web/lib/format.ts`: `formatMoney(value)`, `formatQty(value)`, `formatDate(value)`, `formatDateTime(value)`, `humanizeEnum(value)`
-- `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `asOfLabel(iso)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
+- `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `dayStampZone(iso)`, `fmtMovementDate(iso?)`, `asOfLabel(iso)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
 - `apps/web/lib/fulfilment-caps.ts`: `useFulfilmentCaps()`, `type FormFulfilPath`, `useStaffFulfilment()`, `useOrderStatusLabel()`, `isUnsetCapabilities(c)`
-- `apps/web/lib/generic-toast-copy.ts`: `PROMOTIONS_OFF_COPY`, `billHasPaymentsCopy(data)`, `LONG_TOAST_MS`, `codedToastCopy(err)`, `genericToastCopy(err, surfaceRefusal?)`
+- `apps/web/lib/generic-toast-copy.ts`: `PROMOTIONS_OFF_COPY`, `CODED_COPY`, `CODED_COPY_CODES`, `CONFLICT_COPY`, `billHasPaymentsCopy(data)`, `LONG_TOAST_MS`, `codedToastCopy(err)`, `genericToastCopy(err, surfaceRefusal?)`
 - `apps/web/lib/gmaps-export.ts`: `interface GmapsPoint`, `interface GmapsLeg`, `buildGoogleMapsLegs(points)`
 - `apps/web/lib/google-callback-destination.ts`: `buyerLandingDestination(linked, invite)`
 - `apps/web/lib/google-oauth.tsx`: `apiBaseUrl()`, `type GoogleStartResult`, `startGoogleSignIn(opts)`, `GoogleIcon({…})`
@@ -131,7 +132,7 @@
 - `apps/web/lib/handoff.ts`: `interface HandoffDeps`, `type HandoffOutcome`, `runHandoff(d)`
 - `apps/web/lib/handover-stamp.ts`: `interface HandOverSoldBy`, `interface HandOverStampSource`, `seesHandOverStamp(role)`, `handOverStampName(order)`, `handOverStampLine(order, timeZone?)`, `isHandedOver(order)`
 - `apps/web/lib/image-focal.ts`: `interface FocalPoint`, `CENTER_FOCAL`, `parseFocalPoint(urlOrKey)`, `focalToObjectPosition(focal)`, `objectPositionForUrl(urlOrKey)`
-- `apps/web/lib/impersonation.ts`: `interface ImpersonationState`, `getImpersonation()`, `setImpersonation(token, slug, username?, sourceTenantId?)`, `clearImpersonation()`, `exitImpersonationTarget()`, `exitImpersonation()`, `subscribeImpersonation(onChange)`
+- `apps/web/lib/impersonation.ts`: `isImpersonationExpiring()`, `interface ImpersonationState`, `getImpersonation()`, `setImpersonation(token, slug, username?, sourceTenantId?)`, `clearImpersonation()`, `exitImpersonationTarget()`, `exitImpersonation()`, `endImpersonationSession()`, `IMPERSONATION_EXPIRED_URL`, `expireImpersonation()`, `subscribeImpersonation(onChange)`
 - `apps/web/lib/import-job-copy.ts`: `IMPORT_FAMILY_PRICING_ON_COPY`, `IMPORT_FAMILY_TOO_MANY_ROWS_COPY`, `IMPORT_JOB_FALLBACK_COPY`, `IMPORT_LOST_CONTACT_COPY`, `IMPORT_REFUSAL_COPY`, `importRefusalCopy(code)`, `importJobErrorCopy(code)`
 - `apps/web/lib/import-skipped-columns-copy.ts`: `IMPORT_REQUIREMENT_NEXT_STEP`, `IMPORT_SKIPPED_COLUMNS_TOAST`, `interface SkippedColumnsNotice`, `skippedColumnsNotice(skipped, done)`
 - `apps/web/lib/in-shell.ts`: `SHELL_ATTR`, `SHELL_MARK_SCRIPT`, `isInShell()`
@@ -172,7 +173,7 @@
 - `apps/web/lib/local-fulfilment-guard.ts`: `interface LocalFulfilmentTarget`, `assertLocalFulfilmentTarget(t)`, `isLocalOnlyLane(env)`
 - `apps/web/lib/local-url.ts`: `isLocalUrl(url)`
 - `apps/web/lib/marketing-routes.ts`: `MARKETING_PAGE_PATHS`
-- `apps/web/lib/mutation-error-toast.ts`: `handleMutationError(error, mutation, toast, router, readOnlyState?)`
+- `apps/web/lib/mutation-error-toast.ts`: `HANDLED_CODES`, `handleMutationError(error, mutation, toast, router, readOnlyState?)`
 - `apps/web/lib/natural-date.ts`: `type DayOrder`, `interface NaturalDateOptions`, `parseNaturalDate(input, today, opts)`, `dayLabel(day, today)`, `weekdayShort(day)`, `relativeDaysLabel(day, today)`, `longDay(day)`, `monthYearLabel(key)`, `fullDayName(day)`, `looksLikeScanCode(text)`
 - `apps/web/lib/nav-shortcuts.ts`: `isEditableElement(el)`, `interface NavShortcutDeps`, `createNavShortcutHandler(deps)`
 - `apps/web/lib/open-invoice-status.ts`: `OPEN_INVOICE_STATUS_LIST`, `isOpenInvoiceStatus(status)`
@@ -195,7 +196,7 @@
 - `apps/web/lib/payment-allocation.ts`: `clampAllocationInput(raw, amountDue)`
 - `apps/web/lib/payment-changed-copy.ts`: `PAYMENT_CHANGED_COPY`, `paymentChangedCopy(err)`, `payEditCopy(err)`
 - `apps/web/lib/payment-due.ts`: `BILLING_HREF`, `shownTermsOf(view)`, `checkoutShownOf(selfPay)`, `type PaymentDueKind`, `interface PaymentDueCopy`, `paymentDueCopy(due, role)`, `formatChargeDate(iso, zone)`, `cardReminderCopy(due, role, zone)`, `cardReminderDismiss(due, role, now)`, `failedRenewalCopy(role, view?)`
-- `apps/web/lib/payment-methods.ts`: `type AnyPaymentMethod`, `{SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, BANK_DATE_LABEL, resolvePaymentMethods, paymentMethodChoices, newPaymentMethod, CHECK_NUMBER_MAX_LENGTH, CHECK_BANK_MAX_LENGTH, PaymentCheckFields, ResolvedPaymentMethods, SelectablePaymentMethod} from @routeflow/types`, `ALL_PAYMENT_METHODS`, `PAYMENT_METHOD_COLORS`, `paymentMethodLabel(method)`
+- `apps/web/lib/payment-methods.ts`: `type AnyPaymentMethod`, `{SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS, BANK_DATE_LABEL, resolvePaymentMethods, paymentMethodChoices, newPaymentMethod, CHECK_NUMBER_MAX_LENGTH, CHECK_BANK_MAX_LENGTH, PaymentCheckFields, ResolvedPaymentMethods, SelectablePaymentMethod} from @routeflow/types`, `ALL_PAYMENT_METHODS`, `PAYMENT_METHOD_COLORS`, `paymentMethodLabel(method)`, `paymentSourceLabel(method, paidOnline?)`
 - `apps/web/lib/payment-submit-key.ts`: `{PAYMENT_KEY_RESOLVED_COPY, PAYMENT_MAY_BE_RECORDED_COPY, PAYMENT_PHOTO_LATER_COPY, finishFoundPayment, forgetPaymentProof, paymentKeyRefusalCopy, paymentKeyScope, paymentMayBeRecordedCopy, rememberPaymentProof, sendWithPaymentKey, PaymentKeyHolder} from @routeflow/types/payment-submit-key`, `usePaymentSubmitKey(isOpen, scope)`
 - `apps/web/lib/pdf-worker.ts`: `pdfWorkerSrc()`
 - `apps/web/lib/plain-qty-text.ts`: `orderLineQtyText(line, word)`
@@ -217,7 +218,7 @@
 - `apps/web/lib/print-pdf-blob.ts`: `printPdfBlob(blob)`
 - `apps/web/lib/product-count-error.ts`: `COUNT_FRACTIONAL_PACK_COPY`, `countErrorText(err)`
 - `apps/web/lib/product-count.ts`: `interface CountUnitOption`, `COUNT_WHOLE_NUMBER_COPY`, `type CountMode`, `interface CountForm`, `interface CountLadderRow`, `countUnitOptions(product, ladder?)`, `formatStockQty(n)`, `baseWord(options)`, `stockWithWord(n, options)`, `countParts(form, options)`, `resultingStock(form, options, currentStock)`, `previewLines(form, options, currentStock)`, `rowProblem(option, text, options)`, `reasonHint(form)`, `noteHint(form)`, `belowZeroWarning(form, options, currentStock)`, `validateCount(form, options)`, `buildCountRequest(form, options)`, `todayISO(now)`
-- `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `orderLineName(line)`, `splitProductName(name)`
+- `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `orderLineName(line)`, `invoiceLineLabel(line)`, `splitProductName(name)`
 - `apps/web/lib/product-edit-unit.ts`: `packWordToSend(draftUnit, unitWhenEditStarted)`, `expectedPackFor(sent, opened)`
 - `apps/web/lib/product-family-cascade.ts`: `interface FamilyCascadePrompt`, `getFamilyCascadePrompt(err, action)`
 - `apps/web/lib/product-portal-visibility-ui.ts`: `interface PortalVisibilityRow`, `type PortalBadge`, `portalBadge(row)`, `HIDDEN_FROM_CUSTOMERS_LABEL`, `HIDDEN_FROM_CUSTOMERS_HELP`, `PORTAL_BADGE_LABEL`, `portalVisibleFilterParam(hiddenOnly)`, `canBulkSetPortalVisibility(role, selectedCount)`, `BULK_PORTAL_MAX`, `bulkPortalTooMany(selectedCount)`, `bulkPortalPayload(selected, portalVisible)`
@@ -235,7 +236,7 @@
 - `apps/web/lib/ready-for-pickup-copy.ts`: `readyForPickupCopy(done, customerName)`, `readyWhen(iso, timeZone?)`, `toldOnceCopy(done, customerName)`, `interface ReadyLine`, `type ReadyStage`, `readyStageOf(status)`, `readyLineCopy(record, stage, timeZone?)`
 - `apps/web/lib/reason-copy.ts`: `DELIVERY_REASON_CODE_VALUES`, `type DeliveryReasonCode`, `DELIVERY_FIX_LINK_VALUES`, `type DeliveryFixLink`, `interface DeliveryHealth`, `describeDeliveryReason(code)`, `describeDeliveryOutcome(code, count)`, `deliveryFixTarget(link)`, `describeRunFailure(lastError)`, `describeReturnReason(reason)`, `type ReturnReasonContext`, `returnReasonOptions(context)`, `describeSaveError(err)`, `SCAN_FAILED_COPY`, `RECORDS_FAILED_COPY`, `isAiCapRefusal(err)`, `scanPausedCopy(resetsAt?)`, `scanCapPausedCopy(err)`
 - `apps/web/lib/receivable-summary-total.ts`: `receivableSummaryBalanceTotal(rows)`, `receivableSummaryBreakdown(rows)`
-- `apps/web/lib/recent-contact.ts`: `DUPLICATE_OUTREACH_DAYS`, `CONTACT_NOT_RECORDED`, `useRecentContactCtx()`, `recentContactLine(last, ctx)`, `isOwnEmailToday(last, ctx)`
+- `apps/web/lib/recent-contact.ts`: `DUPLICATE_OUTREACH_DAYS`, `CONTACT_NOT_RECORDED`, `useRecentContactCtx()`, `recentContactLine(last, ctx)`, `lastContactAgo(last, ctx)`, `isOwnEmailToday(last, ctx)`
 - `apps/web/lib/refocus-scanner.ts`: `insideClosingDialog(el)`, `isTextEntryElement(el)`, `isTextEntryActive(doc)`, `scheduleScannerRefocus(ref, delaysMs, opts)`
 - `apps/web/lib/refund-line.ts`: `refundLineText(l, zone)`, `appliedMemoWords(paidOut, applied)`
 - `apps/web/lib/refund-slip.ts`: `interface RefundSlipProfile`, `interface RefundSlipLine`, `type RefundSlipPayout`, `interface RefundSlipModel`, `buildRefundSlip(input)`

@@ -91,6 +91,7 @@ export * from "./buyer-edit-line";
 export * from "./subscription-term";
 export * from "./payment-allocation";
 export * from "./line-margin";
+export * from "./line-discount";
 export * from "./invoice-line-groups";
 export * from "./receivables";
 export * from "./statement";

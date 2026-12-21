@@ -17,6 +17,7 @@ import {
 import type {
   ImportFamilyRowInfo,
   ImportFamilySummary,
+  ImportNote,
   ImportSkippedColumn,
   InventoryImportResult,
 } from "@routeflow/types";
@@ -64,13 +65,13 @@ import { ImportEntityType, InvoiceStatus, Prisma, UserRole } from "@prisma/clien
 import { pairExpenseDuplicates, type PlannedExpense } from "./expense-duplicate-pairing";
 import { importInventory, type InventoryImportOptions } from "./inventory-import";
 import {
-  PRICE_PACK_CHANGED_WARNING,
   isPackAnchoredPrice,
   packChangedSinceExport,
   splitReadOnlyColumns,
 } from "./product-export-round-trip";
 import { matchByKeys, matchByName, productsImportCatalog } from "./products-import-match";
 import * as ladder from "./import-price-ladder";
+import { applyBoxCost } from "./import-cost-per-box";
 import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { addressStateFields } from "../customers/address-state";
@@ -129,6 +130,8 @@ export interface ImportRowPlan {
   changes?: Record<string, { from: unknown; to: unknown }>;
   reason?: string;
   warnings?: string[];
+  /** W-2410: the same lines as `warnings`, typed; the web shows these when present. */
+  notes?: ImportNote[];
   /** SA-823: the family detail of a row that carried a Family cell. */
   family?: ImportFamilyRowInfo;
 }
@@ -150,7 +153,8 @@ import {
   readInvoiceMoney,
   resolveImportStatus,
 } from "./invoice-import-preconditions";
-import { packCostAbovePieceCount, withImportPackReading } from "./import-pack-reading";
+import { withImportPackReading } from "./import-pack-reading";
+import * as IN from "./import-notes";
 import { ensureWriteOffEvent } from "../invoices/invoice-write-off";
 import { IMPORT_OUT_OF_STEP_REASON, importSyncOutOfStep } from "../invoices/invoice-order-match";
 import { lockInvoiceRow } from "../invoices/invoice-send-guard";
@@ -440,10 +444,10 @@ export class ImportService {
     rowNumber: number;
     fileName?: string;
     dryRun: boolean;
-    warnings: string[];
+    sink: IN.NoteSink;
     label: string;
   }): Promise<Record<string, { from: unknown; to: unknown }>> {
-    const { customerId, values, existing, userId, rowNumber, fileName, dryRun, warnings, label } =
+    const { customerId, values, existing, userId, rowNumber, fileName, dryRun, sink, label } =
       params;
 
     const diff: Record<string, unknown> = {};
@@ -483,9 +487,9 @@ export class ImportService {
       const differs = !existingVal || new Date(existingVal).getTime() !== newDate.getTime();
       if (differs) compliance.tobaccoLicenseExpiry = newDate;
       if (newDate.getTime() < Date.now()) {
-        warnings.push(
-          `Row ${rowNumber} (${label}): tobacco licence expired ${newDate.toISOString().slice(0, 10)}`,
-        );
+        IN.addRowNotes(sink, rowNumber, label, [
+          IN.tobaccoExpiredNote(newDate.toISOString().slice(0, 10)),
+        ]);
       }
     }
 
@@ -545,9 +549,7 @@ export class ImportService {
         // (identity + other commercial fields, already committed above) still stands. Never
         // report a consent change that was not actually persisted.
         for (const { field } of consentChanges) delete planned[field];
-        warnings.push(
-          `Row ${rowNumber} (${label}): consent evidence could not be recorded — consent left unchanged`,
-        );
+        IN.addRowNotes(sink, rowNumber, label, [IN.consentNotRecordedNote]);
       }
     }
     return planned;
@@ -566,6 +568,7 @@ export class ImportService {
     rows: ImportRowPlan[];
     skippedRows: { row: number; label: string; reason: string }[];
     warnings: string[];
+    notes: ImportNote[];
     unknownColumns: string[];
     dryRun: boolean;
   }> {
@@ -590,7 +593,7 @@ export class ImportService {
     const errors: string[] = [];
     const rowPlans: ImportRowPlan[] = [];
     const skippedRows: { row: number; label: string; reason: string }[] = [];
-    const warnings: string[] = [];
+    const sink = IN.newNoteSink();
     // In-file claims, so a later row that resolves to the same customer is a "duplicate of row N"
     // in BOTH dryRun and a real run (a real run would otherwise name-match the customer an
     // earlier row just created, while the preview — which wrote nothing — planned two creates).
@@ -623,9 +626,7 @@ export class ImportService {
       }
       // SA-305 (1): a per-row warning for a cell that dropped its value without failing the row
       // (today, only an unmapped bare "Payment Terms" integer) — surfaced in both dryRun/real.
-      for (const w of parsedCommercial.warnings) {
-        warnings.push(`Row ${rowNumber} (${preliminaryLabel}): ${w.message}`);
-      }
+      IN.addRowNotes(sink, rowNumber, preliminaryLabel, parsedCommercial.notes);
 
       // Only import customer-type contacts (skip vendors etc.) — I4: record the skip so it's
       // visible in `rows`/`skippedRows`, not just the summary count.
@@ -962,7 +963,7 @@ export class ImportService {
             rowNumber,
             fileName: opts?.fileName,
             dryRun,
-            warnings,
+            sink,
             label: preliminaryLabel,
           });
 
@@ -985,15 +986,15 @@ export class ImportService {
             this.pushRowError(errors, `${name} (update)`, e);
           }
           if (contactDetailsWritten) {
-            const message = `commercial columns not saved (${reason}) — re-import this row to apply them`;
+            const note = IN.commercialNotSavedNote(reason);
             updated++;
-            warnings.push(`Row ${rowNumber} (${preliminaryLabel}): ${message}`);
+            IN.addRowNotes(sink, rowNumber, preliminaryLabel, [note]);
             rowPlans.push({
               row: rowNumber,
               label: preliminaryLabel,
               action: "update",
               changes: {},
-              warnings: [message],
+              ...IN.planNotes([note]),
             });
           } else {
             skipped++;
@@ -1127,7 +1128,7 @@ export class ImportService {
             rowNumber,
             fileName: opts?.fileName,
             dryRun,
-            warnings,
+            sink,
             label: preliminaryLabel,
           });
         } else {
@@ -1140,7 +1141,7 @@ export class ImportService {
             rowNumber,
             fileName: opts?.fileName,
             dryRun,
-            warnings,
+            sink,
             label: preliminaryLabel,
           });
         }
@@ -1160,15 +1161,15 @@ export class ImportService {
           const reason = e instanceof HttpException ? e.message : "import failed";
           if (e instanceof HttpException) errors.push(`${preliminaryLabel}: ${reason}`);
           else this.pushRowError(errors, name, e);
-          const message = `commercial columns not saved (${reason}) — re-import this row to apply them`;
+          const note = IN.commercialNotSavedNote(reason);
           created++;
-          warnings.push(`Row ${rowNumber} (${preliminaryLabel}): ${message}`);
+          IN.addRowNotes(sink, rowNumber, preliminaryLabel, [note]);
           rowPlans.push({
             row: rowNumber,
             label: preliminaryLabel,
             action: "create",
             changes: {},
-            warnings: [message],
+            ...IN.planNotes([note]),
           });
           continue;
         }
@@ -1202,7 +1203,8 @@ export class ImportService {
       unchanged,
       rows: rowPlans,
       skippedRows,
-      warnings,
+      warnings: sink.warnings,
+      notes: sink.notes,
       unknownColumns,
       dryRun,
     };
@@ -2578,6 +2580,7 @@ export class ImportService {
     rows: ImportRowPlan[];
     skippedRows: { row: number; label: string; reason: string }[];
     warnings: string[];
+    notes: ImportNote[];
     unknownColumns: string[];
     /** SA-1193: every header not imported because the tenant lacks what it needs (preview, apply and queued alike). */
     skippedColumns: ImportSkippedColumn[];
@@ -2652,8 +2655,9 @@ export class ImportService {
     const rowPlans: ImportRowPlan[] = [];
     const skippedRows: { row: number; label: string; reason: string }[] = [];
     // B1567 PR-3 (Q5-O2): the export's read-only columns are named once, never as unknown.
-    const { unknownColumns, readOnlyWarning } = splitReadOnlyColumns(resolved.unknownColumns);
-    const warnings: string[] = readOnlyWarning ? [readOnlyWarning] : [];
+    const { unknownColumns, readOnlyNote } = splitReadOnlyColumns(resolved.unknownColumns);
+    const sink = IN.newNoteSink();
+    if (readOnlyNote) IN.addNote(sink, readOnlyNote);
     const priceAnchored = isPackAnchoredPrice(resolved.byField.pricePerUnit);
     let packCostAbovePiece = 0;
 
@@ -2701,6 +2705,7 @@ export class ImportService {
         rows: [],
         skippedRows: [],
         warnings: [],
+        notes: [],
         unknownColumns,
         skippedColumns,
         dryRun: false,
@@ -2794,14 +2799,10 @@ export class ImportService {
           ? { deactivated: [], cleanupFailed: [] }
           : await this.familyImport.deactivateEmpty(famPlan);
         for (const d of cleanup.deactivated) {
-          warnings.push(
-            `Family "${d.name}" was created and then deactivated: none of its rows could be saved.`,
-          );
+          IN.addNote(sink, IN.familyDeactivatedNote(d.name));
         }
         for (const d of cleanup.cleanupFailed) {
-          warnings.push(
-            `Family "${d.name}" was created but could not be removed after none of its rows could be saved. Remove it in the product editor.`,
-          );
+          IN.addNote(sink, IN.familyNotRemovedNote(d.name));
         }
         if (famPlan.created.size > 0) anyWrite = true;
         summary = this.familyImport.summarize(rowPlans, familyRowNumbers, cleanup);
@@ -2859,7 +2860,7 @@ export class ImportService {
         }
 
         if (famCell.variantName && !famCell.family) {
-          warnings.push(`Row ${rowNumber} (${label}): Variant Name is ignored without a Family.`);
+          IN.addRowNotes(sink, rowNumber, label, [IN.variantNameIgnoredNote]);
         }
 
         const rowKeys = [
@@ -2949,8 +2950,10 @@ export class ImportService {
             });
           }
           // ── Update: diff only fields with a DEFINED, DIFFERING parsed value ──────────────────
+          const box = await applyBoxCost(parsed.values, { stored: existing.unitsPerBox }, skipRow);
+          if (box.refused) continue;
           const changes: Record<string, unknown> = {};
-          const rowWarnings: string[] = [];
+          const rowNotes: ImportNote[] = [];
           let packSkipReason: string | null = null;
           for (const field of Object.keys(parsed.values)) {
             const newVal = parsed.values[field];
@@ -2984,7 +2987,7 @@ export class ImportService {
               // name, so never PLAN a change it would override — warn on the cell instead.
               const current = typeof existing.category === "string" ? existing.category.trim() : "";
               if (current !== (newVal as string).trim()) {
-                rowWarnings.push("category is set by its regulated subcategory");
+                rowNotes.push(IN.categoryFromSubcategoryNote);
               }
               continue;
             }
@@ -3023,7 +3026,7 @@ export class ImportService {
             ) // R-1128: pack after this row
           ) {
             delete changes.pricePerUnit; // the price only; the row's other cells still apply
-            rowWarnings.push(PRICE_PACK_CHANGED_WARNING);
+            rowNotes.push(IN.pricePackChangedNote);
           }
           // SA-823: on a Family row the variant label (not the Item Name cell) is what the name becomes.
           if (fam || keep.keepName) delete changes.name;
@@ -3042,12 +3045,13 @@ export class ImportService {
             values: parsed.values,
             regroup,
             flagged: await this.productsService.unitsPricesFlagged?.(),
+            box,
           });
-          rowWarnings.push(...notes.warnings);
+          rowNotes.push(...notes.notes);
           if (notes.costAbove) packCostAbovePiece += 1;
 
-          for (const w of rowWarnings) warnings.push(`Row ${rowNumber} (${label}): ${w}`);
-          const withWarnings = rowWarnings.length > 0 ? { warnings: rowWarnings } : {};
+          IN.addRowNotes(sink, rowNumber, label, rowNotes);
+          const withWarnings = IN.planNotes(rowNotes);
           const withFamily = fam ? { family: fam.info } : {};
 
           if (Object.keys(changes).length === 0 && !regroup) {
@@ -3185,6 +3189,9 @@ export class ImportService {
           skipRow(nameViolation);
           continue;
         }
+        const family = () => ladder.familyRowOf(this.prisma, fam?.target.id, familyTiers);
+        const box = await applyBoxCost(parsed.values, { family }, skipRow);
+        if (box.refused) continue;
         const dto: Record<string, unknown> = {
           name: createName,
           unit: (parsed.values.unit as string | undefined) || "unit",
@@ -3207,16 +3214,17 @@ export class ImportService {
           familyId: fam ? fam.target.id : null,
           dto,
           families: familyTiers,
+          box,
         });
         if (createNotes.costAbove) packCostAbovePiece += 1;
         Object.assign(createdPlan, createNotes.inherited);
-        for (const w of createNotes.warnings) warnings.push(`Row ${rowNumber} (${label}): ${w}`);
+        IN.addRowNotes(sink, rowNumber, label, createNotes.notes);
         const createPlan: ImportRowPlan = {
           row: rowNumber,
           label: name || createName,
           action: "create",
           changes: createdPlan,
-          ...(createNotes.warnings.length > 0 ? { warnings: createNotes.warnings } : {}),
+          ...IN.planNotes(createNotes.notes),
           ...(fam ? { family: fam.info } : {}),
         };
         rowPlans.push(createPlan);
@@ -3273,7 +3281,9 @@ export class ImportService {
 
     // One bulk catalog-changed emission per file, never per row (SA-284 / cause-ruling.md §2.B).
     if (!dryRun && anyWrite) this.productsService.emitCatalogBulkChanged();
-    if (packCostAbovePiece > 0) warnings.unshift(packCostAbovePieceCount(packCostAbovePiece));
+    if (packCostAbovePiece > 0) {
+      IN.addNote(sink, IN.packCostAbovePieceCountNote(packCostAbovePiece), { first: true });
+    }
 
     return {
       imported: created,
@@ -3284,7 +3294,8 @@ export class ImportService {
       errors,
       rows: rowPlans,
       skippedRows,
-      warnings,
+      warnings: sink.warnings,
+      notes: sink.notes,
       unknownColumns,
       skippedColumns,
       dryRun,

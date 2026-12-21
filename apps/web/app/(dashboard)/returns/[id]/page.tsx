@@ -1,5 +1,6 @@
 "use client";
 
+import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
@@ -808,7 +809,7 @@ export default function ReturnDetailPage() {
                   {ret.items.map((item) => (
                     <tr key={item.id} className="hover:bg-surface-raised">
                       <td className="px-6 py-3 font-medium text-navy">
-                        {item.product?.name ?? item.productId}
+                        {orderLineName(item) ?? item.productId}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-center font-semibold text-navy">
                         {returnedItemQtyText(item)}

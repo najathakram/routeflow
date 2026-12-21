@@ -70,6 +70,11 @@ import { paymentRefusalCopy } from "@routeflow/types/payment-refusal-copy";
 export const PROMOTIONS_OFF_COPY =
   "Promotions are turned off for this business. Customers don't see them, and new orders don't use them. Past orders keep their promotion prices.";
 
+/** W-2427: the API's PO_BUSY_MESSAGE (cancel, a PO-linked bill); kept in step by hand, tested on both sides. */
+const PO_BUSY_SENTENCE =
+  "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
+const PO_BUSY_ONLY: Record<string, string> = { [PO_BUSY_SENTENCE]: PO_BUSY_SENTENCE };
+
 /** Daily-work refusals, by `body.code`. The sentences name the cause and the next step. */
 const CODE_COPY: Record<string, string> = {
   // Row 509: selling-restriction rule targets and edits (fixed copy; the guided cases are rendered in place).
@@ -117,8 +122,10 @@ const CODE_COPY: Record<string, string> = {
     "This item was already returned. Add a reason to confirm another return.",
   INLINE_RETURN_KEY_CONFLICT: "This return was already submitted. Refresh to see it.",
   INLINE_RETURN_KEY_TAKEN: "This return was already submitted. Refresh to see it.",
-  INLINE_RETURN_ORDER_CANCELLED: "That order is cancelled, so it can't take a return.",
-  INLINE_RETURN_ORDER_CUSTOMER_MISMATCH: "That order belongs to a different customer.",
+  INLINE_RETURN_ORDER_CANCELLED:
+    "That order is cancelled, so it can't take a return. Nothing was recorded. Pick another order for this credit.",
+  INLINE_RETURN_ORDER_CUSTOMER_MISMATCH:
+    "That order belongs to a different customer. Nothing was recorded. Pick one of this customer's orders.",
   UNIT_AWARE_LINE:
     "A line on this order is sold by a unit such as a case, so this action isn't available for it yet.",
   MERGE_PACK_MISMATCH:
@@ -155,7 +162,8 @@ const CODE_COPY: Record<string, string> = {
     "This order has delivered items, so it cannot be deleted. Record a return for the delivered goods instead.",
   ORDER_BILLING_CHANGED:
     "This order's billing changed while you were working on it. Refresh and try again.",
-  FULFIL_METHOD_NOT_OFFERED: "This business doesn't offer that way of fulfilling orders.",
+  FULFIL_METHOD_NOT_OFFERED:
+    "This business doesn't offer that way of fulfilling orders. Nothing was saved. Choose another fulfillment option.",
   ORDER_WITH_CARRIER_NO_CANCEL:
     "This order is already with the carrier. Use a return instead of cancelling.",
   ORDER_WITH_CARRIER_NO_REDUCE:
@@ -163,7 +171,7 @@ const CODE_COPY: Record<string, string> = {
   ORDER_WITH_CARRIER_NO_ADD:
     "This order is already with the carrier. Create a new order for the extra items.",
   INVOICE_WITH_CARRIER_NO_LINE_CHANGE:
-    "This order is already with the carrier, so its invoice lines and quantities can't change. Price, discount and notes still can.",
+    "This order is already with the carrier, so its invoice lines and quantities can't change. Price, discount and notes still can. Nothing was saved. Use New order for extra items, or Record return on the order for goods that come back.",
   [API_ERROR_CODES.ORDER_WITH_CARRIER_NO_CHANGE_REQUEST]: SHIPPED_ORDER_MESSAGE,
   // B1234 (D-O2-a): a staff edit of a delivered line of a partly delivered order; nothing was saved. The change-request
   // screen toasts its own sentence for the same code (mutation-error-toast HANDLED_CODES).
@@ -217,7 +225,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.OVERDUE_FILTER_TOO_BROAD]:
     "Too many invoices are overdue to list at once. Filter by customer, then try again.",
   [API_ERROR_CODES.REMINDER_NO_BALANCE_DUE]:
-    "This invoice has no balance due, so there is nothing to remind about.",
+    "This invoice has no balance due, so there is nothing to remind about. Nothing was sent. Refresh the page to see its payments.",
   [API_ERROR_CODES.REMINDER_OPENING_INVOICE]:
     "Opening balances imported from your old system can't be sent reminders here.",
   [API_ERROR_CODES.REMINDER_NOT_ISSUED]:
@@ -238,7 +246,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.LINE_PACK_UNDERIVABLE]:
     "This line has no pack size, so it can't be rolled to the next delivery. Set its pack size first.",
   [API_ERROR_CODES.STORED_LINE_PACK_UNREADABLE]:
-    "This line's pack size can't be read from the sale, so its total wasn't changed. To fix the amount, use a return or a credit note.",
+    "This line's pack size can't be read from the sale, so its total wasn't changed. Use a return or a credit note to fix the amount.",
   [API_ERROR_CODES.RECIPE_PACK_MISMATCH]:
     "The recipe's pack size differs from the line's pack size. Make them match, then try again.",
   [API_ERROR_CODES.COMPOSITION_CORRUPT]:
@@ -248,9 +256,9 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.UNIT_AWARE_LINE_UNVERIFIABLE]:
     "This invoice's lines couldn't be verified, so it can't be edited. Ask an admin.",
   [API_ERROR_CODES.CHANGE_REQUEST_SPLIT_MISMATCH]:
-    "This request's quantity and box count don't match, so it can't be applied: decline it.",
+    "This request's quantity and box count don't match, so it can't be applied. Choose Decline on the request.",
   [API_ERROR_CODES.CHANGE_REQUEST_PACK_CHANGED]:
-    "The pack size changed, so a change request was filed. Decline it and re-add the item to the next order.",
+    "The pack size changed since this request was filed, so it can't be approved. Nothing was changed. Choose Decline, then add the item to the next order again.",
   [API_ERROR_CODES.MERGE_ALREADY_DECIDED]:
     "This merge request was already decided by someone else. Refresh to see its status.",
   [API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY]:
@@ -305,7 +313,8 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.INVOICE_HAS_WRITE_OFF_HISTORY]:
     "This invoice has a bad-debt history, so it can't be deleted.",
   // SA-1050 rule 3 (draft copy, finished in the apple-write pass): the write-off refuses an invoice that owes nothing.
-  [API_ERROR_CODES.WRITE_OFF_NOTHING_DUE]: "This invoice has nothing left to write off.",
+  [API_ERROR_CODES.WRITE_OFF_NOTHING_DUE]:
+    "This invoice has nothing left to write off. Nothing was written off. Refresh the page to see its balance.",
   [API_ERROR_CODES.INVOICE_HAS_CASH_REFUND]:
     "Part of this invoice was refunded in cash. Issue a credit note for the rest instead of voiding.",
   [API_ERROR_CODES.ORDER_HAS_CASH_REFUND]:
@@ -334,14 +343,14 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.DAY_CLOSED_FOR_PAYMENT_DATE]: DAY_CLOSED_FOR_PAYMENT_DATE_COPY,
   // SA-1552 PR3b: paying a customer's credit out. Plain sentences; the lists reload under them.
   [API_ERROR_CODES.REFUND_CREDIT_CHANGED]:
-    "This credit changed while you were looking at it. Nothing was refunded. The amounts are refreshed. Please check them and try again.",
+    "This credit changed while you were looking at it. Nothing was refunded. The amounts are refreshed. Check them and try again.",
   [API_ERROR_CODES.REFUND_NOT_AVAILABLE]:
-    "This credit can't be refunded: it is frozen, waiting for its payment to clear, void or expired. Nothing was refunded. The page now shows where it stands.",
+    "This credit can't be refunded: it is frozen, waiting for its payment to clear, void or expired. Nothing was refunded. Check the credit's status on this page.",
   [API_ERROR_CODES.REFUND_REGISTER_UNKNOWN]: "That cash drawer isn't set up. Nothing was refunded.",
   [API_ERROR_CODES.REFUND_NOT_PERMITTED]:
     "You don't have permission to refund a customer's credit. Ask an admin.",
   [API_ERROR_CODES.REFUND_REQUEST_INVALID]:
-    "Check the amount and the reference, then try again. Nothing was refunded.",
+    "Nothing was refunded. Check the amount and the refund details, then try again.",
   // W-1474 R4w: a check's number IS its reference; the payment forms hide Reference for Check, so this is the safety net.
   [API_ERROR_CODES.CHECK_REFERENCE_MISMATCH]:
     "For a check, the check number is the reference. Leave the reference empty or make it the same as the check number.",
@@ -414,6 +423,17 @@ const CODE_COPY: Record<string, string> = {
     "The credit this payment left was used on too many invoices to undo in one step. Remove it from some of those invoices first.",
   [API_ERROR_CODES.ADVANCE_BALANCE_CHANGED]:
     "The customer's credit changed while you were working. Refresh the page and try again.",
+  // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
+  [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
+    "A contact was just logged for this customer. Refresh the page and merge again.",
+  // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
+  [API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED]:
+    "This invoice's balance changed while you were working. The page was refreshed. Check it, then try again.",
+  // W-1491 P3: Apply advance refused whole; the amount no longer fits the invoice, or the invoice is in dispute.
+  [API_ERROR_CODES.ADVANCE_APPLY_SHORT]:
+    "This invoice has less left to pay than this amount, so nothing was applied. Lower the amount or pick another invoice.",
+  [API_ERROR_CODES.MATCH_INVOICE_DISPUTED]:
+    "This invoice is in dispute, so nothing was applied. Pick another invoice, or resolve it under Invoices > Follow up > Disputed.",
   [API_ERROR_CODES.WALLET_LOCK_BUSY]:
     "Another change to this customer's credit is in progress. Try again in a moment.",
   // SA-832 / 453: a subscribe / checkout on a workspace a payment may not reinstate. Fixed sentence, no cause named.
@@ -443,24 +463,35 @@ const KNOWN_REFUSAL_SENTENCES: Record<string, string> = {
     "This invoice came from an order, so it can't be duplicated. Create a new invoice or issue a credit note instead.",
 };
 
+/** W-2410: CODE_COPY as the coverage test reads it (read-only; the sentences stay here, one per code). */
+export const CODED_COPY: Readonly<Record<string, string>> = CODE_COPY;
+export const CODED_COPY_CODES: readonly string[] = Object.keys(CODE_COPY).sort();
+
 const PLAN_COPY = "This isn't included in your current plan.";
 // SA-776: the owner's sentence, verbatim (shared with mobile); the reason line needs the subscription read.
 const READ_ONLY_COPY = READ_ONLY_SENTENCE;
-const GENERIC_COPY = "Something went wrong. Please try again.";
+// W-2410 (message standard, .claude/MESSAGE-STANDARD.md): the fallback for a refusal with no code says what happened,
+// whether it was saved, and what to do. A single store has no separate admin, so the 403 does not name one.
+const GENERIC_COPY =
+  "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.";
+
+/** The fallback for a 409 with no code (exported so a test can point at it instead of a copy of the words). */
+export const CONFLICT_COPY =
+  "This wasn't saved because it clashes with something that already exists or is in use. Check it, then save again.";
 
 function statusCopy(status: number, refusal?: string): string {
   // A surface may say what to fix for an UNCODED refusal (400 / 409 / 422); every other status keeps its own sentence.
   if (refusal && (status === 400 || status === 409 || status === 422)) return refusal;
   if (status === 400 || status === 422)
-    return "Some details aren't valid. Check what you entered and try again.";
+    return "This didn't go through. Check what you entered, then try again.";
   if (status === 401) return "Your session expired. Sign in again.";
-  if (status === 403) return "You don't have permission to do that.";
+  if (status === 403)
+    return "Your account can't do this. Ask whoever manages your account for access.";
   if (status === 404) return "That item no longer exists. Refresh and try again.";
   // Most uncoded 409s are "already exists / in use": say that, not "stale data".
-  if (status === 409)
-    return "That conflicts with something that already exists or is in use. Check it and try again.";
+  if (status === 409) return CONFLICT_COPY;
   if (status === 429) return "Too many requests. Wait a moment and try again.";
-  if (status >= 500) return "Something went wrong on our side. Please try again.";
+  if (status >= 500) return GENERIC_COPY;
   return GENERIC_COPY;
 }
 
@@ -578,9 +609,13 @@ const DUPLICATE_FIELD: Record<string, string> = {
 };
 
 /** A server sentence that is already product text, matched WHOLE against the two closed tables. */
-function sentenceForMessage(data: Record<string, unknown>): string | null {
+function sentenceForMessage(
+  data: Record<string, unknown>,
+  only?: Record<string, string>,
+): string | null {
   const message = data.message;
   if (typeof message !== "string") return null;
+  if (only) return Object.prototype.hasOwnProperty.call(only, message) ? only[message] : null;
   if (Object.prototype.hasOwnProperty.call(KNOWN_SERVER_SENTENCES, message))
     return KNOWN_SERVER_SENTENCES[message];
   if (Object.prototype.hasOwnProperty.call(KNOWN_REFUSAL_SENTENCES, message))
@@ -698,6 +733,12 @@ export function codedToastCopy(err: unknown): string | null {
   }
   if (Object.prototype.hasOwnProperty.call(CREDIT_NOTE_ERROR_COPY, code))
     return CREDIT_NOTE_ERROR_COPY[code as keyof typeof CREDIT_NOTE_ERROR_COPY];
+  // W-2427: the one server sentence that names what was busy (a purchase order), matched whole and only under this code.
+  // Any other LOCK_UNAVAILABLE text stays the fixed copy below.
+  if (code === API_ERROR_CODES.LOCK_UNAVAILABLE) {
+    const busy = sentenceForMessage(data, PO_BUSY_ONLY);
+    if (busy) return busy;
+  }
   if (Object.prototype.hasOwnProperty.call(CODE_COPY, code)) return CODE_COPY[code];
   return sentenceForMessage(data);
 }

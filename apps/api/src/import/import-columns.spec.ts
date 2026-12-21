@@ -170,6 +170,33 @@ describe("import-columns (FIX1 pins)", () => {
     expect(unknownColumns).toContain("Average Cost");
   });
 
+  // ── W-2407 T15: the Cost per box headers ───────────────────────────────────
+  it.each(["Cost per box", "Box cost", "cost_per_box", "Cost/Box", "Cost (per box)"])(
+    "T15: %s resolves to costPerBox and nothing else",
+    (header) => {
+      const { byField, unknownColumns } = resolveColumns([header], PRODUCT_COLUMNS);
+      expect(byField.costPerBox).toBeDefined();
+      expect(byField.standardCost).toBeUndefined();
+      expect(unknownColumns).toEqual([]);
+    },
+  );
+
+  it("T15: Cost still resolves to standardCost only", () => {
+    const { byField } = resolveColumns(["Cost"], PRODUCT_COLUMNS);
+    expect(byField.standardCost).toBeDefined();
+    expect(byField.costPerBox).toBeUndefined();
+  });
+
+  it("T15: the box cell keeps the typed digits (no rounding) and is bounded at 99,999,999.99", () => {
+    const col = PRODUCT_COLUMNS.find((c) => c.field === "costPerBox")!;
+    expect(col.parse("$1,234.56789")).toEqual({ ok: true, value: "1234.56789" });
+    expect(col.parse("")).toEqual({ ok: true, value: undefined });
+    expect(col.parse("99999999.99").ok).toBe(true);
+    expect(col.parse("100000000").ok).toBe(false);
+    expect(col.parse("-1")).toEqual({ ok: false, reason: "must not be negative" });
+    expect(col.parse("abc")).toEqual({ ok: false, reason: "not a number" });
+  });
+
   // ── normalizeHeader basics (supports the alias table above) ─────────────────
   it("normalizeHeader lowercases, strips BOM/quotes, collapses separators, trims", () => {
     expect(normalizeHeader('﻿"Units_Per-Box"  ')).toBe("units per box");
@@ -316,7 +343,7 @@ describe("import-columns (FIX1 pins)", () => {
         expect(r.ok).toBe(true);
         if (r.ok) {
           expect(r.value).toBeUndefined();
-          expect(r.warning).toMatch(new RegExp(raw));
+          expect(r.warning?.text).toMatch(new RegExp(raw));
         }
       },
     );

@@ -16,8 +16,13 @@ import { PROMOTIONS_OFF_COPY, codedToastCopy, genericToastCopy } from "./generic
  * message, the axios text and class-validator arrays are never rendered; a number comes from a
  * structured body field; opt-outs and handled codes are unchanged.
  */
+// W-2410 (message standard): the fallback for an uncoded refusal says what happened, whether it was saved, and what to do.
 const NEUTRAL_409 =
-  "That conflicts with something that already exists or is in use. Check it and try again.";
+  "This wasn't saved because it clashes with something that already exists or is in use. Check it, then save again.";
+const SAVE_400 = "This didn't go through. Check what you entered, then try again.";
+const NO_ACCESS_403 = "Your account can't do this. Ask whoever manages your account for access.";
+const SERVER_500 =
+  "Something went wrong on our side, and this may not have gone through. Refresh to check, then try again.";
 const RAW = "secret internal detail: row 42 violates fk_x";
 const err = (status: number, data: Record<string, unknown> = {}) => ({
   message: "Request failed with status code " + status,
@@ -27,7 +32,7 @@ const err = (status: number, data: Record<string, unknown> = {}) => ({
 describe("genericToastCopy: SA-1050 write-off refusals", () => {
   it("WRITE_OFF_NOTHING_DUE maps to the nothing-left sentence", () => {
     expect(genericToastCopy(err(409, { code: API_ERROR_CODES.WRITE_OFF_NOTHING_DUE }))).toBe(
-      "This invoice has nothing left to write off.",
+      "This invoice has nothing left to write off. Nothing was written off. Refresh the page to see its balance.",
     );
   });
 });
@@ -57,23 +62,36 @@ describe("genericToastCopy: W-1504 PR-6 void instead of delete", () => {
 
 describe("genericToastCopy: status class", () => {
   it.each([
-    [400, "Some details aren't valid. Check what you entered and try again."],
-    [422, "Some details aren't valid. Check what you entered and try again."],
+    [400, SAVE_400],
+    [422, SAVE_400],
     [401, "Your session expired. Sign in again."],
-    [403, "You don't have permission to do that."],
+    [403, NO_ACCESS_403],
     [404, "That item no longer exists. Refresh and try again."],
     [409, NEUTRAL_409],
     [429, "Too many requests. Wait a moment and try again."],
-    [500, "Something went wrong on our side. Please try again."],
-    [503, "Something went wrong on our side. Please try again."],
+    [500, SERVER_500],
+    [503, SERVER_500],
   ])("status %i", (status, copy) => {
     expect(genericToastCopy(err(status))).toBe(copy);
+  });
+
+  it("a 403 with no code says who to ask", () => {
+    expect(genericToastCopy(err(403))).toBe(NO_ACCESS_403);
+  });
+
+  it("a 500 with no code says it may not have saved and to refresh", () => {
+    expect(genericToastCopy(err(500))).toBe(SERVER_500);
+  });
+
+  it("a 400 says it didn't go through and a 409 says it wasn't saved", () => {
+    expect(genericToastCopy(err(400))).toBe(SAVE_400);
+    expect(genericToastCopy(err(409))).toBe(NEUTRAL_409);
   });
 
   it("an array message (class-validator) is never rendered", () => {
     expect(
       genericToastCopy(err(400, { message: ["name must be a string", "qty must be > 0"] })),
-    ).toBe("Some details aren't valid. Check what you entered and try again.");
+    ).toBe(SAVE_400);
   });
 
   it("no response (timeout / dropped connection) is the 'couldn't confirm' line", () => {
@@ -81,8 +99,8 @@ describe("genericToastCopy: status class", () => {
   });
 
   it("a non-error value is the generic line", () => {
-    expect(genericToastCopy(undefined)).toBe("Something went wrong. Please try again.");
-    expect(genericToastCopy("boom")).toBe("Something went wrong. Please try again.");
+    expect(genericToastCopy(undefined)).toBe(SERVER_500);
+    expect(genericToastCopy("boom")).toBe(SERVER_500);
   });
 });
 
@@ -129,7 +147,7 @@ describe("genericToastCopy: codes users rely on", () => {
   });
 
   it("a plain client Error (no response, no request: a bug or a throw) is the generic line, not 'couldn't confirm'", () => {
-    expect(genericToastCopy(new Error("boom"))).toBe("Something went wrong. Please try again.");
+    expect(genericToastCopy(new Error("boom"))).toBe(SERVER_500);
     expect(genericToastCopy({ message: "Network Error", request: {} })).toMatch(/couldn't confirm/);
     expect(genericToastCopy({ code: "ECONNABORTED", request: {} })).toMatch(/couldn't confirm/);
   });
@@ -411,7 +429,7 @@ describe("genericToastCopy: codes users rely on", () => {
       genericToastCopy(
         err(400, { message: "Cannot duplicate an order-linked invoice. Also: " + RAW }),
       ),
-    ).toBe("Some details aren't valid. Check what you entered and try again.");
+    ).toBe(SAVE_400);
   });
 
   it("O1: the 1-piece naming refusal (uncoded 400) says what to do, with the tenant's piece name, not 'Some details aren't valid'", () => {
@@ -423,12 +441,8 @@ describe("genericToastCopy: codes users rely on", () => {
       "A 1-piece unit is always called Each. Rename it to Each, or give it more than one piece.",
     );
     // a near-miss, or a label that is not a plain short name, is never echoed
-    expect(genericToastCopy(err(400, { message: one("<b>x</b>") }))).toBe(
-      "Some details aren't valid. Check what you entered and try again.",
-    );
-    expect(genericToastCopy(err(400, { message: one("Piece") + " " + RAW }))).toBe(
-      "Some details aren't valid. Check what you entered and try again.",
-    );
+    expect(genericToastCopy(err(400, { message: one("<b>x</b>") }))).toBe(SAVE_400);
+    expect(genericToastCopy(err(400, { message: one("Piece") + " " + RAW }))).toBe(SAVE_400);
   });
 
   it("O1: a base name with accents or non-Latin letters keeps the specific copy", () => {
@@ -441,9 +455,7 @@ describe("genericToastCopy: codes users rely on", () => {
     );
     expect(genericToastCopy(err(400, { message: one("件") }))).toMatch(/always called 件\./);
     // markup and control characters are still never echoed
-    expect(genericToastCopy(err(400, { message: one("Pièce<b>") }))).toBe(
-      "Some details aren't valid. Check what you entered and try again.",
-    );
+    expect(genericToastCopy(err(400, { message: one("Pièce<b>") }))).toBe(SAVE_400);
   });
 
   describe("B986: coded refusals that tell the user what to fix (never less actionable than the server sentence)", () => {
@@ -636,9 +648,9 @@ describe("genericToastCopy: codes users rely on", () => {
       ["COMPOSITION_CORRUPT", /mixed-pack composition is inconsistent.*pack split/],
       ["ORDER_BELOW_RETURN_CREDIT", /can't drop below the credit already issued.*returns/],
       ["UNIT_AWARE_LINE_UNVERIFIABLE", /lines couldn't be verified.*Ask an admin/],
-      ["CHANGE_REQUEST_PACK_CHANGED", /pack size changed.*Decline it and re-add/],
+      ["CHANGE_REQUEST_PACK_CHANGED", /pack size changed.*Choose Decline/],
       // SA-1173 T2: the approver's sentence, never the buyer cart copy
-      ["CHANGE_REQUEST_SPLIT_MISMATCH", /quantity and box count don't match.*decline it./],
+      ["CHANGE_REQUEST_SPLIT_MISMATCH", /quantity and box count don't match.*Choose Decline/],
       ["INVOICE_CHANGED_CONCURRENTLY", /invoice changed.*Refresh and try again/],
       [
         "INVOICE_TAX_STATE_STALE",
@@ -702,10 +714,8 @@ describe("genericToastCopy: codes users rely on", () => {
     const FIX = "The order couldn't be created. Check the customer and lines, then try again.";
     it("replaces the status copy for an UNCODED 400 / 409 / 422 only", () => {
       for (const status of [400, 409, 422]) expect(genericToastCopy(err(status), FIX)).toBe(FIX);
-      expect(genericToastCopy(err(500), FIX)).toBe(
-        "Something went wrong on our side. Please try again.",
-      );
-      expect(genericToastCopy(err(403), FIX)).toBe("You don't have permission to do that.");
+      expect(genericToastCopy(err(500), FIX)).toBe(SERVER_500);
+      expect(genericToastCopy(err(403), FIX)).toBe(NO_ACCESS_403);
       expect(genericToastCopy(err(404), FIX)).toBe(
         "That item no longer exists. Refresh and try again.",
       );
@@ -733,9 +743,7 @@ describe("genericToastCopy: codes users rely on", () => {
     expect(genericToastCopy(err(403, { code: "PLAN_GATE", flag: "x" }))).toBe(
       "This isn't included in your current plan.",
     );
-    expect(genericToastCopy(err(403, { code: "PLAN_GATE_UNAVAILABLE" }))).toBe(
-      "You don't have permission to do that.",
-    );
+    expect(genericToastCopy(err(403, { code: "PLAN_GATE_UNAVAILABLE" }))).toBe(NO_ACCESS_403);
   });
 
   it("an unknown code falls to the status copy, never the message", () => {
@@ -870,9 +878,7 @@ describe("SELLER_UNAVAILABLE (a buyer write toward a paused seller)", () => {
   });
 
   it("a plain 403 keeps the permission line (unchanged)", () => {
-    expect(genericToastCopy(err(403, { message: "Forbidden" }))).toBe(
-      "You don't have permission to do that.",
-    );
+    expect(genericToastCopy(err(403, { message: "Forbidden" }))).toBe(NO_ACCESS_403);
   });
 });
 
@@ -1097,9 +1103,7 @@ describe("genericToastCopy: UXG B14 stops without a map position", () => {
   });
   it("an uncoded 400 is still the generic sentence", () => {
     expect(codedToastCopy(err(400))).toBeNull();
-    expect(genericToastCopy(err(400))).toBe(
-      "Some details aren't valid. Check what you entered and try again.",
-    );
+    expect(genericToastCopy(err(400))).toBe(SAVE_400);
   });
 });
 
@@ -1286,5 +1290,36 @@ describe("genericToastCopy: B1659 C2-8 Update from order codes", () => {
       "SOME_NEW_REASON",
     );
     expect(words).toBe("This invoice can't be updated from the order right now.");
+  });
+});
+
+describe("genericToastCopy: W-2427 a busy purchase order says so plainly", () => {
+  const PO_BUSY =
+    "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
+  const GENERIC_BUSY = "This is busy right now. Try again in a moment.";
+
+  it("LOCK_UNAVAILABLE carrying exactly the purchase order sentence shows that sentence", () => {
+    expect(genericToastCopy(err(503, { code: "LOCK_UNAVAILABLE", message: PO_BUSY }))).toBe(
+      PO_BUSY,
+    );
+    expect(codedToastCopy(err(503, { code: "LOCK_UNAVAILABLE", message: PO_BUSY }))).toBe(PO_BUSY);
+  });
+
+  it("any other message under LOCK_UNAVAILABLE still shows the generic busy copy, never the server text", () => {
+    for (const message of [
+      RAW,
+      "Another stock change was in progress. Nothing was saved; please retry.",
+      PO_BUSY + " ",
+      PO_BUSY.toLowerCase(),
+    ]) {
+      expect(genericToastCopy(err(503, { code: "LOCK_UNAVAILABLE", message }))).toBe(GENERIC_BUSY);
+    }
+  });
+
+  it("the sentence under a different code is not shown", () => {
+    expect(genericToastCopy(err(503, { code: "SOMETHING_ELSE", message: PO_BUSY }))).not.toBe(
+      PO_BUSY,
+    );
+    expect(genericToastCopy(err(503, { message: PO_BUSY }))).not.toBe(PO_BUSY);
   });
 });

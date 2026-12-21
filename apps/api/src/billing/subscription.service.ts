@@ -506,7 +506,7 @@ export class SubscriptionService {
       }));
 
     const cheapestFitting = perPlan
-      .filter((p) => p.fits && p.monthly != null)
+      .filter((p) => p.fits && p.monthly != null && !isInviteOnlyPlanKey(p.planKey))
       .sort((a, b) => (a.monthly as number) - (b.monthly as number))[0];
 
     return {

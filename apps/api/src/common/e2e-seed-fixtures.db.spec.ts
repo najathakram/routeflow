@@ -26,6 +26,9 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "./testing/db-spec";
 
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
 const API_DIR = path.resolve(__dirname, "../..");
 const SEED = path.resolve(API_DIR, "scripts/e2e-seed.js");
 const TENANT_SLUG = "e2e-routeflow";
@@ -450,5 +453,226 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
         before.units.map((u) => [u.label, Number(u.price), null]),
       );
     }
+  }, 300_000);
+
+  // W-2424: one family with one variant, so a BETA row can show "Family - Variant". The variant stores the bare label only.
+  describe("W-2424 product family fixture", () => {
+    const FAMILY_SKU = "E2E-FIX-FAMILY";
+    const VARIANT_SKU = "E2E-FIX-FAMILY-MANGO";
+    const loadFamily = async () => {
+      const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+      const family = await prisma.product.findMany({
+        where: { tenantId: tenant.id, sku: FAMILY_SKU },
+      });
+      const variant = await prisma.product.findMany({
+        where: { tenantId: tenant.id, sku: VARIANT_SKU },
+      });
+      return { tenant, family, variant };
+    };
+    const lineProducts = async (tenantId: string, orderNumber: string) =>
+      prisma.order.findFirstOrThrow({
+        where: { tenantId, orderNumber },
+        include: { lineItems: { include: { product: true } } },
+      });
+
+    it("seeds one family and one variant whose parent is the family and whose name and label are the bare Mango, and a re-run adds nothing", async () => {
+      runSeed(dbUrl);
+      runSeed(dbUrl);
+      const { family, variant } = await loadFamily();
+      expect(family).toHaveLength(1);
+      expect(variant).toHaveLength(1);
+      expect(family[0].name).toBe("E2E Fixture Pods");
+      expect(family[0].kind).toBe("FAMILY");
+      expect(family[0].parentProductId).toBeNull();
+      expect(variant[0].kind).toBe("VARIANT");
+      expect(variant[0].parentProductId).toBe(family[0].id);
+      expect(variant[0].name).toBe("Mango");
+      expect(variant[0].variantName).toBe("Mango");
+      expect(Number(variant[0].pricePerUnit)).toBe(Number(family[0].pricePerUnit));
+    }, 300_000);
+
+    it("a reseed puts the variant's parent, name and label back after they drifted", async () => {
+      runSeed(dbUrl);
+      const before = await loadFamily();
+      await prisma.product.update({
+        where: { id: before.variant[0].id },
+        data: { parentProductId: null, name: "E2E Fixture Pods - Mango", variantName: "Old" },
+      });
+      runSeed(dbUrl);
+      const after = await loadFamily();
+      expect(after.variant).toHaveLength(1);
+      expect(after.variant[0].id).toBe(before.variant[0].id);
+      expect(after.variant[0].parentProductId).toBe(before.family[0].id);
+      expect(after.variant[0].name).toBe("Mango");
+      expect(after.variant[0].variantName).toBe("Mango");
+    }, 300_000);
+
+    const moveLine = async (tenantId: string, orderNumber: string, sku: string) => {
+      const product = await prisma.product.findUniqueOrThrow({
+        where: { tenantId_sku: { tenantId, sku } },
+      });
+      const order = await lineProducts(tenantId, orderNumber);
+      expect(order.lineItems).toHaveLength(1);
+      await prisma.orderItem.update({
+        where: { id: order.lineItems[0].id },
+        data: { productId: product.id },
+      });
+      return order.lineItems[0].id;
+    };
+
+    it("DISPATCH-2 has exactly one line and it is the variant; DISPATCH-1's one line is Widget A", async () => {
+      runSeed(dbUrl);
+      const { tenant } = await loadFamily();
+      const one = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-1");
+      const two = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-2");
+      expect(one.lineItems.map((l) => l.product?.sku)).toEqual(["E2E-FIX-001"]);
+      expect(two.lineItems.map((l) => l.product?.sku)).toEqual([VARIANT_SKU]);
+      expect(Number(one.total)).toBe(Number(two.total));
+    }, 300_000);
+
+    it("migration: a line left on the other product is put right on both dispatch orders, and each stays one line", async () => {
+      runSeed(dbUrl);
+      const { tenant } = await loadFamily();
+      // a database seeded by the first W-2424 version: DISPATCH-1 = variant, DISPATCH-2 = Widget A
+      const idOne = await moveLine(tenant.id, "E2E-FIX-ORD-DISPATCH-1", VARIANT_SKU);
+      const idTwo = await moveLine(tenant.id, "E2E-FIX-ORD-DISPATCH-2", "E2E-FIX-001");
+      runSeed(dbUrl);
+      const one = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-1");
+      const two = await lineProducts(tenant.id, "E2E-FIX-ORD-DISPATCH-2");
+      expect(one.lineItems.map((l) => [l.id, l.product?.sku])).toEqual([[idOne, "E2E-FIX-001"]]);
+      expect(two.lineItems.map((l) => [l.id, l.product?.sku])).toEqual([[idTwo, VARIANT_SKU]]);
+    }, 300_000);
+
+    it("Cafe One has exactly one fixture order with quantity left to bill, and it is DISPATCH-2", async () => {
+      runSeed(dbUrl);
+      runSeed(dbUrl);
+      const { tenant } = await loadFamily();
+      const orders = await prisma.order.findMany({
+        where: {
+          tenantId: tenant.id,
+          orderNumber: { startsWith: "E2E-FIX-ORD-" },
+          customer: { businessName: "E2E Fixture Cafe One" },
+        },
+        include: { lineItems: true },
+      });
+      const unbilled = orders
+        .filter((o) => o.lineItems.some((l) => Number(l.qty) > Number(l.invoicedQty)))
+        .map((o) => o.orderNumber);
+      expect(unbilled).toEqual(["E2E-FIX-ORD-DISPATCH-2"]);
+    }, 300_000);
+
+    it("E2E-FIX-ORD-VARIANT is DELIVERED with one variant line, and E2E-FIX-INV-VARIANT exists once", async () => {
+      runSeed(dbUrl);
+      runSeed(dbUrl);
+      const { tenant } = await loadFamily();
+      const order = await lineProducts(tenant.id, "E2E-FIX-ORD-VARIANT");
+      expect(order.status).toBe("DELIVERED");
+      expect(order.lineItems.map((l) => [l.product?.sku, l.status, Number(l.qty)])).toEqual([
+        [VARIANT_SKU, "DELIVERED", 2],
+      ]);
+      const invoices = await prisma.invoice.findMany({
+        where: { tenantId: tenant.id, invoiceNumber: "E2E-FIX-INV-VARIANT" },
+        include: { items: true },
+      });
+      expect(invoices).toHaveLength(1);
+      expect(invoices[0].orderId).toBe(order.id);
+      expect(invoices[0].items.map((i) => i.productId)).toEqual([order.lineItems[0].productId]);
+    }, 300_000);
+  });
+
+  // W-2413: the local-only landed_cost add-on on e2e-routeflow (no other tenant gets it). The bystander is made here, before
+  // the first seed run, so "none" is proved on a tenant that exists; it is removed afterwards, so a second run passes too.
+  it("W-2413: grants landed_cost to e2e-routeflow once on a local DB and to no other tenant", async () => {
+    const bystanderSlug = assertTestTenant("qa-w2413-bystander", "e2e-seed-fixtures.db.spec.ts");
+    const bystander = await prisma.tenant.upsert({
+      where: { slug: bystanderSlug },
+      create: { slug: bystanderSlug, name: "w2413 bystander" },
+      update: {},
+    });
+    try {
+      runSeed(dbUrl);
+      runSeed(dbUrl);
+      const rows = async (slug: string) => {
+        const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug } });
+        return prisma.tenantAddon.findMany({
+          where: { tenantId: tenant.id, addonKey: "landed_cost" },
+        });
+      };
+      const main = await rows(TENANT_SLUG);
+      expect(main).toHaveLength(1);
+      expect(main[0].active).toBe(true);
+      expect(await rows(bystanderSlug)).toHaveLength(0);
+      expect(await rows("e2e-pastdue")).toHaveLength(0);
+    } finally {
+      await prisma.tenantAddon.deleteMany({ where: { tenantId: bystander.id } });
+      await prisma.tenant.delete({ where: { id: bystander.id } });
+    }
+  }, 300_000);
+
+  // W-2413: the overdue fixture is kept at "30 days past due, no hold" on every run.
+  it("W-2413: a reseed puts E2E-FIX-INV-OVERDUE back to 30 days past due and clears a snooze, touching nothing else", async () => {
+    runSeed(dbUrl);
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const find = () =>
+      prisma.invoice.findMany({
+        where: { tenantId: tenant.id, invoiceNumber: "E2E-FIX-INV-OVERDUE" },
+        include: { payments: true },
+      });
+    const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    const thirtyAgo = new Date(today.getTime() - 30 * 86_400_000);
+    const [inv] = await find();
+    await prisma.invoice.update({ where: { id: inv.id }, data: { dueDate: today } });
+    await prisma.invoiceFollowUpState.upsert({
+      where: { invoiceId: inv.id },
+      create: {
+        tenantId: tenant.id,
+        invoiceId: inv.id,
+        snoozedThrough: new Date(today.getTime() + 5 * 86_400_000),
+      },
+      update: { snoozedThrough: new Date(today.getTime() + 5 * 86_400_000) },
+    });
+    runSeed(dbUrl);
+    const rows = await find();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].id).toBe(inv.id);
+    expect(rows[0].dueDate?.getTime()).toBe(thirtyAgo.getTime());
+    expect(rows[0].status).toBe("SENT");
+    expect(rows[0].payments).toHaveLength(0);
+    const state = await prisma.invoiceFollowUpState.findUnique({ where: { invoiceId: inv.id } });
+    expect(state?.snoozedThrough ?? null).toBeNull();
+    expect(
+      await prisma.collectionEntry.count({
+        where: { tenantId: tenant.id, invoiceId: inv.id, kind: "CONTACT" },
+      }),
+    ).toBe(1);
+  }, 300_000);
+
+  // W-2413: one overdue invoice that belongs to an order; the two existing fixture invoices keep a null due date.
+  it("W-2413: seeds E2E-FIX-INV-ORD-OVERDUE once, SENT, on E2E-FIX-ORD-OVERDUE, 30 days past due; the older two keep no due date", async () => {
+    runSeed(dbUrl);
+    runSeed(dbUrl);
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const rows = await prisma.invoice.findMany({
+      where: { tenantId: tenant.id, invoiceNumber: "E2E-FIX-INV-ORD-OVERDUE" },
+      include: { order: true },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("SENT");
+    expect(rows[0].order?.orderNumber).toBe("E2E-FIX-ORD-OVERDUE");
+    const today = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+    expect(rows[0].dueDate?.getTime()).toBe(today.getTime() - 30 * 86_400_000);
+    expect(
+      await prisma.order.count({
+        where: { tenantId: tenant.id, orderNumber: "E2E-FIX-ORD-OVERDUE" },
+      }),
+    ).toBe(1);
+    const older = await prisma.invoice.findMany({
+      where: {
+        tenantId: tenant.id,
+        invoiceNumber: { in: ["E2E-FIX-INV-DELIVERED", "E2E-FIX-INV-SHIPPED"] },
+      },
+    });
+    expect(older).toHaveLength(2);
+    for (const i of older) expect(i.dueDate).toBeNull();
   }, 300_000);
 });

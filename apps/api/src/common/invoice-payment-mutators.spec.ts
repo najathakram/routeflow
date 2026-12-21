@@ -194,6 +194,18 @@ const TABLE: Row[] = [
       },
     ],
   },
+  {
+    file: "payment-review/payment-review-writer.ts",
+    count: 1,
+    mutators: [
+      {
+        where: "setFlag set / clear dispute flag (update)",
+        class: "non-till",
+        reason:
+          "W-1491 P2: writes only the flag columns disputedAt, disputedById and disputeReason; no amount, method, date, status, invoiceId or till column is written, so a flagged tender row in a closed window keeps its amount, method and date and the Z report fold is unchanged",
+      },
+    ],
+  },
 ];
 
 const MUTATOR_RE =
