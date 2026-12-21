@@ -816,8 +816,9 @@ async function ensureVehicleRunFixture(tenantId) {
       },
     });
   }
-  let route = await prisma.route.findFirst({ where: { tenantId, name: DISPATCH_ROUTE_NAME } });
-  if (!route) route = await prisma.route.create({ data: { tenantId, name: DISPATCH_ROUTE_NAME } });
+  const route = await prisma.route.findFirstOrThrow({
+    where: { tenantId, name: DISPATCH_ROUTE_NAME },
+  });
   const run = await prisma.routeRun.findFirst({
     where: { tenantId, routeId: route.id, notes: VEHICLE_RUN_MARKER },
   });
