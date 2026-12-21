@@ -89,6 +89,130 @@ interface NewNameRow {
   name: string;
 }
 
+interface QtyCostCellsProps {
+  rowId: string;
+  row: RowState;
+  w: ReturnType<typeof unitWords>;
+  isBoxed: boolean;
+  isStandardParent: boolean;
+  unitsPerBox: number;
+  parentUnitCost: number | null;
+  setRowBoxesPieces: (id: string, boxes: number, pieces: number) => void;
+  setRowQty: (id: string, qty: number) => void;
+  applyRow: (id: string, patch: Partial<RowState>) => void;
+  /** New-name rows only: the input id, its accessible names and its refusal wiring. */
+  named?: {
+    id: string;
+    boxes: string;
+    pieces: string;
+    qty: string;
+    errorProps: React.AriaAttributes;
+  };
+}
+
+/** The quantity cell and the cost cell of one row, existing variant or new name. */
+function QtyCostCells({
+  rowId,
+  row,
+  w,
+  isBoxed,
+  isStandardParent,
+  unitsPerBox,
+  parentUnitCost,
+  setRowBoxesPieces,
+  setRowQty,
+  applyRow,
+  named,
+}: QtyCostCellsProps) {
+  return (
+    <>
+      <td className="px-3 py-2">
+        {isBoxed ? (
+          <div className="flex items-center gap-1.5">
+            <input
+              id={named?.id}
+              aria-label={named?.boxes}
+              {...named?.errorProps}
+              type="number"
+              min={0}
+              value={row.boxes}
+              onChange={(e) =>
+                setRowBoxesPieces(rowId, parseInt(e.target.value, 10) || 0, row.pieces)
+              }
+              onFocus={(e) => e.target.select()}
+              className="w-14 rounded border border-surface-border px-1.5 py-1 text-center text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
+              title={`Number of whole ${w.pack.lowerOther}`}
+            />
+            <span className="text-xs text-navy/70">{w.pack.lowerOther}</span>
+            <span className="text-xs text-navy/30">+</span>
+            <input
+              type="number"
+              min={0}
+              max={unitsPerBox - 1}
+              aria-label={named?.pieces}
+              {...named?.errorProps}
+              value={row.pieces}
+              onChange={(e) =>
+                setRowBoxesPieces(rowId, row.boxes, parseInt(e.target.value, 10) || 0)
+              }
+              onFocus={(e) => e.target.select()}
+              className="w-14 rounded border border-surface-border px-1.5 py-1 text-center text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
+              title={`Extra ${w.base.lowerOther} (less than a full ${w.pack.lower})`}
+            />
+            <span className="text-xs text-navy/70">{w.base.short.other}</span>
+          </div>
+        ) : (
+          <input
+            id={named?.id}
+            {...named?.errorProps}
+            type="number"
+            min={0}
+            value={row.qty}
+            onChange={(e) => setRowQty(rowId, parseInt(e.target.value, 10) || 0)}
+            onFocus={(e) => e.target.select()}
+            aria-label={named?.qty}
+            className="w-20 rounded border border-surface-border px-1.5 py-1 text-center text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
+          />
+        )}
+      </td>
+      {!isStandardParent && (
+        <td className="px-3 py-2">
+          {row.costEnabled ? (
+            <div className="flex items-center gap-1">
+              <span className="text-xs text-navy/70">$</span>
+              <input
+                type="number"
+                min={0}
+                step={0.0001}
+                value={row.cost}
+                onChange={(e) => applyRow(rowId, { cost: e.target.value })}
+                placeholder={parentUnitCost != null ? parentUnitCost.toFixed(4) : "0.0000"}
+                className="w-24 rounded border border-surface-border px-1.5 py-1 text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
+              />
+              <button
+                type="button"
+                onClick={() => applyRow(rowId, { costEnabled: false, cost: "" })}
+                className="text-navy/30 hover:text-navy"
+                title="Use the generic's cost"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => applyRow(rowId, { costEnabled: true })}
+              className="text-xs text-brand-600 hover:underline"
+            >
+              Different cost?
+            </button>
+          )}
+        </td>
+      )}
+    </>
+  );
+}
+
 interface VariantSplitModalProps {
   parent: VariantSplitParent;
   /** Assignable ceiling for this session — defaults to the parent's own
@@ -135,6 +259,9 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
   const nextNewId = React.useRef(2);
   /** Plain refusal per new-name row id, from the client checks at submit. */
   const [newErrors, setNewErrors] = React.useState<Record<string, NewRowError | undefined>>({});
+  /** Refusal of the whole split, shown beside Assign until a row changes. */
+  const [formError, setFormError] = React.useState("");
+  React.useEffect(() => setFormError(""), [rows, newNames]);
   const [result, setResult] = React.useState<VariantAssignResult | null>(null);
 
   /** Looks up a row's quantity/cost state — existing variants and new-name rows share `rows`. */
@@ -196,6 +323,17 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
 
   const setRowQty = (id: string, qty: number) => {
     applyRow(id, { qty: clampFor(id, qty) });
+  };
+
+  const cellProps = {
+    w,
+    isBoxed,
+    isStandardParent,
+    unitsPerBox,
+    parentUnitCost,
+    setRowBoxesPieces,
+    setRowQty,
+    applyRow,
   };
 
   const visibleVariants = React.useMemo(() => {
@@ -305,11 +443,9 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
     if (assignments.length === 0) return;
     const over = assignments.length - MAX_ASSIGNMENTS;
     if (over > 0) {
-      toast({
-        title: "Too many rows",
-        description: `One split takes up to ${MAX_ASSIGNMENTS} rows. Remove ${over}, then assign again.`,
-        variant: "error",
-      });
+      setFormError(
+        `One split takes up to ${MAX_ASSIGNMENTS} rows. Remove ${over}, then assign again.`,
+      );
       return;
     }
     try {
@@ -510,91 +646,7 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                           <div className="text-sm text-navy">{v.variantName || v.name}</div>
                           {v.sku && <div className="text-[11px] text-navy/70">SKU: {v.sku}</div>}
                         </td>
-                        <td className="px-3 py-2">
-                          {isBoxed ? (
-                            <div className="flex items-center gap-1.5">
-                              <input
-                                type="number"
-                                min={0}
-                                value={row.boxes}
-                                onChange={(e) =>
-                                  setRowBoxesPieces(
-                                    v.id,
-                                    parseInt(e.target.value, 10) || 0,
-                                    row.pieces,
-                                  )
-                                }
-                                onFocus={(e) => e.target.select()}
-                                className="w-14 rounded border border-surface-border px-1.5 py-1 text-center text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
-                                title={`Number of whole ${w.pack.lowerOther}`}
-                              />
-                              <span className="text-xs text-navy/70">{w.pack.lowerOther}</span>
-                              <span className="text-xs text-navy/30">+</span>
-                              <input
-                                type="number"
-                                min={0}
-                                max={unitsPerBox - 1}
-                                value={row.pieces}
-                                onChange={(e) =>
-                                  setRowBoxesPieces(
-                                    v.id,
-                                    row.boxes,
-                                    parseInt(e.target.value, 10) || 0,
-                                  )
-                                }
-                                onFocus={(e) => e.target.select()}
-                                className="w-14 rounded border border-surface-border px-1.5 py-1 text-center text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
-                                title={`Extra ${w.base.lowerOther} (less than a full ${w.pack.lower})`}
-                              />
-                              <span className="text-xs text-navy/70">{w.base.short.other}</span>
-                            </div>
-                          ) : (
-                            <input
-                              type="number"
-                              min={0}
-                              value={row.qty}
-                              onChange={(e) => setRowQty(v.id, parseInt(e.target.value, 10) || 0)}
-                              onFocus={(e) => e.target.select()}
-                              className="w-20 rounded border border-surface-border px-1.5 py-1 text-center text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
-                            />
-                          )}
-                        </td>
-                        {!isStandardParent && (
-                          <td className="px-3 py-2">
-                            {row.costEnabled ? (
-                              <div className="flex items-center gap-1">
-                                <span className="text-xs text-navy/70">$</span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  step={0.0001}
-                                  value={row.cost}
-                                  onChange={(e) => applyRow(v.id, { cost: e.target.value })}
-                                  placeholder={
-                                    parentUnitCost != null ? parentUnitCost.toFixed(4) : "0.0000"
-                                  }
-                                  className="w-24 rounded border border-surface-border px-1.5 py-1 text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() => applyRow(v.id, { costEnabled: false, cost: "" })}
-                                  className="text-navy/30 hover:text-navy"
-                                  title="Use the generic's cost"
-                                >
-                                  <X className="h-3 w-3" />
-                                </button>
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => applyRow(v.id, { costEnabled: true })}
-                                className="text-xs text-brand-600 hover:underline"
-                              >
-                                Different cost?
-                              </button>
-                            )}
-                          </td>
-                        )}
+                        <QtyCostCells {...cellProps} rowId={v.id} row={row} />
                       </tr>
                     );
                   })
@@ -648,99 +700,18 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                           </p>
                         )}
                       </td>
-                      <td className="px-3 py-2">
-                        {isBoxed ? (
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              id={`${n.id}-qty`}
-                              aria-label={`Boxes for new variant ${i + 1}`}
-                              {...errorProps("qty")}
-                              type="number"
-                              min={0}
-                              value={row.boxes}
-                              onChange={(e) =>
-                                setRowBoxesPieces(
-                                  n.id,
-                                  parseInt(e.target.value, 10) || 0,
-                                  row.pieces,
-                                )
-                              }
-                              onFocus={(e) => e.target.select()}
-                              className="w-14 rounded border border-surface-border px-1.5 py-1 text-center text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
-                              title={`Number of whole ${w.pack.lowerOther}`}
-                            />
-                            <span className="text-xs text-navy/70">{w.pack.lowerOther}</span>
-                            <span className="text-xs text-navy/30">+</span>
-                            <input
-                              type="number"
-                              min={0}
-                              max={unitsPerBox - 1}
-                              aria-label={`Pieces for new variant ${i + 1}`}
-                              {...errorProps("qty")}
-                              value={row.pieces}
-                              onChange={(e) =>
-                                setRowBoxesPieces(
-                                  n.id,
-                                  row.boxes,
-                                  parseInt(e.target.value, 10) || 0,
-                                )
-                              }
-                              onFocus={(e) => e.target.select()}
-                              className="w-14 rounded border border-surface-border px-1.5 py-1 text-center text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
-                              title={`Extra ${w.base.lowerOther} (less than a full ${w.pack.lower})`}
-                            />
-                            <span className="text-xs text-navy/70">{w.base.short.other}</span>
-                          </div>
-                        ) : (
-                          <input
-                            id={`${n.id}-qty`}
-                            {...errorProps("qty")}
-                            type="number"
-                            min={0}
-                            value={row.qty}
-                            onChange={(e) => setRowQty(n.id, parseInt(e.target.value, 10) || 0)}
-                            onFocus={(e) => e.target.select()}
-                            aria-label={`Quantity for new variant ${i + 1}`}
-                            className="w-20 rounded border border-surface-border px-1.5 py-1 text-center text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
-                          />
-                        )}
-                      </td>
-                      {!isStandardParent && (
-                        <td className="px-3 py-2">
-                          {row.costEnabled ? (
-                            <div className="flex items-center gap-1">
-                              <span className="text-xs text-navy/70">$</span>
-                              <input
-                                type="number"
-                                min={0}
-                                step={0.0001}
-                                value={row.cost}
-                                onChange={(e) => applyRow(n.id, { cost: e.target.value })}
-                                placeholder={
-                                  parentUnitCost != null ? parentUnitCost.toFixed(4) : "0.0000"
-                                }
-                                className="w-24 rounded border border-surface-border px-1.5 py-1 text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => applyRow(n.id, { costEnabled: false, cost: "" })}
-                                className="text-navy/30 hover:text-navy"
-                                title="Use the generic's cost"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => applyRow(n.id, { costEnabled: true })}
-                              className="text-xs text-brand-600 hover:underline"
-                            >
-                              Different cost?
-                            </button>
-                          )}
-                        </td>
-                      )}
+                      <QtyCostCells
+                        {...cellProps}
+                        rowId={n.id}
+                        row={row}
+                        named={{
+                          id: `${n.id}-qty`,
+                          boxes: `${w.pack.other} for new variant ${i + 1}`,
+                          pieces: `${w.base.other} for new variant ${i + 1}`,
+                          qty: `Quantity for new variant ${i + 1}`,
+                          errorProps: errorProps("qty"),
+                        }}
+                      />
                     </tr>
                   );
                 })}
@@ -771,6 +742,11 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
         </div>
 
         <div className="flex items-center justify-end gap-2 border-t border-surface-border px-6 py-4">
+          {formError && (
+            <p role="alert" className="mr-auto text-xs text-danger">
+              {formError}
+            </p>
+          )}
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
