@@ -57,7 +57,7 @@ const FILED_POST = "This period is already filed. Post this charge after midnigh
 const FILED_VOID = "This period is already filed. This charge can't be voided in a filed period.";
 const REFUSED_POST =
   "This charge can't be posted as it is. Refresh the list. If it still shows Not posted, ask an admin to void it and enter it again.";
-const REFUSED_VOID = "This charge can't be voided right now. Refresh the list and try again.";
+const REFUSED_VOID = "This charge can't be voided. Refresh the list to see where it stands.";
 const NOTHING_RECEIVED =
   "Nothing has been received on this order yet, so there is nothing to split.";
 

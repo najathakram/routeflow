@@ -413,7 +413,7 @@ describe("LandedCharges", () => {
       await screen.findByRole("dialog");
       fireEvent.click(screen.getByRole("button", { name: "Void charge" }));
       expect((await screen.findByRole("alert")).textContent).toBe(
-        "This charge can't be voided right now. Refresh the list and try again.",
+        "This charge can't be voided. Refresh the list to see where it stands.",
       );
     });
 
