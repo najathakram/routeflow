@@ -1209,6 +1209,8 @@ describe("W-2458: reset card polish on the tenant page", () => {
     fireEvent.click(open);
     expect(screen.getByRole("button", { name: "Create admin" })).toHaveClass("!min-h-[44px]");
     expect(within(panel()).getByRole("button", { name: "Cancel" })).toHaveClass("!min-h-[44px]");
+    expect(screen.getByLabelText("Username")).toHaveClass("!min-h-[44px]");
+    expect(screen.getByLabelText("Email")).toHaveClass("!min-h-[44px]");
   });
 });
 
