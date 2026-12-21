@@ -1,12 +1,10 @@
 import { normalizeBoxesPieces } from "@routeflow/pricing";
 import { emptyPOLine, type POLineItem } from "./purchase-orders-shared";
 
-/** The forecast figures a reorder row carries (stock, rates and the reorder settings are all in pieces). */
+/** The forecast figures a reorder row carries (stock and the reorder settings are in pieces). */
 export interface ForecastRowForPO {
   productId: string;
   currentStock: number;
-  avgDailySales: number;
-  daysRemaining: number | null;
   reorderPoint: number | null;
   reorderQty: number | null;
 }

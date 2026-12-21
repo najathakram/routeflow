@@ -3,8 +3,6 @@ import { forecastRowToPOPrefill } from "./forecast-po-prefill";
 const row = (over: object = {}) => ({
   productId: "p1",
   currentStock: 12,
-  avgDailySales: 4,
-  daysRemaining: 3,
   reorderPoint: 20,
   reorderQty: 30,
   ...over,

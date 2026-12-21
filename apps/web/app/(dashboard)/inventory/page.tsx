@@ -40,6 +40,7 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { INVENTORY_TABS } from "./_components/inventory-tabs";
 import { useInventoryTab } from "./_components/use-inventory-tab";
 import { CreatePOModal } from "./_components/PurchaseOrdersCreateModal";
+import { isFamilyProduct } from "@/lib/product-search-groups";
 import { forecastRowToPOPrefill } from "./_components/forecast-po-prefill";
 import type { POProductRow } from "./_components/po-scan-lines";
 import type { Supplier } from "./_components/purchase-orders-shared";
@@ -620,16 +621,13 @@ function ForecastingTab({
   const items: ForecastItem[] = forecastData ?? [];
 
   const [createPOItem, setCreatePOItem] = React.useState<ForecastItem | null>(null);
-  const poPrefill = React.useMemo(
-    () =>
-      createPOItem
-        ? forecastRowToPOPrefill(
-            createPOItem,
-            products.find((p) => p.id === createPOItem.productId),
-          )
-        : null,
-    [createPOItem, products],
-  );
+  // Pre-fill only a product the picker lists: a family, or a stock list that failed, opens the empty form.
+  const initialLines = React.useMemo(() => {
+    const product = createPOItem && products.find((p) => p.id === createPOItem.productId);
+    return createPOItem && product && !isFamilyProduct(product)
+      ? forecastRowToPOPrefill(createPOItem, product).lines
+      : undefined;
+  }, [createPOItem, products]);
 
   const handleSaveField = (
     item: ForecastItem,
@@ -732,7 +730,7 @@ function ForecastingTab({
                       <button
                         onClick={() => setCreatePOItem(item)}
                         disabled={productsLoading}
-                        className="rounded px-2 py-1 text-xs text-white bg-brand-500 hover:bg-brand-600"
+                        className="rounded bg-brand-500 px-2 py-1 text-xs text-white hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-brand-500"
                       >
                         Create PO
                       </button>
@@ -756,7 +754,7 @@ function ForecastingTab({
         <CreatePOModal
           suppliers={suppliers}
           products={products}
-          initialLines={poPrefill?.lines}
+          initialLines={initialLines}
           onClose={() => setCreatePOItem(null)}
         />
       )}
