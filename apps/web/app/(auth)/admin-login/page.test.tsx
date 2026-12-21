@@ -58,3 +58,23 @@ describe("admin sign-in: return path", () => {
     expect(push).toHaveBeenCalledWith("/admin/dashboard");
   });
 });
+
+describe("admin sign-in: label and placeholder contrast (W-2460)", () => {
+  it("labels use the dark ink, not the old pale blue", () => {
+    openAt("");
+    for (const name of ["Username", "Password"]) {
+      const label = screen.getByText(name, { selector: "label" });
+      expect(label).toHaveClass("text-[#0f1b2d]");
+      expect(label).not.toHaveClass("text-[#355c7e]");
+    }
+  });
+
+  it("both inputs use the darker placeholder", () => {
+    openAt("");
+    for (const name of ["Username", "Password"]) {
+      const input = screen.getByLabelText(name);
+      expect(input).toHaveClass("placeholder:text-[#3b4f66]");
+      expect(input).not.toHaveClass("placeholder:text-[#8fa3b6]");
+    }
+  });
+});
