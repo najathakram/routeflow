@@ -283,7 +283,7 @@ export function SalesHistoryCard({
                       <th className={cn(TH, "text-right")}>Discount</th>
                       {hasMargin && <th className={cn(TH, "text-right")}>Margin</th>}
                       <th className={cn(TH, "text-right")}>Returned</th>
-                      <th className={cn(TH, "text-left")}>Order&nbsp;#</th>
+                      <th className={cn(TH, "pl-4 text-left")}>Order&nbsp;#</th>
                       <th className={cn(TH, "text-left")}>Invoice&nbsp;#</th>
                     </tr>
                   </thead>
@@ -342,11 +342,11 @@ export function SalesHistoryCard({
                         <td className="px-1 py-2 text-right font-mono tabular-nums text-navy/70">
                           {l.returnedQty > 0 ? l.returnedQty.toLocaleString("en-US") : "—"}
                         </td>
-                        <td className="px-1 py-2">
+                        <td className="py-2 pl-4 pr-1">
                           {l.orderId ? (
                             <Link
                               href={`/orders/${l.orderId}`}
-                              className="font-mono text-xs font-medium text-brand-600 hover:underline"
+                              className="whitespace-nowrap font-mono text-xs font-medium text-brand-600 hover:underline"
                             >
                               {l.orderNumber ?? "View"}
                             </Link>
@@ -359,7 +359,7 @@ export function SalesHistoryCard({
                         <td className="px-1 py-2">
                           <Link
                             href={`/invoices/${l.invoiceId}`}
-                            className="font-mono text-xs font-medium text-brand-600 hover:underline"
+                            className="whitespace-nowrap font-mono text-xs font-medium text-brand-600 hover:underline"
                           >
                             {l.invoiceNumber}
                           </Link>
