@@ -35,6 +35,7 @@ import { usePriceSummary } from "@/lib/api/price-history";
 import { packOf, rememberedAtPack } from "@/lib/remembered-at-pack";
 import { useCreateDraft, useUpdateDraft, useDeleteDraft, useDraft } from "@/lib/api/drafts";
 import type { OrderDraftPayload } from "@/lib/drafts";
+import { draftFieldsOf } from "@/lib/order-draft/draft-fields";
 import { readDraftSubmitKey } from "@routeflow/types/draft-submit-key";
 import { priceChangedCopy, repriceResumedLines } from "@/lib/order-draft/resume";
 import {
@@ -66,7 +67,6 @@ import {
   lastGivenStart,
   computeLineSubtotal,
   pendingScanDecision,
-  undoPendingTap,
   type DerivedBaseMarker,
   type SellLevel,
   mayCompleteAtCounter,
@@ -110,6 +110,7 @@ import {
   keepsDefaultStart,
   mergeResolvedLines,
   UNITS_LOADING_SCAN_MESSAGE,
+  undoScanOnLines,
 } from "@/lib/default-unit-line";
 import {
   refusesLineEdit,
@@ -1777,19 +1778,20 @@ export function CreateOrderModal({
   // Returns the payload exactly as the builder will re-serialize it, so the engine's baseline matches and hydrating itself writes nothing.
   const hydrateFromPayload = (p: DraftPayloadWithFulfillPath): DraftPayload => {
     const pick = pickPath(p.fulfillPath);
-    setSelectedCustomer(p.customer ?? null);
-    setLineItems(Array.isArray(p.lineItems) ? p.lineItems : []);
-    setOrderDiscount(p.orderDiscount ?? "");
-    setShippingFeeInput(p.shippingFee ?? "");
-    setRequestedDeliveryDate(p.requestedDeliveryDate ?? "");
-    setOrderDate(p.orderDate ?? "");
-    setCommissionRatePct(p.commissionRatePct ?? null);
-    setFloorAcked(new Set(p.floorAcked ?? []));
+    const f = draftFieldsOf(p, pick);
+    setSelectedCustomer(f.customer);
+    setLineItems(f.lineItems);
+    setOrderDiscount(f.orderDiscount);
+    setShippingFeeInput(f.shippingFee);
+    setRequestedDeliveryDate(f.requestedDeliveryDate);
+    setOrderDate(f.orderDate);
+    setCommissionRatePct(f.commissionRatePct);
+    setFloorAcked(new Set(f.floorAcked));
     // fulfillPath round-trips from the parked draft itself — NOT re-derived from
     // the customer's own default (that only seeds a FRESH selection; see the
     // picker's onClick). Order matters: this reset() must run after
     // setSelectedCustomer above so a resumed SHIP order stays SHIP.
-    reset({ notes: p.notes ?? "", urgent: !!p.urgent, fulfillPath: pick });
+    reset({ notes: f.notes, urgent: f.urgent, fulfillPath: pick });
     // SA-817 A6: the draft's own submit key is the order's key (a resubmit after a reload replays it). A draft without one keeps
     // the key this session minted, and the next autosave writes it into the draft.
     const savedKey = readDraftSubmitKey(p);
@@ -1798,17 +1800,7 @@ export function CreateOrderModal({
     repriceAfterResumeRef.current = true;
     setRepriceTick((t) => t + 1);
     return {
-      customer: p.customer ?? null,
-      lineItems: Array.isArray(p.lineItems) ? p.lineItems : [],
-      orderDiscount: p.orderDiscount ?? "",
-      shippingFee: p.shippingFee ?? "",
-      requestedDeliveryDate: p.requestedDeliveryDate ?? "",
-      orderDate: p.orderDate ?? "",
-      notes: p.notes ?? "",
-      urgent: !!p.urgent,
-      floorAcked: p.floorAcked ?? [],
-      commissionRatePct: p.commissionRatePct ?? null,
-      fulfillPath: pick,
+      ...f,
       _submitKey: savedKey ?? submitKey.peek(),
     } as unknown as DraftPayload;
   };
@@ -2503,34 +2495,9 @@ export function CreateOrderModal({
     />
   );
 
-  // Inverts one scan by taking ONE unit back. The line is dropped only when the scan created it AND
-  // it is still that single unit — so an operator who has since edited the quantity (or two rapid
-  // scans that both recorded "created") never loses the whole line to one Undo.
-  const undoScan = ({ productId, created }: ScanHistoryEntry) => {
-    const line = lineItems.find((li) => sameProductUnit(li, { productId }));
-    if (!line) return; // the operator already removed it by hand
-    // #2865 (SA-632 N2): Undo on a PENDING line takes one TAP back (the shared rule); at the creating scan the line is
-    // REMOVED. It never steps a quantity, so it can never settle the line as a case.
-    if (isPendingDefaultUnit(line)) {
-      const undone = undoPendingTap(pendingCount(line));
-      if (undone.remove) removeLineItem(line.tempId);
-      else
-        setLineItems((prev) =>
-          prev.map((li) => (li.tempId === line.tempId ? { ...li, pendingTaps: undone.taps } : li)),
-        );
-      return;
-    }
-    const singleUnit = line.unitsPerBox
-      ? (line.boxes ?? 0) <= 1 && (line.pieces ?? 0) === 0
-      : line.qty <= 1;
-    if (created && singleUnit) {
-      removeLineItem(line.tempId);
-      return;
-    }
-    setLineItems((prev) =>
-      prev.map((li) => (li.tempId === line.tempId ? stepLineUnit(li, -1) : li)),
-    );
-  };
+  // Inverts one scan by taking ONE unit back (the pure rule lives in default-unit-line.ts).
+  const undoScan = (entry: ScanHistoryEntry) =>
+    setLineItems((prev) => undoScanOnLines(prev, entry, stepLineUnit));
 
   // A product created from the unknown-barcode fallback lands on the order like a picked one.
   const handleProductCreated = (product: any) => {
