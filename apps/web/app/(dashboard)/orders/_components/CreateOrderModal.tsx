@@ -492,7 +492,7 @@ export function CreateOrderModal({
   // order state stays in this component, so nothing is lost across the swap.
   const scanV2 = useScanV2();
   // order_ui_v2 (dark): the quick-order extras — the typed Qty field, the merge toast and the
-  // box-aware merge. Off = the modal is exactly what it was (a repeat add keeps its historical step).
+  // box-aware merge. Off = the modal is what it was, except every gate now merges a repeat add the same way.
   const orderUiV2 = useOrderUiV2().enabled;
   const [scanScreenOpen, setScanScreenOpen] = React.useState(false);
   // The screen counts as open only while the gate is on: if the addon resolves away mid-session the
@@ -1034,10 +1034,8 @@ export function CreateOrderModal({
     // upb <= 1 there is no box/unit distinction, so the line shape is unchanged either way.
     const unitScan = level === "UNIT" && Number(product.unitsPerBox ?? 0) > 1;
     // Already in the list: MERGE (sum) into that line instead of adding a duplicate.
-    //  - order_ui_v2: +1 for a scan / plain pick, +N for a typed qty. Box-aware: a case-packed line
-    //    gains N cases and its qty is re-derived from boxes/pieces (pricing reads the split).
-    //  - scan_v2 alone: one whole case for a case-packed line (a new line starts as one case).
-    //  - neither: the classic picker keeps its historical +1 qty so nothing changes with the gates off.
+    // Every gate adds one selling unit, kept in step with the split: a case-packed line gains a case and its
+    // qty is re-derived from boxes/pieces (pricing reads the split); a UNIT scan adds one loose piece.
     // A merge is a qty edit that CONSUMES startOnDefaultUnit, EXCEPT a default-start add to a still-pending line:
     // two fast adds before the ladder loads stay "2 of the default unit" (SA-626d), never a pack.
     const merge = (li: LineItem): LineItem =>
@@ -1053,13 +1051,7 @@ export function CreateOrderModal({
           keepsDefaultStart(li, opts?.startOnDefaultUnit)
           ? { ...li, pendingTaps: pendingCount(li) + 1 }
           : {
-              ...(unitScan
-                ? mergePieceIntoLine(li, n)
-                : orderUiV2
-                  ? mergeQtyIntoLine(li, n)
-                  : scanV2
-                    ? stepLineUnit(li, 1)
-                    : { ...li, qty: li.qty + 1 }),
+              ...(unitScan ? mergePieceIntoLine(li, n) : mergeQtyIntoLine(li, n)),
               startOnDefaultUnit: false,
               pendingTaps: undefined,
             };
@@ -1240,7 +1232,7 @@ export function CreateOrderModal({
       }
       if (!result.created) {
         // The scan screen shows its own running rows (a toast per repeat scan would bury them).
-        if (orderUiV2 && !scanScreenActive) {
+        if ((orderUiV2 || !isPendingDefaultUnit(result.mergedInto!)) && !scanScreenActive) {
           toast({
             title: "Added to existing line",
             description: mergedLineMessage(result.mergedInto!.productName, result.mergedInto!),
@@ -2901,6 +2893,7 @@ export function CreateOrderModal({
               <input
                 ref={productSearchRef}
                 type="search"
+                aria-label="Search by name, SKU or scan barcode…"
                 placeholder="Search by name, SKU or scan barcode…"
                 value={productSearch}
                 onChange={(e) => {
