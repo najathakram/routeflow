@@ -8,6 +8,7 @@ import {
   Ban,
   CheckCircle2,
   Loader2,
+  Mail,
   Pencil,
   RotateCcw,
   Send,
@@ -30,6 +31,7 @@ import {
 } from "@/lib/api/estimates";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { CreateEstimateModal } from "../EstimateFormModal";
+import { SendEstimateDialog } from "./_components/SendEstimateDialog";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { DocumentLetterhead } from "@/components/DocumentLetterhead";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
@@ -172,6 +174,7 @@ export default function EstimateDetailPage() {
   const [isDeclineOpen, setIsDeclineOpen] = React.useState(false);
   const [isEditOpen, setIsEditOpen] = React.useState(false);
   const [isRevertOpen, setIsRevertOpen] = React.useState(false);
+  const [isEmailOpen, setIsEmailOpen] = React.useState(false);
 
   React.useEffect(() => {
     if (estimate) setTitle(estimate.estimateNumber);
@@ -382,6 +385,14 @@ export default function EstimateDetailPage() {
               </Button>
               <Button
                 size="sm"
+                leftIcon={<Mail className="h-4 w-4" />}
+                onClick={() => setIsEmailOpen(true)}
+              >
+                Email estimate
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
                 leftIcon={<Send className="h-4 w-4" />}
                 onClick={handleSend}
                 loading={sendEstimate.isPending}
@@ -393,6 +404,14 @@ export default function EstimateDetailPage() {
 
           {status === "SENT" && (
             <>
+              <Button
+                size="sm"
+                variant="secondary"
+                leftIcon={<Mail className="h-4 w-4" />}
+                onClick={() => setIsEmailOpen(true)}
+              >
+                Email estimate
+              </Button>
               <Button
                 size="sm"
                 leftIcon={<ThumbsUp className="h-4 w-4" />}
@@ -680,6 +699,13 @@ export default function EstimateDetailPage() {
         estimateNumber={estimate.estimateNumber}
         isPending={revertToDraft.isPending}
       />
+      {(status === "DRAFT" || status === "SENT") && (
+        <SendEstimateDialog
+          estimate={estimate}
+          open={isEmailOpen}
+          onClose={() => setIsEmailOpen(false)}
+        />
+      )}
       {status === "DRAFT" && (
         <CreateEstimateModal
           isOpen={isEditOpen}

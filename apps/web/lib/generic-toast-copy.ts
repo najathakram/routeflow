@@ -196,6 +196,17 @@ const CODE_COPY: Record<string, string> = {
   // B1549: a PO send, cancel or edit met an email going out; nothing changed, and the supplier is never emailed twice.
   [API_ERROR_CODES.PO_SEND_IN_PROGRESS]:
     "This purchase order is being emailed to the supplier right now. Wait a moment, then try again.",
+  // W-2474: emailing an estimate. Fixed sentences; the dialog words ESTIMATE_ALREADY_SENT itself.
+  [API_ERROR_CODES.ESTIMATE_ALREADY_SENT]:
+    "This estimate was already sent, so nothing new was emailed. Refresh the page to see it.",
+  [API_ERROR_CODES.ESTIMATE_CHANGED]:
+    "This estimate changed since you opened it, and nothing was emailed. Reload the page, then try again.",
+  [API_ERROR_CODES.ESTIMATE_CHANGED_WHILE_EMAILING]:
+    "This estimate changed while it was being emailed, so the customer has the earlier version. Send it again.",
+  [API_ERROR_CODES.ESTIMATE_CLOSED_WHILE_EMAILING]:
+    "This estimate was closed while the email was going out, and the customer received it. Refresh the page to see its status.",
+  [API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE]:
+    "This estimate was priced before estimates carried tax. Open Edit and save it to refresh the totals, then email it.",
   [API_ERROR_CODES.STOCK_COUNT_COMMITTING]: "This count is being saved. Try again in a moment.",
   [API_ERROR_CODES.STOCK_COUNT_SEEDING]: STOCK_COUNT_SEEDING_COPY,
   // SA-767 r-note 5 SA-3: the count screens name the other count themselves; this is the fallback.
