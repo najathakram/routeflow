@@ -54,7 +54,7 @@ export function CartQuoteSummary({
         <>
           <div className="flex justify-between text-sm">
             <span className="text-navy/70">Items</span>
-            <span className="text-navy/70 line-through">{fmt(subtotal + savings)}</span>
+            <span className="strike">{fmt(subtotal + savings)}</span>
           </div>
           <div className="flex justify-between text-sm">
             <span className="text-buyer-600">Promotion savings</span>

@@ -244,7 +244,7 @@ const BLOCKS: Record<string, BlockPin> = {
   },
   "scripts/e2e-seed.js": {
     blocks: {
-      "ensureCommerceFixtures:upsert": 3,
+      "ensureCommerceFixtures:upsert": 4,
       "ensureBetaStateFixtures2:upsert": 1,
       "ensureUnitsFixture:upsert": 2,
       "ensureVariantFixture:upsert": 2,

@@ -92,7 +92,7 @@
 - `apps/web/lib/day-closed-copy.ts`: `DAY_CLOSED_FOR_PAYMENT_DATE_COPY`, `COUNTER_SALE_DAY_CLOSED_COPY`, `REFUND_DAY_CLOSED_COPY`, `isDayClosedRefusal(err)`, `isCounterSaleDayClosed(err)`, `dayClosedCopy(err)`
 - `apps/web/lib/day-label.ts`: `formatDayLabel(day, now)`, `useIsoDayLabel()`
 - `apps/web/lib/days-past-due.ts`: `daysPastDue(tenantDay, dueDate)`
-- `apps/web/lib/default-unit-line.ts`: `UNITS_LOADING_SCAN_MESSAGE`, `interface DefaultUnitLine`, `isShapedLine(line)`, `keepsDefaultStart(prev, dflt?)`, `pendingCount(line)`, `isPendingDefaultUnit(line)`, `interface UnitFold`, `applyUnitToLines(prev, tempId, option, refresh, tier, layer?, remembered?)`, `applyUnitToLinesDetailed(prev, tempId, option, refresh, tier, layer?, remembered?)`, `startLineOnDefault(line, units, tier, remembered?)`, `isStaffRole(role?)`, `seesStaffControls(role?)`, `interface DefaultUnitDeps`, `refreshUnitsAnswer`, `resolvePendingDefaultUnits(lines, deps)`, `mergeResolvedLines(cur, before, done, folds)`
+- `apps/web/lib/default-unit-line.ts`: `UNITS_LOADING_SCAN_MESSAGE`, `interface DefaultUnitLine`, `isShapedLine(line)`, `keepsDefaultStart(prev, dflt?)`, `pendingCount(line)`, `isPendingDefaultUnit(line)`, `interface UnitFold`, `applyUnitToLines(prev, tempId, option, refresh, tier, layer?, remembered?)`, `applyUnitToLinesDetailed(prev, tempId, option, refresh, tier, layer?, remembered?)`, `startLineOnDefault(line, units, tier, remembered?)`, `isStaffRole(role?)`, `seesStaffControls(role?)`, `interface DefaultUnitDeps`, `refreshUnitsAnswer`, `resolvePendingDefaultUnits(lines, deps)`, `mergeResolvedLines(cur, before, done, folds)`, `undoScanOnLines(lines, entry, step)`
 - `apps/web/lib/dialog-portal-host.ts`: `dialogPortalHost(anchor)`
 - `apps/web/lib/discount-tax-base.ts`: `wireDiscountBase(field)`, `newDocumentDiscountBase(now)`, `invoiceFooterTotals(lines, o)`
 - `apps/web/lib/document-nav.ts`: `documentNav`
@@ -120,7 +120,7 @@
 - `apps/web/lib/fetch-pdf-blob.ts`: `fetchPdfBlob(url, authClient)`
 - `apps/web/lib/form-errors.ts`: `countFieldErrors(errors)`, `fixFieldsTitle(n)`, `onInvalidFocus(errors, toast)`, `useInvalidFocus()`
 - `apps/web/lib/format.ts`: `formatMoney(value)`, `formatQty(value)`, `formatDate(value)`, `formatDateTime(value)`, `humanizeEnum(value)`
-- `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `asOfLabel(iso)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
+- `apps/web/lib/formatting.ts`: `fmt(n)`, `fmtShort(n)`, `fmtDate(d?)`, `fmtCalendarDate(d?)`, `dayStampZone(iso)`, `fmtMovementDate(iso?)`, `asOfLabel(iso)`, `fmtCalendarDateWithWeekday(d, weekday)`, `todayIso()`, `todayLocalIso()`, `calendarDaysUntil(d?)`, `{displayEmail, isInternalEmail, NO_EMAIL_COPY} from @routeflow/types`
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
 - `apps/web/lib/fulfilment-caps.ts`: `useFulfilmentCaps()`, `type FormFulfilPath`, `useStaffFulfilment()`, `useOrderStatusLabel()`, `isUnsetCapabilities(c)`
@@ -193,6 +193,7 @@
 - `apps/web/lib/page-title-context.tsx`: `PageTitleProvider({…})`, `usePageTitle()`, `PageTitleHeading()`
 - `apps/web/lib/parse-products-csv.ts`: `UNCLOSED_QUOTE_PRICE`, `splitCsvChecked(text)`, `splitCsv(text)`, `parseProductsCsv(text)`
 - `apps/web/lib/password-policy.ts`: `interface PasswordRule`, `PASSWORD_RULES`, `missingRules(password)`, `missingMessage(missing)`, `newPasswordSchema`, `PASSWORD_ERROR_FALLBACK`, `passwordErrorMessage(err, newPassword?, fallback)`
+- `apps/web/lib/paste-list-parse.ts`: `PASTE_LIST_MAX_ROWS`, `type PasteRowError`, `interface PastedRow`, `interface PastedRowError`, `type PasteParse`, `parsePasteList(text, maxQty)`
 - `apps/web/lib/payment-allocation.ts`: `clampAllocationInput(raw, amountDue)`
 - `apps/web/lib/payment-changed-copy.ts`: `PAYMENT_CHANGED_COPY`, `paymentChangedCopy(err)`, `payEditCopy(err)`
 - `apps/web/lib/payment-due.ts`: `BILLING_HREF`, `shownTermsOf(view)`, `checkoutShownOf(selfPay)`, `type PaymentDueKind`, `interface PaymentDueCopy`, `paymentDueCopy(due, role)`, `formatChargeDate(iso, zone)`, `cardReminderCopy(due, role, zone)`, `cardReminderDismiss(due, role, now)`, `failedRenewalCopy(role, view?)`

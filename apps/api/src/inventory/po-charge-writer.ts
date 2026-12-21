@@ -88,6 +88,9 @@ export function toChargeRow(r: Record<string, unknown>): ChargeRow {
     effectiveAt: iso(r.effectiveAt),
     createdAt: iso(r.createdAt),
     voidedAt: r.voidedAt ? iso(r.voidedAt) : null,
+    // Only a posted (or part-posted) charge carries these; an unposted row reads exactly as before.
+    ...(r.postRequestedAt ? { postRequestedAt: iso(r.postRequestedAt) } : {}),
+    ...(r.postedAt ? { postedAt: iso(r.postedAt) } : {}),
   };
 }
 

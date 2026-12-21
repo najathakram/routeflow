@@ -8,6 +8,7 @@ import {
   refreshUnitsAnswer,
   resolvePendingDefaultUnits,
   startLineOnDefault,
+  undoScanOnLines,
 } from "./default-unit-line";
 import { buildUnitOptions } from "./unit-options";
 import { mergeQtyIntoLine } from "@/app/(dashboard)/orders/_components/add-line-merge";
@@ -567,5 +568,40 @@ describe("row 536 / P0b: N taps that resolve to a DERIVED base unit are N pieces
     const out = applyUnitToLines([existing, pending], "t1", derived, false, 1);
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ boxes: 0, pieces: 5, qty: 5 });
+  });
+});
+
+describe("undoScanOnLines (the pure Undo of one scan)", () => {
+  const step = (li: TestLine, dir: 1 | -1): TestLine => ({
+    ...li,
+    boxes: Math.max(1, (li.boxes ?? 0) + dir),
+    qty: Math.max(1, (li.boxes ?? 0) + dir) * 12,
+    startOnDefaultUnit: false,
+  });
+  const settled = (over: Record<string, unknown> = {}) =>
+    line({ startOnDefaultUnit: false, ...over });
+
+  it("takes one TAP back on a pending line and removes it at the creating tap", () => {
+    const three = line({ pendingTaps: 3 });
+    expect(undoScanOnLines([three], { productId: "p1", created: false }, step)[0].pendingTaps).toBe(
+      2,
+    );
+    const one = line({ pendingTaps: 1 });
+    expect(undoScanOnLines([one], { productId: "p1", created: true }, step)).toEqual([]);
+  });
+
+  it("removes a line the scan created while it is still one case, else steps one back", () => {
+    const one = settled({ boxes: 1, qty: 12 });
+    expect(undoScanOnLines([one], { productId: "p1", created: true }, step)).toEqual([]);
+    expect(undoScanOnLines([one], { productId: "p1", created: false }, step)).toEqual([
+      step(one, -1),
+    ]);
+    const three = settled({ boxes: 3, qty: 36 });
+    expect(undoScanOnLines([three], { productId: "p1", created: true }, step)[0].boxes).toBe(2);
+  });
+
+  it("returns the same list when the operator already removed the line", () => {
+    const lines = [settled({ productId: "other" })];
+    expect(undoScanOnLines(lines, { productId: "p1", created: true }, step)).toBe(lines);
   });
 });
