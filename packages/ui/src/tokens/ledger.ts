@@ -75,10 +75,10 @@ export const ledgerSurface = {
 
 /** One status set everywhere: a foreground and its tint. */
 export const ledgerStatus = {
-  success: { fg: "#16a34a", bg: "#dcfce7" },
-  warning: { fg: "#d97706", bg: "#fef3c7" },
-  danger: { fg: "#dc2626", bg: "#fee2e2" },
-  info: { fg: "#0284c7", bg: "#e0f2fe" },
+  success: { fg: "#15803d", bg: "#dcfce7" },
+  warning: { fg: "#b45309", bg: "#fef3c7" },
+  danger: { fg: "#b91c1c", bg: "#fee2e2" },
+  info: { fg: "#0369a1", bg: "#e0f2fe" },
 } as const;
 
 export type LedgerSurface = "operator" | "buyer";

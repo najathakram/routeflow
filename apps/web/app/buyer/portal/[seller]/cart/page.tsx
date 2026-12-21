@@ -601,9 +601,7 @@ export default function BuyerCartPage() {
                             <span className="text-[11px] text-navy/50">Price unavailable</span>
                           ) : original != null && original > price ? (
                             <span className="flex flex-col items-end leading-tight">
-                              <span className="text-[11px] text-navy/40 line-through">
-                                {fmt(original)}
-                              </span>
+                              <span className="text-[11px] strike">{fmt(original)}</span>
                               <span className="font-medium text-buyer-600">{fmt(price)}</span>
                             </span>
                           ) : (

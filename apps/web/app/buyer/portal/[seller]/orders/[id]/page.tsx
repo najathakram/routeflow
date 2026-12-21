@@ -1257,7 +1257,7 @@ export default function BuyerOrderDetailPage() {
                         <td className="px-4 py-3 text-right text-sm text-navy/70 max-sm:hidden">
                           {fmt(Number(li.unitPrice))}
                           {li.originalPrice && Number(li.originalPrice) > Number(li.unitPrice) && (
-                            <span className="ml-1 text-xs text-navy/70 line-through">
+                            <span className="ml-1 text-xs strike">
                               {fmt(Number(li.originalPrice))}
                             </span>
                           )}
