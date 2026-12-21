@@ -964,6 +964,8 @@ const BETA_OVERDUE_ORDER = {
   dueDaysAgo: 30,
 };
 const BETA_OVERDUE_ORDER_INVOICE_NUMBER = "E2E-FIX-INV-ORD-OVERDUE";
+// W-2479: the one fixture return (customers[0], hangs off BETA_SHIPPED_ORDER); seeded by ensureBetaStateFixtures2.
+const FIXTURE_RETURN_NUMBER = "E2E-FIX-RET-001";
 
 // Midnight UTC, n days before today: the shape of every overdue due date the fixtures write.
 function utcDaysAgo(n) {
@@ -1803,6 +1805,42 @@ async function ensureBetaStateFixtures2(tenantId) {
     DISCOUNT_ORDER,
     DISCOUNT_INVOICE_NUMBER,
   );
+
+  // S6. W-2479: one return on the first fixture customer's shipped order (the customer page's Returns tab). Created once, found by
+  // its E2E-FIX-* number; a re-seed finds it and writes nothing. Not refunded (no refundedAt, no refundMethod), so no finance
+  // report moves; the refund figure is the whole shipped line through cents(), as the order and invoice totals are.
+  const returnOrder = await prisma.order.findFirstOrThrow({
+    where: { tenantId, customerId: customer.id, orderNumber: BETA_SHIPPED_ORDER.number },
+    include: { lineItems: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
+  });
+  const existingReturn = await prisma.return.findFirst({
+    where: { tenantId, returnNumber: FIXTURE_RETURN_NUMBER },
+  });
+  if (!existingReturn) {
+    await prisma.return.create({
+      data: {
+        tenantId,
+        returnNumber: FIXTURE_RETURN_NUMBER,
+        orderId: returnOrder.id,
+        customerId: customer.id,
+        reason: "DAMAGED",
+        status: "APPROVED",
+        notes: "E2E fixture return (customer Returns tab)",
+        refundAmount: cents(BETA_SHIPPED_ORDER.qty * BETA_SHIPPED_ORDER.unitCents),
+        items: {
+          create: [
+            {
+              tenantId,
+              productId: returnOrder.lineItems[0].productId,
+              qty: BETA_SHIPPED_ORDER.qty,
+              reason: "DAMAGED",
+              restock: false,
+            },
+          ],
+        },
+      },
+    });
+  }
 }
 
 async function ensureUnitsFixture(tenantId) {
