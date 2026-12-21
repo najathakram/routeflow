@@ -1,6 +1,7 @@
 import { invoiceLineQtyText } from "@routeflow/pricing";
 import { fmtPdfDate } from "../common/pdf-date";
 import { fmtPdfMoney } from "../common/pdf-money";
+import { clean, num } from "../inventory/purchase-order-pdf-model";
 
 /**
  * W-2474: the words and figures of the estimate PDF, built from the estimate the server stores. Layout lives in
@@ -58,12 +59,6 @@ export interface EstimatePdfModel {
   subtotal: string;
   total: string;
 }
-
-const num = (v: Num | null | undefined): number => {
-  const n = Number(v == null ? NaN : String(v));
-  return Number.isFinite(n) ? n : 0;
-};
-const clean = (s: string | null | undefined): string | null => (s?.trim() ? s.trim() : null);
 
 export function buildEstimatePdfModel(est: EstimatePdfSource): EstimatePdfModel {
   const contact = clean(est.customer?.contactName);
