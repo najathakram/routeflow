@@ -315,6 +315,8 @@ model StockLot {
   notes        String?
   createdAt    DateTime @default(now())
   tenantId     String?
+  /// W-2481: the expiry day typed at PO receive; NULL = no date recorded (never "does not expire").
+  expiryDate   DateTime? @db.Date
 
   product Product @relation(fields: [productId], references: [id])
   tenant  Tenant? @relation(fields: [tenantId], references: [id])
