@@ -317,7 +317,9 @@ describe("the front-door stylesheets are not delivered from the root layout — 
 // `prefers-reduced-motion: no-preference` block) on the same precedent: a dashboard rule, not
 // marketing leakage. Re-pinned again by W-2468 (the `.strike` struck-price colour ink-400 → ink-500
 // for 4.5:1 text contrast) on the same precedent: a dashboard rule, not marketing leakage.
-const GLOBALS_CSS_SHA256 = "5deaacfd15ba2108d9692d3fdfc265f8fe9869b4d6c91c122d397fce8eadd778";
+// Re-pinned again by W-2471 (the status colours success, warning, info and danger darkened to
+// 4.5:1 text contrast) on the same precedent: a dashboard token, not marketing leakage.
+const GLOBALS_CSS_SHA256 = "be8800153701a90905b2154d05e0ecdd7627459734eb3449187fb15c00bb8bba";
 // tailwind.config.ts re-pinned by #2329: the preset now builds its values from the shared
 // Ledger token source (packages/ui/src/tokens/ledger.ts). Behaviour-preserving — the compiled
 // web CSS is byte-identical before and after — and unrelated to the marketing port.
