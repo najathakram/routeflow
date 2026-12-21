@@ -86,4 +86,14 @@ describe("ReceivePurchaseOrderDto", () => {
     };
     await expect(pipe.transform({ ...body }, meta)).resolves.toBeDefined();
   });
+
+  it("W-2481: expiryDate takes a calendar day only", async () => {
+    const body = (expiryDate: string) => ({
+      items: [{ id: "11111111-1111-4111-8111-111111111111", receivedQty: 1, expiryDate }],
+    });
+    await expect(pipe.transform(body("2027-01-15"), meta)).resolves.toBeDefined();
+    await expect(pipe.transform(body("2027-01-15T21:00:00-05:00"), meta)).rejects.toMatchObject({
+      status: 400,
+    });
+  });
 });

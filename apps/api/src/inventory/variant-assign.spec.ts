@@ -661,4 +661,45 @@ describe("InventoryService.assignToVariants", () => {
     expect(prisma.tenantTransaction).not.toHaveBeenCalled();
     expect(prisma.product.create).not.toHaveBeenCalled();
   });
+  // ── W-2481: the variant lot's expiry date ──
+
+  describe("expiry date carry (W-2481)", () => {
+    const parentLot = (id: string, received: string, expiry: string | null) => ({
+      id,
+      qty: D(100),
+      remainingQty: D(100),
+      unitCost: D(3),
+      purchaseDate: new Date(`${received}T00:00:00.000Z`),
+      createdAt: new Date(`${received}T00:00:00.000Z`),
+      expiryDate: expiry ? new Date(`${expiry}T00:00:00.000Z`) : null,
+    });
+    const assign = async (lots: any[]) => {
+      prisma.product.findUnique.mockResolvedValue(parent({ currentStock: D(100) }));
+      prisma.product.findFirst.mockResolvedValueOnce(variant({ id: "variant-1" }));
+      prisma.stockLot.findMany.mockResolvedValue(lots);
+      await service.assignToVariants(
+        { parentProductId: "parent-1", assignments: [{ productId: "variant-1", qty: 10 }] } as any,
+        "user-1",
+      );
+      return prisma.stockLot.create.mock.calls[0][0].data;
+    };
+
+    it("the variant lot takes the oldest date the oldest-first walk reaches on the parent", async () => {
+      const lots = [
+        parentLot("lot-old", "2026-10-01", "2026-12-01"),
+        parentLot("lot-new", "2026-11-01", "2027-03-01"),
+      ];
+      const data = await assign(lots);
+      expect(data.expiryDate).toEqual(new Date("2027-03-01T00:00:00.000Z"));
+    });
+
+    it("writes no date key when the walk reaches no dated lot", async () => {
+      const lots = [
+        parentLot("lot-old", "2026-10-01", "2026-12-01"),
+        parentLot("lot-new", "2026-11-01", null),
+      ];
+      const data = await assign(lots);
+      expect(data).not.toHaveProperty("expiryDate");
+    });
+  });
 });

@@ -60,6 +60,15 @@ describe("receiveRequestHash", () => {
     expect(receiveRequestHash("po-1", { items, notes: "n", vendorReference: "V1" })).not.toBe(base);
     expect(receiveRequestHash("po-2", { items, notes: "n" })).not.toBe(base);
   });
+  it("a different expiry date is a different request (W-2481)", () => {
+    const dated = (day: string) => ({ items: [{ ...items[0], expiryDate: day }, items[1]] });
+    expect(receiveRequestHash("po-1", dated("2027-01-15"))).not.toBe(
+      receiveRequestHash("po-1", dated("2027-02-15")),
+    );
+    expect(receiveRequestHash("po-1", dated("2027-01-15"))).not.toBe(
+      receiveRequestHash("po-1", { items }),
+    );
+  });
 });
 
 describe("resolveReceiptKey", () => {

@@ -35,3 +35,23 @@ describe("UpdatePurchaseOrderDto.lineNotes (W-1484)", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("UpdatePurchaseOrderDto.lotExpiry (W-2481)", () => {
+  it("takes a calendar day or null", async () => {
+    await expect(
+      check({ lotExpiry: [{ productId: ID, expiryDate: "2027-01-15" }] }),
+    ).resolves.toBeDefined();
+    await expect(
+      check({ lotExpiry: [{ productId: ID, expiryDate: null }] }),
+    ).resolves.toBeDefined();
+    await expect(
+      check({ lotExpiry: [{ productId: ID, expiryDate: "2027-01-15T21:00:00-05:00" }] }),
+    ).rejects.toThrow();
+  });
+
+  it("refuses a non-uuid product and more than 200 entries", async () => {
+    await expect(check({ lotExpiry: [{ productId: "nope", expiryDate: null }] })).rejects.toThrow();
+    const many = Array.from({ length: 201 }, () => ({ productId: ID, expiryDate: null }));
+    await expect(check({ lotExpiry: many })).rejects.toThrow();
+  });
+});
