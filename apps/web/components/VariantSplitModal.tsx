@@ -126,7 +126,7 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
   const [rows, setRows] = React.useState<Record<string, RowState>>({});
   const [newNames, setNewNames] = React.useState<NewNameRow[]>([{ id: "new-1", name: "" }]);
   const nextNewId = React.useRef(2);
-  /** Plain refusal per new-name row id (client checks, or the row the server named). */
+  /** Plain refusal per new-name row id, from the client checks at submit. */
   const [newErrors, setNewErrors] = React.useState<Record<string, string>>({});
   const [result, setResult] = React.useState<VariantAssignResult | null>(null);
 

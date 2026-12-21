@@ -61,6 +61,16 @@ describe("W-2482 several new variant names in one split", () => {
     expect(screen.getByText("Enter a quantity for this name.")).toBeInTheDocument();
   });
 
+  it("refuses a quantity with no name and sends nothing", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<VariantSplitModal parent={parent} onClose={() => {}} />);
+    await user.type(screen.getByLabelText("Quantity for new variant 1"), "10");
+    await user.click(screen.getByRole("button", { name: /^Assign/ }));
+    expect(mutateAsync).not.toHaveBeenCalled();
+    const err = screen.getByText("Enter a name for this quantity.");
+    expect(err.closest("tr")).toContainElement(screen.getByLabelText("Quantity for new variant 1"));
+  });
+
   it("ignores a completely empty extra row", async () => {
     mutateAsync.mockResolvedValue({ assignments: [], parentRemaining: 0, reference: "r" });
     const user = userEvent.setup();
