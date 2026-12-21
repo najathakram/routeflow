@@ -149,6 +149,11 @@ describe("adding a product — one per pick, merging (#2696; was LANE-S step 10'
     expect(screen.queryByLabelText("Quantity to add")).not.toBeInTheDocument();
   });
 
+  it("the product search has an accessible label, not just a placeholder", async () => {
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    expect(await screen.findByLabelText("Search by name, SKU or scan barcode…")).toBe(search());
+  });
+
   it("a new plain product starts at 1, and a first add is not a merge", async () => {
     renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
     await pick("Sample Cola");

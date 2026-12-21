@@ -2925,6 +2925,7 @@ export function CreateOrderModal({
               <input
                 ref={productSearchRef}
                 type="search"
+                aria-label="Search by name, SKU or scan barcode…"
                 placeholder="Search by name, SKU or scan barcode…"
                 value={productSearch}
                 onChange={(e) => {
