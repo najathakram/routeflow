@@ -83,7 +83,7 @@ function setup(over: Over = {}) {
       getTenantId: () => "tenant-acme",
       emailDelivery: {
         findFirst: jest.fn(async () => over.prior ?? null),
-        count: jest.fn(async () => over.recent ?? 0),
+        count: jest.fn(async (_args: { where: Record<string, any> }) => over.recent ?? 0),
       },
     },
     estimates: {
@@ -103,7 +103,7 @@ function setup(over: Over = {}) {
     },
     emailService: {
       isEmailConfigured: jest.fn(async () => over.configured ?? true),
-      send: jest.fn(async () => {
+      send: jest.fn(async (_msg: Record<string, any>) => {
         calls.push("send");
         return over.delivered === false
           ? { delivered: false, transport: "smtp", error: "550 mailbox full" }
