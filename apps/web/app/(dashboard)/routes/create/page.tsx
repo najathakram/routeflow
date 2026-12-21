@@ -34,6 +34,7 @@ import {
 import { CreateRouteLeftPanel } from "./CreateRouteLeftPanel";
 import { startPointHint } from "./start-point-hint";
 import { CreateRouteMap } from "./CreateRouteMap";
+import { newClientId } from "@/lib/new-client-id";
 
 // ─── Schema ────────────────────────────────────────────────────────────────────
 
@@ -243,7 +244,7 @@ export default function CreateRoutePage() {
       setStops((prev) => [
         ...prev,
         {
-          id: customer.id + "-" + Date.now(),
+          id: `${customer.id}-${newClientId()}`,
           customerId: customer.id,
           customerName: customer.businessName,
           address: addr

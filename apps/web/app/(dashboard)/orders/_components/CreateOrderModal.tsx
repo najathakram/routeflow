@@ -12,6 +12,7 @@ import { useCustomerPrices, useCustomer } from "@/lib/api/customers";
 import { useSellableCustomers } from "@/lib/api/sellable-customers";
 import { customerPricingGate } from "@/lib/customer-pricing-gate";
 import { formatDate, formatMoney } from "@/lib/format";
+import { newClientId } from "@/lib/new-client-id";
 import { orderBuilderTotals } from "@/lib/order-builder-totals";
 import { PENDING, TotalsSummary } from "@/components/money/TotalsSummary";
 import { useProducts } from "@/lib/api/products";
@@ -1057,7 +1058,7 @@ export function CreateOrderModal({
             };
     // Built once, outside the updater — none of it depends on `prev`, only on `product`/the
     // customer/pricing context, so there is nothing here a race could make stale.
-    const newTempId = product.id + "-" + Date.now();
+    const newTempId = `${product.id}-${newClientId()}`;
     const upb: number | undefined = product.unitsPerBox ? Number(product.unitsPerBox) : undefined;
     const listPrice = Number(product.pricePerUnit ?? 0);
     const customerTier = selectedCustomer?.pricingTier ?? 1;
@@ -1337,7 +1338,7 @@ export function CreateOrderModal({
       setCustomError("Enter a quantity of at least 1");
       return;
     }
-    const newTempId = `custom-${Date.now()}`;
+    const newTempId = `custom-${newClientId()}`;
     setLineItems((prev) => [
       ...prev,
       {
