@@ -626,7 +626,7 @@ export default function BuyerShopPage() {
                                 <td className="px-4 py-3 text-xs text-navy/70">{p.sku ?? "N/A"}</td>
                                 <td className="px-4 py-3 text-right">
                                   {priced.originalPrice != null && (
-                                    <p className="text-[11px] text-navy/40 line-through">
+                                    <p className="text-[11px] strike">
                                       {fmt(priced.originalPrice)}
                                     </p>
                                   )}

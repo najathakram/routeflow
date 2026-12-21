@@ -1,0 +1,26 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+/**
+ * W-2484: every struck "was" price in the buyer portal and the product insights panel uses the
+ * house `.strike` class (ink-500, 4.5:1) and never an ad-hoc `text-navy/40|50 line-through` pair.
+ * These sites are too heavy to render in a unit test, so the source is pinned directly; the shop
+ * tile and the product page's DetailActions are covered by rendered tests next to them.
+ */
+const webRoot = join(__dirname, "..", "..", "..");
+const SITES = [
+  "components/insights/ProductInsightsPanel.tsx",
+  "app/buyer/portal/[seller]/shop/page.tsx",
+  "app/buyer/portal/[seller]/shop/[productId]/page.tsx",
+  "app/buyer/portal/[seller]/cart/page.tsx",
+];
+
+describe.each(SITES)("struck price class in %s", (rel) => {
+  const src = readFileSync(join(webRoot, rel), "utf8");
+  it("has no line-through utility", () => {
+    expect(src).not.toMatch(/line-through/);
+  });
+  it("uses the strike class on the struck price", () => {
+    expect(src).toMatch(/className="[^"]*\bstrike\b[^"]*"/);
+  });
+});
