@@ -49,28 +49,31 @@ const forecast = [
   },
 ];
 let mockStockLoading = false;
+let mockStockMode: "ok" | "family" | "failed" = "ok";
 jest.mock("@/lib/api/inventory", () => ({
   useStockOverview: () => ({
-    data: mockStockLoading
-      ? undefined
-      : [
-          {
-            id: "p-box",
-            name: "Acme Soda",
-            sku: "S-1",
-            category: "Drinks",
-            unit: "box",
-            currentStock: 12,
-            averageCost: 1,
-            totalValue: 12,
-            isActive: true,
-            unitsPerBox: 12,
-            variantName: null,
-            parentProductId: null,
-            parent: null,
-            hasVariants: false,
-          },
-        ],
+    data:
+      mockStockLoading || mockStockMode === "failed"
+        ? undefined
+        : [
+            {
+              id: "p-box",
+              name: "Acme Soda",
+              sku: "S-1",
+              category: "Drinks",
+              unit: "box",
+              currentStock: 12,
+              averageCost: 1,
+              totalValue: 12,
+              isActive: true,
+              unitsPerBox: 12,
+              variantName: null,
+              parentProductId: null,
+              parent: null,
+              hasVariants: false,
+              kind: mockStockMode === "family" ? "FAMILY" : "STANDALONE",
+            },
+          ],
     isLoading: mockStockLoading,
   }),
   useSuppliers: () => ({ data: [], isLoading: false }),
@@ -100,12 +103,31 @@ jest.mock("@/components/SetCostModal", () => ({ SetCostModal: () => null }));
 jest.mock("@/components/VariantSplitModal", () => ({ VariantSplitModal: () => null }));
 jest.mock("./_components/QuickRestockModal", () => ({ QuickRestockModal: () => null }));
 jest.mock("./_components/PurchaseOrdersCreateModal", () => ({
-  CreatePOModal: (p: { initialLines?: unknown; initialNotes?: string }) => (
-    <div data-testid="po-modal">{JSON.stringify({ l: p.initialLines, n: p.initialNotes })}</div>
+  CreatePOModal: (p: { initialLines?: unknown }) => (
+    <div data-testid="po-modal">{JSON.stringify({ l: p.initialLines })}</div>
   ),
 }));
 
 describe("Forecasting Create PO (W-2473)", () => {
+  beforeEach(() => {
+    mockStockMode = "ok";
+    mockStockLoading = false;
+  });
+
+  it("a family row opens an empty form: the picker never lists a family", () => {
+    mockStockMode = "family";
+    render(<InventoryPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Create PO" }));
+    expect(JSON.parse(screen.getByTestId("po-modal").textContent!).l).toBeUndefined();
+  });
+
+  it("a failed stock list opens an empty form, not a line the picker cannot show", () => {
+    mockStockMode = "failed";
+    render(<InventoryPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Create PO" }));
+    expect(JSON.parse(screen.getByTestId("po-modal").textContent!).l).toBeUndefined();
+  });
+
   it("opens the window pre-filled from the row, cases plus loose pieces for a boxed product", () => {
     render(<InventoryPage />);
     expect(screen.getAllByRole("button", { name: "Create PO" })).toHaveLength(1);
@@ -113,7 +135,6 @@ describe("Forecasting Create PO (W-2473)", () => {
     const got = JSON.parse(screen.getByTestId("po-modal").textContent!);
     expect(got.l).toHaveLength(1);
     expect(got.l[0]).toMatchObject({ productId: "p-box", boxes: "2", pieces: "6", qty: "" });
-    expect(got.n).toBeUndefined();
   });
 
   it("Create PO is disabled while the stock list loads, enabled once it has", () => {
