@@ -260,9 +260,7 @@ export function LineItemRowReadOnly({
             data-testid="line-price-tag"
           >
             {priceTag.strikeOriginal && (
-              <span className="text-navy/50 line-through">
-                {formatMoney(Number(originalPrice))}
-              </span>
+              <span className="strike">{formatMoney(Number(originalPrice))}</span>
             )}
             {/* The current price is already on the qty line above — repeating it here read as
                 a second, different price on boxed lines. */}

@@ -695,6 +695,12 @@ export default function FinancePaymentsPage() {
           <p className="hidden text-sm text-navy/70 md:block">
             All payments recorded against invoices
           </p>
+          <Link
+            href="/finance/payments/review"
+            className="inline-flex min-h-[44px] items-center text-sm text-brand-600 underline md:min-h-0"
+          >
+            Review and clean up
+          </Link>
         </div>
         {!trulyEmpty && (
           <div className="flex flex-col items-end">

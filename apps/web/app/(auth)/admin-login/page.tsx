@@ -160,7 +160,7 @@ export default function AdminLoginPage() {
             )}
 
             <div className="flex flex-col gap-1">
-              <label htmlFor="username" className="text-sm font-medium text-[#355c7e]">
+              <label htmlFor="username" className="text-sm font-medium text-[#0f1b2d]">
                 Username
               </label>
               <input
@@ -170,12 +170,12 @@ export default function AdminLoginPage() {
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="Platform admin username"
                 autoComplete="username"
-                className="h-10 w-full rounded-lg border border-[#ffffffed] bg-[#ffffff73] px-3 text-sm text-[#152d51] placeholder:text-[#8fa3b6] focus:border-[#a8c4dd] focus:outline-none focus:ring-2 focus:ring-[#2c70b8]/30"
+                className="h-10 w-full rounded-lg border border-[#ffffffed] bg-[#ffffff73] px-3 text-sm text-[#152d51] placeholder:text-[#3b4f66] focus:border-[#a8c4dd] focus:outline-none focus:ring-2 focus:ring-[#2c70b8]/30"
               />
             </div>
 
             <div className="flex flex-col gap-1">
-              <label htmlFor="password" className="text-sm font-medium text-[#355c7e]">
+              <label htmlFor="password" className="text-sm font-medium text-[#0f1b2d]">
                 Password
               </label>
               <div className="relative">
@@ -186,14 +186,13 @@ export default function AdminLoginPage() {
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Password"
                   autoComplete="current-password"
-                  className="h-10 w-full rounded-lg border border-[#ffffffed] bg-[#ffffff73] px-3 pr-12 text-sm text-[#152d51] placeholder:text-[#8fa3b6] focus:border-[#a8c4dd] focus:outline-none focus:ring-2 focus:ring-[#2c70b8]/30"
+                  className="h-10 w-full rounded-lg border border-[#ffffffed] bg-[#ffffff73] px-3 pr-12 text-sm text-[#152d51] placeholder:text-[#3b4f66] focus:border-[#a8c4dd] focus:outline-none focus:ring-2 focus:ring-[#2c70b8]/30"
                 />
                 <button
                   type="button"
-                  tabIndex={-1}
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded text-[#688099] hover:text-[#152d51] transition-colors"
+                  className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex h-11 w-11 items-center justify-center rounded text-[#3b4f66] hover:text-[#152d51] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0f1b2d]"
                 >
                   {showPassword ? (
                     <svg
