@@ -12,7 +12,7 @@ import { createHash } from "crypto";
 import { closestIllustration } from "../../e2e/helpers/site-figure-scope";
 import { readServedSitePage } from "@/lib/read-site-page";
 import { brandTokensTag, STATIC_SITE_PAGE_NAMES } from "@/lib/static-site-page";
-import { loadPalette } from "@routeflow/types/brand";
+import { loadSitePalette } from "@routeflow/types/brand";
 import { KNOWN_AT_RULES, readCss, readStyleAttr, type CssRule } from "./site-css-rules";
 
 const WEB = path.resolve(__dirname, "../..");
@@ -216,12 +216,8 @@ describe("review fixes: disc, hero figure, dark-panel pairs", () => {
     const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
     return (hi + 0.05) / (lo + 0.05);
   };
-  const PAL = JSON.parse(
-    fs.readFileSync(
-      path.resolve(__dirname, "../../../../packages/types/brand/palette.json"),
-      "utf8",
-    ),
-  ).color as Record<string, string>;
+  // The colours the site is served: the `site` layer over the palette (owner 12-21).
+  const PAL = loadSitePalette().color as Record<string, string>;
   // Job token to palette colour (the job table in rf-graphics.css).
   const JOB: Record<string, string> = {
     "var(--rf-text)": PAL.ink,
@@ -491,7 +487,8 @@ const palettePageSignature = (css: string) =>
 let paletteSignatureCache: string | null = null;
 const expectedPaletteSignature = () => {
   if (paletteSignatureCache) return paletteSignatureCache;
-  const tag = new JSDOM(brandTokensTag(loadPalette())).window.document.querySelector("style");
+  // The pages are served the site's palette (palette.json `site` over `color`, owner 12-21).
+  const tag = new JSDOM(brandTokensTag(loadSitePalette())).window.document.querySelector("style");
   return (paletteSignatureCache = palettePageSignature(tag?.textContent ?? ""));
 };
 
@@ -1668,7 +1665,11 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
       expect(auditSources(inp)).toEqual([]);
     });
     it("35: a palette value with one extra letter s is red under the palette rule", () => {
-      const inp = inPalette((c) => c.replace("--brand-ink:#0E1726", "--brand-ink:#0E1726s"));
+      const ink = `--brand-ink:${loadSitePalette().color.ink}`;
+      const inp = inPalette((c) => {
+        expect(c).toContain(ink); // the plant must hit the served value, or it proves nothing
+        return c.replace(ink, `${ink}s`);
+      });
       expect(rules(inp)).toContain("rule=palette-content-mismatch");
     });
     it("36: a decoded data-url stroke that is not a palette colour is red", () => {

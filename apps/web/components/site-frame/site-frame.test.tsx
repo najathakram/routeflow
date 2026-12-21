@@ -1,5 +1,5 @@
 import { fireEvent, render } from "@testing-library/react";
-import { BRAND, loadPalette, paletteCss } from "@routeflow/types/brand";
+import { BRAND, loadSitePalette, paletteCss } from "@routeflow/types/brand";
 import { SiteFrame } from "./SiteFrame";
 import { FOOTER_COLUMNS, MENU_LINKS, NAV_LINKS } from "./site-frame-nav";
 import { readServedSitePage } from "@/lib/read-site-page";
@@ -94,11 +94,11 @@ describe("SiteFrame header", () => {
 });
 
 describe("SiteFrame carries the palette", () => {
-  it("renders exactly one brand-tokens style, with the real palette, beside the stylesheet links", () => {
+  it("renders exactly one brand-tokens style, with the site's palette, beside the stylesheet links", () => {
     const { container } = render(<SiteFrame>x</SiteFrame>);
     const styles = container.querySelectorAll("style#brand-tokens");
     expect(styles).toHaveLength(1);
-    expect(styles[0]?.textContent).toBe(paletteCss(loadPalette()));
+    expect(styles[0]?.textContent).toBe(paletteCss(loadSitePalette()));
     expect(container.querySelector('link[href="/site/graphics/rf-graphics.css"]')).not.toBeNull();
   });
 });

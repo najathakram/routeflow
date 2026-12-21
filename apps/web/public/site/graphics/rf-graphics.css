@@ -19,7 +19,7 @@
   --rf-paid-bg:var(--brand-paid-bg);--rf-paid:var(--brand-paid-text);--rf-pending-bg:var(--brand-pending-bg);--rf-pending:var(--brand-pending-text);--rf-overdue-bg:var(--brand-overdue-bg);--rf-overdue:var(--brand-overdue-text);
   /* Wheel roles. The canvas reads these once at mount with getComputedStyle. */
   --rf-wh-work:#E9E4DB;--rf-wh-work-2:#DCD6CB;--rf-wh-work-wall:#C2BBAE;
-  --rf-wh-sell:#1B2638;--rf-wh-sell-2:#27364C;--rf-wh-sell-wall:#04070D;
+  --rf-wh-sell:#15243E;--rf-wh-sell-2:#1E3455;--rf-wh-sell-wall:#04070D;
   --rf-wh-focus:var(--brand-copper);--rf-wh-focus-wall:var(--brand-copper-dark);
   --rf-box-front:#9A8260;--rf-box-side:#6E5A40;
   /* The only edge treatment: a one-pixel line. */
