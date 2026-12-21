@@ -26,13 +26,13 @@ import { CounterSaleTodayDto } from "./counter-sale-today.dto";
 import { CounterSaleTodayService } from "./counter-sale-today.service";
 import { QuickKeysService } from "./quick-keys.service";
 
-import { RequirePermission } from "../../auth/permissions/permission.decorators";
+import { PermissionBase, RequirePermission } from "../../auth/permissions/permission.decorators";
 /**
  * POST /orders/counter-sale — staff ring up an over-the-counter (PICKUP) sale: order + invoice +
  * payment in one call. OPERATOR admits TENANT_ADMIN through RolesGuard's hierarchy. The
  * `Idempotency-Key` header is REQUIRED (400 IDEMPOTENCY_KEY_REQUIRED), same character rules as POST /orders.
  */
-@RequirePermission("ORDERS")
+@RequirePermission("COUNTER")
 @ApiTags("orders")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -84,6 +84,7 @@ export class CounterSaleController {
   @Get("counter-sale/by-key/:key")
   // No TillPermissionGuard (BO-07): settling an unknown outcome is the safety path, so a denied operator
   // can still learn what a lost response did.
+  @PermissionBase("BO-07: settle a lost response even if the till gate flipped off")
   @UseGuards(RolesGuard)
   @Roles(UserRole.OPERATOR)
   async byKey(@Param("key") rawKey: string, @Query("method") rawMethod?: string) {

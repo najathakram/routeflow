@@ -23,9 +23,7 @@ const ALL = [
   "ORDERS", "DISPATCH", "CUSTOMERS", "CATALOG", "PRICING", "REGULATED", "FINANCE",
   "NOTIFICATIONS", "REPORTS", "BAD_DEBT", "COUNTER",
 ]; // prettier-ignore
-const EDITABLE = ALL_PERMISSION_GROUPS.filter(
-  (g) => !["ORDERS", "COUNTER", "PAYMENT_SPLIT"].includes(g),
-);
+const EDITABLE = ALL_PERMISSION_GROUPS.filter((g) => !["ORDERS", "PAYMENT_SPLIT"].includes(g));
 const VIEW_EXTRA = { editable: EDITABLE, locked: ["ORDERS"], enforcedNow: ENFORCED_NOW };
 const without = (...off: string[]) => ALL.filter((g) => !off.includes(g));
 const row = (denied: string[] = [], version = 0) => ({
@@ -133,16 +131,35 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
 
-  it("a group the editor does not draw (COUNTER) keeps its stored state, whatever granted says", async () => {
-    stored(row(["COUNTER"]), row(["COUNTER", "REPORTS"], 1));
-    await put({
-      drawn: ALL,
-      granted: without("REPORTS", "COUNTER").concat("COUNTER"),
-      expectedVersion: 0,
-    }).expect(200);
+  it("F3: Counter off is stored: the version goes up one and one audit row is written (W-2229)", async () => {
+    stored(row([]), row(["COUNTER"], 1));
+    const res = await put({ drawn: ALL, granted: without("COUNTER"), expectedVersion: 0 }).expect(
+      200,
+    );
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "op1", role: "OPERATOR", permissionsVersion: 0 },
+      data: { deniedPermissionGroups: ["COUNTER"], permissionsVersion: { increment: 1 } },
+    });
+    expect(res.body.version).toBe(1);
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("F5: Counter off leaves every other stored denial as it was and does not touch Selling & orders (W-2229)", async () => {
+    stored(row(["REPORTS"]), row(["REPORTS", "COUNTER"], 1));
+    await put({ drawn: ALL, granted: without("COUNTER", "REPORTS"), expectedVersion: 0 }).expect(
+      200,
+    );
     expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
       "REPORTS",
       "COUNTER",
+    ]);
+  });
+
+  it("F6: a save that draws and grants Counter clears a stored Counter denial (W-2229)", async () => {
+    stored(row(["COUNTER", "REPORTS"]), row(["REPORTS"], 1));
+    await put({ drawn: ALL, granted: without("REPORTS"), expectedVersion: 0 }).expect(200);
+    expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
+      "REPORTS",
     ]);
   });
 
@@ -281,6 +298,13 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
     stored(row([]), row([]));
     const put1 = await put({ drawn: ALL, granted: ALL, expectedVersion: 0 }).expect(200);
     expect(put1.body.enforcedNow).toEqual(ENFORCED_NOW);
+  });
+
+  it("F7: the non-editable groups are PAYMENT_SPLIT alone, and GET lists Counter as editable (W-2229)", async () => {
+    expect([...NON_EDITABLE_PERMISSION_GROUPS]).toEqual(["PAYMENT_SPLIT"]);
+    prisma.user.findFirst.mockResolvedValue(row());
+    const { body } = await request(app.getHttpServer()).get("/users/op1/permissions").expect(200);
+    expect(body.editable).toContain("COUNTER");
   });
 
   it("the API's non-editable set equals the groups the shared registry marks editable: false", () => {

@@ -118,16 +118,14 @@ export const GROUP_INTRODUCED: Record<
   // SA-1050 (owner 2026-10-20, "off by default"): the first group that ships OFF. A later group keeps default-on unless its
   // entry records a decision (PAYMENT_SPLIT below).
   BAD_DEBT: { addedIn: "2026-10", restrictedDefault: "OFF", editable: true },
-  // W-1496 T3a (SA-930 Q3, SA-1550 #5): ships ON for everyone (not in OPERATOR_DEFAULT_DENIED_GROUPS) and is NEVER a live switch
-  // before T3b: `granted` is the full set of groups that are ON, so a client that omitted COUNTER would deny it on save. The
-  // T0 write (operator-permissions-write.ts) therefore keeps COUNTER's stored state and ignores it in `granted`; nothing derives
-  // it from ORDERS (SA-1550 #5's derive rule is moot while T0 locks ORDERS on, and the stamp folder is #4693's). T3b flips
-  // `editable` to true and deletes the ORDERS lock.
-  COUNTER: { addedIn: "2026-12", restrictedDefault: "ON", editable: false },
+  // W-1496 T3a (SA-930 Q3, SA-1550 #5): ships ON for everyone (not in OPERATOR_DEFAULT_DENIED_GROUPS). W-2229 (T3b) makes it a
+  // live switch: the till (use, void, the routes under /orders/counter-sale) names COUNTER alone, and nothing derives it from
+  // ORDERS. A client that never drew COUNTER still keeps its stored state (the T0 write keeps every group a client did not draw).
+  COUNTER: { addedIn: "2026-12", restrictedDefault: "ON", editable: true },
   // W-1469 H-4a, decision recorded (lead, R-554 + R-559, 11-30): ships OFF, the second group after BAD_DEBT that does. A new
   // money group defaults to DENY. The API denies it where it is checked (no grant record = denied, OPERATOR_GRANT_REQUIRED_GROUPS),
-  // so an operator that already exists never holds it by default. It is NEVER a live switch before A3, for the same reason as
-  // COUNTER: a client that omitted it would change it on save. Nothing reads it until hand splitting ships; A3 adds the grant
+  // so an operator that already exists never holds it by default. It is NEVER a live switch before A3, for the reason
+  // COUNTER was not one before T3b: a client that omitted it would change it on save. Nothing reads it until hand splitting ships; A3 adds the grant
   // record and flips `editable` to true.
   PAYMENT_SPLIT: { addedIn: "2026-12", restrictedDefault: "OFF", editable: false },
 };
@@ -207,6 +205,8 @@ export type PermissionRouteEntry =
  */
 export const PERMISSION_ROUTE_MAP: readonly PermissionRouteEntry[] = [
   { prefix: "/orders", anyOf: ["ORDERS"] },
+  // W-2229: the till's page opens with the till's own group; the longest prefix wins, so /orders keeps ORDERS.
+  { prefix: "/orders/counter-sale", anyOf: ["COUNTER"] },
   { prefix: "/returns", anyOf: ["ORDERS"] },
   { prefix: "/estimates", anyOf: ["ORDERS"] },
   { prefix: "/deliveries", anyOf: ["ORDERS", "DISPATCH"] },

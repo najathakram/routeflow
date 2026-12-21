@@ -25,15 +25,14 @@ import {
   groupsFromDenied,
 } from "./operator-permissions.service";
 
-/** The group that stays locked ON until the Counter switch exists (SA-1548 A1; T3b deletes this). */
+/** The group that stays locked ON until the Selling & orders description is fixed (W-2229 unlock commit deletes this). */
 /**
  * The groups no switch list draws: a write keeps their stored state whatever `granted` says. An API literal (the shared
  * package ships raw TypeScript, so a runtime import would crash `node dist/main.js`), pinned equal to the `editable: false`
- * entries of `GROUP_INTRODUCED` by `users.controller.permissions-write.spec.ts`. Master enforces COUNTER as an ordinary
- * stored group (nothing derives it from ORDERS), and ORDERS is locked on here, so keeping its stored state is exact.
+ * entries of `GROUP_INTRODUCED` by `users.controller.permissions-write.spec.ts`. COUNTER is an ordinary editable group since
+ * W-2229 (nothing derives it from ORDERS, and ORDERS never derives from it).
  */
 export const NON_EDITABLE_PERMISSION_GROUPS: readonly OperatorPermissionGroup[] = [
-  "COUNTER",
   ...OPERATOR_GRANT_REQUIRED_GROUPS,
 ];
 
