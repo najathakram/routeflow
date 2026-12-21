@@ -5,11 +5,14 @@ import {
   HttpStatus,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
 import { emailParagraph, type EmailLayoutSpec } from "../email/email-layout";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
+import { LOCK_UNAVAILABLE_BODY } from "../common/lock-conflict.filter";
 import { escapeHtml } from "../common/html-escape";
 import { isInternalEmail } from "../common/internal-email";
 import { mayHoldAnyOf } from "../common/cost-read-viewer";
@@ -115,11 +118,38 @@ const humanStatus = (status: string): string => status.charAt(0) + status.slice(
 
 const num = (v: unknown): number => Number(v ?? NaN);
 
+/**
+ * One cross-replica `estimate-send` lock per estimate around the whole send (stale check -> render -> email -> claim), so two
+ * concurrent clicks cannot both pass the stale check and both email the customer. `try`: the loser is refused at once.
+ */
 export async function sendEstimateEmail(
   deps: EstimateSendEmailDeps,
   id: string,
   body: SendEstimateEmailBody,
 ) {
+  const tenantId = deps.prisma.getTenantId();
+  // Never build a key from a missing tenant: it would share one lock across every business.
+  if (!tenantId) throw new BadRequestException("A tenant context is required.");
+  const busy = new ConflictException({
+    code: API_ERROR_CODES.ESTIMATE_SEND_IN_PROGRESS,
+    message: "This estimate is already being sent. Wait a moment, then check its status.",
+  });
+  try {
+    const held = await withAdvisoryLock(
+      { family: "estimate-send", key: `${tenantId}:${id}`, mode: "try", waitMs: 20_000 },
+      () => sendLocked(deps, id, body),
+    );
+    if (!held.acquired) throw busy;
+    return held.value;
+  } catch (e) {
+    if (e instanceof LockTimeoutError) throw busy;
+    if (e instanceof LockUnavailableError)
+      throw new ServiceUnavailableException(LOCK_UNAVAILABLE_BODY);
+    throw e;
+  }
+}
+
+async function sendLocked(deps: EstimateSendEmailDeps, id: string, body: SendEstimateEmailBody) {
   const est = await deps.estimates.findOne(id); // tenant-scoped: another tenant's id is a 404
   const tenantId = deps.prisma.getTenantId();
 

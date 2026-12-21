@@ -144,17 +144,19 @@ describeDb("W-2474 estimate email — real Postgres", () => {
       (e) => e,
     );
 
-  it("21 two concurrent email sends flip the estimate once and neither answer says email again", async () => {
+  it("21 two concurrent email sends email the customer once, flip the estimate once, and the loser gets a 409", async () => {
     const { tenantId, estimateId } = await seedQuote();
-    const { deps } = rig();
+    const { deps, send } = rig();
     const at = await opened(estimateId);
     const settled = await Promise.allSettled([
       inTenant(tenantId, () => sendEstimateEmail(deps, estimateId, { expectedUpdatedAt: at })),
       inTenant(tenantId, () => sendEstimateEmail(deps, estimateId, { expectedUpdatedAt: at })),
     ]);
-    expect(settled.map((s) => s.status)).toEqual(["fulfilled", "fulfilled"]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(settled.map((s) => s.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const lost = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+    expect(lost?.reason.getStatus()).toBe(409);
     expect(await statusOf(estimateId)).toBe("SENT");
-    for (const s of settled) expect(JSON.stringify(s)).not.toMatch(/again/i);
   }, 60_000);
 
   it("22 a draft edit between the read and the claim returns 409 and the estimate stays DRAFT", async () => {
@@ -250,6 +252,49 @@ describeDb("W-2474 estimate email — real Postgres", () => {
     );
     const res = await inTenant(tenantId, async () =>
       sendEstimateEmail(deps, estimateId, { expectedUpdatedAt: await opened(estimateId) }),
+    );
+    expect(res.status).toBe("SENT");
+    expect(send).toHaveBeenCalledTimes(1);
+  }, 60_000);
+
+  /** `n` ESTIMATE_SENT delivery rows made just now for `entityId` under `tenantId`. */
+  const seedDeliveries = (tenantId: string, entityId: string, n: number) =>
+    prisma.emailDelivery.createMany({
+      data: Array.from({ length: n }, () => ({
+        tenantId,
+        kind: "ESTIMATE_SENT",
+        toAddress: "orders@acme.test",
+        entityType: "Estimate",
+        entityId,
+        status: "SENT" as const,
+      })),
+    });
+
+  it("28 five emails of this estimate in the window are a 429 with nothing rendered or sent", async () => {
+    const { tenantId, estimateId } = await seedQuote();
+    await seedDeliveries(tenantId, estimateId, 5);
+    const { deps, send, render } = rig();
+    const e = await refusal(
+      inTenant(tenantId, async () =>
+        sendEstimateEmail(deps, estimateId, { expectedUpdatedAt: await opened(estimateId) }),
+      ),
+    );
+    expect(e.getStatus()).toBe(429);
+    expect(e.getResponse()).toEqual(expect.objectContaining({ code: "EMAIL_SEND_THROTTLED" }));
+    expect(send).not.toHaveBeenCalled();
+    expect(render).not.toHaveBeenCalled();
+    expect(await statusOf(estimateId)).toBe("DRAFT");
+  }, 60_000);
+
+  it("29 rows of another estimate or another tenant are not counted toward the cap", async () => {
+    const a = await seedQuote();
+    const other = await seedQuote();
+    await seedDeliveries(a.tenantId, a.estimateId, 4);
+    await seedDeliveries(a.tenantId, other.estimateId, 5); // same tenant id column, another estimate
+    await seedDeliveries(other.tenantId, a.estimateId, 5); // another tenant, this estimate's id
+    const { deps, send } = rig();
+    const res = await inTenant(a.tenantId, async () =>
+      sendEstimateEmail(deps, a.estimateId, { expectedUpdatedAt: await opened(a.estimateId) }),
     );
     expect(res.status).toBe("SENT");
     expect(send).toHaveBeenCalledTimes(1);
