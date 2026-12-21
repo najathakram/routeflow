@@ -1380,7 +1380,6 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
     return;
   }
   await ensureBetaStateFixtures2(tenantId);
-  await ensureLandedPostFixtures(tenantId);
   console.log(
     "  ✓ W-2423 fixtures: used credit, online card payment, posted freight, discounted sale",
   );
@@ -1405,20 +1404,13 @@ const POST_CHARGE_FIXTURES = [
   { poNumber: "E2E-FIX-PO-VOIDCHG", billNumber: "E2E-FIX-BILL-VOIDCHG", amountCents: 500 },
 ];
 
-async function ensureLandedPostFixtures(tenantId) {
+async function ensureLandedPostFixtures(tenantId, fixtureProduct) {
   const supplier = await prisma.supplier.findFirstOrThrow({
     where: { tenantId, name: FIXTURE_SUPPLIER_NAME },
   });
-  const product = await prisma.product.upsert({
-    where: { tenantId_sku: { tenantId, sku: POST_CHARGE_PRODUCT.sku } },
-    create: {
-      tenantId,
-      isActive: true,
-      ...POST_CHARGE_PRODUCT,
-      currentStock: "20.000",
-      averageCost: "2.0000",
-    },
-    update: { isActive: true },
+  const product = await fixtureProduct(POST_CHARGE_PRODUCT, {
+    currentStock: "20.000",
+    averageCost: "2.0000",
   });
   let stockAfter = 0;
   for (const f of POST_CHARGE_FIXTURES) {
@@ -1939,6 +1931,9 @@ async function ensureBetaStateFixtures2(tenantId) {
     DISCOUNT_ORDER,
     DISCOUNT_INVOICE_NUMBER,
   );
+
+  // W-1483 B2: the unposted freight charges, on the same product writer as the fixtures above.
+  await ensureLandedPostFixtures(tenantId, fixtureProduct);
 }
 
 async function ensureUnitsFixture(tenantId) {
