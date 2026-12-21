@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { EstimateTaxBasis } from "../estimate-tax-basis";
 import { apiClient } from "../api-client";
 import type { Estimate, EstimateStatus, SendEstimateRequest } from "@routeflow/types";
@@ -98,33 +98,14 @@ export function useRevertEstimateToDraft() {
   });
 }
 
-const refreshEstimate = (qc: QueryClient, id: string) => {
-  qc.invalidateQueries({ queryKey: ["estimates"] });
-  qc.invalidateQueries({ queryKey: ["estimates", id] });
-};
-
 export function useSendEstimate() {
   const qc = useQueryClient();
   return useMutation<Estimate, Error, string>({
     mutationFn: (id) => apiClient.post(`/estimates/${id}/send`).then((r) => r.data),
-    onSuccess: (_, id) => refreshEstimate(qc, id),
-  });
-}
-
-/** POST /estimates/:id/send with `email: true` (W-2474): emails the PDF, then marks the estimate sent. */
-export function useEmailEstimate() {
-  const qc = useQueryClient();
-  return useMutation<
-    Estimate & { sentTo?: string },
-    Error,
-    { id: string } & Pick<SendEstimateRequest, "expectedUpdatedAt"> & { to?: string }
-  >({
-    mutationFn: ({ id, ...rest }) =>
-      apiClient
-        .post(`/estimates/${id}/send`, { email: true, ...rest } satisfies SendEstimateRequest)
-        .then((r) => r.data),
-    // Settled, not success: a refusal that says "already sent" or "changed" means the page is stale.
-    onSettled: (_d, _e, { id }) => refreshEstimate(qc, id),
+    onSuccess: (_, id) => {
+      qc.invalidateQueries({ queryKey: ["estimates"] });
+      qc.invalidateQueries({ queryKey: ["estimates", id] });
+    },
   });
 }
 
@@ -178,5 +159,28 @@ export function useVoidEstimate() {
       qc.invalidateQueries({ queryKey: ["estimates"] });
       qc.invalidateQueries({ queryKey: ["estimates", id] });
     },
+  });
+}
+
+type EmailEstimateVars = { id: string; to?: string } & Pick<
+  SendEstimateRequest,
+  "expectedUpdatedAt"
+>;
+
+/** POST /estimates/:id/send with `email: true` (W-2474): emails the PDF, then marks the estimate sent. */
+export function useEmailEstimate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...rest }: EmailEstimateVars) => {
+      const body = { email: true, ...rest } satisfies SendEstimateRequest;
+      const res = await apiClient.post<Estimate & { sentTo?: string }>(
+        `/estimates/${id}/send`,
+        body,
+      );
+      return res.data;
+    },
+    // Settled, not success: a refusal that says "already sent" or "changed" means the page is stale.
+    // The ["estimates"] prefix also matches every ["estimates", id] detail query.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["estimates"] }),
   });
 }
