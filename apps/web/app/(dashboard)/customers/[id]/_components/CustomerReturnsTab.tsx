@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import * as Tabs from "@radix-ui/react-tabs";
 import { refundAmountOf } from "@routeflow/returns";
-import { Badge, Card, EmptyState, cn, type BadgeStatus } from "@routeflow/ui/web";
+import { Badge, Button, Card, EmptyState, cn, type BadgeStatus } from "@routeflow/ui/web";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 import { usePlanFlag } from "@/lib/api/plan-flags";
 import { useReturns } from "@/lib/api/returns";
@@ -21,20 +21,20 @@ import { planFlagVisible } from "@/lib/plan-gated-nav";
  */
 const PAGE = 50;
 
-function useCustomerReturns(customerId: string) {
+function useReturnsAllowed() {
   const { user } = useAuth();
   const staff = user?.role === "OPERATOR" || user?.role === "TENANT_ADMIN";
   const flag = usePlanFlag("flag.returns", { enabled: staff });
   const { denied, pending } = useDeniedGroupsState();
-  const allowed = staff && planFlagVisible(flag) && !pending && !denied.includes("ORDERS");
-  const query = useReturns({ customerId, kind: "ALL", limit: PAGE }, { enabled: allowed });
-  return { allowed, query };
+  return staff && planFlagVisible(flag) && !pending && !denied.includes("ORDERS");
 }
 
 export function CustomerReturnsTabTrigger({ customerId }: { customerId: string }) {
-  const { allowed, query } = useCustomerReturns(customerId);
+  const allowed = useReturnsAllowed();
+  // One row only: the tab needs the count, and this mounts on every customer page view.
+  const { data } = useReturns({ customerId, kind: "ALL", limit: 1 }, { enabled: allowed });
   if (!allowed) return null;
-  const total = query.data?.meta?.total ?? 0;
+  const total = data?.meta?.total ?? 0;
   return (
     <Tabs.Trigger
       value="returns"
@@ -49,19 +49,37 @@ export function CustomerReturnsTabTrigger({ customerId }: { customerId: string }
   );
 }
 
-export function CustomerReturnsTabContent({ customerId }: { customerId: string }) {
-  const { allowed, query } = useCustomerReturns(customerId);
-  if (!allowed) return null;
+type ContentProps = { customerId: string; businessName: string };
+
+export function CustomerReturnsTabContent(props: ContentProps) {
+  if (!useReturnsAllowed()) return null;
+  return (
+    <Tabs.Content value="returns" className="mt-5 focus:outline-none">
+      {/* Radix mounts children only while the tab is open, so the list is fetched only then. */}
+      <ReturnsList {...props} />
+    </Tabs.Content>
+  );
+}
+
+function ReturnsList({ customerId, businessName }: ContentProps) {
+  const query = useReturns({ customerId, kind: "ALL", limit: PAGE });
   const returns = query.data?.data ?? [];
   const total = query.data?.meta?.total ?? returns.length;
   return (
-    <Tabs.Content value="returns" className="mt-5 focus:outline-none">
+    <>
       {query.isError ? (
-        <p role="alert" className="text-sm text-danger">
-          Couldn&apos;t load this customer&apos;s returns.
-        </p>
+        <div className="space-y-3">
+          <p role="alert" className="text-sm text-danger">
+            Couldn&apos;t load this customer&apos;s returns. Check your connection, then try again.
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => query.refetch()}>
+            Try again
+          </Button>
+        </div>
       ) : query.isLoading ? (
-        <p className="text-sm text-navy/60">Loading returns…</p>
+        <p role="status" className="text-sm text-navy/60">
+          Loading returns…
+        </p>
       ) : returns.length === 0 ? (
         <EmptyState
           variant="returns"
@@ -123,11 +141,19 @@ export function CustomerReturnsTabContent({ customerId }: { customerId: string }
           </div>
           {total > returns.length && (
             <p className="mt-3 text-xs text-navy/60">
-              Showing {returns.length} of {total}. Open Returns to find the rest.
+              Showing {returns.length} of {total}.{" "}
+              <Link
+                href={`/returns?search=${encodeURIComponent(businessName)}`}
+                className="text-brand-600 hover:underline"
+              >
+                Search Returns for {businessName}
+              </Link>
+              . Returns recorded while editing an order are not listed there; open the order to see
+              them.
             </p>
           )}
         </Card>
       )}
-    </Tabs.Content>
+    </>
   );
 }

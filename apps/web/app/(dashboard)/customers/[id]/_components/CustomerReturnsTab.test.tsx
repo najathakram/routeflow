@@ -1,6 +1,6 @@
 import * as React from "react";
 import * as Tabs from "@radix-ui/react-tabs";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { CustomerReturnsTabContent, CustomerReturnsTabTrigger } from "./CustomerReturnsTab";
 
 // W-2479: the customer page's Returns tab lists GET /returns?customerId=<id>&kind=ALL.
@@ -39,13 +39,13 @@ const row = (over: Record<string, unknown>) => ({
   ...over,
 });
 
-const mount = () =>
+const mount = (tab = "returns") =>
   render(
-    <Tabs.Root value="returns">
+    <Tabs.Root value={tab}>
       <Tabs.List>
         <CustomerReturnsTabTrigger customerId="c1" />
       </Tabs.List>
-      <CustomerReturnsTabContent customerId="c1" />
+      <CustomerReturnsTabContent customerId="c1" businessName="Acme & Sons" />
     </Tabs.Root>,
   );
 
@@ -148,5 +148,52 @@ describe("customer page Returns tab (W-2479)", () => {
     mockDenied = ["ORDERS"];
     mount();
     expect(screen.getByRole("tab", { name: /returns/i })).toBeInTheDocument();
+  });
+
+  it("shows a dash, never $0.00, for a null refund and for a row with no order", () => {
+    mockReturns = [row({ refundAmount: null, order: null, status: "APPROVED" })];
+    mount();
+    const cells = screen.getByTestId("customer-return-row").querySelectorAll("td");
+    expect(cells[1]).toHaveTextContent("\u2014");
+    expect(cells[5]).toHaveTextContent("\u2014");
+    expect(screen.queryByText("$0.00")).toBeNull();
+  });
+
+  it("counts with a one-row read and fetches no list while another tab is open", () => {
+    mockTotal = 4;
+    mount("profile");
+    expect(screen.getByRole("tab", { name: /returns \(4\)/i })).toBeInTheDocument();
+    expect(useReturnsMock.mock.calls.map(([params]) => params)).toEqual([
+      { customerId: "c1", kind: "ALL", limit: 1 },
+    ]);
+  });
+
+  it("links the cut-list note to the Returns search and says what that page leaves out", () => {
+    mockReturns = [row({})];
+    mockTotal = 73;
+    mount();
+    expect(screen.getByRole("link", { name: /search returns/i })).toHaveAttribute(
+      "href",
+      "/returns?search=Acme%20%26%20Sons",
+    );
+    expect(screen.getByText(/recorded while editing an order are not listed/i)).toBeInTheDocument();
+  });
+
+  it("offers Try again when the list fails to load", () => {
+    const refetch = jest.fn();
+    useReturnsMock.mockImplementation(() => ({ isLoading: false, isError: true, refetch }));
+    mount();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Couldn't load this customer's returns. Check your connection, then try again.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces loading and shows no rows", () => {
+    useReturnsMock.mockImplementation(() => ({ isLoading: true, isError: false }));
+    mount();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading returns");
+    expect(screen.queryByTestId("customer-return-row")).toBeNull();
   });
 });

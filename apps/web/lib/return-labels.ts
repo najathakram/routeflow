@@ -1,4 +1,4 @@
-import type { ReturnReason } from "@/lib/api/returns";
+import type { ReturnReason } from "@routeflow/types";
 
 export const REASON_LABELS: Record<ReturnReason, string> = {
   DAMAGED: "Damaged",

@@ -3738,7 +3738,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
 
         {/* ── Special Prices tab ─────────────────────────────────── */}
         <SpecialPricesTab customerId={id} />
-        <CustomerReturnsTabContent customerId={id} />
+        <CustomerReturnsTabContent customerId={id} businessName={customer.businessName} />
         <UnitPricesTabContent customerId={id} />
 
         {/* ── Comments tab ───────────────────────────────────────── */}
