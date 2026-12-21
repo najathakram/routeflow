@@ -20,6 +20,8 @@ export interface ReceiveLine {
 export interface ReceiveEntry {
   arriving: number;
   damaged: number;
+  /** W-2481: the day the arriving stock expires (YYYY-MM-DD), when the clerk typed one. */
+  expiryDate?: string;
 }
 
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
@@ -83,6 +85,7 @@ export function buildReceiveBody(
       id: l.id,
       receivedQty: entries[i].arriving,
       ...(entries[i].damaged > 0 ? { damagedQty: entries[i].damaged } : {}),
+      ...(entries[i].expiryDate ? { expiryDate: entries[i].expiryDate } : {}),
     })),
     ...(notes ? { notes } : {}),
     ...(vendorReference ? { vendorReference } : {}),

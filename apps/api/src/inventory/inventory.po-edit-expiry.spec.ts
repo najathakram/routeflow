@@ -10,7 +10,7 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { BadRequestException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { InventoryService } from "./inventory.service";
-import { setPoLotExpiry } from "./lot-expiry";
+import { assertLotExpiryKey } from "./lot-expiry";
 import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
@@ -190,14 +190,9 @@ describe("InventoryService.updatePurchaseOrder: lot expiry (W-2481)", () => {
     expect(prisma.stockLot.updateMany).not.toHaveBeenCalled();
   });
 
-  it("an empty PO number or product id never reaches the update (it would re-date every lot)", async () => {
-    const tx: any = { stockLot: { updateMany: jest.fn() } };
-    await expect(setPoLotExpiry(tx, "", new Map([["prod-1", null]]))).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-    await expect(setPoLotExpiry(tx, PO_NUMBER, new Map([["", null]]))).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-    expect(tx.stockLot.updateMany).not.toHaveBeenCalled();
+  it("an empty PO number or product id is refused before any update (it would re-date every lot)", () => {
+    expect(() => assertLotExpiryKey("", "prod-1")).toThrow(BadRequestException);
+    expect(() => assertLotExpiryKey(PO_NUMBER, "")).toThrow(BadRequestException);
+    expect(() => assertLotExpiryKey(PO_NUMBER, "prod-1")).not.toThrow();
   });
 });

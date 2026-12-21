@@ -122,22 +122,10 @@ export function lotExpiryWrites(
   return writes;
 }
 
-/** Date-only writes on this PO's lots, under the PO lock. A product with no lot on this order is a 400 (the tx rolls back). */
-export async function setPoLotExpiry(
-  tx: Pick<Prisma.TransactionClient, "stockLot">,
-  poNumber: string,
-  writes: Map<string, Date | null>,
-): Promise<void> {
-  // An undefined where key is dropped by Prisma, and the update would then re-date every lot.
+/** An undefined where key is dropped by Prisma, so an empty key would re-date every lot: refuse it before the update. */
+export function assertLotExpiryKey(poNumber: string, productId: string): void {
   if (!poNumber) throw new BadRequestException("A purchase order number is required.");
-  for (const [productId, expiryDate] of writes) {
-    if (!productId) throw new BadRequestException("A product is required.");
-    const { count } = await tx.stockLot.updateMany({
-      where: { reference: poNumber, productId },
-      data: { expiryDate },
-    });
-    if (count === 0) throw new BadRequestException("That product was not received on this order.");
-  }
+  if (!productId) throw new BadRequestException("A product is required.");
 }
 
 /** Per product on this PO: its earliest lot date and how many different dates its lots carry. */
@@ -210,7 +198,12 @@ export async function listExpiring(
     const onHand = new Prisma.Decimal(p.currentStock);
     const figures = expiryFigures(onHand, lotsOf.get(p.id) ?? [], todayDay, cutoffDay);
     if (figures)
-      rows.push({ productId: p.id, name: p.name, onHand: onHand.toNumber(), ...figures });
+      rows.push({
+        productId: p.id,
+        name: p.name,
+        onHand: onHand.toNumber(),
+        ...figures,
+      });
   }
   // Rows with an estimate first, by its date; then the rest by their earliest date; then name.
   const key = (r: ExpiringStockRow) =>

@@ -38,6 +38,7 @@ import {
 import { createBillAction, poActions } from "./po-detail-logic";
 import { LandedCharges } from "./LandedCharges";
 import { PoReconciliation } from "./PoReconciliation";
+import { PoLotExpiry } from "./PoLotExpiry";
 
 /** A product row as a PO line picker and the receive modal read it. A FAMILY is a container, never a line (B1215 C7);
  *  a variant reads "<Parent> - <Variant>". */
@@ -406,6 +407,10 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
           />
         )}
       </section>
+
+      {!editing && po.lotExpiry && (
+        <PoLotExpiry poId={po.id} items={po.items ?? []} lotExpiry={po.lotExpiry} />
+      )}
 
       <PoReconciliation poId={po.id} nameById={catalogById} />
 

@@ -82,4 +82,19 @@ describe("receive-logic", () => {
     expect(confirmBlock([l], [{ arriving: 12, damaged: 0 }])).toMatch(/more than/);
     expect(confirmBlock([l], [{ arriving: 2, damaged: 3 }])).toMatch(/damaged/);
   });
+
+  it("the body carries expiryDate only when typed (W-2481)", () => {
+    const body = buildReceiveBody(
+      [line({ id: "a" }), line({ id: "b" })],
+      [
+        { arriving: 2, damaged: 0, expiryDate: "2027-01-15" },
+        { arriving: 3, damaged: 0, expiryDate: "" },
+      ],
+      {},
+    );
+    expect(body.items).toEqual([
+      { id: "a", receivedQty: 2, expiryDate: "2027-01-15" },
+      { id: "b", receivedQty: 3 },
+    ]);
+  });
 });

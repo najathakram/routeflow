@@ -33,7 +33,11 @@ import {
   parentInvalid,
   PRODUCT_PARENT_REASONS,
 } from "../products/product-parent";
-import type { ProductCountResult, PurchaseOrderReceipt } from "@routeflow/types";
+import type {
+  ExpiringStockResponse,
+  ProductCountResult,
+  PurchaseOrderReceipt,
+} from "@routeflow/types";
 import * as crypto from "crypto";
 import {
   AdjustmentReason,
@@ -139,7 +143,7 @@ import {
   lotExpiryWrites,
   oldestReachedExpiry,
   poLotExpiry,
-  setPoLotExpiry,
+  assertLotExpiryKey,
   toExpiryLot,
 } from "./lot-expiry";
 import {
@@ -1993,7 +1997,7 @@ export class InventoryService {
   }
 
   /** W-2481: the "Expiring soon" list; the zone is read once, the reader sits in lot-expiry.ts. */
-  async listExpiringStock() {
+  async listExpiringStock(): Promise<ExpiringStockResponse> {
     return listExpiring(this.prisma.forTenant(), { timezone: await tenantTimeZone(this.prisma) });
   }
 
@@ -2807,7 +2811,15 @@ export class InventoryService {
         // W-1484: line notes ride the parent update (a nested where reaches a legacy null-tenant line through its PO)
         const notes = lineNoteWrites(dto.lineNotes, new Set(po.items.map((i) => i.id)));
         // W-2481: a date-only write under the PO lock: no stock movement, no re-apply answer, no cost permission.
-        if (lotWrites.size > 0) await setPoLotExpiry(tx, po.poNumber, lotWrites);
+        for (const [productId, expiryDate] of lotWrites) {
+          assertLotExpiryKey(po.poNumber, productId);
+          const { count } = await tx.stockLot.updateMany({
+            where: { reference: po.poNumber, productId },
+            data: { expiryDate },
+          });
+          if (count === 0)
+            throw new BadRequestException("That product was not received on this order.");
+        }
         if (Object.keys(header).length === 0 && notes.size === 0)
           return {
             po: await this.loadPoForResponse(tx, id),

@@ -15,6 +15,7 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { formatMoney } from "@/lib/format";
 import { getStoredUser, isAccountAdmin } from "@/lib/auth";
 import { unitsLabel } from "@/lib/stock-label";
+import { useTenantToday } from "@/lib/tenant-timezone";
 import { PurchaseOrderScanBar } from "../../../inventory/_components/PurchaseOrderScanBar";
 import type { PurchaseOrder } from "../../../inventory/_components/purchase-orders-shared";
 import { poActions } from "../po-detail-logic";
@@ -67,6 +68,8 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   const [askDraft, setAskDraft] = React.useState(false);
   const [saved, setSaved] = React.useState(false); // IDEMPOTENCY_KEY_CONFLICT: it was saved already
   const [scanMiss, setScanMiss] = React.useState<string | undefined>();
+  const [expiryOpen, setExpiryOpen] = React.useState<Set<string>>(new Set()); // W-2481: lines showing the date field
+  const today = useTenantToday();
 
   React.useEffect(() => {
     setTitle(po ? `Receive ${po.poNumber}` : "Receive purchase order");
@@ -453,6 +456,31 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
                   <p role="alert" className="mt-1 text-xs font-medium text-danger">
                     {st.hold}
                   </p>
+                )}
+                {expiryOpen.has(l.id) || en.expiryDate ? (
+                  <label className="mt-2 block text-xs text-navy/70">
+                    Expiry date
+                    <input
+                      type="date"
+                      aria-label={`Expiry date ${l.name}`}
+                      className={`${INPUT} mt-1 text-left`}
+                      value={en.expiryDate ?? ""}
+                      onChange={(e) => set(l, { expiryDate: e.target.value || undefined })}
+                    />
+                    {en.expiryDate && today && en.expiryDate < today && (
+                      <span role="status" className="mt-1 block text-xs text-navy">
+                        This date has passed. You can still receive it.
+                      </span>
+                    )}
+                  </label>
+                ) : (
+                  <button
+                    type="button"
+                    className="mt-2 min-h-[44px] text-xs text-brand-500 hover:underline"
+                    onClick={() => setExpiryOpen(new Set(expiryOpen).add(l.id))}
+                  >
+                    + Expiry date
+                  </button>
                 )}
               </li>
             );

@@ -13,6 +13,7 @@ import { unitsLabel } from "@/lib/stock-label";
 import { displayProductName } from "@/lib/product-display";
 import type {
   ChargeRow,
+  PoLotExpiry,
   PurchaseOrderBillLink,
   PurchaseOrderReceipt,
   PurchaseOrderStatus,
@@ -95,6 +96,8 @@ export interface PurchaseOrder {
   vendorBill?: PurchaseOrderBillLink | null;
   /** Detail read only: the live expected (ESTIMATE) charges (W-1482 E0). */
   charges?: ChargeRow[];
+  /** Detail read only (W-2481): each received product's earliest expiry day and how many dates its lots carry. */
+  lotExpiry?: PoLotExpiry[];
 }
 
 export interface POLineItem {

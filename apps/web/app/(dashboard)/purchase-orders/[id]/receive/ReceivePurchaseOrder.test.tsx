@@ -87,6 +87,11 @@ jest.mock("../../../inventory/_components/PurchaseOrderScanBar", () => ({
   ),
 }));
 
+jest.mock("@/lib/tenant-timezone", () => ({
+  ...jest.requireActual("@/lib/tenant-timezone"),
+  useTenantToday: () => "2026-12-21",
+}));
+
 const show = () =>
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -667,5 +672,31 @@ describe("ReceivePurchaseOrder", () => {
       release({ data: po });
       expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
     });
+  });
+});
+
+describe("ReceivePurchaseOrder: expiry date (W-2481)", () => {
+  it("each line has a + Expiry date link; a past date warns and Confirm stays enabled", () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "+ Expiry date" }));
+    fireEvent.change(screen.getByLabelText("Expiry date Widget"), {
+      target: { value: "2026-11-01" },
+    });
+    expect(screen.getByText("This date has passed. You can still receive it.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Confirm receipt" })).toBeEnabled();
+  });
+
+  it("posts the typed day on its line", async () => {
+    post.mockResolvedValueOnce({ data: {} });
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "+ Expiry date" }));
+    fireEvent.change(screen.getByLabelText("Expiry date Widget"), {
+      target: { value: "2027-01-15" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm receipt" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1].items).toEqual([
+      { id: "i1", receivedQty: 10, expiryDate: "2027-01-15" },
+    ]);
   });
 });

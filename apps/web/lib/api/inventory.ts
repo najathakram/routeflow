@@ -7,12 +7,14 @@ import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
 import { invalidateSupplierLists } from "./suppliers";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import type {
+  ExpiringStockResponse,
   InventoryValuation,
   ChargeRow,
   ProductCountRequest,
   ProductCountResult,
   PurchaseOrderChargeBasisValue,
   PurchaseOrderLineNoteInput,
+  PurchaseOrderLotExpiryInput,
   PurchaseOrderPdfResponse,
   RecomputeCostsResult,
   SendPurchaseOrderRequest,
@@ -408,6 +410,15 @@ export function usePurchaseOrderPdf() {
   });
 }
 
+/** W-2481: the "Expiring soon" list (limits and one labelled estimate, from the dates typed at receiving). */
+export function useExpiringStock() {
+  return useQuery({
+    queryKey: ["inventory", "expiring"],
+    queryFn: () => apiClient.get<ExpiringStockResponse>("/inventory/expiring").then((r) => r.data),
+    staleTime: 60_000,
+  });
+}
+
 /**
  * `receivedQty` is always a base-unit (piece) total. For a boxed line the
  * receive page (purchase-orders/[id]/receive) converts the operator's Boxes+Pieces entry to this
@@ -426,6 +437,8 @@ export interface ReceivePurchaseOrderItemInput {
   receivedQty: number;
   /** W-1482: pieces that arrived broken (never stock); the server refuses more than `receivedQty`. */
   damagedQty?: number;
+  /** W-2481: the day (YYYY-MM-DD) the received stock expires; sent only when typed. */
+  expiryDate?: string;
 }
 
 export function useReceivePurchaseOrder() {
@@ -496,6 +509,8 @@ export interface UpdatePurchaseOrderInput {
   items?: UpdatePurchaseOrderItemInput[];
   /** W-1484: internal line notes, the ONLY writer of one (never inside `items`); header-class, no re-apply question. */
   lineNotes?: PurchaseOrderLineNoteInput[];
+  /** W-2481: correct a received product's expiry day (null clears it); header-class, never with `items`, no stock movement. */
+  lotExpiry?: PurchaseOrderLotExpiryInput[];
   /**
    * Required by the API when `items` (or the supplier) changes a PARTIAL/RECEIVED order:
    * `true` restates the COST (and supplier) of what was already received in stock and

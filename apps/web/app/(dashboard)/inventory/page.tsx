@@ -46,6 +46,7 @@ import { QuickRestockModal } from "./_components/QuickRestockModal";
 import { MODAL_BODY, MODAL_FOOTER, MODAL_FORM, MODAL_PANEL } from "./_components/modal-panel";
 import { InventoryCards, STOCK_TEXT_CLASS, stockState } from "./_components/InventoryCards";
 import { StockTable, type StockItem, type VariantInfo } from "./_components/StockTable";
+import { ExpiringSoonPanel } from "./_components/ExpiringSoonPanel";
 import { InventoryPhoneActions } from "./_components/InventoryPhoneActions";
 import { stockKpis, visibleStockRows } from "./_components/stock-kpis";
 import { StockFilterChips } from "./_components/StockFilterChips";
@@ -1235,6 +1236,7 @@ export default function InventoryPage() {
 
         {/* ── Stock tab ── */}
         <Tabs.Content value="stock" className="pt-4">
+          <ExpiringSoonPanel />
           {/* Regulated scope tabs — hidden entirely when the tenant has no sections */}
           <RegulatedScopeTabs
             value={sectionFilter}
