@@ -731,6 +731,7 @@ async function ensureCommerceFixtures(tenantId) {
   products.set(variant.sku, variant);
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
   await ensureDispatchRunFixture(tenantId, customers, products);
+  await ensureVehicleRunFixture(tenantId);
 
   console.log(
     `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order, 1 receivable PO`,
@@ -778,6 +779,66 @@ async function ensureVariantFixture(tenantId) {
   });
 }
 
+// W-2480: a dedicated fixture for the /routes active-run vehicle badge (never the shared e2e_driver). A login-less DRIVER user
+// (password null, so no sign-in is possible, same as the nullable User.password), its Driver with a vehicle, and its own SCHEDULED
+// run on the dispatch route. Independent of E2E_DRIVER_PASSWORD. Find-by-unique-key then create: no update, no delete. Same
+// tenant as every write above (TENANT_SLUG's assertTestTenant). Run after ensureDispatchRunFixture (it creates the route).
+const VEHICLE_FIXTURE_USERNAME = "E2E-FIX-VEHICLE-DRIVER";
+const VEHICLE_RUN_MARKER = "E2E-FIX-RUN-VEHICLE";
+async function ensureVehicleRunFixture(tenantId) {
+  let user = await prisma.user.findFirst({
+    where: { tenantId, username: VEHICLE_FIXTURE_USERNAME },
+  });
+  if (!user) {
+    user = await prisma.user.create({
+      data: {
+        email: "e2e-fix-vehicle-driver@e2e-routeflow.test",
+        username: VEHICLE_FIXTURE_USERNAME,
+        password: null,
+        role: "DRIVER",
+        status: "ACTIVE",
+        forcePasswordChange: false,
+        tenantId,
+      },
+    });
+  }
+  let driver = await prisma.driver.findFirst({ where: { tenantId, userId: user.id } });
+  if (!driver) {
+    driver = await prisma.driver.create({
+      data: {
+        tenantId,
+        userId: user.id,
+        contactName: "E2E-FIX Vehicle Driver",
+        status: "ACTIVE",
+        vehicleMake: "Ford",
+        vehicleModel: "Transit",
+        vehiclePlate: "E2E-VAN-1",
+      },
+    });
+  }
+  let route = await prisma.route.findFirst({ where: { tenantId, name: DISPATCH_ROUTE_NAME } });
+  if (!route) route = await prisma.route.create({ data: { tenantId, name: DISPATCH_ROUTE_NAME } });
+  const run = await prisma.routeRun.findFirst({
+    where: { tenantId, routeId: route.id, notes: VEHICLE_RUN_MARKER },
+  });
+  if (!run) {
+    const config = await prisma.tenantConfig.findFirst({
+      where: { tenantId },
+      select: { timezone: true },
+    });
+    await prisma.routeRun.create({
+      data: {
+        tenantId,
+        routeId: route.id,
+        notes: VEHICLE_RUN_MARKER,
+        status: "SCHEDULED",
+        scheduledDate: tenantTodayUtcMidnight(config?.timezone),
+        driverId: driver.id,
+      },
+    });
+  }
+}
+
 // W-2249: today as YYYY-MM-DD in the tenant's own zone (TenantConfig.timezone, America/New_York when unset), stored the way
 // createRun stores a date-only input (UTC midnight). Same tenant as every write above (TENANT_SLUG's assertTestTenant).
 function tenantTodayUtcMidnight(timezone) {
@@ -804,20 +865,6 @@ async function ensureDispatchRunFixture(tenantId, customers, products) {
   const driver = driverUser
     ? await prisma.driver.findFirst({ where: { tenantId, userId: driverUser.id } })
     : null;
-  // W-2480: the /routes active-run badge needs a driver with a vehicle. Create-only: fills the fields only while ALL are
-  // null, on the seed-owned e2e_driver (found above by DRIVER_USERNAME + tenantId, the e2e-routeflow tenant TENANT_SLUG's assertTestTenant approved).
-  if (driver) {
-    await prisma.driver.updateMany({
-      where: {
-        id: driver.id,
-        tenantId,
-        vehicleMake: null,
-        vehicleModel: null,
-        vehiclePlate: null,
-      },
-      data: { vehicleMake: "Ford", vehicleModel: "Transit", vehiclePlate: "E2E-VAN-1" },
-    });
-  }
   const scheduledDate = tenantTodayUtcMidnight(config?.timezone);
   const stopSpecs = [
     // W-2424: stop 2's one line is the family variant (same price as Widget A, so no total moves); stop 1 keeps Widget A. Stop 2's
