@@ -945,6 +945,9 @@ async function ensureDispatchRunFixture(tenantId, customers, products) {
 // (see FIXTURE_ORDER_KEY: a conforming number would skew the tenant's sequence).
 const BETA_DELIVERED_ORDER = { number: "E2E-FIX-ORD-DELIVERED", qty: 3, unitCents: WIDGET_A_CENTS };
 const BETA_SHIPPED_ORDER = { number: "E2E-FIX-ORD-SHIPPED", qty: 2, unitCents: WIDGET_A_CENTS };
+// W-2479: its own order for the fixture return, so the shipped-order betas keep their order untouched.
+const BETA_RETURNED_ORDER = { number: "E2E-FIX-ORD-RETURNED", qty: 2, unitCents: WIDGET_A_CENTS };
+const BETA_RETURNED_INVOICE_NUMBER = "E2E-FIX-INV-RETURNED";
 const BETA_VARIANT_ORDER = { number: "E2E-FIX-ORD-VARIANT", qty: 2, unitCents: WIDGET_A_CENTS };
 const BETA_VARIANT_INVOICE_NUMBER = "E2E-FIX-INV-VARIANT";
 const BETA_PAID_INVOICE_NUMBER = "E2E-FIX-INV-PAID";
@@ -964,7 +967,7 @@ const BETA_OVERDUE_ORDER = {
   dueDaysAgo: 30,
 };
 const BETA_OVERDUE_ORDER_INVOICE_NUMBER = "E2E-FIX-INV-ORD-OVERDUE";
-// W-2479: the one fixture return (customers[0], hangs off BETA_SHIPPED_ORDER); seeded by ensureBetaStateFixtures2.
+// W-2479: the one fixture return (customers[0], hangs off BETA_RETURNED_ORDER); seeded by ensureBetaStateFixtures2.
 const FIXTURE_RETURN_NUMBER = "E2E-FIX-RET-001";
 
 // Midnight UTC, n days before today: the shape of every overdue due date the fixtures write.
@@ -1806,13 +1809,17 @@ async function ensureBetaStateFixtures2(tenantId) {
     DISCOUNT_INVOICE_NUMBER,
   );
 
-  // S6. W-2479: one return on the first fixture customer's shipped order (the customer page's Returns tab). Created once, found by
-  // its E2E-FIX-* number; a re-seed finds it and writes nothing. Not refunded (no refundedAt, no refundMethod), so no finance
-  // report moves; the refund figure is the whole shipped line through cents(), as the order and invoice totals are.
-  const returnOrder = await prisma.order.findFirstOrThrow({
-    where: { tenantId, customerId: customer.id, orderNumber: BETA_SHIPPED_ORDER.number },
-    include: { lineItems: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
-  });
+  // S6. W-2479: one return on the first fixture customer's own returned-order fixture (the customer page's Returns tab). The
+  // order is made by ensureDeliveredOrder like the shipped fixture (the helper always writes its invoice). The return is created
+  // once, found by its E2E-FIX-* number; a re-seed finds it and writes nothing. Not refunded (no refundedAt, no refundMethod), so
+  // no finance report moves; the refund figure is the whole line through cents(), as the order and invoice totals are.
+  const returnOrder = await ensureDeliveredOrder(
+    tenantId,
+    customer.id,
+    await prisma.product.findFirstOrThrow({ where: { tenantId, sku: "E2E-FIX-001" } }),
+    BETA_RETURNED_ORDER,
+    BETA_RETURNED_INVOICE_NUMBER,
+  );
   const existingReturn = await prisma.return.findFirst({
     where: { tenantId, returnNumber: FIXTURE_RETURN_NUMBER },
   });
@@ -1826,13 +1833,13 @@ async function ensureBetaStateFixtures2(tenantId) {
         reason: "DAMAGED",
         status: "APPROVED",
         notes: "E2E fixture return (customer Returns tab)",
-        refundAmount: cents(BETA_SHIPPED_ORDER.qty * BETA_SHIPPED_ORDER.unitCents),
+        refundAmount: cents(BETA_RETURNED_ORDER.qty * BETA_RETURNED_ORDER.unitCents),
         items: {
           create: [
             {
               tenantId,
               productId: returnOrder.lineItems[0].productId,
-              qty: BETA_SHIPPED_ORDER.qty,
+              qty: BETA_RETURNED_ORDER.qty,
               reason: "DAMAGED",
               restock: false,
             },

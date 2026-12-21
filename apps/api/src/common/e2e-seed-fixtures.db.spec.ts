@@ -131,7 +131,9 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
         prisma.order.count({
           where: {
             ...where,
-            orderNumber: { in: ["E2E-FIX-ORD-DELIVERED", "E2E-FIX-ORD-SHIPPED"] },
+            orderNumber: {
+              in: ["E2E-FIX-ORD-DELIVERED", "E2E-FIX-ORD-SHIPPED", "E2E-FIX-ORD-RETURNED"],
+            },
           },
         }),
         prisma.invoice.count({
@@ -155,9 +157,9 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
       return { orders, invoices, pos, bills, payments };
     };
     runSeed(dbUrl);
-    expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
+    expect(await snapshot()).toEqual({ orders: 3, invoices: 3, pos: 1, bills: 1, payments: 1 });
     runSeed(dbUrl);
-    expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
+    expect(await snapshot()).toEqual({ orders: 3, invoices: 3, pos: 1, bills: 1, payments: 1 });
   }, 300_000);
 
   // W-1503: a partly-paid invoice, so a beta can reach "Void payment" (the PAID fixture hides it).
