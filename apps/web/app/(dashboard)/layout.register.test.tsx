@@ -551,7 +551,7 @@ describe("Exit counter", () => {
   });
 
   it("rejects an unsafe stored path and goes to /dashboard", () => {
-    sessionStorage.setItem("rf-register-prev", "https://evil.example/x");
+    sessionStorage.setItem("rf-register-prev", "https://other.example/x");
     mount(COUNTER);
     fireEvent.click(screen.getByRole("button", { name: "Exit counter" }));
     expect(mockPush).toHaveBeenCalledWith("/dashboard");

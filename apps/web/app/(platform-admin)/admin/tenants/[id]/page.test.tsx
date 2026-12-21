@@ -15,11 +15,12 @@ import type { BusinessCapabilities } from "@/lib/platform-admin/capabilities-con
 
 const TENANT_ID = "tenant-1";
 
+let mockRouteId = TENANT_ID;
 const mockRouterPush = jest.fn();
 const mockRouterReplace = jest.fn();
 let mockSearch = "";
 jest.mock("next/navigation", () => ({
-  useParams: () => ({ id: TENANT_ID }),
+  useParams: () => ({ id: mockRouteId }),
   useRouter: () => ({ push: mockRouterPush, replace: mockRouterReplace }),
   useSearchParams: () => new URLSearchParams(mockSearch),
 }));
@@ -56,6 +57,11 @@ jest.mock("@/lib/platform-admin/features", () => ({
 let tenantOverrides: Record<string, unknown> = {};
 // The tenant's admin account card (GET .../admin); null = no admin yet.
 let mockAdmin: unknown = null;
+// W-2458: every admin of the tenant (the reset picker's list); undefined = the read answers `admin` only.
+let mockAdmins: unknown[] | undefined;
+let mockAdminReadFails = false;
+// When set, the next admin read answers with this promise instead (a read held in flight).
+let mockHeldAdminRead: Promise<{ data: unknown }> | null = null;
 let mockAuditLogs: unknown[] = [];
 
 function tenantFixture() {
@@ -107,7 +113,17 @@ let capabilitiesValue: BusinessCapabilities = capabilitiesFixture();
 jest.mock("@/lib/admin-api", () => ({
   superAdminClient: {
     get: jest.fn((url: string) => {
-      if (/\/admin$/.test(url)) return Promise.resolve({ data: { admin: mockAdmin } });
+      if (/\/admin$/.test(url)) {
+        if (mockHeldAdminRead) {
+          const held = mockHeldAdminRead;
+          mockHeldAdminRead = null;
+          return held;
+        }
+        if (mockAdminReadFails) return Promise.reject(new Error("Network Error"));
+        return Promise.resolve({
+          data: { admin: mockAdmin, ...(mockAdmins ? { admins: mockAdmins } : {}) },
+        });
+      }
       if (/\/audit-logs/.test(url))
         return Promise.resolve({ data: { data: mockAuditLogs, meta: { total: 0, pages: 1 } } });
       if (/\/addons$/.test(url)) return Promise.resolve({ data: [] });
@@ -121,7 +137,7 @@ jest.mock("@/lib/admin-api", () => ({
         return Promise.resolve({ data: { value: fulfilmentModeValue } });
       if (/\/feature-config\/counter_sales$/.test(url))
         return Promise.resolve({ data: { value: "unset" } });
-      if (new RegExp(`/tenants/${TENANT_ID}$`).test(url))
+      if (new RegExp(`/tenants/${mockRouteId}$`).test(url))
         return Promise.resolve({ data: tenantFixture() });
       return Promise.resolve({ data: [] });
     }),
@@ -195,6 +211,10 @@ beforeEach(() => {
   mockSearch = "";
   tenantOverrides = {};
   mockAdmin = null;
+  mockAdmins = undefined;
+  mockAdminReadFails = false;
+  mockHeldAdminRead = null;
+  mockRouteId = TENANT_ID;
   mockAuditLogs = [];
   mockFetchPlanCatalog.mockResolvedValue(v11Catalog());
 });
@@ -984,14 +1004,15 @@ describe("B1271: the one-time temporary password of a new tenant admin stays on 
     fireEvent.change(screen.getByLabelText("Username"), { target: { value: "newadmin" } });
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "n@acme.test" } });
     const tenantReads = () =>
-      client.get.mock.calls.filter(([u]: [string]) => new RegExp(`/tenants/${TENANT_ID}$`).test(u))
-        .length;
+      client.get.mock.calls.filter(([u]: [string]) =>
+        new RegExp(`/tenants/${mockRouteId}$`).test(u),
+      ).length;
     const before = tenantReads();
     // The refetch takes real time (network), so the loading gate is actually rendered.
     let finishRefetch: () => void = () => {};
     const defaultGet = client.get.getMockImplementation();
     client.get.mockImplementation((url: string) => {
-      if (new RegExp(`/tenants/${TENANT_ID}$`).test(url)) {
+      if (new RegExp(`/tenants/${mockRouteId}$`).test(url)) {
         return new Promise((resolve) => {
           finishRefetch = () => resolve({ data: tenantFixture() });
         });
@@ -1006,6 +1027,157 @@ describe("B1271: the one-time temporary password of a new tenant admin stays on 
     await waitFor(() => expect(screen.queryByText("Loading tenant…")).not.toBeInTheDocument());
     client.get.mockImplementation(defaultGet);
     expect(screen.getByText("Temp-Pass-123")).toBeInTheDocument();
+  });
+});
+
+// W-2458: the reset card and the Admin Account panel it sits beside.
+describe("W-2458: reset card polish on the tenant page", () => {
+  const JO = {
+    id: "u-1",
+    username: "jo_admin",
+    email: "jo@acme.com",
+    status: "ACTIVE",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    forcePasswordChange: false,
+  };
+  const SAM = { ...JO, id: "u-2", username: "sam_admin", email: "sam@acme.com" };
+  const panel = () => document.getElementById("admin-account") as HTMLElement;
+  const adminGets = () =>
+    (superAdminClient.get as unknown as jest.Mock).mock.calls.filter((c) =>
+      /\/admin$/.test(String(c[0])),
+    );
+
+  it("a failed admin read says so and offers one Reload admin account button, in the panel, quietly", async () => {
+    mockAdminReadFails = true;
+    render(<TenantDetailPage />);
+    await gotoTab("Business details");
+    const reloads = await screen.findAllByRole("button", { name: "Reload admin account" });
+    expect(reloads).toHaveLength(1);
+    expect(panel()).toContainElement(reloads[0]);
+    expect(reloads[0]).toHaveClass("!min-h-[44px]");
+    expect(screen.queryByText("No admin account found")).toBeNull();
+    expect(within(panel()).getByText(/We couldn't load the admin account/)).toBeInTheDocument();
+
+    mockAdminReadFails = false;
+    mockAdmin = JO;
+    fireEvent.click(reloads[0]);
+    // Quiet: the card never drops back to its loading line.
+    expect(screen.queryByText("Loading the admin account…")).toBeNull();
+    await waitFor(() => expect(within(panel()).getByText("jo_admin")).toBeInTheDocument());
+    expect(adminGets()).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Reload admin account" })).toBeNull();
+  });
+
+  it("after a reset the Force password change row updates and the one-time password stays on screen", async () => {
+    mockAdmin = JO;
+    render(<TenantDetailPage />);
+    await gotoTab("Business details");
+    const row = async () =>
+      (await within(panel()).findByText("Force password change")).closest("div") as HTMLElement;
+    expect(within(await row()).getByText("No")).toBeInTheDocument();
+    (superAdminClient.post as unknown as jest.Mock).mockImplementationOnce(() => {
+      mockAdmin = { ...JO, forcePasswordChange: true }; // what the server now holds
+      return Promise.resolve({
+        data: {
+          username: "jo_admin",
+          tempPassword: "Temp-Pass-456",
+          emailSent: false,
+          emailSkippedReason: "no-email",
+        },
+      });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Reset admin password" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
+    await waitFor(async () => expect(within(await row()).getByText("Yes")).toBeInTheDocument());
+    expect(screen.getByText("Temp-Pass-456")).toBeInTheDocument();
+    expect(screen.queryByText("Loading the admin account…")).toBeNull();
+    expect(screen.queryByText("Reloading…")).toBeNull();
+    expect(screen.queryByText(/Still couldn't load the admin account/)).toBeNull();
+  });
+
+  it("while the Reload button's read runs it reads Reloading… and is disabled", async () => {
+    mockAdminReadFails = true;
+    render(<TenantDetailPage />);
+    await gotoTab("Business details");
+    const button = await screen.findByRole("button", { name: "Reload admin account" });
+    // The read is held open: the button shows it is working.
+    let release: (v: { data: unknown }) => void = () => {};
+    mockHeldAdminRead = new Promise((res) => (release = res));
+    mockAdminReadFails = false;
+    fireEvent.click(button);
+    expect(await screen.findByRole("button", { name: "Reloading…" })).toBeDisabled();
+    await act(async () => release({ data: { admin: JO } }));
+    await waitFor(() => expect(within(panel()).getByText("jo_admin")).toBeInTheDocument());
+  });
+
+  it("when the Reload button's read fails again it says so, and the button is back", async () => {
+    mockAdminReadFails = true;
+    render(<TenantDetailPage />);
+    await gotoTab("Business details");
+    fireEvent.click(await screen.findByRole("button", { name: "Reload admin account" }));
+    expect(
+      await screen.findByText(
+        "Still couldn't load the admin account. Check your connection and try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reload admin account" })).toBeEnabled();
+  });
+
+  it("a reload answered after the route moved to another business is dropped", async () => {
+    mockAdminReadFails = true;
+    const view = render(<TenantDetailPage />);
+    await gotoTab("Business details");
+    const button = await screen.findByRole("button", { name: "Reload admin account" });
+    let release: (v: { data: unknown }) => void = () => {};
+    mockHeldAdminRead = new Promise((res) => (release = res));
+    fireEvent.click(button);
+    mockAdminReadFails = false;
+    mockAdmin = null;
+    mockRouteId = "tenant-2";
+    view.rerender(<TenantDetailPage />);
+    await waitFor(() => expect(screen.queryByText("Loading the admin account…")).toBeNull());
+    await act(async () => release({ data: { admin: JO } }));
+    expect(screen.queryByText("jo_admin")).toBeNull();
+  });
+
+  it("a reset answered with no admin re-reads quietly, so the panel and the card agree", async () => {
+    mockAdmin = JO;
+    render(<TenantDetailPage />);
+    await gotoTab("Business details");
+    await within(panel()).findByText("jo_admin");
+    (superAdminClient.post as unknown as jest.Mock).mockImplementationOnce(() => {
+      mockAdmin = null; // what the server now holds
+      return Promise.reject({ response: { status: 404, data: { code: "NO_TENANT_ADMIN" } } });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Reset admin password" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reset password" }));
+    await within(panel()).findByText("No admin account found");
+    expect(adminGets()).toHaveLength(2);
+    expect(screen.getByText(/Use Create admin account above/)).toBeInTheDocument();
+  });
+
+  it("the panel shows the no-email word, not the placeholder address, and the row wraps at 390 px", async () => {
+    mockAdmin = { ...JO, email: "jo@placeholder.local" };
+    render(<TenantDetailPage />);
+    await gotoTab("Business details");
+    const value = await within(panel()).findByText("No email");
+    expect(within(panel()).queryByText(/placeholder\.local/)).toBeNull();
+    expect(value.closest("dd")).toHaveClass("min-w-0", "break-all", "text-right");
+    expect(value.closest("dd")?.parentElement).toHaveClass("gap-3", "items-start");
+  });
+
+  it("picking a second admin in the card shows that admin in the panel; Sign in as admin stays on the first", async () => {
+    mockAdmin = JO;
+    mockAdmins = [JO, SAM];
+    render(<TenantDetailPage />);
+    await gotoTab("Business details");
+    expect(await within(panel()).findByText("jo_admin")).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText("Admin"), { target: { value: "u-2" } });
+    expect(within(panel()).getByText("sam_admin")).toBeInTheDocument();
+    expect(within(panel()).queryByText("jo_admin")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign in as admin" }));
+    const dialog = await screen.findByRole("dialog", { name: "Sign in as admin for Acme (acme)?" });
+    expect(within(dialog).getByText("jo_admin")).toBeInTheDocument();
   });
 });
 

@@ -62,7 +62,7 @@ const PROBLEM_COPY: Record<Problem, string> = {
   server: "Something went wrong on our side. Try again in a minute.",
   limit: "Too many resets in a row. Wait a few minutes, then try again.",
   gone: "That admin could not be found. Reload the page and try again.",
-  "no-admin": "This business has no admin yet.",
+  "no-admin": "This business has no admin yet. Use Create admin account above.",
 };
 
 /**
@@ -73,12 +73,16 @@ export function AdminPasswordReset({
   tenantId,
   admins,
   readState,
-  onCreateAdmin,
+  onReread,
+  onPick,
 }: {
   tenantId: string;
   admins: ResettableAdmin[];
   readState: AdminReadStatus;
-  onCreateAdmin: () => void;
+  /** Called after a reset succeeds or answers "no admin" / "not found", so the page reads the admin again quietly. */
+  onReread?: () => void;
+  /** Called when a different admin is picked, so the Admin Account panel can show that admin. */
+  onPick?: (id: string) => void;
 }) {
   const [pickedId, setPickedId] = React.useState<string | null>(null);
   const [confirming, setConfirming] = React.useState(false);
@@ -91,12 +95,16 @@ export function AdminPasswordReset({
   const resultRef = React.useRef<HTMLDivElement>(null);
   const passwordRef = React.useRef<HTMLElement>(null);
 
-  const activeCount = admins.filter((a) => a.status === "ACTIVE").length;
-  const showPicker = activeCount >= 2;
+  // Turned-off admins do not count: there is nothing to choose between them and one live admin.
+  const pickableCount = admins.filter((a) => a.status === "ACTIVE" || a.pendingSignup).length;
+  const showPicker = pickableCount >= 2;
   const defaultMode = readState === "failed";
   const chosen = defaultMode
     ? DEFAULT_ADMIN
-    : (admins.find((a) => a.id === pickedId) ?? admins[0] ?? null);
+    : (admins.find((a) => a.id === pickedId) ??
+      admins.find((a) => a.status === "ACTIVE") ??
+      admins[0] ??
+      null);
 
   React.useEffect(() => {
     if (!result) return;
@@ -112,14 +120,13 @@ export function AdminPasswordReset({
 
   async function run(admin: ResettableAdmin) {
     setBusy(true);
-    setProblem(null);
-    setConfirming(false);
     try {
       const res = await superAdminClient.post(
         `/platform-admin/tenants/${tenantId}/reset-admin-password`,
         admin.id ? { userId: admin.id } : {},
       );
       setCopyState("idle");
+      setProblem(null);
       setResult({
         emailTo:
           typeof res.data.emailTo === "string" ? res.data.emailTo.replace(/\*\*\*/g, "•••") : null,
@@ -128,8 +135,17 @@ export function AdminPasswordReset({
         emailSent: res.data.emailSent === true,
         emailSkippedReason: res.data.emailSkippedReason ?? null,
       });
+      onReread?.();
     } catch (err) {
+      setProblem(null);
       const { status, code } = statusOf(err);
+      if (
+        status === 404 &&
+        (code === API_ERROR_CODES.NO_TENANT_ADMIN ||
+          code === API_ERROR_CODES.TENANT_ADMIN_NOT_FOUND)
+      ) {
+        onReread?.();
+      }
       if (status === 409 && code === API_ERROR_CODES.ADMIN_PENDING_SIGNUP) {
         setRefused((r) => ({ ...r, [admin.id]: "pending" }));
       } else if (status === 409 && code === API_ERROR_CODES.ADMIN_NOT_ACTIVE) {
@@ -142,6 +158,7 @@ export function AdminPasswordReset({
       else setProblem("server");
     } finally {
       setBusy(false);
+      setConfirming(false);
     }
   }
 
@@ -229,16 +246,6 @@ export function AdminPasswordReset({
         <p role={problem === "no-admin" ? "alert" : undefined} className="text-sm text-slate-300">
           {PROBLEM_COPY["no-admin"]}
         </p>
-        <a
-          href="#admin-account"
-          onClick={(e) => {
-            e.preventDefault();
-            onCreateAdmin();
-          }}
-          className={`admin-tap ${TOUCH} inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-500`}
-        >
-          Create admin
-        </a>
       </div>
     );
   } else {
@@ -279,8 +286,8 @@ export function AdminPasswordReset({
     } else if (refusal === "off") {
       action = (
         <p className="text-sm text-slate-300">
-          {chosen.username}&apos;s account is turned off. Turn it back on in the business&apos;s
-          Users page first{showPicker ? ", or pick another admin." : "."}
+          {chosen.username}&apos;s account is turned off. Contact the business to turn it back on in
+          their Users page{showPicker ? ", or pick another admin." : "."}
         </p>
       );
     } else if (confirming) {
@@ -303,10 +310,11 @@ export function AdminPasswordReset({
               onClick={() => void run(chosen)}
               className={`${TOUCH} rounded-lg bg-orange-600 px-4 text-sm font-bold text-white hover:bg-orange-500 disabled:opacity-50`}
             >
-              Reset password
+              {busy ? "Resetting…" : "Reset password"}
             </button>
             <button
               type="button"
+              disabled={busy}
               onClick={reset}
               className={`${TOUCH} rounded-lg px-4 text-sm text-slate-300 ring-1 ring-slate-500 hover:bg-slate-700`}
             >
@@ -332,6 +340,12 @@ export function AdminPasswordReset({
     }
     body = (
       <div className="flex flex-col gap-3" aria-busy={busy}>
+        {defaultMode && (
+          <p className="text-sm text-slate-300">
+            We couldn&apos;t load the admin account. Use Reload admin account above to see every
+            admin, or reset the business&apos;s main admin below.
+          </p>
+        )}
         {showPicker && (
           <div className="flex flex-col gap-1">
             <label htmlFor="reset-admin-picker" className="text-xs font-medium text-slate-400">
@@ -342,6 +356,7 @@ export function AdminPasswordReset({
               value={chosen.id}
               onChange={(e) => {
                 setPickedId(e.target.value);
+                onPick?.(e.target.value);
                 reset();
               }}
               className={`${TOUCH} w-full rounded-lg border border-slate-600 bg-slate-700 px-3 text-sm text-white focus:border-indigo-500 focus:outline-none`}
@@ -349,7 +364,11 @@ export function AdminPasswordReset({
               {admins.map((a) => (
                 <option key={a.id} value={a.id}>
                   {a.username}
-                  {a.status === "ACTIVE" ? "" : ` (${statusLabel(a.status).toLowerCase()})`}
+                  {a.status === "ACTIVE"
+                    ? ""
+                    : a.pendingSignup
+                      ? " (waiting to confirm)"
+                      : ` (${statusLabel(a.status).toLowerCase()})`}
                 </option>
               ))}
             </select>
@@ -366,7 +385,7 @@ export function AdminPasswordReset({
                 onClick={() => void run(chosen)}
                 className={`${TOUCH} rounded-lg bg-slate-600 px-4 text-sm font-semibold text-white hover:bg-slate-500 disabled:opacity-50`}
               >
-                Try again
+                {busy ? "Trying…" : "Try again"}
               </button>
             )}
           </div>
