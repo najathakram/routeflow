@@ -76,6 +76,12 @@ const EMPTY_ROW: RowState = { qty: 0, boxes: 0, pieces: 0, costEnabled: false, c
 /** The API takes at most this many assignments in one split (`VariantAssignDto`). */
 const MAX_ASSIGNMENTS = 100;
 
+/** A refused new-name row: the message, and which of its inputs it is about. */
+interface NewRowError {
+  msg: string;
+  field: "name" | "qty";
+}
+
 /** A not-yet-created variant: its name lives here, its quantity and cost in `rows[id]`. */
 interface NewNameRow {
   id: string;
@@ -127,7 +133,7 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
   const [newNames, setNewNames] = React.useState<NewNameRow[]>([{ id: "new-1", name: "" }]);
   const nextNewId = React.useRef(2);
   /** Plain refusal per new-name row id, from the client checks at submit. */
-  const [newErrors, setNewErrors] = React.useState<Record<string, string>>({});
+  const [newErrors, setNewErrors] = React.useState<Record<string, NewRowError | undefined>>({});
   const [result, setResult] = React.useState<VariantAssignResult | null>(null);
 
   /** Looks up a row's quantity/cost state — existing variants and new-name rows share `rows`. */
@@ -163,12 +169,12 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
 
   const applyRow = (id: string, patch: Partial<RowState>) => {
     setRows((prev) => ({ ...prev, [id]: { ...(prev[id] ?? EMPTY_ROW), ...patch } }));
-    setNewErrors((prev) => (prev[id] ? { ...prev, [id]: "" } : prev));
+    setNewErrors((prev) => (prev[id] ? { ...prev, [id]: undefined } : prev));
   };
 
   const setNewName = (id: string, name: string) => {
     setNewNames((prev) => prev.map((r) => (r.id === id ? { ...r, name } : r)));
-    setNewErrors((prev) => (prev[id] ? { ...prev, [id]: "" } : prev));
+    setNewErrors((prev) => (prev[id] ? { ...prev, [id]: undefined } : prev));
   };
   const addNewName = () => {
     const id = `new-${nextNewId.current++}`;
@@ -177,7 +183,7 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
   const removeNewName = (id: string) => {
     setNewNames((prev) => prev.filter((r) => r.id !== id));
     setRows((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== id)));
-    setNewErrors((prev) => ({ ...prev, [id]: "" }));
+    setNewErrors((prev) => ({ ...prev, [id]: undefined }));
   };
 
   const setRowBoxesPieces = (id: string, boxes: number, pieces: number) => {
@@ -238,28 +244,41 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
 
   /** A new-name row the operator has started: a name, or a quantity with no name. */
   const namedNewRows = newNames.filter((n) => n.name.trim() !== "");
-  const canSubmit = (assignedTotal > 0 || namedNewRows.length > 0) && !assignToVariants.isPending;
+  const canSubmit =
+    totalPool > 0 && (assignedTotal > 0 || namedNewRows.length > 0) && !assignToVariants.isPending;
 
   /** Refusals for the new-name rows, by row id. A completely empty row is ignored. */
-  const checkNewNames = (): Record<string, string> => {
-    const errors: Record<string, string> = {};
+  const checkNewNames = (): Record<string, NewRowError> => {
+    const errors: Record<string, NewRowError> = {};
     const seen = new Set<string>();
     // The server refuses a taken name with text only (no index, no code), so the row is marked here.
-    const takenNames = new Set(
-      ((parentDetail as { variants?: VariantChild[] } | undefined)?.variants ?? []).flatMap((v) =>
-        [v.variantName, v.name].map((x) => (x ?? "").trim().toLowerCase()).filter(Boolean),
-      ),
-    );
+    // Turned-off children count as taken too; true = an active one holds the name.
+    const takenNames = new Map<string, boolean>();
+    for (const v of (parentDetail as { variants?: VariantChild[] } | undefined)?.variants ?? []) {
+      for (const x of [v.variantName, v.name]) {
+        const taken = (x ?? "").trim().toLowerCase();
+        if (taken) takenNames.set(taken, takenNames.get(taken) || v.isActive !== false);
+      }
+    }
     for (const n of newNames) {
       const key = n.name.trim().toLowerCase();
       const qty = rowQty(rows[n.id] ?? EMPTY_ROW);
+      const refuse = (msg: string, field: NewRowError["field"] = "name") => {
+        errors[n.id] = { msg, field };
+      };
       if (!key) {
-        if (qty > 0) errors[n.id] = "Enter a name for this quantity.";
+        if (qty > 0) refuse("Enter a name for this quantity.");
         continue;
       }
-      if (takenNames.has(key)) errors[n.id] = "This name already exists for this product.";
-      else if (seen.has(key)) errors[n.id] = "This name is already in the list.";
-      else if (qty <= 0) errors[n.id] = "Enter a quantity for this name.";
+      const active = takenNames.get(key);
+      if (active === true) {
+        refuse("This product already has this variant. Enter the quantity on its row above.");
+      } else if (active === false) {
+        refuse(
+          "A turned-off variant already has this name. Turn it back on from the product page, or use another name.",
+        );
+      } else if (seen.has(key)) refuse("This name is already in the list. Use one row per name.");
+      else if (qty <= 0) refuse("Enter a quantity for this name.", "qty");
       seen.add(key);
     }
     return errors;
@@ -269,9 +288,22 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
     if (!canSubmit) return;
     const errors = checkNewNames();
     setNewErrors(errors);
-    if (Object.values(errors).some(Boolean)) return;
+    const first = newNames.find((n) => errors[n.id]);
+    if (first) {
+      document.getElementById(`${first.id}-${errors[first.id].field}`)?.focus();
+      return;
+    }
     const assignments = buildAssignments();
     if (assignments.length === 0) return;
+    const over = assignments.length - MAX_ASSIGNMENTS;
+    if (over > 0) {
+      toast({
+        title: "Too many rows",
+        description: `One split takes up to ${MAX_ASSIGNMENTS} rows. Remove ${over}, then assign again.`,
+        variant: "error",
+      });
+      return;
+    }
     try {
       const res = await assignToVariants.mutateAsync({
         parentProductId: parent.id,
@@ -566,21 +598,29 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                 {newNames.map((n, i) => {
                   const row = getRow(n.id);
                   const error = newErrors[n.id];
+                  const errorId = `${n.id}-error`;
+                  const errorProps = (field: NewRowError["field"]) =>
+                    error?.field === field
+                      ? { "aria-invalid": true, "aria-describedby": errorId }
+                      : {};
                   return (
                     <tr key={n.id} className="align-top bg-brand-50/30">
                       <td className="px-3 py-2">
                         <div className="flex items-center gap-1">
                           <input
+                            id={`${n.id}-name`}
                             type="text"
+                            // Only a row added by the button: the first one must not take focus on open.
+                            autoFocus={n.id !== "new-1"}
                             value={n.name}
                             onChange={(e) => setNewName(n.id, e.target.value)}
                             maxLength={120}
                             placeholder="+ New variant name"
                             aria-label={`New variant name ${i + 1}`}
-                            aria-invalid={error ? true : undefined}
+                            {...errorProps("name")}
                             className={cn(
                               "w-full rounded border px-2 py-1 text-sm text-navy focus:outline-none focus:ring-1 focus:ring-brand-500",
-                              error ? "border-danger" : "border-surface-border",
+                              error?.field === "name" ? "border-danger" : "border-surface-border",
                             )}
                           />
                           {newNames.length > 1 && (
@@ -588,18 +628,25 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                               type="button"
                               onClick={() => removeNewName(n.id)}
                               aria-label={`Remove new variant ${i + 1}`}
-                              className="text-navy/30 hover:text-navy"
+                              className="p-1.5 text-navy/30 hover:text-navy"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
                           )}
                         </div>
-                        {error && <p className="mt-1 text-xs text-danger">{error}</p>}
+                        {error && (
+                          <p id={errorId} className="mt-1 text-xs text-danger">
+                            {error.msg}
+                          </p>
+                        )}
                       </td>
                       <td className="px-3 py-2">
                         {isBoxed ? (
                           <div className="flex items-center gap-1.5">
                             <input
+                              id={`${n.id}-qty`}
+                              aria-label={`Boxes for new variant ${i + 1}`}
+                              {...errorProps("qty")}
                               type="number"
                               min={0}
                               value={row.boxes}
@@ -620,6 +667,8 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                               type="number"
                               min={0}
                               max={unitsPerBox - 1}
+                              aria-label={`Pieces for new variant ${i + 1}`}
+                              {...errorProps("qty")}
                               value={row.pieces}
                               onChange={(e) =>
                                 setRowBoxesPieces(
@@ -636,6 +685,8 @@ export function VariantSplitModal({ parent, pool, onClose, onSuccess }: VariantS
                           </div>
                         ) : (
                           <input
+                            id={`${n.id}-qty`}
+                            {...errorProps("qty")}
                             type="number"
                             min={0}
                             value={row.qty}
