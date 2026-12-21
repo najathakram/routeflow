@@ -1179,6 +1179,37 @@ describe("W-2458: reset card polish on the tenant page", () => {
     const dialog = await screen.findByRole("dialog", { name: "Sign in as admin for Acme (acme)?" });
     expect(within(dialog).getByText("jo_admin")).toBeInTheDocument();
   });
+
+  it("W-2465: the picked admin resets when the route moves to another business", async () => {
+    mockAdmin = JO;
+    mockAdmins = [JO, SAM];
+    const view = render(<TenantDetailPage />);
+    await gotoTab("Business details");
+    await within(panel()).findByText("jo_admin");
+    fireEvent.change(await screen.findByLabelText("Admin"), { target: { value: "u-2" } });
+    expect(within(panel()).getByText("sam_admin")).toBeInTheDocument();
+    // Business B holds an admin with the same id the card picked on A: a kept pick would show it.
+    const OTHER_DEFAULT = { ...JO, username: "default_b", email: "b1@acme.test" };
+    const OTHER_SECOND = { ...SAM, username: "second_b", email: "b2@acme.test" };
+    mockAdmin = OTHER_DEFAULT;
+    mockAdmins = [OTHER_DEFAULT, OTHER_SECOND];
+    mockRouteId = "tenant-2";
+    view.rerender(<TenantDetailPage />);
+    await waitFor(() => expect(panel()).not.toBeNull());
+    expect(await within(panel()).findByText("default_b")).toBeInTheDocument();
+    expect(within(panel()).queryByText("second_b")).toBeNull();
+    expect(screen.getByLabelText("Admin")).toHaveValue("u-1");
+  });
+
+  it("W-2465: the Create admin buttons are 44 px tall", async () => {
+    render(<TenantDetailPage />);
+    await gotoTab("Business details");
+    const open = await screen.findByRole("button", { name: "Create admin account" });
+    expect(open).toHaveClass("!min-h-[44px]");
+    fireEvent.click(open);
+    expect(screen.getByRole("button", { name: "Create admin" })).toHaveClass("!min-h-[44px]");
+    expect(within(panel()).getByRole("button", { name: "Cancel" })).toHaveClass("!min-h-[44px]");
+  });
 });
 
 // R49 / T49: the tenant page's plan change asks for the reason after Confirm in the preview, and sends it.
