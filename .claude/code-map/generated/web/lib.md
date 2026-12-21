@@ -340,6 +340,7 @@
 - `apps/web/lib/use-waiting-discards.ts`: `useWaitingDiscards()`
 - `apps/web/lib/useCustomerLinePricing.ts`: `type SpecialLine`, `useCustomerLinePricing(customerId, tierForProductId)`
 - `apps/web/lib/user-status-refusal.ts`: `USER_STATUS_REFUSAL_COPY`, `userStatusRefusalCopy(error)`
+- `apps/web/lib/vehicle-label.ts`: `interface VehicleSource`, `vehicleLabel(driver)`
 - `apps/web/lib/vendor-bill-edit-items.ts`: `editItemsField(items, originalLineCount)`
 - `apps/web/lib/void-reason-required.ts`: `isVoidReasonRequired(err)`, `voidReasonRequiredCopy(err)`
 - `apps/web/lib/write-off-replay.ts`: `isWriteOffReplay(err)`
