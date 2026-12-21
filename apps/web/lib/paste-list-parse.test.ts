@@ -39,6 +39,13 @@ describe("parsePasteList", () => {
     expect(ok("ACME-100\t9999").rows[0].qty).toBe(9999);
   });
 
+  it("a trailing empty spreadsheet cell is ignored; a missing quantity is still reported", () => {
+    expect(ok("ACME-100\t3\t").rows).toEqual([
+      expect.objectContaining({ code: "ACME-100", qty: 3 }),
+    ]);
+    expect(ok("ACME-100\t\t").errors[0].reason).toBe("no-qty");
+  });
+
   it("a comma row with 3 cells is an error row; a tab row with '1,200' is too", () => {
     expect(ok("ACME-100,1,200").rows).toEqual([]);
     expect(ok("ACME-100,1,200").errors[0].reason).toBe("shape");

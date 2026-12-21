@@ -60,6 +60,7 @@ function Harness(props: {
   addLine?: jest.Mock;
   onClose?: jest.Mock;
   onAdded?: jest.Mock;
+  debounceMs?: number;
 }) {
   const [text, setText] = React.useState(props.initial);
   return (
@@ -75,7 +76,7 @@ function Harness(props: {
         lines={[]}
         onAdded={props.onAdded ?? jest.fn()}
         resolveCode={props.resolve as never}
-        debounceMs={0}
+        debounceMs={props.debounceMs ?? 0}
       />
     </>
   );
@@ -142,5 +143,34 @@ describe("PasteListDialog", () => {
     expect(addLine).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByTestId("text")).toBeEmptyDOMElement());
     expect(onClose).toHaveBeenCalledTimes(3);
+  });
+
+  it("the text box has its own name, apart from the dialog's title", async () => {
+    renderWithProviders(<Harness initial="ACME-100, 3" resolve={() => found(chips)} />);
+    await screen.findByText("Acme Chips");
+    expect(screen.getByRole("textbox", { name: "SKU and quantity list" })).toBeInTheDocument();
+  });
+
+  it("Add stays disabled while the rows still show the text before the last edit", async () => {
+    renderWithProviders(
+      <Harness initial="ACME-100, 12" resolve={() => found(chips)} debounceMs={300} />,
+    );
+    const add = await screen.findByRole("button", { name: "Add 1 line" });
+    await waitFor(() => expect(add).toBeEnabled());
+    fireEvent.change(screen.getByPlaceholderText(/ACME-100, 3/), {
+      target: { value: "ACME-100, 2" },
+    });
+    expect(screen.getByRole("button", { name: "Add 1 line" })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add 1 line" })).toBeEnabled());
+    expect(screen.getByText("2 boxes")).toBeInTheDocument();
+  });
+
+  it("announces the ready and not-added counts politely once checking ends", async () => {
+    const resolve = (code: string) =>
+      code === "ACME-100" ? found(chips) : Promise.resolve({ notFound: true });
+    renderWithProviders(<Harness initial={"ACME-100, 3\nNOPE-1, 1"} resolve={resolve} />);
+    const live = await screen.findByTestId("paste-announce");
+    expect(live).toHaveAttribute("aria-live", "polite");
+    await waitFor(() => expect(live).toHaveTextContent("1 ready to add, 1 not added"));
   });
 });

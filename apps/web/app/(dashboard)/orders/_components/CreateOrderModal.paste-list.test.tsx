@@ -1,6 +1,7 @@
 import * as React from "react";
 import { renderWithProviders, screen, waitFor, act, fireEvent, within } from "@/test-utils/render";
 import { CreateOrderModal } from "./CreateOrderModal";
+import userEvent from "@testing-library/user-event";
 import { apiClient } from "@/lib/api-client";
 
 /**
@@ -338,5 +339,34 @@ describe("Paste list on the order composer", () => {
       expect(screen.queryByRole("dialog", { name: "Paste a list" })).not.toBeInTheDocument(),
     );
     expect(screen.getByRole("dialog", { name: "Create Order" })).toBeInTheDocument();
+  });
+
+  it("Enter on the focused Add button adds the line, and Enter on Cancel closes the dialog", async () => {
+    const user = userEvent.setup();
+    await open();
+    await paste("ACME-100, 3");
+    const add = await screen.findByRole("button", { name: "Add 1 line" });
+    await waitFor(() => expect(add).toBeEnabled());
+    add.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getAllByTitle("Remove")).toHaveLength(1));
+    expect(screen.queryByRole("dialog", { name: "Paste a list" })).not.toBeInTheDocument();
+
+    fireEvent.click(pasteButton());
+    await screen.findByRole("dialog", { name: "Paste a list" });
+    screen.getByRole("button", { name: "Cancel" }).focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Paste a list" })).not.toBeInTheDocument(),
+    );
+  });
+
+  it("Enter on the Paste list button opens the dialog", async () => {
+    const user = userEvent.setup();
+    await open();
+    await waitFor(() => expect(pasteButton()).toBeEnabled());
+    pasteButton().focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("dialog", { name: "Paste a list" })).toBeInTheDocument();
   });
 });
