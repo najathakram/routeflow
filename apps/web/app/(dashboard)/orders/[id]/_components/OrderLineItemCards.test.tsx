@@ -229,7 +229,7 @@ describe("OrderLineItemCards", () => {
       />,
     );
     expect(within(screen.getByTestId("line-price-tag")).getByText("Special")).toBeInTheDocument();
-    expect(screen.getByText("$80.00")).toHaveClass("line-through");
+    expect(screen.getByText("$80.00")).toHaveClass("strike");
     expect(screen.getByText("2 free")).toBeInTheDocument();
   });
 
