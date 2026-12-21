@@ -179,4 +179,17 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
       expect.objectContaining({ title: "Failed to send email" }),
     );
   });
+  it("(v) W-2528: a throttled Send shows the throttle sentence, not the generic 429 line", async () => {
+    mockInvoice = draft("ap@acme.test");
+    post.mockRejectedValue(
+      refusal(429, { code: "EMAIL_SEND_THROTTLED", message: "RAW SERVER TEXT" }),
+    );
+    mount();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expect(allToastText()).toContain(
+      "This was just emailed several times. Wait a few minutes, then send it again.",
+    );
+  });
 });

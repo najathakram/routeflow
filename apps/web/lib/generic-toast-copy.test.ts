@@ -636,6 +636,10 @@ describe("genericToastCopy: codes users rely on", () => {
       ["UNIT_NOT_OFFERED", /unit isn't offered for this product.*another unit.*admin/],
       ["EMAIL_NOT_CONFIGURED", /Email isn't set up.*Settings → Email/],
       ["EMAIL_SEND_FAILED", /email couldn't be sent.*Settings → Email/],
+      [
+        "EMAIL_SEND_THROTTLED",
+        /^This was just emailed several times\. Wait a few minutes, then send it again\.$/,
+      ],
       ["INVALID_LINE_SPLIT", /line split isn't valid.*quantities/],
       ["SOURCE_LINE_AMBIGUOUS", /more than one line.*order lines directly/],
       ["SOURCE_LINE_INVALID", /pack size or price isn't valid/],
