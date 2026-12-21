@@ -321,8 +321,6 @@ export function useBackorderReport(params: {
   from?: string;
   to?: string;
   status?: "live" | "all";
-  customerId?: string;
-  productId?: string;
 }) {
   return useQuery<BackorderReport>({
     queryKey: ["reports", "backorder", params],

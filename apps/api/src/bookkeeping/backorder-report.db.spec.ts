@@ -196,29 +196,7 @@ describeDb("W-2476: backorder report, real Postgres", () => {
     expect(r.rows.map((x) => x.productName)).toEqual(["Acme June by createdAt"]);
   });
 
-  it("filters by customer and by product", async () => {
-    const t = await seedTenant("filters");
-    const c1 = await seedCustomer(t, "one");
-    const c2 = await seedCustomer(t, "two");
-    const p1 = await seedProduct(t, "Acme One");
-    const p2 = await seedProduct(t, "Acme Two");
-    await seedOrder(t, c1, {
-      status: "PENDING",
-      lines: [
-        { productId: p1, pieces: 1 },
-        { productId: p2, pieces: 2 },
-      ],
-    });
-    await seedOrder(t, c2, { status: "PENDING", lines: [{ productId: p1, pieces: 3 }] });
-
-    expect((await report(t, { customerId: c2 })).rows.map((x) => x.backorderedPieces)).toEqual([3]);
-    expect((await report(t, { productId: p2 })).rows.map((x) => x.backorderedPieces)).toEqual([2]);
-    expect(
-      (await report(t, { customerId: c1, productId: p1 })).rows.map((x) => x.backorderedPieces),
-    ).toEqual([1]);
-  });
-
-  it("another business's backordered line never enters the report, even with its customer and product ids asked for", async () => {
+  it("another business's backordered line never enters the report, even asked for with status all", async () => {
     const mine = await seedTenant("mine");
     const theirs = await seedTenant("theirs");
     const cm = await seedCustomer(mine, "holder");
@@ -229,8 +207,9 @@ describeDb("W-2476: backorder report, real Postgres", () => {
 
     const r = await report(mine);
     expect(r.rows.map((x) => x.productName)).toEqual(["Acme Mine"]);
-    expect((await report(mine, { customerId: ct })).rows).toEqual([]);
-    expect((await report(mine, { productId: pt, status: "all" })).rows).toEqual([]);
+    expect((await report(mine, { status: "all" })).rows.map((x) => x.productName)).toEqual([
+      "Acme Mine",
+    ]);
     expect((await report(theirs)).rows.map((x) => x.backorderedPieces)).toEqual([999]);
   });
 });

@@ -84,21 +84,8 @@ describe("readBackorderReport", () => {
     ]);
   });
 
-  it("filters by customer on the order and by product on the line", async () => {
-    await read({ customerId: "c9", productId: "p9" });
-    expect(where().customerId).toBe("c9");
-    expect(where().lineItems.some.productId).toBe("p9");
-    expect(args().select.lineItems.where.productId).toBe("p9");
-  });
-
-  it("leaves the customer and product filters off when none is given", async () => {
-    await read();
-    expect(where()).not.toHaveProperty("customerId");
-    expect(where().lineItems.some).not.toHaveProperty("productId");
-  });
-
   it("never scopes on a tenantId itself: the tenant-scoped client adds it on the order", async () => {
-    await read({ customerId: "c1", productId: "p1", status: "all" });
+    await read({ status: "all" });
     expect(JSON.stringify(args())).not.toContain("tenantId");
   });
 

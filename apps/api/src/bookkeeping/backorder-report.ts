@@ -1,3 +1,4 @@
+import { OrderStatus, type Prisma } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
 import { LIVE_BACKORDER_ORDER_STATUSES } from "../orders/backorder-marker";
 
@@ -20,14 +21,15 @@ export const BACKORDER_REPORT_CAP = 1000;
 export type BackorderStatusFilter = "live" | "all";
 
 /** `all` = the live statuses plus delivered. Never DRAFT, CANCELLED or REFUSED. */
-const ALL_ORDER_STATUSES = [...LIVE_BACKORDER_ORDER_STATUSES, "DELIVERED"];
+const LIVE_STATUSES: OrderStatus[] = Object.values(OrderStatus).filter((s) =>
+  LIVE_BACKORDER_ORDER_STATUSES.has(s),
+);
+const ALL_ORDER_STATUSES: OrderStatus[] = [...LIVE_STATUSES, OrderStatus.DELIVERED];
 
 export interface BackorderReportQuery {
   /** The report period as calendar-day stamps (`reportPeriod`: UTC-midnight start, last ms of the end day). */
   fromDate: Date;
   toDate: Date;
-  customerId?: string;
-  productId?: string;
   status?: BackorderStatusFilter;
 }
 
@@ -56,46 +58,24 @@ export interface BackorderReport {
   truncated: boolean;
 }
 
-/** The order shape the select below returns (the where/select literals are cast: the statuses are enum strings). */
-interface FetchedOrder {
-  id: string;
-  orderNumber: string | null;
-  status: string;
-  orderDate: Date | null;
-  createdAt: Date;
-  customerId: string;
-  customer: { id: string; businessName: string } | null;
-  lineItems: Array<{
-    id: string;
-    productId: string | null;
-    name: string | null;
-    product: { id: string; name: string } | null;
-    qty: { toString(): string } | number;
-    unitLabel: string | null;
-    backorderedPieces: { toString(): string } | number;
-  }>;
-}
-
 export async function readBackorderReport(
   db: Db,
   q: BackorderReportQuery,
 ): Promise<BackorderReport> {
-  const lineWhere = {
+  const lineWhere: Prisma.OrderItemWhereInput = {
     backorderedPieces: { gt: 0 },
     status: { not: "CANCELLED" },
-    ...(q.productId ? { productId: q.productId } : {}),
   };
   // census: X backorder report: order lines, read order-first (never orderItem.tenantId), no invoice or money
   const found = await db.order.findMany({
     where: {
-      status: { in: q.status === "all" ? ALL_ORDER_STATUSES : [...LIVE_BACKORDER_ORDER_STATUSES] },
+      status: { in: q.status === "all" ? ALL_ORDER_STATUSES : LIVE_STATUSES },
       OR: [
         { orderDate: { gte: q.fromDate, lte: q.toDate } },
         { orderDate: null, createdAt: { gte: q.fromDate, lte: q.toDate } },
       ],
-      ...(q.customerId ? { customerId: q.customerId } : {}),
       lineItems: { some: lineWhere },
-    } as never,
+    },
     select: {
       id: true,
       orderNumber: true,
@@ -117,14 +97,13 @@ export async function readBackorderReport(
           backorderedPieces: true,
         },
       },
-    } as never,
+    },
     orderBy: { createdAt: "desc" },
     take: BACKORDER_REPORT_CAP + 1,
   });
 
-  const orders = found as unknown as FetchedOrder[];
   const rows: BackorderReportRow[] = [];
-  for (const o of orders) {
+  for (const o of found) {
     for (const l of o.lineItems) {
       rows.push({
         orderItemId: l.id,
