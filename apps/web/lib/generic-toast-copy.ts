@@ -220,6 +220,10 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.ESTIMATE_CLOSED_WHILE_EMAILING]:
     "This estimate was closed while the email was going out, and the customer received it. Refresh the page to see its status.",
   [API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE]: ESTIMATE_REPRICE_FALLBACK_COPY,
+  [API_ERROR_CODES.ESTIMATE_NOT_EMAILABLE]:
+    "Only draft or sent estimates can be emailed, and this one is in another state. Refresh the page to see its status.",
+  [API_ERROR_CODES.ESTIMATE_EMAIL_DATE_INVALID]:
+    "This estimate's last-saved time was missing, so nothing was emailed. Reload the page, then try again.",
   [API_ERROR_CODES.STOCK_COUNT_COMMITTING]: "This count is being saved. Try again in a moment.",
   [API_ERROR_CODES.STOCK_COUNT_SEEDING]: STOCK_COUNT_SEEDING_COPY,
   // SA-767 r-note 5 SA-3: the count screens name the other count themselves; this is the fallback.

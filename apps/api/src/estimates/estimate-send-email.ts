@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -129,7 +130,12 @@ export async function sendEstimateEmail(
 ) {
   const tenantId = deps.prisma.getTenantId();
   // Never build a key from a missing tenant: it would share one lock across every business.
-  if (!tenantId) throw new BadRequestException("A tenant context is required.");
+  if (!tenantId) {
+    throw new ForbiddenException({
+      code: API_ERROR_CODES.TENANT_CONTEXT_REQUIRED,
+      message: "A tenant context is required.",
+    });
+  }
   const busy = new ConflictException({
     code: API_ERROR_CODES.ESTIMATE_SEND_IN_PROGRESS,
     message: "This estimate is already being sent. Wait a moment, then check its status.",
@@ -187,9 +193,10 @@ async function sendLocked(deps: EstimateSendEmailDeps, id: string, body: SendEst
   }
 
   if (!(ESTIMATE_EMAIL_FROM as readonly string[]).includes(est.status)) {
-    throw new BadRequestException(
-      `Only draft or sent estimates can be emailed. This estimate is ${humanStatus(est.status)}.`,
-    );
+    throw new BadRequestException({
+      code: API_ERROR_CODES.ESTIMATE_NOT_EMAILABLE,
+      message: `Only draft or sent estimates can be emailed. This estimate is ${humanStatus(est.status)}.`,
+    });
   }
 
   // The recipient: the address on file, or one typed by someone who may (FINANCE).

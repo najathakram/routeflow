@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { numberYear } from "../common/number-year";
 import { assertSellableLines } from "../products/sellable-lines";
 import { EstimateStatus, PriceType } from "@prisma/client";
@@ -589,7 +590,10 @@ export class EstimatesService {
   ): Promise<{ claimed: true } | { claimed: false; status: EstimateStatus | null }> {
     const at = expectedUpdatedAt == null ? null : new Date(expectedUpdatedAt);
     if (!at || Number.isNaN(at.getTime())) {
-      throw new BadRequestException("expectedUpdatedAt must be a valid date");
+      throw new BadRequestException({
+        code: API_ERROR_CODES.ESTIMATE_EMAIL_DATE_INVALID,
+        message: "expectedUpdatedAt must be a valid date",
+      });
     }
     const miss = await this.claimTransition(
       id,

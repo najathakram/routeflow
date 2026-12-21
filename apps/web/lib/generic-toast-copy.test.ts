@@ -1354,3 +1354,17 @@ describe("genericToastCopy: W-2474 estimate send in progress", () => {
     );
   });
 });
+
+describe("genericToastCopy: W-2474 the other estimate email refusals", () => {
+  it("ESTIMATE_NOT_EMAILABLE says what the estimate cannot do and what to do", () => {
+    expect(codedToastCopy(err(400, { code: "ESTIMATE_NOT_EMAILABLE" }))).toBe(
+      "Only draft or sent estimates can be emailed, and this one is in another state. Refresh the page to see its status.",
+    );
+  });
+
+  it("ESTIMATE_EMAIL_DATE_INVALID says nothing was emailed and what to do", () => {
+    expect(codedToastCopy(err(400, { code: "ESTIMATE_EMAIL_DATE_INVALID" }))).toBe(
+      "This estimate's last-saved time was missing, so nothing was emailed. Reload the page, then try again.",
+    );
+  });
+});
