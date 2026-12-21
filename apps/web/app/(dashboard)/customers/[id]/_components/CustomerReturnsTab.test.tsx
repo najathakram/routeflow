@@ -93,6 +93,13 @@ describe("customer page Returns tab (W-2479)", () => {
     expect(screen.getAllByText("Damaged")).toHaveLength(2);
   });
 
+  it("labels a store-credit resolution Credit, as the order page does", () => {
+    mockReturns = [row({ refundMethod: "CREDIT_NOTE" })];
+    mount();
+    expect(screen.getByText("Credit")).toBeInTheDocument();
+    expect(screen.queryByText("Refunded")).toBeNull();
+  });
+
   it("shows a count on the tab and says so when the list is cut", () => {
     mockReturns = [row({})];
     mockTotal = 73;

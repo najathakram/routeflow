@@ -7,7 +7,8 @@ import { refundAmountOf } from "@routeflow/returns";
 import { Badge, Card, EmptyState, cn, type BadgeStatus } from "@routeflow/ui/web";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 import { usePlanFlag } from "@/lib/api/plan-flags";
-import { useReturns, type ReturnReason } from "@/lib/api/returns";
+import { useReturns } from "@/lib/api/returns";
+import { REASON_LABELS, resolutionLabel } from "@/lib/return-labels";
 import { useAuth } from "@/lib/auth-context";
 import { fmtDate } from "@/lib/formatting";
 import { formatMoney } from "@/lib/format";
@@ -19,14 +20,6 @@ import { planFlagVisible } from "@/lib/plan-gated-nav";
  * permission is on, the same three gates the server applies to /returns.
  */
 const PAGE = 50;
-
-const REASON_LABELS: Record<ReturnReason, string> = {
-  DAMAGED: "Damaged",
-  WRONG_ITEM: "Wrong item",
-  EXCESS_ORDER: "Excess / overdelivery",
-  CUSTOMER_REFUSED: "Customer refused",
-  QUALITY_ISSUE: "Quality issue",
-};
 
 function useCustomerReturns(customerId: string) {
   const { user } = useAuth();
@@ -117,7 +110,7 @@ export function CustomerReturnsTabContent({ customerId }: { customerId: string }
                       <td className="py-2 pr-4">{fmtDate(ret.createdAt)}</td>
                       <td className="py-2 pr-4">{REASON_LABELS[ret.reason] ?? ret.reason}</td>
                       <td className="py-2 pr-4">
-                        <Badge status={ret.status as BadgeStatus} />
+                        <Badge status={ret.status as BadgeStatus} label={resolutionLabel(ret)} />
                       </td>
                       <td className="money py-2 text-right">
                         {amount !== null ? formatMoney(amount) : "\u2014"}

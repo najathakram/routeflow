@@ -33,6 +33,7 @@ import {
   useUndoReturnAccess,
 } from "../_components/UndoReturnSheet";
 import { RETURN_MIXED_UNIT_PRODUCT_COPY, refundErrorMessage } from "@/lib/credit-note-error-copy";
+import { REASON_LABELS } from "@/lib/return-labels";
 import { orderedItemQtyText, returnedItemQtyText } from "@/lib/return-line-qty";
 import {
   useReturn,
@@ -82,14 +83,6 @@ const STATUS_LABELS: Record<ReturnStatus, string> = {
 };
 
 // ─── Reason label ─────────────────────────────────────────────────────────────
-
-const REASON_LABELS: Record<ReturnReason, string> = {
-  DAMAGED: "Damaged",
-  WRONG_ITEM: "Wrong Item",
-  EXCESS_ORDER: "Excess / Overdelivery",
-  CUSTOMER_REFUSED: "Customer Refused",
-  QUALITY_ISSUE: "Quality Issue",
-};
 
 const REFUND_METHOD_LABELS: Record<RefundMethod, string> = {
   CREDIT_NOTE: "Store credit (credit note)",
