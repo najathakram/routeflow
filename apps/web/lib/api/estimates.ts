@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type { EstimateTaxBasis } from "../estimate-tax-basis";
 import { apiClient } from "../api-client";
 import type { Estimate, EstimateStatus, SendEstimateRequest } from "@routeflow/types";
@@ -98,14 +98,16 @@ export function useRevertEstimateToDraft() {
   });
 }
 
+const refreshEstimate = (qc: QueryClient, id: string) => {
+  qc.invalidateQueries({ queryKey: ["estimates"] });
+  qc.invalidateQueries({ queryKey: ["estimates", id] });
+};
+
 export function useSendEstimate() {
   const qc = useQueryClient();
   return useMutation<Estimate, Error, string>({
     mutationFn: (id) => apiClient.post(`/estimates/${id}/send`).then((r) => r.data),
-    onSuccess: (_, id) => {
-      qc.invalidateQueries({ queryKey: ["estimates"] });
-      qc.invalidateQueries({ queryKey: ["estimates", id] });
-    },
+    onSuccess: (_, id) => refreshEstimate(qc, id),
   });
 }
 
@@ -122,10 +124,7 @@ export function useEmailEstimate() {
         .post(`/estimates/${id}/send`, { email: true, ...rest } satisfies SendEstimateRequest)
         .then((r) => r.data),
     // Settled, not success: a refusal that says "already sent" or "changed" means the page is stale.
-    onSettled: (_d, _e, { id }) => {
-      qc.invalidateQueries({ queryKey: ["estimates"] });
-      qc.invalidateQueries({ queryKey: ["estimates", id] });
-    },
+    onSettled: (_d, _e, { id }) => refreshEstimate(qc, id),
   });
 }
 
