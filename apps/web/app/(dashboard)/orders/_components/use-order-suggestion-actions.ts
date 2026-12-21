@@ -34,7 +34,7 @@ interface Deps {
 
 const str = (v: unknown) => (v == null ? null : String(v));
 
-const ladderProductOf = (p: OrderSuggestionProduct): LadderProduct => ({
+export const suggestionLadderProduct = (p: OrderSuggestionProduct): LadderProduct => ({
   unit: p.unit,
   unitsPerBox: p.unitsPerBox,
   pricePerUnit: String(p.pricePerUnit),
@@ -81,7 +81,7 @@ export function useOrderSuggestionActions({ suggestions, addLine, tierFor, toast
         queryFn: () => fetchProductUnits(product.id),
       });
       return orderedUnitOption(
-        buildUnitOptions(ladderProductOf(product), units, tierFor(product.id)),
+        buildUnitOptions(suggestionLadderProduct(product), units, tierFor(product.id)),
         label,
       );
     } catch {

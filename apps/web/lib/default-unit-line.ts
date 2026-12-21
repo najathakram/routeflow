@@ -9,6 +9,7 @@ import {
   refreshUnitsAnswer as refreshUnitsAnswerShared,
   type DerivedBaseMarker,
   type PendingBlockReason,
+  undoPendingTap,
 } from "@routeflow/pricing";
 import {
   applyLineUnit,
@@ -345,4 +346,31 @@ export function mergeResolvedLines<T extends DefaultUnitLine>(
     out = out.map((li) => (li.tempId === d.tempId ? { ...li, ...pickUnitFields(d) } : li));
   }
   return out;
+}
+
+/**
+ * Inverts one scan by taking ONE unit back, as a pure list rewrite. The line is dropped only when the scan created it
+ * AND it is still that single unit, so an operator who has since edited the quantity (or two rapid scans that both
+ * recorded "created") never loses the whole line to one Undo. A PENDING line takes one TAP back (never settles a unit);
+ * at the creating tap it is removed. A line the operator already removed returns the same list.
+ */
+export function undoScanOnLines<T extends DefaultUnitLine>(
+  lines: T[],
+  entry: { productId: string; created: boolean },
+  step: (li: T, dir: 1 | -1) => T,
+): T[] {
+  const line = lines.find((li) => sameProductUnit(li, { productId: entry.productId }));
+  if (!line) return lines;
+  if (isPendingDefaultUnit(line)) {
+    const undone = undoPendingTap(pendingCount(line));
+    if (undone.remove) return lines.filter((li) => li.tempId !== line.tempId);
+    return lines.map((li) =>
+      li.tempId === line.tempId ? { ...li, pendingTaps: undone.taps } : li,
+    );
+  }
+  const singleUnit = line.unitsPerBox
+    ? (line.boxes ?? 0) <= 1 && (line.pieces ?? 0) === 0
+    : line.qty <= 1;
+  if (entry.created && singleUnit) return lines.filter((li) => li.tempId !== line.tempId);
+  return lines.map((li) => (li.tempId === line.tempId ? step(li, -1) : li));
 }
