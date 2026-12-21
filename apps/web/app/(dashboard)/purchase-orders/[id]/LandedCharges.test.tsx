@@ -7,6 +7,9 @@ import { apiClient } from "@/lib/api-client";
 import { LandedCharges } from "./LandedCharges";
 
 const add = jest.fn();
+const post = jest.fn();
+const voidIt = jest.fn();
+let isAdmin = true;
 let featureOn = true;
 let billsFlag = { enabled: true, resolved: true, failed: false };
 jest.mock("@/lib/api-client", () => ({
@@ -14,6 +17,12 @@ jest.mock("@/lib/api-client", () => ({
 }));
 jest.mock("@/lib/api/inventory", () => ({
   useAddPoCharge: () => ({ mutateAsync: add, isPending: false }),
+  usePostPoCharge: () => ({ mutateAsync: post, isPending: false }),
+  useVoidPoCharge: () => ({ mutateAsync: voidIt, isPending: false }),
+}));
+jest.mock("@/lib/auth", () => ({
+  getStoredUser: () => ({ role: isAdmin ? "TENANT_ADMIN" : "OPERATOR" }),
+  isAccountAdmin: (u: { role?: string } | null) => u?.role === "TENANT_ADMIN",
 }));
 jest.mock("@/lib/api/tobacco", () => ({ useHasAddon: () => featureOn }));
 jest.mock("@/lib/api/plan-flags", () => ({ usePlanFlag: () => billsFlag }));
@@ -73,6 +82,9 @@ const save = () =>
 
 beforeEach(() => {
   featureOn = true;
+  isAdmin = true;
+  post.mockReset().mockResolvedValue({});
+  voidIt.mockReset().mockResolvedValue({});
   billsFlag = { enabled: true, resolved: true, failed: false };
   add.mockReset().mockResolvedValue({});
   toast.mockReset();
@@ -302,5 +314,135 @@ describe("LandedCharges", () => {
     expect(container.querySelector("li")?.className).toContain("flex-wrap");
     expect(screen.getByLabelText("Amount").className).toContain("max-md:min-h-11");
     expect(save().className).toContain("max-md:min-h-11");
+  });
+
+  describe("W-1483 B2: Post and Void", () => {
+    const POSTED = "2026-12-02T08:00:00.000Z";
+    const conflict = (message: string) => ({ response: { status: 409, data: { message } } });
+    const confirmPost = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Post" }));
+      return screen.findByRole("dialog");
+    };
+
+    it("Post asks first, naming the amount, the bill and the stock cost change", async () => {
+      mount(po([charge()]));
+      const dialog = await confirmPost();
+      expect(dialog.textContent).toContain("120.00");
+      expect(dialog.textContent).toContain("FRT-1");
+      expect(dialog.textContent).toContain(
+        "Stock cost changes now. Invoices dated today use the new cost.",
+      );
+      expect(post).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Post charge" }));
+      await waitFor(() => expect(post).toHaveBeenCalledWith({ id: "po1", chargeId: "c1" }));
+    });
+
+    it("an unposted charge says Not posted and offers Post", () => {
+      mount(po([charge()]));
+      expect(screen.getByText("Not posted")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Post" })).toBeTruthy();
+    });
+
+    it("a posted charge shows Posted and no Post button", () => {
+      mount(po([charge({ postRequestedAt: POSTED, postedAt: POSTED })]));
+      expect(screen.getByText("Posted")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Post" })).toBeNull();
+    });
+
+    it("postRequestedAt set and postedAt null shows Partly posted, press Post again, and keeps Post", () => {
+      mount(po([charge({ postRequestedAt: POSTED, postedAt: null })]));
+      expect(screen.getByText(/Partly posted/)).toBeTruthy();
+      expect(screen.getByText(/press Post again/i)).toBeTruthy();
+      expect(screen.queryByText("Not posted")).toBeNull();
+      expect((screen.getByRole("button", { name: "Post" }) as HTMLButtonElement).disabled).toBe(
+        false,
+      );
+    });
+
+    it("estimates are read-only: no Post and no Void", () => {
+      mount(po([charge({ kind: "ESTIMATE", vendorBillId: null, vendorBillNumber: null })]));
+      expect(screen.queryByRole("button", { name: "Post" })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Void/ })).toBeNull();
+    });
+
+    it("a filed-period 409 shows the server sentence and the charge stays unposted", async () => {
+      const sentence = "This period is already filed. Post this charge after midnight UTC.";
+      post.mockRejectedValue(conflict(sentence));
+      mount(po([charge()]));
+      await confirmPost();
+      fireEvent.click(screen.getByRole("button", { name: "Post charge" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain(sentence);
+      expect(screen.getByText("Not posted")).toBeTruthy();
+    });
+
+    it("Post on a voided charge (second tab) shows the server sentence plainly", async () => {
+      post.mockRejectedValue(conflict("A voided charge cannot be posted."));
+      mount(po([charge()]));
+      await confirmPost();
+      fireEvent.click(screen.getByRole("button", { name: "Post charge" }));
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "A voided charge cannot be posted.",
+      );
+    });
+
+    it("a double click on Post charge sends one request", async () => {
+      let release: (v: unknown) => void = () => {};
+      post.mockReturnValue(new Promise((r) => (release = r)));
+      mount(po([charge()]));
+      await confirmPost();
+      const go = screen.getByRole("button", { name: "Post charge" });
+      fireEvent.click(go);
+      fireEvent.click(go);
+      release({});
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    });
+
+    it("admin: a posted charge has Void behind a confirm", async () => {
+      mount(po([charge({ postRequestedAt: POSTED, postedAt: POSTED })]));
+      fireEvent.click(screen.getByRole("button", { name: "Void" }));
+      await screen.findByRole("dialog");
+      expect(voidIt).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Void charge" }));
+      await waitFor(() => expect(voidIt).toHaveBeenCalledWith({ id: "po1", chargeId: "c1" }));
+    });
+
+    it("a void refused by the server shows its sentence", async () => {
+      const sentence =
+        "This period is already filed. This charge can't be voided in a filed period.";
+      voidIt.mockRejectedValue(conflict(sentence));
+      mount(po([charge({ postRequestedAt: POSTED, postedAt: POSTED })]));
+      fireEvent.click(screen.getByRole("button", { name: "Void" }));
+      await screen.findByRole("dialog");
+      fireEvent.click(screen.getByRole("button", { name: "Void charge" }));
+      expect((await screen.findByRole("alert")).textContent).toContain(sentence);
+    });
+
+    it("non-admin: no Void button, the ask-an-admin line; Post still offered on an unposted charge", () => {
+      isAdmin = false;
+      mount(
+        po([
+          charge({ postRequestedAt: POSTED, postedAt: POSTED }),
+          charge({ id: "c2", vendorBillNumber: "FRT-2" }),
+        ]),
+      );
+      expect(screen.queryByRole("button", { name: "Void" })).toBeNull();
+      expect(screen.getByText("Ask an admin to void this charge.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Post" })).toBeTruthy();
+    });
+
+    it("390 px: Post and Void are 44 px targets in a wrapping row", () => {
+      mount(
+        po([
+          charge({ postRequestedAt: POSTED, postedAt: POSTED }),
+          charge({ id: "c2", vendorBillNumber: "FRT-2" }),
+        ]),
+      );
+      for (const name of ["Post", "Void"]) {
+        const cls = screen.getByRole("button", { name }).className;
+        expect(cls).toContain("min-h-[44px]");
+        expect(cls).toContain("max-md:min-h-11");
+      }
+    });
   });
 });

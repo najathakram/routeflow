@@ -277,6 +277,24 @@ export function useAddPoCharge() {
   });
 }
 
+/**
+ * W-1483 B2: put a bill-backed charge into stock cost. The server is idempotent (a second post returns the first
+ * result) and refuses with its own sentence, which the card shows.
+ */
+export function usePostPoCharge() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, chargeId }: { id: string; chargeId: string }): Promise<ChargeRow> =>
+      apiClient
+        .post(`/inventory/purchase-orders/${id}/charges/${chargeId}/post`)
+        .then((r) => r.data),
+    // Settled, not only success: a post that committed but lost its reply must still show as posted.
+    onSettled: (_d, _e, v) =>
+      qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] }),
+  });
+}
+
 /** W-1482 E1: void an expected charge (admin-only route). */
 export function useVoidPoCharge() {
   const qc = useQueryClient();

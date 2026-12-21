@@ -8,7 +8,10 @@ import {
   type PurchaseOrderChargeBasisValue,
 } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
-import { useAddPoCharge } from "@/lib/api/inventory";
+import type { ChargeRow } from "@routeflow/types";
+import { useAddPoCharge, usePostPoCharge, useVoidPoCharge } from "@/lib/api/inventory";
+import { getStoredUser, isAccountAdmin } from "@/lib/auth";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { usePlanFlag } from "@/lib/api/plan-flags";
 import { useDebounce } from "@/lib/hooks/useDebounce";
@@ -53,12 +56,21 @@ const NOTHING_RECEIVED =
  * W-1483 B1: the freight and duty card on the purchase order page. Hidden while the landed_cost feature is off (the
  * gate is dark for every tenant today). Lists the actual charges (backed by a supplier bill) and the expected ones
  * read-only, and adds an actual charge to the existing POST .../charges. The server rounds, splits and refuses; the web
- * sends the rounded amount and shows fixed words for a refusal. Post and Void are B2.
+ * sends the rounded amount and shows fixed words for a refusal. B2: Post puts a charge into stock cost (behind a
+ * confirm; operators and admins), Void undoes it (admins; others are told to ask one). A post or void the server
+ * refuses shows the server's own sentence. Nothing is computed here.
  */
 export function LandedCharges({ po }: { po: PurchaseOrder }) {
   const on = useHasAddon(LANDED_COST_ADDON);
   const { toast } = useToast();
   const add = useAddPoCharge();
+  const postCharge = usePostPoCharge();
+  const voidCharge = useVoidPoCharge();
+  const canVoid = isAccountAdmin(getStoredUser());
+  const [posting, setPosting] = React.useState<ChargeRow | null>(null);
+  const [voiding, setVoiding] = React.useState<ChargeRow | null>(null);
+  const [actionError, setActionError] = React.useState<string | null>(null);
+  const actionBusy = React.useRef(false);
   const [open, setOpen] = React.useState(false);
   const [billId, setBillId] = React.useState("");
   const [search, setSearch] = React.useState("");
@@ -106,6 +118,51 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
   const hintIds =
     [shortfall !== 0 ? `${uid}-short` : "", error ? `${uid}-err` : ""].filter(Boolean).join(" ") ||
     undefined;
+
+  // One request in flight for Post or Void; a second press while it runs is dropped.
+  const act = async (
+    target: ChargeRow | null,
+    run: (chargeId: string) => Promise<unknown>,
+    fallback: string,
+  ) => {
+    if (!target || actionBusy.current) return;
+    actionBusy.current = true;
+    setActionError(null);
+    try {
+      await run(target.id);
+    } catch (e) {
+      const err = e as { response?: { status?: number; data?: { message?: unknown } } } | null;
+      const sentence = err?.response?.data?.message;
+      if (err?.response?.status === 409 && typeof sentence === "string" && sentence) {
+        setActionError(sentence);
+      } else {
+        ownedErrorToast(toast, e, () => ({
+          title: genericToastCopy(e, fallback),
+          variant: "error",
+        }));
+      }
+    } finally {
+      actionBusy.current = false;
+    }
+  };
+  const confirmPost = () => {
+    const target = posting;
+    setPosting(null);
+    void act(
+      target,
+      (chargeId) => postCharge.mutateAsync({ id: po.id, chargeId }),
+      "Couldn't post that charge. Check the list and try again.",
+    );
+  };
+  const confirmVoid = () => {
+    const target = voiding;
+    setVoiding(null);
+    void act(
+      target,
+      (chargeId) => voidCharge.mutateAsync({ id: po.id, chargeId }),
+      "Couldn't void that charge. Check the list and try again.",
+    );
+  };
 
   const submit = async () => {
     if (!ready || busyRef.current) return;
@@ -169,8 +226,39 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
                     {(BASIS_WORDS as Record<string, string>)[c.basis] ?? c.basis}
                   </span>
                   <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium">
-                    Added
+                    {c.postedAt
+                      ? "Posted"
+                      : c.postRequestedAt
+                        ? "Partly posted. Press Post again."
+                        : "Not posted"}
                   </span>
+                  {!c.postedAt && (
+                    <WriteButton
+                      type="button"
+                      variant="secondary"
+                      className="min-h-[44px] max-md:min-h-11"
+                      disabled={postCharge.isPending}
+                      onClick={() => setPosting(c)}
+                    >
+                      Post
+                    </WriteButton>
+                  )}
+                  {c.postRequestedAt &&
+                    (canVoid ? (
+                      <WriteButton
+                        type="button"
+                        variant="secondary"
+                        className="min-h-[44px] max-md:min-h-11"
+                        disabled={voidCharge.isPending}
+                        onClick={() => setVoiding(c)}
+                      >
+                        Void
+                      </WriteButton>
+                    ) : (
+                      <span className="basis-full text-xs text-navy/70">
+                        Ask an admin to void this charge.
+                      </span>
+                    ))}
                 </>
               ) : (
                 <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium">
@@ -182,6 +270,28 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
           ))}
         </ul>
       )}
+      {actionError && (
+        <p role="alert" className="text-sm text-red-700">
+          {actionError}
+        </p>
+      )}
+      <ConfirmDialog
+        open={posting !== null}
+        onClose={() => setPosting(null)}
+        onConfirm={confirmPost}
+        title="Post this charge?"
+        description={`Add ${formatMoney(posting?.amount ?? 0)} from bill ${posting?.vendorBillNumber ?? "this bill"} to the cost of the stock it covers. Stock cost changes now. Invoices dated today use the new cost.`}
+        confirmLabel="Post charge"
+        variant="warning"
+      />
+      <ConfirmDialog
+        open={voiding !== null}
+        onClose={() => setVoiding(null)}
+        onConfirm={confirmVoid}
+        title="Void this charge?"
+        description="The stock cost it added is reversed."
+        confirmLabel="Void charge"
+      />
       {!open && po.status !== "CANCELLED" && (
         <WriteButton
           type="button"
