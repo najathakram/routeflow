@@ -26,7 +26,7 @@ live in one place that the whole team and every store can see.
    - text messages;
    - a QuickBooks, Xero or Zoho link;
    - several warehouses;
-   - lots, expiry dates or bins;
+   - lot numbers, first-expired-first-out picking or bins;
    - EDI;
    - an API;
    - two-step login;
@@ -78,7 +78,7 @@ numbers (sales, profit, who owes you), and sell regulated items such as tobacco.
 | Separate warehouses                                      | One stock count per product                                |
 | A general ledger                                         | Reports from sales and expenses; keep your accounting tool |
 | FIFO or LIFO costing                                     | Weighted average cost by default, or last cost             |
-| Lots, expiry dates, bins                                 | Not tracked                                                |
+| Lot numbers, first-expired-first-out picking, bins       | Not tracked                                                |
 | EDI                                                      | Not connected                                              |
 | QuickBooks, Xero or Zoho                                 | CSV files                                                  |
 | A carrier connection                                     | An order can keep the carrier's name                       |

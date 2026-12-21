@@ -109,8 +109,14 @@
     {
       "phrase": "lots-expiry-bins",
       "page": "does-and-doesnt.html",
-      "sentence": "Lots, expiry dates, and bins",
+      "sentence": "Lot numbers and bins",
       "why": "A row of the public does-not-do table."
+    },
+    {
+      "phrase": "lots-expiry-bins",
+      "page": "does-and-doesnt.html",
+      "sentence": "Expiry dates",
+      "why": "W-2481: a row of the does-not-do table that says the date is typed at purchase order receive; the expiring list is built as an estimate."
     },
     {
       "phrase": "edi",
@@ -170,12 +176,6 @@
       "phrase": "edi",
       "page": "does-and-doesnt.html",
       "sentence": "EDI customers",
-      "why": "Listed under \"When is it the wrong choice?\": needs the product does not meet."
-    },
-    {
-      "phrase": "lots-expiry-bins",
-      "page": "does-and-doesnt.html",
-      "sentence": "Lot or expiry tracking",
       "why": "Listed under \"When is it the wrong choice?\": needs the product does not meet."
     },
     {
@@ -271,8 +271,14 @@
     {
       "phrase": "lots-expiry-bins",
       "page": "product.html",
-      "sentence": "There’s no FIFO or LIFO, no lot numbers, no expiry dates, and no bins.",
+      "sentence": "There’s no FIFO or LIFO, no lot numbers, and no bins.",
       "why": "Says plainly the product does not do this (claims register D)."
+    },
+    {
+      "phrase": "lots-expiry-bins",
+      "page": "product.html",
+      "sentence": "You can add an expiry date when you receive a purchase order, and the expiring list is an estimate.",
+      "why": "W-2481: says what is built (a typed date on a received purchase order); the list is built as an estimate."
     },
     {
       "phrase": "warehouses",
@@ -307,19 +313,13 @@
     {
       "phrase": "warehouses",
       "page": "product.html",
-      "sentence": "It’s the wrong choice if you need several warehouses, EDI customers, a general ledger, or lot and expiry tracking.",
+      "sentence": "It’s the wrong choice if you need several warehouses, EDI customers, a general ledger, or lot tracking and first-expired-first-out picking.",
       "why": "Says plainly the product does not do this (claims register D)."
     },
     {
       "phrase": "edi",
       "page": "product.html",
-      "sentence": "It’s the wrong choice if you need several warehouses, EDI customers, a general ledger, or lot and expiry tracking.",
-      "why": "Says plainly the product does not do this (claims register D)."
-    },
-    {
-      "phrase": "lots-expiry-bins",
-      "page": "product.html",
-      "sentence": "It’s the wrong choice if you need several warehouses, EDI customers, a general ledger, or lot and expiry tracking.",
+      "sentence": "It’s the wrong choice if you need several warehouses, EDI customers, a general ledger, or lot tracking and first-expired-first-out picking.",
       "why": "Says plainly the product does not do this (claims register D)."
     },
     {
