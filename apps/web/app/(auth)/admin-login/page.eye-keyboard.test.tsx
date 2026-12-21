@@ -14,7 +14,8 @@ describe("admin sign-in show-password button keyboard reach (W-2466)", () => {
     render(<AdminLoginPage />);
     const button = screen.getByRole("button", { name: "Show password" });
     expect(button).not.toHaveAttribute("tabindex", "-1");
-    expect(button).toHaveClass("focus-visible:ring-2", "focus-visible:ring-brand-500");
+    expect(button).toHaveClass("focus-visible:ring-2", "focus-visible:ring-[#0f1b2d]");
+    expect(button).not.toHaveClass("focus-visible:ring-brand-500");
     await user.click(screen.getByLabelText("Password"));
     await user.tab();
     expect(button).toHaveFocus();
