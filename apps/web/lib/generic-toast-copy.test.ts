@@ -32,7 +32,7 @@ const err = (status: number, data: Record<string, unknown> = {}) => ({
 describe("genericToastCopy: SA-1050 write-off refusals", () => {
   it("WRITE_OFF_NOTHING_DUE maps to the nothing-left sentence", () => {
     expect(genericToastCopy(err(409, { code: API_ERROR_CODES.WRITE_OFF_NOTHING_DUE }))).toBe(
-      "This invoice has nothing left to write off.",
+      "This invoice has nothing left to write off. Nothing was written off. Refresh the page to see its balance.",
     );
   });
 });
@@ -648,9 +648,9 @@ describe("genericToastCopy: codes users rely on", () => {
       ["COMPOSITION_CORRUPT", /mixed-pack composition is inconsistent.*pack split/],
       ["ORDER_BELOW_RETURN_CREDIT", /can't drop below the credit already issued.*returns/],
       ["UNIT_AWARE_LINE_UNVERIFIABLE", /lines couldn't be verified.*Ask an admin/],
-      ["CHANGE_REQUEST_PACK_CHANGED", /pack size changed.*Decline it and re-add/],
+      ["CHANGE_REQUEST_PACK_CHANGED", /pack size changed.*Choose Decline/],
       // SA-1173 T2: the approver's sentence, never the buyer cart copy
-      ["CHANGE_REQUEST_SPLIT_MISMATCH", /quantity and box count don't match.*decline it./],
+      ["CHANGE_REQUEST_SPLIT_MISMATCH", /quantity and box count don't match.*Choose Decline/],
       ["INVOICE_CHANGED_CONCURRENTLY", /invoice changed.*Refresh and try again/],
       [
         "INVOICE_TAX_STATE_STALE",

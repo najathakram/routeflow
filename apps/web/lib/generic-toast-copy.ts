@@ -122,8 +122,10 @@ const CODE_COPY: Record<string, string> = {
     "This item was already returned. Add a reason to confirm another return.",
   INLINE_RETURN_KEY_CONFLICT: "This return was already submitted. Refresh to see it.",
   INLINE_RETURN_KEY_TAKEN: "This return was already submitted. Refresh to see it.",
-  INLINE_RETURN_ORDER_CANCELLED: "That order is cancelled, so it can't take a return.",
-  INLINE_RETURN_ORDER_CUSTOMER_MISMATCH: "That order belongs to a different customer.",
+  INLINE_RETURN_ORDER_CANCELLED:
+    "That order is cancelled, so it can't take a return. Nothing was recorded. Pick another order for this credit.",
+  INLINE_RETURN_ORDER_CUSTOMER_MISMATCH:
+    "That order belongs to a different customer. Nothing was recorded. Pick one of this customer's orders.",
   UNIT_AWARE_LINE:
     "A line on this order is sold by a unit such as a case, so this action isn't available for it yet.",
   MERGE_PACK_MISMATCH:
@@ -160,7 +162,8 @@ const CODE_COPY: Record<string, string> = {
     "This order has delivered items, so it cannot be deleted. Record a return for the delivered goods instead.",
   ORDER_BILLING_CHANGED:
     "This order's billing changed while you were working on it. Refresh and try again.",
-  FULFIL_METHOD_NOT_OFFERED: "This business doesn't offer that way of fulfilling orders.",
+  FULFIL_METHOD_NOT_OFFERED:
+    "This business doesn't offer that way of fulfilling orders. Nothing was saved. Choose another fulfillment option.",
   ORDER_WITH_CARRIER_NO_CANCEL:
     "This order is already with the carrier. Use a return instead of cancelling.",
   ORDER_WITH_CARRIER_NO_REDUCE:
@@ -168,7 +171,7 @@ const CODE_COPY: Record<string, string> = {
   ORDER_WITH_CARRIER_NO_ADD:
     "This order is already with the carrier. Create a new order for the extra items.",
   INVOICE_WITH_CARRIER_NO_LINE_CHANGE:
-    "This order is already with the carrier, so its invoice lines and quantities can't change. Price, discount and notes still can.",
+    "This order is already with the carrier, so its invoice lines and quantities can't change. Price, discount and notes still can. Nothing was saved. Use New order for extra items, or Record return on the order for goods that come back.",
   [API_ERROR_CODES.ORDER_WITH_CARRIER_NO_CHANGE_REQUEST]: SHIPPED_ORDER_MESSAGE,
   // B1234 (D-O2-a): a staff edit of a delivered line of a partly delivered order; nothing was saved. The change-request
   // screen toasts its own sentence for the same code (mutation-error-toast HANDLED_CODES).
@@ -222,7 +225,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.OVERDUE_FILTER_TOO_BROAD]:
     "Too many invoices are overdue to list at once. Filter by customer, then try again.",
   [API_ERROR_CODES.REMINDER_NO_BALANCE_DUE]:
-    "This invoice has no balance due, so there is nothing to remind about.",
+    "This invoice has no balance due, so there is nothing to remind about. Nothing was sent. Refresh the page to see its payments.",
   [API_ERROR_CODES.REMINDER_OPENING_INVOICE]:
     "Opening balances imported from your old system can't be sent reminders here.",
   [API_ERROR_CODES.REMINDER_NOT_ISSUED]:
@@ -243,7 +246,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.LINE_PACK_UNDERIVABLE]:
     "This line has no pack size, so it can't be rolled to the next delivery. Set its pack size first.",
   [API_ERROR_CODES.STORED_LINE_PACK_UNREADABLE]:
-    "This line's pack size can't be read from the sale, so its total wasn't changed. To fix the amount, use a return or a credit note.",
+    "This line's pack size can't be read from the sale, so its total wasn't changed. Use a return or a credit note to fix the amount.",
   [API_ERROR_CODES.RECIPE_PACK_MISMATCH]:
     "The recipe's pack size differs from the line's pack size. Make them match, then try again.",
   [API_ERROR_CODES.COMPOSITION_CORRUPT]:
@@ -253,9 +256,9 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.UNIT_AWARE_LINE_UNVERIFIABLE]:
     "This invoice's lines couldn't be verified, so it can't be edited. Ask an admin.",
   [API_ERROR_CODES.CHANGE_REQUEST_SPLIT_MISMATCH]:
-    "This request's quantity and box count don't match, so it can't be applied: decline it.",
+    "This request's quantity and box count don't match, so it can't be applied. Choose Decline on the request.",
   [API_ERROR_CODES.CHANGE_REQUEST_PACK_CHANGED]:
-    "The pack size changed, so a change request was filed. Decline it and re-add the item to the next order.",
+    "The pack size changed since this request was filed, so it can't be approved. Nothing was changed. Choose Decline, then add the item to the next order again.",
   [API_ERROR_CODES.MERGE_ALREADY_DECIDED]:
     "This merge request was already decided by someone else. Refresh to see its status.",
   [API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY]:
@@ -310,7 +313,8 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.INVOICE_HAS_WRITE_OFF_HISTORY]:
     "This invoice has a bad-debt history, so it can't be deleted.",
   // SA-1050 rule 3 (draft copy, finished in the apple-write pass): the write-off refuses an invoice that owes nothing.
-  [API_ERROR_CODES.WRITE_OFF_NOTHING_DUE]: "This invoice has nothing left to write off.",
+  [API_ERROR_CODES.WRITE_OFF_NOTHING_DUE]:
+    "This invoice has nothing left to write off. Nothing was written off. Refresh the page to see its balance.",
   [API_ERROR_CODES.INVOICE_HAS_CASH_REFUND]:
     "Part of this invoice was refunded in cash. Issue a credit note for the rest instead of voiding.",
   [API_ERROR_CODES.ORDER_HAS_CASH_REFUND]:
@@ -339,14 +343,14 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.DAY_CLOSED_FOR_PAYMENT_DATE]: DAY_CLOSED_FOR_PAYMENT_DATE_COPY,
   // SA-1552 PR3b: paying a customer's credit out. Plain sentences; the lists reload under them.
   [API_ERROR_CODES.REFUND_CREDIT_CHANGED]:
-    "This credit changed while you were looking at it. Nothing was refunded. The amounts are refreshed. Please check them and try again.",
+    "This credit changed while you were looking at it. Nothing was refunded. The amounts are refreshed. Check them and try again.",
   [API_ERROR_CODES.REFUND_NOT_AVAILABLE]:
-    "This credit can't be refunded: it is frozen, waiting for its payment to clear, void or expired. Nothing was refunded. The page now shows where it stands.",
+    "This credit can't be refunded: it is frozen, waiting for its payment to clear, void or expired. Nothing was refunded. Check the credit's status on this page.",
   [API_ERROR_CODES.REFUND_REGISTER_UNKNOWN]: "That cash drawer isn't set up. Nothing was refunded.",
   [API_ERROR_CODES.REFUND_NOT_PERMITTED]:
     "You don't have permission to refund a customer's credit. Ask an admin.",
   [API_ERROR_CODES.REFUND_REQUEST_INVALID]:
-    "Check the amount and the reference, then try again. Nothing was refunded.",
+    "Nothing was refunded. Check the amount and the refund details, then try again.",
   // W-1474 R4w: a check's number IS its reference; the payment forms hide Reference for Check, so this is the safety net.
   [API_ERROR_CODES.CHECK_REFERENCE_MISMATCH]:
     "For a check, the check number is the reference. Leave the reference empty or make it the same as the check number.",
