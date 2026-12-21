@@ -11,6 +11,7 @@ import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { displayEmail, fmtDate } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 
 type EmailableEstimate = Pick<Estimate, "id" | "estimateNumber" | "updatedAt" | "customer">;
 
@@ -75,11 +76,11 @@ export function SendEstimateDialog({
             onClose();
             return;
           }
-          toast({
+          ownedErrorToast(toast, e, () => ({
             title: "Couldn't email the estimate",
             description: genericToastCopy(e),
             variant: "error",
-          });
+          }));
         },
       },
     );
