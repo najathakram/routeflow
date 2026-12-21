@@ -40,6 +40,7 @@ import { VariantSplitModal } from "@/components/VariantSplitModal";
 import { INVENTORY_TABS } from "./_components/inventory-tabs";
 import { useInventoryTab } from "./_components/use-inventory-tab";
 import { CreatePOModal } from "./_components/PurchaseOrdersCreateModal";
+import { forecastRowToPOPrefill } from "./_components/forecast-po-prefill";
 import type { POProductRow } from "./_components/po-scan-lines";
 import type { Supplier } from "./_components/purchase-orders-shared";
 import { QuickRestockModal } from "./_components/QuickRestockModal";
@@ -616,6 +617,16 @@ function ForecastingTab({
   const items: ForecastItem[] = forecastData ?? [];
 
   const [createPOItem, setCreatePOItem] = React.useState<ForecastItem | null>(null);
+  const poPrefill = React.useMemo(
+    () =>
+      createPOItem
+        ? forecastRowToPOPrefill(
+            createPOItem,
+            products.find((p) => p.id === createPOItem.productId),
+          )
+        : null,
+    [createPOItem, products],
+  );
 
   const handleSaveField = (
     item: ForecastItem,
@@ -741,6 +752,8 @@ function ForecastingTab({
         <CreatePOModal
           suppliers={suppliers}
           products={products}
+          initialLines={poPrefill?.lines}
+          initialNotes={poPrefill?.notes}
           onClose={() => setCreatePOItem(null)}
         />
       )}
