@@ -35,6 +35,7 @@ type Counts = [number, number, number, number];
 const PINNED: Record<string, Counts> = {
   "inventory/costing.ts": [0, 0, 2, 0], // planLotConsumption's input type + its draw-down (the transfer's one caller)
   "inventory/inventory.service.ts": [2, 0, 9, 0], // transfer draw-down, PO guard lot check, applyToLots, receipts
+  "inventory/lot-expiry.ts": [4, 0, 0, 0], // W-2481: reads qty, purchaseDate and expiryDate against Product.currentStock; never the remaining figure
   "inventory/po-use-since-receipt.ts": [0, 0, 1, 0], // names the field in its doc (the ledger helper reads no lots)
   "vendor-bills/vendor-bills.service.ts": [3, 0, 10, 0], // bill reversal: max(lotSays, fromLedger) (row 645)
   // NEW kind (alias reads, uncounted before this slot existed): `db.stockLot` is handed into the dependent-models list

@@ -132,6 +132,16 @@ import { VariantAssignDto } from "./dto/variant-assign.dto";
 import { retryStockTx, stockTxRetryState } from "../common/tx-retry";
 import { PO_BUSY_MESSAGE, withPoSendLock } from "./po-send-lock";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { tenantTodayDay } from "../common/calendar-date";
+import {
+  assertExpiryDay,
+  listExpiring,
+  lotExpiryWrites,
+  oldestReachedExpiry,
+  poLotExpiry,
+  setPoLotExpiry,
+  toExpiryLot,
+} from "./lot-expiry";
 import {
   advisoryXactLock,
   LockUnavailableError,
@@ -1181,6 +1191,11 @@ export class InventoryService {
           // parent never gave up. The uncovered remainder simply stays un-lotted,
           // exactly as it was on the parent.
           let lotCredit = totalQtyDecimal.sub(lotPlan.uncovered);
+          // W-2481: the variant lot's date is the oldest the oldest-first walk reaches on the parent (null: no key).
+          const carriedExpiry = oldestReachedExpiry(
+            parent.currentStock,
+            parentLots.map(toExpiryLot),
+          );
 
           // One negative ADJUSTMENT on the parent for the TOTAL. The parent's
           // average is NEVER changed by this transfer — removing units at the
@@ -1252,6 +1267,7 @@ export class InventoryService {
                   unitCost,
                   reference,
                   notes: variantNotes,
+                  ...(carriedExpiry ? { expiryDate: new Date(carriedExpiry) } : {}),
                 },
               });
               lotCredit = lotCredit.sub(lotQty);
@@ -1967,7 +1983,18 @@ export class InventoryService {
           }
         : i,
     );
-    return { ...po, items, receipts, charges: (po.charges ?? []).map(toChargeRow) };
+    return {
+      ...po,
+      items,
+      receipts,
+      charges: (po.charges ?? []).map(toChargeRow),
+      lotExpiry: await poLotExpiry(this.prisma.forTenant(), po.poNumber, [...names.keys()]),
+    };
+  }
+
+  /** W-2481: the "Expiring soon" list; the zone is read once, the reader sits in lot-expiry.ts. */
+  async listExpiringStock() {
+    return listExpiring(this.prisma.forTenant(), { timezone: await tenantTimeZone(this.prisma) });
   }
 
   async sendPurchaseOrder(id: string) {
@@ -1999,6 +2026,10 @@ export class InventoryService {
     if (!idempotencyKey)
       this.logger.log(`receivePurchaseOrder ${id}: legacy call, no Idempotency-Key`);
     const hash = receiveRequestHash(id, dto);
+    // W-2481: a typed expiry day is judged against the tenant's today (read once, only when a line carries one).
+    const expiryToday = (dto.items as any[] | undefined)?.some((i) => i?.expiryDate)
+      ? tenantTodayDay(await tenantTimeZone(this.prisma))
+      : null;
     const reloadPo = (tx: any) =>
       tx.purchaseOrder.findUnique({
         where: { id },
@@ -2052,7 +2083,13 @@ export class InventoryService {
 
       // W-1482: pass 1 checks every line and plans what arrives (no write); then the receipt is written; pass 2 books it,
       // so each movement can carry its receipt line.
-      const planned: Array<{ item: any; prod: any; actualQty: number; damaged: number }> = [];
+      const planned: Array<{
+        item: any;
+        prod: any;
+        actualQty: number;
+        damaged: number;
+        expiryDate?: Date;
+      }> = [];
       for (const { entry: recv, line: item } of resolution.resolved) {
         const prod = await tx.product.findUnique({ where: { id: item.productId } });
 
@@ -2115,7 +2152,11 @@ export class InventoryService {
               `receipt against a new one — quantities are stored in pieces.`,
           );
         }
-        planned.push({ item, prod, actualQty, damaged });
+        const expiryDate =
+          recv.expiryDate && expiryToday
+            ? assertExpiryDay(recv.expiryDate, expiryToday)
+            : undefined;
+        planned.push({ item, prod, actualQty, damaged, expiryDate });
       }
 
       const receipt =
@@ -2136,7 +2177,7 @@ export class InventoryService {
             })
           : null;
 
-      for (const { item, prod, actualQty, damaged } of planned) {
+      for (const { item, prod, actualQty, damaged, expiryDate } of planned) {
         restockedProductIds.push(item.productId);
         // B1520: an increment, never a value derived from the read taken before the loop.
         await tx.purchaseOrderItem.update({
@@ -2151,7 +2192,7 @@ export class InventoryService {
         await this.postPoReceipt(
           tx,
           po,
-          item,
+          expiryDate ? { ...item, expiryDate } : item,
           prod,
           accepted,
           userId,
@@ -2297,7 +2338,7 @@ export class InventoryService {
   private async postPoReceipt(
     tx: Prisma.TransactionClient,
     po: { poNumber: string; supplierId: string },
-    item: { productId: string; unitCost: Prisma.Decimal | number | string },
+    item: { productId: string; unitCost: Prisma.Decimal | number | string; expiryDate?: Date },
     _prod: {
       currentStock: Prisma.Decimal;
       averageCost: Prisma.Decimal | null;
@@ -2373,6 +2414,8 @@ export class InventoryService {
           remainingQty: lot,
           unitCost: itemUnitCost,
           reference: po.poNumber,
+          // W-2481: no date, no key (a lot with no date reads NULL).
+          ...(item.expiryDate ? { expiryDate: item.expiryDate } : {}),
         },
       });
     }
@@ -2438,6 +2481,8 @@ export class InventoryService {
     nextAt: () => Date,
   ): Promise<{
     lotDates: Map<string, Date>;
+    /** W-2481: per product, the earliest expiry day among its deleted lots, so the re-created lot keeps it. */
+    lotExpiries: Map<string, Date>;
     /** Per product, the reversed receipts OLDEST first, each with its quantity and the date its re-post books at. */
     receipts: Map<string, ReversedReceipt[]>;
     earliestAt: Map<string, Date>;
@@ -2627,11 +2672,14 @@ export class InventoryService {
       await tx.stockLot.deleteMany({ where: { id: { in: lots.map((l) => l.id) } } });
     }
     const lotDates = new Map<string, Date>();
+    const lotExpiries = new Map<string, Date>();
     for (const l of lots) {
       const seen = lotDates.get(l.productId);
       if (!seen || l.purchaseDate < seen) lotDates.set(l.productId, l.purchaseDate);
+      const day = lotExpiries.get(l.productId);
+      if (l.expiryDate && (!day || l.expiryDate < day)) lotExpiries.set(l.productId, l.expiryDate);
     }
-    return { lotDates, receipts, earliestAt, ownRowIds };
+    return { lotDates, lotExpiries, receipts, earliestAt, ownRowIds };
   }
 
   /**
@@ -2679,6 +2727,12 @@ export class InventoryService {
     costVisible?: boolean,
   ) {
     if (costVisible === false && dto.items !== undefined) throw costNeededForItems();
+    if (dto.lotExpiry !== undefined && dto.items !== undefined)
+      throw new BadRequestException("Change expiry dates on their own, not together with items.");
+    // W-2481: every day is checked against the tenant's today before the transaction opens.
+    const lotWrites = dto.lotExpiry
+      ? lotExpiryWrites(dto.lotExpiry, tenantTodayDay(await tenantTimeZone(this.prisma)))
+      : new Map<string, Date | null>();
     const restockedProductIds: string[] = [];
 
     // SA-767 Nit 5 / Nit 6: a stock writer (the re-apply leg reverses and re-posts the receipts), so
@@ -2752,6 +2806,8 @@ export class InventoryService {
       if (!editsLines) {
         // W-1484: line notes ride the parent update (a nested where reaches a legacy null-tenant line through its PO)
         const notes = lineNoteWrites(dto.lineNotes, new Set(po.items.map((i) => i.id)));
+        // W-2481: a date-only write under the PO lock: no stock movement, no re-apply answer, no cost permission.
+        if (lotWrites.size > 0) await setPoLotExpiry(tx, po.poNumber, lotWrites);
         if (Object.keys(header).length === 0 && notes.size === 0)
           return {
             po: await this.loadPoForResponse(tx, id),
@@ -2890,6 +2946,7 @@ export class InventoryService {
 
       // ── Reverse (re-apply only) ──
       let lotDates = new Map<string, Date>();
+      let lotExpiries = new Map<string, Date>();
       let reversedReceipts = new Map<string, ReversedReceipt[]>();
       let earliestAt = new Map<string, Date>();
       // Ids of every movement THIS edit wrote: the replay below never counts them as "newer".
@@ -2910,7 +2967,7 @@ export class InventoryService {
           ...items.map((l) => l.productId),
         ]);
         const reversed = await this.reversePoReceipts(tx, po, damaged, userId, nextAt);
-        ({ lotDates, earliestAt } = reversed);
+        ({ lotDates, lotExpiries, earliestAt } = reversed);
         reversedReceipts = reversed.receipts;
         ownRowIds.push(...reversed.ownRowIds);
       }
@@ -3019,7 +3076,11 @@ export class InventoryService {
             const rowId = await this.postPoReceipt(
               tx,
               { poNumber: po.poNumber, supplierId },
-              { productId, unitCost: l.line.unitCost },
+              {
+                productId,
+                unitCost: l.line.unitCost,
+                ...(lotExpiries.has(productId) ? { expiryDate: lotExpiries.get(productId) } : {}),
+              },
               prod,
               take,
               userId,

@@ -8,6 +8,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   Min,
   ValidateNested,
@@ -123,6 +124,8 @@ export class ReceivePurchaseOrderItemDto {
   @IsOptional() @IsNumber() @Min(0) damagedQty?: number;
   @IsOptional() @IsInt() @Min(0) damagedBoxes?: number;
   @IsOptional() @IsInt() @Min(0) damagedPieces?: number;
+  /** W-2481: the expiry day of what arrives, a strict YYYY-MM-DD (a timestamp would shift the day). The service checks the range. */
+  @IsOptional() @IsString() @Matches(/^\d{4}-\d{2}-\d{2}$/) expiryDate?: string;
 
   @Validate(HasReceiveIdentifierAndQuantityConstraint)
   private readonly _hasIdentifierAndQuantity?: never;

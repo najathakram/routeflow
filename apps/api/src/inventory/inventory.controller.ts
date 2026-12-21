@@ -101,6 +101,12 @@ export class InventoryController {
     );
   }
 
+  /** W-2481: dated stock that may be expiring soon, as limits and one labelled estimate (before any `:id` route). */
+  @Get("expiring")
+  expiring() {
+    return this.inventoryService.listExpiringStock();
+  }
+
   @Get("movements")
   @Roles(UserRole.OPERATOR, UserRole.DRIVER)
   async listMovements(@Query() query: ListMovementsDto, @CurrentUser() user: JwtPayload) {

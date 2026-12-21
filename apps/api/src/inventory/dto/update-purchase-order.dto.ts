@@ -9,13 +9,14 @@ import {
   IsString,
   IsUUID,
   Max,
+  Matches,
   MaxLength,
   Min,
   ValidateIf,
   ValidateNested,
 } from "class-validator";
 import { Type } from "class-transformer";
-import type { PurchaseOrderLineNoteInput } from "@routeflow/types";
+import type { PurchaseOrderLineNoteInput, PurchaseOrderLotExpiryInput } from "@routeflow/types";
 import { IsOptionalNotNull } from "../../common/validators/optional-not-null";
 
 /**
@@ -74,6 +75,15 @@ export class PurchaseOrderLineNoteDto implements PurchaseOrderLineNoteInput {
   @IsOptional() @IsString() @MaxLength(PO_LINE_NOTE_MAX) note!: string | null;
 }
 
+/** W-2481: one product's expiry day on this order's lots; `null` clears it. A strict YYYY-MM-DD, never a timestamp. */
+export class PurchaseOrderLotExpiryDto implements PurchaseOrderLotExpiryInput {
+  @IsUUID() productId: string;
+  @ValidateIf((o: PurchaseOrderLotExpiryDto) => o.expiryDate !== null)
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  expiryDate: string | null;
+}
+
 export class UpdatePurchaseOrderDto {
   /** Supplier change — DRAFT/SENT, or a received PO only together with `reapplyInventory: true`. */
   @IsOptional() @IsUUID() supplierId?: string;
@@ -103,6 +113,16 @@ export class UpdatePurchaseOrderDto {
   @ValidateNested({ each: true })
   @Type(() => PurchaseOrderLineNoteDto)
   lineNotes?: PurchaseOrderLineNoteDto[];
+  /**
+   * W-2481: correct the expiry day of what was received, per product. Header-class like `lineNotes` (no re-apply answer, no cost
+   * permission, not blocked by a linked bill): it writes only the date on this order's lots, no stock movement. Not with `items`.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @ValidateNested({ each: true })
+  @Type(() => PurchaseOrderLotExpiryDto)
+  lotExpiry?: PurchaseOrderLotExpiryDto[];
   /**
    * Required when `items` changes a PARTIAL/RECEIVED order — the operator must
    * say what happens to stock. `true` = reverse this PO's stock movements, lots

@@ -61,7 +61,7 @@ describe("expiryFigures (W-2481)", () => {
 
   it("one row per product however many dated receipts", () => {
     const lots = Array.from({ length: 16 }, (_, i) =>
-      lot(100, plus(-84 + i * 7), plus(-90 + i * 7)),
+      lot(100, plus(-98 + i * 7), plus(-104 + i * 7)),
     );
     const row = expiryFigures(D(250), lots, TODAY, CUTOFF);
     expect(row).toMatchObject({
