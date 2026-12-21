@@ -152,6 +152,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/SendPurchaseOrderDialog.tsx`: `interface SendablePurchaseOrder`, `SendPurchaseOrderDialog({…})`
 - `apps/web/app/(dashboard)/inventory/_components/StockFilterChips.tsx`: `StockFilterChips({…})`
 - `apps/web/app/(dashboard)/inventory/_components/StockTable.tsx`: `interface StockItem`, `interface VariantInfo`, `StockTable({…})`
+- `apps/web/app/(dashboard)/inventory/_components/forecast-po-prefill.ts`: `interface ForecastRowForPO`, `forecastRowToPOPrefill(row, product)`
 - `apps/web/app/(dashboard)/inventory/_components/inventory-tabs.ts`: `type InventoryTab`, `PURCHASE_ORDERS_HREF`, `INVENTORY_TABS`, `resolveInventoryTab(params)`, `inventoryTabHref(value)`
 - `apps/web/app/(dashboard)/inventory/_components/modal-panel.ts`: `MODAL_PANEL`, `MODAL_FORM`, `MODAL_BODY`, `MODAL_FOOTER`
 - `apps/web/app/(dashboard)/inventory/_components/po-scan-lines.ts`: `interface CatalogMeta`, `catalogMetaById(rows)`, `interface POProductRow`, `rowsCarryCatalogMeta(rows)`, `rowMetaById(rows)`, `interface POSelectProduct`, `poSelectOptions(products, meta)`, `addEntryUnit(lines, product, unitsPerBox, level?, makeLine)`, `poScanCue(r)`
