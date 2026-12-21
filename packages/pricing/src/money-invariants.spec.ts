@@ -1,4 +1,8 @@
-import { assertMoneyInvariants, MoneyInvariantError } from "./money-invariants";
+import {
+  assertMoneyInvariants,
+  assertStoredTotalsReconcile,
+  MoneyInvariantError,
+} from "./money-invariants";
 
 describe("assertMoneyInvariants", () => {
   it("passes for an ordinary, fully-positive breakdown", () => {
@@ -82,5 +86,60 @@ describe("assertMoneyInvariants", () => {
     expect(() => assertMoneyInvariants({ subtotal: itemsTotal, tax, total: totalOwed })).toThrow(
       MoneyInvariantError,
     );
+  });
+});
+
+describe("assertStoredTotalsReconcile (W-2474)", () => {
+  const exact = { lineSubtotals: [60, 40], subtotal: 100, discount: 10, tax: 8, total: 98 };
+
+  it("passes an exact stored row and an absent discount or tax", () => {
+    expect(() => assertStoredTotalsReconcile(exact)).not.toThrow();
+    expect(() =>
+      assertStoredTotalsReconcile({ lineSubtotals: [25.8], subtotal: 25.8, total: 25.8 }),
+    ).not.toThrow();
+  });
+
+  it("passes float noise (0.1 + 0.2 against 0.3)", () => {
+    expect(() =>
+      assertStoredTotalsReconcile({
+        lineSubtotals: [0.1, 0.2],
+        subtotal: 0.3,
+        total: 0.3,
+      }),
+    ).not.toThrow();
+  });
+
+  it("throws when the lines do not sum to the subtotal", () => {
+    expect(() =>
+      assertStoredTotalsReconcile({ lineSubtotals: [60, 40], subtotal: 120, total: 120 }),
+    ).toThrow(MoneyInvariantError);
+  });
+
+  it("throws when subtotal - discount + tax is not the total", () => {
+    let err: unknown;
+    try {
+      assertStoredTotalsReconcile({
+        lineSubtotals: [100],
+        subtotal: 100,
+        tax: 8,
+        total: 10019,
+      });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(MoneyInvariantError);
+    expect((err as MoneyInvariantError).code).toBe("MONEY_INVARIANT");
+  });
+
+  it("throws for a figure that cannot be read as money", () => {
+    expect(() =>
+      assertStoredTotalsReconcile({ lineSubtotals: [NaN], subtotal: 1, total: 1 }),
+    ).toThrow(MoneyInvariantError);
+  });
+
+  it("is off by one cent when the total is one cent off", () => {
+    expect(() =>
+      assertStoredTotalsReconcile({ lineSubtotals: [100], subtotal: 100, total: 100.01 }),
+    ).toThrow(MoneyInvariantError);
   });
 });
