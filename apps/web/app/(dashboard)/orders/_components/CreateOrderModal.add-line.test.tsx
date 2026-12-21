@@ -322,3 +322,27 @@ describe("order_ui_v2 OFF — the modal is what it was (LANE-S step 10)", () => 
     expect(mockToast).not.toHaveBeenCalled();
   });
 });
+
+// W-2522: a new line's id used to be `custom-${Date.now()}`, so two custom lines added in one
+// millisecond shared an id and removing one removed both.
+describe("custom lines added in the same millisecond (W-2522)", () => {
+  it("keep distinct ids: removing one leaves the other", async () => {
+    jest.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    await screen.findByRole("button", { name: /Add custom item/ });
+    for (const name of ["Acme fee one", "Acme fee two"]) {
+      const open = screen.queryByRole("button", { name: /Add custom item/ });
+      if (open) fireEvent.click(open);
+      fireEvent.change(screen.getByPlaceholderText(/pallet delivery surcharge/i), {
+        target: { value: name },
+      });
+      const price = screen.getByText("Unit price").parentElement!.querySelector("input")!;
+      fireEvent.change(price, { target: { value: "5" } });
+      fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    }
+    await waitFor(() => expect(screen.getAllByTitle("Remove")).toHaveLength(2));
+    fireEvent.click(screen.getAllByTitle("Remove")[0]);
+    await waitFor(() => expect(screen.getAllByTitle("Remove")).toHaveLength(1));
+    jest.restoreAllMocks();
+  });
+});
