@@ -68,7 +68,7 @@ export interface PoPdfModel {
   total: string;
 }
 
-const num = (v: Num | null | undefined): number => {
+export const num = (v: Num | null | undefined): number => {
   const n = Number(v == null ? NaN : String(v));
   return Number.isFinite(n) ? n : 0;
 };
@@ -82,7 +82,7 @@ const unitMoney = (n: number): string => {
 };
 const qtyText = (n: number): string => String(Number(n.toFixed(3)));
 const plural = (word: string, n: number): string => (n === 1 ? word : `${word}s`);
-const clean = (s: string | null | undefined): string | null => (s?.trim() ? s.trim() : null);
+export const clean = (s: string | null | undefined): string | null => (s?.trim() ? s.trim() : null);
 
 function supplierLines(s: PoPdfSource["supplier"]): string[] {
   if (!s) return [];

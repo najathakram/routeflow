@@ -72,7 +72,14 @@ export interface Estimate {
   id: string;
   estimateNumber: string;
   customerId: string;
-  customer?: { id: string; businessName: string; contactName?: string; address?: string };
+  customer?: {
+    id: string;
+    businessName: string;
+    contactName?: string;
+    address?: string;
+    /** The address on file (the estimate read returns it, W-2474). */
+    email?: string | null;
+  };
   status: EstimateStatus;
   /** 1 until a sent quote goes back to draft; +1 at each revert (SA-1263). Shown as "Rev n" past 1. */
   revision?: number;

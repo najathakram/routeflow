@@ -801,6 +801,7 @@ async function ensureCommerceFixtures(tenantId) {
   products.set(variant.sku, variant);
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
   await ensureDispatchRunFixture(tenantId, customers, products);
+  await ensureVehicleRunFixtureIfLocal(tenantId);
 
   console.log(
     `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order, 1 receivable PO`,
@@ -846,6 +847,67 @@ async function ensureVariantFixture(tenantId) {
       variantName: VARIANT_PRODUCT.variantName,
     },
   });
+}
+
+// W-2480: a dedicated fixture for the /routes active-run vehicle badge (never the shared e2e_driver). A login-less DRIVER user
+// (password null, so no sign-in is possible, same as the nullable User.password), its Driver with a vehicle, and its own SCHEDULED
+// run on the dispatch route. Local DB only (ensureVehicleRunFixtureIfLocal). Independent of E2E_DRIVER_PASSWORD. Find-by-unique-key then create: no update, no delete. Same
+// tenant as every write above (TENANT_SLUG's assertTestTenant). Run after ensureDispatchRunFixture (it creates the route).
+const VEHICLE_FIXTURE_USERNAME = "E2E-FIX-VEHICLE-DRIVER";
+const VEHICLE_RUN_MARKER = "E2E-FIX-RUN-VEHICLE";
+async function ensureVehicleRunFixture(tenantId) {
+  let user = await prisma.user.findFirst({
+    where: { tenantId, username: VEHICLE_FIXTURE_USERNAME },
+  });
+  if (!user) {
+    user = await prisma.user.create({
+      data: {
+        email: "e2e-fix-vehicle-driver@e2e-routeflow.test",
+        username: VEHICLE_FIXTURE_USERNAME,
+        password: null,
+        role: "DRIVER",
+        status: "ACTIVE",
+        forcePasswordChange: false,
+        tenantId,
+      },
+    });
+  }
+  let driver = await prisma.driver.findFirst({ where: { tenantId, userId: user.id } });
+  if (!driver) {
+    driver = await prisma.driver.create({
+      data: {
+        tenantId,
+        userId: user.id,
+        contactName: "E2E-FIX Vehicle Driver",
+        status: "ACTIVE",
+        vehicleMake: "Ford",
+        vehicleModel: "Transit",
+        vehiclePlate: "E2E-VAN-1",
+      },
+    });
+  }
+  const route = await prisma.route.findFirstOrThrow({
+    where: { tenantId, name: DISPATCH_ROUTE_NAME },
+  });
+  const run = await prisma.routeRun.findFirst({
+    where: { tenantId, routeId: route.id, notes: VEHICLE_RUN_MARKER },
+  });
+  if (!run) {
+    const config = await prisma.tenantConfig.findFirst({
+      where: { tenantId },
+      select: { timezone: true },
+    });
+    await prisma.routeRun.create({
+      data: {
+        tenantId,
+        routeId: route.id,
+        notes: VEHICLE_RUN_MARKER,
+        status: "SCHEDULED",
+        scheduledDate: tenantTodayUtcMidnight(config?.timezone),
+        driverId: driver.id,
+      },
+    });
+  }
 }
 
 // W-2249: today as YYYY-MM-DD in the tenant's own zone (TenantConfig.timezone, America/New_York when unset), stored the way
@@ -1442,6 +1504,17 @@ async function ensureLandedCostAddonIfLocal(tenantId) {
   console.log(`  ✓ ${LANDED_COST_ADDON} add-on active`);
 }
 
+// W-2480: the vehicle run fixture, local database only (same isLocalDbTarget(dbUrl) gate as the fixtures above; dbUrl comes from
+// resolveTargetDbUrl() in main). The seed also runs against production, and this row is needed only by betas on the local stack.
+async function ensureVehicleRunFixtureIfLocal(tenantId) {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - W-2480 vehicle run fixture ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureVehicleRunFixture(tenantId);
+  console.log("  ✓ W-2480 vehicle run fixture: E2E-FIX driver with a vehicle + SCHEDULED run");
+}
+
 // W-2423: the second set of beta fixtures, local database only. The seed also runs against production, and these money and stock
 // rows are needed only by betas, which run on the local stack. Both gates print the same plan as `--print-target`.
 async function ensureBetaStateFixtures2IfLocal(tenantId) {
@@ -1453,6 +1526,77 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
   console.log(
     "  ✓ W-2423 fixtures: used credit, online card payment, posted freight, discounted sale",
   );
+}
+
+// W-2525: one DRAFT estimate for the estimate email dialog's beta (seed key estimate.draft). Create-only (find, then create; a
+// re-run and a capture's edits are left alone). Its customer is its own (username outside the e2e_fixture_cust_ prefix, so the
+// 3-customer count and the pickers are unchanged) and carries the @example.com email and address the dialog needs.
+const ESTIMATE_FIXTURE = {
+  number: "E2E-FIX-EST-DRAFT",
+  username: "e2e_fixture_estcust",
+  businessName: "E2E Estimate Customer",
+  email: "estimate.customer@example.com",
+  lines: [
+    { sku: "E2E-FIX-001", qty: 2, unitCents: WIDGET_A_CENTS },
+    { sku: "E2E-FIX-002", qty: 1, unitCents: WIDGET_B_CENTS },
+  ],
+};
+
+async function ensureEstimateFixture(tenantId) {
+  const f = ESTIMATE_FIXTURE;
+  if (await prisma.estimate.findFirst({ where: { tenantId, estimateNumber: f.number } })) return;
+  const user = await ensureFixtureUser(tenantId, f);
+  let customer = await prisma.customer.findFirst({ where: { userId: user.id } });
+  if (!customer) {
+    customer = await prisma.customer.create({
+      data: {
+        userId: user.id,
+        tenantId,
+        businessName: f.businessName,
+        contactName: "E2E Estimate",
+        email: f.email,
+      },
+    });
+    // Not a nested create: the address row needs its own tenantId (CustomerAddress_tenantId_nn).
+    await prisma.customerAddress.create({
+      data: {
+        tenantId,
+        customerId: customer.id,
+        line1: "1 Example Way",
+        city: "Austin",
+        state: "TX",
+        zip: "78701",
+        isDefault: true,
+      },
+    });
+  }
+  const items = [];
+  for (const l of f.lines) {
+    const product = await prisma.product.findFirstOrThrow({ where: { tenantId, sku: l.sku } });
+    items.push({
+      tenantId,
+      productId: product.id,
+      description: product.name,
+      qty: l.qty,
+      unitPrice: cents(l.unitCents),
+      subtotal: roundMoney(
+        computeLineSubtotal({ unitPrice: l.unitCents / 100, qty: l.qty }),
+      ).toFixed(2),
+    });
+  }
+  const total = roundMoney(items.reduce((sum, i) => sum + Number(i.subtotal), 0)).toFixed(2);
+  await prisma.estimate.create({
+    data: {
+      tenantId,
+      customerId: customer.id,
+      estimateNumber: f.number,
+      status: "DRAFT",
+      subtotal: total,
+      total,
+      issueDate: new Date(),
+      items: { create: items },
+    },
+  });
 }
 
 // W-2476: one backordered BOXED line, for the Backorder report's beta. Create-only (find, then create; a re-run and a
@@ -1528,6 +1672,15 @@ async function ensureBackorderFixture(tenantId) {
       },
     },
   });
+}
+
+async function ensureEstimateFixtureIfLocal(tenantId) {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - W-2525 estimate fixture ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureEstimateFixture(tenantId);
+  console.log(`  ✓ W-2525 fixture: ${ESTIMATE_FIXTURE.number} (one DRAFT estimate, two lines)`);
 }
 
 async function ensureBackorderFixtureIfLocal(tenantId) {
@@ -2393,6 +2546,7 @@ async function main() {
     await ensureUnitsFixtureIfLocal(existing.id);
     await ensureLandedCostAddonIfLocal(existing.id);
     await ensureBetaStateFixtures2IfLocal(existing.id);
+    await ensureEstimateFixtureIfLocal(existing.id);
     await ensureBackorderFixtureIfLocal(existing.id);
     await ensureCarrierTenantIfLocal();
 
@@ -2561,6 +2715,7 @@ async function main() {
   await ensureUnitsFixtureIfLocal(tenant.id);
   await ensureLandedCostAddonIfLocal(tenant.id);
   await ensureBetaStateFixtures2IfLocal(tenant.id);
+  await ensureEstimateFixtureIfLocal(tenant.id);
   await ensureBackorderFixtureIfLocal(tenant.id);
   await ensureCarrierTenantIfLocal();
 

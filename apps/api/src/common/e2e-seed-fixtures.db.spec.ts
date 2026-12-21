@@ -160,6 +160,37 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
   }, 300_000);
 
+  // W-2525: the estimate email dialog's beta row. Create-only: one DRAFT estimate with two lines, on its own customer.
+  it("W-2525: seeds E2E-FIX-EST-DRAFT once (DRAFT, two lines), and a re-run adds or changes nothing", async () => {
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const snapshot = async () => {
+      const where = { tenantId: tenant.id };
+      const [estimates, customers, all] = await Promise.all([
+        prisma.estimate.findMany({
+          where: { ...where, estimateNumber: "E2E-FIX-EST-DRAFT" },
+          include: { items: { orderBy: { createdAt: "asc" } }, customer: true },
+        }),
+        prisma.customer.count({ where: { ...where, businessName: "E2E Estimate Customer" } }),
+        prisma.estimate.count({ where }),
+      ]);
+      return { estimates, customers, all };
+    };
+    runSeed(dbUrl);
+    const first = await snapshot();
+    expect([first.estimates.length, first.customers]).toEqual([1, 1]);
+    expect(first.estimates[0].status).toBe("DRAFT");
+    expect(first.estimates[0].items).toHaveLength(2);
+    expect(first.estimates[0].customer.email).toBe("estimate.customer@example.com");
+    expect(Number(first.estimates[0].total)).toBe(16.25);
+    runSeed(dbUrl);
+    const second = await snapshot();
+    expect([second.estimates.length, second.customers, second.all]).toEqual([1, 1, first.all]);
+    expect(second.estimates[0].id).toBe(first.estimates[0].id);
+    expect(second.estimates[0].items.map((i) => i.id)).toEqual(
+      first.estimates[0].items.map((i) => i.id),
+    );
+  }, 300_000);
+
   // W-2476: the Backorder report's beta row. Create-only: one product, one order, one backordered boxed line.
   it("W-2476: seeds E2E-FIX-BACKORDER once (one boxed backordered line), and a re-run adds nothing", async () => {
     const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });

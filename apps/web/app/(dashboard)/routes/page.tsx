@@ -27,6 +27,7 @@ import {
 } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useOnTenantToday, useTenantToday } from "@/lib/tenant-timezone";
+import { RunVehicleBadge } from "./_components/RunVehicleBadge";
 import { useResetOnOpen } from "@/lib/use-reset-on-open";
 import {
   useRoutes,
@@ -633,9 +634,10 @@ export default function RoutesPage() {
                   className="flex flex-col gap-4 rounded-lg border border-surface-border bg-white p-4 shadow-card"
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <p className="font-semibold text-navy">{routeName}</p>
                       <p className="mt-0.5 text-sm text-navy/70">{driverName}</p>
+                      <RunVehicleBadge driver={run.driver} />
                     </div>
                     {statusBadge(run.status)}
                   </div>

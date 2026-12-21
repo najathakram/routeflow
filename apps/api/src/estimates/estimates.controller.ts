@@ -8,6 +8,8 @@ import { RequirePlanFlag } from "../billing/require-plan-flag.decorator";
 import { EstimatesService } from "./estimates.service";
 import { CreateEstimateDto, UpdateEstimateDto } from "./dto/create-estimate.dto";
 import { ConvertEstimateDto } from "./dto/convert-estimate.dto";
+import { SendEstimateDto } from "./dto/send-estimate.dto";
+import { EstimateSendEmailService } from "./estimate-send-email";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 
@@ -21,7 +23,10 @@ import { RequirePermission } from "../auth/permissions/permission.decorators";
 @Roles(UserRole.OPERATOR)
 @RequirePlanFlag("flag.estimates")
 export class EstimatesController {
-  constructor(private readonly estimatesService: EstimatesService) {}
+  constructor(
+    private readonly estimatesService: EstimatesService,
+    private readonly sendEmail: EstimateSendEmailService,
+  ) {}
 
   @Post() create(@Body() dto: CreateEstimateDto, @CurrentUser() user: JwtPayload) {
     return this.estimatesService.create(dto, user);
@@ -60,8 +65,19 @@ export class EstimatesController {
   @Post(":id/revert-to-draft") revertToDraft(@Param("id") id: string) {
     return this.estimatesService.revertToDraft(id);
   }
-  @Post(":id/send") send(@Param("id") id: string) {
-    return this.estimatesService.send(id);
+  /** No body: mark as sent. `email: true`: email the PDF, then mark as sent (W-2474). */
+  @Post(":id/send") send(
+    @Param("id") id: string,
+    @Body() dto: SendEstimateDto,
+    @CurrentUser() user: JwtPayload,
+  ) {
+    return dto.email
+      ? this.sendEmail.send(
+          id,
+          { to: dto.to, expectedUpdatedAt: dto.expectedUpdatedAt as string },
+          user,
+        )
+      : this.estimatesService.send(id);
   }
   @Post(":id/accept") accept(@Param("id") id: string) {
     return this.estimatesService.accept(id);
