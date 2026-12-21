@@ -804,6 +804,20 @@ async function ensureDispatchRunFixture(tenantId, customers, products) {
   const driver = driverUser
     ? await prisma.driver.findFirst({ where: { tenantId, userId: driverUser.id } })
     : null;
+  // W-2480: the /routes active-run badge needs a driver with a vehicle. Create-only: fills the fields only while ALL are
+  // null, on the seed-owned e2e_driver (found above by DRIVER_USERNAME + tenantId, the e2e-routeflow tenant TENANT_SLUG's assertTestTenant approved).
+  if (driver) {
+    await prisma.driver.updateMany({
+      where: {
+        id: driver.id,
+        tenantId,
+        vehicleMake: null,
+        vehicleModel: null,
+        vehiclePlate: null,
+      },
+      data: { vehicleMake: "Ford", vehicleModel: "Transit", vehiclePlate: "E2E-VAN-1" },
+    });
+  }
   const scheduledDate = tenantTodayUtcMidnight(config?.timezone);
   const stopSpecs = [
     // W-2424: stop 2's one line is the family variant (same price as Widget A, so no total moves); stop 1 keeps Widget A. Stop 2's
