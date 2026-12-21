@@ -17,8 +17,10 @@ jest.mock("@/lib/api-client", () => ({
 }));
 jest.mock("@/lib/api/inventory", () => ({
   useAddPoCharge: () => ({ mutateAsync: add, isPending: false }),
-  usePostPoCharge: () => ({ mutateAsync: post, isPending: false }),
-  useVoidPoCharge: () => ({ mutateAsync: voidIt, isPending: false }),
+  usePoChargeAction: (action: "post" | "void") => ({
+    mutateAsync: action === "post" ? post : voidIt,
+    isPending: false,
+  }),
 }));
 jest.mock("@/lib/auth", () => ({
   getStoredUser: () => ({ role: isAdmin ? "TENANT_ADMIN" : "OPERATOR" }),
@@ -379,14 +381,57 @@ describe("LandedCharges", () => {
       expect(screen.getByText("Not posted")).toBeTruthy();
     });
 
-    it("Post on a voided charge (second tab) says so plainly", async () => {
+    const REFUSED_POST =
+      "This charge can't be posted as it is. Refresh the list. If it still shows Not posted, ask an admin to void it and enter it again.";
+    it("a code-less 409 on Post (voided in a second tab) shows the general line, not the server text", async () => {
       post.mockRejectedValue(conflict());
       mount(po([charge()]));
       await confirmPost();
       fireEvent.click(screen.getByRole("button", { name: "Post charge" }));
-      expect((await screen.findByRole("alert")).textContent).toContain(
-        "A voided charge cannot be posted.",
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe(REFUSED_POST);
+    });
+
+    it("a code-less 409 on Post for a line with no pieces left shows the same general line", async () => {
+      post.mockRejectedValue({
+        response: {
+          status: 409,
+          data: { message: "This line has no pieces left. Void and re-enter the charge." },
+        },
+      });
+      mount(po([charge({ postRequestedAt: POSTED, postedAt: null })]));
+      await confirmPost();
+      fireEvent.click(screen.getByRole("button", { name: "Post charge" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe(REFUSED_POST);
+    });
+
+    it("a code-less 409 on Void shows the general void line", async () => {
+      voidIt.mockRejectedValue(conflict());
+      mount(po([charge()]));
+      fireEvent.click(screen.getByRole("button", { name: "Void" }));
+      await screen.findByRole("dialog");
+      fireEvent.click(screen.getByRole("button", { name: "Void charge" }));
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "This charge can't be voided right now. Refresh the list and try again.",
       );
+    });
+
+    it("admin: an unposted charge has Void, and the confirm says stock cost does not change", async () => {
+      mount(po([charge()]));
+      fireEvent.click(screen.getByRole("button", { name: "Void" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog.textContent).toContain("Remove this charge? Stock cost doesn't change.");
+      fireEvent.click(screen.getByRole("button", { name: "Void charge" }));
+      await waitFor(() => expect(voidIt).toHaveBeenCalledWith({ id: "po1", chargeId: "c1" }));
+    });
+
+    it("admin: a posted or partly posted charge's confirm says the stock cost is reversed", async () => {
+      mount(po([charge({ postRequestedAt: POSTED, postedAt: null })]));
+      fireEvent.click(screen.getByRole("button", { name: "Void" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog.textContent).toContain("The stock cost it added is reversed.");
+      expect(dialog.textContent).not.toContain("Stock cost doesn't change");
     });
 
     it("a double click on Post charge sends one request", async () => {
@@ -430,7 +475,7 @@ describe("LandedCharges", () => {
         ]),
       );
       expect(screen.queryByRole("button", { name: "Void" })).toBeNull();
-      expect(screen.getByText("Ask an admin to void this charge.")).toBeTruthy();
+      expect(screen.getAllByText("Ask an admin to void this charge.")).toHaveLength(2);
       expect(screen.getByRole("button", { name: "Post" })).toBeTruthy();
     });
 
@@ -442,9 +487,11 @@ describe("LandedCharges", () => {
         ]),
       );
       for (const name of ["Post", "Void"]) {
-        const cls = screen.getByRole("button", { name }).className;
-        expect(cls).toContain("min-h-[44px]");
-        expect(cls).toContain("max-md:min-h-11");
+        for (const b of screen.getAllByRole("button", { name })) {
+          const cls = b.className;
+          expect(cls).toContain("min-h-[44px]");
+          expect(cls).toContain("max-md:min-h-11");
+        }
       }
     });
   });

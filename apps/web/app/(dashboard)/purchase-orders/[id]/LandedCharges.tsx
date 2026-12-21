@@ -10,7 +10,7 @@ import {
 } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
 import type { ChargeRow } from "@routeflow/types";
-import { useAddPoCharge, usePostPoCharge, useVoidPoCharge } from "@/lib/api/inventory";
+import { useAddPoCharge, usePoChargeAction } from "@/lib/api/inventory";
 import { getStoredUser, isAccountAdmin } from "@/lib/auth";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useHasAddon } from "@/lib/api/tobacco";
@@ -50,12 +50,14 @@ const refusalCopy = (e: unknown): string | null => {
   const status = (e as { response?: { status?: number } } | null)?.response?.status;
   return status !== undefined && Object.hasOwn(REFUSAL_COPY, status) ? REFUSAL_COPY[status] : null;
 };
-// Post and Void 409s: fixed words, the same sentences the server gives. A 409 on Post with no code is a charge
-// that was voided meanwhile (a bill-backed ACTUAL row, the only kind with a Post button, has no other refusal).
+// Post and Void 409s. A 409 with the filed-period code has fixed words; any other 409 gets one general line per action
+// (the server has several code-less ones: voided, no pieces left, no bill), so no server sentence is matched here.
 const FILED = API_ERROR_CODES.STOCK_DATE_IN_FILED_PERIOD;
 const FILED_POST = "This period is already filed. Post this charge after midnight UTC.";
 const FILED_VOID = "This period is already filed. This charge can't be voided in a filed period.";
-const VOIDED_POST = "A voided charge cannot be posted. Refresh the list.";
+const REFUSED_POST =
+  "This charge can't be posted as it is. Refresh the list. If it still shows Not posted, ask an admin to void it and enter it again.";
+const REFUSED_VOID = "This charge can't be voided right now. Refresh the list and try again.";
 const NOTHING_RECEIVED =
   "Nothing has been received on this order yet, so there is nothing to split.";
 
@@ -71,8 +73,8 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
   const on = useHasAddon(LANDED_COST_ADDON);
   const { toast } = useToast();
   const add = useAddPoCharge();
-  const postCharge = usePostPoCharge();
-  const voidCharge = useVoidPoCharge();
+  const postCharge = usePoChargeAction("post");
+  const voidCharge = usePoChargeAction("void");
   const canVoid = isAccountAdmin(getStoredUser());
   const [posting, setPosting] = React.useState<ChargeRow | null>(null);
   const [voiding, setVoiding] = React.useState<ChargeRow | null>(null);
@@ -160,7 +162,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
       target,
       (chargeId) => postCharge.mutateAsync({ id: po.id, chargeId }),
       "Couldn't post that charge. Check the list and try again.",
-      (code) => (code === FILED ? FILED_POST : VOIDED_POST),
+      (code) => (code === FILED ? FILED_POST : REFUSED_POST),
     );
   };
   const confirmVoid = () => {
@@ -170,7 +172,7 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
       target,
       (chargeId) => voidCharge.mutateAsync({ id: po.id, chargeId }),
       "Couldn't void that charge. Check the list and try again.",
-      (code) => (code === FILED ? FILED_VOID : null),
+      (code) => (code === FILED ? FILED_VOID : REFUSED_VOID),
     );
   };
 
@@ -253,22 +255,21 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
                       Post
                     </WriteButton>
                   )}
-                  {c.postRequestedAt &&
-                    (canVoid ? (
-                      <WriteButton
-                        type="button"
-                        variant="secondary"
-                        className="min-h-[44px] max-md:min-h-11"
-                        disabled={voidCharge.isPending}
-                        onClick={() => setVoiding(c)}
-                      >
-                        Void
-                      </WriteButton>
-                    ) : (
-                      <span className="basis-full text-xs text-navy/70">
-                        Ask an admin to void this charge.
-                      </span>
-                    ))}
+                  {canVoid ? (
+                    <WriteButton
+                      type="button"
+                      variant="secondary"
+                      className="min-h-[44px] max-md:min-h-11"
+                      disabled={voidCharge.isPending}
+                      onClick={() => setVoiding(c)}
+                    >
+                      Void
+                    </WriteButton>
+                  ) : (
+                    <span className="basis-full text-xs text-navy/70">
+                      Ask an admin to void this charge.
+                    </span>
+                  )}
                 </>
               ) : (
                 <span className="rounded bg-surface-muted px-1.5 py-0.5 text-[11px] font-medium">
@@ -299,7 +300,11 @@ export function LandedCharges({ po }: { po: PurchaseOrder }) {
         onClose={() => setVoiding(null)}
         onConfirm={confirmVoid}
         title="Void this charge?"
-        description="The stock cost it added is reversed."
+        description={
+          voiding?.postRequestedAt
+            ? "The stock cost it added is reversed."
+            : "Remove this charge? Stock cost doesn't change."
+        }
         confirmLabel="Void charge"
       />
       {!open && po.status !== "CANCELLED" && (
