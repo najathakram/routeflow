@@ -222,7 +222,7 @@ export default function BuyerProductDetailPage() {
                         <span className="flex-shrink-0 text-sm font-semibold text-navy">
                           {fmt(vPriced.unitPrice)}
                           {vPriced.originalPrice != null && (
-                            <span className="ml-1.5 text-xs font-normal text-navy/40 line-through">
+                            <span className="ml-1.5 text-xs strike">
                               {fmt(vPriced.originalPrice)}
                             </span>
                           )}

@@ -401,7 +401,7 @@ function LinesTable({
                     <td className="px-2 py-2 text-right tabular-nums">
                       {formatMoney(l.lineTotal)}
                       {l.originalPrice != null && l.overridden && (
-                        <span className="block text-[11px] text-navy/50 line-through">
+                        <span className="block text-[11px] strike">
                           {formatMoney(l.originalPrice)}
                         </span>
                       )}
