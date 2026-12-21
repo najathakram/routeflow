@@ -12,6 +12,7 @@ import {
   type OrderTemplate,
 } from "@/lib/api/order-templates";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { newClientId } from "@/lib/new-client-id";
 
 // ─── Day of week config ───────────────────────────────────────────────────────
 
@@ -144,7 +145,7 @@ export function StandingOrderModal({
     setLineItems((prev) => [
       ...prev,
       {
-        tempId: product.id + "-" + Date.now(),
+        tempId: `${product.id}-${newClientId()}`,
         productId: product.id,
         productName: displayProductName(product),
         unit: product.unit ?? "each",
