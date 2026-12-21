@@ -16,6 +16,9 @@ export const ESTIMATE_MOVES: Readonly<Record<EstimateAction, readonly EstimateSt
   convert: ["ACCEPTED"],
 };
 
+/** W-2474: the statuses an estimate may be emailed from; the api's copy of `ESTIMATE_EMAIL_FROM` in @routeflow/types. */
+export const ESTIMATE_EMAIL_FROM = ["DRAFT", "SENT"] as const satisfies readonly EstimateStatus[];
+
 export function canMoveEstimate(
   status: string | null | undefined,
   action: EstimateAction,

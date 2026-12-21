@@ -392,6 +392,12 @@ export const API_ERROR_CODES = {
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",
+  // W-2474: emailing an estimate. Nothing was emailed for the first, second and fifth; the third and fourth say what the customer holds.
+  ESTIMATE_ALREADY_SENT: "ESTIMATE_ALREADY_SENT",
+  ESTIMATE_CHANGED: "ESTIMATE_CHANGED",
+  ESTIMATE_CHANGED_WHILE_EMAILING: "ESTIMATE_CHANGED_WHILE_EMAILING",
+  ESTIMATE_CLOSED_WHILE_EMAILING: "ESTIMATE_CLOSED_WHILE_EMAILING",
+  ESTIMATE_NEEDS_REPRICE: "ESTIMATE_NEEDS_REPRICE",
   // Row 466: create-and-send committed the invoice, then the send step threw a non-HTTP error. The body carries `invoiceId`.
   INVOICE_SEND_AFTER_CREATE_FAILED: "INVOICE_SEND_AFTER_CREATE_FAILED",
   // Row 466: createSale committed the order, then its invoice step threw. The body carries `orderId`.
