@@ -4,24 +4,9 @@
  */
 import * as React from "react";
 import { Badge } from "@routeflow/ui/web";
+import { vehicleLabel, type VehicleSource } from "@/lib/vehicle-label";
 
-export interface RunVehicleSource {
-  vehicleMake?: string | null;
-  vehicleModel?: string | null;
-  vehiclePlate?: string | null;
-}
-
-/** "Ford Transit · AB12", or whichever of make/model and plate is set; null when none is. */
-export function vehicleLabel(driver: RunVehicleSource | null | undefined): string | null {
-  const name = [driver?.vehicleMake, driver?.vehicleModel]
-    .map((p) => p?.trim())
-    .filter(Boolean)
-    .join(" ");
-  const plate = driver?.vehiclePlate?.trim() ?? "";
-  return [name, plate].filter(Boolean).join(" · ") || null;
-}
-
-export function RunVehicleBadge({ driver }: { driver: RunVehicleSource | null | undefined }) {
+export function RunVehicleBadge({ driver }: { driver: VehicleSource | null | undefined }) {
   const label = vehicleLabel(driver);
   if (!label) return null;
   // `truncate` on the inner span keeps a long label to one line inside the card (390 px phone).

@@ -83,6 +83,7 @@ export const RUN_LIST_DRIVER_SELECT = {
   contactName: true,
   vehicleMake: true,
   vehicleModel: true,
+  vehicleColour: true,
   vehiclePlate: true,
   user: { select: { username: true } },
 } as const;

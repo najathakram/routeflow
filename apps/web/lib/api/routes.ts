@@ -95,6 +95,7 @@ export interface RouteRun {
     contactName: string;
     vehicleMake?: string | null;
     vehicleModel?: string | null;
+    vehicleColour?: string | null;
     vehiclePlate?: string | null;
   };
   status: "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
