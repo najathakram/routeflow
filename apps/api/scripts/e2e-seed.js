@@ -1403,22 +1403,30 @@ async function ensureEstimateFixture(tenantId) {
   const f = ESTIMATE_FIXTURE;
   if (await prisma.estimate.findFirst({ where: { tenantId, estimateNumber: f.number } })) return;
   const user = await ensureFixtureUser(tenantId, f);
-  const customer =
-    (await prisma.customer.findFirst({ where: { userId: user.id } })) ??
-    (await prisma.customer.create({
+  let customer = await prisma.customer.findFirst({ where: { userId: user.id } });
+  if (!customer) {
+    customer = await prisma.customer.create({
       data: {
         userId: user.id,
         tenantId,
         businessName: f.businessName,
         contactName: "E2E Estimate",
         email: f.email,
-        addresses: {
-          create: [
-            { line1: "1 Example Way", city: "Austin", state: "TX", zip: "78701", isDefault: true },
-          ],
-        },
       },
-    }));
+    });
+    // Not a nested create: the address row needs its own tenantId (CustomerAddress_tenantId_nn).
+    await prisma.customerAddress.create({
+      data: {
+        tenantId,
+        customerId: customer.id,
+        line1: "1 Example Way",
+        city: "Austin",
+        state: "TX",
+        zip: "78701",
+        isDefault: true,
+      },
+    });
+  }
   const items = [];
   for (const l of f.lines) {
     const product = await prisma.product.findFirstOrThrow({ where: { tenantId, sku: l.sku } });
