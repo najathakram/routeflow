@@ -1978,8 +1978,8 @@ async function ensureBetaStateFixtures2(tenantId) {
 
   // S6. W-2479: one return on the dedicated returns customer's returned-order fixture (the customer page's Returns tab). The
   // order is made by ensureDeliveredOrder like the shipped fixture (the helper always writes its invoice). The return is created
-  // once, found by its E2E-FIX-* number; a re-seed finds it and writes nothing. Not refunded (no refundedAt, no refundMethod), so
-  // no finance report moves; the refund figure is the whole line through cents(), as the order and invoice totals are.
+  // once, found by its E2E-FIX-* number; a re-seed finds it and writes nothing. APPROVED, so it carries no refund figure (the
+  // app writes refundAmount only at refund or inline capture) and no finance report moves.
   const returnsUser = await ensureFixtureUser(tenantId, RETURNS_CUSTOMER);
   const returnsCustomer = await prisma.customer.upsert({
     where: { userId: returnsUser.id },
@@ -1989,7 +1989,7 @@ async function ensureBetaStateFixtures2(tenantId) {
       contactName: "E2E Fixture",
       tenantId,
     },
-    update: {},
+    update: { deletedAt: null },
   });
   const returnOrder = await ensureDeliveredOrder(
     tenantId,
@@ -2011,7 +2011,6 @@ async function ensureBetaStateFixtures2(tenantId) {
         reason: "DAMAGED",
         status: "APPROVED",
         notes: "E2E fixture return (customer Returns tab)",
-        refundAmount: cents(BETA_RETURNED_ORDER.qty * BETA_RETURNED_ORDER.unitCents),
         items: {
           create: [
             {
