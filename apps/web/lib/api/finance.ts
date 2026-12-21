@@ -294,6 +294,42 @@ export function useCustomerCreditHeld() {
   });
 }
 
+/** W-2476: one backordered order line (the server's row; pieces short and the ordered quantity are separate facts). */
+export interface BackorderReportRow {
+  orderItemId: string;
+  orderId: string;
+  orderNumber: string | null;
+  orderDate: string;
+  customerId: string;
+  customerName: string;
+  productId: string | null;
+  productName: string;
+  /** Quantity ordered, in `unitLabel`. */
+  qty: number;
+  unitLabel: string | null;
+  /** PIECES short at order time. */
+  backorderedPieces: number;
+  orderStatus: string;
+}
+
+export interface BackorderReport {
+  rows: BackorderReportRow[];
+  truncated: boolean;
+}
+
+export function useBackorderReport(params: {
+  from?: string;
+  to?: string;
+  status?: "live" | "all";
+  customerId?: string;
+  productId?: string;
+}) {
+  return useQuery<BackorderReport>({
+    queryKey: ["reports", "backorder", params],
+    queryFn: () => apiClient.get("/bookkeeping/reports/backorder", { params }).then((r) => r.data),
+  });
+}
+
 export function useApAging() {
   return useQuery<ApAgingReport>({
     queryKey: ["reports", "ap-aging"],

@@ -84,6 +84,7 @@ import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ReportPicker } from "./_components/ReportPicker";
 import { CustomerCreditHeldReport } from "./_components/CustomerCreditHeldReport";
+import { BackorderReport } from "./_components/BackorderReport";
 import { ApAgingReport } from "./_components/ApAgingReport";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 
@@ -131,6 +132,11 @@ const REPORT_GROUPS = [
         id: "sales-by-driver",
         label: "Sales by Driver",
         description: "Total sales grouped by delivery driver",
+      },
+      {
+        id: "backorder",
+        label: "Backorders",
+        description: "Order lines that were short on stock when ordered",
       },
     ],
   },
@@ -2238,6 +2244,8 @@ function ReportViewer({
       return <SalesByItemReport from={from} to={to} />;
     case "sales-by-driver":
       return <SalesByDriverReport from={from} to={to} />;
+    case "backorder":
+      return <BackorderReport from={from} to={to} />;
     case "invoice-details":
       return (
         <InvoiceDetailsReport

@@ -24,6 +24,7 @@ import { Roles } from "../auth/decorators/roles.decorator";
 import { UserRole } from "@prisma/client";
 import { ListTransactionsDto } from "./dto/list-transactions.dto";
 import { RecordPaymentDto } from "./dto/record-payment.dto";
+import { BackorderReportQueryDto } from "./dto/backorder-report-query.dto";
 import { CostRead } from "../common/cost-fields";
 import {
   CreateExpenseCategoryDto,
@@ -259,6 +260,14 @@ export class BookkeepingController {
   @RequirePlanFlag("flag.reports")
   getSalesByItem(@Query("from") from?: string, @Query("to") to?: string) {
     return this.bookkeepingService.getSalesByItem(from, to);
+  }
+
+  @RequirePermission("REPORTS")
+  @Get("reports/backorder")
+  @UseGuards(PlanFlagGuard)
+  @RequirePlanFlag("flag.reports")
+  getBackorderReport(@Query() query: BackorderReportQueryDto) {
+    return this.bookkeepingService.getBackorderReport(query);
   }
 
   @RequirePermission("REPORTS")
