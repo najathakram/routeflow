@@ -40,6 +40,13 @@ export function PasteListButton({ addLine, tierFor, lines, ready, history, onAdd
         type="button"
         disabled={ready !== true || failed}
         onClick={() => setOpen(true)}
+        // The order form around this button cancels Enter before the click: Enter opens here, once.
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.ctrlKey || e.metaKey || e.altKey) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(true);
+        }}
         className="inline-flex min-h-[44px] items-center gap-1.5 rounded border border-surface-border bg-white px-3 text-sm font-medium text-navy transition-colors hover:bg-surface-raised disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-[36px]"
       >
         <ClipboardPaste className="h-3.5 w-3.5" aria-hidden />

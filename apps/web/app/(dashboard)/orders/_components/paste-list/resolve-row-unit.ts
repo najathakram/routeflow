@@ -10,7 +10,7 @@ import { buildUnitOptions, defaultUnitValue, type UnitOption } from "@/lib/unit-
 import { scanCodeIsShared, scanLevelForHit } from "../scan/useScanCodeHandler";
 import { newLineQty } from "../add-line-merge";
 import type { OrderedAdd, OrderedQty } from "../order-again";
-import { ladderProductOf } from "../use-order-suggestion-actions";
+import { suggestionLadderProduct } from "../use-order-suggestion-actions";
 
 /**
  * W-2475 (money, units): the ONE rule that turns a pasted (code, quantity) into what the order gets. It returns both
@@ -111,8 +111,12 @@ export function resolveRowUnit(i: RowUnitInput): RowUnitResult {
     plan.plan === "fetch" && Array.isArray(i.units)
       ? (i.units as readonly ProductUnitLevel[])
       : null;
-  const options = ladder ? buildUnitOptions(ladderProductOf(product), ladder, i.tier) : null;
-  const dfltValue = ladder ? defaultUnitValue(ladderProductOf(product), ladder, i.tier) : null;
+  const options = ladder
+    ? buildUnitOptions(suggestionLadderProduct(product), ladder, i.tier)
+    : null;
+  const dfltValue = ladder
+    ? defaultUnitValue(suggestionLadderProduct(product), ladder, i.tier)
+    : null;
   const dflt =
     options && dfltValue != null ? options.find((o) => o.value === dfltValue) : undefined;
 

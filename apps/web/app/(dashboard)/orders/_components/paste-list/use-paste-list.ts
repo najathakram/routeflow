@@ -377,5 +377,18 @@ export function usePasteList({
     onDone();
   };
 
-  return { rows, checking, busy, readyCount, usualCount, tooMany: parse.tooMany, confirm, retry };
+  // the rows still show the text before the last keystroke: adding now could add what is no longer typed
+  const stale = open && live !== text;
+
+  return {
+    rows,
+    checking,
+    busy,
+    stale,
+    readyCount,
+    usualCount,
+    tooMany: parse.tooMany,
+    confirm,
+    retry,
+  };
 }

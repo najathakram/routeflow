@@ -8,6 +8,7 @@ export const PASTE_LIST_COPY = {
   pricesLoading: "Loading this customer's prices…",
   pricesFailed: "Prices didn't load. Try again.",
   title: "Paste a list",
+  textareaLabel: "SKU and quantity list",
   description:
     "One item per line: a SKU or barcode, then the quantity. You can paste straight from a spreadsheet.",
   placeholder: "ACME-100, 3\nACME-200, 12",
@@ -43,6 +44,7 @@ export const PASTE_LIST_COPY = {
   tryAgain: "Try again",
   tooMany: "A list can have up to 200 rows. Paste the rest as a second list.",
   addLines: (n: number) => (n === 0 ? "Nothing to add" : `Add ${n} ${n === 1 ? "line" : "lines"}`),
+  announce: (ready: number, notAdded: number) => `${ready} ready to add, ${notAdded} not added`,
   cancel: "Cancel",
   toastAdded: (n: number) => `Added ${n} ${n === 1 ? "line" : "lines"} from your list`,
   toastNotAdded: (n: number) => `${n} ${n === 1 ? "row" : "rows"} not added`,

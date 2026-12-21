@@ -71,7 +71,8 @@ export function PasteListDialog({
   const matched = list.rows.filter((r) => r.status === "ready");
   const waiting = list.rows.filter((r) => r.status === "checking" || r.waitingUnit);
   const unmatched = list.rows.filter((r) => r.status === "unmatched");
-  const canAdd = !list.busy && list.readyCount > 0;
+  const canAdd = !list.busy && !list.stale && list.readyCount > 0;
+  const settled = !list.busy && !list.stale && list.rows.length > 0;
 
   return (
     <Modal
@@ -85,7 +86,8 @@ export function PasteListDialog({
         onClose();
       }}
       footer={
-        <div className="flex justify-end gap-2">
+        // Enter on a footer button must reach the button, not the order form underneath (it cancels Enter).
+        <div className="flex justify-end gap-2" onKeyDown={(e) => e.stopPropagation()}>
           <button
             type="button"
             onClick={onClose}
@@ -111,11 +113,19 @@ export function PasteListDialog({
           value={text}
           onChange={(e) => onTextChange(e.target.value)}
           placeholder={COPY.placeholder}
-          aria-label={COPY.title}
+          aria-label={COPY.textareaLabel}
           rows={5}
           autoFocus
           className="w-full rounded border border-surface-border bg-white p-2 font-mono text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
         />
+        <p aria-live="polite" data-testid="paste-announce" className="sr-only">
+          {settled
+            ? COPY.announce(
+                list.readyCount,
+                list.rows.filter((r) => r.status === "unmatched").length,
+              )
+            : ""}
+        </p>
         {list.tooMany && (
           <p role="alert" className="text-sm text-danger">
             {COPY.tooMany}

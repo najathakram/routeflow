@@ -39,7 +39,12 @@ const HEADER_QTY =
 const SCIENTIFIC = /^\d+(\.\d+)?e[+-]?\d+$/i;
 
 function cellsOf(line: string): string[] {
-  if (line.includes("\t")) return line.split("\t").map((c) => c.trim());
+  if (line.includes("\t")) {
+    const cells = line.split("\t").map((c) => c.trim());
+    // a spreadsheet row can end in an empty cell: it is no third cell
+    while (cells.length > 2 && cells[cells.length - 1] === "") cells.pop();
+    return cells;
+  }
   if (line.includes(",")) return (splitCsvChecked(line).rows[0] ?? [""]).map((c) => c.trim());
   if (line.includes(";")) return line.split(";").map((c) => c.trim());
   const t = line.trim();
