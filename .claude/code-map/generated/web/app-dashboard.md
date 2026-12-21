@@ -108,6 +108,7 @@
 - `apps/web/app/(dashboard)/drivers/page.tsx`: `DriversPage()`
 - `apps/web/app/(dashboard)/error.tsx`: `DashboardError({…})`
 - `apps/web/app/(dashboard)/estimates/EstimateFormModal.tsx`: `CreateEstimateModal({…})`
+- `apps/web/app/(dashboard)/estimates/[id]/_components/SendEstimateDialog.tsx`: `SendEstimateDialog({…})`
 - `apps/web/app/(dashboard)/estimates/[id]/page.tsx`: `EstimateDetailPage()`
 - `apps/web/app/(dashboard)/estimates/estimate-date-defaults.ts`: `defaultIssueDate()`, `defaultExpiryDate(fromIssueDate)`
 - `apps/web/app/(dashboard)/estimates/page.tsx`: `EstimatesPage()`
@@ -539,6 +540,7 @@
 - `apps/web/app/(dashboard)/routes/[id]/stop-completion-line.ts`: `stopCompletionLine(stop)`
 - `apps/web/app/(dashboard)/routes/_components/AiRouteNotice.tsx`: `AiRouteNotice({…})`
 - `apps/web/app/(dashboard)/routes/_components/EditRunModal.tsx`: `interface EditableRun`, `EditRunModal({…})`
+- `apps/web/app/(dashboard)/routes/_components/RunVehicleBadge.tsx`: `RunVehicleBadge({…})`
 - `apps/web/app/(dashboard)/routes/_components/edit-run-modal.logic.ts`: `readCalendarInput(scheduledDate)`, `buildRunPatchBody(args)`
 - `apps/web/app/(dashboard)/routes/_components/late-stops.ts`: `interface LateStop`, `lateStopsFromAnalysis(result)`, `type WindowCheckState`
 - `apps/web/app/(dashboard)/routes/create/CreateRouteLeftPanel.tsx`: `CreateRouteLeftPanel({…})`
