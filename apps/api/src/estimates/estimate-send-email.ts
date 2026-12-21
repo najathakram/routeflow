@@ -9,6 +9,7 @@ import {
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
 import { emailParagraph, type EmailLayoutSpec } from "../email/email-layout";
+import { estimateRepriceCopy } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { escapeHtml } from "../common/html-escape";
 import { isInternalEmail } from "../common/internal-email";
@@ -189,8 +190,7 @@ export async function sendEstimateEmail(
   if (pricedAt < ESTIMATE_TAX_PRICED_SINCE.getTime()) {
     throw new BadRequestException({
       code: API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE,
-      message:
-        "This estimate was priced before estimates carried tax. Open Edit and save it to refresh the totals, then email it.",
+      message: estimateRepriceCopy(est.status),
     });
   }
 

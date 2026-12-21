@@ -1323,3 +1323,24 @@ describe("genericToastCopy: W-2427 a busy purchase order says so plainly", () =>
     expect(genericToastCopy(err(503, { message: PO_BUSY }))).not.toBe(PO_BUSY);
   });
 });
+
+describe("genericToastCopy: W-2474 the estimate re-price refusal names the real next step", () => {
+  const LEAD = "This estimate was priced before estimates carried tax. ";
+  const DRAFT = LEAD + "Open Edit and save it to re-price.";
+  const SENT =
+    LEAD + "Turn it back to a draft, then save it. This makes a new revision at today's prices.";
+
+  it.each([
+    ["a draft", DRAFT],
+    ["a sent estimate", SENT],
+  ])("%s shows the server's sentence for its state", (_name, message) => {
+    expect(codedToastCopy(err(400, { code: "ESTIMATE_NEEDS_REPRICE", message }))).toBe(message);
+  });
+
+  it("an unknown message under the code falls back to copy that never says Edit alone", () => {
+    const copy = codedToastCopy(
+      err(400, { code: "ESTIMATE_NEEDS_REPRICE", message: "something else" }),
+    );
+    expect(copy).toBe(LEAD + "Re-price it, then try emailing again.");
+  });
+});

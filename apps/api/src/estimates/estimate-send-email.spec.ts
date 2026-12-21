@@ -308,6 +308,22 @@ describe("sendEstimateEmail (W-2474)", () => {
     expect(base.emailService.send).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      "DRAFT",
+      "This estimate was priced before estimates carried tax. Open Edit and save it to re-price.",
+    ],
+    [
+      "SENT",
+      "This estimate was priced before estimates carried tax. Turn it back to a draft, then save it. This makes a new revision at today's prices.",
+    ],
+  ])("the re-price refusal names the real next step for a %s estimate", async (status, message) => {
+    const { deps } = setup({ status, linesCreatedAt: "2026-09-10T09:00:00.000Z" });
+    const e = await refusal(call(deps));
+    expect(body(e).code).toBe("ESTIMATE_NEEDS_REPRICE");
+    expect(body(e).message).toBe(message);
+  });
+
   it("an estimate with no lines is judged on its own createdAt", async () => {
     const { deps, est } = setup({
       lineSubtotals: [],

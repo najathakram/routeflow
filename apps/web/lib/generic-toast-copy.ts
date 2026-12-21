@@ -1,6 +1,9 @@
 import {
   API_ERROR_CODES,
   CREDITS_PENDING_COPY,
+  ESTIMATE_REPRICE_DRAFT_COPY,
+  ESTIMATE_REPRICE_FALLBACK_COPY,
+  ESTIMATE_REPRICE_SENT_COPY,
   FILING_STALE_COPY,
   ORDER_DELIVERED_ON_ROUTE_STOP_COPY,
   INVOICE_TAX_STATE_STALE_COPY,
@@ -74,6 +77,10 @@ export const PROMOTIONS_OFF_COPY =
 const PO_BUSY_SENTENCE =
   "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
 const PO_BUSY_ONLY: Record<string, string> = { [PO_BUSY_SENTENCE]: PO_BUSY_SENTENCE };
+const ESTIMATE_REPRICE_ONLY: Record<string, string> = {
+  [ESTIMATE_REPRICE_DRAFT_COPY]: ESTIMATE_REPRICE_DRAFT_COPY,
+  [ESTIMATE_REPRICE_SENT_COPY]: ESTIMATE_REPRICE_SENT_COPY,
+};
 
 /** Daily-work refusals, by `body.code`. The sentences name the cause and the next step. */
 const CODE_COPY: Record<string, string> = {
@@ -205,8 +212,7 @@ const CODE_COPY: Record<string, string> = {
     "This estimate changed while it was being emailed, so the customer has the earlier version. Send it again.",
   [API_ERROR_CODES.ESTIMATE_CLOSED_WHILE_EMAILING]:
     "This estimate was closed while the email was going out, and the customer received it. Refresh the page to see its status.",
-  [API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE]:
-    "This estimate was priced before estimates carried tax. Open Edit and save it to refresh the totals, then email it.",
+  [API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE]: ESTIMATE_REPRICE_FALLBACK_COPY,
   [API_ERROR_CODES.STOCK_COUNT_COMMITTING]: "This count is being saved. Try again in a moment.",
   [API_ERROR_CODES.STOCK_COUNT_SEEDING]: STOCK_COUNT_SEEDING_COPY,
   // SA-767 r-note 5 SA-3: the count screens name the other count themselves; this is the fallback.
@@ -749,6 +755,10 @@ export function codedToastCopy(err: unknown): string | null {
   if (code === API_ERROR_CODES.LOCK_UNAVAILABLE) {
     const busy = sentenceForMessage(data, PO_BUSY_ONLY);
     if (busy) return busy;
+  }
+  if (code === API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE) {
+    const step = sentenceForMessage(data, ESTIMATE_REPRICE_ONLY);
+    if (step) return step;
   }
   if (Object.prototype.hasOwnProperty.call(CODE_COPY, code)) return CODE_COPY[code];
   return sentenceForMessage(data);
