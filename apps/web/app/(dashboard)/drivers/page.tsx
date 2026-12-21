@@ -8,6 +8,7 @@ import { PageHeader, Table, Badge, Button, cn, EmptyState } from "@routeflow/ui/
 import { useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
+import { vehicleLabel } from "@/lib/vehicle-label";
 import { AddDriverModal } from "./_components/AddDriverModal";
 import { EditDriverModal } from "./_components/EditDriverModal";
 import {
@@ -24,18 +25,6 @@ import {
 function DriverStatusBadge({ driver }: { driver: Driver }) {
   if (driver.status === "ACTIVE") return <Badge status="ACTIVE" />;
   return <Badge status="INACTIVE" />;
-}
-
-// ─── Vehicle display helper ───────────────────────────────────────────────────
-
-function vehicleLabel(driver: Driver): string {
-  const parts = [
-    driver.vehicleMake,
-    driver.vehicleModel,
-    driver.vehicleColour,
-    driver.vehiclePlate,
-  ].filter(Boolean);
-  return parts.length > 0 ? parts.join(" · ") : "—";
 }
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -212,7 +201,7 @@ export default function DriversPage() {
         enableSorting: false,
 
         cell: ({ row }) => (
-          <span className="text-sm text-navy/70">{vehicleLabel(row.original)}</span>
+          <span className="text-sm text-navy/70">{vehicleLabel(row.original) ?? "—"}</span>
         ),
       },
       {

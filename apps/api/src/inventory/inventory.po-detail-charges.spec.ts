@@ -68,6 +68,23 @@ describe("InventoryService.getPurchaseOrder: expected charges (W-1482 E0)", () =
     ]);
   });
 
+  it("W-1483 B2: a posted and a part-posted charge carry their post times; an unposted one carries neither", async () => {
+    const at = new Date("2026-12-02T08:00:00.000Z");
+    prisma.purchaseOrder.findUnique.mockResolvedValue(
+      po([
+        { ...row, id: "c-unposted" },
+        { ...row, id: "c-part", postRequestedAt: at, postedAt: null },
+        { ...row, id: "c-posted", postRequestedAt: at, postedAt: at },
+      ]),
+    );
+    const res: any = await service.getPurchaseOrder("po-1");
+    const by = (id: string) => res.charges.find((c: any) => c.id === id);
+    expect(by("c-unposted")).not.toHaveProperty("postedAt");
+    expect(by("c-part").postRequestedAt).toBe(at.toISOString());
+    expect(by("c-part")).not.toHaveProperty("postedAt");
+    expect(by("c-posted").postedAt).toBe(at.toISOString());
+  });
+
   it("W-1483 B1: an ACTUAL charge comes back with its kind, bill id and bill number", async () => {
     prisma.purchaseOrder.findUnique.mockResolvedValue(
       po([
