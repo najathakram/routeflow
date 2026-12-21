@@ -2,6 +2,10 @@ import { Module } from "@nestjs/common";
 import { SellingRestrictionsModule } from "../selling-restrictions/selling-restrictions.module";
 import { EstimatesController } from "./estimates.controller";
 import { EstimatesService } from "./estimates.service";
+import { EstimatePdfService } from "./estimate-pdf.service";
+import { EstimateSendEmailService } from "./estimate-send-email";
+import { EmailModule } from "../email/email.module";
+import { StorageModule } from "../storage/storage.module";
 import { PrismaModule } from "../prisma/prisma.module";
 import { EntitlementsModule } from "../billing/entitlements.module";
 import { NumberingModule } from "../import/numbering.module";
@@ -18,9 +22,12 @@ import { RegulatedModule } from "../regulated/regulated.module";
     NumberingModule,
     // B659: convertToInvoice writes the regulated SALE ledger rows in its transaction.
     RegulatedModule,
+    // W-2474: the estimate email and its PDF letterhead.
+    EmailModule,
+    StorageModule,
   ],
   controllers: [EstimatesController],
-  providers: [EstimatesService],
+  providers: [EstimatesService, EstimatePdfService, EstimateSendEmailService],
   exports: [EstimatesService],
 })
 export class EstimatesModule {}
