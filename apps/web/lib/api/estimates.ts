@@ -171,6 +171,7 @@ type EmailEstimateVars = { id: string; to?: string } & Pick<
 export function useEmailEstimate() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { localErrorToast: true },
     mutationFn: async ({ id, ...rest }: EmailEstimateVars) => {
       const body = { email: true, ...rest } satisfies SendEstimateRequest;
       const res = await apiClient.post<Estimate & { sentTo?: string }>(
