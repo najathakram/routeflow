@@ -1001,7 +1001,12 @@ const BETA_OVERDUE_ORDER = {
   dueDaysAgo: 30,
 };
 const BETA_OVERDUE_ORDER_INVOICE_NUMBER = "E2E-FIX-INV-ORD-OVERDUE";
-// W-2479: the one fixture return (customers[0], hangs off BETA_RETURNED_ORDER); seeded by ensureBetaStateFixtures2.
+// W-2479: the one fixture return (hangs off BETA_RETURNED_ORDER); seeded by ensureBetaStateFixtures2. Its customer is its own,
+// outside the e2e_fixture_cust_ prefix: the order, unpaid invoice and return must not move a shared customer's balance.
+const RETURNS_CUSTOMER = {
+  username: "e2e_fixture_returns",
+  businessName: "E2E Fixture Returns Customer",
+};
 const FIXTURE_RETURN_NUMBER = "E2E-FIX-RET-001";
 
 // Midnight UTC, n days before today: the shape of every overdue due date the fixtures write.
@@ -1971,13 +1976,24 @@ async function ensureBetaStateFixtures2(tenantId) {
     DISCOUNT_INVOICE_NUMBER,
   );
 
-  // S6. W-2479: one return on the first fixture customer's own returned-order fixture (the customer page's Returns tab). The
+  // S6. W-2479: one return on the dedicated returns customer's returned-order fixture (the customer page's Returns tab). The
   // order is made by ensureDeliveredOrder like the shipped fixture (the helper always writes its invoice). The return is created
   // once, found by its E2E-FIX-* number; a re-seed finds it and writes nothing. Not refunded (no refundedAt, no refundMethod), so
   // no finance report moves; the refund figure is the whole line through cents(), as the order and invoice totals are.
+  const returnsUser = await ensureFixtureUser(tenantId, RETURNS_CUSTOMER);
+  const returnsCustomer = await prisma.customer.upsert({
+    where: { userId: returnsUser.id },
+    create: {
+      userId: returnsUser.id,
+      businessName: RETURNS_CUSTOMER.businessName,
+      contactName: "E2E Fixture",
+      tenantId,
+    },
+    update: {},
+  });
   const returnOrder = await ensureDeliveredOrder(
     tenantId,
-    customer.id,
+    returnsCustomer.id,
     await prisma.product.findFirstOrThrow({ where: { tenantId, sku: "E2E-FIX-001" } }),
     BETA_RETURNED_ORDER,
     BETA_RETURNED_INVOICE_NUMBER,
@@ -1991,7 +2007,7 @@ async function ensureBetaStateFixtures2(tenantId) {
         tenantId,
         returnNumber: FIXTURE_RETURN_NUMBER,
         orderId: returnOrder.id,
-        customerId: customer.id,
+        customerId: returnsCustomer.id,
         reason: "DAMAGED",
         status: "APPROVED",
         notes: "E2E fixture return (customer Returns tab)",

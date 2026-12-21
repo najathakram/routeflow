@@ -155,7 +155,10 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
         prisma.invoicePayment.count({ where: { paymentNumber: "E2E-FIX-PAY-001" } }),
         prisma.return.count({ where: { ...where, returnNumber: "E2E-FIX-RET-001" } }),
       ]);
-      return { orders, invoices, pos, bills, payments, returns };
+      const returnsCustomers = await prisma.customer.count({
+        where: { ...where, user: { username: "e2e_fixture_returns" } },
+      });
+      return { orders, invoices, pos, bills, payments, returns, returnsCustomers };
     };
     runSeed(dbUrl);
     expect(await snapshot()).toEqual({
@@ -165,6 +168,7 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
       bills: 1,
       payments: 1,
       returns: 1,
+      returnsCustomers: 1,
     });
     runSeed(dbUrl);
     expect(await snapshot()).toEqual({
@@ -174,6 +178,7 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
       bills: 1,
       payments: 1,
       returns: 1,
+      returnsCustomers: 1,
     });
   }, 300_000);
 
