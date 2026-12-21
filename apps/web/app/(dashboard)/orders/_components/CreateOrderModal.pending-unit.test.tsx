@@ -393,6 +393,15 @@ describe("CreateOrderModal pending selling unit (#2865 case c/d)", () => {
     });
   };
 
+  it("W-2502 guard: order_ui_v2 OFF, two fast taps while units load say nothing and count 2", async () => {
+    mockFetchProductUnits.mockReturnValue(new Promise(() => {}));
+    await open(2);
+    expect(await screen.findByText("2 · loading units")).toBeInTheDocument();
+    expect(mockToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Added to existing line" }),
+    );
+  });
+
   it("SA-632 H2: a scan of a DIFFERENT level while pending is REFUSED visibly: not counted, no 'Added', the line is untouched", async () => {
     let release!: (u: unknown[]) => void;
     mockFetchProductUnits.mockReturnValue(new Promise((r) => (release = r)));
