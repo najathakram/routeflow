@@ -186,6 +186,34 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     expect(second.lines[0].id).toBe(first.lines[0].id);
   }, 300_000);
 
+  // W-2473: the reorder-point product for the Forecasting tab's Create PO, created once and left alone by a reseed.
+  it("W-2473: seeds E2E-FIX-REORDER once, boxed x12 and under its reorder point, and a re-run adds or changes nothing", async () => {
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const read = () =>
+      prisma.product.findMany({
+        where: { tenantId: tenant.id, sku: "E2E-FIX-REORDER" },
+        include: { stockMovements: true },
+      });
+    runSeed(dbUrl);
+    const first = await read();
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({
+      isActive: true,
+      unitsPerBox: 12,
+      reorderPoint: 48,
+      reorderQty: 36,
+    });
+    expect(Number(first[0].currentStock)).toBe(10);
+    expect(Number(first[0].currentStock)).toBeLessThan(first[0].reorderPoint!);
+    expect(first[0].stockMovements).toHaveLength(1);
+    runSeed(dbUrl);
+    const second = await read();
+    expect(second).toHaveLength(1);
+    expect(second[0].id).toBe(first[0].id);
+    expect(second[0].updatedAt).toEqual(first[0].updatedAt);
+    expect(second[0].stockMovements).toHaveLength(1);
+  }, 300_000);
+
   // W-1503: a partly-paid invoice, so a beta can reach "Void payment" (the PAID fixture hides it).
   it("W-1503: seeds E2E-FIX-INV-PARTIAL as PARTIAL with one cash payment below the total, and a re-run adds none", async () => {
     const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
@@ -479,6 +507,24 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
         before.units.map((u) => [u.label, Number(u.price), null]),
       );
     }
+  }, 300_000);
+
+  it("W-2502: seeds E2E-FIX-REPEATCASE once as a 12-per-box pack with no units, and a re-run adds nothing", async () => {
+    runSeed(dbUrl);
+    runSeed(dbUrl);
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const products = await prisma.product.findMany({
+      where: { tenantId: tenant.id, sku: "E2E-FIX-REPEATCASE" },
+      include: { units: true },
+    });
+    expect(products).toHaveLength(1);
+    const [p] = products;
+    expect(p.unitsPerBox).toBe(12);
+    expect(p.units).toHaveLength(0);
+    expect(p.isActive).toBe(true);
+    // Never matched by 13-boxed-order-entry's "case" product search.
+    expect(p.name.toLowerCase()).not.toContain("case");
+    expect(p.name.toLowerCase()).not.toContain("box");
   }, 300_000);
 
   // W-2424: one family with one variant, so a BETA row can show "Family - Variant". The variant stores the bare label only.
