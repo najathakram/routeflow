@@ -731,7 +731,7 @@ async function ensureCommerceFixtures(tenantId) {
   products.set(variant.sku, variant);
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
   await ensureDispatchRunFixture(tenantId, customers, products);
-  await ensureVehicleRunFixture(tenantId);
+  await ensureVehicleRunFixtureIfLocal(tenantId);
 
   console.log(
     `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order, 1 receivable PO`,
@@ -781,7 +781,7 @@ async function ensureVariantFixture(tenantId) {
 
 // W-2480: a dedicated fixture for the /routes active-run vehicle badge (never the shared e2e_driver). A login-less DRIVER user
 // (password null, so no sign-in is possible, same as the nullable User.password), its Driver with a vehicle, and its own SCHEDULED
-// run on the dispatch route. Independent of E2E_DRIVER_PASSWORD. Find-by-unique-key then create: no update, no delete. Same
+// run on the dispatch route. Local DB only (ensureVehicleRunFixtureIfLocal). Independent of E2E_DRIVER_PASSWORD. Find-by-unique-key then create: no update, no delete. Same
 // tenant as every write above (TENANT_SLUG's assertTestTenant). Run after ensureDispatchRunFixture (it creates the route).
 const VEHICLE_FIXTURE_USERNAME = "E2E-FIX-VEHICLE-DRIVER";
 const VEHICLE_RUN_MARKER = "E2E-FIX-RUN-VEHICLE";
@@ -1431,6 +1431,17 @@ async function ensureLandedCostAddonIfLocal(tenantId) {
   }
   await ensureAddon(tenantId, LANDED_COST_ADDON);
   console.log(`  ✓ ${LANDED_COST_ADDON} add-on active`);
+}
+
+// W-2480: the vehicle run fixture, local database only (same isLocalDbTarget(dbUrl) gate as the fixtures above; dbUrl comes from
+// resolveTargetDbUrl() in main). The seed also runs against production, and this row is needed only by betas on the local stack.
+async function ensureVehicleRunFixtureIfLocal(tenantId) {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - W-2480 vehicle run fixture ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureVehicleRunFixture(tenantId);
+  console.log("  ✓ W-2480 vehicle run fixture: E2E-FIX driver with a vehicle + SCHEDULED run");
 }
 
 // W-2423: the second set of beta fixtures, local database only. The seed also runs against production, and these money and stock
