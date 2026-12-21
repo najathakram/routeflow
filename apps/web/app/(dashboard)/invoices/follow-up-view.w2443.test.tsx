@@ -61,6 +61,7 @@ jest.mock("@/lib/api/follow-up", () => ({
   useFollowUpAnswer: () => ({ mutate: jest.fn(), isPending: false }),
   useBringBack: () => ({ mutateAsync: jest.fn() }),
   useLogContact: jest.requireActual("@/lib/api/follow-up").useLogContact,
+  useFreshLastContact: jest.requireActual("@/lib/api/follow-up").useFreshLastContact,
   useContactHistory: jest.requireActual("@/lib/api/follow-up").useContactHistory,
 }));
 jest.mock("@/lib/api/my-permissions", () => ({

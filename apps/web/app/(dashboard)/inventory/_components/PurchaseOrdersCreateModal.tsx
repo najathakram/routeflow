@@ -32,11 +32,14 @@ export function CreatePOModal({
   products,
   onClose,
   defaultSupplierId,
+  initialLines,
 }: {
   suppliers: Supplier[];
   products: POProductRow[];
   onClose: () => void;
   defaultSupplierId?: string;
+  /** W-2473: a starting set of lines (built with `emptyPOLine`); empty cost still fills from average cost. */
+  initialLines?: POLineItem[];
 }) {
   const createPO = useCreatePurchaseOrder();
   const { toast } = useToast();
@@ -44,7 +47,9 @@ export function CreatePOModal({
   const [supplierError, setSupplierError] = React.useState(false);
   const [expectedDate, setExpectedDate] = React.useState("");
   const [notes, setNotes] = React.useState("");
-  const [lines, setLines] = React.useState<POLineItem[]>([emptyPOLine()]);
+  const [lines, setLines] = React.useState<POLineItem[]>(() =>
+    initialLines?.length ? initialLines : [emptyPOLine()],
+  );
 
   /** Line numbers (0-based) submitted with a quantity but no cost. */
   const [missingCost, setMissingCost] = React.useState<number[]>([]);

@@ -277,20 +277,28 @@ export function useAddPoCharge() {
   });
 }
 
-/** W-1482 E1: void an expected charge (admin-only route). */
-export function useVoidPoCharge() {
+/**
+ * W-1483 B2: post (put a bill-backed charge into stock cost) or void a PO charge. Post is open to operators and the
+ * server is idempotent (a second post returns the first result); Void is admin-only and takes an unposted charge out
+ * without a reversal. The callers show the refusal words.
+ */
+export function usePoChargeAction(action: "post" | "void") {
   const qc = useQueryClient();
   return useMutation({
+    // Fixed copy is the caller's; the app-wide handler must not add a second toast.
     meta: { localErrorToast: true },
     mutationFn: ({ id, chargeId }: { id: string; chargeId: string }): Promise<ChargeRow> =>
       apiClient
-        .post(`/inventory/purchase-orders/${id}/charges/${chargeId}/void`)
+        .post(`/inventory/purchase-orders/${id}/charges/${chargeId}/${action}`)
         .then((r) => r.data),
-    // Settled, not only success: a committed add whose reply was lost must still show in the list.
+    // Settled, not only success: an action that committed but lost its reply must still show in the list.
     onSettled: (_d, _e, v) =>
       qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders", v.id] }),
   });
 }
+
+/** W-1482 E1: void a charge (admin-only route). */
+export const useVoidPoCharge = () => usePoChargeAction("void");
 
 /**
  * A PO line for `POST /inventory/purchase-orders`. `qty` is always a base-unit

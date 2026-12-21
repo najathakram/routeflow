@@ -383,6 +383,30 @@ const RESTRICTED_FIXTURE_PRODUCT = {
   pricePerUnit: cents(500),
 };
 
+// W-2473: the product a BETA row reaches the inventory Forecasting tab's "Create PO" on. Stock 10 is under its
+// reorder point 48, so the row shows "Reorder now"; boxed x12, so the pre-filled PO line shows the case split
+// (36 pieces = 3 cases). The name has no "case"/"box" (13-boxed-order-entry's product search must not match it).
+const REORDER_FIXTURE_PRODUCT = {
+  sku: "E2E-FIX-REORDER",
+  name: "E2E Fixture Reorder Item",
+  unit: "each",
+  pricePerUnit: cents(WIDGET_A_CENTS),
+  unitsPerBox: 12,
+  reorderPoint: 48,
+  reorderQty: 36,
+};
+
+// W-2502: the BETA "repeat tap on a 12-per-case line" product. Its own row, so the beta never writes orders against the
+// shared E2E-FIX-BOX (specs 56 and 81 use that). Legacy boxed pack (12 per box), no ProductUnit rows. No "case"/"box" in the
+// name: 13-boxed-order-entry's product search probes for "case".
+const REPEAT_CASE_PRODUCT = {
+  sku: "E2E-FIX-REPEATCASE",
+  name: "E2E Fixture Repeat Pack",
+  unit: "box",
+  unitsPerBox: 12,
+  pricePerUnit: cents(1800),
+};
+
 // W-2249: one SCHEDULED dispatch run for the 390 px BETA row /routes/{seed.routeRun.dispatch}/dispatch
 // (scripts/beta/seed-map.json key routeRun.dispatch; RouteRun has no name, so the run carries this marker in
 // `notes` and the key matches that field). Route + two template stops are found by name / stopNumber.
@@ -586,6 +610,52 @@ async function ensureCommerceFixtures(tenantId) {
     update: { isActive: true },
   });
 
+  // W-2473: create-only. A reseed changes nothing on an existing row, so a spec's own stock or reorder edit stays.
+  await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: REORDER_FIXTURE_PRODUCT.sku } },
+    create: {
+      tenantId,
+      currentStock: 10,
+      isActive: true,
+      ...REORDER_FIXTURE_PRODUCT,
+      stockMovements: {
+        create: [
+          {
+            tenantId,
+            type: "PURCHASE",
+            quantity: 10,
+            stockAfter: 10,
+            notes: "Opening stock (e2e seed)",
+          },
+        ],
+      },
+    },
+    update: {},
+  });
+
+  // W-2502: find-or-create on the sku; a reseed puts the price back (row 601).
+  await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: REPEAT_CASE_PRODUCT.sku } },
+    create: {
+      tenantId,
+      currentStock: 500,
+      isActive: true,
+      ...REPEAT_CASE_PRODUCT,
+      stockMovements: {
+        create: [
+          {
+            tenantId,
+            type: "PURCHASE",
+            quantity: 500,
+            stockAfter: 500,
+            notes: "Opening stock (e2e seed)",
+          },
+        ],
+      },
+    },
+    update: { isActive: true, pricePerUnit: REPEAT_CASE_PRODUCT.pricePerUnit, ...ZERO_TIERS },
+  });
+
   // One SENT invoice so 06 CP-01 scans real amount cells on a fresh DB (its "$" scan otherwise
   // reads the empty-state block as a malformatted amount).
   await prisma.invoice.upsert({
@@ -731,6 +801,7 @@ async function ensureCommerceFixtures(tenantId) {
   products.set(variant.sku, variant);
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
   await ensureDispatchRunFixture(tenantId, customers, products);
+  await ensureVehicleRunFixtureIfLocal(tenantId);
 
   console.log(
     `  ✓ Commerce fixtures present: ${FIXTURE_CUSTOMERS.length} customers, ${FIXTURE_PRODUCTS.length + 1} products (1 boxed, 1 tier-editor), 1 invoice, 1 order, 1 receivable PO`,
@@ -776,6 +847,67 @@ async function ensureVariantFixture(tenantId) {
       variantName: VARIANT_PRODUCT.variantName,
     },
   });
+}
+
+// W-2480: a dedicated fixture for the /routes active-run vehicle badge (never the shared e2e_driver). A login-less DRIVER user
+// (password null, so no sign-in is possible, same as the nullable User.password), its Driver with a vehicle, and its own SCHEDULED
+// run on the dispatch route. Local DB only (ensureVehicleRunFixtureIfLocal). Independent of E2E_DRIVER_PASSWORD. Find-by-unique-key then create: no update, no delete. Same
+// tenant as every write above (TENANT_SLUG's assertTestTenant). Run after ensureDispatchRunFixture (it creates the route).
+const VEHICLE_FIXTURE_USERNAME = "E2E-FIX-VEHICLE-DRIVER";
+const VEHICLE_RUN_MARKER = "E2E-FIX-RUN-VEHICLE";
+async function ensureVehicleRunFixture(tenantId) {
+  let user = await prisma.user.findFirst({
+    where: { tenantId, username: VEHICLE_FIXTURE_USERNAME },
+  });
+  if (!user) {
+    user = await prisma.user.create({
+      data: {
+        email: "e2e-fix-vehicle-driver@e2e-routeflow.test",
+        username: VEHICLE_FIXTURE_USERNAME,
+        password: null,
+        role: "DRIVER",
+        status: "ACTIVE",
+        forcePasswordChange: false,
+        tenantId,
+      },
+    });
+  }
+  let driver = await prisma.driver.findFirst({ where: { tenantId, userId: user.id } });
+  if (!driver) {
+    driver = await prisma.driver.create({
+      data: {
+        tenantId,
+        userId: user.id,
+        contactName: "E2E-FIX Vehicle Driver",
+        status: "ACTIVE",
+        vehicleMake: "Ford",
+        vehicleModel: "Transit",
+        vehiclePlate: "E2E-VAN-1",
+      },
+    });
+  }
+  const route = await prisma.route.findFirstOrThrow({
+    where: { tenantId, name: DISPATCH_ROUTE_NAME },
+  });
+  const run = await prisma.routeRun.findFirst({
+    where: { tenantId, routeId: route.id, notes: VEHICLE_RUN_MARKER },
+  });
+  if (!run) {
+    const config = await prisma.tenantConfig.findFirst({
+      where: { tenantId },
+      select: { timezone: true },
+    });
+    await prisma.routeRun.create({
+      data: {
+        tenantId,
+        routeId: route.id,
+        notes: VEHICLE_RUN_MARKER,
+        status: "SCHEDULED",
+        scheduledDate: tenantTodayUtcMidnight(config?.timezone),
+        driverId: driver.id,
+      },
+    });
+  }
 }
 
 // W-2249: today as YYYY-MM-DD in the tenant's own zone (TenantConfig.timezone, America/New_York when unset), stored the way
@@ -1372,6 +1504,17 @@ async function ensureLandedCostAddonIfLocal(tenantId) {
   console.log(`  ✓ ${LANDED_COST_ADDON} add-on active`);
 }
 
+// W-2480: the vehicle run fixture, local database only (same isLocalDbTarget(dbUrl) gate as the fixtures above; dbUrl comes from
+// resolveTargetDbUrl() in main). The seed also runs against production, and this row is needed only by betas on the local stack.
+async function ensureVehicleRunFixtureIfLocal(tenantId) {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - W-2480 vehicle run fixture ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureVehicleRunFixture(tenantId);
+  console.log("  ✓ W-2480 vehicle run fixture: E2E-FIX driver with a vehicle + SCHEDULED run");
+}
+
 // W-2423: the second set of beta fixtures, local database only. The seed also runs against production, and these money and stock
 // rows are needed only by betas, which run on the local stack. Both gates print the same plan as `--print-target`.
 async function ensureBetaStateFixtures2IfLocal(tenantId) {
@@ -1383,6 +1526,134 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
   console.log(
     "  ✓ W-2423 fixtures: used credit, online card payment, posted freight, discounted sale",
   );
+}
+
+// W-1483 B2: two received purchase orders, each with ONE bill-backed ACTUAL freight charge that is NOT posted, so a BETA row can
+// Post one and Void the other from the PO page. Two orders (not two charges on one) because a row clicks Post or Void by name
+// and each order then shows exactly one. Create-only and found by poNumber, so a re-seed adds nothing; a charge a BETA run
+// posted stays posted until the next reset (undoing a post is a reversal, not a seed write). Amounts are cents(), like the
+// posted freight fixture; the bill carries no purchaseOrderId (the app refuses a goods bill there). Local DB only.
+// Own product (20 pieces on hand, average cost 2.00) with one PURCHASE movement per order for its received 10, referenced by
+// the PO number as the freight fixture does, so a post splits stock and cost of goods sold like a real received order and moves
+// no other fixture's average cost. A charge a run voided is re-created (the find ignores voided rows).
+const POST_CHARGE_PRODUCT = {
+  sku: "E2E-FIX-POSTCHG",
+  name: "E2E Fixture Post Charge Widget",
+  unit: "each",
+  pricePerUnit: cents(500),
+};
+const POST_CHARGE_FIXTURES = [
+  { poNumber: "E2E-FIX-PO-POSTCHG", billNumber: "E2E-FIX-BILL-POSTCHG", amountCents: 1000 },
+  { poNumber: "E2E-FIX-PO-VOIDCHG", billNumber: "E2E-FIX-BILL-VOIDCHG", amountCents: 500 },
+];
+
+async function ensureLandedPostFixtures(tenantId, fixtureProduct) {
+  const supplier = await prisma.supplier.findFirstOrThrow({
+    where: { tenantId, name: FIXTURE_SUPPLIER_NAME },
+  });
+  const product = await fixtureProduct(POST_CHARGE_PRODUCT, {
+    currentStock: "20.000",
+    averageCost: "2.0000",
+  });
+  let stockAfter = 0;
+  for (const f of POST_CHARGE_FIXTURES) {
+    const po = await prisma.purchaseOrder.upsert({
+      where: { tenantId_poNumber: { tenantId, poNumber: f.poNumber } },
+      create: {
+        tenantId,
+        poNumber: f.poNumber,
+        supplierId: supplier.id,
+        status: "RECEIVED",
+        sentAt: new Date(),
+        notes: "E2E fixture purchase order (received, freight charge not posted)",
+        totalAmount: cents(2000),
+        items: {
+          create: [
+            {
+              tenantId,
+              productId: product.id,
+              qtyOrdered: 10,
+              qtyReceived: 10,
+              unitCost: cents(200),
+              totalCost: cents(2000),
+            },
+          ],
+        },
+      },
+      update: {},
+      include: { items: true },
+    });
+    const bill = await prisma.vendorBill.upsert({
+      where: { tenantId_billNumber: { tenantId, billNumber: f.billNumber } },
+      create: {
+        tenantId,
+        billNumber: f.billNumber,
+        supplierId: supplier.id,
+        status: "RECEIVED",
+        billDate: new Date(),
+        receivedDate: new Date(),
+        subtotal: cents(f.amountCents),
+        totalOwed: cents(f.amountCents),
+        notes: `E2E fixture freight bill for ${f.poNumber}`,
+        items: {
+          create: [
+            {
+              tenantId,
+              description: "E2E Fixture Freight",
+              qty: 1,
+              unitCost: cents(f.amountCents),
+              lineTotal: cents(f.amountCents),
+            },
+          ],
+        },
+      },
+      update: {},
+    });
+    stockAfter += 10;
+    if (
+      !(await prisma.stockMovement.findFirst({
+        where: { tenantId, productId: product.id, type: "PURCHASE", reference: f.poNumber },
+      }))
+    ) {
+      await prisma.stockMovement.create({
+        data: {
+          tenantId,
+          productId: product.id,
+          type: "PURCHASE",
+          quantity: 10,
+          unitCost: "2.0000",
+          avgCostAfter: "2.0000",
+          stockAfter: `${stockAfter}.000`,
+          supplierId: supplier.id,
+          reference: f.poNumber,
+          notes: "E2E fixture purchase (post charge)",
+          effectiveAt: utcDaysAgo(3),
+        },
+      });
+    }
+    if (
+      !(await prisma.purchaseOrderCharge.findFirst({
+        where: { tenantId, poId: po.id, voidedAt: null },
+      }))
+    ) {
+      await prisma.purchaseOrderCharge.create({
+        data: {
+          tenantId,
+          poId: po.id,
+          vendorBillId: bill.id,
+          kind: "ACTUAL",
+          label: "Freight",
+          amount: cents(f.amountCents),
+          effectiveAt: new Date(),
+          allocations: {
+            create: [
+              { tenantId, purchaseOrderItemId: po.items[0].id, amount: cents(f.amountCents) },
+            ],
+          },
+        },
+      });
+    }
+  }
 }
 
 async function ensureCarrierTenantIfLocal() {
@@ -1803,6 +2074,9 @@ async function ensureBetaStateFixtures2(tenantId) {
     DISCOUNT_ORDER,
     DISCOUNT_INVOICE_NUMBER,
   );
+
+  // W-1483 B2: the unposted freight charges, on the same product writer as the fixtures above.
+  await ensureLandedPostFixtures(tenantId, fixtureProduct);
 }
 
 async function ensureUnitsFixture(tenantId) {

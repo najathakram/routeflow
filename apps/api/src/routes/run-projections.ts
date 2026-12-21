@@ -76,3 +76,14 @@ export async function withRunStopProjectionsForRunsPage<
   const withFlags = runs.map((r) => ({ ...r, stops: r.stops.map((st) => byId.get(st.id) ?? st) }));
   return withPayableInvoicesForRuns(db, await withDeliveredSoFarForRunsPage(db, withFlags));
 }
+
+/** W-2480: the driver fields the run list returns; the vehicle ones feed the routes page's vehicle badge. */
+export const RUN_LIST_DRIVER_SELECT = {
+  id: true,
+  contactName: true,
+  vehicleMake: true,
+  vehicleModel: true,
+  vehicleColour: true,
+  vehiclePlate: true,
+  user: { select: { username: true } },
+} as const;
