@@ -67,6 +67,7 @@
 - `apps/web/lib/api/payment-methods.ts`: `PAYMENT_METHODS_QUERY_KEY`, `usePaymentMethods()`
 - `apps/web/lib/api/payment-preview.ts`: `interface PaymentPreviewRequest`, `paymentPreviewKey(req)`, `usePaymentPreview(req, opts)`, `isPlanConflict(err)`, `useRedrawFromConflict()`, `allocationsOfPlan(plan)`
 - `apps/web/lib/api/payment-requests.ts`: `type PaymentRequestKind`, `type PaymentRequestStatus`, `interface AllocationPreviewLine`, `interface PaymentRequest`, `interface ApprovePaymentRequestResult`, `usePaymentRequests(status?)`, `useApprovePaymentRequest()`, `useRejectPaymentRequest()`
+- `apps/web/lib/api/payment-review.ts`: `usePaymentReview(category, params)`
 - `apps/web/lib/api/plan-flags.ts`: `interface PlanFlagState`, `usePlanFlag(key, opts?)`
 - `apps/web/lib/api/platform-billing-events.ts`: `interface RefundablePayment`, `interface ExistingStaffRefund`, `interface RefundableView`, `interface StaffRefundBody`, `interface BillingEventRow`, `utcDay(d)`, `getRefundable(tenantId)`, `recordStaffRefund(tenantId, body)`, `listBillingEvents(tenantId)`, `onBillingEventsChanged(tenantId, fn)`, `notifyBillingEventsChanged(tenantId)`
 - `apps/web/lib/api/platform-catchup.ts`: `interface CatchupStubLine`, `type CatchupPlanView`, `interface CatchupReportView`, `interface CatchupCheckoutResult`, `fetchCatchupPlan(tenantId)`, `openCatchupCheckout(tenantId, expectedStubCents)`, `isCatchupAmountChanged(err)`
