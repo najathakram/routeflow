@@ -184,7 +184,7 @@ function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>
         return { id: line.id, qty: 0, unitLabel: line.unitLabel, correctDelivered: true };
       entry.deliveredTo = 0;
     }
-  } else if (num(line.deliveredQty) > EPS) return { ...entry, billOnly: true }; // a delivered charge: nothing comes back
+  } else if (num(line.deliveredQty) > EPS) entry.deliveredTo = 0; // a delivered charge: no goods stay with the customer
   return entry;
 }
 
@@ -193,6 +193,7 @@ function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>
  *  - above the delivered figure: more left than recorded, so the delivered figure follows (`correctDelivered`);
  *  - a cut: KEPT bills less and moves nothing (`billOnly`), CAME_BACK returns the pieces (`correctDelivered`), no answer
  *    is no mark, which the engine refuses with today's 409;
+ *  - a cut of a charge (no product): no goods, so the delivered figure follows it down with no question;
  *  - anything else (a price, or a raise back within what left): it bills only.
  */
 function changedLine(
@@ -210,7 +211,8 @@ function changedLine(
     const answer = answers.get(line.id);
     if (answer === "KEPT") entry.billOnly = true;
     else if (answer === "CAME_BACK") entry.correctDelivered = true;
-  } else entry.billOnly = true;
+  } else if (line.productId === null && next < num(row.qty) - EPS) entry.correctDelivered = true;
+  else entry.billOnly = true;
   return entry;
 }
 

@@ -25,6 +25,7 @@ jest.mock("../../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
+import { deliveredNotBilledQty } from "@routeflow/pricing";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { BookkeepingService } from "../../bookkeeping/bookkeeping.service";
 import { IdempotencyService } from "../../common/idempotency.service";
@@ -86,7 +87,7 @@ describeDb("W-2606: the life of a charge on an issued invoice, real Postgres", (
   }, 120_000);
 
   /** A tenant with the switch on, one product (100 on hand, cost $3) and the issued sale with its charge. */
-  async function sell() {
+  async function sell(chargeQty = 1) {
     const { prisma } = h;
     tenantSeq += 1;
     const slug = assertTestTenant(`qa-w2606-${RUN}-${tenantSeq}`, "charge-line-life.db.spec.ts");
@@ -135,7 +136,7 @@ describeDb("W-2606: the life of a charge on an issued invoice, real Postgres", (
           customerId: customer.id,
           items: [
             { productId: product.id, qty: 2 },
-            { name: "Delivery", unitPrice: 15, qty: 1 },
+            { name: "Delivery", unitPrice: 15, qty: chargeQty },
           ],
           deliveredNow: true,
         },
@@ -193,6 +194,22 @@ describeDb("W-2606: the life of a charge on an issued invoice, real Postgres", (
         ),
       );
     };
+    /** The charge's own order line, and what the order page flags on it ("handed over, not billed"). */
+    const orderCharge = async () => {
+      const order = await prisma.order.findFirstOrThrow({
+        where: { tenantId },
+        include: { lineItems: true },
+      });
+      const line = order.lineItems.find((l) => l.productId === null)!;
+      const qty = Number(line.qty);
+      const delivered = Number(line.deliveredQty);
+      const billed = Number((await chargeRow())?.qty ?? 0);
+      return {
+        qty,
+        delivered,
+        notBilled: deliveredNotBilledQty(order.status, qty, delivered, billed),
+      };
+    };
     const productLine = async () =>
       (await invoice()).items.find((r) => r.productId === product.id)!;
 
@@ -206,6 +223,7 @@ describeDb("W-2606: the life of a charge on an issued invoice, real Postgres", (
       invoice,
       money,
       chargeRow,
+      orderCharge,
       productLine,
       newStock,
       onHand,
@@ -254,8 +272,17 @@ describeDb("W-2606: the life of a charge on an issued invoice, real Postgres", (
     await s.edit((row) => (row.productId ? row : null));
     expect(await s.money()).toEqual({ subtotal: 20, tax: 1.6, total: 21.6 });
     expect(await s.chargeRow()).toBeUndefined();
+    expect(await s.orderCharge()).toEqual({ qty: 0, delivered: 0, notBilled: 0 });
     expect(await s.newStock()).toEqual([]);
     expect(await s.onHand()).toBe(98);
+  }, 120_000);
+
+  it("a cut from 3 to 1 takes the order line's delivered figure down with it", async () => {
+    const s = await sell(3);
+    await s.edit((row) => (row.productId ? row : { ...row, qty: 1 }));
+    expect(await s.money()).toEqual({ subtotal: 35, tax: 2.8, total: 37.8 });
+    expect(await s.orderCharge()).toEqual({ qty: 1, delivered: 1, notBilled: 0 });
+    expect(await s.newStock()).toEqual([]);
   }, 120_000);
 
   it("Void sale asks only about the product, then voids with that one answer", async () => {

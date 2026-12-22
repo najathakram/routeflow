@@ -1550,6 +1550,12 @@ export default function NewInvoicePage() {
       setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
       const said = [movedCopy, currentDraftId && FEE_DRAFT_KEPT_COPY].filter(Boolean).join(" ");
       if (said) toast({ title: said, variant: "info", duration: LONG_TOAST_MS });
+    } else {
+      // the sale's untouched blank row would refuse the save beside a real line
+      const real = items.filter(
+        (it) => it.productId || it.description.trim() || Number(it.unitPrice) > 0 || it.charge,
+      );
+      if (real.length) setItems(real);
     }
     setBasis(next);
     focusSkipTargetNextFrame(); // F01: the customer search, never BODY
@@ -2110,6 +2116,7 @@ export default function NewInvoicePage() {
                               updateItem(item.key, {
                                 description: desc,
                                 productId: pid || undefined,
+                                ...(pid ? { charge: undefined } : {}),
                                 unitPrice: effectivePrice,
                                 pricing,
                                 overrideReason: undefined,
@@ -2477,7 +2484,7 @@ export default function NewInvoicePage() {
                     priceEditAllowed && (
                       <button
                         type="button"
-                        onClick={() => addItem({ charge: true })}
+                        onClick={() => addItem({ charge: true, taxable: true })}
                         className="flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy transition-colors"
                       >
                         <Pencil className="h-4 w-4" />
@@ -2625,6 +2632,7 @@ export default function NewInvoicePage() {
                       ...item,
                       description: displayProductName(product),
                       productId: product.id,
+                      charge: undefined,
                       unitPrice: parseFloat(product.pricePerUnit) || 0,
                       unitsPerBox: upb,
                       boxes: upb ? 1 : undefined,
