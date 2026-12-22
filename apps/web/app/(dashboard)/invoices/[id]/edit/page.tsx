@@ -1350,6 +1350,7 @@ export default function EditInvoicePage() {
       setNotice(hasUnitLine(fresh.items) ? DRAFT_NOT_SAVED : BACK_TO_DRAFT);
     else if (!isSentSale(fresh)) setNotice(NOT_EDITABLE);
     else {
+      reviewNext.current = true;
       setReviewAgain(true);
       if (outcome.kind === "changed") {
         const cuts = review?.preview.saleEdit?.shippedCuts ?? [];

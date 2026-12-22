@@ -236,6 +236,21 @@ it("a refused save then a 502 check keeps what changed, and the next press revie
   expect(apiClient.patch).toHaveBeenCalledTimes(1);
 });
 
+it("a failed check that took in a colleague's change makes the next press review", async () => {
+  mockRealPreview = true;
+  mockInvoice = invoice(delivered);
+  mockRead = { ...mockFresh, ...delivered };
+  (apiClient.post as jest.Mock)
+    .mockRejectedValueOnce(refusal(502, {}))
+    .mockRejectedValueOnce(refusal(502, {}))
+    .mockResolvedValue(quietAnswer);
+  const user = await open("5")();
+  expect(await screen.findByText(new RegExp(NOT_SAVED))).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  expect(await screen.findByRole("heading", { name: "What changes" })).toBeInTheDocument();
+  expect(apiClient.patch).not.toHaveBeenCalled();
+});
+
 it("after a save with no reply, a failed check never says nothing was saved", async () => {
   mockRealPreview = true;
   mockInvoice = mockRead = invoice(delivered);
