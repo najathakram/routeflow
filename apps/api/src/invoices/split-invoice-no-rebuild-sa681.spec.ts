@@ -26,6 +26,7 @@ jest.mock("../storage/compress.util", () => ({
   compressDocument: jest.fn(),
 }));
 
+import { isFullyBilled } from "../orders/merge-idempotency";
 import { ConflictException, Logger } from "@nestjs/common";
 import { InvoicesService } from "./invoices.service";
 import { createMockPrisma } from "../testing/prisma-mock";
@@ -311,6 +312,12 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
   });
 
   // W-2667: drafts made by hand for part of a fully billed order follow an edit of it, as after delivery.
+  it("W-2667 a struck-off line's old count does not make an order look fully billed", () => {
+    const struck = { qty: 0, invoicedQty: 3 };
+    expect(isFullyBilled([struck, { qty: 2, invoicedQty: 0 }])).toBe(false);
+    expect(isFullyBilled([struck, { qty: 2, invoicedQty: 2 }])).toBe(true);
+  });
+
   describe("part drafts made by hand follow the order (W-2667)", () => {
     const item = (id: string, qty: number, unitPrice: number, productId = `p-${id}`) =>
       fakeOrderLine({
@@ -458,6 +465,15 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
 
     it("rows that lost their link are not rebuilt, and the draft is named", async () => {
       for (const row of db.invoiceItems) row.orderItemId = null;
+      setOrder();
+      await untouched(async () => expect(await reconcile()).toBe("partials"));
+      expect((await sync()).invoiceOutOfStep?.invoiceId).toBe(invoice(0).id);
+    });
+
+    it("drafts left with no linked row are not rebuilt: their rows are not hand fees", async () => {
+      for (const row of db.invoiceItems) Object.assign(row, { orderItemId: null, productId: null });
+      db.orderItems.length = 0; // a full-list save: the custom lines are gone, one product replaces them
+      db.orderItems.push({ orderId: "ord-1", ...item("p", 1, 30), invoicedQty: 0 });
       setOrder();
       await untouched(async () => expect(await reconcile()).toBe("partials"));
       expect((await sync()).invoiceOutOfStep?.invoiceId).toBe(invoice(0).id);

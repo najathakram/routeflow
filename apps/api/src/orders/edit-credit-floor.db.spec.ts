@@ -1845,6 +1845,60 @@ describeDb(
       120_000,
     );
 
+    // W-2667: the writer relinks equal rows only, so a lowered line is refused before anything is written
+    it.each(["CUSTOMER", "DRIVER"] as const)(
+      "W-2667 switch on before delivery: a %s list with a lowered line saves nothing",
+      async (role) => {
+        const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "none" });
+        invoiceSwitch = "on";
+        if (role === "CUSTOMER")
+          await prisma.order.update({ where: { id: s.order.id }, data: { status: "PENDING" } });
+        const got = await wholeList(s, await as(s, role), [
+          [s.pA.id, 10],
+          [s.pB.id, 8],
+        ]);
+        expect(got).toMatchObject({ status: 409, body: { code: "ORDER_INVOICES_NEED_REVIEW" } });
+        const lines = await prisma.orderItem.findMany({
+          where: { orderId: s.order.id, status: { not: "CANCELLED" } },
+        });
+        expect(lines.map((l) => Number(l.qty))).toEqual([10, 10]);
+        expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(200);
+      },
+      120_000,
+    );
+
+    it.each([
+      [0, "full", "saves 205.00", 205],
+      [30, "full", "is refused", 220],
+      [30, "one-line", "is refused", 220],
+      [210, "full", "is refused", 220],
+    ] as const)(
+      "W-2667 switch on: fee 20 to 5 beside an untied %s memo, %s list, %s",
+      async (memo, list, _outcome, total) => {
+        const credit = memo ? "uncited" : "none";
+        const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit });
+        if (memo) await creditIs(s, memo);
+        invoiceSwitch = "on";
+        await money(s, { shippingFee: 20, total: 220 });
+        const items = [
+          { productId: s.pA.id, qty: 10 },
+          { productId: s.pB.id, qty: 10 },
+        ];
+        const got = await saveOrder(s, {
+          ...(list === "full" ? { replaceAll: true, items } : {}),
+          shippingFee: 5,
+        });
+        if (total === 205) expect(got).toBe("resolved");
+        else
+          expect(got).toMatchObject({
+            status: 409,
+            body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT },
+          });
+        expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(total);
+      },
+      120_000,
+    );
+
     it("REG-W2611 draft: a products memo holds its line, a boxed line returned in part included", async () => {
       const t = await tenant();
       await prisma.product.update({ where: { id: t.pB.id }, data: { unitsPerBox: 12 } });

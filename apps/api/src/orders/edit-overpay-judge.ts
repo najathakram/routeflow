@@ -19,6 +19,7 @@ import {
 import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoice-order-match";
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
+import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { partDraftsFollow } from "../invoices/split-draft-reconcile";
@@ -401,6 +402,12 @@ async function judgeTail(
     edit.sale === true ||
     edit.hasCorrectEntry === true ||
     (billedBefore && (await partDraftsFollow(tx, orderId))); // W-2667: the floors see the drafts' rebuild
+  // W-2667: with the switch on every invoice is restated, and the writer relinks exact pairs first
+  // (resyncOrderInvoicesForEdit). Relink here too, under the same locks, or the judges plan nothing.
+  if (edit.invoiceLed && !edit.postDeliveryEdit) {
+    await withOrderBillingLock(tx, deps.tenantId, orderId);
+    await relinkExactPairs(tx, orderId);
+  }
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the

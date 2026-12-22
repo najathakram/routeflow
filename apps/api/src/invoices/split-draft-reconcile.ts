@@ -152,6 +152,8 @@ async function allOpenDrafts(db: any, orderId: string): Promise<boolean> {
   return invoices.length > 1 && invoices.every(isOpenOrderDraft);
 }
 
+const isLinked = (row: { orderItemId?: string | null }) => !!row.orderItemId;
+
 /** The after-delivery partition of hand-split drafts; NULL when it isn't clean (a line on two drafts, an unlinked row). */
 async function handSplitPlan(
   deps: Pick<SplitReconcileDeps, "groupOrderLinesForInvoicing">,
@@ -159,7 +161,8 @@ async function handSplitPlan(
   db: any,
 ) {
   const plan = await loadResyncInputs(db, orderId);
-  if (!plan) return null;
+  // a draft with no linked row (a full-list save dropped them) would have its rows kept as hand-added fees
+  if (!plan || !plan.pairs.every((p) => p.draft.items.some(isLinked))) return null;
   const groups = await deps.groupOrderLinesForInvoicing(
     plan.order.lineItems.map((li: any) => ({ li, remainingQty: 1 })),
     db,
@@ -218,5 +221,5 @@ export async function staleDraftOf(
     const over = billed.get(it.orderItemId)! - Number(line.qty);
     return over > QTY_EPSILON || (billedBefore && over < -QTY_EPSILON);
   };
-  return invoices.find((i: any) => i.items.some(stale))?.id ?? null;
+  return invoices.find((i: any) => !i.items.some(isLinked) || i.items.some(stale))?.id ?? null;
 }

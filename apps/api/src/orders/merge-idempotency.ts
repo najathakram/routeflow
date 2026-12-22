@@ -112,9 +112,11 @@ export function shouldSkipInPlaceResync(
 export function isFullyBilled(
   lines: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>,
 ): boolean {
-  return (
-    lines.some((li) => Number(li.invoicedQty ?? 0) > QTY_EPSILON) && !shouldSkipInPlaceResync(lines)
+  // a struck-off line (no quantity) keeps its old count: it says nothing about what is billed now
+  const billed = lines.some(
+    (li) => Number(li.qty ?? 0) > QTY_EPSILON && Number(li.invoicedQty ?? 0) > QTY_EPSILON,
   );
+  return billed && !shouldSkipInPlaceResync(lines);
 }
 
 /** What the extracted replay lookup needs from OrdersService: its prisma client and logger. */

@@ -1685,6 +1685,23 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(saved.invoiceOutOfStep).toEqual(notice(s));
   }, 90_000);
 
+  it("W-2667 custom rows replaced by a product in a full list: the save is refused, both drafts stay", async () => {
+    const s = await seed({ partials: true });
+    const prisma: any = h.prisma;
+    for (const [i, name] of ["X", "Y"].entries()) {
+      const custom = { productId: null };
+      await prisma.invoiceItem.updateMany({
+        where: { orderItemId: s.items[i].id },
+        data: { ...custom, description: name },
+      });
+      await prisma.orderItem.update({ where: { id: s.items[i].id }, data: { ...custom, name } });
+    }
+    await expect(fullList(s, [{ productId: s.pC.id, qty: 10 }])).rejects.toMatchObject({
+      response: { code: "ORDER_EDIT_EMPTIES_ONE_INVOICE" },
+    });
+    expect(await totals(s)).toEqual([50, 20]);
+  }, 90_000);
+
   it("W-2667 a full-list save that lowers the shipping fee leaves both drafts, with the notice", async () => {
     const s = await seed({ partials: true });
     const prisma: any = h.prisma;
