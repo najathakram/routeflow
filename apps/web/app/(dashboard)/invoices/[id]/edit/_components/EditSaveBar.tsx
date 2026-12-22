@@ -6,7 +6,7 @@ import { useShellLeft } from "@/lib/use-shell-left";
 export interface EditSaveBarProps {
   /** Already-formatted running total (the page's `fmt.format(total)`). */
   totalLabel: string;
-  /** "Save changes" on a draft, "Review changes" on an issued invoice. */
+  /** "Save changes" where the press can store (a draft, a sent sale), else "Review changes". */
   primaryLabel: string;
   onPrimary: () => void;
   primaryLoading: boolean;

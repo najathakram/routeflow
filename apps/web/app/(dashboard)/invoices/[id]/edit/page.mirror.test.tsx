@@ -479,12 +479,12 @@ describe("pending mirror: lines editable", () => {
     },
   );
 
-  it("any other code keeps our own words", async () => {
+  it("any other code is told once, by the app-wide toast", async () => {
     previewMutate.mockImplementation((_d, o) => o.onError(refusal("SOMETHING_ELSE")));
     renderWithProviders(<EditInvoicePage />);
     await setQty("4");
     await press("Save changes");
-    expect(toast.mock.calls.at(-1)![0].description).not.toMatch(/server says/i);
+    expect(toast).not.toHaveBeenCalled(); // the page adds nothing to the app's own message
     expect(isIssuedEditLocalRefusal(refusal("SOMETHING_ELSE"))).toBe(false);
   });
 });
@@ -542,6 +542,32 @@ describe("saved draft (W-2672): the hidden order is a draft too", () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith("/invoices/inv-1"));
   });
 
+  // #5865 words an issued save ("Saved.", credit moved, stock, Undo); a draft keeps one plain sentence
+  it("a lowered line saves at once; the answer's credit and status add no words and no Undo", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("2");
+    await press("Save changes");
+
+    expect(previewMutate).not.toHaveBeenCalled();
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    act(() =>
+      updateMutate.mock.calls[0][1].onSuccess({
+        status: "DRAFT",
+        orderRevisionNumber: 8,
+        invoicesRestated: [{ invoiceNumber: "INV-x", creditReturned: 5, balanceDue: 0 }],
+      }),
+    );
+    expect(toast.mock.calls).toEqual([
+      [
+        {
+          title: "Invoice updated",
+          description: "Draft invoice has been saved.",
+          variant: "success",
+        },
+      ],
+    ]);
+  });
+
   it("issued meanwhile: the stale notice with Reload, no toast", async () => {
     renderWithProviders(<EditInvoicePage />);
     await setQty("4");
@@ -551,12 +577,12 @@ describe("saved draft (W-2672): the hidden order is a draft too", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it("issued by someone else while open: Review changes shows Reload and saves nothing", async () => {
+  it("issued by someone else while open: the press shows Reload and saves nothing", async () => {
     const { rerender } = renderWithProviders(<EditInvoicePage />);
     mockInvoice = draft({ status: "SENT", issuedEditOn: true, editAction: "EDIT" });
     rerender(<EditInvoicePage />);
     await setQty("4");
-    await press("Review changes");
+    await press("Save changes"); // a sent sale saves quietly (W-2602): the one press that could store
 
     expect(screen.getByTestId("invoice-stale-notice")).toBeInTheDocument();
     expect(updateMutate).not.toHaveBeenCalled();

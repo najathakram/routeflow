@@ -73,10 +73,10 @@ export function useMoneyTabRefund(a: {
 }
 
 /** The refund sheet's open row, and focus back on the button that opened it when it closes (Escape and Cancel included). */
-export function useRefundSheetState() {
-  const [row, setRow] = React.useState<AdvancePaymentHistoryRow | null>(null);
+export function useRefundSheetState<T = AdvancePaymentHistoryRow>() {
+  const [row, setRow] = React.useState<T | null>(null);
   const opener = React.useRef<Element | null>(null);
-  const open = React.useCallback((r: AdvancePaymentHistoryRow) => {
+  const open = React.useCallback((r: T) => {
     opener.current = document.activeElement;
     setRow(r);
   }, []);

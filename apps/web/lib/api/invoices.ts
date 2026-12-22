@@ -139,6 +139,8 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   discount?: number;
   originalPrice?: number | null;
   priceType?: PriceType;
+  /** Why staff changed the price. Staff reads only. */
+  overrideReason?: string | null;
   taxRate?: number;
   subtotal?: number;
   /** Regulated category snapshot (set at invoice creation) — drives credit-note ledger reversal. */
