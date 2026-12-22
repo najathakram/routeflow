@@ -146,6 +146,8 @@ const ADVANCE_READERS: Record<string, string> = {
   "invoices/payment-list-query.ts": "OFFERS: the Payments tile, via filterAvailableAdvances",
   "invoices/payment-receipt-group.ts": "receipt kept-credit line, via loadAdvanceSpendability",
   "invoices/payment-ref-dedupe.ts": "duplicate-reference check, not a balance",
+  "orders/order-delete-invoices.ts":
+    "W-2588: does a payment here back open credit (order delete guard); reads no balance",
   "payment-requests/connect-charge-review.service.ts": "charge review, not an offer of credit",
   "payment-review/payment-match.ts":
     "W-1491 P3 OFFERS: the bulk match preview, via filterAvailableAdvances; the apply goes through the customer door",
