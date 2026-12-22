@@ -28,7 +28,7 @@ import {
 import { sentPieces, uncarriedFigures } from "../order-carriable";
 import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
-import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
+import { isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import {
   SaleEditDryRun,
   type SaleEditDryRunFigures,
@@ -354,7 +354,6 @@ async function readSaleEdit(
   if (!dto.items || sameLines(stored, dto.items)) return { header, lineEdit: null };
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
-  assertNoWrittenOffSibling(live); // plan-w1504: a written-off sibling closes the whole sale
   // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor.
   const plan = await loadResyncInputs(db, orderId);
   if (!plan || shouldSkipInPlaceResync(plan.order.lineItems))

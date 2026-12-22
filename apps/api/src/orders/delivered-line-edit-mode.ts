@@ -29,7 +29,7 @@ import { isDeliveredLine, isLiveDeliveredLine } from "./delivered-line-lock";
  *  4 DELIVERED: REOPEN_FIRST (CORRECTABLE when invoice-led, IF-1S); any status but CONFIRMED / PARTIALLY_DELIVERED: STATUS
  *  5 the order's stop is not COMPLETED: ON_RUN
  *  6 a driver / stop row on the line, a COMPLETED stop, or any run link on the order (routeRunId): ROUTE (SA-1533 M-3)
- *  7 a live return: RETURN   8 partly invoiced: SPLIT_BILL   9 a linked invoice WRITTEN_OFF: WRITTEN_OFF
+ *  7 a live return (invoice-led: only one not tied to a line): RETURN   8 partly invoiced: SPLIT_BILL   9 a linked invoice WRITTEN_OFF: WRITTEN_OFF
  *  10 bills-at-shipment order with the carrier: SHIPMENT_BILLED   11 otherwise CORRECT (OFFICE if the line has rows, else NONE).
  * A line with zero rows on an order that never was on a run is CORRECT NONE (A2 NEW-M2); on a run order case 6 locks it.
  */
@@ -87,7 +87,7 @@ export interface DeliveredLineFacts {
   routeLineIds: ReadonlySet<string>;
   /** Lines with a qualifying evidence row written by the office (no stop, no driver). */
   officeLineIds: ReadonlySet<string>;
-  /** `liveReturnWhere([order]).count > 0` (SA-1101 A-6, the one predicate). */
+  /** `holdingReturn`: any live return; on invoice-led only one not tied to a line of this sale (W-2601). */
   liveReturn: boolean;
   /** `shouldSkipInPlaceResync(held)`: some lines billed, not all. */
   partlyInvoiced: boolean;
