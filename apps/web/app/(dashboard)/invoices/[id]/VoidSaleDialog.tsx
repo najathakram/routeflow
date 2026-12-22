@@ -26,11 +26,13 @@ const GENERIC_COPY = "Couldn't void this sale. Try again.";
 export function VoidSaleDialog({
   open,
   invoice,
+  invoiceFirst = false,
   onClose,
   onVoided,
 }: {
   open: boolean;
   invoice: Pick<Invoice, "id" | "invoiceNumber" | "items">;
+  invoiceFirst?: boolean;
   onClose: () => void;
   onVoided: () => void;
 }) {
@@ -141,8 +143,8 @@ export function VoidSaleDialog({
     >
       <form id="void-sale-form" className="space-y-3 text-sm" onSubmit={submit} noValidate>
         <p>
-          This cancels the order and voids invoice {invoice.invoiceNumber} in one step. You
-          can&apos;t undo this.
+          This cancels the {invoiceFirst ? "sale" : "order"} and voids invoice{" "}
+          {invoice.invoiceNumber} in one step. You can&apos;t undo this.
         </p>
         {asked.length > 0 ? (
           <fieldset className="space-y-3">
@@ -203,6 +205,8 @@ export function VoidSaleDialog({
 export function useVoidSaleMenu(
   invoice:
     Pick<Invoice, "id" | "invoiceNumber" | "items" | "voidSaleOffered" | "order"> | undefined,
+  invoiceFirst = false,
+  after?: () => void,
 ) {
   const [open, setOpen] = React.useState(false);
   const { readOnly } = useReadOnlyGate();
@@ -220,14 +224,16 @@ export function useVoidSaleMenu(
     <VoidSaleDialog
       open={open}
       invoice={invoice}
+      invoiceFirst={invoiceFirst}
       onClose={() => setOpen(false)}
       onVoided={() => {
         setOpen(false);
         toast({
           title: "Sale voided",
-          description: `Invoice ${invoice.invoiceNumber} is void and its order is cancelled.`,
+          description: `Invoice ${invoice.invoiceNumber} is void${invoiceFirst ? "." : " and its order is cancelled."}`,
           variant: "info",
         });
+        after?.();
       }}
     />
   ) : null;
