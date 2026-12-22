@@ -455,3 +455,30 @@ describe("summarizeByFamily", () => {
     expect(out.reduce((s, r) => s + r.lines, 0)).toBe(summarizeLineCounts(lines).lines);
   });
 });
+
+// R-4419: a part Case (SA-178) is stored boxes=cases, pieces=loose, unitLabel "Case".
+describe("a part-Case line keeps its loose pieces", () => {
+  const part = (boxes: number, pieces: number): CountableLine => ({
+    qty: boxes * 12 + pieces,
+    boxes,
+    pieces,
+    unitsPerBox: 12,
+    unitLabel: "Case",
+  });
+  const single4: CountableLine = { qty: 4, unit: "each" };
+  const fam = { key: "f", name: "Acme Pod" };
+
+  it.each([
+    ["1 Case + 5 pcs beside 2 Cases", [part(1, 5), part(2, 0)], "3 cases · 5 pcs"],
+    ["5 pcs beside 2 Cases", [part(0, 5), part(2, 0)], "2 cases · 5 pcs"],
+    ["5 pcs beside 4 singles", [part(0, 5), single4], "9 pcs"],
+    ["5 pcs and 3 pcs", [part(0, 5), part(0, 3)], "8 pcs"],
+  ])("Total by product: %s", (_name, lines, want) => {
+    expect(summarizeByFamily(lines, () => fam).map((r) => r.headline)).toEqual([want]);
+  });
+
+  it("the Items words say the same, and loose pieces are never also read as Cases", () => {
+    expect(formatInvoiceLineCounts([part(1, 5), part(2, 0)])).toBe("2 lines · 3 cases · 5 pcs");
+    expect(formatInvoiceLineCounts([part(0, 12)])).toBe("1 line · 12 pcs");
+  });
+});
