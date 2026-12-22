@@ -9,21 +9,21 @@ export function needsHeavySlot(env = process.env) {
 }
 
 /**
- * The ratchet's own-slot path: wait for the free-RAM floor while holding nothing, THEN take the slot and run the child.
- * Taking the slot first and waiting for RAM inside it starved every queued job (Mac 12-02). Returns the exit code;
- * a RAM failure logs its reason and takes no slot.
+ * The ratchet's own-slot path: wait (for another check's lock and the free-RAM floor) while holding nothing, THEN take the
+ * slot and run the child. Waiting inside the slot starved every queued job (Mac 12-02). Returns the exit code;
+ * a failed wait logs its reason and takes no slot.
  */
 export async function runInOwnSlot({
   env = process.env,
-  waitForRam,
+  waitBeforeSlot,
   withSlot,
   runChild,
   log = (line) => console.error(line),
 }) {
-  const ram = await waitForRam({ env });
-  if (!ram.ok) {
-    log(ram.reason);
-    return ram.code;
+  const ready = await waitBeforeSlot({ env });
+  if (!ready.ok) {
+    log(ready.reason);
+    return ready.code;
   }
   return withSlot({ label: RATCHET_SLOT_LABEL }, runChild);
 }

@@ -11,10 +11,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  enterApiTypecheckGate,
-  waitForRamBeforeSlot,
-} from "../../../scripts/lib/api-typecheck-gate.mjs";
+import { enterApiTypecheckGate, waitBeforeSlot } from "../../../scripts/lib/api-typecheck-gate.mjs";
 import { spawnAsync, withHeavySlot } from "../../../scripts/lib/heavy-slot.mjs";
 import {
   HEAP_MB,
@@ -42,10 +39,11 @@ if (!["check", "--lower-baseline", "--init-baseline"].includes(mode)) {
 // Queue behind the machine-wide heavy slot (a 12 GB heap peaks outside it otherwise). Not in CI, not with RF_HEAVY_SLOT=off, and not
 // when a holder (the pre-push verify) already exports RF_HEAVY_SLOT_TOKEN: then this process just runs. Otherwise re-run this same
 // script inside the slot; the child inherits the token, so it takes the plain path below.
-// The RAM floor is waited for BEFORE the slot is taken, holding nothing (Mac 12-02: a RAM wait inside the slot starved 7 jobs).
+// Another check's lock and the RAM floor are waited for BEFORE the slot is taken, holding nothing (Mac 12-02: a RAM wait inside
+// the slot starved 7 jobs; W-2633: three of four slots held checks that only waited for the lock).
 if (needsHeavySlot(process.env)) {
   const code = await runInOwnSlot({
-    waitForRam: waitForRamBeforeSlot,
+    waitBeforeSlot,
     withSlot: withHeavySlot,
     runChild: async () => {
       const r = await spawnAsync(process.execPath, [

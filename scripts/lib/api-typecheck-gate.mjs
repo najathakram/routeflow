@@ -18,8 +18,10 @@
 // exit 75; it never skips.
 // The RAM wait in step 2 is bounded on its own: RF_API_TYPECHECK_RAM_WAIT_MIN (default 10). The gate runs inside a heavy slot, so an
 // unbounded RAM wait held the slot and starved every queued job (Mac 12-02: 39 min, 4.4 GB free under a 6.4 GB floor, 7 jobs
-// queued, 2 pushes). Past the bound it FAILS loud with exit 75. A ratchet that takes its own slot first waits for RAM with
-// waitForRamBeforeSlot (holding nothing, up to the max wait), so the in-slot bound only catches a race.
+// queued, 2 pushes). Past the bound it FAILS loud with exit 75. A ratchet that takes its own slot first runs
+// waitBeforeSlot: holding nothing, it waits until no live process holds the step 1 lock (never taking it: a verify that
+// holds a slot could then wait on a lock whose holder waits for a slot), then for the RAM floor, both up to the max wait
+// (W-2633, 12-22: three of four slots held checks that only waited). Steps 1 and 2 in the slot then only catch a race.
 import os from "node:os";
 import path from "node:path";
 import {
@@ -30,7 +32,7 @@ import {
   gbText as gb,
   limitsPathFor,
 } from "./machine-limits.mjs";
-import { acquireLock, ownerPath, releaseLock } from "./mkdir-lock.mjs";
+import { acquireLock, ownerPath, pidAlive, releaseLock } from "./mkdir-lock.mjs";
 import { readFileSync } from "node:fs";
 
 export const LOCK_NAME = "api-typecheck.lock";
@@ -134,11 +136,13 @@ async function waitForFloor({
 }
 
 /**
- * Before a heavy slot is taken (apps/api/scripts/check-types-ratchet.mjs, outside any slot): wait for the RAM floor while
- * holding nothing, up to the gate's max wait. Resolves { ok: true } (also when the gate does not apply) or the exit-75 failure.
+ * Before a heavy slot is taken (apps/api/scripts/check-types-ratchet.mjs, outside any slot): wait while holding nothing
+ * for the lock to have no live holder, then for the RAM floor, up to the gate's max wait. Resolves { ok: true } (also
+ * when the gate does not apply) or the exit-75 failure.
  */
-export async function waitForRamBeforeSlot({
+export async function waitBeforeSlot({
   env = process.env,
+  dir = locksDir(env),
   now = Date.now,
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = (line) => console.error(line),
@@ -150,10 +154,23 @@ export async function waitForRamBeforeSlot({
   if (!needsGate(env)) return { ok: true };
   const { bytes: floor, source: floorSource } = floorInfo();
   const start = now();
+  const deadline = start + maxWaitMs(env);
+  const lockPath = path.join(dir, LOCK_NAME);
+  const waited = () => Math.round((now() - start) / 1000);
+  let lastLine = -Infinity;
+  // A dead holder or an earlier boot's is not waited for: the gate in the slot breaks that lock.
+  for (let o; (o = readOwner(lockPath)) && pidAlive(o.pid, o.bootAt);) {
+    if (now() >= deadline) return lockTimedOut(waited(), "the API type-check lock");
+    if (now() - lastLine >= waitLineMs) {
+      log(lockWaitLine(o, waited(), lockPath, " before taking a heavy slot"));
+      lastLine = now();
+    }
+    await sleep(pollMs);
+  }
   return waitForFloor({
     floor,
     floorSource,
-    deadline: start + maxWaitMs(env),
+    deadline,
     start,
     now,
     sleep,
@@ -173,6 +190,19 @@ function readOwner(lockPath) {
     return null;
   }
 }
+
+const lockWaitLine = (o, waitedS, lockPath, what = "") => {
+  const who = o?.pid
+    ? `pid ${o.pid}, started ${new Date(o.at).toISOString()}`
+    : "a holder with no owner stamp yet";
+  return `api-typecheck: waiting for the API type check already running (${who})${what}; one runs at a time per machine. Waited ${waitedS} s. Lock: ${lockPath}`;
+};
+
+const lockTimedOut = (waitedS, what) => ({
+  ok: false,
+  code: GATE_TIMEOUT_EXIT_CODE,
+  reason: `api-typecheck: gave up after ${waitedS} s waiting for ${what}; the type check did NOT run (exit ${GATE_TIMEOUT_EXIT_CODE}).`,
+});
 
 /** One attempt at the lock (breaking a dead holder's); true when this process now holds it. */
 function tryLockOnce(lockPath) {
@@ -221,22 +251,11 @@ export async function enterApiTypecheckGate({
   let lastLine = -Infinity;
   const due = () => now() - lastLine >= waitLineMs;
   const waited = () => Math.round((now() - start) / 1000);
-  const timedOut = (what) => ({
-    ok: false,
-    code: GATE_TIMEOUT_EXIT_CODE,
-    reason: `api-typecheck: gave up after ${waited()} s waiting for ${what}; the type check did NOT run (exit ${GATE_TIMEOUT_EXIT_CODE}).`,
-  });
 
   while (!tryLock(lockPath)) {
-    if (now() >= deadline) return timedOut("the API type-check lock");
+    if (now() >= deadline) return lockTimedOut(waited(), "the API type-check lock");
     if (due()) {
-      const o = readOwner(lockPath);
-      const who = o?.pid
-        ? `pid ${o.pid}, started ${new Date(o.at).toISOString()}`
-        : "a holder with no owner stamp yet";
-      log(
-        `api-typecheck: waiting for the API type check already running (${who}); one runs at a time per machine. Waited ${waited()} s. Lock: ${lockPath}`,
-      );
+      log(lockWaitLine(readOwner(lockPath), waited(), lockPath));
       lastLine = now();
     }
     await sleep(pollMs);

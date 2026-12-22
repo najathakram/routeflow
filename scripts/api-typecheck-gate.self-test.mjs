@@ -29,7 +29,7 @@ import {
   freeFloor,
   needsGate,
   ramWaitMs,
-  waitForRamBeforeSlot,
+  waitBeforeSlot,
 } from "./lib/api-typecheck-gate.mjs";
 import { withHeavySlot } from "./lib/heavy-slot.mjs";
 import { bootStamp, ownerPath } from "./lib/mkdir-lock.mjs";
@@ -490,10 +490,11 @@ test("inside a held heavy slot, a below-floor type check times out and a queued 
   assert.deepEqual(order, ["gate-returned", "second-ran"]);
 });
 
-test("waitForRamBeforeSlot: holds nothing, waits up to the max wait, then fails loud; skips in CI or with the gate off", async () => {
+test("waitBeforeSlot: holds nothing, waits up to the max wait, then fails loud; skips in CI or with the gate off", async () => {
   for (const env of [{ CI: "1" }, { RF_API_TYPECHECK_GATE: "off" }]) {
-    const r = await waitForRamBeforeSlot({
+    const r = await waitBeforeSlot({
       env,
+      dir: tmp(),
       ...clock(),
       log: () => {},
       free: () => GB,
@@ -503,8 +504,9 @@ test("waitForRamBeforeSlot: holds nothing, waits up to the max wait, then fails 
   }
   const lines = [];
   let n = 0;
-  const ok = await waitForRamBeforeSlot({
+  const ok = await waitBeforeSlot({
     env: {},
+    dir: tmp(),
     ...clock(),
     log: (l) => lines.push(l),
     free: () => (++n < 40 ? 4 * GB : 13 * GB),
@@ -517,8 +519,9 @@ test("waitForRamBeforeSlot: holds nothing, waits up to the max wait, then fails 
   );
   const c = clock();
   const t0 = c.now();
-  const low = await waitForRamBeforeSlot({
+  const low = await waitBeforeSlot({
     env: {},
+    dir: tmp(),
     ...c,
     log: () => {},
     free: () => GB,
@@ -538,7 +541,7 @@ test("the ratchet waits for RAM BEFORE it takes its own slot, and takes none whe
   const code = await runInOwnSlot({
     env: {},
     log: () => {},
-    waitForRam: async () => (calls.push("ram"), { ok: true }),
+    waitBeforeSlot: async () => (calls.push("ram"), { ok: true }),
     withSlot: async (o, fn) => (calls.push(`slot:${o.label}`), fn()),
     runChild: async () => (calls.push("child"), 0),
   });
@@ -549,7 +552,7 @@ test("the ratchet waits for RAM BEFORE it takes its own slot, and takes none whe
   const code2 = await runInOwnSlot({
     env: {},
     log: (l) => logged.push(l),
-    waitForRam: async () => ({
+    waitBeforeSlot: async () => ({
       ok: false,
       code: 75,
       reason: "api-typecheck: not enough free RAM ...",
@@ -561,8 +564,86 @@ test("the ratchet waits for RAM BEFORE it takes its own slot, and takes none whe
   assert.deepEqual(calls2, []);
   assert.deepEqual(logged, ["api-typecheck: not enough free RAM ..."]);
   const src = readFileSync(join(ROOT, "apps", "api", "scripts", "check-types-ratchet.mjs"), "utf8");
-  assert.match(
-    src,
-    /runInOwnSlot\(\{[\s\S]*waitForRam: waitForRamBeforeSlot,[\s\S]*withSlot: withHeavySlot,/,
+  assert.match(src, /runInOwnSlot\(\{[\s\S]*waitBeforeSlot,[\s\S]*withSlot: withHeavySlot,/);
+});
+
+// W-2633: a check that waits for another check's lock must hold no heavy slot (12-22: 3 of 4 slots only waited).
+const writeOwner = (dir, owner) => {
+  mkdirSync(join(dir, LOCK_NAME), { recursive: true });
+  writeFileSync(
+    ownerPath(join(dir, LOCK_NAME)),
+    JSON.stringify({ pid: process.pid, token: "t", at: Date.now(), bootAt: bootStamp(), ...owner }),
   );
+};
+
+test("a held lock is waited for BEFORE the slot is asked for, one line every 30 s", async () => {
+  const dir = tmp();
+  writeOwner(dir);
+  const c = clock();
+  const t0 = c.now();
+  const events = [];
+  const lines = [];
+  const code = await runInOwnSlot({
+    env: {},
+    waitBeforeSlot: () =>
+      waitBeforeSlot({
+        env: {},
+        dir,
+        now: c.now,
+        sleep: async (ms) => {
+          await c.sleep(ms);
+          if (c.now() - t0 >= 94_000)
+            rmSync(join(dir, LOCK_NAME), { recursive: true, force: true });
+        },
+        log: (l) => lines.push(l),
+        free: PLENTY,
+        floorInfo: FLOOR12,
+      }),
+    withSlot: async (o, fn) => (events.push(`slot at ${(c.now() - t0) / 1000}s`), fn()),
+    runChild: async () => 0,
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(events, ["slot at 94s"]);
+  assert.equal(lines.length, 4, lines.join("\n")); // at 0, 30, 60 and 90 s
+  assert.match(lines[0], /API type check already running \(pid \d+, .*before taking a heavy slot/);
+});
+
+test("before the slot: a free lock, a dead holder or an earlier boot's holder is not waited for", async () => {
+  const dead = spawnSync(process.execPath, ["-e", "0"]).pid;
+  for (const owner of [null, { pid: dead }, { bootAt: bootStamp() - 3_600_000 }]) {
+    const dir = tmp();
+    if (owner) writeOwner(dir, owner);
+    const lines = [];
+    const r = await waitBeforeSlot({
+      env: {},
+      dir,
+      ...clock(),
+      sleep: async () => assert.fail(`must not wait: ${JSON.stringify(owner)}`),
+      log: (l) => lines.push(l),
+      free: PLENTY,
+      floorInfo: FLOOR12,
+    });
+    assert.equal(r.ok, true);
+    assert.deepEqual(lines, []);
+  }
+});
+
+test("before the slot: a lock never freed gives up at the max wait, exit 75, the check did not run", async () => {
+  const dir = tmp();
+  writeOwner(dir);
+  const c = clock();
+  const t0 = c.now();
+  const r = await waitBeforeSlot({
+    env: { RF_API_TYPECHECK_MAX_WAIT_MIN: "1" },
+    dir,
+    ...c,
+    log: () => {},
+    free: PLENTY,
+    floorInfo: FLOOR12,
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, GATE_TIMEOUT_EXIT_CODE);
+  assert.match(r.reason, /the API type-check lock; the type check did NOT run \(exit 75\)/);
+  assert.equal(c.now() - t0, 60_000);
+  assert.equal(existsSync(join(dir, LOCK_NAME)), true, "the holder's lock is left alone");
 });
