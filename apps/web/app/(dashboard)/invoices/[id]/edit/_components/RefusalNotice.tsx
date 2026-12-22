@@ -57,11 +57,13 @@ export function RefusalNotice({
   };
   return (
     <div role="alert" className="flex flex-col items-start gap-1" data-testid={testId}>
-      <p className="text-sm text-danger">
-        {again && !refusal.named
-          ? `Earlier credit memos from this invoice: ${formatMoney(earlier)}. If that was for this change, you're done.`
-          : refusal.sentence}
-      </p>
+      {again && !refusal.named && (
+        <p className="text-sm text-danger">
+          Earlier credit memos from this invoice: {formatMoney(earlier)}. If that was for this
+          change, you&apos;re done.
+        </p>
+      )}
+      <p className="text-sm text-danger">{refusal.sentence}</p>
       {backFirst && (
         <Button className="min-h-[44px]" href={`/invoices/${invoiceId}`}>
           Back to the invoice
