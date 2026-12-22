@@ -9,7 +9,13 @@ import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
-import { useInvoice, useUpdateInvoice, type UpdateInvoiceItem } from "@/lib/api/invoices";
+import {
+  useInvoice,
+  useUpdateInvoice,
+  type Invoice,
+  type UpdateInvoiceItem,
+} from "@/lib/api/invoices";
+import { rebaseInvoiceEdit, type RebaseServer } from "@/lib/invoice-edit-rebase";
 import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
@@ -453,6 +459,78 @@ function createEmptyItem(): LineItemState {
   };
 }
 
+/** One stored row as the form edits it. */
+function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolean): LineItemState {
+  // W-2583: a sent sale's unit line reads as a plain count of its unit (2 Cases = 2, never its pieces).
+  const unitLabel = sale && isUnitLine(stored) ? stored.unitLabel!.trim() : undefined;
+  const it = unitLabel
+    ? { ...stored, qty: Number(stored.boxes ?? stored.qty), boxes: null, pieces: null }
+    : stored;
+  // Treat a line as box-split ONLY if it was STORED with a split, and
+  // use the sale-time snapshot upb — never the live product (which, if
+  // the product's packaging changed since, would re-price the line and
+  // show the per-box price as the whole line total). Selling-unit lines
+  // (boxes == null) stay non-boxed so qty × unitPrice is preserved.
+  // B674/SA-144: a legacy line (boxes stored, unitsPerBox never
+  // snapshotted) recovers its pack from its OWN split via
+  // packFromOwnSplit — never the live product, which is what silently
+  // re-split a repacked line's pieces on the next save.
+  const isBoxSplit = it.boxes != null;
+  const upb = Number(
+    it.unitsPerBox ?? packFromOwnSplit({ qty: it.qty, boxes: it.boxes, pieces: it.pieces }) ?? 0,
+  );
+  const locked = isBoxSplit && !(upb > 1);
+  return {
+    key: it.id,
+    id: it.id,
+    orderItemId: it.orderItemId,
+    unitLabel,
+    locked: locked || undefined,
+    storedBoxes: locked ? Number(it.boxes ?? 0) : undefined,
+    storedPieces: locked ? Number(it.pieces ?? 0) : undefined,
+    productId: it.productId,
+    description: it.description,
+    systemKind: it.systemKind ?? null,
+    qty: Number(it.qty),
+    unitPrice: Number(it.unitPrice),
+    offeredPrice: Number(it.unitPrice),
+    // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
+    taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
+    discount: Number(it.discount ?? 0),
+    unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
+    notes: it.notes ?? undefined,
+    // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
+    promoFreeUnits: it.promoFreeUnits ?? undefined,
+    promoBaseUnits: it.promoFreeUnits
+      ? Math.trunc(Number(isBoxSplit ? (it.boxes ?? 0) : it.qty) || 0)
+      : undefined,
+  };
+}
+
+/** The stored invoice as the form first shows it. */
+const hydrateForm = (invoice: Invoice, sale: boolean) => ({
+  header: {
+    issueDate: invoice.issueDate
+      ? invoice.issueDate.slice(0, 10)
+      : new Date().toISOString().slice(0, 10),
+    dueDate: invoice.dueDate ? invoice.dueDate.slice(0, 10) : "",
+    discount: roundMoney(Number(invoice.discount ?? 0)).toFixed(2),
+    shippingFee: roundMoney(Number(invoice.shippingFee ?? 0)).toFixed(2),
+    notes: invoice.notes ?? "",
+    terms: invoice.terms ?? "",
+    paymentTermsLabel: invoice.paymentTermsLabel ?? "",
+    referenceNumber: invoice.referenceNumber ?? "",
+    subject: invoice.subject ?? "",
+  },
+  lines: (invoice.items ?? []).map((it) => hydrateLine(it, sale)),
+});
+
+const serverState = (invoice: Invoice): RebaseServer<LineItemState> => ({
+  ...hydrateForm(invoice, true),
+  updatedAt: invoice.updatedAt,
+  payments: invoice.payments ?? [],
+});
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 /** B890: a line field with its own label below sm (the column header row is sm+ only). The input
@@ -483,14 +561,22 @@ export default function EditInvoicePage() {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
-  const { data: invoice, isLoading, isError } = useInvoice(id);
+  const { data: invoice, isLoading, isError, refetch } = useInvoice(id);
   const queryClient = useQueryClient();
   // H4: the updatedAt the form was SEEDED from (a background refetch never moves it) and the 409 notice.
   const openedUpdatedAt = React.useRef<string | undefined>(undefined);
   // W-1722: the credit memo prompt's key and "made" state outlive the review step (Back unmounts it).
   const memoHold = React.useRef<MemoHold>({});
   const [stale, setStale] = React.useState(false);
-  const updateInvoice = useUpdateInvoice();
+  // W-2583: the server's own word that this is a sent sale's edit: an issued, order-linked invoice it lets you EDIT.
+  const saleEdit =
+    !!invoice &&
+    invoice.status !== "DRAFT" &&
+    !!invoice.orderId &&
+    !!invoice.issuedEditOn &&
+    invoice.editAction === "EDIT";
+  // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
+  const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit });
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
   const previewEdit = useInvoiceEditPreview();
   const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
@@ -621,80 +707,29 @@ export default function EditInvoicePage() {
   const [createProductInitialSku, setCreateProductInitialSku] = React.useState("");
   const [createProductTargetIdx, setCreateProductTargetIdx] = React.useState<number | null>(null);
 
-  // W-2583: the server's own word that this is a sent sale's edit: an issued, order-linked invoice it lets you EDIT.
-  const saleEdit =
-    !!invoice &&
-    invoice.status !== "DRAFT" &&
-    !!invoice.orderId &&
-    !!invoice.issuedEditOn &&
-    invoice.editAction === "EDIT";
+  // W-2583: what the form was seeded from, to tell "their change" from "my typing" after a refused save.
+  const opened = React.useRef<RebaseServer<LineItemState>>();
+  const [reviewAgain, setReviewAgain] = React.useState(false);
+
+  function applyForm({ header, lines }: ReturnType<typeof hydrateForm>) {
+    setIssueDate(header.issueDate);
+    setDueDate(header.dueDate);
+    setDiscount(header.discount);
+    setShippingFee(header.shippingFee);
+    setNotes(header.notes);
+    setTerms(header.terms);
+    setPaymentTermsLabel(header.paymentTermsLabel);
+    setReferenceNumber(header.referenceNumber);
+    setSubject(header.subject);
+    setItems(lines);
+  }
 
   React.useEffect(() => {
     if (invoice && !initialized) {
       openedUpdatedAt.current = invoice.updatedAt;
-      setIssueDate(
-        invoice.issueDate ? invoice.issueDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
-      );
-      setDueDate(invoice.dueDate ? invoice.dueDate.slice(0, 10) : "");
-      setDiscount(roundMoney(Number(invoice.discount ?? 0)).toFixed(2));
-      setShippingFee(roundMoney(Number(invoice.shippingFee ?? 0)).toFixed(2));
-      setNotes(invoice.notes ?? "");
-      setTerms(invoice.terms ?? "");
-      setPaymentTermsLabel(invoice.paymentTermsLabel ?? "");
-      setReferenceNumber(invoice.referenceNumber ?? "");
-      setSubject(invoice.subject ?? "");
-      setItems(
-        (invoice.items ?? []).length > 0
-          ? (invoice.items ?? []).map((stored) => {
-              // W-2583: a sent sale's unit line reads as a plain count of its unit (2 Cases = 2, never its pieces).
-              const unitLabel =
-                saleEdit && isUnitLine(stored) ? stored.unitLabel!.trim() : undefined;
-              const it = unitLabel
-                ? { ...stored, qty: Number(stored.boxes ?? stored.qty), boxes: null, pieces: null }
-                : stored;
-              // Treat a line as box-split ONLY if it was STORED with a split, and
-              // use the sale-time snapshot upb — never the live product (which, if
-              // the product's packaging changed since, would re-price the line and
-              // show the per-box price as the whole line total). Selling-unit lines
-              // (boxes == null) stay non-boxed so qty × unitPrice is preserved.
-              // B674/SA-144: a legacy line (boxes stored, unitsPerBox never
-              // snapshotted) recovers its pack from its OWN split via
-              // packFromOwnSplit — never the live product, which is what silently
-              // re-split a repacked line's pieces on the next save.
-              const isBoxSplit = it.boxes != null;
-              const upb = Number(
-                it.unitsPerBox ??
-                  packFromOwnSplit({ qty: it.qty, boxes: it.boxes, pieces: it.pieces }) ??
-                  0,
-              );
-              const locked = isBoxSplit && !(upb > 1);
-              return {
-                key: it.id,
-                id: it.id,
-                unitLabel,
-                locked: locked || undefined,
-                storedBoxes: locked ? Number(it.boxes ?? 0) : undefined,
-                storedPieces: locked ? Number(it.pieces ?? 0) : undefined,
-                productId: it.productId,
-                description: it.description,
-                systemKind: it.systemKind ?? null,
-                qty: Number(it.qty),
-                unitPrice: Number(it.unitPrice),
-                offeredPrice: Number(it.unitPrice),
-                // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
-                taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
-                discount: Number(it.discount ?? 0),
-                unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
-                notes: it.notes ?? undefined,
-                // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
-                promoFreeUnits: it.promoFreeUnits ?? undefined,
-                promoBaseUnits: it.promoFreeUnits
-                  ? Math.trunc(Number(isBoxSplit ? (it.boxes ?? 0) : it.qty) || 0)
-                  : undefined,
-              };
-            })
-          : [createEmptyItem()],
-      );
+      opened.current = serverState(invoice);
+      const form = hydrateForm(invoice, saleEdit);
+      applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
       setInitialized(true);
     }
   }, [invoice, initialized, saleEdit, setTitle]);
@@ -992,7 +1027,10 @@ export default function EditInvoicePage() {
             router.push(issued ? `/invoices/${id}?saved=issued` : `/invoices/${id}`),
           );
         },
-        onError: (err: any) => {
+        onError: function failed(err: any, again?: unknown) {
+          // W-2583: a sent sale reads the invoice again FIRST; only an unexplained failure carries on below.
+          if (saleEdit && again !== false)
+            return void recoverSave().then((explained) => explained || failed(err, false));
           const c = err?.response?.data?.code;
           if (
             issued &&
@@ -1024,6 +1062,43 @@ export default function EditInvoicePage() {
       },
     );
   }
+
+  /** W-2583: true when a fresh read explains the failed save. Never saves by itself. */
+  async function recoverSave(): Promise<boolean> {
+    const { data: fresh, isError: unread } = await refetch();
+    if (unread || !fresh || !opened.current) return false;
+    const now = serverState(fresh);
+    const { items: lines, ...header } = formValue;
+    const outcome = rebaseInvoiceEdit(opened.current, { header, lines }, now);
+    if (outcome.kind === "unchanged") return false;
+    if (outcome.kind === "saved") {
+      toast({ title: "Saved", variant: "success" });
+      leave.leaveWithoutAsking(() => router.push(`/invoices/${id}?saved=issued`));
+      return true;
+    }
+    openedUpdatedAt.current = fresh.updatedAt;
+    opened.current = now;
+    if (outcome.kind === "changed") applyForm(outcome.state as ReturnType<typeof hydrateForm>);
+    setConsent(null);
+    setReview(null);
+    setReviewAgain(true);
+    toast({
+      title:
+        outcome.kind === "payment"
+          ? `A payment of ${fmt.format(outcome.amount)} came in`
+          : "This invoice changed while you were editing",
+      description: "Your changes are kept. Check them and save again.",
+      variant: "info",
+    });
+    return true;
+  }
+
+  // W-2583: once the merged form has rendered, ask for the review again (an issued invoice only previews here).
+  React.useEffect(() => {
+    if (!reviewAgain) return;
+    setReviewAgain(false);
+    handleSubmit();
+  }, [reviewAgain]);
 
   // H4: Reload refetches the invoice, then re-seeds the form from it (and its updatedAt) for the user to re-apply.
   async function reloadStale() {
