@@ -436,7 +436,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     const stock = await p.stockMovement.findMany({ where: w, orderBy: { createdAt: "asc" } });
     const ledger = await p.regulatedSalesLedger.findMany({ where: w });
     const key = (x: object) => JSON.stringify(x);
-    const sorted = <T extends object>(xs: T[]) => xs.sort((a, b) => (key(a) < key(b) ? -1 : 1));
+    const sorted = (xs: any[]): any[] => xs.sort((a, b) => (key(a) < key(b) ? -1 : 1));
     return {
       invoices: invoices.map((i: any) => ({
         no: i.invoiceNumber.replace(/^INV-W2592-[0-9a-f]+-\d+/, ""),
@@ -546,7 +546,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     await byInvoice(s, { a: { qty: 7 } });
     const b = await book(s);
     expect(b.invoices[0].total).toBe(55);
-    expect(b.stock.filter((m) => m.p === "A").reduce((n, m) => n + m.q!, 0)).toBe(-7);
+    expect(b.stock.filter((m) => m.p === "A").reduce((n, m) => n + m.q, 0)).toBe(-7);
     expect(b.order.revision).toBe(2);
   }, 120_000);
 
