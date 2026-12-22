@@ -40,6 +40,7 @@ function storeCreditLine(amount: number | undefined, customer: string | null | u
 
 /** SA-929: the words come from what the server recorded (RecordedInfo is read off its answer). */
 function recordedLine(recorded: RecordedInfo, customer: string | null | undefined): string {
+  if (recorded.saleVoided) return REFUND_COPY.voidedReceipt;
   if (recorded.pending) return REFUND_COPY.pendingReceipt;
   if (recorded.resolution === "REFUND" && recorded.amount !== undefined) {
     const hand = recorded.tender ? ` ${handOverLine(recorded.tender)}` : "";

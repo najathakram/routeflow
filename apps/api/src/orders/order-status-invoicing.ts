@@ -38,15 +38,16 @@ export async function billsAtShipment(
   featureConfig: { getEffectiveMode(tenantId: string, key: string): Promise<string> } | undefined,
   tenantId: string | null | undefined,
   order: { fulfillPath: FulfillPath },
+  whenUnreadable = false, // an unreadable mode is "unset": today's behaviour; W-2592's door asks for `true` and stays shut
 ): Promise<boolean> {
   if (order.fulfillPath !== FulfillPath.SHIP) return false;
-  if (!featureConfig || !tenantId) return false;
+  if (!featureConfig || !tenantId) return whenUnreadable;
   try {
     return SHIPPING_FULFILMENT_MODES.has(
       await featureConfig.getEffectiveMode(tenantId, FULFILMENT_MODEL_KEY),
     );
   } catch {
-    return false; // an unreadable mode is "unset": today's behaviour
+    return whenUnreadable;
   }
 }
 

@@ -1288,6 +1288,8 @@ const REVISIONS: Record<string, RevisionRow> = {
     statusOnly("invoicedQty bookkeeping"),
   "invoices/invoices.service.ts::InvoicesService.reconcileOrderDraftInvoiceLocked":
     statusOnly("invoicedQty bookkeeping"),
+  "invoices/split-draft-reconcile.ts::reconcileSplitOrderDrafts":
+    statusOnly("invoicedQty bookkeeping"),
   "invoices/invoices.service.ts::InvoicesService.resyncOrderInvoicesForEdit":
     statusOnly("invoicedQty bookkeeping"),
   "invoices/invoiced-qty-derive.ts::setInvoicedQty": statusOnly(
@@ -1521,6 +1523,9 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
   // W8 / W9 / W10 / W11: rebuild, sibling, resync and Update-from-order
   [`${S}.reconcileOrderDraftInvoiceLocked`]: inv1("W8 sole draft replace-all"),
   [`${S}.rebuildSiblingDrafts`]: inv1("W9 regulated sibling drafts"),
+  "invoices/split-draft-reconcile.ts::reconcileSplitOrderDrafts": inv1(
+    "W9 regulated sibling drafts",
+  ),
   "invoices/kept-invoice-lines.ts::rebuildKeptItems": inv1("W9 regulated sibling drafts"),
   [`${S}.resyncOrderInvoicesForEdit`]: inv1("W10 resync after edit"),
   [`${S}.followDeps`]: inv1("W10 resync after edit"),
