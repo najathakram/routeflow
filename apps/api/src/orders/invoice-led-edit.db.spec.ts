@@ -52,6 +52,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { OrdersService } from "./orders.service";
+import { PickupCompleteService } from "./counter-sale/pickup-complete.service";
 import { orderStockReference } from "./order-stock";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 
@@ -248,6 +249,12 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
       secondLineA?: { q: number; d: number; price: number };
       /** W-2146 O1e: the COUNTED figure of line A's office evidence row (default: the delivered figure). Below dA it is a stamped surplus, not extras. */
       counted?: number;
+      /**
+       * W-2537 gate 5: a store-pickup order in the shape the buyer left it: CONFIRMED, fulfillPath PICKUP, nothing delivered,
+       * its SALE rows taken at create, a DRAFT invoice. The hand-over is then the real `PickupCompleteService`, not a seeded
+       * DELIVERED row (`dA` is ignored).
+       */
+      pickup?: boolean;
     } = {},
   ) {
     tenantSeq += 1;
@@ -288,7 +295,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const pA = await product("A", 5, 100);
     const pB = await product("B", 4, 50);
     const pC = await product("C", 5, 40);
-    const dA = opts.dA ?? 10;
+    const dA = opts.pickup ? 0 : (opts.dA ?? 10);
     const lines = [
       { product: pA, qty: opts.qA ?? 10, price: 5, d: dA, e: opts.counted ?? dA },
       ...(opts.secondLineA
@@ -307,7 +314,8 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const order = await prisma.order.create({
       data: {
         customerId: customer.id,
-        status: opts.partial ? "PARTIALLY_DELIVERED" : "DELIVERED",
+        status: opts.pickup ? "CONFIRMED" : opts.partial ? "PARTIALLY_DELIVERED" : "DELIVERED",
+        ...(opts.pickup ? { fulfillPath: "PICKUP" as const } : {}),
         subtotal: total,
         total,
         tenantId,
@@ -320,7 +328,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
           tenantId,
           orderId: order.id,
           productId: l.product.id,
-          status: opts.partial && l.d < l.qty ? "PARTIAL" : "DELIVERED",
+          status: opts.pickup ? "PENDING" : opts.partial && l.d < l.qty ? "PARTIAL" : "DELIVERED",
           qty: l.qty,
           deliveredQty: l.d,
           invoicedQty: opts.noInvoice ? 0 : l.qty,
@@ -367,7 +375,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
             customerId: customer.id,
             orderId: order.id,
             invoiceNumber: `INV-IF1S2-${RUN}-${tenantSeq}`,
-            status: "SENT",
+            status: opts.pickup ? "DRAFT" : "SENT",
             subtotal: total,
             total,
             items: {
@@ -717,6 +725,66 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect(await newRows(s)).toEqual([]);
     await expectParity(s);
   }, 90_000);
+
+  // --- W-2537 gate 5: a PICKUP order handed over by the real pickup-complete, then edited from the invoice side ----------
+
+  /** The real hand-over of a store-pickup order: `PickupCompleteService` over the harness's real OrdersService (no payment: on account). */
+  const pickupComplete = (s: Seeded) =>
+    tenantCtx.run(s.tenantId, () =>
+      new (PickupCompleteService as any)(
+        orders,
+        invoicesService,
+        prisma,
+        { get: async () => ({ methods: ["ROUTE", "SHIP", "PICKUP"], counter: "off" }) } as never,
+        { emitRouteProgress: jest.fn() } as never,
+      ).complete(s.order.id, {} as never, s.principal("TENANT_ADMIN"), `key-${s.order.id}`),
+    );
+
+  it("PICKUP order through pickup-complete: a cut asks kept or came back; a legacy deliveredQty-0 line answers 409 ORDER_DELIVERY_QUANTITIES_MISSING", async () => {
+    // Stamped hand-over (after 2026-10-09): delivered 10 from the hand-over itself, no stock row of its own.
+    const s = await seed({ pickup: true });
+    await pickupComplete(s);
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } })).status).toBe(
+      "DELIVERED",
+    );
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(10); // wrong value: 0 (B1063)
+    expect(await newRows(s)).toEqual([]); // the hand-over moves no stock; the create's -10 stays
+    expect(await onHand(s.pA.id)).toBe(90);
+    // neither mark: the engine asks which one (the old-client guard), nothing written
+    await expect(edit(s, [{ id: s.lineA.id, qty: 8 }])).rejects.toEqual(
+      conflictCode("LINE_ALREADY_DELIVERED"),
+    ); // wrong value: 200 with a +2 row restocking pieces that left the shop
+    expect(await newRows(s)).toEqual([]);
+    // kept: billed down, goods stay out
+    const kept = [{ id: s.lineA.id, qty: 8, billOnly: true }];
+    await edit(s, kept);
+    expect(await newRows(s)).toEqual([]);
+    expect(await onHand(s.pA.id)).toBe(90);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, kept); // the same edit twice moves stock once (here: not at all)
+    // came back, then restored: nets to zero
+    const back = [{ id: s.lineA.id, qty: 6, correctDelivered: true }];
+    await edit(s, back);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2]);
+    expect(await onHand(s.pA.id)).toBe(92);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, back);
+
+    // Legacy hand-over (before 2026-10-09): the same order with its delivered figure never stamped.
+    const old = await seed({ pickup: true });
+    await pickupComplete(old);
+    await prisma.orderItem.update({ where: { id: old.lineA.id }, data: { deliveredQty: 0 } });
+    await expect(edit(old, [{ id: old.lineA.id, qty: 8 }])).rejects.toEqual(
+      conflictCode("ORDER_DELIVERY_QUANTITIES_MISSING"),
+    ); // wrong value: 200 with a +2 row (the line reads as never delivered)
+    expect(await newRows(old)).toEqual([]);
+    // a price-only edit passes and moves nothing
+    await edit(old, [{ id: old.lineA.id, unitPrice: 6 }]);
+    expect(await newRows(old)).toEqual([]);
+    expect(await onHand(old.pA.id)).toBe(90);
+    await expectParity(old);
+  }, 180_000);
 
   // --- R-681: the lock class follows the decider -----------------------------------------------------------------------
 

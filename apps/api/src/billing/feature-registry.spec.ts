@@ -448,6 +448,10 @@ describe("FEATURE_REGISTRY (feature grants PR-1)", () => {
     expect(f!.defaultGranted).toBe(false);
   });
 
+  it("invoice_edit_moves_stock has no incomplete marker (W-2537: IF-1S PRs 0-5 and 8 are on master)", () => {
+    expect(featureDefByKey("invoice_edit_moves_stock")?.incomplete).toBeUndefined();
+  });
+
   it("requires/conflicts reference real keys and requires.allOf/anyOf never cycles back", () => {
     const keys = new Set(FEATURE_REGISTRY.map((f) => f.key));
     const badRefs: string[] = [];
