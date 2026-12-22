@@ -532,21 +532,33 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
       expect(p.wouldRefuse).toBe("ZERO_TOTAL");
     });
 
-    it("a line a credit note covers: CREDIT on both", async () => {
-      const s = await seed("pw-credit", { lines: [TEN] });
+    const seedMemo = async (name: string) => {
+      const s = await seed(name, { lines: [TEN] });
       await prisma.creditNote.create({
         data: {
           tenantId: s.tenantId,
           customerId: s.customerId,
           invoiceId: s.inv.id,
-          creditNoteNumber: `CN-IF2P-${RUN_SUFFIX}`,
+          creditNoteNumber: `CN-${name}-${RUN_SUFFIX}`,
           amount: 5,
         },
       });
-      const dto = money(s);
+      return s;
+    };
+
+    it("a lowered line beside a credit memo that names no line: CREDIT on both", async () => {
+      const s = await seedMemo("pw-credit");
+      const dto = { items: screen(s, { qty: 9 }) };
       const p = await preview(s, dto);
       expect(p.wouldRefuse).toBe((await saveReason(s, dto)).reason);
       expect(p.wouldRefuse).toBe("CREDIT");
+    });
+
+    it("a raised line beside a credit memo that names no line: refused by neither", async () => {
+      const s = await seedMemo("pw-credit-raise");
+      const dto = money(s);
+      expect((await preview(s, dto)).wouldRefuse).toBeNull();
+      await expect(save(s, dto)).resolves.toBeDefined();
     });
 
     /** Runs `fn` as a request carrying this token role (the figures in a credit refusal follow the request's role); null = no role. */
