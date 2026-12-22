@@ -892,6 +892,13 @@ describe("W-2583 review round: a sent sale", () => {
     expect(screen.getByTestId("line-amount")).toHaveTextContent("$50.00");
   });
 
+  it("clicking Review straight after typing sends the pack", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().type(screen.getByPlaceholderText("Pcs / box"), "12");
+    expect((await review()).items[0]).toMatchObject({ unitsPerBox: 12, boxes: 2, pieces: 1 });
+  });
+
   it("a pack of 1 leaves the line locked and unpriced", async () => {
     mockInvoice = invoice({ items: [lockedCase] });
     renderWithProviders(<EditInvoicePage />);

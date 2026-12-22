@@ -1692,11 +1692,11 @@ export default function EditInvoicePage() {
                         </span>
                         <DecimalInput
                           decimals={0}
-                          min={2}
                           value={null}
                           placeholder="Pcs / box"
-                          onChange={(v) => {
-                            if (v != null && Number.isInteger(v) && v >= 2) {
+                          onChange={() => {}}
+                          onCommit={(v) => {
+                            if (Number.isInteger(v) && v >= 2) {
                               updateItem(item.key, {
                                 locked: false,
                                 unitsPerBox: v,
