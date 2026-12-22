@@ -9,7 +9,14 @@ import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
-import { useInvoice, useUpdateInvoice, type UpdateInvoiceItem } from "@/lib/api/invoices";
+import {
+  useInvoice,
+  useUpdateInvoice,
+  type Invoice,
+  type UpdateInvoiceItem,
+} from "@/lib/api/invoices";
+import { rebaseInvoiceEdit, type RebaseServer } from "@/lib/invoice-edit-rebase";
+import { LastLineNotice } from "./_components/LastLineNotice";
 import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
@@ -26,7 +33,7 @@ import {
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { isPendingMirrorInvoice } from "@/lib/invoice-pending-mirror";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
-import { hasUnitLine, unitLabelsOf } from "@/lib/invoice-line-unit";
+import { hasUnitLine, isUnitLine, unitLabelsOf } from "@/lib/invoice-line-unit";
 import {
   useCustomers,
   useCustomer,
@@ -94,6 +101,14 @@ function TaxPercentNote({ fraction }: { fraction: number }) {
   return null;
 }
 
+const oneBox = (unitsPerBox: number) =>
+  normalizeBoxesPieces({ boxes: 1, pieces: 0, unitsPerBox }).qty;
+
+/** W-2583: why a field is read-only on a sent sale. */
+const ReadOnlyWhy = ({ children }: { children: React.ReactNode }) => (
+  <p className="mt-1 text-xs text-navy/60">{children}</p>
+);
+
 const fmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 /** Shape needed to resolve this customer's tier price for a product — mirrors
@@ -117,6 +132,7 @@ function ProductSearchInput({
   tierPriceFor,
   pricingPending,
   pricingFailed = false,
+  keepWording = false,
 }: {
   value: string;
   onChange: (
@@ -140,6 +156,8 @@ function ProductSearchInput({
   pricingPending: boolean;
   /** S19b: the customer's price layer failed to load (flag on). Selection stays held, but it is a failure, not a spinner. */
   pricingFailed?: boolean;
+  /** W-2583: typing only searches; the line's wording changes by picking a product. */
+  keepWording?: boolean;
 }) {
   const [query, setQuery] = React.useState(value);
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
@@ -147,6 +165,10 @@ function ProductSearchInput({
   const ref = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const leave = useDismissOnLeave(setOpen);
+
+  React.useEffect(() => {
+    if (keepWording && !open) setQuery(value);
+  }, [keepWording, open, value]);
 
   React.useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), 150);
@@ -185,7 +207,7 @@ function ProductSearchInput({
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
-          onChange(e.target.value, undefined, undefined);
+          if (!keepWording) onChange(e.target.value, undefined, undefined);
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
@@ -317,6 +339,10 @@ interface LineItemState {
   /** Stored row id (SA-186). Sent back so the server matches THIS row, never by
    *  position or product. Absent on lines added in this session. */
   id?: string;
+  /** W-2583: the sale line behind this row (matches rows across a re-read). */
+  orderItemId?: string | null;
+  /** W-2583: set on a sent sale's unit line; `qty` then counts this unit, never pieces. */
+  unitLabel?: string;
   /** SA-184/189: a stored box line whose pack cannot be recovered (no snapshot,
    *  split not derivable). Shown read-only until the operator sets the pack. */
   locked?: boolean;
@@ -430,6 +456,80 @@ function createEmptyItem(): LineItemState {
   };
 }
 
+/** One stored row as the form edits it. On a sent sale a unit line is edited as a count of its unit. */
+function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolean): LineItemState {
+  // Treat a line as box-split ONLY if it was STORED with a split, and
+  // use the sale-time snapshot upb — never the live product (which, if
+  // the product's packaging changed since, would re-price the line and
+  // show the per-box price as the whole line total). Selling-unit lines
+  // (boxes == null) stay non-boxed so qty × unitPrice is preserved.
+  // B674/SA-144: a legacy line (boxes stored, unitsPerBox never
+  // snapshotted) recovers its pack from its OWN split via
+  // packFromOwnSplit — never the live product, which is what silently
+  // re-split a repacked line's pieces on the next save.
+  // W-2583: a sent sale's unit line reads as a plain count of its unit (2 Cases = 2, never its pieces).
+  const unitLabel = sale && isUnitLine(stored) ? stored.unitLabel!.trim() : undefined;
+  const it = unitLabel
+    ? { ...stored, qty: Number(stored.boxes ?? stored.qty), boxes: null, pieces: null }
+    : stored;
+  const isBoxSplit = it.boxes != null;
+  const upb = Number(
+    it.unitsPerBox ?? packFromOwnSplit({ qty: it.qty, boxes: it.boxes, pieces: it.pieces }) ?? 0,
+  );
+  const locked = isBoxSplit && !(upb > 1);
+  return {
+    key: it.id,
+    id: it.id,
+    orderItemId: it.orderItemId,
+    unitLabel,
+    locked: locked || undefined,
+    storedBoxes: locked ? Number(it.boxes ?? 0) : undefined,
+    storedPieces: locked ? Number(it.pieces ?? 0) : undefined,
+    productId: it.productId,
+    description: it.description,
+    systemKind: it.systemKind ?? null,
+    qty: Number(it.qty),
+    unitPrice: Number(it.unitPrice),
+    offeredPrice: Number(it.unitPrice),
+    // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
+    taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
+    discount: Number(it.discount ?? 0),
+    unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
+    notes: it.notes ?? undefined,
+    // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
+    promoFreeUnits: it.promoFreeUnits ?? undefined,
+    promoBaseUnits: it.promoFreeUnits
+      ? Math.trunc(Number(isBoxSplit ? (it.boxes ?? 0) : it.qty) || 0)
+      : undefined,
+  };
+}
+
+/** The stored invoice as the form first shows it. */
+function hydrateForm(invoice: Invoice, sale: boolean) {
+  return {
+    header: {
+      issueDate: invoice.issueDate
+        ? invoice.issueDate.slice(0, 10)
+        : new Date().toISOString().slice(0, 10),
+      dueDate: invoice.dueDate ? invoice.dueDate.slice(0, 10) : "",
+      discount: roundMoney(Number(invoice.discount ?? 0)).toFixed(2),
+      shippingFee: roundMoney(Number(invoice.shippingFee ?? 0)).toFixed(2),
+      notes: invoice.notes ?? "",
+      terms: invoice.terms ?? "",
+      paymentTermsLabel: invoice.paymentTermsLabel ?? "",
+      referenceNumber: invoice.referenceNumber ?? "",
+      subject: invoice.subject ?? "",
+    },
+    lines: (invoice.items ?? []).map((it) => hydrateLine(it, sale)),
+  };
+}
+
+const serverState = (invoice: Invoice, sale: boolean): RebaseServer<LineItemState> => ({
+  ...hydrateForm(invoice, sale),
+  updatedAt: invoice.updatedAt,
+  payments: invoice.payments ?? [],
+});
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 /** B890: a line field with its own label below sm (the column header row is sm+ only). The input
@@ -460,7 +560,7 @@ export default function EditInvoicePage() {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
-  const { data: invoice, isLoading, isError } = useInvoice(id);
+  const { data: invoice, isLoading, isError, refetch } = useInvoice(id);
   const queryClient = useQueryClient();
   // H4: the updatedAt the form was SEEDED from (a background refetch never moves it) and the 409 notice.
   const openedUpdatedAt = React.useRef<string | undefined>(undefined);
@@ -598,65 +698,35 @@ export default function EditInvoicePage() {
   const [createProductInitialSku, setCreateProductInitialSku] = React.useState("");
   const [createProductTargetIdx, setCreateProductTargetIdx] = React.useState<number | null>(null);
 
+  // W-2583: the server's own word that this is a sent sale's edit: an issued, order-linked invoice it lets you EDIT.
+  const saleEdit =
+    !!invoice &&
+    invoice.status !== "DRAFT" &&
+    !!invoice.orderId &&
+    !!invoice.issuedEditOn &&
+    invoice.editAction === "EDIT";
+  // W-2583: what the form was seeded from, to tell "their change" from "my typing" after a refused save.
+  const opened = React.useRef<RebaseServer<LineItemState>>();
+
+  function applyForm({ header, lines }: ReturnType<typeof hydrateForm>) {
+    setIssueDate(header.issueDate);
+    setDueDate(header.dueDate);
+    setDiscount(header.discount);
+    setShippingFee(header.shippingFee);
+    setNotes(header.notes);
+    setTerms(header.terms);
+    setPaymentTermsLabel(header.paymentTermsLabel);
+    setReferenceNumber(header.referenceNumber);
+    setSubject(header.subject);
+    setItems(lines);
+  }
+
   React.useEffect(() => {
     if (invoice && !initialized) {
       openedUpdatedAt.current = invoice.updatedAt;
-      setIssueDate(
-        invoice.issueDate ? invoice.issueDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
-      );
-      setDueDate(invoice.dueDate ? invoice.dueDate.slice(0, 10) : "");
-      setDiscount(roundMoney(Number(invoice.discount ?? 0)).toFixed(2));
-      setShippingFee(roundMoney(Number(invoice.shippingFee ?? 0)).toFixed(2));
-      setNotes(invoice.notes ?? "");
-      setTerms(invoice.terms ?? "");
-      setPaymentTermsLabel(invoice.paymentTermsLabel ?? "");
-      setReferenceNumber(invoice.referenceNumber ?? "");
-      setSubject(invoice.subject ?? "");
-      setItems(
-        (invoice.items ?? []).length > 0
-          ? (invoice.items ?? []).map((it) => {
-              // Treat a line as box-split ONLY if it was STORED with a split, and
-              // use the sale-time snapshot upb — never the live product (which, if
-              // the product's packaging changed since, would re-price the line and
-              // show the per-box price as the whole line total). Selling-unit lines
-              // (boxes == null) stay non-boxed so qty × unitPrice is preserved.
-              // B674/SA-144: a legacy line (boxes stored, unitsPerBox never
-              // snapshotted) recovers its pack from its OWN split via
-              // packFromOwnSplit — never the live product, which is what silently
-              // re-split a repacked line's pieces on the next save.
-              const isBoxSplit = it.boxes != null;
-              const upb = Number(
-                it.unitsPerBox ??
-                  packFromOwnSplit({ qty: it.qty, boxes: it.boxes, pieces: it.pieces }) ??
-                  0,
-              );
-              const locked = isBoxSplit && !(upb > 1);
-              return {
-                key: it.id,
-                id: it.id,
-                locked: locked || undefined,
-                storedBoxes: locked ? Number(it.boxes ?? 0) : undefined,
-                storedPieces: locked ? Number(it.pieces ?? 0) : undefined,
-                productId: it.productId,
-                description: it.description,
-                systemKind: it.systemKind ?? null,
-                qty: Number(it.qty),
-                unitPrice: Number(it.unitPrice),
-                offeredPrice: Number(it.unitPrice),
-                // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
-                taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
-                discount: Number(it.discount ?? 0),
-                unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
-                notes: it.notes ?? undefined,
-                // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
-                promoFreeUnits: it.promoFreeUnits ?? undefined,
-                promoBaseUnits: it.promoFreeUnits
-                  ? Math.trunc(Number(isBoxSplit ? (it.boxes ?? 0) : it.qty) || 0)
-                  : undefined,
-              };
-            })
-          : [createEmptyItem()],
-      );
+      opened.current = serverState(invoice, saleEdit);
+      const form = hydrateForm(invoice, saleEdit);
+      applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
       setInitialized(true);
     }
   }, [invoice, initialized, setTitle]);
@@ -732,6 +802,8 @@ export default function EditInvoicePage() {
   function validate() {
     const errs: Record<string, string> = {};
     if (!issueDate) errs.issueDate = "Issue date is required.";
+    // W-2583: a sent sale with no lines shows its own notice (LastLineNotice) instead.
+    if (items.length === 0 && saleEdit) return false;
     if (items.length === 0) errs.items = "Add at least one line item.";
     for (const it of items) {
       if (!it.description.trim()) {
@@ -782,13 +854,27 @@ export default function EditInvoicePage() {
     if (priceBlocked || termsInvalid) return;
     if (!validate()) return;
 
-    const dto = {
+    const dto = buildDto(formValue);
+
+    if (invoice && invoice.status !== "DRAFT") {
+      previewEdit.mutate(dto, {
+        onSuccess: (p) => setReview({ dto, preview: p }),
+        onError: (err: any) => issuedError(err),
+      });
+      return;
+    }
+    saveDto(dto);
+  }
+
+  function buildDto(v: typeof formValue) {
+    const { issueDate, dueDate, notes, terms, paymentTermsLabel, referenceNumber, subject } = v;
+    return {
       id,
       expectedUpdatedAt: openedUpdatedAt.current,
       issueDate: issueDate || undefined,
       dueDate: dueDate || undefined,
-      discount: invDiscount,
-      shippingFee: shipping,
+      discount: parseFloat(v.discount) || 0,
+      shippingFee: parseFloat(v.shippingFee) || 0,
       notes: notes.trim(), // B1579: "" clears (W-663), as mobile edit already does
       terms: terms.trim(),
       // Sent even when empty: "" is how this form CLEARS a stale label /
@@ -798,16 +884,18 @@ export default function EditInvoicePage() {
       paymentTermsLabel,
       referenceNumber: referenceNumber.trim(),
       subject: subject.trim(),
-      items: items.map((it): UpdateInvoiceItem => {
+      items: v.items.map((it): UpdateInvoiceItem => {
         // Send the boxed split so the server prorates (unitPrice is the BOX price).
         // Without boxes/pieces the server falls back to unitPrice*qty and over-charges.
         const { boxes, pieces } = lineSplit(it);
-        const freeUnits = lineFreeUnits(it);
+        // W-2583: a unit line sends its stored unit name and the count; the server takes no split or free units with it.
+        const freeUnits = it.unitLabel ? 0 : lineFreeUnits(it);
         return {
           ...(it.id ? { id: it.id } : {}),
           productId: it.productId,
           description: it.description,
           qty: Number(it.qty),
+          ...(it.unitLabel ? { unitLabel: it.unitLabel } : {}),
           unitPrice: Number(it.unitPrice),
           taxRate: isNsfLine(it) ? 0 : it.taxRate != null ? Number(it.taxRate) : undefined, // #2656
           discount:
@@ -831,15 +919,51 @@ export default function EditInvoicePage() {
         };
       }),
     };
+  }
 
-    if (invoice && invoice.status !== "DRAFT") {
-      previewEdit.mutate(dto, {
-        onSuccess: (p) => setReview({ dto, preview: p }),
-        onError: (err: any) => issuedError(err),
-      });
-      return;
+  /**
+   * W-2583: after a refused or lost save of a sent sale, read the invoice again FIRST. Returns true when that read
+   * explains the failure (it did save, or someone else moved the invoice); never saves by itself.
+   */
+  async function recoverSave(): Promise<boolean> {
+    const read = await refetch();
+    if (read.isError || !read.data || !opened.current) return false;
+    const fresh = serverState(read.data, true);
+    const { items: lines, ...header } = formValue;
+    const outcome = rebaseInvoiceEdit(opened.current, { header, lines }, fresh);
+    if (outcome.kind === "unchanged") return false;
+    if (outcome.kind === "saved") {
+      toast({ title: "Saved", variant: "success" });
+      leave.leaveWithoutAsking(() => router.push(`/invoices/${id}?saved=issued`));
+      return true;
     }
-    saveDto(dto);
+    openedUpdatedAt.current = fresh.updatedAt;
+    opened.current = fresh;
+    const next = outcome.kind === "changed" ? outcome.state : { header, lines };
+    const form = { header: next.header as typeof header, lines: next.lines };
+    applyForm(form);
+    setConsent(null);
+    setReview(null);
+    toast({
+      title:
+        outcome.kind === "payment"
+          ? `A payment of ${fmt.format(outcome.amount)} came in`
+          : "This invoice changed while you were editing",
+      description: "Your changes are kept. Check them and save again.",
+      variant: "info",
+    });
+    if (form.lines.length === 0) return true;
+    const dto = buildDto({ ...form.header, items: form.lines });
+    previewEdit.mutate(dto, {
+      onSuccess: (p) => setReview({ dto, preview: p }),
+      onError: (err: any) =>
+        toast({
+          title: "Couldn't review your changes",
+          description: safeTextErrorCopy(err) ?? "Try Review changes again.",
+          variant: "error",
+        }),
+    });
+    return true;
   }
 
   // IF-2.13: a refused issued save keeps the input; the sentence is ours, from the reason, never the server's message.
@@ -951,36 +1075,42 @@ export default function EditInvoicePage() {
           );
         },
         onError: (err: any) => {
-          const c = err?.response?.data?.code;
-          if (
-            issued &&
-            (c === API_ERROR_CODES.INVOICE_EDIT_REFUSED ||
-              c === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID ||
-              c === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED ||
-              c === API_ERROR_CODES.FILED_PERIOD_LOCKED)
-          )
-            return issuedError(err);
-          if (rw.handle(err, () => saveDto(dto))) return; // row 510
-          if (isInvoiceStale(err)) {
-            setStale(true); // H4: the notice owns it; no toast
-            return;
-          }
-          // A class-validator 400 carries `message` as a string[] when more than
-          // one constraint fails at once — join it into one readable sentence
-          // instead of handing the array straight to the toast (B788).
-          const message = err?.response?.data?.message;
-          toast({
-            title: "Failed to update invoice",
-            description:
-              safeTextErrorCopy(err) ??
-              (codedToastCopy(err) ||
-                (Array.isArray(message) ? message.join("; ") : message) ||
-                "Please try again."),
-            variant: "error",
-          });
+          if (!saleEdit) return saveFailed(err, dto);
+          void recoverSave().then((explained) => explained || saveFailed(err, dto));
         },
       },
     );
+  }
+
+  function saveFailed(err: any, dto: any) {
+    const c = err?.response?.data?.code;
+    if (
+      !!invoice &&
+      invoice.status !== "DRAFT" &&
+      (c === API_ERROR_CODES.INVOICE_EDIT_REFUSED ||
+        c === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID ||
+        c === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED ||
+        c === API_ERROR_CODES.FILED_PERIOD_LOCKED)
+    )
+      return issuedError(err);
+    if (rw.handle(err, () => saveDto(dto))) return; // row 510
+    if (isInvoiceStale(err)) {
+      setStale(true); // H4: the notice owns it; no toast
+      return;
+    }
+    // A class-validator 400 carries `message` as a string[] when more than
+    // one constraint fails at once — join it into one readable sentence
+    // instead of handing the array straight to the toast (B788).
+    const message = err?.response?.data?.message;
+    toast({
+      title: "Failed to update invoice",
+      description:
+        safeTextErrorCopy(err) ??
+        (codedToastCopy(err) ||
+          (Array.isArray(message) ? message.join("; ") : message) ||
+          "Please try again."),
+      variant: "error",
+    });
   }
 
   // H4: Reload refetches the invoice, then re-seeds the form from it (and its updatedAt) for the user to re-apply.
@@ -998,7 +1128,7 @@ export default function EditInvoicePage() {
     !!invoice &&
     !pendingMirrorOrderId &&
     (invoice.status === "DRAFT" || (!!invoice.issuedEditOn && invoice.editAction === "EDIT")) &&
-    !hasUnitLine(invoice.items) &&
+    (saleEdit || !hasUnitLine(invoice.items)) &&
     !review;
   const invoiceNumber = invoice?.invoiceNumber ?? "Edit invoice";
   React.useEffect(() => {
@@ -1056,7 +1186,7 @@ export default function EditInvoicePage() {
   // units_v1, FAIL CLOSED (B641): update() refuses a unit line (4c-2 is not built) and this form holds no
   // unit state, so re-saving would silently store the line as a PACK line — 3 Cases (864 pieces) become
   // 72 pieces while the money still reads $1,440. Refuse visibly instead of converting.
-  if (hasUnitLine(invoice.items)) {
+  if (!saleEdit && hasUnitLine(invoice.items)) {
     return (
       <div className="mx-auto flex max-w-xl flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">
@@ -1156,6 +1286,8 @@ export default function EditInvoicePage() {
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">Issue date</label>
                 <input
                   type="date"
+                  aria-label="Issue date"
+                  disabled={saleEdit}
                   value={issueDate}
                   onChange={(e) => setIssueDate(e.target.value)}
                   className={cn(
@@ -1164,6 +1296,7 @@ export default function EditInvoicePage() {
                   )}
                 />
                 {errors.issueDate && <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>}
+                {saleEdit && <ReadOnlyWhy>The issue date stays as sent.</ReadOnlyWhy>}
               </div>
               <div className="order-last col-span-2 sm:order-none sm:col-span-1">
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">
@@ -1205,6 +1338,11 @@ export default function EditInvoicePage() {
           <Card title="Line items">
             <div className="space-y-2">
               {errors.items && <p className="text-xs text-danger">{errors.items}</p>}
+              {saleEdit && (
+                <ReadOnlyWhy>
+                  Wording, line discount and tax stay as billed on a sent sale.
+                </ReadOnlyWhy>
+              )}
               {/* Table header */}
               {/* B890: the column header is sm+ only; below sm each field carries its own label. */}
               <div className={cn("hidden gap-2 px-1 md:grid", EDIT_LINE_GRID)}>
@@ -1229,73 +1367,82 @@ export default function EditInvoicePage() {
                   )}
                 >
                   <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
-                    <ProductSearchInput
-                      value={item.description}
-                      tierPriceFor={tierPriceFor}
-                      pricingPending={tierPricingPending}
-                      pricingFailed={pickGate.failed}
-                      onCreateProduct={(searchTerm) => {
-                        const idx = items.findIndex((it) => it.key === item.key);
-                        const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
-                        setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
-                        setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
-                        setCreateProductTargetIdx(idx);
-                        setCreateProductOpen(true);
-                      }}
-                      onBarcodeNotFound={(barcode) => {
-                        const idx = items.findIndex((it) => it.key === item.key);
-                        setCreateProductInitialName("");
-                        setCreateProductInitialSku(barcode);
-                        setCreateProductTargetIdx(idx);
-                        setCreateProductOpen(true);
-                      }}
-                      onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
-                        // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
-                        // NEW line (SA-186): no stored id, and the picker's pack.
-                        const swapped = productId !== item.productId;
-                        // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
-                        const begin =
-                          swapped && picked
-                            ? aids.beginPick({
-                                picked,
-                                tierPrice: unitPrice,
-                                layered: !!layerOfRef.current(picked.id),
-                                tier: customerTierFor(
-                                  ((customerPricesData ?? []) as CustomerPrice[]).find(
-                                    (c) => c.productId === picked.id,
-                                  )?.pricingTier,
-                                  customer?.pricingTier,
-                                ),
-                                customerId: invoice?.customerId,
-                              })
-                            : null;
-                        updateItem(item.key, {
-                          startedFrom: begin?.startedFrom,
-                          ...(swapped
-                            ? { id: undefined, locked: undefined, attestedPack: undefined }
-                            : {}),
-                          // H3b: a picked product is offered at the tier price; a new sale, a new reason
-                          ...(swapped
-                            ? {
-                                offeredPrice: begin?.unitPrice ?? unitPrice,
-                                overrideReason: undefined,
-                              }
-                            : {}),
-                          description,
-                          productId,
-                          unitPrice:
-                            begin?.unitPrice ??
-                            (unitPrice !== undefined ? unitPrice : item.unitPrice),
-                          unitsPerBox: swapped
-                            ? upb && upb > 1
-                              ? upb
-                              : undefined
-                            : item.unitsPerBox,
-                          // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
-                          ...(swapped && scanQty !== undefined ? { qty: scanQty } : {}),
-                        });
-                      }}
-                    />
+                    {item.unitLabel ? (
+                      <p className="py-2 text-sm text-navy">{item.description}</p>
+                    ) : (
+                      <ProductSearchInput
+                        keepWording={saleEdit}
+                        value={item.description}
+                        tierPriceFor={tierPriceFor}
+                        pricingPending={tierPricingPending}
+                        pricingFailed={pickGate.failed}
+                        onCreateProduct={(searchTerm) => {
+                          const idx = items.findIndex((it) => it.key === item.key);
+                          const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
+                          setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
+                          setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
+                          setCreateProductTargetIdx(idx);
+                          setCreateProductOpen(true);
+                        }}
+                        onBarcodeNotFound={(barcode) => {
+                          const idx = items.findIndex((it) => it.key === item.key);
+                          setCreateProductInitialName("");
+                          setCreateProductInitialSku(barcode);
+                          setCreateProductTargetIdx(idx);
+                          setCreateProductOpen(true);
+                        }}
+                        onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
+                          // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
+                          // NEW line (SA-186): no stored id, and the picker's pack.
+                          const swapped = productId !== item.productId;
+                          // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
+                          const begin =
+                            swapped && picked
+                              ? aids.beginPick({
+                                  picked,
+                                  tierPrice: unitPrice,
+                                  layered: !!layerOfRef.current(picked.id),
+                                  tier: customerTierFor(
+                                    ((customerPricesData ?? []) as CustomerPrice[]).find(
+                                      (c) => c.productId === picked.id,
+                                    )?.pricingTier,
+                                    customer?.pricingTier,
+                                  ),
+                                  customerId: invoice?.customerId,
+                                })
+                              : null;
+                          updateItem(item.key, {
+                            startedFrom: begin?.startedFrom,
+                            ...(swapped
+                              ? { id: undefined, locked: undefined, attestedPack: undefined }
+                              : {}),
+                            // H3b: a picked product is offered at the tier price; a new sale, a new reason
+                            ...(swapped
+                              ? {
+                                  offeredPrice: begin?.unitPrice ?? unitPrice,
+                                  overrideReason: undefined,
+                                }
+                              : {}),
+                            description,
+                            productId,
+                            unitPrice:
+                              begin?.unitPrice ??
+                              (unitPrice !== undefined ? unitPrice : item.unitPrice),
+                            unitsPerBox: swapped
+                              ? upb && upb > 1
+                                ? upb
+                                : undefined
+                              : item.unitsPerBox,
+                            // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
+                            ...(swapped && scanQty !== undefined ? { qty: scanQty } : {}),
+                            // W-2583: on a sent sale, picking a boxed product means 1 box, not 1 piece.
+                            ...(saleEdit && swapped && scanQty === undefined && upb && upb > 1
+                              ? { qty: oneBox(upb) }
+                              : {}),
+                          });
+                        }}
+                      />
+                    )}
                   </div>
                   {/* Editable while typing — commit numbers live, format on blur only
                       (the old parseFloat(...) || 0 bindings collapsed "2." and turned
@@ -1339,6 +1486,18 @@ export default function EditInvoicePage() {
                             onQtyChange={(qty) => updateItem(item.key, { qty })}
                             inputClassName="h-11 w-full min-w-[36px] rounded border border-surface-border bg-white px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />
+                        ) : item.unitLabel ? (
+                          <div className="flex min-w-0 items-center gap-1">
+                            <DecimalInput
+                              aria-label="Qty"
+                              decimals={0}
+                              min={0}
+                              value={item.qty}
+                              onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
+                              className="h-9 w-full min-w-0 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                            />
+                            <span className="shrink-0 text-xs text-navy/60">{item.unitLabel}</span>
+                          </div>
                         ) : (
                           <DecimalInput
                             aria-label="Qty"
@@ -1349,7 +1508,7 @@ export default function EditInvoicePage() {
                             className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />
                         )}
-                        <EditStockNote aids={aids} itemKey={item.key} />
+                        {!item.unitLabel && <EditStockNote aids={aids} itemKey={item.key} />}
                       </MobileField>
                       <MobileField label="Unit price" className="col-span-2 md:col-span-1">
                         <MoneyInput
@@ -1361,13 +1520,16 @@ export default function EditInvoicePage() {
                           }
                           className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                         />
-                        <EditPriceAids
-                          aids={aids}
-                          item={item}
-                          customer={aidsCustomer}
-                          invoiceId={id}
-                          onPatch={updateItem}
-                        />
+                        {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
+                        {!item.unitLabel && (
+                          <EditPriceAids
+                            aids={aids}
+                            item={item}
+                            customer={aidsCustomer}
+                            invoiceId={id}
+                            onPatch={updateItem}
+                          />
+                        )}
                         {/* H3b: the same reason field the new-invoice page shows off a special price. The
                             server decides whether this move needs one and says so in the save error. */}
                         {priceMoved(item) && (
@@ -1387,6 +1549,7 @@ export default function EditInvoicePage() {
                       <MobileField label="Disc. $" className="col-span-2 md:col-span-1">
                         <MoneyInput
                           aria-label="Disc. $"
+                          disabled={saleEdit}
                           min={0}
                           value={item.discount}
                           onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
@@ -1404,7 +1567,7 @@ export default function EditInvoicePage() {
                       placeholder="8.25"
                       data-tax-key={item.key}
                       // #2656: the NSF fee line is never taxed — locked at 0 (the API refuses > 0).
-                      disabled={isNsfLine(item)}
+                      disabled={saleEdit || isNsfLine(item)}
                       title={isNsfLine(item) ? "The NSF fee is never taxed" : undefined}
                       aria-label={isNsfLine(item) ? "Tax rate (NSF fee: never taxed)" : "Tax %"}
                       // W-1752: the field is a percent; the line keeps the stored fraction. No max: a clamp would
@@ -1424,7 +1587,7 @@ export default function EditInvoicePage() {
                   </div>
                   <button
                     onClick={() => removeItem(item.key)}
-                    disabled={items.length === 1}
+                    disabled={!saleEdit && items.length === 1}
                     aria-label="Remove line"
                     className="col-start-4 row-start-1 flex items-center justify-end self-center md:self-start md:mt-1.5 rounded p-1 text-navy/30 transition-colors hover:text-danger disabled:cursor-not-allowed disabled:opacity-30 md:col-start-auto md:row-start-auto md:justify-center"
                   >
@@ -1436,6 +1599,13 @@ export default function EditInvoicePage() {
                   </div>
                 </div>
               ))}
+
+              {saleEdit && items.length === 0 && (
+                <LastLineNotice
+                  invoice={invoice}
+                  onDone={() => leave.leaveWithoutAsking(() => router.push(`/invoices/${id}`))}
+                />
+              )}
 
               <button
                 onClick={addItem}
@@ -1558,6 +1728,8 @@ export default function EditInvoicePage() {
                   Invoice discount ($)
                 </label>
                 <input
+                  aria-label="Invoice discount ($)"
+                  disabled={saleEdit}
                   type="number"
                   min={0}
                   step={0.01}
@@ -1565,12 +1737,17 @@ export default function EditInvoicePage() {
                   onChange={(e) => setDiscount(e.target.value)}
                   className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
+                {saleEdit && (
+                  <ReadOnlyWhy>The discount is fixed once the sale is sent.</ReadOnlyWhy>
+                )}
               </div>
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">
                   Shipping fee ($)
                 </label>
                 <input
+                  aria-label="Shipping fee ($)"
+                  disabled={saleEdit}
                   type="number"
                   min={0}
                   step={0.01}
@@ -1578,6 +1755,7 @@ export default function EditInvoicePage() {
                   onChange={(e) => setShippingFee(e.target.value)}
                   className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
+                {saleEdit && <ReadOnlyWhy>Shipping is fixed once the sale is sent.</ReadOnlyWhy>}
               </div>
             </div>
           </Card>
@@ -1636,6 +1814,12 @@ export default function EditInvoicePage() {
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
+                      ...(saleEdit && Number(product.unitsPerBox ?? 0) > 1
+                        ? {
+                            unitsPerBox: Number(product.unitsPerBox),
+                            qty: oneBox(Number(product.unitsPerBox)),
+                          }
+                        : {}),
                     }
                   : item,
               ),
