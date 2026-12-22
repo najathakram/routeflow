@@ -450,6 +450,14 @@ describe("summarizeByFamily", () => {
     expect(rows([single(1), single(2), boxed(7, 0, 0)])).toEqual([]);
   });
 
+  it("a many-piece unit named like a piece hides the block; a real single one counts", () => {
+    const twelve: L = { qty: 36, boxes: 3, unitsPerBox: 12, unitLabel: "Unit", fam: pod };
+    expect(rows([twelve, single(4)])).toEqual([]);
+    expect(rows([{ ...twelve, unitsPerBox: undefined }, single(4)])).toEqual([]);
+    const each: L = { qty: 1, boxes: 1, unitsPerBox: 1, unitLabel: "Each", fam: pod };
+    expect(rows([each, single(4)])).toEqual([["Acme Pod", "5 pcs", null]]);
+  });
+
   it("groups by id, not name; unknown family or no family of two hides the block", () => {
     const other = { key: "f2", name: "Acme Pod" };
     expect(rows([single(1), single(2), single(3, { fam: other })])).toEqual([
