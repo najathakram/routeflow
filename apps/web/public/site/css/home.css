@@ -67,7 +67,7 @@
 
 /* ---------- 5. Stores ---------- */
 .st{background:var(--rf-white)}
-.st .kick{color:var(--rf-text)}
+.st .kick{color:var(--rf-accent)}
 .st-note{margin-top:16px;font-size:16px;font-weight:500;color:var(--rf-text)}
 /* Three of each, drawn as one masked shape, so there is no offset copy of a shadow. */
 

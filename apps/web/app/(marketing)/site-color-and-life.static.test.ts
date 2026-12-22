@@ -71,8 +71,8 @@ describe("text stays readable on every band (AA, 4.5:1)", () => {
     ),
   ).color as Record<string, string>;
 
-  it("the kicker label is ink on its band, bone or white, with a dot", () => {
-    expect(css).toMatch(/\.home \.hx \.kick,[^{}]*\{[^}]*color:var\(--rf-text\)/);
+  it("the kicker label is the site blue on its band, bone or white, with a dot", () => {
+    expect(css).toMatch(/\.home \.hx \.kick,[^{}]*\{[^}]*color:var\(--rf-accent\)/);
     expect(css).toContain(
       'content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--rf-accent)',
     );

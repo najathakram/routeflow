@@ -1,11 +1,11 @@
 /**
- * Wave 3, lane 2.3-home (the home page), project "site-waves": T20 (home's 11 bands hold the white, bone or ink role at
- * 1440x900 and 390x844) and T15 (every opaque background covering a quarter of the window is white, bone or ink;
+ * Wave 3, lane 2.3-home (the home page), project "site-waves": T20 (home's 11 bands hold the white, bone or the panel blue role at
+ * 1440x900 and 390x844) and T15 (every opaque background covering a quarter of the window is white, bone or the panel blue;
  * a picture panel marked data-job is the one exception).
  * The home page opens with the sketch's story section (one wheel and one order, scrubbed), then stores, counter, delivery,
  * the sell and use-case sections, the founder, pricing, the questions and the closing band. The T47 tests of the removed
  * problem section (its picture frame and the hand-over of its big line) went with that section.
- * The three colours are read from the page's own token style (--brand-white, --brand-bone, --brand-ink), never typed.
+ * The three colours are read from the page's own token style (--brand-white, --brand-bone, --rf-panel), never typed.
  * Each test gathers every problem and asserts once; a sweep that finds nothing throws (L-202); nothing sleeps.
  */
 import { test, expect, type Page } from "@playwright/test";
@@ -20,7 +20,7 @@ const SCREENS = [
   { w: 390, h: 844 },
 ] as const;
 
-type Role = "white" | "bone" | "ink";
+type Role = "white" | "bone" | "panel";
 type Colours = Record<Role, string>;
 
 /** The band table of ux-spec section 5, Home: selector -> the role its background holds. 11 rows. */
@@ -34,7 +34,7 @@ const BANDS: ReadonlyArray<readonly [string, Role]> = [
   ["#founder", "white"],
   ["#pricing", "bone"],
   ["#faq", "white"],
-  ["#start", "ink"],
+  ["#start", "panel"],
   ["footer.site-footer", "bone"],
 ];
 
@@ -52,14 +52,13 @@ async function roles(page: Page): Promise<Colours> {
   return page.evaluate(() => {
     const cs = getComputedStyle(document.documentElement);
     const rgb = (key: string): string => {
-      const v = cs.getPropertyValue(`--brand-${key}`).trim();
+      const v = cs.getPropertyValue(key).trim();
       const m = /^#([0-9a-f]{6})$/i.exec(v);
-      if (!m)
-        throw new Error(`--brand-${key} is not a hex colour in the page's token style: "${v}"`);
+      if (!m) throw new Error(`${key} is not a hex colour in the page's token style: "${v}"`);
       const n = parseInt(m[1] as string, 16);
       return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
     };
-    return { white: rgb("white"), bone: rgb("bone"), ink: rgb("ink") };
+    return { white: rgb("--brand-white"), bone: rgb("--brand-bone"), panel: rgb("--rf-panel") };
   });
 }
 
@@ -110,7 +109,7 @@ for (const { w, h } of SCREENS) {
 // ─── T15 ────────────────────────────────────────────────────────────────────
 
 for (const { w, h } of SCREENS) {
-  test(`T15 every opaque background of a quarter of the window is white, bone or ink @${w}x${h}`, async ({
+  test(`T15 every opaque background of a quarter of the window is white, bone or the panel blue @${w}x${h}`, async ({
     page,
   }) => {
     test.setTimeout(240_000);

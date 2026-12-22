@@ -104,6 +104,7 @@
 /* ---------- the details ---------- */
 .pd-deep{padding:clamp(72px,9vw,128px) 0;background:var(--rf-panel);color:var(--rf-on-panel);--rf-focus:var(--rf-on-panel)}
 .pd .pd-head--deep .kick{color:var(--rf-on-panel)}
+.pd .pd-head--deep .kick::before{background:var(--rf-accent-on-panel)}
 .pd-deep .sub{color:var(--rf-on-panel-2)}
 .pd-q{padding:clamp(22px,2.6vw,36px);border-radius:var(--r);background:var(--rf-white);box-shadow:var(--rf-ring);color:var(--rf-text)}
 .pd-q>p{margin-top:12px;font-size:16px;line-height:1.45;color:var(--rf-text-2);text-wrap:pretty}

@@ -67,8 +67,9 @@ html:not(.js-motion) .sc-ill{display:none}
 .stx-svg text{font-family:var(--rf-font)}
 .stx-steps,.stx-prog,.stx-skip{display:none}
 .stx-cap .hx-cta{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;margin-top:22px}
-.stx-cap .does{display:flex;flex-wrap:wrap;gap:8px 18px;list-style:none;margin:18px 0 0;padding:16px 0 0;border-top:1.5px solid var(--rf-line)}
-.stx-cap .does li{font-weight:500;font-size:15px;color:var(--rf-ink)}
+.stx-cap .does{display:grid;gap:8px;list-style:none;margin:18px 0 0;padding:16px 0 0;border-top:1.5px solid var(--rf-line)}
+.stx-cap .does li{display:flex;align-items:center;gap:10px;font-weight:500;font-size:16px;color:var(--rf-ink)}
+.stx-cap .does .ico{flex:none;width:20px;height:20px;stroke-width:2.2;color:var(--rf-paid)}
 .stx-parts{width:min(1200px,100% - 48px);margin:0 auto;padding:0 0 clamp(40px,6vw,80px)}
 .rg-top{fill:var(--rf-job-bg,var(--rf-white));stroke:var(--rf-white);stroke-width:1.2}
 .rg-wall{fill:var(--rf-wh-work-wall)}.rg-wall.i{fill:var(--rf-wh-sell-wall)}

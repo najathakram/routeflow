@@ -80,7 +80,7 @@ type Label = {
   font: string;
   bg: string;
   dot: string;
-  copper: string;
+  accent: string;
 };
 
 async function eyebrow(page: Page, w: number, h: number): Promise<Label> {
@@ -92,7 +92,7 @@ async function eyebrow(page: Page, w: number, h: number): Promise<Label> {
     const d = getComputedStyle(el, "::before");
     const probe = el.appendChild(document.createElement("i"));
     probe.style.color = "var(--rf-accent)";
-    const copper = getComputedStyle(probe).color;
+    const accent = getComputedStyle(probe).color;
     probe.remove();
     return {
       display: s.display,
@@ -100,7 +100,7 @@ async function eyebrow(page: Page, w: number, h: number): Promise<Label> {
       font: s.fontSize,
       bg: s.backgroundColor,
       dot: `${d.width} ${d.height} ${d.borderTopLeftRadius} ${d.backgroundColor}`,
-      copper,
+      accent,
     };
   });
 }
@@ -116,10 +116,10 @@ test("P13 pricing eyebrow identical at 1440 and 393", async ({ page }) => {
     ["1440", wide],
     ["393", narrow],
   ] as const) {
-    // Owner 12-22: plain section labels, so no pill fill or padding, only the copper dot.
+    // Owner 12-22: plain section labels, so no pill fill or padding, only the dot.
     if (p.bg !== "rgba(0, 0, 0, 0)") problems.push(`${n} background-color is ${p.bg}`);
     if (p.padding !== "0px") problems.push(`${n} padding is ${p.padding}`);
-    if (p.dot !== `10px 10px 50% ${p.copper}`) problems.push(`${n} dot is ${p.dot}`);
+    if (p.dot !== `10px 10px 50% ${p.accent}`) problems.push(`${n} dot is ${p.dot}`);
   }
   expect(problems, `/pricing eyebrow: ${problems.join("; ")}`).toEqual([]);
 });
