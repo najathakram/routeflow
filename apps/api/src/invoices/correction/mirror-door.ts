@@ -13,7 +13,7 @@ import { billsAtShipment } from "../../orders/order-status-invoicing";
 import type { PrismaService } from "../../prisma/prisma.service";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 import type { UpdateInvoiceDto } from "../dto/update-invoice.dto";
-import type { InvoiceLedConfig } from "../invoice-led";
+import { readModeStrict, type InvoiceLedConfig } from "../invoice-led";
 import { RECONCILE_PARTIALS } from "../invoice-partition";
 import type { InvoicesService } from "../invoices.service";
 import { groupOrderLinesForInvoicing } from "../invoice-line-groups";
@@ -32,17 +32,6 @@ import type { SaleRevision, SaleRevisionInput } from "./sale-revision";
 export const INVOICE_EDIT_BEFORE_DELIVERY_KEY = "invoice_edit_before_delivery";
 
 type DoorPrisma = Pick<PrismaService, "forTenant">;
-
-/** The stored mode, never the cached one: no row is off, and a failed read or an unknown value throws, never a guess. */
-async function modeOn(db: any, tenantId: string): Promise<boolean> {
-  const row = await db.tenantFeatureConfig.findUnique({
-    where: { tenantId_featureKey: { tenantId, featureKey: INVOICE_EDIT_BEFORE_DELIVERY_KEY } },
-    select: { mode: true },
-  });
-  if (!row || row.mode === "off") return false;
-  if (row.mode === "on") return true;
-  throw new Error(`Unknown ${INVOICE_EDIT_BEFORE_DELIVERY_KEY} mode "${row.mode}"`);
-}
 
 const isOpenStatus = (status: unknown) =>
   status === OrderStatus.PENDING || status === OrderStatus.CONFIRMED;
@@ -105,7 +94,7 @@ export async function mirrorDoorOpen(
   if (!tenantId || !inv.orderId || inv.deliveryBatchId) return false;
   if (inv.status !== InvoiceStatus.DRAFT) return false;
   const db: any = deps.prisma.forTenant();
-  if (!(await modeOn(db, tenantId))) return false;
+  if (!(await readModeStrict(db, tenantId, INVOICE_EDIT_BEFORE_DELIVERY_KEY))) return false;
   const order = await undeliveredOrder(db, inv.orderId);
   if (!order || (await billsAtShipment(deps.featureConfig, tenantId, order, true))) return false;
   const live = await liveInvoicesOfSale(db, inv.orderId);
@@ -141,7 +130,7 @@ async function assertDraftKeepsALine(tx: any, orderId: string, invoiceId: string
   if (groups.length >= drafts) return;
   const had = await tx.invoiceItem.count({ where: { invoiceId, orderItemId: { not: null } } });
   const [only, them] =
-    had > 1 ? ["These are the only lines", "them"] : ["This is the only line", "it"];
+    had > 1 ? ["These are the only products", "them"] : ["This is the only product", "it"];
   throw new ConflictException({
     code: API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE,
     message: `${only} on this invoice. Void this invoice, then take ${them} off on the order.`,

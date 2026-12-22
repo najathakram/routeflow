@@ -400,7 +400,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY]: ORDER_OVERPAY_GENERIC_COPY,
   // B1595: a surface with the fields uses parseOrderEditBelowCredit
   [API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT]:
-    "A credit memo or return already covers that line, so this change can't be saved. Change it back, or void the credit memo first.",
+    "A credit memo or return already covers that line, so this change can't be saved. Change it back, or give another credit memo.",
   // SA-1506 AD-3 placeholder until SA-C words it.
   [API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE]:
     "This would leave the invoice with nothing on it. To bill nothing for this order, void the invoice.",
@@ -468,6 +468,11 @@ const CODE_COPY: Record<string, string> = {
   // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
   [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
     "A contact was just logged for this customer. Refresh the page and merge again.",
+  // W-2627: a sale with regulated items can't be saved as a draft, and the issue door's refusal.
+  [API_ERROR_CODES.REGULATED_SALE_ISSUES_NOW]:
+    "A regulated sale is issued now. Create the invoice instead of saving a draft.",
+  [API_ERROR_CODES.INVOICE_ISSUE_NOT_AVAILABLE]:
+    "This invoice can't be issued from here. Refresh the page and check it.",
   // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
   [API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED]:
     "This invoice's balance changed while you were working. The page was refreshed. Check it, then try again.",

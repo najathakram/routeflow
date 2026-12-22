@@ -113,7 +113,8 @@ describeDb("an admin edits an issued invoice in place - real Postgres (SA-1508 g
         amount: 5,
       },
     });
-    await refusedUntouched(credit, { items: screen(credit, { qty: 3 }) }, refused("CREDIT"));
+    // A credit memo that names no line refuses only a save that lowers a figure (W-2601).
+    await refusedUntouched(credit, { items: screen(credit, { qty: 1 }) }, refused("CREDIT"));
 
     const operator = await seed("operator");
     await refusedUntouched(operator, { notes: "x" }, refused("NOT_ADMIN"), "OPERATOR");

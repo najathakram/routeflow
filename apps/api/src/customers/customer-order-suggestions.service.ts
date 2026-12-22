@@ -41,6 +41,18 @@ const REORDERABLE_LINE = {
   compositionMode: null,
 } satisfies Prisma.OrderItemWhereInput;
 
+/** The line columns an added line is built from: never a price. */
+const LINE_SELECT = {
+  productId: true,
+  qty: true,
+  boxes: true,
+  pieces: true,
+  unitsPerBox: true,
+  unitLabel: true,
+} satisfies Prisma.OrderItemSelect;
+
+type LineRow = Prisma.OrderItemGetPayload<{ select: typeof LINE_SELECT }>;
+
 const PRODUCT_SELECT = {
   id: true,
   name: true,
@@ -89,6 +101,15 @@ function toSuggestionProduct(p: ProductRow, tenantId: string): OrderSuggestionPr
   };
 }
 
+const toLine = (l: LineRow & { productId: string }): RecentOrderLine => ({
+  productId: l.productId,
+  qty: num(l.qty),
+  boxes: numOrNull(l.boxes),
+  pieces: numOrNull(l.pieces),
+  unitsPerBox: numOrNull(l.unitsPerBox),
+  unitLabel: l.unitLabel ?? null,
+});
+
 /**
  * Staff "Usually buys" + "Order again" for the selected customer in New Order (and the invoice composer's New sale).
  * "Usually buys" counts order lines and plain-invoice lines (n3); "Order again" offers orders only. Reads WHAT was
@@ -110,7 +131,8 @@ export class CustomerOrderSuggestionsService {
     private readonly restrictions: SellingRestrictionsService,
   ) {}
 
-  async getSuggestions(customerId: string): Promise<OrderSuggestionsResponse> {
+  /** `orderId` (Sell again) adds that ONE order of this customer, whatever its status; else 404. */
+  async getSuggestions(customerId: string, orderId?: string): Promise<OrderSuggestionsResponse> {
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("A tenant context is required.");
     const db = this.prisma.forTenant();
@@ -120,6 +142,7 @@ export class CustomerOrderSuggestionsService {
       select: { id: true },
     });
     if (!customer) throw new NotFoundException("Customer not found");
+    const named = orderId ? await this.namedOrder(tenantId, customerId, orderId) : null;
 
     const since = new Date(Date.now() - USUALLY_BUYS_DAYS * DAY_MS);
     const [counts, invoiceCounts, orders] = await Promise.all([
@@ -184,14 +207,7 @@ export class CustomerOrderSuggestionsService {
           lineItems: {
             where: REORDERABLE_LINE,
             orderBy: ORDER_LINE_ORDER_BY,
-            select: {
-              productId: true,
-              qty: true,
-              boxes: true,
-              pieces: true,
-              unitsPerBox: true,
-              unitLabel: true,
-            },
+            select: LINE_SELECT,
           },
         },
       }),
@@ -213,7 +229,9 @@ export class CustomerOrderSuggestionsService {
     const wanted = [
       ...new Set([
         ...candidates.map((c) => c.productId),
-        ...orders.flatMap((o) => o.lineItems.flatMap((l) => (l.productId ? [l.productId] : []))),
+        ...[...orders, ...(named ? [named] : [])].flatMap((o) =>
+          o.lineItems.flatMap((l) => (l.productId ? [l.productId] : [])),
+        ),
       ]),
     ];
     // L8: judged as the NEXT order would be (the tenant's model + the customer's stored path).
@@ -228,14 +246,7 @@ export class CustomerOrderSuggestionsService {
       const lines: RecentOrderLine[] = [];
       for (const l of o.lineItems) {
         if (!l.productId || banned.has(l.productId)) continue;
-        lines.push({
-          productId: l.productId,
-          qty: num(l.qty),
-          boxes: numOrNull(l.boxes),
-          pieces: numOrNull(l.pieces),
-          unitsPerBox: numOrNull(l.unitsPerBox),
-          unitLabel: l.unitLabel ?? null,
-        });
+        lines.push(toLine({ ...l, productId: l.productId }));
       }
       if (lines.length === 0) continue; // every line was banned: nothing to offer
       recentOrders.push({
@@ -247,10 +258,34 @@ export class CustomerOrderSuggestionsService {
       });
     }
 
+    // A typed charge and a mix line have no add path: counted, so the screen can say so. A banned product keeps its
+    // line but gets no `products` entry, so the client counts it as no longer sold.
+    let order: OrderSuggestionsResponse["order"];
+    if (named) {
+      const lines: RecentOrderLine[] = [];
+      let charges = 0;
+      let mixes = 0;
+      for (const l of named.lineItems) {
+        if (!l.productId) charges += 1;
+        else if (l.compositionMode) mixes += 1;
+        else lines.push(toLine({ ...l, productId: l.productId }));
+      }
+      order = {
+        id: named.id,
+        orderNumber: named.orderNumber ?? null,
+        date: new Date(named.orderDate ?? named.createdAt).toISOString(),
+        status: named.status,
+        lines,
+        charges,
+        mixes,
+      };
+    }
+
     const ids = [
       ...new Set([
         ...usuallyBuys.map((u) => u.productId),
         ...recentOrders.flatMap((o) => o.lines.map((l) => l.productId)),
+        ...(order?.lines.map((l) => l.productId).filter((id) => !banned.has(id)) ?? []),
       ]),
     ];
     const products: Record<string, OrderSuggestionProduct> = {};
@@ -262,7 +297,31 @@ export class CustomerOrderSuggestionsService {
       for (const p of rows) products[p.id] = toSuggestionProduct(p, tenantId);
     }
 
-    return { customerId, usuallyBuys, recentOrders, products };
+    return { customerId, usuallyBuys, recentOrders, products, ...(order ? { order } : {}) };
+  }
+
+  /**
+   * One order of this customer and business. No status filter: a voided sale's order is CANCELLED. `qty > 0` alone
+   * drops the struck-off lines: every removal zeroes the quantity, while a void only flips the line's status.
+   */
+  private async namedOrder(tenantId: string, customerId: string, orderId: string) {
+    const order = await this.prisma.forTenant().order.findFirst({
+      where: { id: orderId, tenantId, customerId },
+      select: {
+        id: true,
+        orderNumber: true,
+        status: true,
+        orderDate: true,
+        createdAt: true,
+        lineItems: {
+          where: { qty: { gt: 0 } },
+          orderBy: ORDER_LINE_ORDER_BY,
+          select: { ...LINE_SELECT, compositionMode: true },
+        },
+      },
+    });
+    if (!order) throw new NotFoundException("Order not found");
+    return order;
   }
 
   /**

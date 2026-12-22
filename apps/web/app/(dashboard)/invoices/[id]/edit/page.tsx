@@ -42,6 +42,7 @@ import {
 } from "./_components/EditLineAids";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
+import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import {
   headerOnlyBody,
   isBare400,
@@ -655,9 +656,13 @@ export default function EditInvoicePage() {
   const [stale, setStale] = React.useState(false);
   const saleEdit = !!invoice && isSentSale(invoice);
   // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
-  const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit });
+  const pendingDraft = !!invoice && mirrorState(invoice).mirror;
+  const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit || pendingDraft });
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
-  const previewEdit = useInvoiceEditPreview();
+  const previewEdit = useInvoiceEditPreview(
+    // on a pending draft this page words a bare 400 itself
+    (err) => isIssuedEditLocalRefusal(err) || (pendingDraft && isBare400(err)),
+  );
   const recheckPreview = useInvoiceEditPreview(() => true);
   const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
     null,
@@ -1180,8 +1185,8 @@ export default function EditInvoicePage() {
     toast({
       title: "Failed to update invoice",
       description:
-        mirrorRefusalWords(err, mirror) ??
         safeTextErrorCopy(err) ??
+        mirrorRefusalWords(err, mirror) ??
         (codedToastCopy(err) || "Please try again."),
       variant: "error",
     });
@@ -1239,6 +1244,16 @@ export default function EditInvoicePage() {
             return void recoverSave(noAnswer).then((ok) => ok || failed(err, false));
           }
           if (stoppedMirror(err)) return;
+          // Delivered between the check and "Save both": the same reread as at the check.
+          if (
+            mirror &&
+            again !== false &&
+            dto.expectedOrderRevisionNumber !== undefined &&
+            isBare400(err)
+          )
+            return void refetch().then((r) =>
+              r.data && !mirrorLines(r.data) ? setStale(true) : failed(err, false),
+            );
           const c = err?.response?.data?.code;
           if (
             (issued || mirror) &&
@@ -1261,8 +1276,8 @@ export default function EditInvoicePage() {
           toast({
             title: "Failed to update invoice",
             description:
-              mirrorRefusalWords(err, mirror) ??
               safeTextErrorCopy(err) ??
+              mirrorRefusalWords(err, mirror) ??
               (codedToastCopy(err) ||
                 (Array.isArray(message) ? message.join("; ") : message) ||
                 "Please try again."),
@@ -1934,6 +1949,7 @@ export default function EditInvoicePage() {
             }
             onPrimary={() => {
               setNotice("");
+              setEmptiedBy(null);
               handleSubmit();
             }}
             primaryLoading={updateInvoice.isPending || previewEdit.isPending || !!checking || quiet}
