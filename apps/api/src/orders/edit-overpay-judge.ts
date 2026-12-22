@@ -388,7 +388,8 @@ async function judgeTail(
     held: edit.preEdit ?? edit.heldItems,
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
-    staffEdit, // W-2579: a driver's or buyer's edit keeps the credited-quantity floor
+    // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
+    staffEdit: edit.role !== UserRole.DRIVER && edit.role !== UserRole.CUSTOMER,
   });
   return skip;
 }

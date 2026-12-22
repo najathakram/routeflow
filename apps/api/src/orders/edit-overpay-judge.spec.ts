@@ -418,6 +418,17 @@ describe("assertEditCannotOverpay", () => {
       await expect(edit(held, "OPERATOR", true)).resolves.toBe(false);
     });
 
+    it("REG-B1626: a platform admin inside a business is staff too; an unchanged line (a rename) passes", async () => {
+      seedDelivered();
+      creditNote([{ invoiceItemId: "ii-1", qty: 2, amount: 2 }]);
+      const held = heldBefore();
+      await expect(edit(held, "OPERATOR", true)).resolves.toBe(false); // nothing lowered
+      setLine(88);
+      await expect(edit(held, "SUPER_ADMIN", true)).rejects.toMatchObject({
+        response: expect.objectContaining({ code: "ORDER_EDIT_BELOW_CREDIT", by: "lowered" }),
+      });
+    });
+
     it("REG-B1626: an amount-only cut (price lowered) of the credited line is 409 for staff", async () => {
       seedDelivered();
       creditNote([{ invoiceItemId: "ii-1", qty: 2, amount: 2 }]);

@@ -385,17 +385,27 @@ describeDb(
         await returnOf(s, 2, "PENDING");
         // wrong value: 200, the line cut below what came back
         await refusedUntouched(s, { items: screen(s, { qty: 1 }) }, refused("CREDIT"));
-        await save(s, { items: screen(s, { qty: 2 }) }); // at the returned quantity: allowed
-        expect(Number((await read(s))!.items[0].qty)).toBe(2);
+        // B1626: staff may not lower a credited line at all, not even to the returned quantity
+        await refusedUntouched(s, { items: screen(s, { qty: 2 }) }, refused("CREDIT"));
       });
       it("a REJECTED return does not count in the per-line read: quantity to 1 is 200", async () => {
-        const s = await paidInvoice("return-rejected", { status: "PARTIAL", paid: 5 });
-        // a live amount-only credit of 1.00 on the line, so the per-line read runs (10.00 stays above it)
-        await creditNote(s, 1, [{ invoiceItemId: s.rows[0].id, amount: 1 }]);
+        const s = await paidInvoice("return-rejected", {
+          status: "PARTIAL",
+          paid: 5,
+          lines: [TEN, TEN],
+        });
+        // a live amount-only credit of 1.00 on the OTHER line, so the per-line read runs
+        await creditNote(s, 1, [{ invoiceItemId: s.rows[1].id, amount: 1 }]);
         await returnOf(s, 2, "REJECTED");
         // wrong value: 409 CREDIT, the rejected return counted as 2 back
-        await save(s, { items: screen(s, { qty: 1 }) });
-        expect(Number((await read(s))!.items[0].qty)).toBe(1);
+        await save(s, { items: screen(s).map((r, i) => (i === 0 ? { ...r, qty: 1 } : r)) });
+        const rows = (await read(s))!.items.map((r) => Number(r.qty)).sort((a, b) => a - b);
+        expect(rows).toEqual([1, 10]);
+      });
+      it("REG-B1626: a 1.00 credit on the SAME line refuses the cut", async () => {
+        const s = await paidInvoice("credit-same-line", { status: "PARTIAL", paid: 5 });
+        await creditNote(s, 1, [{ invoiceItemId: s.rows[0].id, amount: 1 }]);
+        await refusedUntouched(s, { items: screen(s, { qty: 1 }) }, refused("CREDIT"));
       });
       it("a credit note whose item cites no line (invoiceItemId null) refuses a money edit", async () => {
         const s = await paidInvoice("credit-null-item", { status: "PARTIAL", paid: 50 });

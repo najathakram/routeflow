@@ -69,6 +69,14 @@ describe("orderOverpayCopy", () => {
   });
 });
 
+describe("REG-B1626: the generic below-credit toast", () => {
+  it("is true for any role and says credit memo", () => {
+    expect(codedToastCopy(e409({ code: "ORDER_EDIT_BELOW_CREDIT", message: RAW }))).toBe(
+      "A credit memo or return already covers that line, so this change can't be saved. Change it back, or void the credit memo first.",
+    );
+  });
+});
+
 describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, never the server text)", () => {
   const below = (over: Record<string, unknown> = {}) =>
     e409({
@@ -100,10 +108,10 @@ describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, neve
   });
   it("REG-B1626: a staff cut of a credited line says it can't be lowered, not a quantity floor", () => {
     expect(parseOrderEditBelowCredit(below({ by: "lowered" }))!.copy).toBe(
-      "Acme Cola can't be lowered: the credit memo already covers part of it. Change it back, or void the credit memo first.",
+      "Acme Cola already has a credit memo, so it can't be lowered here. To take more back, give another credit memo.",
     );
     expect(parseOrderEditBelowCredit(below({ by: "lowered", creditNoteId: null }))!.copy).toBe(
-      "Acme Cola can't be lowered: the return already covers part of it. Change it back, or cancel the return first.",
+      "Acme Cola already has a return, so it can't be lowered here. To take more back, add another return.",
     );
   });
   // B1595 M2 (R-1781, T5): a unit or pack change on a cited line is refused, never converted
