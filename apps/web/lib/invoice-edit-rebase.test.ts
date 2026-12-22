@@ -25,8 +25,8 @@ describe("rebaseInvoiceEdit", () => {
     const fresh = server({
       updatedAt: "t2",
       payments: [
-        { id: "pay-1", amount: 50, status: "PAID", method: "CASH" },
-        { id: "pay-2", amount: 9, status: "VOID", method: "CASH" },
+        { amount: 50, status: "PAID", method: "CASH" },
+        { amount: 9, status: "VOID", method: "CASH" },
       ],
     });
     expect(rebaseInvoiceEdit(base, mine, fresh)).toEqual({ kind: "payment", paid: 50, credit: 0 });
@@ -51,7 +51,7 @@ describe("rebaseInvoiceEdit", () => {
   it("a line note is the other person's: every rebased line carries the stored one", () => {
     const fresh = server({
       updatedAt: "t2",
-      payments: [{ id: "pay-1", amount: 50, status: "PAID" }],
+      payments: [{ amount: 50, status: "PAID" }],
       lines: [
         { ...line("a", 2), notes: "back door" },
         { ...line("b", 3), notes: "ring twice" },
@@ -68,9 +68,9 @@ describe("rebaseInvoiceEdit", () => {
     const fresh = server({
       updatedAt: "t2",
       payments: [
-        { id: "c-1", amount: 20, status: "PAID", method: "CREDIT_NOTE" },
-        { id: "a-1", amount: 5, status: "PAID", method: "ADVANCE" },
-        { id: "k-1", amount: 90, status: "DRAFT", method: "CHECK" },
+        { amount: 20, status: "PAID", method: "CREDIT_NOTE" },
+        { amount: 5, status: "PAID", method: "ADVANCE" },
+        { amount: 90, status: "DRAFT", method: "CHECK" },
       ],
     });
     expect(rebaseInvoiceEdit(base, mine, fresh)).toEqual({ kind: "payment", paid: 0, credit: 25 });
