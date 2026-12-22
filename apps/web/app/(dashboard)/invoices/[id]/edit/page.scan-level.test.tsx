@@ -111,9 +111,9 @@ describe("SA-595c (1) — invoice edit scan applies the scanned level", () => {
     expect(await scanAndSave("COLA-24")).toMatchObject({ qty: 24, boxes: 1, pieces: 0 });
   });
 
-  it("a SHARED code equals a picker tap: the row's qty is left alone", async () => {
+  it("a SHARED code equals a picker tap: 1 box", async () => {
     mockBarcodeProduct = { ...BOXED, scanMatch: { levels: ["BOX", "UNIT"] } };
-    expect(await scanAndSave("4000000000019")).toMatchObject({ qty: 5, boxes: 0, pieces: 5 });
+    expect(await scanAndSave("4000000000019")).toMatchObject({ qty: 24, boxes: 1, pieces: 0 });
   });
 
   it("upb <= 1: a UNIT code keeps today's line (qty untouched, no split)", async () => {

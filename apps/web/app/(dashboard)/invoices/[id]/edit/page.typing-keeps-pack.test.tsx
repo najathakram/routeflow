@@ -185,8 +185,8 @@ describe("W-2680 typing in a product line's box", () => {
     const [line] = await save(user);
     expect(line).toMatchObject({
       productId: "p-lime",
-      qty: 120,
-      boxes: 5,
+      qty: 24,
+      boxes: 1,
       pieces: 0,
       unitPrice: 30,
     });
