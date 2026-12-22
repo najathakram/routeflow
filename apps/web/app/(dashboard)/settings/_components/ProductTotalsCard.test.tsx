@@ -43,7 +43,7 @@ describe("ProductTotalsCard (W-2719)", () => {
     renderWithProviders(<ProductTotalsCard />);
     const printed = screen.getByRole("group", { name: "Printed" });
     expect(printed).toHaveAccessibleDescription(
-      "Your customers see these. Older invoices show it too when opened, printed or sent again.",
+      "Your customers see these. Older invoice PDFs show the list too when downloaded, printed or sent again.",
     );
     expect(
       within(printed)

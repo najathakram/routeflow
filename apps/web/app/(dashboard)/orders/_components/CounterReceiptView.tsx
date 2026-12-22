@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { wrapBetween } from "@routeflow/pricing";
 import {
   adjustmentLabel,
   formatReceiptMoney as money,
@@ -10,7 +11,6 @@ import {
 import { describeReturnReason } from "@/lib/reason-copy";
 import { returnedItemQtyText } from "@/lib/return-line-qty";
 import { ReadOnlyHint, WriteLink } from "@/lib/read-only-gate";
-import { wrapBetween } from "@/components/ProductTotals";
 
 /**
  * The ONE printable receipt view: the live receipt and the Today's-sales reprint both render through it, so a reprint can

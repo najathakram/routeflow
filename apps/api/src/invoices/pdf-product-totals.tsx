@@ -1,7 +1,6 @@
 import React from "react";
 import { Text, View, StyleSheet } from "@react-pdf/renderer";
-import type { FamilyRow } from "@routeflow/pricing";
-import { wrapBetween } from "./paper-product-totals";
+import { wrapBetween, type FamilyRow } from "@routeflow/pricing";
 
 /**
  * W-2719: "Total by product" on the invoice PDF and the packing slip; the rows come from

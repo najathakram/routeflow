@@ -3,6 +3,7 @@ import {
   PRODUCT_TOTALS_PLACES,
   parseProductTotalsPlaces,
   productFamily,
+  wrapBetween,
 } from "./product-totals";
 
 describe("productFamily (W-2719)", () => {
@@ -51,5 +52,13 @@ describe("parseProductTotalsPlaces (W-2719 part 2)", () => {
       "counter",
       "receipt",
     ]);
+  });
+});
+
+describe("wrapBetween (W-2719)", () => {
+  it("wraps between units only, never inside one", () => {
+    expect(wrapBetween("2 boxes · 12 display cases · 5 pcs")).toBe(
+      "2\u00a0boxes · 12\u00a0display\u00a0cases · 5\u00a0pcs",
+    );
   });
 });

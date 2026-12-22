@@ -64,7 +64,8 @@ export function ProductTotalsCard() {
       <fieldset aria-describedby="product-totals-printed-note" className="mt-3">
         <legend className="text-sm font-medium text-navy">Printed</legend>
         <p id="product-totals-printed-note" className="text-xs text-navy/70">
-          Your customers see these. Older invoices show it too when opened, printed or sent again.
+          Your customers see these. Older invoice PDFs show the list too when downloaded, printed or
+          sent again.
         </p>
         {PRINTED.map(box)}
       </fieldset>
