@@ -36,6 +36,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { describeDb } from "../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
+import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import { InvoicesService } from "../invoices/invoices.service";
 import { OrdersService } from "../orders/orders.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -175,6 +176,14 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     await h?.prisma.$disconnect();
   }, 120_000);
 
+  /** The switch on: the stored row the run reads (W-2553) and the fake the other readers ask. */
+  async function switchOn(tenantId: string) {
+    h.switchOn.add(tenantId);
+    await h.prisma.tenantFeatureConfig.create({
+      data: { tenantId, featureKey: INVOICE_EDIT_MOVES_STOCK_KEY, mode: "on", reason: "DB spec" },
+    });
+  }
+
   /** A test tenant with one customer, four products and a staff user. Nothing is a live client's. */
   async function seed(o: SeedOpts = {}) {
     const { prisma } = h;
@@ -182,7 +191,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     const slug = assertTestTenant(`qa-if1sr3-${RUN}-${tenantSeq}`, "recurring-sale.db.spec.ts");
     const tenantId = (await prisma.tenant.create({ data: { slug, name: `if1sr3 ${slug}` } })).id;
     createdTenantIds.push(tenantId);
-    if (o.on !== false) h.switchOn.add(tenantId);
+    if (o.on !== false) await switchOn(tenantId);
     const mkUser = async (tag: string, role: string) =>
       (
         await prisma.user.create({
@@ -424,7 +433,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
         const at = row.cutover === undefined ? null : row.cutover;
         // today's path: the switch is off for this tenant
         await underCutover(at, () => t.run(today.id));
-        h.switchOn.add(t.tenantId); // the same template, run as the build runs a switched-on tenant
+        await switchOn(t.tenantId); // the same template, run as the build runs a switched-on tenant
         await underCutover(at, () => t.run(sale.id));
         const invoices = await t.invoices();
         expect(invoices).toHaveLength(2);
