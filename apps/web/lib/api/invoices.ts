@@ -86,6 +86,13 @@ export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
   qc.invalidateQueries({ queryKey: ["collections"] }); // W-1490: Follow up balances
 }
 
+/** W-2740: a payment voided or bounced takes the credit it made with it; the invoice's "Give back" reads this list. */
+const staleAdvances = (qc: QueryClient) =>
+  qc.invalidateQueries({
+    queryKey: ["customers"],
+    predicate: (q) => q.queryKey.length === 3 && q.queryKey[2] === "advance-payments",
+  });
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 // The ONE union, derived from INVOICE_STATUS_VALUES in @routeflow/types (L-072): the API enum's client mirror,
@@ -974,6 +981,7 @@ export function useUpdateInvoicePayment() {
     meta: { localErrorToast: () => true },
     onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
+      staleAdvances(qc);
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
@@ -1004,6 +1012,7 @@ export function useDeleteInvoicePayment() {
     },
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
+      staleAdvances(qc);
     },
   });
 }
@@ -1155,6 +1164,7 @@ export function useSetCheckStatus() {
     },
     onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
+      staleAdvances(qc);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },

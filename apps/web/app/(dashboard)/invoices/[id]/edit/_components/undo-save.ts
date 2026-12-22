@@ -1,3 +1,4 @@
+import * as React from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { roundMoney } from "@routeflow/pricing";
 import {
@@ -6,7 +7,7 @@ import {
   type InvoiceRestated,
   type SaleEditAnswerPreview,
 } from "@routeflow/types";
-import type { ToastData } from "@routeflow/ui/web";
+import { useOptionalToast, type ToastData } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
 import { rememberSavedCredit } from "@/lib/credit-back";
 import { creditMovedWords } from "@/lib/credit-moved-words";
@@ -22,7 +23,19 @@ import { movedCredit } from "./nothing-surprising";
  */
 
 type Toast = (t: Omit<ToastData, "id">) => unknown;
-type Offer = Pick<ToastData, "action" | "duration">;
+type Offer = Partial<Pick<ToastData, "id" | "action" | "duration">>;
+
+const UNDO_TOAST = "invoice-save-undo";
+let editsOpened = 0;
+
+/** W-2739: a new edit ends the last save's Undo, and its message must not sit over the Save bar. */
+export function useCloseUndo() {
+  const dismiss = useOptionalToast()?.dismiss;
+  React.useEffect(() => {
+    editsOpened += 1;
+    dismiss?.(UNDO_TOAST);
+  }, [dismiss]);
+}
 
 /** The same money to the cent. */
 const same2 = (a: unknown, b: number) => a != null && Math.abs(Number(a) - b) < 0.005;
@@ -144,6 +157,7 @@ export function undoOffer({
       .finally(() => invalidateInvoiceMoney(queryClient, id));
   };
 
+  const openedAt = editsOpened;
   // A slow check must not hold the "saved" message for long.
   return apiClient
     .post<InvoiceEditPreview>(`${url}/edit-preview`, body, { timeout: 8_000 })
@@ -159,13 +173,14 @@ export function undoOffer({
         back.balanceAfter === Math.max(0, roundMoney(check.totalBefore - check.paid)) &&
         back.statusAfter === check.statusBefore &&
         opposite(did.stock, back.stock);
-      if (!restores) return {};
+      if (!restores || editsOpened !== openedAt) return {}; // W-2739: another edit is open by now
       const shipped = data.saleEdit!.shippedCuts.map((c) => ({
         orderItemId: c.orderItemId,
         answer: "CAME_BACK" as const,
       }));
       let pressed = false;
       return {
+        id: UNDO_TOAST,
         duration: LONG_TOAST_MS,
         action: {
           label: "Undo",
