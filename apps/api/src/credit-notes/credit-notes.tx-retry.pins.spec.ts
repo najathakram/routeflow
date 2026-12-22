@@ -122,7 +122,7 @@ describe("credit-note Serializable txs run under retryOnTxConflict (SA-392, #220
   });
 
   it.each(SITES)("%s: an HttpException is never retried", async (_name, call) => {
-    const rejection = new BadRequestException("Credit note is not available for application");
+    const rejection = new BadRequestException("Credit memo is not available for application");
     prisma.tenantTransaction.mockImplementation(() => Promise.reject(rejection));
 
     await expect(call(service)).rejects.toBe(rejection);

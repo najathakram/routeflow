@@ -754,7 +754,7 @@ export function keyReusedReturnOf(
 /** B948: an inline return that would credit a source invoice line past its value (a credit note or an earlier return took part of it). */
 export const INLINE_RETURN_OVER_LINE_HEADROOM_CODE = "RETURN_REFUND_OVER_LINE_HEADROOM";
 export const INLINE_RETURN_OVER_LINE_HEADROOM_MESSAGE =
-  "This return would credit more than the invoice line is worth, because part of it was already credited (by a credit note or an earlier return). Lower the quantity, or issue the credit note manually.";
+  "This return would credit more than the invoice line is worth, because part of it was already credited (by a credit memo or an earlier return). Lower the quantity, or issue the credit memo manually.";
 
 /**
  * A write refused by a READ_ONLY workspace (403, code READ_ONLY). The sentence is the owner's read-only sentence,

@@ -87,7 +87,7 @@ describe("CreditNotesService: B949 a SOURCE_DELETED note is never restored to sp
     expect(err).toBeInstanceOf(ConflictException);
     expect(err.getResponse()).toMatchObject({ code: "CREDIT_NOTE_SOURCE_GONE" });
     expect(err.getResponse().message).toBe(
-      "Credit note CN-0007 came from a deleted invoice. Void that credit note first, then try again.",
+      "Credit memo CN-0007 came from a deleted invoice. Void that credit memo first, then try again.",
     );
     noWrites();
   });

@@ -125,7 +125,7 @@ export function LockedUnitLineBadge({ display }: { display?: LockedUnitLineDispl
 
 /** SA-1097 A-2: the copy of a stored split line whose own pack can't be read. The toast (generic-toast-copy) says the same of the refused save. */
 export const PACK_LOCKED_COPY =
-  "This line's pack size can't be read from the sale, so its total can't be changed here. To fix the amount, use a return or a credit note. You can still edit its note.";
+  "This line's pack size can't be read from the sale, so its total can't be changed here. To fix the amount, use a return or a credit memo. You can still edit its note.";
 
 export function PackLockedBadge() {
   return (

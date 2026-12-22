@@ -53,7 +53,7 @@ export function OrderReturnsPanel({ orderId }: OrderReturnsPanelProps) {
                     href={`/credit-notes/${ret.creditNoteId}`}
                     className="text-brand-600 underline"
                   >
-                    Credit note
+                    Credit memo
                   </Link>
                 )}
               </div>

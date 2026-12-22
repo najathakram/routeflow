@@ -188,7 +188,7 @@ describeDb(`POS-7b-1 — today's sales query plans (${N} orders)`, () => {
     // for a human, like the rest. The lane prints it.
     const noteIds = Array.from({ length: 50 }, () => randomUUID());
     let rows = -1;
-    const plans = await explain("credit notes", async () => {
+    const plans = await explain("credit memos", async () => {
       rows = (
         await raw.creditNote.findMany({
           where: creditNoteReadWhere(tenantId, noteIds),

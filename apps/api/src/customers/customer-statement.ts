@@ -223,7 +223,7 @@ export async function buildMyStatement(prisma: PrismaService, user: JwtPayload) 
       return {
         type: "CREDIT_NOTE" as const,
         id: c.id,
-        description: `Credit Note #${c.creditNoteNumber}`,
+        description: `Credit Memo #${c.creditNoteNumber}`,
         date: c.createdAt.toISOString(),
         amount: -roundMoney(Number(c.amount)),
         runningBalance: remaining,
@@ -429,7 +429,7 @@ export async function buildOperatorStatement(
     // F8: a buyer never sees the staff-typed reference or method; an advance reads only as credit from a payment.
     description:
       i.kind === "NOTE"
-        ? `Credit Note #${i.number}`
+        ? `Credit Memo #${i.number}`
         : `Credit from payment, ${tenantTodayDay(statementZone, i.date)}`,
   }));
 
@@ -465,7 +465,7 @@ export async function buildOperatorStatement(
       return {
         type: "CREDIT_NOTE" as const,
         id: c.id,
-        description: `Credit Note #${c.creditNoteNumber}`,
+        description: `Credit Memo #${c.creditNoteNumber}`,
         date: c.createdAt.toISOString(),
         amount: -roundMoney(Number(c.amount)),
         runningBalance: remaining,

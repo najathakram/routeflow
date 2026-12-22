@@ -160,7 +160,7 @@ export async function assertNoSourceGoneRestore(
     });
     throw cnConflict(
       API_ERROR_CODES.CREDIT_NOTE_SOURCE_GONE,
-      `Credit note ${cn?.creditNoteNumber ?? id} came from a deleted invoice. Void that credit note first, then try again.`,
+      `Credit memo ${cn?.creditNoteNumber ?? id} came from a deleted invoice. Void that credit memo first, then try again.`,
     );
   }
 }

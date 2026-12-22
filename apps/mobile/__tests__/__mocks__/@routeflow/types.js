@@ -28,7 +28,7 @@ module.exports = {
     "Part of this order was already delivered, so it can't be changed here. Contact the seller to change it.",
   // Hand copy of packages/types/api/orders.ts CREDITS_PENDING_COPY (B1205); byte-identical.
   CREDITS_PENDING_COPY:
-    "The order was saved, but the credit notes weren't applied yet. Someone in the office needs to apply them on the order.",
+    "The order was saved, but the credit memos weren't applied yet. Someone in the office needs to apply them on the order.",
   // Hand copy of packages/types/api/orders.ts BATCH_SHIP_MAX_ORDERS; pinned equal by
   // apps/api/src/orders/order-batch-ship.spec.ts (which `require`s THIS file).
   BATCH_SHIP_MAX_ORDERS: 50,
@@ -776,7 +776,7 @@ module.exports = {
     DRAFT_MANUAL:
       "This draft's tax was saved by an older version and can't be recalculated safely. Create the draft again, or contact support.",
     ISSUED:
-      "This invoice's stored tax can't be recalculated safely. Issue a credit note or contact support.",
+      "This invoice's stored tax can't be recalculated safely. Issue a credit memo or contact support.",
   },
   CHECK_TRANSITIONS: {
     RECORDED: ["DEPOSITED", "BOUNCED"],

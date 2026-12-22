@@ -55,7 +55,7 @@ import {
   Download,
   Printer,
 } from "lucide-react";
-import { Badge, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
+import { Badge, badgeStatusLabel, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
 import { INVOICE_STATUS_VALUES, type ToCollectState } from "@routeflow/types";
 import { InvoiceStatusPill } from "@/lib/invoice-status-display";
 import {
@@ -175,7 +175,7 @@ const REPORT_GROUPS = [
       {
         id: "customer-credit-held",
         label: "Customer credit held",
-        description: "Unused advances and credit notes per customer (a liability)",
+        description: "Unused advances and credit memos per customer (a liability)",
       },
       {
         id: "estimate-details",
@@ -208,7 +208,7 @@ const REPORT_GROUPS = [
       {
         id: "refund-history",
         label: "Refund History",
-        description: "Credit note refunds, with voided payments and returned checks listed apart",
+        description: "Credit memo refunds, with voided payments and returned checks listed apart",
       },
     ],
   },
@@ -1220,7 +1220,7 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
           )}
           <tr className="bg-surface-raised">
             <td colSpan={5} className="px-4 py-2 text-navy">
-              Unused credit notes
+              Unused credit memos
             </td>
             <td />
             <td className="px-4 py-2 text-right text-navy">{fmt(breakdown.unusedCredit)}</td>
@@ -1912,7 +1912,7 @@ function StatusBadge({ status }: { status: string }) {
   const cls = OTHER_STATUS_BADGE_CLASSES[status] ?? "bg-gray-100 text-gray-600";
   return (
     <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", cls)}>
-      {status.charAt(0) + status.slice(1).toLowerCase().replace(/_/g, " ")}
+      {badgeStatusLabel(status)}
     </span>
   );
 }

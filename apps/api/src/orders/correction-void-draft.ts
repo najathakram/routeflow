@@ -103,7 +103,7 @@ export async function voidDraftInTx(tx: any, a: VoidDraftArgs): Promise<void> {
     [!!inv.sentAt, "the invoice was sent"],
     [n.mails > 0, "an email was recorded for the invoice"],
     [(inv.payments ?? []).length > 0, "the invoice has a payment"],
-    [n.notes > 0, "a credit note was issued from the invoice"],
+    [n.notes > 0, "a credit memo was issued from the invoice"],
     [!!inv.deliveryBatchId || inv.depositPercent != null, "the invoice is in a batch or deposit"],
     [!!order?.counterSale || order?.fulfillPath === "PICKUP", "the sale is a counter sale"],
     [
@@ -111,7 +111,7 @@ export async function voidDraftInTx(tx: any, a: VoidDraftArgs): Promise<void> {
       "the invoice bills a line other than the one cut",
     ],
     [others !== 1, "the order must keep exactly one other live invoice"],
-    [n.onOrder > 0, "a credit note on the order"],
+    [n.onOrder > 0, "a credit memo on the order"],
     [n.wallet > 0, "a credit or advance payment on a live invoice"],
   ];
   const hit = refuse.find(([yes]) => yes);
