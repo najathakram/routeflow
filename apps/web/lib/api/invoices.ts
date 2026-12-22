@@ -137,6 +137,8 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   discount?: number;
   originalPrice?: number | null;
   priceType?: PriceType;
+  /** Why staff changed the price. Staff reads only. */
+  overrideReason?: string | null;
   taxRate?: number;
   subtotal?: number;
   /** Regulated category snapshot (set at invoice creation) — drives credit-note ledger reversal. */
@@ -546,7 +548,10 @@ export function useDuplicateInvoice() {
   });
 }
 
-export function useUpdateInvoice({ ownsLostSave = false } = {}) {
+export function useUpdateInvoice({
+  ownsLostSave = false,
+  muted,
+}: { ownsLostSave?: boolean; muted?: (err: unknown) => boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<
     Invoice,
@@ -573,7 +578,9 @@ export function useUpdateInvoice({ ownsLostSave = false } = {}) {
         ? (err: unknown) =>
             isIssuedEditLocalRefusal(err) ||
             !(err as { response?: { data?: { code?: unknown } } }).response?.data?.code
-        : isIssuedEditLocalRefusal,
+        : muted
+          ? (err: unknown) => isIssuedEditLocalRefusal(err) || muted(err)
+          : isIssuedEditLocalRefusal,
     },
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {

@@ -1,4 +1,5 @@
 import { isNsfLine, normalizeBoxesPieces } from "@routeflow/pricing";
+import type { PriceType } from "@routeflow/types";
 import type { Invoice, UpdateInvoiceItem } from "@/lib/api/invoices";
 import type { StartedFrom } from "./EditLineAids";
 
@@ -45,6 +46,10 @@ export interface LineItemState {
   /** Whole selling units the snapshot above was earned at, so a qty edit rescales
    *  it instead of handing over free units the new quantity never earned. */
   promoBaseUnits?: number;
+  /** The product the free units were earned on: another one bills none of them. */
+  promoProductId?: string | null;
+  /** How the stored price is named (standard, special, promo...). */
+  priceType?: PriceType;
   /** H3b: the price this line was offered at (the stored price on load, the tier price on a pick). A
    *  Reason field shows once the price moves off it; the server judges the move against the customer's
    *  tier price (a special price needs the reason). */
@@ -86,6 +91,7 @@ export function lineSplit(it: { qty: number; unitsPerBox?: number }): {
  * units − 1: the buyer always pays the N in every (N + M), so no line is all free.
  */
 export function lineFreeUnits(it: LineItemState): number {
+  if (it.promoFreeUnits && it.productId !== it.promoProductId) return 0;
   const stored = Math.max(0, Math.trunc(it.promoFreeUnits ?? 0));
   if (stored <= 0) return 0;
   const { boxes } = lineSplit(it);

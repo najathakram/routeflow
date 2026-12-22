@@ -20,7 +20,23 @@ import { editBody, type LineItemState } from "./edit-body";
 type Toast = (t: Omit<ToastData, "id">) => unknown;
 type Offer = Pick<ToastData, "action" | "duration">;
 
-/** The saved invoice's row behind each opened line; null when the save removed one (it would come back as a new line). */
+/** The same money to the cent. */
+const same2 = (a: unknown, b: number) => a != null && Math.abs(Number(a) - b) < 0.005;
+
+/**
+ * A moved price typed back is renamed from today's list price, not from what the line was. Only a plain typo is sure to
+ * come back as it was: a standard line, whose old price is still the list the server stamped, with no reason given.
+ */
+const priceComesBack = (line: LineItemState, row: NonNullable<Invoice["items"]>[number]) =>
+  same2(row.unitPrice, line.unitPrice) ||
+  (line.priceType === "STANDARD" &&
+    same2(row.originalPrice, line.unitPrice) &&
+    !row.overrideReason);
+
+/**
+ * The saved invoice's row behind each opened line; null when the save removed one (it would come back as a new line) or
+ * moved a price that Undo can't give back as it was.
+ */
 function savedRows(lines: readonly LineItemState[], saved: Invoice): LineItemState[] | null {
   const left = [...(saved.items ?? [])];
   const out: LineItemState[] = [];
@@ -32,6 +48,7 @@ function savedRows(lines: readonly LineItemState[], saved: Invoice): LineItemSta
     if (at < 0) at = left.findIndex(same);
     if (at < 0) return null;
     const [row] = left.splice(at, 1);
+    if (!priceComesBack(line, row!)) return null;
     out.push({ ...line, id: row!.id, orderItemId: row!.orderItemId });
   }
   return out;
@@ -49,6 +66,7 @@ const opposite = (
 export function undoOffer({
   id,
   opened,
+  orderStatus,
   saved,
   sent,
   check,
@@ -59,6 +77,8 @@ export function undoOffer({
   id: string;
   /** The invoice as the form was opened on it: what Undo goes back to. */
   opened: RebaseServer<LineItemState> | undefined;
+  /** The order's status before the save: a save that moved it can't be undone by another. */
+  orderStatus: string | undefined;
   saved: Invoice | undefined;
   /** The answers the save sent for shipped lines it cut. */
   sent: { shippedLines?: Array<{ orderItemId: string; answer: string }> };
@@ -73,11 +93,9 @@ export function undoOffer({
   if (!opened || !saved?.updatedAt || !check || !sale) return null;
   // Every cut line came back: after "Not back on the shelf" no save can restore the stock.
   if (answered.some((a) => a.answer !== "CAME_BACK")) return null;
-  if (sale.shippedCuts.some((c) => !answered.some((a) => a.orderItemId === c.orderItemId)))
-    return null;
   const did = sale.byAnswer.CAME_BACK;
   const lines = savedRows(opened.lines, saved);
-  if (did.creditCreated || !lines) return null;
+  if (did.creditCreated || !lines || saved.order?.status !== orderStatus) return null;
 
   // The id goes in the URL; the server takes no `id` in the body.
   const { id: _, ...body } = editBody({
@@ -105,7 +123,7 @@ export function undoOffer({
           toast({
             title: lost
               ? "We couldn't tell if this was undone. Open the invoice."
-              : "Couldn't undo. The invoice is as you last saved it.",
+              : "Couldn't undo. Open the invoice to see it as it is now.",
             variant: "error",
             duration: LONG_TOAST_MS,
             action: openInvoice,

@@ -274,7 +274,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
   });
   it("a month filed since the check stays filed: no Save", () => {
     saleShow(salePreview(saleEdit(), { route: "dated_note", periodKey: "2026-03" }));
-    expect(screen.getByText(/March 2026 is a filed tax month/)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("March 2026 is a filed tax month");
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
   it("a refusal on an answer that would save in place blocks Save", () => {
@@ -750,7 +750,8 @@ describe("IssuedEditReview wouldRefuse (W-1757)", () => {
       />,
     );
     expect(screen.getByRole("button", { name: /save at \$130\.00/i })).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).toBeNull();
+    // W-2602: the only thing read out is why the total needs a yes; no refusal.
+    expect(screen.getByRole("alert")).toHaveTextContent("set by hand");
   });
 });
 
@@ -804,6 +805,14 @@ describe("W-2602 the review's words", () => {
     expect(text).toContain("$50.00 → $66.50");
     expect(text).toContain("2 boxes + 3 pcs delivered, on the invoice 2 boxes + 3 pcs → 1 box");
     expect(screen.getByText("Stock goes out: 1 box + 3 pcs.")).toBeInTheDocument();
+    expect(screen.getByText("1 box + 3 pcs go back on the shelf")).toBeInTheDocument();
+  });
+
+  it("reads out why a total set by hand stops the save", () => {
+    open(sale(), {
+      consent: { storedTotal: 45, newTotal: 66.5, storedTax: 4, newTax: 6 },
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("This invoice's total was set by hand");
   });
 
   it("hands the stock rows it saved on to the page", async () => {

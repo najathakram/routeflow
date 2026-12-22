@@ -23,7 +23,6 @@ import {
   type SoldLine,
 } from "./_components/nothing-surprising";
 import { HANDLED_CODES } from "@/lib/mutation-error-toast";
-import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
@@ -37,6 +36,7 @@ import {
 } from "./_components/EditLineAids";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
+import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import {
   headerOnlyBody,
   isBare400,
@@ -431,6 +431,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     qty: Number(it.qty),
     unitPrice: Number(it.unitPrice),
     offeredPrice: Number(it.unitPrice),
+    priceType: it.priceType,
     // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
     taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
     discount: Number(it.discount ?? 0),
@@ -441,6 +442,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     promoBaseUnits: it.promoFreeUnits
       ? Math.trunc(Number(isBoxSplit ? (it.boxes ?? 0) : it.qty) || 0)
       : undefined,
+    promoProductId: it.promoFreeUnits ? it.productId : undefined,
   };
 }
 
@@ -563,9 +565,12 @@ export default function EditInvoicePage() {
   const [stale, setStale] = React.useState(false);
   const saleEdit = !!invoice && isSentSale(invoice);
   // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
-  const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit });
+  const pendingDraft = !!invoice && mirrorState(invoice).mirror;
+  // on a pending draft this page words a bare 400 itself; no answer keeps the app-wide toast
+  const bare400 = (err: unknown) => pendingDraft && isBare400(err);
+  const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit, muted: bare400 });
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
-  const previewEdit = useInvoiceEditPreview();
+  const previewEdit = useInvoiceEditPreview((err) => isIssuedEditLocalRefusal(err) || bare400(err));
   const recheckPreview = useInvoiceEditPreview(() => true);
   const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
     null,
@@ -916,11 +921,22 @@ export default function EditInvoicePage() {
     }
 
     if (invoice && invoice.status !== "DRAFT") {
+      const asked = leave.asks();
       previewEdit.mutate(dto, {
         onSuccess: (p) => {
           stockRows.current = [];
           // Never after a re-read (`again`): the page does not save by itself.
-          if (saleEdit && !again && !consent && !stale && nothingSurprising(p)) {
+          // Never with an order still to be handed over (the save can send it back to Pending), nor once the
+          // "Discard your changes?" question came up during the check.
+          if (
+            saleEdit &&
+            !again &&
+            !consent &&
+            !stale &&
+            leave.asks() === asked &&
+            ["DELIVERED", "PARTIALLY_DELIVERED"].includes(invoice.order?.status ?? "") &&
+            nothingSurprising(p, total)
+          ) {
             stockRows.current = p.saleEdit!.byAnswer.KEPT.stock ?? [];
             setQuiet(true);
           }
@@ -1025,8 +1041,8 @@ export default function EditInvoicePage() {
     toast({
       title: "Failed to update invoice",
       description:
-        mirrorRefusalWords(err, mirror) ??
         safeTextErrorCopy(err) ??
+        mirrorRefusalWords(err, mirror) ??
         (codedToastCopy(err) || "Please try again."),
       variant: "error",
     });
@@ -1074,6 +1090,7 @@ export default function EditInvoicePage() {
             undoOffer({
               id,
               opened: opened.current,
+              orderStatus: invoice?.order?.status,
               saved,
               sent: dto,
               check: review?.preview,
@@ -1099,6 +1116,16 @@ export default function EditInvoicePage() {
             return void recoverSave(noAnswer).then((ok) => ok || failed(err, false));
           }
           if (stoppedMirror(err)) return;
+          // Delivered between the check and "Save both": the same reread as at the check.
+          if (
+            mirror &&
+            again !== false &&
+            dto.expectedOrderRevisionNumber !== undefined &&
+            isBare400(err)
+          )
+            return void refetch().then((r) =>
+              r.data && !mirrorLines(r.data) ? setStale(true) : failed(err, false),
+            );
           const c = err?.response?.data?.code;
           if (
             (issued || mirror) &&
@@ -1114,6 +1141,8 @@ export default function EditInvoicePage() {
             return;
           }
           if ((issued || mirror) && appSaid(err)) return;
+          // a pending draft, no code, no answer or a 5xx: the app-wide toast already says it
+          if (mirror && !c && !(err?.response?.status < 500)) return;
           // A class-validator 400 carries `message` as a string[] when more than
           // one constraint fails at once — join it into one readable sentence
           // instead of handing the array straight to the toast (B788).
@@ -1121,8 +1150,8 @@ export default function EditInvoicePage() {
           toast({
             title: "Failed to update invoice",
             description:
-              mirrorRefusalWords(err, mirror) ??
               safeTextErrorCopy(err) ??
+              mirrorRefusalWords(err, mirror) ??
               (codedToastCopy(err) ||
                 (Array.isArray(message) ? message.join("; ") : message) ||
                 "Please try again."),
@@ -1567,8 +1596,6 @@ export default function EditInvoicePage() {
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
-                            // The old product's free units don't move to the new one.
-                            ...(swapped ? { promoFreeUnits: undefined } : {}),
                             // H3b: a picked product is offered at the tier price; a new sale, a new reason
                             ...(swapped
                               ? {
@@ -1791,9 +1818,12 @@ export default function EditInvoicePage() {
           <EditSaveBar
             barRef={saveBarRef}
             totalLabel={fmt.format(total)}
-            primaryLabel={invoice.status === "DRAFT" ? "Save changes" : "Review changes"}
+            primaryLabel={
+              invoice.status === "DRAFT" || saleEdit ? "Save changes" : "Review changes"
+            }
             onPrimary={() => {
               setNotice("");
+              setEmptiedBy(null);
               handleSubmit();
             }}
             primaryLoading={updateInvoice.isPending || previewEdit.isPending || !!checking || quiet}
@@ -1807,7 +1837,7 @@ export default function EditInvoicePage() {
               quiet
             }
             cancelHref={`/invoices/${id}`}
-            cancelDisabled={updateInvoice.isPending || !!checking || quiet}
+            cancelDisabled={updateInvoice.isPending || previewEdit.isPending || !!checking || quiet}
             notices={
               <>
                 {noticeBox}
@@ -2000,7 +2030,6 @@ export default function EditInvoicePage() {
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
-                      promoFreeUnits: undefined,
                       // W-2583: on a sent sale a new product is a new line, as a picked one is.
                       ...(orderLines
                         ? {

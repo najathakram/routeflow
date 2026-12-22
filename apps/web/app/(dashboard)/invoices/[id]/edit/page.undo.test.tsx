@@ -77,6 +77,7 @@ const invoice = (items: unknown[] = [line]) => ({
   customerId: "c1",
   customer: { id: "c1", businessName: "Acme" },
   orderId: "o1",
+  order: { status: "DELIVERED" },
   status: "SENT",
   issueDate: "2026-09-20T00:00:00.000Z",
   updatedAt: "2026-12-01T10:00:00.000Z",
@@ -147,7 +148,7 @@ const press = async (qty: string) => {
   const [field] = screen.getAllByLabelText("Qty");
   await user.clear(field);
   await user.type(field, qty);
-  await user.click(screen.getByRole("button", { name: /review changes/i }));
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
   return user;
 };
 const lastToast = () => toast.mock.calls.at(-1)?.[0];
@@ -212,6 +213,16 @@ describe("W-2604 Undo after saving a sent sale", () => {
     expect(patch).toHaveBeenCalledTimes(1);
   });
 
+  it("a quiet save with no answer: it can't tell, and there is no Undo", async () => {
+    checks(preview(44, 66, -2));
+    updateMutate.mockImplementation((_d, o) => o.onError(new Error("Network Error")));
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
+    expect(await screen.findByText(/couldn't tell if this was saved/i)).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   it("goes to the invoice without waiting for the check", async () => {
     checks(preview(44, 66, -2));
     saves(saved([{ ...line, qty: 6 }]));
@@ -234,7 +245,7 @@ describe("W-2604 Undo after saving a sent sale", () => {
     await undo();
     await waitFor(() =>
       expect(lastToast()).toMatchObject({
-        title: "Couldn't undo. The invoice is as you last saved it.",
+        title: "Couldn't undo. Open the invoice to see it as it is now.",
         variant: "error",
         action: { label: "Open invoice" },
       }),
@@ -266,6 +277,7 @@ describe("W-2604 Undo after saving a sent sale", () => {
     ["it would refuse", preview(66, 44, 2, [], { wouldRefuse: "ORDER_EDIT_BELOW_CREDIT" })],
     ["it would make credit", preview(66, 44, 2, [], { creditCreated: 5 })],
     ["it could not tell", preview(66, 44, 2, [], { retryable: true })],
+    ["a payment landed", preview(66, 44, 2, [], { balanceAfter: 24 })],
     ["the status would differ", preview(66, 44, 2, [], { statusAfter: "OVERDUE" })],
     ["the switch is off", { ...preview(66, 44, 2), saleEdit: undefined }],
   ])("no Undo when %s", async (_why, p) => {
@@ -275,6 +287,57 @@ describe("W-2604 Undo after saving a sent sale", () => {
     renderWithProviders(<EditInvoicePage />);
     await press("6");
     await noUndo();
+  });
+
+  it("no Undo when the save moved the order back to Pending", async () => {
+    checks(preview(44, 66, -2));
+    saves({ ...saved([{ ...line, qty: 6 }]), order: { status: "PENDING" } });
+    undoCheck(preview(66, 44, 2, [cut(6, 4)]));
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
+    await noUndo();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  /** The line as opened, and the row the server's save gave back with another price. */
+  const repriced = async (
+    opened: { unitPrice?: number; priceType?: string; overrideReason?: string },
+    row: object,
+  ) => {
+    mockInvoice = invoice([{ ...line, ...opened }]);
+    // 6 at the opened price, plus 10% tax: the footer's figure, so the save goes straight through
+    const { unitPrice } = { ...line, ...opened };
+    checks(preview(44, Math.round(unitPrice * 660) / 100, -2));
+    saves(saved([{ ...line, qty: 6, ...row }]));
+    undoCheck(preview(66, 44, 2, [cut(6, 4)]));
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
+  };
+  const std = { priceType: "STANDARD" };
+  const typed = { unitPrice: 9, priceType: "DISCOUNTED", originalPrice: 10 };
+
+  it.each([
+    ["the list price is no longer what it sold at", std, { ...typed, originalPrice: 12 }],
+    ["a promo price", { unitPrice: 8, priceType: "PROMO" }, typed],
+    [
+      "a hand-set price with a reason",
+      { unitPrice: 8, priceType: "DISCOUNTED", overrideReason: "loyal" },
+      { ...typed, overrideReason: "damaged" },
+    ],
+    ["a special price", { priceType: "SPECIAL" }, { ...typed, originalPrice: 12 }],
+    ["the new price carries a reason", std, { ...typed, overrideReason: "damaged" }],
+    ["the line's price kind is unknown", {}, typed],
+  ])("no Undo when the price moved and %s", async (_why, opened, row) => {
+    await repriced(opened, row);
+    await noUndo();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("a plain typo at the standard price can be undone", async () => {
+    await repriced(std, typed);
+    await undo();
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch.mock.calls[0][1].items[0]).toMatchObject({ qty: 4, unitPrice: 10 });
   });
 
   it("no Undo when the check fails", async () => {
@@ -304,7 +367,7 @@ describe("W-2604 Undo after saving a sent sale", () => {
     renderWithProviders(<EditInvoicePage />);
     const user = userEvent.setup();
     await user.click(screen.getAllByRole("button", { name: "Remove line" })[1]);
-    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
     await noUndo();
     expect(post).not.toHaveBeenCalled();
   });
