@@ -71,6 +71,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     await h.prisma.systemConfig.deleteMany(w);
     await h.prisma.stockMovement.deleteMany(w);
     await h.prisma.deliveryMutation.deleteMany(w);
+    await h.prisma.driver.deleteMany(w);
     await h.prisma.invoicePayment.deleteMany(w);
     await h.prisma.advancePayment.deleteMany(w);
     await h.prisma.returnItem.deleteMany(w);
@@ -1549,4 +1550,116 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     await run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] });
     expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
   }, 90_000);
+
+  /** W-2711: the sale with a charge beside its goods, as `createSale` leaves it (column = qty) with optional delivery rows. */
+  const withCharge = async (s: Seeded, rowBy?: "office" | "driver") => {
+    const charge = await h.prisma.orderItem.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.order.id,
+        productId: null,
+        name: "Delivery",
+        status: "DELIVERED",
+        qty: 1,
+        deliveredQty: 1,
+        invoicedQty: 1,
+        unitPrice: 15,
+        subtotal: 15,
+      } as any,
+    });
+    await h.prisma.invoiceItem.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        orderItemId: charge.id,
+        description: "Delivery",
+        qty: 1,
+        unitPrice: 15,
+        subtotal: 15,
+      } as any,
+    });
+    await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { total: 65 } });
+    const driver =
+      rowBy === "driver"
+        ? await h.prisma.driver.create({ data: { tenantId: s.tenantId, userId: s.principal.sub } })
+        : null;
+    if (rowBy)
+      await h.prisma.deliveryMutation.create({
+        data: {
+          tenantId: s.tenantId,
+          orderId: s.order.id,
+          orderItemId: charge.id,
+          driverId: driver?.id ?? null,
+          type: "DELIVERED",
+          quantityDelivered: 1,
+        },
+      });
+    return charge.id;
+  };
+  const chargeDelivered = async (id: string) =>
+    Number((await h.prisma.orderItem.findUniqueOrThrow({ where: { id } })).deliveredQty);
+  const reopen = (s: Seeded) =>
+    h.tenantCtx.run(s.tenantId, () => h.orders.reopenOrder(s.order.id, s.principal));
+  const setStatus = (s: Seeded, status: string) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.orders.changeStatus(s.order.id, { status } as any, s.principal),
+    );
+  const cancelOutcome = (s: Seeded) =>
+    setStatus(s, "CANCELLED").then(
+      () => "CANCELLED",
+      (e: Error) => e.message,
+    );
+  const answer = (s: Seeded, a: "KEPT" | "CAME_BACK") => ({
+    shippedLines: [{ orderItemId: s.lineA.id, answer: a }],
+  });
+
+  for (const rowBy of [undefined, "office"] as const)
+    it(`W-2711 came back, charge ${rowBy ? "with an office delivery row" : "with no delivery row"}: reopen then cancel succeeds`, async () => {
+      const s = await seed();
+      const charge = await withCharge(s, rowBy);
+      await run(s, answer(s, "CAME_BACK"));
+      expect(await chargeDelivered(charge)).toBe(0);
+      await reopen(s);
+      expect(await cancelOutcome(s)).toBe("CANCELLED");
+      expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+      expect((await newRows(s)).map((r) => r.q)).toEqual([10, -10, 10]); // void, reopen, cancel
+      expect(await onHand(s.pA.id)).toBe(100);
+      expect(await voidedRows(s)).toHaveLength(1);
+      expect(await h.prisma.invoice.count({ where: { orderId: s.order.id } })).toBe(1);
+      expect(await h.prisma.invoicePayment.count({ where: { tenantId: s.tenantId } })).toBe(0);
+    }, 120_000);
+
+  it("W-2711 goods kept: the charge reads 0, cancel is refused for the 10 kept units only", async () => {
+    const s = await seed();
+    const charge = await withCharge(s);
+    await run(s, answer(s, "KEPT"));
+    expect(await chargeDelivered(charge)).toBe(0);
+    await reopen(s);
+    expect(await cancelOutcome(s)).toContain("(10 unit(s) already delivered)");
+    expect(await onHand(s.pA.id)).toBe(90);
+  }, 120_000);
+
+  it("W-2711 a charge a driver recorded keeps its figure (column and rows agree), so cancel is refused", async () => {
+    const s = await seed();
+    const charge = await withCharge(s, "driver");
+    await run(s, answer(s, "CAME_BACK"));
+    expect(await chargeDelivered(charge)).toBe(1);
+    await reopen(s);
+    expect(await cancelOutcome(s)).toContain("(1 unit(s) already delivered)");
+  }, 120_000);
+
+  for (const rowBy of [undefined, "office"] as const)
+    it(`W-2711 reopened and delivered again, the charge (${rowBy ?? "no"} row) is billed once`, async () => {
+      const s = await seed();
+      const charge = await withCharge(s, rowBy);
+      await run(s, answer(s, "CAME_BACK"));
+      await reopen(s);
+      await setStatus(s, "CONFIRMED");
+      await setStatus(s, "DELIVERED");
+      const billed = await h.prisma.invoiceItem.findMany({
+        where: { orderItemId: charge, invoice: { status: { not: "VOID" } } },
+      });
+      expect(billed.map((b) => Number(b.qty))).toEqual([1]);
+      expect(await chargeDelivered(charge)).toBe(1);
+    }, 120_000);
 });
