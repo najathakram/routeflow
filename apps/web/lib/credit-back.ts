@@ -11,19 +11,25 @@ export interface CreditBackMemo {
 
 const keyOf = (invoiceId: string) => `rf:credit-back:${invoiceId}`;
 
-/** `before` null = the advances were never read, so nothing is kept: older credit must never be offered. */
+/**
+ * Every save first forgets the earlier figure, so a later overpayment can't be offered under it. Kept only when this save made
+ * credit on THIS invoice (never a sibling's) and `before` was read (null = unread: older credit must never be offered).
+ */
 export function rememberSavedCredit(
   invoiceId: string,
   customerId: string,
   before: string[] | null,
-  saved: { invoicesRestated?: ReadonlyArray<Pick<InvoiceRestated, "creditCreated">> } | undefined,
+  saved:
+    | { invoicesRestated?: ReadonlyArray<Pick<InvoiceRestated, "invoiceId" | "creditCreated">> }
+    | undefined,
 ): void {
   const amount = roundMoney(
-    (saved?.invoicesRestated ?? []).reduce((t, r) => t + (r.creditCreated ?? 0), 0),
+    saved?.invoicesRestated?.find((r) => r.invoiceId === invoiceId)?.creditCreated ?? 0,
   );
-  if (!before || !(amount > 0)) return;
   try {
-    sessionStorage.setItem(keyOf(invoiceId), JSON.stringify({ customerId, before, amount }));
+    sessionStorage.removeItem(keyOf(invoiceId));
+    if (before && amount > 0)
+      sessionStorage.setItem(keyOf(invoiceId), JSON.stringify({ customerId, before, amount }));
   } catch {
     // Storage blocked: no shortcut button; the credit is still refundable from the customer's page.
   }
@@ -37,17 +43,17 @@ export function readCreditBack(invoiceId: string): CreditBackMemo | null {
   }
 }
 
-/** This save's own credit still to give back: new since `before`, made from this invoice's payments, never more than the save made. */
+/**
+ * This save's own credit still to give back: new since `before`, made from this invoice's payments, and only while their
+ * ORIGINAL amounts add up to exactly what the save made (anything else is not this save's credit alone).
+ */
 export function creditBackSources<
-  T extends { id: string; balance: number; sourcePaymentId?: string | null },
+  T extends { id: string; amount: number; balance: number; sourcePaymentId?: string | null },
 >(advances: readonly T[], paymentIds: readonly string[], memo: CreditBackMemo): T[] {
   const mine = advances.filter(
     (a) =>
-      !memo.before.includes(a.id) &&
-      !!a.sourcePaymentId &&
-      paymentIds.includes(a.sourcePaymentId) &&
-      Number(a.balance) > 0,
+      !memo.before.includes(a.id) && !!a.sourcePaymentId && paymentIds.includes(a.sourcePaymentId),
   );
-  const total = roundMoney(mine.reduce((t, a) => t + Number(a.balance), 0));
-  return total > memo.amount ? [] : mine;
+  const made = roundMoney(mine.reduce((t, a) => t + Number(a.amount), 0));
+  return made === memo.amount ? mine.filter((a) => Number(a.balance) > 0) : [];
 }

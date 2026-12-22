@@ -1,15 +1,16 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen } from "@/test-utils/render";
-import { readCreditBack } from "@/lib/credit-back";
+import { act, renderWithProviders, screen } from "@/test-utils/render";
+import { readCreditBack, rememberSavedCredit } from "@/lib/credit-back";
 import EditInvoicePage from "./page";
 
 /** W-2603: the save remembers which advances the customer had BEFORE it, so only its own credit is offered back. */
 let mockMay = true;
 let mockRows = [{ id: "old" }];
+let mockRead = true;
 const mockAdvances = jest.fn((_id: string) => ({
   data: mockRows,
-  isFetchedAfterMount: true,
+  isFetchedAfterMount: mockRead,
   refetch: mockRefetch,
 }));
 const mockRefetch = jest.fn();
@@ -85,17 +86,27 @@ const preview = () => ({
   resyncs: { commission: false, ledger: false },
   stockEffect: [],
 });
-const save = async (creditCreated?: number) => {
+const restated = (creditCreated?: number) => ({
+  status: "PAID",
+  invoicesRestated: [{ invoiceId: "inv-1", creditCreated }],
+});
+/** Sends the reviewed edit and hands back the unanswered save. */
+const sendSave = async () => {
   previewMutate.mockImplementation((_dto, o) => o.onSuccess(preview()));
-  updateMutate.mockImplementation((_d, o) => {
-    mockRows = [{ id: "old" }, { id: "new" }]; // the list moves on after the save
-    o.onSuccess({ status: "PAID", invoicesRestated: [{ creditCreated }] });
-  });
   renderWithProviders(<EditInvoicePage />);
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: /review changes/i }));
   await user.click(screen.getByRole("button", { name: /save changes/i }));
+  return { user, answer: updateMutate.mock.calls[0][1].onSuccess };
 };
+const save = async (creditCreated?: number) => {
+  const { answer } = await sendSave();
+  act(() => answer(restated(creditCreated)));
+};
+const earlier = () =>
+  rememberSavedCredit("inv-1", "c1", [], {
+    invoicesRestated: [{ invoiceId: "inv-1", creditCreated: 30 }],
+  });
 
 describe("W-2603: the edit page remembers the advances from before the save", () => {
   beforeEach(() => {
@@ -103,17 +114,29 @@ describe("W-2603: the edit page remembers the advances from before the save", ()
     sessionStorage.clear();
     mockMay = true;
     mockRows = [{ id: "old" }];
+    mockRead = true;
     mockInvoice = invoice();
   });
 
   it("remembers the ids from before the save and the credit it made", async () => {
-    await save(30);
+    const { user, answer } = await sendSave();
+    mockRows = [{ id: "old" }, { id: "new" }]; // the list moves on while the save is out
+    await user.click(screen.getByRole("button", { name: /back to editing/i })); // the form re-reads it
+    act(() => answer(restated(30)));
     expect(mockAdvances).toHaveBeenCalledWith("c1");
     expect(readCreditBack("inv-1")).toEqual({ customerId: "c1", before: ["old"], amount: 30 });
   });
 
-  it("remembers nothing when the save made no credit", async () => {
+  it("a save with no creditCreated forgets the earlier figure", async () => {
+    earlier();
     await save(undefined);
+    expect(readCreditBack("inv-1")).toBeNull();
+  });
+
+  it("a save with the older advances unread remembers nothing", async () => {
+    earlier();
+    mockRead = false;
+    await save(30);
     expect(readCreditBack("inv-1")).toBeNull();
   });
 

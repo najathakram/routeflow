@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import { CreditBackButton } from "./CreditBackButton";
 
@@ -26,8 +26,9 @@ const invoice = {
   customer: { businessName: "Acme Foods" },
   payments: [{ id: "p1" }, { id: "p2" }],
 };
-const adv = (id: string, balance: number, sourcePaymentId: string) => ({
+const adv = (id: string, balance: number, sourcePaymentId: string, amount = balance) => ({
   id,
+  amount,
   balance,
   sourcePaymentId,
 });
@@ -38,6 +39,16 @@ const remember = (amount = 30) =>
     JSON.stringify({ customerId: "c1", before: ["old"], amount }),
   );
 const show = () => renderWithProviders(<CreditBackButton invoice={invoice} />);
+/** The advances read has answered AND the screen has caught up with it: only then does "no button" mean anything. */
+const settled = async ({ queryClient }: ReturnType<typeof show>) => {
+  const key = ["customers", "c1", "advance-payments"];
+  await waitFor(() => {
+    const state = queryClient.getQueryState(key);
+    expect(state?.status).not.toBe("pending");
+    expect(state?.fetchStatus).toBe("idle");
+  });
+  await act(() => new Promise((done) => setTimeout(done, 0)));
+};
 const give = (sum: string) => screen.findByRole("button", { name: `Give back ${sum}` });
 const payInCash = () => {
   fireEvent.change(screen.getByLabelText("Pay by"), { target: { value: "CASH" } });
@@ -96,8 +107,14 @@ describe("CreditBackButton (W-2603)", () => {
   it("shows nothing when the credit went back to a memo (no new advance)", async () => {
     rows = [adv("old", 50, "p1")];
     remember();
-    show();
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await settled(show());
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("offers nothing once mine is paid out and only a colleague's later 20.00 is left", async () => {
+    rows = [adv("mine", 0, "p1", 30), adv("theirs", 20, "p1")];
+    remember();
+    await settled(show());
     expect(screen.queryByRole("button")).toBeNull();
   });
 
@@ -116,8 +133,7 @@ describe("CreditBackButton (W-2603)", () => {
   it("shows no button and no error when the advances can't be read", async () => {
     mockGet.mockRejectedValue(Object.assign(new Error("x"), { response: { status: 403 } }));
     remember();
-    show();
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await settled(show());
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
