@@ -6,7 +6,12 @@
 import { BadRequestException } from "@nestjs/common";
 import { InvoicesController } from "./invoices.controller";
 
-const SENTENCE = "Use New invoice: products leave stock there.";
+const SENTENCE =
+  "Nothing was saved. Open New invoice to bill products, so your stock count goes down.";
+const readOf = (id: string) => ({
+  where: { id },
+  select: { orderId: true, items: { select: { productId: true } } },
+});
 const user = { sub: "u1", role: "OPERATOR" } as never;
 const product = (productId = "p1", extra: object = {}) => ({
   description: "Acme cola",
@@ -90,6 +95,7 @@ describe("invoice-led: product on the plain form", () => {
   ])("an edit that %s is refused", async (_name, items, sent) => {
     const d = door("on", { orderId: null, items });
     await refused(d.update({ items: sent }));
+    expect(d.findInvoice).toHaveBeenCalledWith(readOf("inv-1"));
     expect(d.service.update).not.toHaveBeenCalled();
   });
 
@@ -102,9 +108,10 @@ describe("invoice-led: product on the plain form", () => {
     const d = door("on", { orderId: null, items: [{ productId: "p1" }, { productId: "p2" }] });
     await d.update(body);
     expect(d.service.update).toHaveBeenCalledTimes(1);
+    expect(d.findSwitch).not.toHaveBeenCalled(); // no new line: the switch is not read
   });
 
-  it("an edit of an invoice with an order passes: the sale translator moves its stock", async () => {
+  it("an edit of an invoice with an order passes", async () => {
     const d = door("on", { orderId: "o1", items: [] });
     await d.update({ items: [product()] });
     expect(d.service.update).toHaveBeenCalledTimes(1);
@@ -113,6 +120,7 @@ describe("invoice-led: product on the plain form", () => {
   it("duplicate with a product line is refused; with fee lines only it still copies", async () => {
     const withProduct = door("on", { orderId: null, items: [{ productId: "p1" }] });
     await refused(withProduct.duplicate());
+    expect(withProduct.findInvoice).toHaveBeenCalledWith(readOf("inv-1"));
     expect(withProduct.service.duplicate).not.toHaveBeenCalled();
     const feeOnly = door("on", { orderId: null, items: [{ productId: null }] });
     await feeOnly.duplicate();
