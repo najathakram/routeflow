@@ -17,6 +17,7 @@ import {
   getBuyerSellers,
   clearBuyerPresenceCookie,
 } from "./buyer-auth";
+import { refreshUntilJudged } from "./refresh-until-judged";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -77,6 +78,9 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
     activeSellerRef.current = activeSeller;
   }, [activeSeller]);
 
+  // Ends the wait below; a sign-in or sign-out here does too.
+  const stopWait = React.useRef(() => {});
+
   // On mount: restore session from stored token (or try refresh)
   React.useEffect(() => {
     const stored = getStoredBuyer();
@@ -100,41 +104,43 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
       }
       setIsLoading(false);
     } else {
-      let fetchStarted = false;
-      buyerRefreshTokens()
-        .then((data) => {
-          if (data) {
-            setBuyer(data.buyer);
-            const refreshedSeller = getStoredActiveSeller();
-            setActiveSellerState(refreshedSeller);
-            const token = getBuyerAccessToken();
-            if (token) {
-              fetchStarted = true;
-              getBuyerSellers(token)
-                .then((list) => applySellers(list, refreshedSeller))
-                .catch((err) => {
-                  setSellersStatus("error");
-                  console.warn("[BuyerAuth] Failed to load sellers:", err?.message);
-                });
-            }
-          } else {
-            // No restorable buyer session → drop the stale presence cookie so
-            // the landing page stops auto-redirecting to the portal.
-            clearBuyerPresenceCookie();
+      stopWait.current = refreshUntilJudged(buyerRefreshTokens, (data) => {
+        let fetchStarted = false;
+        // null with a stored session: another tab renewed it while this one asked.
+        const restored = data?.buyer ?? getStoredBuyer();
+        if (restored) {
+          setBuyer(restored);
+          const refreshedSeller = getStoredActiveSeller();
+          setActiveSellerState(refreshedSeller);
+          const token = getBuyerAccessToken();
+          if (token) {
+            fetchStarted = true;
+            getBuyerSellers(token)
+              .then((list) => applySellers(list, refreshedSeller))
+              .catch((err) => {
+                setSellersStatus("error");
+                console.warn("[BuyerAuth] Failed to load sellers:", err?.message);
+              });
           }
-        })
-        .finally(() => {
-          // No fetch was started (no session to restore): the empty list is final.
-          if (!fetchStarted) setSellersStatus("ready");
-          setIsLoading(false);
-        });
+        } else {
+          // No restorable buyer session → drop the stale presence cookie so
+          // the landing page stops auto-redirecting to the portal.
+          clearBuyerPresenceCookie();
+        }
+        // No fetch was started (no session to restore): the empty list is final.
+        if (!fetchStarted) setSellersStatus("ready");
+        setIsLoading(false);
+      });
     }
+    return () => stopWait.current();
   }, [applySellers]);
 
   const login = React.useCallback(
     async (email: string, password: string): Promise<BuyerUser> => {
       const data = await buyerLogin(email, password);
+      stopWait.current();
       setBuyer(data.buyer);
+      setIsLoading(false);
       const token = getBuyerAccessToken();
       if (token) {
         setSellersStatus("loading");
@@ -156,14 +162,18 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
   const register = React.useCallback(
     async (email: string, password: string, name: string): Promise<BuyerUser> => {
       const data = await buyerRegister(email, password, name);
+      stopWait.current();
       setBuyer(data.buyer);
       setSellers([]);
+      setSellersStatus("ready");
+      setIsLoading(false);
       return data.buyer;
     },
     [],
   );
 
   const logout = React.useCallback(async () => {
+    stopWait.current();
     await buyerLogout();
     setBuyer(null);
     setActiveSellerState(null);

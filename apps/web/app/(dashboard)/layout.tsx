@@ -91,6 +91,7 @@ import { OperatorNavContextProvider } from "./_components/operator-nav-context";
 import { useNavLayout } from "@/lib/api/nav-layout";
 import { useOpenNavGroups, type NavGroupMode } from "./_components/use-open-nav-groups";
 
+import { ConnectingNote } from "@/components/ConnectingNote";
 import { type NavEntry, type NavGroup, type NavLeaf } from "./_components/nav-config";
 
 // ─── Auth guard ───────────────────────────────────────────────────────────────
@@ -122,8 +123,9 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 
   if (isLoading) {
     return (
-      <div className="flex h-screen supports-[height:100dvh]:h-dvh w-full items-center justify-center bg-background">
+      <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col gap-3 w-full items-center justify-center bg-background">
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+        <ConnectingNote />
       </div>
     );
   }
