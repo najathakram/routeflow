@@ -2,7 +2,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, onlineManager } from "@tanstack/react-query";
 import { EXCESS_HOLD_VALUES, INVOICE_EDIT_BLOCK_REASONS } from "@routeflow/types";
-import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { act, renderWithProviders, screen, within } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { CODE_REFUSALS } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./IssuedEditReview";
@@ -466,14 +466,28 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     hold(held("CREDIT_ON_ORDER"), { ...MEMO, nonCashPaid: 10 });
     expect(sentence()).toBe(WEEK_ONE);
   });
-  it("a walk-in is never offered a credit memo", () => {
-    hold(
-      { wouldRefuse: "LINE_ALREADY_DELIVERED" },
-      { ...MEMO, customer: { ...MEMO.customer, isWalkIn: true } },
-    );
-    expect(sentence()).toBe(WALK_IN);
-    expect(screen.queryByRole("button", { name: "Give credit memo" })).toBeNull();
+  const WALKER = { ...MEMO, customer: { ...MEMO.customer, isWalkIn: true } };
+  const UP = "so it can go up, not down.";
+  it.each([
+    [
+      "LINE_ALREADY_DELIVERED",
+      "These goods were already delivered, so this line can't be changed here.",
+    ],
+    ["ORDER_DELIVERY_QUANTITIES_MISSING", "This line has no delivered quantity on record."],
+    ["ORDER_EDIT_BELOW_CREDIT", `A credit memo or return already covers this line, ${UP}`],
+  ])("a walk-in keeps %s's own reason, with no memo offered", (wouldRefuse, words) => {
+    hold({ wouldRefuse }, WALKER);
+    expect(sentence()).toBe(words);
+    expect(screen.queryByRole("button", { name: /credit memo/i })).toBeNull();
     expect(screen.getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
+  });
+  it.each([
+    ["a paid invoice", { wouldRefuse: "INVOICE_EDIT_REFUSED", reason: "PAID" }],
+    ["money the credit can't take", held("PAYMENT_ON_RUN_OR_TILL")],
+    ["a last line taken off a paid sale", { wouldRefuse: "ORDER_EDIT_EMPTIES_INVOICE" }],
+  ])("a walk-in voids the payment first for %s", (_name, extra) => {
+    hold(extra, WALKER);
+    expect(sentence()).toBe(WALK_IN);
   });
   const lowered = (extra: Record<string, unknown> = {}) => ({
     wouldRefuse: "ORDER_EDIT_BELOW_CREDIT",
@@ -488,13 +502,37 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     );
     expect(screen.getByRole("button", { name: "Give credit memo" })).toBeInTheDocument();
   });
-  it("a lowered line with only a return says how to take more back", () => {
-    hold(lowered({ creditNoteId: null }));
-    expect(sentence()).toBe(
-      "Gum already has a return, so it can go up, not down. To take more back, add another return. To lower the price, give a credit memo.",
-    );
-    expect(screen.getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
-  });
+  const EITHER = `A credit memo or return already covers this line, ${UP} To take more back, use Give credit on the invoice.`;
+  it.each([
+    [
+      20,
+      "Earlier credit memos from this invoice: $20.00. If that was for this change, you're done.",
+      "Back to the invoice",
+    ],
+    [0, EITHER, "Open the invoice"],
+  ])(
+    "a lowered line with no memo line and %d credited before claims no memo on it",
+    (creditedBefore, words, link) => {
+      renderWithProviders(
+        <IssuedEditReview
+          preview={salePreview(
+            saleEdit(
+              {},
+              { route: "through_order", totalAfter: null, ...lowered({ creditNoteId: null }) },
+            ),
+            { creditedBefore },
+          )}
+          body={BODY}
+          saving={false}
+          onSave={jest.fn()}
+          onBack={jest.fn()}
+          creditMemo={MEMO}
+        />,
+      );
+      expect(sentence()).toBe(words);
+      expect(screen.getByRole("link", { name: link })).toBeInTheDocument();
+    },
+  );
   it.each([
     { wouldRefuse: "ORDER_EDIT_BELOW_CREDIT" },
     { wouldRefuse: "INVOICE_EDIT_REFUSED", reason: "CREDIT" },
@@ -550,6 +588,45 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     await screen.findByRole("dialog");
     await user.keyboard("{Escape}");
     expect(rerun).toHaveBeenCalled();
+  });
+  it("after the form closes there is no memo button until the server answers; a failed check says so", async () => {
+    const settle: Array<{ ok: () => void; no: () => void }> = [];
+    const rerun = jest.fn(
+      () =>
+        new Promise<void>((ok, no) =>
+          settle.push({ ok: () => ok(), no: () => no(new Error("x")) }),
+        ),
+    );
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(saleEdit({}, { route: "through_order", ...held("WHOLE_PAYMENT") }))}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+        onRerunPreview={rerun}
+      />,
+    );
+    const back = () => screen.getByRole("button", { name: "Back to editing" });
+    const primary = back().className;
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Give credit memo" }));
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    const noMemo = () => {
+      expect(screen.queryByRole("button", { name: /give .*credit memo/i })).toBeNull();
+      expect(screen.getByRole("link", { name: "Back to the invoice" })).toBeInTheDocument();
+      expect(back().className).not.toBe(primary);
+    };
+    noMemo();
+    await act(async () => settle[0].no());
+    expect(screen.getByText("We couldn't check this just now.")).toBeInTheDocument();
+    noMemo();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await act(async () => settle[1].ok());
+    expect(screen.queryByText("We couldn't check this just now.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Give credit memo" })).toBeInTheDocument();
   });
   it("week one: a cut bigger than any payment offers the credit memo and names the cost", async () => {
     hold({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WHOLE_PAYMENT" });

@@ -28,6 +28,7 @@ export function RefusalNotice({
   testId,
   earlier = 0,
   onMemoClosed,
+  checking = false,
 }: {
   refusal: ReviewRefusal;
   invoiceId: string;
@@ -37,6 +38,8 @@ export function RefusalNotice({
   earlier?: number;
   /** Asks the server again: a memo may have been made. */
   onMemoClosed?: () => void;
+  /** The server hasn't answered since the memo form closed. */
+  checking?: boolean;
 }) {
   const modes = useCreditMemoModes();
   const [open, setOpen] = useState(false);
@@ -47,6 +50,7 @@ export function RefusalNotice({
     (modes.products || modes.amount);
   const toCustomer = refusal.door === "customer" && !!memo;
   const again = refusal.door === "memo" && earlier > 0;
+  const backFirst = again || (refusal.door === "memo" && checking);
   const close = () => {
     setOpen(false);
     onMemoClosed?.();
@@ -58,12 +62,12 @@ export function RefusalNotice({
           ? `Earlier credit memos from this invoice: ${formatMoney(earlier)}. If that was for this change, you're done.`
           : refusal.sentence}
       </p>
-      {again && (
+      {backFirst && (
         <Button className="min-h-[44px]" href={`/invoices/${invoiceId}`}>
           Back to the invoice
         </Button>
       )}
-      {memoOffered && (
+      {memoOffered && !checking && (
         <WriteButton variant="secondary" className="min-h-[44px]" onClick={() => setOpen(true)}>
           {again ? "Give another credit memo" : "Give credit memo"}
         </WriteButton>
@@ -73,7 +77,7 @@ export function RefusalNotice({
           Open the customer
         </Link>
       )}
-      {refusal.door !== "back" && !memoOffered && !toCustomer && !again && (
+      {refusal.door !== "back" && !memoOffered && !toCustomer && !backFirst && (
         <Link className={DOOR_LINK} href={`/invoices/${invoiceId}`}>
           Open the invoice
         </Link>

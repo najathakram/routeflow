@@ -29,7 +29,7 @@ describe("invoice edit refusal copy (IF-2.13)", () => {
     expect(invoiceLockedCopy("CREDIT")).toBe(INVOICE_LOCKED_BY_CREDIT);
     expect(invoiceEditHint("CREDIT", "PAID")).toBe(INVOICE_LOCKED_BY_CREDIT); // the saved page's disabled Edit
     expect(invoiceEditRefusalCopy("CREDIT")).toBe(
-      "A credit memo or return covers part of this invoice, so it can go up, not down. To take more back, add another return or give another credit memo.",
+      "A credit memo or return covers part of this invoice, so it can go up, not down. To take more back, use Give credit on the invoice.",
     );
     expect(invoiceLockedCopy("PAID")).toBe(INVOICE_EDIT_REFUSAL_COPY.PAID); // only CREDIT differs
   });

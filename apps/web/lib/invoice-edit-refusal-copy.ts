@@ -7,9 +7,8 @@ import {
 import { creditLimitSentence } from "./credit-limit-copy";
 import { CODED_COPY } from "./generic-toast-copy";
 
-/** W-2579: a credited line only goes up; what to do instead, when the server doesn't say which of the two it has. */
-const UP_ONLY =
-  "so it can go up, not down. To take more back, add another return or give another credit memo.";
+/** W-2579: a credited line only goes up; taking more back starts from the invoice. */
+const UP_ONLY = "so it can go up, not down. To take more back, use Give credit on the invoice.";
 
 /**
  * IF-2.13: the words for every reason an issued invoice can't be edited. The server sends a `reason`, never the words
@@ -209,17 +208,30 @@ export function reviewRefusal(
     walkIn?: boolean;
     /** Applied credit or advance on the invoice: that hold is not an earlier memo's. */
     nonCash?: number;
-    /** `ORDER_EDIT_BELOW_CREDIT`'s own fields; `creditNoteId` is null when only a return took from the line. */
+    /** `ORDER_EDIT_BELOW_CREDIT`'s own fields; `creditNoteId` is null with no memo line: a return, or a products memo. */
     by?: string;
     productName?: string;
     creditNoteId?: string | null;
+    /** The server's figure for the whole invoice. */
+    creditedBefore?: number;
   } = {},
 ): ReviewRefusal {
   const out =
     extra.heldBy === "CREDIT_ON_ORDER" && (extra.nonCash ?? 0) > 0
       ? HOLD_REFUSALS.WHOLE_PAYMENT
       : refusalFor(code, extra);
-  return extra.walkIn && out.door === "memo" ? HOLD_REFUSALS.WALK_IN : out;
+  if (!extra.walkIn || out.door !== "memo") return out;
+  // Voiding the payment frees only a hold the money makes; any other refusal is still there afterwards.
+  const block = code === API_ERROR_CODES.INVOICE_EDIT_REFUSED ? extra.reason : code;
+  const voidFirst =
+    block === "PAID" ||
+    code === API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE ||
+    (code === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY && extra.heldBy !== "CREDIT_ON_ORDER");
+  if (voidFirst) return HOLD_REFUSALS.WALK_IN;
+  return {
+    sentence: out.sentence.replace(/ (Give a credit memo|To take more back).*$/, ""),
+    door: "invoice",
+  };
 }
 
 function refusalFor(
@@ -247,21 +259,16 @@ function refusalFor(
             "Taking off the last line would leave nothing on the invoice. Void the sale instead.",
           door: "invoice",
         };
-  if (
-    code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT &&
-    extra.by === "lowered" &&
-    extra.productName
-  )
-    return extra.creditNoteId
-      ? {
-          sentence: `${extra.productName} already has a credit memo, so it can go up, not down. To take more back, give another credit memo.`,
-          door: "memo",
-          named: true,
-        }
-      : {
-          sentence: `${extra.productName} already has a return, so it can go up, not down. To take more back, add another return. To lower the price, give a credit memo.`,
-          door: "invoice",
-        };
+  if (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT && extra.by === "lowered") {
+    if (extra.creditNoteId && extra.productName)
+      return {
+        sentence: `${extra.productName} already has a credit memo, so it can go up, not down. To take more back, give another credit memo.`,
+        door: "memo",
+        named: true,
+      };
+    // No memo line names it: a return, or a memo by product. The figure is the whole invoice's, so no line is claimed.
+    return { ...CODE_REFUSALS[code], door: (extra.creditedBefore ?? 0) > 0 ? "memo" : "invoice" };
+  }
   const block = code === API_ERROR_CODES.INVOICE_EDIT_REFUSED ? extra.reason : code;
   if (block && block in INVOICE_EDIT_REFUSAL_COPY)
     return {

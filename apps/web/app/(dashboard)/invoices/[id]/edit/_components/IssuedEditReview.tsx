@@ -118,9 +118,18 @@ export function IssuedEditReview({
     nonCashPaid?: number;
   };
   /** W-1884: re-run the edit preview on the same body; called when the server refuses a memo as more than is left to credit. */
-  onRerunPreview?: () => void;
+  onRerunPreview?: () => unknown;
 }) {
   const [reason, setReason] = useState("");
+  // W-2582: no memo is offered again until the server has answered, and a failed check is said here.
+  const [recheck, setRecheck] = useState<"checking" | "failed" | null>(null);
+  const askAgain = () => {
+    setRecheck("checking");
+    Promise.resolve(onRerunPreview?.()).then(
+      () => setRecheck(null),
+      () => setRecheck("failed"),
+    );
+  };
   const statusRef = useRef<HTMLParagraphElement>(null);
   // An invoice-led sale edit: the server priced the answers; show their own figures, as given.
   const sale = serverPreview.saleEdit;
@@ -156,6 +165,7 @@ export function IssuedEditReview({
     paid: serverPreview.paid,
     walkIn: creditMemo?.customer.isWalkIn,
     nonCash: creditMemo?.nonCashPaid,
+    creditedBefore: serverPreview.creditedBefore,
   };
   const saleRefusal = chosen?.wouldRefuse
     ? reviewRefusal(chosen.wouldRefuse, { ...chosen, ...about })
@@ -174,6 +184,13 @@ export function IssuedEditReview({
     creditMemo && !creditMemo.customer.isWalkIn
       ? { customer: creditMemo.customer, invoice: creditMemo.invoice }
       : undefined;
+  const planRefusal = refusedReason
+    ? reviewRefusal(refusedReason, { ...serverPreview.refusal, ...about, reason: undefined })
+    : null;
+  // A notice then leads with "Back to the invoice", so "Back to editing" steps down.
+  const backFirst =
+    (!!recheck || serverPreview.creditedBefore > 0) &&
+    [planRefusal, saleRefusal].some((r) => r?.door === "memo");
   const credit = canSave ? chosen?.creditCreated : undefined;
   const goesOut = !!chosen?.stock.some((r) => r.pieces < 0);
   return (
@@ -233,7 +250,7 @@ export function IssuedEditReview({
               invoice={creditMemo.invoice}
               invoiceUpdatedAt={creditMemo.invoiceUpdatedAt}
               hold={creditMemo.hold}
-              onExcessRefused={onRerunPreview}
+              onExcessRefused={askAgain}
             />
           </div>
         )}
@@ -285,18 +302,15 @@ export function IssuedEditReview({
           })}
         </fieldset>
       ))}
-      {refusedReason && (
+      {planRefusal && (
         <RefusalNotice
           testId="issued-edit-would-refuse"
-          refusal={reviewRefusal(refusedReason, {
-            ...serverPreview.refusal,
-            ...about,
-            reason: undefined,
-          })}
+          refusal={planRefusal}
           invoiceId={body.id}
           memo={memo}
           earlier={serverPreview.creditedBefore}
-          onMemoClosed={onRerunPreview}
+          onMemoClosed={askAgain}
+          checking={!!recheck}
         />
       )}
       {saleRefusal && (
@@ -306,7 +320,8 @@ export function IssuedEditReview({
           invoiceId={body.id}
           memo={memo}
           earlier={serverPreview.creditedBefore}
-          onMemoClosed={onRerunPreview}
+          onMemoClosed={askAgain}
+          checking={!!recheck}
         />
       )}
       {sale && (
@@ -331,6 +346,14 @@ export function IssuedEditReview({
               answers.retry();
             }}
           >
+            Try again
+          </Button>
+        </div>
+      )}
+      {recheck === "failed" && (
+        <div role="alert" className="flex flex-col items-start gap-1">
+          <p className="text-sm text-navy">We couldn&apos;t check this just now.</p>
+          <Button variant="secondary" className="min-h-[44px]" onClick={askAgain}>
             Try again
           </Button>
         </div>
@@ -436,7 +459,7 @@ export function IssuedEditReview({
         )}
         <Button
           className="min-h-[44px]"
-          variant={showSave ? "secondary" : "primary"}
+          variant={showSave || backFirst ? "secondary" : "primary"}
           onClick={onBack}
           disabled={saving}
         >
