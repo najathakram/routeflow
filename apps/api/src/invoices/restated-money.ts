@@ -27,8 +27,8 @@ type RebuiltRow = { id: string; total: unknown; restatedFrom?: { total: number }
  *     only after the commit; that run then finds nothing to do);
  *  2. the excess of the real payments becomes credit (the judge's collected moves);
  *  3. an invoice that went up takes back its own unspent credit;
- *  4. on every line save of the invoice door, a credit memo picked on the order then pays everything still due on the order's
- *     invoices, up or down, as the settle after the commit would. Not on the order page: its save may be changing that
+ *  4. on every line save of the invoice door, a credit memo picked on the order then pays what it can of what is still due on
+ *     the order's invoices, up or down, as the settle after the commit would. Not on the order page: its save may be changing that
  *     very choice, and the stored one is the old one.
  * What moved lands on the rebuilt row and in `excess.moved` (the dry run reads that), so a preview and a save agree.
  */
@@ -118,6 +118,7 @@ async function creditHeld(tx: any, rebuilt: RebuiltRow[]) {
   });
   return new Map(
     invoices.map((inv) => {
+      // scan-ok: draft-payment-not-void - the settle's own basis (`remainingCapacity`): an unconfirmed row counts too.
       const live = inv.payments.filter((p) => p.status !== "VOID");
       const sum = (rows: typeof live) => roundMoney(rows.reduce((t, p) => t + Number(p.amount), 0));
       return [
