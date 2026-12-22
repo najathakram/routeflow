@@ -254,6 +254,12 @@ export async function judgeEditTail(
   // B1659 C1b / SR-4 (1): the R-1 locks first, THEN the one builder writes the invoice on THIS tx; its back-sync is
   // `recomputeOrderFromInvoices(orderId, tx)`, which skips the advisory (no advisory or recompute lock in the edit tx).
   await withOrderBillingLock(tx, deps.tenantId, orderId);
+  // W-2601: the builder rewrites the draft's fee; the credit floor compares with what each invoice held before
+  const feesBefore = new Map<string, unknown>(
+    (
+      await tx.invoice.findMany({ where: { orderId }, select: { id: true, shippingFee: true } })
+    ).map((i: { id: string; shippingFee: unknown }) => [i.id, i.shippingFee]),
+  );
   const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor);
   // The reach rule reads the lines as they are now, after the invoice was brought in step with them.
   const heldItems = await tx.orderItem.findMany({
@@ -261,7 +267,13 @@ export async function judgeEditTail(
     select: { id: true, qty: true, invoicedQty: true },
   });
   // B1595: the credit floor still judges the lines as they stood BEFORE the edit (`preEdit`), not the re-read above
-  const rest = { ...edit, heldItems, preEdit: edit.heldItems, excessToCredit: undefined }; // W-1900: "Update from order" keeps the refusal
+  const rest = {
+    ...edit,
+    heldItems,
+    preEdit: edit.heldItems,
+    feesBefore,
+    excessToCredit: undefined,
+  }; // W-1900: "Update from order" keeps the refusal
   if (iu.block.dryRun !== true) {
     await judgeTail(deps, tx, orderId, rest);
     edit.markRestated?.(); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
@@ -326,6 +338,7 @@ export type EditTailInput = {
   heldItems: ReadonlyArray<OrderLine & { invoicedQty?: unknown }>;
   /** B1595: the order's lines before the edit wrote, when `heldItems` was re-read after the combined write. */
   preEdit?: ReadonlyArray<OrderLine>;
+  feesBefore?: ReadonlyMap<string, unknown>; // W-2601: each invoice's fee before "Update from order"
   postDeliveryEdit: boolean;
   role: string | undefined;
   /** SA-956: the Order's total before the edit wrote (read by `lockEditedOrder`). */
@@ -387,6 +400,7 @@ async function judgeTail(
   await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
     projected,
     held: edit.preEdit ?? edit.heldItems,
+    feesBefore: edit.feesBefore,
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
@@ -434,6 +448,7 @@ export async function assertNoCutBelowCredit(
     postDelivery: boolean;
     locked: boolean;
     staffEdit: boolean;
+    feesBefore?: ReadonlyMap<string, unknown>; // only when this save already rewrote an invoice
   },
 ): Promise<void> {
   if (!at.locked) await withOrderBillingLock(tx, tenantId, orderId);
@@ -462,7 +477,7 @@ export async function assertNoCutBelowCredit(
     ? await tx.order.findFirst({ where: { id: orderId }, select: { shippingFee: true } })
     : null;
   const orderFee = roundMoney(Number(order?.shippingFee ?? 0));
-  // a partly invoiced order is not restated from the order's fee: each invoice keeps its own
+  // a partly invoiced order: several invoices before delivery, or any after it, keep their own fee unless planned
   const partly = draftBillsLessThanOrder(
     invoices.flatMap((i) => i.items ?? []),
     at.held.filter((l) => l.status !== "CANCELLED") as Array<{ id: string; qty?: unknown }>,
@@ -473,7 +488,10 @@ export async function assertNoCutBelowCredit(
     const rewritten =
       inv.status === InvoiceStatus.DRAFT || (!at.postDelivery && inv.depositPercent != null);
     if (!plan && !rewritten) continue; // nothing rewrites it, so nothing of it can drop
-    const lowersTotal = !partly && orderFee < roundMoney(Number(inv.shippingFee ?? 0));
+    const fee = roundMoney(Number(inv.shippingFee ?? 0));
+    const keepsFee = partly && !plan && (at.postDelivery || invoices.length > 1);
+    const lowersTotal =
+      fee < roundMoney(Number(at.feesBefore?.get(inv.id) ?? fee)) || (!keepsFee && orderFee < fee);
     const changes: Parameters<typeof cutsOf>[1] = {};
     // per line: the free units a promotion moved onto it, and the price the line is written at
     const freed: Record<string, { units: number; price: number }> = {};

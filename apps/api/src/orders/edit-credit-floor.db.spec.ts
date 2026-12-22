@@ -50,6 +50,7 @@ import { NumberingService } from "../import/numbering.service";
 import { ReturnsService } from "../returns/returns.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { assertNoCutBelowCredit } from "./edit-overpay-judge";
@@ -666,6 +667,54 @@ describeDb(
       },
       120_000,
     );
+
+    it("REG-W2601 short draft: before delivery a lone draft is rebuilt at the order's fee, so a fee cut is still refused", async () => {
+      const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "uncited" });
+      await prisma.invoiceItem.updateMany({
+        where: { invoiceId: s.invoice.id },
+        data: { qty: 6, subtotal: 60 },
+      });
+      await prisma.order.update({
+        where: { id: s.order.id },
+        data: { total: 220, shippingFee: 20 },
+      });
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { subtotal: 120, total: 140, shippingFee: 20 },
+      });
+
+      expect(await saveOrder(s, { shippingFee: 0 })).toMatchObject({
+        status: 409,
+        body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, uncited: true },
+      });
+      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(140);
+    }, 120_000);
+
+    it('REG-W2601 update from order: "Update from order" in the same save rewrites the draft, the fee cut is still refused', async () => {
+      const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "uncited" });
+      await money(s, { shippingFee: 20, total: 220 });
+      const door = orders as any;
+      door.fromOrder = new UpdateFromOrderService(door.prisma, door.invoicesService);
+
+      const answer = await tenantCtx
+        .run(s.tenantId, () =>
+          orders.updateOrderItems(
+            s.order.id,
+            {
+              replaceAll: false,
+              items: [{ id: s.lineB.id, qty: 10 }],
+              shippingFee: 0,
+              invoiceUpdate: { invoiceId: s.invoice.id, choices: {}, dryRun: true },
+            },
+            s.principal,
+          ),
+        )
+        .then(
+          () => "saved",
+          (e: any) => e.result?.wouldRefuse ?? e.response ?? e.message,
+        );
+      expect(answer).toBe(API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT);
+    }, 120_000);
 
     it("REG-B1595 return: a return citing the line, with no credit note, refuses the cut and names no credit note", async () => {
       const s = await seed({ credit: "return" });

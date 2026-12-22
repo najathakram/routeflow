@@ -414,6 +414,7 @@ describe("assertEditCannotOverpay", () => {
         findMany: async () => [{ sourceInvoiceItemId: "ii-1", qty: 2, subtotal: 20 }],
       },
       invoiceItem: { findMany: async () => [{ ...doorLine, product: null }] },
+      orderItem: { findMany: async (): Promise<unknown[]> => [] },
     });
     const doorLine = { id: "ii-1", orderItemId: "oi-1", productId: "p", qty: 10, unitPrice: 10 };
     const judgeDoor = (
@@ -437,11 +438,28 @@ describe("assertEditCannotOverpay", () => {
       });
     });
 
-    it("W-2601 guard: a partly invoiced order keeps each invoice's fee, so a lower order fee lowers nothing there", async () => {
+    it("W-2601 guard: a partly invoiced order keeps a draft's own fee when nothing restates it", async () => {
       const tx = door({ fee: 20, memo: [{ items: [] }] });
-      const same = { subtotal: 100 };
-      await expect(judgeDoor(tx, same)).rejects.toMatchObject({ response: { uncited: true } });
-      await expect(judgeDoor(tx, same, [{ id: "oi-1", qty: 15 }])).resolves.toBeUndefined();
+      tx.invoice.findMany = async () => [
+        { id: "inv-1", status: "DRAFT", shippingFee: 20, items: [{ ...doorLine, subtotal: 100 }] },
+      ];
+      const run = (billed: number, projected: Parameters<typeof judgeDoor>[1] | null) => {
+        const line = { ...doorLine, id: "oi-1", qty: billed, subtotal: 100 };
+        tx.orderItem = { findMany: async () => [line] };
+        return assertNoCutBelowCredit(tx, "t", "ord-1", {
+          projected: projected
+            ? [{ invoiceId: "inv-1", projectedTotal: 100, lines: [{ ...doorLine, ...projected }] }]
+            : [],
+          held: [line],
+          postDelivery: true,
+          locked: true,
+          staffEdit: true,
+        });
+      };
+      const lowered = { response: { uncited: true } };
+      await expect(run(10, null)).rejects.toMatchObject(lowered); // the draft bills the whole order
+      await expect(run(15, null)).resolves.toBeUndefined(); // partly invoiced: it keeps its fee
+      await expect(run(15, { subtotal: 100 })).rejects.toMatchObject(lowered); // planned: the order's fee
     });
 
     it("REG-B1626 guard: a short delivery on that line keeps today's answer", async () => {
