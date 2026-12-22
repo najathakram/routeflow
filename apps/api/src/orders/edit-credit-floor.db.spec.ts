@@ -1807,7 +1807,27 @@ describeDb(
                 [s.pA.id, 10],
                 [s.pB.id, 12],
               ])
-            : await saveOrder(s, feeDto, { id: s.lineB.id, qty: 12 });
+            : // a delivered line can't change: the delivered sale takes one more product
+              await saveOrder(
+                s,
+                feeDto,
+                delivered
+                  ? ({
+                      productId: (
+                        await prisma.product.create({
+                          data: {
+                            name: `C ${s.slug}`,
+                            unit: "ea",
+                            pricePerUnit: 10,
+                            currentStock: 100,
+                            tenantId: s.tenantId,
+                          },
+                        })
+                      ).id,
+                      qty: 2,
+                    } as any)
+                  : { id: s.lineB.id, qty: 12 },
+              );
         spies.forEach((spy) => spy.mockRestore());
 
         expect(got).toBe("resolved");

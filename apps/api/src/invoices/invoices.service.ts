@@ -210,7 +210,6 @@ import {
   RECONCILE_PARTIALS,
   draftBillsLessThanOrder,
   isCleanDraftPartition,
-  isSoleBillingDraftIn,
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
@@ -310,10 +309,7 @@ import { assertInvoiceDeletable } from "./invoice-delete-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
 import { orderInvoiceIssueDate } from "./invoice-issue-date";
 import { SYSTEM_RECORDER, type PaymentRecorder } from "./payment-row-writer";
-import {
-  isPostDeliveryOrderStatus,
-  isTerminalOrderStatus,
-} from "../common/terminal-order-statuses";
+import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
 import {
   writeInvoicePayment,
   updatePayment,
