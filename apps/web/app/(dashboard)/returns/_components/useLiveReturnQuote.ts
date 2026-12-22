@@ -53,6 +53,7 @@ export function useLiveReturnQuote({
   lines,
   customerId,
   sourceOrderId,
+  preferOrderId,
   editingOrderId,
   enabled = true,
   quoteMutation,
@@ -61,6 +62,8 @@ export function useLiveReturnQuote({
   lines: InlineReturnLineDraft[];
   customerId: string;
   sourceOrderId?: string;
+  /** W-2663: the order whose goods are taken first, sent only by a return started on an order's page. */
+  preferOrderId?: string;
   /** SA-1060 A-4: the order being edited, sent only by the order edit's Returns section. */
   editingOrderId?: string;
   /** False = the host is not ready (no carrying order yet) or the draft is locked: nothing is asked. */
@@ -73,8 +76,11 @@ export function useLiveReturnQuote({
   const own = useInlineReturnQuote();
   const mutation = quoteMutation ?? own;
   const request = React.useMemo(
-    () => buildQuoteRequest(customerId, lines, undefined, sourceOrderId, editingOrderId),
-    [customerId, lines, sourceOrderId, editingOrderId],
+    () => ({
+      ...buildQuoteRequest(customerId, lines, undefined, sourceOrderId, editingOrderId),
+      ...(preferOrderId ? { preferOrderId } : {}),
+    }),
+    [customerId, lines, sourceOrderId, preferOrderId, editingOrderId],
   );
   const key = React.useMemo(() => JSON.stringify(request), [request]);
   const invalid = React.useMemo(() => creditOverrideProblem(lines), [lines]);

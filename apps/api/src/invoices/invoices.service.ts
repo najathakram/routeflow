@@ -10,6 +10,7 @@ import { sendAfterCommit } from "./send-after-commit";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
+import { judgeCutAgainstPaid } from "./orderless-cut";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { detachInvoiceCollectionsRows } from "../collections/collections-rows-lifecycle";
 import * as unitAware from "../orders/unit-aware-guard";
@@ -257,7 +258,6 @@ import {
   zeroExemptCategoryTax,
 } from "./manual-invoice-context";
 import {
-  assertNotOverpaidByEdit,
   assertEditableUnderLock,
   assertModeUnderLock,
   assertSameOrderLink,
@@ -2824,7 +2824,7 @@ export class InvoicesService {
           { discount: invDiscount, subtotal, total },
           storedInvoiceTotals(cur),
         ); // B1030 / SA-651: not worse than stored, before any write
-        assertNotOverpaidByEdit(locked.payments, total, cur.total); // B1046
+        await judgeCutAgainstPaid(tx, locked, total, mode); // B1046, W-2600
         await assertEditableUnderLock(tx, locked, edit, {
           money: true,
           newTotal: total,
@@ -2930,7 +2930,7 @@ export class InvoicesService {
               { discount: totals.discount, subtotal, total: totals.total },
               storedInvoiceTotals(locked.invoice),
             ); // B1030 / SA-651
-            assertNotOverpaidByEdit(locked.payments, totals.total, locked.invoice.total); // B1046
+            await judgeCutAgainstPaid(tx, locked, totals.total, mode); // B1046, W-2600
             await assertEditableUnderLock(tx, locked, edit, {
               money: true,
               newTotal: totals.total,

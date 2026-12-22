@@ -23,7 +23,7 @@ import {
   standardPackBases,
 } from "./returns-pieces.util";
 import { chargedByProductOf } from "./returns-returnable";
-import { noLiveLineProducts, type ProductPackBasis } from "./returns-restock-pieces";
+import { isLive, noLiveLineProducts, type ProductPackBasis } from "./returns-restock-pieces";
 import {
   freezeNeverBilled,
   frozenPiecesOf,
@@ -264,6 +264,8 @@ export function takeNeverBilledPieces(
   productId: string,
   pieces: number,
   overDeliveryOnly = false,
+  // W-2663: leave the pieces a delivery count says were never handed over (ordered minus counted, counted lines only)
+  handedOverOnly = false,
 ): number {
   if (!(pieces > EPS)) return 0;
   const f = gapFactorOf(gap, productId);
@@ -290,6 +292,12 @@ export function takeNeverBilledPieces(
         productId,
       ) ?? 0,
     );
+  if (handedOverOnly)
+    for (const li of gap.lines) {
+      const counted = gap.basis.byLineId.get(li.id);
+      if (counted !== undefined && li.productId === productId && isLive(li))
+        avail = r3(avail - Math.max(0, Number(li.qty ?? 0) - counted) * f);
+    }
   if (!(avail > EPS)) return 0;
   const taken = Math.min(pieces, f > 1 ? Math.floor(avail) : avail);
   if (!(taken > EPS)) return 0;
