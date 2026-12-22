@@ -393,20 +393,24 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             tenantId,
           )
         : undefined;
-      const invoices = i.deps.invoicesService!;
-      const actor = i.user?.sub ?? null;
-      const rebuilt = await (i.sale?.mirror // W-2592: an undelivered order's draft keeps its own writer
-        ? restateMirrorInTx({
+      const rebuilt = i.sale?.mirror // W-2592: an undelivered order's draft keeps its own writer
+        ? await restateMirrorInTx({
             tx,
             after,
-            invoices,
+            invoices: i.deps.invoicesService!,
             orderId: i.order.id,
             lockedStatus,
             input: i.sale,
             sale: sale!,
-            actor,
+            actor: i.user?.sub ?? null,
           })
-        : invoices.resyncOrderInvoicesForEdit(i.order.id, tx, after, actor, sale)); // no catch: a lock or timeout error is the retry loop's, never "needs review"
+        : await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
+            i.order.id,
+            tx,
+            after,
+            i.user?.sub ?? null,
+            sale,
+          ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       if (rebuilt === null) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
         throw needReview("the invoices cannot be restated"); // an unclean partition

@@ -17,6 +17,7 @@ const CALLERS = [
   "orders/invoice-first-sale-gate.ts", // IF-1S.7 7b: the FINANCE door asks the switch (no stock write here)
   "orders/invoice-first-sale.ts", // IF-1S.7 7a: a new invoice-first draft asks the switch, its finalize does not (W-1805); no stock write here
   "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off
+  "invoices/correction/mirror-door.ts", // W-2592: the config type only; its own mode row, no stock write of its own
   "invoices/correction/testing/invoice-led-db-harness.ts", // IF-1S PR 3: test harness, its fake config answers the key
   "invoices/correction/void-sale.ts", // IF-1S.5: void sale is an invoice-led sale action (isSaleEdit), no stock write of its own
   "invoices/invoice-edit-policy.ts", // B1593 (P2): the detail read asks `isSaleEdit`, the translator's own test (no stock)
