@@ -83,7 +83,8 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
 }));
 
-const PICK_SENTENCE = "Pick a product from the list, or remove this line.";
+const PICK_SENTENCE =
+  "Pick a product from the list, use “Add a charge” for a fee, or remove this line.";
 const WHOLE_SENTENCE = "Enter a whole number of 1 or more.";
 const BAR_SENTENCE = "Fix the marked line to create the sale.";
 const SENTENCE = "Enter a quantity of 1 or more, or remove this line.";

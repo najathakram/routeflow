@@ -197,6 +197,7 @@ import { currentTaxRate } from "../common/tax-rate";
 import { NotificationsService } from "../notifications/notifications.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { dueStamp } from "../invoices/invoice-due-dates";
+import { assertSaleLinesNotReturnedCheck } from "../invoices/nsf-line-tax-guard";
 import { sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
@@ -1443,10 +1444,9 @@ export class OrdersService implements OnApplicationBootstrap {
    * existing open order.
    */
   async createSale(dto: CreateSaleDto, user: JwtPayload, sale: SaleOptions = {}) {
-    // #2493: refuse a due date that names no real day (the DTO's @IsDateString passes
-    // `2026-02-31`) BEFORE the order is created and stock decremented; the invoice step would
-    // otherwise 400 and leave a DELIVERED order with no invoice.
+    // #2493: refuse an unreal due date (`2026-02-31`) before the order and its stock, not after a DELIVERED order.
     dueStamp(dto.dueDate, "dueDate");
+    assertSaleLinesNotReturnedCheck(dto.items); // W-2606: before any read or write
     // Row 735b: the picker's "today" is the tenant's day. The zone is read only when the picker sent a day.
     const saleZone =
       dto.deliveredOn != null || dto.orderDate != null

@@ -774,6 +774,7 @@ export default function EditInvoicePage() {
     {
       discount: invDiscount,
       shipping,
+      isTaxExempt: customer?.isTaxExempt === true,
       discountBase: wireDiscountBase(invoice?.discountTaxBase), // SA-1141 R7: the document's own mode
     },
   );
