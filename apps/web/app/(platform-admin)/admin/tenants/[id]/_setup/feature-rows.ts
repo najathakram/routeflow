@@ -28,6 +28,8 @@ export interface RowModel {
   normally: string | null;
   isException: boolean;
   ended: boolean;
+  /** Nothing to press: listed in "Nothing to set here", outside the filters and their counts. */
+  fold: boolean;
   /** The live exception on this row, if any: what a save would clear. */
   override: "GRANT" | "DENY" | null;
   /** A setting with modes (a gate-less configuration row): its choices, the applied one, and the keys that are on. */
@@ -37,6 +39,8 @@ export interface RowModel {
     effectiveKeys: ReadonlySet<string>;
     /** The mode that means "nobody set it": it reads "Not set: works as today" everywhere. */
     fallback: string;
+    /** The server refuses new choices: only the way back is offered, and turning it off is said out loud. */
+    refused: boolean;
     /** Feature key to label, so a greyed option names what to turn on, never a key. */
     labels: Readonly<Record<string, string>>;
   } | null;
@@ -66,6 +70,9 @@ function endedNote(e: SetupSnapshot["recentlyEnded"][number]): string {
 
 /** The one wording for a setting nobody has set, on every mode row and radio. */
 export const NOT_SET = "Not set: works as today";
+
+const CANT_TURN_BACK =
+  "Choose Not set to turn this off. You can't turn it back on until it's ready.";
 
 function statusOf(f: EffectiveFeature, def: FeatureRegistryRow, served: boolean): string {
   // A setting with modes is not on or off: it says the mode that is applied, from the stored value (B1132).
@@ -164,8 +171,22 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
   }
   return snapshot.effective.flatMap((f): RowModel[] => {
     const def = defs.get(f.key);
-    if (!def || def.kind !== "boolean" || def.internal || def.purpose === "release") return [];
+    // of the release rows only the per-business units switches are listed, and only to be read
+    const rollout = def?.release?.stage === "per_tenant_legacy";
+    if (!def || def.kind !== "boolean" || def.internal) return [];
+    if (def.purpose === "release" && !rollout) return [];
     const served = f.served ?? f.serving;
+    const fallback = def.config?.fallbackMode;
+    const stored =
+      f.mode?.source === "TENANT" && f.mode.value !== fallback ? f.mode.value : undefined;
+    const notReady = def.incomplete;
+    // "on" for a setting is a stored choice, never the registry's default grant
+    const chosen = def.config ? stored !== undefined : served;
+    const refused = !!notReady?.refuse;
+    // no plan, grant or choice can ever change it
+    const never = !def.grant.override && !def.grant.plan && !def.grant.mode;
+    const fixed = never && !notReady;
+    const fold = rollout || (refused && !chosen) || (never && !(notReady && chosen));
     const actions = f.actions ?? [];
     const live = f.source === "OVERRIDE_GRANT" || f.source === "OVERRIDE_DENY";
     const freeExtra = f.source === "ADDON_SKU" && served && !f.billing.charged;
@@ -177,42 +198,76 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
         label: def.label,
         description: def.description,
         ifOff: def.ifOff ?? null,
-        setupSetting: def.setupSetting ?? null,
+        // a refused row asks for nothing: there is no setup to finish
+        setupSetting: refused ? null : (def.setupSetting ?? null),
         keywords: [...(f.keywords ?? def.keywords)],
         group: (def.category && GROUPS[def.category]) || "Other",
-        served,
-        status: statusOf(f, def, served),
-        note: e ? endedNote(e) : live ? quoted(f.detail.reason) : null,
-        control:
-          f.billing.charged || f.source === "ADDON_SKU" ? "link" : canFlip ? "switch" : "none",
+        served: fixed || (notReady ? chosen : served),
+        status: rollout
+          ? served
+            ? "On"
+            : "Off · Needs a data step first"
+          : fixed
+            ? "Every business has this."
+            : notReady
+              ? chosen
+                ? "On, but not ready yet"
+                : "Not ready yet"
+              : statusOf(f, def, served),
+        note: rollout
+          ? null
+          : notReady
+            ? refused && chosen
+              ? `${notReady.plain} ${CANT_TURN_BACK}`
+              : notReady.plain
+            : e
+              ? endedNote(e)
+              : live
+                ? quoted(f.detail.reason)
+                : null,
+        control: rollout
+          ? "none"
+          : f.billing.charged || f.source === "ADDON_SKU"
+            ? "link"
+            : canFlip
+              ? "switch"
+              : "none",
         inPlan: f.planGives?.on === true,
         normally: normallyOf(def.label, f),
         isException: live || freeExtra,
         ended: !!e,
+        fold,
         override:
           f.source === "OVERRIDE_GRANT" ? "GRANT" : f.source === "OVERRIDE_DENY" ? "DENY" : null,
         // gated on the reported mode, not on `serving`: a gate-less setting is still changeable while it reads off
         mode:
-          def.config && f.mode && (f.serving || def.gate.via === "none")
+          def.config && f.mode && (f.serving || def.gate.via === "none") && (!refused || chosen)
             ? {
-                options: def.config.modes,
+                // a refused setting offers only the way back and what is already stored
+                options: refused
+                  ? def.config.modes.filter((o) => o.key === fallback || o.key === stored)
+                  : def.config.modes,
                 state: f.mode,
                 effectiveKeys,
                 fallback: def.config.fallbackMode,
+                refused,
                 labels,
               }
             : null,
-        follow: followOf(
-          f.key,
-          def.label,
-          served || (!!def.config && def.gate.via === "none"),
-          live || freeExtra,
-          waitingOn,
-          related,
-          !!def.config,
-          isUnset(f, def),
-          f.state === "needs_setup",
-        ),
+        follow:
+          refused || rollout
+            ? null
+            : followOf(
+                f.key,
+                def.label,
+                served || (!!def.config && def.gate.via === "none"),
+                live || freeExtra,
+                waitingOn,
+                related,
+                !!def.config,
+                isUnset(f, def),
+                f.state === "needs_setup",
+              ),
       },
     ];
   });
@@ -222,10 +277,11 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
 export function filterRows(rows: RowModel[], filter: RowFilter) {
   const current = rows.filter(
     (r) =>
-      filter === "all" ||
-      (filter === "on" && r.served) ||
-      (filter === "off" && !r.served) ||
-      (filter === "exceptions" && r.isException),
+      !r.fold &&
+      (filter === "all" ||
+        (filter === "on" && r.served) ||
+        (filter === "off" && !r.served) ||
+        (filter === "exceptions" && r.isException)),
   );
-  return { current, ended: filter === "exceptions" ? rows.filter((r) => r.ended) : [] };
+  return { current, ended: filter === "exceptions" ? rows.filter((r) => r.ended && !r.fold) : [] };
 }

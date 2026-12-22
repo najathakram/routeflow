@@ -21,7 +21,7 @@ interface Props {
   onOpenPlan: () => void;
   /** The business whose mode a setting row can change, and what to do once it did. */
   tenantId?: string;
-  onModeChanged?: () => void;
+  onModeChanged?: (key: string, said?: string) => void;
   /** Takes the person to another setting's row (opens it) so "Set it" lands on the thing to set. */
   onGoTo?: (key: string) => void;
 }
@@ -39,7 +39,8 @@ export function FeatureRow({
   onModeChanged,
   onGoTo,
 }: Props) {
-  const [open, setOpen] = React.useState(false);
+  // a refused choice that is on shows the way to turn it off without a click
+  const [open, setOpen] = React.useState(() => !!row.mode?.refused);
   const on = staged ? staged.to : row.served;
   const detailsId = `su-d-${row.key}`;
   const question = needsEnd(row, staged);
@@ -179,7 +180,7 @@ export function FeatureRow({
           featureKey={row.key}
           label={row.label}
           mode={row.mode}
-          onChanged={onModeChanged ?? (() => {})}
+          onChanged={(said) => onModeChanged?.(row.key, said)}
         />
       ) : null}
     </li>
