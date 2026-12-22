@@ -1100,19 +1100,19 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       "one draft of a split, its fee left",
       { split: true, fee: "sibling" },
       { b: "REMOVE" },
-      ONLY("This is the only line", "it"),
+      ONLY("This is the only product", "it"),
     ],
     [
       "one draft of a split, beside a line another draft bills",
       { split: true },
       { b: "REMOVE", addC: 2 },
-      ONLY("This is the only line", "it"),
+      ONLY("This is the only product", "it"),
     ],
     [
       "a sale of one draft, both lines",
       { fee: true },
       { a: "REMOVE", b: "REMOVE" },
-      ONLY("These are the only lines", "them"),
+      ONLY("These are the only products", "them"),
     ],
   ])(
     "every product taken off %s: refused with the way on, nothing written",

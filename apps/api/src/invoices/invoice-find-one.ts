@@ -159,7 +159,14 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     ...(user?.role !== UserRole.CUSTOMER && inv.orderId && inv.status === InvoiceStatus.DRAFT
       ? {
           orderRevisionNumber: await latestEditRevisionNumber(db as any, inv.orderId),
-          linesEditableBeforeDelivery: await linesOffered(deps, inv.tenantId, inv, user),
+          linesEditableBeforeDelivery: deps.featureConfig
+            ? await linesOffered(
+                { prisma: deps.prisma, featureConfig: deps.featureConfig },
+                inv.tenantId,
+                inv,
+                user,
+              )
+            : false,
         }
       : {}),
   });
