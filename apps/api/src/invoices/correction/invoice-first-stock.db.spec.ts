@@ -30,6 +30,7 @@ import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
 import { readInvoiceRevisions } from "../invoice-revisions";
+import { saleHeaderOf, saveSaleHeader } from "./sale-header-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -65,6 +66,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await h.prisma.customer.deleteMany(w);
     await h.prisma.product.deleteMany(w);
     await h.prisma.trackedCategory.deleteMany(w);
+    await h.prisma.policyValue.deleteMany(w);
     await h.prisma.user.deleteMany(w);
     await h.prisma.tenant.delete({ where: { id: tenantId } });
   }
@@ -339,7 +341,18 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
   /** The invoice's stored lines as the edit screen sends them back (with their ids), `change` applied per product. */
   async function linesOf(
     s: Seeded,
-    change: Record<string, { qty?: number; unitPrice?: number } | "REMOVE"> = {},
+    change: Record<
+      string,
+      | {
+          qty?: number;
+          unitPrice?: number;
+          boxes?: number;
+          pieces?: number;
+          notes?: string;
+          overrideReason?: string;
+        }
+      | "REMOVE"
+    > = {},
     invoiceId = s.invoice.id,
   ) {
     const rows = await h.prisma.invoiceItem.findMany({
@@ -356,6 +369,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
           description: r.description,
           qty: Number(r.qty),
           unitPrice: Number(r.unitPrice),
+          ...(r.notes ? { notes: r.notes } : {}), // as the edit page sends a line's note back
           ...(c && c !== "REMOVE" ? c : {}),
         };
       });
@@ -654,6 +668,137 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await expectParity(s);
   }, 90_000);
 
+  // --- W-2581: one answer per line, an earlier "kept" stands, and the preview says why a save is held ------------------
+
+  const answerFor = (line: { id: string }, answer: "KEPT" | "CAME_BACK") => ({
+    orderItemId: line.id,
+    answer,
+  });
+  const stockRows = async (s: Seeded) =>
+    (await newRows(s)).map((r) => ({ productId: r.productId, pieces: Number(r.quantity) }));
+
+  it("W-2581: A came back and B was kept, in one preview: one dry run, and the save gives the same figures", async () => {
+    const s = await seed({ withB: true });
+    const run = jest.spyOn(h.orders, "updateOrderItems");
+    const dto = {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 }, [s.pB.id]: { qty: 3 } }),
+      shippedLines: [answerFor(s.lineA, "CAME_BACK"), answerFor(s.lineB, "KEPT")],
+    };
+    const out = await previewOf(s, dto);
+    expect(run).toHaveBeenCalledTimes(1); // wrong value: 2 (one answer for every line, both ways)
+    const said = { route: "in_place", totalAfter: 52, stock: [{ productId: s.pA.id, pieces: 2 }] };
+    expect(out).toMatchObject({ route: "in_place", totalAfter: 52 });
+    expect(out.saleEdit?.byAnswer).toMatchObject({ KEPT: said, CAME_BACK: said }); // wrong value: [] and both products
+    expect(await newRows(s)).toEqual([]);
+    await patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) });
+    expect(await stockRows(s)).toEqual(said.stock);
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(52);
+    await expectParity(s);
+  }, 90_000);
+
+  it("W-2581: a preview with one of two lines answered names the save's own 409", async () => {
+    const s = await seed({ withB: true });
+    const dto = {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 }, [s.pB.id]: { qty: 3 } }),
+      shippedLines: [answerFor(s.lineA, "CAME_BACK")],
+    };
+    const out = await previewOf(s, dto);
+    expect(out.saleEdit?.byAnswer.KEPT.wouldRefuse).toBe("LINE_ALREADY_DELIVERED");
+    await expect(
+      patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) }),
+    ).rejects.toEqual(coded(409, "LINE_ALREADY_DELIVERED"));
+    expect(await newRows(s)).toEqual([]);
+  }, 90_000);
+
+  it("W-2581: a line answered twice is a 400 on the save and the preview, nothing written", async () => {
+    const s = await seed();
+    const dto = {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+      shippedLines: [answerFor(s.lineA, "KEPT"), answerFor(s.lineA, "CAME_BACK")],
+    };
+    await expect(previewOf(s, dto)).rejects.toMatchObject({ status: 400 });
+    await expect(
+      patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) }),
+    ).rejects.toMatchObject({ status: 400 }); // wrong value: 200, the last answer wins
+    await expectUntouched(s);
+  }, 90_000);
+
+  it.each([
+    ["taken off", "REMOVE"],
+    ["swapped for another product", "SWAP"],
+  ])(
+    "W-2581: 10 sold, cut to 8 kept, then %s, came back: 8 return, the 2 the customer kept stay out",
+    async (_what, how) => {
+      const s = await seed({ withB: true });
+      await patch(s, {
+        items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+        shippedLines: [answerFor(s.lineA, "KEPT")],
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+      const items = await linesOf(s, how === "REMOVE" ? { [s.pA.id]: "REMOVE" } : {});
+      const dto = {
+        items: items.map((it) =>
+          it.productId === s.pA.id
+            ? { ...it, productId: s.pC.id, description: undefined, qty: 1 }
+            : it,
+        ),
+        shippedLines: [answerFor(s.lineA, "CAME_BACK")],
+      };
+      const out = await previewOf(s, dto);
+      expect(out.saleEdit?.byAnswer.CAME_BACK.stock).toContainEqual({
+        productId: s.pA.id,
+        pieces: 8, // wrong value: 10
+      });
+      await patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) });
+      expect((await stockRows(s)).filter((r) => r.productId === s.pA.id)).toEqual([
+        { productId: s.pA.id, pieces: 8 },
+      ]);
+      expect(await onHand(s.pA.id)).toBe(98); // wrong value: 100
+      const a = await lineOf(s.lineA.id);
+      expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 0, d: 2 });
+      expect(await invoiceQtyOf(s, s.pA.id)).toBe(0);
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it("W-2581: the preview says why a cut of a paid sale is held (two payments of 20.00, cut to 5.00), as the save does", async () => {
+    const s = await seed({ paid: 20 });
+    await h.prisma.invoicePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        amount: "20.00",
+        method: "CASH",
+        status: "PAID",
+      } as any,
+    });
+    const items = await linesOf(s, { [s.pA.id]: { qty: 1 } });
+    const held = { wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WHOLE_PAYMENT" };
+    const out = await previewOf(s, { items });
+    expect(out.saleEdit?.byAnswer).toMatchObject({ KEPT: held, CAME_BACK: held }); // wrong value: heldBy undefined
+    await expect(
+      patch(s, {
+        items,
+        shippedLines: [answerFor(s.lineA, "CAME_BACK")],
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      }),
+    ).rejects.toEqual(coded(409, held.wouldRefuse, { heldBy: held.heldBy }));
+    await expectUntouched(s);
+  }, 90_000);
+
+  it("W-2581: the preview gives the edit policy's reason (paid invoices can't be corrected here), as the save does", async () => {
+    const s = await seed({ paid: 20, correctIssued: false });
+    const items = await linesOf(s, { [s.pA.id]: { qty: 12 } });
+    const out = await previewOf(s, { items });
+    const said = { wouldRefuse: "INVOICE_EDIT_REFUSED", reason: "PAID" };
+    expect(out.saleEdit?.byAnswer.KEPT).toMatchObject(said); // wrong value: reason undefined
+    await expect(
+      patch(s, { items, expectedUpdatedAt: await tokenOf(s.invoice.id) }),
+    ).rejects.toEqual(refused("PAID"));
+    await expectUntouched(s);
+  }, 90_000);
+
   it("guard: a shipped line cut with no answer is PR 2's 409 LINE_ALREADY_DELIVERED, 0 rows (an old client never restocks)", async () => {
     const s = await seed();
     await expect(
@@ -897,25 +1042,515 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(await newRows(s)).toEqual([]);
   }, 90_000);
 
-  it("guard: a header figure changed with the lines is a 400, nothing written", async () => {
+  // --- W-2580: the invoice's own details (notes, terms, Reference, Subject, due date) save with the lines, or alone -------
+
+  const HEADER = {
+    notes: "Leave at the back door",
+    terms: "Goods stay ours until paid",
+    paymentTermsLabel: "Net 60",
+    referenceNumber: "PO-77",
+    subject: "Acme restock",
+    dueDate: "2027-05-01",
+  };
+  const headerOf = async (id: string) => {
+    const i = await invoiceOf(id);
+    return {
+      notes: i.notes,
+      terms: i.terms,
+      paymentTermsLabel: i.paymentTermsLabel,
+      referenceNumber: i.referenceNumber,
+      subject: i.subject,
+      dueDate: i.dueDate?.toISOString().slice(0, 10) ?? null,
+    };
+  };
+  const BLANK = {
+    notes: null,
+    terms: null,
+    paymentTermsLabel: null,
+    referenceNumber: null,
+    subject: null,
+    dueDate: null,
+  };
+  const moneyOf = async (id: string) => {
+    const i = await h.prisma.invoice.findUniqueOrThrow({
+      where: { id },
+      include: { payments: true },
+    });
+    return {
+      total: Number(i.total),
+      paid: i.payments.reduce((sum, p) => sum + Number(p.amount), 0),
+      status: String(i.status),
+    };
+  };
+  const termsRows = (s: Seeded) =>
+    h.prisma.auditLog.findMany({
+      where: { tenantId: s.tenantId, action: "invoice.terms-changed", entityId: s.invoice.id },
+    });
+  const preview = (s: Seeded, dto: Record<string, unknown>, invoiceId = s.invoice.id) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.invoicesService.previewEdit(invoiceId, dto as any, s.principal("TENANT_ADMIN")),
+    );
+
+  it("a quantity and the notes in one save: 200, one stock row, every header field stored, one revised row with both", async () => {
     const s = await seed({ shipped: false });
+    await patch(s, {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+      ...HEADER,
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    }); // before: 400 "Save the line changes on their own."
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2]);
+    expect(await headerOf(s.invoice.id)).toEqual(HEADER);
+    expect(await moneyOf(s.invoice.id)).toEqual({ total: 40, paid: 0, status: "SENT" });
+    const revised = await revisedRows(s);
+    expect(revised).toHaveLength(1);
+    expect(JSON.stringify(revised[0])).toContain(HEADER.notes);
+    expect(await termsRows(s)).toHaveLength(1);
+    await expectParity(s);
+  }, 90_000);
+
+  it.each([
+    ["unpaid", {}, { total: 50, paid: 0, status: "SENT" }],
+    ["part-paid", { paid: 20 }, { total: 50, paid: 20, status: "PARTIAL" }],
+    ["paid", { paid: 50 }, { total: 50, paid: 50, status: "PAID" }],
+  ])(
+    "only the notes on %s sale: 200, 0 stock rows, total and paid unchanged, with or without the lines sent back",
+    async (_name, opts, money) => {
+      const s = await seed(opts);
+      const update = jest.spyOn(h.orders, "updateOrderItems");
+      await patch(s, { notes: "one", expectedUpdatedAt: await tokenOf(s.invoice.id) }); // before: 409 ORDER_LINKED
+      expect((await headerOf(s.invoice.id)).notes).toBe("one");
+      await patch(s, {
+        items: await linesOf(s),
+        notes: "two",
+        discount: 0,
+        shippingFee: 0,
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+      expect(await headerOf(s.invoice.id)).toEqual({ ...BLANK, notes: "two" });
+      expect(await moneyOf(s.invoice.id)).toEqual(money);
+      expect(await newRows(s)).toEqual([]);
+      expect(update).toHaveBeenCalledTimes(0);
+      expect(await revisedRows(s)).toHaveLength(2);
+      expect(await termsRows(s)).toEqual([]); // the notes are not the payment terms
+    },
+    90_000,
+  );
+
+  it("a due date in the past, alone and with a line: OVERDUE both ways, and the preview says so first", async () => {
+    const s = await seed({ shipped: false });
+    const alone = { items: await linesOf(s), dueDate: "2026-01-05" };
+    const seen = await preview(s, alone);
+    expect(seen).toMatchObject({ statusAfter: "OVERDUE", totalAfter: 50 });
+    expect(await headerOf(s.invoice.id)).toEqual(BLANK); // the preview writes nothing
+    expect(await revisedRows(s)).toEqual([]);
+    await patch(s, { ...alone, expectedUpdatedAt: await tokenOf(s.invoice.id) });
+    expect(await moneyOf(s.invoice.id)).toMatchObject({ total: 50, status: "OVERDUE" });
+
+    const t = await seed({ shipped: false });
+    const both = {
+      items: await linesOf(t, { [t.pA.id]: { qty: 8 } }),
+      dueDate: "2026-01-05",
+      notes: "late",
+    };
+    expect(await preview(t, both)).toMatchObject({ statusAfter: "OVERDUE", totalAfter: 40 });
+    expect(await headerOf(t.invoice.id)).toEqual(BLANK);
+    expect(await newRows(t)).toEqual([]);
+    await patch(t, { ...both, expectedUpdatedAt: await tokenOf(t.invoice.id) });
+    expect(await moneyOf(t.invoice.id)).toMatchObject({ total: 40, status: "OVERDUE" });
+  }, 90_000);
+
+  it("a new payment term with no due date moves the due date by its days, as the terms edit does", async () => {
+    const s = await seed({ shipped: false });
+    await patch(s, {
+      paymentTermsLabel: "Net 30",
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    const i = await invoiceOf(s.invoice.id);
+    const days = (i.dueDate!.getTime() - i.issueDate!.getTime()) / 86_400_000;
+    expect(Math.round(days)).toBeGreaterThanOrEqual(29);
+    expect(Math.round(days)).toBeLessThanOrEqual(30);
+    expect(await termsRows(s)).toHaveLength(1);
+  }, 90_000);
+
+  it("a save that changes nothing: 200, nothing written, the token still good", async () => {
+    const s = await seed({ shipped: false });
+    const token = await tokenOf(s.invoice.id);
+    await patch(s, {
+      items: await linesOf(s),
+      notes: "",
+      terms: "",
+      paymentTermsLabel: "",
+      referenceNumber: "",
+      subject: "",
+      discount: 0,
+      shippingFee: 0,
+      expectedUpdatedAt: token,
+    });
+    expect(await tokenOf(s.invoice.id)).toBe(token);
+    expect(await revisedRows(s)).toEqual([]);
+  }, 90_000);
+
+  it("a refused line leaves the notes unsaved: one transaction", async () => {
+    const s = await seed({ shipped: false, filedA: true });
     await expect(
       patch(s, {
         items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
-        notes: "changed here",
+        notes: "lost with the line",
         expectedUpdatedAt: await tokenOf(s.invoice.id),
       }),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toEqual(coded(409, "FILED_PERIOD_LOCKED"));
+    expect(await headerOf(s.invoice.id)).toEqual(BLANK);
     expect(await newRows(s)).toEqual([]);
-    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(10);
   }, 90_000);
 
-  it("guard: a header-only save (no lines) keeps today's 409 ORDER_LINKED", async () => {
+  it("a stale or missing token with only the notes: 409 INVOICE_STALE, nothing written", async () => {
+    const s = await seed({ shipped: false });
+    const old = await tokenOf(s.invoice.id);
+    await patch(s, { notes: "first editor", expectedUpdatedAt: old });
+    for (const expectedUpdatedAt of [old, undefined])
+      // eslint-disable-next-line no-await-in-loop
+      await expect(patch(s, { notes: "second editor", expectedUpdatedAt })).rejects.toEqual(
+        coded(409, "INVOICE_STALE"),
+      );
+    expect((await headerOf(s.invoice.id)).notes).toBe("first editor");
+  }, 90_000);
+
+  it.each([
+    ["discount", { discount: 5 }],
+    ["shipping", { shippingFee: 5 }],
+    ["invoice date", { issueDate: "2026-02-02" }],
+    ["tracking number", { shippingTrackingNumber: "1Z-ACME" }],
+  ])(
+    "guard: a changed %s is still a 400, alone and with a line, notes included",
+    async (_name, change) => {
+      const s = await seed({ shipped: false });
+      for (const items of [undefined, await linesOf(s, { [s.pA.id]: { qty: 8 } })])
+        // eslint-disable-next-line no-await-in-loop
+        await expect(
+          patch(s, {
+            items,
+            notes: "not saved",
+            ...change,
+            expectedUpdatedAt: await tokenOf(s.invoice.id),
+          }),
+        ).rejects.toMatchObject({ status: 400 });
+      expect(await headerOf(s.invoice.id)).toEqual(BLANK);
+      expect(await newRows(s)).toEqual([]);
+    },
+    90_000,
+  );
+
+  it("the notes alone on one of two sibling invoices: that one only", async () => {
+    const s = await seed({ siblings: true });
+    await patch(s, { notes: "this one", expectedUpdatedAt: await tokenOf(s.invoice.id) });
+    expect((await headerOf(s.invoice.id)).notes).toBe("this one");
+    expect(await headerOf(s.sibling!.id)).toEqual(BLANK);
+    expect(await newRows(s)).toEqual([]);
+  }, 90_000);
+
+  it("who may change the terms is who may edit the invoice: a Finance operator when the tenant allows it, both doors", async () => {
+    const s = await seed({ shipped: false });
+    const viaTerms = (dto: Record<string, unknown>) =>
+      h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.updateTerms(s.invoice.id, dto as any, s.principal("OPERATOR")),
+      );
+    await expect(viaTerms({ dueDate: "2027-05-01" })).rejects.toMatchObject({ status: 403 });
+    expect(await headerOf(s.invoice.id)).toEqual(BLANK);
+    await h.prisma.policyValue.create({
+      data: {
+        tenantId: s.tenantId,
+        key: "invoicing.issuedEditBy",
+        scopeType: "TENANT",
+        value: "admins-and-finance",
+        reason: "W-2580 spec",
+      },
+    });
+    await viaTerms({ dueDate: "2027-05-01" }); // before: 403 INVOICE_TERMS_ADMIN_ONLY
+    expect((await headerOf(s.invoice.id)).dueDate).toBe("2027-05-01");
+    await patch(
+      s,
+      { ...HEADER, dueDate: "2027-06-01", expectedUpdatedAt: await tokenOf(s.invoice.id) },
+      "OPERATOR",
+    );
+    expect(await headerOf(s.invoice.id)).toEqual({ ...HEADER, dueDate: "2027-06-01" });
+    const rows = await termsRows(s);
+    expect(rows.map((r) => r.userId)).toEqual([s.users.OPERATOR, s.users.OPERATOR]);
+    // W-2581: the tenant still allows Finance, this operator's Finance is off
+    await h.prisma.user.update({
+      where: { id: s.users.OPERATOR },
+      data: { deniedPermissionGroups: ["FINANCE"] as any },
+    });
+    await expect(viaTerms({ dueDate: "2027-07-01" })).rejects.toMatchObject({ status: 403 });
+    await expect(
+      patch(
+        s,
+        { dueDate: "2027-07-01", expectedUpdatedAt: await tokenOf(s.invoice.id) },
+        "OPERATOR",
+      ),
+    ).rejects.toEqual(refused("NOT_ADMIN"));
+    expect((await headerOf(s.invoice.id)).dueDate).toBe("2027-06-01");
+    expect(await termsRows(s)).toHaveLength(2);
+  }, 90_000);
+
+  it("guard: the notes alone with the switch off keep 409 ORDER_LINKED; a caller who may not edit gets NOT_ADMIN", async () => {
+    const off = await seed({ on: false, shipped: false });
+    await expect(
+      patch(off, { notes: "no", expectedUpdatedAt: await tokenOf(off.invoice.id) }),
+    ).rejects.toEqual(refused("ORDER_LINKED"));
     const s = await seed({ shipped: false });
     await expect(
-      patch(s, { notes: "only the note", expectedUpdatedAt: await tokenOf(s.invoice.id) }),
-    ).rejects.toEqual(refused("ORDER_LINKED"));
+      patch(s, { notes: "no", expectedUpdatedAt: await tokenOf(s.invoice.id) }, "OPERATOR"),
+    ).rejects.toEqual(refused("NOT_ADMIN"));
+    expect(await headerOf(s.invoice.id)).toEqual(BLANK);
   }, 90_000);
+
+  // --- W-2581: a line's own note and the reason for a price ride with the line -------------------------------------------
+
+  type LineChange = NonNullable<Parameters<typeof linesOf>[1]>[string];
+  /** Both rows of line A: the sale's line and its invoice line. */
+  const lineAOf = async (s: Seeded) => {
+    const line = await lineOf(s.lineA.id);
+    const row = (await invoiceOf(s.invoice.id)).items.find((i) => i.orderItemId === s.lineA.id)!;
+    return { line, row };
+  };
+  const notesOfA = async (s: Seeded) => {
+    const { line, row } = await lineAOf(s);
+    return { order: line.notes, invoice: row.notes };
+  };
+  const saveA = async (s: Seeded, change: LineChange, more: Record<string, unknown> = {}) =>
+    patch(s, {
+      items: await linesOf(s, { [s.pA.id]: change }),
+      ...more,
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+
+  it.each([true, false])(
+    "a line's own note alone (shipped %s): saved with the line, 0 stock rows, same total; cleared the same way",
+    async (shipped) => {
+      const s = await seed({ shipped, paid: 20 });
+      const money = await moneyOf(s.invoice.id);
+      const body = { items: await linesOf(s, { [s.pA.id]: { notes: "Blue ones" } }) };
+      expect((await preview(s, body)).saleEdit?.byAnswer.KEPT).toMatchObject({
+        wouldRefuse: null,
+        totalAfter: 50,
+        stock: [],
+      });
+      expect(await notesOfA(s)).toEqual({ order: null, invoice: null }); // the preview writes nothing
+      await saveA(s, { notes: "Blue ones" }); // before: 409 ORDER_LINKED
+      expect(await notesOfA(s)).toEqual({ order: "Blue ones", invoice: "Blue ones" });
+      await saveA(s, { notes: undefined }); // the edit page leaves an emptied note out
+      expect(await notesOfA(s)).toEqual({ order: null, invoice: null });
+      expect(await newRows(s)).toEqual([]);
+      expect(await moneyOf(s.invoice.id)).toEqual(money);
+      expect(await revisedRows(s)).toHaveLength(2);
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["KEPT", []],
+    ["CAME_BACK", [2]],
+  ] as const)(
+    "a line's note beside its own cut, %s: both saved, the invoice's notes too",
+    async (answer, rows) => {
+      const s = await seed();
+      await saveA(
+        s,
+        { qty: 8, notes: "Two were broken" },
+        { notes: "Call first", shippedLines: [{ orderItemId: s.lineA.id, answer }] },
+      ); // before: 200 and the line's note was gone
+      expect(await notesOfA(s)).toEqual({ order: "Two were broken", invoice: "Two were broken" });
+      expect((await headerOf(s.invoice.id)).notes).toBe("Call first");
+      expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual(rows);
+      expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it("a note on one line while another line is cut, and on a line added in the same save", async () => {
+    const s = await seed({ shipped: false, withB: true });
+    const items = await linesOf(s, { [s.pA.id]: { notes: "Blue ones" }, [s.pB.id]: { qty: 4 } });
+    await patch(s, {
+      items: [
+        ...items,
+        { productId: s.pC.id, description: "C", qty: 1, unitPrice: 5, notes: "New here" },
+      ],
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    expect(await notesOfA(s)).toEqual({ order: "Blue ones", invoice: "Blue ones" });
+    const added = (await invoiceOf(s.invoice.id)).items.find((i) => i.productId === s.pC.id);
+    expect(added?.notes).toBe("New here");
+    await expectParity(s);
+  }, 90_000);
+
+  it("a note only the invoice line holds (typed on an old draft) stays when another line is cut", async () => {
+    const s = await seed({ shipped: false, withB: true });
+    const { row } = await lineAOf(s);
+    await h.prisma.invoiceItem.update({ where: { id: row.id }, data: { notes: "From the draft" } });
+    await patch(s, {
+      items: await linesOf(s, { [s.pB.id]: { qty: 4 } }),
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    expect((await notesOfA(s)).invoice).toBe("From the draft");
+  }, 90_000);
+
+  it.each([
+    ["note", { notes: "Waived" }],
+    ["wording", { description: "Late charge" }],
+  ])(
+    "a changed %s on a line that is not on the sale (a fee) is refused in words, never dropped",
+    async (_what, change) => {
+      const s = await seed({ shipped: false });
+      const fee = await h.prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.invoice.id,
+          description: "Fee",
+          systemKind: "NSF_FEE",
+          qty: 1,
+          unitPrice: 0,
+          subtotal: 0,
+        },
+      });
+      const items = (await linesOf(s, { [s.pA.id]: { qty: 8 } })).map((it) =>
+        it.id === fee.id ? { ...it, ...change } : it,
+      );
+      const expectedUpdatedAt = await tokenOf(s.invoice.id);
+      for (const ask of [preview, patch])
+        // eslint-disable-next-line no-await-in-loop
+        await expect(ask(s, { items, expectedUpdatedAt })).rejects.toMatchObject({
+          status: 400,
+          message: "This line is not part of the sale and can't change here.",
+        });
+      await expectUntouched(s);
+    },
+    90_000,
+  );
+
+  it("a new price for a special-price customer: refused without a reason, saved with it, the reason and the user stored", async () => {
+    const s = await seed({ shipped: false });
+    await h.prisma.customer.update({
+      where: { id: s.order.customerId },
+      data: { pricingTier: 3 },
+    });
+    await h.prisma.product.update({ where: { id: s.pA.id }, data: { priceTier3: "4.00" } });
+    const REFUSED = /^A reason is required to change A .* it's this customer's special price/;
+    await expect(saveA(s, { unitPrice: 4.5 })).rejects.toMatchObject({
+      message: expect.stringMatching(REFUSED),
+    });
+    await expectUntouched(s);
+    await saveA(s, { unitPrice: 4.5, overrideReason: " Agreed by phone " }); // before: refused all the same
+    const { line, row } = await lineAOf(s);
+    for (const l of [line, row])
+      expect({ ...l, unitPrice: Number(l.unitPrice) }).toMatchObject({
+        unitPrice: 4.5,
+        overrideReason: "Agreed by phone",
+        overriddenBy: s.users.TENANT_ADMIN,
+      });
+    expect((await moneyOf(s.invoice.id)).total).toBe(45);
+    expect(await newRows(s)).toEqual([]);
+  }, 90_000);
+
+  it("a reason sent beside an unchanged price changes nothing about it (its author stays)", async () => {
+    const s = await seed({ shipped: false });
+    await saveA(s, { qty: 8, overrideReason: "Not a new price" });
+    expect((await lineAOf(s)).line).toMatchObject({ overrideReason: null, overriddenBy: null });
+  }, 90_000);
+
+  it.each([
+    ["with its box size", 5],
+    ["with no box size on the row", null],
+  ])(
+    "an old boxed line stored with 2 boxes and no pieces, %s, only the invoice's notes changed: 0 stock rows, same total",
+    async (_what, unitsPerBox) => {
+      const s = await seed();
+      await h.prisma.product.update({
+        where: { id: s.pA.id },
+        data: { unitsPerBox: 5, pricePerUnit: 25 },
+      });
+      const boxed = { boxes: 2, pieces: null, unitsPerBox, unitPrice: 25 }; // 2 boxes of 5 at $25 = the same $50
+      await h.prisma.orderItem.update({ where: { id: s.lineA.id }, data: boxed });
+      const { row } = await lineAOf(s);
+      await h.prisma.invoiceItem.update({ where: { id: row.id }, data: boxed });
+      const money = await moneyOf(s.invoice.id);
+      // the edit page posts a boxed line's split, a missing count of pieces as 0
+      await saveA(s, { boxes: 2, pieces: 0 }, { notes: "Leave at the back door" });
+      expect((await headerOf(s.invoice.id)).notes).toBe("Leave at the back door");
+      expect(await newRows(s)).toEqual([]);
+      expect(await moneyOf(s.invoice.id)).toEqual(money);
+      expect(await invoiceQtyOf(s, s.pA.id)).toBe(10);
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  // --- W-2581: an emptied due date, the lock's own token check, and the words of a refused detail -------------------------
+
+  it("an emptied due date (null): cleared with its terms label, alone and with a line; an OVERDUE invoice is SENT again", async () => {
+    for (const change of [{}, { qty: 8 }]) {
+      const s = await seed({ shipped: false });
+      await h.prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { dueDate: new Date("2026-01-05"), paymentTermsLabel: "Net 30", status: "OVERDUE" },
+      });
+      const body = { items: await linesOf(s, { [s.pA.id]: change }), dueDate: null };
+      expect((await preview(s, body)).statusAfter).toBe("SENT");
+      await patch(s, { ...body, expectedUpdatedAt: await tokenOf(s.invoice.id) }); // before: 200, the old date stayed
+      expect(await headerOf(s.invoice.id)).toEqual(BLANK);
+      expect((await moneyOf(s.invoice.id)).status).toBe("SENT");
+      expect(await termsRows(s)).toHaveLength(1);
+    }
+  }, 90_000);
+
+  it("an old token straight into saveSaleHeader: the check under the lock refuses it, nothing written", async () => {
+    const s = await seed({ shipped: false });
+    const old = await tokenOf(s.invoice.id);
+    await patch(s, { notes: "first editor", expectedUpdatedAt: old });
+    const dto = { notes: "second editor" } as any;
+    const header = saleHeaderOf(await invoiceOf(s.invoice.id), dto, s.principal("TENANT_ADMIN"))!;
+    await expect(
+      h.tenantCtx.run(s.tenantId, () =>
+        saveSaleHeader(h.prisma as any, s.invoice.id, dto, header, { expectedUpdatedAt: old }),
+      ),
+    ).rejects.toEqual(coded(409, "INVOICE_STALE"));
+    expect((await headerOf(s.invoice.id)).notes).toBe("first editor");
+    expect(await revisedRows(s)).toHaveLength(1);
+  }, 90_000);
+
+  it.each([
+    [
+      "one detail",
+      { discount: 5 },
+      "The discount can't change on a sent sale. Put it back, then save your other changes.",
+    ],
+    [
+      "two",
+      { discount: 5, shippingFee: 5 },
+      "The discount and shipping can't change on a sent sale. Put them back, then save your other changes.",
+    ],
+    [
+      "three",
+      { discount: 5, shippingFee: 5, issueDate: "2026-02-02" },
+      "The discount, shipping, and invoice date can't change on a sent sale. Put them back, then save your other changes.",
+    ],
+    [
+      "the tracking",
+      { shippingTrackingNumber: "1Z-ACME" },
+      "Tracking is changed in the Shipment card on the order. Put it back, then save your other changes.",
+    ],
+    [
+      "the tracking and a detail",
+      { shippingTrackingNumber: "1Z-ACME", discount: 5 },
+      "The discount can't change on a sent sale. Tracking is changed in the Shipment card on the order. Put them back, then save your other changes.",
+    ],
+  ])("the words for %s that can't change here", async (_what, change, message) => {
+    const s = await seed({ shipped: false });
+    await expect(
+      patch(s, { ...change, expectedUpdatedAt: await tokenOf(s.invoice.id) }),
+    ).rejects.toMatchObject({ status: 400, message });
+  });
 
   // --- filed month: characterise master's order-edit answer first --------------------------------------------------------
 

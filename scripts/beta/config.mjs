@@ -21,6 +21,8 @@ export const BETA_MIN_V = 2;
 export const BETA_JUDGE_MODEL = "claude-sonnet-5-5";
 export const BETA_WIDTHS = [1440, 768, 390]; // desktop, tablet, phone
 export const CLAIM_TTL_MIN = 90; // a claim older than this returns to the queue
+/** The one address a tick serves the web app on; the platform-admin persona signs in nowhere else. */
+export const BETA_BASE_URL = "http://localhost:3001";
 export const BETA_MAX_ROWS = 15; // one stack, one tick: bound the capture and the judge's pictures
 export const LABELS = {
   queued: "needs-beta",
@@ -31,6 +33,7 @@ export const LABELS = {
  * W-1816 / W-2348: a row's `"login"` names a persona. `tenant` is the workspace (approved test tenants only). With no `user`
  * the row signs in as the default e2e_admin; with `user` + `passConst` it signs in as that seeded user, the password read at
  * run time from the const named `passConst` in apps/api/scripts/e2e-seed.js (never written here). Add a persona = add an entry.
+ * W-2570: `platformAdmin` has no tenant: it signs in on /admin-login as the local-only super-admin (`npm run local:sa`).
  */
 export const BETA_LOGINS = {
   pastdue: { tenant: "e2e-pastdue" },
@@ -45,5 +48,6 @@ export const BETA_LOGINS = {
     user: "e2e_finance_off",
     passConst: "FINANCE_OFF_PASSWORD",
   },
+  platformAdmin: { platformAdmin: true },
 };
 export const REPO = "najathakram/routeflow";
