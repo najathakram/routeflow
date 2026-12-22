@@ -18,6 +18,8 @@ export interface CountableLine {
   unitsPerBox?: unknown;
   /** units_v1 named selling unit ("Case", "Pallet"): stored boxes = count, pieces = 0, qty = count x factor. */
   unitLabel?: string | null;
+  /** A form line's pieces per `unitLabel` unit, where it has no `unitsPerBox`. */
+  unitFactor?: unknown;
   /** The product's own pack / base words (till snapshot). */
   packLabel?: string | null;
   baseLabel?: string | null;
@@ -254,9 +256,9 @@ export function summarizeByFamily<L extends CountableLine>(
   for (const li of lines) {
     // a many-piece unit a business named "Unit" or "Each" would count as that many single pieces
     const named = (li.unitLabel ?? "").trim();
-    const manyInOne = num(li.unitsPerBox) > 1 || num(li.qty) !== (unitLineCount(li) ?? num(li.qty));
-    if (named && wordOf(named) === PIECE && manyInOne) return [];
-    if (!summarizeLineCounts([li]).lines) {
+    const size = li.unitsPerBox ?? li.unitFactor;
+    if (named && wordOf(named) === PIECE && (size == null || num(size) !== 1)) return [];
+    if (!summarizeLineCounts([li]).byUnit.length) {
       // a system line or an emptied row; a quantity nothing counted would make the total short
       if (num(li.qty) > 0 && !String(li.systemKind ?? "").trim()) return [];
       continue;

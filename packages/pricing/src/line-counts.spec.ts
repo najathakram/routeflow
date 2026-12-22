@@ -458,6 +458,19 @@ describe("summarizeByFamily", () => {
     expect(rows([each, single(4)])).toEqual([["Acme Pod", "5 pcs", null]]);
   });
 
+  it("a form line's piece-named unit goes by its factor: unknown or many hides, 1 counts", () => {
+    const form = (unitFactor?: number): L => ({ qty: 3, unitLabel: "Each", unitFactor, fam: pod });
+    expect(rows([form(12), single(4)])).toEqual([]);
+    expect(rows([form(), single(4)])).toEqual([]);
+    expect(rows([form(1), single(4)])).toEqual([["Acme Pod", "7 pcs", null]]);
+  });
+
+  it("a locked unit line with no safe count hides the block", () => {
+    const locked: L = { qty: 30, unitsPerBox: 12, unitLabel: "Case", fam: pod };
+    const two: L = { qty: 24, boxes: 2, unitsPerBox: 12, unitLabel: "Case", fam: pod };
+    expect(rows([two, locked])).toEqual([]);
+  });
+
   it("groups by id, not name; unknown family or no family of two hides the block", () => {
     const other = { key: "f2", name: "Acme Pod" };
     expect(rows([single(1), single(2), single(3, { fam: other })])).toEqual([
