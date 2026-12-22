@@ -1,7 +1,7 @@
 /**
  * Wave 3, lane 2.3-home (the home page), project "site-waves": T20 (home's 11 bands hold the white, bone or the panel blue role at
  * 1440x900 and 390x844) and T15 (every opaque background covering a quarter of the window is white, bone or the panel blue;
- * a picture panel marked data-job is the one exception).
+ * a picture panel marked data-job is the one exception), and the first screen is whole on short windows.
  * The home page opens with the sketch's story section (one wheel and one order, scrubbed), then stores, counter, delivery,
  * the sell and use-case sections, the founder, pricing, the questions and the closing band. The T47 tests of the removed
  * problem section (its picture frame and the hand-over of its big line) went with that section.
@@ -106,6 +106,33 @@ for (const { w, h } of SCREENS) {
   });
 }
 
+// ─── The first screen ───────────────────────────────────────────────────────
+
+for (const { w, h } of [
+  { w: 1366, h: 657 },
+  { w: 1280, h: 585 },
+  { w: 390, h: 844 },
+]) {
+  test(`the first screen shows its label, headline, button and three facts whole @${w}x${h}`, async ({
+    page,
+  }) => {
+    await open(page, w, h);
+    await expect(page.locator("html")).toHaveClass(/js-motion/);
+    await frames(page, 2);
+    const parts = await page.evaluate(() => {
+      const top = document.querySelector(".site-header")!.getBoundingClientRect().bottom;
+      const cap = document.querySelector(".stx-cap[data-first]")!;
+      return Array.from(cap.querySelectorAll(".kick,h1,.sub,.btn,.does li"), (el) => {
+        const r = el.getBoundingClientRect();
+        const whole = r.height > 0 && r.top >= top && r.bottom <= window.innerHeight;
+        return { text: el.textContent?.trim(), top: r.top - top, bottom: r.bottom, whole };
+      });
+    });
+    expect(parts).toHaveLength(7);
+    expect(parts.filter((p) => !p.whole)).toEqual([]);
+  });
+}
+
 // ─── T15 ────────────────────────────────────────────────────────────────────
 
 for (const { w, h } of SCREENS) {
@@ -142,8 +169,14 @@ for (const { w, h } of SCREENS) {
             const opaque = (m !== null && alpha > 0.95) || gradient;
             if (!opaque) continue;
             if (exempt.some((s) => el.closest(s))) continue;
-            // a picture panel wears its kind of work's tint (owner, 2026-12-22)
-            if (el.matches(".sc-ill[data-job]")) continue;
+            // a picture panel may wear its kind of work's tint, and only that colour (owner, 2026-12-22)
+            if (el.matches(".sc-ill[data-job]")) {
+              const probe = el.appendChild(document.createElement("i"));
+              probe.style.backgroundColor = "var(--rf-job-bg)";
+              const tint = getComputedStyle(probe).backgroundColor;
+              probe.remove();
+              if (cs.backgroundColor === tint) continue;
+            }
             out.count++;
             out.max = Math.max(out.max, share);
             const rgb = m ? `rgb(${parts.slice(0, 3).join(", ")})` : cs.backgroundColor;

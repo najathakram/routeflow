@@ -159,7 +159,7 @@ describe("the header is flat: a token background on a one-pixel line, no blur", 
 });
 
 describe("P13: the pricing label is one rule in site.css", () => {
-  // owner 12-22 (unslop): section labels are plain text with the copper dot, no pill
+  // owner 12-22 (unslop): section labels are plain text with a dot in the accent colour, no pill
   it("is a plain blue label with a dot in site.css and is gone from mobile.css", () => {
     const d = rulesFor(SITE, ".pg-top .eyebrow")[0]!.decls;
     expect(d.display).toBe("inline-flex");
