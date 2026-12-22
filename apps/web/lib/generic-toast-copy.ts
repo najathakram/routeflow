@@ -138,6 +138,8 @@ const CODE_COPY: Record<string, string> = {
     "That order is cancelled, so it can't take a return. Nothing was recorded. Pick another order for this credit.",
   INLINE_RETURN_ORDER_CUSTOMER_MISMATCH:
     "That order belongs to a different customer. Nothing was recorded. Pick one of this customer's orders.",
+  // W-2587 G1: the plain form takes no stock, so an invoice-led business sells products on New invoice.
+  [API_ERROR_CODES.INVOICE_PRODUCT_LINE_NEEDS_SALE]: "Use New invoice: products leave stock there.",
   UNIT_AWARE_LINE:
     "A line on this order is sold by a unit such as a case, so this action isn't available for it yet.",
   MERGE_PACK_MISMATCH:
