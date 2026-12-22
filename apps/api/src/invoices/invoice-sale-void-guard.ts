@@ -14,10 +14,10 @@ const NO_GOODS: InvoiceStatus[] = [InvoiceStatus.DRAFT, InvoiceStatus.VOID];
  */
 export async function lockedVoidRefusal(
   db: any,
-  inv: { orderId?: string | null; tenantId: string },
+  inv: { orderId?: string | null; tenantId: string | null },
   locked: { status: InvoiceStatus; payments?: Parameters<typeof externalPaidOn>[0] },
 ): Promise<string | null> {
-  if (inv.orderId && !NO_GOODS.includes(locked.status)) {
+  if (inv.orderId && inv.tenantId && !NO_GOODS.includes(locked.status)) {
     const order = await db.order.findUnique({
       where: { id: inv.orderId },
       select: { status: true },

@@ -109,7 +109,7 @@ const ledLog = new Logger("InvoiceLedRead");
  * the database; a read that fails refuses the save instead of leaving the invoice behind the order.
  */
 export async function readInvoiceLed(
-  deps: DeliveredModeInput["deps"],
+  deps: Pick<DeliveredModeInput["deps"], "featureConfig">,
   prisma: Parameters<typeof readInvoiceLedStrict>[0],
   tenantId: string | null | undefined,
 ): Promise<boolean> {
