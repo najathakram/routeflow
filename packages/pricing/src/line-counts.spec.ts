@@ -436,6 +436,24 @@ describe("summarizeByFamily", () => {
     expect(rows([old, boxed(10, 1, 0)])).toEqual([]); // boxed now, no split: 3 boxes or 3 pcs?
   });
 
+  // R-4456: three more lines that gave a wrong total.
+  it("a bare line packed when sold hides, though the product is no longer boxed", () => {
+    expect(rows([boxed(20, 2, 0), single(1, { unitsPerBox: 10 })])).toEqual([]);
+  });
+
+  it("a bare line of a boxed product hides whatever its unit word is", () => {
+    const bottle = single(1, { product: { unit: "bottle", unitsPerBox: 10 } });
+    expect(rows([boxed(20, 2, 0), bottle])).toEqual([]);
+  });
+
+  it("a piece-named unit counts only when it is known to hold one", () => {
+    const unit = (over: Partial<L>): L => ({ qty: 3, unitLabel: "Unit", fam: pod, ...over });
+    expect(rows([unit({ unitsPerBox: 12 }), single(4)])).toEqual([]);
+    expect(rows([unit({ unitFactor: 12 }), single(4)])).toEqual([]);
+    expect(rows([unit({}), single(4)])).toEqual([]);
+    expect(rows([unit({ unitFactor: 1 }), single(4)])).toEqual([["Acme Pod", "7 pcs", null]]);
+  });
+
   it("groups by id, not name; unknown family or no family of two hides the block", () => {
     const other = { key: "f2", name: "Acme Pod" };
     expect(rows([single(1), single(2), single(3, { fam: other })])).toEqual([

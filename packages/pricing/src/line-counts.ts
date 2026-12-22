@@ -18,6 +18,8 @@ export interface CountableLine {
   unitsPerBox?: unknown;
   /** units_v1 named selling unit ("Case", "Pallet"): stored boxes = count, qty in pieces; a part unit also has loose pieces. */
   unitLabel?: string | null;
+  /** A form line's pieces per `unitLabel` unit, where it has no `unitsPerBox`. */
+  unitFactor?: unknown;
   /** The product's own pack / base words (till snapshot). */
   packLabel?: string | null;
   baseLabel?: string | null;
@@ -253,11 +255,15 @@ export function summarizeByFamily<L extends CountableLine>(
   const groups = new Map<string, { name: string; lines: L[] }>();
   const loose: L[] = [];
   for (const li of lines) {
+    // a many-piece unit a business named "Unit" or "Each" would count as that many single pieces
+    const named = (li.unitLabel ?? "").trim();
+    const size = li.unitsPerBox ?? li.unitFactor;
+    if (named && wordOf(named) === PIECE && (size == null || num(size) !== 1)) return [];
     if (!summarizeLineCounts([li]).lines) continue; // a system line, or nothing to count
     // Edit order stores an added box as qty 1 with no split: a missing total beats a wrong one.
-    const bare = li.boxes == null && li.pieces == null && !(li.unitLabel ?? "").trim();
-    const boxedNow = num(li.product?.unitsPerBox) > 1;
-    if (bare && boxedNow && wordOf(li.unit ?? li.product?.unit) === PIECE) return [];
+    const bare = li.boxes == null && li.pieces == null && !named;
+    const boxed = num(li.unitsPerBox) > 1 || num(li.product?.unitsPerBox) > 1; // as sold, or now
+    if (bare && boxed && wordOf(li.unit ?? li.product?.unit) !== BOX) return [];
     const fam = familyOf(li);
     if (fam === undefined) return [];
     if (fam === null) loose.push(li);
