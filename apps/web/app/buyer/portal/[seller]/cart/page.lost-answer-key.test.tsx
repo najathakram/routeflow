@@ -100,6 +100,7 @@ const failed = () => screen.findByRole("alert");
 beforeEach(() => {
   jest.resetModules();
   post.mockReset();
+  jest.restoreAllMocks(); // a failed storage case must not leave setItem throwing
   localStorage.clear();
   seedCart();
 });

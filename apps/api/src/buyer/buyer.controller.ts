@@ -902,9 +902,9 @@ export class BuyerController {
             merged: false,
             pendingBefore: [],
           });
-          return toCustomerOrder(
-            await this.ordersService.findOne(mergedOrderId, makePseudoUser(ctx)),
-          );
+          const stored = await this.ordersService.findOne(mergedOrderId, makePseudoUser(ctx));
+          // W-2754: the buyer is told nothing was added.
+          return { ...toCustomerOrder(stored), replayed: true };
         }
         // Sweep any other PENDING orders for this customer into the winner. The
         // buyer drove this, so a merged BUY_N_GET_M line earns the free units the
@@ -956,13 +956,19 @@ export class BuyerController {
       status: dto.status ?? "PENDING",
       ...(dto.fulfillPath ? { fulfillPath: dto.fulfillPath } : {}),
     };
-    const created = await this.ordersService.create(
-      (idempotencyKey ? { ...createDto, idempotencyKey } : createDto) as any, // B1094: replays by key
-      makePseudoUser(ctx),
+    // W-2754: a replayed key answers `replayed: true`, so the buyer is told nothing was added.
+    let replayed: { replayed?: true } = {};
+    const createOptions = {
       // B1239: forceNew is the buyer's explicit "create new order instead" — the new order is kept
       // apart exactly like a staff "separate" choice (skipAutoMerge), so the sweep below and the hourly
       // one never fold it back into the pending order they chose to leave alone.
-      ...(dto.forceNew ? [{ skipAutoMerge: true }] : []),
+      ...(dto.forceNew ? { skipAutoMerge: true } : {}),
+      ...(idempotencyKey ? { onReplay: () => void (replayed = { replayed: true }) } : {}),
+    };
+    const created = await this.ordersService.create(
+      (idempotencyKey ? { ...createDto, idempotencyKey } : createDto) as any, // B1094: replays by key
+      makePseudoUser(ctx),
+      ...(Object.keys(createOptions).length ? [createOptions] : []),
     );
     if (dto.forceNew) {
       // B1239: no consolidation. The sweep's winner is the newest order, so the NEW order won and the
@@ -974,7 +980,7 @@ export class BuyerController {
         merged: false,
         pendingBefore: [],
       });
-      return toCustomerOrder(created);
+      return { ...toCustomerOrder(created), ...replayed };
     }
     // Newly-created order may share a customer with pre-existing PENDINGs —
     // consolidate them so the customer ends up with a single PENDING (buyer-driven,
@@ -1008,7 +1014,7 @@ export class BuyerController {
       merged: merged != null && merged.id !== created.id,
       pendingBefore,
     });
-    return toCustomerOrder(merged ?? created);
+    return { ...toCustomerOrder(merged ?? created), ...replayed };
   }
 
   @Patch("orders/:id/items")

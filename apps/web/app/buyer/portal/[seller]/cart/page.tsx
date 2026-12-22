@@ -26,6 +26,8 @@ import { CartQuoteSummary } from "../_components/CartQuoteSummary";
 import {
   BUYER_ORDER_CONFLICT_COPY,
   BUYER_ORDER_CONFLICT_NO_ID_COPY,
+  BUYER_ORDER_EDITED_COPY,
+  BUYER_ORDER_REPLAYED_COPY,
   buyerOrderConflict,
 } from "@/lib/buyer-order-conflict";
 import {
@@ -84,7 +86,11 @@ export default function BuyerCartPage() {
   );
   const [orderError, setOrderError] = React.useState<string | null>(null);
   // An idempotency refusal means the order already exists: fixed copy, linked when its id is known.
-  const [conflict, setConflict] = React.useState<{ orderId?: string } | null>(null);
+  const [conflict, setConflict] = React.useState<{ orderId?: string; edited?: boolean } | null>(
+    null,
+  );
+  // W-2754: the server answered with the order an earlier press had already made.
+  const [replayedOrderId, setReplayedOrderId] = React.useState<string | null>(null);
 
   // Order ahead: the seller's offer from the ONE buyer capability source (GET /buyer/capabilities).
   // Loading / error / 503 => no data => no choice and no fulfillPath (the server default applies).
@@ -294,7 +300,9 @@ export default function BuyerCartPage() {
       cart.clearCart();
       setForceNew(false);
 
-      if (mergeTarget) {
+      if (result?.replayed) {
+        setReplayedOrderId(result.id);
+      } else if (mergeTarget) {
         // The server id is the truth; the client-derived merge target is only a fallback.
         router.push(`/buyer/portal/${sellerSlug}/orders/${result?.id ?? mergeTarget.id}`);
       } else {
@@ -304,7 +312,8 @@ export default function BuyerCartPage() {
       const data = err?.response?.data;
       const existing = buyerOrderConflict(err);
       if (existing) {
-        setConflict(existing);
+        const edited = data?.code === API_ERROR_CODES.IDEMPOTENCY_KEY_CART_MISMATCH;
+        setConflict({ ...existing, edited });
         return;
       }
       // A regulated line the buyer isn't licensed for (e.g. a stale cart item whose
@@ -353,6 +362,26 @@ export default function BuyerCartPage() {
     return (
       <div className="flex items-center justify-center py-16">
         <Loader2 className="h-8 w-8 animate-spin text-buyer-500" />
+      </div>
+    );
+  }
+
+  // Ahead of the empty-cart view: the cart was just emptied.
+  if (replayedOrderId) {
+    return (
+      <div className="p-6 max-w-2xl mx-auto">
+        <div
+          role="status"
+          className="rounded-xl border border-surface-border bg-white p-8 text-center"
+        >
+          <p className="text-sm text-navy mb-4">{BUYER_ORDER_REPLAYED_COPY}</p>
+          <Link
+            href={`/buyer/portal/${sellerSlug}/orders/${replayedOrderId}`}
+            className="inline-flex min-h-[44px] items-center font-medium text-buyer-700 underline"
+          >
+            Open that order
+          </Link>
+        </div>
       </div>
     );
   }
@@ -587,7 +616,7 @@ export default function BuyerCartPage() {
                             name={item.name}
                             onCount={(n) => cart.updateQty(item.productId, n)}
                             onUnit={(unit) => cart.setUnit(item.productId, unit)}
-                            onRemove={() => cart.removeItem(item.productId)}
+                            onRemove={() => cart.removeItem(item.productId, true)}
                           />
                         </td>
                         <td
@@ -623,7 +652,7 @@ export default function BuyerCartPage() {
                         </td>
                         <td role="cell" className="px-4 py-3 max-md:ml-auto max-md:p-0">
                           <button
-                            onClick={() => cart.removeItem(item.productId)}
+                            onClick={() => cart.removeItem(item.productId, true)}
                             aria-label={`Remove ${item.name}`}
                             className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-navy/30 hover:bg-danger-bg hover:text-danger transition-colors"
                           >
@@ -753,7 +782,31 @@ export default function BuyerCartPage() {
             </Button>
           </div>
 
-          {conflict && (
+          {conflict?.edited && (
+            <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
+              <p>{BUYER_ORDER_EDITED_COPY}</p>
+              <div className="flex flex-wrap items-center gap-4">
+                <Link
+                  href={`/buyer/portal/${sellerSlug}/orders${conflict.orderId ? `/${conflict.orderId}` : ""}`}
+                  className="inline-flex min-h-[44px] items-center font-medium underline"
+                >
+                  {conflict.orderId ? "Open that order" : "Check My orders"}
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => {
+                    cart.clearCart();
+                    setConflict(null);
+                  }}
+                  className="inline-flex min-h-[44px] items-center font-medium underline"
+                >
+                  Empty cart
+                </button>
+              </div>
+            </div>
+          )}
+
+          {conflict && !conflict.edited && (
             <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
               {conflict.orderId ? (
                 <Link

@@ -341,6 +341,7 @@ describe("B1094 — BuyerController.createOrder double submit", () => {
       expect(svc.create).toHaveBeenCalledWith(
         expect.objectContaining({ idempotencyKey: "key-1" }),
         expect.any(Object),
+        expect.objectContaining({ onReplay: expect.any(Function) }),
       );
     });
 

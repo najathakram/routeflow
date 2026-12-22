@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { buyerApiClient } from "@/lib/buyer-api-client";
 import { getStoredActiveSeller, getStoredBuyerId } from "@/lib/buyer-auth";
-import { buyerSubmitKeyFor, clearBuyerSubmitKey } from "./buyer-submit-key";
+import { buyerSubmitKeyFor, buyerSubmitScope, clearBuyerSubmitKey } from "./buyer-submit-key";
 import type { ExpiringAuthorization } from "./authorizations";
 import type { PromotionRule } from "@routeflow/pricing";
 import type {
@@ -479,20 +479,19 @@ export function useBuyerCreateOrder() {
       forceNew?: boolean;
       /** order ahead: the buyer's pickup / ship choice; omitted = the server's own default */
       fulfillPath?: FulfilmentMethod;
-    }) =>
-      // B1094: the same cart carries the same key, so a double click / timeout retry applies once.
-      buyerApiClient
+    }) => {
+      // B1094 / W-2754: one key until a save succeeds, so a retry of a lost answer applies once.
+      const scope = buyerSubmitScope(getStoredBuyerId(), getStoredActiveSeller()?.tenant.id);
+      return buyerApiClient
         .post("/buyer/orders", data, {
-          headers: {
-            "Idempotency-Key": buyerSubmitKeyFor(
-              data,
-              `${getStoredBuyerId() ?? ""}|${getStoredActiveSeller()?.tenant.id ?? ""}`,
-            ),
-          },
+          headers: { "Idempotency-Key": buyerSubmitKeyFor(data, scope) },
         })
-        .then((r) => r.data),
+        .then((r) => {
+          clearBuyerSubmitKey(scope);
+          return r.data;
+        });
+    },
     onSuccess: () => {
-      clearBuyerSubmitKey();
       qc.invalidateQueries({ queryKey: ["buyer", "orders"] });
       qc.invalidateQueries({ queryKey: ["buyer", "dashboard"] });
       qc.invalidateQueries({ queryKey: ["buyer", "activeOrder"] });

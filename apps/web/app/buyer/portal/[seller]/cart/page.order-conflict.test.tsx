@@ -71,22 +71,38 @@ beforeEach(() => {
 });
 
 describe("buyer cart — order already placed", () => {
-  it.each([
-    "IDEMPOTENCY_KEY_CONFLICT",
-    "IDEMPOTENCY_KEY_CART_MISMATCH",
-    "IDEMPOTENCY_KEY_DRAFT_MISMATCH",
-  ])("%s with an orderId links to that order", async (code) => {
-    mutateAsync.mockRejectedValueOnce(refusal(code, "o-9"));
+  it.each(["IDEMPOTENCY_KEY_CONFLICT", "IDEMPOTENCY_KEY_DRAFT_MISMATCH"])(
+    "%s with an orderId links to that order",
+    async (code) => {
+      mutateAsync.mockRejectedValueOnce(refusal(code, "o-9"));
+      render(<BuyerCartPage />);
+      await place();
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Your order was already placed");
+      expect(screen.getByRole("link", { name: /open it/i })).toHaveAttribute(
+        "href",
+        "/buyer/portal/acme/orders/o-9",
+      );
+      expect(screen.queryByText(/raw server text/)).toBeNull();
+      expect(clearCart).not.toHaveBeenCalled();
+    },
+  );
+
+  it("IDEMPOTENCY_KEY_CART_MISMATCH with an orderId says the changed cart was not sent", async () => {
+    mutateAsync.mockRejectedValueOnce(refusal("IDEMPOTENCY_KEY_CART_MISMATCH", "o-9"));
     render(<BuyerCartPage />);
     await place();
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Your order was already placed");
-    expect(screen.getByRole("link", { name: /open it/i })).toHaveAttribute(
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Your earlier order went through, so this changed cart was not sent. Open that order, then empty this cart and add only what is missing.",
+    );
+    expect(screen.getByRole("link", { name: "Open that order" })).toHaveAttribute(
       "href",
       "/buyer/portal/acme/orders/o-9",
     );
     expect(screen.queryByText(/raw server text/)).toBeNull();
     expect(clearCart).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Empty cart" }));
+    expect(clearCart).toHaveBeenCalledTimes(1);
   });
 
   it("without an orderId shows fixed copy and no link", async () => {

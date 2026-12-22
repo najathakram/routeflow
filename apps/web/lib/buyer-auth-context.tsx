@@ -32,7 +32,7 @@ interface BuyerAuthContextValue {
   sellersStatus: BuyerSellersStatus;
   login: (email: string, password: string) => Promise<BuyerUser>;
   register: (email: string, password: string, name: string) => Promise<BuyerUser>;
-  logout: () => Promise<void>;
+  logout: (reason?: "session-expired") => Promise<void>;
   setActiveSeller: (seller: BuyerSeller) => void;
   refreshSellers: () => Promise<void>;
 }
@@ -163,8 +163,8 @@ export function BuyerAuthProvider({ children }: { children: React.ReactNode }) {
     [],
   );
 
-  const logout = React.useCallback(async () => {
-    await buyerLogout();
+  const logout = React.useCallback(async (reason?: "session-expired") => {
+    await buyerLogout(reason);
     setBuyer(null);
     setActiveSellerState(null);
     setSellers([]);

@@ -1,11 +1,17 @@
 /**
- * B1094: the `Idempotency-Key` for `POST /buyer/orders`. A double submit (a double click, a retry of a
- * request that timed out after the server applied it) must send the SAME key so the server applies the
- * cart once. The key follows the CART, not the call: the same payload reuses its key until a submit
- * succeeds; an edited cart is a different cart and mints a new one (reusing the old key on it would be
- * refused by the server as a different cart under a used key). Pure module — no React, no storage.
+ * B1094 / W-2754: the `Idempotency-Key` for `POST /buyer/orders`. One key per buyer and seller, kept on
+ * the device and reused until a save succeeds (24 hours at most), whatever the cart says by then: a lost
+ * answer followed by a reload, a sign-in or an edited note must not add the same cart twice. The server
+ * replays the same cart under that key and refuses a changed one. Dropped on success (a replay is one),
+ * on the buyer's own sign out and when the buyer empties the cart. Pure module, no React.
  */
-let current: { fingerprint: string; key: string } | null = null;
+const PREFIX = "buyerSubmitKey_";
+const TTL_MS = 24 * 60 * 60 * 1000;
+
+type Held = { key: string; at: number };
+
+/** Keys the browser's storage refused to keep (private browsing, storage full): this tab only. */
+const unsaved = new Map<string, Held>();
 
 function mintKey(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
@@ -13,20 +19,53 @@ function mintKey(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
 }
 
-/**
- * The key for this cart: the in-flight one when the payload is unchanged, else a fresh one. `scope`
- * is WHO is submitting (buyer account + active seller): the server's replay identity is
- * customer-scoped, so one customer's key must never ride onto another's cart (a different
- * scope is a different cart here, whatever the payload). `clearBuyerSubmitKey` also runs on
- * logout and on a seller switch.
- */
-export function buyerSubmitKeyFor(payload: unknown, scope = ""): string {
-  const fingerprint = JSON.stringify([scope, payload]);
-  if (!current || current.fingerprint !== fingerprint) current = { fingerprint, key: mintKey() };
-  return current.key;
+function read(name: string): Held | null {
+  const kept = unsaved.get(name);
+  if (kept) return kept;
+  try {
+    return JSON.parse(localStorage.getItem(name) ?? "null") as Held | null;
+  } catch {
+    return null;
+  }
 }
 
-/** A submit landed: the cart is now an order, so the next submit is a new cart with its own key. */
-export function clearBuyerSubmitKey(): void {
-  current = null;
+/** WHO is submitting: the server's replay identity is customer-scoped, so a key never crosses one. */
+export function buyerSubmitScope(buyerId: string | null | undefined, sellerId?: string): string {
+  return `${buyerId ?? ""}|${sellerId ?? ""}`;
+}
+
+export function buyerSubmitKeyFor(_payload: unknown, scope = ""): string {
+  const name = PREFIX + scope;
+  const held = read(name);
+  if (held?.key && Date.now() - held.at < TTL_MS) return held.key;
+  const next = { key: mintKey(), at: Date.now() };
+  try {
+    localStorage.setItem(name, JSON.stringify(next));
+    unsaved.delete(name);
+  } catch {
+    unsaved.set(name, next);
+  }
+  return next.key;
+}
+
+/** That buy is over (it landed, or the buyer emptied the cart): the next one gets its own key. */
+export function clearBuyerSubmitKey(scope = ""): void {
+  unsaved.delete(PREFIX + scope);
+  try {
+    localStorage.removeItem(PREFIX + scope);
+  } catch {
+    // storage blocked: nothing was kept there
+  }
+}
+
+/** The buyer signed out themselves: every seller's key goes with them. */
+export function clearAllBuyerSubmitKeys(): void {
+  unsaved.clear();
+  try {
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith(PREFIX))
+      .forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // storage blocked
+  }
 }
