@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 /**
@@ -568,5 +568,27 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     expect(document.getElementById(id)?.textContent).toBe(
       "This orders everything in the cart again, on top of your earlier order.",
     );
+  });
+
+  it("during a send the bin and minus change nothing; after it fails both work again", async () => {
+    let fail!: (e: Error) => void;
+    post.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    mount();
+    await press(1);
+    const minus = screen.getByRole("button", { name: "Decrease Widget" });
+    const bin = () => screen.getAllByRole("button", { name: "Remove Widget" })[0]!;
+    const keys = submitKeys();
+    act(() => minus.click());
+    act(() => bin().click());
+    expect(stored()).toMatchObject([{ qty: 3 }]);
+    expect(submitKeys()).toEqual(keys);
+    expect(keys).toHaveLength(1);
+    await act(async () => fail(new Error("Network Error")));
+    await failed();
+    fireEvent.click(minus);
+    expect(stored()).toMatchObject([{ qty: 2 }]);
+    fireEvent.click(bin());
+    expect(stored()).toEqual([]);
+    expect(submitKeys()).toEqual([]);
   });
 });
