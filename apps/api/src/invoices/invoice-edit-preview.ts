@@ -292,7 +292,15 @@ export async function previewInvoiceEdit(
     wouldRefuse: refused?.reason ?? null,
     refusal: refused,
     periodKey: filedPeriodKey,
-    statusAfter: statusFromPayments(paid, figures.total, dueDate, invoice.status, zone, "NOT_PAID"),
+    // W-2707: after a move the payments are lower by what became credit.
+    statusAfter: statusFromPayments(
+      move ? roundMoney(paid - move.excess) : paid,
+      figures.total,
+      dueDate,
+      invoice.status,
+      zone,
+      "NOT_PAID",
+    ),
     totalAfter: figures.total,
     subtotalAfter: figures.subtotal,
     taxAfter: figures.tax,
