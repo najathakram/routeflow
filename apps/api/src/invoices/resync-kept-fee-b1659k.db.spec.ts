@@ -28,10 +28,16 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { spawnSync } from "child_process";
+import * as path from "path";
+import * as os from "os";
+import * as fs from "fs";
 import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
-import { sumInvoiceTotals } from "@routeflow/pricing";
+import { orderInvoiceMismatch, sumInvoiceTotals } from "@routeflow/pricing";
 import { InvoicesService } from "./invoices.service";
+import { isOrderInStep } from "./invoice-order-match";
+import { UpdateFromOrderService } from "./update-from-order";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { OrdersService } from "../orders/orders.service";
@@ -63,6 +69,7 @@ describeDb(
     let prisma: PrismaService;
     let tenantCtx: TenantContextService;
     let invoices: InvoicesService;
+    let fromOrder: UpdateFromOrderService;
     const tenantIds: string[] = [];
     let seq = 0;
 
@@ -74,6 +81,7 @@ describeDb(
       const mod = await Test.createTestingModule({
         providers: [
           InvoicesService,
+          UpdateFromOrderService,
           {
             provide: SellingRestrictionsService,
             useValue: { assertLinesSellable: jest.fn().mockResolvedValue(undefined) },
@@ -150,6 +158,7 @@ describeDb(
         ],
       }).compile();
       invoices = mod.get(InvoicesService);
+      fromOrder = mod.get(UpdateFromOrderService);
     });
 
     afterAll(async () => {
@@ -526,7 +535,7 @@ describeDb(
           orderStatus?: string;
           invoiceStatus?: string;
           deposit?: number;
-          unlisted?: string[];
+          unlisted?: Array<string | [name: string, price: number]>;
           split?: boolean;
         } = {},
       ) {
@@ -561,17 +570,25 @@ describeDb(
           });
         const main = await product("acme cola");
         const goods = [
-          { productId: main.id, name: null as string | null, qty: 10, cat: null as string | null },
+          {
+            productId: main.id,
+            name: null as string | null,
+            qty: 10,
+            price: 10,
+            cat: null as string | null,
+          },
         ];
-        for (const name of o.unlisted ?? [])
-          goods.push({ productId: null as any, name, qty: 1, cat: null });
+        for (const u of o.unlisted ?? []) {
+          const [name, price] = typeof u === "string" ? [u, 10] : u;
+          goods.push({ productId: null as any, name, qty: 1, price, cat: null });
+        }
         if (cat) {
           const reg = await product("acme regulated", cat.id);
-          goods.push({ productId: reg.id, name: null, qty: 2, cat: cat.id });
+          goods.push({ productId: reg.id, name: null, qty: 2, price: 10, cat: cat.id });
         }
         const rate = o.rate ?? 0;
         taxSetting = rate ? String(rate * 100) : null;
-        const sum = goods.reduce((a, g) => a + g.qty * 10, 0);
+        const sum = goods.reduce((a, g) => a + g.qty * g.price, 0);
         const order = await prisma.order.create({
           data: {
             tenantId,
@@ -593,8 +610,8 @@ describeDb(
                 ...(g.name ? { name: g.name } : {}),
                 ...(g.cat ? { trackedCategoryId: g.cat } : {}),
                 qty: g.qty,
-                unitPrice: 10,
-                subtotal: g.qty * 10,
+                unitPrice: g.price,
+                subtotal: g.qty * g.price,
                 invoicedQty: g.qty,
               },
             }),
@@ -607,7 +624,7 @@ describeDb(
             trackedCategoryId: li.trackedCategoryId,
             description: li.name ?? "acme cola",
             qty: li.qty,
-            unitPrice: 10,
+            unitPrice: li.unitPrice,
             subtotal: li.subtotal,
             taxRate: rate,
           }));
@@ -771,6 +788,47 @@ describeDb(
         expect((await w.money())[0]).toBe("115.00");
       }, 60_000);
 
+      it.each(["PENDING", "DELIVERED"])(
+        "%s: typed 'Delivery fee' 15, then ordered 'Delivery Fee' 20: the row is that line, 120.00",
+        async (orderStatus) => {
+          const w = await world({ orderStatus });
+          await w.edit({
+            replaceAll: false,
+            items: [{ name: "Delivery Fee", qty: 1, unitPrice: 20 }],
+          });
+          expect((await w.money())[0]).toBe("120.00");
+        },
+        60_000,
+      );
+
+      // The full-replace cases in the PR body (no screen sends one); "right" there is the order plus the typed fee.
+      const cola = (w: { main: { id: string } }) => ({ productId: w.main.id, qty: 10 });
+      const unit = (name: string, unitPrice = 10) => ({ name, qty: 1, unitPrice });
+      it.each([
+        ["drops Extra, keeps Setup", { unlisted: ["Extra", "Setup"] }, [unit("Setup")], "135.00"],
+        ["drops the only unlisted line", { unlisted: ["Setup"] }, [], "125.00"],
+        [
+          "the same on a sent deposit invoice",
+          { unlisted: ["Setup"], invoiceStatus: "SENT", deposit: 25 },
+          [],
+          "125.00",
+        ],
+        [
+          "Setup replaced by 'Delivery fee' 20",
+          { unlisted: ["Setup"] },
+          [unit("Delivery fee", 20)],
+          "130.00",
+        ],
+      ])(
+        "a full replace that %s",
+        async (_label, options, kept, total) => {
+          const w = await world(options);
+          await w.edit({ replaceAll: true, items: [cola(w), ...kept] });
+          expect((await w.money())[0]).toBe(total);
+        },
+        60_000,
+      );
+
       it("two genuinely different names both stay: 135.00", async () => {
         const w = await world();
         await w.edit({
@@ -780,7 +838,8 @@ describeDb(
         expect(await w.money()).toEqual(["135.00", "135.00", true]);
       }, 60_000);
 
-      it('"Setup" and "setup", a full replace drops one: the fee and one Setup, 125.00', async () => {
+      // The lead's full-replace case (no screen sends one): the dropped line's old row stays, whatever its name.
+      it('"Setup" and "setup", a full replace drops one: its old row stays, 135.00', async () => {
         const w = await world({ unlisted: ["Setup", "setup"] });
         await w.edit({
           replaceAll: true,
@@ -789,7 +848,7 @@ describeDb(
             { name: "Setup", qty: 1, unitPrice: 10 },
           ],
         });
-        expect((await w.money())[0]).toBe("125.00");
+        expect((await w.money())[0]).toBe("135.00");
       }, 60_000);
 
       it("a pending order's draft still refuses a typed fee line (400), whatever its name", async () => {
@@ -839,6 +898,270 @@ describeDb(
         expect(all.reduce((a, i) => a + Number(i.total), 0).toFixed(2)).toBe("135.00");
         expect(await prisma.invoiceItem.findUnique({ where: { id: fee.id } })).not.toBeNull();
       }, 60_000);
+
+      describe("a typed row is a line only while no linked row bills that line", () => {
+        type World = Awaited<ReturnType<typeof world>>;
+        const total = async (w: World) =>
+          (await prisma.invoice.findMany({ where: { orderId: w.order.id } }))
+            .filter((i) => i.status !== "VOID")
+            .reduce((a, i) => a + Number(i.total), 0)
+            .toFixed(2);
+        const names = async (w: World) =>
+          (await prisma.invoiceItem.findMany({ where: { invoiceId: w.invs[0].id } }))
+            .map((r) => r.description)
+            .sort();
+        const retype = (w: World, description: string, price = FEE) =>
+          prisma.invoiceItem.update({
+            where: { id: w.fee.id },
+            data: { description, unitPrice: price, subtotal: price },
+          });
+        const goodsUp = (w: World) => ({
+          replaceAll: false,
+          items: [{ id: w.lines[0].id, qty: 12 }],
+        });
+        /** The totals `retype` changes are not on the invoice header: the next save restates it. */
+        const restate = async (w: World) => {
+          const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: w.invs[0].id } });
+          const sum = rows.reduce((a, r) => a + Number(r.subtotal), 0);
+          await prisma.invoice.update({
+            where: { id: w.invs[0].id },
+            data: { subtotal: sum, total: sum },
+          });
+        };
+        const mismatch = async (w: World) =>
+          orderInvoiceMismatch(
+            {
+              id: w.order.id,
+              status: (await prisma.order.findUniqueOrThrow({ where: { id: w.order.id } })).status,
+              lines: await prisma.orderItem.findMany({ where: { orderId: w.order.id } }),
+            } as any,
+            (await prisma.invoice.findMany({
+              where: { orderId: w.order.id, status: { not: "VOID" } },
+              include: { items: true },
+            })) as any,
+          );
+        /** The owner report's page for this order, from the script itself. */
+        const ownerReport = (w: World) => {
+          const api = path.resolve(__dirname, "../..");
+          const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rf-w2743-"));
+          const finder = path.join(dir, "finder.json");
+          const listed = { tenantId: w.tenantId, orderId: w.order.id, reasons: [], invoices: [] };
+          fs.writeFileSync(
+            finder,
+            JSON.stringify({ list: [{ ...listed, orderStatus: "PENDING" }] }),
+          );
+          const out = path.join(dir, "local-assets", "reports");
+          const res = spawnSync(
+            process.execPath,
+            [
+              path.join(api, "scripts/report-out-of-step-detail.mjs"),
+              `--orders-from=${finder}`,
+              `--out=${out}`,
+              "--web-base=https://acme.example",
+              "--include-test-tenants",
+            ],
+            {
+              encoding: "utf8",
+              cwd: api,
+              env: { ...process.env, REPORT_DATABASE_URL: process.env.DATABASE_URL },
+            },
+          );
+          expect(res.status).toBe(0);
+          const md = fs
+            .readdirSync(out)
+            .filter((f) => f !== "INDEX.md")
+            .map((f) => fs.readFileSync(path.join(out, f), "utf8"))
+            .join("");
+          fs.rmSync(dir, { recursive: true, force: true });
+          return md;
+        };
+        const voidAndBack = async (w: World) => {
+          await w.inTenant(() => invoices.voidInvoice(w.invs[0].id, undefined as any));
+          await w.inTenant(() => invoices.unvoidInvoice(w.invs[0].id));
+        };
+        /** Goods 100, a linked "Delivery Fee" and a typed row of the fee's 15.00. */
+        const twoCharges = async (typedName: string, linePrice = FEE, orderStatus = "PENDING") => {
+          const w = await world({ unlisted: [["Delivery Fee", linePrice]], orderStatus });
+          await retype(w, typedName);
+          return w;
+        };
+
+        it.each(["delivery fee", "Delivery Fee"])(
+          "(b)/(c) a typed %j beside a billed line stays through two edits: 150.00, 170.00",
+          async (typedName) => {
+            const w = await twoCharges(typedName);
+            await w.edit(goodsUp(w));
+            expect(await total(w)).toBe("150.00");
+            await w.edit(setup);
+            expect(await total(w)).toBe("170.00");
+            expect(await prisma.invoiceItem.findUnique({ where: { id: w.fee.id } })).not.toBeNull();
+          },
+          60_000,
+        );
+
+        it.each(["delivery fee", "Delivery Fee"])(
+          "R-4429 B: a typed %j, add Setup instead: 150.00",
+          async (typedName) => {
+            const w = await twoCharges(typedName);
+            await w.edit(setup);
+            expect(await total(w)).toBe("150.00");
+          },
+          60_000,
+        );
+
+        it("(d) two typed rows, one unbilled line: the same amount stands for it, the other stays", async () => {
+          const w = await world();
+          await prisma.invoiceItem.create({
+            data: {
+              tenantId: w.tenantId,
+              invoiceId: w.invs[0].id,
+              description: "delivery FEE",
+              qty: 1,
+              unitPrice: 20,
+              subtotal: 20,
+              taxRate: 0,
+            },
+          });
+          await w.edit({
+            replaceAll: false,
+            items: [{ name: "Delivery Fee", qty: 1, unitPrice: 20 }],
+          });
+          expect(await total(w)).toBe("135.00");
+          expect(await names(w)).toEqual(["Delivery Fee", "Delivery fee", "acme cola"]);
+          expect(await prisma.invoiceItem.findUnique({ where: { id: w.fee.id } })).not.toBeNull();
+        }, 60_000);
+
+        it("(e) the line's own row taken off the draft cancels that line; a later edit keeps the fee", async () => {
+          const w = await world({ unlisted: [["Setup", 20]], orderStatus: "CONFIRMED" });
+          await w.status({ status: "DELIVERED" });
+          const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: w.invs[0].id } });
+          await w.inTenant(() =>
+            invoices.update(w.invs[0].id, {
+              items: rows
+                .filter((r) => r.description !== "Setup")
+                .map((r) => ({
+                  id: r.id,
+                  ...(r.orderItemId ? { orderItemId: r.orderItemId } : {}),
+                  ...(r.productId ? { productId: r.productId } : {}),
+                  description: r.description,
+                  qty: Number(r.qty),
+                  unitPrice: Number(r.unitPrice),
+                })),
+            } as any),
+          );
+          const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: w.lines[1].id } });
+          expect([line.status, await total(w)]).toEqual(["CANCELLED", "115.00"]);
+          await w.status({ status: "CONFIRMED", reason: "acme reopen" });
+          await w.edit(goodsUp(w));
+          expect([await total(w), await names(w)]).toEqual([
+            "135.00",
+            ["Delivery fee", "acme cola"],
+          ]);
+        }, 60_000);
+
+        it.each(["PENDING", "DELIVERED"])(
+          "R-4429 A (%s): billed 'Delivery Fee' 20, typed 'Delivery fee' 15, goods +20: 155.00",
+          async (orderStatus) => {
+            const w = await twoCharges("Delivery fee", 20, orderStatus);
+            await restate(w);
+            expect((await w.inTenant(() => fromOrder.preview(w.invs[0].id))).newInvoiceTotal).toBe(
+              135,
+            );
+            expect((await mismatch(w))?.high ?? false).toBe(false);
+            await w.edit(goodsUp(w));
+            expect(await total(w)).toBe("155.00");
+          },
+          60_000,
+        );
+
+        it("R-4429 A: void, then un-void still works", async () => {
+          const w = await twoCharges("Delivery fee", 20);
+          await restate(w);
+          await voidAndBack(w);
+          expect(await total(w)).toBe("135.00");
+          expect(ownerReport(w)).toContain("due $120.00, billed $120.00");
+        }, 60_000);
+
+        it.each(["DELIVERED", "reopened"])(
+          "R-4429 real doors (%s): deliver, type 'delivery fee' 15 beside a billed 'Delivery Fee' 10, +20: 145.00",
+          async (mode) => {
+            const w = await world({ unlisted: [["Delivery Fee", 10]], orderStatus: "CONFIRMED" });
+            await prisma.invoiceItem.delete({ where: { id: w.fee.id } });
+            await restate(w);
+            await w.status({ status: "DELIVERED" });
+            const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: w.invs[0].id } });
+            await w.inTenant(() =>
+              invoices.update(w.invs[0].id, {
+                items: [
+                  ...rows.map((r) => ({
+                    id: r.id,
+                    orderItemId: r.orderItemId!,
+                    ...(r.productId ? { productId: r.productId } : {}),
+                    description: r.description,
+                    qty: Number(r.qty),
+                    unitPrice: Number(r.unitPrice),
+                  })),
+                  { description: "delivery fee", qty: 1, unitPrice: FEE },
+                ],
+              } as any),
+            );
+            expect(await total(w)).toBe("125.00");
+            expect(
+              await w.inTenant(() => isOrderInStep(prisma.forTenant(), w.tenantId, w.order.id)),
+            ).toBe(true);
+            if (mode === "reopened") await w.status({ status: "CONFIRMED", reason: "acme reopen" });
+            await w.edit(goodsUp(w));
+            expect(await total(w)).toBe("145.00");
+          },
+          60_000,
+        );
+
+        it.each([20, 15])(
+          "R-4429 C: the line 'Setup' lost its row, a typed 'setup' %d: preview and edit",
+          async (price) => {
+            const w = await world({ unlisted: [["Setup", 20]] });
+            await prisma.invoiceItem.deleteMany({
+              where: { tenantId: w.tenantId, orderItemId: w.lines[1].id },
+            });
+            await retype(w, "setup", price);
+            await restate(w);
+            const preview = await w.inTenant(() => fromOrder.preview(w.invs[0].id));
+            expect(preview.newInvoiceTotal).toBe(120 + price);
+            expect((await mismatch(w))?.high).toBe(true);
+            expect(ownerReport(w)).toContain("due $120.00, billed $100.00");
+            await voidAndBack(w);
+            const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: w.lines[1].id } });
+            expect(Number(line.invoicedQty)).toBe(0);
+            await w.edit(goodsUp(w));
+            expect(await total(w)).toBe("140.00");
+          },
+          60_000,
+        );
+
+        it("R-4429 D: 'Setup' and 'setup' both lost their links: each pairs exactly, delivered edit 150.00", async () => {
+          const w = await world({
+            unlisted: [
+              ["Setup", 20],
+              ["setup", 10],
+            ],
+            orderStatus: "DELIVERED",
+          });
+          await prisma.invoiceItem.delete({ where: { id: w.fee.id } });
+          await prisma.invoiceItem.updateMany({
+            where: { tenantId: w.tenantId, productId: null },
+            data: { orderItemId: null },
+          });
+          await restate(w);
+          expect((await w.inTenant(() => fromOrder.preview(w.invs[0].id))).newInvoiceTotal).toBe(
+            130,
+          );
+          expect(ownerReport(w)).toContain("due $130.00, billed $130.00");
+          await w.edit(goodsUp(w));
+          expect(await total(w)).toBe("150.00");
+          const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: w.invs[0].id } });
+          expect(rows.every((r) => r.orderItemId)).toBe(true);
+        }, 60_000);
+      });
     });
 
     describe("straddle: the mode is the ORDER's own createdAt, never the clock (W-989)", () => {

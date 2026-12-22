@@ -1,5 +1,5 @@
 import { InvoiceStatus } from "@prisma/client";
-import { lineNameKey, orderLineTest } from "@routeflow/pricing";
+import { orderLineTest, roundMoney, unitNameKey } from "@routeflow/pricing";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
@@ -29,6 +29,7 @@ type ResyncItem = NsfLineFacts & {
   orderItemId?: string | null;
   productId?: string | null;
   qty?: unknown;
+  subtotal?: unknown;
 };
 type ResyncInvoice = { id: string; status?: string; items?: ResyncItem[] };
 
@@ -42,41 +43,58 @@ export type KeepFacts = {
     productId?: string | null;
     status?: string;
     invoicedQty?: unknown;
+    subtotal?: unknown;
   }>;
 };
 
 /**
  * B1659 PR-K: the hand-added fee lines a restate KEEPS (INV-1 (a): they are not order lines): an unlinked, non-NSF line
- * that fails `orderLineTest`, when ALL hold. (i) it sits on a DRAFT; (ii) every live custom order line is linked by a
- * line on a live invoice, or a loose row carries its name (`lineNameKey`; that row is the line), or some linked line has
- * invoicedQty > 0 (the save kept the lines, so an unbilled one is new, W-2743); a renamed one where neither holds (B1138)
- * stays loud; (iii) the counts are clean (linked billed qty equals invoicedQty on every live line, and no cancelled line
- * with invoicedQty > 0 lacks a linked line). The discount mode is not read (W-989).
+ * that stands for no order line, when ALL hold. (i) it sits on a DRAFT; (ii) every live custom order line is linked by a
+ * line on a live invoice or has a typed row standing for it, or some linked line has invoicedQty > 0 (the save kept the
+ * lines, so an unbilled one is new, W-2743); a renamed one where neither holds (B1138) stays loud; (iii) the counts are
+ * clean (linked billed qty equals invoicedQty on every live line, and no cancelled line with invoicedQty > 0 lacks a
+ * linked line). The discount mode is not read (W-989).
+ *
+ * W-2743, `standsFor`: a typed DRAFT row stands for a custom order line only while NO linked row bills that line: one
+ * row per line, an exact name before one differing only in capitals or outer spaces, the same amount before the first.
+ * E.g. a typed "Delivery fee", then "Delivery Fee" is ordered: that row is the line. Typed beside an already billed
+ * "Delivery Fee", it is a second charge. Before delivery this covers exact names too; after delivery a row carrying a
+ * line's exact name is read by `orderLineTest` as before.
  */
-export function keptFeeLines(
-  invoices: ResyncInvoice[],
-  facts?: KeepFacts,
-): (it: ResyncItem, inv: ResyncInvoice) => boolean {
-  if (!facts) return () => false;
+function feeRule(invoices: ResyncInvoice[], facts: KeepFacts, beforeDelivery: boolean) {
   const live = facts.lines.filter((l) => l.status !== "CANCELLED");
+  const isOrderLine = orderLineTest(live);
   const billed = new Map<string, number>();
-  const looseNames = new Set<string>();
+  const typed = new Set<ResyncItem>();
   for (const inv of invoices)
     for (const it of inv.items ?? []) {
-      if (!it.orderItemId) {
-        if (it.description) looseNames.add(lineNameKey(it.description));
-        continue;
+      if (it.orderItemId)
+        billed.set(it.orderItemId, (billed.get(it.orderItemId) ?? 0) + Number(it.qty ?? 0));
+      else if (inv.status === InvoiceStatus.DRAFT && !it.productId && !isNsfLine(it)) {
+        if (beforeDelivery || !isOrderLine(it)) typed.add(it); // W-2743: the rows that may stand for a line
       }
-      billed.set(it.orderItemId, (billed.get(it.orderItemId) ?? 0) + Number(it.qty ?? 0));
     }
+
+  const standsFor = new Map<ResyncItem, string>();
+  const stoodFor = new Set<string>();
+  for (const key of [(s: string) => s, unitNameKey])
+    for (const l of live) {
+      if (l.productId || !l.id || !l.name || billed.has(l.id) || stoodFor.has(l.id)) continue;
+      const hits = [...typed].filter((it) => key(it.description ?? "") === key(l.name as string));
+      const amount = roundMoney(Number(l.subtotal));
+      const hit = hits.find((it) => roundMoney(Number(it.subtotal)) === amount) ?? hits[0];
+      if (!hit) continue;
+      typed.delete(hit);
+      standsFor.set(hit, l.id);
+      stoodFor.add(l.id);
+    }
+
   const survived = facts.lines.some(
     (l) => billed.has(l.id ?? "") && Number(l.invoicedQty ?? 0) > 0,
   );
   const clean =
     (survived ||
-      live.every(
-        (l) => l.productId || billed.has(l.id ?? "") || looseNames.has(lineNameKey(l.name)),
-      )) &&
+      live.every((l) => l.productId || billed.has(l.id ?? "") || stoodFor.has(l.id ?? ""))) &&
     live.every(
       (l) => Math.abs((billed.get(l.id ?? "") ?? 0) - Number(l.invoicedQty ?? 0)) <= 0.001,
     ) &&
@@ -84,13 +102,22 @@ export function keptFeeLines(
       (l) =>
         l.status !== "CANCELLED" || !(Number(l.invoicedQty ?? 0) > 0) || billed.has(l.id ?? ""),
     );
-  const isOrderLine = orderLineTest(live);
-  return (it, inv) =>
+  const kept = (it: ResyncItem, inv: ResyncInvoice) =>
     clean &&
     inv.status === InvoiceStatus.DRAFT &&
     !it.orderItemId &&
     !isNsfLine(it) &&
-    !isOrderLine(it);
+    !standsFor.has(it) &&
+    (beforeDelivery ? !it.productId : !isOrderLine(it));
+  return { kept, standsFor };
+}
+
+export function keptFeeLines(
+  invoices: ResyncInvoice[],
+  facts?: KeepFacts,
+  beforeDelivery = false,
+): (it: ResyncItem, inv: ResyncInvoice) => boolean {
+  return facts ? feeRule(invoices, facts, beforeDelivery).kept : () => false;
 }
 
 /**
@@ -109,15 +136,19 @@ export function partitionInvoiceLines(
   invoices: ResyncInvoice[],
   facts?: KeepFacts,
 ): Map<string, string> | null {
-  const kept = keptFeeLines(invoices, facts); // B1659 PR-K: a vouched hand-added fee is no order line either
+  // B1659 PR-K: a vouched hand-added fee is no order line either
+  const { kept, standsFor } = facts
+    ? feeRule(invoices, facts, false)
+    : { kept: () => false, standsFor: new Map<ResyncItem, string>() };
   const orderLines = (i: ResyncInvoice) =>
     (i.items ?? []).filter((it) => !isNsfLine(it) && !kept(it, i));
-  if (invoices.some((i) => orderLines(i).some((it) => !it.orderItemId))) return null;
+  const lineOf = (it: ResyncItem) => it.orderItemId ?? standsFor.get(it); // W-2743: it is rebuilt as that line
+  if (invoices.some((i) => orderLines(i).some((it) => !lineOf(it)))) return null;
 
   const invoiceByLine = new Map<string, string>();
   for (const inv of invoices) {
     for (const it of orderLines(inv)) {
-      const oid = it.orderItemId as string;
+      const oid = lineOf(it) as string;
       if (invoiceByLine.has(oid)) return null; // shared → unclean
       invoiceByLine.set(oid, inv.id);
     }
@@ -228,9 +259,9 @@ export async function loadResyncInputs(
 
 /**
  * B1659 PR-K: the fee rows of the order's DRAFTS (its sole one, or every sibling of a split: the counts are the order's)
- * the pre-delivery reconcile (B1661) keeps, by the SAME rule and facts as the partition above (rule (i) to (iii)); empty
- * when nothing vouches for them. Every invoice given is about to be rebuilt, so rule (i) counts it as a DRAFT whatever
- * its status: an issued deposit mirror keeps its fee too (W-2743).
+ * the pre-delivery reconcile (B1661) keeps, by the SAME rule and facts as the partition above (rule (i) to (iii), with
+ * `standsFor` read as before delivery); empty when nothing vouches for them. Every invoice given is about to be rebuilt,
+ * so rule (i) counts it as a DRAFT whatever its status: an issued deposit mirror keeps its fee too (W-2743).
  */
 export async function handFeeIds(
   db: any,
@@ -245,20 +276,28 @@ export async function handFeeIds(
       orderItemId: true,
       productId: true,
       qty: true,
+      subtotal: true,
       systemKind: true,
       description: true,
     },
   });
   const lines = await db.orderItem.findMany({
     where: { orderId: order.id },
-    select: { id: true, name: true, productId: true, status: true, invoicedQty: true },
+    select: {
+      id: true,
+      name: true,
+      productId: true,
+      status: true,
+      invoicedQty: true,
+      subtotal: true,
+    },
   });
   const invoices = drafts.map(({ id }) => ({
     id,
     status: InvoiceStatus.DRAFT,
     items: items.filter((it: any) => it.invoiceId === id),
   }));
-  const kept = keptFeeLines(invoices, { lines });
+  const kept = keptFeeLines(invoices, { lines }, true);
   return invoices.flatMap((inv) =>
     inv.items.filter((it: any) => kept(it, inv)).map((it: any) => it.id),
   );

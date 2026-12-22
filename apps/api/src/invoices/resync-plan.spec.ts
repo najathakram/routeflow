@@ -208,11 +208,11 @@ describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-14
 
   it("W-2743: a loose row with the unlisted line's exact name is that line, so the hand fee beside it is kept", () => {
     const loose = { ...fee, description: "New" };
-    const kept = keptFeeLines([draft([loose, fee])], facts([newLine]));
+    const kept = keptFeeLines([draft([loose, fee])], facts([newLine]), true); // before delivery
     expect([kept(fee, draft([])), kept(loose, draft([]))]).toEqual([true, false]);
   });
 
-  it("W-2743: the loose-row check reads capitals and outer spaces as the match check does", () => {
+  it("W-2743: a typed row apart only by capitals and outer spaces stands for the unbilled line", () => {
     const loose = { ...fee, description: " new " };
     const kept = keptFeeLines([draft([loose, fee])], facts([newLine]));
     expect([kept(fee, draft([])), kept(loose, draft([]))]).toEqual([true, false]);

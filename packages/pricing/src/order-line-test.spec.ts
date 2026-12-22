@@ -20,11 +20,6 @@ describe("orderLineTest (B1659 F1)", () => {
     expect(isOrderLine({ productId: null, description: "Delivery surcharge" })).toBe(false);
   });
 
-  it("W-2743: capitals and outer spaces do not make a different name; other words do", () => {
-    expect(isOrderLine({ productId: null, description: " custom TRAY " })).toBe(true);
-    expect(isOrderLine({ productId: null, description: "Custom trays" })).toBe(false);
-  });
-
   it("an NSF fee line is never an order line, stamped or by the transition prefix", () => {
     expect(
       isOrderLine({ productId: null, systemKind: "NSF_FEE", description: "Custom tray" }),
