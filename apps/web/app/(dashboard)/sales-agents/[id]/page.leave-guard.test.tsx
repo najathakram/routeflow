@@ -72,6 +72,8 @@ function renderPage() {
   return renderWithProviders(
     <AppRouterContext.Provider value={appRouter as never}>
       <RecordKitProvider>
+        {/* stands in for the header's back link (W-2538) */}
+        <a href="/sales-agents">Sales agents</a>
         <SalesAgentDetailPage />
       </RecordKitProvider>
     </AppRouterContext.Provider>,

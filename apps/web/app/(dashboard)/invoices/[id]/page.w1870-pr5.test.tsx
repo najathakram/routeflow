@@ -211,16 +211,7 @@ describe("V8: the bar at 1440, 768 and 390", () => {
 
   // Master's own action set per status (the page before PR-5: every button, link and menu entry, hints dropped),
   // observed by rendering master's page.tsx through the same walk; the sets are literal so a loss shows as a diff.
-  const COMMON = [
-    "Invoices",
-    "Order SO-100",
-    "Preview",
-    "Draft",
-    "Final",
-    "More actions",
-    "Print",
-    "PDF",
-  ];
+  const COMMON = ["Order SO-100", "Preview", "Draft", "Final", "More actions", "Print", "PDF"];
   const MASTER: Record<string, string[]> = {
     DRAFT: [
       ...COMMON,
