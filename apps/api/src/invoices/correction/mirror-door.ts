@@ -144,7 +144,7 @@ async function assertDraftKeepsALine(tx: any, orderId: string, invoiceId: string
     had > 1 ? ["These are the only lines", "them"] : ["This is the only line", "it"];
   throw new ConflictException({
     code: API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE,
-    message: `${only} on this invoice. Take ${them} off on the order, then void this invoice.`,
+    message: `${only} on this invoice. Void this invoice, then take ${them} off on the order.`,
   });
 }
 

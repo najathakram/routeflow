@@ -1094,9 +1094,14 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   );
 
   const ONLY = (it: string, them: string) =>
-    `${it} on this invoice. Take ${them} off on the order, then void this invoice.`;
+    `${it} on this invoice. Void this invoice, then take ${them} off on the order.`;
   it.each<[string, Shape, Change, string]>([
-    ["one draft of a split", { split: true }, { b: "REMOVE" }, ONLY("This is the only line", "it")],
+    [
+      "one draft of a split, its fee left",
+      { split: true, fee: "sibling" },
+      { b: "REMOVE" },
+      ONLY("This is the only line", "it"),
+    ],
     [
       "one draft of a split, beside a line another draft bills",
       { split: true },
@@ -1124,6 +1129,44 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         message,
       });
       expect(await everything(s)).toEqual(before);
+    },
+    90_000,
+  );
+
+  it.each<[string, Shape, Change, number[], Record<string, number>]>([
+    ["a sale of one draft", {}, { a: "REMOVE", b: "REMOVE" }, [], { A: 0, B: 0 }],
+    ["one draft of a split", { split: true }, { b: "REMOVE" }, [50], { A: -10, B: 0 }],
+  ])(
+    "the way on, invoice-led switch on, %s: void the draft, then take its goods off on the order",
+    async (_n, shape, change, totals, stock) => {
+      const s = await seed({ led: true, ...shape });
+      const net = async () => {
+        const out: Record<string, number> = { A: 0, B: 0 };
+        for (const m of (await book(s)).stock) out[m.p] += m.q;
+        return out;
+      };
+      const live = async () =>
+        (await book(s)).invoices.filter((i: any) => i.status !== "VOID").map((i: any) => i.total);
+      // the other order of steps: the order keeps its last line while an invoice bills it
+      if (!shape.split)
+        expect(await outcome(byOrder(s, change))).toMatchObject({
+          code: "ORDER_EDIT_EMPTIES_INVOICE",
+        });
+      const before = await net();
+      const id = s.sibling?.id ?? s.invoice.id;
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.voidInvoice(id, s.principal() as never),
+      );
+      await byOrder(s, change);
+      expect({ live: await live(), before, net: await net() }).toEqual({
+        live: totals,
+        before: { A: -10, B: -5 },
+        net: stock,
+      });
+      const lines = (await book(s)).lines.filter((l: any) => l.status !== "CANCELLED");
+      expect(lines.map((l: any) => [l.p, l.qty, l.invoiced])).toEqual(
+        shape.split ? [["A", 10, 10]] : [],
+      );
     },
     90_000,
   );
