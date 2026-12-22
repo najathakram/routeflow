@@ -190,11 +190,7 @@ describe("Sell again (W-2605)", () => {
 
     window.history.pushState({}, "", mockPush.mock.calls[0][0] as string);
     renderWithProviders(<NewInvoicePage />);
-    await waitFor(() =>
-      expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Added 1 line from the earlier sale" }),
-      ),
-    );
+    expect(await screen.findByText("Added 1 line from the earlier sale")).toBeInTheDocument();
     expect(screen.queryByPlaceholderText(/reason/i)).toBeNull();
     expect(mockCreateSale).not.toHaveBeenCalled(); // nothing is saved until they issue
     await userEvent.setup().click(screen.getByRole("button", { name: /issue invoice/i }));

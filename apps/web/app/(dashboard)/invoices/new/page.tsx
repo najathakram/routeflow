@@ -1595,8 +1595,7 @@ export default function NewInvoicePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the flag alone triggers the move
   }, [productsOnFee]);
 
-  // W-2605: ?customerId=&orderId= (Sell again, and the customer page's New invoice link).
-  useSellAgain({
+  const sellAgain = useSellAgain({
     ...{ basis, setBasis, customer, setCustomer, items, setItems, tierFor, toast },
     blocked: pricingGate.blockPick,
     add: addProductFromCatalog,
@@ -1665,6 +1664,7 @@ export default function NewInvoicePage() {
         )}
       >
         {draftBanner}
+        {sellAgain}
         {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
         <button
           onClick={() => setBasis(null)}

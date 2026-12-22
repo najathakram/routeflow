@@ -23,14 +23,20 @@ jest.mock("next/navigation", () => ({
 const mockCreateSale = jest.fn();
 const mockCreateInvoice = jest.fn();
 const mockToast = jest.fn();
-let mockPrices: { data?: unknown[]; isLoading?: boolean; isPending?: boolean } = { data: [] };
+let mockProducts: unknown[] = [];
+/** Null = the real hook, read from `prices` below. */
+let mockPrices: { data?: unknown[]; isLoading?: boolean; isPending?: boolean } | null = null;
 jest.mock("@/lib/api/customers", () => ({
+  ...jest.requireActual("@/lib/api/customers"),
   useCustomers: () => ({ data: { data: [] } }),
-  useCustomerPrices: () => mockPrices,
+  useCustomerPrices: (id: string | undefined) => {
+    const real = jest.requireActual("@/lib/api/customers").useCustomerPrices(id);
+    return mockPrices ?? real;
+  },
 }));
 jest.mock("@/lib/api/products", () => ({
   ...jest.requireActual("@/lib/api/products"),
-  useProducts: () => ({ data: { data: [] } }),
+  useProducts: () => ({ data: { data: mockProducts } }),
   useCreateProduct: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
 }));
 jest.mock("@/lib/api/invoices", () => ({
@@ -103,12 +109,18 @@ let late: Record<string, number>;
 let fails: string[];
 let flags: string[];
 let modes: Record<string, string> | undefined;
+let prices: unknown[];
+let perms: unknown;
+/** A URL's answer waits for its gate to be opened. */
+let gates: Record<string, Promise<void> | undefined>;
 const respond = (url: string): unknown => {
   if (url === "/customers/cust-1") return customer;
   if (url === "/customers/cust-1/order-suggestions?orderId=o9")
     return { customerId: "cust-1", usuallyBuys: [], recentOrders: [], products, order };
   if (url === "/products/prod-1/units") return units;
   if (url === "/orders/price-history") return history;
+  if (url === "/customers/cust-1/prices") return prices;
+  if (url === "/users/me/permissions") return perms;
   if (url === "/billing/subscription") return { flags };
   if (url === "/tenants/me/features") return { modes };
   if (url === "/customers/cust-1/price-layer")
@@ -132,6 +144,7 @@ const respond = (url: string): unknown => {
 };
 const mockGet = jest.fn(async (url: string) => {
   const data = respond(url); // what the server holds when it is asked
+  if (gates[url]) await gates[url];
   if (late[url]) await new Promise((r) => setTimeout(r, late[url]));
   if (fails.includes(url)) throw new Error("boom");
   return { data };
@@ -152,7 +165,11 @@ beforeEach(() => {
   jest.clearAllMocks();
   localStorage.clear();
   seedSession(null);
-  mockPrices = { data: [] };
+  mockPrices = null;
+  mockProducts = [];
+  prices = [];
+  perms = undefined;
+  gates = {};
   customer = { id: "cust-1", businessName: "Acme Co", pricingTier: 2 };
   order = named();
   products = { "prod-1": WIDGET };
@@ -171,13 +188,10 @@ const issue = async () => {
   await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(1));
   return mockCreateSale.mock.calls[0][0] as { customerId: string; items: any[] };
 };
-const added = () =>
-  waitFor(() =>
-    expect(mockToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: expect.stringMatching(/^Added \d+ line/) }),
-    ),
-  );
+const added = () => screen.findByText(/Added \d+ line/);
 const titles = () => mockToast.mock.calls.map((c) => c[0].title);
+/** The one line above the rows. */
+const said = () => screen.queryByText(/earlier sale|wasn't|weren't/)?.textContent;
 
 describe("New invoice from Sell again (W-2605)", () => {
   it("3 cases at a typed 10.00 open as 3 cases at today's tier 12.00, no reason asked", async () => {
@@ -198,7 +212,8 @@ describe("New invoice from Sell again (W-2605)", () => {
       }),
     ]);
     expect(body.items[0].overrideReason).toBeUndefined();
-    expect(titles()).toEqual(["Added 1 line from the earlier sale"]);
+    expect(said()).toBe("Added 1 line from the earlier sale");
+    expect(titles()).toEqual([]); // no toast over the buttons
   });
 
   const lastGiven = () => {
@@ -292,7 +307,8 @@ describe("New invoice from Sell again (W-2605)", () => {
       </React.StrictMode>,
     );
     await added();
-    expect(titles()).toEqual(["Added 1 line from the earlier sale"]);
+    expect(said()).toBe("Added 1 line from the earlier sale");
+    expect(titles()).toEqual([]); // no toast over the buttons
     first.unmount();
     mockToast.mockClear();
     localStorage.clear();
@@ -312,14 +328,17 @@ describe("New invoice from Sell again (W-2605)", () => {
     renderWithProviders(<NewInvoicePage />);
     await added();
     await waitFor(() =>
-      expect(titles()).toEqual([
-        "Added 1 line from the earlier sale",
-        "1 item is no longer available",
-        "1 item could not be added because its quantity is unclear",
-        "2 charges typed by hand weren't copied",
-        "1 mix line wasn't copied",
-      ]),
+      expect(said()).toBe(
+        [
+          "Added 1 line from the earlier sale",
+          "1 item is no longer available",
+          "1 item could not be added because its quantity is unclear",
+          "2 charges typed by hand weren't copied",
+          "1 mix line wasn't copied",
+        ].join(". "),
+      ),
     );
+    expect(titles()).toEqual([]);
   });
 
   it("a waiting unsaved invoice is still offered, not overwritten", async () => {
@@ -347,6 +366,86 @@ describe("New invoice from Sell again (W-2605)", () => {
     expect(await screen.findByText("Acme Co")).toBeInTheDocument();
     expect(mockGet).not.toHaveBeenCalledWith(expect.stringContaining("order-suggestions"));
     expect(titles()).toEqual([]);
+  });
+
+  /** Two openings in one tab: the second finds the first one's reads still kept. */
+  const openTwice = async (between: () => void) => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 300_000, staleTime: 30_000 } },
+    });
+    const first = renderWithProviders(<NewInvoicePage />, { queryClient });
+    await added();
+    first.unmount();
+    mockToast.mockClear();
+    localStorage.clear();
+    between();
+    renderWithProviders(<NewInvoicePage />, { queryClient });
+    await added();
+  };
+
+  it("re-reads the customer's prices: a raise since the last Sell again is the price used", async () => {
+    customer = { ...customer, pricingTier: 1 };
+    const row = (priceTier2: number) => ({
+      productId: "prod-1",
+      pricingTier: 2,
+      product: { ...WIDGET, priceTier2 },
+    });
+    prices = [row(10)];
+    await openTwice(() => {
+      prices = [row(12)];
+      late["/customers/cust-1/prices"] = 100;
+    });
+    expect(screen.queryByDisplayValue("10.00")).toBeNull(); // the kept price
+    expect((await issue()).items[0].unitPrice).toBe(12);
+  });
+
+  it("re-reads the last given price, even as the slowest answer", async () => {
+    lastGiven();
+    await openTwice(() => {
+      history = { "prod-1": { lastPrice: 11, lastUnitsPerBox: 12, lastDay: "2026-02-03" } };
+      late["/orders/price-history"] = 150;
+    });
+    expect((await issue()).items[0].unitPrice).toBe(11);
+  });
+
+  it("starts at today's price for staff who may not set prices, however late that is known", async () => {
+    lastGiven();
+    seedSession("OPERATOR");
+    perms = { groups: ["ORDERS"], priceEditAllowed: false };
+    late["/users/me/permissions"] = 250;
+    renderWithProviders(<NewInvoicePage />);
+    await added();
+    expect((await issue()).items[0].unitPrice).toBe(15);
+  });
+
+  it("adds to a product typed by hand while names load: 5 and 3 make 8", async () => {
+    const other = { ...WIDGET, id: "prod-2", name: "Acme Gadget" };
+    products = { "prod-1": WIDGET, "prod-2": other };
+    mockProducts = [WIDGET];
+    order = named({ lines: [line(), line({ productId: "prod-2", unitLabel: "Carton" })] });
+    let open = () => {};
+    gates["/products/prod-2/units"] = new Promise<void>((r) => (open = r));
+    renderWithProviders(<NewInvoicePage />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/products/prod-2/units"));
+    const user = userEvent.setup();
+    for (let i = 0; i < 5; i++) {
+      await user.type(screen.getByPlaceholderText(/scan barcode/i), "Acme");
+      await user.click(await screen.findByRole("option", { name: /Acme Widget/ }));
+    }
+    await act(async () => open());
+    await added();
+    const body = await issue();
+    expect(body.items).toEqual([expect.objectContaining({ productId: "prod-1", boxes: 8 })]);
+  });
+
+  it("says it is getting the earlier sale's lines until they are in", async () => {
+    let open = () => {};
+    gates["/customers/cust-1/order-suggestions?orderId=o9"] = new Promise<void>((r) => (open = r));
+    renderWithProviders(<NewInvoicePage />);
+    expect(await screen.findByText("Loading the earlier sale's lines…")).toBeInTheDocument();
+    await act(async () => open());
+    await added();
+    expect(screen.queryByText(/earlier sale's lines/)).toBeNull();
   });
 
   const CANT_SELL = "That customer can't be sold to here. Pick another customer.";
@@ -415,6 +514,6 @@ describe("New invoice from Sell again (W-2605)", () => {
     view.rerender({ id: "cust-2" });
     await act(() => new Promise((r) => setTimeout(r, 300)));
     expect(add).not.toHaveBeenCalled();
-    expect(titles().filter((t) => /^Added/.test(String(t)))).toEqual([]);
+    expect(view.result.current).toBeNull(); // nothing said for the first customer
   });
 });
