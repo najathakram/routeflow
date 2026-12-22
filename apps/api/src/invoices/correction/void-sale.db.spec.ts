@@ -1661,5 +1661,27 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       });
       expect(billed.map((b) => Number(b.qty))).toEqual([1]);
       expect(await chargeDelivered(charge)).toBe(1);
+      // the same lines sold new: the same money, the same stock taken
+      const [again, ...extra] = await h.prisma.invoice.findMany({
+        where: { orderId: s.order.id, status: { not: "VOID" } },
+      });
+      const afterReopened = await onHand(s.pA.id);
+      const fresh: any = await h.tenantCtx.run(s.tenantId, () =>
+        h.orders.createSale(
+          {
+            customerId: s.customerId,
+            items: [
+              { productId: s.pA.id, qty: 10 },
+              { name: "Delivery", unitPrice: 15, qty: 1 },
+            ],
+            deliveredNow: true,
+          },
+          s.principal,
+        ),
+      );
+      const sold = await h.prisma.invoice.findUniqueOrThrow({ where: { id: fresh.id } });
+      expect(extra).toEqual([]);
+      expect([Number(again.total), Number(sold.total)]).toEqual([65, 65]);
+      expect([100 - afterReopened, afterReopened - (await onHand(s.pA.id))]).toEqual([10, 10]);
     }, 120_000);
 });
