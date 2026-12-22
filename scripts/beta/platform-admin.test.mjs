@@ -121,7 +121,10 @@ test("an /admin target without the persona is refused, naming the row", () => {
     { path: "/dashboard", steps: [{ goto: "/admin/plans" }] },
   ]) {
     const rows = [{ name: "bo", ...extra }];
-    assert.throws(() => validateRows(rows, {}), /row bo: \/admin.* needs "login": "platformAdmin"/);
+    assert.throws(
+      () => validateRows(rows, {}),
+      /row bo: \S*\/admin\S* needs "login": "platformAdmin"/,
+    );
     assert.equal(validateBody(body(rows), {}).ok, false);
   }
 });
