@@ -470,8 +470,9 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
     ]);
   }, 60_000);
 
-  it("W-2663 9. pieces the driver counted as not handed over never come before another sale", async () => {
-    const s = await named("prefer-short");
+  /** The opened order: 12 ordered, the driver counted 8 delivered, 8 billed at $8. */
+  const shortSale = async (label: string) => {
+    const s = await named(label);
     const orderItemId = await wentOut(s.orderB, 8);
     await prisma.orderItem.update({ where: { id: orderItemId }, data: { qty: 12 } });
     await prisma.deliveryMutation.create({
@@ -491,13 +492,39 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
       data: { subtotal: 64, total: 64 },
     });
     await prisma.invoicePayment.updateMany({ where: bill, data: { amount: 64 } });
-    const r = await capture(s, 10, { orderId: s.orderB, preferOrderId: s.orderB });
-    expect(await taken(r.id)).toEqual(
-      [
-        [s.orderA, 2, 20],
-        [s.orderB, 8, 64],
-      ].sort(([a], [b]) => String(a).localeCompare(String(b))),
+    return s;
+  };
+  const quoted = async (s: Awaited<ReturnType<typeof shortSale>>, pieces: number) =>
+    inTenant(s, () =>
+      inline.quoteService.quote(
+        {
+          customerId: s.customerId,
+          items: [{ productId: s.productId, qty: 1, boxes: 0, pieces }],
+          preferOrderId: s.orderB,
+        },
+        staff(s),
+      ),
     );
+
+  it("W-2663 9. pieces the driver counted as not handed over never come before another sale", async () => {
+    const s = await shortSale("prefer-short");
+    expect((await quoted(s, 10)).subtotal).toBe(84);
+    const r = await capture(s, 10, { orderId: s.orderB, preferOrderId: s.orderB });
+    expect(await taken(r.id)).toEqual([
+      [s.orderB, 8, 64],
+      [s.orderA, 2, 20],
+    ]);
+  }, 60_000);
+
+  it("W-2663 10. past both bills, the pieces never handed over come last at $0.00", async () => {
+    const s = await shortSale("prefer-short-20");
+    expect((await quoted(s, 20)).subtotal).toBe(164);
+    const r = await capture(s, 20, { orderId: s.orderB, preferOrderId: s.orderB });
+    expect(await taken(r.id)).toEqual([
+      [s.orderA, 10, 100],
+      [s.orderB, 8, 64],
+      [s.orderB, 2, 0],
+    ]);
   }, 60_000);
 
   it("W-2663 6. that sale unpaid, a newer one paid: judged on the sale now tied (no cash)", async () => {

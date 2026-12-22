@@ -817,7 +817,7 @@ export class InlineReturnsQuoteService {
             const had = neverBilledTaken.find(
               (n) => n.sourceOrderId === orderId && n.overDelivery === overDelivery,
             );
-            if (had) had.pieces += t;
+            if (had) had.pieces = Math.round((had.pieces + t) * 1000) / 1000;
             else neverBilledTaken.push({ sourceOrderId: orderId, pieces: t, overDelivery });
             left -= t;
           }
