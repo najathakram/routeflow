@@ -328,6 +328,11 @@ describeDb(
         await save(s, { items: screen(s, { qty: 12 }) });
         expect(Number((await read(s))!.total)).toBe(120);
       });
+      it("REG-B1626: 2 of 10 credited: quantity to 8 is 409 CREDIT, nothing written", async () => {
+        const s = await paidInvoice("credit-lowered", { status: "PARTIAL", paid: 5 });
+        await creditNote(s, 20, [{ invoiceItemId: s.rows[0].id, qty: 2, amount: 20 }]);
+        await refusedUntouched(s, { items: screen(s, { qty: 8 }) }, refused("CREDIT"));
+      });
       it("credit note cites the line for 30.00 with no quantity; unit price 10.00 to 2.00", async () => {
         const s = await paidInvoice("credit-amount", { status: "PARTIAL", paid: 10 });
         await creditNote(s, 30, [{ invoiceItemId: s.rows[0].id, amount: 30 }]); // amount-only: qty stays 0

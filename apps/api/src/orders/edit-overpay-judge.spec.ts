@@ -389,6 +389,57 @@ describe("assertEditCannotOverpay", () => {
       cutThirty();
       await expect(edit(held, "OPERATOR", true)).resolves.toBe(false);
     });
+
+    it("REG-B1626 guard: a short delivery on that line keeps today's answer", async () => {
+      seedDelivered();
+      creditNote([{ invoiceItemId: "ii-1", qty: 2, amount: 2 }]);
+      const held = heldBefore();
+      setLine(88); // 90 -> 88 with 2 credited: still above the credit
+      await expect(edit(held, "DRIVER", true)).resolves.toBe(false);
+      db.invoices[0].status = "DRAFT";
+      await expect(edit(held, "CUSTOMER", false)).resolves.toBe(false);
+    });
+
+    it("REG-B1626: a staff cut of a credited line is 409 whatever stays above the credit; a raise passes", async () => {
+      seedDelivered();
+      creditNote([{ invoiceItemId: "ii-1", qty: 2, amount: 2 }]);
+      const held = heldBefore();
+      setLine(88);
+      await expect(edit(held, "TENANT_ADMIN", true)).rejects.toMatchObject({
+        response: expect.objectContaining({
+          code: "ORDER_EDIT_BELOW_CREDIT",
+          invoiceItemId: "ii-1",
+          by: "lowered",
+          next: { qty: 88, subtotal: 88 },
+        }),
+      });
+      expect(db.invoiceUpdateCalls).toHaveLength(0);
+      setLine(92);
+      await expect(edit(held, "OPERATOR", true)).resolves.toBe(false);
+    });
+
+    it("REG-B1626: an amount-only cut (price lowered) of the credited line is 409 for staff", async () => {
+      seedDelivered();
+      creditNote([{ invoiceItemId: "ii-1", qty: 2, amount: 2 }]);
+      const held = heldBefore();
+      Object.assign(db.line("oi-1"), { unitPrice: 0.5, subtotal: 45 });
+      Object.assign(db.orders.get("ord-1")!, { subtotal: 45, total: 55 });
+      await expect(edit(held, "OPERATOR", true)).rejects.toMatchObject({
+        response: expect.objectContaining({ code: "ORDER_EDIT_BELOW_CREDIT", by: "lowered" }),
+      });
+    });
+
+    it("REG-B1626: a live return (no credit memo) holds the line against a staff cut, in pieces", async () => {
+      seedDelivered();
+      (prisma as any).returnItem.findMany.mockResolvedValue([
+        { sourceInvoiceItemId: "ii-1", qty: 2 },
+      ]);
+      const held = heldBefore();
+      setLine(89); // one piece off a line of 90
+      await expect(edit(held, "OPERATOR", true)).rejects.toMatchObject({
+        response: expect.objectContaining({ code: "ORDER_EDIT_BELOW_CREDIT", by: "lowered" }),
+      });
+    });
   });
 });
 

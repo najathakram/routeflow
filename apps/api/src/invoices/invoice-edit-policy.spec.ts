@@ -607,6 +607,47 @@ describe("REG-B1536: the DRAFT branch refuses a cut below credit, never an incre
   });
 });
 
+describe("REG-B1626: a staff edit never lowers a credited line", () => {
+  const stored = [
+    { id: "l1", qty: 10, subtotal: 100 },
+    { id: "l2", qty: 5, subtotal: 50 },
+  ];
+  const credited = {
+    creditByLine: { l1: { qty: 2, amount: 20, items: 1 } },
+    uncitedCredit: false,
+  };
+  const draft = (next: Parameters<typeof cutsOf>[1]) =>
+    invoiceEditDecision(base({ status: InvoiceStatus.DRAFT, ...credited }), {
+      money: true,
+      lineChanges: cutsOf(stored, next),
+    }).blocked?.reason ?? null;
+
+  it("a line of 10 with 2 credited can't be cut to 8", () => {
+    expect(draft({ l1: { qty: 8, subtotal: 80 } })).toBe("CREDIT");
+  });
+
+  it("an amount-only cut of the credited line refuses; a raise and a cut of another line pass", () => {
+    expect(draft({ l1: { qty: 10, subtotal: 90 } })).toBe("CREDIT");
+    expect(draft({ l1: { qty: 12, subtotal: 120 } })).toBeNull();
+    expect(draft({ l2: { qty: 1, subtotal: 10 } })).toBeNull();
+  });
+
+  it("an issued invoice's staff cut of a credited line refuses (the verdict hands in the cuts)", () => {
+    const lineChanges = { l1: { qty: 8, subtotal: 80 }, l2: { qty: 5, subtotal: 50 } };
+    const d = invoiceEditDecision(
+      base({ status: InvoiceStatus.PARTIAL, correctIssued: true, ...credited }),
+      { money: true, lineChanges, cuts: cutsOf(stored, lineChanges) },
+    );
+    expect(d.blocked).toMatchObject({ reason: "CREDIT" });
+  });
+
+  it("the judge's two floors: a staff cut refuses, a delivery keeps the credited quantity", () => {
+    const change = { money: true, lineChanges: { l1: { qty: 8, subtotal: 80 } } };
+    expect(creditRefusalOf(credited, change, true)).toEqual({ lineId: "l1", by: "lowered" });
+    expect(creditRefusalOf(credited, change, false)).toBeNull();
+  });
+});
+
 describe("REG-B1593: the sale profile (R3)", () => {
   const sale = (over: Partial<InvoiceEditInputs> = {}) =>
     base({ orderId: "o1", saleEdit: true, ...over });
