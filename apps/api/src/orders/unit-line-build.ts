@@ -317,7 +317,7 @@ export interface UnitLineData {
   overriddenBy?: string;
   promoFreeUnits: null;
   subtotal: number;
-  notes: string | undefined;
+  notes: string | null | undefined;
   trackedCategoryId: string | null;
   trackedSubcategoryId: string | null;
   categoryTaxAmount: number;
@@ -583,7 +583,7 @@ export function buildUnitLine(input: {
       ...(stamp ?? {}),
       promoFreeUnits: null,
       subtotal,
-      notes: item.itemNote || item.notes || undefined,
+      notes: item.itemNote || item.notes, // null empties it, as on a plain line
       trackedCategoryId: product.trackedCategoryId ?? null,
       trackedSubcategoryId: product.trackedSubcategoryId ?? null,
       categoryTaxAmount: categoryTax.amount,

@@ -111,6 +111,7 @@
 - `apps/web/lib/edit-reverts-sent.ts`: `EDIT_REVERTS_SENT_TITLE`, `EDIT_REVERTS_SENT_CONFIRM`, `editRevertsSentCopy(numbers)`
 - `apps/web/lib/email-change-copy.ts`: `EMAIL_CHANGE_PENDING_COPY`, `EMAIL_CHANGE_SENT_COPY`, `EMAIL_CHANGE_REFUSAL_COPY`, `emailEditRefusalCopy(error)`, `emailChangeRefusalCopy(code)`
 - `apps/web/lib/email-receipt.ts`: `RECEIPT_EMAIL_COPY`, `isValidReceiptEmail(raw)`, `receiptEmailPrefill(customer)`, `type ReceiptEmailFailure`, `isFinalReceiptEmailPhase(phase)`, `receiptEmailFailureOf(err)`
+- `apps/web/lib/entry-from.ts`: `useTrackEntry()`, `useCameFrom()`
 - `apps/web/lib/estimate-tax-basis.ts`: `{estimateTaxBasisNotice, EstimateTaxBasis} from @routeflow/types/estimate-tax-basis`
 - `apps/web/lib/export.ts`: `downloadCsvBlob(filename, blob)`, `csvFilename(prefix, from?, to?)`, `downloadCsv(filename, headers, rows)`, `csvDate(d?)`
 - `apps/web/lib/family-conflicts.ts`: `type FamilyField`, `interface FamilyCellConflict`, `type FamilyConflicts`, `familyCellKey(row, field)`, `getFamilyConflicts(err)`
@@ -191,6 +192,7 @@
 - `apps/web/lib/order-preview-totals.ts`: `interface OrderPreviewTotalsSource`, `interface OrderPreviewRow`, `orderPreviewTotalsRows(o)`
 - `apps/web/lib/order-status-label.ts`: `{FULFILMENT_METHODS}`, `orderStatusText(status, method, normal)`
 - `apps/web/lib/order-tax-label.ts`: `orderTaxLabel(order, invoices, configuredPercent)`
+- `apps/web/lib/page-parent.ts`: `type PageParent`, `declaredParentNow()`, `usePageParent(parent)`, `useDeclaredParent()`
 - `apps/web/lib/page-title-context.tsx`: `PageTitleProvider({…})`, `usePageTitle()`, `PageTitleHeading()`
 - `apps/web/lib/parse-products-csv.ts`: `UNCLOSED_QUOTE_PRICE`, `splitCsvChecked(text)`, `splitCsv(text)`, `parseProductsCsv(text)`
 - `apps/web/lib/password-policy.ts`: `interface PasswordRule`, `PASSWORD_RULES`, `missingRules(password)`, `missingMessage(missing)`, `newPasswordSchema`, `PASSWORD_ERROR_FALLBACK`, `passwordErrorMessage(err, newPassword?, fallback)`

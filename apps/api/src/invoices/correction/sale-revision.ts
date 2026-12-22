@@ -3,6 +3,7 @@ import { MovementType } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { roundMoney } from "@routeflow/pricing";
 import type { InvoiceRevisionSource } from "@routeflow/types";
+import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { orderStockReference } from "../../orders/order-stock";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 import { confirmedBalance } from "../invoice-balance-classify";
@@ -12,6 +13,7 @@ import {
   paymentCountsOf,
   readCorrectIssued,
 } from "../invoice-edit-policy";
+import { auditTermsChanged } from "../invoice-terms-edit";
 import { assertInvoiceCurrent, invoiceEditRefusal } from "../locked-invoice-edit";
 
 /**
@@ -27,11 +29,20 @@ export interface SaleRevisionInput {
   reason: string | null;
   /** IF-1S PR 8: the other invoices of the sale's sibling group, each with the token the translator read. */
   siblings?: ReadonlyArray<{ invoiceId: string; expectedUpdatedAt: string }>;
+  /** W-2580: the invoice's own details saved with the lines (sale-header-edit.ts); null or absent: none changed. */
+  header?: SaleHeader | null;
   /**
    * IF-1S.4 PR 4a: the "What changes" preview. The engine runs the whole edit and the restatement, then throws
    * `SaleEditDryRun` (the transaction rolls back); only `previewSaleEdit` sets it.
    */
   dryRun?: boolean;
+}
+
+/** W-2580: the changed detail columns, the payment terms they leave (null: unchanged) and who saved them. */
+export interface SaleHeader {
+  data: Record<string, any>;
+  terms: { label: string | null; dueDate: Date | null } | null;
+  actor?: JwtPayload;
 }
 
 /** What the restated invoice and the stock rows read, in the edit transaction, just before a dry run rolls back. */
@@ -93,12 +104,15 @@ export interface SaleRevision {
    * B1593 (R3): before `invoiceId`'s rows are rewritten, in the edit transaction under the billing lock: the sale profile of
    * the edit decision on the stored status and payments with the tenant's `invoices.correctIssued`, ZERO_TOTAL on the planned
    * total, then the filed month (the invoice door's own check). A refusal rolls the whole edit back. Nothing for any other invoice.
+   * W-2580: once allowed, a change of payment terms in this save writes its audit row here, in the same transaction.
    */
   assertEditable(
     db: any,
     invoice: { id: string; status: unknown; payments?: ReadonlyArray<{ status?: unknown }> },
     plannedTotal: number,
   ): Promise<void>;
+  /** W-2580: the detail columns to write with `invoiceId`'s restatement (undefined for any other invoice, a sibling too). */
+  headerOf(invoiceId: string): Record<string, any> | undefined;
   /**
    * The extra meta for the `invoice.revised` row of `invoiceId` (undefined for any other invoice). The row's before and
    * after are `writeRevised`'s full revision figures (IF-2b), so the extra carries none.
@@ -192,7 +206,10 @@ export function saleRevisionOf(
       );
       if (d.blocked) throw invoiceEditRefusal(d.blocked);
       await assertSalesNotLockedForEdit(db, { tenantId, invoiceId: invoice.id });
+      const { terms = null, actor } = input.header ?? {};
+      await auditTermsChanged(db, tenantId, invoice, terms, actor); // its status is on the `invoice.revised` row
     },
+    headerOf: (invoiceId) => (invoiceId === input.invoiceId ? input.header?.data : undefined),
     auditExtra(invoiceId) {
       // IF-1S PR 8: a sibling restated by an edit made on another invoice of the same sale names that invoice.
       if (input.siblings?.some((s) => s.invoiceId === invoiceId))

@@ -6,12 +6,13 @@ import {
   Optional,
 } from "@nestjs/common"; // discount-source: exempt (maps an already-loaded invoice line to an order edit; reads no mode)
 import { roundMoney } from "@routeflow/pricing";
-import type { OrderEditInvoiceOutOfStep, ShippedCut } from "@routeflow/types";
+import type { ExcessHold, OrderEditInvoiceOutOfStep, ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
+import { requestsUnit } from "../../orders/unit-line-build";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.dto";
@@ -23,7 +24,7 @@ import {
   assertModeUnderLock,
   invoiceEditRefusal,
 } from "../locked-invoice-edit";
-import { uncarriedFigures } from "../order-carriable";
+import { sentPieces, uncarriedFigures } from "../order-carriable";
 import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
@@ -31,8 +32,16 @@ import {
   SaleEditDryRun,
   type SaleEditDryRunFigures,
   type SaleEditPort,
+  type SaleHeader,
   type SaleRevisionInput,
 } from "./sale-revision";
+import {
+  refusedWords,
+  saleHeaderOf,
+  saveSaleHeader,
+  storedFigures,
+  type SaleHeaderPrisma,
+} from "./sale-header-edit";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 
 /**
@@ -49,6 +58,7 @@ import { API_ERROR_CODES } from "../../common/api-error-codes";
 const EPS = 0.0005;
 const num = (v: unknown) => Number(v ?? 0);
 const money = (v: unknown) => roundMoney(num(v));
+const text = (v: string | null | undefined) => (v ?? "").trim();
 
 type StoredRow = {
   id: string;
@@ -62,13 +72,28 @@ type StoredRow = {
   taxRate?: unknown;
   promoFreeUnits?: number | null;
   unitLabel?: string | null;
+  unitsPerBox?: number | null;
   description?: string | null;
+  notes?: string | null;
 };
-type SaleLine = { id: string; productId?: string | null; qty?: unknown; deliveredQty?: unknown };
+type SaleLine = {
+  id: string;
+  productId?: string | null;
+  qty?: unknown;
+  deliveredQty?: unknown;
+  unitLabel?: string | null;
+  notes?: string | null;
+};
 type EditItem = NonNullable<UpdateInvoiceDto["items"]>[number];
-type Entry = Partial<UpdateOrderItemsDto["items"][number]> & Record<string, unknown>;
+type OrderEntry = Omit<Partial<UpdateOrderItemsDto["items"][number]>, "notes">;
+type Entry = OrderEntry & { notes?: string | null } & Record<string, unknown>;
 
 const lineRefused = (message: string) => new BadRequestException(message);
+
+/** W-2580: a line sent by its own unit name counts that unit; pieces, a split or part of a unit beside it is a guess. */
+const isUnclearUnit = (it: EditItem) =>
+  requestsUnit(it) &&
+  (!Number.isInteger(num(it.qty)) || num(it.qty) <= 0 || num(it.boxes) > 0 || num(it.pieces) > 0);
 
 /** A figure the order line cannot carry (line discount, tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null): void {
@@ -77,19 +102,44 @@ function assertCarriable(it: EditItem, row: StoredRow | null): void {
     throw lineRefused(
       `On this sale a line's ${changed.join(", ")} can't change from the invoice. Change the quantity or the price.`,
     );
+  if (isUnclearUnit(it))
+    throw lineRefused(
+      `A line sold by the ${it.unitLabel} takes a whole number of ${it.unitLabel} units, with no boxes or pieces.`,
+    );
 }
 
-const figures = (it: EditItem): Entry => ({
+/**
+ * A line sent by its unit name goes to the order engine the same way: the name and the count, never a split. W-2581: the
+ * typed reason goes with a new price only (beside an unchanged one the stored reason and its author stay).
+ */
+const figures = (it: EditItem, row?: StoredRow): Entry => ({
   qty: num(it.qty),
   unitPrice: money(it.unitPrice),
-  ...(it.boxes != null ? { boxes: it.boxes } : {}),
-  ...(it.pieces != null ? { pieces: it.pieces } : {}),
+  ...(text(it.overrideReason) && money(it.unitPrice) !== money(row?.unitPrice)
+    ? { overrideReason: text(it.overrideReason) }
+    : {}),
+  ...(requestsUnit(it)
+    ? { unitLabel: it.unitLabel }
+    : {
+        ...(it.boxes != null ? { boxes: it.boxes } : {}),
+        ...(it.pieces != null ? { pieces: it.pieces } : {}),
+      }),
 });
 
 function added(it: EditItem): Entry {
   if (!it.productId) throw lineRefused("A line added to a sale needs a product.");
   assertCarriable(it, null);
-  return { productId: it.productId, ...figures(it) };
+  return { productId: it.productId, ...figures(it), notes: text(it.notes) || undefined };
+}
+
+/**
+ * W-2581: the line's own note, when this save changes it (left out: emptied, as on every invoice edit) or when only the
+ * invoice line holds it, since the restatement copies every note from the order line.
+ */
+function noteEdit(it: EditItem, row: StoredRow, line: SaleLine): Entry | null {
+  const note = text(it.notes);
+  if (note === text(row.notes) && (!note || note === text(line.notes))) return null;
+  return { notes: note || null };
 }
 
 /**
@@ -108,13 +158,31 @@ export const isShippedLine = (line: Pick<SaleLine, "deliveredQty">) => {
   return needsShippedAnswer(d, d, 0);
 };
 
-/** A removed sale line. Shipped: KEPT keeps it live at 0 (no stock row), CAME_BACK zeroes its delivered figure; no answer, no mark (409). */
+/** W-2581: the save's and the preview's one reading of the lines' own answers. */
+function shippedAnswersOf(dto: UpdateInvoiceDto): Map<string, ShippedLineAnswer> {
+  const sent = dto.shippedLines ?? [];
+  const answers = new Map(sent.map((a) => [a.orderItemId, a.answer]));
+  if (answers.size < sent.length) throw lineRefused("A shipped line is answered more than once.");
+  return answers;
+}
+
+/**
+ * A removed sale line. Shipped: KEPT keeps it live at 0 (no stock row), CAME_BACK zeroes its delivered figure; no answer, no
+ * mark (409). W-2581: pieces an earlier edit kept (delivered above the billed quantity) stay with the customer, so CAME_BACK
+ * is then a cut to 0 that returns only what was still billed.
+ */
 function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>): Entry {
   const entry: Entry = { id: line.id, action: "CANCEL" };
   if (isShippedLine(line)) {
     const answer = answers.get(line.id);
-    if (answer === "KEPT") entry.billOnly = true;
-    else if (answer === "CAME_BACK") entry.deliveredTo = 0;
+    // W-2581: a kept unit line is named, or the unit writer refuses the take-off (UNIT_AWARE_LINE)
+    if (answer === "KEPT")
+      return { ...entry, billOnly: true, unitLabel: line.unitLabel ?? undefined };
+    if (answer === "CAME_BACK") {
+      if (num(line.deliveredQty) > num(line.qty) + EPS)
+        return { id: line.id, qty: 0, unitLabel: line.unitLabel, correctDelivered: true };
+      entry.deliveredTo = 0;
+    }
   }
   return entry;
 }
@@ -132,10 +200,10 @@ function changedLine(
   line: SaleLine,
   answers: ReadonlyMap<string, ShippedLineAnswer>,
 ): Entry {
-  const entry: Entry = { id: line.id, ...figures(it) };
+  const entry: Entry = { id: line.id, ...figures(it, row) };
   const delivered = num(line.deliveredQty);
   if (delivered <= EPS) return entry;
-  const next = num(it.qty);
+  const next = sentPieces(it, row);
   if (next > delivered + EPS) entry.correctDelivered = true;
   else if (needsShippedAnswer(delivered, num(row.qty), next)) {
     const answer = answers.get(line.id);
@@ -146,10 +214,20 @@ function changedLine(
 }
 
 const sameFigures = (it: EditItem, row: StoredRow) =>
-  Math.abs(num(it.qty) - num(row.qty)) <= EPS &&
+  Math.abs(sentPieces(it, row) - num(row.qty)) <= EPS &&
   money(it.unitPrice) === money(row.unitPrice) &&
-  (it.boxes == null || it.boxes === row.boxes) &&
-  (it.pieces == null || it.pieces === row.pieces);
+  (requestsUnit(it)
+    ? it.unitLabel!.trim() === row.unitLabel?.trim()
+    : (it.boxes == null || it.boxes === row.boxes) &&
+      (it.pieces == null || it.pieces === row.pieces));
+
+/** W-2580: a line sent back as stored. One that changes only its words or its note is not: it is judged as a line edit. */
+const sameLine = (it: EditItem, row: StoredRow) =>
+  (!it.productId || it.productId === row.productId) &&
+  uncarriedFigures(it, row).length === 0 &&
+  !isUnclearUnit(it) &&
+  text(it.notes) === text(row.notes) &&
+  sameFigures(it, row);
 
 /**
  * The pure translation: the invoice's stored rows and the PATCH lines become the order entries, keyed by the sale's line
@@ -177,7 +255,7 @@ export function toOrderEdit(
     seen.add(row.id);
     const line = lineOfRow(row);
     if (!line) {
-      if (!sameFigures(it, row))
+      if (!sameLine(it, row))
         throw lineRefused("This line is not part of the sale and can't change here.");
       continue;
     }
@@ -186,7 +264,9 @@ export function toOrderEdit(
       entries.push(removed(line, answers), added(it));
       continue;
     }
-    if (!sameFigures(it, row)) entries.push(changedLine(it, row, line, answers));
+    const note = noteEdit(it, row, line);
+    if (!sameFigures(it, row)) entries.push({ ...changedLine(it, row, line, answers), ...note });
+    else if (note) entries.push({ id: line.id, ...note });
   }
   for (const row of stored) {
     const line = seen.has(row.id) ? undefined : lineOfRow(row);
@@ -195,42 +275,38 @@ export function toOrderEdit(
   return entries;
 }
 
-/** A header figure that rides with line changes must equal the stored one: header edits are the amended IF-2's. */
-export function headerChanges(inv: Record<string, any>, dto: UpdateInvoiceDto): string[] {
-  const d = dto as Record<string, any>;
-  const out: string[] = [];
-  for (const k of ["discount", "shippingFee"])
-    if (d[k] != null && money(d[k]) !== money(inv[k])) out.push(k);
-  if (d.depositPercent !== undefined && num(d.depositPercent) !== num(inv.depositPercent))
-    out.push("depositPercent");
-  const day = (v: unknown) => (v ? new Date(v as string).toISOString().slice(0, 10) : null);
-  for (const k of ["issueDate", "dueDate", "depositDueDate"])
-    if (d[k] !== undefined && day(d[k]) !== day(inv[k])) out.push(k);
-  const text = (v: string | null | undefined) => (v ?? "").trim();
-  for (const k of ["notes", "terms", "paymentTermsLabel", "referenceNumber", "subject"])
-    if (d[k] !== undefined && text(d[k]) !== text(inv[k])) out.push(k);
-  if (d.customerId !== undefined && d.customerId !== inv.customerId) out.push("customerId");
-  return out;
-}
+/** W-2580: the save leaves every line as stored (or sends none), so it is about the invoice's own details alone. */
+const sameLines = (stored: readonly StoredRow[], items: readonly EditItem[]) =>
+  items.length === stored.length &&
+  items.every((it) => {
+    const row = stored.find((r) => r.id === it.id);
+    return !!row && sameLine(it, row);
+  });
 
 export interface SaleEditDeps {
-  prisma: Pick<PrismaService, "forTenant" | "getTenantId">;
+  prisma: Pick<PrismaService, "forTenant"> & SaleHeaderPrisma;
   featureConfig: InvoiceLedConfig;
   orders: Pick<OrdersService, "updateOrderItems">;
   invoices: Pick<InvoicesService, "findOne">;
 }
 
 /** What the sale-edit checks read: the order, the sale's live invoices, its lines and the invoice's stored rows. */
-interface SaleEditReads {
+interface SaleLineReads {
   orderId: string;
   live: Awaited<ReturnType<typeof liveInvoicesOfSale>>;
   lines: SaleLine[];
   stored: StoredRow[];
 }
 
+/** W-2580: the invoice's own details this save changes (null: none), and the line edit (null: every line is as stored). */
+interface SaleEditReads {
+  header: SaleHeader | null;
+  lineEdit: SaleLineReads | null;
+}
+
 /**
  * The translator's checks and reads, shared by the save and the preview (one body: the preview is a dry run of the save).
- * `null`: not a sale correction (no order, no lines, switch off): today's answer. `preview` skips only the two token
+ * `null`: not a sale correction (no order, a draft, switch off): today's answer. `preview` skips only the two token
  * checks (the preview is advisory; the save re-judges the token under the invoice lock).
  */
 async function readSaleEdit(
@@ -240,7 +316,6 @@ async function readSaleEdit(
   actor: JwtPayload | undefined,
   preview: boolean,
 ): Promise<SaleEditReads | null> {
-  if (!dto.items) return null; // header-only
   const tenantId = deps.prisma.getTenantId();
   // order-less, a draft, or the switch off: today's answer (409 ORDER_LINKED for an issued sale invoice)
   if (!(await isSaleEdit(deps.featureConfig, tenantId, inv))) return null;
@@ -262,13 +337,15 @@ async function readSaleEdit(
     assertModeUnderLock(inv, "ISSUED", dto.expectedUpdatedAt); // no token: 409 INVOICE_STALE before any write
     assertInvoiceCurrent(inv, dto.expectedUpdatedAt); // early answer; the engine re-checks it under the invoice lock
   }
-  const header = headerChanges(inv, dto);
-  if (header.length > 0)
-    throw lineRefused(
-      "Save the line changes on their own. Change the invoice's other details in a separate save.",
-    );
+  const refused = refusedWords(inv, dto);
+  if (refused) throw lineRefused(refused);
+  const header = saleHeaderOf(inv, dto, actor);
 
   const db = deps.prisma.forTenant();
+  const stored: StoredRow[] = dto.items
+    ? await db.invoiceItem.findMany({ where: { invoiceId: inv.id } })
+    : [];
+  if (!dto.items || sameLines(stored, dto.items)) return { header, lineEdit: null };
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
   assertNoWrittenOffSibling(live); // plan-w1504: a written-off sibling closes the whole sale
@@ -283,10 +360,16 @@ async function readSaleEdit(
 
   const lines: SaleLine[] = await db.orderItem.findMany({
     where: { orderId },
-    select: { id: true, productId: true, qty: true, deliveredQty: true },
+    select: {
+      id: true,
+      productId: true,
+      qty: true,
+      deliveredQty: true,
+      unitLabel: true,
+      notes: true,
+    },
   });
-  const stored: StoredRow[] = await db.invoiceItem.findMany({ where: { invoiceId: inv.id } });
-  return { orderId, live, lines, stored };
+  return { header, lineEdit: { orderId, live, lines, stored } };
 }
 
 /**
@@ -309,7 +392,7 @@ function editOrderOfSale(
   );
 }
 
-/** `null`: not a sale correction (no order, no lines, switch off, or nothing on the lines changed): today's answer. */
+/** `null`: not a sale correction (no order, a draft, switch off, or only a fee line left out): today's answer. */
 export async function translateInvoiceEdit(
   deps: SaleEditDeps,
   inv: Record<string, any>,
@@ -318,15 +401,21 @@ export async function translateInvoiceEdit(
 ): Promise<unknown> {
   const reads = await readSaleEdit(deps, inv, dto, actor, false);
   if (!reads) return null;
-  const { orderId, live, lines, stored } = reads;
-  const answers = new Map((dto.shippedLines ?? []).map((a) => [a.orderItemId, a.answer]));
-  const items = toOrderEdit(stored, lines, dto.items!, answers);
-  if (items.length === 0) return null; // nothing on the lines changed: today's answer
+  const { header, lineEdit } = reads;
+  if (!lineEdit) {
+    const { expectedUpdatedAt } = dto;
+    if (header) await saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt });
+    return deps.invoices.findOne(inv.id, actor); // nothing changed: nothing written, the invoice as it is
+  }
+  const { orderId, live, lines, stored } = lineEdit;
+  const items = toOrderEdit(stored, lines, dto.items!, shippedAnswersOf(dto));
+  if (items.length === 0) return null; // only a fee line was left out: today's answer
   const edited: OrderEditInvoiceOutOfStep = await editOrderOfSale(deps, orderId, items, actor, {
     invoiceId: inv.id,
     expectedUpdatedAt: dto.expectedUpdatedAt!,
     reason: dto.revisionReason?.trim() || null,
     siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
+    header, // W-2580: the invoice's own details, written by the same restatement
   });
   const invoice = await deps.invoices.findOne(inv.id, actor);
   const restated = edited?.invoicesRestated; // W-2591: the save's answer names the credit it moved, as the order edit's does
@@ -352,7 +441,7 @@ export function shippedCutsOf(
     if (!line || delivered <= EPS) continue;
     const it = itemById.get(row.id);
     const gone = !it || (!!it.productId && it.productId !== row.productId);
-    const qtyAfter = gone ? 0 : num(it.qty);
+    const qtyAfter = gone ? 0 : sentPieces(it, row);
     if (!needsShippedAnswer(delivered, num(row.qty), qtyAfter)) continue;
     cuts.push({
       orderItemId: line.id,
@@ -369,6 +458,9 @@ export function shippedCutsOf(
 export interface SaleAnswerRun {
   figures: SaleEditDryRunFigures | null;
   wouldRefuse: string | null;
+  /** W-2581: the refusal's own details, when the save's body carries them. */
+  heldBy?: ExcessHold;
+  reason?: string;
   retryable: boolean;
 }
 export interface SalePreview {
@@ -383,12 +475,37 @@ const TRANSIENT_CODES: ReadonlySet<string> = new Set([
   "INVOICE_BUSY",
 ]);
 
+/** One edit run as a dry run: its figures, the refusal the save would give, or "ask again". Not rolled back is a bug: throws. */
+async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
+  try {
+    await edit();
+  } catch (e) {
+    if (e instanceof SaleEditDryRun)
+      return { figures: e.figures, wouldRefuse: null, retryable: false };
+    type RefusalBody = { code?: string; heldBy?: ExcessHold; reason?: string };
+    const body = e instanceof HttpException ? (e.getResponse() as RefusalBody) : null;
+    const code = body?.code;
+    if (!code) throw e;
+    if (TRANSIENT_CODES.has(code) || (e as HttpException).getStatus() === 503)
+      return { figures: null, wouldRefuse: null, retryable: true };
+    const { heldBy, reason } = body;
+    return {
+      figures: null,
+      wouldRefuse: code,
+      ...(heldBy ? { heldBy } : {}),
+      ...(reason ? { reason } : {}),
+      retryable: false,
+    };
+  }
+  throw new Error("sale edit preview was not rolled back"); // never reached: every dry run is stopped
+}
+
 /**
  * IF-1S.4 PR 4a: the read-only "What changes" answer of an invoice-led sale edit. It runs the order edit the save would
- * run, once per answer to a shipped cut (once when nothing shipped is cut), each as a dry run the engine rolls back after
- * restating the invoice (`SaleRevisionInput.dryRun`), so the figures are the order engine's own, never a second planner.
+ * run, once with the lines' own answers when the request sends them (W-2581), else once per answer to a shipped cut (once
+ * when nothing shipped is cut), each as a dry run the engine rolls back after restating the invoice (`SaleRevisionInput.dryRun`), so the figures are the order engine's own, never a second planner.
  * A refusal the save would answer (HttpException with a code) is `wouldRefuse`, not an error. `null`: not a sale edit
- * (switch off, header-only, nothing changed): the caller's answer stands. An edit that is NOT rolled back is a bug and throws.
+ * (switch off, a draft): the caller's answer stands. W-2580: with every line as stored it is the details' own dry run.
  */
 export async function previewSaleEdit(
   deps: SaleEditDeps,
@@ -398,34 +515,39 @@ export async function previewSaleEdit(
 ): Promise<SalePreview | null> {
   const reads = await readSaleEdit(deps, inv, dto, actor, true);
   if (!reads) return null;
-  const { orderId, live, lines, stored } = reads;
+  const { header, lineEdit } = reads;
+  const expectedUpdatedAt = new Date(inv.updatedAt).toISOString();
+  if (!lineEdit) {
+    const only = header
+      ? await dryRunOf(() =>
+          saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt, dryRun: true }),
+        )
+      : { figures: storedFigures(inv), wouldRefuse: null, retryable: false };
+    return { shippedCuts: [], byAnswer: { KEPT: only, CAME_BACK: only } };
+  }
+  const { orderId, live, lines, stored } = lineEdit;
   const shippedCuts = shippedCutsOf(stored, lines, dto.items!);
-  const run = async (answer: ShippedLineAnswer) => {
-    const answers = new Map(shippedCuts.map((c) => [c.orderItemId, answer]));
+  const run = async (answers: ReadonlyMap<string, ShippedLineAnswer>) => {
     const items = toOrderEdit(stored, lines, dto.items!, answers);
     if (items.length === 0) return null;
-    try {
-      await editOrderOfSale(deps, orderId, items, actor, {
+    return dryRunOf(() =>
+      editOrderOfSale(deps, orderId, items, actor, {
         invoiceId: inv.id,
-        expectedUpdatedAt: new Date(inv.updatedAt).toISOString(),
+        expectedUpdatedAt,
         reason: null,
         siblings: siblingTokens(live, inv.id),
+        header,
         dryRun: true,
-      });
-    } catch (e) {
-      if (e instanceof SaleEditDryRun)
-        return { figures: e.figures, wouldRefuse: null, retryable: false };
-      const code = e instanceof HttpException ? (e.getResponse() as { code?: string })?.code : null;
-      if (!code) throw e;
-      if (TRANSIENT_CODES.has(code) || (e as HttpException).getStatus() === 503)
-        return { figures: null, wouldRefuse: null, retryable: true };
-      return { figures: null, wouldRefuse: code, retryable: false };
-    }
-    throw new Error("sale edit preview was not rolled back"); // never reached: the engine stops every dry run
+      }),
+    );
   };
-  const kept = await run("KEPT");
-  if (!kept) return null; // nothing on the lines changed
-  const came = shippedCuts.length > 0 ? ((await run("CAME_BACK")) ?? kept) : kept;
+  const all = (answer: ShippedLineAnswer) =>
+    run(new Map(shippedCuts.map((c) => [c.orderItemId, answer])));
+  const sent = shippedAnswersOf(dto);
+  const kept = await (sent.size > 0 ? run(sent) : all("KEPT"));
+  if (!kept) return null; // only a fee line was left out: the save's own answer
+  const both = shippedCuts.length > 0 && sent.size === 0;
+  const came = both ? ((await all("CAME_BACK")) ?? kept) : kept;
   return { shippedCuts, byAnswer: { KEPT: kept, CAME_BACK: came } };
 }
 
