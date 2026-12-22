@@ -96,8 +96,8 @@ describe("OrdersService.create: an explicit PICKUP needs the till (BO-07)", () =
       permissionsVersion: 1,
     });
 
-  it("an operator denied the till (ORDERS) is refused 403 PERMISSION_DENIED, the guard's own body; nothing is written", async () => {
-    denyOrders(["ORDERS"]);
+  it("an operator denied the till (COUNTER) is refused 403 PERMISSION_DENIED, the guard's own body; nothing is written", async () => {
+    denyOrders(["COUNTER"]);
     const err = await service
       .create(pickup as never, user("OPERATOR"), { skipAutoMerge: true })
       .catch((e) => e);
@@ -105,9 +105,15 @@ describe("OrdersService.create: an explicit PICKUP needs the till (BO-07)", () =
     expect(err.getResponse()).toMatchObject({
       statusCode: 403,
       code: "PERMISSION_DENIED",
-      groups: ["ORDERS"],
+      groups: ["COUNTER"],
     });
     expect(prisma.order.create).not.toHaveBeenCalled();
+  });
+
+  it("an operator denied only ORDERS (Counter held) still creates the PICKUP order (W-2229)", async () => {
+    denyOrders(["ORDERS"]);
+    await service.create(pickup as never, user("OPERATOR"), { skipAutoMerge: true });
+    expect(prisma.order.create.mock.calls[0][0].data.fulfillPath).toBe("PICKUP");
   });
 
   it("control: an operator who holds the till still creates the PICKUP order", async () => {
@@ -123,7 +129,7 @@ describe("OrdersService.create: an explicit PICKUP needs the till (BO-07)", () =
   });
 
   it("control: a denied operator still creates a NON-pickup order (the till is only the PICKUP path)", async () => {
-    denyOrders(["ORDERS"]);
+    denyOrders(["COUNTER"]);
     const { fulfillPath: _omit, ...delivery } = pickup;
     await service.create(delivery as never, user("OPERATOR"), { skipAutoMerge: true });
     expect(prisma.order.create.mock.calls[0][0].data.fulfillPath).toBe("ROUTE");

@@ -223,6 +223,50 @@ describe("W-2627: a saved invoice-first draft", () => {
     expect(await moreItems(user)).not.toContain("Discard draft");
   });
 
+  // W-2672 with W-2627: the server opens the lines AND offers the issue on the same draft
+  const SAVED = { ...DRAFT, editAction: "EDIT_ORDER", linesEditableBeforeDelivery: true };
+
+  it("W-2672: a saved draft offers Edit (the invoice's own page) beside Issue, nothing about an order", () => {
+    mockInvoice = SAVED;
+    mount();
+    expect(issueButton()).toBeInTheDocument();
+    expect(within(bar()).getByRole("link", { name: "Edit" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-1/edit",
+    );
+    expect(screen.queryByText(/edit on order|this invoice follows|update from order/i)).toBeNull();
+  });
+
+  it("W-2672: after a save on Edit, Issue is still offered and sends the saved version", async () => {
+    const after = { ...SAVED, total: "29.00", updatedAt: "2026-09-02T09:00:00.000Z" };
+    mockInvoice = after;
+    mockRefetch.mockResolvedValue({ data: after, isError: false });
+    const { user } = mount();
+    expect(await openConfirm(user)).toHaveTextContent("$29.00");
+    await user.click(confirmIssue());
+    expect(mockPost).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ expectedUpdatedAt: after.updatedAt }),
+    );
+  });
+
+  it("W-2672: an issued one has neither the draft words nor Discard", async () => {
+    mockInvoice = {
+      ...SAVED,
+      status: "SENT",
+      issueSaleOffered: false,
+      linesEditableBeforeDelivery: false,
+      pendingMirror: false,
+      sendLocked: null,
+    };
+    const { user } = mount();
+    expect(issueButton()).toBeNull();
+    expect(screen.queryByTestId("whats-next-banner")?.textContent ?? "").not.toMatch(
+      /issue this invoice/i,
+    );
+    expect(await moreItems(user)).not.toContain("Discard draft");
+  });
+
   it("flag off is today's page", async () => {
     mockInvoice = { ...DRAFT, issueSaleOffered: false };
     const { user } = mount();

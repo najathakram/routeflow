@@ -48,6 +48,9 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import { EstimatesService } from "../estimates/estimates.service";
 import { NumberingService } from "../import/numbering.service";
 import { ReturnsService } from "../returns/returns.service";
+import { InlineReturnsService } from "../returns/inline-returns.service";
+import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
+import { IdempotencyService } from "../common/idempotency.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
@@ -64,6 +67,7 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 const RUN = randomUUID().slice(0, 8);
 let tenantSeq = 0;
 let taxSetting: string | null = null; // the tenant's "settings.taxRate" the order door reads
+let invoiceSwitch = "unset"; // the invoice-first switch the order door reads
 
 /** The 409 a refused call threw, or `resolved` when the call went through (the bug's own wrong value). */
 async function outcome(p: Promise<unknown>): Promise<{ status: number; body: any } | "resolved"> {
@@ -205,7 +209,7 @@ describeDb(
         },
         messaging: { notifyEvent: jest.fn().mockResolvedValue(undefined) },
         oversellReader: { read: async () => false },
-        featureConfig: { getEffectiveMode: async () => "unset" },
+        featureConfig: { getEffectiveMode: async () => invoiceSwitch },
       });
     }, 120_000);
 
@@ -244,6 +248,7 @@ describeDb(
     /** A `qa-b1595-*` tenant with an admin, an Acme buyer and two products at $10. */
     async function tenant() {
       taxSetting = null;
+      invoiceSwitch = "unset";
       tenantSeq += 1;
       const slug = assertTestTenant(`qa-b1595-${RUN}-${tenantSeq}`, "edit-credit-floor.db.spec.ts");
       const tenantId = (await prisma.tenant.create({ data: { slug, name: `b1595 ${slug}` } })).id;
@@ -668,7 +673,7 @@ describeDb(
       120_000,
     );
 
-    it("REG-W2601 short draft: before delivery a lone draft is rebuilt at the order's fee, so a fee cut is still refused", async () => {
+    it("REG-W2601 short draft: before delivery a lone draft is rebuilt at the order's fee, so a fee cut that raises it saves", async () => {
       const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "uncited" });
       await prisma.invoiceItem.updateMany({
         where: { invoiceId: s.invoice.id },
@@ -683,11 +688,8 @@ describeDb(
         data: { subtotal: 120, total: 140, shippingFee: 20 },
       });
 
-      expect(await saveOrder(s, { shippingFee: 0 })).toMatchObject({
-        status: 409,
-        body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, uncited: true },
-      });
-      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(140);
+      expect(await saveOrder(s, { shippingFee: 0 })).toBe("resolved");
+      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(200);
     }, 120_000);
 
     it('REG-W2601 update from order: "Update from order" in the same save rewrites the draft, the fee cut is still refused', async () => {
@@ -925,6 +927,1022 @@ describeDb(
       expect(after.status).toBe("DRAFT");
       expect(Number(after.total)).toBe(200);
       expect(after.items.map((i) => i.id).sort()).toEqual([l1.id, l2.id].sort());
+    }, 120_000);
+
+    it.each(["header only", "with the lines"] as const)(
+      "REG-W2635 draft (%s): beside a memo tied to no line, a lower fee or a bigger discount is refused; the rest saves",
+      async (door) => {
+        const t = await tenant();
+        const invoice = await prisma.invoice.create({
+          data: {
+            tenantId: t.tenantId,
+            customerId: t.customerId,
+            invoiceNumber: `INV-W2635-${RUN}-${tenantSeq}`,
+            status: "DRAFT",
+            subtotal: 100,
+            shippingFee: 5,
+            total: 105,
+            items: {
+              create: {
+                tenantId: t.tenantId,
+                productId: t.pA.id,
+                description: t.pA.name,
+                qty: 10,
+                unitPrice: 10,
+                subtotal: 100,
+              },
+            } as any,
+          },
+          include: { items: true },
+        });
+        await prisma.creditNote.create({
+          data: {
+            tenantId: t.tenantId,
+            customerId: t.customerId,
+            invoiceId: invoice.id,
+            creditNoteNumber: `CN-W2635-${RUN}-${tenantSeq}`,
+            amount: 5,
+            status: "ISSUED",
+          },
+        });
+        const line = invoice.items[0];
+        const lines = {
+          id: line.id,
+          productId: t.pA.id,
+          description: line.description,
+          qty: 10,
+          unitPrice: 10,
+        };
+        const save = (dto: object) =>
+          outcome(
+            tenantCtx.run(t.tenantId, () =>
+              invoicesService.update(
+                invoice.id,
+                { ...(door === "with the lines" ? { items: [lines] } : {}), ...dto } as any,
+                t.principal,
+              ),
+            ),
+          );
+        const refused = {
+          status: 409,
+          body: { code: API_ERROR_CODES.INVOICE_EDIT_REFUSED, reason: "CREDIT" },
+        };
+        const total = async () => Number((await invoiceRow(invoice.id)).total);
+
+        // Red: resolved, and the total drops to 100.00 (fee) or 104.00 (discount) beside the 5.00 memo.
+        expect(await save({ shippingFee: 0 })).toMatchObject({
+          ...refused,
+          body: {
+            ...refused.body,
+            draft: true,
+            message:
+              "A credit memo or return already covers this draft invoice, so these amounts can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.",
+          },
+        });
+        expect(await save({ shippingFee: 5, discount: 1 })).toMatchObject(refused);
+        expect(await total()).toBe(105);
+        expect(await save({ notes: "acme" })).toBe("resolved");
+        expect(await save({ shippingFee: 7 })).toBe("resolved");
+        expect(await total()).toBe(107);
+      },
+      120_000,
+    );
+
+    it("REG-W2635 split fee: a lower order fee is refused only where it lowers the invoice holding the memo", async () => {
+      const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "uncited" });
+      const other = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.order.id,
+          invoiceNumber: `INV-W2635-${RUN}-${tenantSeq}`,
+          status: "DRAFT",
+          subtotal: 100,
+          shippingFee: 10,
+          total: 110,
+        },
+      });
+      await prisma.invoiceItem.updateMany({
+        where: { orderItemId: s.lineB.id },
+        data: { invoiceId: other.id },
+      });
+      await separateCategory(s);
+      await prisma.order.update({
+        where: { id: s.order.id },
+        data: { shippingFee: 20, total: 220 },
+      });
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { subtotal: 100, shippingFee: 10, total: 110 },
+      });
+
+      // the first draft would take the whole 15.00 and rise: its memo doesn't hold the save back
+      await prisma.creditNote.update({ where: { id: s.cn1!.id }, data: { invoiceId: other.id } });
+      await prisma.creditNoteItem.updateMany({
+        where: { creditNoteId: s.cn1!.id },
+        data: { invoiceItemId: null },
+      });
+      // the second draft drops from 110.00 to 100.00 beside its memo
+      expect(await saveOrder(s, { shippingFee: 15 })).toMatchObject({
+        status: 409,
+        body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, uncited: true },
+      });
+      expect(await saveOrder(s)).toBe("resolved");
+      expect(await saveOrder(s, { shippingFee: 25 })).toBe("resolved");
+    }, 120_000);
+
+    it("REG-W2635 delivered, partly invoiced, switch on: a fee cut alone does not lower the invoice beside an untied memo", async () => {
+      const s = await seed({ credit: "uncited", bInvoiced: 5 });
+      invoiceSwitch = "on";
+      await prisma.invoiceItem.updateMany({
+        where: { orderItemId: s.lineB.id },
+        data: { qty: 5, subtotal: 50 },
+      });
+      await prisma.order.update({
+        where: { id: s.order.id },
+        data: { shippingFee: 80, total: 280 },
+      });
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { subtotal: 150, shippingFee: 80, total: 230 },
+      });
+
+      // Red: resolved, the invoice is restated to 200.00 and the memo's money is given twice.
+      expect(await saveOrder(s, { shippingFee: 0 })).toMatchObject({
+        status: 409,
+        body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, uncited: true },
+      });
+      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(230);
+      expect(await saveOrder(s)).toBe("resolved");
+    }, 120_000);
+
+    it.each(["unset", "on"] as const)(
+      "REG-W2635 order edit, switch %s: a cut to another line may not take the total below what was credited",
+      async (setting) => {
+        // the switch locks delivered lines, so its sale is cut before delivery
+        const order = setting === "on" ? "CONFIRMED" : "DELIVERED";
+        const s = await seed({ order, cn: { qty: 0, amount: 90 } });
+        invoiceSwitch = setting;
+        await prisma.creditNote.update({ where: { id: s.cn1!.id }, data: { amount: 90 } });
+        const invLineB = await prisma.invoiceItem.findFirstOrThrow({
+          where: { invoiceId: s.invoice.id, orderItemId: s.lineB.id },
+        });
+        await prisma.creditNoteItem.updateMany({
+          where: { creditNoteId: s.cn1!.id },
+          data: { invoiceItemId: invLineB.id },
+        });
+        await prisma.order.update({
+          where: { id: s.order.id },
+          data: { discountAmount: 80, total: 120 },
+        });
+        await prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { discount: 80, total: 120 },
+        });
+
+        // Red: resolved, the invoice is restated to 50.00 beside 90.00 credited on the other line.
+        expect(
+          await saveOrder(s, { ackSentRevert: true }, { id: s.lineA.id, qty: 3 }),
+        ).toMatchObject({
+          status: 409,
+          body: {
+            code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+            uncited: false,
+            creditedTotal: 90,
+            message: "This invoice can't go below the $90.00 already credited on it.",
+          },
+        });
+        expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(120);
+        expect(await lineQty(s.lineA.id)).toBe(10);
+      },
+      120_000,
+    );
+
+    it.each([
+      ["quantity", "uncited"],
+      ["quantity", "line"],
+      ["price", "uncited"],
+      ["price", "line"],
+    ] as const)(
+      "REG-W2635 delivered, partly invoiced, switch on: a lower %s meets the floor (%s memo)",
+      async (what, credit) => {
+        const s = await seed({ credit, bInvoiced: 5 });
+        invoiceSwitch = "on";
+        await prisma.invoiceItem.updateMany({
+          where: { orderItemId: s.lineB.id },
+          data: { qty: 5, subtotal: 50 },
+        });
+        await prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { subtotal: 150, total: 150 },
+        });
+        const line =
+          what === "quantity"
+            ? { id: s.lineA.id, qty: 3 }
+            : { id: s.lineA.id, qty: 10, unitPrice: 3 };
+
+        // Red: resolved, the invoice is restated to 130.00 beside 40.00 of credit.
+        expect(await saveOrder(s, {}, line)).toMatchObject({
+          status: 409,
+          body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, uncited: credit === "uncited" },
+        });
+        expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(150);
+        expect(await saveOrder(s)).toBe("resolved");
+      },
+      120_000,
+    );
+
+    it.each(["DRAFT", "SENT"] as const)(
+      "REG-W2635 credited total (%s): beside a line memo, a discount may not take the total below what was credited",
+      async (status) => {
+        const t = await tenant();
+        const invoice = await prisma.invoice.create({
+          data: {
+            tenantId: t.tenantId,
+            customerId: t.customerId,
+            invoiceNumber: `INV-W2635C-${RUN}-${tenantSeq}`,
+            status,
+            subtotal: 100,
+            total: 100,
+            items: {
+              create: {
+                tenantId: t.tenantId,
+                productId: t.pA.id,
+                description: t.pA.name,
+                qty: 10,
+                unitPrice: 10,
+                subtotal: 100,
+              },
+            } as any,
+          },
+          include: { items: true },
+        });
+        const memo = (amount: number) =>
+          prisma.creditNote.create({
+            data: {
+              tenantId: t.tenantId,
+              customerId: t.customerId,
+              invoiceId: invoice.id,
+              creditNoteNumber: `CN-W2635C-${RUN}-${tenantSeq}-${amount}`,
+              amount,
+              status: "ISSUED",
+              items: {
+                create: [
+                  { tenantId: t.tenantId, invoiceItemId: invoice.items[0].id, qty: 0, amount },
+                ],
+              },
+            },
+          });
+        const save = async (discount: number) => {
+          const row = await invoiceRow(invoice.id);
+          return outcome(
+            tenantCtx.run(t.tenantId, () =>
+              invoicesService.update(
+                invoice.id,
+                { discount, expectedUpdatedAt: row.updatedAt.toISOString() } as any,
+                t.principal,
+              ),
+            ),
+          );
+        };
+        const total = async () => Number((await invoiceRow(invoice.id)).total);
+
+        await memo(10);
+        expect(await save(20)).toBe("resolved"); // 80.00 is above the 10.00 credited
+        await memo(80);
+        // Red: resolved, the total drops to 70.00 beside 90.00 of credit.
+        expect(await save(30)).toMatchObject({
+          status: 409,
+          body: {
+            code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
+            reason: "CREDIT",
+            creditedTotal: 90,
+            message: "This invoice can't go below the $90.00 already credited on it.",
+          },
+        });
+        expect(await total()).toBe(80);
+        expect(await save(5)).toBe("resolved"); // a raise always passes
+      },
+      120_000,
+    );
+
+    it("REG-W2635 rounding: a fee taken off a line credited three cents over it (four memo items) saves", async () => {
+      const t = await tenant();
+      const invoice = await prisma.invoice.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          invoiceNumber: `INV-W2635R-${RUN}-${tenantSeq}`,
+          status: "DRAFT",
+          subtotal: 33.33,
+          shippingFee: 5,
+          total: 38.33,
+          items: {
+            create: {
+              tenantId: t.tenantId,
+              productId: t.pA.id,
+              description: t.pA.name,
+              qty: 1,
+              unitPrice: 33.33,
+              subtotal: 33.33,
+            },
+          } as any,
+        },
+        include: { items: true },
+      });
+      const line = invoice.items[0];
+      await prisma.creditNote.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          invoiceId: invoice.id,
+          creditNoteNumber: `CN-W2635R-${RUN}-${tenantSeq}`,
+          amount: 33.36,
+          status: "ISSUED",
+          items: {
+            create: [0, 1, 2, 3].map(() => ({
+              tenantId: t.tenantId,
+              invoiceItemId: line.id,
+              qty: 0,
+              amount: 8.34,
+            })),
+          },
+        },
+      });
+
+      // Red: 409, though the same 3 cents pass the line check.
+      expect(
+        await outcome(
+          tenantCtx.run(t.tenantId, () =>
+            invoicesService.update(invoice.id, { shippingFee: 0 } as any, t.principal),
+          ),
+        ),
+      ).toBe("resolved");
+      expect(Number((await invoiceRow(invoice.id)).total)).toBe(33.33);
+    }, 120_000);
+
+    it.each(["line", "uncited"] as const)(
+      "REG-W2635 two drafts, %s memo: a fee cut that lands on the other draft saves",
+      async (credit) => {
+        const s = await seed({
+          order: "CONFIRMED",
+          invoice: "DRAFT",
+          credit,
+          cn: { qty: 10, amount: 100 },
+        });
+        await prisma.creditNote.update({ where: { id: s.cn1!.id }, data: { amount: 100 } });
+        const other = await prisma.invoice.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            orderId: s.order.id,
+            invoiceNumber: `INV-W2635T-${RUN}-${tenantSeq}`,
+            status: "DRAFT",
+            subtotal: 200,
+            shippingFee: 20,
+            total: 220,
+          },
+        });
+        await prisma.orderItem.update({
+          where: { id: s.lineB.id },
+          data: { qty: 20, invoicedQty: 20, subtotal: 200 },
+        });
+        await prisma.invoiceItem.updateMany({
+          where: { orderItemId: s.lineB.id },
+          data: { invoiceId: other.id, qty: 20, subtotal: 200 },
+        });
+        await prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { subtotal: 100, total: 100 },
+        });
+        await prisma.order.update({
+          where: { id: s.order.id },
+          data: { subtotal: 300, shippingFee: 20, total: 320 },
+        });
+
+        // Red: 409 "can't go below the $100.00", though this invoice stays at 100.00.
+        expect(await saveOrder(s, { shippingFee: 15 }, { id: s.lineB.id, qty: 20 })).toBe(
+          "resolved",
+        );
+        expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(100);
+      },
+      120_000,
+    );
+
+    /** A draft of A and B at 100.00 each, 10.00 off, beside a 100.00 memo on line A; C is a third product at 10.00. */
+    async function discounted(tax: 0 | 10) {
+      const s = await seed({
+        order: "CONFIRMED",
+        invoice: "DRAFT",
+        cn: { qty: 10, amount: 100 },
+      });
+      taxSetting = tax ? String(tax) : null;
+      await prisma.creditNote.update({ where: { id: s.cn1!.id }, data: { amount: 100 } });
+      const taxAmount = (190 * tax) / 100;
+      const total = 190 + taxAmount;
+      await prisma.order.update({
+        where: { id: s.order.id },
+        data: { discountAmount: 10, tax: taxAmount, total },
+      });
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { discount: 10, taxAmount, total },
+      });
+      const pC = await prisma.product.create({
+        data: {
+          name: `C ${s.slug}`,
+          unit: "ea",
+          pricePerUnit: 10,
+          currentStock: 100,
+          tenantId: s.tenantId,
+        },
+      });
+      const save = (items: object[]) =>
+        outcome(
+          tenantCtx.run(s.tenantId, () =>
+            orders.updateOrderItems(s.order.id, { replaceAll: false, items }, s.principal),
+          ),
+        );
+      return { s, pC, save };
+    }
+
+    it("REG-W2635 draft swap: B for C at the same money saves", async () => {
+      const { s, pC, save } = await discounted(0);
+
+      // Red: 409, the estimate counts B off and C not on.
+      expect(
+        await save([
+          { id: s.lineB.id, action: "CANCEL" },
+          { productId: pC.id, qty: 10 },
+        ]),
+      ).toBe("resolved");
+      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(190);
+    }, 120_000);
+
+    it("REG-W2635 taxed draft: taking B off, which leaves 99.00 beside 100.00, is refused", async () => {
+      const { s, save } = await discounted(10);
+
+      // Red: resolved, the invoice drops to 99.00.
+      expect(await save([{ id: s.lineB.id, action: "CANCEL" }])).toMatchObject({
+        status: 409,
+        body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, creditedTotal: 100 },
+      });
+      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(209);
+    }, 120_000);
+
+    /** A draft of `count` lines of 100.00 at `rate` tax, on no order. */
+    async function taxedDraft(
+      t: { tenantId: string; customerId: string; pA: { id: string; name: string } },
+      count: number,
+      rate: number,
+    ) {
+      return prisma.invoice.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          invoiceNumber: `INV-W2635X-${randomUUID().slice(0, 8)}`,
+          status: "DRAFT",
+          subtotal: 100 * count,
+          taxAmount: Math.round(10000 * count * rate) / 100,
+          total: Math.round(10000 * count * (1 + rate)) / 100,
+          items: {
+            create: Array.from({ length: count }, () => ({
+              tenantId: t.tenantId,
+              productId: t.pA.id,
+              description: t.pA.name,
+              qty: 10,
+              unitPrice: 10,
+              subtotal: 100,
+              taxRate: rate,
+            })),
+          } as any,
+        },
+        include: { items: true },
+      });
+    }
+
+    /** A live products memo: its note names no invoice, its return items name the lines. */
+    async function productsMemo(
+      t: { tenantId: string; customerId: string; pA: { id: string } },
+      parts: Array<{ lineId: string; subtotal: number; taxAmount: number }>,
+    ) {
+      const amount = parts.reduce((n, p) => n + p.subtotal + p.taxAmount, 0);
+      const note = await prisma.creditNote.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          creditNoteNumber: `CN-W2635X-${randomUUID().slice(0, 8)}`,
+          amount,
+          status: "ISSUED",
+        },
+      });
+      const carrying = await prisma.order.create({
+        data: { tenantId: t.tenantId, customerId: t.customerId, subtotal: 0, total: 0 },
+      });
+      await prisma.return.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          orderId: carrying.id,
+          reason: "DAMAGED",
+          status: "APPROVED",
+          kind: "INLINE",
+          creditNoteId: note.id,
+          returnNumber: `RTN-W2635X-${randomUUID().slice(0, 8)}`,
+          items: {
+            create: parts.map((p) => ({
+              tenantId: t.tenantId,
+              productId: t.pA.id,
+              qty: 1,
+              sourceInvoiceItemId: p.lineId,
+              subtotal: p.subtotal,
+              taxAmount: p.taxAmount,
+              categoryTax: 0,
+            })),
+          },
+        } as any,
+      });
+    }
+
+    const saveDraft = (t: { tenantId: string; principal: JwtPayload }, id: string, dto: object) =>
+      outcome(tenantCtx.run(t.tenantId, () => invoicesService.update(id, dto as any, t.principal)));
+    const belowSum = (creditedTotal: number) => ({
+      status: 409,
+      body: {
+        code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
+        creditedTotal,
+        message: `This invoice can't go below the $${creditedTotal.toFixed(2)} already credited on it.`,
+      },
+    });
+
+    it("REG-W2635 tax: a 2.00 discount under a 106.00 products memo is refused, naming 106.00", async () => {
+      const t = await tenant();
+      const inv = await taxedDraft(t, 1, 0.06);
+      await productsMemo(t, [{ lineId: inv.items[0].id, subtotal: 100, taxAmount: 6 }]);
+
+      // Red: resolved, the memo counted as 100.00.
+      expect(await saveDraft(t, inv.id, { discount: 2 })).toMatchObject(belowSum(106));
+      expect(Number((await invoiceRow(inv.id)).total)).toBe(106);
+    }, 120_000);
+
+    it("REG-W2635 tax: A returned (110.00), B off and 5.00 off is refused", async () => {
+      const t = await tenant();
+      const inv = await taxedDraft(t, 2, 0.1);
+      const [a] = inv.items;
+      await productsMemo(t, [{ lineId: a.id, subtotal: 100, taxAmount: 10 }]);
+      const items = [
+        {
+          id: a.id,
+          productId: t.pA.id,
+          description: a.description,
+          qty: 10,
+          unitPrice: 10,
+          taxRate: 0.1,
+        },
+      ];
+
+      // Red: resolved at 104.50.
+      expect(await saveDraft(t, inv.id, { items, discount: 5 })).toMatchObject(belowSum(110));
+      expect(Number((await invoiceRow(inv.id)).total)).toBe(220);
+    }, 120_000);
+
+    it("REG-W2635 tax: a return over two invoices counts only its own part on each", async () => {
+      const t = await tenant();
+      const [one, two] = [await taxedDraft(t, 1, 0.1), await taxedDraft(t, 1, 0.1)];
+      await productsMemo(
+        t,
+        [one, two].map((i) => ({ lineId: i.items[0].id, subtotal: 50, taxAmount: 5 })),
+      );
+
+      // Red: resolved, each counted as 50.00.
+      for (const inv of [one, two])
+        expect(await saveDraft(t, inv.id, { discount: 52 })).toMatchObject(belowSum(55));
+    }, 120_000);
+
+    /** W-2611: a products memo through the real capture (STORE_CREDIT): its note names no invoice, its return items name the line. */
+    async function capture(
+      s: { tenantId: string; customerId: string; principal: JwtPayload },
+      orderId: string,
+      productId: string,
+      pieces: number,
+    ) {
+      const numbering = new NumberingService(prisma);
+      const ledger = new RegulatedLedgerService(prisma);
+      const creditNotes = Object.assign(Object.create(CreditNotesService.prototype), {
+        prisma,
+        gateway: { emitCreditNoteCreated: jest.fn() },
+        ledger,
+        commissionEngine: { syncInvoiceCommissionSafe: jest.fn(), syncOrderInvoices: jest.fn() },
+        numbering,
+        logger: new Logger("w2611-credit-notes"),
+      });
+      const svc = Object.assign(Object.create(InlineReturnsService.prototype), {
+        prisma,
+        gateway: { emitCreditNoteCreated: jest.fn() },
+        ledger,
+        creditNotes,
+        numbering,
+        addonService: { hasAddon: async () => true },
+        quoteService: new InlineReturnsQuoteService(prisma, {
+          get: async () => null,
+          getAll: async () => ({}),
+        } as any),
+        idempotency: new IdempotencyService(),
+      }) as InlineReturnsService;
+      await tenantCtx.run(s.tenantId, () =>
+        svc.capture(
+          {
+            customerId: s.customerId,
+            orderId,
+            items: [{ productId, boxes: 0, pieces }],
+            returnKey: randomUUID(),
+            reason: "DAMAGED",
+            resolution: "STORE_CREDIT",
+          } as any,
+          s.principal,
+        ),
+      );
+      const item = await prisma.returnItem.findFirstOrThrow({
+        where: { tenantId: s.tenantId },
+        include: { return: true },
+      });
+      const note = await prisma.creditNote.findUniqueOrThrow({
+        where: { id: item.return.creditNoteId! },
+      });
+      expect(item.sourceInvoiceItemId).not.toBeNull();
+      expect(note.invoiceId).toBeNull();
+      return item;
+    }
+
+    /** Product B and its lines in a category billed on its own invoice. */
+    async function separateCategory(s: Seeded) {
+      const category = await prisma.trackedCategory.create({
+        data: {
+          tenantId: s.tenantId,
+          name: `cat-${s.slug}`,
+          invoiceTreatment: "SEPARATE_INVOICE",
+        },
+      });
+      const data = { trackedCategoryId: category.id };
+      await prisma.product.update({ where: { id: s.pB.id }, data });
+      await prisma.orderItem.update({ where: { id: s.lineB.id }, data });
+      await prisma.invoiceItem.updateMany({ where: { orderItemId: s.lineB.id }, data });
+    }
+
+    /** Line B moved to a second draft of its own, `qty` of it billed there. */
+    async function secondDraft(s: Seeded, qty = 10, shippingFee = 0) {
+      const subtotal = 10 * qty;
+      const other = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.order.id,
+          invoiceNumber: `INV-W2635P-${RUN}-${tenantSeq}`,
+          status: "DRAFT",
+          subtotal,
+          shippingFee,
+          total: subtotal + shippingFee,
+        },
+      });
+      await prisma.invoiceItem.updateMany({
+        where: { orderItemId: s.lineB.id },
+        data: { invoiceId: other.id, qty, subtotal },
+      });
+      await prisma.orderItem.update({ where: { id: s.lineB.id }, data: { invoicedQty: qty } });
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { subtotal: 100, total: 100 },
+      });
+    }
+
+    async function as(s: Seeded, role: "CUSTOMER" | "DRIVER"): Promise<JwtPayload> {
+      const c = await prisma.customer.findUniqueOrThrow({ where: { id: s.customerId } });
+      return { ...s.principal, role, sub: c.userId! };
+    }
+    /** A customer's or driver's whole list: the order's lines are written anew. */
+    const wholeList = (s: Seeded, principal: JwtPayload, lines: Array<[string, number]>) =>
+      outcome(
+        tenantCtx.run(s.tenantId, () =>
+          orders.updateOrderItems(
+            s.order.id,
+            { replaceAll: true, items: lines.map(([productId, qty]) => ({ productId, qty })) },
+            principal,
+          ),
+        ),
+      );
+    const creditIs = (s: Seeded, amount: number) =>
+      prisma.creditNote.update({ where: { id: s.cn1!.id }, data: { amount } });
+
+    it("REG-W2635 pin: a customer takes B off a 190.00 draft beside a 100.00 memo on A: refused", async () => {
+      const s = await seed({
+        order: "CONFIRMED",
+        invoice: "DRAFT",
+        cn: { qty: 10, amount: 100 },
+      });
+      await creditIs(s, 100);
+      await prisma.order.update({
+        where: { id: s.order.id },
+        data: { status: "PENDING", discountAmount: 10, total: 190 },
+      });
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { discount: 10, total: 190 },
+      });
+
+      // Red: resolved, the draft is rebuilt at 90.00.
+      expect(await wholeList(s, await as(s, "CUSTOMER"), [[s.pA.id, 10]])).toMatchObject({
+        status: 409,
+        body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT },
+      });
+      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(190);
+    }, 120_000);
+
+    it("REG-W2635 pin: two drafts that are no split, a lower order fee beside an untied memo saves", async () => {
+      const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "uncited" });
+      await creditIs(s, 30);
+      await secondDraft(s, 5);
+      await prisma.order.update({
+        where: { id: s.order.id },
+        data: { shippingFee: 20, total: 220 },
+      });
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { shippingFee: 20, total: 120 },
+      });
+
+      // Red: 409, though nothing is rebuilt and this invoice keeps its fee.
+      expect(await saveOrder(s, { shippingFee: 15 })).toBe("resolved");
+      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(120);
+    }, 120_000);
+
+    it("REG-W2635 pin: a hold of 110.00 approved at 50.00 counts 50.00", async () => {
+      const t = await tenant();
+      const inv = await taxedDraft(t, 2, 0.1);
+      const [a] = inv.items;
+      await productsMemo(t, [{ lineId: a.id, subtotal: 100, taxAmount: 10 }]);
+      // SA-980: the approval re-freezes the return's split, its rows keep the held figures
+      await prisma.return.updateMany({
+        where: { tenantId: t.tenantId },
+        data: { creditSubtotal: 45.45, creditTax: 4.55, creditCategoryTax: 0 },
+      });
+      await prisma.creditNote.updateMany({
+        where: { tenantId: t.tenantId },
+        data: { amount: 50 },
+      });
+      const items = [
+        {
+          id: a.id,
+          productId: t.pA.id,
+          description: a.description,
+          qty: 10,
+          unitPrice: 10,
+          taxRate: 0.1,
+        },
+      ];
+
+      // Red: 409 "$110.00 already credited".
+      expect(await saveDraft(t, inv.id, { items, discount: 5 })).toBe("resolved");
+      expect(Number((await invoiceRow(inv.id)).total)).toBe(104.5);
+    }, 120_000);
+
+    type Shape =
+      | "sole draft"
+      | "sole draft, customer"
+      | "sole draft, driver"
+      | "category split"
+      | "two drafts, no split"
+      | "deposit mirror"
+      | "delivered sale, switch on";
+    const SHAPES: Array<[Shape, "plain" | "taxed" | "fee"]> = (
+      [
+        "sole draft",
+        "sole draft, customer",
+        "sole draft, driver",
+        "category split",
+        "two drafts, no split",
+        "deposit mirror",
+        "delivered sale, switch on",
+      ] as Shape[]
+    ).flatMap((shape) =>
+      (["plain", "taxed", "fee"] as const)
+        .filter((v) => v !== "fee" || !/customer|driver/.test(shape))
+        .map((v): [Shape, "plain" | "taxed" | "fee"] => [shape, v]),
+    );
+
+    /** What the planner answers just before each writer runs is what that writer stores (W-2635). */
+    it.each(SHAPES)(
+      "W-2635 plan table: %s, %s: the planned total is the stored total",
+      async (shape, variant) => {
+        const delivered = shape === "delivered sale, switch on";
+        const deposit = shape === "deposit mirror";
+        const s = await seed({
+          credit: "none",
+          ...(delivered
+            ? {}
+            : { order: "CONFIRMED", ...(deposit ? { deposit: 50 } : { invoice: "DRAFT" }) }),
+        });
+        if (delivered) invoiceSwitch = "on";
+        if (shape === "category split" || shape === "two drafts, no split") await secondDraft(s);
+        if (shape === "category split") await separateCategory(s);
+        if (shape === "sole draft, customer")
+          await prisma.order.update({ where: { id: s.order.id }, data: { status: "PENDING" } });
+        const fee = 20;
+        await prisma.order.update({
+          where: { id: s.order.id },
+          data: { shippingFee: fee, total: 220 },
+        });
+        const first = await invoiceRow(s.invoice.id);
+        await prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { shippingFee: fee, total: Number(first.total) + fee },
+        });
+        if (variant === "taxed") {
+          taxSetting = "10";
+          await prisma.order.update({
+            where: { id: s.order.id },
+            data: { discountAmount: 10, tax: 19, total: 229 },
+          });
+          const sub = Number(first.subtotal);
+          const taxAmount = (sub - 10) / 10;
+          await prisma.invoice.update({
+            where: { id: s.invoice.id },
+            data: { discount: 10, taxAmount, total: sub - 10 + taxAmount + fee },
+          });
+        }
+        const stored = async () =>
+          Object.fromEntries(
+            (await prisma.invoice.findMany({ where: { orderId: s.order.id } })).map((i) => [
+              i.id,
+              Number(i.total),
+            ]),
+          );
+        const before = await stored();
+        const planned: Record<string, number> = {};
+        const ask = async (db: any, scope: { resync: boolean; draft?: boolean }) => {
+          for (const p of await invoicesService.projectEditedInvoiceTotals(db, s.order.id, {
+            partials: false,
+            ...scope,
+          }))
+            planned[p.invoiceId] = p.projectedTotal;
+        };
+        const svc = invoicesService as any;
+        const [draftWriter, resyncWriter] = [
+          svc.reconcileOrderDraftInvoice.bind(svc),
+          svc.resyncOrderInvoicesForEdit.bind(svc),
+        ];
+        const spies = [
+          jest.spyOn(svc, "reconcileOrderDraftInvoice").mockImplementation((async (...a: any[]) => {
+            await ask(a[1].tx ?? prisma.forTenant(), { resync: false, draft: true });
+            return draftWriter(...a);
+          }) as any),
+          jest.spyOn(svc, "resyncOrderInvoicesForEdit").mockImplementation((async (...a: any[]) => {
+            await ask(a[1] ?? prisma.forTenant(), { resync: true });
+            return resyncWriter(...a);
+          }) as any),
+        ];
+        const feeDto = variant === "fee" ? { shippingFee: 30 } : {};
+        const got =
+          shape === "sole draft, customer" || shape === "sole draft, driver"
+            ? await wholeList(s, await as(s, shape.endsWith("customer") ? "CUSTOMER" : "DRIVER"), [
+                [s.pA.id, 10],
+                [s.pB.id, 12],
+              ])
+            : // a delivered line can't change: the delivered sale takes one more product
+              await saveOrder(
+                s,
+                feeDto,
+                delivered
+                  ? ({
+                      productId: (
+                        await prisma.product.create({
+                          data: {
+                            name: `C ${s.slug}`,
+                            unit: "ea",
+                            pricePerUnit: 10,
+                            currentStock: 100,
+                            tenantId: s.tenantId,
+                          },
+                        })
+                      ).id,
+                      qty: 2,
+                    } as any)
+                  : { id: s.lineB.id, qty: 12 },
+              );
+        spies.forEach((spy) => spy.mockRestore());
+
+        expect(got).toBe("resolved");
+        expect(Object.keys(planned).length > 0).toBe(shape !== "two drafts, no split");
+        expect(await stored()).toEqual({ ...before, ...planned });
+      },
+      120_000,
+    );
+
+    it("REG-W2611 draft: a products memo holds its line, a boxed line returned in part included", async () => {
+      const t = await tenant();
+      await prisma.product.update({ where: { id: t.pB.id }, data: { unitsPerBox: 12 } });
+      const order = await prisma.order.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          status: "DELIVERED",
+          subtotal: 124,
+          total: 124,
+        },
+      });
+      const rows = [
+        { productId: t.pA.id, qty: 10, unitPrice: 10, subtotal: 100 },
+        {
+          productId: t.pB.id,
+          qty: 24,
+          boxes: 2,
+          pieces: 0,
+          unitsPerBox: 12,
+          unitPrice: 12,
+          subtotal: 24,
+        },
+      ];
+      const lines = await Promise.all(
+        rows.map((r) =>
+          prisma.orderItem.create({
+            data: {
+              ...r,
+              tenantId: t.tenantId,
+              orderId: order.id,
+              status: "DELIVERED",
+              deliveredQty: r.qty,
+              invoicedQty: r.qty,
+            },
+          }),
+        ),
+      );
+      const invoice = await prisma.invoice.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          orderId: order.id,
+          invoiceNumber: `INV-W2611-${RUN}-${tenantSeq}`,
+          status: "SENT",
+          subtotal: 124,
+          total: 124,
+          items: {
+            create: rows.map((r, n) => ({
+              ...r,
+              tenantId: t.tenantId,
+              orderItemId: lines[n].id,
+              description: "acme line",
+            })),
+          } as any,
+        },
+        include: { items: true },
+      });
+      await capture(t, order.id, t.pB.id, 6);
+      await prisma.invoice.update({ where: { id: invoice.id }, data: { status: "DRAFT" } });
+      const [a, b] = [t.pA.id, t.pB.id].map((p) => invoice.items.find((i) => i.productId === p)!);
+
+      const got = await outcome(
+        tenantCtx.run(t.tenantId, () =>
+          invoicesService.update(
+            invoice.id,
+            {
+              items: [
+                { id: a.id, productId: t.pA.id, description: "acme line", qty: 10, unitPrice: 10 },
+                {
+                  id: b.id,
+                  productId: t.pB.id,
+                  description: "acme line",
+                  qty: 18,
+                  boxes: 1,
+                  pieces: 6,
+                  unitPrice: 12,
+                },
+              ],
+            } as any,
+            t.principal,
+          ),
+        ),
+      );
+      expect(got).toMatchObject({
+        status: 409,
+        body: { code: API_ERROR_CODES.INVOICE_EDIT_REFUSED, reason: "CREDIT" },
+      });
+      expect(Number((await invoiceRow(invoice.id)).total)).toBe(124);
+    }, 120_000);
+
+    it("REG-W2611 delivered: the order edit may raise a returned line, not lower it; a cancelled return lets the cut through", async () => {
+      const s = await seed({ credit: "none" });
+      const item = await capture(s, s.order.id, s.pA.id, 4);
+
+      expect(await outcome(setA(s, 3))).toMatchObject({
+        status: 409,
+        body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT },
+      });
+      expect(await outcome(setA(s, 12))).toBe("resolved");
+      await prisma.return.update({ where: { id: item.returnId }, data: { status: "CANCELLED" } });
+      await prisma.creditNote.update({
+        where: { id: item.return.creditNoteId! },
+        data: { status: "VOID" },
+      });
+      expect(await outcome(setA(s, 3))).toBe("resolved");
     }, 120_000);
   },
 );

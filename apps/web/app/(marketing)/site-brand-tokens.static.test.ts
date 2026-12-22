@@ -16,8 +16,13 @@ const read = (rel: string) => fs.readFileSync(path.join(WEB, rel), "utf8");
 const PALETTE_JSON = path.resolve(WEB, "../../packages/types/brand/palette.json");
 const palette = JSON.parse(fs.readFileSync(PALETTE_JSON, "utf8")) as {
   color: Record<string, string>;
+  site?: Record<string, string>;
 };
 const COLORS = Object.entries(palette.color);
+/** What the site's pages are served: the `site` layer (owner 12-21, bluer blues) over the colours. */
+const SITE_COLORS = Object.entries({ ...palette.color, ...palette.site });
+/** Every palette value, the app's and the site's: none may be typed in a site stylesheet. */
+const ALL_COLORS = [...COLORS, ...Object.entries(palette.site ?? {})];
 
 /** The six digit colour (lower case, no alpha) of a 3, 4, 6 or 8 digit hex, else null. */
 function expandHex(digits: string): string | null {
@@ -53,7 +58,7 @@ describe("T14a: the injected palette", () => {
       const head = html.slice(html.indexOf("<head"), html.indexOf("</head>"));
       expect(head).toContain('<style id="brand-tokens">');
       const css = styleOf(html);
-      for (const [key, value] of COLORS) expect(css).toContain(`--brand-${key}:${value};`);
+      for (const [key, value] of SITE_COLORS) expect(css).toContain(`--brand-${key}:${value};`);
     },
   );
 });
@@ -78,8 +83,9 @@ describe("T14a: the contract block of rf-graphics.css", () => {
     "--rf-wh-work": "#E9E4DB",
     "--rf-wh-work-2": "#DCD6CB",
     "--rf-wh-work-wall": "#C2BBAE",
-    "--rf-wh-sell": "#1B2638",
-    "--rf-wh-sell-2": "#27364C",
+    // owner 12-21: the scene navies carry 15 points more saturation, like the site's ink and steel
+    "--rf-wh-sell": "#15243E",
+    "--rf-wh-sell-2": "#1E3455",
     "--rf-wh-sell-wall": "#04070D",
     // SA-1203 A5: box art is kraft, not a copper tint; only these two values, SA-1203 A6 4(b)
     "--rf-box-front": "#9A8260",
@@ -108,7 +114,7 @@ describe("T14a: the contract block of rf-graphics.css", () => {
   });
 
   it("no non-palette typed value equals a palette value (that would be a typed palette colour)", () => {
-    const palValues = new Set(COLORS.map(([, v]) => v.toLowerCase()));
+    const palValues = new Set(ALL_COLORS.map(([, v]) => v.toLowerCase()));
     for (const v of Object.values(NON_PALETTE)) expect(palValues.has(v.toLowerCase())).toBe(false);
   });
 
@@ -195,7 +201,7 @@ describe("T35d: no palette value typed outside the injected style", () => {
   const FILES = [...cssFiles("public/site", true), "components/site-frame/site-frame.css"];
 
   const PALETTE_RGB = new Map(
-    COLORS.map(([, v]) => [v.slice(1, 7).toLowerCase(), v.toUpperCase()]),
+    ALL_COLORS.map(([, v]) => [v.slice(1, 7).toLowerCase(), v.toUpperCase()]),
   );
   /** Every palette colour a stylesheet types, in any spelling: #fff, #fffa (short, with alpha),
    *  #FFFFFF, #ffffff1a (long, with alpha) all count as the palette value they start with. */

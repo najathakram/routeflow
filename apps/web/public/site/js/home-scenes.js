@@ -180,7 +180,7 @@
     var caps = qa(".stx-cap"), steps = qa(".stx-steps li"), progB = q(".stx-prog b"), pillT = q(".pillT"), bts = qa(".bt"), tws = qa(".oTruck .tw");
     var O = { svgOrigin: "0 0" };
     var wide = W.innerWidth >= 1000 && W.innerHeight > 560;
-    var R0 = { x: 200, y: 222, s: wide ? 1.04 : 0.9 }, OP = { x: 200, y: 152 }, FRONT_O = OP.y + 0.5 * (124 + 26), FRONT_I = OP.y + 0.5 * (68 + 12);
+    var R0 = { x: 200, y: 222, s: wide ? 1.04 : 0.9 }, OP = { x: 200, y: 196 }, FRONT_O = OP.y + 0.5 * (124 + 26), FRONT_I = OP.y + 0.5 * (68 + 12);
     function place(sel, x, y, extra) { g.set(sel, Object.assign({ svgOrigin: "0 0", x: x, y: y }, extra || {})); }
     g.set(caps.slice(1), { autoAlpha: 0, y: 16 });
     g.set([ringO, ringI, wallO, wallI], { svgOrigin: "0 0", rotation: 0 });
