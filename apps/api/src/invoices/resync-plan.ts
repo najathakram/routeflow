@@ -335,7 +335,7 @@ export async function deliveryKeptRows<
   );
   const lines = await db.orderItem.findMany({ where: { orderId } }); // ALL lines, cancelled ones too (`KeepFacts`)
   const full = invoices.map((i) => ({
-    ...i,
+    id: i.id,
     status: ids.has(i.id) ? InvoiceStatus.DRAFT : i.status,
     items: rows.filter((r) => r.invoiceId === i.id),
   }));
