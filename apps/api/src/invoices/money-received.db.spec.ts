@@ -170,8 +170,10 @@ describeDb("W-2567: money received (db)", () => {
     expect(statement.lifetimeReceived).toBe(100);
     const customers = Object.assign(Object.create(CustomersService.prototype), { prisma });
     customers.findCustomerOrThrow = async () => undefined;
-    const chart = await inTenant(b, () => customers.getIncomeChart(b.customerId));
-    expect(chart.map((m: { income: number }) => m.income)).toEqual([0, 0, 0, 100, 0, 0]);
+    const chart = await inTenant<Array<{ income: number }>>(b, () =>
+      customers.getIncomeChart(b.customerId),
+    );
+    expect(chart.map((m) => m.income)).toEqual([0, 0, 0, 100, 0, 0]);
     const list = await inTenant(b, () =>
       listAllPayments(
         { prisma, resolveTenantInvoiceDefaults: async () => ({ timezone: "UTC" }) },
