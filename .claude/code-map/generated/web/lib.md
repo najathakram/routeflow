@@ -148,7 +148,7 @@
 - `apps/web/lib/invoice-line-sections.ts`: `type InvoiceLineSectionRow`, `invoiceLineSections(items, lineGrouping, storedSubtotal?)`, `invoiceCategorySummary(items, lineGrouping, storedSubtotal)`
 - `apps/web/lib/invoice-line-unit.ts`: `{invoiceLineQtyText}`, `isUnitLine(it)`, `hasUnitLine(items)`, `unitLabelsOf(items)`
 - `apps/web/lib/invoice-list-filter.ts`: `OVERDUE_FILTER`, `invoiceListStatusParams(statusFilter)`
-- `apps/web/lib/invoice-pending-mirror.ts`: `isPendingMirrorInvoice(inv)`, `pendingMirrorCopy(storeOnly)`, `pendingMirrorBannerTail(storeOnly)`, `paidInAdvance(inv)`
+- `apps/web/lib/invoice-pending-mirror.ts`: `isPendingMirrorInvoice(inv)`, `pendingMirrorCopy(storeOnly)`, `pendingMirrorBannerTail(storeOnly, linesHere)`, `paidInAdvance(inv)`
 - `apps/web/lib/invoice-reminder.ts`: `canSendReminder(inv)`
 - `apps/web/lib/invoice-revision.ts`: `revisedBadgeText(revisedAt?, timeZone?)`, `overpaidText(overpaidBy?)`, `ORDER_REVISIONS_HASH`, `orderRevisionLogHref(orderId?)`
 - `apps/web/lib/invoice-sale-terms.ts`: `{AT_SALE_WINDOW_MS, isPaidAtSale, isPaymentTermsText, termsAndConditionsToShow} from @routeflow/pricing`, `{PaidAtSaleInvoice} from @routeflow/pricing`
@@ -159,7 +159,7 @@
 - `apps/web/lib/invoice-terms.ts`: `getDaysForTerms(terms)`, `addDaysIso(iso, days)`
 - `apps/web/lib/invoice-update-link.ts`: `UPDATE_FROM_ORDER_PARAM`, `invoiceUpdateFromOrderHref(invoiceId)`
 - `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`, `voidFailureToast(err, open)`
-- `apps/web/lib/issued-edit-local-refusal.ts`: `isIssuedEditLocalRefusal(err)`
+- `apps/web/lib/issued-edit-local-refusal.ts`: `isServerWordedEditRefusal(err)`, `isIssuedEditLocalRefusal(err)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
 - `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`
