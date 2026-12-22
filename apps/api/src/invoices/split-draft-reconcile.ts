@@ -3,7 +3,6 @@ import { orderLineTest } from "@routeflow/pricing";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
-import { relinkExactPairs } from "./invoice-line-relink";
 import { isOpenOrderDraft } from "./invoice-partition";
 import { handFeeIds, loadResyncInputs } from "./resync-plan";
 
@@ -53,9 +52,8 @@ export async function reconcileSplitOrderDrafts(
     const feeIds = await handFeeIds(db, split.order, ...split.pairs.map((p) => p.draft)); // a hand-added fee stays on its draft (the writer takes each draft's own)
     plan = { order: split.order, pairs: split.pairs.map((p) => ({ ...p, feeIds })) };
   } else if (basis === "order" && opts.shortDraftIsPartial === false) {
-    if (!(await allOpenDrafts(db, orderId))) return null;
-    await relinkExactPairs(db, orderId); // a full-list save drops the links; only exact pairs come back
-    plan = await handSplitPlan(deps, orderId, db);
+    // no relink: a full-list save dropped the links, so it gets the notice; the judge asks this same partition
+    if (await allOpenDrafts(db, orderId)) plan = await handSplitPlan(deps, orderId, db);
   }
   if (!plan) return null;
   const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db);

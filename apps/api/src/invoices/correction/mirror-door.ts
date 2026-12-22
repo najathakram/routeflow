@@ -16,10 +16,9 @@ import type { UpdateInvoiceDto } from "../dto/update-invoice.dto";
 import { readModeStrict, type InvoiceLedConfig } from "../invoice-led";
 import { RECONCILE_PARTIALS } from "../invoice-partition";
 import type { InvoicesService } from "../invoices.service";
-import { groupOrderLinesForInvoicing } from "../invoice-line-groups";
 import { assertInvoiceCurrent } from "../locked-invoice-edit";
 import { loadResyncInputs } from "../resync-plan";
-import { splitDraftPairs } from "../split-draft-reconcile";
+import { readOnlySplitDeps, splitDraftPairs } from "../split-draft-reconcile";
 import { liveInvoicesOfSale } from "./sale-invoice-links";
 import { isEditableSaleGroup } from "./sibling-group";
 import type { SaleRevision, SaleRevisionInput } from "./sale-revision";
@@ -102,16 +101,10 @@ export async function mirrorDoorOpen(
     return false;
   if (!(await billsWholeOrder(db, inv.orderId))) return false;
   // a split whose lines no longer fall on its drafts (a category's invoice setting changed since) can't be restated
-  if (live.length > 1 && !(await splitDraftPairs(GROUPING, inv.orderId, db))) return false;
+  if (live.length > 1 && !(await splitDraftPairs(readOnlySplitDeps, inv.orderId, db))) return false;
   await assertMayEditBoth(deps.prisma, actor, tenantId);
   return true;
 }
-
-/** The writer's own split of the order's lines over its drafts. */
-const GROUPING = {
-  groupOrderLinesForInvoicing: (items: any[], db: any) =>
-    groupOrderLinesForInvoicing(items, db, () => undefined),
-};
 
 /**
  * After the edit every draft must still bill a line. The door saw the lines fit the drafts and an edit changes only the
@@ -126,7 +119,7 @@ async function assertDraftKeepsALine(tx: any, orderId: string, invoiceId: string
     where: { orderId, status: { not: "CANCELLED" }, qty: { gt: 0 } },
   });
   const lines = billing.map((li) => ({ li, remainingQty: 1 }));
-  const groups = lines.length ? await GROUPING.groupOrderLinesForInvoicing(lines, tx) : [];
+  const groups = lines.length ? await readOnlySplitDeps.groupOrderLinesForInvoicing(lines, tx) : [];
   if (groups.length >= drafts) return;
   const had = await tx.invoiceItem.count({ where: { invoiceId, orderItemId: { not: null } } });
   const [only, them] =

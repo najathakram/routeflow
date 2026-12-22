@@ -105,6 +105,18 @@ export function shouldSkipInPlaceResync(
   return anyInvoiced && !allFullyInvoiced;
 }
 
+/**
+ * W-2667: something is billed AND nothing is short. `!shouldSkipInPlaceResync` alone also answers yes to "nothing
+ * billed", which is how a partly billed order reads once a full-list save has re-created its lines.
+ */
+export function isFullyBilled(
+  lines: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>,
+): boolean {
+  return (
+    lines.some((li) => Number(li.invoicedQty ?? 0) > QTY_EPSILON) && !shouldSkipInPlaceResync(lines)
+  );
+}
+
 /** What the extracted replay lookup needs from OrdersService: its prisma client and logger. */
 export interface IdempotencyLookupDeps {
   prisma: { getTenantId(): string | null; forTenant(): any };

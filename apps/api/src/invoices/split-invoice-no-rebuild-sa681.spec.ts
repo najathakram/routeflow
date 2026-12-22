@@ -456,12 +456,11 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
       expect(invoice(0).items.map((i: any) => i.description)).toContain("Fuel surcharge");
     });
 
-    it("rows that lost their link but pair exactly are relinked and follow", async () => {
+    it("rows that lost their link are not rebuilt, and the draft is named", async () => {
       for (const row of db.invoiceItems) row.orderItemId = null;
-      db.orderItems.push({ orderId: "ord-1", ...item("e", 2, 5), invoicedQty: 0 });
       setOrder();
-      await reconcile();
-      expect(totals()).toEqual([66, 20]);
+      await untouched(async () => expect(await reconcile()).toBe("partials"));
+      expect((await sync()).invoiceOutOfStep?.invoiceId).toBe(invoice(0).id);
     });
 
     it("an order not fully billed before the edit is not rebuilt, and the draft is named", async () => {

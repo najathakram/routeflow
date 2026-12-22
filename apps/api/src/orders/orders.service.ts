@@ -4369,7 +4369,7 @@ export class OrdersService implements OnApplicationBootstrap {
     const lonePartial = shouldSkipInPlaceResync(order.lineItems); // B1659 R9: partly invoiced; a mirror made short is rebuilt
     await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
       basis: "order",
-      shortDraftIsPartial: lonePartial,
+      shortDraftIsPartial: lonePartial || undefined, // W-2667: hand-split drafts stay; no floor here yet (W-2610)
     });
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs

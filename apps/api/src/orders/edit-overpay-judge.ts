@@ -17,7 +17,7 @@ import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { partDraftsFollow } from "../invoices/split-draft-reconcile";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
-import { shouldSkipInPlaceResync } from "./merge-idempotency";
+import { isFullyBilled, shouldSkipInPlaceResync } from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
 import { draftBillsLessThanOrder } from "../invoices/invoice-partition";
 import {
@@ -381,7 +381,7 @@ async function judgeTail(
         throw await refusalWithPlan(e, tx, edit);
       },
     );
-  const billedBefore = !edit.postDeliveryEdit && !shouldSkipInPlaceResync(edit.heldItems);
+  const billedBefore = !edit.postDeliveryEdit && isFullyBilled(edit.heldItems);
   if (billedBefore) edit.markFullyBilled?.();
   // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope

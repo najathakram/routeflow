@@ -74,11 +74,11 @@ describe("approveChangeRequestAtStop: reconcile call after commit (B1659 R9)", (
     return h.module.get(InvoicesService) as unknown as { reconcileOrderDraftInvoice: jest.Mock };
   };
 
-  it("nothing invoiced yet: a mirror the door made short is rebuilt (shortDraftIsPartial false)", async () => {
+  it("nothing invoiced yet: a mirror the door made short is rebuilt (shortDraftIsPartial unset)", async () => {
     const invoices = await run(0);
     expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
       basis: "order",
-      shortDraftIsPartial: false,
+      shortDraftIsPartial: undefined, // W-2667: hand-split drafts stay as they are
     });
   });
 

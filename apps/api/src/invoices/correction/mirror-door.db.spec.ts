@@ -1624,6 +1624,86 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(await everything(s)).toEqual(before);
   }, 90_000);
 
+  const notice = (s: Seeded) => ({ invoiceId: s.invoice.id, reason: "RESYNC_BAILED" });
+  const fullList = (s: Seeded, items: object[], more: object = {}) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.orders.updateOrderItems(s.order.id, { replaceAll: true, items, ...more }, s.principal()),
+    );
+
+  it("W-2667 partly billed stays partly billed after a full-list save", async () => {
+    const s = await seed({ partials: true });
+    const prisma: any = h.prisma;
+    const { id, createdAt, updatedAt, ...held } = s.items[1];
+    await prisma.orderItem.create({
+      data: { ...held, productId: s.pC.id, qty: 3, unitPrice: 10, subtotal: 30, invoicedQty: 0 },
+    });
+    const kept = [
+      { productId: s.pA.id, qty: 10, unitPrice: 5 },
+      { productId: s.pB.id, qty: 5, unitPrice: 4 },
+    ];
+    await fullList(s, [...kept, { productId: s.pC.id, qty: 3, unitPrice: 10 }]);
+    expect(await totals(s)).toEqual([50, 20]);
+    const c = await prisma.orderItem.findFirstOrThrow({
+      where: { orderId: s.order.id, productId: s.pC.id, status: { not: "CANCELLED" } },
+    });
+    const saved: any = await itemsBy(s, [{ id: c.id, qty: 2 }]);
+    expect(await totals(s)).toEqual([50, 20]);
+    expect(saved.invoiceOutOfStep).toEqual(notice(s));
+  }, 90_000);
+
+  it("W-2667 a full-list save that lowers the shipping fee leaves both drafts, with the notice", async () => {
+    const s = await seed({ partials: true });
+    const prisma: any = h.prisma;
+    await prisma.order.update({ where: { id: s.order.id }, data: { shippingFee: 10, total: 80 } });
+    await prisma.invoice.update({
+      where: { id: s.invoice.id },
+      data: { shippingFee: 10, total: 60 },
+    });
+    const saved: any = await fullList(
+      s,
+      [
+        { productId: s.pA.id, qty: 10, unitPrice: 5 },
+        { productId: s.pB.id, qty: 5, unitPrice: 4 },
+      ],
+      { shippingFee: 4 },
+    );
+    expect(await totals(s)).toEqual([60, 20]);
+    expect(saved.invoiceOutOfStep).toEqual(notice(s));
+  }, 90_000);
+
+  it("W-2667 an approved change request leaves hand-split drafts: that door has no credit floor", async () => {
+    const s = await seed({ partials: true, credited: 5 });
+    const prisma: any = h.prisma;
+    const own = { tenantId: s.tenantId };
+    const route = await prisma.route.create({ data: { ...own, name: `r-${s.tenantId}` } });
+    const routeStop = await prisma.routeStop.create({
+      data: { ...own, routeId: route.id, stopNumber: 1, customerId: s.order.customerId },
+    });
+    const run = await prisma.routeRun.create({
+      data: { ...own, routeId: route.id, scheduledDate: new Date(), status: "IN_PROGRESS" },
+    });
+    const stop = await prisma.routeRunStop.create({
+      data: { ...own, routeRunId: run.id, routeStopId: routeStop.id, stopNumber: 1 },
+    });
+    await prisma.order.update({
+      where: { id: s.order.id },
+      data: { routeRunId: run.id, routeRunStopId: stop.id },
+    });
+    const cr = await prisma.changeRequest.create({
+      data: {
+        ...own,
+        orderId: s.order.id,
+        orderItemId: s.items[0].id,
+        type: "CHANGE_QTY",
+        payload: { newQty: 2 },
+      },
+    });
+    await h.tenantCtx.run(s.tenantId, () =>
+      h.orders.approveChangeRequestAtStop(cr.id, s.principal()),
+    );
+    expect(await totals(s)).toEqual([50, 20]);
+  }, 90_000);
+
   it("W-2667 Update from order: the preview names the refusal the save gives", async () => {
     (h.orders as any).fromOrder = new UpdateFromOrderService(h.prisma, h.invoicesService);
     const s = await seed({ partials: true });

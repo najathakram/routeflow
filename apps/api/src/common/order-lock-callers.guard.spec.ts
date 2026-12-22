@@ -777,14 +777,12 @@ describe("B1659 B-15 (R4): provenance is written only under the order's locks, n
     // resyncOrderInvoicesForEdit: inside `inOrderBillingTx` (Order row, then the invoices, SA-760 R-1).
     // recomputeOrderFromInvoices: the partial-coverage branch, under lockOrderRow (B-5: an exact pair only).
     // PR-A's assertEditReachesInvoices: after withOrderBillingLock, before the reach answer (checked below).
-    // reconcileSplitOrderDrafts: only reached from reconcileOrderDraftInvoiceLocked (pinned above).
     // (the first entry of each list is the definition itself: callSites matches `name(`.)
     expect(callSites("relinkExactPairs")).toEqual([
       "invoices/invoice-line-relink.ts#relinkExactPairs",
       "invoices/invoice-order-match.ts#assertEditReachesInvoices",
       "invoices/invoices.service.ts#resyncOrderInvoicesForEdit",
       "invoices/order-backsync.ts#recomputeOrderFromInvoices", // R-1711 PR-1: moved out of invoices.service.ts
-      "invoices/split-draft-reconcile.ts#reconcileSplitOrderDrafts", // W-2667: in reconcileOrderDraftInvoice's locked tx
     ]);
     expect(callSites("stampBacksyncLink")).toEqual([
       "invoices/invoice-line-relink.ts#stampBacksyncLink",
