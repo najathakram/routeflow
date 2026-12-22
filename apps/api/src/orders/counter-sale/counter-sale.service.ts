@@ -39,6 +39,7 @@ import {
   isTender,
   type InvoiceRow,
 } from "./counter-sale-readback";
+import { readReceiptProductTotals } from "../../documents/receipt-product-totals";
 import {
   FULFILMENT_CAPABILITY_READER,
   type FulfilmentCapabilityReader,
@@ -337,7 +338,8 @@ export class CounterSaleService {
       duplicate,
       split: await this.tenderSplit(orderId, invoices, replayed),
     });
-    return creditOverLimit ? { ...response, creditOverLimit } : response;
+    const totals = await readReceiptProductTotals(this.prisma.forTenant(), orderId); // W-2719
+    return { ...response, ...totals, ...(creditOverLimit ? { creditOverLimit } : {}) };
   }
 
   /**
@@ -664,7 +666,8 @@ export class CounterSaleService {
             "read-only",
           ).catch(() => null)
         : null;
-    return creditOverLimit ? { ...response, creditOverLimit } : response;
+    const totals = await readReceiptProductTotals(this.prisma.forTenant(), order.id); // W-2719
+    return { ...response, ...totals, ...(creditOverLimit ? { creditOverLimit } : {}) };
   }
 
   /**
