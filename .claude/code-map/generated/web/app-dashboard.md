@@ -66,6 +66,7 @@
 - `apps/web/app/(dashboard)/dashboard/FirstRunCard.tsx`: `firstRunErrorLine(error)`, `FirstRunCard({…})`
 - `apps/web/app/(dashboard)/dashboard/GetTheAppStrip.tsx`: `GET_THE_APP_DISMISSED_KEY`, `GetTheAppStrip({…})`
 - `apps/web/app/(dashboard)/dashboard/GettingStartedBanner.tsx`: `GettingStartedBanner({…})`
+- `apps/web/app/(dashboard)/dashboard/LoweredAfterPaymentLine.tsx`: `LoweredAfterPaymentLine()`
 - `apps/web/app/(dashboard)/dashboard/_widgets/ArAgingWidget.tsx`: `interface AgingData`, `ArAgingWidget({…})`, `ArAgingSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/DriverStatus.tsx`: `DriverStatusSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/LowStockPanel.tsx`: `interface Product`, `LowStockPanel({…})`, `LowStockSlot({…})`
@@ -184,11 +185,11 @@
 - `apps/web/app/(dashboard)/invoices/[id]/RemoveCreditButton.tsx`: `RemoveCreditButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/StatusRibbon.tsx`: `StatusRibbon({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/VoidPaymentModal.tsx`: `VoidPaymentModal({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/VoidSaleDialog.tsx`: `VoidSaleDialog({…})`, `useVoidSaleMenu(invoice, invoiceFirst)`
+- `apps/web/app/(dashboard)/invoices/[id]/VoidSaleDialog.tsx`: `VoidSaleDialog({…})`, `useVoidSaleMenu(invoice, invoiceFirst, after?)`
 - `apps/web/app/(dashboard)/invoices/[id]/VoidedPaymentLine.tsx`: `VoidedPaymentLine({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/BarEditLink.tsx`: `BarEditLink({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx`: `EditPaymentModal({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `InvoiceRevisionHistory({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status)`, `PaymentRowActions({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PendingMirrorNote.tsx`: `PendingMirrorNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
@@ -204,7 +205,10 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/EditSaveBar.tsx`: `interface EditSaveBarProps`, `EditSaveBar(p)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/InvoiceNotEditable.tsx`: `InvoiceNotEditable({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `IssuedEditReview({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LastLineNotice.tsx`: `LastLineNotice({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/RefusalNotice.tsx`: `DOOR_LINK`, `RefusalNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/credit-memo-text.ts`: `reductionMemoText(invoiceNumber, lines)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useAnsweredPreview.ts`: `type ReviewBody`, `piecesBack(c)`, `useAnsweredPreview(body, preview, cuts)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useStartCarry.ts`: `useStartCarry(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/[id]/page.tsx`: `InvoiceDetailPage()`
