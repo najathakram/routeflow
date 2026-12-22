@@ -15,6 +15,7 @@ import {
 import { deleteOrderInvoice } from "./order-invoice-delete";
 import { requestAuditActor } from "../audit/request-actor";
 import { releasePaymentRowInTx } from "../invoices/payment-row-writer";
+import { isReversedAdvance } from "../customers/advance-balance-write";
 
 /** The ONE sentence for outside money on a deleted order; the pre-check and the in-lock refusal both throw it. */
 export function deleteBlockedByPayments(
@@ -56,6 +57,26 @@ export async function lockInvoicesForOrderDelete(
       code: API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT,
       message: "This order changed while it was being deleted. Refresh and try again.",
     });
+  // W-2588: a take-back left a 0.00 row that open customer credit names (any invoice, VOID included); deleting the
+  // row would make that credit unspendable, so the order stays (cancelled).
+  if (locked.length > 0) {
+    const rows: Array<{ id: string }> = await tx.invoicePayment.findMany({
+      where: { invoiceId: { in: locked.map((r) => r.id) } },
+      select: { id: true },
+    });
+    const credits: Array<{ reference: string | null }> = rows.length
+      ? await tx.advancePayment.findMany({
+          where: { sourcePaymentId: { in: rows.map((r) => r.id) } },
+          select: { reference: true },
+        })
+      : [];
+    if (credits.some((a) => !isReversedAdvance(a)))
+      throw new ConflictException({
+        code: API_ERROR_CODES.ORDER_HAS_PAYMENT_CREDIT,
+        message:
+          "A payment on this order became customer credit, so the order can't be deleted. Keep it cancelled instead.",
+      });
+  }
   if (live.length === 0) return locked;
   const rows = await readInvoicesWithPaymentsInTx(
     tx,
