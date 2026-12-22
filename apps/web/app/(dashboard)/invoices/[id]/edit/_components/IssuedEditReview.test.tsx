@@ -475,6 +475,33 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     expect(screen.queryByRole("button", { name: "Give credit memo" })).toBeNull();
     expect(screen.getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
   });
+  const lowered = (extra: Record<string, unknown> = {}) => ({
+    wouldRefuse: "ORDER_EDIT_BELOW_CREDIT",
+    by: "lowered",
+    productName: "Gum",
+    ...extra,
+  });
+  it("a lowered line with a credit memo names it and offers another memo", () => {
+    hold(lowered({ creditNoteId: "cn1" }));
+    expect(sentence()).toBe(
+      "Gum already has a credit memo, so it can go up, not down. To take more back, give another credit memo.",
+    );
+    expect(screen.getByRole("button", { name: "Give credit memo" })).toBeInTheDocument();
+  });
+  it("a lowered line with only a return says how to take more back", () => {
+    hold(lowered({ creditNoteId: null }));
+    expect(sentence()).toBe(
+      "Gum already has a return, so it can go up, not down. To take more back, add another return. To lower the price, give a credit memo.",
+    );
+    expect(screen.getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
+  });
+  it.each([
+    { wouldRefuse: "ORDER_EDIT_BELOW_CREDIT" },
+    { wouldRefuse: "INVOICE_EDIT_REFUSED", reason: "CREDIT" },
+  ])("a credited line with no details still names a next step: %o", (extra) => {
+    hold(extra);
+    expect(sentence()).toMatch(/can go up, not down\. To take more back, /);
+  });
   it("staff never read the buyer's credit-limit words", () => {
     hold({ wouldRefuse: "CREDIT_LIMIT_REFUSED" });
     expect(sentence()).toMatch(/credit limit/);

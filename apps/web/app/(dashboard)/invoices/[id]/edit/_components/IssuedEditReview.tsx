@@ -158,11 +158,7 @@ export function IssuedEditReview({
     nonCash: creditMemo?.nonCashPaid,
   };
   const saleRefusal = chosen?.wouldRefuse
-    ? reviewRefusal(chosen.wouldRefuse, {
-        ...about,
-        reason: chosen.reason,
-        heldBy: chosen.heldBy,
-      })
+    ? reviewRefusal(chosen.wouldRefuse, { ...chosen, ...about })
     : failedCode
       ? reviewRefusal(failedCode, { ...failed?.data, ...about })
       : null;

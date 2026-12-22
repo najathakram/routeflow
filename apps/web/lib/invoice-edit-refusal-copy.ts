@@ -7,6 +7,10 @@ import {
 import { creditLimitSentence } from "./credit-limit-copy";
 import { CODED_COPY } from "./generic-toast-copy";
 
+/** W-2579: a credited line only goes up; what to do instead, when the server doesn't say which of the two it has. */
+const UP_ONLY =
+  "so it can go up, not down. To take more back, add another return or give another credit memo.";
+
 /**
  * IF-2.13: the words for every reason an issued invoice can't be edited. The server sends a `reason`, never the words
  * the screen shows (its `message` is for logs and other clients); a new reason breaks the build here until it has copy.
@@ -23,7 +27,7 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
     "The customer has an online payment open. You can edit once they pay, it's cancelled, or it expires.",
   PENDING_PAYMENT: "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice has a payment, so it can't be changed yet. Add a credit memo instead.",
-  CREDIT: "A credit memo or return covers part of this invoice, so that part can't change.",
+  CREDIT: `A credit memo or return covers part of this invoice, ${UP_ONLY}`,
   VOID: "This invoice is void. Restore it first, then edit it.",
   WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice is in a tax month that was already filed.",
@@ -122,6 +126,7 @@ export const HOLD_REFUSALS: Record<ExcessHold, ReviewRefusal> = {
 /** Every other block reason's way on is the invoice itself. */
 const BLOCK_DOORS: Partial<Record<InvoiceEditBlockReason, ReviewDoor>> = {
   PAID: "memo",
+  CREDIT: "memo",
   ISSUE_DATE: "back",
   DEPOSIT: "back",
   UNIT_LINE: "back",
@@ -137,8 +142,8 @@ const coded = (code: string): ReviewRefusal => ({ sentence: CODED_COPY[code], do
 /** The codes the sale edit's own judge answers with, beside `INVOICE_EDIT_REFUSED` and a hold. */
 export const CODE_REFUSALS: Record<string, ReviewRefusal> = {
   [API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT]: {
-    sentence: "A credit memo already covers this line. It can go up, not down.",
-    door: "back",
+    sentence: `A credit memo or return already covers this line, ${UP_ONLY}`,
+    door: "memo",
   },
   [API_ERROR_CODES.ORDER_BELOW_RETURN_CREDIT]: {
     sentence: "A return already covers this line. It can go up, not down.",
@@ -202,6 +207,10 @@ export function reviewRefusal(
     walkIn?: boolean;
     /** Applied credit or advance on the invoice: that hold is not an earlier memo's. */
     nonCash?: number;
+    /** `ORDER_EDIT_BELOW_CREDIT`'s own fields; `creditNoteId` is null when only a return took from the line. */
+    by?: string;
+    productName?: string;
+    creditNoteId?: string | null;
   } = {},
 ): ReviewRefusal {
   const out =
@@ -234,6 +243,20 @@ function refusalFor(
       : {
           sentence:
             "Taking off the last line would leave nothing on the invoice. Void the sale instead.",
+          door: "invoice",
+        };
+  if (
+    code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT &&
+    extra.by === "lowered" &&
+    extra.productName
+  )
+    return extra.creditNoteId
+      ? {
+          sentence: `${extra.productName} already has a credit memo, so it can go up, not down. To take more back, give another credit memo.`,
+          door: "memo",
+        }
+      : {
+          sentence: `${extra.productName} already has a return, so it can go up, not down. To take more back, add another return. To lower the price, give a credit memo.`,
           door: "invoice",
         };
   const block = code === API_ERROR_CODES.INVOICE_EDIT_REFUSED ? extra.reason : code;
