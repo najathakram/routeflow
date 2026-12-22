@@ -2,6 +2,7 @@ import * as React from "react";
 import { act, renderWithProviders, screen, fireEvent, waitFor, within } from "@/test-utils/render";
 import type { DayCloseSnapshot, DayCloseState, DayCloseTotals } from "@routeflow/types";
 import type { TodaysSaleRow, TodaysSalesResponse, TodaysSalesSummary } from "@routeflow/types";
+import userEvent from "@testing-library/user-event";
 import { DAY_CLOSE_MAX_COUNT } from "@routeflow/pricing";
 import { CounterTodaysSales } from "./CounterTodaysSales";
 
@@ -1113,5 +1114,33 @@ describe("CounterDayClose: phone layout", () => {
     expect(within(form).getByRole("button", { name: "More $20 bill" }).className).toMatch(
       /min-h-\[44px\]/,
     );
+  });
+});
+
+describe("CounterDayClose: a count is a whole number (W-2725)", () => {
+  const field = () => screen.getByLabelText<HTMLInputElement>("$20 bill count");
+  const expectCount = (shown: string, total: string) => {
+    expect(field().value.replace(/\.$/, "")).toBe(shown);
+    expect(screen.getByTestId("close-counted")).toHaveTextContent(total);
+  };
+
+  it("never reads 1.5 typed key by key as 15", async () => {
+    await openForm();
+    const user = userEvent.setup();
+    await user.type(field(), "1.5", { initialSelectionStart: 0, initialSelectionEnd: 1 });
+    expectCount("1", "$20.00");
+    await user.tab();
+    expect(field()).toHaveValue("1");
+  });
+
+  it.each([
+    ["1.5", "1", "$20.00"],
+    ["1,500", "1500", "$30,000.00"],
+  ])("reads a pasted %s as %s", async (pasted, shown, total) => {
+    await openForm();
+    const user = userEvent.setup();
+    await user.tripleClick(field());
+    await user.paste(pasted);
+    expectCount(shown, total);
   });
 });
