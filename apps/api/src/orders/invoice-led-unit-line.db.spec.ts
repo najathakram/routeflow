@@ -464,7 +464,7 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       expect(await rowsOf(s)).toEqual([]); // the preview wrote nothing
       expect(await billOf(s)).toEqual(billFor(CASES));
       await save(s, body); // today: 400 "Selling by a unit can't be set on an invoice edit yet."
-      const moved = rows.reduce((sum, r) => sum + r.q, 0);
+      const moved = (rows as ReadonlyArray<{ q: number }>).reduce((sum, r) => sum + r.q, 0);
       expect(await rowsOf(s)).toEqual(rows);
       expect(await onHand(s)).toBe(start + moved);
       expect(await lineOf(s)).toEqual({
@@ -541,6 +541,32 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     },
     90_000,
   );
+
+  it.each([
+    ["pieces", { pieces: 5 }],
+    ["its own split", { boxes: 3 }],
+  ])(
+    "the Case line named and its count unchanged, with %s beside it and only the notes changed: 400, nothing written",
+    async (_what, change) => {
+      const s = await seed();
+      const body = { ...(await bodyOf(s, change)), notes: "not saved" };
+      await expect(preview(s, body)).rejects.toMatchObject({ status: 400 });
+      await expect(save(s, body)).rejects.toMatchObject({ status: 400 });
+      const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+      expect(inv.notes).toBeNull();
+      expect(await billOf(s)).toEqual(billFor(CASES));
+    },
+    90_000,
+  );
+
+  it("the Case line named and unchanged, only the notes changed: 200, no stock row, the bill stays", async () => {
+    const s = await seed();
+    await save(s, { ...(await bodyOf(s, {})), notes: "Leave at the back door" });
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+    expect(inv.notes).toBe("Leave at the back door");
+    expect(await rowsOf(s)).toEqual([]);
+    expect(await billOf(s)).toEqual(billFor(CASES));
+  }, 90_000);
 
   it("guard: switch off, the Case line named: today's 400 on the save and the preview", async () => {
     const s = await seed({ on: false });

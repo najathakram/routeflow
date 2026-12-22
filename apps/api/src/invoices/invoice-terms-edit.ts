@@ -49,7 +49,7 @@ export type InvoiceTermsInput = {
 };
 
 /** W-1487 item 22: who is changing the terms (the request's JWT). */
-export type TermsActor = Pick<JwtPayload, "sub" | "role"> & { impersonatedBy?: string | null };
+export type TermsActor = { sub?: string; role?: string | null; impersonatedBy?: string | null };
 
 const asDate = (d: unknown): Date | null =>
   d == null ? null : d instanceof Date ? d : new Date(d as string);
@@ -90,7 +90,7 @@ export async function updateInvoiceTerms(
 ) {
   const tz = await tenantTimeZone(deps.prisma); // SA-495a: the tenant's due day, once per call
   const tenantId: string | null = deps.prisma.getTenantId() ?? null;
-  const mayEdit = await mayEditIssuedInvoice(deps.prisma, actor, tenantId); // once, before the transaction
+  const mayEdit = await mayEditIssuedInvoice(deps.prisma, actor as JwtPayload, tenantId); // once, before the transaction
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the tenant tx client and its test mock both fit
   return deps.prisma.tenantTransaction(async (tx: any) => {
     // The invoice row only (this edit writes no order row), as the first statement; the read under it.

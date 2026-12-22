@@ -81,6 +81,11 @@ type Entry = Partial<UpdateOrderItemsDto["items"][number]> & Record<string, unkn
 
 const lineRefused = (message: string) => new BadRequestException(message);
 
+/** W-2580: a line sent by its own unit name counts that unit; pieces, a split or part of a unit beside it is a guess. */
+const isUnclearUnit = (it: EditItem) =>
+  requestsUnit(it) &&
+  (!Number.isInteger(num(it.qty)) || num(it.qty) <= 0 || num(it.boxes) > 0 || num(it.pieces) > 0);
+
 /** A figure the order line cannot carry (line discount, tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null): void {
   const changed = uncarriedFigures(it, row); // the list itself: invoices/order-carriable.ts (shared with the recurring sale shape)
@@ -88,11 +93,7 @@ function assertCarriable(it: EditItem, row: StoredRow | null): void {
     throw lineRefused(
       `On this sale a line's ${changed.join(", ")} can't change from the invoice. Change the quantity or the price.`,
     );
-  // W-2580: a line sent by its own unit name counts that unit; pieces, a split or part of a unit beside it is a guess
-  if (
-    requestsUnit(it) &&
-    (!Number.isInteger(num(it.qty)) || num(it.qty) <= 0 || num(it.boxes) > 0 || num(it.pieces) > 0)
-  )
+  if (isUnclearUnit(it))
     throw lineRefused(
       `A line sold by the ${it.unitLabel} takes a whole number of ${it.unitLabel} units, with no boxes or pieces.`,
     );
@@ -233,6 +234,7 @@ const sameLines = (stored: readonly StoredRow[], items: readonly EditItem[]) =>
       !!row &&
       (!it.productId || it.productId === row.productId) &&
       uncarriedFigures(it, row).length === 0 &&
+      !isUnclearUnit(it) &&
       (it.notes ?? "").trim() === (row.notes ?? "").trim() &&
       sameFigures(it, row)
     );

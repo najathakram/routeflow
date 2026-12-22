@@ -17,7 +17,7 @@ import { SaleEditDryRun, type SaleEditDryRunFigures, type SaleHeader } from "./s
  */
 const TEXTS = ["notes", "terms", "paymentTermsLabel", "referenceNumber", "subject"] as const;
 
-const text = (v: unknown) => String(v ?? "").trim();
+const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const day = (v: unknown) => (v ? new Date(v as string).toISOString().slice(0, 10) : null);
 const num = (v: unknown) => Number(v ?? 0);
 
