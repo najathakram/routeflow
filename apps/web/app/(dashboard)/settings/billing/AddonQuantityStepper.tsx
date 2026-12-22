@@ -27,7 +27,8 @@ export function AddonQuantityStepper({
   disabled?: boolean;
 }) {
   const [text, setText] = React.useState(String(value));
-  React.useEffect(() => setText(String(value)), [value]);
+  // Text that already reads as the value stays, so a typed dot is not lost.
+  React.useEffect(() => setText((t) => (parseFloat(t) === value ? t : String(value))), [value]);
 
   const step = "min-h-11 min-w-11 sm:min-h-9 sm:min-w-9";
   return (
@@ -46,7 +47,7 @@ export function AddonQuantityStepper({
       <input
         type="text"
         inputMode="numeric"
-        pattern="[0-9]*"
+        pattern="[0-9]*\.?"
         aria-label="Quantity"
         value={text}
         disabled={disabled}
@@ -54,10 +55,10 @@ export function AddonQuantityStepper({
           const typed = sanitizeDecimalText(e.target.value, 0);
           const dot = typed.endsWith(".") ? "." : "";
           const digits = typed.replace(".", "").slice(0, 5);
-          // A leading dot reads "0.": keep it on screen and let blur bring the last value back.
-          if (digits === "" || (dot && Number(digits) === 0)) return setText(typed);
+          // Below 1 ("", "0", "0.") waits on screen: the next key decides, or blur brings the value back.
+          if (Number(digits) < 1) return setText(typed);
           const next = clamp(Number(digits), max);
-          setText(next === Number(digits) ? digits + dot : String(next));
+          setText(next + dot);
           onChange(next);
         }}
         onBlur={() => setText(String(value))}

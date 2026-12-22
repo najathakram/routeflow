@@ -446,7 +446,7 @@ function DayCloseFormBody({
               <input
                 type="text"
                 inputMode="numeric"
-                pattern="[0-9]*"
+                pattern="[0-9]*\.?"
                 autoComplete="off"
                 aria-label={`${label} count`}
                 className="h-11 w-16 rounded border border-surface-border bg-white px-2 text-center text-sm tabular-nums"
