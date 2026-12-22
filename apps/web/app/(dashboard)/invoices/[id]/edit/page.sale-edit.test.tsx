@@ -375,7 +375,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
         screen.getByText("Checking if your changes were saved. Keep this page open."),
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /save changes/i })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Back to editing" })).toBeDisabled();
       await act(async () => {
         await jest.advanceTimersByTimeAsync(10_000);
       });
@@ -409,7 +409,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     ).toBeInTheDocument();
     expect(updateMutate).toHaveBeenCalledTimes(1);
     expect(previewMutate).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText("Qty")).toHaveValue("3");
+    expect(screen.getByLabelText("Qty")).toHaveValue("3.000");
   });
 
   it("no longer editable: says the changes were not saved", async () => {
@@ -442,7 +442,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
         "Their changes are in too. Yours are kept. Check the new total, then save again.",
       ),
     ).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Back" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Back to editing" }));
     expect(screen.queryByText(/their changes are in too/i)).toBeNull();
   });
 });
