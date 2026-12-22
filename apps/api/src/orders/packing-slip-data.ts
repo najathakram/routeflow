@@ -205,6 +205,12 @@ const num = (v: unknown): number =>
       ? parseFloat(v)
       : ((v as { toNumber?: () => number })?.toNumber?.() ?? 0);
 
+/** R-893 (SA-1058): the invoice's ONE shown order, the PDF's (A-Z for a legacy invoice), never the read order. */
+function shownItems(invoice: PackingSlipInvoiceLike) {
+  type Line = PackingSlipInvoiceLike["items"][number] & InvoiceLineOrderFacts;
+  return invoiceLinesInOrder(invoice.items as Line[]);
+}
+
 /**
  * IF-6a: the ONE seam for what a slip packs. An order packs its non-cancelled lines; an invoice packs its
  * own InvoiceItem rows (never the order's, never a credit note's), less system lines. Boxed lines print in
@@ -215,9 +221,7 @@ export function packLinesFor(
   opts: { showBackorder?: boolean } = {},
 ): PackingSlipLine[] {
   if (doc.kind === "invoice") {
-    // R-893 (SA-1058): the invoice's ONE shown order, the PDF's (A-Z for a legacy invoice), never the read order.
-    type Line = PackingSlipInvoiceLike["items"][number] & InvoiceLineOrderFacts;
-    return invoiceLinesInOrder(doc.invoice.items as Line[])
+    return shownItems(doc.invoice)
       .filter((i) => !i.systemKind)
       .map((i) => ({
         name: displayLineDescription(i.description?.trim(), i.product) || i.product?.name || "Item",
@@ -285,7 +289,7 @@ export function buildSlipPages(
       : paperProductTotals(
           (doc.kind === "order"
             ? doc.order.items.filter((i) => i.status !== "CANCELLED")
-            : invoiceLinesInOrder(doc.invoice.items as never)) as PaperLine[],
+            : shownItems(doc.invoice)) as PaperLine[],
         );
     const src = doc.kind === "order" ? doc.order : doc.invoice;
     const number = (doc.kind === "order" ? doc.order.orderNumber : doc.invoice.invoiceNumber) ?? "";

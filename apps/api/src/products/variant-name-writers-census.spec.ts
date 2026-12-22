@@ -76,7 +76,6 @@ const ALLOWED: Record<string, string> = {
   "documents/receipt-model.ts": "response mapper: copies variantName out (read)",
   "inventory/purchase-order-pdf-model.ts":
     "W-1477 S3a: the PO PDF model's input type names the line product's variantName / parentProductId (read); it renders the label through productDisplayName and writes no Product row",
-  "documents/receipt.service.ts": "a select of variantName (read)",
   "orders/order-find-one.ts": "a select of variantName (read)",
   "order-templates/buyer-template-view.ts":
     "W-2424: response mapper: copies variantName out for the buyer's line label (read)",
