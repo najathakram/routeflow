@@ -103,7 +103,8 @@ lines AS (
     -- the profit report's unit cost (resolveUnitCost)
     CROSS JOIN LATERAL (SELECT COALESCE(
       (SELECT m."avgCostAfter" FROM "StockMovement" m
-       WHERE m."productId" = p.id AND m."tenantId" = s.tenant AND m."avgCostAfter" IS NOT NULL
+       -- IS NOT DISTINCT FROM: not indexable on purpose, so the plan reads by product, not by the whole tenant
+       WHERE m."productId" = p.id AND m."tenantId" IS NOT DISTINCT FROM s.tenant AND m."avgCostAfter" IS NOT NULL
          AND m."effectiveAt" <= i."issueDate"
        ORDER BY m."effectiveAt" DESC, m."createdAt" DESC, m.id DESC LIMIT 1),
       CASE WHEN p."costingMethod"::text = 'STANDARD' THEN p."standardCost" END, p."averageCost", 0) AS c) uc
