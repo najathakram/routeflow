@@ -14,6 +14,7 @@ import { reviewRefusal } from "@/lib/invoice-edit-refusal-copy";
 import { formatMoney } from "@/lib/format";
 import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMemoForm";
 import { CreditMemoForDifference, type MemoHold } from "./CreditMemoForDifference";
+import type { LineChange, LineFigures } from "./line-changes";
 import { DOOR_LINK, RefusalNotice } from "./RefusalNotice";
 import { piecesBack, useAnsweredPreview, type ReviewBody } from "./useAnsweredPreview";
 
@@ -50,6 +51,12 @@ const monthOf = (periodKey: string | null) => {
   const m = /^(\d{4})-(\d{2})$/.exec(periodKey ?? "");
   return m ? `${MONTHS[Number(m[2]) - 1]} ${m[1]}` : "That month";
 };
+
+/** W-2705: "old → new", or the one value when it didn't change or the line was added or removed. */
+function moved(pair: LineChange, say: (l: LineFigures) => string) {
+  const [was, now = was] = pair.flatMap((l) => (l ? [say(l)] : []));
+  return was === now ? was : `${was} → ${now}`;
+}
 
 /** W-2582: the two answers, the preset first (the values are the DTO's enum). */
 const ANSWERS: Array<{ value: ShippedLineAnswerValue; label: string }> = [
@@ -97,6 +104,7 @@ export function IssuedEditReview({
   onRerunPreview,
   initialReason = "",
   onReason,
+  lineChanges = [],
 }: {
   preview: InvoiceEditPreview;
   /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
@@ -129,6 +137,8 @@ export function IssuedEditReview({
   /** W-2583: the page holds the typed reason, so a second review still has it. */
   initialReason?: string;
   onReason?: (reason: string) => void;
+  /** W-2705: the lines changed on an invoice with no order. */
+  lineChanges?: LineChange[];
 }) {
   const [reason, setReason] = useState(initialReason);
   // W-2582: no memo is offered again until the server has answered, and a failed check is said here.
@@ -406,6 +416,20 @@ export function IssuedEditReview({
           )}
         </div>
       ) : null}
+      {canSave && lineChanges.length > 0 && (
+        <ul className="flex flex-col gap-2 text-sm text-navy" data-testid="line-changes">
+          {lineChanges.map((c, i) => (
+            <li key={i} className="break-words">
+              <p className="font-medium">
+                {(c[1] ?? c[0])!.name}
+                {!c[0] ? " (added)" : !c[1] ? " (removed)" : ""}
+              </p>
+              Qty {moved(c, (l) => l.qty)} · Price {moved(c, (l) => formatMoney(l.price))} · Amount{" "}
+              {moved(c, (l) => formatMoney(l.amount))}
+            </li>
+          ))}
+        </ul>
+      )}
       {canSave && !sale && preview.creditCreated ? (
         <p className="text-sm font-medium text-navy" data-testid="paid-cut-credit">
           {formatMoney(preview.creditCreated)} becomes customer credit.

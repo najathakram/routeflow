@@ -25,6 +25,7 @@ import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { LastLineNotice } from "./_components/LastLineNotice";
 import { useStartCarry } from "./_components/useStartCarry";
+import { lineChangesOf } from "./_components/line-changes";
 import {
   EditPriceAids,
   EditStockNote,
@@ -452,6 +453,15 @@ function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
 function lineTotal(it: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(it));
 }
+
+/** W-2705: one line as the review names it. */
+const lineFigures = (it: LineItemState) => ({
+  id: it.id,
+  name: it.description,
+  qty: it.unitsPerBox ? `${it.qty} pieces` : String(it.qty),
+  price: Number(it.unitPrice),
+  amount: lineTotal(it),
+});
 
 function createEmptyItem(): LineItemState {
   return {
@@ -1330,6 +1340,14 @@ export default function EditInvoicePage() {
         preview={review.preview}
         body={review.dto}
         saving={updateInvoice.isPending || !!checking}
+        lineChanges={
+          invoice.orderId
+            ? undefined
+            : lineChangesOf(
+                hydrateForm(invoice, false).lines.map(lineFigures),
+                items.map(lineFigures),
+              )
+        }
         initialReason={reviewReason.current}
         onReason={(v) => (reviewReason.current = v)}
         consent={consent}

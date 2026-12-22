@@ -94,6 +94,24 @@ describe("IF-2.13 editing an issued invoice", () => {
     expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
   });
 
+  it("W-2705: an invoice with no order names the changed line, old and new", async () => {
+    previewMutate.mockImplementation((_dto, o) => o.onSuccess(preview()));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    const price = screen.getAllByLabelText("Unit price")[0];
+    await user.clear(price);
+    await user.type(price, "8");
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    expect(screen.getByTestId("line-changes")).toHaveTextContent(
+      "GumQty 10 · Price $10.00 → $8.00 · Amount $100.00 → $80.00",
+    );
+  });
+
+  it("W-2705: an order's invoice and an untouched line list nothing", async () => {
+    await review();
+    expect(screen.queryByTestId("line-changes")).toBeNull();
+  });
+
   it("W-1722 landing: an invoice locked by credit says the credit reason, not 'Only draft invoices'", () => {
     mockInvoice = invoice({ editAction: null, editBlocked: { reason: "CREDIT" } });
     renderWithProviders(<EditInvoicePage />);
