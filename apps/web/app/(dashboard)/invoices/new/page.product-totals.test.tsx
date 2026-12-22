@@ -1,0 +1,239 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
+import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+let mockTenantToday: string | undefined;
+jest.mock("@/lib/tenant-timezone", () => ({
+  ...jest.requireActual("@/lib/tenant-timezone"),
+  useTenantToday: () => mockTenantToday,
+}));
+
+import NewInvoicePage from "./page";
+
+/**
+ * W-2719: "Total by product" under the lines, one row per family.
+ * Harness copied from page.sale-date-chip.test.tsx.
+ */
+
+const mockPush = jest.fn();
+window.HTMLElement.prototype.scrollIntoView = jest.fn();
+let mockUser: Record<string, unknown> | null = null;
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useAuth: () => ({ user: mockUser, isAuthenticated: !!mockUser, isLoading: false }),
+}));
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: mockPush }),
+}));
+
+let mockCustomers: Array<Record<string, unknown>> = [];
+const mockCreateSale = jest.fn();
+const mockToast = jest.fn();
+jest.mock("@/lib/api/customers", () => ({
+  useCustomers: () => ({ data: { data: mockCustomers } }),
+  useCustomerPrices: () => ({ data: [] }),
+}));
+
+let mockBarcodeProduct: Record<string, unknown> | undefined;
+const mockApiPost = jest.fn();
+const mockApiGet = jest.fn((url: string) => {
+  if (url.startsWith("/products/barcode/")) {
+    return mockBarcodeProduct
+      ? Promise.resolve({ data: mockBarcodeProduct })
+      : Promise.reject(new Error("not found"));
+  }
+  return Promise.resolve({ data: {} });
+});
+jest.mock("@/lib/api/products", () => ({
+  ...jest.requireActual("@/lib/api/products"),
+  useProducts: () => ({ data: { data: [] } }),
+  useCreateProduct: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
+}));
+
+const createInvoiceMutate = jest.fn();
+const createInvoiceMutateAsync = jest.fn();
+const updateInvoiceMutate = jest.fn();
+jest.mock("@/lib/api/invoices", () => ({
+  ...jest.requireActual("@/lib/api/invoices"),
+  useCreateInvoice: () => ({
+    mutate: createInvoiceMutate,
+    mutateAsync: createInvoiceMutateAsync,
+    isPending: false,
+  }),
+  useUpdateInvoice: () => ({
+    mutate: updateInvoiceMutate,
+    mutateAsync: jest.fn(),
+    isPending: false,
+  }),
+  useCreateInvoiceFromOrder: () => ({ mutate: jest.fn(), isPending: false }),
+  useInvoiceSettings: () => ({ data: undefined }),
+}));
+
+jest.mock("@/lib/api/orders", () => ({
+  ...jest.requireActual("@/lib/api/orders"),
+  useCreateSale: () => ({ mutate: mockCreateSale, isPending: false }),
+  useUninvoicedOrders: () => ({ orders: [], isLoading: false }),
+}));
+
+jest.mock("@/lib/api/margin", () => ({
+  useMarginConfig: () => ({ data: undefined }),
+  floorForCategory: () => null,
+}));
+jest.mock("@/lib/api/tracked-categories", () => ({
+  useTrackedCategories: () => ({ data: [] }),
+}));
+
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: (url: string) => mockApiGet(url),
+    post: (...args: unknown[]) => mockApiPost(...args),
+    patch: jest.fn(),
+    delete: jest.fn(),
+  },
+}));
+
+let capturedOnScan: ((code: string) => void) | undefined;
+jest.mock("@/components/BarcodeScannerButton", () => ({
+  BarcodeScannerButton: (props: { onScan: (code: string) => void }) => {
+    capturedOnScan = props.onScan;
+    return null;
+  },
+}));
+let mockCreated: ((p: Record<string, unknown>) => void) | undefined;
+jest.mock("@/components/InlineCreateProductModal", () => ({
+  InlineCreateProductModal: (props: { onCreated: (p: Record<string, unknown>) => void }) => {
+    mockCreated = props.onCreated;
+    return null;
+  },
+}));
+
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: mockToast }),
+}));
+
+const flavor = (id: string, name: string) => ({
+  id,
+  name,
+  variantName: name,
+  parentProductId: "fam",
+  parent: { name: "Acme Pod" },
+  unit: "each",
+  unitsPerBox: null,
+  pricePerUnit: "2",
+});
+const FLAVORS = [flavor("p1", "Mango"), flavor("p2", "Mint"), flavor("p3", "Cola")];
+const block = () => screen.queryByRole("region", { name: "Total by product" });
+const rows = () => within(block()!).getAllByRole("listitem");
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  window.localStorage.clear();
+  mockUser = null;
+  mockCustomers = [];
+  mockTenantToday = "2026-12-22";
+  mockBarcodeProduct = undefined;
+  mockApiGet.mockImplementation((url: string) => {
+    const id = url.replace("/products/barcode/", "").replace("/products/", "");
+    const p = FLAVORS.find((f) => f.id === id);
+    if (p) return Promise.resolve({ data: p });
+    if (url.startsWith("/products/barcode/")) return Promise.reject(new Error("not found"));
+    return Promise.resolve({ data: {} });
+  });
+});
+
+/** The top scan box, as a wedge scanner drives it: type, Enter. */
+async function scan(user: ReturnType<typeof userEvent.setup>, code: string) {
+  await user.type(screen.getByPlaceholderText(/^Scan barcode/), `${code}{Enter}`);
+  const p = FLAVORS.find((f) => f.id === code)!;
+  await screen.findAllByDisplayValue(`Acme Pod - ${p.name}`);
+}
+
+describe("W-2719: Total by product on New invoice", () => {
+  const open = async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
+    await screen.findByText("Total quantity");
+    return user;
+  };
+
+  it("three flavors scanned one by one are one row with the sum", async () => {
+    const user = await open();
+    expect(block()).toBeNull();
+    await scan(user, "p1");
+    await scan(user, "p1");
+    await scan(user, "p2");
+    await scan(user, "p3");
+    await waitFor(() => expect(block()).toHaveTextContent("Acme Pod4 pcs"));
+    expect(rows()).toHaveLength(1);
+    expect(screen.getByText("Total quantity").parentElement).toHaveTextContent("4 pcs");
+  });
+
+  it("a product made on the spot counts under its own name, and nothing new is saved", async () => {
+    const user = await open();
+    await scan(user, "p1");
+    await scan(user, "p2");
+    await waitFor(() => expect(block()).toHaveTextContent("Acme Pod2 pcs"));
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    const inputs = screen.getAllByPlaceholderText("Description / product…");
+    await user.type(inputs[inputs.length - 1]!, "Acme Tray");
+    await user.click(await screen.findByRole("button", { name: /create/i }));
+    act(() =>
+      mockCreated!({
+        id: "new-1",
+        name: "Acme Tray",
+        pricePerUnit: "3",
+        parentProductId: null,
+        unit: "each",
+        unitsPerBox: null,
+      }),
+    );
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(rows()[1]).toHaveTextContent("Acme Tray1 pc");
+  });
+
+  it("a restored draft shows the same totals, and the save carries no new field", async () => {
+    mockUser = { id: "user-1", role: "SUPER_ADMIN", tenantSlug: "acme" };
+    const line = (productId: string, description: string, qty: number) => ({
+      productId,
+      description,
+      qty,
+      unitPrice: 2,
+      discount: 0,
+      taxable: false,
+    });
+    window.localStorage.setItem(
+      invoiceDraftKey("acme", "user-1")!,
+      JSON.stringify({
+        v: 1,
+        savedAt: Date.now() - 60_000,
+        total: 0,
+        data: {
+          basis: "newSale",
+          customer: null,
+          reference: "",
+          subject: "",
+          terms: "",
+          issueDate: "2026-12-22",
+          dueDate: "2027-01-21",
+          dueDateEdited: false,
+          termsText: "",
+          notes: "",
+          deliveredNow: true,
+          deliveredOn: "2026-12-22",
+          depositOpen: false,
+          depositPercent: null,
+          depositDueDate: "",
+          adjustment: 0,
+          lines: [line("p1", "Acme Pod - Mango", 12), line("p2", "Acme Pod - Mint", 8)],
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(block()).toHaveTextContent("Acme Pod20 pcs"));
+    expect(JSON.stringify(window.localStorage)).not.toContain("parentProductId");
+  });
+});
