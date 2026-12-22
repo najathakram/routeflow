@@ -334,7 +334,7 @@ describe("SA-404f F2 — order cancel compare-and-set", () => {
     expect((err as ConflictException).getResponse()).toEqual({
       code: "ORDER_HAS_CASH_REFUND",
       message:
-        "Part of this order was refunded in cash. Issue a credit note instead of cancelling.",
+        "Part of this order was refunded in cash. Issue a credit memo instead of cancelling.",
     });
     // No status claim, no stock credit, no credit release, no wallet release, no void, no item write.
     expect(prisma.order.updateMany).not.toHaveBeenCalled();

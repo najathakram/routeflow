@@ -37,7 +37,7 @@ const TABLE: Array<[string, string]> = [
   ],
   [
     "credit-note-void",
-    "This credit paid invoice INV-1042, which was written off, so the credit note can't be voided.",
+    "This credit paid invoice INV-1042, which was written off, so the credit memo can't be voided.",
   ],
   [
     "order-cancel",

@@ -144,7 +144,7 @@ test.describe("SA-1042 B9c: a return counted by line", () => {
 
     const resolve = page.getByRole("dialog");
     await resolve.getByRole("radio", { name: /Issue store credit/ }).check();
-    await expect(resolve.getByText(/Mints a \$45\.00 credit note/)).toBeVisible();
+    await expect(resolve.getByText(/Mints a \$45\.00 credit memo/)).toBeVisible();
     await resolve.getByRole("button", { name: "Resolve Return" }).click();
 
     await expect(page.getByText("Return fully processed.")).toBeVisible({ timeout: 15_000 });

@@ -18,7 +18,7 @@ jest.mock("next/navigation", () => ({
 const query = () => new URLSearchParams(window.location.search);
 
 const COLUMNS: readonly ListKitColumn[] = [
-  { id: "number", label: "Credit note", hideable: false, sortKey: "creditNoteNumber" },
+  { id: "number", label: "Credit memo", hideable: false, sortKey: "creditNoteNumber" },
   { id: "customer", label: "Customer", hideable: true },
   { id: "amount", label: "Amount", hideable: true, sortKey: "amount" },
 ];
@@ -180,7 +180,7 @@ const ROWS: Row[] = [
 const TABLE_COLUMNS: ColumnDef<Row, unknown>[] = [
   // A text column: TanStack sorts it ascending first, so from the default (descending) its next
   // step is the clear.
-  { id: "number", accessorKey: "number", header: "Credit note" },
+  { id: "number", accessorKey: "number", header: "Credit memo" },
   { id: "amount", accessorKey: "amount", header: "Amount" },
 ];
 
@@ -197,7 +197,7 @@ const ui = () => <KitTable defaultSort={{ key: "creditNoteNumber", dir: "desc" }
 describe("useListKit header clicks on the default column (R-583 M1)", () => {
   it("reverses the default order, then turns it back", () => {
     const { rerender } = render(ui());
-    const header = () => screen.getByRole("columnheader", { name: /Credit note/ });
+    const header = () => screen.getByRole("columnheader", { name: /Credit memo/ });
     expect(header()).toHaveAttribute("aria-sort", "descending");
     fireEvent.click(header());
     rerender(ui());
@@ -217,7 +217,7 @@ describe("useListKit header clicks on the default column (R-583 M1)", () => {
     fireEvent.click(screen.getByRole("columnheader", { name: /Amount/ }));
     rerender(ui());
     expect(query().get("sort")).toBeNull();
-    expect(screen.getByRole("columnheader", { name: /Credit note/ })).toHaveAttribute(
+    expect(screen.getByRole("columnheader", { name: /Credit memo/ })).toHaveAttribute(
       "aria-sort",
       "descending",
     );

@@ -213,7 +213,7 @@ describeDb(
         )
         .catch((e) => e);
       expect(err?.getResponse?.()).toMatchObject({ code: "CREDIT_NOTE_SOURCE_GONE" });
-      expect(err.getResponse().message).toMatch(/Void that credit note first/);
+      expect(err.getResponse().message).toMatch(/Void that credit memo first/);
       const after = await snapshot(s);
       expect(after).toEqual(before);
       expect(after.orderStatus).toBe("PENDING"); // the CANCELLED claim was rolled back
@@ -234,7 +234,7 @@ describeDb(
         )
         .catch((e) => e);
       expect(err?.getResponse?.()).toMatchObject({ code: "CREDIT_NOTE_SOURCE_GONE" });
-      expect(err.getResponse().message).toMatch(/Void that credit note first/);
+      expect(err.getResponse().message).toMatch(/Void that credit memo first/);
       expect(await snapshot(s)).toEqual(before);
       expect((await snapshot(s)).invoiceStatus).toBe("PAID");
     }, 120_000);

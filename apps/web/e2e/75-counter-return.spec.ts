@@ -238,6 +238,6 @@ test("R-1 + W-712 F25: the confirm button carries the real amount and the walk-i
   await expect(
     dialog.getByRole("button", { name: "Take back items and refund $1.50" }),
   ).toBeVisible();
-  await expect(dialog).not.toContainText(/credit note/i);
+  await expect(dialog).not.toContainText(/credit (note|memo)/i);
   await page.screenshot({ path: "test-results/r1-returns-quote-390.png" });
 });

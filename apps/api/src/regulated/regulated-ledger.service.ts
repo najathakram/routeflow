@@ -2288,7 +2288,7 @@ export class RegulatedLedgerService {
     for (const it of unmatched) {
       await this.reportUnbookedReversal(db, {
         tenantId: it.tenantId,
-        message: `A credit note could not be reversed on the regulated ledger: credit note ${creditNoteId}, invoice line ${it.invoiceItemId} has no sale entry it can be tied to. Support needs to resolve it.`,
+        message: `A credit memo could not be reversed on the regulated ledger: credit memo ${creditNoteId}, invoice line ${it.invoiceItemId} has no sale entry it can be tied to. Support needs to resolve it.`,
         meta: unbookedReversalMeta({
           tenantId: it.tenantId,
           returnId: null,

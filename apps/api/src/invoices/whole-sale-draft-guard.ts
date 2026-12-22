@@ -36,7 +36,7 @@ export async function assertWholeSaleDraftNotBelowDelivered(
       throw new ConflictException({
         code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
         message:
-          "This line was already delivered, so the invoice cannot be cut below what was delivered. Use a return or a credit note.",
+          "This line was already delivered, so the invoice cannot be cut below what was delivered. Use a return or a credit memo.",
       });
     }
   }
