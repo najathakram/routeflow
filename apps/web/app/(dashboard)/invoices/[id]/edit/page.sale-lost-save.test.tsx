@@ -166,9 +166,10 @@ it("a preview refused 400 that a fresh read does not explain keeps its toast", a
 
 // W-2593: a pending draft does not reread on no answer, so only its bare 400 is the page's to word.
 it.each([
-  ["no answer keeps the app-wide toast", new Error("Network Error"), true],
-  ["a bare 400 is the page's alone", refusal(400, { message: "Bad line." }), false],
-])("a pending draft's Save both: %s", async (_n, failure, appWide) => {
+  ["no answer is the app-wide toast's alone", new Error("Network Error"), /couldn't confirm/],
+  ["a 502 is the app-wide toast's alone", refusal(502, {}), /couldn't confirm|went wrong|server/i],
+  ["a bare 400 is the page's alone", refusal(400, { message: "Bad line." }), /^Failed to update/],
+])("a pending draft's Save both: %s", async (_n, failure, words) => {
   mockInvoice = mockRead = invoice({
     status: "DRAFT",
     order: { status: "PENDING", orderNumber: "1042" },
@@ -197,6 +198,6 @@ it.each([
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await user.click(await screen.findByRole("button", { name: "Save both" }));
   const said = () => toast.mock.calls.map((c) => `${c[0].title} ${c[0].description ?? ""}`);
-  await waitFor(() => expect(said().join()).toContain("Failed to update invoice"));
-  expect(said()).toHaveLength(appWide ? 2 : 1);
+  await waitFor(() => expect(said()).not.toHaveLength(0));
+  expect(said()).toEqual([expect.stringMatching(words)]);
 });
