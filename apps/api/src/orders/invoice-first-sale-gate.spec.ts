@@ -13,18 +13,34 @@ function door(opts: {
   mode?: "live" | "shadow";
   role?: string;
   lookupFails?: boolean;
+  /** who saved the invoice-first draft under key "k1"; absent = that keyed order has no marker */
+  draftBy?: string;
 }) {
   const hasAny = jest.fn(async (_u: unknown, groups: readonly string[]) => {
     if (opts.lookupFails) throw new Error("db down");
     return groups.some((g) => (opts.held as string[]).includes(g));
   });
   const getEffectiveMode = jest.fn(async () => (opts.led ? "on" : "off"));
+  const db = {
+    order: { findFirst: jest.fn(async () => ({ id: "o1" })) },
+    auditLog: {
+      count: jest.fn(async (args: { where: { userId?: string } }) =>
+        opts.draftBy && (args.where.userId ?? opts.draftBy) === opts.draftBy ? 1 : 0,
+      ),
+    },
+  };
   const deps = {
     permissions: { hasAny, mode: () => opts.mode ?? "live" } as never,
     featureConfig: { getEffectiveMode },
+    prisma: { forTenant: () => db } as never,
   };
   const user = { sub: "u1", tenantId: "t1", role: opts.role ?? "OPERATOR" } as never;
-  return { run: () => assertInvoiceFirstSaleDoor(deps, user), hasAny, getEffectiveMode };
+  return {
+    run: () => assertInvoiceFirstSaleDoor(deps, user),
+    finish: () => assertInvoiceFirstSaleDoor(deps, user, "k1"),
+    hasAny,
+    getEffectiveMode,
+  };
 }
 
 describe("assertInvoiceFirstSaleDoor", () => {
@@ -38,6 +54,19 @@ describe("assertInvoiceFirstSaleDoor", () => {
 
   it("lets a FINANCE-only operator through while invoice-first is on", async () => {
     await expect(door({ held: ["FINANCE"], led: true }).run()).resolves.toBeUndefined();
+  });
+
+  it("Billing-only staff finish their own saved draft after the switch went off", async () => {
+    // W-1805: only a marked draft, and only their own; the sell door itself stays shut
+    const own = door({ held: ["FINANCE"], led: false, draftBy: "u1" });
+    await expect(own.finish()).resolves.toBeUndefined();
+    await expect(own.run()).rejects.toMatchObject({ status: 403 });
+    for (const t of [
+      door({ held: ["FINANCE"], led: false }), // no marker
+      door({ held: ["FINANCE"], led: false, draftBy: "u2" }), // someone else's
+      door({ held: ["DISPATCH"], led: false, draftBy: "u1" }),
+    ])
+      await expect(t.finish()).rejects.toMatchObject({ status: 403 });
   });
 
   it("an operator who holds ORDERS is unchanged, on or off, and the switch is never read for them", async () => {

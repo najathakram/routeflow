@@ -47,6 +47,10 @@ export const serialBuildCommands = (value, log = console.error) => {
   ]);
 };
 
+/** W-2570: after e2e-seed, a platformAdmin row also needs the local-only super-admin (scripts/local-super-admin.mjs). */
+export const platformAdminSeed = (rows) =>
+  rows.some((r) => r.login === "platformAdmin") ? [["npm", ["run", "local:sa"]]] : [];
+
 // The judge is `claude`, which is the npm shim claude.cmd on Windows; Node refuses a .cmd without a shell.
 // Fixed tokens only (the prompt goes on stdin), so the shell cannot mangle them. gh and git never use this.
 export const judgeCommand = (platform, model) => ({

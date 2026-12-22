@@ -21,6 +21,9 @@ export const STEP_VERBS = {
   press: (a) => typeof a === "string" && a.length > 0,
 };
 
+// The back office is apps/web/app/(platform-admin)/admin/**; resolved as a URL so `..` cannot slip past.
+const isBackOffice = (p) => /^\/admin(\/|$)/.test(new URL(p, "http://x").pathname);
+
 export function parseRows(body) {
   const m = /```beta-captures\s*\n([\s\S]*?)\n```/.exec(body ?? "");
   if (!m) return [];
@@ -75,6 +78,9 @@ export function validateRows(rows, seedMap) {
           `row ${name}: step ${JSON.stringify(step)} is not in the vocabulary (${Object.keys(STEP_VERBS).join(", ")})`,
         );
     }
+    const gotos = [path, ...(row.steps ?? []).flatMap((s) => s.goto ?? [])];
+    const admin = row.login !== "platformAdmin" && gotos.find(isBackOffice);
+    if (admin) throw new Error(`row ${name}: ${admin} needs "login": "platformAdmin"`);
     return { ...row, path, surface: "web", steps: row.steps ?? [] };
   });
 }

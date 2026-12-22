@@ -83,20 +83,24 @@ async function build(mode: string) {
     a.where.key === "settings.taxRate" ? { value: "8.25" } : null,
   );
   const featureConfig = { getEffectiveMode: jest.fn(async () => mode) };
+  const invoices = { create: jest.fn(async () => ({ id: "inv-plain" })) };
   const mod = await Test.createTestingModule({
     providers: [
       RecurringInvoicesService,
       { provide: EntitlementsService, useValue: {} },
       { provide: PrismaService, useValue: prisma },
       { provide: TenantContextService, useValue: {} },
-      { provide: InvoicesService, useValue: {} },
-      { provide: SellingRestrictionsService, useValue: {} },
+      { provide: InvoicesService, useValue: invoices },
+      {
+        provide: SellingRestrictionsService,
+        useValue: { checkLinesSellable: async () => ({ outcome: "ALLOW", reasons: [] }) },
+      },
       { provide: NotificationsService, useValue: {} },
       { provide: AuditService, useValue: {} },
       { provide: FeatureConfigService, useValue: featureConfig },
     ],
   }).compile();
-  return { service: mod.get(RecurringInvoicesService), prisma, featureConfig };
+  return { service: mod.get(RecurringInvoicesService), prisma, featureConfig, invoices };
 }
 
 describe("the template read of a recurring invoice carries its sale shape", () => {
@@ -129,6 +133,7 @@ describe("the template read of a recurring invoice carries its sale shape", () =
 describe("runRecurringSale never bills a stock-taking template without the order engine", () => {
   it("throws before any write (the caller gives the cycle back), and a template that cannot be carried still returns null", async () => {
     const { prisma, featureConfig } = await build("on");
+    prisma.tenantFeatureConfig.findUnique.mockResolvedValue({ mode: "on" });
     const deps = { prisma: prisma as any, featureConfig, logger: { warn: jest.fn() } as any };
     await expect(runRecurringSale(deps, template([line(1)]), new Date(0))).rejects.toThrow(
       "no order engine",
@@ -137,6 +142,51 @@ describe("runRecurringSale never bills a stock-taking template without the order
     await expect(
       runRecurringSale(deps, template([line(1, { discount: 1 })]), new Date(0)),
     ).resolves.toBeNull();
+  });
+});
+
+// W-2553: a failed or unknown read of the switch must never fall through to the plain path, which takes no stock
+describe("runRecurringSale reads the switch strictly from the database", () => {
+  const due = new Date("2026-12-01T00:00:00Z");
+  const monthly = () =>
+    template([line(1)], {
+      autoSend: false,
+      frequency: "MONTHLY",
+      dayOfWeek: null,
+      dayOfMonth: 1,
+      nextRunAt: due,
+    });
+
+  it("a run that cannot read the switch, or reads a value it does not know, writes nothing and gives the cycle back", async () => {
+    for (const read of [new Error("db down"), { mode: "invoices_only" }]) {
+      const { service, prisma, invoices } = await build("off"); // the cached read answers "off" either way
+      if (read instanceof Error) prisma.tenantFeatureConfig.findUnique.mockRejectedValue(read);
+      else prisma.tenantFeatureConfig.findUnique.mockResolvedValue(read);
+      prisma.recurringInvoice.updateMany.mockResolvedValue({ count: 1 });
+      await expect((service as any).generateInvoiceFromTemplate(monthly())).rejects.toThrow(
+        read instanceof Error ? "db down" : "invoices_only",
+      );
+      expect(invoices.create).not.toHaveBeenCalled();
+      expect(prisma.order.create).not.toHaveBeenCalled();
+      expect(prisma.recurringInvoice.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ nextRunAt: due, lastRunStatus: "FAILED" }),
+        }),
+      );
+    }
+  });
+
+  it("no row or off is today's plain path; on is a sale, whatever the cache still says", async () => {
+    const { prisma, featureConfig } = await build("off");
+    const deps = { prisma: prisma as any, featureConfig, logger: { warn: jest.fn() } as any };
+    for (const row of [null, { mode: "off" }]) {
+      prisma.tenantFeatureConfig.findUnique.mockResolvedValue(row);
+      await expect(runRecurringSale(deps, template([line(1)]), new Date(0))).resolves.toBeNull();
+    }
+    prisma.tenantFeatureConfig.findUnique.mockResolvedValue({ mode: "on" });
+    await expect(runRecurringSale(deps, template([line(1)]), new Date(0))).rejects.toThrow(
+      "no order engine",
+    );
   });
 });
 

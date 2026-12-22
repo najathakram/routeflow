@@ -1,6 +1,6 @@
 /**
- * IF-1S (decision 2026-12-01, invoice-based sales that move stock): the ONE read of the tenant switch that says a
- * business's sales are invoice-led. While it is off, nothing in the order or invoice paths behaves differently.
+ * IF-1S (decision 2026-12-01, invoice-based sales that move stock): the cached read of the tenant switch that says a
+ * business's sales are invoice-led (the repeating run reads the stored value itself). While it is off, nothing changes.
  *
  * - Default off. Only the literal mode "on" turns it on. A missing config service, no tenant, an unregistered key
  *   (`getEffectiveMode` answers "unset") or a read error is off.
