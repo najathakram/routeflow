@@ -814,8 +814,8 @@ export default function InvoiceDetailPage() {
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
   const hideOriginal = invoice?.hideOriginalPrice === true;
-  const sendInvoice = useSendInvoice({ localErrorToast: isSendOutOfStep });
-  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: isSendOutOfStep });
+  const sendInvoice = useSendInvoice({ localErrorToast: true });
+  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: true });
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
@@ -1146,7 +1146,11 @@ export default function InvoiceDetailPage() {
             setSendBlocked({ kind: "send-failed", message: description });
             return;
           }
-          toast({ title: "Failed to send email", description, variant: "error" });
+          ownedErrorToast(toast, e, () => ({
+            title: "Failed to send email",
+            description: genericToastCopy(e),
+            variant: "error",
+          }));
         },
       },
     );
@@ -1165,7 +1169,11 @@ export default function InvoiceDetailPage() {
       onError: (e) => {
         if (credit.caught(e)) return setSendBlocked(null);
         if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
-        toast({ title: "Failed", description: e.message, variant: "error" });
+        ownedErrorToast(toast, e, () => ({
+          title: "Failed",
+          description: genericToastCopy(e),
+          variant: "error",
+        }));
       },
     });
   };
