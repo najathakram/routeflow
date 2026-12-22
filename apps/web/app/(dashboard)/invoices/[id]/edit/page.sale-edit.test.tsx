@@ -43,9 +43,9 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 }));
 jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
 jest.mock("../../../credit-notes/_components/CreditMemoForm", () => ({
-  CreditMemoForm: ({ invoice }: { invoice: { invoiceNumber: string } }) => (
-    <div role="dialog" aria-label={`New credit memo for ${invoice.invoiceNumber}`} />
-  ),
+  useCreditMemoModes: () => ({ products: true, amount: true }),
+  CreditMemoForm: ({ open, invoice }: { open: boolean; invoice: { invoiceNumber: string } }) =>
+    open ? <div role="dialog" aria-label={`New credit memo for ${invoice.invoiceNumber}`} /> : null,
 }));
 
 const caseLine = {

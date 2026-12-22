@@ -127,6 +127,7 @@ function ProductSearchInput({
   pricingPending,
   pricingFailed = false,
   keepWording = false,
+  fixedText = false,
 }: {
   value: string;
   onChange: (
@@ -152,6 +153,8 @@ function ProductSearchInput({
   pricingFailed?: boolean;
   /** W-2583: typing only searches; the line's wording changes by picking a product. */
   keepWording?: boolean;
+  /** W-2583: a unit line keeps its product and unit: text only, no search or scan. */
+  fixedText?: boolean;
 }) {
   const [query, setQuery] = React.useState(value);
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
@@ -184,6 +187,8 @@ function ProductSearchInput({
     document.addEventListener("mousedown", handle);
     return () => document.removeEventListener("mousedown", handle);
   }, []);
+
+  if (fixedText) return <p className="py-2 text-sm text-navy">{value}</p>;
 
   return (
     <div ref={ref} className="relative flex items-center gap-1">
@@ -1274,82 +1279,79 @@ export default function EditInvoicePage() {
                   )}
                 >
                   <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
-                    {item.unitLabel ? (
-                      <p className="py-2 text-sm text-navy">{item.description}</p>
-                    ) : (
-                      <ProductSearchInput
-                        keepWording={saleEdit}
-                        value={item.description}
-                        tierPriceFor={tierPriceFor}
-                        pricingPending={tierPricingPending}
-                        pricingFailed={pickGate.failed}
-                        onCreateProduct={(searchTerm) => {
-                          const idx = items.findIndex((it) => it.key === item.key);
-                          const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
-                          setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
-                          setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
-                          setCreateProductTargetIdx(idx);
-                          setCreateProductOpen(true);
-                        }}
-                        onBarcodeNotFound={(barcode) => {
-                          const idx = items.findIndex((it) => it.key === item.key);
-                          setCreateProductInitialName("");
-                          setCreateProductInitialSku(barcode);
-                          setCreateProductTargetIdx(idx);
-                          setCreateProductOpen(true);
-                        }}
-                        onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
-                          // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
-                          // NEW line (SA-186): no stored id, and the picker's pack.
-                          const swapped = productId !== item.productId;
-                          // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
-                          const begin =
-                            swapped && picked
-                              ? aids.beginPick({
-                                  picked,
-                                  tierPrice: unitPrice,
-                                  layered: !!layerOfRef.current(picked.id),
-                                  tier: customerTierFor(
-                                    ((customerPricesData ?? []) as CustomerPrice[]).find(
-                                      (c) => c.productId === picked.id,
-                                    )?.pricingTier,
-                                    customer?.pricingTier,
-                                  ),
-                                  customerId: invoice?.customerId,
-                                })
-                              : null;
-                          updateItem(item.key, {
-                            startedFrom: begin?.startedFrom,
-                            ...(swapped
-                              ? { id: undefined, locked: undefined, attestedPack: undefined }
-                              : {}),
-                            // H3b: a picked product is offered at the tier price; a new sale, a new reason
-                            ...(swapped
-                              ? {
-                                  offeredPrice: begin?.unitPrice ?? unitPrice,
-                                  overrideReason: undefined,
-                                }
-                              : {}),
-                            description,
-                            productId,
-                            unitPrice:
-                              begin?.unitPrice ??
-                              (unitPrice !== undefined ? unitPrice : item.unitPrice),
-                            unitsPerBox: swapped
-                              ? upb && upb > 1
-                                ? upb
-                                : undefined
-                              : item.unitsPerBox,
-                            // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
-                            ...(swapped && scanQty !== undefined ? { qty: scanQty } : {}),
-                            // W-2583: on a sent sale, picking a boxed product means 1 box, not 1 piece.
-                            ...(saleEdit && swapped && scanQty === undefined && upb && upb > 1
-                              ? { qty: oneBox(upb) }
-                              : {}),
-                          });
-                        }}
-                      />
-                    )}
+                    <ProductSearchInput
+                      keepWording={saleEdit}
+                      fixedText={!!item.unitLabel}
+                      value={item.description}
+                      tierPriceFor={tierPriceFor}
+                      pricingPending={tierPricingPending}
+                      pricingFailed={pickGate.failed}
+                      onCreateProduct={(searchTerm) => {
+                        const idx = items.findIndex((it) => it.key === item.key);
+                        const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
+                        setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
+                        setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
+                        setCreateProductTargetIdx(idx);
+                        setCreateProductOpen(true);
+                      }}
+                      onBarcodeNotFound={(barcode) => {
+                        const idx = items.findIndex((it) => it.key === item.key);
+                        setCreateProductInitialName("");
+                        setCreateProductInitialSku(barcode);
+                        setCreateProductTargetIdx(idx);
+                        setCreateProductOpen(true);
+                      }}
+                      onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
+                        // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
+                        // NEW line (SA-186): no stored id, and the picker's pack.
+                        const swapped = productId !== item.productId;
+                        // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
+                        const begin =
+                          swapped && picked
+                            ? aids.beginPick({
+                                picked,
+                                tierPrice: unitPrice,
+                                layered: !!layerOfRef.current(picked.id),
+                                tier: customerTierFor(
+                                  ((customerPricesData ?? []) as CustomerPrice[]).find(
+                                    (c) => c.productId === picked.id,
+                                  )?.pricingTier,
+                                  customer?.pricingTier,
+                                ),
+                                customerId: invoice?.customerId,
+                              })
+                            : null;
+                        updateItem(item.key, {
+                          startedFrom: begin?.startedFrom,
+                          ...(swapped
+                            ? { id: undefined, locked: undefined, attestedPack: undefined }
+                            : {}),
+                          // H3b: a picked product is offered at the tier price; a new sale, a new reason
+                          ...(swapped
+                            ? {
+                                offeredPrice: begin?.unitPrice ?? unitPrice,
+                                overrideReason: undefined,
+                              }
+                            : {}),
+                          description,
+                          productId,
+                          unitPrice:
+                            begin?.unitPrice ??
+                            (unitPrice !== undefined ? unitPrice : item.unitPrice),
+                          unitsPerBox: swapped
+                            ? upb && upb > 1
+                              ? upb
+                              : undefined
+                            : item.unitsPerBox,
+                          // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
+                          ...(swapped && scanQty !== undefined ? { qty: scanQty } : {}),
+                          // W-2583: on a sent sale, picking a boxed product means 1 box, not 1 piece.
+                          ...(saleEdit && swapped && scanQty === undefined && upb && upb > 1
+                            ? { qty: oneBox(upb) }
+                            : {}),
+                        });
+                      }}
+                    />
                   </div>
                   {/* Editable while typing — commit numbers live, format on blur only
                       (the old parseFloat(...) || 0 bindings collapsed "2." and turned
