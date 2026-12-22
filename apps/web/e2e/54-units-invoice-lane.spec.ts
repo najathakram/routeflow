@@ -6,8 +6,8 @@
  * A missing fixture is a HARD FAILURE naming the seed, never a skip.
  *
  * Money is asserted from the saved invoice (server truth), not from the screen alone:
- *   - New sale, a Case line: the invoice detail shows "N Cases" and the right total.
- *   - Other charge, a Case line: Preview, edit the count, Preview, Save draft -> the draft holds the EDITED line.
+ *   - New invoice, a Case line: the invoice detail shows "N Cases" and the right total.
+ *   - Fee or correction, a Case line: Preview, edit the count, Preview, Save draft -> the draft holds the EDITED line.
  *   - Piece: 2 pieces of the 24-pack are PRORATED ($48 x 2/24 = $4.00), never a per-piece price x qty.
  *   - Box <-> Case keeps the total (1 Box = 2 Cases = $48.00).
  *   - 1440 / 768 / 390: the picker is visible and the row does not scroll sideways.
@@ -90,15 +90,15 @@ test.describe("Units v1 — the invoice unit picker (VU-4a)", () => {
     expect(caseUnit?.isDefaultSelling, `Case is not the default unit: ${SEED_HINT}`).toBe(true);
   });
 
-  test("New sale: a Case line lands on the invoice as N Cases at the right total", async ({
+  test("New invoice: a Case line lands on the invoice as N Cases at the right total", async ({
     page,
     request,
   }) => {
-    await openBuilder(page, /new sale/i);
+    await openBuilder(page, /^new invoice/i);
     await addFixtureProduct(page);
     await expect(picker(page)).toHaveValue("Case"); // the default start
     await page.getByLabel("Case count").fill("3");
-    await page.getByRole("button", { name: /create sale & invoice/i }).click();
+    await page.getByRole("button", { name: /issue invoice/i }).click();
     await expect(page).toHaveURL(/\/invoices\/[0-9a-f-]{8,}/, { timeout: 20_000 });
     await expect(page.getByText("3 Cases")).toBeVisible();
     await expect(page.getByText("$72.00").first()).toBeVisible(); // 3 x $24.00
@@ -112,11 +112,11 @@ test.describe("Units v1 — the invoice unit picker (VU-4a)", () => {
     expect(Number(line.subtotal)).toBe(72);
   });
 
-  test("Other charge: Preview, edit the count, Preview, Save draft: the draft holds the EDITED line", async ({
+  test("Fee or correction: Preview, edit the count, Preview, Save draft: the draft holds the EDITED line", async ({
     page,
     request,
   }) => {
-    await openBuilder(page, /other charge \(a fee or correction with no order\)/i);
+    await openBuilder(page, /fee or correction \(no products\)/i);
     await addFixtureProduct(page);
     await expect(picker(page)).toHaveValue("Case");
     await page.getByLabel("Case count").fill("2");
@@ -146,7 +146,7 @@ test.describe("Units v1 — the invoice unit picker (VU-4a)", () => {
     page,
     request,
   }) => {
-    await openBuilder(page, /other charge \(a fee or correction with no order\)/i);
+    await openBuilder(page, /fee or correction \(no products\)/i);
     await addFixtureProduct(page);
     await picker(page).selectOption("Piece");
     await page.getByTitle("Total pieces").fill("2");
@@ -175,7 +175,7 @@ test.describe("Units v1 — the invoice unit picker (VU-4a)", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openBuilder(page, /other charge \(a fee or correction with no order\)/i);
+    await openBuilder(page, /fee or correction \(no products\)/i);
     await addFixtureProduct(page); // defaults to Case (the fixture's default selling unit)
     await expect(picker(page)).toHaveValue("Case");
     const count = page.getByLabel("Case count");
@@ -205,7 +205,7 @@ test.describe("Units v1 — the invoice unit picker (VU-4a)", () => {
     page,
   }) => {
     // apple-ux 2026-10-13: the Case price resolves asynchronously; focus can reach the price field first.
-    await openBuilder(page, /new sale/i);
+    await openBuilder(page, /^new invoice/i);
     const scan = page.getByPlaceholder(/scan barcode, or type product name/i);
     await scan.fill("E2E Fixture Units Widget"); // loose (no pack), Piece $2.00 + Case x12 $21.00 (e2e-seed)
     await page.keyboard.press("Enter");
@@ -237,7 +237,7 @@ test.describe("Units v1 — the invoice unit picker (VU-4a)", () => {
       page,
     }) => {
       await page.setViewportSize({ width, height });
-      await openBuilder(page, /other charge \(a fee or correction with no order\)/i);
+      await openBuilder(page, /fee or correction \(no products\)/i);
       await addFixtureProduct(page);
       await expect(picker(page)).toBeVisible();
       await expect(page.getByLabel("Unit price")).toBeVisible();
