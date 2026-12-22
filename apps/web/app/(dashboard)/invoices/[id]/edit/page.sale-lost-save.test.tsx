@@ -53,11 +53,15 @@ jest.mock("@/lib/api/invoices", () => ({
     data: mockInvoice,
     isLoading: false,
     isError: false,
-    refetch: async () => ({ data: mockFresh, isError: false }),
+    refetch: async () => ({ data: mockRead, isError: false }),
   }),
 }));
-jest.mock("@/lib/api/invoice-issued-edit", () => ({
-  useInvoiceEditPreview: () => ({
+// The preview answers at once, except where a test asks for the real hook (its own error toast rule).
+let mockRealPreview = false;
+let mockRead = mockFresh;
+jest.mock("@/lib/api/invoice-issued-edit", () => {
+  const real = jest.requireActual("@/lib/api/invoice-issued-edit");
+  const fake = {
     mutate: (_d: unknown, o: { onSuccess: (p: unknown) => void }) =>
       o.onSuccess({
         route: "in_place",
@@ -75,8 +79,12 @@ jest.mock("@/lib/api/invoice-issued-edit", () => ({
         taxDifference: 0,
       }),
     isPending: false,
-  }),
-}));
+  };
+  return {
+    useInvoiceEditPreview: (...args: []) =>
+      mockRealPreview ? real.useInvoiceEditPreview(...args) : fake,
+  };
+});
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: undefined }),
   useCustomer: () => ({ data: undefined, isLoading: false }),
@@ -94,9 +102,7 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 }));
 jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
 
-it("a lost save that landed shows only Saved", async () => {
-  (apiClient.get as jest.Mock).mockResolvedValue({ data: {} });
-  (apiClient.patch as jest.Mock).mockRejectedValue(new Error("Network Error"));
+function open(qty: string) {
   const router = { push: jest.fn() } as never;
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -110,11 +116,49 @@ it("a lost save that landed shows only Saved", async () => {
     }),
   });
   renderWithProviders(<EditInvoicePage />, { queryClient });
-  const user = userEvent.setup();
-  await user.clear(screen.getByLabelText("Qty"));
-  await user.type(screen.getByLabelText("Qty"), "3");
-  await user.click(screen.getByRole("button", { name: /review changes/i }));
+  return async (user = userEvent.setup()) => {
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), qty);
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    return user;
+  };
+}
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockRealPreview = false;
+  mockRead = mockFresh;
+  (apiClient.get as jest.Mock).mockResolvedValue({ data: {} });
+});
+
+it("a lost save that landed shows only Saved", async () => {
+  (apiClient.patch as jest.Mock).mockRejectedValue(new Error("Network Error"));
+  const user = await open("3")();
   await user.click(screen.getByRole("button", { name: /save changes/i }));
   await waitFor(() => expect(toast.mock.calls.map((c) => c[0].title)).toContain("Saved"));
   expect(toast.mock.calls.map((c) => c[0].title)).toEqual(["Saved"]);
+});
+
+const refusal = (status: number, data: Record<string, unknown>) => ({
+  response: { status, data },
+});
+
+it("a preview of an invoice someone else saved (409 INVOICE_STALE) shows the notice and no toast", async () => {
+  mockRealPreview = true;
+  (apiClient.post as jest.Mock).mockRejectedValue(refusal(409, { code: "INVOICE_STALE" }));
+  await open("5")();
+  expect(await screen.findByText(/changed while you were editing/)).toBeVisible();
+  expect(toast).not.toHaveBeenCalled();
+});
+
+it("a preview refused 400 that a fresh read does not explain keeps its toast", async () => {
+  mockRealPreview = true;
+  mockRead = mockInvoice;
+  (apiClient.post as jest.Mock).mockRejectedValue(refusal(400, { message: "Bad line." }));
+  await open("5")();
+  await waitFor(() =>
+    expect(toast.mock.calls.map((c) => c[0].title)).toContain(
+      "This didn't go through. Check what you entered, then try again.",
+    ),
+  );
 });
