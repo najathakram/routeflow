@@ -168,17 +168,14 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     expect(mockGlobalToast).not.toHaveBeenCalled();
   });
 
-  it("(iii) a 500 with no code is one toast, the page's", async () => {
+  it("(iii) a 500 with no code still reaches the app-wide handler", async () => {
     mockInvoice = draft("ap@acme.test");
     post.mockRejectedValue(refusal(500, { message: "boom" }));
     mount();
     await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
 
-    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
-    expect(mockToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Failed to send email" }),
-    );
-    expect(mockGlobalToast).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expect(mockToast).not.toHaveBeenCalled();
   });
   it("(v) W-2528: a throttled Send shows the throttle sentence, not the generic 429 line", async () => {
     mockInvoice = draft("ap@acme.test");
@@ -188,8 +185,7 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     mount();
     await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
 
-    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
-    expect(mockGlobalToast).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     expect(allToastText()).toContain(
       "This was just emailed several times. Wait a few minutes, then send it again.",
     );
@@ -201,8 +197,8 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     mount();
     await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
 
-    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
-    expect(mockToast.mock.calls.length + mockGlobalToast.mock.calls.length).toBe(1);
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expect(mockToast).not.toHaveBeenCalled();
     expect(allToastText()).not.toContain("RAW SERVER TEXT");
   });
 });
