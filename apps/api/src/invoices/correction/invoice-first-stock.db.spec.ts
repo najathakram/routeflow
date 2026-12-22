@@ -617,6 +617,26 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     ).toBe(0);
     await expectUntouched(s);
   }, 90_000);
+  it("W-2583: a preview from before someone else's save, one line re-created and one kept, is 409 INVOICE_STALE, nothing written", async () => {
+    const s = await seed({ shipped: false, withB: true });
+    const opened = await tokenOf(s.invoice.id);
+    const items = await linesOf(s, { [s.pB.id]: { qty: 4 } });
+    await patch(s, {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+      expectedUpdatedAt: opened,
+    });
+    const saved = await invoiceOf(s.invoice.id);
+    const kept = (productId: string) =>
+      saved.items.some((i) => i.id === items.find((o) => o.productId === productId)!.id);
+    expect([kept(s.pA.id), kept(s.pB.id)]).toEqual([false, true]); // A's line has a new id, B's keeps its own
+    const rows = await newRows(s);
+    await expect(previewOf(s, { items, expectedUpdatedAt: opened })).rejects.toEqual(
+      coded(409, "INVOICE_STALE"),
+    );
+    expect(await newRows(s)).toEqual(rows);
+    expect(await invoiceOf(s.invoice.id)).toEqual(saved);
+  }, 90_000);
+
   it("IF-1S.4 4a: switch off keeps today's order-linked answer (no saleEdit), the engine never called", async () => {
     const s = await seed({ on: false, shipped: false });
     const update = jest.spyOn(h.orders, "updateOrderItems");

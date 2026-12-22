@@ -17,7 +17,7 @@ export const piecesBack = (c: ShippedCut) => Math.min(c.delivered, c.qtyBefore) 
 /**
  * One answer per cut line. The page's preview already priced "every line back" and "no line back"; a mixed set is asked
  * again with those answers. The query key IS the set, so only the reply for the answers on screen is ever read (an old one is
- * dropped). The picks sit in the query cache, so "Back to editing" then Review keeps them while the cut is the same.
+ * dropped). The picks sit in the query cache, so a second Review keeps them; the page drops them when it is left.
  */
 export function useAnsweredPreview(
   body: ReviewBody,
@@ -25,12 +25,8 @@ export function useAnsweredPreview(
   cuts: ShippedCut[],
 ) {
   const client = useQueryClient();
-  const memory = [
-    "invoice-edit-picks",
-    body.id,
-    body.expectedUpdatedAt,
-    cuts.map((c) => `${c.orderItemId}:${c.qtyBefore}>${c.qtyAfter}`).join(),
-  ];
+  // W-2583: by invoice alone, so a pick stays for every line still asked when the invoice moves on.
+  const memory = ["invoice-edit-picks", body.id];
   const [picked, setPicked] = useState<Answers>(() => client.getQueryData<Answers>(memory) ?? {});
   const shippedLines = cuts.map((c) => ({
     orderItemId: c.orderItemId,
@@ -65,6 +61,8 @@ export function useAnsweredPreview(
     pick: (orderItemId: string, answer: ShippedLineAnswerValue) => {
       const next = { ...picked, [orderItemId]: answer };
       setPicked(next);
+      // Nothing watches this key, so it would be dropped after five minutes; the page removes it.
+      client.setQueryDefaults(memory, { gcTime: Infinity });
       client.setQueryData(memory, next);
     },
     /** The figures to show: none while checking or after a failed check, so old ones never look final. */
