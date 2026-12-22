@@ -14,7 +14,7 @@ const form = (over: object) => ({
 });
 
 describe("editTotalsLines", () => {
-  it("a locked line keeps its 2 boxes 5 pieces of 10: 25", () => {
+  it("a locked line keeps its stored split and qty; its loose pieces add to another line's", () => {
     const lines = editTotalsLines(
       [
         form({ id: "a", qty: 25, unitsPerBox: 10, locked: true, storedBoxes: 2, storedPieces: 5 }),

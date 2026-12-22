@@ -42,18 +42,21 @@ export function ProductTotalsCard() {
   return (
     <Card id="product-totals" title="Total by product">
       <p className="text-xs text-navy/70">Adds up every flavor of a product under the lines.</p>
-      {PLACES.map(([place, label]) => (
-        <label key={place} className="flex min-h-[44px] items-center gap-3 text-sm text-navy">
-          <input
-            type="checkbox"
-            checked={places.includes(place)}
-            disabled={locked}
-            onChange={(e) => tick(place, e.target.checked)}
-            className="h-4 w-4 rounded border-surface-border"
-          />
-          {label}
-        </label>
-      ))}
+      <fieldset>
+        <legend className="mt-3 text-sm font-medium text-navy">Show it on</legend>
+        {PLACES.map(([place, label]) => (
+          <label key={place} className="flex min-h-[44px] items-center gap-3 text-sm text-navy">
+            <input
+              type="checkbox"
+              checked={places.includes(place)}
+              disabled={locked}
+              onChange={(e) => tick(place, e.target.checked)}
+              className="h-4 w-4 rounded border-surface-border"
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
     </Card>
   );
 }

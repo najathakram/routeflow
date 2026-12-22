@@ -3134,7 +3134,12 @@ export function CreateOrderModal({
                 <p className="text-sm text-navy/70">Search for products above to add line items.</p>
               </div>
             )}
-            <PlaceTotals place="orders" as="h4" lines={lineItems} />
+            <PlaceTotals
+              place="orders"
+              as="h4"
+              // a line still waiting for its default unit holds one pack, not the taps
+              lines={lineItems.some(isPendingDefaultUnit) ? [] : lineItems}
+            />
           </section>
 
           {/* ── Regulated invoice-split preview (regulated-items-spec §4) ── */}

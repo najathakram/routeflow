@@ -109,7 +109,7 @@ export interface StoredLine {
 
 /**
  * The block for a form being edited (Edit invoice, editing an order). A product the document didn't
- * come with (just added by search, scan or create) is read by id; until it answers, nothing shows.
+ * come with (just added by search, scan or create) is read by id; its line joins when it answers.
  */
 export function EditedTotals({
   place,
@@ -133,19 +133,23 @@ export function EditedTotals({
     })),
   });
   added.forEach((id, i) => known.set(id, read[i]?.data));
+  // lines already counted stay while a new product loads; a read that failed still hides the list
+  const loading = new Set(added.filter((_, i) => read[i]?.isLoading));
   if (!on) return null;
   return (
     <ProductTotals
       as="h4"
-      lines={lines.map((l) => {
-        const row = stored.find((s) => s.id === l.id && s.productId === l.productId);
-        return {
-          ...l,
-          packLabel: row?.packLabel,
-          baseLabel: row?.baseLabel,
-          product: l.productId ? totalsProduct(known.get(l.productId)) : undefined,
-        };
-      })}
+      lines={lines
+        .filter((l) => !loading.has(l.productId ?? ""))
+        .map((l) => {
+          const row = stored.find((s) => s.id === l.id && s.productId === l.productId);
+          return {
+            ...l,
+            packLabel: row?.packLabel,
+            baseLabel: row?.baseLabel,
+            product: l.productId ? totalsProduct(known.get(l.productId)) : undefined,
+          };
+        })}
     />
   );
 }
