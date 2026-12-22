@@ -1612,7 +1612,7 @@ export function CreateOrderModal({
   const draftPayload = React.useMemo<DraftPayloadWithFulfillPath>(
     () => ({
       customer: selectedCustomer,
-      lineItems,
+      lineItems: lineItems.map(({ product: _countOnly, ...line }) => line), // W-2719: never sent
       orderDiscount,
       shippingFee: shippingFeeInput,
       requestedDeliveryDate,
