@@ -88,12 +88,12 @@ describe("buyer cart — order already placed", () => {
     },
   );
 
-  it("IDEMPOTENCY_KEY_CART_MISMATCH with an orderId says the changed cart was not sent", async () => {
+  it("IDEMPOTENCY_KEY_CART_MISMATCH with an orderId says nothing more was sent", async () => {
     mutateAsync.mockRejectedValueOnce(refusal("IDEMPOTENCY_KEY_CART_MISMATCH", "o-9"));
     render(<BuyerCartPage />);
     await place();
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Your earlier order went through with what was in your cart then. This cart was not sent.",
+      "Your earlier order went through with what was in your cart then. Nothing more was sent.",
     );
     expect(screen.getByRole("link", { name: "Open that order" })).toHaveAttribute(
       "href",

@@ -25,8 +25,9 @@ jest.mock("@/lib/buyer-auth-context", () => ({
     isLoading: false,
   }),
 }));
+let capability: { acceptingOrders: boolean } | undefined;
 jest.mock("@/lib/api/buyer-capabilities", () => ({
-  useBuyerSellerCapabilities: () => ({ data: undefined, isLoading: false, isError: false }),
+  useBuyerSellerCapabilities: () => ({ data: capability, isLoading: false, isError: false }),
 }));
 
 const post = jest.fn();
@@ -69,7 +70,7 @@ const signIn = (sub: string) =>
 const refused = (data: Record<string, unknown>) =>
   post.mockRejectedValueOnce(Object.assign(new Error("x"), { response: { status: 409, data } }));
 const MISMATCH =
-  "Your earlier order went through with what was in your cart then. This cart was not sent.";
+  "Your earlier order went through with what was in your cart then. Nothing more was sent.";
 const REPLAYED =
   "Your earlier order had already gone through. Nothing was added twice. A note or delivery choice you changed since then was not saved.";
 const lost = () => post.mockRejectedValueOnce(new Error("Network Error"));
@@ -100,6 +101,7 @@ const failed = () => screen.findByRole("alert");
 beforeEach(() => {
   jest.resetModules();
   post.mockReset();
+  capability = undefined;
   jest.restoreAllMocks(); // a failed storage case must not leave setItem throwing
   localStorage.clear();
   seedCart();
@@ -224,7 +226,7 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     expect(keyOf(1)).toBe(keyOf(0));
   });
 
-  it("a replayed answer says nothing was added, links the order, empties the cart, drops the key", async () => {
+  it("a replayed answer says nothing was added twice, links the order, empties the cart, drops the key", async () => {
     post.mockResolvedValueOnce({ data: { id: "o1", orderNumber: "ORD-1", replayed: true } });
     mount();
     await press(1);
@@ -398,27 +400,32 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
   it.each([
     [409, "MERGE_IN_PROGRESS"],
     [503, "LOCK_UNAVAILABLE"],
-  ])("%s %s: says it is not sent yet, and the next press keeps the key", async (status, code) => {
-    post.mockRejectedValueOnce(
-      Object.assign(new Error("x"), {
-        response: { status, data: { code, message: "raw server text" } },
-      }),
-    );
-    lost();
-    mount();
-    await press(1);
-    expect((await failed()).textContent).toBe(
-      "Your order has not been sent yet: another change to your orders is still being saved. Wait a moment, then press the button again.",
-    );
-    await press(2);
-    expect(keyOf(1)).toBe(keyOf(0));
-  });
+  ])(
+    "%s %s: says an earlier change is still saving, and the next press keeps the key",
+    async (status, code) => {
+      post.mockRejectedValueOnce(
+        Object.assign(new Error("x"), {
+          response: { status, data: { code, message: "raw server text" } },
+        }),
+      );
+      lost();
+      mount();
+      await press(1);
+      expect((await failed()).textContent).toBe(
+        "We're still saving an earlier change to your orders. Wait a moment, then press the button again.",
+      );
+      await press(2);
+      expect(keyOf(1)).toBe(keyOf(0));
+    },
+  );
 
   it("an earlier order saved as a draft keeps its words and gets the same way out", async () => {
     refused({ code: "IDEMPOTENCY_KEY_DRAFT_MISMATCH", orderId: "o-9" });
     mount();
     await press(1);
-    expect((await failed()).textContent).toContain("This cart was not sent.");
+    const alert = await failed();
+    expect(alert.textContent).toContain("Your order was already placed. Open it.");
+    expect(alert.textContent).toContain("This cart was not sent.");
     expect(tooButton()).toBeTruthy();
     expect(screen.getByRole("button", { name: "Empty cart" })).toBeTruthy();
   });
@@ -441,5 +448,125 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     await press(1);
     expect(await screen.findByRole("heading", { name: "Order already placed" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /continue shopping/i })).toBeTruthy();
+  });
+
+  const CANCELLED = "Your earlier order was cancelled. This cart was not sent.";
+  const dead = (status: string, id = "o-9") =>
+    post.mockResolvedValueOnce({ data: { id, orderNumber: "ORD-9", replayed: true, status } });
+  const emptyButton = () => screen.getByRole("button", { name: "Empty cart" });
+
+  it("a repeat that points to a CANCELLED order keeps the cart and the key, and offers to order it", async () => {
+    lost();
+    dead("CANCELLED");
+    post.mockResolvedValueOnce({ data: { id: "o2", orderNumber: "ORD-2" } });
+    mount();
+    await press(1);
+    await failed();
+    await press(2);
+    await screen.findByText(CANCELLED);
+    expect(screen.queryByText("Order already placed")).toBeNull();
+    expect(screen.getByRole("link", { name: "Open that order" }).getAttribute("href")).toBe(
+      "/buyer/portal/acme/orders/o-9",
+    );
+    expect(screen.queryByText(/on top of your earlier order/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Order this cart too" })).toBeNull();
+    expect(emptyButton()).toBeTruthy();
+    expect(stored()).toHaveLength(1);
+    expect(submitKeys()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Order this cart" }));
+    await screen.findByText("Order placed");
+    expect(sent(2).forceNew).toBe(true);
+    expect(keyOf(2)).not.toBe(keyOf(0));
+    expect(stored()).toEqual([]);
+    expect(submitKeys()).toEqual([]);
+  });
+
+  it("a repeat that points to a REFUSED order keeps the cart and the key: the changed-cart box", async () => {
+    dead("REFUSED");
+    mount();
+    await press(1);
+    expect((await failed()).textContent).toContain(MISMATCH);
+    expect(tooButton()).toBeTruthy();
+    expect(stored()).toHaveLength(1);
+    expect(submitKeys()).toHaveLength(1);
+  });
+
+  it("Order this cart too answered with a cancelled order: the first key stays, the next press is new", async () => {
+    refused(mismatch);
+    dead("CANCELLED", "o-10");
+    lost();
+    mount();
+    await press(1);
+    await failed();
+    pressToo();
+    await screen.findByText(CANCELLED);
+    expect(submitKeys()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Order this cart" }));
+    await calls(3);
+    expect(keyOf(2)).not.toBe(keyOf(1));
+  });
+
+  it("during a send all three controls of the box are off, and Empty cart changes nothing", async () => {
+    refused(mismatch);
+    post.mockReturnValueOnce(new Promise(() => undefined));
+    mount();
+    await press(1);
+    await failed();
+    const link = screen.getByRole("link", { name: "Open that order" });
+    expect(link.getAttribute("aria-disabled")).toBeNull();
+    pressToo();
+    await calls(2);
+    await waitFor(() => expect(link.getAttribute("aria-disabled")).toBe("true"));
+    expect(link.getAttribute("tabindex")).toBe("-1");
+    expect(link.className).toContain("opacity-50");
+    expect(fireEvent.click(link)).toBe(false); // default prevented: no navigation
+    for (const button of [tooButton(), emptyButton()]) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+      expect(button.className).toContain("disabled:opacity-50");
+    }
+    const keys = submitKeys();
+    fireEvent.click(emptyButton());
+    expect(stored()).toHaveLength(1);
+    expect(submitKeys()).toEqual(keys);
+    expect(keys).toHaveLength(2);
+  });
+
+  it("a paused seller: the link and Empty cart still work, the order button is off and looks off", async () => {
+    refused(mismatch);
+    mount();
+    await press(1);
+    await failed();
+    capability = { acceptingOrders: false };
+    fireEvent.change(screen.getByPlaceholderText("Special instructions…"), {
+      target: { value: "x" },
+    });
+    expect((tooButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(tooButton().className).toContain("disabled:opacity-50");
+    const link = screen.getByRole("link", { name: "Open that order" });
+    expect(link.getAttribute("aria-disabled")).toBeNull();
+    expect((emptyButton() as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(emptyButton());
+    expect(stored()).toEqual([]);
+  });
+
+  it("Send order looks off when it is off", async () => {
+    refused({ code: "IDEMPOTENCY_KEY_OTHER_ORDER" });
+    mount();
+    await press(1);
+    await failed();
+    expect(screen.getByRole("button", { name: "Send order" }).className).toContain(
+      "disabled:opacity-50",
+    );
+  });
+
+  it("the warning line is tied to Order this cart too", async () => {
+    refused(mismatch);
+    mount();
+    await press(1);
+    await failed();
+    const id = tooButton().getAttribute("aria-describedby")!;
+    expect(document.getElementById(id)?.textContent).toBe(
+      "This orders everything in the cart again, on top of your earlier order.",
+    );
   });
 });

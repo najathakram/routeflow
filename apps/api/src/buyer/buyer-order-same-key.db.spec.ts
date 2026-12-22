@@ -285,4 +285,16 @@ describeDb("W-2762 — the same key never doubles; a new key adds (real Postgres
     expect(res).toMatchObject({ code: "IDEMPOTENCY_KEY_CART_MISMATCH", orderId: first.id });
     expect(await orderCount()).toBe(1);
   }, 120_000);
+
+  it("A holds 2, add 3, A cancelled, B open with 1: the repeat answers replayed CANCELLED, B unchanged", async () => {
+    const a = await submit([{ productId, qty: 2 }], {}, `k-${run}-19`);
+    await submit(cart(), {}, `k-${run}-20`);
+    await raw.order.update({ where: { id: a.id }, data: { status: "CANCELLED" } });
+    await raw.orderItem.updateMany({ where: { orderId: a.id }, data: { status: "CANCELLED" } });
+    const b = await submit([{ productId, qty: 1 }], {}, `k-${run}-21`);
+    const again = await submit(cart(), {}, `k-${run}-20`);
+    expect(again).toMatchObject({ id: a.id, replayed: true, status: "CANCELLED" });
+    expect(await snapshot(b.id)).toMatchObject({ total: 10 });
+    expect(await orderCount()).toBe(2);
+  }, 120_000);
 });
