@@ -20,6 +20,7 @@ import {
 import { statusFromPayments } from "./invoice-status";
 import { sumConfirmed } from "./payment-predicates";
 import { isFigureFreeEdit } from "./invoice-edit-figures";
+import { moveOrderlessCutInTx } from "./orderless-cut";
 
 /**
  * SA-1508 A2-HOMES: the in-place edit of an ISSUED invoice lives here, never in `InvoiceService`'s body (size ratchet).
@@ -116,6 +117,7 @@ export async function afterIssuedEditInTx(
     if ("paidAt" in paidAt) after.paidAt = paidAt.paidAt;
     after.updatedAt = row?.updatedAt ?? after.updatedAt;
   }
+  if (opts.money) await moveOrderlessCutInTx(tx, locked, after, edit); // W-2600: before the commission reads paid
   if (opts.money) await deps.commissionEngine?.syncInvoiceCommissionSafe(before.id, tx);
   await freezeChangedRows(tx, locked, after, edit);
   await auditIssuedInvoiceEdit(tx, {
