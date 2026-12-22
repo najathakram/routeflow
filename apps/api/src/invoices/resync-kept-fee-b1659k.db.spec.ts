@@ -1054,6 +1054,61 @@ describeDb(
           60_000,
         );
 
+        /**
+         * "Delivery Fee" 15 added by the order writer (its row is MANUAL) and a second one typed on the invoice
+         * (STANDARD). A full replace that still holds the fee writes the lines again, so both rows are loose. Which row
+         * is then read first is not fixed; `resync-plan.spec.ts` holds both orders.
+         */
+        const twins = async (typed: number) => {
+          const w = await world();
+          await prisma.invoiceItem.delete({ where: { id: w.fee.id } });
+          await restate(w);
+          await w.edit({
+            replaceAll: false,
+            items: [{ name: "Delivery Fee", qty: 1, unitPrice: FEE }],
+          });
+          await prisma.invoiceItem.create({
+            data: {
+              tenantId: w.tenantId,
+              invoiceId: w.invs[0].id,
+              description: "Delivery Fee",
+              qty: 1,
+              unitPrice: typed,
+              subtotal: typed,
+            },
+          });
+          return w;
+        };
+
+        it.each([
+          ["goods 120", 12, FEE, FEE, "150.00"],
+          ["goods 120, the order's fee re-priced to 20 beside a typed 20", 12, 20, 20, "160.00"],
+          ["goods 140", 14, FEE, FEE, "170.00"],
+        ] as Array<[string, number, number, number, string]>)(
+          "two charges of one name through a full replace (%s): each billed once",
+          async (_label, qty, price, typed, expected) => {
+            const w = await twins(typed);
+            await w.edit({
+              replaceAll: true,
+              items: [
+                { productId: w.main.id, qty },
+                { name: "Delivery Fee", qty: 1, unitPrice: price },
+              ],
+            });
+            expect(await total(w)).toBe(expected);
+          },
+          60_000,
+        );
+
+        it("the line taken off, a typed twin beside its leftover row: 120.00 plus the typed fee", async () => {
+          const w = await twins(20);
+          await w.edit({
+            replaceAll: true,
+            items: [{ productId: w.main.id, qty: 12 }],
+          });
+          expect(await total(w)).toBe("140.00");
+        }, 60_000);
+
         it.each(["delivery fee", "Delivery Fee"])(
           "(b)/(c) a typed %j beside a billed line stays through two edits: 150.00, 170.00",
           async (typedName) => {
