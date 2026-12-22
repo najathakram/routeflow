@@ -116,7 +116,7 @@ async function pickCustomer(user: User, name: string) {
 async function openSale(customer = "Beta Co") {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /^new sale/i }));
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   await pickCustomer(user, customer);
   // the memory answer is in hand before the pick (the start decides only from an answer already there)
   await waitFor(() =>
@@ -173,7 +173,7 @@ describe("W-1870 PR-3: the new invoice starts at the customer's last price", () 
     const user = await openSale();
     await pickCola(user);
     await waitFor(() => expect(rate()).toContain("17"));
-    await user.click(screen.getByRole("button", { name: /create sale|save draft invoice/i }));
+    await user.click(screen.getByRole("button", { name: /issue invoice|save draft invoice/i }));
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalled());
     const items = (mockCreateSale.mock.calls[0][0] as { items: Array<Record<string, unknown>> })
       .items;
@@ -212,7 +212,7 @@ describe("W-1870 PR-3: the new invoice starts at the customer's last price", () 
       });
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /^new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     await pickCustomer(user, special ? "Acme Co" : "Beta Co");
     await new Promise((r) => setTimeout(r, 30));
     await pickCola(user);

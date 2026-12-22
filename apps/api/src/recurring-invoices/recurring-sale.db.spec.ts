@@ -599,7 +599,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     expect(after.nextRunAt.getTime()).toBeGreaterThan(FIRST_DUE.getTime());
     expect(await t.orders()).toHaveLength(1);
     expect(after.lastRunStatus).toBe("FAILED");
-    expect(after.lastError).toContain("RECURRING_SALE_DRAFT_KEPT");
+    expect(after.lastError).toBe("RECURRING_SALE_DRAFT_KEPT");
   }, 120_000);
 
   it("G3 a failure before any order gives the cycle back (REG-B106; guard on master)", async () => {
@@ -631,7 +631,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     const after = await t.tpl(ri.id);
     // naive: the raw 409 text in lastError and the cycle given back
     expect(after.lastRunStatus).toBe("FAILED");
-    expect(after.lastError).toContain("RECURRING_SALE_CREDIT");
+    expect(after.lastError).toBe("RECURRING_SALE_CREDIT");
     expect(after.lastError).not.toMatch(/credit limit|409|conflict/i);
     expect(after.nextRunAt.getTime()).toBeGreaterThan(FIRST_DUE.getTime()); // the cycle is spent
     expect(await t.moves()).toHaveLength(0);
@@ -671,7 +671,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     const after = await t.tpl(ri.id);
     expect(calls).toHaveLength(1); // the promote was attempted once
     expect(after.lastRunStatus).toBe("FAILED");
-    expect(after.lastError).toContain("RECURRING_SALE_RESTRICTED");
+    expect(after.lastError).toBe("RECURRING_SALE_RESTRICTED");
     expect(after.lastError).not.toContain("RESTRICTION_WARNING"); // naive: the raw code text
     // the principal never carries an acknowledgement
     expect(calls[0][1]).not.toHaveProperty("restrictionOverrides");

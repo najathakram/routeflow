@@ -60,6 +60,8 @@ export function SetupTab({
   const [staged, setStaged] = React.useState<Record<string, Staged>>({});
   const [discarded, setDiscarded] = React.useState<Record<string, Staged> | null>(null);
   const [said, setSaid] = React.useState("");
+  // What a mode write ended in: said on screen, because the row it came from may have moved.
+  const [result, setResult] = React.useState<{ key: string; text: string } | null>(null);
   const [reviewing, setReviewing] = React.useState(false);
   // Each opening is a new review: the sheet starts with no chip, no tick and no notice from the one before.
   const [reviewId, setReviewId] = React.useState(0);
@@ -85,6 +87,17 @@ export function SetupTab({
     }
     hadDiscarded.current = hasDiscarded;
   }, [hasDiscarded]);
+
+  // Focus stays with the row that was written, or with what now holds it.
+  React.useEffect(() => {
+    if (!result) return;
+    const row = rootRef.current?.querySelector<HTMLElement>(`[data-key="${result.key}"]`);
+    (
+      row?.closest("details")?.querySelector<HTMLElement>("summary") ??
+      row?.querySelector<HTMLElement>(".su-name") ??
+      titleRef.current
+    )?.focus();
+  }, [result]);
 
   // The leave guard: a reload, a closed tab, a sidebar link, Back or a tab change cannot drop staged changes without a word.
   const stagedCount = Object.keys(staged).length;
@@ -188,6 +201,7 @@ export function SetupTab({
   const setEnd = (key: string, end: EndChoice | undefined) =>
     setStaged((cur) => ({ ...cur, [key]: { ...cur[key], end } }));
   const discard = () => {
+    setResult(null);
     setDiscarded(staged);
     setSaid(`Discarded ${stagedKeys.length} ${stagedKeys.length === 1 ? "change" : "changes"}.`);
     setStaged({});
@@ -276,10 +290,15 @@ export function SetupTab({
   const actions: RowActions = {
     staged,
     tenantId,
-    onModeChanged: () => void reload(),
+    onModeChanged: async (key, text) => {
+      setResult(null);
+      await reload();
+      if (text) setResult({ key, text });
+    },
     tenantName,
     now,
     onFlip: (key) => {
+      setResult(null);
       const row = byKey.get(key);
       if (row) {
         setSaid(staged[key] ? "" : stagedSentence(row, { to: !row.served }, tenantName, now));
@@ -405,8 +424,8 @@ export function SetupTab({
         onStale={() => void reload()}
         onReturnFocus={returnFocus}
       />
-      <div role="status" className={discarded ? "su-discard" : "su-sr"}>
-        {said}
+      <div role="status" className={discarded || result ? "su-discard" : "su-sr"}>
+        {result?.text ?? said}
         {discarded ? (
           <button ref={putBackRef} type="button" className="su-lnk" onClick={putBack}>
             Put Back

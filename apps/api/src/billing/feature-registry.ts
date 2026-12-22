@@ -1131,6 +1131,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     incomplete: {
       missing:
         "The live dispatch board is still in development and only shows behind developer mode.",
+      plain: "The live board isn't finished yet.",
     },
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff: "There is no live board of routes and drivers, because that board isn't available yet.",
@@ -1177,7 +1178,10 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
     keywords: ["api", "sso", "single sign-on", "login"],
-    incomplete: { missing: "Not built yet: no sign-on or API-key feature exists." },
+    incomplete: {
+      missing: "Not built yet: no sign-on or API-key feature exists.",
+      plain: "This isn't built yet.",
+    },
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff:
       "Nothing changes today, because single sign-on and linking other software aren't available yet.",
@@ -1321,7 +1325,11 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     ifOff: "Nothing changes today, because the app doesn't use this choice yet.",
     /** W-1954 A1d: the setting a "needs setup" row points to. */
     setupSetting: "Product varieties: choose child products or line notes",
-    incomplete: { missing: "The app does not read this choice yet, so it changes nothing." },
+    incomplete: {
+      missing: "The app does not read this choice yet, so it changes nothing.",
+      plain: "The app doesn't use this choice yet, so it would change nothing.",
+      refuse: true,
+    },
     kind: "boolean",
     area: "catalog",
     label: "Product varieties",
@@ -1387,7 +1395,10 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "business", category: "what_it_sells" },
     keywords: ["mixed pack", "recipe", "assortment", "family", "bundle"],
-    incomplete: { missing: "No screen lets staff build a mixed pack yet." },
+    incomplete: {
+      missing: "No screen lets staff build a mixed pack yet.",
+      plain: "There's no screen to build a mixed pack yet.",
+    },
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff: "The business can't sell a fixed mix of products as one item.",
     kind: "boolean",
@@ -1424,6 +1435,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     incomplete: {
       missing:
         "Turn on only after IF-1S PRs 0-5 and PR 8 are on master; the owner decides per business.",
+      plain: "We're still finishing how stock follows these invoices.",
+      refuse: true,
     },
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff:
