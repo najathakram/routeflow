@@ -44,6 +44,8 @@ interface Shape {
   run?: "SCHEDULED" | "IN_PROGRESS";
   /** B is a separate-invoice category line on its own -R1 draft, its SALE row booked. */
   split?: boolean;
+  /** Two part drafts with no category: A on the first, B on -R1 (`lineC` on the first too). */
+  partials?: boolean;
   /** A hand-added $10 fee line on every draft; or on the standard draft of a split only, twice there, or on -R1 only. */
   fee?: boolean | "standard" | "two" | "sibling";
   /** 2 x C at $3 on the standard draft too. */
@@ -107,6 +109,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       "creditNoteItem",
       "creditNote",
       "auditLog",
+      "changeRequest",
       "regulatedFiling",
       "regulatedSalesLedger",
       "stockMovement",
@@ -248,6 +251,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
           data: {
             tenantId,
             orderId: order.id,
+            position: items.length,
             productId: l.p.id,
             status: o.deliveredB && l.p === pB ? "DELIVERED" : "PENDING",
             qty: l.qty,
@@ -265,6 +269,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       lines.map((l) => ({ productId: l.p.id, qty: l.qty })),
     );
     const invoiceGroupId = o.split ? randomUUID() : null;
+    const parted = !!o.split || !!o.partials;
     const invoiceOf = (suffix: string, idx: number[]) => {
       const here = suffix ? ["sibling"] : ["standard", "two"];
       const fees = o.fee === true || here.includes(o.fee as string) ? (o.fee === "two" ? 2 : 1) : 0;
@@ -309,10 +314,10 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       });
     };
     const onC = o.lineC ? [2] : [];
-    const invoice = await invoiceOf("", o.split ? [0, ...onC] : [0, 1, ...onC]);
-    const sibling = o.split ? await invoiceOf("-R1", [1]) : null;
+    const invoice = await invoiceOf("", parted ? [0, ...onC] : [0, 1, ...onC]);
+    const sibling = parted ? await invoiceOf("-R1", [1]) : null;
     if (o.third) await invoiceOf("-R2", [lines.length - 1]);
-    if (sibling)
+    if (sibling && category)
       await prisma.regulatedSalesLedger.create({
         data: {
           tenantId,
@@ -1287,4 +1292,292 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(await read("CUSTOMER")).not.toHaveProperty("orderRevisionNumber");
     expect(await read("CUSTOMER")).not.toHaveProperty("linesEditableBeforeDelivery");
   }, 60_000);
+
+  // --- W-2646: the order door, one part of an order on several invoices ----------------------------------------------
+
+  const ONE = "ORDER_EDIT_EMPTIES_ONE_INVOICE";
+  const onlyOn = (no: string) =>
+    `This is the only product on invoice ${no}. Void that invoice, then make this change on the order.`;
+  /** A staff save from the order page that lists every line it keeps. */
+  const replaceAll = (s: Seeded, lines: Array<[{ id: string }, number]>) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.orders.updateOrderItems(
+        s.order.id,
+        { replaceAll: true, items: lines.map(([p, qty]) => ({ productId: p.id, qty })) },
+        s.principal(),
+      ),
+    );
+  const totals = async (s: Seeded) =>
+    (await book(s)).invoices.filter((i: any) => i.status !== "VOID").map((i: any) => i.total);
+  const voidPart = (s: Seeded, id: string) =>
+    h.tenantCtx.run(s.tenantId, () => h.invoicesService.voidInvoice(id, s.principal() as never));
+  const strikeB = (s: Seeded) => byOrder(s, { b: "REMOVE" });
+
+  it.each<[string, Shape, (s: Seeded) => Promise<unknown>]>([
+    ["a category split, struck off", { split: true }, strikeB],
+    ["two part drafts, struck off", { partials: true }, strikeB],
+    [
+      "a split saved as a full list without it",
+      { split: true },
+      (s) => replaceAll(s, [[s.pA, 10]]),
+    ],
+    ["a split, its line deleted", { split: true }, (s) => byOrder(s, { b: { action: "DELETE" } })],
+  ])(
+    "W-2646 %s: 409 with the invoice number, nothing written",
+    async (_n, shape, change) => {
+      const s = await seed(shape);
+      const before = await everything(s);
+      expect(await outcome(change(s))).toEqual({
+        status: 409,
+        code: ONE,
+        message: onlyOn(s.sibling!.invoiceNumber),
+      });
+      expect(await everything(s)).toEqual(before);
+    },
+    90_000,
+  );
+
+  it("W-2646 the other invoice already SENT: 409, nothing written", async () => {
+    const s = await seed({ split: true });
+    await h.prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "SENT" } });
+    const before = await everything(s);
+    // the order door already refuses any edit that would reach a sent invoice
+    expect(await outcome(strikeB(s))).toMatchObject({
+      status: 409,
+      code: "ORDER_EDIT_REVERTS_SENT_INVOICE",
+    });
+    expect(await everything(s)).toEqual(before);
+  }, 90_000);
+
+  it.each<[string, Role]>([
+    ["staff who confirm", "TENANT_ADMIN"],
+    ["a buyer", "CUSTOMER"],
+  ])(
+    "W-2646 the emptied part was SENT and goes back to draft (%s): 409, nothing written",
+    async (_n, role) => {
+      const s = await seed({ split: true });
+      await h.prisma.invoice.update({ where: { id: s.sibling!.id }, data: { status: "SENT" } });
+      const before = await everything(s);
+      const strike = h.tenantCtx.run(s.tenantId, () =>
+        h.orders.updateOrderItems(
+          s.order.id,
+          {
+            replaceAll: false,
+            items: [{ id: s.items[1].id, action: "CANCEL" }],
+            ...(role === "CUSTOMER" ? {} : { ackSentRevert: true }),
+          },
+          s.principal(role),
+        ),
+      );
+      expect(await outcome(strike)).toMatchObject({ status: 409, code: ONE });
+      expect(await everything(s)).toEqual(before);
+    },
+    90_000,
+  );
+
+  const substituteB = (s: Seeded, to: { id: string }) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.orders.updateOrderItems(
+        s.order.id,
+        { replaceAll: false, items: [{ id: s.items[1].id, substituteProductId: to.id }] },
+        s.principal(),
+      ),
+    );
+
+  it("W-2646 a substitute from outside the part's category: 409, nothing written", async () => {
+    const s = await seed({ split: true });
+    const before = await everything(s);
+    expect(await outcome(substituteB(s, s.pC))).toEqual({
+      status: 409,
+      code: ONE,
+      message: onlyOn(s.sibling!.invoiceNumber),
+    });
+    expect(await everything(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2646 a substitute inside the part's category: saved, the part bills the new product", async () => {
+    const s = await seed({ split: true });
+    expect(await outcome(substituteB(s, s.pE))).toBe("saved");
+    const rows = await h.prisma.invoiceItem.findMany({ where: { invoiceId: s.sibling!.id } });
+    expect(rows.map((r: any) => r.productId)).toEqual([s.pE.id]);
+  }, 90_000);
+
+  it("W-2646 out for delivery: the resync empties the part, so the save goes through", async () => {
+    const s = await seed({
+      split: true,
+      status: "OUT_FOR_DELIVERY",
+      path: "ROUTE",
+      run: "IN_PROGRESS",
+    });
+    expect(await outcome(strikeB(s))).toBe("saved");
+    expect(await totals(s)).toEqual([50, 0]);
+  }, 90_000);
+
+  it("W-2646 a buyer is told to ask the office", async () => {
+    const s = await seed({ split: true });
+    const before = await everything(s);
+    const save = h.tenantCtx.run(s.tenantId, () =>
+      h.orders.updateOrderItems(
+        s.order.id,
+        { replaceAll: false, items: [{ id: s.items[1].id, action: "CANCEL" }] },
+        s.principal("CUSTOMER"),
+      ),
+    );
+    expect(await outcome(save)).toEqual({
+      status: 409,
+      code: ONE,
+      reason: "ASK_OFFICE",
+      message: "This product is on its own invoice. Ask the office to remove it.",
+    });
+    expect(await everything(s)).toEqual(before);
+  }, 90_000);
+
+  it.each<[string, Shape, (s: Seeded) => Promise<unknown>, number[]]>([
+    [
+      "the part keeps another product",
+      { split: true, lineC: true },
+      (s) => byOrder(s, { c: "REMOVE" }),
+      [50, 20],
+    ],
+    [
+      "a split saved as a full list with both",
+      { split: true },
+      (s) =>
+        replaceAll(s, [
+          [s.pA, 8],
+          [s.pB, 5],
+        ]),
+      [40, 20],
+    ],
+    [
+      "the only line swapped inside its category",
+      { split: true },
+      (s) => byOrder(s, { swapB: 3 }),
+      [50, 21],
+    ],
+    [
+      "the only line cut, not removed",
+      { split: true },
+      (s) => byOrder(s, { b: { qty: 3 } }),
+      [50, 12],
+    ],
+  ])(
+    "W-2646 %s: saved as before",
+    async (_n, shape, change, after) => {
+      const s = await seed(shape);
+      expect(await outcome(change(s))).toBe("saved");
+      expect(await totals(s)).toEqual(after);
+    },
+    90_000,
+  );
+
+  it("W-2646 a draft that was already empty never blocks an unrelated edit", async () => {
+    const s = await seed({ split: true });
+    await h.prisma.orderItem.update({
+      where: { id: s.items[1].id },
+      data: { status: "CANCELLED", qty: 0, subtotal: 0 },
+    });
+    expect(await outcome(byOrder(s, { a: { qty: 8 } }))).toBe("saved");
+  }, 90_000);
+
+  it("W-2646 an at-stop removal approved by the office: 409, the request stays pending", async () => {
+    const s = await seed({
+      split: true,
+      status: "OUT_FOR_DELIVERY",
+      path: "ROUTE",
+      run: "IN_PROGRESS",
+    });
+    const request = await h.prisma.changeRequest.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.order.id,
+        orderItemId: s.items[1].id,
+        type: "REMOVE_ITEM",
+        payload: { orderItemId: s.items[1].id },
+      },
+    });
+    const before = await everything(s);
+    const approve = h.tenantCtx.run(s.tenantId, () =>
+      h.orders.approveChangeRequestAtStop(request.id, s.principal()),
+    );
+    expect(await outcome(approve)).toMatchObject({ status: 409, code: ONE });
+    expect(await everything(s)).toEqual(before);
+    const after = await h.prisma.changeRequest.findUniqueOrThrow({ where: { id: request.id } });
+    expect(after.status).toBe("PENDING");
+  }, 90_000);
+
+  it("W-2646 every product off a one-invoice order: not this refusal", async () => {
+    const s = await seed();
+    const end: any = await outcome(byOrder(s, { a: "REMOVE", b: "REMOVE" }));
+    expect(end.code ?? end).not.toBe(ONE);
+  }, 90_000);
+
+  it("W-2646 invoice-led switch on: the same edit answers as before", async () => {
+    const s = await seed({ split: true, led: true });
+    const end: any = await outcome(strikeB(s));
+    expect(end.code ?? end).not.toBe(ONE);
+  }, 90_000);
+
+  it.each<[string, Shape]>([
+    ["a category split", { split: true }],
+    ["two part drafts", { partials: true }],
+  ])(
+    "W-2646 the way on, %s: void that part, then strike the product off",
+    async (_n, shape) => {
+      const s = await seed(shape);
+      await voidPart(s, s.sibling!.id);
+      expect(await outcome(strikeB(s))).toBe("saved");
+      expect(await totals(s)).toEqual([50]);
+      const b = await book(s);
+      expect(b.invoices.map((i: any) => i.status)).toEqual(["DRAFT", "VOID"]);
+      expect(b.stock.filter((m) => m.p === "B").reduce((n, m) => n + m.q, 0)).toBe(0);
+    },
+    90_000,
+  );
+
+  it("W-2646 money on the part: refused here, Void names reverse or refund, then both steps work", async () => {
+    const s = await seed({ split: true });
+    const paid = await h.prisma.invoicePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.sibling!.id,
+        amount: "5.00",
+        method: "CASH",
+        status: "PAID",
+      },
+    });
+    await h.prisma.invoice.update({ where: { id: s.sibling!.id }, data: { status: "PARTIAL" } });
+    const before = await everything(s);
+    // today's answer: an order with money on an invoice is not edited
+    expect(await outcome(strikeB(s))).toMatchObject({ status: 400 });
+    expect(await everything(s)).toEqual(before);
+    await expect(voidPart(s, s.sibling!.id)).rejects.toThrow(/Reverse or refund those payments/);
+    await h.prisma.invoicePayment.update({ where: { id: paid.id }, data: { status: "VOID" } });
+    await voidPart(s, s.sibling!.id);
+    expect(await outcome(strikeB(s))).toBe("saved");
+    expect(await totals(s)).toEqual([50]);
+  }, 90_000);
+
+  it.each<[string, Shape, string]>([
+    ["names the invoice", { split: true, credited: 4 }, "VOID"],
+    ["was made from products", { split: true, credited: 4, memoAlone: true }, "ISSUED"],
+  ])(
+    "W-2646 a credit memo that %s: 409 here, then void and remove",
+    async (_n, shape, note) => {
+      const s = await seed({ ...shape, lineC: true });
+      // the credited product (A) is the only goods of its part once C is gone
+      expect(await outcome(byOrder(s, { c: "REMOVE" }))).toBe("saved");
+      const refused: any = await outcome(byOrder(s, { a: "REMOVE" }));
+      const voided: any = await outcome(voidPart(s, s.invoice.id));
+      const removed: any = await outcome(byOrder(s, { a: "REMOVE" }));
+      const notes = await h.prisma.creditNote.findMany({ where: { tenantId: s.tenantId } });
+      expect(refused).toMatchObject({ status: 409, code: "ORDER_EDIT_BELOW_CREDIT" });
+      expect(voided).toBe("saved");
+      expect(removed).toBe("saved");
+      // as voiding any invoice today: a memo that names it is voided, a products memo stays issued
+      expect(notes.map((n: any) => n.status)).toEqual([note]);
+      expect(await totals(s)).toEqual([20]);
+    },
+    90_000,
+  );
 });
