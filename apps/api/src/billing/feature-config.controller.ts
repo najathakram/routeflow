@@ -74,11 +74,12 @@ export class FeatureConfigController {
     }
     await this.featureChanges.assertFresh(id, dto.expected); // no expected = no check
     // expectedValue is compared inside the write (one statement), not here: two admins cannot both pass.
-    const compare: [] | [string | null] =
-      dto.expectedValue === undefined ? [] : [dto.expectedValue];
-    const extra: [] | [string | null | undefined, boolean] | typeof compare = dto.acknowledged
+    // trailing arguments only when sent: absent means "no check" / "not acknowledged"
+    const extra: [expected?: string | null, acknowledged?: boolean] = dto.acknowledged
       ? [dto.expectedValue, true]
-      : compare;
+      : dto.expectedValue === undefined
+        ? []
+        : [dto.expectedValue];
     await this.featureConfig.set(id, key, dto.mode, dto.reason, admin.sub, ...extra);
     return this.featureConfig.getState(id, key);
   }
