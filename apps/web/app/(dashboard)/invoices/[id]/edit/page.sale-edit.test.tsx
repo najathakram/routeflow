@@ -1,11 +1,14 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import EditInvoicePage from "./page";
 
 /** W-2583: the edit page of a SENT sale invoice (server says so: order-linked and editAction EDIT). */
 let mockInvoice: Record<string, unknown>;
 let mockFresh: Record<string, unknown> | undefined;
+/** The re-read after a failed save: the page then renders what it read. */
+const mockRefetch = jest.fn();
+let mockError = false;
 const updateMutate = jest.fn();
 const previewMutate = jest.fn();
 const toast = jest.fn();
@@ -25,8 +28,8 @@ jest.mock("@/lib/api/invoices", () => ({
   useInvoice: () => ({
     data: mockInvoice,
     isLoading: false,
-    isError: false,
-    refetch: async () => ({ data: mockFresh ?? mockInvoice, isError: false }),
+    isError: mockError,
+    refetch: () => mockRefetch(),
   }),
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
   useVoidSale: () => ({ mutateAsync: jest.fn(), isPending: false }),
@@ -104,6 +107,11 @@ beforeEach(() => {
   [updateMutate, previewMutate, toast, push].forEach((m) => m.mockReset());
   mockInvoice = invoice();
   mockFresh = undefined;
+  mockError = false;
+  mockRefetch.mockReset().mockImplementation(async () => {
+    if (mockFresh) mockInvoice = mockFresh;
+    return { data: mockInvoice, isError: false };
+  });
 });
 
 describe("W-2583 sent sale edit", () => {
@@ -255,26 +263,26 @@ describe("W-2583 what a sent sale's save sends", () => {
   });
 });
 
+const preview = {
+  route: "in_place",
+  stockEffect: [],
+  resyncs: {},
+  totalBefore: 40,
+  totalAfter: 60,
+  paid: 0,
+  balanceAfter: 60,
+  excess: 0,
+  statusBefore: "SENT",
+  statusAfter: "SENT",
+  taxBefore: 0,
+  taxAfter: 0,
+  taxDifference: 0,
+};
+
 describe("W-2583 a refused save reads the invoice again first", () => {
   /** Type 3 Cases, review, then press Save against a server that answers 409 stale while holding `fresh`. */
   const saveAgainst = async (fresh: Record<string, unknown>) => {
-    previewMutate.mockImplementation((_d, o) =>
-      o.onSuccess({
-        route: "in_place",
-        stockEffect: [],
-        resyncs: {},
-        totalBefore: 40,
-        totalAfter: 60,
-        paid: 0,
-        balanceAfter: 60,
-        excess: 0,
-        statusBefore: "SENT",
-        statusAfter: "SENT",
-        taxBefore: 0,
-        taxAfter: 0,
-        taxDifference: 0,
-      }),
-    );
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
     updateMutate.mockImplementation((_d, o) =>
       o.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } }),
     );
@@ -293,12 +301,120 @@ describe("W-2583 a refused save reads the invoice again first", () => {
   };
 
   it("a payment landed: keeps the typing, names the amount and reviews again", async () => {
-    await saveAgainst({ status: "PARTIAL", payments: [{ id: "pay-1", amount: 50 }] });
+    await saveAgainst({
+      status: "PARTIAL",
+      payments: [{ id: "pay-1", amount: 50, status: "PAID" }],
+    });
     expect(await reviewedAgain()).toMatchObject({
       expectedUpdatedAt: "2026-12-02T00:00:00.000Z",
       items: [{ qty: 3 }],
     });
-    expect(toast.mock.calls[0][0].title).toBe("A payment of $50.00 came in");
+    expect(
+      screen.getByText(
+        "A payment of $50.00 came in. Your changes are kept. Check them and save again.",
+      ),
+    ).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  const UNKNOWN =
+    "We couldn't tell if this was saved. Check your connection, then press Save changes again. It won't save twice.";
+  const lost = () => new Error("Network Error");
+
+  it("no answer and the re-read fails: keeps the form, says so, and cannot save twice", async () => {
+    // A server that judges the token, as the sale save does.
+    let stored = invoice({ items: [caseLine] });
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
+    updateMutate.mockImplementation((dto, o) => {
+      if (dto.expectedUpdatedAt !== stored.updatedAt)
+        return o.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } });
+      stored = invoice({
+        updatedAt: "2026-12-02T00:00:00.000Z",
+        items: [{ ...caseLine, qty: 72, boxes: 3 }],
+      });
+      return o.onError(lost()); // saved, answer lost
+    });
+    mockRefetch.mockResolvedValueOnce({ data: mockInvoice, isError: true });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "3");
+    await review();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(await screen.findByText(UNKNOWN)).toBeInTheDocument();
+    expect(screen.queryByText("Invoice not found.")).toBeNull();
+    mockRefetch.mockImplementation(async () => ({ data: stored, isError: false }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(toast.mock.calls.map((c) => c[0].title)).toEqual(["Saved"]));
+    // the retry carried the OLD token, so the server wrote nothing the second time
+    expect(updateMutate.mock.calls[1][0].expectedUpdatedAt).toBe("2026-12-01T10:00:00.000Z");
+  });
+
+  it("a failed re-read never replaces the form", async () => {
+    mockError = true;
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.queryByText("Invoice not found.")).toBeNull();
+    expect(screen.getByLabelText("Qty")).toBeInTheDocument();
+  });
+
+  it("holds both buttons while checking, and gives up after 10 seconds", async () => {
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
+    updateMutate.mockImplementation((_d, o) => o.onError(lost()));
+    mockRefetch.mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(<EditInvoicePage />);
+    await review();
+    jest.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(
+        screen.getByText("Checking if your changes were saved. Keep this page open."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /save changes/i })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Back" })).toBeDisabled();
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10_000);
+      });
+      expect(screen.getByText(UNKNOWN)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /save changes/i })).toBeEnabled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("a refused Review reads again once, then shows the stale notice", async () => {
+    previewMutate.mockImplementation((_d, o) =>
+      o.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } }),
+    );
+    mockFresh = invoice({ updatedAt: "2026-12-02T00:00:00.000Z" });
+    renderWithProviders(<EditInvoicePage />);
+    await review();
+    expect(await screen.findByTestId("invoice-stale-notice")).toBeInTheDocument();
+    expect(previewMutate).toHaveBeenCalledTimes(2);
+    expect(mockRefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("back to draft: keeps the typing and saves nothing by itself", async () => {
+    const plain = { ...caseLine, unitLabel: null, boxes: null, unitsPerBox: null };
+    mockInvoice = invoice({ items: [plain] });
+    await saveAgainst({ status: "DRAFT", items: [plain] });
+    expect(
+      await screen.findByText(
+        "This invoice went back to draft while you were editing. Check it, then save.",
+      ),
+    ).toBeInTheDocument();
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(previewMutate).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Qty")).toHaveValue("3");
+  });
+
+  it("no longer editable: says the changes were not saved", async () => {
+    await saveAgainst({ status: "VOID", editAction: "NONE" });
+    expect(
+      await screen.findByText(
+        "This invoice can't be changed any more. Your changes were not saved.",
+      ),
+    ).toBeInTheDocument();
+    expect(previewMutate).toHaveBeenCalledTimes(1);
   });
 
   it("Saved: the stored invoice already holds what was sent", async () => {
@@ -316,7 +432,13 @@ describe("W-2583 a refused save reads the invoice again first", () => {
       { id: "li-1", qty: 3, unitPrice: 20 },
       { id: "li-2", qty: 2, unitPrice: 5 },
     ]);
-    expect(toast.mock.calls[0][0].title).toBe("This invoice changed while you were editing");
+    expect(
+      screen.getByText(
+        "Their changes are in too. Yours are kept. Check the new total, then save again.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Back" }));
+    expect(screen.queryByText(/their changes are in too/i)).toBeNull();
   });
 });
 

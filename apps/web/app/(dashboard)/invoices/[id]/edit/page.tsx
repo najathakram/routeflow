@@ -535,6 +535,19 @@ const serverState = (invoice: Invoice): RebaseServer<LineItemState> => ({
   payments: invoice.payments ?? [],
 });
 
+/** W-2583: an issued, order-linked invoice the server lets you EDIT (the server sends no flag of its own). */
+const isSentSale = (i: Invoice) =>
+  i.status !== "DRAFT" && !!i.orderId && !!i.issuedEditOn && i.editAction === "EDIT";
+
+/** W-2583: what the page says after a failed save; it stays until the next press. */
+const CHECKING = "Checking if your changes were saved. Keep this page open.";
+const UNKNOWN_SAVE =
+  "We couldn't tell if this was saved. Check your connection, then press Save changes again. It won't save twice.";
+const THEIRS_IN = "Their changes are in too. Yours are kept. Check the new total, then save again.";
+const BACK_TO_DRAFT =
+  "This invoice went back to draft while you were editing. Check it, then save.";
+const NOT_EDITABLE = "This invoice can't be changed any more. Your changes were not saved.";
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 /** B890: a line field with its own label below sm (the column header row is sm+ only). The input
@@ -572,13 +585,7 @@ export default function EditInvoicePage() {
   // W-1722: the credit memo prompt's key and "made" state outlive the review step (Back unmounts it).
   const memoHold = React.useRef<MemoHold>({});
   const [stale, setStale] = React.useState(false);
-  // W-2583: the server's own word that this is a sent sale's edit: an issued, order-linked invoice it lets you EDIT.
-  const saleEdit =
-    !!invoice &&
-    invoice.status !== "DRAFT" &&
-    !!invoice.orderId &&
-    !!invoice.issuedEditOn &&
-    invoice.editAction === "EDIT";
+  const saleEdit = !!invoice && isSentSale(invoice);
   // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
   const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit });
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
@@ -714,6 +721,8 @@ export default function EditInvoicePage() {
   // W-2583: what the form was seeded from, to tell "their change" from "my typing" after a refused save.
   const opened = React.useRef<RebaseServer<LineItemState>>(undefined);
   const [reviewAgain, setReviewAgain] = React.useState(false);
+  const [checking, setChecking] = React.useState(false);
+  const [notice, setNotice] = React.useState("");
 
   function applyForm({ header, lines }: ReturnType<typeof hydrateForm>) {
     const set = {
@@ -867,7 +876,8 @@ export default function EditInvoicePage() {
   // R-345 F6: a custom days box showing an error holds the save (mobile parity).
   const [termsInvalid, setTermsInvalid] = React.useState(false);
 
-  function handleSubmit() {
+  /** `again`: this Review follows a re-read, so a refusal does not read once more. */
+  function handleSubmit(again = false) {
     if (priceBlocked || termsInvalid) return;
     if (!validate()) return;
 
@@ -936,7 +946,10 @@ export default function EditInvoicePage() {
     if (invoice && invoice.status !== "DRAFT") {
       previewEdit.mutate(dto, {
         onSuccess: (p) => setReview({ dto, preview: p }),
-        onError: (err: any) => issuedError(err),
+        onError: (err: any) => {
+          if (!saleEdit || again) return issuedError(err);
+          void recoverSave().then((explained) => explained || issuedError(err));
+        },
       });
       return;
     }
@@ -1054,7 +1067,9 @@ export default function EditInvoicePage() {
         onError: function failed(err: any, again?: unknown) {
           // W-2583: a sent sale reads the invoice again FIRST; only an unexplained failure carries on below.
           if (saleEdit && again !== false)
-            return void recoverSave().then((explained) => explained || failed(err, false));
+            return void recoverSave(!err?.response).then(
+              (explained) => explained || failed(err, false),
+            );
           const c = err?.response?.data?.code;
           if (
             issued &&
@@ -1087,10 +1102,20 @@ export default function EditInvoicePage() {
     );
   }
 
-  /** W-2583: true when a fresh read explains the failed save. Never saves by itself. */
-  async function recoverSave(): Promise<boolean> {
-    const { data: fresh, isError: unread } = await refetch();
-    if (unread || !fresh || !opened.current) return false;
+  /** W-2583: true when a fresh read explains the failure. Never saves by itself. */
+  async function recoverSave(unanswered = false): Promise<boolean> {
+    setNotice("");
+    setChecking(true);
+    const read = await Promise.race([
+      refetch(),
+      new Promise<null>((done) => setTimeout(done, 10_000, null)),
+    ]);
+    setChecking(false);
+    const fresh = read && !read.isError ? read.data : undefined;
+    if (!fresh || !opened.current) {
+      if (unanswered) setNotice(UNKNOWN_SAVE);
+      return unanswered;
+    }
     const now = serverState(fresh);
     const { items: lines, ...header } = formValue;
     const outcome = rebaseInvoiceEdit(opened.current, { header, lines }, now);
@@ -1105,15 +1130,20 @@ export default function EditInvoicePage() {
     if (outcome.kind === "changed") applyForm(outcome.state as ReturnType<typeof hydrateForm>);
     setConsent(null);
     setReview(null);
-    setReviewAgain(true);
-    toast({
-      title:
-        outcome.kind === "payment"
-          ? `A payment of ${fmt.format(outcome.amount)} came in`
-          : "This invoice changed while you were editing",
-      description: "Your changes are kept. Check them and save again.",
-      variant: "info",
-    });
+    if (fresh.status === "DRAFT") setNotice(BACK_TO_DRAFT);
+    else if (!isSentSale(fresh)) setNotice(NOT_EDITABLE);
+    else {
+      setReviewAgain(true);
+      if (outcome.kind === "changed") setNotice(THEIRS_IN);
+      else {
+        const named = [
+          outcome.paid && `A payment of ${fmt.format(outcome.paid)} came in.`,
+          outcome.credit &&
+            `Customer credit of ${fmt.format(outcome.credit)} was used on this invoice.`,
+        ].filter(Boolean);
+        setNotice(`${named.join(" ")} Your changes are kept. Check them and save again.`);
+      }
+    }
     return true;
   }
 
@@ -1123,8 +1153,8 @@ export default function EditInvoicePage() {
   React.useEffect(() => {
     if (!reviewAgain) return;
     setReviewAgain(false);
-    submitRef.current();
-  }, [reviewAgain]);
+    if (saleEdit) submitRef.current(true); // a draft would SAVE from here
+  }, [reviewAgain, saleEdit]);
 
   // H4: Reload refetches the invoice, then re-seeds the form from it (and its updatedAt) for the user to re-apply.
   async function reloadStale() {
@@ -1137,7 +1167,6 @@ export default function EditInvoicePage() {
   // other state (loading, refusals) has no h1 of its own and keeps the top bar's.
   const formHasH1 =
     !isLoading &&
-    !isError &&
     !!invoice &&
     !pendingMirrorOrderId &&
     (invoice.status === "DRAFT" || (!!invoice.issuedEditOn && invoice.editAction === "EDIT")) &&
@@ -1162,7 +1191,18 @@ export default function EditInvoicePage() {
     );
   }
 
-  if (isError || !invoice) {
+  const shown = checking ? CHECKING : notice;
+  const noticeBox = shown ? (
+    <p
+      role="alert"
+      className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
+    >
+      {shown}
+    </p>
+  ) : null;
+
+  // A failed RE-read keeps the form: only an invoice that was never read is "not found".
+  if (!invoice) {
     return (
       <div className="flex flex-col items-center gap-4 p-12 text-center">
         <p className="text-base font-medium text-navy">Invoice not found.</p>
@@ -1189,10 +1229,13 @@ export default function EditInvoicePage() {
 
   if (invoice.status !== "DRAFT" && !(invoice.issuedEditOn && invoice.editAction === "EDIT")) {
     return (
-      <InvoiceNotEditable
-        invoiceId={id}
-        reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
-      />
+      <>
+        {noticeBox}
+        <InvoiceNotEditable
+          invoiceId={id}
+          reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
+        />
+      </>
     );
   }
 
@@ -1218,10 +1261,10 @@ export default function EditInvoicePage() {
   }
 
   if (review) {
-    return (
+    const reviewStep = (
       <IssuedEditReview
         preview={review.preview}
-        saving={updateInvoice.isPending}
+        saving={updateInvoice.isPending || checking}
         consent={consent}
         stale={stale}
         creditMemo={
@@ -1255,18 +1298,26 @@ export default function EditInvoicePage() {
             onError: (err: any) => issuedError(err),
           });
         }}
-        onSave={(reason, shippedLines) =>
+        onSave={(reason, shippedLines) => {
+          setNotice("");
           saveDto({
             ...review.dto,
             ...(reason ? { revisionReason: reason } : {}),
             ...(shippedLines ? { shippedLines } : {}),
-          })
-        }
+          });
+        }}
         onBack={() => {
+          setNotice("");
           setReview(null);
           setConsent(null);
         }}
       />
+    );
+    return (
+      <>
+        {noticeBox && <div className="mx-auto max-w-xl px-6 pt-6">{noticeBox}</div>}
+        {reviewStep}
+      </>
     );
   }
 
@@ -1646,15 +1697,23 @@ export default function EditInvoicePage() {
             barRef={saveBarRef}
             totalLabel={fmt.format(total)}
             primaryLabel={invoice.status === "DRAFT" ? "Save changes" : "Review changes"}
-            onPrimary={handleSubmit}
-            primaryLoading={updateInvoice.isPending || previewEdit.isPending}
+            onPrimary={() => {
+              setNotice("");
+              handleSubmit();
+            }}
+            primaryLoading={updateInvoice.isPending || previewEdit.isPending || checking}
             primaryDisabled={
-              updateInvoice.isPending || previewEdit.isPending || priceBlocked || termsInvalid
+              updateInvoice.isPending ||
+              previewEdit.isPending ||
+              checking ||
+              priceBlocked ||
+              termsInvalid
             }
             cancelHref={`/invoices/${id}`}
-            cancelDisabled={updateInvoice.isPending}
+            cancelDisabled={updateInvoice.isPending || checking}
             notices={
               <>
+                {noticeBox}
                 {termsInvalid && (
                   <p className="text-xs text-amber-700">Fix the payment terms to save.</p>
                 )}

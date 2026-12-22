@@ -1,4 +1,4 @@
-import { roundMoney } from "@routeflow/pricing";
+import { roundMoney, splitConfirmed, type ConfirmablePaymentRow } from "@routeflow/pricing";
 
 /**
  * W-2583: a save was refused or lost and the page read the invoice again. Decides what that read means for the typing.
@@ -18,7 +18,7 @@ interface State<L> {
 }
 export interface RebaseServer<L> extends State<L> {
   updatedAt: string;
-  payments: ReadonlyArray<{ id: string; amount: number | string; status?: string }>;
+  payments: ReadonlyArray<ConfirmablePaymentRow>;
 }
 
 const figures = (l: Line) =>
@@ -33,23 +33,28 @@ const content = <L extends Line>(s: State<L>) =>
     s.lines.map(figures).sort(),
   ]);
 
+/** Confirmed money only, so an unconfirmed check is never named; credit and advance are not a payment. */
+const money = (payments: ReadonlyArray<ConfirmablePaymentRow>) => {
+  const { cash, creditApplied, advanceApplied } = splitConfirmed(payments);
+  return { cash, credit: roundMoney(creditApplied + advanceApplied) };
+};
+
 export function rebaseInvoiceEdit<L extends Line>(
   base: RebaseServer<L>,
   mine: State<L>,
   fresh: RebaseServer<L>,
 ) {
-  const known = new Set(base.payments.map((p) => p.id));
-  const paid = roundMoney(
-    fresh.payments
-      .filter((p) => !known.has(p.id) && p.status !== "VOID")
-      .reduce((sum, p) => sum + Number(p.amount), 0),
-  );
-  if (fresh.updatedAt === base.updatedAt && !paid) return { kind: "unchanged" as const };
+  const before = money(base.payments);
+  const after = money(fresh.payments);
+  const paid = Math.max(0, roundMoney(after.cash - before.cash));
+  const credit = Math.max(0, roundMoney(after.credit - before.credit));
+  if (fresh.updatedAt === base.updatedAt && !paid && !credit) return { kind: "unchanged" as const };
   if (content(mine) === content(fresh) && content(mine) !== content(base))
     return { kind: "saved" as const };
-  if (paid && content(base) === content(fresh)) return { kind: "payment" as const, amount: paid };
+  if ((paid || credit) && content(base) === content(fresh))
+    return { kind: "payment" as const, paid, credit };
 
-  // Three-way merge: what the person changed stays theirs; what they left alone takes the stored value.
+  // Three-way merge, field by field: start from the stored value, lay on only what this person changed.
   const header = Object.fromEntries(
     Object.entries(mine.header).map(([k, v]) => [
       k,
@@ -57,14 +62,25 @@ export function rebaseInvoiceEdit<L extends Line>(
     ]),
   );
   const baseKeys = new Set(base.lines.map(keyOf));
+  const added = fresh.lines.filter((l) => !baseKeys.has(keyOf(l)));
   const lines = mine.lines.flatMap((m) => {
     const b = m.id ? base.lines.find((l) => l.id === m.id) : undefined;
-    if (!b) return [m]; // added here
+    if (!b) {
+      // Added here: if a save already stored it, take that row's id, or the next save bills it twice.
+      const i = added.findIndex((l) => m.productId && l.productId === m.productId);
+      if (i < 0) return [m];
+      const [stored] = added.splice(i, 1);
+      return [{ ...m, id: stored.id, orderItemId: stored.orderItemId, notes: stored.notes }];
+    }
     const theirs = fresh.lines.find((l) => keyOf(l) === keyOf(b));
-    if (figures(m) === figures(b)) return theirs ? [theirs] : [];
-    // The page cannot edit a line note, so the stored one always wins.
-    return [{ ...m, id: theirs?.id, orderItemId: theirs?.orderItemId, notes: theirs?.notes }];
+    const typed = Object.fromEntries(
+      Object.entries(m).filter(
+        ([k, v]) => JSON.stringify(v) !== JSON.stringify((b as unknown as typeof m)[k as keyof L]),
+      ),
+    );
+    if (theirs) return [{ ...theirs, ...typed }];
+    return Object.keys(typed).length ? [{ ...m, id: undefined, orderItemId: undefined }] : [];
   });
-  lines.push(...fresh.lines.filter((l) => !baseKeys.has(keyOf(l)))); // added by the other person
+  lines.push(...added); // added by the other person
   return { kind: "changed" as const, state: { header, lines } };
 }
