@@ -1,11 +1,6 @@
 import { ConflictException } from "@nestjs/common";
-import {
-  BLOCKING_PAYMENT,
-  CASH_METHOD_FILTER,
-  OVERPAID_EPSILON,
-  roundMoney,
-} from "@routeflow/pricing";
-import type { ExcessHold } from "@routeflow/types";
+import { BLOCKING_PAYMENT, CASH_METHOD_FILTER, roundMoney } from "@routeflow/pricing";
+import type { ExcessHold, InvoiceRestated } from "@routeflow/types";
 import { createAdvanceInTx } from "../customers/advance-balance-write";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isCounterTenderRow } from "../orders/counter-sale/counter-tender-row";
@@ -21,14 +16,14 @@ import { sumConfirmed } from "./payment-predicates";
 import { lowerPaymentAmountInTx, recorderOf, type RecorderUser } from "./payment-row-writer";
 
 /**
- * W-1900: an order cut that leaves an issued invoice paid past its new total lowers ONE PAID payment row and keeps the
- * difference as one sourced customer credit (a `sourcePaymentId` advance), in the cut's own transaction. The judge
- * (`orders/edit-overpay-judge.ts`) plans each move under the billing lock and collects it; the restate runs it after the
- * invoice is rewritten (`delivered-line-correction.ts`). This module takes no lock and opens no transaction, and writes
- * through the two doors only (`lowerPaymentAmountInTx`, `createAdvanceInTx`).
+ * W-1900 / W-2591: an order cut that leaves an issued invoice paid past its new total lowers its PAID payment rows and
+ * keeps each part as that payment's own sourced customer credit (a `sourcePaymentId` advance), in the cut's own
+ * transaction. The judge (`orders/edit-overpay-judge.ts`) plans each move under the billing lock and collects it; the
+ * restate runs it after the invoice is rewritten (`restated-money.ts`). This module takes no lock and opens no
+ * transaction, and writes through the two doors only (`lowerPaymentAmountInTx`, `createAdvanceInTx`).
  */
 
-/** One planned move: the invoice, the PAID row that gives the excess, and the judge's own 409 body (thrown if never run). */
+/** One planned move: the invoice, the first PAID row that gives, and the judge's own 409 body (thrown if never run). */
 export interface PlannedExcessMove {
   invoiceId: string;
   rowId: string;
@@ -36,19 +31,37 @@ export interface PlannedExcessMove {
   body: Record<string, unknown>;
 }
 
+/** What one attempt did with one invoice's money; a figure is absent when nothing moved. */
+export type MovedMoney = Pick<
+  InvoiceRestated,
+  "creditCreated" | "creditReturned" | "creditUsed" | "memoUsed"
+>;
+
 /** The per-attempt collector: a retried edit starts with a new one. */
 export interface ExcessMoves {
   user: RecorderUser;
   pending: PlannedExcessMove[];
-  /** invoiceId -> the credit created by this attempt. */
-  created: Map<string, number>;
+  /** invoiceId -> what this attempt moved. */
+  moved: Map<string, MovedMoney>;
 }
 
 export const newExcessMoves = (user: RecorderUser): ExcessMoves => ({
   user,
   pending: [],
-  created: new Map(),
+  moved: new Map(),
 });
+
+const ORDER_SELECT = { id: true, routeRunId: true, counterSale: true } as const;
+/** The invoice columns a money move reads. */
+export const MONEY_SELECT = {
+  id: true,
+  total: true,
+  status: true,
+  dueDate: true,
+  paidAt: true,
+  orderId: true,
+  customerId: true,
+} as const;
 
 export type ExcessPlan = { rowId: string } | { heldBy: ExcessHold };
 
@@ -80,44 +93,67 @@ export const outsideRows = (tx: any, invoiceId: string): Promise<any[]> =>
     orderBy: [{ paidAt: "desc" }, { id: "desc" }],
   });
 
-/** Plans one invoice's move, or the first hold that applies (H1, H2, H3, H4, H6, H5). Reads only. */
+type RunOrTillOrder = Parameters<typeof isCountedByRunOrTill>[0];
+
+/**
+ * Which rows give the excess (`rows` newest first), or why they can't. Only PAID money no run or till counts is free. The
+ * newest payment that can give it all and keep a cent gives it alone; otherwise the free ones give newest first, each down
+ * to 0.00 if need be. Only a real shortfall holds: a check still to clear when it would cover the rest, else the run or till.
+ */
+export function sharesOfExcess<R extends { method: string; status: string; amount: unknown }>(
+  order: RunOrTillOrder,
+  rows: readonly R[],
+  excess: number,
+): { shares: Array<{ row: R; amount: number }> } | { heldBy: ExcessHold } {
+  const amountOf = (r: R) => roundMoney(Number(r.amount));
+  const open = rows.filter((r) => !isCountedByRunOrTill(order, r));
+  const free = open.filter((r) => r.status === "PAID");
+  const alone = free.find((r) => roundMoney(amountOf(r) - excess) >= 0.01);
+  if (alone) return { shares: [{ row: alone, amount: excess }] };
+  const shares: Array<{ row: R; amount: number }> = [];
+  let left = excess;
+  for (const row of free) {
+    const amount = Math.min(left, amountOf(row));
+    if (!(amount >= 0.01)) continue;
+    shares.push({ row, amount });
+    left = roundMoney(left - amount);
+  }
+  if (left < 0.01) return { shares };
+  const uncleared = open
+    .filter((r) => r.status !== "PAID")
+    .reduce((sum, r) => roundMoney(sum + amountOf(r)), 0);
+  return { heldBy: uncleared >= left ? "UNCONFIRMED" : "PAYMENT_ON_RUN_OR_TILL" };
+}
+
+/** Plans one invoice's move, or the first hold that applies. Null: the invoice has no order. Reads only. */
 export async function planExcessMoveInTx(
   tx: any,
   c: { invoiceId: string; paid: number; projectedTotal: number },
-): Promise<ExcessPlan> {
+): Promise<ExcessPlan | null> {
   const inv = await tx.invoice.findUnique({
     where: { id: c.invoiceId },
-    select: {
-      total: true,
-      orderId: true,
-      customerId: true,
-      order: { select: { id: true, routeRunId: true, counterSale: true } },
-    },
+    select: { orderId: true, customerId: true, order: { select: ORDER_SELECT } },
   });
-  if (!inv?.order) return { heldBy: "WHOLE_PAYMENT" };
-  const excess = roundMoney(c.paid - c.projectedTotal);
-  if (c.paid > roundMoney(Number(inv.total)) + OVERPAID_EPSILON)
-    return { heldBy: "ALREADY_OVERPAID" };
+  if (!inv?.order) return null;
   if (await creditStands(tx, inv.orderId)) return { heldBy: "CREDIT_ON_ORDER" };
   const customer = await tx.customer.findFirst({
     where: { id: inv.customerId },
     select: { isWalkIn: true },
   });
   if (customer?.isWalkIn === true) return { heldBy: "WALK_IN" };
-  const open = (await outsideRows(tx, c.invoiceId)).filter(
-    (r) => !isCountedByRunOrTill(inv.order, r),
+  const plan = sharesOfExcess(
+    inv.order,
+    await outsideRows(tx, c.invoiceId),
+    roundMoney(c.paid - c.projectedTotal),
   );
-  if (open.length === 0) return { heldBy: "PAYMENT_ON_RUN_OR_TILL" };
-  const paidRows = open.filter((r) => r.status === "PAID");
-  if (paidRows.length === 0) return { heldBy: "UNCONFIRMED" };
-  const row = paidRows.find((r) => roundMoney(Number(r.amount) - excess) >= 0.01);
-  return row ? { rowId: row.id } : { heldBy: "WHOLE_PAYMENT" };
+  return "heldBy" in plan ? plan : { rowId: plan.shares[0].row.id };
 }
 
 /**
- * The move, after the restate, in the same transaction and under the same locks. Re-reads the invoice and the planned row
- * (L-426): the excess must still be the one the judge collected, else 409 ORDER_INVOICES_NEED_REVIEW. Returns the credit.
- * W-2588: `wholePayment` (the take-back void only) moves the WHOLE row: the excess must equal the row's own amount.
+ * The move, after the restate, in the same transaction and under the same locks. Re-reads the invoice and its rows
+ * (L-426): the excess must still be the one the judge collected and the rows must still cover it, else 409
+ * ORDER_INVOICES_NEED_REVIEW. Returns the credit made in all.
+ * W-2588: `wholePayment` (the take-back void only) moves the planned row alone and WHOLE: the excess must equal its amount.
  */
 export async function moveInvoiceExcessToCreditInTx(
   tx: any,
@@ -127,69 +163,72 @@ export async function moveInvoiceExcessToCreditInTx(
 ): Promise<{ credit: number; status: string }> {
   const inv = await tx.invoice.findUnique({
     where: { id: move.invoiceId },
-    select: {
-      id: true,
-      invoiceNumber: true,
-      total: true,
-      status: true,
-      dueDate: true,
-      orderId: true,
-      customerId: true,
-      paidAt: true,
-    },
+    select: { ...MONEY_SELECT, invoiceNumber: true, order: { select: ORDER_SELECT } },
   });
   const rows = await outsideRows(tx, move.invoiceId);
-  const row = rows.find((r) => r.id === move.rowId);
   const paid = roundMoney(rows.reduce((sum, r) => sum + Number(r.amount), 0));
-  const total = roundMoney(Number(inv?.total ?? 0));
+  const planned = rows.find((r) => r.id === move.rowId);
   const expected = opts.wholePayment
-    ? roundMoney(Number(row?.amount ?? 0))
-    : roundMoney(paid - total);
-  if (!inv || !row || row.status !== "PAID" || expected !== move.excess)
+    ? Number(planned?.amount ?? 0)
+    : paid - Number(inv?.total ?? 0);
+  const plan =
+    !inv?.order || roundMoney(expected) !== move.excess
+      ? null
+      : opts.wholePayment
+        ? planned.status === "PAID" && { shares: [{ row: planned, amount: move.excess }] }
+        : sharesOfExcess(inv.order, rows, move.excess);
+  if (!plan || "heldBy" in plan)
     throw new ConflictException({
       code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
       message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: inv?.invoiceNumber }),
     });
-  const excess = move.excess;
-  await lowerPaymentAmountInTx(
-    tx,
-    ctx.tenantId,
-    paymentAuditActor(ctx.user),
-    row,
-    roundMoney(Number(row.amount) - excess),
-    opts,
-  );
-  await createAdvanceInTx(
-    tx,
-    {
-      customerId: inv.customerId,
-      amount: excess,
-      balance: excess,
-      method: row.method,
-      reference: row.reference,
-      notes: null,
-      receivedAt: row.paidAt, // the money arrived then, not when the order was cut
-      sourcePaymentId: row.id,
-    },
-    recorderOf(ctx.user, "STAFF"),
-    {
-      refs: [
-        { type: "InvoicePayment", id: row.id },
-        { type: "Invoice", id: inv.id },
-        { type: "Order", id: inv.orderId },
-      ],
-    },
-  );
+  for (const { row, amount } of plan.shares) {
+    const left = roundMoney(Number(row.amount) - amount);
+    await lowerPaymentAmountInTx(tx, ctx.tenantId, paymentAuditActor(ctx.user), row, left, {
+      wholePayment: left === 0,
+    });
+    await createAdvanceInTx(
+      tx,
+      {
+        customerId: inv.customerId,
+        amount,
+        balance: amount,
+        method: row.method,
+        reference: row.reference,
+        notes: null,
+        receivedAt: row.paidAt, // the money arrived then, not when the order was cut
+        sourcePaymentId: row.id,
+      },
+      recorderOf(ctx.user, "STAFF"),
+      {
+        refs: [
+          { type: "InvoicePayment", id: row.id },
+          { type: "Invoice", id: inv.id },
+          { type: "Order", id: inv.orderId }, // only a cut names the order: `own-credit.ts` reads it
+        ],
+      },
+    );
+  }
+  return { credit: move.excess, status: await restatusInTx(tx, inv, ctx.timeZone) };
+}
+
+/** The invoice's status and paid day from its confirmed rows, after its money moved. */
+export async function restatusInTx(
+  tx: any,
+  inv: { id: string; total: unknown; status: any; dueDate: Date | null; paidAt: Date | null },
+  timeZone: string | null,
+): Promise<string> {
   const all = await tx.invoicePayment.findMany({ where: { invoiceId: inv.id } });
+  const total = roundMoney(Number(inv.total));
   const status = statusFromPayments(
     sumConfirmed(all),
     total,
     inv.dueDate,
     inv.status,
-    ctx.timeZone,
+    timeZone,
     "NOT_PAID",
   );
   const paidAt = status === "PAID" ? (inv.paidAt ?? new Date()) : null; // PARTIAL: no longer fully paid
   await tx.invoice.update({ where: { id: inv.id }, data: { status, paidAt } });
-  return { credit: excess, status };
+  return status;
 }

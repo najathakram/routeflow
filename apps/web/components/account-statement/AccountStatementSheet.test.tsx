@@ -470,6 +470,24 @@ describe("AccountStatementSheet", () => {
     }
   });
 
+  it("W-2591: a payment moved whole to credit says so beside its $0.00, another row does not", async () => {
+    const pay = (reference: string, amount: number) => ({
+      date: "2026-10-20T00:00:00.000Z",
+      kind: "PAYMENT" as const,
+      method: "CHECK",
+      reference,
+      invoiceNumber: "INV-1001",
+      amount,
+    });
+    statement.recentPayments = [pay("1042", 0), pay("1043", 30)];
+    renderWithProviders(<OpenBalanceButton customerId="c1">$120.00</OpenBalanceButton>);
+    await open();
+    const list = await screen.findByTestId("account-statement-payments");
+    const [moved, kept] = within(list).getAllByRole("listitem");
+    expect(moved).toHaveTextContent("Moved to credit");
+    expect(kept).not.toHaveTextContent("Moved to credit");
+  });
+
   it("A-3: As of prints the day the server sent, even for a tenant west of UTC", async () => {
     renderWithProviders(<OpenBalanceButton customerId="c1">$120.00</OpenBalanceButton>);
     await open();

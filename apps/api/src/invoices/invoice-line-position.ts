@@ -1,5 +1,7 @@
 import { lineRanks, type RankableLine } from "../orders/line-position";
 import { sortInvoiceLines, type InvoiceLineOrderFacts } from "./invoice-line-order";
+import { isNsfLine, type NsfLineFacts } from "./nsf-line";
+import type { KeptLines } from "./nsf-preserve";
 
 /**
  * W-1187 (D1, D6): an invoice line's `position` is the slot the staff gave its ORDER line, so the printed bill follows
@@ -152,13 +154,21 @@ export async function nextTailPosition(
   return ((tail._max.position as number | null) ?? -1) + 1;
 }
 
+/**
+ * The kept rows follow the rebuilt lines. W-2614: a returned-check fee is never taxed and the restated total holds no tax
+ * for it, so an old rate on its row becomes 0 with it. Written here, not in `keptLines`, which the plan-only pass also runs.
+ */
 export async function restampKeptTail(
   db: Pick<PositionDb, "invoiceItem">,
-  keptIds: readonly string[],
+  kept: KeptLines["keptRows"],
   start: number,
 ): Promise<void> {
-  for (const [k, id] of keptIds.entries()) {
-    await db.invoiceItem.update({ where: { id }, data: { position: start + k } });
+  for (const [k, row] of kept.entries()) {
+    const untaxed = isNsfLine(row as NsfLineFacts) && Number(row.taxRate) > 0 ? { taxRate: 0 } : {};
+    await db.invoiceItem.update({
+      where: { id: row.id },
+      data: { position: start + k, ...untaxed },
+    });
   }
 }
 

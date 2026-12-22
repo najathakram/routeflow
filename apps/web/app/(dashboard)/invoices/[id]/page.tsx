@@ -72,6 +72,7 @@ import { isStoreOnly } from "@/lib/counter-sale";
 import { canSendReminder } from "@/lib/invoice-reminder";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
 import { PackingSlipButton } from "@/components/PackingSlipButton";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -1243,10 +1244,10 @@ export default function InvoiceDetailPage() {
           variant: "success",
         });
       },
-      onError: () => {
+      onError: (err) => {
         toast({
           title: "Failed to reopen invoice",
-          description: "Please try again.",
+          description: genericToastCopy(err, "Please try again."),
           variant: "error",
         });
       },
@@ -1586,7 +1587,7 @@ export default function InvoiceDetailPage() {
           : null;
   // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
   const showRevert =
-    !invoiceFirst && canRecordPayment && status !== "PARTIAL" && payments.length === 0;
+    !(invoiceFirst || hideReopen) && canRecordPayment && status !== "PARTIAL" && !payments.length;
   const showAdjust =
     status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
@@ -1681,7 +1682,7 @@ export default function InvoiceDetailPage() {
               and Send is locked with its reason beside it; the note below explains (edit the order). */}
             {!folded && barEdit && <BarEditLink href={barEdit.href} label={barEdit.label} />}
             <OtherAction folded={folded} open={showOther}>
-              <UpdateFromOrderAction invoice={invoice} status={status} />
+              <UpdateFromOrderAction invoice={invoice} status={status} sale={hideReopen} />
             </OtherAction>
             {/* #2088: Send (DRAFT) / Email again (SENT/VIEWED/OVERDUE/PARTIAL/PAID), with the tracked state in the
               confirmation; a locked draft says why instead of hiding the action. Send reminder stays separate. */}
@@ -1753,10 +1754,9 @@ export default function InvoiceDetailPage() {
               </BarButton>
             )}
 
-            {/* Revert to draft — an open, non-partial invoice with no payment ROWS at all:
-              revertInvoiceToDraft refuses on `invoicePayment.count > 0`, which
-              counts DRAFT and VOID rows too. Gating on amountPaid (a CONFIRMED
-              sum) would offer a button the server always rejects. */}
+            {/* Revert to draft — an open, non-partial invoice with no payment ROWS at all: the server refuses on
+              any non-VOID row, and gating on amountPaid (a CONFIRMED sum) would offer a button it rejects.
+              Never on an invoice-led sale (W-2616). */}
             {!folded && showRevert && (
               <OtherAction folded open={showOther}>
                 <Button
@@ -2334,7 +2334,7 @@ export default function InvoiceDetailPage() {
               <ul className="-mx-6 -mb-6 divide-y divide-surface-border">
                 {payments.map((pmt) => {
                   const isVoided = pmt.status === "VOID";
-                  const isEditable = isPaymentEditable(pmt, status);
+                  const isEditable = isPaymentEditable(pmt, status, hideReopen);
                   const checkStatusForRow = effectiveCheckStatus(pmt);
                   // P5-12: available on any CHECK payment that isn't voided yet — a
                   // paid invoice can still have its check advanced/bounced.
@@ -2398,6 +2398,7 @@ export default function InvoiceDetailPage() {
                               payment={pmt}
                               invoiceStatus={status}
                               isStaff={isStaff}
+                              saleInvoice={hideReopen}
                               onEdit={setEditingPayment}
                               onVoid={setDeletingPayment}
                             />
@@ -2413,6 +2414,7 @@ export default function InvoiceDetailPage() {
                             {paymentSourceLabel(pmt.method, pmt.paidOnline)}
                           </span>
                           {pmt.status === "DRAFT" && <DraftPaymentBadge />}
+                          <MovedToCredit payment={pmt} />
                           {checkStatusForRow && <CheckStatusBadge status={checkStatusForRow} />}
                           {pmt.reference && (
                             <span className="text-xs text-navy/70">· {pmt.reference}</span>

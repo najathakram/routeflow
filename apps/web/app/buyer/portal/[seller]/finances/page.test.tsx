@@ -29,6 +29,7 @@ jest.mock("recharts", () => {
 });
 
 let statement: unknown;
+let recentPayments: unknown[] = [];
 let summary: { totalOrders: number; totalSpend: number; avgOrderValue: number };
 jest.mock("@/lib/api/buyer", () => ({
   ...jest.requireActual("@/lib/api/buyer"),
@@ -39,7 +40,7 @@ jest.mock("@/lib/api/buyer", () => ({
       monthlySpend: [],
       summary: { ...summary, unpaidInvoiceCount: 0, unpaidInvoiceTotal: 0 },
       invoiceBreakdown: { paid: 1, unpaid: 0, overdue: 0 },
-      recentPayments: [],
+      recentPayments,
     },
   }),
   useBuyerStatement: () => ({ data: statement }),
@@ -57,6 +58,24 @@ describe("buyer portal Finances: Total spend and Avg order value", () => {
     summary = { totalOrders: 2, totalSpend: 400, avgOrderValue: 75 };
     renderWithProviders(<FinancesPage />);
     expect(screen.getByText("Avg $75.00 / order")).toBeInTheDocument();
+  });
+});
+
+describe("buyer portal Finances: a payment moved whole to credit (W-2591)", () => {
+  afterEach(() => {
+    recentPayments = [];
+  });
+  it("says so beside its $0.00, and only there", () => {
+    summary = { totalOrders: 0, totalSpend: 150, avgOrderValue: 0 };
+    const pay = (invoiceNumber: string, amount: number) => ({
+      date: "2026-12-14T12:00:00.000Z",
+      method: "CHECK",
+      invoiceNumber,
+      amount,
+    });
+    recentPayments = [pay("INV-1", 0), pay("INV-2", 30)];
+    renderWithProviders(<FinancesPage />);
+    expect(screen.getAllByText(/Moved to credit/)).toHaveLength(1);
   });
 });
 

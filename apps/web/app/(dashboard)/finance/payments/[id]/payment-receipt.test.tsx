@@ -78,6 +78,18 @@ describe("PaymentDetailPage — REG-B80 single-payment fetch", () => {
   });
 });
 
+describe("PaymentDetailPage — W-2591 a payment moved whole to credit", () => {
+  it("says so beside its $0.00, and says nothing for money still on the invoice", async () => {
+    usePaymentDetailMock.mockReturnValueOnce({ data: { ...payment, amount: 0 }, isLoading: false });
+    const { unmount } = renderWithProviders(<PaymentDetailPage />);
+    expect(await screen.findByText("Moved to credit")).toBeInTheDocument();
+    unmount();
+    renderWithProviders(<PaymentDetailPage />);
+    expect(await screen.findByText("PAY-000009")).toBeInTheDocument();
+    expect(screen.queryByText("Moved to credit")).not.toBeInTheDocument();
+  });
+});
+
 describe("PaymentDetailPage — UX guide B6 paid-in-advance chip", () => {
   beforeEach(() => {
     jest.clearAllMocks();
