@@ -19,6 +19,7 @@ import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.
 import { invoiceEditDecision } from "../invoice-edit-policy";
 import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
+import { isNsfLine, type InvoiceItemSystemKind } from "../nsf-line";
 import {
   assertInvoiceCurrent,
   assertModeUnderLock,
@@ -75,6 +76,7 @@ type StoredRow = {
   unitsPerBox?: number | null;
   description?: string | null;
   notes?: string | null;
+  systemKind?: InvoiceItemSystemKind | null;
 };
 type SaleLine = {
   id: string;
@@ -221,10 +223,14 @@ const sameFigures = (it: EditItem, row: StoredRow) =>
     : (it.boxes == null || it.boxes === row.boxes) &&
       (it.pieces == null || it.pieces === row.pieces));
 
-/** W-2580: a line sent back as stored. One that changes only its words or its note is not: it is judged as a line edit. */
+/**
+ * W-2580: a line sent back as stored. One that changes only its words or its note is not: it is judged as a line edit.
+ * W-2614: the returned-check fee is never taxed (SA-549) and the edit page sends 0 for it, so 0 is no change to an old rate.
+ */
 const sameLine = (it: EditItem, row: StoredRow) =>
   (!it.productId || it.productId === row.productId) &&
-  uncarriedFigures(it, row).length === 0 &&
+  uncarriedFigures(it, isNsfLine(row) && !num(it.taxRate) ? { ...row, taxRate: 0 } : row).length ===
+    0 &&
   !isUnclearUnit(it) &&
   text(it.notes) === text(row.notes) &&
   sameFigures(it, row);
