@@ -136,15 +136,13 @@ describe("draftInvoiceFirstSale", () => {
     );
   });
 
-  it("no key: no lock (nothing to replay)", async () => {
+  it("W-2627: asDraft without an Idempotency-Key is 400 and nothing is created (it could never be issued)", async () => {
     const o = fake();
-    await draftInvoiceFirstSale(
-      o as never,
-      dto({ asDraft: true, idempotencyKey: undefined }),
-      user,
-    );
+    await expect(
+      draftInvoiceFirstSale(o as never, dto({ asDraft: true, idempotencyKey: undefined }), user),
+    ).rejects.toMatchObject({ status: 400 });
     expect(withAdvisoryLock).not.toHaveBeenCalled();
-    expect(o.createSale).toHaveBeenCalledTimes(1);
+    expect(o.createSale).not.toHaveBeenCalled();
   });
 
   it("not invoice-led: asDraft is refused with 400 FEATURE_MODE, before anything is written (never a silent stock-moving sale)", async () => {

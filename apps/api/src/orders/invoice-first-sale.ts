@@ -85,6 +85,8 @@ const tenantOf = (orders: OrdersService, user: JwtPayload) =>
 export interface FinalizeInternal {
   email?: boolean;
   oversellSource?: OversellSource;
+  /** W-2627: the issue door's page-token check, run first under the sale lock. */
+  check?: () => Promise<void>;
 }
 
 /** POST /orders/sell with `asDraft`: the draft sale of an invoice-led business; any other business rings as before. `internal`: the recurring run's. */
@@ -99,6 +101,8 @@ export async function draftInvoiceFirstSale(
 ) {
   const tenantId = tenantOf(orders, user);
   if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
+  // W-2627: the finalize (and the invoice's Issue) finds a draft by its key, so a keyless draft could never be issued.
+  if (!dto.idempotencyKey) throw new BadRequestException("Idempotency-Key is required for a draft");
   const draft = { ...dto, asDraft: true, send: false }; // createSale refuses asDraft with a delivery now
   return underKey(tenantId, dto.idempotencyKey, () =>
     // W-1855: an invoice-led business never shows "Order #N"; the recurring run's own `invoiceNotes` (in `internal`) wins
@@ -147,6 +151,7 @@ export async function finalizeInvoiceFirstSale(
   const tenantId = tenantOf(orders, user);
   // W-1805: no switch test here. A saved draft is finished whatever the switch says now; the marker below refuses the rest.
   return underKey(tenantId, key, async () => {
+    await internal.check?.();
     const db = orders.prisma.forTenant();
     const order = await db.order.findFirst({
       where: { idempotencyKey: key },
