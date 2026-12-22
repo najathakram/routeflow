@@ -18,7 +18,8 @@ import { lowerPaymentAmountInTx, recorderOf, type RecorderUser } from "./payment
 /**
  * W-1900 / W-2591: an order cut that leaves an issued invoice paid past its new total lowers its PAID payment rows and
  * keeps each part as that payment's own sourced customer credit (a `sourcePaymentId` advance), in the cut's own
- * transaction. The judge (`orders/edit-overpay-judge.ts`) plans each move under the billing lock and collects it; the
+ * transaction. W-2600: an issued invoice with no order takes the same move from its own edit (`orderless-cut.ts`).
+ * For an order cut the judge (`orders/edit-overpay-judge.ts`) plans each move under the billing lock and collects it; the
  * restate runs it after the invoice is rewritten (`restated-money.ts`). This module takes no lock and opens no
  * transaction, and writes through the two doors only (`lowerPaymentAmountInTx`, `createAdvanceInTx`).
  */
@@ -51,6 +52,9 @@ export const newExcessMoves = (user: RecorderUser): ExcessMoves => ({
   moved: new Map(),
 });
 
+/** Never reword: stored with each credit of a cut with no order; `lowered-after-payment.ts` finds old rows by it (W-2600). */
+export const LOWERED_CREDIT_REASON = "Kept as credit when a paid invoice was lowered";
+
 const ORDER_SELECT = { id: true, routeRunId: true, counterSale: true } as const;
 /** The invoice columns a money move reads. */
 export const MONEY_SELECT = {
@@ -74,7 +78,7 @@ export const heldBody = (body: Record<string, unknown>, heldBy: ExcessHold) => (
 
 /** A row a run or a till already counts (a driver's cash or check on a run order, or a counter tender): never lowered here. */
 export function isCountedByRunOrTill(
-  order: { id: string; routeRunId: string | null; counterSale: boolean | null },
+  order: { id: string; routeRunId: string | null; counterSale: boolean | null } | null,
   row: {
     method: string;
     status: string;
@@ -82,6 +86,7 @@ export function isCountedByRunOrTill(
     checkStatus?: string | null;
   },
 ): boolean {
+  if (!order) return false; // W-2600: no order, so no run and no till
   if (order.routeRunId != null && (row.method === "CASH" || row.method === "CHECK")) return true;
   return isCounterTenderRow(order.id, row, { counterSale: order.counterSale });
 }
@@ -125,7 +130,7 @@ export function sharesOfExcess<R extends { method: string; status: string; amoun
   return { heldBy: uncleared >= left ? "UNCONFIRMED" : "PAYMENT_ON_RUN_OR_TILL" };
 }
 
-/** Plans one invoice's move, or the first hold that applies. Null: the invoice has no order. Reads only. */
+/** Plans one invoice's move, or the first hold that applies. Null: no such invoice. Reads only. */
 export async function planExcessMoveInTx(
   tx: any,
   c: { invoiceId: string; paid: number; projectedTotal: number },
@@ -134,8 +139,8 @@ export async function planExcessMoveInTx(
     where: { id: c.invoiceId },
     select: { orderId: true, customerId: true, order: { select: ORDER_SELECT } },
   });
-  if (!inv?.order) return null;
-  if (await creditStands(tx, inv.orderId)) return { heldBy: "CREDIT_ON_ORDER" };
+  if (!inv) return null;
+  if (inv.order && (await creditStands(tx, inv.orderId))) return { heldBy: "CREDIT_ON_ORDER" };
   const customer = await tx.customer.findFirst({
     where: { id: inv.customerId },
     select: { isWalkIn: true },
@@ -172,7 +177,7 @@ export async function moveInvoiceExcessToCreditInTx(
     ? Number(planned?.amount ?? 0)
     : paid - Number(inv?.total ?? 0);
   const plan =
-    !inv?.order || roundMoney(expected) !== move.excess
+    !inv || roundMoney(expected) !== move.excess
       ? null
       : opts.wholePayment
         ? planned.status === "PAID" && { shares: [{ row: planned, amount: move.excess }] }
@@ -204,8 +209,10 @@ export async function moveInvoiceExcessToCreditInTx(
         refs: [
           { type: "InvoicePayment", id: row.id },
           { type: "Invoice", id: inv.id },
-          { type: "Order", id: inv.orderId }, // only a cut names the order: `own-credit.ts` reads it
+          // only an order cut names the order: `own-credit.ts` reads it
+          ...(inv.orderId ? [{ type: "Order", id: inv.orderId }] : []),
         ],
+        ...(inv.orderId ? {} : { reason: LOWERED_CREDIT_REASON }),
       },
     );
   }

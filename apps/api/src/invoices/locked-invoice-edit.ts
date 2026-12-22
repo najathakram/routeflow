@@ -58,7 +58,7 @@ export interface LockedInvoiceForEdit {
   /** The customer's tax exemption, read in the same transaction. */
   isTaxExempt: boolean;
   /** Its payment rows (amount + status), read under the lock for the B1046 overpayment guard. */
-  payments: Array<{ amount: unknown; status: unknown }>;
+  payments: Array<{ amount: unknown; status: unknown; method?: unknown }>;
   /** SA-814e: non-VOID invoices sharing the invoice's order, counted under the same lock (null = no order). */
   orderInvoiceCount?: number | null;
   /** SA-1508: the issued invoice's three-state judge, read under the lock (null for a DRAFT or an order-linked invoice). */
@@ -121,7 +121,7 @@ export async function loadLockedInvoiceForEdit(
   });
   const payments = await tx.invoicePayment.findMany({
     where: { invoiceId: id },
-    select: { amount: true, status: true },
+    select: { amount: true, status: true, method: true },
   });
   const orderInvoiceCount = invoice.orderId ? await countOrderInvoices(tx, invoice.orderId) : null;
   const isTaxExempt = !!customer?.isTaxExempt;
