@@ -28,6 +28,7 @@ import {
 import { headerOnlyPart } from "../invoice-send-state";
 import { sentPieces, uncarriedFigures } from "../order-carriable";
 import { groupOrderLinesForInvoicing } from "../invoice-line-groups";
+import { stripHtml } from "../../common/transforms/strip-html.transform";
 import { assertSaleLinesNotReturnedCheck } from "../nsf-line-tax-guard";
 import { loadResyncInputs, planResyncPairs } from "../resync-plan";
 import { assertMirrorTokens, billsWholeOrder, mirrorDoorOpen } from "./mirror-door";
@@ -141,12 +142,16 @@ function added(it: EditItem): Entry {
   assertCarriable(it, null);
   const notes = text(it.notes) || undefined;
   if (it.productId) return { productId: it.productId, ...figures(it), notes };
-  const name = text(it.description);
+  // cleaned and limited as New invoice's line name is (`OrderItemDto.name`)
+  const name = stripHtml(text(it.description)).trim();
   const qty = num(it.qty);
   const unitPrice = money(it.unitPrice);
   // the order engine would drop a nameless or empty entry without a word
-  if (!name || !Number.isInteger(qty) || qty < 1 || !(unitPrice > 0))
+  if (!name || !(unitPrice > 0))
     throw lineRefused("Enter a name and a price for this charge, or remove it.");
+  if (!Number.isInteger(qty) || qty < 1)
+    throw lineRefused("The quantity of a charge must be a whole number, 1 or more.");
+  if (name.length > 256) throw lineRefused("A charge name can be 256 characters at most.");
   assertSaleLinesNotReturnedCheck([{ name }]);
   return { name, qty, unitPrice, notes };
 }
@@ -160,11 +165,14 @@ async function assertChargeLandsHere(
   orderId: string,
   invoiceId: string,
   mirror: boolean,
+  /** Order lines this same save takes off: the charge is placed among the lines that stay. */
+  removed: ReadonlySet<string>,
 ): Promise<void> {
   const plan = await loadResyncInputs(db, orderId);
   if (!plan) return; // the engine refuses an unclean sale itself
+  const kept = plan.order.lineItems.filter((li: any) => !removed.has(li.id));
   if (mirror) {
-    const lines = plan.order.lineItems.map((li: any) => ({ li, remainingQty: 1 }));
+    const lines = kept.map((li: any) => ({ li, remainingQty: 1 }));
     const groups = await groupOrderLinesForInvoicing(lines, db, () => undefined);
     if (!groups.some((g) => g.trackedCategoryId === null))
       throw lineRefused("A charge can't go on this draft. Add it after the goods are delivered.");
@@ -175,7 +183,7 @@ async function assertChargeLandsHere(
   const charge = { id: "" };
   const to = planResyncPairs(
     plan.pairs.map((p) => p.draft),
-    [...plan.order.lineItems, charge],
+    [...kept, charge],
     billedBy,
   ).find((p) => p.lines.includes(charge))!.draft;
   if (to.id !== invoiceId) throw lineRefused(`Add this charge on invoice ${to.invoiceNumber}.`);
@@ -422,8 +430,13 @@ async function readSaleEdit(
     });
 
   const addsCharge = dto.items.some((it) => !it.id && !it.productId);
-  if (addsCharge && (mirror || live.length > 1))
-    await assertChargeLandsHere(db, orderId, inv.id, mirror);
+  if (addsCharge && (mirror || live.length > 1)) {
+    const sentIds = new Set(dto.items.map((it) => it.id));
+    const removed = new Set(
+      stored.flatMap((r) => (r.orderItemId && !sentIds.has(r.id) ? [r.orderItemId] : [])),
+    );
+    await assertChargeLandsHere(db, orderId, inv.id, mirror, removed);
+  }
 
   // every product row of a mirror is linked (`billsWholeOrder`): a loose row is a fee, which only the invoice holds
   const sent = (r: StoredRow) => dto.items!.find((it) => it.id === r.id);
@@ -435,12 +448,23 @@ async function readSaleEdit(
     );
   }
 
-  // a draft's rebuild keeps a hand-added fee only while every unlisted line is billed: a new charge would drop the fee
-  const byHand = mirror && addsCharge && stored.find((r) => !r.orderItemId && !isNsfLine(r));
-  if (byHand)
+  // The drafts' rebuild keeps a hand-added fee only while every unlisted line of the ORDER is billed, so a new charge
+  // would drop a fee on any draft of the sale, not just the one being edited.
+  const byHand =
+    mirror && addsCharge
+      ? (
+          await db.invoiceItem.findMany({
+            where: { invoiceId: { in: live.map((i) => i.id) }, orderItemId: null },
+          })
+        ).find((r: any) => !isNsfLine(r))
+      : undefined;
+  if (byHand) {
+    const other =
+      byHand.invoiceId !== inv.id && live.find((i) => i.id === byHand.invoiceId)?.invoiceNumber;
     throw lineRefused(
-      `“${text(byHand.description)}” was added by hand, so a charge can't be added to this draft. Bill the charge on a new invoice.`,
+      `“${text(byHand.description)}”${other ? ` on invoice ${other}` : ""} was added by hand, so a charge can't be added to this draft. Bill the charge on a new invoice.`,
     );
+  }
 
   const rows = await db.orderItem.findMany({
     where: { orderId },

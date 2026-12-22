@@ -1149,6 +1149,19 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(await everything(s)).toEqual(before);
   }, 60_000);
 
+  it("W-2653 a charge on one draft of a split: refused while another draft holds a hand-added fee", async () => {
+    const s = await seed({ split: true, fee: "sibling" });
+    const before = await everything(s);
+    const dto = await bodyOf(s, { charge: true });
+    const [, sibling] = (await book(s)).invoices;
+    expect(await outcome(save(s, dto))).toMatchObject({
+      code: "INVOICE_SALE_LINE_REFUSED",
+      message: expect.stringContaining(`“Delivery fee” on invoice INV-W2592-`),
+    });
+    expect(sibling.items.map((i: any) => i.text)).toContain("Delivery fee");
+    expect(await everything(s)).toEqual(before);
+  }, 60_000);
+
   it("W-2653 a charge on a draft whose products all have a category", async () => {
     const s = await seed();
     const prisma: any = h.prisma;

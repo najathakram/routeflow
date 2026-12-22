@@ -970,7 +970,8 @@ export default function EditInvoicePage() {
             !stale &&
             leave.asks() === asked &&
             ["DELIVERED", "PARTIALLY_DELIVERED"].includes(invoice.order?.status ?? "") &&
-            // A charge taken off or lowered in quantity is money the server's shipped cuts never name.
+            // W-2653: a charge added, taken off or lowered in quantity is money the server's shipped cuts never name.
+            items.every((i) => i.id || i.productId) &&
             opened.current?.lines.every(
               (l) => l.productId || items.some((i) => i.id === l.id && i.qty >= l.qty),
             ) &&

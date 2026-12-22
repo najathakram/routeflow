@@ -12,6 +12,7 @@ interface Line {
   qty: number;
   unitPrice: number;
   notes?: string;
+  taxRate?: number;
 }
 interface State<L> {
   header: Record<string, string>;
@@ -118,12 +119,17 @@ export function rebaseInvoiceEdit<L extends Line>(
           unanswered &&
           (m.productId
             ? l.productId === m.productId
-            : !l.productId && !!m.description && l.description === m.description),
+            : // the server stores a charge's name trimmed
+              !l.productId &&
+              !!m.description?.trim() &&
+              l.description?.trim() === m.description.trim()),
       );
       if (i < 0) return [m];
       const [stored] = added.splice(i, 1);
       if (differs(stored, m, "qty")) clash.push(m.description ?? "a line"); // someone set another count
-      return [{ ...m, id: stored.id, orderItemId: stored.orderItemId, notes: stored.notes }];
+      // and the stored rate: a form row added here holds 0, which a taxed sale refuses on every later save
+      const { id, orderItemId, notes, taxRate } = stored;
+      return [{ ...m, id, orderItemId, notes, ...(taxRate != null ? { taxRate } : {}) }];
     }
     const theirs = fresh.lines.find((l) => keyOf(l) === keyOf(b));
     const typed = Object.fromEntries(

@@ -55,6 +55,7 @@ describeDb("W-2653: a charge added to an issued invoice, real Postgres", () => {
       "customer",
       "product",
       "trackedCategory",
+      "policyValue",
       "user",
     ])
       // eslint-disable-next-line no-await-in-loop
@@ -272,6 +273,78 @@ describeDb("W-2653: a charge added to an issued invoice, real Postgres", () => {
       },
     });
     await s.save(await s.bodyOf([CHARGE]));
+    expect(await s.money()).toMatchObject({ total: 32.4 });
+  }, 120_000);
+
+  it("a part-paid invoice: the charge raises what is owed", async () => {
+    const s = await sell();
+    await (h.prisma as any).invoicePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.first.id,
+        amount: "10.00",
+        method: "CASH",
+        status: "PAID",
+      },
+    });
+    await (h.prisma as any).invoice.update({
+      where: { id: s.first.id },
+      data: { status: "PARTIAL" },
+    });
+    await s.save(await s.bodyOf([CHARGE]));
+    expect(await s.money()).toEqual({ total: 32.4, tax: 2.4, status: "PARTIAL" });
+  }, 120_000);
+
+  it("a products credit memo with no invoice id on it: the charge is still added", async () => {
+    const s = await sell();
+    const prisma: any = h.prisma;
+    const [row] = (await s.byId(s.first.id)).items;
+    await prisma.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        creditNoteNumber: `CN-W2653P-${RUN}`,
+        amount: 10.8,
+        status: "ISSUED",
+        items: { create: [{ tenantId: s.tenantId, invoiceItemId: row.id, amount: 10, qty: 1 }] },
+      },
+    });
+    await s.save(await s.bodyOf([CHARGE]));
+    expect(await s.money()).toMatchObject({ total: 32.4 });
+  }, 120_000);
+
+  it("an operator allowed to edit issued invoices, without the price right: refused, nothing written", async () => {
+    const s = await sell();
+    const prisma: any = h.prisma;
+    await prisma.policyValue.create({
+      data: {
+        tenantId: s.tenantId,
+        key: "invoicing.issuedEditBy",
+        scopeType: "TENANT",
+        value: "admins-and-finance",
+        reason: "W-2653 spec",
+      },
+    });
+    const clerk = await prisma.user.create({
+      data: {
+        email: `o-${s.tenantId}@example.invalid`,
+        username: `o-${s.tenantId}`,
+        role: "OPERATOR",
+        tenantId: s.tenantId,
+        deniedPermissionGroups: ["PRICING"],
+      },
+    });
+    const operator = { ...s.principal, sub: clerk.id, role: "OPERATOR" } as JwtPayload;
+    const save = async () => {
+      const dto = await s.bodyOf([CHARGE]);
+      return s.inTenant(() => h.invoicesService.update(s.first.id, dto, operator));
+    };
+    await expect(save()).rejects.toMatchObject({ status: 403 });
+    expect(await s.chargeLines()).toEqual([]);
+    expect(await s.money()).toMatchObject({ total: 21.6 });
+    // the same person with the price right: saved, so the refusal above was the price right's
+    await prisma.user.update({ where: { id: clerk.id }, data: { deniedPermissionGroups: [] } });
+    await save();
     expect(await s.money()).toMatchObject({ total: 32.4 });
   }, 120_000);
 

@@ -21,8 +21,6 @@ describe("an added charge", () => {
     ["no name at all", { description: undefined }],
     ["a price of 0", { unitPrice: 0 }],
     ["a price that rounds to 0", { unitPrice: 0.004 }],
-    ["a quantity of 0", { qty: 0 }],
-    ["a quantity of 1.5", { qty: 1.5 }],
   ])("is refused with words for %s, never dropped", (_name, bad) => {
     expect(add({ ...charge, ...bad })).toThrow(
       expect.objectContaining({
@@ -31,6 +29,22 @@ describe("an added charge", () => {
           message: "Enter a name and a price for this charge, or remove it.",
         },
       }),
+    );
+  });
+
+  it.each([0, 1.5])("says the quantity is the fault for a quantity of %s", (qty) => {
+    expect(add({ ...charge, qty })).toThrow(
+      "The quantity of a charge must be a whole number, 1 or more.",
+    );
+  });
+
+  it("cleans the name and limits it as New invoice's line name is", () => {
+    expect(add({ ...charge, description: "<b>Delivery</b> & setup" })()).toEqual([
+      expect.objectContaining({ name: "Delivery & setup" }),
+    ]);
+    expect(add({ ...charge, description: "x".repeat(256) })()).toHaveLength(1);
+    expect(add({ ...charge, description: "x".repeat(257) })).toThrow(
+      "A charge name can be 256 characters at most.",
     );
   });
 

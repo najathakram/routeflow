@@ -985,6 +985,13 @@ describe("W-2653 a charge on a sent sale", () => {
     expect(previewMutate).not.toHaveBeenCalled();
   });
 
+  it("labels the name field, and keeps the label once something is typed", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = await addCharge();
+    await user.type(screen.getByLabelText("Charge name"), "Delivery");
+    expect(screen.getByText("Charge name")).toBeInTheDocument();
+  });
+
   it("is not offered without the price right", () => {
     mockPriceAllowed = false;
     renderWithProviders(<EditInvoicePage />);
