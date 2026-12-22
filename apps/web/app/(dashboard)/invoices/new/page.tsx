@@ -63,6 +63,7 @@ import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/Invoic
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { displayProductName } from "@/lib/product-display";
+import { goodsCount, goodsLines, ProductTotals } from "./goods-lines";
 import { sellableFlat } from "@/lib/product-search-groups";
 import { bumpInvoiceLine, scanLevelForHit, seedLineQty } from "../invoice-scan-level";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
@@ -480,6 +481,7 @@ export default function NewInvoicePage() {
   const saveBlocked = priceBlocked || termsInvalid;
   // SA-890 (the recurring form's SA-856 rule 2): the products picked on THIS form, so a customer switch can re-suggest them.
   const pickedProducts = React.useRef(new Map<string, any>());
+  const seenProducts = React.useRef(new Map<string, any>()); // W-2719: restored or just made: named, never re-priced
   const categoryOfPicked = (id: string) => pickedProducts.current.get(id)?.trackedCategoryId;
   // A customer switch re-suggests ONLY pack lines picked here whose price the operator has not typed, once the new customer's
   // prices are confirmed (the gate is open); a typed price, a unit line and a restored line keep theirs.
@@ -742,6 +744,7 @@ export default function NewInvoicePage() {
       setDeliveredOn(s.deliveredOn || saleToday || "");
       restoreDeposit(s, !!s.customer);
       setAdjustment(s.adjustment);
+      seenProducts.current = r.products;
       const lines = s.lines.map((l) => ({ ...createEmptyItem(), ...l }) as LineItemState);
       setItems(lines.length ? lines : [createEmptyItem()]);
       setErrors({});
@@ -888,11 +891,8 @@ export default function NewInvoicePage() {
         discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
       });
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
-  const totalQty = items.reduce(
-    (s, it) =>
-      it.productId || it.description.trim() || Number(it.unitPrice) > 0 ? s + Number(it.qty) : s,
-    0,
-  );
+  const goods = goodsLines(items, pickedProducts.current, seenProducts.current);
+  const totalQty = goodsCount(goods);
 
   // ── Item helpers ────────────────────────────────────────────────────────────
 
@@ -2525,6 +2525,7 @@ export default function NewInvoicePage() {
                 </div>
               </div>
 
+              <ProductTotals lines={goods} />
               {/* Totals section */}
               <div className="mt-4 border-t border-surface-border pt-4">
                 <div className="ml-auto w-64 space-y-2 text-sm">
@@ -2630,6 +2631,7 @@ export default function NewInvoicePage() {
           setCreateProductTargetIdx(null);
         }}
         onCreated={(product) => {
+          seenProducts.current.set(product.id, product);
           if (createProductTargetIdx !== null) {
             // Real box size so a just-created boxed product gets the Boxes+Pcs
             // editor — mirrors the ProductSearchInput onChange handler above.
