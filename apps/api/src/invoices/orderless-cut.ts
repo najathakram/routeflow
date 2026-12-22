@@ -1,0 +1,130 @@
+import { CASH_METHOD_FILTER, roundMoney } from "@routeflow/pricing";
+import { tenantTimeZone } from "../common/tenant-time-zone";
+import { moveInvoiceExcessToCreditInTx, planExcessMoveInTx } from "./excess-to-credit";
+import {
+  EDITABLE_ISSUED_STATUSES,
+  paymentCountsOf,
+  readCorrectIssued,
+} from "./invoice-edit-policy";
+import {
+  assertNotOverpaidByEdit,
+  type EditMode,
+  type IssuedEditCtx,
+  type LockedInvoiceForEdit,
+} from "./locked-invoice-edit";
+import { sumConfirmed } from "./payment-predicates";
+
+/**
+ * W-2600: an issued invoice with no order (imported, or from the plain form) may be lowered below what was paid. Its paid
+ * rows come down and each part becomes that payment's own sourced credit, by the order cut's own move
+ * (`excess-to-credit.ts`), in the edit's transaction. One planner for the save and the preview. This module takes no lock
+ * and opens no transaction.
+ */
+
+// discount-source: exempt (moves payments after the edit wrote its total; reads no discount mode)
+
+type Payment = { amount: unknown; status: unknown; method?: unknown };
+type Invoice = {
+  id: string;
+  status: string;
+  orderId?: string | null;
+  total: unknown;
+  tenantId?: string | null;
+};
+
+const PAID_UP: readonly string[] = [...EDITABLE_ISSUED_STATUSES, "PARTIAL", "PAID"];
+
+/** The excess of a cut this can move, judged from the invoice and its payment rows alone; 0 when it can't. */
+function excessOf(invoice: Invoice, payments: readonly Payment[], newTotal: number): number {
+  if (invoice.orderId || !PAID_UP.includes(invoice.status)) return 0;
+  if (!(roundMoney(newTotal) < roundMoney(Number(invoice.total)))) return 0;
+  // Only confirmed outside money: a payment still to clear, applied credit or an advance keeps today's refusal.
+  const { live, confirmed } = paymentCountsOf(payments);
+  const applied = (p: Payment) =>
+    p.status === "PAID" && CASH_METHOD_FILTER.notIn.includes(p.method as never);
+  if (live > confirmed || payments.some(applied)) return 0;
+  return Math.max(0, roundMoney(sumConfirmed(payments as any) - roundMoney(newTotal)));
+}
+
+/** The move this cut would make, or null (today's answer). Reads only. */
+export async function planOrderlessCut(
+  db: any,
+  invoice: Invoice,
+  payments: readonly Payment[],
+  newTotal: number,
+  tenantId: string | null | undefined,
+): Promise<{ rowId: string; excess: number } | null> {
+  const excess = excessOf(invoice, payments, newTotal);
+  if (!(excess > 0) || !(await readCorrectIssued(db, tenantId))) return null;
+  // a memo of an amount names the invoice (a memo made with products names none)
+  if (await db.creditNote.count({ where: { invoiceId: invoice.id, status: { not: "VOID" } } }))
+    return null;
+  const plan = await planExcessMoveInTx(db, {
+    invoiceId: invoice.id,
+    paid: roundMoney(Number(newTotal) + excess),
+    projectedTotal: roundMoney(newTotal),
+  });
+  return plan && "rowId" in plan ? { rowId: plan.rowId, excess } : null;
+}
+
+/**
+ * The save's below-paid judge, in place of `assertNotOverpaidByEdit`: silent only for a cut the planner can move. Asked
+ * before the edit policy, so every other case keeps today's 409 and not the policy's reason.
+ */
+export async function judgeCutAgainstPaid(
+  tx: any,
+  locked: LockedInvoiceForEdit,
+  newTotal: number,
+  mode: EditMode,
+): Promise<void> {
+  const { invoice, payments } = locked;
+  if (
+    mode === "ISSUED" &&
+    (await planOrderlessCut(tx, invoice, payments, newTotal, invoice.tenantId))
+  )
+    return;
+  assertNotOverpaidByEdit(payments, newTotal, invoice.total);
+}
+
+/** After the invoice is rewritten: moves the excess, and puts the new status, token and payments on `after`. False: none. */
+export async function moveOrderlessCutInTx(
+  tx: any,
+  locked: LockedInvoiceForEdit,
+  after: any,
+  edit: IssuedEditCtx,
+): Promise<boolean> {
+  const { invoice: before, payments } = locked;
+  const total = roundMoney(Number(after.total));
+  const plan = await planOrderlessCut(tx, before, payments, total, edit.tenantId);
+  if (!plan) {
+    assertNotOverpaidByEdit(payments, total, before.total);
+    return false;
+  }
+  const tenantId = edit.tenantId ?? null;
+  const timeZone = await tenantTimeZone(
+    { tenantConfig: tx.tenantConfig, getTenantId: () => tenantId },
+    { tenantId },
+  );
+  const { credit } = await moveInvoiceExcessToCreditInTx(
+    tx,
+    { user: edit.actor as NonNullable<IssuedEditCtx["actor"]>, tenantId, timeZone },
+    { invoiceId: before.id, rowId: plan.rowId, excess: plan.excess, body: {} },
+  );
+  const now = await tx.invoice.findUnique({
+    where: { id: before.id },
+    select: { status: true, paidAt: true, updatedAt: true, payments: true },
+  });
+  Object.assign(after, now);
+  after.invoicesRestated = [
+    {
+      invoiceId: before.id,
+      invoiceNumber: after.invoiceNumber ?? null,
+      fromStatus: before.status,
+      toStatus: now.status,
+      totalBefore: roundMoney(Number(before.total)),
+      totalAfter: total,
+      creditCreated: credit,
+    },
+  ];
+  return true;
+}

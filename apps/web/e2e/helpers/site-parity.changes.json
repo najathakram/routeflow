@@ -23,49 +23,234 @@
     "kind": "added",
     "req": "R11"
   },
-  { "key": "/|desktop", "row": "id|sy-h", "kind": "removed", "req": "R8" },
-  { "key": "/|desktop", "row": "id|sy-ph", "kind": "added", "req": "R8" },
-  { "key": "/|phone", "row": "id|sy-h", "kind": "removed", "req": "R8" },
-  { "key": "/|phone", "row": "id|sy-ph", "kind": "added", "req": "R8" },
-  { "key": "/|desktop", "row": "details|What is {{brand:name}}?", "kind": "removed", "req": "R11" },
+  {
+    "key": "/|desktop",
+    "row": "id|sy-h",
+    "kind": "removed",
+    "req": "R8"
+  },
+  {
+    "key": "/|desktop",
+    "row": "id|sy-ph",
+    "kind": "added",
+    "req": "R8"
+  },
+  {
+    "key": "/|phone",
+    "row": "id|sy-h",
+    "kind": "removed",
+    "req": "R8"
+  },
+  {
+    "key": "/|phone",
+    "row": "id|sy-ph",
+    "kind": "added",
+    "req": "R8"
+  },
+  {
+    "key": "/|desktop",
+    "row": "details|What is {{brand:name}}?",
+    "kind": "removed",
+    "req": "R11"
+  },
   {
     "key": "/|desktop",
     "row": "details|What is {{brand:name}} for?",
     "kind": "added",
     "req": "R11"
   },
-  { "key": "/|desktop", "row": "id|rfwsd", "kind": "removed", "req": "R18" },
-  { "key": "/|phone", "row": "details|What is {{brand:name}}?", "kind": "removed", "req": "R11" },
-  { "key": "/|phone", "row": "details|What is {{brand:name}} for?", "kind": "added", "req": "R11" },
-  { "key": "/|phone", "row": "id|rfwsd", "kind": "removed", "req": "R18" },
-  { "key": "/|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/pricing|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/product|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/landing|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/company|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/contact|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/getting-started|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/does-and-doesnt|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/data-in-and-out|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/security|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/privacy|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/terms|desktop", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/pricing|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/product|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/landing|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/company|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/contact|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/getting-started|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/does-and-doesnt|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/data-in-and-out|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/security|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/privacy|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/terms|phone", "row": "id|brand-tokens", "kind": "added", "req": "R14" },
-  { "key": "/pricing|desktop", "row": "a|#plans|Skip to plans", "kind": "added", "req": "R12" },
-  { "key": "/pricing|desktop", "row": "id|plans", "kind": "added", "req": "R12" },
-  { "key": "/pricing|phone", "row": "a|#plans|Skip to plans", "kind": "added", "req": "R12" },
-  { "key": "/pricing|phone", "row": "id|plans", "kind": "added", "req": "R12" },
+  {
+    "key": "/|desktop",
+    "row": "id|rfwsd",
+    "kind": "removed",
+    "req": "R18"
+  },
+  {
+    "key": "/|phone",
+    "row": "details|What is {{brand:name}}?",
+    "kind": "removed",
+    "req": "R11"
+  },
+  {
+    "key": "/|phone",
+    "row": "details|What is {{brand:name}} for?",
+    "kind": "added",
+    "req": "R11"
+  },
+  {
+    "key": "/|phone",
+    "row": "id|rfwsd",
+    "kind": "removed",
+    "req": "R18"
+  },
+  {
+    "key": "/|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/pricing|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/landing|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/company|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/contact|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/getting-started|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/data-in-and-out|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/security|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/privacy|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/terms|desktop",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/pricing|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/product|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/landing|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/company|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/contact|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/getting-started|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/data-in-and-out|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/security|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/privacy|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/terms|phone",
+    "row": "id|brand-tokens",
+    "kind": "added",
+    "req": "R14"
+  },
+  {
+    "key": "/pricing|desktop",
+    "row": "a|#plans|Skip to plans",
+    "kind": "added",
+    "req": "R12"
+  },
+  {
+    "key": "/pricing|desktop",
+    "row": "id|plans",
+    "kind": "added",
+    "req": "R12"
+  },
+  {
+    "key": "/pricing|phone",
+    "row": "a|#plans|Skip to plans",
+    "kind": "added",
+    "req": "R12"
+  },
+  {
+    "key": "/pricing|phone",
+    "row": "id|plans",
+    "kind": "added",
+    "req": "R12"
+  },
   {
     "key": "/|desktop",
     "row": "details|Buy from your suppliers",
@@ -695,5 +880,453 @@
     "kind": "added",
     "req": "W-1265",
     "why": "MASTER DRIFT, not this PR's work: the legal pages' back link prints the previous name while the brand name stays on the old text, so master's own T12 is red on these rows; no page change here, kept so T12 can pass"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#sell|SellOrders, prices, promotions, and estimates.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#stores|Let stores orderStores see their own prices and order online.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#paid|Get paidBills, payments, and returns.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#buy|Buy and keep stockSuppliers and what you have.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#deliver|DeliverRoutes and stops for drivers.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#counter|Sell at the counterScan items and print a receipt.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#numbers|See your numbersSales, profit, and who owes you.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#regulated|Sell regulated itemsGoods like tobacco, with extra legal rules.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#sell|SellOrders, prices, promotions, and estimates",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#stores|Let stores orderStores see their own prices and order online",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#paid|Get paidInvoices, payments, and returns",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#buy|Buy and keep stockSuppliers and what you have",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#deliver|DeliverRoutes and stops for drivers",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#counter|Sell at the counterScan items and print a receipt",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#numbers|See your numbersSales, profit, and who owes you",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|desktop",
+    "row": "a|#regulated|Sell regulated itemsGoods like tobacco, with extra legal rules",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#sell|SellOrders, prices, promotions, and estimates.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#stores|Let stores orderStores see their own prices and order online.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#paid|Get paidBills, payments, and returns.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#buy|Buy and keep stockSuppliers and what you have.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#deliver|DeliverRoutes and stops for drivers.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#counter|Sell at the counterScan items and print a receipt.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#numbers|See your numbersSales, profit, and who owes you.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#regulated|Sell regulated itemsGoods like tobacco, with extra legal rules.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#sell|SellOrders, prices, promotions, and estimates",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#stores|Let stores orderStores see their own prices and order online",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#paid|Get paidInvoices, payments, and returns",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#buy|Buy and keep stockSuppliers and what you have",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#deliver|DeliverRoutes and stops for drivers",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#counter|Sell at the counterScan items and print a receipt",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#numbers|See your numbersSales, profit, and who owes you",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/product|phone",
+    "row": "a|#regulated|Sell regulated itemsGoods like tobacco, with extra legal rules",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#sell|SellOrders, prices, promotions, and estimates.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#stores|Let stores orderStores see their own prices and order online.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#paid|Get paidBills, payments, and returns.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#buy|Buy and keep stockSuppliers and what you have.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#deliver|DeliverRoutes and stops for drivers.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#counter|Sell at the counterScan items and print a receipt.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#numbers|See your numbersSales, profit, and who owes you.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#regulated|Sell regulated itemsGoods like tobacco, with extra legal rules.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#sell|SellOrders, prices, promotions, and estimates",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#stores|Let stores orderStores see their own prices and order online",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#paid|Get paidInvoices, payments, and returns",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#buy|Buy and keep stockSuppliers and what you have",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#deliver|DeliverRoutes and stops for drivers",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#counter|Sell at the counterScan items and print a receipt",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#numbers|See your numbersSales, profit, and who owes you",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|desktop",
+    "row": "a|/product#regulated|Sell regulated itemsGoods like tobacco, with extra legal rules",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#sell|SellOrders, prices, promotions, and estimates.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#stores|Let stores orderStores see their own prices and order online.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#paid|Get paidBills, payments, and returns.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#buy|Buy and keep stockSuppliers and what you have.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#deliver|DeliverRoutes and stops for drivers.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#counter|Sell at the counterScan items and print a receipt.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#numbers|See your numbersSales, profit, and who owes you.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#regulated|Sell regulated itemsGoods like tobacco, with extra legal rules.",
+    "kind": "removed",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#sell|SellOrders, prices, promotions, and estimates",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#stores|Let stores orderStores see their own prices and order online",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#paid|Get paidInvoices, payments, and returns",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#buy|Buy and keep stockSuppliers and what you have",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#deliver|DeliverRoutes and stops for drivers",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#counter|Sell at the counterScan items and print a receipt",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#numbers|See your numbersSales, profit, and who owes you",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
+  },
+  {
+    "key": "/does-and-doesnt|phone",
+    "row": "a|/product#regulated|Sell regulated itemsGoods like tobacco, with extra legal rules",
+    "kind": "added",
+    "req": "W-2530",
+    "why": "card captions end without a period, and a store gets an invoice, not a bill; same links, same places"
   }
 ]

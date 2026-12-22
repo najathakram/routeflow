@@ -31,7 +31,6 @@ const base = (over: Partial<InvoiceEditInputs> & Record<string, unknown> = {}) =
     status: InvoiceStatus.PAID,
     orderId: null,
     payments: { live: 1, confirmed: 1 },
-    openRequests: { cash: false, online: false },
     creditAgainst: false,
     hasUnitLine: false,
     correctIssued: true,
@@ -78,8 +77,6 @@ describe("IF-2a: switch on, every other refusal keeps its reason and order", () 
     ["PART_OF_ORDER", { orderId: "o1", orderReach: "PART" }, undefined],
     ["ORDER_LINKED", { orderId: "o1", orderReach: "REACHES" }, undefined],
     ["FILED", { filedBlocked: true }, money()],
-    ["PAYING_CASH", { openRequests: { cash: true, online: false } }, money()],
-    ["PAYING_ONLINE", { openRequests: { cash: false, online: true } }, money()],
     ["PENDING_PAYMENT", { payments: { live: 2, confirmed: 1 } }, money()],
     ["UNIT_LINE", { hasUnitLine: true }, money()],
     ["TOTAL_NOT_FROM_LINES", { totalNotFromLines: true }, money()],
@@ -96,7 +93,6 @@ describe("IF-2a: switch on, every other refusal keeps its reason and order", () 
   it("a figure-free save on PAID passes the money-only refusals, credit included", () => {
     const all = base({
       filedBlocked: true,
-      openRequests: { cash: true, online: true },
       payments: { live: 2, confirmed: 1 },
       hasUnitLine: true,
       creditByLine: { l1: { qty: 2, amount: 20 } },

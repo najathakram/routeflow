@@ -110,10 +110,10 @@ describe("IF-2.13 editing an issued invoice", () => {
 
   it("Review changes shows the preview's figures before anything is written", async () => {
     await review();
-    expect(screen.getByText("100.00 → 130.00")).toBeInTheDocument();
+    expect(screen.getByText("$100.00 → $130.00")).toBeInTheDocument();
     const figures = screen.getByTestId("issued-edit-review").querySelector("dl")!.textContent!;
-    expect(figures).toMatch(/Paid100\.00/);
-    expect(figures).toMatch(/New balance30\.00/);
+    expect(figures).toMatch(/Paid\$100\.00/);
+    expect(figures).toMatch(/New balance\$30\.00/);
     expect(figures).not.toMatch(/Paid\s*Paid|New balance\s*New balance/);
     expect(screen.getByText("Part paid")).toBeInTheDocument();
     expect(previewMutate.mock.calls[0][0]).toMatchObject({ id: "inv-1" });
@@ -179,10 +179,10 @@ describe("IF-2.13 editing an issued invoice", () => {
   });
 
   it("the toast reads the save's status, not the preview's", async () => {
-    updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "PAID" }));
+    updateMutate.mockImplementation((_d, o) => o.onSuccess({ status: "SENT" }));
     await review();
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
-    expect(toast.mock.calls[0][0].description).toMatch(/paid/i);
+    expect(toast.mock.calls[0][0].description).toMatch(/now sent/i);
     expect(toast.mock.calls[0][0].description).not.toMatch(/part paid/i);
   });
 
@@ -195,12 +195,10 @@ describe("IF-2.13 editing an issued invoice", () => {
     await review();
     const save = screen.getByRole("button", { name: /save changes/i });
     await userEvent.setup().click(save);
-    expect(toast.mock.calls[0][0].description).toBe(
-      "Saved. The invoice is now paid. $70.00 is now customer credit.",
-    );
+    expect(toast.mock.calls[0][0].description).toBe("Saved. $70.00 is now customer credit.");
     updateMutate.mockImplementation((_d, o) => o.onSuccess(saved({})));
     await userEvent.setup().click(save);
-    expect(toast.mock.calls[1][0].description).toBe("Saved. The invoice is now paid.");
+    expect(toast.mock.calls[1][0].description).toBe("Saved.");
   });
 
   it("cut below what was paid: no save, back to editing", async () => {
@@ -238,7 +236,7 @@ describe("IF-2.13 editing an issued invoice", () => {
     await review();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
-    await user.click(await screen.findByRole("button", { name: "Save at 100.00" }));
+    await user.click(await screen.findByRole("button", { name: "Save at $100.00" }));
     expect(updateMutate.mock.calls[1][0].acceptLineTotal).toEqual({
       storedTotal: 99.99,
       newTotal: 100,
@@ -316,7 +314,7 @@ describe("IF-2.13 editing an issued invoice", () => {
     await review();
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
     expect(
-      await screen.findByText(/total was set at an older tax rate: 99\.99 now becomes 100\.00/),
+      await screen.findByText(/total was set at an older tax rate: \$99\.99 now becomes \$100\.00/),
     ).toBeInTheDocument();
   });
 
