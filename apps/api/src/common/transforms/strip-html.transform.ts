@@ -35,8 +35,10 @@ function decodeSanitizeEntities(value: string): string {
  * value is always plain text, never markup.
  */
 export function StripHtml() {
-  return Transform(({ value }) => {
-    if (typeof value !== "string") return value;
-    return decodeSanitizeEntities(sanitizeHtml(value, { allowedTags: [], allowedAttributes: {} }));
-  });
+  return Transform(({ value }) => (typeof value === "string" ? stripHtml(value) : value));
+}
+
+/** `StripHtml` for a value that reaches a service without passing its DTO. */
+export function stripHtml(value: string): string {
+  return decodeSanitizeEntities(sanitizeHtml(value, { allowedTags: [], allowedAttributes: {} }));
 }

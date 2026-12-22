@@ -487,3 +487,37 @@ describe("W-2602 a check that answers 200 with a refusal", () => {
     },
   );
 });
+
+describe("W-2653 a charge added on a sent sale", () => {
+  const add = async (price = "10") => {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Add a charge" }));
+    await user.type(screen.getByLabelText("Charge name"), "Delivery");
+    await user.type(screen.getAllByLabelText("Unit price")[1], price);
+    return user;
+  };
+
+  it("shows the review and saves nothing, though the totals agree", async () => {
+    answers(preview({}, { totalAfter: 55, stock: [] }));
+    renderWithProviders(<EditInvoicePage />);
+    const user = await add();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(reviewStep()).toBeInTheDocument();
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("the footer taxes a new charge like the rest of the sale", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await add();
+    expect(screen.getAllByText("$55.00").length).toBeGreaterThan(0); // 44.00 + 10.00 + 10%
+  });
+
+  it("the footer taxes a new product line like the rest of the sale", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.type(screen.getAllByPlaceholderText("Search for a product").at(-1)!, "Mi");
+    await user.click(await screen.findByText("Mint"));
+    expect(screen.getAllByText("$47.30").length).toBeGreaterThan(0); // 44.00 + 3.00 + 10%
+  });
+});
