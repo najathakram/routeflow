@@ -1500,6 +1500,8 @@ export const API_ERROR_CODES = {
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
   SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
+  /** 409 from POST /recurring-invoices/:id/run (W-2594): the `nextRunAt` sent is no longer the period due (billed, or the schedule changed). Nothing was claimed or written; the body names the current `nextRunAt`. */
+  RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

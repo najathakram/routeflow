@@ -407,12 +407,12 @@ export async function runRecurringSale(
   try {
     invoice = await draftInvoiceFirstSale(d.orders, dto, user, internal);
     await db.invoice.update({ where: { id: invoice.id }, data: { recurringInvoiceId: ri.id } });
-    const sent = await finalizeInvoiceFirstSale(d.orders, user, key, run?.ack, {
+    await finalizeInvoiceFirstSale(d.orders, user, key, run?.ack, {
       email: true, // R5: sendEmail in place of sendSale
       oversellSource: run ? undefined : "template_cron", // Q2: billing never pauses; "Run now" stays a staff promote
     });
     await record(null);
-    return { invoice: sent ?? invoice };
+    return { invoice }; // W-2594: the invoice, never the email send's receipt: "Run now" answers with what it made
   } catch (err: any) {
     const order = await db.order.findFirst({
       where: { idempotencyKey: key },
