@@ -844,6 +844,22 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect((await credits(s)).filter((c) => c.from !== null).map((c) => c.amount)).toEqual([100]);
     }, 120_000);
 
+  it("W-2588 an UNPAID sale with goods already back on a return: came back is refused too, nothing written", async () => {
+    const s = await seed({ priceA: 10 });
+    await realReturn(s, false);
+    expect(await onHand(s.pA.id)).toBe(92); // 90 out + 2 back on the return
+    const before = await footprint(s);
+    let got: unknown = "NO_REFUSAL";
+    await run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }] }).catch(
+      (e: any) => (got = e.getResponse?.()?.message ?? e.message),
+    );
+    expect({ got, shelf: await onHand(s.pA.id) }).toEqual({
+      got: `2 of ${s.pA.name} already came back on a return. Cancel or undo that return first, then void the sale.`,
+      shelf: 92,
+    });
+    expect(await footprint(s)).toEqual(before);
+  }, 120_000);
+
   it("W-2588 a return only requested (not yet received) gives way: the take-back goes through", async () => {
     const s = await seed({ priceA: 10, paid: 100 });
     await returnOf(s, "PENDING");

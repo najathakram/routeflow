@@ -45,39 +45,24 @@ export async function assertNoReturnCreditMemoInTx(tx: any, orderId: string): Pr
     );
 }
 
-/** Refuses what the take-back cannot turn into credit (nothing written yet), then moves each payment. Returns the credit made. */
-export async function takeBackPaymentsInTx(
+/**
+ * Goods the sale says "came back" that a return already brought back would be shelved twice: refused on BOTH void paths.
+ */
+export async function assertNotAlreadyReturnedInTx(
   tx: any,
-  ctx: { user: RecorderUser; tenantId: string | null; timeZone: string | null },
-  invoiceId: string,
-  cameBackProductIds: string[],
-): Promise<number> {
-  const inv = await tx.invoice.findUnique({
-    where: { id: invoiceId },
-    select: {
-      orderId: true,
-      customer: { select: { isWalkIn: true } },
-      order: { select: { id: true, routeRunId: true, counterSale: true } },
-    },
-  });
-  if (
-    await tx.creditNote.findFirst({
-      where: { ...sourcedLiveNotesWhere(invoiceId), amountUsed: { gt: 0 } },
-    })
-  )
-    throw refuse(
-      "A credit memo on this sale was already used. Remove the credit from the invoice it was used on, then void the sale.",
-    );
-  const back: Array<{ qty: unknown; product: { name: string } }> = cameBackProductIds.length
+  orderId: string,
+  productIds: string[],
+): Promise<void> {
+  const back: Array<{ qty: unknown; product: { name: string } }> = productIds.length
     ? await tx.returnItem.findMany({
         where: {
-          productId: { in: cameBackProductIds },
+          productId: { in: productIds },
           OR: [
             {
-              return: { orderId: inv.orderId, kind: "STANDARD", status: { in: BACK_ON_A_RETURN } },
+              return: { orderId: orderId, kind: "STANDARD", status: { in: BACK_ON_A_RETURN } },
             },
             {
-              sourceOrderId: inv.orderId,
+              sourceOrderId: orderId,
               return: { kind: "INLINE", status: { in: BACK_ON_A_RETURN } },
             },
           ],
@@ -92,6 +77,29 @@ export async function takeBackPaymentsInTx(
       `${qty} of ${name} already came back on a return. Cancel or undo that return first, then void the sale.`,
     );
   }
+}
+
+/** Refuses what the take-back cannot turn into credit (nothing written yet), then moves each payment. Returns the credit made. */
+export async function takeBackPaymentsInTx(
+  tx: any,
+  ctx: { user: RecorderUser; tenantId: string | null; timeZone: string | null },
+  invoiceId: string,
+): Promise<number> {
+  const inv = await tx.invoice.findUnique({
+    where: { id: invoiceId },
+    select: {
+      customer: { select: { isWalkIn: true } },
+      order: { select: { id: true, routeRunId: true, counterSale: true } },
+    },
+  });
+  if (
+    await tx.creditNote.findFirst({
+      where: { ...sourcedLiveNotesWhere(invoiceId), amountUsed: { gt: 0 } },
+    })
+  )
+    throw refuse(
+      "A credit memo on this sale was already used. Remove the credit from the invoice it was used on, then void the sale.",
+    );
   const rows = (await outsideRows(tx, invoiceId)).filter((r) => roundMoney(Number(r.amount)) > 0);
   if (rows.length === 0) return 0;
   if (inv.customer?.isWalkIn === true)

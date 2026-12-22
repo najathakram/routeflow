@@ -40,7 +40,11 @@ import { InvoicesService } from "../invoices.service";
 import { isShippedLine } from "./invoice-line-to-order-edit";
 import { lockReturnCustomersOf } from "../../returns/return-customer-lock";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
-import { assertNoReturnCreditMemoInTx, takeBackPaymentsInTx } from "./take-back-payments";
+import {
+  assertNoReturnCreditMemoInTx,
+  assertNotAlreadyReturnedInTx,
+  takeBackPaymentsInTx,
+} from "./take-back-payments";
 import {
   cancelBlockedByMissingQuantities,
   throwDeliveryQuantitiesMissing,
@@ -310,10 +314,13 @@ export async function voidSale(
             select: { updatedAt: true },
           });
           assertInvoiceCurrent(locked ?? {}, dto.expectedUpdatedAt); // the DTO requires it with takeBack
-          const products = [...cameBackLines.keys()]
-            .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
-            .filter((p): p is string => p != null); // a custom line has no product, so no return of it
-          credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id, products); // no zone: voided below
+        }
+        const products = [...cameBackLines.keys()]
+          .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
+          .filter((p): p is string => p != null); // a custom line has no product, so no return of it
+        await assertNotAlreadyReturnedInTx(tx, orderId, products); // both paths: never shelve the same goods twice
+        if (dto.takeBack) {
+          credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id); // no zone: voided below
         }
         const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
         await deps.orders.cancelOrderInTx(tx, target, {

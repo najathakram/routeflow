@@ -329,7 +329,7 @@ describe("VoidSaleDialog: one round from the two reads (W-2588)", () => {
 });
 
 describe("VoidSaleDialog: round five wording (W-2588)", () => {
-  const OWN = "The credit memo for this invoice is cancelled with it.";
+  const OWN = "Unused credit from this invoice's credit memo is cancelled with it.";
   const CREDIT_BACK = "Credit used on this sale goes back to the customer.";
   const BECOMES = "What the customer paid becomes customer credit.";
   const memos = (...list: object[]) =>
@@ -359,6 +359,13 @@ describe("VoidSaleDialog: round five wording (W-2588)", () => {
     show(applied("cn-other"));
     expect(await screen.findByText(OWN)).toBeInTheDocument();
     expect(screen.getByText(CREDIT_BACK)).toBeInTheDocument();
+  });
+
+  // The words stay true when there is nothing unused left to cancel.
+  it("says the same for an own memo fully used on another invoice", async () => {
+    memos({ id: "cn-own", invoiceId: "inv-1", status: "APPLIED", amount: 20, amountUsed: 20 });
+    show({ ...paid, payments: [] });
+    expect(await screen.findByText(OWN)).toBeInTheDocument();
   });
 
   it("ignores a void memo of this invoice", async () => {
