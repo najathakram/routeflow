@@ -91,6 +91,10 @@ export type FeatureNature =
 /** Present only on a row whose feature does not work end to end yet; `missing` says what is absent. */
 export interface FeatureIncomplete {
   missing: string;
+  /** One plain sentence for the back-office screen. */
+  plain: string;
+  /** True: the server refuses a new save of any choice but the fallback or the stored one. */
+  refuse?: boolean;
 }
 
 export interface FeatureModeOption {

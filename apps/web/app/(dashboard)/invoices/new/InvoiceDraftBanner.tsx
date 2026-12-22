@@ -10,7 +10,10 @@ import type { InvoiceDraftSnapshot } from "@/lib/invoice-draft-storage";
 export const DRAFT_BANNER_TITLE = "Restore unsaved invoice?";
 export const DRAFT_BANNER_LABEL = "Unsaved invoice";
 /** The same fixed labels the form headings use. */
-export const DRAFT_KIND_LABEL = { newSale: "New sale", standalone: "Other charge" } as const;
+export const DRAFT_KIND_LABEL = {
+  newSale: "New invoice",
+  standalone: "Fee or correction",
+} as const;
 export const DRAFT_CANCELLED_COPY = "The form changed, so the restore was cancelled.";
 export const DRAFT_RESTORED_COPY = "Draft restored.";
 export const DRAFT_BANNER_WARNING = "Starting a new invoice discards the saved draft.";

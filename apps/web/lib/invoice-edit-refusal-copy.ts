@@ -1,5 +1,14 @@
-import { API_ERROR_CODES, type InvoiceEditBlockReason } from "@routeflow/types";
+import {
+  API_ERROR_CODES,
+  EXCESS_HOLD_SENTENCES,
+  type ExcessHold,
+  type InvoiceEditBlockReason,
+} from "@routeflow/types";
 import { creditLimitSentence } from "./credit-limit-copy";
+import { CODED_COPY } from "./generic-toast-copy";
+
+/** W-2579: a credited line only goes up; taking more back starts from the invoice. */
+const UP_ONLY = "so it can go up, not down. To take more back, use Give credit on the invoice.";
 
 /**
  * IF-2.13: the words for every reason an issued invoice can't be edited. The server sends a `reason`, never the words
@@ -17,7 +26,7 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
     "The customer has an online payment open. You can edit once they pay, it's cancelled, or it expires.",
   PENDING_PAYMENT: "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice has a payment, so it can't be changed yet. Add a credit memo instead.",
-  CREDIT: "A credit memo or return covers part of this invoice, so that part can't change.",
+  CREDIT: `A credit memo or return covers part of this invoice, ${UP_ONLY}`,
   VOID: "This invoice is void. Restore it first, then edit it.",
   WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice is in a tax month that was already filed.",
@@ -80,15 +89,196 @@ export function voidMenuHint(
   return undefined;
 }
 
+/** W-2582: the review's way on: give a credit memo, open the invoice or the customer, or go back to editing. */
+export type ReviewDoor = "memo" | "invoice" | "customer" | "back";
+export interface ReviewRefusal {
+  sentence: string;
+  door: ReviewDoor;
+  /** The sentence names the line and its memo already, so earlier memos don't reword it. */
+  named?: boolean;
+}
+
+const PROFIT = "Profit will still count the cost of these goods.";
+const MONEY_WEEK_ONE = `This is more than one payment can cover. Give a credit memo instead. ${PROFIT}`;
+
+/** One entry per hold: a new `ExcessHold` breaks the build here. Where it says nothing of its own, the shared sentence. */
+export const HOLD_REFUSALS: Record<ExcessHold, ReviewRefusal> = {
+  ALREADY_OVERPAID: {
+    sentence: `This invoice is already paid more than it costs. Give a credit memo for the difference instead. ${PROFIT}`,
+    door: "memo",
+  },
+  CREDIT_ON_ORDER: {
+    sentence: "This sale already has credit on it.",
+    door: "memo",
+  },
+  WALK_IN: {
+    sentence:
+      "On the invoice, open View receipt and void the payment. Record what you kept, then make this change. If that day's till is closed, the payment can't be voided.",
+    door: "invoice",
+  },
+  PAYMENT_ON_RUN_OR_TILL: {
+    sentence: `This money is on a till or a driver's run, so it can't become credit here. Give a credit memo instead. ${PROFIT}`,
+    door: "memo",
+  },
+  UNCONFIRMED: { sentence: EXCESS_HOLD_SENTENCES.UNCONFIRMED, door: "invoice" },
+  WHOLE_PAYMENT: { sentence: MONEY_WEEK_ONE, door: "memo" },
+};
+
+/** Every other block reason's way on is the invoice itself. */
+const BLOCK_DOORS: Partial<Record<InvoiceEditBlockReason, ReviewDoor>> = {
+  PAID: "memo",
+  CREDIT: "memo",
+  ISSUE_DATE: "back",
+  DEPOSIT: "back",
+  UNIT_LINE: "back",
+  TOTAL_NOT_FROM_LINES: "back",
+};
+
+const CHANGED =
+  "This invoice changed while you were working. Go back to editing and review it again.";
+
+/** The toast's own sentence for a code, so the two can't drift; the way on is the editor. */
+const coded = (code: string): ReviewRefusal => ({ sentence: CODED_COPY[code], door: "back" });
+
+/** The codes the sale edit's own judge answers with, beside `INVOICE_EDIT_REFUSED` and a hold. */
+export const CODE_REFUSALS: Record<string, ReviewRefusal> = {
+  [API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT]: {
+    sentence: `A credit memo or return already covers this line, ${UP_ONLY}`,
+    door: "memo",
+  },
+  [API_ERROR_CODES.ORDER_BELOW_RETURN_CREDIT]: {
+    sentence: "A return already covers this line. It can go up, not down.",
+    door: "back",
+  },
+  [API_ERROR_CODES.ORDER_DELIVERY_QUANTITIES_MISSING]: {
+    sentence: `This line has no delivered quantity on record. Give a credit memo instead. ${PROFIT}`,
+    door: "memo",
+  },
+  [API_ERROR_CODES.LINE_ALREADY_DELIVERED]: {
+    sentence: `These goods were already delivered, so this line can't be changed here. Give a credit memo instead. ${PROFIT}`,
+    door: "memo",
+  },
+  [API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW]: {
+    sentence:
+      "This sale's invoices need a look before it can change. Open the invoice to check them.",
+    door: "invoice",
+  },
+  [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]: {
+    sentence: "This sale is billed on more than one invoice, so it can't be changed from this one.",
+    door: "invoice",
+  },
+  [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]: {
+    sentence: INVOICE_EDIT_REFUSAL_COPY.WRITTEN_OFF,
+    door: "invoice",
+  },
+  [API_ERROR_CODES.FILED_PERIOD_LOCKED]: {
+    sentence: INVOICE_EDIT_REFUSAL_COPY.FILED,
+    door: "invoice",
+  },
+  [API_ERROR_CODES.INSUFFICIENT_STOCK]: {
+    sentence: "There isn't enough stock for this change. Lower the quantity and review it again.",
+    door: "back",
+  },
+  [API_ERROR_CODES.UNIT_AWARE_LINE]: {
+    sentence:
+      "A line sold by a unit takes a whole number of that unit. Change it and review again.",
+    door: "back",
+  },
+  [API_ERROR_CODES.UNIT_NOT_OFFERED]: coded(API_ERROR_CODES.UNIT_NOT_OFFERED),
+  [API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT]: { sentence: CHANGED, door: "back" },
+  [API_ERROR_CODES.CONCURRENT_UPDATE]: { sentence: CHANGED, door: "back" },
+  [API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY]: { sentence: CHANGED, door: "back" },
+  [API_ERROR_CODES.STOCK_COUNT_COMMITTING]: coded(API_ERROR_CODES.STOCK_COUNT_COMMITTING),
+  [API_ERROR_CODES.STOCK_COUNT_SEEDING]: coded(API_ERROR_CODES.STOCK_COUNT_SEEDING),
+};
+
 /**
- * W-1757: the sentence for a refusal the save gave or would give: the credit limit from its own numbers, every other
- * reason from the fixed copy. Never the server's message.
+ * W-2582: the review's sentence and way on for anything the server refuses with. `code` is the answer's `wouldRefuse` (a
+ * code, or on the plain path an `InvoiceEditBlockReason`); the server's message is never read.
  */
-export function invoiceRefusalSentence(
-  reason: string | null | undefined,
-  refusal?: { limit?: number; exposure?: number } | null,
-): string {
-  return reason === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED
-    ? creditLimitSentence(refusal?.limit, refusal?.exposure)
-    : invoiceEditRefusalCopy(reason);
+export function reviewRefusal(
+  code: string,
+  extra: {
+    reason?: string;
+    heldBy?: ExcessHold;
+    paid?: number;
+    limit?: number;
+    exposure?: number;
+    /** A walk-in can't hold credit: the server refuses every memo, so none is offered. */
+    walkIn?: boolean;
+    /** Applied credit or advance on the invoice: that hold is not an earlier memo's. */
+    nonCash?: number;
+    /** `ORDER_EDIT_BELOW_CREDIT`'s own fields; `creditNoteId` is null with no memo line: a return, or a products memo. */
+    by?: string;
+    productName?: string;
+    creditNoteId?: string | null;
+    /** The server's figure for the whole invoice. */
+    creditedBefore?: number;
+  } = {},
+): ReviewRefusal {
+  const out =
+    extra.heldBy === "CREDIT_ON_ORDER" && (extra.nonCash ?? 0) > 0
+      ? HOLD_REFUSALS.WHOLE_PAYMENT
+      : refusalFor(code, extra);
+  if (!extra.walkIn || out.door !== "memo") return out;
+  // Voiding the payment frees only a hold the money makes; any other refusal is still there afterwards.
+  const block = code === API_ERROR_CODES.INVOICE_EDIT_REFUSED ? extra.reason : code;
+  const voidFirst =
+    block === "PAID" ||
+    code === API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE ||
+    (code === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY && extra.heldBy !== "CREDIT_ON_ORDER");
+  if (voidFirst) return HOLD_REFUSALS.WALK_IN;
+  return {
+    sentence: out.sentence.replace(/ (Give a credit memo|To take more back).*$/, ""),
+    door: "invoice",
+  };
+}
+
+function refusalFor(
+  code: string,
+  extra: NonNullable<Parameters<typeof reviewRefusal>[1]>,
+): ReviewRefusal {
+  if (code === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY)
+    return extra.heldBy
+      ? HOLD_REFUSALS[extra.heldBy]
+      : {
+          sentence:
+            "This would take the invoice below what was already paid. Add a credit memo for the difference instead.",
+          door: "memo",
+        };
+  if (
+    code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED ||
+    code === API_ERROR_CODES.CREDIT_LIMIT_REFUSED
+  )
+    return { sentence: creditLimitSentence(extra.limit, extra.exposure), door: "customer" };
+  if (code === API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE)
+    return (extra.paid ?? 0) > 0
+      ? { sentence: MONEY_WEEK_ONE, door: "memo" }
+      : {
+          sentence:
+            "Taking off the last line would leave nothing on the invoice. Void the sale instead.",
+          door: "invoice",
+        };
+  if (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT && extra.by === "lowered") {
+    if (extra.creditNoteId && extra.productName)
+      return {
+        sentence: `${extra.productName} already has a credit memo, so it can go up, not down. To take more back, give another credit memo.`,
+        door: "memo",
+        named: true,
+      };
+    // No memo line names it: a return, or a memo by product. The figure is the whole invoice's, so no line is claimed.
+    return { ...CODE_REFUSALS[code], door: (extra.creditedBefore ?? 0) > 0 ? "memo" : "invoice" };
+  }
+  const block = code === API_ERROR_CODES.INVOICE_EDIT_REFUSED ? extra.reason : code;
+  if (block && block in INVOICE_EDIT_REFUSAL_COPY)
+    return {
+      sentence: invoiceEditRefusalCopy(block),
+      door: BLOCK_DOORS[block as InvoiceEditBlockReason] ?? "invoice",
+    };
+  return (
+    CODE_REFUSALS[code] ?? {
+      sentence: "We couldn't make this change. Open the invoice, or go back and change less.",
+      door: "invoice",
+    }
+  );
 }

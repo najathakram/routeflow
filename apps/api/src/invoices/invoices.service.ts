@@ -667,7 +667,7 @@ export class InvoicesService {
       { defaultTerms, dueDays },
       tenantDefaults,
       issueDate,
-      { db: this.prisma, order }, // W-1855: the marker commits with the order, before any invoice
+      { db: this.prisma, order, featureConfig: this.featureConfig, tenantId }, // W-1855: the marker commits before any invoice
     );
     // Deposit default ("X% upfront, remainder on terms"): applies ONLY when this invoice doesn't
     // already carry an explicit deposit — an explicit caller-supplied deposit

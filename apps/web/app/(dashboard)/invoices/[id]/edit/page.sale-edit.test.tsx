@@ -1,0 +1,429 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
+import EditInvoicePage from "./page";
+
+/** W-2583: the edit page of a SENT sale invoice (server says so: order-linked and editAction EDIT). */
+let mockInvoice: Record<string, unknown>;
+const updateMutate = jest.fn();
+const previewMutate = jest.fn();
+const toast = jest.fn();
+const push = jest.fn();
+const createdProduct = { id: "p-new", name: "New soda", pricePerUnit: 3, unitsPerBox: null };
+
+jest.mock("next/navigation", () => ({
+  useParams: () => ({ id: "inv-1" }),
+  useRouter: () => ({ push, replace: jest.fn(), back: jest.fn() }),
+}));
+jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast }),
+}));
+jest.mock("@/lib/api/invoices", () => ({
+  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
+  useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
+  useVoidSale: () => ({ mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/invoice-issued-edit", () => ({
+  useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: false }),
+}));
+jest.mock("@/lib/api/customers", () => ({
+  useCustomers: () => ({ data: undefined }),
+  useCustomer: () => ({ data: undefined, isLoading: false }),
+  useCustomerPrices: () => ({ data: undefined, isLoading: false }),
+}));
+jest.mock("@/lib/api/products", () => ({
+  useProductsByIds: () => ({ data: [] }),
+  useProducts: () => ({
+    data: {
+      data: [
+        { id: "p-box", name: "Cola box", pricePerUnit: 24, unitsPerBox: 12 },
+        { id: "p-mint", name: "Mint", pricePerUnit: 3 },
+      ],
+    },
+  }),
+}));
+jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
+jest.mock("@/components/InlineCreateProductModal", () => ({
+  InlineCreateProductModal: ({
+    isOpen,
+    onCreated,
+  }: {
+    isOpen: boolean;
+    onCreated: (p: unknown) => void;
+  }) =>
+    isOpen ? <button onClick={() => onCreated(createdProduct)}>Save new product</button> : null,
+}));
+jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
+jest.mock("../../../credit-notes/_components/CreditMemoForm", () => ({
+  useCreditMemoModes: () => ({ products: true, amount: true }),
+  CreditMemoForm: ({ open, invoice }: { open: boolean; invoice: { invoiceNumber: string } }) =>
+    open ? <div role="dialog" aria-label={`New credit memo for ${invoice.invoiceNumber}`} /> : null,
+}));
+
+const caseLine = {
+  id: "li-1",
+  orderItemId: "oi-1",
+  productId: "p-oj",
+  description: "Orange juice",
+  qty: 48,
+  boxes: 2,
+  pieces: 0,
+  unitsPerBox: 24,
+  unitLabel: "Case",
+  unitPrice: 20,
+  taxRate: 0,
+  discount: 0,
+};
+const invoice = (extra: Record<string, unknown> = {}) => ({
+  id: "inv-1",
+  invoiceNumber: "INV-x",
+  customerId: "c1",
+  customer: { id: "c1", businessName: "Acme" },
+  orderId: "o1",
+  status: "SENT",
+  issueDate: "2026-09-20T00:00:00.000Z",
+  updatedAt: "2026-12-01T10:00:00.000Z",
+  discount: 0,
+  shippingFee: 0,
+  issuedEditOn: true,
+  editAction: "EDIT",
+  items: [caseLine],
+  payments: [],
+  ...extra,
+});
+
+const review = async () => {
+  await userEvent.setup().click(screen.getByRole("button", { name: /review changes/i }));
+  return previewMutate.mock.calls.at(-1)![0];
+};
+
+beforeEach(() => {
+  [updateMutate, previewMutate, toast, push].forEach((m) => m.mockReset());
+  mockInvoice = invoice();
+});
+
+describe("W-2583 sent sale edit", () => {
+  it("Case line opens and sends its unit name and count", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByLabelText("Qty")).toHaveValue("2");
+    expect(screen.getByText("Case")).toBeInTheDocument();
+    const dto = await review();
+    expect(dto.items[0]).toMatchObject({ qty: 2, unitLabel: "Case", unitPrice: 20 });
+    expect(dto.items[0]).not.toHaveProperty("boxes");
+  });
+
+  it("notes and a line in one request", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText(/add any notes/i), "gate code 4");
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "3");
+    const dto = await review();
+    expect(dto).toMatchObject({ notes: "gate code 4" });
+    expect(dto.items[0]).toMatchObject({ qty: 3, unitLabel: "Case" });
+  });
+
+  it("the sale's fixed fields are read-only, each with a reason", () => {
+    renderWithProviders(<EditInvoicePage />);
+    for (const name of [/issue date/i, /invoice discount/i, /shipping fee/i, "Disc. $", "Tax %"])
+      expect(screen.getByLabelText(name)).toBeDisabled();
+    expect(screen.getByText(/issue date stays as sent/i)).toBeInTheDocument();
+    expect(screen.getByText(/discount is fixed once/i)).toBeInTheDocument();
+    expect(screen.getByText(/shipping is fixed once/i)).toBeInTheDocument();
+    expect(screen.getByText(/wording, line discount and tax stay/i)).toBeInTheDocument();
+  });
+
+  it("boxed product adds 1 box", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    const inputs = screen.getAllByPlaceholderText(/search for a product/i);
+    await user.type(inputs.at(-1)!, "Cola");
+    await user.click(await screen.findByRole("button", { name: /cola box/i }));
+    const dto = await review();
+    expect(dto.items[1]).toMatchObject({ productId: "p-box", qty: 12, boxes: 1, pieces: 0 });
+  });
+
+  it("last line removed shows the credit memo message", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Remove line" }));
+    expect(
+      screen.getByText(
+        "Everything came back? Give a credit memo instead. Profit will still count the cost of these goods.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Add at least one line item.")).toBeNull();
+  });
+});
+
+describe("W-2583 what a sent sale's save sends", () => {
+  const dated = { dueDate: "2026-10-20T00:00:00.000Z", paymentTermsLabel: "Net 30" };
+  const emptyDueDate = async () => {
+    renderWithProviders(<EditInvoicePage />);
+    fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "" } });
+  };
+
+  it("an emptied due date is sent as null, with its terms label cleared", async () => {
+    mockInvoice = invoice(dated);
+    previewMutate.mockImplementation((_d, o) =>
+      o.onSuccess({
+        route: "in_place",
+        stockEffect: [],
+        resyncs: {},
+        totalBefore: 40,
+        totalAfter: 40,
+        paid: 0,
+        balanceAfter: 40,
+        excess: 0,
+        statusBefore: "SENT",
+        statusAfter: "SENT",
+        taxBefore: 0,
+        taxAfter: 0,
+        taxDifference: 0,
+      }),
+    );
+    await emptyDueDate();
+    await review();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[0][0]).toMatchObject({ dueDate: null });
+    expect(updateMutate.mock.calls[0][0].paymentTermsLabel).toBeUndefined();
+  });
+
+  it("emptying the date also empties the terms picker, and no terms label is sent", async () => {
+    mockInvoice = invoice(dated);
+    await emptyDueDate();
+    expect(screen.getByRole("option", { name: "Select terms…" })).toHaveProperty("selected", true);
+    const dto = await review();
+    expect(dto.dueDate).toBeNull();
+    expect(dto.paymentTermsLabel).toBeUndefined();
+  });
+
+  it("a returned-check fee line keeps its stored tax rate through an unrelated edit", async () => {
+    const fee = {
+      id: "li-fee",
+      productId: null,
+      systemKind: "NSF_FEE",
+      description: "Returned check fee",
+      qty: 1,
+      unitPrice: 25,
+      taxRate: "0.08",
+    };
+    mockInvoice = invoice({ items: [caseLine, fee] });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().type(screen.getByPlaceholderText(/add any notes/i), "called");
+    expect((await review()).items[1]).toMatchObject({ id: "li-fee", taxRate: 0.08 });
+  });
+
+  it("a draft leaves an emptied date out, as before", async () => {
+    mockInvoice = invoice({
+      ...dated,
+      status: "DRAFT",
+      orderId: null,
+      items: [{ ...caseLine, unitLabel: null }],
+    });
+    await emptyDueDate();
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[0][0].dueDate).toBeUndefined();
+  });
+
+  it("a stored line note goes back unchanged when another line is edited", async () => {
+    mockInvoice = invoice({
+      items: [
+        { ...caseLine, notes: "leave at the back door" },
+        {
+          id: "li-2",
+          orderItemId: "oi-2",
+          productId: "p-2",
+          description: "Gum",
+          qty: 4,
+          unitPrice: 1,
+        },
+      ],
+    });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getAllByLabelText("Qty")[1]!);
+    await user.type(screen.getAllByLabelText("Qty")[1]!, "6");
+    expect((await review()).items[0]).toMatchObject({
+      id: "li-1",
+      notes: "leave at the back door",
+    });
+  });
+});
+
+describe("W-2583 last-line notice buttons open the existing flows", () => {
+  const removeLast = async (extra: Record<string, unknown>) => {
+    mockInvoice = invoice(extra);
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Remove line" }));
+    return user;
+  };
+
+  it.each([
+    ["paid", { status: "PAID", paidAmount: 40 }],
+    ["part-paid", { status: "PARTIAL", paidAmount: 10 }],
+  ])("Give credit memo on a %s sale", async (_n, extra) => {
+    const user = await removeLast({ ...extra, voidSaleOffered: true });
+    expect(screen.queryByRole("button", { name: "Void sale" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Give credit memo" }));
+    expect(screen.getByRole("dialog", { name: "New credit memo for INV-x" })).toBeInTheDocument();
+  });
+
+  it("Void sale on an unpaid sale", async () => {
+    const user = await removeLast({ paidAmount: 0, voidSaleOffered: true });
+    await user.click(screen.getByRole("button", { name: "Void sale" }));
+    expect(screen.getByRole("dialog", { name: "Void sale INV-x" })).toBeInTheDocument();
+  });
+});
+
+describe("W-2583 review round: a sent sale", () => {
+  const fee = {
+    id: "li-fee",
+    productId: null,
+    systemKind: "NSF_FEE",
+    description: "Returned check fee",
+    qty: 1,
+    unitPrice: 25,
+    taxRate: 0,
+  };
+  const gum = {
+    id: "li-2",
+    orderItemId: "oi-2",
+    productId: "p-2",
+    description: "Gum",
+    qty: 4,
+    unitPrice: 1,
+  };
+
+  it("a typed line with no picked product asks to pick one, out loud and focused", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.type(screen.getAllByPlaceholderText("Search for a product").at(-1)!, "Handling");
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    const refusal = screen.getByRole("alert");
+    expect(refusal).toHaveTextContent(
+      "Pick a product from the list for every line. A sent sale can't take a free-text line.",
+    );
+    expect(refusal).toHaveFocus();
+  });
+
+  it("a returned-check fee line is read-only and says why", () => {
+    mockInvoice = invoice({ items: [caseLine, fee] });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByText("The returned-check fee can't be changed here.")).toBeInTheDocument();
+    expect(screen.getAllByLabelText("Qty")[1]).toBeDisabled();
+    expect(screen.getAllByLabelText("Unit price")[1]).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "Remove line" })[1]).toBeDisabled();
+    expect(screen.queryAllByPlaceholderText("Search for a product")).toHaveLength(0);
+  });
+
+  it("removing the last goods line beside a fee still shows the notice", async () => {
+    mockInvoice = invoice({ items: [caseLine, fee] });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().click(screen.getAllByRole("button", { name: "Remove line" })[0]!);
+    expect(screen.getByRole("button", { name: "Give credit memo" })).toBeInTheDocument();
+  });
+
+  it("Create new product on a saved line sends it as a new line", async () => {
+    mockInvoice = invoice({ items: [gum] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText("Search for a product"), "x");
+    await user.click(await screen.findByRole("button", { name: /create new product/i }));
+    await user.click(screen.getByRole("button", { name: "Save new product" }));
+    const [line] = (await review()).items;
+    expect(line).toMatchObject({ productId: "p-new" });
+    expect(line).not.toHaveProperty("id");
+  });
+
+  it("free units are left to the order engine", async () => {
+    mockInvoice = invoice({ items: [{ ...gum, qty: 12, promoFreeUnits: 2 }] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "6");
+    expect((await review()).items[0]).not.toHaveProperty("promoFreeUnits");
+  });
+
+  it("Void sale says it also cancels a returned-check fee", async () => {
+    mockInvoice = invoice({ items: [caseLine, fee], paidAmount: 0, voidSaleOffered: true });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().click(screen.getAllByRole("button", { name: "Remove line" })[0]!);
+    expect(
+      screen.getByText(
+        "Everything came back? Void this sale instead. This also cancels the returned-check fee.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  const free = { ...gum, qty: 12, promoFreeUnits: 2 };
+
+  it.each([
+    ["picking", /mint/i],
+    ["creating", /create new product/i],
+  ])("%s another product drops the old free units from the total", async (_n, choice) => {
+    mockInvoice = invoice({ items: [free] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText("Search for a product"), "x");
+    await user.click(await screen.findByRole("button", { name: choice }));
+    const save = screen.queryByRole("button", { name: "Save new product" });
+    if (save) await user.click(save);
+    expect(screen.getByTestId("line-amount")).toHaveTextContent("$36.00");
+  });
+
+  it("creating a product on a locked line opens its quantity", async () => {
+    mockInvoice = invoice({ items: [{ ...gum, qty: 5, boxes: 1, pieces: 5 }] });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByTestId("locked-line")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText("Search for a product"), "x");
+    await user.click(await screen.findByRole("button", { name: /create new product/i }));
+    await user.click(screen.getByRole("button", { name: "Save new product" }));
+    expect(screen.queryByTestId("locked-line")).toBeNull();
+    expect(screen.getByLabelText("Qty")).toBeInTheDocument();
+  });
+
+  it("Void sale tells the person what it does and goes to the invoice", async () => {
+    mockInvoice = invoice({ paidAmount: 0, voidSaleOffered: true });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Remove line" }));
+    expect(screen.getByText("Everything came back? Void this sale instead.")).toBeInTheDocument();
+    expect(screen.queryByText(/give a credit memo instead/i)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Void sale" }));
+    const dialog = screen.getByRole("dialog", { name: "Void sale INV-x" });
+    await user.type(within(dialog).getByRole("textbox"), "all came back");
+    await user.click(within(dialog).getByRole("button", { name: "Void sale" }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/invoices/inv-1"));
+  });
+});
+
+describe("W-2583 guards: not a sent sale, as before", () => {
+  it.each([
+    ["a draft", { status: "DRAFT", editAction: "EDIT", issuedEditOn: false }],
+    ["an invoice with no order", { orderId: null }],
+  ])("%s keeps its fields editable and its unit refusal", (_n, extra) => {
+    mockInvoice = invoice(extra);
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByText(/can't be edited here yet/i)).toBeInTheDocument();
+  });
+
+  it("switch off (the server offers the order edit): not editable", () => {
+    mockInvoice = invoice({ editAction: "EDIT_ORDER", editBlocked: { reason: "ORDER_LINKED" } });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.queryByRole("button", { name: /review changes/i })).toBeNull();
+  });
+
+  it("an order-less invoice keeps every field open and one line minimum", () => {
+    mockInvoice = invoice({ orderId: null, items: [{ ...caseLine, unitLabel: null }] });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByLabelText("Disc. $")).toBeEnabled();
+    expect(screen.getByLabelText("Tax %")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Remove line" })).toBeDisabled();
+  });
+});

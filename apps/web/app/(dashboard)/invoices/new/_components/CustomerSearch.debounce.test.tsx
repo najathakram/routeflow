@@ -1,5 +1,6 @@
 import * as React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { renderWithProviders } from "@/test-utils/render";
 import { CustomerSearch } from "./CustomerSearch";
 
 const mockUseCustomers = jest.fn((_p: { search?: string }) => ({ data: { data: [] } }));
@@ -15,7 +16,7 @@ describe("W-1870 r2 A7: the customer search asks at 150 ms", () => {
   afterEach(() => jest.useRealTimers());
 
   it("the query fires at 150 ms, not before", () => {
-    render(<CustomerSearch value={null} onSelect={jest.fn()} />);
+    renderWithProviders(<CustomerSearch value={null} onSelect={jest.fn()} />);
     fireEvent.change(screen.getByPlaceholderText(/search customers/i), { target: { value: "ac" } });
     act(() => {
       jest.advanceTimersByTime(149);

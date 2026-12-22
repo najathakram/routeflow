@@ -4,14 +4,20 @@ import { apiClient } from "../api-client";
 import { isIssuedEditLocalRefusal } from "../issued-edit-local-refusal";
 import type { CreateInvoiceDto, UpdateInvoiceItem } from "./invoices";
 
-/** IF-2.13: what an issued edit would change, from the server's planner; nothing is written. Fired by the Review step. */
-export function useInvoiceEditPreview() {
+/**
+ * IF-2.13: what an issued edit would change, from the server's planner; nothing is written. Fired by the Review step.
+ * `local` says which failures the screen words itself (W-2582: a re-check words them all).
+ */
+export function useInvoiceEditPreview(local: (err: unknown) => boolean = isIssuedEditLocalRefusal) {
   return useMutation<
     InvoiceEditPreview,
     Error,
-    { id: string } & Partial<Omit<CreateInvoiceDto, "items">> & { items: UpdateInvoiceItem[] }
+    { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
+        dueDate?: string | null;
+        items: UpdateInvoiceItem[];
+      }
   >({
-    meta: { localErrorToast: isIssuedEditLocalRefusal },
+    meta: { localErrorToast: local },
     mutationFn: ({ id, ...dto }) =>
       apiClient.post(`/invoices/${id}/edit-preview`, dto).then((r) => r.data),
   });

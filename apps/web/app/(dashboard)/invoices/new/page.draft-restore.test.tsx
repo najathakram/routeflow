@@ -187,7 +187,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await user.click(await screen.findByRole("button", { name: "Restore" }));
-    expect(await screen.findByRole("heading", { name: "New sale" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "New invoice" })).toBeInTheDocument();
     expect(footerTotal()).toBe("$30.00");
   });
 
@@ -208,7 +208,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await user.click(await screen.findByRole("button", { name: "Restore" }));
-    expect(await screen.findByRole("heading", { name: "New sale" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "New invoice" })).toBeInTheDocument();
     expect(footerTotal()).toBe("$30.00");
   });
 
@@ -280,7 +280,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     renderWithProviders(<NewInvoicePage />);
     await user.click(await screen.findByRole("button", { name: "Restore" }));
     await screen.findByDisplayValue("Widget");
-    await user.click(screen.getByRole("button", { name: /create sale/i }));
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     await waitFor(() => expect(createSaleMutate).toHaveBeenCalled());
     act(() => {
       createSaleMutate.mock.calls[0][1].onSuccess({ id: "inv-2" });
@@ -556,7 +556,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     expect(
       screen.queryByText("Starting a new invoice discards the saved draft."),
     ).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /other charge/i }));
+    await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
     await user.type(screen.getByPlaceholderText(/PO-1234/), "NEW");
     expect(
       await screen.findByText("Starting a new invoice discards the saved draft."),
@@ -578,8 +578,8 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     });
 
     it.each([
-      ["standalone", "Other charge"],
-      ["newSale", "New sale"],
+      ["standalone", "Fee or correction"],
+      ["newSale", "New invoice"],
     ])("the summary names the kind of invoice: %s", async (basis, label) => {
       seed({ basis });
       const user = userEvent.setup();
@@ -626,7 +626,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     renderWithProviders(<NewInvoicePage />);
     await user.click(await screen.findByRole("button", { name: "Restore" }));
     // The form is usable while the checks run.
-    await user.click(screen.getByRole("button", { name: /other charge/i }));
+    await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
     await user.type(screen.getByPlaceholderText(/PO-1234/), "TYPED");
     await act(async () => {
       release({ data: { id: "p-1", isActive: true, pricePerUnit: "10" } });
@@ -663,7 +663,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
       renderWithProviders(<NewInvoicePage />);
       await screen.findByText("Create an invoice");
       expect(screen.queryByText("Restore unsaved invoice?")).not.toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: /other charge/i }));
+      await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
       await user.type(screen.getByPlaceholderText(/PO-1234/), "SUPPORT");
       await act(() => new Promise((r) => setTimeout(r, 800)));
       act(() => {
@@ -678,7 +678,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
       setImpersonation("tok", "acme", "support");
       const user = userEvent.setup();
       renderWithProviders(<NewInvoicePage />);
-      await user.click(await screen.findByRole("button", { name: /other charge/i }));
+      await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
       await user.click(screen.getByPlaceholderText(/search customers/i));
       await user.click(await screen.findByText("Acme Co"));
       await user.type(screen.getByPlaceholderText(/Description \/ product/), "Fee");
@@ -696,7 +696,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await screen.findByText("Restore unsaved invoice?");
-    await user.click(screen.getByRole("button", { name: /other charge/i }));
+    await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
     await user.type(screen.getByPlaceholderText(/PO-1234/), "NEW");
     await act(() => new Promise((r) => setTimeout(r, 800)));
     expect(JSON.parse(stored()!).data.reference).toBe("ORIGINAL");
@@ -705,7 +705,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
   it("writes a debounced snapshot as the user types, and no totals", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /other charge/i }));
+    await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
     await user.type(screen.getByPlaceholderText(/PO-1234/), "PO-9");
     expect(stored()).toBeNull(); // debounced, not per keystroke
     await waitFor(() => expect(stored()).not.toBeNull(), { timeout: 2000 });
@@ -717,7 +717,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
   it("a pristine form writes nothing", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /other charge/i }));
+    await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
     await act(() => new Promise((r) => setTimeout(r, 800)));
     expect(window.localStorage.length).toBe(0);
   });
@@ -738,7 +738,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     renderWithProviders(<NewInvoicePage />);
     await screen.findByText("Create an invoice");
     expect(screen.queryByText("Restore unsaved invoice?")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /other charge/i }));
+    await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
     await user.type(screen.getByPlaceholderText(/PO-1234/), "X");
     await act(() => new Promise((r) => setTimeout(r, 800)));
     expect(JSON.parse(stored()!).data.reference).toBe("PO-77");
@@ -775,7 +775,7 @@ describe("ROW 447 — unsaved new-invoice draft", () => {
     });
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /other charge/i }));
+    await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
     await user.type(screen.getByPlaceholderText(/PO-1234/), "PO-5");
     await act(() => new Promise((r) => setTimeout(r, 800)));
     expect(screen.getByPlaceholderText(/PO-1234/)).toHaveValue("PO-5");
@@ -832,7 +832,7 @@ describe("W-1870 — focus after Restore", () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await user.click(await screen.findByRole("button", { name: "Restore" }));
-    await user.click(screen.getByRole("button", { name: /other charge/i }));
+    await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
     const ref = screen.getByPlaceholderText(/PO-1234/);
     await user.type(ref, "TYPED");
     await act(async () => {
