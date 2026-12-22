@@ -276,6 +276,8 @@ export interface SaleEditAnswerPreview {
   stock: Array<{ productId: string; pieces: number }>;
   /** W-1900: the excess of a paid row the save would keep as customer credit; absent when none. */
   creditCreated?: number;
+  /** W-2592: the save puts the confirmed order back to Pending, to be confirmed again; absent when it doesn't. */
+  orderBackToPending?: boolean;
 }
 
 export interface InvoiceSaleEditPreview {

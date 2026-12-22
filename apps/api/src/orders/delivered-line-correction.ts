@@ -44,6 +44,7 @@ import {
   type DeliveredLockLine,
 } from "./delivered-line-lock";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
+import { backToPending, restateMirrorInTx } from "../invoices/correction/mirror-door";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
 import {
   assertEachSiblingKeepsALine,
@@ -100,7 +101,10 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export interface DeliveredLineEditInput {
   deps: DeliveredModeInput["deps"] & {
-    invoicesService?: Pick<InvoicesService, "resyncOrderInvoicesForEdit" | "voidInvoiceInTx">;
+    invoicesService?: Pick<
+      InvoicesService,
+      "resyncOrderInvoicesForEdit" | "voidInvoiceInTx" | "reconcileOrderDraftInvoice"
+    >;
   };
   /** The pre-tx order read (with `lineItems`). */
   order: DeliveredModeInput["order"] & {
@@ -320,6 +324,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           ...(excess.created.get(i.sale.invoiceId)
             ? { creditCreated: excess.created.get(i.sale.invoiceId) }
             : {}),
+          ...(i.sale.mirror ? await backToPending(db, i.order.id, lockedStatus) : {}),
         });
       };
       // W-1726 PR1b: a runner's void-and-cut ends every exit the same way (not restated = 409; a dry run rolls back)
@@ -388,13 +393,20 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             tenantId,
           )
         : undefined;
-      const rebuilt = await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
-        i.order.id,
-        tx,
-        after,
-        i.user?.sub ?? null,
-        sale,
-      ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
+      const invoices = i.deps.invoicesService!;
+      const actor = i.user?.sub ?? null;
+      const rebuilt = await (i.sale?.mirror // W-2592: an undelivered order's draft keeps its own writer
+        ? restateMirrorInTx({
+            tx,
+            after,
+            invoices,
+            orderId: i.order.id,
+            lockedStatus,
+            input: i.sale,
+            sale: sale!,
+            actor,
+          })
+        : invoices.resyncOrderInvoicesForEdit(i.order.id, tx, after, actor, sale)); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       if (rebuilt === null) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
         throw needReview("the invoices cannot be restated"); // an unclean partition
@@ -482,7 +494,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         excessToCredit: excess,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
-        sale: !!i.sale, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not
+        sale: !!i.sale && !i.sale.mirror, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the order door's edit
         markRestated: () => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
         },

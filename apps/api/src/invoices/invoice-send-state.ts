@@ -630,6 +630,13 @@ export function isHeaderOnlyEdit(dto: object): boolean {
   return Object.entries(dto).every(([k, v]) => v === undefined || HEADER_ONLY_KEYS.has(k));
 }
 
+/** W-2592: the header-only part of a save whose lines are all as stored. */
+export function headerOnlyPart<T extends object>(dto: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(dto).filter(([k]) => HEADER_ONLY_KEYS.has(k)),
+  ) as Partial<T>;
+}
+
 /**
  * The refusal behind `sendLocked`: an order-linked DRAFT that mirrors an un-delivered order cannot be sent, and takes
  * only a header-only edit (400 otherwise). `allowPreDelivery` is the narrow WP-D1 escape hatch for the deposit-collect-at-order issuance only.

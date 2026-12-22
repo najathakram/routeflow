@@ -363,6 +363,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
       ["catalog_varieties", "Back office Setup: product varieties"],
       ["mixed_packs", "Back office Setup: mixed packs"],
       ["invoice_edit_moves_stock", "Back office Setup: invoice edits move stock"],
+      ["invoice_edit_before_delivery", "Back office Setup: invoice edits before delivery"],
       ["routes_dispatch", "Back office Setup: how routes run"],
       ["promotions", "Back office Setup: promotions"],
       ["import_opening_balances", "Back office Setup: opening balances import"],

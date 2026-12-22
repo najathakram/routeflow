@@ -482,6 +482,9 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         ledger.map((l: any) => ({ type: l.entryType, qty: n(l.qty), net: n(l.netSales) })),
       ),
       credits: (await p.creditNote.findMany({ where: w })).map((c: any) => n(c.amount)).sort(),
+      payments: (await p.invoicePayment.findMany({ where: w }))
+        .map((x: any) => `${x.method} ${x.status} ${n(x.amount)}`)
+        .sort(),
     };
   }
   /** What a refusal or a preview must leave alone, tokens included. */
@@ -751,16 +754,24 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(order).toMatchObject({ status: 409 });
     expect(invoice).toEqual(order);
     expect(await everything(viaInvoice)).toEqual(before);
-    await byInvoice(viaInvoice, { a: { qty: 4 } }); // down to the credited pieces is fine
   }, 90_000);
 
-  it("a deposit already collected, cut below it: the same books through either door", async () => {
+  it("a deposit already collected, cut below it: the same lines, totals and stock, the excess kept as credit", async () => {
     const shape: Shape = { deposit: 60, led: true };
     const [viaOrder, viaInvoice] = [await seed(shape), await seed(shape)];
-    const order = await outcome(byOrder(viaOrder, { a: { qty: 4 } }));
-    const invoice = await outcome(byInvoice(viaInvoice, { a: { qty: 4 } }));
-    expect(invoice).toEqual(order);
-    expect(await book(viaInvoice)).toEqual(await book(viaOrder));
+    await byOrder(viaOrder, { a: { qty: 4 } });
+    await byInvoice(viaInvoice, { a: { qty: 4 } });
+    const { payments, ...after } = await book(viaInvoice);
+    const other = await book(viaOrder);
+    const facts = (b: Pick<typeof other, "invoices" | "order" | "lines" | "stock">) => [
+      b.invoices.map(({ status: _status, ...i }) => i),
+      b.order,
+      b.lines,
+      b.stock,
+    ];
+    expect(facts(after)).toEqual(facts(other));
+    // the sent invoice's own door settles the payment to the new total
+    expect([after.invoices[0].status, payments]).toEqual(["PAID", ["CASH PAID 40"]]);
   }, 90_000);
 
   // --- who may ------------------------------------------------------------------------------------------------------
