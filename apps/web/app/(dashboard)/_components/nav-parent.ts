@@ -1,4 +1,5 @@
 import type { PageParent } from "@/lib/page-parent";
+import { COMMISSIONS_LEAF, SALES_AGENTS_LEAF } from "./build-operator-nav";
 import { activeLeafHref } from "./nav-active";
 import type { NavLeaf } from "./nav-config";
 
@@ -19,8 +20,8 @@ const ROUTE_PARENTS: ReadonlyArray<[RegExp, string, string]> = [
   ],
   [/^\/compliance\/[^/]+$/, "/compliance", "Regulated items"],
   // these two menu entries arrive with the add-ons query: named here so the header never flashes a bare arrow
-  [/^\/sales-agents\/[^/]+$/, "/sales-agents", "Sales agents"],
-  [/^\/finance\/commissions\/[^/]+$/, "/finance/commissions", "Commissions"],
+  [/^\/sales-agents\/[^/]+$/, SALES_AGENTS_LEAF.href, SALES_AGENTS_LEAF.label],
+  [/^\/finance\/commissions\/[^/]+$/, COMMISSIONS_LEAF.href, COMMISSIONS_LEAF.label],
   [/^\/insights\/products\/([^/]+)$/, "/products/$1", "Product"],
 ];
 
