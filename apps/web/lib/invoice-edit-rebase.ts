@@ -122,6 +122,7 @@ export function rebaseInvoiceEdit<L extends Line>(
       );
       if (i < 0) return [m];
       const [stored] = added.splice(i, 1);
+      if (differs(stored, m, "qty")) clash.push(m.description ?? "a line"); // someone set another count
       return [{ ...m, id: stored.id, orderItemId: stored.orderItemId, notes: stored.notes }];
     }
     const theirs = fresh.lines.find((l) => keyOf(l) === keyOf(b));

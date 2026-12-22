@@ -5,6 +5,7 @@ import {
   invoiceEditHint,
   invoiceEditRefusalCopy,
   invoiceLockedCopy,
+  reviewRefusal,
 } from "./invoice-edit-refusal-copy";
 
 describe("invoice edit refusal copy (IF-2.13)", () => {
@@ -29,8 +30,15 @@ describe("invoice edit refusal copy (IF-2.13)", () => {
     expect(invoiceLockedCopy("CREDIT")).toBe(INVOICE_LOCKED_BY_CREDIT);
     expect(invoiceEditHint("CREDIT", "PAID")).toBe(INVOICE_LOCKED_BY_CREDIT); // the saved page's disabled Edit
     expect(invoiceEditRefusalCopy("CREDIT")).toBe(
-      "A credit memo or return covers part of this invoice, so it can go up, not down. To take more back, use Give credit on the invoice.",
+      "A credit memo or return covers part of this invoice, so it can go up, not down. To take more back, give a credit memo.",
     );
     expect(invoiceLockedCopy("PAID")).toBe(INVOICE_EDIT_REFUSAL_COPY.PAID); // only CREDIT differs
+  });
+
+  it("W-2602: the last line off a paid sale is named as that, not as a payment too big", () => {
+    expect(reviewRefusal("ORDER_EDIT_EMPTIES_INVOICE", { paid: 10 })).toMatchObject({
+      sentence: expect.stringMatching(/^This is the invoice's last line\. Give a credit memo/),
+      door: "memo",
+    });
   });
 });

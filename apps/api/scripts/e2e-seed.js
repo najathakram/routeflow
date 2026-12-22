@@ -113,6 +113,9 @@ const PASTDUE_DAYS_BACK = 3; // inside the grace window: no read-only, no "last 
 // W-2423: a carrier-only business (ships by carrier, owns no fleet add-on) so the shipping-only order screen has a workspace to open.
 // Local database only (ensureCarrierTenantIfLocal). `e2e-*` is an approved throwaway pattern; assertTestTenant runs here, before any write.
 const CARRIER_TENANT_SLUG = assertTestTenant("e2e-carrier", "e2e-seed");
+// W-2602: a business whose sent invoices move stock. Its own workspace, so the switch never touches e2e-routeflow. Local
+// database only (ensureInvoiceLedTenantIfLocal).
+const LED_TENANT_SLUG = assertTestTenant("e2e-invoiceled", "e2e-seed");
 const OPERATOR_USERNAME = "admin";
 const OPERATOR_PASSWORD = "Admin@123";
 const CUSTOMER_USERNAME = "harbor_cafe";
@@ -1928,40 +1931,37 @@ async function ensureCarrierTenantIfLocal() {
   await ensureCarrierTenant();
 }
 
-// #5716: the business that ships by carrier and holds neither fleet add-on, so the order screen hides the delivery/shipping switch.
-// An explicit fulfilment mode is what hides it (mode unset still shows it). Nothing is granted: no add-on row, no override.
-// Same shape as seedPastDueTenant without its past-due parts. The mode is written back every run.
-async function ensureCarrierTenant() {
+// A small standing test business: tenant, config, the two operator logins and a manual subscription. Returns its id.
+// Called only with slugs assertTestTenant approved above.
+async function ensureSmallTenant(slug, name, plan = "LITE") {
   const version = await prisma.planVersion.findFirst({
     where: { status: "PUBLISHED" },
     orderBy: { version: "desc" },
   });
-  let tenant = await prisma.tenant.findUnique({ where: { slug: CARRIER_TENANT_SLUG } });
-  const want = { status: "ACTIVE", plan: "LITE", class: "TEST" };
+  let tenant = await prisma.tenant.findUnique({ where: { slug } });
+  const want = { status: "ACTIVE", plan, class: "TEST" };
   if (!tenant) {
-    console.log(`Creating tenant "${CARRIER_TENANT_SLUG}"...`);
-    tenant = await prisma.tenant.create({
-      data: { slug: CARRIER_TENANT_SLUG, name: "E2E Carrier", ...want },
-    });
+    console.log(`Creating tenant "${slug}"...`);
+    tenant = await prisma.tenant.create({ data: { slug, name, ...want } });
   } else if (Object.entries(want).some(([k, v]) => tenant[k] !== v)) {
     tenant = await prisma.tenant.update({ where: { id: tenant.id }, data: want });
   }
   const tenantId = tenant.id;
   await prisma.tenantConfig.upsert({
     where: { tenantId },
-    create: { tenantId, businessName: "E2E Carrier", timezone: "America/New_York" },
+    create: { tenantId, businessName: name, timezone: "America/New_York" },
     update: {},
   });
   for (const u of [
     {
       username: TENANT_ADMIN_USERNAME,
-      email: "e2e_admin@e2e-carrier.test",
+      email: `e2e_admin@${slug}.test`,
       password: TENANT_ADMIN_PASSWORD,
       role: "TENANT_ADMIN",
     },
     {
       username: OPERATOR_USERNAME,
-      email: "admin@e2e-carrier.test",
+      email: `admin@${slug}.test`,
       password: OPERATOR_PASSWORD,
       role: "OPERATOR",
     },
@@ -1981,8 +1981,9 @@ async function ensureCarrierTenant() {
     });
   }
   const sub = {
-    currentPlan: "LITE",
-    planKey: "LITE",
+    currentPlan: plan,
+    // Above LITE: no key of its own, so the plan resolves from the tenant's, as e2e-routeflow's does.
+    planKey: plan === "LITE" ? "LITE" : null,
     planVersionId: version?.id ?? null,
     cycle: "MONTHLY",
     externalPayment: true,
@@ -1998,6 +1999,14 @@ async function ensureCarrierTenant() {
     create: { tenantId, ...sub },
     update: sub,
   });
+  return tenantId;
+}
+
+// #5716: the business that ships by carrier and holds neither fleet add-on, so the order screen hides the delivery/shipping switch.
+// An explicit fulfilment mode is what hides it (mode unset still shows it). Nothing is granted: no add-on row, no override.
+// Same shape as seedPastDueTenant without its past-due parts. The mode is written back every run.
+async function ensureCarrierTenant() {
+  const tenantId = await ensureSmallTenant(CARRIER_TENANT_SLUG, "E2E Carrier");
   const mode = {
     mode: "ship",
     reason: "e2e-seed: a carrier-only fixture business on the approved test tenant (W-2423)",
@@ -2008,6 +2017,71 @@ async function ensureCarrierTenant() {
     update: mode,
   });
   console.log(`  ✓ ${CARRIER_TENANT_SLUG}: fulfilment_model ship, no fleet add-on`);
+}
+
+async function ensureInvoiceLedTenantIfLocal() {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - ${LED_TENANT_SLUG} ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureInvoiceLedTenant();
+}
+
+// W-2602: one delivered, order-linked, SENT and unpaid invoice (seed key invoice.led) with "invoice edits move stock" on.
+// ensureDeliveredOrder writes the order and invoice back to the seeded line every run.
+async function ensureInvoiceLedTenant() {
+  // The edit page reads customer prices (flag.pricing_tiers), so this one needs e2e-routeflow's plan.
+  const tenantId = await ensureSmallTenant(LED_TENANT_SLUG, "E2E Invoice Led", "PROFESSIONAL");
+  const featureKey = "invoice_edit_moves_stock";
+  const mode = { mode: "on", reason: "e2e-seed: W-2602 beta fixture on the approved test tenant" };
+  await prisma.tenantFeatureConfig.upsert({
+    where: { tenantId_featureKey: { tenantId, featureKey } },
+    create: { tenantId, featureKey, ...mode },
+    update: mode,
+  });
+  const user = await ensureFixtureUser(tenantId, { username: "e2e_led_cust" });
+  const customer = await prisma.customer.upsert({
+    where: { userId: user.id },
+    create: {
+      userId: user.id,
+      businessName: "E2E Led Customer",
+      contactName: "E2E Fixture",
+      tenantId,
+    },
+    update: { deletedAt: null },
+  });
+  const product = await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: "E2E-FIX-LED" } },
+    create: {
+      tenantId,
+      sku: "E2E-FIX-LED",
+      name: "E2E Led Widget",
+      unit: "each",
+      pricePerUnit: cents(WIDGET_A_CENTS),
+      currentStock: 500,
+      isActive: true,
+      stockMovements: {
+        create: [
+          {
+            tenantId,
+            type: "PURCHASE",
+            quantity: 500,
+            stockAfter: 500,
+            notes: "Opening stock (e2e seed)",
+          },
+        ],
+      },
+    },
+    update: { isActive: true },
+  });
+  await ensureDeliveredOrder(
+    tenantId,
+    customer.id,
+    product,
+    { number: "E2E-FIX-ORD-LED", qty: 3, unitCents: WIDGET_A_CENTS },
+    "E2E-FIX-INV-LED",
+  );
+  console.log(`  ✓ ${LED_TENANT_SLUG}: invoice_edit_moves_stock on, E2E-FIX-INV-LED`);
 }
 
 const USED_ADVANCE_REFERENCE = "E2E-FIX-ADV-USED";
@@ -2713,6 +2787,7 @@ async function main() {
     await ensureEstimateFixtureIfLocal(existing.id);
     await ensureBackorderFixtureIfLocal(existing.id);
     await ensureCarrierTenantIfLocal();
+    await ensureInvoiceLedTenantIfLocal();
 
     // ── Sweep stale parked drafts left by the web e2e suite ─────────────────────
     // 08-create-order-escape's ESC tests auto-park REAL drafts ("Order, <name>",
@@ -2882,6 +2957,7 @@ async function main() {
   await ensureEstimateFixtureIfLocal(tenant.id);
   await ensureBackorderFixtureIfLocal(tenant.id);
   await ensureCarrierTenantIfLocal();
+  await ensureInvoiceLedTenantIfLocal();
 
   console.log("\n✅ E2E seed complete.\n");
 }
