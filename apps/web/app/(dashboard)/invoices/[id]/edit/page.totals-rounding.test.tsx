@@ -10,6 +10,7 @@ import EditInvoicePage from "./page";
  */
 
 let mockInvoice: Record<string, unknown> | undefined;
+let mockCustomer: Record<string, unknown> | undefined;
 const updateMutate = jest.fn();
 
 jest.mock("next/navigation", () => ({
@@ -23,7 +24,7 @@ jest.mock("@/lib/api/invoices", () => ({
 }));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: undefined }),
-  useCustomer: () => ({ data: undefined, isLoading: false }),
+  useCustomer: () => ({ data: mockCustomer, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
 jest.mock("@/lib/api/products", () => ({
@@ -55,6 +56,19 @@ const row = (label: string): HTMLElement => {
 };
 
 describe("invoice edit footer — rounded like the server", () => {
+  it.each([
+    ["a tax-exempt customer pays no tax", true, "$15.00"],
+    ["any other customer pays it", false, "$16.20"],
+  ])("a delivery fee saved with 8%% tax: %s", (_name, isTaxExempt, total) => {
+    mockCustomer = { id: "c1", businessName: "Acme", isTaxExempt };
+    mockInvoice = draft([
+      { id: "li-0", description: "Delivery", qty: 1, unitPrice: 15, taxRate: 0.08, discount: 0 },
+    ]);
+    renderWithProviders(<EditInvoicePage />);
+    mockCustomer = undefined;
+    expect(row("Total")).toHaveTextContent(total);
+  });
+
   it("rounds a half-cent tax up: $0.70 @ 5% shows Tax $0.04 and Total $0.74 (never $0.03)", () => {
     mockInvoice = draft([
       { id: "li-1", description: "Gum", qty: 1, unitPrice: 0.7, taxRate: 0.05, discount: 0 },
