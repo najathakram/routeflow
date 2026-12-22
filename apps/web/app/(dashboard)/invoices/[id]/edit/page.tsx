@@ -20,6 +20,15 @@ import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
+import {
+  nothingSurprising,
+  soldAs,
+  soldQty,
+  stockWords,
+  type SoldLine,
+} from "./_components/nothing-surprising";
+import { HANDLED_CODES } from "@/lib/mutation-error-toast";
+import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
@@ -558,21 +567,34 @@ const DRAFT_NOT_SAVED =
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const listed = (names: string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+/** W-2602: a coded refusal the app-wide handler already put on screen; the page adds no second message. */
+const appSaid = (err: unknown) => {
+  const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
+  return (
+    typeof code === "string" && !HANDLED_CODES.includes(code) && !isIssuedEditLocalRefusal(err)
+  );
+};
 /** W-2583: what to say after a merge, never who did it: after an unanswered save it may have been this person. */
 function changedNotice(
   o: { clash: string[]; same: SameChange[] },
   asked: Set<string>, // the lines whose shelf question the refused save asked
+  count: (same: SameChange) => string | number, // W-2602: the way the line is sold
 ): string {
   const cuts = o.same.filter((s) => s.lowered && asked.has(s.orderItemId ?? ""));
-  const rest = o.same.filter((s) => !cuts.includes(s) && !s.clashed).map((s) => s.name);
+  const gone = o.same.filter((s) => s.lowered && !s.qty && !cuts.includes(s));
+  const rest = o.same
+    .filter((s) => !cuts.includes(s) && !gone.includes(s) && !s.clashed)
+    .map((s) => s.name);
   const plural = rest.length > 1 || /^the .*(notes|terms)$/.test(rest[0] ?? "");
   const said = [
     o.clash.length &&
       `${capital(listed(o.clash))} changed while you were editing. Yours is kept. Check the new total, then save again.`,
     ...cuts.map(
       (s) =>
-        `${s.name} is already ${s.qty ? `lowered to ${s.qty}` : "taken off"}, and what went back on the shelf is already chosen.`,
+        `${s.name} is already ${s.qty ? `lowered to ${count(s)}` : "taken off"}, and what went back on the shelf is already chosen.`,
     ),
+    gone.length &&
+      `${capital(listed(gone.map((s) => s.name)))} ${gone.length > 1 ? "are" : "is"} already taken off. Check the new total, then save again.`,
     rest.length &&
       `${capital(listed(rest))} already ${plural ? "have" : "has"} this change. Check the new total, then save again.`,
   ].filter(Boolean);
@@ -638,6 +660,9 @@ export default function EditInvoicePage() {
     cause?: string;
   } | null>(null);
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
+  // W-2602: a plain change saves without the review step; any save error turns this off first.
+  const [quiet, setQuiet] = React.useState(false);
+  const stockRows = React.useRef<Array<{ productId: string; pieces: number }>>([]);
 
   // W-2593: the draft of an order not yet delivered. Taken when the form opens (or reloads), never from a later
   // refetch: what is sent, and the order revision it was read at, must be what the person has been looking at.
@@ -787,6 +812,17 @@ export default function EditInvoicePage() {
     }
   }, [invoice, initialized, orderLines, setTitle]);
 
+  // W-2602: the sale's lines as sold, plus products added here.
+  const soldLines: SoldLine[] = [...(invoice?.items ?? []), ...items.filter((it) => !it.id)];
+  // The server bills a line added here like the rest of the sale, so the footer does too (when one rate is on record).
+  const billedRates = new Set(
+    (invoice?.items ?? []).filter((it) => !isNsfLine(it)).map((it) => Number(it.taxRate ?? 0)),
+  );
+  const shownRate = (it: LineItemState) =>
+    orderLines && !it.id && !isNsfLine(it) && billedRates.size === 1
+      ? [...billedRates][0]!
+      : it.taxRate;
+
   // ── Calculations ─────────────────────────────────────────────────────────────
 
   // Boxed lines prorate via the pricing helpers (unitPrice is the BOX price); a
@@ -798,11 +834,14 @@ export default function EditInvoicePage() {
     subtotal,
     tax: taxTotal,
     total,
-  } = invoiceFooterTotals(items.map(toTotalsLine), {
-    discount: invDiscount,
-    shipping,
-    discountBase: wireDiscountBase(invoice?.discountTaxBase), // SA-1141 R7: the document's own mode
-  });
+  } = invoiceFooterTotals(
+    items.map((it) => toTotalsLine({ ...it, taxRate: shownRate(it) })),
+    {
+      discount: invDiscount,
+      shipping,
+      discountBase: wireDiscountBase(invoice?.discountTaxBase), // SA-1141 R7: the document's own mode
+    },
+  );
 
   // W-1502 item 37: typed edits are never lost to a link, Back or a tab close without a question.
   const formValue = {
@@ -1002,7 +1041,15 @@ export default function EditInvoicePage() {
 
     if (invoice && invoice.status !== "DRAFT") {
       previewEdit.mutate(dto, {
-        onSuccess: (p) => setReview({ dto, preview: p }),
+        onSuccess: (p) => {
+          stockRows.current = [];
+          // Never after a re-read (`again`): the page does not save by itself.
+          if (saleEdit && !again && !consent && !stale && nothingSurprising(p)) {
+            stockRows.current = p.saleEdit!.byAnswer.KEPT.stock ?? [];
+            setQuiet(true);
+          }
+          setReview({ dto, preview: p });
+        },
         onError: (err: any) => {
           if (!saleEdit || again) return issuedError(err);
           void recoverSave(false, CHECKING_REVIEW).then((ok) => ok || issuedError(err));
@@ -1083,6 +1130,7 @@ export default function EditInvoicePage() {
       setStale(true);
       return;
     }
+    if (appSaid(err)) return;
     toast({
       title: "Failed to update invoice",
       description:
@@ -1113,14 +1161,19 @@ export default function EditInvoicePage() {
         onSuccess: (saved) => {
           // only a mirror's line save carries the order's revision
           const orderToo = dto.expectedOrderRevisionNumber !== undefined;
+          const status = String(saved?.status ?? "");
+          const said = [
+            status && status !== invoice?.status
+              ? `Saved. The invoice is now ${status.toLowerCase().replace("partial", "part paid")}.`
+              : "Saved.",
+            stockWords(stockRows.current, soldLines),
+          ];
           toast({
             title: orderToo ? "Saved. The order changed too." : "Invoice updated",
             description: orderToo
               ? undefined
               : issued
-                ? `Saved. The invoice is now ${String(saved?.status ?? "")
-                    .toLowerCase()
-                    .replace("partial", "part paid")}.`
+                ? said.filter(Boolean).join(" ")
                 : "Draft invoice has been saved.",
             variant: "success",
           });
@@ -1129,9 +1182,13 @@ export default function EditInvoicePage() {
           );
         },
         onError: function failed(err: any, again?: unknown) {
+          setQuiet(false); // W-2602: the review opens, with today's handling
           // W-2583: a sent sale reads the invoice again FIRST; only an unexplained failure carries on below.
           if (saleEdit && again !== false) {
-            const noAnswer = !(err?.response?.status < 500); // lost, 502, 503, 504
+            // lost, 502, 503, 504; an unreadable switch is refused before any write
+            const noAnswer =
+              !(err?.response?.status < 500) &&
+              err?.response?.data?.code !== API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE;
             if (noAnswer) unanswered.current = true;
             return void recoverSave(noAnswer).then((ok) => ok || failed(err, false));
           }
@@ -1149,6 +1206,7 @@ export default function EditInvoicePage() {
             setStale(true); // H4: the notice owns it; no toast
             return;
           }
+          if ((issued || mirror) && appSaid(err)) return;
           // A class-validator 400 carries `message` as a string[] when more than
           // one constraint fails at once — join it into one readable sentence
           // instead of handing the array straight to the toast (B788).
@@ -1209,7 +1267,13 @@ export default function EditInvoicePage() {
       setReviewAgain(true);
       if (outcome.kind === "changed") {
         const cuts = review?.preview.saleEdit?.shippedCuts ?? [];
-        setNotice(changedNotice(outcome, new Set(cuts.map((c) => c.orderItemId))));
+        const count = (s: SameChange) => {
+          const line = opened.current?.lines.find((l) => l.orderItemId === s.orderItemId);
+          const sold = soldAs(fresh.items ?? [], (l) => l.orderItemId === s.orderItemId);
+          // A unit line's form quantity counts its unit, not pieces.
+          return sold ? soldQty(s.qty! * (line?.unitLabel ? sold.pack : 1), sold) : s.qty!;
+        };
+        setNotice(changedNotice(outcome, new Set(cuts.map((c) => c.orderItemId)), count));
       } else {
         const named = [
           outcome.paid && `A payment of ${fmt.format(outcome.paid)} came in.`,
@@ -1231,6 +1295,14 @@ export default function EditInvoicePage() {
     if (saleEdit) submitRef.current(true); // a draft would SAVE from here
   }, [reviewAgain, saleEdit]);
 
+  // W-2602: saved from here, not inside the preview's onSuccess, whose error handler could not see `review`.
+  const saveRef = React.useRef(saveDto);
+  saveRef.current = saveDto;
+  React.useEffect(() => {
+    if (quiet && review) saveRef.current(review.dto);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per check, never on a later change of `review`
+  }, [quiet]);
+
   // H4: Reload refetches the invoice, then re-seeds the form from it (and its updatedAt) for the user to re-apply.
   async function reloadStale() {
     await queryClient.invalidateQueries({ queryKey: ["invoices", id] });
@@ -1245,7 +1317,7 @@ export default function EditInvoicePage() {
     !!invoice &&
     (invoice.status === "DRAFT" || (!!invoice.issuedEditOn && invoice.editAction === "EDIT")) &&
     (orderLines || !hasUnitLine(invoice.items)) &&
-    !review;
+    (!review || quiet);
   const invoiceNumber = invoice?.invoiceNumber ?? "Edit invoice";
   React.useEffect(() => {
     setTitle(invoiceNumber, { pageHasH1: formHasH1 });
@@ -1267,7 +1339,7 @@ export default function EditInvoicePage() {
 
   const shown = checking || notice;
   // Keys pressed after focus jumps to the notice must not be typed into fields that are about to change.
-  const held = saleEdit && (previewEdit.isPending || !!checking);
+  const held = saleEdit && (previewEdit.isPending || !!checking || quiet);
   const noticeBox = shown ? (
     <p
       key={shown}
@@ -1329,12 +1401,14 @@ export default function EditInvoicePage() {
     );
   }
 
-  if (review) {
+  if (review && !quiet) {
     const reviewStep = (
       <IssuedEditReview
         preview={review.preview}
         body={review.dto}
         orderNumber={mirror ? orderNo : undefined}
+        soldAs={soldLines}
+        onStock={(rows) => (stockRows.current = rows)}
         saving={updateInvoice.isPending || !!checking}
         initialReason={reviewReason.current}
         onReason={(v) => (reviewReason.current = v)}
@@ -1394,6 +1468,7 @@ export default function EditInvoicePage() {
       <>
         {noticeAbove}
         {reviewStep}
+        {rw.dialog}
       </>
     );
   }
@@ -1586,7 +1661,7 @@ export default function EditInvoicePage() {
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
                             // The old product's free units don't move to the new one.
-                            ...(orderLines && swapped ? { promoFreeUnits: undefined } : {}),
+                            ...(swapped ? { promoFreeUnits: undefined } : {}),
                             // H3b: a picked product is offered at the tier price; a new sale, a new reason
                             ...(swapped
                               ? {
@@ -1742,7 +1817,7 @@ export default function EditInvoicePage() {
                         decimals={TAX_PERCENT_DECIMALS}
                         trimZeros
                         min={0}
-                        value={isNsfLine(item) ? 0 : taxFractionToPercent(item.taxRate)}
+                        value={isNsfLine(item) ? 0 : taxFractionToPercent(shownRate(item))}
                         placeholder="8.25"
                         data-tax-key={item.key}
                         // #2656: the NSF fee line is never taxed — locked at 0 (the API refuses > 0).
@@ -1756,7 +1831,7 @@ export default function EditInvoicePage() {
                         }
                         className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                       />
-                      {!isNsfLine(item) && <TaxPercentNote fraction={item.taxRate} />}
+                      {!isNsfLine(item) && <TaxPercentNote fraction={shownRate(item)} />}
                     </MobileField>
                     <div
                       data-testid="line-amount"
@@ -1812,17 +1887,18 @@ export default function EditInvoicePage() {
               setNotice("");
               handleSubmit();
             }}
-            primaryLoading={updateInvoice.isPending || previewEdit.isPending || !!checking}
+            primaryLoading={updateInvoice.isPending || previewEdit.isPending || !!checking || quiet}
             primaryDisabled={
               updateInvoice.isPending ||
               previewEdit.isPending ||
               !!checking ||
               priceBlocked ||
               termsInvalid ||
-              emptied
+              emptied ||
+              quiet
             }
             cancelHref={`/invoices/${id}`}
-            cancelDisabled={updateInvoice.isPending || !!checking}
+            cancelDisabled={updateInvoice.isPending || !!checking || quiet}
             notices={
               <>
                 {noticeBox}
@@ -2014,6 +2090,7 @@ export default function EditInvoicePage() {
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
+                      promoFreeUnits: undefined,
                       // W-2583: on a sent sale a new product is a new line, as a picked one is.
                       ...(orderLines
                         ? {
@@ -2021,7 +2098,6 @@ export default function EditInvoicePage() {
                             unitsPerBox: undefined,
                             locked: undefined,
                             attestedPack: undefined,
-                            promoFreeUnits: undefined,
                           }
                         : {}),
                       ...(orderLines && Number(product.unitsPerBox ?? 0) > 1

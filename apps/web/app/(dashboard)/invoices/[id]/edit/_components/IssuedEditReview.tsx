@@ -16,12 +16,13 @@ import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMem
 import { CreditMemoForDifference, type MemoHold } from "./CreditMemoForDifference";
 import { DOOR_LINK, RefusalNotice } from "./RefusalNotice";
 import { piecesBack, useAnsweredPreview, type ReviewBody } from "./useAnsweredPreview";
+import { soldAs as soldAsOf, soldQty, stockCount, type SoldLine } from "./nothing-surprising";
 
 /**
  * IF-2.13: the "What changes" step of an issued edit. Every figure is the server's `/edit-preview` answer, shown as
  * given; this file does no money arithmetic (issued-edit-no-client-money.test.ts pins that).
  */
-const fmt = (n: number | null) => (n == null ? "-" : n.toFixed(2));
+const fmt = (n: number | null) => (n == null ? "-" : formatMoney(n));
 const STATUS: Record<InvoiceStatus, string> = {
   DRAFT: "Draft",
   SENT: "Sent",
@@ -98,6 +99,8 @@ export function IssuedEditReview({
   initialReason = "",
   onReason,
   orderNumber,
+  soldAs = [],
+  onStock,
 }: {
   preview: InvoiceEditPreview;
   /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
@@ -132,6 +135,10 @@ export function IssuedEditReview({
   onReason?: (reason: string) => void;
   /** W-2593: set only for an undelivered order's draft: saving changes the order too. */
   orderNumber?: string;
+  /** W-2602: the invoice's lines, so counts read the way each line is sold. */
+  soldAs?: readonly SoldLine[];
+  /** W-2602: the stock rows of the answer being saved, for the page's toast. */
+  onStock?: (rows: Array<{ productId: string; pieces: number }>) => void;
 }) {
   const mirror = orderNumber !== undefined;
   const [reason, setReason] = useState(initialReason);
@@ -216,7 +223,20 @@ export function IssuedEditReview({
     (!!recheck || serverPreview.creditedBefore > 0) &&
     [planRefusal, saleRefusal].some((r) => r?.door === "memo");
   const credit = canSave ? chosen?.creditCreated : undefined;
-  const goesOut = !!chosen?.stock.some((r) => r.pieces < 0);
+  const out = chosen?.stock.filter((r) => r.pieces < 0) ?? [];
+  const goesOut = out.length > 0;
+  // W-2602: no shelf question while no answer to it could be saved.
+  const answerable =
+    !refusedReason &&
+    preview.route !== "dated_note" &&
+    !(sale && sale.byAnswer.KEPT.wouldRefuse && sale.byAnswer.CAME_BACK.wouldRefuse);
+  const shelfQty = (orderItemId: string, pieces: number) => {
+    const sold = soldAsOf(soldAs, (l) => l.orderItemId === orderItemId);
+    return sold ? soldQty(pieces, sold) : pieces;
+  };
+  // All of it is applied credit or an advance: nobody paid.
+  const nonCash = creditMemo?.nonCashPaid ?? 0;
+  const paidLabel = preview.paid > 0 && nonCash >= preview.paid ? "Credit used" : "Paid";
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
       <h2 className="text-lg font-semibold text-navy">What changes</h2>
@@ -295,7 +315,7 @@ export function IssuedEditReview({
           </Link>
         </div>
       )}
-      {cuts.map((c) => (
+      {(answerable ? cuts : []).map((c) => (
         <fieldset
           key={c.orderItemId}
           className="flex min-w-0 flex-col text-sm text-navy"
@@ -303,7 +323,8 @@ export function IssuedEditReview({
         >
           <legend className="break-words font-medium">{c.description}</legend>
           <p className="text-navy/80" data-testid={`shipped-cut-${c.orderItemId}`}>
-            {c.delivered} delivered, on the invoice {c.qtyBefore} → {c.qtyAfter}
+            {shelfQty(c.orderItemId, c.delivered)} delivered, on the invoice{" "}
+            {shelfQty(c.orderItemId, c.qtyBefore)} → {shelfQty(c.orderItemId, c.qtyAfter)}
           </p>
           {ANSWERS.map(({ value, label }) => {
             const on = answers.shippedLines.some(
@@ -431,7 +452,7 @@ export function IssuedEditReview({
               </dd>
             </>
           )}
-          <dt>Paid</dt>
+          <dt>{paidLabel}</dt>
           <dd>{fmt(preview.paid)}</dd>
           <dt>New balance</dt>
           <dd>{fmt(preview.balanceAfter)}</dd>
@@ -446,7 +467,7 @@ export function IssuedEditReview({
       {canSave && chosen && (goesOut || cuts.length === 0) && (
         <p className="text-xs text-navy/70">
           {goesOut
-            ? "Stock goes out."
+            ? `Stock goes out: ${stockCount(out, soldAs)}.`
             : chosen.stock.some((r) => r.pieces > 0)
               ? "The pieces go back on the shelf."
               : "Stock doesn't change."}
@@ -477,11 +498,11 @@ export function IssuedEditReview({
         {showSave && (
           <Button
             className="min-h-[44px]"
-            onClick={() =>
-              cuts.length > 0
-                ? onSave(reason.trim() || undefined, answers.shippedLines)
-                : onSave(reason.trim() || undefined)
-            }
+            onClick={() => {
+              onStock?.(chosen?.stock ?? []);
+              if (cuts.length > 0) onSave(reason.trim() || undefined, answers.shippedLines);
+              else onSave(reason.trim() || undefined);
+            }}
             loading={saving}
             disabled={saving || !canSave}
           >

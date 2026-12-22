@@ -300,12 +300,12 @@ describe("pending mirror: lines editable", () => {
     },
   );
 
-  it("any other code keeps our own words", async () => {
+  it("any other code is told once, by the app-wide toast", async () => {
     previewMutate.mockImplementation((_d, o) => o.onError(refusal("SOMETHING_ELSE")));
     renderWithProviders(<EditInvoicePage />);
     await setQty("4");
     await press("Save changes");
-    expect(toast.mock.calls.at(-1)![0].description).not.toMatch(/server says/i);
+    expect(toast).not.toHaveBeenCalled(); // the page adds nothing to the app's own message
     expect(isIssuedEditLocalRefusal(refusal("SOMETHING_ELSE"))).toBe(false);
   });
 });

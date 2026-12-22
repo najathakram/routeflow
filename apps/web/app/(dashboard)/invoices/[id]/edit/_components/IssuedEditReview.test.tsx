@@ -44,7 +44,7 @@ describe("IssuedEditReview figures (IF-2.13)", () => {
   it("shows each label once and the Tax row only when the tax moves", () => {
     show(preview());
     const dl = screen.getByTestId("issued-edit-review").querySelector("dl")!.textContent!;
-    expect(dl).toMatch(/Tax0\.00 → 10\.00/);
+    expect(dl).toMatch(/Tax\$0\.00 → \$10\.00/);
     expect(dl).not.toMatch(/Paid\s*Paid|New balance\s*New balance/);
   });
   it("no Tax row when taxDifference is 0", () => {
@@ -201,7 +201,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(radios[0]).toBeChecked();
     expect(screen.getByRole("group", { name: "Gum" })).toBeInTheDocument();
     expect(screen.getByText("2 pieces go back on the shelf")).toBeInTheDocument();
-    expect(screen.getByText("100.00 → 70.00")).toBeInTheDocument();
+    expect(screen.getByText("$100.00 → $70.00")).toBeInTheDocument();
     await userEvent.setup().click(saveButton());
     expect(onSave).toHaveBeenCalledWith(undefined, [{ orderItemId: "oi-1", answer: "CAME_BACK" }]);
     expect(post).not.toHaveBeenCalled();
@@ -221,7 +221,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     const onSave = saleShow(salePreview(twoCuts()));
     const user = userEvent.setup();
     await user.click(radio(1, NOT_BACK));
-    expect(await screen.findByText("100.00 → 75.00")).toBeInTheDocument();
+    expect(await screen.findByText("$100.00 → $75.00")).toBeInTheDocument();
     const lines = [
       { orderItemId: "oi-1", answer: "CAME_BACK" },
       { orderItemId: "oi-2", answer: "KEPT" },
@@ -248,9 +248,9 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     saleShow(salePreview());
     const user = userEvent.setup();
     await user.click(radio(0, NOT_BACK));
-    expect(screen.getByText("100.00 → 80.00")).toBeInTheDocument();
+    expect(screen.getByText("$100.00 → $80.00")).toBeInTheDocument();
     await user.click(radio(0, BACK));
-    expect(screen.getByText("100.00 → 70.00")).toBeInTheDocument();
+    expect(screen.getByText("$100.00 → $70.00")).toBeInTheDocument();
     expect(post).not.toHaveBeenCalled();
   });
   it("offline says so, with Try again and Save off", async () => {
@@ -283,7 +283,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
   it.each([
-    ["Stock goes out.", [{ productId: "p", pieces: -1 }], []],
+    ["Stock goes out: 1 piece.", [{ productId: "p", pieces: -1 }], []],
     ["Stock doesn't change.", [], []],
     ["The pieces go back on the shelf.", [{ productId: "p", pieces: 2 }], []],
   ])("with no cut line the stock sentence is: %s", (words, stock) => {
@@ -298,7 +298,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
   });
   it("with lines on screen, stock going out is still said", () => {
     saleShow(salePreview(saleEdit({}, { stock: [{ productId: "q", pieces: -1 }] })));
-    expect(screen.getByText("Stock goes out.")).toBeInTheDocument();
+    expect(screen.getByText("Stock goes out: 1 piece.")).toBeInTheDocument();
   });
   it("an old reply doesn't win", async () => {
     let release: (v: unknown) => void = () => {};
@@ -309,10 +309,10 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     await user.click(radio(0, NOT_BACK));
     await user.click(radio(0, BACK));
     await user.click(radio(1, NOT_BACK));
-    expect(await screen.findByText("100.00 → 61.00")).toBeInTheDocument();
+    expect(await screen.findByText("$100.00 → $61.00")).toBeInTheDocument();
     release(checked({ totalAfter: 99 }));
     await new Promise((r) => setTimeout(r, 0));
-    expect(screen.getByText("100.00 → 61.00")).toBeInTheDocument();
+    expect(screen.getByText("$100.00 → $61.00")).toBeInTheDocument();
   });
   it("a failed check says so, keeps the answer, and Try again asks again", async () => {
     post.mockRejectedValueOnce(new Error("offline"));
@@ -320,7 +320,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     const user = userEvent.setup();
     await user.click(radio(0, NOT_BACK));
     await user.click(await screen.findByRole("button", { name: /try again/i }));
-    expect(await screen.findByText("100.00 → 75.00")).toBeInTheDocument();
+    expect(await screen.findByText("$100.00 → $75.00")).toBeInTheDocument();
     expect(radio(0, NOT_BACK)).toBeChecked();
     expect(post).toHaveBeenCalledTimes(2);
   });
@@ -351,7 +351,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
         byAnswer: saleEdit({}, { retryable: true, totalAfter: null }).byAnswer,
       }),
     );
-    expect(await screen.findByText("100.00 → 75.00")).toBeInTheDocument();
+    expect(await screen.findByText("$100.00 → $75.00")).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith("/invoices/inv-1/edit-preview", { items: [] });
   });
   it("answers are kept on a second review, also after the invoice moved", async () => {
@@ -523,7 +523,7 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     );
     expect(screen.getByRole("button", { name: "Give credit memo" })).toBeInTheDocument();
   });
-  const EITHER = `A credit memo or return already covers this line, ${UP} To take more back, use Give credit on the invoice.`;
+  const EITHER = `A credit memo or return already covers this line, ${UP} To take more back, give a credit memo.`;
   it.each([
     [
       20,
@@ -749,7 +749,87 @@ describe("IssuedEditReview wouldRefuse (W-1757)", () => {
         onBack={jest.fn()}
       />,
     );
-    expect(screen.getByRole("button", { name: /save at 130\.00/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /save at \$130\.00/i })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("W-2602 the review's words", () => {
+  const one = (extra: Record<string, unknown> = {}) => ({
+    route: "in_place",
+    wouldRefuse: null,
+    retryable: false,
+    statusAfter: "SENT",
+    totalAfter: 66.5,
+    subtotalAfter: 66.5,
+    taxAfter: 0,
+    taxDifference: 0,
+    balanceAfter: 66.5,
+    stock: [{ productId: "p-box", pieces: -15 }],
+    ...extra,
+  });
+  const cut = {
+    orderItemId: "oi-1",
+    description: "Cola",
+    delivered: 27,
+    qtyBefore: 27,
+    qtyAfter: 12,
+  };
+  const sale = (kept = {}, came = kept, cuts = [cut]) =>
+    preview({
+      totalBefore: 50,
+      totalAfter: 66.5,
+      paid: 0,
+      creditedBefore: 0,
+      wouldRefuse: null,
+      saleEdit: { shippedCuts: cuts, byAnswer: { KEPT: one(kept), CAME_BACK: one(came) } },
+    });
+  const sold = [{ orderItemId: "oi-1", productId: "p-box", unitsPerBox: 12, boxes: 2 }];
+  const open = (p: any, props: Record<string, unknown> = {}) =>
+    renderWithProviders(
+      <IssuedEditReview
+        preview={p}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        soldAs={sold}
+        {...props}
+      />,
+    );
+
+  it("says money with its sign, boxes as sold, and how much stock goes out", () => {
+    open(sale());
+    const text = screen.getByTestId("issued-edit-review").textContent!;
+    expect(text).toContain("$50.00 → $66.50");
+    expect(text).toContain("2 boxes + 3 pcs delivered, on the invoice 2 boxes + 3 pcs → 1 box");
+    expect(screen.getByText("Stock goes out: 1 box + 3 pcs.")).toBeInTheDocument();
+  });
+
+  it("hands the stock rows it saved on to the page", async () => {
+    const onStock = jest.fn();
+    open(sale({}, {}, []), { onStock });
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(onStock).toHaveBeenCalledWith([{ productId: "p-box", pieces: -15 }]);
+  });
+
+  it("asks no shelf question while neither answer can be saved", () => {
+    const no = { route: "through_order", totalAfter: null, wouldRefuse: "INSUFFICIENT_STOCK" };
+    open(sale(no));
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("enough stock");
+  });
+
+  it("calls money that is all credit 'Credit used'", () => {
+    open(preview({ paid: 5, balanceAfter: 25 }), {
+      creditMemo: {
+        customer: { id: "c1", businessName: "Acme" },
+        invoice: { id: "inv-1", invoiceNumber: "INV-x", orderId: null, status: "PARTIAL" },
+        nonCashPaid: 5,
+      },
+    });
+    const dl = screen.getByTestId("issued-edit-review").querySelector("dl")!.textContent!;
+    expect(dl).toContain("Credit used$5.00");
+    expect(dl).not.toMatch(/Paid/);
   });
 });

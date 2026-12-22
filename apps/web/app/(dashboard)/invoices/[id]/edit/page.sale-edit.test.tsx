@@ -596,7 +596,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "Orange juice is already lowered to 1, and what went back on the shelf is already chosen.",
+        "Orange juice is already lowered to 1 Case, and what went back on the shelf is already chosen.",
       ),
     ).toBeInTheDocument();
   });
@@ -655,6 +655,31 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     expect(
       await screen.findByText(
         "Orange juice is already taken off, and what went back on the shelf is already chosen.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("a line with nothing shipped, taken off twice, says it is already taken off", async () => {
+    const gum = {
+      id: "li-2",
+      orderItemId: "oi-2",
+      productId: "p-2",
+      description: "Gum",
+      qty: 4,
+      unitPrice: 1,
+    };
+    mockInvoice = invoice({ items: [caseLine, gum] });
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
+    updateMutate.mockImplementation((_d, o) => o.onError(stale()));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole("button", { name: "Remove line" })[0]!);
+    await review();
+    mockFresh = invoice({ updatedAt: "2026-12-02T00:00:00.000Z", items: [gum] });
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText(
+        "Orange juice is already taken off. Check the new total, then save again.",
       ),
     ).toBeInTheDocument();
   });
