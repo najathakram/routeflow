@@ -239,6 +239,10 @@ export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number]
 export interface VoidSaleRequest {
   reason?: string;
   shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+  /** W-2588: each confirmed payment becomes customer credit in the same save. */
+  takeBack?: boolean;
+  /** The invoice's updatedAt as shown; required with `takeBack`. */
+  expectedUpdatedAt?: string;
 }
 
 /** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */

@@ -24,6 +24,15 @@ import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { IdempotencyService } from "../../common/idempotency.service";
 import { InvoiceSaleVoider } from "./void-sale";
+import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
+import { lowerPaymentAmountInTx, recorderOf } from "../payment-row-writer";
+import { paymentAuditActor } from "../payment-audit";
+import { createAdvanceInTx } from "../../customers/advance-balance-write";
+import {
+  cancelBlockers,
+  lockOrderForCancel,
+  readInvoicesWithPaymentsInTx,
+} from "../../orders/order-cancel-impact";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
@@ -48,6 +57,9 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     await h.prisma.stockMovement.deleteMany(w);
     await h.prisma.deliveryMutation.deleteMany(w);
     await h.prisma.invoicePayment.deleteMany(w);
+    await h.prisma.advancePayment.deleteMany(w);
+    await h.prisma.returnItem.deleteMany(w);
+    await h.prisma.return.deleteMany(w);
     await h.prisma.invoiceItem.deleteMany(w);
     await h.prisma.invoice.deleteMany(w);
     await h.prisma.orderRevision.deleteMany(w);
@@ -92,6 +104,9 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       paid?: number;
       siblings?: boolean;
       writtenOff?: boolean;
+      priceA?: number; // A's unit price (default 5)
+      pays?: Array<{ amount: number; method?: string; status?: string }>; // extra payment rows
+      walkIn?: boolean;
     } = {},
   ) {
     const { prisma } = h;
@@ -114,7 +129,13 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     const buyer = await user("c", "CUSTOMER");
     const admin = await user("a", "TENANT_ADMIN");
     const customer = await prisma.customer.create({
-      data: { userId: buyer, businessName: "Acme Retail", contactName: "Tester", tenantId },
+      data: {
+        userId: buyer,
+        businessName: "Acme Retail",
+        contactName: "Tester",
+        tenantId,
+        ...(opts.walkIn ? { isWalkIn: true } : {}),
+      },
     });
     const product = (tag: string, price: number) =>
       prisma.product.create({
@@ -126,11 +147,11 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           tenantId,
         },
       });
-    const pA = await product("A", 5);
+    const pA = await product("A", opts.priceA ?? 5);
     const pB = await product("B", 4);
     const shipped = opts.shipped !== false;
     const lines = [
-      { product: pA, qty: 10, price: 5 },
+      { product: pA, qty: 10, price: opts.priceA ?? 5 },
       ...(opts.withB || opts.siblings ? [{ product: pB, qty: 5, price: 4 }] : []),
     ];
     const total = lines.reduce((s, l) => s + l.qty * l.price, 0);
@@ -222,6 +243,16 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
           status: "PAID",
         } as any,
       });
+    for (const p of opts.pays ?? [])
+      await prisma.invoicePayment.create({
+        data: {
+          tenantId,
+          invoiceId: invoice.id,
+          amount: p.amount.toFixed(2),
+          method: p.method ?? "CASH",
+          status: p.status ?? "PAID",
+        } as any,
+      });
     const principal = {
       sub: admin,
       username: `a-${slug}`,
@@ -242,6 +273,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       pB,
       principal,
       baseline,
+      customerId: customer.id,
     };
   }
   type Seeded = Awaited<ReturnType<typeof seed>>;
@@ -462,6 +494,328 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     await run(s, dto, "key-" + RUN); // wrong value: 409 INVOICE_VOID_SALE_NOT_A_SALE
     expect(emitted).toHaveBeenCalledTimes(1);
     expect(await voidedRows(s)).toHaveLength(1);
+  }, 90_000);
+
+  it("PROVE FIRST: each payment row at 0.00 with its credit, then the cancel's own payment check", async () => {
+    const s = await seed({ shipped: false, paid: 50 });
+    const row = await h.prisma.invoicePayment.findFirstOrThrow({
+      where: { invoiceId: s.invoice.id },
+    });
+    const out: Record<string, unknown> = {};
+    const ctx = { user: s.principal, tenantId: s.tenantId, timeZone: null };
+    await h.tenantCtx.run(s.tenantId, () =>
+      h.prisma.tenantTransaction(async (tx: any) => {
+        try {
+          await moveInvoiceExcessToCreditInTx(tx, ctx, {
+            invoiceId: s.invoice.id,
+            rowId: row.id,
+            excess: 50,
+            body: {},
+          });
+          out.helperWhole = "ok";
+        } catch (e: any) {
+          out.helperWhole = e.getResponse?.()?.code ?? e.message;
+        }
+        try {
+          await lowerPaymentAmountInTx(tx, s.tenantId, paymentAuditActor(s.principal), row, 0);
+          out.lowerToZero = "ok";
+        } catch (e: any) {
+          out.lowerToZero = e.message.slice(0, 60);
+        }
+        await tx.invoicePayment.update({ where: { id: row.id }, data: { amount: 0 } });
+        await createAdvanceInTx(
+          tx,
+          {
+            customerId: s.invoice.customerId,
+            amount: 50,
+            balance: 50,
+            method: "CASH",
+            sourcePaymentId: row.id,
+          },
+          recorderOf(s.principal, "STAFF"),
+          { refs: [{ type: "InvoicePayment", id: row.id }] },
+        );
+        const locked = await readInvoicesWithPaymentsInTx(tx, [s.invoice.id]);
+        out.payments = locked[0].payments.map((p) => `${p.method} ${String(p.amount)} ${p.status}`);
+        out.blockers = cancelBlockers(locked);
+        try {
+          await lockOrderForCancel(tx, s.order.id);
+          out.cancelCheck = "passes";
+        } catch (e: any) {
+          out.cancelCheck = e.message;
+        }
+      }),
+    );
+    out.voidSale = await refusal(run(s, {}));
+    out.state = await stateOf(s);
+    out.onHand = await onHand(s.pA.id);
+    expect(out).toEqual({
+      // the existing helper takes only the part above the invoice total (excess-to-credit.ts:143)...
+      helperWhole: "ORDER_INVOICES_NEED_REVIEW",
+      // ...and its door never lowers a row to 0.00 (payment-row-writer.ts:184, pinned in payment-row-writer.spec.ts)
+      lowerToZero: expect.stringContaining("PAYMENT_LOWER_REFUSED"),
+      payments: ["CASH 0 PAID"],
+      blockers: [], // a 0.00 row is no external money: the cancel's own check passes
+      cancelCheck: "passes",
+      voidSale: "NO_REFUSAL",
+      state: { invoice: "VOID", order: "CANCELLED" },
+      onHand: 100,
+    });
+  }, 90_000);
+
+  // ── W-2588 M3: take back a whole paid sale in one save (`takeBack`, decision 2026-12-22) ──
+  const token = async (s: Seeded) =>
+    (
+      await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } })
+    ).updatedAt.toISOString();
+  const takeBack = async (s: Seeded, answer: "KEPT" | "CAME_BACK" | null = "CAME_BACK") => ({
+    takeBack: true,
+    expectedUpdatedAt: await token(s),
+    ...(answer ? { shippedLines: [{ orderItemId: s.lineA.id, answer }] } : {}),
+  });
+  const credits = async (s: Seeded) =>
+    (
+      await h.prisma.advancePayment.findMany({
+        where: { tenantId: s.tenantId },
+        orderBy: { amount: "desc" },
+      })
+    ).map((a) => ({
+      amount: Number(a.amount),
+      balance: Number(a.balance),
+      from: a.sourcePaymentId,
+    }));
+  const payRows = async (s: Seeded) =>
+    (
+      await h.prisma.invoicePayment.findMany({
+        where: { invoiceId: s.invoice.id },
+        orderBy: { id: "asc" },
+      })
+    ).map((r) => ({ id: r.id, amount: Number(r.amount), method: r.method, status: r.status }));
+  /** Every row this take-back can write, counted: a refusal must leave all of them as they were. */
+  const footprint = async (s: Seeded) => ({
+    ...(await stateOf(s)),
+    pays: await payRows(s),
+    credits: await credits(s),
+    stock: (await newRows(s)).length,
+    audit: await h.prisma.auditLog.count({ where: { tenantId: s.tenantId } }),
+  });
+  const TAKE_BACK_REFUSED = { status: 409, code: "INVOICE_VOID_SALE_TAKE_BACK_REFUSED" };
+
+  it("W-2588 paid 100.00 in full: one save makes 100.00 of credit naming the payment, the shelf is back, the invoice void", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    const [pay] = await payRows(s);
+    await run(s, await takeBack(s));
+    expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+    expect(await payRows(s)).toEqual([{ ...pay, amount: 0 }]);
+    expect(await credits(s)).toEqual([{ amount: 100, balance: 100, from: pay.id }]);
+    expect(await onHand(s.pA.id)).toBe(100);
+  }, 90_000);
+
+  it("W-2588 paid 60 + 40: two credits, each naming its own payment", async () => {
+    const s = await seed({ priceA: 10, paid: 60, pays: [{ amount: 40, method: "CHECK" }] });
+    const rows = await payRows(s);
+    await run(s, await takeBack(s, "KEPT"));
+    const byAmount = (a: number) => rows.find((r) => r.amount === a)!.id;
+    expect(await credits(s)).toEqual([
+      { amount: 60, balance: 60, from: byAmount(60) },
+      { amount: 40, balance: 40, from: byAmount(40) },
+    ]);
+    expect((await payRows(s)).map((r) => r.amount)).toEqual([0, 0]);
+    expect(await onHand(s.pA.id)).toBe(90); // KEPT: the goods stay with the customer
+  }, 90_000);
+
+  it("W-2588 unpaid and part-paid: unpaid makes no credit; part-paid makes credit of what was paid", async () => {
+    const unpaid = await seed({ priceA: 10 });
+    await run(unpaid, await takeBack(unpaid));
+    expect(await credits(unpaid)).toEqual([]);
+    expect(await stateOf(unpaid)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+    const part = await seed({ priceA: 10, paid: 30 });
+    await run(part, await takeBack(part));
+    expect((await credits(part)).map((c) => c.amount)).toEqual([30]);
+  }, 90_000);
+
+  it("W-2588 a failure after the first write writes nothing at all", async () => {
+    const s = await seed({ priceA: 10, paid: 60, pays: [{ amount: 40 }] });
+    const before = await footprint(s);
+    jest
+      .spyOn(h.orders, "cancelOrderInTx")
+      .mockRejectedValueOnce(new Error("forced after the credits"));
+    const out = await refusal(run(s, await takeBack(s)));
+    jest.restoreAllMocks();
+    expect(out).toEqual({ status: undefined, code: undefined });
+    expect(await footprint(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2588 the same request twice: one void, one credit; the second is the void's own clean refusal", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    const dto = await takeBack(s);
+    await run(s, dto);
+    expect(await refusal(run(s, dto))).toEqual({
+      status: 409,
+      code: "INVOICE_VOID_SALE_NOT_A_SALE",
+    });
+    expect(await credits(s)).toHaveLength(1);
+    expect(await voidedRows(s)).toHaveLength(1);
+  }, 90_000);
+
+  it("W-2588 a stale token (someone changed the invoice meanwhile): 409 INVOICE_STALE, nothing written", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    const dto = await takeBack(s);
+    await h.prisma.invoice.update({
+      where: { id: s.invoice.id },
+      data: { notes: "edited meanwhile" },
+    });
+    const before = await footprint(s);
+    expect(await refusal(run(s, dto))).toEqual({ status: 409, code: "INVOICE_STALE" });
+    expect(await footprint(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2588 refused in words, nothing written: a walk-in, a check not yet cleared", async () => {
+    for (const s of [
+      await seed({ priceA: 10, paid: 100, walkIn: true }),
+      await seed({ priceA: 10, pays: [{ amount: 100, method: "CHECK", status: "PENDING" }] }),
+    ]) {
+      const before = await footprint(s);
+      expect(await refusal(run(s, await takeBack(s)))).toEqual(TAKE_BACK_REFUSED);
+      expect(await footprint(s)).toEqual(before);
+    }
+  }, 90_000);
+
+  const memo = (s: Seeded, used: number) =>
+    h.prisma.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        invoiceId: s.invoice.id,
+        creditNoteNumber: `CM-W2588-${RUN}-${s.tenantId.slice(0, 6)}`,
+        amount: 20,
+        amountUsed: used,
+        status: used > 0 ? "APPLIED" : "ISSUED",
+        reason: "OTHER",
+      } as any,
+    });
+
+  it("W-2588 a credit memo on this sale already used: refused in words, nothing written", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    await memo(s, 20);
+    const before = await footprint(s);
+    expect(await refusal(run(s, await takeBack(s)))).toEqual(TAKE_BACK_REFUSED);
+    expect(await footprint(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2588 an unused credit memo on this sale: the void does what it does today (the memo is voided), credit is the payment", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    const cn = await memo(s, 0);
+    await run(s, await takeBack(s));
+    expect((await h.prisma.creditNote.findUniqueOrThrow({ where: { id: cn.id } })).status).toBe(
+      "VOID",
+    );
+    expect((await credits(s)).map((c) => c.amount)).toEqual([100]);
+  }, 90_000);
+
+  it("W-2588 own credit applied to the sale is handed back once, as the void does; only the cash becomes new credit", async () => {
+    const s = await seed({ priceA: 10, paid: 70 });
+    const adv = await h.prisma.advancePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        amount: 30,
+        balance: 0,
+        method: "CASH",
+      } as any,
+    });
+    await h.prisma.invoicePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        amount: "30.00",
+        method: "ADVANCE",
+        status: "PAID",
+        advancePaymentId: adv.id,
+      } as any,
+    });
+    await run(s, await takeBack(s));
+    const all = await credits(s);
+    expect(all.find((c) => c.from === null)).toMatchObject({ amount: 30, balance: 30 }); // handed back by the void
+    expect(all.filter((c) => c.from !== null).map((c) => c.amount)).toEqual([70]);
+  }, 90_000);
+
+  it("W-2588 kept in an earlier edit stays kept: qty 8 of 10 delivered, came back credits 8 (on hand 98)", async () => {
+    const s = await seed({ cutTo: 8 });
+    await run(s, await takeBack(s));
+    expect(await newRows(s)).toEqual([{ p: s.pA.id, type: "SALE", q: 8 }]);
+    expect(await onHand(s.pA.id)).toBe(98);
+  }, 90_000);
+
+  const returnOf = (s: Seeded, status: string) =>
+    h.prisma.return.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.order.id,
+        customerId: s.customerId,
+        reason: "DAMAGED",
+        status,
+        refundMethod: "EXTERNAL_REFUND",
+        items: { create: [{ tenantId: s.tenantId, productId: s.pA.id, qty: 2 }] },
+      } as any,
+    });
+
+  it("W-2588 goods already back on a received return: refused in words (how many, which product), nothing written; marking the line Kept then goes through", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    await returnOf(s, "RECEIVED");
+    const before = await footprint(s);
+    let message = "";
+    await run(s, await takeBack(s)).catch((e: any) => {
+      expect(e.getResponse().code).toBe("INVOICE_VOID_SALE_TAKE_BACK_REFUSED");
+      message = e.getResponse().message;
+    });
+    expect(message).toContain(`2 of ${s.pA.name} already came back on a return`);
+    expect(message).toContain("Mark that line Kept");
+    expect(await footprint(s)).toEqual(before);
+    await run(s, await takeBack(s, "KEPT")); // the sentence's next step
+    expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+    expect((await credits(s)).map((c) => c.amount)).toEqual([100]);
+  }, 90_000);
+
+  it("W-2588 a return only requested (not yet received) gives way: the take-back goes through", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    await returnOf(s, "PENDING");
+    await run(s, await takeBack(s));
+    expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+    expect(await onHand(s.pA.id)).toBe(100);
+  }, 90_000);
+
+  it("W-2588 a check that bounces after the take-back removes its credit once (balance 0, never twice)", async () => {
+    const s = await seed({ priceA: 10, pays: [{ amount: 100, method: "CHECK" }] });
+    const [pay] = await payRows(s);
+    await h.prisma.invoicePayment.update({
+      where: { id: pay.id },
+      data: { checkStatus: "DEPOSITED" } as any,
+    });
+    await run(s, await takeBack(s));
+    const bounce = () =>
+      h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.setCheckStatus(
+          s.invoice.id,
+          pay.id,
+          { status: "BOUNCED" } as any,
+          s.principal as any,
+        ),
+      );
+    const first = await refusal(bounce());
+    const second = await refusal(bounce());
+    const [credit] = await h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
+    expect({
+      first,
+      second,
+      balance: Number(credit.balance),
+      reversed: credit.reference ?? "",
+    }).toMatchObject({
+      first: "NO_REFUSAL",
+      balance: 0,
+      reversed: expect.stringContaining(":REVERSED"),
+    });
+    expect(second).not.toBe("NO_REFUSAL");
   }, 90_000);
 
   it("FIX6c an emit that throws after the commit never turns the void into an error", async () => {
