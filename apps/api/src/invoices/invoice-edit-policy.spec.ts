@@ -5,6 +5,7 @@ import {
   EDITABLE_ISSUED_STATUSES,
   INVOICE_EDIT_REFUSAL_MESSAGES,
   creditRefusalOf,
+  creditByLineOf,
   cutsOf,
   invoiceEditDecision,
   wasReopenedAfterDelivery,
@@ -640,6 +641,22 @@ describe("REG-B1626: a staff edit never lowers a credited line", () => {
       { money: true, lineChanges, cuts: cutsOf(stored, lineChanges) },
     );
     expect(d.blocked).toMatchObject({ reason: "CREDIT" });
+  });
+
+  it("a boxed line is compared in pieces: 2 x 12 with 6 pieces back can't drop to 23", async () => {
+    const line = { id: "l1", qty: 24, boxes: 2, pieces: 0, unitsPerBox: 12, subtotal: 240 };
+    const db = {
+      creditNote: { findMany: async () => [] },
+      returnItem: { findMany: async () => [{ sourceInvoiceItemId: "l1", qty: 6 }] },
+      invoiceItem: { findMany: async () => [line] },
+    };
+    const held = await creditByLineOf(db, "inv-1", ["l1"]);
+    expect(held.creditByLine?.l1.qty).toBe(6);
+    const cut = cutsOf([line], { l1: { qty: 23, subtotal: 230 } });
+    expect(creditRefusalOf(held, { money: true, lineChanges: cut }, true)).toEqual({
+      lineId: "l1",
+      by: "lowered",
+    });
   });
 
   it("the judge's two floors: a staff cut refuses, a delivery keeps the credited quantity", () => {
