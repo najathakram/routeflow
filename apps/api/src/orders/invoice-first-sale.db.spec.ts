@@ -751,4 +751,32 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     const [plainInvoice] = await plainTenant.invoicesOf(plainOrder.id);
     expect(plainInvoice.notes).toBe(`Order #${plainOrder.orderNumber}`);
   }, 120_000);
+
+  it("(15) W-2627: under deposit-collect-at-order a saved draft stays a DRAFT, tells nobody and keeps the typed note", async () => {
+    const t = await seed();
+    await h.prisma.customer.update({
+      where: { id: t.customerId },
+      data: { defaultDepositPercent: "30.00" },
+    });
+    const invoices = h.orders.invoicesService as any;
+    jest
+      .spyOn(invoices.systemConfig, "get")
+      .mockImplementation(async (key: unknown) =>
+        key === "invoice.depositCollectAtOrder" ? "true" : null,
+      );
+    const send = jest.spyOn(invoices, "send");
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key, { notes: "Leave at the back door" });
+    const [order] = await t.orders(key);
+    const [draft] = await t.invoicesOf(order.id);
+    expect(draft.status).toBe("DRAFT"); // master: SENT
+    expect(send).not.toHaveBeenCalled();
+    expect(Number(draft.depositPercent)).toBe(30);
+    expect(draft.notes).toBe("Leave at the back door"); // master: null
+    expect(await t.moves()).toHaveLength(0);
+
+    await t.finalize(key);
+    const [issued] = await t.invoicesOf(order.id);
+    expect(issued).toMatchObject({ id: draft.id, status: "SENT", notes: "Leave at the back door" });
+  }, 120_000);
 });

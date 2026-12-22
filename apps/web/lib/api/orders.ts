@@ -435,6 +435,8 @@ export interface CreateSaleDto extends RestrictionAck {
   orderDate?: string;
   /** Only when deliveredNow=false: send (issue) the draft invoice now instead of leaving it a draft. */
   send?: boolean;
+  /** W-2627: an invoice-first draft. No stock moves and nothing is sent; refused with a delivery today or before. */
+  asDraft?: boolean;
   /** Due date (YYYY-MM-DD) for the created invoice. Omit to fall back to the tenant's default terms. */
   dueDate?: string;
   /** Long-form Terms & Conditions text for the created invoice. Omit to fall back to the tenant default. */

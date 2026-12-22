@@ -47,7 +47,7 @@ jest.mock("@/lib/tenant-features", () => ({
   useTenantFeatures: () => ({ fetchStatus: "idle", isFetching: false, ...features }),
 }));
 type Perms = { isLoading: boolean; data?: unknown };
-const ALLOWED = { isLoading: false, data: { groups: ["PRICING", "ORDERS", "FINANCE"] } };
+const ALLOWED = { isLoading: false, data: { groups: ["PRICING", "ORDERS", "COUNTER", "FINANCE"] } };
 let perms: Perms = ALLOWED;
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
