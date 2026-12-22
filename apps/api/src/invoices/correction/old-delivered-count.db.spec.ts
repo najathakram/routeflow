@@ -301,7 +301,7 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
       where: { orderId: s.order.id },
       orderBy: { position: "asc" },
     });
-    const shelf = [];
+    const shelf: number[] = [];
     for (const id of s.products)
       shelf.push(
         Number((await h.prisma.product.findUniqueOrThrow({ where: { id } })).currentStock),
@@ -546,7 +546,7 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
   // --- who is not touched -------------------------------------------------------------------------------------------------
 
   it("an operator gets the same answer on an uncounted line as on a counted one", async () => {
-    const answers = [];
+    const answers: unknown[] = [];
     for (const line of [{ ...TEN, count: 10 }, TEN]) {
       const s = await seed([line]);
       const r = await refusal(save(s, { 0: { qty: 8 } }, { 0: "CAME_BACK" }, "OPERATOR"));
