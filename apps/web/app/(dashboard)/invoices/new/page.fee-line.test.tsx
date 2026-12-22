@@ -292,6 +292,15 @@ describe("W-2606: Add a charge on the sale form", () => {
     expect(total()).toBe("$35.00");
   });
 
+  it("a tax-exempt customer pays no tax on the fee form either", async () => {
+    mockCustomer = { id: "cust-1", businessName: "Acme Co", isTaxExempt: true };
+    const user = await openSale();
+    await addCharge(user, "Delivery", "15");
+    await user.click(button("Change"));
+    await user.click(await screen.findByRole("button", { name: /^fee or correction/i }));
+    expect(total()).toBe("$15.00");
+  });
+
   it("a restored draft keeps the mark", async () => {
     seed([
       { ...typed, productId: "p-1", description: "Widget" },

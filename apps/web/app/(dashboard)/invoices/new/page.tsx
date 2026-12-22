@@ -884,6 +884,7 @@ export default function NewInvoicePage() {
         discount: footerWire.discountAmount ?? 0,
         shipping: footerWire.shippingFee ?? 0,
         taxRate,
+        isTaxExempt: customer?.isTaxExempt === true,
         discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
       });
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.

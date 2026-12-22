@@ -94,6 +94,8 @@ export interface InvoiceDraftSnapshot {
     businessName: string;
     pricingTier?: number;
     defaultPaymentTerms?: string;
+    /** Never stored: read live on a restore. */
+    isTaxExempt?: boolean;
   } | null;
   reference: string;
   subject: string;
