@@ -4,7 +4,7 @@ import * as React from "react";
 import { Button } from "@routeflow/ui/web";
 import { RefundCreditSheet } from "@/components/refunds/RefundCreditSheet";
 import { useCustomerAdvancePayments, type AdvancePayment } from "@/lib/api/customers";
-import { useMayRefundMoney } from "@/lib/api/refunds";
+import { useMayRefundMoney, useRefundSheetState } from "@/lib/api/refunds";
 import { creditBackSources, readCreditBack, type CreditBackMemo } from "@/lib/credit-back";
 import { fmt } from "@/lib/formatting";
 
@@ -45,20 +45,20 @@ export function CreditBackButton({ invoice }: { invoice: Invoice }) {
 function GiveBack({ invoice, memo }: { invoice: Invoice; memo: CreditBackMemo }) {
   const advances = useFreshAdvances(memo.customerId);
   // The sheet keeps the row it opened on: a reload under it never swaps or unmounts it.
-  const [picked, setPicked] = React.useState<AdvancePayment | null>(null);
+  const [picked, openSheet, closeSheet] = useRefundSheetState<AdvancePayment>();
   const paymentIds = (invoice.payments ?? []).map((p) => p.id);
   const next = creditBackSources(advances ?? [], paymentIds, memo)[0];
   return (
     <>
       {next && (
-        <Button className="mt-2 h-11 w-full sm:w-auto" onClick={() => setPicked(next)}>
+        <Button className="mt-2 h-11 w-full sm:w-auto" onClick={() => openSheet(next)}>
           Give back {fmt(Number(next.balance))}
         </Button>
       )}
       {picked && (
         <RefundCreditSheet
           open
-          onClose={() => setPicked(null)}
+          onClose={closeSheet}
           source={{
             sourceKind: "ADVANCE",
             sourceId: picked.id,

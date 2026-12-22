@@ -1,4 +1,5 @@
 import * as React from "react";
+import userEvent from "@testing-library/user-event";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
 import { CreditBackButton } from "./CreditBackButton";
@@ -86,6 +87,18 @@ describe("CreditBackButton (W-2603)", () => {
       amount: 30,
       tender: "CASH",
     });
+  });
+
+  it.each(["Cancel", "Escape"])("%s hands focus back to the Give back button", async (how) => {
+    remember();
+    show();
+    const user = userEvent.setup();
+    const button = await give("$30.00");
+    await user.click(button);
+    if (how === "Escape") await user.keyboard("{Escape}");
+    else await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(button).toHaveFocus());
   });
 
   it("shows two payments' sources one after the other", async () => {
