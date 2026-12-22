@@ -1230,6 +1230,10 @@ const REVISIONS: Record<string, RevisionRow> = {
     "order cancel: line status; deliveredQty / kept columns only on the void-sale path (cameBackLines / keptLines)",
     "moves lines TO cancelled with the order; a cancelled order takes no edit, and reopenOrder (BUMPS) is the only way back",
   ),
+  "orders/order-cancel-tx.ts::clearChargeDelivered": statusOnly(
+    "void sale: a charge line's deliveredQty only",
+    "runs inside cancelOrderInTx on an order moving to cancelled; reopenOrder (BUMPS) is the only way back",
+  ),
   "orders/delivered-stamp.ts::stampDeliveredInFull": statusOnly(
     "delivery evidence (deliveredQty), not the sale",
   ),

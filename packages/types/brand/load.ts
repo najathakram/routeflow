@@ -206,6 +206,9 @@ export function siteView(brand: Brand): SiteBrand {
 export interface Palette {
   /** `--brand-<key>` -> hex value. Keys are lower-case words joined by hyphens. */
   readonly color: Readonly<Record<string, string>>;
+  /** The marketing site's own values for some of those colours (owner 12-21: bluer blues on the
+   *  site only). Every key must be a `color` key; the app, emails and sign-in pages never read it. */
+  readonly site?: Readonly<Record<string, string>>;
 }
 
 const PALETTE_KEY = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -227,7 +230,27 @@ export function validatePalette(raw: unknown): Palette {
     }
     out[key] = value;
   }
-  return Object.freeze({ color: Object.freeze(out) });
+  const site = (raw as { site?: unknown }).site;
+  if (site === undefined) return Object.freeze({ color: Object.freeze(out) });
+  if (site === null || typeof site !== "object" || Array.isArray(site)) {
+    throw new Error('palette.json: "site" must be an object of colour -> hex');
+  }
+  const siteOut: Record<string, string> = {};
+  for (const [key, value] of Object.entries(site as Record<string, unknown>)) {
+    if (!(key in out) || typeof value !== "string" || !PALETTE_VALUE.test(value)) {
+      throw new Error(
+        `palette.json: bad site colour "${key}" (a colour the palette has and a hex value)`,
+      );
+    }
+    siteOut[key] = value;
+  }
+  return Object.freeze({ color: Object.freeze(out), site: Object.freeze(siteOut) });
+}
+
+/** The marketing site's palette: the `site` layer laid over the colours, key by key, in file order.
+ *  A palette with no layer is its own site palette. */
+export function sitePalette(palette: Palette): Palette {
+  return Object.freeze({ color: Object.freeze({ ...palette.color, ...palette.site }) });
 }
 
 let cachedPalette: Palette | undefined;
@@ -236,6 +259,11 @@ let cachedPalette: Palette | undefined;
 export function loadPalette(): Palette {
   cachedPalette ??= validatePalette(paletteJson);
   return cachedPalette;
+}
+
+/** The site's palette (the ready-made pages and the React marketing pages). Mockable. */
+export function loadSitePalette(): Palette {
+  return sitePalette(loadPalette());
 }
 
 /** The palette as the one `:root{--brand-<key>:<value>;...}` block. Data driven: a new palette needs
