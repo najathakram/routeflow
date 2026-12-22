@@ -164,6 +164,9 @@ const CODE_COPY: Record<string, string> = {
   DUPLICATE_LINE_ID: "A line appears twice. Refresh the page and try again.",
   // Row 531: a buyer cart whose quantity and box split disagree; nothing was saved.
   QTY_SPLIT_MISMATCH: BUYER_QTY_SPLIT_MISMATCH_COPY,
+  // W-2529: a send refused while a price change waits for review.
+  [API_ERROR_CODES.ORDER_REVIEW_REQUIRED]:
+    "This order has a price change to review. Open the order, review it, then try again.",
   // B692: a partial delivery needs per-line quantities; a delivered order with none recorded is not cancelled blind.
   ORDER_PD_NEEDS_QUANTITIES: "Record what was delivered for each line first.",
   // Row 590 (SA-978a): an office DELIVERED on an order whose run stop has not completed; nothing was written.
@@ -265,6 +268,9 @@ const CODE_COPY: Record<string, string> = {
     "Email isn't set up for this workspace yet. Connect it under Settings → Email, then try again.",
   EMAIL_SEND_FAILED:
     "The email couldn't be sent. Check your email settings under Settings → Email, then try again.",
+  // W-2528: shared by the invoice and estimate send, so the copy names neither.
+  EMAIL_SEND_THROTTLED:
+    "Too many email tries for this one just now. Wait 15 minutes, then send it again.",
   [API_ERROR_CODES.INVALID_LINE_SPLIT]:
     "That line split isn't valid. Check the quantities and try again.",
   [API_ERROR_CODES.SOURCE_LINE_AMBIGUOUS]:
@@ -624,6 +630,10 @@ const ACTIONABLE_REFUSALS: Record<string, string> = {
   "This purchase order is already cancelled.": "This purchase order is already cancelled.",
   "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.":
     "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
+  // W-2529: the send refusals on a voided invoice (api invoice-send-guard.ts; send-refusal-toast-copy.test.ts reads it).
+  "The invoice was voided while its email was being sent — the customer received the email; nothing was marked sent":
+    "This invoice was voided while its email was going out. The customer received it, but it wasn't marked sent.",
+  "Cannot send a voided invoice": "This invoice is voided, so it can't be sent.",
 };
 /** W-1477 S2b: cancel refuses a PO with a live supplier bill and names the bill (a bill number, never free text). */
 const PO_CANCEL_LIVE_BILL =

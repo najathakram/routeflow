@@ -606,6 +606,7 @@ export interface UpdateInvoiceTermsDto {
 export function useUpdateInvoiceTerms() {
   const qc = useQueryClient();
   return useMutation<Invoice, Error, { id: string } & UpdateInvoiceTermsDto>({
+    meta: { localErrorToast: true }, // its one caller words the error
     mutationFn: ({ id, ...dto }) =>
       apiClient.patch(`/invoices/${id}/terms`, dto).then((r) => r.data),
     // B76: a new due date can move the status (OVERDUE <-> SENT), and the order card shows both.
