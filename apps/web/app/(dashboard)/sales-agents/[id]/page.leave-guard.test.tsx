@@ -1,4 +1,5 @@
 import * as React from "react";
+import Link from "next/link";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
@@ -72,6 +73,8 @@ function renderPage() {
   return renderWithProviders(
     <AppRouterContext.Provider value={appRouter as never}>
       <RecordKitProvider>
+        {/* stands in for the header's back link (W-2538) */}
+        <Link href="/sales-agents">Sales agents</Link>
         <SalesAgentDetailPage />
       </RecordKitProvider>
     </AppRouterContext.Provider>,

@@ -1,5 +1,6 @@
 import * as React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { renderWithProviders } from "@/test-utils/render";
 import { CustomerSearch } from "./CustomerSearch";
 
 // Mock the network boundary: the list endpoint answers per status, as the server does.
@@ -26,7 +27,7 @@ describe("W-1908: the invoice customer search", () => {
   afterEach(() => jest.useRealTimers());
 
   it("an inactive account is not offered and the empty state says why", () => {
-    render(<CustomerSearch value={null} onSelect={jest.fn()} />);
+    renderWithProviders(<CustomerSearch value={null} onSelect={jest.fn()} />);
     fireEvent.change(screen.getByPlaceholderText(/search customers/i), {
       target: { value: "acme" },
     });
@@ -41,7 +42,7 @@ describe("W-1908: the invoice customer search", () => {
 
   it("shows no empty text while the inactive count is still loading", () => {
     mockInactive = { data: undefined };
-    render(<CustomerSearch value={null} onSelect={jest.fn()} />);
+    renderWithProviders(<CustomerSearch value={null} onSelect={jest.fn()} />);
     fireEvent.change(screen.getByPlaceholderText(/search customers/i), {
       target: { value: "acme" },
     });
@@ -52,7 +53,7 @@ describe("W-1908: the invoice customer search", () => {
   });
 
   it('scope="all" asks for every customer (no status) and says nothing about inactive', () => {
-    render(<CustomerSearch value={null} onSelect={jest.fn()} scope="all" />);
+    renderWithProviders(<CustomerSearch value={null} onSelect={jest.fn()} scope="all" />);
     fireEvent.change(screen.getByPlaceholderText(/search customers/i), {
       target: { value: "acme" },
     });

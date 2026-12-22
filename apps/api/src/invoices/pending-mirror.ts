@@ -1,6 +1,6 @@
 /**
- * The ONE server answer to "is this invoice a pending order mirror" (locked: it follows its order and
- * can be neither sent nor hand-edited). Web and mobile read the `pendingMirror` flag the invoice
+ * The ONE server answer to "is this invoice a pending order mirror" (locked: it follows its order, cannot
+ * be sent, and takes only header-only hand edits). Web and mobile read the `pendingMirror` flag the invoice
  * detail puts on the wire instead of re-deriving it from the order status, because neither client can
  * see the tenant's fulfilment mode.
  *

@@ -51,7 +51,7 @@ describe("CommandPalette pages come from the menu (UXG-R8 T4, T5)", () => {
   it("T4: a LITE business (no plan flags) is not offered Reports, Analytics or Estimates", () => {
     open(navFor({ plan: { flags: [], resolved: true, failed: false } }));
     const rows = rowsUnder("palette.jumpTo");
-    for (const gone of ["Reports", "Analytics", "Estimates", "Credit notes", "Suppliers"])
+    for (const gone of ["Reports", "Analytics", "Estimates", "Credit memos", "Suppliers"])
       expect(rows).not.toContain(gone);
     expect(rows).toContain("Invoices");
   });

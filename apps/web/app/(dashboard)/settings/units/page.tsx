@@ -1,8 +1,7 @@
 "use client";
 
 import * as React from "react";
-import NextLink from "next/link";
-import { ArrowLeft, ChevronDown, ChevronRight, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus } from "lucide-react";
 import { Button, Modal, Skeleton, useToast } from "@routeflow/ui/web";
 import { unitNameKey } from "@routeflow/types";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -251,12 +250,6 @@ function UnitsScreen() {
 
   return (
     <div className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 lg:mx-0">
-      <NextLink
-        href="/settings"
-        className="mb-4 inline-flex min-h-[32px] items-center gap-1.5 text-sm font-medium text-navy/60 transition-colors hover:text-brand-600"
-      >
-        <ArrowLeft className="h-4 w-4" /> All settings
-      </NextLink>
       <h2 className="text-2xl font-bold text-navy">Units</h2>
       <p className="mb-5 mt-1 text-sm text-navy/70">
         The names you sell and stock by, like Case, Box or Bottle. Product pickers will use this

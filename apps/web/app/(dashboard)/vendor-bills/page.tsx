@@ -64,13 +64,14 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
+import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
-import { sellableFlat, sellableOnly } from "@/lib/product-search-groups";
+import { sellableFlat } from "@/lib/product-search-groups";
 import {
   useExpenses,
   useExpenseCategories,
@@ -98,6 +99,7 @@ import {
 } from "@/lib/tenant-timezone";
 import { billBalance, dueThisWeek, isOverdue } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
+import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -294,31 +296,22 @@ function CreateBillModal({
     lineItemsRef.current = lineItems;
   }, [lineItems]);
 
+  // W-2561: near matches of a scanned code: a choice (`picked`), never added by themselves
+  const [scanMatches, setScanMatches] = React.useState<ProductOption[]>([]);
+
   const handleBillScan = React.useCallback(
-    async (code: string) => {
-      if (!code.trim()) return;
-      let product: ProductOption | null = null;
-      // 1. barcode endpoint
-      try {
-        const res = await apiClient.get(`/products/barcode/${encodeURIComponent(code.trim())}`);
-        if (res.data?.id) product = res.data as ProductOption;
-      } catch {
-        /* not found */
-      }
-      // 2. search by SKU
+    async (code: string, picked?: ProductOption) => {
+      if (!code.trim() && !picked) return;
+      setScanMatches([]);
+      let product = picked;
+      let miss = "";
       if (!product) {
-        try {
-          const res = await apiClient.get("/products", {
-            params: { search: code.trim(), limit: 5, isActive: true },
-          });
-          const results: ProductOption[] = sellableOnly<ProductOption>(res.data?.data ?? []);
-          product = results.find((p) => p.sku === code.trim()) ?? results[0] ?? null;
-        } catch {
-          /* ignore */
-        }
+        const found = await resolveBillScan(code);
+        ({ product, miss } = found);
+        setScanMatches(found.matches ?? []);
       }
       if (!product) {
-        toast({ title: `Item not found: ${code.trim()}`, variant: "error" });
+        toast({ title: miss, variant: "error" });
         setScanInput("");
         scheduleScannerRefocus(scanInputRef, 50);
         return;
@@ -331,7 +324,11 @@ function CreateBillModal({
           ),
         );
       } else {
-        const newItem: LineItemRow = { productId: product.id, description: product.name, ...fresh };
+        const newItem: LineItemRow = {
+          productId: product.id,
+          description: displayProductName(product),
+          ...fresh,
+        };
         setLineItems((prev) => {
           // Replace a single empty item if present
           if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
@@ -363,6 +360,7 @@ function CreateBillModal({
       setNotes("");
       setSupplierInvoiceNumber("");
       setLineItems([emptyLineItem()]);
+      setScanMatches([]);
       setErrors({});
       setDuplicate(null);
       setPoRefusal(null);
@@ -665,6 +663,21 @@ function CreateBillModal({
               className="flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
             />
           </div>
+          {scanMatches.length > 0 && (
+            <DidYouMeanPicker
+              matches={scanMatches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
+              onConfirm={(m) =>
+                handleBillScan(
+                  "",
+                  scanMatches.find((p) => p.id === m.id),
+                )
+              }
+              onCancel={() => {
+                setScanMatches([]);
+                scheduleScannerRefocus(scanInputRef, 50);
+              }}
+            />
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Supplier</label>

@@ -611,17 +611,40 @@ export async function sendFieldsFor(
 }
 
 /**
- * The refusal behind `sendLocked`: an order-linked DRAFT that mirrors an un-delivered order cannot be sent or edited
- * (400). `allowPreDelivery` is the narrow WP-D1 escape hatch for the deposit-collect-at-order issuance only.
+ * W-2537 PR-B1: the keys a pending mirror takes. An allow list, so a new PATCH field keeps the lock until it is added
+ * here. The issue date is NOT one: the regulated SALE row is written at creation, so moving it would split the invoice
+ * from that row, across a filed month.
+ */
+const HEADER_ONLY_KEYS: ReadonlySet<string> = new Set([
+  "notes",
+  "terms",
+  "referenceNumber",
+  "subject",
+  "dueDate",
+  "paymentTermsLabel",
+  "expectedUpdatedAt", // the stale-save token, never a column
+]);
+
+/** Header-only when every PRESENT key is allowed (L-435: undefined is absent; a null or `[]` is present). */
+export function isHeaderOnlyEdit(dto: object): boolean {
+  return Object.entries(dto).every(([k, v]) => v === undefined || HEADER_ONLY_KEYS.has(k));
+}
+
+/**
+ * The refusal behind `sendLocked`: an order-linked DRAFT that mirrors an un-delivered order cannot be sent, and takes
+ * only a header-only edit (400 otherwise). `allowPreDelivery` is the narrow WP-D1 escape hatch for the deposit-collect-at-order issuance only.
  */
 export async function assertOrderInvoiceUnlockedFor(
   prisma: PrismaLike,
   featureConfig: any,
   inv: { orderId: string | null; status: InvoiceStatus; deliveryBatchId: string | null },
-  opts?: { allowPreDelivery?: boolean },
+  opts?: { allowPreDelivery?: boolean; headerOnly?: boolean },
 ): Promise<void> {
   if (!inv.orderId || inv.status !== InvoiceStatus.DRAFT || inv.deliveryBatchId != null) return;
   if (opts?.allowPreDelivery) return;
+  // W-2537 PR-B1: a header-only save (`isHeaderOnlyEdit`) never touches the order's lines or stock, so a
+  // pending mirror takes it. Only update() passes this; send() and every line save keep the refusal.
+  if (opts?.headerOnly) return;
   const order = await prisma.forTenant().order.findFirst({
     where: { id: inv.orderId },
     select: { status: true, orderNumber: true, fulfillPath: true },

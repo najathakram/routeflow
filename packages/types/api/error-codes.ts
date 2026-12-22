@@ -683,6 +683,8 @@ export const API_ERROR_CODES = {
   FEATURE_KEY_UNKNOWN: "FEATURE_KEY_UNKNOWN",
   FEATURE_NOT_OVERRIDABLE: "FEATURE_NOT_OVERRIDABLE",
   FEATURE_MODE_REQUIRES: "FEATURE_MODE_REQUIRES",
+  // W-2545 R1: a new save of a choice whose registry row says it is not ready.
+  FEATURE_NOT_READY: "FEATURE_NOT_READY",
   FEATURE_REQUIRES_UNMET: "FEATURE_REQUIRES_UNMET",
   // W-1954 A1c: a free grant of a feature the plan lacks needs an end choice (a date, or null for no end).
   END_DATE_REQUIRED: "END_DATE_REQUIRED",
@@ -1487,6 +1489,8 @@ export const API_ERROR_CODES = {
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
   SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
+  /** 409 from POST /recurring-invoices/:id/run (W-2594): the `nextRunAt` sent is no longer the period due (billed, or the schedule changed). Nothing was claimed or written; the body names the current `nextRunAt`. */
+  RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

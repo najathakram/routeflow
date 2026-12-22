@@ -12,6 +12,7 @@ import {
 } from "../invoices/payment-predicates";
 import { settledDateFilter } from "../invoices/settled-date-filter";
 import { loadAvailableCredit } from "../customers/available-credit";
+import { tenderWords } from "../customers/account-statement-pdf-model";
 
 /** Strict "YYYY-MM" — anything else is a 400 before any query runs. */
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -184,9 +185,9 @@ export class StatementService {
       ...paymentRows.map((p) => ({
         date: (collectedDateOf(p) as Date).toISOString(),
         type: "PAYMENT" as const,
-        description: `Payment — ${p.method}${p.reference ? ` (${p.reference})` : ""} on #${
-          p.invoice.invoiceNumber
-        }`,
+        description: `Payment — ${tenderWords(p.method)}${
+          p.reference ? ` (${p.reference})` : ""
+        } on #${p.invoice.invoiceNumber}`,
         reference: p.invoice.invoiceNumber,
         amount: roundMoney(-Number(p.amount)),
       })),

@@ -9,12 +9,12 @@ const OPTIONS: { value: InvoiceStartMode; label: string; desc: string }[] = [
   {
     value: "chooser",
     label: "Ask each time",
-    desc: "New invoice asks whether to bill an order, make a new sale, or add another charge.",
+    desc: "You choose each time: Bill an order, New invoice, or Fee or correction.",
   },
   {
     value: "sale",
     label: "Start with a sale",
-    desc: "New invoice opens on the sale form. Billing an order or another charge is one tap away.",
+    desc: "Opens straight on the New invoice form. The other choices are one tap away.",
   },
 ];
 

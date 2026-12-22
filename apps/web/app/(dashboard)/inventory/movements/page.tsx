@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { MovementsExportButton } from "./_components/MovementsExportButton";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Badge, Button, ScrollShadow, cn, badgeStatusLabel } from "@routeflow/ui/web";
 import type { MovementType } from "@routeflow/types";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -120,14 +120,6 @@ export default function MovementsPage() {
 
   return (
     <div className="space-y-5 p-6">
-      <Link
-        href="/inventory"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Inventory
-      </Link>
-
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-2xl font-bold text-navy">Stock Movements</h2>
         <div className="flex items-center gap-3">

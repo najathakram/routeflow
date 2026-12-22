@@ -111,6 +111,7 @@
 - `apps/web/lib/edit-reverts-sent.ts`: `EDIT_REVERTS_SENT_TITLE`, `EDIT_REVERTS_SENT_CONFIRM`, `editRevertsSentCopy(numbers)`
 - `apps/web/lib/email-change-copy.ts`: `EMAIL_CHANGE_PENDING_COPY`, `EMAIL_CHANGE_SENT_COPY`, `EMAIL_CHANGE_REFUSAL_COPY`, `emailEditRefusalCopy(error)`, `emailChangeRefusalCopy(code)`
 - `apps/web/lib/email-receipt.ts`: `RECEIPT_EMAIL_COPY`, `isValidReceiptEmail(raw)`, `receiptEmailPrefill(customer)`, `type ReceiptEmailFailure`, `isFinalReceiptEmailPhase(phase)`, `receiptEmailFailureOf(err)`
+- `apps/web/lib/entry-from.ts`: `useTrackEntry()`, `useCameFrom()`
 - `apps/web/lib/estimate-tax-basis.ts`: `{estimateTaxBasisNotice, EstimateTaxBasis} from @routeflow/types/estimate-tax-basis`
 - `apps/web/lib/export.ts`: `downloadCsvBlob(filename, blob)`, `csvFilename(prefix, from?, to?)`, `downloadCsv(filename, headers, rows)`, `csvDate(d?)`
 - `apps/web/lib/family-conflicts.ts`: `type FamilyField`, `interface FamilyCellConflict`, `type FamilyConflicts`, `familyCellKey(row, field)`, `getFamilyConflicts(err)`
@@ -176,6 +177,7 @@
 - `apps/web/lib/mutation-error-toast.ts`: `HANDLED_CODES`, `handleMutationError(error, mutation, toast, router, readOnlyState?)`
 - `apps/web/lib/natural-date.ts`: `type DayOrder`, `interface NaturalDateOptions`, `parseNaturalDate(input, today, opts)`, `dayLabel(day, today)`, `weekdayShort(day)`, `relativeDaysLabel(day, today)`, `longDay(day)`, `monthYearLabel(key)`, `fullDayName(day)`, `looksLikeScanCode(text)`
 - `apps/web/lib/nav-shortcuts.ts`: `isEditableElement(el)`, `interface NavShortcutDeps`, `createNavShortcutHandler(deps)`
+- `apps/web/lib/new-client-id.ts`: `newClientId()`
 - `apps/web/lib/open-invoice-status.ts`: `OPEN_INVOICE_STATUS_LIST`, `isOpenInvoiceStatus(status)`
 - `apps/web/lib/order-builder-totals.ts`: `interface OrderBuilderLine`, `interface OrderBuilderTotalsContext`, `interface OrderBuilderTotals`, `orderBuilderTotals(lines, ctx)`
 - `apps/web/lib/order-cancel-copy.ts`: `cancelToastCopy(err)`, `cancelErrorToastProps(err, open)`
@@ -190,6 +192,7 @@
 - `apps/web/lib/order-preview-totals.ts`: `interface OrderPreviewTotalsSource`, `interface OrderPreviewRow`, `orderPreviewTotalsRows(o)`
 - `apps/web/lib/order-status-label.ts`: `{FULFILMENT_METHODS}`, `orderStatusText(status, method, normal)`
 - `apps/web/lib/order-tax-label.ts`: `orderTaxLabel(order, invoices, configuredPercent)`
+- `apps/web/lib/page-parent.ts`: `type PageParent`, `declaredParentNow()`, `usePageParent(parent)`, `useDeclaredParent()`
 - `apps/web/lib/page-title-context.tsx`: `PageTitleProvider({…})`, `usePageTitle()`, `PageTitleHeading()`
 - `apps/web/lib/parse-products-csv.ts`: `UNCLOSED_QUOTE_PRICE`, `splitCsvChecked(text)`, `splitCsv(text)`, `parseProductsCsv(text)`
 - `apps/web/lib/password-policy.ts`: `interface PasswordRule`, `PASSWORD_RULES`, `missingRules(password)`, `missingMessage(missing)`, `newPasswordSchema`, `PASSWORD_ERROR_FALLBACK`, `passwordErrorMessage(err, newPassword?, fallback)`
@@ -254,6 +257,7 @@
 - `apps/web/lib/restriction-rule-form.ts`: `interface RuleFormValues`, `emptyRuleForm`, `REASON_MAX`, `dayToIso(day)`, `dayEndToIso(day)`, `ruleSettingsSchema`, `ruleFormSchema`, `toCreateRequest(v)`, `ruleToFormValues(rule)`, `toEditRequest(v, original, note?)`
 - `apps/web/lib/restriction-rules.ts`: `stateName(code)`, `STATUS_FILTERS`, `STATUS_BADGE`, `ruleTarget(r)`, `jurisdictionText(r)`, `surfaceText(s)`, `ADMIN_ONLY_CHANGE_HINT`, `ADMIN_ONLY_FEDERAL_NOTE`, `ADMIN_ONLY_LIFT_HINT`, `liftState(role, rule)`, `lastDayInForce(effectiveTo)`, `windowText(r)`, `emptyText(filter)`, `ruleSentence(r)`
 - `apps/web/lib/return-error-text.ts`: `createReturnErrorText(err)`, `isCreateReturnRefusal(err)`
+- `apps/web/lib/return-labels.ts`: `REASON_LABELS`, `resolutionLabel(ret)`
 - `apps/web/lib/return-line-qty.ts`: `interface ReturnLineQtyInput`, `returnLineQtyText(line)`, `interface ReturnLineSnapshot`, `type LineCountMode`, `lineCountMode(line)`, `lineUnitWords(line)`, `interface LineCountInput`, `lineCountFields(line, v)`, `lineCountProblem(line, v)`, `orderedItemQtyText(line)`, `returnedItemQtyText(item)`
 - `apps/web/lib/role-choice.ts`: `CHOOSE_ROLE_PATH`, `drives(user)`, `shouldAskRole(user, alsoBuyer, explicitRedirect)`, `postSignInDestination(user, alsoBuyer, explicitRedirect, landing)`, `rememberRoleStepLanding(landing)`, `roleStepLanding(fallback)`, `readAlsoBuyer(user)`, `BUYER_LOGIN_PATH`, `stashBuyerLoginEmail(email)`, `takeBuyerLoginEmail()`
 - `apps/web/lib/rule-chooser.ts`: `RESTRICT_MAX`, `UNDO_ADD_REASON`, `ALREADY_IN_RULE`, `RESTRICT_SAVE_FAILED`, `RESTRICT_UNDO_FAILED`, `RESTRICT_TOO_MANY`, `OFF_PAGE_HINT`, `OFF_PAGE_HINT_ID`, `isRuleAdmin(role)`, `ruleHref(id)`, `productsText(n)`, `subjectText(n)`, `coverageText(summary?)`, `coverageCount(summary?)`, `ruleLine(r)`, `ruleLabel(r)`, `previewText(r)`, `chooserTitle(mode, n)`, `confirmTitle(mode, n, label)`, `confirmButton(mode, n)`, `addedTitle(added, alreadyIn, total)`, `removedTitle(removed)`, `needsATargetText(label)`

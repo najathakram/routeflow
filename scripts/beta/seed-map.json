@@ -24,6 +24,11 @@
     "search": "E2E Fixture Cafe One",
     "field": "businessName"
   },
+  "customer.returns": {
+    "path": "/customers",
+    "search": "E2E Fixture Returns Customer",
+    "field": "businessName"
+  },
   "product.fixture": {
     "path": "/products",
     "search": "E2E-FIX-001",

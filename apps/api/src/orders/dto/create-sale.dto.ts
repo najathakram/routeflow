@@ -98,6 +98,10 @@ export class CreateSaleDto extends RestrictionAckDto {
   // R-2543: only a label termDays reads (IsPaymentTerm: a preset or a custom Net N); the web posts a preset or `netLabel`.
   @IsOptional() @IsPaymentTerm() paymentTermsLabel?: string;
 
+  /** Reference / PO and Subject for the invoice(s): same names and validators as CreateInvoiceDto (W-2540 PR-E1a). */
+  @IsOptional() @IsString() referenceNumber?: string;
+  @IsOptional() @IsString() subject?: string;
+
   /** Credit notes to apply to this order's invoice(s). undefined = leave untouched;
    *  [] = remove all; otherwise the FULL desired set (server diffs). */
   @IsOptional()

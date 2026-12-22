@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import NextLink from "next/link";
 import { useParams } from "next/navigation";
 import { useQueries } from "@tanstack/react-query";
 import { API_ERROR_CODES } from "@routeflow/types";
@@ -97,7 +96,6 @@ export default function RuleDetailPage() {
     const status = (first.error as { response?: { status?: number } } | null)?.response?.status;
     return (
       <div className="mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
-        <BackLink />
         <Card className="space-y-3 p-4" role="alert">
           <h1 className="font-medium text-danger">
             {status === 404
@@ -206,7 +204,6 @@ export default function RuleDetailPage() {
   // pb-24 below sm: the Undo toast sits over the last controls, which must scroll clear of it.
   return (
     <div className="mx-auto max-w-4xl space-y-5 p-4 pb-24 sm:p-6">
-      <BackLink />
       <ReadOnlyHint />
 
       <Card className="space-y-3 p-4">
@@ -445,17 +442,6 @@ export default function RuleDetailPage() {
         <LiftRuleDialog rule={lifting ? rule : null} onClose={() => setLifting(false)} />
       )}
     </div>
-  );
-}
-
-function BackLink() {
-  return (
-    <NextLink
-      href={LIST_HREF}
-      className="inline-flex min-h-11 items-center text-sm font-medium text-navy/70 hover:text-navy sm:min-h-0"
-    >
-      &larr; Portal limits &amp; rules
-    </NextLink>
   );
 }
 
