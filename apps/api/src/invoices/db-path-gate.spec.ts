@@ -24,6 +24,7 @@ const TX_FILES = [
   "apps/api/src/invoices/correction/mirror-door.ts", // W-2592: the draft restated in the order edit's tx
   "apps/api/src/invoices/correction/sale-header-edit.ts", // W-2580: a sale invoice's own details, saved without a line change
   "apps/api/src/invoices/correction/testing/invoice-led-db-harness.ts",
+  "apps/api/src/invoices/correction/take-back-payments.ts", // W-2588: the take-back's money step, on void-sale's tx
   "apps/api/src/invoices/correction/void-sale.ts", // IF-1S.5: the void sale joins the cancel and invoice void in one tenantTransaction
   "apps/api/src/invoices/delivered-reconcile.ts",
   "apps/api/src/invoices/delivery-payment-writer.ts",
