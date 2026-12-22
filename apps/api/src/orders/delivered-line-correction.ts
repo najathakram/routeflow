@@ -39,6 +39,7 @@ import {
   type DeliveredLockEntry,
   type DeliveredLockLine,
 } from "./delivered-line-lock";
+import { stampAddedCharges } from "./delivered-stamp";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { backToPending, restateMirrorInTx } from "../invoices/correction/mirror-door";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
@@ -533,6 +534,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     },
     async applyCorrections(tx, modes, held) {
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
+      if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);
       const corrected = await applyLineCorrections(tx, i, modes, held);
       if (untouchedOld.length === 0) return corrected;
       // at the figure they already book: the settle moves nothing and the stamp leaves the line without a count (W-2598)

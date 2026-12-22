@@ -115,6 +115,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason: "writes deliveredQty on lines with no delivery evidence",
   },
+  "orders/delivered-stamp.ts::stampAddedCharges": {
+    kind: "not-a-lock-column",
+    reason: "writes deliveredQty on the product-less lines the same sale edit just added",
+  },
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": {
     kind: "not-a-lock-column",
     reason: "resets deliveredQty to 0 only",

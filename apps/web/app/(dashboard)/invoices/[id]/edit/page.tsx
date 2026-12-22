@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, Search, Loader2 } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Loader2 } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { creditMovedWords } from "@/lib/credit-moved-words";
 import { useOrder } from "@/lib/api/orders";
@@ -30,6 +30,9 @@ import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
 import { DOOR_LINK } from "./_components/RefusalNotice";
 import { useStartCarry } from "./_components/useStartCarry";
+import { ChargeNameField } from "./_components/ChargeNameField";
+import { isCharge, saleLineMessage } from "../../new/_components/use-sale-submit";
+import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { AdvanceIds } from "../_components/CreditBackButton";
 import { useMayRefundMoney } from "@/lib/api/refunds";
 import { rememberSavedCredit } from "@/lib/credit-back";
@@ -159,6 +162,7 @@ function ProductSearchInput({
   pricingFailed = false,
   keepWording = false,
   fixedText = false,
+  charge = false,
 }: {
   value: string;
   onChange: (
@@ -186,6 +190,8 @@ function ProductSearchInput({
   keepWording?: boolean;
   /** W-2583: a unit line keeps its product and unit: text only, no search or scan. */
   fixedText?: boolean;
+  /** W-2653: a new charge: a typed name, no product search. */
+  charge?: boolean;
 }) {
   const [query, setQuery] = React.useState(value);
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
@@ -220,6 +226,7 @@ function ProductSearchInput({
   }, []);
 
   if (fixedText) return <p className="py-2 text-sm text-navy">{value}</p>;
+  if (charge) return <ChargeNameField value={value} onChange={(name) => onChange(name)} />;
 
   return (
     <div ref={ref} className="relative flex items-center gap-1">
@@ -570,6 +577,7 @@ export default function EditInvoicePage() {
   const memoHold = React.useRef<MemoHold>({});
   const [stale, setStale] = React.useState(false);
   const saleEdit = !!invoice && isSentSale(invoice);
+  const priceEditAllowed = usePriceEditAllowed();
   // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
   const pendingDraft = !!invoice && mirrorState(invoice).mirror;
   // on a pending draft this page words a bare 400 itself; no answer keeps the app-wide toast
@@ -828,8 +836,8 @@ export default function EditInvoicePage() {
     setItems((prev) => prev.filter((it) => it.key !== key));
   }
 
-  function addItem() {
-    setItems((prev) => [...prev, createEmptyItem()]);
+  function addItem(extra?: Partial<LineItemState>) {
+    setItems((prev) => [...prev, { ...createEmptyItem(), ...extra }]);
   }
 
   // ── Payment Terms → Due Date recompute (mirrors invoices/new/page.tsx) ───────
@@ -858,10 +866,19 @@ export default function EditInvoicePage() {
     if (noGoods || emptied) return false;
     if (items.length === 0) errs.items = "Add at least one line item.";
     for (const it of items) {
+      // W-2653: a new line of a sent sale with no product is a charge, or refused in New invoice's words. A blank row is
+      // sent too, so it reads as a typed one.
+      const unlisted =
+        saleEdit && !it.id && !it.productId
+          ? saleLineMessage(isCharge(it) ? it : { ...it, description: "-" }, priceEditAllowed)
+          : null;
+      if (unlisted) {
+        errs.items = unlisted;
+        break;
+      }
       if (!it.description.trim()) {
-        errs.items = saleEdit
-          ? "Pick a product from the list for every line. A sent sale can't take a free-text line."
-          : mirrorEdit
+        errs.items =
+          saleEdit || mirrorEdit
             ? "Pick a product from the list for every line."
             : "All line items must have a description.";
         break;
@@ -961,7 +978,8 @@ export default function EditInvoicePage() {
             !stale &&
             leave.asks() === asked &&
             ["DELIVERED", "PARTIALLY_DELIVERED"].includes(invoice.order?.status ?? "") &&
-            // A charge taken off or lowered in quantity is money the server's shipped cuts never name.
+            // W-2653: a charge added, taken off or lowered in quantity is money the server's shipped cuts never name.
+            items.every((i) => i.id || i.productId) &&
             opened.current?.lines.every(
               (l) => l.productId || items.some((i) => i.id === l.id && i.qty >= l.qty),
             ) &&
@@ -1604,7 +1622,12 @@ export default function EditInvoicePage() {
                     <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
                       <ProductSearchInput
                         keepWording={orderLines}
-                        fixedText={!!item.unitLabel || (orderLines && isNsfLine(item))}
+                        charge={item.charge}
+                        fixedText={
+                          !!item.unitLabel ||
+                          (orderLines && isNsfLine(item)) ||
+                          (saleEdit && !!item.id && !item.productId) // W-2653: a stored charge keeps its name
+                        }
                         value={item.description}
                         tierPriceFor={tierPriceFor}
                         pricingPending={tierPricingPending}
@@ -1852,13 +1875,25 @@ export default function EditInvoicePage() {
                   />
                 )}
 
-                <button
-                  onClick={addItem}
-                  className="mt-2 flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add line item
-                </button>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <button
+                    onClick={() => addItem()}
+                    className="flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors max-md:min-h-11"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add line item
+                  </button>
+                  {saleEdit && priceEditAllowed && (
+                    <button
+                      type="button"
+                      onClick={() => addItem({ charge: true })}
+                      className="flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy transition-colors max-md:min-h-11"
+                    >
+                      <Pencil className="h-4 w-4" />
+                      Add a charge
+                    </button>
+                  )}
+                </div>
               </fieldset>
             </div>
           </Card>

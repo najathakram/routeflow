@@ -12,6 +12,7 @@ interface Line {
   qty: number;
   unitPrice: number;
   notes?: string;
+  taxRate?: number;
 }
 interface State<L> {
   header: Record<string, string>;
@@ -112,11 +113,23 @@ export function rebaseInvoiceEdit<L extends Line>(
     if (!b) {
       // Added here: if our unanswered save stored it, take that row's id, or the next save bills it twice.
       // After an answered refusal nothing of ours was stored, so a same-product line there is theirs: keep both.
-      const i = added.findIndex((l) => unanswered && m.productId && l.productId === m.productId);
+      // A charge has no product (W-2653): its name is what tells it apart.
+      const i = added.findIndex(
+        (l) =>
+          unanswered &&
+          (m.productId
+            ? l.productId === m.productId
+            : // the server stores a charge's name trimmed
+              !l.productId &&
+              !!m.description?.trim() &&
+              l.description?.trim() === m.description.trim()),
+      );
       if (i < 0) return [m];
       const [stored] = added.splice(i, 1);
       if (differs(stored, m, "qty")) clash.push(m.description ?? "a line"); // someone set another count
-      return [{ ...m, id: stored.id, orderItemId: stored.orderItemId, notes: stored.notes }];
+      // and the stored rate: a form row added here holds 0, which a taxed sale refuses on every later save
+      const { id, orderItemId, notes, taxRate } = stored;
+      return [{ ...m, id, orderItemId, notes, ...(taxRate != null ? { taxRate } : {}) }];
     }
     const theirs = fresh.lines.find((l) => keyOf(l) === keyOf(b));
     const typed = Object.fromEntries(
