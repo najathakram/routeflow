@@ -547,6 +547,19 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     expect(await state(kept)).toMatchObject({ rows: [], shelf: [90], counts: [10] });
   }, 90_000);
 
+  it("void after a line was taken off as kept: came back has nothing left to return, so its 10 stay kept", async () => {
+    const s = await seed([TEN, TEN]);
+    await save(s, { 0: null }, { 0: "KEPT" });
+    await voidIt(s, { 0: "CAME_BACK", 1: "KEPT" });
+    expect(await state(s)).toMatchObject({ rows: [], shelf: [90, 90], counts: [10, 10] }); // was [0, 10]
+    // the same line alone on the sale. No save makes it today (ORDER_EDIT_EMPTIES_INVOICE), so the row is set by hand
+    const only = await seed([TEN]);
+    const kept = { qty: 0, subtotal: 0, deliveredQty: 10 };
+    await h.prisma.orderItem.update({ where: { id: only.ids[0] }, data: kept });
+    expect(await refusal(voidIt(only, { 0: "CAME_BACK" }))).toBe("NO_REFUSAL"); // was ORDER_DELIVERY_QUANTITIES_MISSING
+    expect(await state(only)).toMatchObject({ rows: [], shelf: [90], counts: [10] });
+  }, 90_000);
+
   // --- the order page -----------------------------------------------------------------------------------------------------
 
   it("the order page is told it may correct the line, and its came-back cut returns 2", async () => {

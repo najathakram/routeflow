@@ -286,9 +286,9 @@ export async function voidSale(
         for (const lineId of judged.shipped) {
           const line = now.lines.find((l) => l.id === lineId)!;
           const d = Number(line.deliveredQty);
-          // Pieces kept in an earlier edit (delivered above the line's qty) stay kept, paid or unpaid.
-          if (judged.cameBack.includes(lineId))
-            cameBackLines.set(lineId, Math.min(d, Number(line.qty)));
+          const back = Math.min(d, Number(line.qty));
+          // Pieces kept in an earlier edit (delivered above the line's qty) stay kept, paid or unpaid: all of them at qty 0.
+          if (judged.cameBack.includes(lineId) && back > 0) cameBackLines.set(lineId, back);
           else keptLines.set(lineId, d);
         }
         await assertNoReturnCreditMemoInTx(tx, orderId); // both paths, before the first move (nothing written yet)

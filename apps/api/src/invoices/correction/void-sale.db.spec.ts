@@ -1167,7 +1167,10 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       h.tenantCtx.run(s.tenantId, () => inline.storeCreditInstead(id, s.principal)),
     );
     await Promise.race([started, credit]);
-    const voiding = refusal(run(s, await takeBack(s, "KEPT")));
+    const voiding = run(s, await takeBack(s, "KEPT")).then(
+      () => "NO_REFUSAL",
+      (e: any) => ({ code: e.getResponse?.()?.code, message: e.message }),
+    );
     const waits = async () =>
       (
         await h.prisma.$queryRaw<
@@ -1183,7 +1186,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect({ waited, credit: await credit, voided: await voiding }).toEqual({
       waited: true,
       credit: "NO_REFUSAL",
-      voided: TAKE_BACK_REFUSED,
+      voided: { code: TAKE_BACK_REFUSED.code, message: INLINE_MEMO },
     });
     expect((await stateOf(s)).invoice).not.toBe("VOID");
     expect((await credits(s)).length).toBe(0); // the payment was not turned into credit as well
