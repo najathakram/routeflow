@@ -123,7 +123,9 @@ describeDb("e2e-seed.js W-2423 beta fixtures - real Postgres", () => {
   // T3
   it("e2e-invoiceled has the switch on and one delivered, sent, unpaid order invoice (W-2602)", async () => {
     const t = await prisma.tenant.findUniqueOrThrow({ where: { slug: "e2e-invoiceled" } });
-    expect(t).toMatchObject({ class: "TEST", status: "ACTIVE" });
+    expect(t).toMatchObject({ class: "TEST", status: "ACTIVE", plan: "PROFESSIONAL" });
+    const sub = await prisma.tenantSubscription.findUniqueOrThrow({ where: { tenantId: t.id } });
+    expect(sub.planKey).toBeNull();
     await expect(
       prisma.tenantFeatureConfig.findUniqueOrThrow({
         where: {

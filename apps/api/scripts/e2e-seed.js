@@ -1933,13 +1933,13 @@ async function ensureCarrierTenantIfLocal() {
 
 // A small standing test business: tenant, config, the two operator logins and a manual subscription. Returns its id.
 // Called only with slugs assertTestTenant approved above.
-async function ensureSmallTenant(slug, name) {
+async function ensureSmallTenant(slug, name, plan = "LITE") {
   const version = await prisma.planVersion.findFirst({
     where: { status: "PUBLISHED" },
     orderBy: { version: "desc" },
   });
   let tenant = await prisma.tenant.findUnique({ where: { slug } });
-  const want = { status: "ACTIVE", plan: "LITE", class: "TEST" };
+  const want = { status: "ACTIVE", plan, class: "TEST" };
   if (!tenant) {
     console.log(`Creating tenant "${slug}"...`);
     tenant = await prisma.tenant.create({ data: { slug, name, ...want } });
@@ -1981,8 +1981,9 @@ async function ensureSmallTenant(slug, name) {
     });
   }
   const sub = {
-    currentPlan: "LITE",
-    planKey: "LITE",
+    currentPlan: plan,
+    // Above LITE: no key of its own, so the plan resolves from the tenant's, as e2e-routeflow's does.
+    planKey: plan === "LITE" ? "LITE" : null,
     planVersionId: version?.id ?? null,
     cycle: "MONTHLY",
     externalPayment: true,
@@ -2029,7 +2030,8 @@ async function ensureInvoiceLedTenantIfLocal() {
 // W-2602: one delivered, order-linked, SENT and unpaid invoice (seed key invoice.led) with "invoice edits move stock" on.
 // ensureDeliveredOrder writes the order and invoice back to the seeded line every run.
 async function ensureInvoiceLedTenant() {
-  const tenantId = await ensureSmallTenant(LED_TENANT_SLUG, "E2E Invoice Led");
+  // The edit page reads customer prices (flag.pricing_tiers), so this one needs e2e-routeflow's plan.
+  const tenantId = await ensureSmallTenant(LED_TENANT_SLUG, "E2E Invoice Led", "PROFESSIONAL");
   const featureKey = "invoice_edit_moves_stock";
   const mode = { mode: "on", reason: "e2e-seed: W-2602 beta fixture on the approved test tenant" };
   await prisma.tenantFeatureConfig.upsert({
