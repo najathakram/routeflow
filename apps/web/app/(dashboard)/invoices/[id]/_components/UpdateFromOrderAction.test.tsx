@@ -192,3 +192,12 @@ describe("UpdateFromOrderAction (B1659 PR-C2)", () => {
     });
   });
 });
+
+it("W-2616: on an invoice-led sale the landed line names Edit, never Revert to draft", () => {
+  mockQuery = "update=from-order";
+  render(<UpdateFromOrderAction invoice={{ id: "inv-1", orderId: "o-1" }} status="SENT" sale />);
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "Use the Edit button, or ask an admin to change it.",
+  );
+  expect(screen.getByRole("status")).not.toHaveTextContent(/revert/i);
+});
