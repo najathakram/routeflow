@@ -27,7 +27,6 @@ import {
   SlidersHorizontal,
   Paperclip,
   X,
-  Clock,
   Wallet,
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
@@ -73,6 +72,7 @@ import { isStoreOnly } from "@/lib/counter-sale";
 import { canSendReminder } from "@/lib/invoice-reminder";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
 import { PackingSlipButton } from "@/components/PackingSlipButton";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -166,6 +166,7 @@ import { PendingMirrorNote } from "./_components/PendingMirrorNote";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
+import { DraftPaymentBadge } from "./DraftPaymentBadge";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { voidReasonRequiredCopy } from "@/lib/void-reason-required";
@@ -265,25 +266,6 @@ function CheckStatusBadge({ status }: { status: CheckStatus }) {
       {status === "BOUNCED" && <XCircle className="h-3 w-3" />}
       {status === "CLEARED" && <CheckCircle2 className="h-3 w-3" />}
       {meta.label}
-    </span>
-  );
-}
-
-/**
- * F03/R2 (REG-B11) — a payment recorded with `status: "DRAFT"` has NOT been
- * confirmed and is excluded from every CONFIRMED_PAYMENT sum on the server
- * (balanceDue, dashboards, PDF, email — invoices.service.ts's payment
- * predicate). Money still owed can otherwise look paid here, so the row must
- * say so instead of rendering identically to a confirmed payment.
- */
-function DraftPaymentBadge() {
-  return (
-    <span
-      className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700"
-      title="Not yet confirmed — this amount is not counted toward the balance due"
-    >
-      <Clock className="h-3 w-3" />
-      Draft — unconfirmed
     </span>
   );
 }
@@ -1895,13 +1877,17 @@ export default function InvoiceDetailPage() {
                         disabled: status !== "PAID",
                       },
                     ]),
-                {
-                  label: "Void invoice",
-                  onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
-                  danger: true,
-                  disabled: !canVoid || readOnlyGate.readOnly,
-                  hint: voidMenuHint(canVoid, status, readOnlyGate),
-                },
+                ...(voidSaleUi.noPlainVoid
+                  ? []
+                  : [
+                      {
+                        label: "Void invoice",
+                        onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
+                        danger: true,
+                        disabled: !canVoid || readOnlyGate.readOnly,
+                        hint: voidMenuHint(canVoid, status, readOnlyGate),
+                      },
+                    ]),
                 ...voidSaleUi.items.map(({ onClick, ...item }) => ({
                   ...item,
                   onSelect: afterMenuCloses(onClick),
@@ -2028,7 +2014,7 @@ export default function InvoiceDetailPage() {
                       afterRevertRef.current = after ?? null;
                       setIsRevertToDraftOpen(true);
                     }}
-                    onVoid={() => setIsVoidOpen(true)}
+                    onVoid={voidSaleUi.noPlainVoid ? undefined : () => setIsVoidOpen(true)}
                     onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
                     onUnvoid={(v) =>
@@ -2422,6 +2408,7 @@ export default function InvoiceDetailPage() {
                             {paymentSourceLabel(pmt.method, pmt.paidOnline)}
                           </span>
                           {pmt.status === "DRAFT" && <DraftPaymentBadge />}
+                          <MovedToCredit payment={pmt} />
                           {checkStatusForRow && <CheckStatusBadge status={checkStatusForRow} />}
                           {pmt.reference && (
                             <span className="text-xs text-navy/70">· {pmt.reference}</span>

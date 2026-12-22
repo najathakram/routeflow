@@ -186,6 +186,21 @@ describe("IF-2.13 editing an issued invoice", () => {
     expect(toast.mock.calls[0][0].description).not.toMatch(/part paid/i);
   });
 
+  it("W-2591: the toast says where the money went, and nothing more when none moved", async () => {
+    const saved = (moved: Record<string, unknown>) => ({
+      status: "PAID",
+      invoicesRestated: [{ invoiceId: "inv-1", totalBefore: 100, totalAfter: 30, ...moved }],
+    });
+    updateMutate.mockImplementation((_d, o) => o.onSuccess(saved({ creditCreated: 70 })));
+    await review();
+    const save = screen.getByRole("button", { name: /save changes/i });
+    await userEvent.setup().click(save);
+    expect(toast.mock.calls[0][0].description).toBe("Saved. $70.00 is now customer credit.");
+    updateMutate.mockImplementation((_d, o) => o.onSuccess(saved({})));
+    await userEvent.setup().click(save);
+    expect(toast.mock.calls[1][0].description).toBe("Saved.");
+  });
+
   it("cut below what was paid: no save, back to editing", async () => {
     await review(preview({ route: "credit_note", totalAfter: 80, excess: 20 }));
     expect(

@@ -53,7 +53,7 @@ const CREATE_RE = /invoicePayment\s*\.\s*create\b|(?<!function )\bcreatePaymentR
 const OTHER_WRITE_RE =
   /invoicePayment\s*\.\s*(?:createMany|createManyAndReturn|upsert)\b|(?:payments|invoicePayments|applications):\s*\{\s*(?:create|createMany|connectOrCreate|upsert)\b/g;
 
-type Gate = "GATED" | "GATED_BY_SOURCE" | "GATED_SKIP" | "EXEMPT";
+type Gate = "GATED" | "GATED_BY_SOURCE" | "GATED_SKIP" | "GATED_NO_MOVE" | "EXEMPT";
 interface Site {
   file: string;
   fn: string;
@@ -122,6 +122,13 @@ const SITES: Site[] = [
       "RoutesService.completeWithPayment (OPERATOR-reachable: office staff can record door cash through it, bounded to one stop completion)",
   },
   {
+    file: "invoices/own-credit.ts",
+    fn: "useOwnCreditInTx",
+    gate: "GATED_NO_MOVE",
+    why: "W-2591: a raised invoice uses the credit its own cut made; while the order has a price to review no credit moves and the rise shows as due.",
+    caller: "settleRestatedMoneyInTx (the order edit's restate, signed-in office staff only)",
+  },
+  {
     file: "invoices/standalone-payment-writer.ts",
     fn: "writeStandalonePayment",
     gate: "GATED_BY_SOURCE",
@@ -184,7 +191,13 @@ describe("the InvoicePayment write census, review-gate axis (SA-1124 PR-1b)", ()
       const here = found.filter((f) => f.file === site.file && f.fn === site.fn)[nth]!;
       const body = stripComments(here.text);
       const calls = /assertOrderReviewed\(/.test(body);
-      if (site.gate === "EXEMPT" || site.gate === "GATED_SKIP")
+      if (site.gate === "GATED_NO_MOVE")
+        // it returns before the write instead of throwing: the edit saves, the credit stays where it is
+        expect({
+          site: site.fn,
+          skips: /hasOpenReviewBlock\([^;]*\) return null;/.test(body),
+        }).toEqual({ site: site.fn, skips: true });
+      if (site.gate !== "GATED" && site.gate !== "GATED_BY_SOURCE")
         expect({ site: site.fn, throws: calls }).toEqual({ site: site.fn, throws: false });
       else expect({ site: site.fn, gate: calls }).toEqual({ site: site.fn, gate: true });
       if (site.gate === "GATED_SKIP") {

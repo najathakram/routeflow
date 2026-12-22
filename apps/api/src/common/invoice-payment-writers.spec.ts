@@ -110,6 +110,17 @@ const TABLE: Row[] = [
     ],
   },
   {
+    file: "invoices/own-credit.ts",
+    count: 1,
+    writers: [
+      {
+        where: "useOwnCreditInTx (W-2591: a raised invoice uses the credit its own cuts made)",
+        class: "non-till",
+        reason: "method is always ADVANCE, never CASH (the cash was banked with the first payment)",
+      },
+    ],
+  },
+  {
     file: "credit-notes/credit-notes.service.ts",
     count: 1,
     writers: [

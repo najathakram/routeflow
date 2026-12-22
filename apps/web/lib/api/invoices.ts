@@ -3,6 +3,7 @@ import type {
   InvoiceAccountRow,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
+  InvoiceRestated,
   InvoiceSettingsDto,
   InvoiceStatus,
   LineComponentView,
@@ -554,7 +555,8 @@ export function useUpdateInvoice({
 }: { ownsLostSave?: boolean; muted?: (err: unknown) => boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<
-    Invoice,
+    /** W-2591: a sale edit's answer also names the money it moved, as the order edit's does. */
+    Invoice & { invoicesRestated?: InvoiceRestated[] },
     Error,
     { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
         /** null clears the due date of a sent sale. */
@@ -761,7 +763,12 @@ export function useVoidSale() {
           .then((r) => r.data),
       );
     },
-    onSuccess: (_, v) => invalidateInvoiceMoney(qc, v.id),
+    onSuccess: (_, v) => {
+      invalidateInvoiceMoney(qc, v.id);
+      // the take-back and the wallet release change the customer's credit
+      qc.invalidateQueries({ queryKey: ["customers"] });
+      qc.invalidateQueries({ queryKey: ["credit-notes"] });
+    },
   });
 }
 
