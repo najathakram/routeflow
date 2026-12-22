@@ -365,11 +365,14 @@ async function readSaleEdit(
     });
 
   // every product row of a mirror is linked (`billsWholeOrder`): a loose row is a fee, which only the invoice holds
-  const loose = stored.find((r) => !r.orderItemId && !dto.items!.some((it) => it.id === r.id));
-  if (mirror && loose)
+  const sent = (r: StoredRow) => dto.items!.find((it) => it.id === r.id);
+  const fee = stored.find((r) => !r.orderItemId && !(sent(r) && sameLine(sent(r)!, r)));
+  if (mirror && fee) {
+    const [does, back] = sent(fee) ? ["change", "back as it was"] : ["come off", "back"];
     throw lineRefused(
-      `“${text(loose.description)}” isn't on the order, so it can't be taken off before the order is delivered.`,
+      `“${text(fee.description)}” was added by hand, so it can only ${does} after the goods are delivered. Put it ${back}, then save your other changes.`,
     );
+  }
 
   const lines: SaleLine[] = await db.orderItem.findMany({
     where: { orderId },

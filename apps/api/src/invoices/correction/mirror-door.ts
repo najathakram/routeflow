@@ -11,12 +11,15 @@ import { assertRevisionCurrent } from "../../orders/locked-edit-guards";
 import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
 import { billsAtShipment } from "../../orders/order-status-invoicing";
 import type { PrismaService } from "../../prisma/prisma.service";
+import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 import type { UpdateInvoiceDto } from "../dto/update-invoice.dto";
 import type { InvoiceLedConfig } from "../invoice-led";
 import { RECONCILE_PARTIALS } from "../invoice-partition";
 import type { InvoicesService } from "../invoices.service";
+import { groupOrderLinesForInvoicing } from "../invoice-line-groups";
 import { assertInvoiceCurrent } from "../locked-invoice-edit";
 import { loadResyncInputs } from "../resync-plan";
+import { splitDraftPairs } from "../split-draft-reconcile";
 import { liveInvoicesOfSale } from "./sale-invoice-links";
 import { isEditableSaleGroup } from "./sibling-group";
 import type { SaleRevision, SaleRevisionInput } from "./sale-revision";
@@ -90,7 +93,7 @@ export async function billsWholeOrder(db: any, orderId: string): Promise<boolean
 }
 
 /**
- * May this person change this invoice's lines before delivery? Asked by the save, the preview and the detail read's offer.
+ * May this person change this invoice's lines before delivery? Asked by the save, the preview and the offer below.
  * `false` is today's answer (the 400 that points to the order). A caller the door is not for is refused with 403.
  */
 export async function mirrorDoorOpen(
@@ -109,8 +112,31 @@ export async function mirrorDoorOpen(
   if (!isEditableSaleGroup(live) || live.some((i) => i.status !== InvoiceStatus.DRAFT))
     return false;
   if (!(await billsWholeOrder(db, inv.orderId))) return false;
+  // a split whose lines no longer fall on its drafts (a category's invoice setting changed since) can't be restated
+  const group = (items: any[], on: any) => groupOrderLinesForInvoicing(items, on, () => undefined);
+  const fits = { groupOrderLinesForInvoicing: group };
+  if (live.length > 1 && !(await splitDraftPairs(fits, inv.orderId, db))) return false;
   await assertMayEditBoth(deps.prisma, actor, tenantId);
   return true;
+}
+
+/**
+ * What the detail read tells the page: the door's own test, and for a regulated draft its filed period too. A refused
+ * person or an unreadable setting is no offer, and the page still opens.
+ */
+export async function linesOffered(...ask: Parameters<typeof mirrorDoorOpen>): Promise<boolean> {
+  const [{ prisma }, tenantId, inv] = ask;
+  try {
+    if (!(await mirrorDoorOpen(...ask))) return false;
+    if (inv.items.some((l: any) => l.trackedCategoryId))
+      await assertSalesNotLockedForEdit(prisma.forTenant() as any, {
+        tenantId: tenantId!,
+        invoiceId: inv.id,
+      });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Both copies the page holds must be the current ones; a missing one is a stale one. The engine asks again under its locks. */
@@ -133,8 +159,8 @@ export async function assertMirrorTokens(
 
 /**
  * The draft restated by its own writer in the order edit's transaction, after the engine took the Order and invoice locks.
- * `lockedStatus` is the order's status as read under that lock (the edit may since have put it back to PENDING). Lines
- * that no longer fit the sale's drafts (a separate-invoice category none of them bills) are refused.
+ * `lockedStatus` is the order's status as read under that lock (the edit may since have put it back to PENDING). The door
+ * saw the lines fit the sale's drafts, so if they no longer do, the edit added a product that none of the drafts can bill.
  */
 export async function restateMirrorInTx(p: {
   tx: any;
@@ -161,9 +187,9 @@ export async function restateMirrorInTx(p: {
   });
   if (rows === null || rows === RECONCILE_PARTIALS)
     throw new ConflictException({
-      code: API_ERROR_CODES.INVOICE_SPLIT_NEEDS_ORDER,
+      code: API_ERROR_CODES.INVOICE_LINE_NEEDS_OWN_INVOICE,
       message:
-        "This change needs a separate invoice that this sale doesn't have, so it can't be made here. Make the change on the order.",
+        "A product you added needs a separate invoice. Take it off here, then add it on a new invoice.",
     });
   const header = p.sale.headerOf(input.invoiceId);
   if (header) await tx.invoice.update({ where: { id: input.invoiceId }, data: header });

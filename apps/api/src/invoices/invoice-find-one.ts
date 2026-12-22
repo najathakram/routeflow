@@ -17,7 +17,7 @@ import {
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { withNoLongerFits } from "./confirmed-basis";
 import * as du from "./invoice-display-unit"; // SA-827 display units
-import { mirrorDoorOpen } from "./correction/mirror-door";
+import { linesOffered } from "./correction/mirror-door";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { invoiceStaffDetailFields } from "./invoice-edit-policy";
 import { readInvoiceLayout } from "./invoice-layout";
@@ -159,10 +159,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     ...(user?.role !== UserRole.CUSTOMER && inv.orderId && inv.status === InvoiceStatus.DRAFT
       ? {
           orderRevisionNumber: await latestEditRevisionNumber(db as any, inv.orderId),
-          // the save's own test; a refused person or an unreadable mode is no offer, and the page still opens
-          linesEditableBeforeDelivery: await mirrorDoorOpen(deps, inv.tenantId, inv, user).catch(
-            () => false,
-          ),
+          linesEditableBeforeDelivery: await linesOffered(deps, inv.tenantId, inv, user),
         }
       : {}),
   });

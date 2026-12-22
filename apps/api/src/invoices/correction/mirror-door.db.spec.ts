@@ -42,8 +42,12 @@ interface Shape {
   run?: "SCHEDULED" | "IN_PROGRESS";
   /** B is a separate-invoice category line on its own -R1 draft, its SALE row booked. */
   split?: boolean;
-  /** A hand-added $10 fee line on the draft; "standard": on the standard draft of a split only. */
-  fee?: boolean | "standard";
+  /** A hand-added $10 fee line on every draft; or on the standard draft of a split only, twice there, or on -R1 only. */
+  fee?: boolean | "standard" | "two" | "sibling";
+  /** 2 x C at $3 on the standard draft too. */
+  lineC?: boolean;
+  /** With `split`: 2 x D at $6, of a second separate-invoice category, on its own -R2 draft. */
+  third?: boolean;
   /** The draft isn't fully linked: B's row names no order line, or A is billed 6 of 10. */
   loose?: "unlinked" | "short";
   /** Free units on A (a "buy N get M" offer). */
@@ -216,6 +220,8 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
             split: { unitPrice: 5, ...(o.free ? { promoFreeUnits: o.free } : {}) },
           },
       { p: pB, qty: 5, sum: 20, split: { unitPrice: 4 } },
+      ...(o.lineC ? [{ p: pC, qty: 2, sum: 6, split: { unitPrice: 3 } }] : []),
+      ...(o.third ? [{ p: pD, qty: 2, sum: 12, split: { unitPrice: 6 } }] : []),
     ];
     const total = lines.reduce((s, l) => s + l.sum, 0);
     const order = await prisma.order.create({
@@ -244,7 +250,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
             deliveredQty: o.deliveredB && l.p === pB ? l.qty : 0,
             invoicedQty: o.loose === "short" && l.p === pA ? 6 : l.qty,
             subtotal: l.sum,
-            trackedCategoryId: l.p === pB ? (category?.id ?? null) : null,
+            trackedCategoryId: l.p.trackedCategoryId ?? null,
             ...l.split,
           },
         }),
@@ -256,9 +262,10 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     );
     const invoiceGroupId = o.split ? randomUUID() : null;
     const invoiceOf = (suffix: string, idx: number[]) => {
-      const fee = o.fee === true || (o.fee === "standard" && !suffix);
+      const here = suffix ? ["sibling"] : ["standard", "two"];
+      const fees = o.fee === true || here.includes(o.fee as string) ? (o.fee === "two" ? 2 : 1) : 0;
       const short = (i: number) => (o.loose === "short" && i === 0 ? { qty: 6, sum: 30 } : null);
-      const sum = idx.reduce((s, i) => s + (short(i) ?? lines[i]).sum, 0) + (fee ? 10 : 0);
+      const sum = idx.reduce((s, i) => s + (short(i) ?? lines[i]).sum, 0) + fees * 10;
       return prisma.invoice.create({
         data: {
           tenantId,
@@ -283,26 +290,24 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
                 position: i,
                 ...lines[i].split,
               })),
-              ...(fee
-                ? [
-                    {
-                      tenantId,
-                      description: "Delivery fee",
-                      qty: 1,
-                      unitPrice: 10,
-                      subtotal: 10,
-                      position: 9,
-                    },
-                  ]
-                : []),
+              ...Array.from({ length: fees }, (_, k) => ({
+                tenantId,
+                description: "Delivery fee",
+                qty: 1,
+                unitPrice: 10,
+                subtotal: 10,
+                position: 9 + k,
+              })),
             ],
           },
         },
         include: { items: true },
       });
     };
-    const invoice = o.split ? await invoiceOf("", [0]) : await invoiceOf("", [0, 1]);
+    const onC = o.lineC ? [2] : [];
+    const invoice = await invoiceOf("", o.split ? [0, ...onC] : [0, 1, ...onC]);
     const sibling = o.split ? await invoiceOf("-R1", [1]) : null;
+    if (o.third) await invoiceOf("-R2", [lines.length - 1]);
     if (sibling)
       await prisma.regulatedSalesLedger.create({
         data: {
@@ -397,11 +402,14 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   type Change = {
     a?: Record<string, unknown> | "REMOVE";
     b?: Record<string, unknown> | "REMOVE";
+    /** The stored C line (`lineC`) taken off. */
+    c?: "REMOVE";
     addC?: number;
     addD?: number;
     /** A's line becomes this many C. */
     swapA?: number;
     dropFee?: boolean;
+    fee?: Record<string, unknown>;
   };
   const CUT_AND_ADD: Change = { a: { qty: 8 }, addC: 2 };
 
@@ -417,9 +425,11 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         ? (change.a ?? swap)
         : r.productId === s.pB.id
           ? change.b
-          : change.dropFee
-            ? "REMOVE"
-            : undefined;
+          : r.productId === s.pC.id
+            ? change.c
+            : change.dropFee
+              ? "REMOVE"
+              : change.fee;
     return {
       items: [
         ...inv.items
@@ -465,8 +475,8 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
           items: [
             ...entry(s.items[0], change.swapA ? "REMOVE" : change.a),
             ...entry(s.items[1], change.b),
+            ...entry(s.items[2], change.c),
             ...(change.addC ? [{ productId: s.pC.id, qty: change.addC, unitPrice: 3 }] : []),
-            ...(change.addD ? [{ productId: s.pD.id, qty: change.addD, unitPrice: 6 }] : []),
             ...(change.swapA ? [{ productId: s.pC.id, qty: change.swapA, unitPrice: 3 }] : []),
           ],
         },
@@ -491,12 +501,9 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   };
 
   /** What the invoice page is told: may this person change this invoice's lines here? */
-  const offered = async (s: Seeded, actor = s.principal()) =>
-    (
-      (await h.tenantCtx.run(s.tenantId, () =>
-        h.invoicesService.findOne(s.invoice.id, actor),
-      )) as any
-    ).linesEditableBeforeDelivery;
+  const offered = async (s: Seeded, actor = s.principal(), id = s.invoice.id) =>
+    ((await h.tenantCtx.run(s.tenantId, () => h.invoicesService.findOne(id, actor))) as any)
+      .linesEditableBeforeDelivery;
 
   /** Everything either door may write, with no ids or times, so two tenants compare. */
   async function book(s: Seeded) {
@@ -631,6 +638,62 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       ]);
     },
     90_000,
+  );
+
+  it.each<["order" | "invoice"]>([["order"], ["invoice"]])(
+    "a line taken off a split draft that holds a fee, from the %s: the fee stays on the next cut and on delivery",
+    async (door) => {
+      const change = door === "order" ? byOrder : byInvoice;
+      const seeded = () => seed({ split: true, fee: "standard", lineC: true });
+      const total = async (s: Seeded) => (await book(s)).invoices[0].total;
+      const [cut, delivered] = [await seeded(), await seeded()];
+      for (const s of [cut, delivered]) {
+        expect(await total(s)).toBe(66);
+        // eslint-disable-next-line no-await-in-loop
+        await change(s, { c: "REMOVE" });
+        // eslint-disable-next-line no-await-in-loop
+        expect([await total(s), await offered(s)]).toEqual([60, true]);
+      }
+      await change(cut, { a: { qty: 8 } });
+      // the whole order delivered, as "mark delivered" restates its drafts
+      const lines = { orderId: delivered.order.id, status: { not: "CANCELLED" as const } };
+      for (const l of await h.prisma.orderItem.findMany({ where: lines }))
+        // eslint-disable-next-line no-await-in-loop
+        await h.prisma.orderItem.update({
+          where: { id: l.id },
+          data: { status: "DELIVERED", deliveredQty: l.qty },
+        });
+      await h.prisma.order.update({
+        where: { id: delivered.order.id },
+        data: { status: "DELIVERED" },
+      });
+      await h.tenantCtx.run(delivered.tenantId, () =>
+        h.invoicesService.reconcileOrderDraftInvoice(delivered.order.id, { basis: "delivered" }),
+      );
+      expect([await total(cut), await total(delivered), await offered(cut)]).toEqual([
+        50,
+        60,
+        true,
+      ]);
+    },
+    120_000,
+  );
+
+  it.each<[string, Shape, Change, number[]]>([
+    ["a fee on the second draft", { fee: "sibling" }, { b: { qty: 3 } }, [50, 22]],
+    ["two fees on one draft", { fee: "two" }, { a: { qty: 8 } }, [60, 20]],
+    ["three drafts", { fee: "standard", third: true }, { a: { qty: 8 } }, [50, 20, 12]],
+  ])(
+    "a split sale, %s: the same fixed totals through either door",
+    async (_n, shape, change, totals) => {
+      const viaOrder = await seed({ split: true, ...shape });
+      const viaInvoice = await seed({ split: true, ...shape });
+      await byOrder(viaOrder, change);
+      await byInvoice(viaInvoice, change, change.b ? viaInvoice.sibling.id : viaInvoice.invoice.id);
+      for (const s of [viaOrder, viaInvoice])
+        expect((await book(s)).invoices.map((i: any) => i.total)).toEqual(totals);
+    },
+    120_000,
   );
 
   it("a regulated split edited from its -R1 draft: equal books, the ledger too", async () => {
@@ -799,6 +862,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   it("a regulated draft in a locked period: 409 FILED_PERIOD_LOCKED from the save and the preview, nothing written", async () => {
     const s = await seed({ split: true });
     const now = new Date();
+    expect(await offered(s, s.principal(), s.sibling.id)).toBe(true);
     await h.prisma.regulatedFiling.create({
       data: {
         tenantId: s.tenantId,
@@ -814,6 +878,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     });
     const dto = await bodyOf(s, { b: { qty: 3 } }, s.sibling.id);
     const before = await everything(s);
+    expect(await offered(s, s.principal(), s.sibling.id)).toBe(false);
     const p: any = await preview(s, dto, s.principal(), s.sibling.id);
     expect(p.saleEdit.byAnswer.KEPT.wouldRefuse).toBe("FILED_PERIOD_LOCKED");
     expect(await outcome(save(s, dto, s.principal(), s.sibling.id))).toMatchObject({
@@ -849,6 +914,22 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     },
     60_000,
   );
+
+  it("a category no longer billed apart since the split: today's 400 for a plain cut, and no offer", async () => {
+    const s = await seed({ split: true });
+    await h.prisma.trackedCategory.update({
+      where: { id: s.category.id },
+      data: { invoiceTreatment: "LINE_TAX" },
+    });
+    const dto = await bodyOf(s, { a: { qty: 8 } });
+    const before = await everything(s);
+    expect(await outcome(save(s, dto))).toMatchObject({
+      status: 400,
+      message: expect.stringMatching(LOCKED_400),
+    });
+    expect(await offered(s)).toBe(false);
+    expect(await everything(s)).toEqual(before);
+  }, 60_000);
 
   it("the shipping setting can't be read: today's 400 on a carrier order, and no offer", async () => {
     const s = await seed({ status: "CONFIRMED", path: "SHIP" });
@@ -963,37 +1044,43 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     });
   }, 60_000);
 
-  it("a product of a third separate-invoice category: its own words, and the order takes it", async () => {
-    const s = await seed({ split: true });
-    const dto = await bodyOf(s, { addD: 2 });
-    const before = await everything(s);
-    const p: any = await preview(s, dto);
-    expect(p.saleEdit.byAnswer.KEPT.wouldRefuse).toBe("INVOICE_SPLIT_NEEDS_ORDER");
-    expect(await outcome(save(s, dto))).toEqual({
-      status: 409,
-      code: "INVOICE_SPLIT_NEEDS_ORDER",
-      message:
-        "This change needs a separate invoice that this sale doesn't have, so it can't be made here. Make the change on the order.",
-    });
-    expect(await everything(s)).toEqual(before);
-    expect(await outcome(byOrder(s, { addD: 2 }))).toBe("saved");
-  }, 90_000);
-
-  it.each<[string, Change]>([
-    ["alone", { dropFee: true }],
-    ["beside a cut", { dropFee: true, a: { qty: 8 } }],
+  it.each<[string, (s: Seeded) => Change]>([
+    ["added", () => ({ addD: 2 })],
+    ["swapped in", (s) => ({ a: { productId: s.pD.id, qty: 2, unitPrice: 6 } })],
   ])(
-    "a hand-added fee taken off, %s: refused in true words, nothing written",
+    "a product of a separate-invoice category no draft bills, %s: its own words, nothing written",
     async (_n, change) => {
+      const s = await seed({ split: true, lineC: true });
+      const dto = await bodyOf(s, change(s));
+      const before = await everything(s);
+      const p: any = await preview(s, dto);
+      expect(p.saleEdit.byAnswer.KEPT.wouldRefuse).toBe("INVOICE_LINE_NEEDS_OWN_INVOICE");
+      expect(await outcome(save(s, dto))).toEqual({
+        status: 409,
+        code: "INVOICE_LINE_NEEDS_OWN_INVOICE",
+        message:
+          "A product you added needs a separate invoice. Take it off here, then add it on a new invoice.",
+      });
+      expect(await everything(s)).toEqual(before);
+    },
+    90_000,
+  );
+
+  const FEE_OFF =
+    "“Delivery fee” was added by hand, so it can only come off after the goods are delivered. Put it back, then save your other changes.";
+  const FEE_CHANGED =
+    "“Delivery fee” was added by hand, so it can only change after the goods are delivered. Put it back as it was, then save your other changes.";
+  it.each<[string, Change, string]>([
+    ["taken off alone", { dropFee: true }, FEE_OFF],
+    ["taken off beside a cut", { dropFee: true, a: { qty: 8 } }, FEE_OFF],
+    ["given a new price", { fee: { unitPrice: 12 } }, FEE_CHANGED],
+  ])(
+    "a hand-added fee %s: refused in true words, nothing written",
+    async (_n, change, message) => {
       const s = await seed({ fee: true });
       const dto = await bodyOf(s, change);
       const before = await everything(s);
-      const refused = {
-        status: 400,
-        code: "INVOICE_SALE_LINE_REFUSED",
-        message:
-          "“Delivery fee” isn't on the order, so it can't be taken off before the order is delivered.",
-      };
+      const refused = { status: 400, code: "INVOICE_SALE_LINE_REFUSED", message };
       expect(await outcome(preview(s, dto))).toEqual(refused);
       expect(await outcome(save(s, dto))).toEqual(refused);
       expect(await everything(s)).toEqual(before);

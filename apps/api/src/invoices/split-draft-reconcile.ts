@@ -37,6 +37,25 @@ export async function reconcileSplitOrderDrafts(
   basis: "order" | "delivered",
   db: any,
 ): Promise<any[] | null> {
+  const plan = await splitDraftPairs(deps, orderId, db);
+  if (!plan) return null;
+  const feeIds = await handFeeIds(db, plan.order, ...plan.pairs.map((p) => p.draft)); // a hand-added fee stays on its draft (the writer takes each draft's own)
+  const pairs = plan.pairs.map((p) => ({ ...p, feeIds }));
+  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, pairs, basis, db);
+  // a line taken off is billed by no draft now: left as it was, its count would read as unclean on the next rebuild
+  await db.orderItem.updateMany({
+    where: { orderId, status: "CANCELLED", invoicedQty: { not: 0 } },
+    data: { invoicedQty: 0 },
+  });
+  return rebuilt;
+}
+
+/** The split's drafts, each with the current order lines it bills; NULL as above. Reads only (the mirror door asks it too). */
+export async function splitDraftPairs(
+  deps: Pick<SplitReconcileDeps, "groupOrderLinesForInvoicing">,
+  orderId: string,
+  db: any,
+): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[] }> } | null> {
   const invoices = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: { createdAt: "asc" },
@@ -91,13 +110,12 @@ export async function reconcileSplitOrderDrafts(
     if (c === undefined || draftByCat.has(c)) return null; // ambiguous / duplicate
     draftByCat.set(c, d);
   }
-  const feeIds = await handFeeIds(db, order, ...drafts); // a hand-added fee stays on its draft (the writer takes each draft's own)
-  const pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> = [];
+  const pairs: Array<{ draft: any; lines: any[] }> = [];
   for (const g of groups) {
     const d = draftByCat.get(g.trackedCategoryId ?? null);
     if (!d) return null; // a group with no matching draft
-    pairs.push({ draft: d, lines: g.items.map((x: any) => x.li), feeIds });
+    pairs.push({ draft: d, lines: g.items.map((x: any) => x.li) });
   }
 
-  return deps.rebuildSiblingDrafts(order, pairs, basis, db);
+  return { order, pairs };
 }
