@@ -5,8 +5,9 @@ import { readInvoiceLedStrict } from "./invoice-led";
 
 /**
  * W-2587 G1: the plain invoice form never takes stock, so an invoice-led business may not bill a NEW product line on an
- * invoice with no order through it (an order-linked invoice moves its stock through the sale translator). Only the
- * controller's create, edit and duplicate doors call this: repeating runs, import and from-order do not.
+ * invoice with no order through it. An order-linked invoice is let through: once ISSUED its edit goes through the sale
+ * translator; a DRAFT does not. Only the controller's create, edit and duplicate doors call this: repeating runs,
+ * import and from-order do not.
  */
 type Line = { productId?: string | null };
 type Db = Pick<PrismaService, "forTenant" | "getTenantId" | "tenantFeatureConfig">;
@@ -22,7 +23,7 @@ async function refuseWhenInvoiceLed(prisma: Db): Promise<void> {
   if (!tenantId || !(await readInvoiceLedStrict(prisma, tenantId))) return;
   throw new BadRequestException({
     code: API_ERROR_CODES.INVOICE_PRODUCT_LINE_NEEDS_SALE,
-    message: "Use New invoice: products leave stock there.",
+    message: "Nothing was saved. Open New invoice to bill products, so your stock count goes down.",
   });
 }
 

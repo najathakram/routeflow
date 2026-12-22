@@ -139,7 +139,8 @@ const CODE_COPY: Record<string, string> = {
   INLINE_RETURN_ORDER_CUSTOMER_MISMATCH:
     "That order belongs to a different customer. Nothing was recorded. Pick one of this customer's orders.",
   // W-2587 G1: the plain form takes no stock, so an invoice-led business sells products on New invoice.
-  [API_ERROR_CODES.INVOICE_PRODUCT_LINE_NEEDS_SALE]: "Use New invoice: products leave stock there.",
+  [API_ERROR_CODES.INVOICE_PRODUCT_LINE_NEEDS_SALE]:
+    "Nothing was saved. Open New invoice to bill products, so your stock count goes down.",
   // W-2574 (503): a line save that could not read the invoice switch; refused before any write, so a retry is safe.
   [API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE]:
     "Your settings couldn't be loaded. Nothing was saved. Try again in a moment.",
