@@ -5,7 +5,7 @@ import {
   type InvoiceEditBlockReason,
 } from "@routeflow/types";
 import { creditLimitSentence } from "./credit-limit-copy";
-import { creditedTotalCopy } from "./order-overpay";
+import { creditedTotalCopy, ORDER_BELOW_CREDIT_UNCITED_COPY } from "./order-overpay";
 import { CODED_COPY, codedToastCopy } from "./generic-toast-copy";
 
 /** W-2579: a credited line only goes up; taking more back starts from the invoice. */
@@ -222,6 +222,8 @@ export function reviewRefusal(
     by?: string;
     productName?: string;
     creditNoteId?: string | null;
+    /** W-2635: a memo tied to no line refused it. */
+    uncited?: boolean;
     /** W-2635: the total would fall below this much already credited. */
     creditedTotal?: number;
     /** The server's figure for the whole invoice. */
@@ -271,6 +273,8 @@ function refusalFor(
             "Taking off the last line would leave nothing on the invoice. Void the sale instead.",
           door: "invoice",
         };
+  if (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT && extra.uncited)
+    return { sentence: ORDER_BELOW_CREDIT_UNCITED_COPY, door: "invoice" };
   if (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT && extra.by === "lowered") {
     if (extra.creditNoteId && extra.productName)
       return {

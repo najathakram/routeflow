@@ -999,7 +999,7 @@ describeDb(
             ...refused.body,
             draft: true,
             message:
-              "A credit memo or return already covers this draft invoice, so its total can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.",
+              "A credit memo or return already covers this draft invoice, so these amounts can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.",
           },
         });
         expect(await save({ shippingFee: 5, discount: 1 })).toMatchObject(refused);

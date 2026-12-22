@@ -412,6 +412,8 @@ async function judgeTail(
     held: edit.preEdit ?? edit.heldItems,
     feesBefore: edit.feesBefore,
     restates: edit.invoiceLed,
+    plan: () =>
+      deps.invoices.projectEditedInvoiceTotals(tx, orderId, { resync: true, partials: false }),
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
@@ -461,6 +463,7 @@ export async function assertNoCutBelowCredit(
     staffEdit: boolean;
     feesBefore?: ReadonlyMap<string, unknown>; // only when this save already rewrote an invoice
     restates?: boolean; // W-2635: every invoice is restated after this check
+    plan?: () => Promise<Projected[]>; // W-2635: the writers' totals, for an invoice with no projection
   },
 ): Promise<void> {
   if (!at.locked) await withOrderBillingLock(tx, tenantId, orderId);
@@ -486,6 +489,7 @@ export async function assertNoCutBelowCredit(
       orderBy: { id: "asc" },
     })) ?? [];
   let after: ReadonlyArray<OrderLine> | undefined;
+  let planned: Promise<Projected[]> | undefined; // W-2635: asked once per edit, figures only
   // W-2601: the fee is the one figure typed on this door that isn't a line; the edit has already written it on the order
   const order = invoices.length
     ? await tx.order.findFirst({ where: { id: orderId }, select: { shippingFee: true } })
@@ -509,9 +513,6 @@ export async function assertNoCutBelowCredit(
     if (!plan && !rewritten) continue; // nothing rewrites it, so nothing of it can drop
     const fee = roundMoney(Number(inv.shippingFee ?? 0));
     const keepsFee = partly && !plan && !at.restates && (at.postDelivery || invoices.length > 1);
-    const lowersTotal =
-      fee < roundMoney(Number(at.feesBefore?.get(inv.id) ?? fee)) ||
-      (!keepsFee && orderFee < billedFees);
     const changes: Parameters<typeof cutsOf>[1] = {};
     // per line: the free units a promotion moved onto it, and the price the line is written at
     const freed: Record<string, { units: number; price: number }> = {};
@@ -553,15 +554,22 @@ export async function assertNoCutBelowCredit(
       };
     }
     const cuts = cutsOf(items, changes);
-    const stored = roundMoney(Number(inv.total ?? 0));
-    const projected = projection && roundMoney(projection.projectedTotal);
-    const fallen = projected !== undefined && projected < stored - OVERPAID_EPSILON;
-    if (!lowersTotal && !fallen && Object.keys(cuts).length === 0) continue;
     const credit = await creditByLineOf(
       tx,
       inv.id,
       items.map((s) => s.id),
     );
+    if (!credit.uncitedCredit && Object.keys(credit.creditByLine ?? {}).length === 0) continue;
+    const stored = roundMoney(Number(inv.total ?? 0));
+    const figured =
+      projection ??
+      (await (planned ??= at.plan?.() ?? Promise.resolve([]))).find((p) => p.invoiceId === inv.id);
+    const newTotal = figured && roundMoney(figured.projectedTotal);
+    const totalFalls = newTotal !== undefined && newTotal < stored - OVERPAID_EPSILON;
+    // a fee this save already took off; with no planned total, the order's fee against what its invoices bill
+    const lowersTotal =
+      fee < roundMoney(Number(at.feesBefore?.get(inv.id) ?? fee)) ||
+      (newTotal === undefined ? !keepsFee && orderFee < billedFees : totalFalls);
     // W-2601: free units moved by the promotion are not a staff cut; such a line keeps the quantity and money floors
     const moved = Object.fromEntries(
       items
@@ -575,14 +583,6 @@ export async function assertNoCutBelowCredit(
         .map((s) => [s.id, cuts[s.id]]),
     );
     const rest = Object.fromEntries(Object.entries(cuts).filter(([id]) => !(id in moved)));
-    // W-2635: an invoice restated with no projection: its total less what the cuts and the fee take off it
-    const feeDrop = !keepsFee ? Math.max(0, billedFees - orderFee) : 0;
-    const cutDrop = Object.entries(rest).reduce(
-      (n, [id, c]) => n + Number(items.find((s) => s.id === id)?.subtotal ?? 0) - c.subtotal,
-      0,
-    );
-    const newTotal = projected ?? roundMoney(stored - cutDrop - feeDrop);
-    const totalFalls = newTotal < stored - OVERPAID_EPSILON;
     const hit =
       creditRefusalOf(
         credit,

@@ -23,7 +23,7 @@ describe("invoice edit refusal copy (IF-2.13)", () => {
     expect(reviewRefusal("CREDIT", { creditedTotal: 90 }).sentence).toBe(sum);
     expect(reviewRefusal("ORDER_EDIT_BELOW_CREDIT", { creditedTotal: 90 }).sentence).toBe(sum);
     expect(invoiceEditRefusalCopy("CREDIT", { draft: true })).toBe(
-      "A credit memo or return already covers this draft invoice, so its total can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.",
+      "A credit memo or return already covers this draft invoice, so these amounts can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.",
     );
   });
   it("an unknown reason gets the safe sentence", () => {

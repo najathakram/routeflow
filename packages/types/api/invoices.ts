@@ -273,6 +273,7 @@ export interface SaleEditAnswerPreview {
   productName?: string;
   creditNoteId?: string | null;
   creditedTotal?: number;
+  uncited?: boolean;
   retryable: boolean;
   statusAfter: string | null;
   totalAfter: number | null;

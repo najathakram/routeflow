@@ -147,6 +147,8 @@ export interface InvoiceEditInputs {
   creditByLine?: Record<string, { qty: number; amount: number; items?: number }>;
   /** IF-2a: a live credit memo with an item that cites no line, or with no items (W-2601: nothing may go down). */
   uncitedCredit?: boolean;
+  /** W-2635: everything credited on the invoice, tax included (`creditByLineOf`). */
+  creditedSum?: number;
 }
 
 export interface InvoiceEditDecision {
@@ -246,14 +248,14 @@ const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.P
  * (`cutsOf`). A cited line refuses when its product or unit changes; on a STAFF edit it may not go down at all
  * (W-2579: the same units would come off twice); on a driver's or buyer's when its new quantity is below credited plus
  * returned, or its new subtotal below the money credited. A memo citing no line refuses any save that lowers
- * something (W-2601). A lower total (`lowersTotal` or `totalFalls`, with `newTotal`) may not fall below the money
- * credited on the invoice's lines (W-2635). Other lines, raises and notes pass. B1595: says which line, and why.
+ * something (W-2601). A lower total (`lowersTotal` or `totalFalls`, with `newTotal`) may not fall below everything
+ * credited on the invoice, tax included (W-2635). Other lines, raises and notes pass. B1595: says which line, and why.
  */
 /** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
 const QTY_EPS = 0.001;
 
 export function creditRefusalOf(
-  i: Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">,
+  i: Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit" | "creditedSum">,
   change: InvoiceEditChange | undefined,
   staffEdit: boolean,
 ):
@@ -281,7 +283,7 @@ export function creditRefusalOf(
   }
   // W-2635: a discount, a fee or another line may not leave the total below what was already credited
   const taken = Object.values(i.creditByLine ?? {});
-  const sum = roundMoney(taken.reduce((n, c) => n + c.amount, 0));
+  const sum = i.creditedSum ?? 0;
   const tol = creditDriftTol(taken.reduce((n, c) => n + (c.items ?? 0), 0)); // the line check's allowance
   if (
     (change?.lowersTotal || change?.totalFalls) &&
@@ -336,17 +338,17 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   TOTAL_NOT_FROM_LINES: "This invoice's total is not what its lines add up to.",
 };
 
+/** W-2635: the server's words for a total below what was credited; the sum is also a field for the client's copy. */
+export const belowCreditedMessage = (total: number) =>
+  `This invoice can't go below the $${roundMoney(total).toFixed(2)} already credited on it.`;
+const DRAFT_CREDIT_MESSAGE =
+  "A credit memo or return already covers this draft invoice, so these amounts can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.";
+
 /**
  * The 409 of a refused issued edit: `code` INVOICE_EDIT_REFUSED, `reason` for the client's own copy, plain `message`.
  * Lives with its messages in this writer-free module so the IF-2p preview can give the save's own refusal
  * (`locked-invoice-edit.ts` re-exports it for its callers).
  */
-/** W-2635: the server's words for a total below what was credited; the sum is also a field for the client's copy. */
-export const belowCreditedMessage = (total: number) =>
-  `This invoice can't go below the $${roundMoney(total).toFixed(2)} already credited on it.`;
-const DRAFT_CREDIT_MESSAGE =
-  "A credit memo or return already covers this draft invoice, so its total can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.";
-
 export function invoiceEditRefusal(
   b: InvoiceEditBlocked,
   consent?: InvoiceEditConsentBody | null,
@@ -508,23 +510,35 @@ export async function creditByLineOf(
   db: any,
   invoiceId: string,
   lineIds: string[],
-): Promise<Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">> {
+): Promise<Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit" | "creditedSum">> {
   const notes: Array<{
+    amount?: unknown;
     items: Array<{ invoiceItemId: string | null; qty: unknown; amount: unknown }>;
   }> = await db.creditNote.findMany({
     where: { invoiceId, ...LIVE_NOTE },
-    select: { items: { select: { invoiceItemId: true, qty: true, amount: true } } },
+    select: { amount: true, items: { select: { invoiceItemId: true, qty: true, amount: true } } },
   });
-  const returns: Array<{ sourceInvoiceItemId: string | null; qty: unknown; subtotal?: unknown }> =
-    lineIds.length
-      ? await db.returnItem.findMany({
-          where: {
-            sourceInvoiceItemId: { in: lineIds },
-            return: LIVE_RETURN,
-          },
-          select: { sourceInvoiceItemId: true, qty: true, subtotal: true },
-        })
-      : [];
+  const returns: Array<{
+    sourceInvoiceItemId: string | null;
+    qty: unknown;
+    subtotal?: unknown;
+    taxAmount?: unknown;
+    categoryTax?: unknown;
+  }> = lineIds.length
+    ? await db.returnItem.findMany({
+        where: {
+          sourceInvoiceItemId: { in: lineIds },
+          return: LIVE_RETURN,
+        },
+        select: {
+          sourceInvoiceItemId: true,
+          qty: true,
+          subtotal: true,
+          taxAmount: true,
+          categoryTax: true,
+        },
+      })
+    : [];
   const lines: Array<{
     id: string;
     qty: unknown;
@@ -569,7 +583,16 @@ export async function creditByLineOf(
     line.qty = roundQty(line.qty + Number(r.qty) / (perQty.get(r.sourceInvoiceItemId) ?? 1));
     line.amount = roundMoney(line.amount + Number(r.subtotal ?? 0));
   }
-  return { creditByLine, uncitedCredit };
+  // W-2635: the total's floor, tax included: each memo naming the invoice, and each return line of it (no money is in both)
+  const creditedSum = roundMoney(
+    notes.reduce((n, c) => n + Number(c.amount ?? 0), 0) +
+      returns.reduce(
+        (n, r) =>
+          n + Number(r.subtotal ?? 0) + Number(r.taxAmount ?? 0) + Number(r.categoryTax ?? 0),
+        0,
+      ),
+  );
+  return { creditByLine, uncitedCredit, creditedSum };
 }
 
 /**

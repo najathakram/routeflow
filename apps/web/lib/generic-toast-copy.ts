@@ -510,7 +510,7 @@ export const CODED_COPY: Readonly<Record<string, string>> = CODE_COPY;
 export const CODED_COPY_CODES: readonly string[] = Object.keys(CODE_COPY).sort();
 
 const DRAFT_CREDIT_COPY =
-  "A credit memo or return already covers this draft invoice, so its total can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.";
+  "A credit memo or return already covers this draft invoice, so these amounts can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.";
 
 const PLAN_COPY = "This isn't included in your current plan.";
 // SA-776: the owner's sentence, verbatim (shared with mobile); the reason line needs the subscription read.

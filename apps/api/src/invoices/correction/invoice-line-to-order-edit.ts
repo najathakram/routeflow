@@ -467,6 +467,7 @@ export interface SaleAnswerRun {
     productName?: string;
     creditNoteId?: string | null;
     creditedTotal?: number;
+    uncited?: boolean;
   };
   retryable: boolean;
 }
@@ -497,14 +498,14 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
     if (!code) throw e;
     if (TRANSIENT_CODES.has(code) || (e as HttpException).getStatus() === 503)
       return { figures: null, wouldRefuse: null, retryable: true };
-    const { heldBy, reason, by, productName, creditNoteId, creditedTotal } = body;
+    const { heldBy, reason, by, productName, creditNoteId, creditedTotal, uncited } = body;
     return {
       figures: null,
       wouldRefuse: code,
       ...(heldBy ? { heldBy } : {}),
       ...(reason ? { reason } : {}),
       ...(code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT
-        ? { floor: { by, productName, creditNoteId, creditedTotal } }
+        ? { floor: { by, productName, creditNoteId, creditedTotal, uncited } }
         : {}),
       retryable: false,
     };
