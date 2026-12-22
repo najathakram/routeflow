@@ -2,6 +2,7 @@ import * as React from "react";
 import { Button } from "@routeflow/ui/web";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useShellLeft } from "@/lib/use-shell-left";
+import { useCloseUndo } from "./undo-save";
 
 export interface EditSaveBarProps {
   /** Already-formatted running total (the page's `fmt.format(total)`). */
@@ -28,6 +29,7 @@ export interface EditSaveBarProps {
  */
 export function EditSaveBar(p: EditSaveBarProps) {
   const shellLeft = useShellLeft();
+  useCloseUndo();
   return (
     <div
       data-testid="edit-save-bar"
