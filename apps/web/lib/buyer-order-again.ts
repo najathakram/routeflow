@@ -1,3 +1,4 @@
+import { toPieces } from "@routeflow/pricing";
 import { TERMINAL_ORDER_STATUSES } from "@routeflow/types";
 import { displayProductName, type DisplayProductLike } from "./product-display";
 import { normalizeCartLine } from "./buyer-cart-line";
@@ -10,6 +11,7 @@ interface OrderAgainLine {
   boxes?: number | null;
   pieces?: number | null;
   unitLabel?: string | null;
+  unitsPerBox?: number | null;
   product?: (DisplayProductLike & { unit: string; unitsPerBox?: number | null }) | null;
 }
 
@@ -18,8 +20,8 @@ export const ORDER_AGAIN_STATUSES: string[] = [...TERMINAL_ORDER_STATUSES, "PART
 
 /**
  * F32: the cart lines for "Order again". Catalog lines only: a cancelled line (unless the whole order is cancelled) and a seller-added
- * custom line (no product) are not re-ordered. A boxed product's line with no boxes, pieces or unit name
- * counts whole boxes; any other line's quantity is already in pieces. The box split is derived by
+ * custom line (no product) are not re-ordered. The line's quantity is turned into pieces by the shared
+ * conversion (a pack stored on the line wins over the product's); the box split is derived by
  * `normalizeCartLine`, the one place that computes it. Prices are never carried:
  * the cart resolves them fresh from the catalog.
  */
@@ -32,11 +34,8 @@ export function orderAgainCartLines(
   const out: CartItem[] = [];
   for (const li of lines) {
     if ((!orderCancelled && li.status === "CANCELLED") || !li.productId || !li.product) continue;
-    const count = Math.trunc(Number(li.qty));
-    if (!(count > 0)) continue;
-    const pack = Math.trunc(Number(li.product.unitsPerBox ?? 0));
-    const wholeBoxes = li.boxes == null && li.pieces == null && !li.unitLabel && pack > 1;
-    const qty = wholeBoxes ? count * pack : count;
+    const qty = Math.trunc(toPieces(li, li.qty, li.product.unitsPerBox));
+    if (!(qty > 0)) continue;
     // B1409: one product is one cart line. A repeated line folds into the first in PIECES (uncapped here: the cart's
     // Add clamps the folded line once and shows one limit line, not one per repeat).
     const at = out.findIndex((l) => l.productId === li.productId);

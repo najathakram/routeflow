@@ -92,11 +92,18 @@ describe("orderAgainCartLines keeps a whole box a box (W-2779)", () => {
     ["3 stored as 0 boxes + 3", [split(3, 0, 3)], 3, 0, 3],
     ["whole box then split line", [sold(1), split(13, 1, 3)], 23, 2, 3],
     ["split line then whole box", [split(13, 1, 3), sold(1)], 23, 2, 3],
+    ["1.5 with no split", [sold(1.5)], 15, 1, 5],
     ["24 with a unit name", [sold(24, { unitLabel: "Case" })], 24, 2, 4],
   ])("%s", (_, lines, qty, boxes, pieces) => {
     const out = orderAgainCartLines(lines);
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ qty, boxes, pieces });
+  });
+
+  it("a pack stored on the line wins over a product no longer boxed", () => {
+    const [out] = orderAgainCartLines([line({ qty: 2, unitsPerBox: 12 })]);
+    expect(out.qty).toBe(24);
+    expect(out.boxes).toBeUndefined();
   });
 
   it("a product no longer boxed keeps the count, with no box split", () => {
