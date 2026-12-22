@@ -214,6 +214,40 @@ describe("IF-2.13 editing an issued invoice", () => {
     expect(screen.queryByRole("list", { name: "Lines that change" })).toBeNull();
   });
 
+  /** A charge as stored: a typed name, no product, no boxes. */
+  const charge = line("li-6", "Delivery", { qty: 1, productId: null, subtotal: 10 });
+
+  it("W-2705: an added charge is listed as added, with its amount", async () => {
+    await edit([line("li-1", "Gum")], async () => {
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Add line item" }));
+      await user.type(screen.getAllByPlaceholderText("Description / product…").at(-1)!, "Delivery");
+      await retype(screen.getAllByLabelText("Unit price").at(-1)!, "10");
+    });
+    expect(rows()).toEqual(["Delivery (added)Qty 1 · Price 10.00 · Amount 10.00"]);
+  });
+
+  it("W-2705: a changed charge shows its old and new amount", async () => {
+    await edit([line("li-1", "Gum"), charge], () =>
+      retype(screen.getAllByLabelText("Unit price")[1]!, "15"),
+    );
+    expect(rows()).toEqual(["DeliveryQty 1 · Price 10.00 → 15.00 · Amount 10.00 → 15.00"]);
+  });
+
+  it("W-2705: a removed charge is listed as removed", async () => {
+    await edit([line("li-1", "Gum"), charge], () =>
+      userEvent.setup().click(screen.getAllByRole("button", { name: "Remove line" })[1]!),
+    );
+    expect(rows()).toEqual(["Delivery (removed)Qty 1 · Price 10.00 · Amount 10.00"]);
+  });
+
+  it("W-2705: an untouched charge is not listed", async () => {
+    await edit([line("li-1", "Gum"), charge], () =>
+      retype(screen.getAllByLabelText("Unit price")[0]!, "8"),
+    );
+    expect(rows()).toEqual([expect.stringMatching(/^Gum/)]);
+  });
+
   it("W-2705: an order's invoice lists nothing, even with a changed line", async () => {
     await edit([line("li-1", "Gum")], () => retype(screen.getByLabelText("Unit price"), "8"), {
       orderId: "o1",
