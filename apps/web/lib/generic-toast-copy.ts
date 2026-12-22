@@ -272,7 +272,7 @@ const CODE_COPY: Record<string, string> = {
   EMAIL_SEND_THROTTLED:
     "Too many email tries for this one just now. Wait 15 minutes, then send it again.",
   [API_ERROR_CODES.INVOICE_SENDS_AFTER_DELIVERY]:
-    "You can send this invoice once its order is delivered or picked up. To change items or prices, edit the order and the invoice updates by itself.",
+    "You can send this invoice once its order is delivered or picked up. Edit the order to change items or prices; the invoice updates by itself.",
   [API_ERROR_CODES.INVALID_LINE_SPLIT]:
     "That line split isn't valid. Check the quantities and try again.",
   [API_ERROR_CODES.SOURCE_LINE_AMBIGUOUS]:
