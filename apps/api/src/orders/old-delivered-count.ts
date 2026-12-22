@@ -1,12 +1,7 @@
 import { basisFromRows, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
-import { saleRowsByProduct } from "../invoices/correction/sale-revision";
-import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
-import { bookedPieces, type StockLineUnits } from "./order-stock";
 
 type CountLine = { id: string; status?: unknown; qty?: unknown; deliveredQty?: unknown };
-type PackedLine = CountLine & StockLineUnits & { productId?: string | null };
 const EPS = 0.0005;
-const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /**
  * W-2598: the ONE rule for a line's delivered figure on an invoice-led sale. The count on record (the column or the line's
@@ -43,28 +38,4 @@ export async function heldWithCounts<T extends CountLine>(
   });
   const counted = withDeliveredCounts(held, basisFromRows(rows), order.status);
   return held.map((l, n) => (uncounted(l) ? counted[n] : l));
-}
-
-/**
- * W-2598: goods go back only up to what the sale's stock rows took. Per product, the pieces the live lines book beyond those
- * rows (an imported sale: all of them) stay off the shelf first. The answer keeps that much of one line's credit, in the
- * line's own unit, and is 0 for every sale whose rows match its lines.
- */
-export async function untakenKeeper(tx: any, orderId: string, held: readonly PackedLine[]) {
-  const taken = await saleRowsByProduct(tx, orderId);
-  const live = held.filter((l) => l.productId && l.status !== "CANCELLED");
-  const packs = await loadLiveUnitsPerBoxByProduct(
-    tx,
-    live.map((l) => l.productId!),
-  );
-  const booked = (l: PackedLine) => bookedPieces([l as any], [], packs.get(l.productId!)).before;
-  const untaken = new Map(taken);
-  for (const l of live) untaken.set(l.productId!, (untaken.get(l.productId!) ?? 0) + booked(l));
-  return (l: PackedLine, credit = booked(l)): number => {
-    const left = untaken.get(l.productId ?? "") ?? 0;
-    const keep = Math.min(credit, left);
-    if (keep <= EPS) return 0;
-    untaken.set(l.productId!, left - keep);
-    return r3((keep * Math.max(Number(l.qty), Number(l.deliveredQty ?? 0))) / booked(l));
-  };
 }

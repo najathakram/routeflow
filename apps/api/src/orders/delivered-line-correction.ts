@@ -69,7 +69,7 @@ import {
 } from "./delivered-line-copy";
 import { bookedPieces } from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
-import { heldWithCounts, untakenKeeper } from "./old-delivered-count";
+import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
 import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction-void-draft";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
@@ -506,8 +506,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     },
     async applyCorrections(tx, modes, held) {
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
-      const keep = ledByFacts(modes) ? await untakenKeeper(tx, i.order.id, held) : undefined;
-      const corrected = await applyLineCorrections(tx, i, modes, held, keep);
+      const corrected = await applyLineCorrections(tx, i, modes, held);
       if (untouchedOld.length === 0) return corrected;
       // at the figure they already book: the settle moves nothing and the stamp leaves the line without a count (W-2598)
       return new Map([
@@ -803,8 +802,6 @@ async function applyLineCorrections(
   i: DeliveredLineEditInput,
   modes: DeliveredModes,
   held: ReadonlyArray<CorrectionHeldLine>,
-  /** W-2598: how much of a line's credit the sale's stock rows never took (invoice-led only). */
-  keepUntaken?: Awaited<ReturnType<typeof untakenKeeper>>,
 ): Promise<Map<string, number> | undefined> {
   const corrected = new Map<string, number>();
   const ids = held.filter((l) => modes.get(l.id)?.mode === "CORRECT").map((l) => l.id);
@@ -878,27 +875,20 @@ async function applyLineCorrections(
       : undefined;
     // SA-1533 (w): the booking rule has ONE home (`bookedTerms`, through `bookedPieces`), with the same map the stock settle
     // reads, so the audit row's delta can never drift from what the counter moved.
-    const bookedNow = () =>
-      bookedPieces(
-        [{ ...h, qty: h.qty }],
-        struck ? [] : [{ ...a, qty: a.qty }],
-        pack,
-        "stable",
-        corrected,
-      );
-    let booked = bookedNow();
-    const kept = keepUntaken?.(h, booked.before - booked.after) ?? 0;
-    if (kept > 0) {
-      corrected.set(h.id, r3((struck ? 0 : Math.max(Number(a.qty), nextD)) + kept));
-      booked = bookedNow();
-    }
+    const booked = bookedPieces(
+      [{ ...h, qty: h.qty }],
+      struck ? [] : [{ ...a, qty: a.qty }],
+      pack,
+      "stable",
+      corrected,
+    );
     await writeCorrectionAudit(tx, i, h.id, {
       taken_off: struck,
       qty: { before: Number(h.qty), after: Number(a.qty) },
       boxes: { before: h.boxes ?? null, after: a.boxes ?? null },
       pieces: { before: h.pieces ?? null, after: a.pieces ?? null },
       unitPrice: { before: money(h.unitPrice), after: money(a.unitPrice) },
-      deliveredQty: { before: heldD, after: corrected.has(h.id) ? nextD : heldD },
+      deliveredQty: { before: heldD, after: corrected.get(h.id) ?? heldD },
       evidenceRows: restated,
       stockDeltaPieces: r3(booked.before - booked.after),
       ...(neverLeft

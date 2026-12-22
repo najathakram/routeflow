@@ -6,7 +6,6 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { deliveredBasisByLine } from "../invoices/delivered-basis-by-line";
-import { untakenKeeper } from "./old-delivered-count";
 import { restateOfficeRows } from "./delivered-line-correction";
 import { assertNoCashRefundOnOrder } from "../invoices/invoice-cash-refund-guard";
 import type { InvoicesService } from "../invoices/invoices.service";
@@ -217,11 +216,6 @@ export async function cancelOrderInTx(
       activeItems = activeItems.map((li: any) =>
         floor.has(li.id) ? { ...li, qty: Math.max(Number(li.qty), floor.get(li.id)!) } : li,
       );
-    if (cameBackLines && cameBackLines.size > 0) {
-      const keep = await untakenKeeper(tx, id, activeItems); // W-2598: only what the stock rows took goes back
-      for (const li of activeItems.filter((l: any) => cameBackLines.has(l.id)))
-        li.deliveredQty = keep(li);
-    }
     await deps.settleStockForEdit(tx, lockedOrder, activeItems, [], user, {
       notes,
     });

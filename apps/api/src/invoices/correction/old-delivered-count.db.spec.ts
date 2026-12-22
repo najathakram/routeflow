@@ -1,7 +1,7 @@
 /**
  * W-2598 (ruling 4 of the invoice-only decision), real Postgres: on an invoice-led DELIVERED sale a line with no delivered
  * count counts as delivered in full at the billed quantity. It is asked kept or came back like any other line, the answer
- * says the count comes from the invoice, and goods go back only up to what the sale's stock rows took.
+ * says the count comes from the invoice, and "came back" returns what the line booked, with or without stock rows of its own.
  *
  * Collected only by jest.db.config.js. SAFETY: throwaway `qa-w2598-<run>-<n>` tenants approved by `assertTestTenant`;
  * `afterAll` deletes exactly the tenants this run created, in FK order.
@@ -37,8 +37,8 @@ interface Line {
   subtotal?: number;
   /** The stored delivered count; absent = none on record. */
   count?: number;
-  /** Pieces the sale's stock rows took for it; default `qty`, 0 = imported. */
-  taken?: number;
+  /** false: the order wrote no stock row for it (and the shelf stays at 100). */
+  booked?: false;
   boxes?: number;
   pack?: number;
   unitLabel?: string;
@@ -159,8 +159,10 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
         },
       });
       ids.push(li.id);
-      if ((l.taken ?? l.qty) > 0)
-        await h.bookSale(tenantId, order.id, [{ productId, qty: l.taken ?? l.qty }]);
+      if (l.booked !== false)
+        await h.bookSale(tenantId, order.id, [
+          { productId, qty: l.pack && !l.boxes ? l.qty * l.pack : l.qty },
+        ]);
     }
     const invoice = await prisma.invoice.create({
       data: {
@@ -402,6 +404,12 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     ]);
   }, 90_000);
 
+  it("a note change writes no count", async () => {
+    const s = await seed([TEN]);
+    await save(s, { 0: { notes: "left at the back door" } });
+    expect(await state(s)).toEqual({ rows: [], shelf: [90], counts: [0], total: "50.00" });
+  }, 90_000);
+
   it("a mixed sale in one save: counted came back, uncounted kept, uncounted came back, uncounted untouched", async () => {
     const s = await seed([{ ...TEN, count: 10 }, TEN, TEN, TEN]);
     await save(
@@ -420,36 +428,17 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
 
   // --- goods go back only up to what the stock rows took ------------------------------------------------------------------
 
-  it("stock was never taken: came back puts nothing on the shelf and the answer says so; a raise takes 4 and a void returns those 4", async () => {
-    const s = await seed([{ ...TEN, taken: 0 }]);
+  it("a sale loaded by a script that never took stock (no app path makes one): came back is priced, saved and voided at the booked figure", async () => {
+    const s = await seed([{ ...TEN, booked: false }]);
     const p = await preview(s, { 0: { qty: 8 } });
-    expect(p.byAnswer.CAME_BACK).toMatchObject({ wouldRefuse: null, stock: [] });
-    await save(s, { 0: { qty: 8 } }, { 0: "CAME_BACK" });
-    expect(await state(s)).toEqual({ rows: [], shelf: [100], counts: [8], total: "40.00" });
-    const audit = await h.prisma.auditLog.findFirstOrThrow({
-      where: { tenantId: s.tenantId, action: "order.line-corrected" },
+    expect(p.byAnswer.CAME_BACK).toMatchObject({
+      wouldRefuse: null,
+      stock: [{ productId: s.products[0], pieces: 2 }],
     });
-    expect((audit.meta as any).stockDeltaPieces).toBe(0);
-    await save(s, { 0: { qty: 12 } });
-    expect(await state(s)).toMatchObject({ rows: [-4], shelf: [96], counts: [12] });
+    await save(s, { 0: { qty: 8 } }, { 0: "CAME_BACK" });
+    expect(await state(s)).toEqual({ rows: [2], shelf: [102], counts: [8], total: "40.00" });
     await voidIt(s, { 0: "CAME_BACK" });
-    expect(await state(s)).toMatchObject({ rows: [-4, 4], shelf: [100] });
-  }, 90_000);
-
-  it("4 of 10 were taken: a take-off returns 4, not 10", async () => {
-    const s = await seed([{ ...TEN, taken: 4 }, TEN]);
-    await save(s, { 0: null }, { 0: "CAME_BACK" });
-    expect(await state(s)).toMatchObject({ rows: [4], shelf: [100, 90] });
-  }, 90_000);
-
-  it("two lines of one product, one never taken: the taken line keeps its goods, both off return only what was taken", async () => {
-    const lines: Line[] = [TEN, { qty: 5, price: 5, taken: 0, sameAs: 0 }, TEN];
-    const one = await seed(lines);
-    await save(one, { 1: null }, { 1: "CAME_BACK" });
-    expect(await state(one)).toMatchObject({ rows: [], shelf: [90, 90, 90] });
-    const both = await seed(lines);
-    await save(both, { 0: null, 1: null }, { 0: "CAME_BACK", 1: "CAME_BACK" });
-    expect(await state(both)).toMatchObject({ rows: [10], shelf: [100, 100, 90] });
+    expect(await state(s)).toMatchObject({ rows: [2, 8], shelf: [110] });
   }, 90_000);
 
   // --- boxes, a named unit, part of a piece -------------------------------------------------------------------------------
@@ -460,7 +449,7 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     expect(await state(s)).toEqual({ rows: [12], shelf: [76], counts: [24], total: "48.00" });
   }, 90_000);
 
-  it("a Case line, 3 to 2: 24 pieces come back, and none when stock was never taken", async () => {
+  it("a Case line, 3 to 2: 24 pieces come back", async () => {
     const cases: Line = {
       qty: 72,
       price: 24,
@@ -472,16 +461,12 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     const s = await seed([cases]);
     await save(s, { 0: { qty: 2 } }, { 0: "CAME_BACK" });
     expect(await state(s)).toEqual({ rows: [24], shelf: [52], counts: [48], total: "48.00" });
-    const never = await seed([{ ...cases, taken: 0 }]);
-    await save(never, { 0: { qty: 2 } }, { 0: "CAME_BACK" });
-    expect(await state(never)).toEqual({ rows: [], shelf: [100], counts: [48], total: "48.00" });
   }, 90_000);
 
-  it("a boxed line stored in boxes (no split): the live pack sizes both the return and the cap", async () => {
-    const s = await seed([{ qty: 3, price: 24, pack: 12, taken: 18 }]);
+  it("a boxed line stored in boxes (no split): the live pack sizes the return", async () => {
+    const s = await seed([{ qty: 3, price: 24, pack: 12 }]);
     await save(s, { 0: { qty: 1 } }, { 0: "CAME_BACK" });
-    // 24 pieces are given back on paper; 18 of the 36 were never taken, so 6 go on the shelf
-    expect(await state(s)).toEqual({ rows: [6], shelf: [88], counts: [1], total: "24.00" });
+    expect(await state(s)).toEqual({ rows: [24], shelf: [88], counts: [1], total: "24.00" });
   }, 90_000);
 
   it("2.5 to 1.5: 1 comes back", async () => {
@@ -492,8 +477,8 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
 
   // --- void sale ----------------------------------------------------------------------------------------------------------
 
-  it("void: offered, asked with the lines counted from the invoice, came back returns 10 and 4, kept returns none", async () => {
-    const s = await seed([{ ...TEN, count: 10 }, TEN, { ...TEN, taken: 4 }]);
+  it("void: offered, asked with the lines counted from the invoice, came back returns 10 and 10, kept returns none", async () => {
+    const s = await seed([{ ...TEN, count: 10 }, TEN, TEN]);
     expect(
       await as(s, () =>
         voidSaleAccepts(
@@ -513,20 +498,13 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     expect(await state(s)).toMatchObject({ rows: [], counts: [10, 0, 0] });
     await voidIt(s, { 0: "KEPT", 1: "CAME_BACK", 2: "CAME_BACK" });
     const now = await state(s);
-    expect([...now.rows].sort((a, b) => a - b)).toEqual([4, 10]);
-    expect(now).toMatchObject({ shelf: [90, 100, 100], counts: [10, 0, 0] });
+    expect(now).toMatchObject({ rows: [10, 10], shelf: [90, 100, 100], counts: [10, 0, 0] });
   }, 90_000);
 
-  it("void of a sale with no count on any line: kept writes the count and moves nothing; never taken returns nothing", async () => {
+  it("void of a sale with no count on any line: kept writes the count and moves nothing", async () => {
     const kept = await seed([TEN]);
     await voidIt(kept, { 0: "KEPT" });
     expect(await state(kept)).toMatchObject({ rows: [], shelf: [90], counts: [10] });
-    const never = await seed([{ ...TEN, taken: 0 }]);
-    await voidIt(never, { 0: "CAME_BACK" });
-    expect(await state(never)).toMatchObject({ rows: [], shelf: [100] });
-    expect((await h.prisma.order.findUniqueOrThrow({ where: { id: never.order.id } })).status).toBe(
-      "CANCELLED",
-    );
   }, 90_000);
 
   // --- the order page -----------------------------------------------------------------------------------------------------
@@ -612,16 +590,18 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
   // --- goods that left the shelf with no stock row under this order's reference --------------------------------------------
 
   it("a sale made before orders wrote stock rows (B562 PR-2, 2026-09-27): the shelf went down, so a came-back cut returns 2", async () => {
-    const s = await seed([{ ...TEN, taken: 0 }]);
+    const s = await seed([{ ...TEN, booked: false }]);
     await h.prisma.product.update({
       where: { id: s.products[0] },
       data: { currentStock: { decrement: 10 } },
     });
     await save(s, { 0: { qty: 8 } }, { 0: "CAME_BACK" });
     expect(await state(s)).toMatchObject({ rows: [2], shelf: [92] });
+    await voidIt(s, { 0: "CAME_BACK" });
+    expect(await state(s)).toMatchObject({ rows: [2, 8], shelf: [100] });
   }, 90_000);
 
-  it("a sale merged from two orders by the real merge: a take-off that came back returns all 14", async () => {
+  it("a sale merged from two orders by the real merge: a void that came back returns all 14", async () => {
     const s = await seed([TEN]);
     const { customerId } = s.order;
     for (const qty of [10, 4]) {
