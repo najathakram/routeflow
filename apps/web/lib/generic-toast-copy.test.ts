@@ -638,7 +638,7 @@ describe("genericToastCopy: codes users rely on", () => {
       ["EMAIL_SEND_FAILED", /email couldn't be sent.*Settings → Email/],
       [
         "EMAIL_SEND_THROTTLED",
-        /^This was just emailed several times\. Wait a few minutes, then send it again\.$/,
+        /^Too many email tries for this one just now\. Wait 15 minutes, then send it again\.$/,
       ],
       ["INVALID_LINE_SPLIT", /line split isn't valid.*quantities/],
       ["SOURCE_LINE_AMBIGUOUS", /more than one line.*order lines directly/],

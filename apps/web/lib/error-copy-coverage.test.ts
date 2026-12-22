@@ -83,7 +83,7 @@ const NEVER_SHOWN: Record<string, string> = {
 };
 
 /** The ledgers only shrink: each sweep PR lowers these caps with its rows, and no row can be added. */
-const KNOWN_OPEN_MAX = 214;
+const KNOWN_OPEN_MAX = 213;
 const KNOWN_OPEN_WORDING_MAX = 52;
 
 /** Codes with no home yet: the sweep PRs (W-2410) remove rows from here. Sorted, exact. */
@@ -197,7 +197,6 @@ const KNOWN_OPEN: string[] = [
   "ORDER_MERGE_DISCOUNTED",
   "ORDER_NOT_READYABLE",
   "ORDER_REVIEW_FLAG_NOT_MANUAL",
-  "ORDER_REVIEW_REQUIRED",
   "PARKED_REVERSALS_UNRESOLVED",
   "PARKED_REVERSAL_UNRESOLVABLE",
   "PAYMENT_KEY_NOT_FOUND",
