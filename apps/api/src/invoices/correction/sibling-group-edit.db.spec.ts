@@ -444,6 +444,20 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
     await expectParity(s);
   }, 90_000);
 
+  it("W-2581: a cut plus the notes on one sibling: the notes on that one only, both restated, one +2 row", async () => {
+    const s = await seed();
+    await patch(s, s.invoice.id, {
+      items: await linesOf(s.invoice.id, { [s.pA.id]: { qty: 8 } }),
+      notes: "this one",
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    const [edited, other] = [await invoiceOf(s.invoice.id), await invoiceOf(s.sibling.id)];
+    expect([edited.notes, other.notes]).toEqual(["this one", null]);
+    expect([Number(edited.total), Number(other.total)]).toEqual([40, 20]);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2]);
+    await expectParity(s);
+  }, 90_000);
+
   it("a sibling edited after the editor loaded it: 409 INVOICE_STALE, 0 rows (the sibling's token is checked in the transaction)", async () => {
     const s = await seed();
     const siblingToken = await tokenOf(s.sibling.id);
