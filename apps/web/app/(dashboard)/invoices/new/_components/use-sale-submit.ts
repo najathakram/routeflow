@@ -12,6 +12,7 @@ import { saleLineMovedOffSpecial, saleLineNeedsReason } from "@/lib/sale-line-pr
 import { reasonRequiredMessage } from "@/lib/staff-price-override";
 import { priceRightsRefusalCopy } from "@/lib/price-rights-copy";
 import { saleUndoAction } from "../sale-undo";
+import { useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import {
   saleUnitPriceField,
   unitPayload,
@@ -127,6 +128,8 @@ export function useSaleSubmit({
   router,
   unitRefusal,
 }: SaleSubmitDeps) {
+  // W-2616: a sale's invoice is edited as it stands, so the toast has no Undo (W-2604 brings a true one).
+  const invoiceLed = useInvoiceLedSwitch() === true;
   /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
   function saleBodyOf(lines: LineItemState[], send: boolean) {
     // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
@@ -220,7 +223,9 @@ export function useSaleSubmit({
           toast({
             title: deliveredNow ? "Invoice issued" : send ? "Invoice sent" : "Invoice saved",
             variant: "success",
-            ...saleUndoAction(inv, body, revertToDraft.mutateAsync, toast, router.push),
+            ...(invoiceLed
+              ? {}
+              : saleUndoAction(inv, body, revertToDraft.mutateAsync, toast, router.push)),
           });
           router.push(`/invoices/${inv.id}`);
         },
