@@ -392,8 +392,16 @@ async function readSaleEdit(
       notes: true,
     },
   });
-  const order = { id: orderId, status: String(inv.order?.status) };
-  const lines: SaleLine[] = await heldWithCounts(db, order, rows, async () => true); // a mirror is never delivered
+  const { status } = await db.order.findUniqueOrThrow({
+    where: { id: orderId }, // discount-source: exempt (status only)
+    select: { status: true },
+  });
+  const lines: SaleLine[] = await heldWithCounts(
+    db,
+    { id: orderId, status },
+    rows,
+    async () => true,
+  );
   return { header, lineEdit: { orderId, live, lines, stored }, mirror };
 }
 
