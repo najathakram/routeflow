@@ -12,6 +12,10 @@ export function PendingMirrorNote({
   invoice: Invoice;
   orderStoreOnly: boolean | null;
 }) {
+  // W-2593: below 1440 px Edit sits in the "…" menu, so the sentence's own "Edit" is the way there.
+  const [before, after] = pendingMirrorBannerTail(orderStoreOnly, mirrorLines(invoice)).split(
+    "Edit.",
+  );
   return (
     <div className="flex items-start gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3">
       <Info className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
@@ -23,7 +27,19 @@ export function PendingMirrorNote({
         >
           order #{invoice.order?.orderNumber ?? ""}
         </Link>
-        {pendingMirrorBannerTail(orderStoreOnly, mirrorLines(invoice))}
+        {before}
+        {after !== undefined && (
+          <>
+            <Link
+              href={`/invoices/${invoice.id}/edit`}
+              aria-label="Edit this invoice"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center font-semibold text-brand-700 underline"
+            >
+              Edit
+            </Link>
+            .{after}
+          </>
+        )}
       </div>
     </div>
   );

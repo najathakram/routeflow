@@ -98,6 +98,7 @@ export function IssuedEditReview({
   initialReason = "",
   onReason,
   orderNumber,
+  hideBalance,
 }: {
   preview: InvoiceEditPreview;
   /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
@@ -132,6 +133,8 @@ export function IssuedEditReview({
   onReason?: (reason: string) => void;
   /** W-2593: set only for an undelivered order's draft: saving changes the order too. */
   orderNumber?: string;
+  /** W-2593: the dry run can't count a picked credit memo, so no balance is promised. */
+  hideBalance?: boolean;
 }) {
   const mirror = orderNumber !== undefined;
   const [reason, setReason] = useState(initialReason);
@@ -439,8 +442,12 @@ export function IssuedEditReview({
           )}
           <dt>Paid</dt>
           <dd>{fmt(preview.paid)}</dd>
-          <dt>New balance</dt>
-          <dd>{fmt(preview.balanceAfter)}</dd>
+          {!hideBalance && (
+            <>
+              <dt>New balance</dt>
+              <dd>{fmt(preview.balanceAfter)}</dd>
+            </>
+          )}
           <dt>Status</dt>
           <dd>
             {STATUS[(preview.statusAfter ?? preview.statusBefore) as InvoiceStatus] ??
