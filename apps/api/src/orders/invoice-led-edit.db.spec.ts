@@ -804,6 +804,38 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectParity(old);
   }, 180_000);
 
+  it("W-2537 R-4081: a pickup line's FIRST edit is a came-back cut 10 to 8: delivered follows to 8, a marked raise back moves -2", async () => {
+    const s = await seed({ pickup: true });
+    await pickupComplete(s);
+    const back = [{ id: s.lineA.id, qty: 8, correctDelivered: true }];
+    await edit(s, back);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2]);
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(8); // wrong value: 10 (the stamp re-raised it)
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, back);
+    await edit(s, [{ id: s.lineA.id, qty: 10, correctDelivered: true }]);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2, -2]); // wrong value: [2] (0 moved)
+    expect(await onHand(s.pA.id)).toBe(90);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(10);
+    await expectParity(s);
+  }, 120_000);
+
+  it("W-2537 R-4081 siblings: a counter sale or a manual DELIVERED (stamped 10, no evidence row) cut 10 to 8 first: delivered 8, a marked raise back moves -2", async () => {
+    // Same stored shape as the pickup hand-over above (qty 10, delivered 10, no DeliveryMutation row), reached by createSale's
+    // or changeStatus' entry stamp instead of pickup-complete; the edit path past the stamp is the same one.
+    const s = await seed({ counted: 0 });
+    expect(await prisma.deliveryMutation.count({ where: { orderId: s.order.id } })).toBe(0);
+    await edit(s, [{ id: s.lineA.id, qty: 8, correctDelivered: true }]);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2]);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(8); // wrong value: 10
+    await edit(s, [{ id: s.lineA.id, qty: 10, correctDelivered: true }]);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2, -2]);
+    expect(await onHand(s.pA.id)).toBe(90);
+    await expectParity(s);
+  }, 120_000);
+
   // --- R-681: the lock class follows the decider -----------------------------------------------------------------------
 
   it("R-681: an unrelated line add on an invoice-led DELIVERED order that holds a delivered line (admin): 200, one SALE -3 row", async () => {
