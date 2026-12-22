@@ -1707,7 +1707,7 @@ function ExpensesByCustomerReport({ from, to }: { from?: string; to?: string }) 
 
 // W-2565: how cost of goods reads now
 const RETURNED_COST_NOTE =
-  "Since 22 December 2026, goods that came back on a credit memo or a cash refund and went on the shelf no longer count as cost. Past months changed too.";
+  "Since 22 December 2026, goods that came back on a credit memo or a refund and went on the shelf no longer count as cost. Past months changed too.";
 
 function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useProfitAndLoss(from, to);
